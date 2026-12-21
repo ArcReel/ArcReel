@@ -14,7 +14,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from lib.artifacts.sqlite_history import SQLiteHistory
-from lib.episode.episode_source_commands import read_remainder
+from lib.episode.episode_source_commands import read_whole_source
 from lib.episode.episode_sources import whole_source_files
 from lib.i18n import _ as translate_key
 from lib.infra.api_errors import ConflictError
@@ -664,12 +664,14 @@ def test_episode_source_upgrade_preserves_local_edits_and_only_rebuilds_proven_r
         project = json.loads((root / "project.json").read_bytes())
         first, last = whole_source_files(project)
         assert first == a
-        left = read_remainder(pm, "demo")
+        left = read_whole_source(pm, "demo")
         if version == "unknown":
-            assert left is None
+            assert left
+            assert left.exhausted
             assert not project["source_remaining"]
         else:
             assert left
+            assert not left.exhausted
             assert (left.offset, left.text, left.source_kind) == (1, tail, "screenplay")
             assert project["split_position"] == {"source_file": last, "offset": 1}
         episode = project["episodes"][0]

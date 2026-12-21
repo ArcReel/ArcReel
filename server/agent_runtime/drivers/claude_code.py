@@ -15,9 +15,6 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
-
-import httpx2
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.cli_lifecycle import resolve_cli_executable
@@ -30,7 +27,6 @@ from lib.agent.protocols import validate_state_namespace
 from lib.agent.session_config import claude_reasoning_cli_args
 from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
 from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
@@ -57,8 +53,8 @@ from server.agent_runtime.drivers.base import (
     terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
+from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.process_env import build_claude_cli_env
-from server.agent_toolset.toolset import REVIEW_ROLE_TOOL_IDS
 
 logger = logging.getLogger(__name__)
 
@@ -396,13 +392,15 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         self._write_lock = asyncio.Lock()
         self._pending_controls: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._req_counter = 0
+        self._effort_rejected = False
+        self._active_reasoning_effort: ReasoningEffort | None = spec.reasoning_effort
         self._closed = False
         self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
         self._capabilities = _claude_code_capabilities()
         self._effective_permission_mode: PermissionMode = self.capabilities.resolve_permission_mode(
-            "approval-required" if spec.role == "review" else spec.permission_mode
+            "approval-required" if spec.role == "probe" else spec.permission_mode
         )
 
     @property
@@ -431,7 +429,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                 },
             }
 
-        if self._spec.role != "review":
+        if self._spec.role != "probe":
             for index, srv in enumerate(self._spec.mcp_servers, start=1):
                 if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
                     continue
@@ -468,7 +466,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                     servers[srv.name] = http_entry
 
         self._mcp_env_vars = mcp_env
-        if not servers and not self._spec.mcp_servers:
+        if not servers and not self._spec.mcp_servers and self._spec.role != "probe":
             return None
         tmp_dir = Path(tempfile.mkdtemp(prefix="arcreel-claude-mcp-"))
         self._temp_dir = tmp_dir
@@ -529,7 +527,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
 
         if mcp_config_path is not None:
             cmd.extend(["--mcp-config", str(mcp_config_path), "--strict-mcp-config"])
-        if self._spec.role == "review":
+        if self._spec.role == "probe":
             cmd.extend(["--tools", ""])
 
         if not self._spec.resume_thread_id or self._spec.fork_from_thread_id:
@@ -563,6 +561,34 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         env = await run_sync_transaction(self._build_env)
         cmd = self._build_command(cli_path, mcp_path)
         try:
+            await self._initialize(cmd, env)
+        except (EngineConnectionError, EngineProcessError) as exc:
+            if self._stderr_task is not None:
+                await asyncio.wait({self._stderr_task}, timeout=0.5)
+            if not self._spec.reasoning_effort or not (self._effort_rejected or self._rejects_effort(str(exc))):
+                raise
+            await shutdown_subprocess(self._process, close_stdin_wait=1.0)
+            await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+            self._event_queue = asyncio.Queue()
+            flag = "--thinking" if self._spec.reasoning_effort == "off" else "--effort"
+            index = cmd.index(flag)
+            del cmd[index : index + 2]
+            self._active_reasoning_effort = None
+            await self._initialize(cmd, env)
+
+    @staticmethod
+    def _rejects_effort(message: str) -> bool:
+        return bool(
+            re.search(r"(?:--thinking|effort)", message, re.I)
+            and re.search(r"unknown|invalid|unsupported|not supported|does not support|unrecognized", message, re.I)
+        )
+
+    def _observe_stderr(self, line: str) -> None:
+        if self._rejects_effort(line):
+            self._effort_rejected = True
+
+    async def _initialize(self, cmd: list[str], env: dict[str, str]) -> None:
+        try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdin=asyncio.subprocess.PIPE,
@@ -573,13 +599,15 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                 limit=_CLI_STDOUT_BUFFER_LIMIT,
             )
         except FileNotFoundError as exc:
-            raise EngineCLINotFoundError(f"Claude Code CLI not found at {cli_path!r}") from exc
+            raise EngineCLINotFoundError(f"Claude Code CLI not found at {cmd[0]!r}") from exc
         except (OSError, NotImplementedError) as exc:
             raise EngineConnectionError(f"Failed to spawn Claude Code CLI: {exc}") from exc
 
         self._process = proc
         self._stdout_task = asyncio.create_task(self._read_stdout(), name=f"claude-stdout-{self._spec.session_id}")
-        self._stderr_task = asyncio.create_task(self._read_stderr(), name=f"claude-stderr-{self._spec.session_id}")
+        self._stderr_task = asyncio.create_task(
+            self._read_stderr(self._observe_stderr), name=f"claude-stderr-{self._spec.session_id}"
+        )
 
         try:
             async with asyncio.timeout(_INITIALIZE_TIMEOUT_S):
@@ -745,14 +773,8 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         raw_tool_input = req_data.get("input")
         tool_input: dict[str, Any] = raw_tool_input if isinstance(raw_tool_input, dict) else {}
 
-        if self._spec.role == "review":
-            if (
-                self._spec.allow_review_tools
-                and tool_name.startswith("mcp__arcreel__")
-                and tool_name.removeprefix("mcp__arcreel__") in REVIEW_ROLE_TOOL_IDS
-            ):
-                return {"behavior": "allow", "updatedInput": tool_input}
-            return {"behavior": "deny", "message": "Review sessions are read-only"}
+        if self._spec.role == "probe":
+            return {"behavior": "deny", "message": "Connection probes cannot use tools"}
         if tool_name == "AskUserQuestion":
             if self._spec.on_question is None:
                 return {"behavior": "deny", "message": "Interactive user questions are unavailable in this session"}
@@ -818,7 +840,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = self.capabilities.resolve_permission_mode(
-            "approval-required" if self._spec.role == "review" else mode
+            "approval-required" if self._spec.role == "probe" else mode
         )
         cli_mode = _CLAUDE_PERMISSION_MODE_MAP[effective]
         try:
@@ -1101,17 +1123,7 @@ class ClaudeCodeDriver:
             return self._to_oauth_response(state)
 
         if callback_url and callback_url.strip():
-            parsed = urlparse(callback_url.strip())
-            if parsed.scheme not in ("http", "https") or parsed.hostname not in ("localhost", "127.0.0.1"):
-                raise ValueError("callback_url must target localhost / 127.0.0.1")
-            port = parsed.port
-            if port is None:
-                raise ValueError("callback_url must include the local callback port")
-            local_url = f"http://127.0.0.1:{port}{parsed.path}"
-            if parsed.query:
-                local_url = f"{local_url}?{parsed.query}"
-            async with httpx2.AsyncClient(timeout=10.0, follow_redirects=False, verify=default_ssl_context()) as client:
-                await client.get(local_url)
+            await forward_callback(state.authorize_url, callback_url)
         elif code and code.strip():
             proc = state.process
             if proc is not None and proc.stdin is not None and not proc.stdin.is_closing():

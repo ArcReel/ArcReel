@@ -20,6 +20,7 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.artifacts.version_manager import PaidVersionCommit, VersionManager
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
+from lib.generation.result_sink import FormalTargetSink
 
 SelectionGuard = Callable[[], AbstractContextManager[object]]
 CurrentBasisResolver = Callable[[Mapping[str, Any]], ArtifactBasisDescriptor | None]
@@ -99,18 +100,18 @@ def commit_paid_video_artifact(
 
     try:
         with guard_factory():
-            return versions.commit_staged_paid_version(
-                resource_type=resource_type,
-                resource_id=resource_id,
-                prompt=prompt,
-                staged_file=staged_file,
-                current_file=current_file,
+            sink = FormalTargetSink(
+                versions,
+                resource_type,
+                resource_id,
+                prompt,
+                current_file,
+                {**metadata, "duration_seconds": duration_seconds},
                 select_current=_select_if_current,
                 expected_current_version=(artifact_currency.parent_version if artifact_currency is not None else None),
                 on_select=_register_selected_basis,
-                duration_seconds=duration_seconds,
-                **metadata,
             )
+            return sink.publish(staged_file)
     except BaseException as failure:
         if staged_file.is_file():
             try:

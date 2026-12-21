@@ -1,3 +1,4 @@
+import { CandidateCount } from "../shared/CandidateControls";
 import { useShotsView, type ShotFacts } from "./episode-shots";
 import type { WorkflowAdmission } from "@/types/workflow";
 import { formatCurrencyAmount } from "@/utils/providers/cost-format";
@@ -9,7 +10,7 @@ import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { EpisodeItemRef } from "@/components/shared/episode-item/EpisodeItemRef";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { useShotEstimate, ShotDurationConfirmation, ShotEstimateFailure } from "./ShotEstimate";
+import { ShotEstimateFacts, useShotEstimate, ShotDurationConfirmation, ShotEstimateFailure } from "./ShotEstimate";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { GenerationEstimate, GenerationEstimateRequest, GenerationSubmission } from "@/types";
@@ -39,6 +40,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
   const supportsGrid = !reference && project?.content_mode !== "ad";
   const grids = useEpisodeGrids(supportsGrid);
   const [action, setAction] = useState<BatchAction>(reference ? "video" : "storyboard");
+  const [count, setCount] = useState(1);
   const [redo, setRedo] = useState(false);
   const [gridSelected, setGrid] = useState(false);
   const grid = supportsGrid && gridSelected;
@@ -49,11 +51,11 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
   // 空选不请求：unit_ids 省略即全集，不能作为空选的退化。
   const selection = useMemo<GenerationEstimateRequest | null>(() => {
     if (!picked.length) return null;
-    const base = { scope: "batch", episode_id: episode, unit_ids: picked, force: redo } as const;
+    const base = { scope: "batch", episode_id: episode, unit_ids: picked, force: redo, ...(count > 1 ? { count } : {}) } as const;
     return action === "storyboard"
       ? { ...base, action, ...(grid ? { storyboard_method: "grid" as const } : {}) }
       : { ...base, action };
-  }, [action, episode, grid, picked, redo]);
+  }, [action, count, episode, grid, picked, redo]);
   const { request, state, tiers } = useShotEstimate(selection, chosen);
   const priced = state?.status === "ready" ? state.estimate : null;
   const estimate: GenerationEstimate | null = unsaved.length
@@ -73,7 +75,6 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
     fresh: estimate.targets.filter((row) => row.kind !== "redo").length,
     redone: estimate.targets.filter((row) => row.kind === "redo").length,
     skipped: estimate.skipped.length,
-    calls: estimate.calls?.length ?? estimate.targets.length,
   };
 
   const generate = () => {
@@ -90,7 +91,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
     void submit(batch, (result) => shotReceipt(result, chosen, estimate.skipped, t, (reason) => shotSkipReasonText(reason, action, grid)), ({ title, rows }) => ({
       text: [`${t("studio_episode_number", { episode })} · ${title}`, ...rows.map(({ id, text }) => `${id} · ${text}`)].join("\n"),
       target: { kind: "shot", episode_id: episode, shot_id: unit_ids[0] },
-    }));
+    })).then(ok => { if (ok) setCount(1); });
   };
 
   const handoff = () => {
@@ -110,6 +111,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
     <div data-testid="shot-batch" className="glass-surface relative flex min-h-0 flex-col overflow-hidden rounded-2xl text-sm">
       <div className="space-y-2 overflow-y-auto p-3">
         <div className="flex flex-wrap items-center gap-2">
+          {!shown && <CandidateCount count={count} change={setCount} disabled={busy} />}
           {!reference && <SegmentedControl<BatchAction> className="shot-seg" label={t("shots_batch_action")} value={action} onChange={setAction}
             options={[{ value: "storyboard", label: t("shots_preview_image") }, { value: "video", label: t("shots_preview_video") }]} />}
           <SegmentedControl className="shot-seg" label={t("shots_batch_mode")} value={redo ? "redo" : "missing"} onChange={(v) => setRedo(v === "redo")}
@@ -128,8 +130,8 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
                 : counts && t("shots_batch_counts", {
                     picked: chosen.length, fresh: counts.fresh, redone: counts.redone, skipped: counts.skipped,
                   })}
-              {counts && counts.calls > 0 && action === "storyboard" && grid ? ` · ${t("shots_batch_calls", { count: counts.calls })}` : ""}
             </p>
+            <ShotEstimateFacts state={state} count={count} />
             {splittable.length > 0 && (
               <p data-testid="shot-batch-grid-hint" className="text-xs text-muted-foreground wrap-anywhere">
                 {t("shots_batch_grid_hint", { ids: splittable.join(t("shots_id_separator")) })}
@@ -212,6 +214,7 @@ function handoffText(
   // 只交接可执行的镜头；没有可执行镜头时按钮不可用。
   const lines = [
     t("shots_handoff_intro", { episode: scope.episode, action, mode }),
+    ...(estimate.count_per_target && estimate.count_per_target > 1 ? [t("candidate_count") + " · " + estimate.count_per_target] : []),
     t("shots_handoff_ready", { ids: estimate.targets.map((row) => row.unit_id).join(t("shots_id_separator")) }),
   ];
   if (estimate.skipped.length) {

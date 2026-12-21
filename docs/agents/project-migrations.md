@@ -12,7 +12,7 @@
 
 ## 扩展 1.0 的单跳迁移
 
-[唯一的 v22 → v23 迁移](../../lib/project/project_migrations/v22_to_v23.py)按提示词、本集原文、广告、宫格、剪辑时间线的顺序执行，最后清理规划。各领域在对应的 `prepare_*` 中读取 `upgrade.original` 和 `upgrade.root` 下的 v22 原件，返回无参数的写入函数。所有领域取证完毕后才执行写入函数。没有需要转换的内容时返回 `None`。
+[唯一的 v22 → v23 迁移](../../lib/project/project_migrations/v22_to_v23.py)按提示词、本集原文、广告、宫格、剪辑时间线、BGM 登记的顺序执行，最后清理规划。各领域在对应的 `prepare_*` 中读取 `upgrade.original` 和 `upgrade.root` 下的 v22 原件，返回无参数的写入函数。所有领域取证完毕后才执行写入函数。没有需要转换的内容时返回 `None`。
 
 写入函数修改 `upgrade.project`，将调整和跳过条目分别追加到 `upgrade.adjusted` 和 `upgrade.skipped`。领域文件用 `atomic_write_json` 或 `atomic_write_bytes` 写入，移动或删除前用 `track_write` 登记涉及的路径。runner 在项目写入日志保护下合并报告并提交版本。不要在领域代码里改写 `project.json`、提交报告或增加注册项。新增样本见[单跳升级样本](../../tests/fixtures/released_archives/README.md#单跳升级样本)。
 

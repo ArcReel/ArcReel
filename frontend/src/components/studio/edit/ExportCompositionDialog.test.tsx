@@ -177,6 +177,12 @@ describe("ExportCompositionDialog", () => {
     expect(submit).toHaveBeenCalledWith("demo", "tl-1", { revision: 1, narration: "without_narration", subtitles: "no_subtitles" });
   });
 
+  it("素材缺失在不带旁白时也会阻断成片", async () => {
+    vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
+    renderDialog({ issues: [{ code: "material_missing", severity: "blocking", applies_to: "all", unit_id: null }] });
+    expect(await screen.findByRole("button", { name: "渲染成片" })).toBeDisabled();
+  });
+
   it("TTS 配音项目默认带旁白，缺旁白配音只阻断带旁白版本", async () => {
     vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
     vi.spyOn(API, "getJianyingDraftStatus").mockResolvedValue(draft());
@@ -207,7 +213,7 @@ describe("ExportCompositionDialog", () => {
 describe("Studio 导出", () => {
   const info = { id: "tl-1", name: "初剪", episode: 1 };
   const readout: EditTimelineReadout = {
-    timeline: info, revision: 1, latest_revision: 1, duration: 0, clips: [], bgm: [], issues: [],
+    timeline: info, schema_version: 3, revision: 1, latest_revision: 1, duration: 0, clips: [], audio_clips: [], issues: [],
   };
   const location = { project: "demo", episode: 1, stage: "edit", selection: { kind: "timeline", timeline_id: info.id } };
   const open = async () => {

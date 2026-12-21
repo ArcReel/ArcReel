@@ -274,7 +274,7 @@ it.each(["替未来寄信的快递员", ""])("灵感「%s」建第 1 集并只�
   expect(episode).toHaveBeenCalledWith("idea", { if_empty: true });
   expect(send).not.toHaveBeenCalled();
   expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.text).toContain(idea || "送信人");
-  expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.reference).toEqual({ kind: "episode", episode_id: 1 });
+  expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.references).toEqual([]);
   expect(router.history.at(-1)).toBe("/app/studio/idea/episodes/1/script?session=new");
 });
 

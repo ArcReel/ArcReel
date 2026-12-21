@@ -7,14 +7,14 @@
 ## 目标选择语义
 
 - **省略 ID 参数**：只补缺失（复用已有 `current` 与 `stale` 产物）。不要传空数组 `[]`。
-- **显式传非空 ID 列表**：点名处理指定目标；视频生成需另传 `force: true` 才重做已有视频，`submit_video_generation` 的 `episode` 范围仅补缺失。
+- **显式传非空 ID 列表**：点名处理指定目标；重画设定图、分镜图或重做视频时，向 `submit_generation` 传 `unit_ids` 和 `force: true`。
 - **产物时效**：`stale` 表示生成依据已变更，但已有产物仍可正常预览、剪辑与导出，默认复用，仅在作者要求时点名重做。`blocked` 表示依赖不足或状态不可读，不得当作缺失重发。
 
 ## 逐 ID 分账与问题路由
 
 - `requested` 拆分为互斥的 `succeeded`、`failed`、`blocked`；复用已有产物的目标归入 `skipped`。
 - 批量入队中途中断时，已建任务不会被撤销。切勿重跑整批，应按每项 `problem.code` 与 `problem.action` 分别处理：
-  - `retry`：仅对该批目标补发（视频使用 `scope: "selected"` 与 `force: false`）。
+  - `retry`：仅对该批目标补发（视频使用 `unit_ids` 与 `force: false`）。
   - `retry_artifact_download`：调用 `mcp__arcreel__retry_task_download` 接续取件，严禁重发付费生成。
   - `wait_for_task`：等待既有在途任务结束。
   - `fix_input` / `generate_dependency` / `replan_unit` / `configure_provider` / `confirm_request_duration`：先按原因补齐输入、依赖或确认档位后再提交。

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 
+import httpx2
 from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -74,12 +75,10 @@ from lib.agent.session_config import (
 from lib.backends.connectivity import safe_error_summary
 from lib.backends.http_status_errors import TextWaitTimeout
 from lib.config.repository import SystemSettingRepository
-from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.db import async_session_factory, get_async_session
 from lib.db.base import dt_to_iso
 from lib.db.models.agent import Agent
 from lib.db.repositories.agent_repo import AgentRepository
-from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import BadRequestError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
@@ -88,8 +87,6 @@ from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_setting
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     AgentEngineDriver,
-    ApprovalRequest,
-    ApprovalResolution,
     DriverRegistry,
     EngineAuthProbe,
     EngineCapabilities,
@@ -173,6 +170,7 @@ class AgentModelOptionResponse(BaseModel):
     default_wire_protocol: WireProtocol
     default_engine_kind: str
     engine_options: list[AgentEngineRouteOptionResponse]
+    allowed_reasoning_efforts: list[ReasoningEffort]
 
 
 class AgentProviderGroupResponse(BaseModel):
@@ -272,6 +270,13 @@ async def get_agent_model_options(
                     AgentModelOptionResponse(
                         model_id=model.model_id,
                         display_name=model.display_name,
+                        allowed_reasoning_efforts=list(
+                            evaluate_agent_model_capability(
+                                provider_id=group.provider_id,
+                                model=model.model_id,
+                                entry_binding=model.entry_binding,
+                            ).allowed_reasoning_efforts
+                        ),
                         default_wire_protocol=model.default_wire_protocol,
                         default_engine_kind=model.default_engine_kind,
                         engine_options=[
@@ -956,7 +961,7 @@ async def set_default_agent(
 
 class StartOAuthLoginRequest(BaseModel):
     engine_kind: str = "claude_code"
-    mode: Literal["browser", "remote_callback"] = "browser"
+    mode: Literal["browser", "remote_callback"] = "remote_callback"
     cli_path: str | None = None
     cli_args: list[str] | None = None
     state_dir: str | None = None
@@ -998,7 +1003,8 @@ async def start_oauth_login(
         driver = registry.require(body.engine_kind)
         with _cli_path_errors_as_422(_t):
             return await driver.start_oauth_login(
-                mode=body.mode,
+                # The web client owns navigation even on loopback (Docker can also look local).
+                mode="remote_callback",
                 cli_path=validated_cli_path or cli_paths.get(body.engine_kind),
                 state_dir=state_dir,
             )
@@ -1006,7 +1012,7 @@ async def start_oauth_login(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/oauth/login/{login_id}", response_model=OAuthLoginStart)
+@router.get("/oauth/login/{login_id}", response_model=OAuthLoginStart, dependencies=[Depends(reject_embedded_agent)])
 async def poll_oauth_login(
     registry: RegistryDep,
     login_id: str,
@@ -1015,8 +1021,8 @@ async def poll_oauth_login(
     try:
         driver = registry.require(engine_kind)
         return await driver.poll_oauth_login(login_id)
-    except EngineError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (KeyError, EngineError) as exc:
+        raise NotFoundError("agent_login_expired") from exc
 
 
 @router.post(
@@ -1034,8 +1040,10 @@ async def complete_oauth_callback(
             callback_url=body.callback_url,
             code=body.code,
         )
-    except EngineError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise NotFoundError("agent_login_expired") from exc
+    except (EngineError, ValueError, httpx2.HTTPError, OSError) as exc:
+        raise UnprocessableError("agent_callback_invalid") from exc
 
 
 class ConnectionLimitsEntry(BaseModel):
@@ -1150,17 +1158,6 @@ class UpdateAgentSessionDefaultsRequest(BaseModel):
     permission_mode: str | None = Field(default=None, max_length=32)
 
 
-class AgentModelCapabilitiesResponse(BaseModel):
-    agent_id: int | None = None
-    provider_id: str | None = None
-    model: str | None = None
-    effective_model: str | None = None
-    entry_display_name: str | None = None
-    reasoning_efforts_known: bool
-    allowed_reasoning_efforts: list[ReasoningEffort]
-    hide_reasoning_effort: bool
-
-
 @router.get("/session-defaults", response_model=AgentSessionDefaultsResponse)
 async def get_agent_session_defaults(
     registry: RegistryDep,
@@ -1268,45 +1265,6 @@ async def update_agent_session_defaults(
     )
 
 
-@router.get("/model-capabilities", response_model=AgentModelCapabilitiesResponse)
-async def get_agent_model_capabilities(
-    _t: Translator,
-    agent_id: int | None = None,
-    model: str | None = None,
-    session: AsyncSession = Depends(get_async_session),
-) -> AgentModelCapabilitiesResponse:
-    provider_id: str | None = None
-    entry_binding: str | None = None
-    effective_model = (model or "").strip() or None
-    if agent_id is not None:
-        conn = await AgentRepository(session).get(agent_id)
-        if conn is None:
-            raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-        effective_model = effective_model or conn.model
-        provider_id = conn.provider_id
-    if provider_id and is_custom_provider(provider_id) and effective_model:
-        row = await CustomProviderRepository(session).get_model_by_ids(
-            parse_provider_id(provider_id), effective_model, media_type="text"
-        )
-        entry_binding = row.entry_binding if row is not None else None
-
-    cap = evaluate_agent_model_capability(
-        provider_id=provider_id,
-        model=effective_model,
-        entry_binding=entry_binding,
-    )
-    return AgentModelCapabilitiesResponse(
-        agent_id=agent_id,
-        provider_id=provider_id,
-        model=effective_model,
-        effective_model=cap.effective_model,
-        entry_display_name=cap.entry_display_name,
-        reasoning_efforts_known=cap.reasoning_efforts_known,
-        allowed_reasoning_efforts=list(cap.allowed_reasoning_efforts),
-        hide_reasoning_effort=cap.hide_reasoning_effort,
-    )
-
-
 class ProbeResultModel(BaseModel):
     success: bool
     status_code: int | None
@@ -1383,14 +1341,6 @@ async def _resolve_probe(session: AsyncSession, registry: DriverRegistry, conn: 
     return _ProbeTarget(conn, source, driver, path)
 
 
-async def _deny_probe_approval(_: ApprovalRequest) -> ApprovalResolution:
-    return ApprovalResolution(decision="deny")
-
-
-async def _decline_probe_question(_: dict) -> dict[str, str]:
-    return {}
-
-
 class _MessageProbe:
     def __init__(self) -> None:
         self.queue = asyncio.Queue[_ProbeEvent | None]()
@@ -1435,7 +1385,7 @@ class _MessageProbe:
                     project_cwd=Path(tmp.name),
                     data_root=(await asyncio.to_thread(DataRootLayout.current)).root,
                     user_id=conn.user_id,
-                    role="review",
+                    role="probe",
                     permission_mode="approval-required",
                     max_turns=1,
                     connection=source.connection,
@@ -1446,11 +1396,8 @@ class _MessageProbe:
                     verified_account_ref=account,
                     pricing=source.pricing,
                     env_overrides=build_process_env_overrides(
-                        api_binding=source.api_binding, model=model, role="review"
+                        api_binding=source.api_binding, model=model, role="probe"
                     ),
-                    allow_review_tools=False,
-                    on_approval=_deny_probe_approval,
-                    on_question=_decline_probe_question,
                 )
                 handle = await target.driver.open_session(spec)
                 await handle.start()

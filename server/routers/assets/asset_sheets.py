@@ -3,7 +3,7 @@
 - 状态：每张资产图（含衍生）按产物清单判定的现状与是否缺描述，供卡片状态、画廊筛选与批量按钮计数；
   清单读不出时各图报告 blocked。
 - 批量生成：画廊各类型页（类型范围）与集层下一步（集范围）共用一个服务命令
-  （:mod:`server.services.admission.asset_sheet_batch`），与 Agent 的 ``generate_assets`` 同一份规划。
+  （:mod:`server.services.admission.asset_sheet_batch`），与 Agent 的 ``submit_generation`` 同一份规划。
   预览只规划不建任务，供确认框列名单、跳过项与预估费用；提交不等待结果，返回成员任务供界面跟踪整批终态。
 - 重生影响：单张重生一张过期资产图前，列出会随之过期的分镜图、视频与衍生资产图数量。
 """

@@ -36,9 +36,9 @@ const NARRATION: AudioPlacement = {
 };
 
 const BGM: AudioPlacement = {
-  id: "bgm-b1",
-  kind: "bgm",
-  sourceId: "bgm-0001",
+  id: "audio-b1",
+  kind: "audio",
+  sourceId: "audio-0001",
   start: 2,
   end: 12,
   sourceIn: 10,
@@ -231,7 +231,7 @@ describe("preview player", () => {
     };
   }
 
-  function renderPreview(narrations: ReturnType<typeof voice>[], clips: EditTimelinePreviewMedia["schedule"]["clips"] = []) {
+  function renderPreview(narrations: ReturnType<typeof voice>[], clips: EditTimelinePreviewMedia["schedule"]["clips"] = [], audio_clips: EditTimelinePreviewMedia["schedule"]["audio_clips"] = []) {
     const { play, pause } = stubMediaElementPlayback();
     const playing = new WeakSet<HTMLMediaElement>();
     play.mockImplementation(async function (this: HTMLMediaElement) { playing.add(this); });
@@ -243,7 +243,7 @@ describe("preview player", () => {
     const url = (item: AudioPlacement) => item.sourceId;
     const media: EditTimelinePreviewMedia = {
       timeline_id: "tl-00000001", revision: 1, narration: "with_narration",
-      schedule: { duration_us: 120e6, clips, narrations, subtitles: [], bgm: [] },
+      schedule: { duration_us: 120e6, clips, narrations, subtitles: [], audio_clips },
     };
     const videoUrl = (clip: typeof clips[number]) => clip.video_path;
     const props = (view: EditTimelinePreviewMedia) => ({ view, placements: audioPlacements(view) });
@@ -367,6 +367,28 @@ describe("preview player", () => {
     expect(result.current.flash).toBeNull();
     seek(4);
     expect(result.current.flash).toEqual({ white: true, opacity: 1 });
+    unmount();
+  });
+
+  it("mixes four roles sharing a file and stops only the short effect at its out point", () => {
+    vi.useFakeTimers();
+    const { result, elements, seek, unmount } = renderPreview([], [{
+      clip_id: "c1", unit_id: null, material_id: "picture", video_path: "photo.png", video_version: null,
+      content_version_id: "v1", is_image: true, media_duration_us: 0, missing_us: 0, start_us: 0, source_in_us: 0,
+      source_duration_us: 3e6, volume: 0, hold_us: 0, transition_to_next: null, fade_in_us: 0, fade_out_us: 0,
+    }], (["music", "sfx", "ambience", "voiceover"] as const).map((role, i) => ({
+      clip_id: "a" + (i + 1), material_id: "tone", audio_path: "tone.wav", role, start_us: 0,
+      duration_us: i === 1 ? 200000 : 3e6, volume: i ? 1 : 0.25, source_in_us: i * 1e6, fade_in_us: 0, fade_out_us: 0,
+    })));
+    result.current.attachStage(document.createElement("div"));
+    act(() => result.current.play());
+    seek(0.1);
+    expect(elements.filter(el => !el.paused)).toHaveLength(4);
+    expect(elements.map(el => el.currentTime)).toEqual([0.1, 1.1, 2.1, 3.1]);
+    seek(0.2);
+    expect(elements.filter(el => !el.paused)).toHaveLength(3);
+    expect(elements[1].muted).toBe(true);
+    expect(result.current.active?.isImage).toBe(true);
     unmount();
   });
 

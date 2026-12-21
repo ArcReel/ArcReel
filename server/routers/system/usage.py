@@ -64,7 +64,8 @@ class UsageRecord(BaseModel):
     """一次供应商调用在列表里的投影。``user_id`` 不出现。"""
 
     id: int
-    project_name: str
+    project_name: str | None
+    scope_kind: str = "project"
     project_title: str | None = None
     purpose: str | None = None
     task_id: str | None = None
@@ -123,7 +124,8 @@ class UsageRecordPage(BaseModel):
 @router.get("/usage/records", response_model=UsageRecordPage)
 async def list_usage_records(
     _t: Translator,
-    project_name: str | None = Query(None, description="项目名称；端点试跑记录用空串"),
+    project_name: str | None = None,
+    scope_kind: Literal["global", "project", "endpoint_trial"] | None = None,
     provider: str | None = Query(None, description="供应商 id，逗号分隔多选"),
     model: str | None = Query(None, description="模型，逗号分隔多选"),
     media_type: str | None = Query(None, description="媒体类型 (image/video/text/audio)，逗号分隔多选"),
@@ -144,6 +146,7 @@ async def list_usage_records(
         page = await UsageRepository(session).list_records(
             filters=UsageFilters(
                 project_name=project_name,
+                scope_kind=scope_kind,
                 providers=multi(provider),
                 models=multi(model),
                 media_types=multi(media_type),
@@ -167,7 +170,7 @@ def _with_segment_refs(items: list[dict[str, Any]], translate: Callable[..., str
 
 
 def _present_records(items: list[dict[str, Any]], translate: Callable[..., str] = _) -> list[dict[str, Any]]:
-    titles = project_titles(get_project_manager(), (item["project_name"] for item in items))
+    titles = project_titles(get_project_manager(), (item["project_name"] for item in items if item["project_name"]))
     return [
         {**item, "project_title": titles.get(item["project_name"])} for item in _with_segment_refs(items, translate)
     ]
@@ -331,7 +334,8 @@ class UsageDailyBucket(BaseModel):
 
 
 class UsageProjectRow(UsageStats):
-    project_name: str
+    project_name: str | None
+    scope_kind: str
 
 
 class UsageProviderRow(UsageStats):
@@ -444,7 +448,8 @@ class UsageSummaryResponse(BaseModel):
 async def get_usage_summary(
     locale: Locale,
     tz: str = Query("UTC", description="IANA 时区名，按此切天"),
-    project_name: str | None = Query(None, description="项目名称（空串筛选端点试跑）"),
+    project_name: str | None = None,
+    scope_kind: Literal["global", "project", "endpoint_trial"] | None = None,
     provider: str | None = Query(None, description="按供应商筛选"),
     model: str | None = Query(None, description="按模型筛选"),
     media_type: CallType | None = Query(None, description="媒体类型 (image/video/text/audio)"),
@@ -470,6 +475,7 @@ async def get_usage_summary(
     until_utc = utc_instant(until)
     filters = UsageFilters(
         project_name=project_name,
+        scope_kind=scope_kind,
         providers=(provider,) if provider else (),
         models=(model,) if model else (),
         media_types=(media_type,) if media_type else (),

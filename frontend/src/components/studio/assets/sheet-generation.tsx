@@ -22,14 +22,14 @@ export interface SheetSelection {
   selectLook: (name: string | null, ifSelected?: string) => void;
 }
 
-export function sheetPrice(rows: GenerationTarget[]) {
+export function sheetPrice(rows: GenerationTarget[], count = 1) {
   const totals = new Map<string, number>();
   let unknown = 0;
   for (const row of rows) {
     if (row.billing_mode === "subscription") continue;
-    if (!row.estimated_cost) unknown++;
+    if (!row.estimated_cost) unknown += count;
     for (const [currency, amount] of Object.entries(row.estimated_cost ?? {})) {
-      totals.set(currency, (totals.get(currency) ?? 0) + amount);
+      totals.set(currency, (totals.get(currency) ?? 0) + amount * count);
     }
   }
   const cost = Array.from(totals, ([currency, amount]) =>
@@ -49,15 +49,20 @@ export function receiptText(member: GenerationMember) {
   return memberReceiptText(member, sheetReason);
 }
 
-export function useSheetGeneration(project: string, id: string, force: boolean, enabled: boolean) {
-  const request = useMemo<GenerationEstimateRequest>(
-    () => ({ action: "asset", scope: "single", unit_ids: [id], force }), [id, force],
-  );
-  const quote = useGenerationEstimate(enabled ? request : null);
-  return sheetGeneration(project, id, force, quote);
+export function summarizeReceipts(members: readonly GenerationMember[]) {
+  const unique = [...new Set(members.map(receiptText))];
+  return unique.join(" · ");
 }
 
-export function sheetGeneration(project: string, id: string, force: boolean, quote: EstimateState | null) {
+export function useSheetGeneration(project: string, id: string, force: boolean, enabled: boolean, count = 1, reset?: () => void) {
+  const request = useMemo<GenerationEstimateRequest>(
+    () => ({ action: "asset", scope: "single", unit_ids: [id], force, ...(count > 1 ? { count } : {}) }), [id, force, count],
+  );
+  const quote = useGenerationEstimate(enabled ? request : null);
+  return sheetGeneration(project, id, force, quote, count, reset);
+}
+
+export function sheetGeneration(project: string, id: string, force: boolean, quote: EstimateState | null, count = 1, reset?: () => void) {
   const estimate = quote?.status === "ready" ? quote.estimate : null;
   const skipped = estimate?.skipped.find(row => row.unit_id === id);
   const target = estimate?.targets.find(row => row.unit_id === id);
@@ -66,15 +71,16 @@ export function sheetGeneration(project: string, id: string, force: boolean, quo
   const price = loading
     ? i18n.t("dashboard:agent_approval_estimate_loading")
     : target
-      ? sheetPrice([target])
+      ? sheetPrice([target], count)
       : i18n.t("dashboard:agent_approval_estimate_unknown");
   const generate = async () => {
     const { pushToast } = useAppStore.getState();
     try {
-      const { generation_batch: batch } = await enqueueGeneration(project, { action: "asset", scope: "single", unit_ids: [id], force });
-      const member = batch.members[0];
-      const submitted = member?.receipt === "submitted" && member.task_id;
-      pushToast(member ? receiptText(member) : sheetReason("reuse"), submitted ? "success" : "info");
+      const { generation_batch: batch } = await enqueueGeneration(project, { action: "asset", scope: "single", unit_ids: [id], force, ...(count > 1 ? { count } : {}) });
+      const submitted = batch.members.some(m => m.receipt === "submitted" && m.task_id);
+      if (submitted) reset?.();
+      const text = batch.members.length ? summarizeReceipts(batch.members) : sheetReason("reuse");
+      pushToast(text, submitted ? "success" : "info");
     } catch (error) {
       pushToast(errMsg(error), "error");
     }

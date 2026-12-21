@@ -63,7 +63,8 @@ def take_edit_timeline(project_dir: Path, staged: Path, obj: Mapping[str, Any]) 
         (
             found
             for path in sorted(staged.glob(f"{EDIT_TIMELINES_DIRNAME}/episode_*/{timeline_id}.json"))
-            if (found := read_timeline_document(staged, _episode_of(path), timeline_id)) is not None
+            if (found := read_timeline_document(staged, _episode_of(path), timeline_id, material_root=project_dir))
+            is not None
         ),
         None,
     )

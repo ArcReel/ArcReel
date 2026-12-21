@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Expand, Grid2X2 } from "lucide-react";
+import { Expand, FileText, Grid2X2 } from "lucide-react";
 import { API } from "@/api";
 import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
 import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
@@ -42,11 +42,21 @@ export function ShotsStage() {
   const ready = read.status === "ready";
   const [instantGrid, setInstantGrid] = useState(false);
   const covered = view.grid || view.viewing;
+  const visible = useMemo(() => read.shots.filter(shot => matchesShot(shot, view)), [read.shots, view]);
+  const selectedId = location.selection?.kind === "shot" ? location.selection.shot_id : null;
+  const selectedExists = selectedId !== null && read.shots.some(shot => shot.id === selectedId);
+  const index = visible.findIndex(shot => shot.id === selectedId);
+  const first = visible[0]?.id ?? read.shots[0]?.id;
+  useLayoutEffect(() => {
+    if (ready && first && !selectedExists) {
+      go({ ...location, selection: { kind: "shot", shot_id: first } }, { replace: true });
+    }
+  }, [ready, first, selectedExists, go, location]);
 
   // 只在收到新的审片定位时让出舞台。开关会话和刷新脚本都不应打断后续操作。
   useLayoutEffect(() => {
     pendingStart.current = start ?? null;
-    if (target) updateView({ grid: false, viewing: false, compareVersions: false });
+    if (target) updateView({ grid: false, viewing: false, compareVersions: false, candidateGroup: undefined });
   }, [appLinkId, target, start, updateView]);
 
   useLayoutEffect(() => {
@@ -79,8 +89,6 @@ export function ShotsStage() {
         || view.viewing || !read.shots.length) return;
       if (event.target instanceof Element && event.target.closest("[role=dialog],[role=alertdialog],[role=listbox],[role=menu],[aria-expanded=true],[aria-roledescription]")) return;
       if (document.querySelector('[data-slot="popover-content"], [role="alertdialog"], [role="menu"]')) return;
-      const visible = read.shots.filter((shot) => matchesShot(shot, view));
-      const index = visible.findIndex((shot) => location.selection?.kind === "shot" && shot.id === location.selection.shot_id);
       const shot = visible[index];
       if (event.key === "Escape" && view.grid) {
         event.preventDefault();
@@ -106,15 +114,52 @@ export function ShotsStage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [read.shots, go, location, updateView, view]);
+  }, [visible, index, read.shots.length, go, location, updateView, view]);
 
   const [viewerMounted, setViewerMounted] = useState(view.viewing);
   if (view.viewing && !viewerMounted) setViewerMounted(true);
 
+  const { t } = useTranslation("dashboard");
   if (!ready || !read.shots.length) {
     const status = <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />;
     if (read.status === "loading") return <ShotsStageSkeleton status={status} />;
-    return <>{status}<StudioFailureCanvas scriptOnly /></>;
+    if (read.status === "missing") {
+      return (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-8">
+          <div className="surface-raised flex w-full max-w-sm flex-col items-center gap-4 rounded-2xl p-7 text-center ring-1 ring-border/60">
+            <span
+              aria-hidden
+              className="grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/15"
+            >
+              <FileText className="size-5" />
+            </span>
+            <div className="space-y-1.5">
+              {location.episode !== null && (
+                <p className="text-xs font-medium text-muted-foreground">
+                  {t("studio_episode_number", { episode: location.episode })}
+                </p>
+              )}
+              <h3 className="text-base font-semibold tracking-tight text-foreground">
+                {t("studio_script_missing")}
+              </h3>
+              <p className="text-xs leading-relaxed text-muted-foreground text-pretty">
+                {t("shots_missing_script_hint")}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              className="rounded-full px-4"
+              onClick={() => go({ ...location, stage: "script", selection: null })}
+            >
+              {t("pending_write_script")}
+            </Button>
+          </div>
+        </div>
+      );
+    }
+    return <div className="flex min-h-0 flex-col gap-3 p-5">
+      {read.status === "error" ? status : <StudioFailureCanvas scriptOnly fallback={status} />}
+    </div>;
   }
   return <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
     <div inert={view.grid} className="contents">
@@ -124,7 +169,7 @@ export function ShotsStage() {
     <ShotGrid read={read} open={view.grid} instant={instantGrid} />
     {viewerMounted && (
       <Suspense fallback={null}>
-        <ShotViewer open={view.viewing} read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false })} onClosed={() => updateView({ viewerMode: undefined, compareVersions: false })} />
+        <ShotViewer open={view.viewing} read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false })} onClosed={() => updateView({ viewerMode: undefined, compareVersions: false, candidateGroup: undefined })} />
       </Suspense>
     )}
   </div>;
@@ -228,7 +273,7 @@ function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: Ep
     <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2">
       <div className="mr-auto flex min-w-0 flex-1 items-center gap-2 text-sm">
         <b className="rounded-lg bg-muted px-2 py-1 font-mono text-xs">{shot?.id}</b>
-        <span className="truncate">{shot?.row.note || shot?.excerpt}</span>
+        <span className="truncate">{shot?.row.note || (read.kind === "segments" && shot?.excerpt.slice(0, 80))}</span>
       </div>
       {!reference && <SegmentedControl className="shot-seg" label={t("shots_preview_media")} value={preview}
         onChange={(mode) => {
@@ -246,7 +291,7 @@ function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: Ep
         <Expand />{t("shots_view_short")}
       </Button>
       {shot && <ShotVersionPopover key={resource + shot.id} resource={resource} id={shot.id} history={history} disabled={disabled}
-        compare={() => updateView({ viewing: true, viewerMode: video ? "video" : "image", compareVersions: true })} />}
+        compare={candidateGroup => updateView({ candidateGroup, viewing: true, viewerMode: video ? "video" : "image", compareVersions: true })} />}
     </div>
   </>;
 }

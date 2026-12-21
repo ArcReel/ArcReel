@@ -104,6 +104,8 @@ class RestoreResourceVersionRequest(BaseModel):
 
 
 class ResourceVersionEntry(BaseModel):
+    candidate_group_id: str | None = None
+    candidate_index: int | None = None
     version: int
     file: str | None = None
     prompt: str | None = None
@@ -174,6 +176,8 @@ def _read_version_entries(
         entries.append(
             ResourceVersionEntry(
                 version=ver,
+                candidate_group_id=record.get("candidate_group_id"),
+                candidate_index=record.get("candidate_index"),
                 file=record.get("file") if isinstance(record.get("file"), str) else None,
                 prompt=record.get("prompt") if isinstance(record.get("prompt"), str) else None,
                 source=record.get("source") if isinstance(record.get("source"), str) else None,

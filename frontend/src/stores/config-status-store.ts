@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { create } from "zustand";
 import { API } from "@/api";
+import type { CustomProviderInfo, ProviderInfo } from "@/types";
 import type { SettingsSection } from "@/app-routes";
 import { fallbackOnNonAbort, reportNonAbortError } from "@/utils/async";
 import { useEndpointCatalogStore } from "./endpoint-catalog-store";
@@ -13,7 +14,12 @@ export interface ConfigIssue {
   description?: string;
 }
 
-async function getConfigStatus(): Promise<{
+interface ProviderSnapshot {
+  providers: ProviderInfo[];
+  customProviders: CustomProviderInfo[];
+}
+
+async function getConfigStatus(catalog?: ProviderSnapshot): Promise<{
   issues: ConfigIssue[];
   availableMediaTypes: string[];
   isEmbeddedAgentConfigured: boolean;
@@ -21,8 +27,8 @@ async function getConfigStatus(): Promise<{
   const issues: ConfigIssue[] = [];
 
   const [{ providers }, { providers: customProviders }, configRes, autoBackends] = await Promise.all([
-    API.getProviders(),
-    API.listCustomProviders(),
+    catalog ?? API.getProviders(),
+    catalog ? { providers: catalog.customProviders } : API.listCustomProviders(),
     API.getSystemConfig(),
     API.getAutoBackends().catch(fallbackOnNonAbort("config-status:auto-backends", null)),
   ]);
@@ -117,17 +123,17 @@ interface ConfigStatusState {
   pendingRefresh: boolean;
   hasMediaType: (type: string) => boolean;
   fetch: () => Promise<void>;
-  refresh: () => Promise<void>;
+  refresh: (catalog?: ProviderSnapshot) => Promise<void>;
 }
 
 export const useConfigStatusStore = create<ConfigStatusState>((set, get) => {
   let inflight: Promise<void> | null = null;
 
-  const run = async (): Promise<void> => {
+  const run = async (catalog?: ProviderSnapshot): Promise<void> => {
     for (;;) {
       set({ loading: true, pendingRefresh: false });
       try {
-        const { issues, availableMediaTypes, isEmbeddedAgentConfigured } = await getConfigStatus();
+        const { issues, availableMediaTypes, isEmbeddedAgentConfigured } = await getConfigStatus(catalog);
         set({
           issues,
           availableMediaTypes,
@@ -139,6 +145,8 @@ export const useConfigStatusStore = create<ConfigStatusState>((set, get) => {
         reportNonAbortError("config-status:refresh", err);
         set({ initialized: false, availableMediaTypes: [], isEmbeddedAgentConfigured: false });
       }
+      // A queued refresh may follow a new write. Only reuse the snapshot for this pass.
+      catalog = undefined;
       if (!get().pendingRefresh) {
         set({ loading: false });
         break;
@@ -162,12 +170,12 @@ export const useConfigStatusStore = create<ConfigStatusState>((set, get) => {
       await (inflight ?? get().refresh());
     },
 
-    refresh: () => {
+    refresh: (catalog) => {
       if (inflight) {
         set({ pendingRefresh: true });
         return inflight;
       }
-      inflight = run().finally(() => {
+      inflight = run(catalog).finally(() => {
         inflight = null;
       });
       return inflight;

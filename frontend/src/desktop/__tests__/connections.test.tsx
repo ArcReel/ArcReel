@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { API } from "@/api";
 import { AccountRow } from "@/components/studio/shared/AccountRow";
+import { AboutSettingsView } from "@/components/studio/system-settings/AboutSettingsView";
 import { GeneralSettingsView, StorageSettingsView } from "@/components/studio/system-settings/GeneralSettingsView";
 import { ExternalAgentSection } from "@/components/studio/system-settings/agent-access/ExternalAgentSection";
 import { createRemoteCapabilities, probeErrors } from "../../../../desktop/src/shared/desktop-bridge";
@@ -19,6 +20,12 @@ function remote() {
   vi.stubGlobal("arcreelDesktop", {
     bridgeVersion: 1, mode: "remote", capabilities: createRemoteCapabilities(),
     target: { ...current, loopbackUrl: "http://127.0.0.1:12410" }, connections,
+    app: {
+      getVersions: async () => ({ releaseVersion: "1.0", engineVersion: "0.40" }),
+      getUpdateState: async () => ({ status: "idle" }),
+      onUpdateState: () => vi.fn(),
+      restartToUpdate: async () => ({ blockedByActiveTasks: false }),
+    },
   });
   return connections;
 }
@@ -81,8 +88,32 @@ it("probes, connects and removes workspaces without exposing local power control
 it("uses web diagnostics and the page origin for remote MCP", async () => {
   remote();
   vi.spyOn(API, "listApiKeys").mockResolvedValue([]);
-  render(<><StorageSettingsView section="diagnostics" /><ExternalAgentSection focusTokens={false} /></>);
+  render(<><StorageSettingsView section="media-storage" /><AboutSettingsView /><ExternalAgentSection focusTokens={false} /></>);
   expect(screen.queryByText(/本地数据目录|打开日志目录|导出合并诊断包/)).not.toBeInTheDocument();
   await userEvent.click(screen.getByText("手动配置"));
   expect(screen.getByText(window.location.origin + "/mcp")).toBeVisible();
+});
+
+it("shows local diagnostics controls inside AboutSettingsView in local mode", async () => {
+  const openLogsDir = vi.fn(async () => {});
+  const exportBundle = vi.fn(async () => ({ savedPath: "/tmp/arcreel-diag.zip" }));
+  vi.stubGlobal("arcreelDesktop", {
+    bridgeVersion: 1, os: "darwin", mode: "local",
+    capabilities: { appUpdater: true, localDiagnostics: true, revealFile: true },
+    app: {
+      getVersions: async () => ({ releaseVersion: "1.0", engineVersion: "0.40" }),
+      getUpdateState: async () => ({ status: "idle" }),
+      onUpdateState: () => vi.fn(),
+      restartToUpdate: async () => ({ blockedByActiveTasks: false }),
+    },
+    diagnostics: { openLogsDir, exportBundle },
+    fs: { revealInFileManager: vi.fn(async () => true) },
+  });
+  const user = userEvent.setup();
+  render(<AboutSettingsView />);
+  await user.click(screen.getByRole("button", { name: "打开日志目录" }));
+  expect(openLogsDir).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole("button", { name: "导出合并诊断包" }));
+  expect(exportBundle).toHaveBeenCalledOnce();
+  expect(await screen.findByRole("button", { name: "在访达中显示" })).toBeVisible();
 });

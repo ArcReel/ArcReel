@@ -541,7 +541,8 @@ class TrialRunManager:
                 else None
             )
             async with self._ledger.record(
-                project_name="",
+                project_name=None,
+                scope_kind="endpoint_trial",
                 call_type=CALL_TYPE_VIDEO if is_video else CALL_TYPE_IMAGE,
                 model=target.model,
                 provider=target.provider,

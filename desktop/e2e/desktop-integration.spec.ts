@@ -156,11 +156,12 @@ test("React chrome, native theme, storage, agent, updates and draft installation
       .toBe("dark");
     await go("/app/studio");
     await snapshot("phase3-dark");
-    await go("/app/settings?section=diagnostics");
+    await go("/app/settings?section=storage");
     await expect(page.getByText(data)).toBeVisible();
     await expect(page.getByText(/可用空间 .* GiB/)).toBeVisible();
-    await expect(page.getByText("打开日志目录")).toBeVisible();
     await snapshot("phase3-settings-storage");
+    await go("/app/settings?section=diagnostics");
+    await expect(page.getByText("打开日志目录")).toBeVisible();
     const saved = join(root, "logs.zip");
     await app.evaluate(({ dialog }, filePath) => {
       Object.assign(dialog, {

@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 import textwrap
+import threading
 from pathlib import Path
 from typing import Any, Literal
 
@@ -95,7 +96,7 @@ def _write_acp_stub(path: Path) -> Path:
                     "loadSession": mode != "no_resume",
                     "mcpCapabilities": {"http": mode not in {"stdio_only"}},
                     "sessionCapabilities": {"load": {}, "resume": {}, "fork": {}} if mode != "no_resume" else {},
-                    "_meta": {"antigravity": {"tier": True, "systemPrompt": {"append": True}}},
+                    "_meta": {"antigravity": {"tier": True, "systemPrompt": {"append": mode != "deferred"}}},
                 }
                 if mode == "no_approval":
                     caps["permissionCapabilities"] = {"enforcesApprovalRequired": False}
@@ -341,7 +342,7 @@ def _make_spec(
     state_file: Path,
     stub_mode: str = "full",
     permission_mode: PermissionMode = "full-access",
-    role: Literal["main", "general", "review"] = "main",
+    role: Literal["main", "general", "probe"] = "main",
     cli_args: list[str] | None = None,
     resume_thread_id: str | None = None,
     mcp_url: str | None = "http://127.0.0.1:18899/internal/session-mcp",
@@ -534,10 +535,7 @@ async def test_acp_fail_closed_refuses_startup_when_approval_required_unsupporte
         await handle.start()
 
 
-@pytest.mark.parametrize("allow_review_tools", [True, False])
-async def test_review_permission_requests_allow_only_read_operations_once(
-    tmp_path: Path, allow_review_tools: bool
-) -> None:
+async def test_probe_denies_approval_requests(tmp_path: Path) -> None:
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state_file = tmp_path / "state.json"
     approvals: list[ApprovalRequest] = []
@@ -550,7 +548,7 @@ async def test_review_permission_requests_allow_only_read_operations_once(
         tmp_path,
         stub,
         state_file=state_file,
-        role="review",
+        role="probe",
         on_approval=on_approval,
         mcp_servers=(
             ResolvedMcpServer(
@@ -563,47 +561,8 @@ async def test_review_permission_requests_allow_only_read_operations_once(
             ),
         ),
     )
-    spec.allow_review_tools = allow_review_tools
     options = ["allow_always", "allow_once", "reject_once"]
-    cases = [
-        *[({"kind": kind}, options, "allow_once") for kind in ("read", "search", "think", "fetch")],
-        ({"kind": "other", "title": "mcp__arcreel__inspect_images"}, options, "allow_once"),
-        ({"toolName": "mcp__arcreel__inspect_images", "title": "Inspect images"}, options, "allow_once"),
-        *[
-            ({"kind": kind, "title": "mcp__arcreel__inspect_images"}, options, "reject_once")
-            for kind in ("edit", "delete", "move", "execute", "switch_mode")
-        ],
-        (
-            {
-                "kind": "other",
-                "name": "mcp_arcreel_get_project_content",
-                "toolName": None,
-                "title": "Run mcp_arcreel_get_project_content",
-            },
-            options,
-            "allow_once",
-        ),
-        *[
-            ({"kind": kind, "name": "mcp_arcreel_get_project_content"}, options, "reject_once")
-            for kind in ("edit", "write", "delete", "move", "execute", "switch_mode")
-        ],
-        *[
-            ({"kind": kind, "name": name, "title": "mcp__arcreel__inspect_images"}, options, "reject_once")
-            for kind, name in [
-                ("other", "run_command"),
-                ("other", "mcp_foreign_get_project_content"),
-                ("read", "mcp__other__inspect_images"),
-                ("other", "mcp_arcreel_shadow_get_project_content"),
-                ("other", "mcp_arcreel_write_project_memory"),
-            ]
-        ],
-        ({"kind": "other", "toolName": "mcp__arcreel__inspect_images", "name": "run_command"}, options, "reject_once"),
-        ({"kind": "other", "title": "unknown_tool"}, options, "reject_once"),
-        ({"kind": "execute"}, ["allow_once"], None),
-        ({"kind": "read"}, ["allow_always"], None),
-    ]
-    if not allow_review_tools:
-        cases = [({"kind": "read"}, options, "reject_once"), ({"kind": "fetch"}, ["allow_once"], None)]
+    cases = [({"kind": kind}, options, "reject_once") for kind in ("read", "edit", "execute", "fetch")]
     spec.env_overrides["ACP_STUB_PERMISSION_CASES"] = json.dumps(
         [[{"toolCallId": f"tc-{i}", **call}, kinds] for i, (call, kinds, _) in enumerate(cases)]
     )
@@ -612,7 +571,7 @@ async def test_review_permission_requests_allow_only_read_operations_once(
         await handle.start()
         started = json.loads(state_file.read_text(encoding="utf-8"))
         await handle.set_permission_mode("full-access")
-        await handle.send_message("TRIGGER_APPROVAL", message_uuid="u-review")
+        await handle.send_message("TRIGGER_APPROVAL", message_uuid="u-probe")
         await _collect_until_idle(handle)
     finally:
         await handle.close()
@@ -622,7 +581,7 @@ async def test_review_permission_requests_allow_only_read_operations_once(
         {"outcome": "selected", "optionId": f"opt-{kind}"} if kind else {"outcome": "cancelled"} for _, _, kind in cases
     ]
     assert approvals == []
-    assert [srv["name"] for srv in state["mcp_servers"]] == ["arcreel"]
+    assert state["mcp_servers"] == []
     assert [m["params"]["modeId"] for m in started["methods"] if m["method"] == "session/set_mode"] == [
         "approval-required"
     ]
@@ -631,10 +590,10 @@ async def test_review_permission_requests_allow_only_read_operations_once(
     }
 
 
-@pytest.mark.parametrize("role", ["main", "review"])
+@pytest.mark.parametrize("role", ["main", "probe"])
 @pytest.mark.parametrize("failure", ["reject_approval_mode", "only_bypass"])
 async def test_required_acp_mode_failure_refuses_start(
-    tmp_path: Path, role: Literal["main", "review"], failure: str
+    tmp_path: Path, role: Literal["main", "probe"], failure: str
 ) -> None:
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     spec = _make_spec(
@@ -642,7 +601,7 @@ async def test_required_acp_mode_failure_refuses_start(
         stub,
         state_file=tmp_path / "state.json",
         role=role,
-        permission_mode="full-access" if role == "review" else "approval-required",
+        permission_mode="full-access" if role == "probe" else "approval-required",
         stub_mode=failure,
     )
     if failure == "only_bypass":
@@ -674,12 +633,12 @@ async def test_generic_acp_agent_with_custom_or_empty_modes_starts_cleanly(tmp_p
         await handle.close()
 
 
-async def test_review_refuses_agent_without_permission_requests(tmp_path: Path) -> None:
+async def test_probe_refuses_agent_without_permission_requests(tmp_path: Path) -> None:
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
-    spec = _make_spec(tmp_path, stub, state_file=tmp_path / "state.json", role="review", stub_mode="no_approval")
+    spec = _make_spec(tmp_path, stub, state_file=tmp_path / "state.json", role="probe", stub_mode="no_approval")
     handle = await AcpEngineDriver().open_session(spec)
     try:
-        with pytest.raises(EngineConnectionError, match="review"):
+        with pytest.raises(EngineConnectionError, match="probe"):
             await handle.start()
     finally:
         await handle.close()
@@ -748,17 +707,17 @@ async def test_acp_startup_refuses_when_agent_remains_in_looser_mode(tmp_path: P
 @pytest.mark.parametrize(
     ("preset", "role", "permission_mode", "state_dir"),
     [
-        (ANTIGRAVITY_PRESET_ID, "review", "full-access", "bound"),
+        (ANTIGRAVITY_PRESET_ID, "probe", "full-access", "bound"),
         (ANTIGRAVITY_PRESET_ID, "main", "approval-required", "bound"),
         (ANTIGRAVITY_PRESET_ID, "main", "full-access", "bound"),
         (ANTIGRAVITY_PRESET_ID, "main", "auto", None),
-        (ACP_CUSTOM_PRESET_ID, "review", "full-access", None),
+        (ACP_CUSTOM_PRESET_ID, "probe", "full-access", None),
     ],
 )
 async def test_acp_launch_preserves_custom_flags_and_isolates_antigravity_dirs(
     tmp_path: Path,
     preset: str,
-    role: Literal["main", "review"],
+    role: Literal["main", "probe"],
     permission_mode: PermissionMode,
     state_dir: str | None,
 ) -> None:
@@ -864,7 +823,7 @@ async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_
     state = json.loads(state_file.read_text(encoding="utf-8"))
     bridge_tools = json.loads(state["bridge_tools"])
     tool_names = {tool["name"] for tool in bridge_tools["result"]["tools"]}
-    assert {"cancel_generation_batch", "inspect_images"}.issubset(tool_names)
+    assert {"cancel_generation_batch", "inspect_media"}.issubset(tool_names)
 
     assert state["third_party_mcp_rc"] == 0
     leaked = json.loads(state["third_party_mcp_stdout"])
@@ -1038,3 +997,72 @@ async def test_acp_uses_nearest_stricter_available_mode(tmp_path, reject_auto):
         ][-1] == "acceptEdits"
     finally:
         await handle.close()
+
+
+async def test_deferred_first_turn_respects_memory_disabled_after_open(tmp_path: Path) -> None:
+    from functools import partial
+
+    from lib.agent.memory_facts import FactInput, SessionMemory
+    from lib.infra.data_root_layout import DataRootLayout
+    from server.agent_runtime.session_models import build_append_system_prompt
+
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, stub, state_file=state_file, stub_mode="deferred")
+    memory = SessionMemory(DataRootLayout(spec.data_root), spec.user_id, spec.project_cwd)
+    await asyncio.to_thread(memory.project_store.save, FactInput(text="private-setting", kind="decision"), "user")
+    prompt = partial(
+        build_append_system_prompt,
+        project_name=spec.project_name,
+        project_cwd=spec.project_cwd,
+        data_root=spec.data_root,
+        locale="en",
+    )
+    spec.deferred_system_prompt = prompt
+    assert "private-setting" in await asyncio.to_thread(prompt)
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        await asyncio.to_thread(memory.project_store.set_enabled, False)
+        await handle.send_message("hello", message_uuid="first")
+        await _collect_until_idle(handle)
+    finally:
+        await handle.close()
+    methods = json.loads(state_file.read_text())["methods"]
+    blocks = next(m["params"]["prompt"] for m in methods if m["method"] == "session/prompt")
+    assert "Current ArcReel project" in json.dumps(blocks)
+    assert "private-setting" not in json.dumps(methods)
+
+
+async def test_interrupt_during_deferred_digest_cancels_unsent_prompt(tmp_path: Path) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, stub, state_file=state_file, stub_mode="deferred")
+    started = threading.Event()
+    release = threading.Event()
+
+    def digest() -> str:
+        started.set()
+        assert release.wait(timeout=10)
+        return "startup context"
+
+    spec.deferred_system_prompt = digest
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        await handle.send_message("unsent", message_uuid="first")
+        assert await asyncio.to_thread(started.wait, 5)
+        await handle.interrupt()
+        release.set()
+        frames = await _collect_until_idle(handle)
+        assert [f["subtype"] for f in frames if f["type"] == "result"] == ["interrupted"]
+        assert [f["state"] for f in frames if f["type"] == "command_lifecycle"] == ["cancelled"]
+        await handle.send_message("retry", message_uuid="second")
+        await _collect_until_idle(handle)
+    finally:
+        release.set()
+        await handle.close()
+    methods = json.loads(state_file.read_text(encoding="utf-8"))["methods"]
+    [prompt] = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
+    assert "retry" in json.dumps(prompt)
+    assert "startup context" in json.dumps(prompt)

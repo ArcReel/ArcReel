@@ -19,6 +19,9 @@ RUN echo "apt refresh: ${APT_REFRESH}" \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    bash \
+    tar \
+    gzip \
     ca-certificates \
     curl \
     git \

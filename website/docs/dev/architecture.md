@@ -71,11 +71,11 @@ flowchart TB
 
 旧剪辑链接指定了时间线和片段时，若 `t` 落在该片段内，就保留精确时间，否则定位到片段起点。找不到时间线或片段时，仍使用有效的 `t`。没有有效时间的旧片段链接转换时会加上 `preview=clip`，以区别于 Studio 中仅表示选中的 `tl` 和 `clip`。
 
-工作台通过 `GET /api/v1/projects/{name}/pending-items` 读取待处理清单。内嵌 Agent、只读审查会话和外部 MCP 客户端通过 `get_pending_items` 读取同一份 `pending_items`。服务端按脚本、资产、分镜、剪辑排序。每项包含所属阶段、原因、建议动作和定位目标。镜号只供显示，缺稿等分集事项的镜号为 `null`。这些建议不影响保存。
+工作台通过 `GET /api/v1/projects/{name}/pending-items` 读取待处理清单。内嵌 Agent 和外部 MCP 客户端通过 `get_pending_items` 读取同一份 `pending_items`。服务端按脚本、资产、分镜、剪辑排序。每项包含所属阶段、原因、建议动作和定位目标。镜号只供显示，缺稿等分集事项的镜号为 `null`。这些建议不影响保存。
 
 内嵌与外部 MCP 宿主通过 `get_project_content` 读取项目账本，通过 `get_episode_script` 读取正式脚本与修订号。`patch_episode_script` 按该修订号原子提交操作。分集规划和剪辑新建分别检查自己的输入。
 
-本集原文由 `GET /episodes/{episode}/source` 或 `get_episode_source` 返回。`PUT` 同一路径或调用 `edit_source_text` 时，整段 `text`、局部 `replacements` 与类型 `source_kind` 都要携带实际读取的 `revision`。服务端在项目锁内核对，过期时 Web 返回 409。原文只存当前稿，和正式脚本各用自己的修订标识。`GET /whole-source` 返回下一份余段和切分基线。手动 `POST /whole-source/cut` 在 `revision` 对应的余段上按 Unicode 码点指定不含终点的 `end`。模型续切也在同一锁内核对进度并追加新集。
+本集原文由 `GET /episodes/{episode}/source` 或 `get_episode_source` 返回。`PUT` 同一路径或调用 `edit_source_text` 时，整段 `text`、局部 `replacements` 与类型 `source_kind` 都要携带实际读取的 `revision`。服务端在项目锁内核对，过期时 Web 返回 409。原文只存当前稿，和正式脚本各用自己的修订标识。`GET /whole-source` 没有整本原文时返回 `null`。还有余段时返回 `exhausted: false`、下一份余段和切分基线。全部切完后只返回 `exhausted: true` 和只读全文 `text`，多个文件按导入顺序用空行分隔。手动 `POST /whole-source/cut` 在 `revision` 对应的余段上按 Unicode 码点指定不含终点的 `end`。模型续切也在同一锁内核对进度并追加新集。
 
 单集脚本的修订号是递增的正整数。项目接口以 `/api/v1/projects/{name}` 为前缀。`GET /scripts/{file}` 返回正文和 `revision`。`POST /script-edits` 将实际读到的编号作为 `expected_revision`，单镜接口和 MCP 使用 `base_revision`。写锁内核对镜号和插入位置，省略 `after_id` 或传 `null` 都插在开头。不同镜头的修改可以并发提交。修改后又改回原文也算改动。冲突时 HTTP 返回 409，整批不写入，响应中的 `revision` 和 `changes` 用于核对变更。
 
@@ -91,16 +91,16 @@ flowchart TB
 
 ## Agent Runtime {#agent-runtime}
 
-内嵌 Agent 通过 `server/agent_runtime/` 的统一驱动接口运行。Harness 执行对话，ArcReel 负责委派和只读评审。参见 [ADR 0017](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0017-engine-and-session-binding.md)、[ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md)。
+内嵌 Agent 通过 `server/agent_runtime/` 的统一驱动接口运行。Harness 执行对话，ArcReel 负责委派和权限检查。参见 [ADR 0017](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0017-engine-and-session-binding.md)、[ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md)。
 
 | 职责 | 入口 |
 | --- | --- |
 | 读写项目、提交任务、记忆检索与导出 | `server/agent_toolset/` 统一声明工具契约与自解释错误，内嵌会话级回环 MCP（`server/mcp/session_mcp.py`）与外部 `/mcp` 从同一份声明注册工具，长任务双宿主一律异步提交并返回批次句柄。[ADR 0010](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0010-generation-batch-receipts.md)、[ADR 0027](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0027-agent-host-trust.md) |
 | 项目状态与下一步 | 工作台和 Agent 按同一份项目事实判断待处理事项。参见 [ADR 0009](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0009-action-admission.md)。 |
 | 创作技能 | `agent_runtime_profile/.agents/skills/` 维护共享的创作方法和判断标准，发布到 `ArcReel/skills` 供外部 Agent 使用。 |
-| 跨 Harness 单层托管编排与只读视觉评审 | 回环 MCP 内置 `delegate_task`（`server/agent_runtime/delegation.py`），`role="review"` 由服务端签发只读 MCP 令牌子集且不挂载第三方 MCP，将高清图与视频联系表隔离在子上下文内。 |
+| 单层委派 | 回环 MCP 的 `delegate_task` 只向主会话开放。子会话继承父会话的连接、模型与权限上限。 |
 | 会话串行化与持久化完成唤醒 | 每会话按 `keyed_locks.py` 串行化用户消息、配置切换、分支与自主唤醒；异步批次通过 `submission_state` 与 `wakeup_delivery` 持久化唤醒对账。[ADR 0018](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0018-conversation-delivery.md) |
-| 双作用域 LLM Wiki 记忆 | 项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）以纯 Markdown（`index.md`、`log.md`、主题页）为真相源，经可移植表 `agent_memory_search_docs` 在 SQLite 与 PostgreSQL 上提供一致检索。[ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) |
+| 全局和项目记忆 | 按作用域加锁并原子写入 `users/<user_id>/memory-facts.json` 和 `.arcreel/memory-facts.json`，直接检索条目。首次快照记录旧 Markdown 的导入结果。调用 `/clear` 会清空该作用域的条目和旧文件，保留开关设置和空快照，防止恢复的旧文件被再次导入。 [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) |
 
 `agent_runtime_profile/` 统一管理共享 Skill 与极薄的内嵌宿主壳 `AGENTS.{drama,narration,ad}.md`。`lib/agent/profile_manifest.py` 按 [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) 将配置三方同步到项目 `.agents/skills/` 与 `AGENTS.md`（对 Claude Code 自动建立单技能软链/NTFS 目录联接及 `@AGENTS.md` 桥接）并保留项目侧定制。若要调整随版本交付的默认创作行为，请直接从配置源修改。
 
@@ -110,6 +110,8 @@ flowchart TB
 
 项目引用素材身份，实际字节由素材存储保管；供应商素材关联则属于具体内容版本。因此，仅改变存储位置时，内容身份和产物时效都会保持不变。参见 [ADR 0021](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0021-material-retention.md)、[ADR 0022](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0022-provider-asset-scope.md)、[ADR 0023](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0023-portable-projects.md)。
 
+项目素材由 `materials/index.json` 登记。完整备份和仅当前版本备份都包含全部项目素材。全局素材由实例数据库的 `global_materials` 表登记。跨范围复制会分配独立的素材 ID 和内容版本 ID。项目素材删除后可从项目回收站恢复。素材来源列表只读，保存为素材后可独立管理副本。
+
 `lib/db/` 基于 SQLAlchemy 异步 ORM 保存运行时状态（如账号、凭证与任务），服务启动时会通过 Alembic 自动执行数据库升级。配置与迁移指引见[部署与运维](../ops/deployment.md)和[数据库迁移指南](../ops/migrate-to-postgres.md)。
 
 `lib/artifacts/` 管理版本记录、当前版本和产物登记。自项目结构 v21 起，各项目的版本历史保存在项目目录内的 `versions/history.sqlite3`（SQLite WAL 模式）中，与实例级 SQLite 或 PostgreSQL 数据库隔离；项目 ZIP 归档仍通过逻辑 `versions/versions.json` 交换版本记录，导出时从版本库一致快照生成 JSON，导入时在暂存区重建版本库，不打包活动数据库或 `-wal`、`-shm` 文件。生成或导入的新版本可与历史版本比较，重新选择历史版本会更新当前内容。产物时效根据登记的生成依据判定。参见 [ADR 0012](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0012-artifact-selection-and-currency.md)。
@@ -118,7 +120,7 @@ flowchart TB
 
 `lib/generation/` 负责持久化生成任务并调度执行。生成 Worker 按供应商分别限制图像、视频和音频并发。文本任务共享进程级额度，最多同时执行 16 条，每轮最多认领 4 条，其余任务保持排队并可取消。任务行在执行时记录实际解析的文本供应商。本地渲染独占一条串行车道。任务进入终态后会驱动项目状态同步更新。
 
-Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST generation/submit` 提交。MCP 对应 `estimate_generation` 和 `submit_generation`。用 `action` 选择设定图（`asset`）、分镜图（`storyboard`）或视频（`video`），用 `scope` 指定范围。
+Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST generation/submit` 提交。MCP 对应 `estimate_generation` 和 `submit_generation`。传 `target` 选择设定图（`asset_sheets`）、分镜（`storyboards`）、局部编辑（`image_edits`）、配音（`narration_audio`）、视频（`videos` 或 `reference_videos`）或时间线补片（`timeline_missing_videos`）。自由生成（`free_image` 或 `free_video`）需提供 `prompt`，结果进入当前项目素材库。`count` 为每个目标的候选数（1 到 8）。同一提交重试时沿用 `client_request_id`。
 
 - 单项（`single`）在 `unit_ids` 中指定一个目标。批量（`batch`）可以指定多个目标。分镜图和视频都要提供 `episode_id`。默认只补缺失，点名重做时传 `force: true`。分镜图批量可传 `storyboard_method: "grid"` 生成联合图，审阅后再切分。设定图批量不点名时覆盖全项目，传 `asset_type` 只覆盖这一类。
 - 导出补片（`export`）用 `action: video` 和 `timeline_id` 估算。按片段列出 `gaps`，按镜头合并 `targets`。Web 提交还须传所读的 `revision` 和已确认的 `unit_ids`，只补仍缺视频的选中镜头。MCP 两项可选，省略时按最新修订和全部缺片镜头处理。提交时，剪法内已选且所有片段都已就绪的镜头，以及准入后、入队前退出补片范围的镜头，都会在 `skipped` 中返回 `unit_id` 和 `reason: "no_longer_missing"`。如果提交时读到视频过短等无法通过补片解决的缺口，回执为 `blocked`，`problem.params.clip_status` 说明片段状态。两种情况都不创建任务。
@@ -194,13 +196,13 @@ Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST ge
 
 时间线下的 `POST storyboards/{kind}?revision=N` 导出图片包（`images`）、分镜表（`pdf`）或预演（`animatic`）。同一路径的 GET 请求按指定修订核对时效，返回文件所属的剪辑修订 `revision` 和文件版本 `version`。下载时按文件版本和所属修订核对并取快照。预演和成片共用 `lib/final_cut/` 的 FFmpeg 管线。五种导出共用本地渲染队列。参见 [ADR 0008](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0008-shared-playback-schedule.md) 与[剪映草稿导出](../guide/jianying-export.md)。
 
-Agent 可用 `inspect_images` 和 `inspect_video_units` 只读审阅选定的素材版本。视频联系表和机器检测信号供审阅参考。
+Agent 用 `list_materials` 查询项目、全局素材或只读项目来源，按需用 `inspect_media` 查看图片、视频联系表与可选检测信号。`manage_material` 可采用全局素材或另存新副本。外部 MCP 用相同凭证向 `POST /api/v1/projects/{project_name}/materials/upload-ticket` 上传 multipart 文件字段 `file`，十分钟内调用 `import_material` 兑换一次性 `upload_ticket`。
 
 ## 访问控制与信任边界 {#sandbox-and-security}
 
 工作台以用户名与密码登录并取得 JWT。外部 Agent 使用可撤销的 `arc-` 访问令牌，通过 `/mcp` 调用工具。创建时返回完整令牌，服务端保存其哈希。设置页提供指向当前实例 `/agent-installation-guide.md` 的接入指引。参见 [ADR 0027](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0027-agent-host-trust.md)。
 
-内嵌会话提供四档权限。1.0 的权限模型由 ArcReel 声明工具风险。智能放行优先使用 Harness 的原生判断。评审子会话只可使用只读创作工具。参见 [ADR 0001](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0001-project-write-boundary.md)、[ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md)。部署限制见[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)和[部署与运维](../ops/deployment.md)。
+内嵌会话提供四档权限。1.0 的权限模型由 ArcReel 声明工具风险。智能放行优先使用 Harness 的原生判断。子会话的权限受父会话限制。参见 [ADR 0001](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0001-project-write-boundary.md)、[ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md)。部署限制见[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)和[部署与运维](../ops/deployment.md)。
 
 ## 扩展入口 {#related-docs}
 

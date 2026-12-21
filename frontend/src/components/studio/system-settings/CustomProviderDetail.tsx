@@ -1,5 +1,5 @@
+import { ProviderDetailSkeleton } from "../shared/StudioSkeleton";
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { DetailPane } from "@/components/studio/shared/DetailPane";
@@ -84,10 +84,7 @@ export function CustomProviderDetail({
   if (!provider || !multiplier) {
     return (
       <DetailPane>
-        <p className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-          {t("common:loading")}
-        </p>
+        <ProviderDetailSkeleton />
       </DetailPane>
     );
   }

@@ -1,10 +1,10 @@
 
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
 
-/** 预览里一段要出声的音频：旁白或 BGM，时间为秒，按服务端时间安排换算。 */
+/** 预览里一段要出声的音频：旁白或 音频，时间为秒，按服务端时间安排换算。 */
 export interface AudioPlacement {
   id: string;
-  kind: "narration" | "bgm";
+  kind: "narration" | "audio";
   sourceId: string;
   start: number;
   end: number;
@@ -34,7 +34,7 @@ export function placementGain(placement: AudioPlacement, t: number): number {
   let envelope = 1;
   if (placement.fadeIn > 0) envelope = Math.min(envelope, (t - placement.start) / placement.fadeIn);
   if (placement.fadeOut > 0) envelope = Math.min(envelope, (placement.end - t) / placement.fadeOut);
-  return clamp(placement.volume * envelope, 0, 1);
+  return Math.max(0, placement.volume * envelope);
 }
 
 export function audioPreload(placement: AudioPlacement, t: number): "auto" | "none" {
@@ -113,10 +113,10 @@ export function trackStall(since: number | null, waiting: boolean, now: number):
   return { since: start, stalled: now - start >= STALL_GRACE_MS };
 }
 
-/** 服务端时间安排里的旁白与 BGM，换算成按秒同步的出声段。 */
+/** 服务端时间安排里的旁白与 音频，换算成按秒同步的出声段。 */
 export function audioPlacements(
   media: EditTimelinePreviewMedia | null,
-  bgmNames?: ReadonlyMap<string, string | null>,
+  audioNames?: ReadonlyMap<string, string | null>,
 ): AudioPlacement[] {
   if (!media) return [];
   return [
@@ -125,8 +125,8 @@ export function audioPlacements(
       start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
       sourceIn: 0, volume: 1, fadeIn: 0, fadeOut: 0,
     })),
-    ...media.schedule.bgm.map((item) => ({
-      id: `bgm-${item.clip_id}`, kind: "bgm" as const, sourceId: item.audio_path, name: bgmNames?.get(item.clip_id),
+    ...media.schedule.audio_clips.map((item) => ({
+      id: `audio-${item.clip_id}`, kind: "audio" as const, sourceId: item.audio_path, name: audioNames?.get(item.clip_id),
       start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
       sourceIn: item.source_in_us / 1e6, volume: item.volume,
       fadeIn: item.fade_in_us / 1e6, fadeOut: item.fade_out_us / 1e6,

@@ -1,6 +1,6 @@
 import type { StudioStage } from "../studio-location";
 
-const STAGE_MIN = { script: 440, source: 440, assets: 420, shots: 400, edit: 352, settings: 660 } as const;
+const STAGE_MIN = { script: 440, source: 440, assets: 420, materials: 420, shots: 400, edit: 352, settings: 660 } as const;
 
 export const STUDIO_COLUMN_WIDTHS = {
   gap: 8,
@@ -40,7 +40,7 @@ export interface StudioLayoutInput {
   desktopChrome?: "darwin" | "win32" | null;
   viewportWidth: number;
   rootFontSize: number;
-  stage: StudioStage | "settings" | "source" | "assets";
+  stage: StudioStage | "settings" | "source" | "assets" | "materials";
   inspectorKind: "none" | "outline" | "detail";
   /** 是否以 560 期望宽度驱动让位（16:9 项目的分镜阶段）。 */
   wideStage: boolean;

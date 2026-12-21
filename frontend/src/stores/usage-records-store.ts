@@ -7,6 +7,7 @@ import type {
   UsageAgentSession,
   UsageRecord,
   UsageRecordDetail,
+  UsageScopeKind,
   UsageSummary,
   UsageView,
 } from "@/types";
@@ -24,6 +25,7 @@ export interface UsageRecordsFilters {
   view: UsageView;
   range: UsageTimeRange;
   project: string | null;
+  scopeKind: UsageScopeKind | null;
   provider: string | null;
   model: string | null;
   mediaType: CallType | null;
@@ -37,6 +39,7 @@ export const DEFAULT_USAGE_FILTERS: UsageRecordsFilters = {
   view: "generation",
   range: "30d",
   project: null,
+  scopeKind: null,
   provider: null,
   model: null,
   mediaType: null,
@@ -45,7 +48,7 @@ export const DEFAULT_USAGE_FILTERS: UsageRecordsFilters = {
 };
 
 export function viewPatch(view: UsageView): Partial<UsageRecordsFilters> {
-  return { view, provider: null, model: null, mediaType: null, segment: null, status: "all" };
+  return { view, scopeKind: null, provider: null, model: null, mediaType: null, segment: null, status: "all" };
 }
 
 const RANGE_DAYS: Record<Exclude<UsageTimeRange, "all">, number> = {
@@ -66,6 +69,8 @@ const STATUS_FILTERS: readonly UsageStatusFilter[] = [
 
 const QUERY_PREFIX = "u_";
 
+const SCOPE_KINDS: readonly UsageScopeKind[] = ["project", "global", "endpoint_trial"];
+
 function isRange(value: string | null): value is UsageTimeRange {
   return value === "7d" || value === "30d" || value === "90d" || value === "all";
 }
@@ -77,10 +82,12 @@ export function parseUsageFilters(search: string): UsageRecordsFilters {
   const mediaType = get("media");
   const status = get("status");
   const project = get("project");
+  const scopeKind = SCOPE_KINDS.find((value) => value === get("scope")) ?? null;
   return {
     view: get("view") === "agent" ? "agent" : DEFAULT_USAGE_FILTERS.view,
     range: isRange(range) ? range : DEFAULT_USAGE_FILTERS.range,
     project: project === null ? null : project,
+    scopeKind: project === null ? scopeKind : null,
     provider: get("provider"),
     model: get("model"),
     mediaType: MEDIA_TYPES.find((type) => type === mediaType) ?? null,
@@ -102,6 +109,7 @@ export function writeUsageFilters(
   set("view", filters.view === DEFAULT_USAGE_FILTERS.view ? null : filters.view);
   set("range", filters.range === DEFAULT_USAGE_FILTERS.range ? null : filters.range);
   set("project", filters.project);
+  set("scope", filters.project === null ? filters.scopeKind : null);
   set("provider", filters.provider);
   set("model", filters.model);
   set("media", filters.mediaType);
@@ -147,6 +155,7 @@ function sharedDimensions(filters: UsageRecordsFilters): string {
     filters.view,
     filters.range,
     filters.project === null ? "-" : `p:${filters.project}`,
+    filters.scopeKind ?? "",
     filters.provider ?? "",
     filters.model ?? "",
     filters.mediaType ?? "",
@@ -273,6 +282,7 @@ type PageTarget =
 export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
   const recordQuery = (filters: UsageRecordsFilters, cursor: string | null, since: string | undefined): UsageRecordsQuery => ({
     projectName: filters.project ?? undefined,
+    scopeKind: filters.scopeKind ?? undefined,
     providers: filters.provider ? [filters.provider] : undefined,
     models: filters.model ? [filters.model] : undefined,
     mediaTypes: filters.mediaType ? [filters.mediaType] : undefined,
@@ -308,6 +318,7 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
   const fetchSummary = (filters: UsageRecordsFilters, since = rangeSince(filters.range, new Date())) => {
     const query: UsageSummaryQuery = {
       projectName: filters.project ?? undefined,
+      scopeKind: filters.scopeKind ?? undefined,
       provider: filters.provider ?? undefined,
       model: filters.model ?? undefined,
       mediaType: filters.mediaType ?? undefined,
@@ -382,6 +393,7 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
   const fetchPending = (filters: UsageRecordsFilters) => {
     const query: UsageRecordsQuery = {
       projectName: filters.project ?? undefined,
+      scopeKind: filters.scopeKind ?? undefined,
       providers: filters.provider ? [filters.provider] : undefined,
       models: filters.model ? [filters.model] : undefined,
       mediaTypes: filters.mediaType ? [filters.mediaType] : undefined,

@@ -189,18 +189,18 @@ test("剪辑舞台：助手展开时可从窄素材库打开音乐并返回", as
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&session=new`);
   const bin = page.getByTestId("studio-bin");
   await expect(bin).toHaveAttribute("data-state", "full");
-  await bin.getByRole("button", { name: "音频", exact: true }).click();
-  await expect(bin.getByRole("button", { name: "上传 BGM" })).toBeEnabled();
+  await bin.getByRole("button", { name: "项目素材", exact: true }).click();
+  await expect(bin.getByRole("button", { name: "上传素材" })).toBeEnabled();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(bin).toHaveAttribute("data-state", "narrow");
   await expect(page.getByTestId("studio-shell")).toHaveAttribute("data-sidebar", "full");
   await page.setViewportSize({ width: 1180, height: 800 });
   await expect(page.getByTestId("studio-inspector")).toBeVisible();
   await expect(bin).toHaveAttribute("data-state", "narrow");
-  const music = bin.getByRole("button", { name: "音乐" });
+  const music = bin.getByRole("button", { name: "项目素材" });
   await expect(music).toBeVisible();
   await music.click();
-  await expect(page.getByRole("button", { name: "上传 BGM" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "上传素材" })).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(music).toBeFocused();
 });
@@ -382,23 +382,23 @@ test("上传时切到资产，点击通知返回窄栏并打开音乐库一次",
   await page.setViewportSize({ width: 630, height: 900 });
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
   const bin = page.getByTestId("studio-bin");
-  const music = bin.getByRole("button", { name: "音乐" });
+  const music = bin.getByRole("button", { name: "项目素材" });
   const assets = page.getByTestId("studio-sidebar").getByRole("button", { name: "项目资产" });
   const release = Promise.withResolvers<void>();
-  await page.route(`**${project}/upload/bgm`, async (route) => {
+  await page.route(`**${project}/materials/upload`, async (route) => {
     await release.promise;
     await route.continue();
   });
   await music.click();
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "上传 BGM" }).click();
+  await page.getByRole("button", { name: "上传素材" }).click();
   await (await chooser).setFiles(musicFile());
   await page.keyboard.press("Escape");
   await assets.click();
   await expect(bin).toHaveCount(0);
   release.resolve();
-  await page.getByRole("button", { name: "音乐", exact: true }).click();
-  await expect(page.getByRole("button", { name: /把 tone 放到播放头处/ })).toBeVisible();
+  await page.getByRole("button", { name: "项目素材", exact: true }).click();
+  await expect(page.getByRole("button", { name: /把 tone 剪入时间线/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await assets.click();
   await expect(bin).toHaveCount(0);
@@ -411,16 +411,16 @@ for (const kind of ["video", "bgm"] as const) {
     const name = `live-edit-trim-${kind}`;
     const { project, created, timeline } = await seed(request, name);
     if (kind === "bgm") {
-      const upload = await request.post(`${project}/upload/bgm`, { multipart: { file: musicFile() } });
+      const upload = await request.post(`${project}/materials/upload`, { multipart: { file: musicFile() } });
       expect(upload.ok(), await upload.text()).toBe(true);
-      const { bgm } = await upload.json() as { bgm: { id: string } };
+      const material = await upload.json() as { id: string };
       await post(request, `${timeline}/edit`, {
         base_revision: created.revision, summary: "延长画面并插入音乐",
-        operations: [{ op: "set_hold", clip: "c1", hold: 3 }, { op: "insert_bgm", bgm_id: bgm.id, start: 0, fade_in: 0, fade_out: 2 }],
+        operations: [{ op: "set_hold", clip: "c1", hold: 3 }, { op: "add_audio", role: "music", material_id: material.id, start: 0, fade_in: 0, fade_out: 2 }],
       });
     }
     await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
-    const block = page.locator(kind === "video" ? '[data-clip-id="c1"]' : '[data-bgm-id]');
+    const block = page.locator(kind === "video" ? '[data-clip-id="c1"]' : '[data-audio-id]');
     const ready = page.locator('[data-studio-mount="export"] button');
     await expect(ready).toBeEnabled();
     const zoomOut = page.getByRole("button", { name: "缩小", exact: true });
@@ -458,10 +458,10 @@ for (const kind of ["video", "bgm"] as const) {
       await expect(block).toHaveCSS("width", cancel ? "46px" : "12px");
     }
     const latest = await (await request.get(timeline)).json() as {
-      clips: { trim: { source_in: number } }[]; bgm: { source_in: number }[];
+      clips: { trim: { source_in: number } }[]; audio_clips: { source_in: number }[];
     };
     if (kind === "video") expect(latest.clips[0].trim.source_in).toBe(0.75);
-    else expect(latest.bgm[0].source_in).toBe(3);
+    else expect(latest.audio_clips[0].source_in).toBe(3);
   });
 }
 

@@ -84,6 +84,8 @@ class ProjectArchiveService(ProjectArchiveExporter):
     def export_project_with_diagnostics(
         self, project_name: str, *, scope: str = "full"
     ) -> tuple[Path, str, ArchiveDiagnostics]:
+        if scope == "current_only":
+            scope = "current"
         self._validate_scope(scope)
         if not self.project_manager.project_exists(project_name):
             raise FileNotFoundError(f"项目 '{project_name}' 不存在或未初始化")
@@ -268,6 +270,13 @@ class ProjectArchiveService(ProjectArchiveExporter):
                             conflict_policy=conflict_policy,
                         )
 
+                        try:
+                            self._restore_material_index(prepared_dir)
+                        except (ValueError, FileNotFoundError) as exc:
+                            raise ProjectArchiveValidationError(
+                                ValidationMessage("arch_import_validation_failed"),
+                                errors=[ValidationMessage("material_invalid")],
+                            ) from exc
                         archived_links = self._verified_archived_links(prepared_dir, manifest, target_name)
 
                         commit = (

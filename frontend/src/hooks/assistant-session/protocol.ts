@@ -198,7 +198,7 @@ export function buildDraftSessionConfigArg(draftConfig: AgentSessionConfig | nul
   return {
     ...(draftConfig.agent_id !== null ? { agent_id: draftConfig.agent_id } : {}),
     model: draftConfig.model,
-    reasoning_effort: draftConfig.reasoning_effort,
+    ...(draftConfig.reasoning_effort ? { reasoning_effort: draftConfig.reasoning_effort } : {}),
     ...(draftConfig.permission_fallback_reason ? {} : { permission_mode: draftConfig.permission_mode }),
   };
 }
@@ -344,11 +344,14 @@ function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
     scope, action, episode_id: episode, unit_ids: ids, timeline_id: timeline, revision, force, asset_type: asset,
     storyboard_method: method, confirmed_request_duration_seconds: duration, confirmed_request_durations: durations, ...extra
   } = value;
-  if (Object.keys(extra).length || (force !== undefined && typeof force !== "boolean")) return false;
+  const options = new Set(["target", "count", "model", "resolution", "aspect_ratio", "duration_seconds", "generate_audio",
+    "extra_ref_material_ids", "reference_inputs", "client_request_id", "prompt", "resource_type", "edits", "script_file"]);
+  if (extra.count !== undefined && (!isPositiveInteger(extra.count) || extra.count > 8)) return false;
+  if (Object.keys(extra).some((key) => !options.has(key)) || (force !== undefined && typeof force !== "boolean")) return false;
   if (episode !== undefined && !isPositiveInteger(episode)) return false;
   if (ids !== undefined) {
     if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === "string" && id.trim())) return false;
-  } else if (force) return false;
+  } else if (force && action !== "image_edits") return false;
 
   if (method !== undefined) {
     if (action !== "storyboard" || (method !== "single" && method !== "grid")) return false;
@@ -367,19 +370,10 @@ function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
   }
   if (timeline !== undefined || revision !== undefined || (scope !== "batch" && scope !== "single")) return false;
   if (scope === "single" && ids?.length !== 1) return false;
+  if (action === "free_image" || action === "free_video") return typeof extra.prompt === "string" && !!extra.prompt;
+  if (action === "image_edits") return Array.isArray(extra.edits) && extra.edits.length > 0;
+  if (action === "narration_audio") return episode !== undefined || typeof extra.script_file === "string";
   return action === "asset" || ((action === "storyboard" || action === "video") && episode !== undefined);
-}
-
-function approvalEstimate(tool: string, value: unknown): PendingApproval["estimate_request"] {
-  if (!/^(?:mcp__arcreel__|mcp_arcreel_)?generate_grid$/.test(tool)) {
-    return isEstimateRequest(value) ? value : null;
-  }
-  if (!isRecord(value)) return null;
-  // 旧会话只有工具名和通用宫格请求。只为该工具补上整批估算标记。
-  const { approval_tool: source = "generate_grid", ...request } = value;
-  if (source !== "generate_grid" || !isEstimateRequest(request) || request.action !== "storyboard"
-    || request.storyboard_method !== "grid" || !!request.force !== !!request.unit_ids) return null;
-  return { ...request, approval_tool: source };
 }
 
 export function getPendingApprovalFromEvent(payload: Record<string, unknown>): PendingApproval | null {
@@ -403,7 +397,7 @@ export function getPendingApprovalFromEvent(payload: Record<string, unknown>): P
     decision_reason: typeof payload.decision_reason === "string" ? payload.decision_reason : null,
     tool_use_id: typeof payload.tool_use_id === "string" ? payload.tool_use_id : null,
     created_at: typeof payload.created_at === "string" ? payload.created_at : undefined,
-    estimate_request: approvalEstimate(payload.tool_name, payload.estimate_request),
+    estimate_request: isEstimateRequest(payload.estimate_request) ? payload.estimate_request : null,
   };
 }
 

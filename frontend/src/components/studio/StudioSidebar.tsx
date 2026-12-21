@@ -7,6 +7,7 @@ import {
   BookOpen,
   Clapperboard,
   Shapes,
+  Library,
   ChevronLeft,
   ChevronRight,
   Hand,
@@ -166,10 +167,10 @@ export function StudioSidebar() {
             <p className="truncate text-xs text-muted-foreground">{[project && t(mode), typeof ratio === "string" ? ratio : ratio?.video ?? ratio?.storyboard].filter(Boolean).join(" · ")}</p>
           </div>}
         </div>
-        {(["source", "assets"] as const).map(view => {
+        {(["source", "assets", "materials"] as const).map(view => {
           if (view === "source" && project?.content_mode === "ad") return null;
           const label = t(`studio_${view}`);
-          const Icon = view === "source" ? BookOpen : Shapes;
+          const Icon = view === "source" ? BookOpen : view === "materials" ? Library : Shapes;
           return <button key={view} type="button" className={rowClass(location.view === view, rail)}
             aria-label={label} aria-current={location.view === view ? "page" : undefined} data-stage={view}
             title={rail ? label + (view === "assets" ? " · " + badge : "") : undefined}

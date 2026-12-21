@@ -174,7 +174,8 @@ async def test_ledger_failure_redacts_urls_in_error_message_and_params(tmp_path)
     try:
         with pytest.raises(DeclarativeRuntimeError):
             async with ledger.record(
-                project_name="",
+                project_name=None,
+                scope_kind="endpoint_trial",
                 call_type="video",
                 model="m",
                 provider="p",

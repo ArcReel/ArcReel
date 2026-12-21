@@ -44,7 +44,7 @@ def subtitle_bounds(content: EditTimelineContent) -> dict[str, int]:
     """静图没有天然源时长，同一镜头的多段分割共用最远出点。"""
     bounds: dict[str, int] = {}
     for clip in content.clips:
-        if clip.trim:
+        if clip.trim and clip.unit_id:
             bounds[clip.unit_id] = max(bounds.get(clip.unit_id, 0), clip.trim.out_us)
     return bounds
 

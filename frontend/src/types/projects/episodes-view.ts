@@ -24,7 +24,6 @@ export interface EpisodeSource {
   overview_error?: string;
 }
 
-export interface WholeSource extends EpisodeSource {
-  source_file: string;
-  offset: number;
-}
+export type WholeSource =
+  | (EpisodeSource & { exhausted: false; source_file: string; offset: number })
+  | { exhausted: true; text: string };

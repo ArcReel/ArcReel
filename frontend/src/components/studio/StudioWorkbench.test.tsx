@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
+import { materialsApi } from "@/api/materials";
 import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
 import { projectsApi } from "@/api/projects";
@@ -455,4 +456,60 @@ it("窄屏资产深链打开检查器，手动关闭后保持关闭，复用已�
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("complementary", { name: "检查器" })).not.toBeInTheDocument();
   expect(await screen.findByText("已全部就绪")).toBeInTheDocument();
+});
+
+it("从三阶段进入项目素材库，返回时恢复选中的镜头", async ({ onTestFinished }) => {
+  const scrollTo = HTMLElement.prototype.scrollTo;
+  HTMLElement.prototype.scrollTo = vi.fn();
+  onTestFinished(() => { HTMLElement.prototype.scrollTo = scrollTo; });
+  stubMediaElementPlayback();
+  mockEpisodes().mockResolvedValue({
+    script: {episode:1,title:"开篇",content_mode:"narration",novel:{title:"故事",chapter:"1"},segments:[makeNarrationSegment()]},
+    revision:1,
+  });
+  const path = "live/episodes/1/shots?shot=E1S01";
+  const router = await openWorkbench(path);
+  const nav = within(screen.getByRole("navigation", { name: "阶段" }));
+  expect(nav.getAllByRole("button")).toHaveLength(3);
+  const sidebar = within(screen.getByTestId("studio-sidebar"));
+  expect(sidebar.getByRole("button", {name:"项目资产"})).toBeVisible();
+  expect(sidebar.getByRole("button", {name:"原文与分集"})).toBeVisible();
+  fireEvent.click(sidebar.getByRole("button", {name:"素材库"}));
+  expect(router.history.at(-1)).toBe("/app/studio/live/materials");
+  fireEvent.click(await screen.findByRole("button", {name:"返回原处"}));
+  expect(router.history.at(-1)).toBe("/app/studio/"+path);
+});
+
+it("从历史设定图带参进入项目素材库，保留失效模型并返回同一角色", async ({ onTestFinished }) => {
+  const scrollTo = HTMLElement.prototype.scrollTo;
+  HTMLElement.prototype.scrollTo = vi.fn();
+  onTestFinished(() => { HTMLElement.prototype.scrollTo = scrollTo; });
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1600);
+  vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
+    title: "故事", content_mode: "narration", style: "", episodes: [],
+    characters: { Alice: { description: "主角", character_sheet: "characters/Alice.png" } },
+  }));
+  vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "characters", resource_id: "Alice", current_version: 2,
+    versions: [1, 2].map(version => ({
+      version, filename: version + ".png", file_size: 1, file_url: "/" + version, created_at: "2026-09-01", is_current: version === 2,
+      prompt: "历史光线" + version, generation_params: { model: "p/retired", resolution: "2K", aspect_ratio: "9:16",
+        references: [{ kind: "project_path", locator: "characters/ref.png", role: "reference_image" }] },
+    })),
+  });
+  vi.spyOn(API, "getAssetSheetStatus").mockResolvedValue({ assets: [] });
+  vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
+  const estimate = vi.spyOn(materialsApi, "estimate").mockRejectedValue(new Error("旧模型不可用"));
+  const save = vi.spyOn(API, "restoreVersion");
+  const router = await openWorkbench("live/assets?asset=character:Alice");
+  fireEvent.click(await screen.findByRole("button", { name: "v1" }));
+  fireEvent.click(screen.getByRole("button", { name: "带参数到素材库继续生成 · v1" }));
+  expect(await screen.findByLabelText("描述想生成的画面")).toHaveValue("历史光线1");
+  expect(router.history.at(-1)).toBe("/app/studio/live/materials");
+  expect(await screen.findByText("旧模型不可用")).toBeVisible();
+  expect(estimate).toHaveBeenCalledWith("live", expect.objectContaining({ model: "p/retired", resolution: "2K", aspect_ratio: "9:16",
+    reference_inputs: [{ kind: "project_path", locator: "characters/ref.png", role: "reference_image" }] }));
+  expect(screen.getByRole("button", { name: "开始生成" })).toBeDisabled();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
+  expect(decodeURIComponent(router.history.at(-1)!)).toContain("/live/assets?asset=character:Alice");
 });

@@ -133,10 +133,13 @@ describe("SystemSettingsLayout", () => {
     const sponsor = { url: "https://example.org/key", order: 1, tagline: "ModelGo API", benefit: null };
     vi.mocked(API.getProviders).mockResolvedValue({ providers: [
       ...makeProviders({ sponsor, media_types: ["image", "video"] }).providers,
-      ...makeProviders({ id: "modelgo", display_name: "ModelGo", status: "unconfigured", sponsor, media_types: ["audio"] }).providers,
+      ...makeProviders({ id: "modelgo", display_name: "ModelGo", description: "多模型平台。首充最高赠25$", status: "unconfigured", sponsor, media_types: ["audio"] }).providers,
     ] });
     renderPage("/app/settings", "section=providers&cap=audio");
     const notice = await screen.findByRole("note", { name: "配置不完整" });
+    const subtitle = await screen.findByText("多模型平台。首充最高赠25$");
+    expect(subtitle).toHaveAttribute("title", subtitle.textContent);
+    expect(subtitle).toHaveClass("truncate");
     expect(await screen.findByRole("link", { name: /官网/ })).toHaveAttribute("href", sponsor.url);
     expect(screen.queryByText("Google Gemini")).not.toBeInTheDocument();
     await user.click(within(notice).getByRole("link", { name: "未配置支持文本生成的供应商" }));
@@ -163,7 +166,6 @@ describe("SystemSettingsLayout", () => {
     ["section=storage&focus=deleted-projects", "回收站", "已删除项目"],
     ["section=storage", "媒体存储", "媒体存储"],
     ["section=media-storage", "媒体存储", "媒体存储"],
-    ["section=diagnostics", "诊断", "诊断包"],
   ])("存储链接 %s 只展示对应分区", (search, tab, title) => {
     renderPage("/app/settings", search);
     expect(screen.getByRole("link", { name: "存储与回收站" })).toHaveAttribute("aria-current", "page");
@@ -171,6 +173,14 @@ describe("SystemSettingsLayout", () => {
     expect(screen.getByRole("heading", { name: title })).toBeVisible();
     expect(screen.getAllByRole("heading", { name: /^(媒体存储|已删除项目|诊断包)$/ })).toHaveLength(1);
   });
+
+  it.each(["section=diagnostics", "tab=diagnostics", "section=storage&focus=diagnostics", "section=about"])(
+    "诊断链接 %s 在关于页提供导出", (search) => {
+      renderPage("/app/settings", search);
+      expect(screen.getByRole("link", { name: "关于" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("heading", { name: "诊断包" })).toBeVisible();
+    },
+  );
 
   it("旧工具与记忆链接选中 MCP 服务，可直接切到记忆", async () => {
     const user = userEvent.setup();

@@ -38,7 +38,7 @@ from lib.generation.asset_admission import (
     idle_asset_write,
 )
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_sync_transaction
-from lib.material.formal_objects import formal_commit
+from lib.material.formal_objects import ObjectHolder, asset_library_holder, formal_commit
 from lib.material.global_library import (
     NO_IMAGE_COLUMNS,
     GlobalImage,
@@ -184,7 +184,7 @@ def _row_images(asset: Asset, derivatives: Iterable[AssetDerivative]) -> list[Gl
 
 
 async def _forget_after_commit(
-    holder: str,
+    holder: ObjectHolder,
     images: Iterable[GlobalImage | None],
     *,
     session_factory: AsyncSessionFactory | None = None,
@@ -524,7 +524,7 @@ async def _write_from_project(
     stale_images = _row_images(existing, stale_derivatives) if existing is not None else []
     committed = False
     async with global_image_commit(
-        data_root, holder, saves_images=has_images, session_factory=session_factory
+        data_root, asset_library_holder(asset_id), saves_images=has_images, session_factory=session_factory
     ) as writer:
         try:
             sheet_image = (
@@ -638,7 +638,9 @@ async def _write_from_project(
             if not committed:
                 await _discard(writer)
             elif existing is not None:
-                await _forget_after_commit(holder, stale_images, session_factory=session_factory)
+                await _forget_after_commit(
+                    asset_library_holder(asset_id), stale_images, session_factory=session_factory
+                )
                 await delete_global_asset_files(
                     project_manager,
                     [path for path in (existing.image_path, existing.audio_path) if path]

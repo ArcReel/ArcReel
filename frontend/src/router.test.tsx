@@ -27,9 +27,9 @@ vi.mock("@/components/studio/StudioWorkbench", async () => {
 });
 
 function renderAt(path: string) {
-  const { hook } = memoryLocation({ path });
+  const { hook, searchHook } = memoryLocation({ path });
   return render(
-    <Router hook={hook}>
+    <Router hook={hook} searchHook={searchHook}>
       <AppRoutes />
     </Router>,
   );
@@ -59,8 +59,10 @@ describe("AppRoutes", () => {
     const sessions = vi.spyOn(API, "listActiveAgentSessions").mockResolvedValue({ sessions: [] });
     renderAt("/app/studio");
     await screen.findByRole("heading", { name: "所有项目" });
-    const library = screen.getByRole("link", { name: "全局资产库" });
+    const library = screen.getByRole("link", { name: "素材库" });
     fireEvent.click(library);
+    expect(await screen.findByRole("button", { name: "素材" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "资产" }));
     await screen.findByRole("heading", { name: "资产库" });
     expect(library).toBeVisible();
     expect(library).toHaveAttribute("aria-current", "page");

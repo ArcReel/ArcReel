@@ -257,21 +257,19 @@ async def test_permission_modes_follow_process_identity(monkeypatch, tmp_path, u
 
 
 _UNATTENDED_TOOL_CASES = [
-    ("mcp__arcreel__inspect_images", True),
+    ("mcp__arcreel__inspect_media", True),
     ("mcp__arcreel__get_project_content", True),
     ("mcp__arcreel__generate_assets", False),
     ("Bash", False),
     ("Write", False),
     ("mcp__thirdparty__search", False),
-    ("mcp__arcreel__x__inspect_images", False),
-    ("mcp__arcreel___inspect_images", False),
+    ("mcp__arcreel__x__inspect_media", False),
+    ("mcp__arcreel___inspect_media", False),
     ("mcp__arcreel__", False),
 ]
 
 
-async def _can_use_tool_behaviors(
-    monkeypatch, tmp_path, *, role, permission_mode, tool_names=None, allow_review_tools=True
-) -> dict[str, str]:
+async def _can_use_tool_behaviors(monkeypatch, tmp_path, *, role, permission_mode, tool_names=None) -> dict[str, str]:
     async def spawn(*args, **kwargs):
         return proc
 
@@ -284,7 +282,6 @@ async def _can_use_tool_behaviors(
         project_cwd=tmp_path,
         user_id="u",
         role=role,
-        allow_review_tools=allow_review_tools,
         permission_mode=permission_mode,
     )
     handle = await ClaudeCodeDriver(default_cli_path=sys.executable).open_session(spec)
@@ -308,23 +305,15 @@ async def _can_use_tool_behaviors(
     return behaviors
 
 
-@pytest.mark.parametrize("uid", [0, 1000])
-async def test_review_allows_only_declared_read_only_tools(monkeypatch, tmp_path, uid):
-    set_effective_uid(monkeypatch, uid)
-    behaviors = await _can_use_tool_behaviors(monkeypatch, tmp_path, role="review", permission_mode="full-access")
-    assert behaviors == {name: "allow" if allowed else "deny" for name, allowed in _UNATTENDED_TOOL_CASES}
-
-
-async def test_review_without_tools_rejects_even_read_only_requests(monkeypatch, tmp_path):
+async def test_probe_without_tools_rejects_even_read_only_requests(monkeypatch, tmp_path):
     behaviors = await _can_use_tool_behaviors(
         monkeypatch,
         tmp_path,
-        role="review",
+        role="probe",
         permission_mode="approval-required",
-        tool_names=["mcp__arcreel__inspect_images"],
-        allow_review_tools=False,
+        tool_names=["mcp__arcreel__inspect_media"],
     )
-    assert behaviors == {"mcp__arcreel__inspect_images": "deny"}
+    assert behaviors == {"mcp__arcreel__inspect_media": "deny"}
 
 
 async def test_probe_cli_version_reaps_process_on_cancellation_and_ignores_nonzero_exit(monkeypatch):
@@ -459,3 +448,40 @@ async def test_close_with_interrupt_value_error_still_shuts_down_subprocess(monk
     await handle.close(interrupt_first=True)
 
     assert proc.reaped.is_set()
+
+
+async def test_unknown_effort_flag_restarts_before_sending_user_input(monkeypatch, tmp_path):
+    processes = []
+
+    async def spawn(*args, **kwargs):
+        proc = CliProcess(args)
+        processes.append(proc)
+        if "--effort" in args:
+
+            def reject(raw):
+                proc.stderr.feed_data(b"unknown option --effort\n")
+                proc.exit(1)
+
+            proc.stdin.write.side_effect = reject
+        return proc
+
+    stub_cli_spawn(monkeypatch, spawn)
+    handle = await ClaudeCodeDriver(default_cli_path=sys.executable).open_session(
+        EngineSessionSpec(
+            session_id="s",
+            project_name="p",
+            data_root=tmp_path,
+            project_cwd=tmp_path,
+            user_id="u",
+            reasoning_effort="high",
+        )
+    )
+    try:
+        await handle.start()
+        await handle.send_message("hello", message_uuid="message")
+        first, second = processes
+        assert "--effort" in first.argv
+        assert "--effort" not in second.argv
+        assert second.written[-1]["message"]["content"] == "hello"
+    finally:
+        await handle.close()

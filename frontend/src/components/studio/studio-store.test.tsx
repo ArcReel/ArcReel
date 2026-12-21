@@ -223,10 +223,10 @@ describe("工作台定位", () => {
     expect(scroll).not.toHaveBeenCalled();
   });
 
-  it("旧分集资产地址重定向到项目资产后选中角色，检查器保留造型规范键", () => {
+  it("旧分集资产地址重定向到项目资产后选中角色，检查器保留造型规范键", async () => {
     const router = renderWorkbench("episodes/1/assets?asset=" + encodeURIComponent("character:爱丽丝/礼服%20蓝"));
     expect(router.history.at(-1)).toContain("/assets?");
-    expect(screen.getByRole("button", { name: "爱丽丝", pressed: true })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "爱丽丝", pressed: true })).toBeInTheDocument();
     expect(screen.getByTestId("studio-inspector")).toHaveTextContent("爱丽丝/礼服%20蓝");
     fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
     expect(router.history.at(-1)).toContain("/episodes/1/script");
@@ -293,7 +293,7 @@ describe("工作台抽屉", () => {
     fireEvent.keyDown(target, { key: "Escape" });
     expect(screen.getByTestId("studio-inspector")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-agent")).not.toBeInTheDocument();
-    expect(router.history.at(-1)).toMatch(/\/shots$/);
+    expect(router.history.at(-1)).toMatch(/\/shots\?shot=E1S1$/);
   });
 
   it("焦点在抽屉外时先关闭后打开的 Agent，下一次 Escape 再关闭检查器", () => {

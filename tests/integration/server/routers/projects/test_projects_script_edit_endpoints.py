@@ -113,6 +113,8 @@ class TestProjectsRouter:
                     "transition_to_next": "fade",
                     "note": "备注",
                     "image_model": "custom-1/art",
+                    "image_resolution": "2K",
+                    "video_resolution": "1080p",
                     "video_model": "custom-2/movie",
                 },
             )
@@ -124,16 +126,25 @@ class TestProjectsRouter:
             assert seg["props"] == []
             assert seg["note"] == "备注"
             assert seg["image_model"] == "custom-1/art"
+            assert seg["image_resolution"] == "2K"
+            assert seg["video_resolution"] == "1080p"
             assert "transition_to_next" not in seg
 
             untouched = client.patch(
                 "/api/v1/projects/ready/segments/E1S01",
-                json={"base_revision": 2, "script_file": "episode_1.json", "duration_seconds": 7, "image_model": None},
+                json={
+                    "base_revision": 2,
+                    "script_file": "episode_1.json",
+                    "duration_seconds": 7,
+                    "image_model": None,
+                    "image_resolution": None,
+                },
             )
             assert untouched.status_code == 200
             seg2 = pm.load_script("ready", "episode_1.json")["segments"][0]
             assert seg2["duration_seconds"] == 7
             assert seg2.get("image_model") is None
+            assert seg2.get("image_resolution") is None
             assert seg2["video_model"] == "custom-2/movie"
             assert seg2["characters_in_segment"] == ["Bob", "Café"]
             assert seg2["scenes"] == ["Castle"]
@@ -651,3 +662,25 @@ class TestScriptItemInsertAndRemove:
         assert inserted.status_code == 400
         assert removed.status_code == 400
         assert script_path.read_text(encoding="utf-8") == before_text
+
+
+def test_whole_source_remains_readable_but_cannot_be_cut_twice(tmp_path, monkeypatch):
+    pm = ProjectManager(tmp_path)
+    root = create_real_project(pm)
+    client = build_projects_client(monkeypatch, pm)
+    url = "/api/v1/projects/ready/whole-source"
+    assert client.get(url).json() is None
+    files = []
+    for name, text in (("one", "第一章"), ("two", "第二章")):
+        source = f"source/{name}.txt"
+        (root / source).write_text(text, encoding="utf-8")
+        files.append({"source_file": source, "source_kind": "novel"})
+    pm.update_project("ready", lambda project: project.update(whole_source_files=files))
+    for text in ("第一章", "第二章"):
+        book = client.get(url).json()
+        assert book["exhausted"] is False
+        assert book["text"] == text
+        cut = {"revision": book["revision"], "end": 3}
+        assert client.post(f"{url}/cut", json=cut).status_code == 200
+    assert client.get(url).json() == {"exhausted": True, "text": "第一章\n\n第二章"}
+    assert client.post(f"{url}/cut", json=cut).status_code == 409

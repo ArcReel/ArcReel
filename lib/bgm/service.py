@@ -2,7 +2,7 @@
 
 上传时先把字节写进 ``bgm/`` 下的隐藏暂存文件，探测出音频时长、实测积分响度后，在 ``project.json`` 的同一次
 原子更新里落正式文件、写元数据并按字节登记产物；任何一步失败，正式文件、元数据与登记都不留下。
-上传后的 BGM 不能替换或删除。
+已登记的 BGM 由项目素材管理删除与恢复。
 """
 
 import asyncio
@@ -82,8 +82,14 @@ class BgmLibraryService:
         return tuple(read_bgm_library(project).values())
 
     def _load_project(self, project_name: str) -> dict[str, Any]:
-        self._project_dir(project_name)
-        return self._projects.load_project(project_name)
+        from lib.artifacts.formal_write import project_metadata_lock
+        from lib.material.materials import register_legacy_bgm
+
+        root = self._project_dir(project_name)
+        with project_metadata_lock(root, journal=False):
+            project = self._projects.load_project(project_name)
+            register_legacy_bgm(root, project)
+            return project
 
     async def upload(self, project_name: str, *, filename: str, content: bytes) -> BgmTrack:
         """登记一首 BGM：校验格式与大小，探测时长，实测积分响度并折算增益，原子落盘并按字节登记。"""
@@ -159,7 +165,10 @@ class BgmLibraryService:
             bucket[track.id] = bgm_entry(track)
 
         def install(_project_file: Path) -> None:
+            from lib.material.materials import register_legacy_bgm
+
             staged.replace(target)
+            register_legacy_bgm(project_dir, {"bgm": {track.id: bgm_entry(track)}})
             register_current_artifact(
                 project_dir, bgm_key(track.id), artifact_path=track.file, basis=bgm_basis(track.content_digest)
             )

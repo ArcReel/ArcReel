@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
-from lib.edit_timeline.model import BgmClip, TimelineRevision
+from lib.edit_timeline.model import AudioClip, TimelineRevision
 from lib.edit_timeline.operations import SetVolume
 from lib.edit_timeline.store import EditTimelineStore
 from lib.final_cut.errors import FinalCutError
@@ -187,11 +187,15 @@ def _add_bgm(timeline_project: ProjectManager, timeline_id: str) -> None:
         summary="加 BGM",
         created_at=datetime.now(UTC).isoformat(),
         content=latest.content.model_copy(
-            update={"bgm": (BgmClip(id="b1", bgm_id="theme", start_us=0, in_us=0, out_us=500_000),)}
+            update={
+                "audio_clips": (
+                    AudioClip(id="b1", material_id="theme", role="music", start_us=0, in_us=0, out_us=500_000),
+                )
+            }
         ),
     )
     with store.locked_episode(document.episode):
-        store.write(document.model_copy(update={"next_bgm_number": 2, "latest": revision}))
+        store.write(document.model_copy(update={"next_audio_number": 2, "latest": revision}))
 
 
 @pytest.mark.parametrize(("content", "status"), [("missing_bgm", 409), ("empty", 422)])

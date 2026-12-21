@@ -12,7 +12,7 @@ class GlobalImageColumns:
     """库里一张图片的内容事实，见 ``lib.material.global_library``。
 
     ``image_digest`` 是库存储文件的裸 sha256；``image_content_id`` 是这张图片在全局资产库里的内容身份，
-    供应商素材关联与正式对象引用以它为键（持有方为条目键 ``library_holder(asset_id)``），换图时重新生成；
+    供应商素材关联与正式对象引用以它为键（对象归属为 ``asset_library_holder(asset_id)``），换图时重新生成；
     ``image_storage`` 是远端持久定位（``ObjectLocator.to_record()`` 的形状），有它时 ``image_path`` 只是工作文件。
     三列都为空的存量行按本地文件解释。
     """

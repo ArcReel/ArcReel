@@ -8,7 +8,7 @@ Covers:
 - Unified non-blocking async batch submission sharing the exact contract with external /mcp,
   while dry_run / preview / preflight refusals return synchronously without creating batches.
 - Single-layer ``delegate_task`` (async via wakeup_delivery & wait), physical nested delegation block,
-  and server-side physical read-only tool enforcement for ``role="review"``.
+  and parent permission ceilings.
 - Real loopback TCP listener + ultra-thin stdio-to-HTTP bridge.
 """
 
@@ -33,6 +33,7 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.infra.logging_config import setup_logging
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.project.project_manager import ProjectManager
+from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.delegated_runner import DriverDelegatedSessionRunner
 from server.agent_runtime.delegation import (
     DELEGATE_TASK_TOOL_NAME,
@@ -47,7 +48,6 @@ from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.wakeup_delivery import WakeupDeliveryCoordinator, WakeupDeliveryEnvelope
 from server.agent_toolset.toolset import (
-    REVIEW_ROLE_TOOL_IDS,
     SESSION_ALLOWED_TOOL_IDS,
     SESSION_DENIED_UNSCOPED_TOOL_IDS,
 )
@@ -278,8 +278,8 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
         }.isdisjoint(listed)
 
         submitted = await session.call_tool(
-            "generate_assets",
-            {"type": "character", "names": ["张三"]},
+            "submit_generation",
+            {"target": "asset_sheets", "force": True, "unit_ids": ["character/张三"]},
             meta={"claudecode/toolUseId": "toolu_engine_batch_1"},
         )
         assert submitted.is_error is False
@@ -306,7 +306,7 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
     assert deliveries[0].status == "pending"
 
 
-async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_review_role(
+async def test_delegate_task_blocks_nesting_and_rejects_source_overrides(
     tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bind_session_factory(monkeypatch, db_factory)
@@ -340,8 +340,6 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
 
         async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
             observed_child_checks[f"{spec.role}:token"] = spec.mcp_bearer_token
-            observed_child_checks[f"{spec.role}:agent_id"] = spec.agent_id
-            observed_child_checks[f"{spec.role}:model"] = spec.model
             await spec.emit_event(
                 {"type": "assistant", "message": {"role": "assistant", "content": f"working {spec.role}"}}
             )
@@ -355,17 +353,8 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
                 child_listed = {t.name for t in (await child_mcp.list_tools()).tools}
                 observed_child_checks[f"{spec.role}:listed"] = child_listed
 
-                nested = await child_mcp.call_tool(DELEGATE_TASK_TOOL_NAME, {"role": "review", "task": "try nesting"})
+                nested = await child_mcp.call_tool(DELEGATE_TASK_TOOL_NAME, {"role": "general", "task": "try nesting"})
                 observed_child_checks[f"{spec.role}:nested_code"] = nested.structured_content["problem"]["code"]
-
-                if spec.role == "review":
-                    read_ok = await child_mcp.call_tool("get_project_content", {})
-                    observed_child_checks["review:read_ok"] = not read_ok.is_error
-
-                    write_denied = await child_mcp.call_tool("patch_project", {"overview": {"synopsis": "illegal"}})
-                    paid_denied = await child_mcp.call_tool("generate_assets", {"type": "character", "names": ["张三"]})
-                    observed_child_checks["review:write_code"] = write_denied.structured_content["problem"]["code"]
-                    observed_child_checks["review:paid_code"] = paid_denied.structured_content["problem"]["code"]
 
             return DelegatedExecutionOutcome(status="completed", summary=f"{spec.role} 完成检查")
 
@@ -395,22 +384,11 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
         agy_declaration_bytes = delegate.model_dump_json(by_alias=True, exclude_none=True).encode()
         assert len(agy_declaration_bytes) <= 1100
 
-        review_res = await session.call_tool(
-            DELEGATE_TASK_TOOL_NAME,
-            {
-                "role": "review",
-                "task": "审阅角色资产图",
-                "mode": "wait",
-                "title": "视觉评审",
-                "agent_id": 72,
-                "model": "vision-pro",
-            },
-        )
-        assert review_res.is_error is False
-        review_payload = review_res.structured_content["delegated_task"]
-        assert review_payload["status"] == "completed"
-        assert review_payload["agent_id"] == 72
-        assert review_payload["model"] == "vision-pro"
+        for invalid in ({"role": "review"}, {"agent_id": 72}, {"model": "other"}):
+            rejected = await session.call_tool(DELEGATE_TASK_TOOL_NAME, {"task": "test", **invalid})
+            assert rejected.is_error
+        completed = await session.call_tool(DELEGATE_TASK_TOOL_NAME, {"task": "test", "mode": "wait"})
+        assert completed.structured_content["delegated_task"]["status"] == "completed"
 
         general_res = await session.call_tool(
             DELEGATE_TASK_TOOL_NAME,
@@ -429,18 +407,8 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
 
         await orchestrator.drain()
 
-    assert observed_child_checks["review:listed"] == set(REVIEW_ROLE_TOOL_IDS)
-    assert DELEGATE_TASK_TOOL_NAME not in observed_child_checks["review:listed"]
     assert DELEGATE_TASK_TOOL_NAME not in observed_child_checks["general:listed"]
-    assert observed_child_checks["review:nested_code"] == "nested_delegation_forbidden"
     assert observed_child_checks["general:nested_code"] == "nested_delegation_forbidden"
-    assert observed_child_checks["review:read_ok"] is True
-    assert observed_child_checks["review:write_code"] == "tool_not_allowed_in_review_role"
-    assert observed_child_checks["review:paid_code"] == "tool_not_allowed_in_review_role"
-    assert observed_child_checks["review:agent_id"] == 72
-    assert observed_child_checks["review:model"] == "vision-pro"
-
-    assert registry.resolve(observed_child_checks["review:token"]) is None
     assert registry.resolve(observed_child_checks["general:token"]) is None
 
     assert len(wakeups) == 1
@@ -456,41 +424,6 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
     assert len(outcomes) == 2
     assert all(e.get("tool_use_id") for e in outcomes)
     assert {e["task_status"] for e in outcomes} == {"completed"}
-
-
-def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
-    """review 子会话的工具面钉死为固定名单：任何声明改标只读 都必须在此显式审阅。"""
-    assert set(REVIEW_ROLE_TOOL_IDS) == {
-        "estimate_generation",
-        "get_asset_sheet_status",
-        "get_episode_script",
-        "get_episode_source",
-        "get_generation_batch",
-        "get_model_capabilities",
-        "get_pending_items",
-        "get_project_content",
-        "get_project_cost",
-        "get_prompt_preview",
-        "get_timeline",
-        "inspect_images",
-        "inspect_video_units",
-        "list_active_tasks",
-        "list_character_derivatives",
-        "list_global_assets",
-        "list_grids",
-        "list_project_files",
-        "list_project_memory",
-        "list_resource_versions",
-        "list_trash_records",
-        "list_user_memory",
-        "preview_video_generation",
-        "query_provider_assets",
-        "read_project_file",
-        "read_project_memory",
-        "read_user_memory",
-        "search_project_memory",
-        "search_user_memory",
-    }
 
 
 def test_stdio_bridge_url_validation_rejects_non_loopback_and_embedded_secrets() -> None:
@@ -513,7 +446,13 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
         registry=registry,
         services_factory=lambda _grant: Services(projects=pm, capabilities=FakeConfigResolver()),
     )
-    issued = registry.issue(session_id="sess-tcp", project_name="demo", data_root=pm.data_root, role="review")
+    issued = registry.issue(
+        session_id="sess-tcp",
+        project_name="demo",
+        data_root=pm.data_root,
+        role="general",
+        permissions=SessionPermissions(mode="approval-required"),
+    )
     loopback = SessionMCPLoopbackServer(host, bind_host="127.0.0.1", bind_port=0)
     handlers_before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
 
@@ -535,13 +474,13 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                 async with ClientSession(s2c_recv, c2s_send) as stdio_client:
                     await stdio_client.initialize()
                     tools = {t.name for t in (await stdio_client.list_tools()).tools}
-                    assert tools == set(REVIEW_ROLE_TOOL_IDS)
+                    assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {"memory_save", "memory_forget"}
                     ok = await stdio_client.call_tool("get_project_content", {})
                     assert ok.is_error is False
                     assert ok.structured_content["project_content"]["project"]["title"] == "Demo"
                     refused = await stdio_client.call_tool("patch_project", {"overview": {"synopsis": "no"}})
                     assert refused.is_error is True
-                    assert refused.structured_content["problem"]["code"] == "tool_not_allowed_in_review_role"
+                    assert refused.structured_content["problem"]["code"] == "permission_denied"
                 tg.cancel_scope.cancel()
 
         bridge_process = StdioServerParameters(
@@ -557,7 +496,7 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
             ):
                 await proc_client.initialize()
                 tools = {t.name for t in (await proc_client.list_tools()).tools}
-                assert tools == set(REVIEW_ROLE_TOOL_IDS)
+                assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {"memory_save", "memory_forget"}
 
 
 async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: Path) -> None:
@@ -636,7 +575,7 @@ async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
     )
     caplog.set_level(logging.ERROR, logger="server.agent_runtime.delegation")
     outcome = await orchestrator.delegate(
-        DelegateTaskRequest(role="review", task="审图", mode="wait"),
+        DelegateTaskRequest(role="general", task="审图", mode="wait"),
         scope=ProjectScope(project_name="demo", data_root=tmp_path),
         caller=CallerContext(user_id="u1", source="session_mcp", session_id="sess-main", tool_call_id="call-1"),
     )
@@ -684,7 +623,9 @@ async def test_session_mcp_records_engine_tool_use_id_on_wakeup_delivery(
         await _connect_session_mcp(host, issued.token) as client,
         Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
     ):
-        submitted = await session.call_tool("generate_assets", {"type": "character", "names": ["张三"]}, meta=meta)
+        submitted = await session.call_tool(
+            "submit_generation", {"target": "asset_sheets", "force": True, "unit_ids": ["character/张三"]}, meta=meta
+        )
 
     assert submitted.is_error is False
     batch_id = submitted.structured_content["generation_batch"]["batch_id"]
@@ -699,8 +640,8 @@ async def test_session_mcp_records_engine_tool_use_id_on_wakeup_delivery(
 
 _MOVE = {"op": "move", "clip": "c1", "after": None}
 _EDIT = {"timeline": "tl-1", "summary": "move", "base_revision": 1, "operations": [_MOVE]}
-_MIXED = {**_EDIT, "operations": [_MOVE, {"op": "delete_bgm", "clip": "b1"}]}
-_GENERATE = {"type": "character", "names": ["A", "B"]}
+_MIXED = {**_EDIT, "operations": [_MOVE, {"op": "delete_audio", "clip": "b1"}]}
+_GENERATE = {"target": "asset_sheets", "force": True, "unit_ids": ["character/A", "character/B"]}
 
 
 @pytest.fixture
@@ -723,7 +664,7 @@ async def authorized_host(tmp_path):
         effects.append(request)
         return ToolOutcome(problem=ToolProblem("recorded", "Reached the test service"))
 
-    tools = {"get_project_content", "edit_timeline", "rename_timeline", "generate_assets", "redo_script"}
+    tools = {"get_project_content", "edit_timeline", "rename_timeline", "submit_generation", "redo_script"}
     host = SessionMCPHost(
         declarations=[replace(d, handler=record) for d in AGENT_TOOLSET if d.name in tools],
         services_factory=lambda _: Services(projects=projects, capabilities=FakeConfigResolver()),
@@ -777,7 +718,7 @@ async def test_engine_permission_matrix(authorized_host, engine):
     actions = [
         ("get_project_content", {}, "read_only"),
         ("edit_timeline", _EDIT, "edit"),
-        ("generate_assets", _GENERATE, "generate"),
+        ("submit_generation", _GENERATE, "generate"),
         ("edit_timeline", _MIXED, "destructive"),
     ]
     # Native auto engines elected to run all four calls. Pi must still ask about deletion.
@@ -863,7 +804,7 @@ async def test_session_grants_follow_request_risk_and_expire_on_tightening(autho
         rename = {"timeline": "tl-1", "name": "new"}
         await respond("edit_timeline", _EDIT, "edit", "allow_session")
         assert (await session.call_tool("rename_timeline", rename)).structured_content["problem"]["code"] == "recorded"
-        await respond("generate_assets", _GENERATE, "generate")
+        await respond("submit_generation", _GENERATE, "generate")
         await respond("edit_timeline", _MIXED, "destructive")
         await respond("redo_script", {"episode_id": 1, "base_revision": 1}, "destructive")
         for mode in ("auto-accept-edits", "approval-required"):
@@ -875,9 +816,8 @@ async def test_session_grants_follow_request_risk_and_expire_on_tightening(autho
     ("arguments", "scope"),
     [
         (_GENERATE, {"unit_ids": ["character/A", "character/B"], "force": True}),
-        ({}, {"force": False}),
-        ({"all": True}, {"force": False}),
-        ({"type": "character", "all": True}, {"asset_type": "character", "force": False}),
+        ({"target": "asset_sheets"}, {"force": False}),
+        ({"target": "asset_sheets", "asset_type": "character"}, {"asset_type": "character", "force": False}),
     ],
 )
 async def test_delegated_generation_needs_parent_approval_even_after_delegate_allowed_once(
@@ -890,7 +830,7 @@ async def test_delegated_generation_needs_parent_approval_even_after_delegate_al
 
     async def generate(ctx):
         async with _tools(host, ctx.spec) as child:
-            result = await child.call_tool("generate_assets", arguments)
+            result = await child.call_tool("submit_generation", arguments)
             ctx.emit({"type": "result", "result": result.structured_content["problem"]["code"]})
 
     driver.turn_handler = generate
@@ -910,8 +850,9 @@ async def test_delegated_generation_needs_parent_approval_even_after_delegate_al
             assert prompt["category"] == "generate"
             assert prompt["session_id"] == sid
             if decision == "deny":
-                assert prompt["tool_name"].endswith("generate_assets")
-                assert prompt["estimate_request"] == {"scope": "batch", "action": "asset", **scope}
+                assert prompt["tool_name"].endswith("submit_generation")
+                assert prompt["estimate_request"]["action"] == "asset"
+                assert all(prompt["estimate_request"][k] == v for k, v in scope.items())
             await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
         result = (await call).structured_content["delegated_task"]
         assert driver.opened_specs[-1].permission_mode == "auto-accept-edits"

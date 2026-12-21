@@ -1,3 +1,6 @@
+import { useProjectsStore } from "@/stores/projects-store";
+import { materialsApi } from "@/api/materials";
+import { PickerButton } from "../materials/MaterialPickerDialog";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -90,6 +93,7 @@ function TemplateCard({ thumbnail, label, tagline, isSelected, isDefault, defaul
 
 export function StylePicker({ mode, value, onChange }: { mode: "template" | "image"; value: ProjectStyle; onChange: (style: ProjectStyle) => void }) {
   const { t } = useTranslation(["common", "templates"]);
+  const projectName = useProjectsStore(s => s.currentProjectName) ?? undefined;
   const fileInputRef = useRef<HTMLInputElement>(null);
   useEffect(warmStyleThumbnails, []);
   const preview = value.kind === "image" ? value.preview : null;
@@ -156,6 +160,10 @@ export function StylePicker({ mode, value, onChange }: { mode: "template" | "ima
           {t("templates:upload_reference")}
         </button>
       )}
+      <PickerButton purpose="style_reference" projectName={projectName} onPick={async ([item]) => {
+        const file = await materialsApi.file(projectName, item);
+        onChange({ kind: "image", file, preview: URL.createObjectURL(file), description: "" });
+      }} />
       <input
         ref={fileInputRef}
         type="file"

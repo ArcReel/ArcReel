@@ -14,7 +14,8 @@ from fastapi import APIRouter
 logger = logging.getLogger(__name__)
 
 from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, VersionManager
-from lib.generation.asset_admission import AssetTarget, idle_asset_write
+from lib.generation.asset_admission import AssetTarget, asset_admission_locks, check_asset_write
+from lib.generation.generation_queue import get_generation_queue
 from lib.infra.api_errors import BadRequestError
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.work_files import local_work_files
@@ -156,7 +157,8 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
     try:
 
         def _sync():
-            vm = get_version_manager(project_name)
+            canonical = get_project_manager().get_project_path(project_name).name
+            vm = get_version_manager(canonical)
             versions_info = vm.get_versions(resource_type, resource_id)
             for record in versions_info.get("versions", []):
                 if isinstance(record, dict):
@@ -165,9 +167,19 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
                         record["kept_from_older_prompt"] = bool(record.get(KEPT_SHEET_BASIS_DIGEST))
                     record["restorable"] = is_typed_media_version_restorable(resource_type, record)
                     record["presentation_available"] = is_presentation_version_available(resource_type, record)
-            return {"resource_type": resource_type, "resource_id": resource_id, **versions_info}
+            return canonical, {"resource_type": resource_type, "resource_id": resource_id, **versions_info}
 
-        return await asyncio.to_thread(_sync)
+        canonical_project, result = await asyncio.to_thread(_sync)
+        records = result.get("versions", [])
+        groups = {
+            row["candidate_group_id"] for row in records if isinstance(row, dict) and row.get("candidate_group_id")
+        }
+        if groups:
+            failures = await get_generation_queue().candidate_failures(canonical_project, groups)
+            for row in records:
+                if isinstance(row, dict) and (group := row.get("candidate_group_id")):
+                    row["candidate_failed_count"] = failures.get(group, 0)
+        return result
 
     except ValueError as e:
         logger.warning("版本查询请求非法: %s", e)
@@ -197,15 +209,16 @@ async def restore_version(
 
 async def _locate_version_work_file(
     project_name: str, resource_type: str, resource_id: str, version: int
-) -> tuple[Path, str | None]:
+) -> tuple[Path, str | None, str | None]:
     """定位待还原快照，调用方在取回与整个还原期间登记使用。"""
 
-    def _locate() -> tuple[Path, str | None]:
+    def _locate() -> tuple[Path, str | None, str | None]:
         project_path = get_project_manager().get_project_path(project_name)
         records = get_version_manager(project_name).get_versions(resource_type, resource_id)["versions"]
         record = next((item for item in records if item.get("version") == version), None)
         file = record.get("file") if isinstance(record, dict) else None
-        return project_path, file if isinstance(file, str) else None
+        group = record.get("candidate_group_id") if isinstance(record, dict) else None
+        return project_path, file if isinstance(file, str) else None, group
 
     return await asyncio.to_thread(_locate)
 
@@ -266,8 +279,12 @@ async def restore_resource_version(
             targets.append(AssetTarget("character", owner, "derivative_image", derivative))
         elif (asset_type := _RESOURCE_TO_ASSET_TYPE.get(resource_type)) is not None:
             targets.append(AssetTarget(asset_type, resource_id, "image"))
-        async with idle_asset_write(project_name, *targets):
-            project_path, file = await _locate_version_work_file(project_name, resource_type, resource_id, version)
+        async with asset_admission_locks(project_name, *targets):
+            project_path, file, group = await _locate_version_work_file(
+                project_name, resource_type, resource_id, version
+            )
+            if targets:
+                await check_asset_write(project_name, *targets, restoring_group=group)
             async with local_work_files(project_path, [file] if file is not None else []):
                 return await run_sync_transaction(_sync)
 

@@ -89,7 +89,13 @@ async def test_planning_upgrade(upgraded_v22):
         old = json.loads(archive.read("planning/edit_timelines/episode_1/tl-3d7be782.json"))
         revision = RevisionStore(root, "timeline", old["id"]).read(1)
         assert revision.migrated
-        assert revision.content == old["revisions"][0]["content"]
+        expected = old["revisions"][0]["content"]
+        expected["audio_clips"] = expected.pop("bgm")
+        assert expected["audio_clips"] == []
+        for clip in expected["clips"]:
+            clip["source"] = {"kind": "shot", "unit_id": clip.pop("unit_id")}
+        assert revision.content == expected
+        assert json.loads((root / "edit_timelines/episode_1/tl-3d7be782.json").read_bytes())["schema_version"] == 3
         assert project["metadata"] == json.loads(archive.read("planning/project.json"))["metadata"]
     report = load_migration_report(root)
     assert report

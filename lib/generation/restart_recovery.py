@@ -45,6 +45,19 @@ def _cleanup_orphan_render_staging(project_name: str) -> None:
     cleanup_interrupted_render_staging(get_project_manager().get_project_path(project_name))
 
 
+async def _cleanup_free_image_staging(task: dict[str, Any]) -> None:
+    """清理自由图片任务的暂存目录（输出图与参考图副本）。"""
+    import shutil
+
+    from lib.script.reference_video.execution_checkpoint import free_staging_path
+
+    try:
+        stage = await asyncio.to_thread(free_staging_path, task)
+        await asyncio.to_thread(shutil.rmtree, stage, ignore_errors=True)
+    except Exception:
+        logger.warning("清理自由图片暂存目录失败 task_id=%s", task.get("task_id"), exc_info=True)
+
+
 def _committed_video_result(task: dict[str, Any]) -> dict[str, Any] | None:
     if task.get("task_type") not in ("video", "reference_video") or task.get("resource_id") is None:
         return None
@@ -130,9 +143,14 @@ class RestartRecovery:
         return row is not None and row["status"] == "running"
 
     async def _restore_committed(self, task: dict[str, Any]) -> bool:
-        if task.get("task_type") not in ("video", "reference_video"):
+        if task.get("task_type") in ("free_image", "free_video"):
+            from lib.generation.result_sink import MaterialSink
+
+            result = await MaterialSink.committed(task)
+        elif task.get("task_type") in ("video", "reference_video"):
+            result = await run_sync_transaction(_committed_video_result, task)
+        else:
             return False
-        result = await run_sync_transaction(_committed_video_result, task)
         if result is None:
             return False
         written = await run_noninterruptible_async(
@@ -141,7 +159,10 @@ class RestartRecovery:
         if written is None:
             await fail_task_of_deleted_project(self._writes, task)
         elif written:
-            await cleanup_video_staging(task)
+            if task.get("task_type") == "free_image":
+                await _cleanup_free_image_staging(task)
+            else:
+                await cleanup_video_staging(task)
         else:
             self._request_rescan()
         return True
@@ -217,7 +238,7 @@ class RestartRecovery:
         task_type = task.get("task_type")
         if task.get("media_type"):
             media_type = task["media_type"]
-        elif task_type in ("video", "reference_video"):
+        elif task_type in ("video", "reference_video", "free_video"):
             media_type = "video"
         elif task_type == "tts":
             media_type = "audio"
@@ -230,6 +251,8 @@ class RestartRecovery:
                 task_id,
                 encode_failure("restart_lost_image"),
             )
+            if task_type == "free_image":
+                await _cleanup_free_image_staging(task)
             return None
 
         if media_type == "audio":
@@ -256,7 +279,7 @@ class RestartRecovery:
             return None
 
         checkpoint = None
-        if task_type in ("video", "reference_video"):
+        if task_type in ("video", "reference_video", "free_video"):
             resume_state, checkpoint = classify_video_resume_state(task)
             if resume_state is not VideoResumeState.READY:
                 if resume_state is VideoResumeState.NO_CHECKPOINT_NO_JOB:

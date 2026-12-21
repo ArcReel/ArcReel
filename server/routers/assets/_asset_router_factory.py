@@ -205,7 +205,8 @@ def build_asset_router(
     spec = ASSET_SPECS[asset_type]
     keys = _I18N_KEYS[asset_type]
     result_key = asset_type
-    update_fields: tuple[str, ...] = ("description", spec.sheet_field, *spec.extra_string_fields)
+    overrides = ("image_model", "image_resolution", "video_model", "video_resolution")
+    update_fields: tuple[str, ...] = (*overrides, "description", spec.sheet_field, *spec.extra_string_fields)
     update_list_fields: tuple[str, ...] = spec.extra_list_fields
     image_fields = (spec.sheet_field, *spec.original_image_fields)
     voice_fields = ("reference_audio",) if asset_type == "character" else ()
@@ -295,6 +296,9 @@ def build_asset_router(
                             "whole_asset" if image_changed and voice_changed else "image" if image_changed else "voice"
                         )
                         bridge.run(check_asset_write(project_name, AssetTarget(asset_type, entry_name, dimension)))
+                    for field in overrides:
+                        if field in req and req[field] is None:
+                            entry.pop(field, None)
                     for field in (*update_fields, *update_list_fields):
                         if req.get(field) is not None:
                             if field == "voice_notice_dismissed_at" and req[field] != entry.get("voice_updated_at"):

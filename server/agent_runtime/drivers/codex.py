@@ -16,9 +16,6 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import parse_qs, urlparse
-
-import httpx2
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.cli_lifecycle import CliPathInvalidError, resolve_cli_executable
@@ -30,7 +27,6 @@ from lib.agent.pricing import UpstreamApiBinding
 from lib.agent.protocols import validate_state_namespace
 from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
 from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
@@ -59,6 +55,7 @@ from server.agent_runtime.drivers.base import (
     terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
+from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.process_env import build_agent_cli_env
 
 logger = logging.getLogger(__name__)
@@ -106,7 +103,7 @@ def map_codex_policies(
     requested: PermissionMode,
     *,
     project_cwd: Path,
-    role: Literal["main", "general", "review"] = "main",
+    role: Literal["main", "general", "probe"] = "main",
     supported_modes: list[PermissionMode] | None = None,
     enforces_approval_required: bool = True,
 ) -> CodexPolicyMapping:
@@ -123,7 +120,7 @@ def map_codex_policies(
         else CODEX_CAPABILITIES.supported_permission_modes,
         enforces_approval_required=enforces_approval_required,
     )
-    if role == "review":
+    if role == "probe":
         return CodexPolicyMapping(
             effective_mode="approval-required",
             sandbox_mode="read-only",
@@ -505,34 +502,6 @@ async def _probe_version(cli_path: str, env: dict[str, str]) -> str | None:
     return await probe_cli_version(cli_path, env, timeout_seconds=5.0)
 
 
-def _extract_oauth_callback_expectation(authorize_url: str) -> tuple[int | None, str | None, str | None]:
-    """从 OAuth 授权 URL 提取当前登录流程绑定的本机回调端口、路径与 state。"""
-    try:
-        parsed = urlparse(authorize_url)
-        query = parse_qs(parsed.query)
-    except ValueError:
-        return None, None, None
-    port: int | None = None
-    path: str | None = None
-    redirect_values = query.get("redirect_uri") or []
-    if redirect_values:
-        try:
-            redirect = urlparse(redirect_values[0])
-            if (
-                redirect.scheme in ("http", "https")
-                and redirect.hostname in ("localhost", "127.0.0.1")
-                and redirect.port is not None
-            ):
-                port = redirect.port
-                path = redirect.path or "/"
-        except ValueError:
-            port = None
-            path = None
-    state_values = query.get("state") or []
-    oauth_state = state_values[0].strip() if state_values and state_values[0].strip() else None
-    return port, path, oauth_state
-
-
 @dataclass
 class _CodexOAuthLoginProcess:
     login_id: str
@@ -543,9 +512,6 @@ class _CodexOAuthLoginProcess:
     process: asyncio.subprocess.Process | None = None
     status: Literal["pending", "completed", "failed"] = "pending"
     authorize_url: str | None = None
-    expected_callback_port: int | None = None
-    expected_callback_path: str | None = None
-    expected_oauth_state: str | None = None
     user_code: str | None = None
     error: str | None = None
     account_ref: str | None = None
@@ -618,6 +584,10 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         return self._capabilities
 
     @property
+    def active_reasoning_effort(self) -> ReasoningEffort | None:
+        return self._current_effort
+
+    @property
     def policy_mapping(self) -> CodexPolicyMapping:
         return self._policy_mapping
 
@@ -664,10 +634,12 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 ]
             )
 
-        if self._spec.role == "review":
+        if self._spec.role == "probe":
+            overrides.extend(
+                ["-c", "features.shell_tool=false", "-c", 'web_search="disabled"', "-c", "features.multi_agent=false"]
+            )
             for existing_name in sorted(_discover_configured_mcp_names(codex_home, self._spec.project_cwd)):
-                if existing_name.lower() not in RESERVED_MCP_SERVER_NAMES:
-                    overrides.extend(["-c", f"mcp_servers.{_toml_key(existing_name)}.enabled=false"])
+                overrides.extend(["-c", f"mcp_servers.{_toml_key(existing_name)}.enabled=false"])
         else:
             for index, srv in enumerate(self._spec.mcp_servers, start=1):
                 if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
@@ -819,19 +791,15 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 logger.debug("codex account/rateLimits/read skipped during session start", exc_info=True)
 
         thread_config: dict[str, Any] = {}
-        if self._spec.role == "review":
+        if self._spec.role == "probe":
             try:
                 cfg_resp = await self._rpc_call("config/read", {"includeLayers": False}, deadline_seconds=10.0)
             except Exception as exc:
-                raise EngineConnectionError("Codex review session could not verify its MCP server set") from exc
+                raise EngineConnectionError("Codex connection probe could not verify its MCP server set") from exc
             cfg = cfg_resp.get("config")
             mcp_map = cfg.get("mcp_servers") if isinstance(cfg, Mapping) else None
             if isinstance(mcp_map, Mapping):
-                disabled = {
-                    name: {"enabled": False}
-                    for name in mcp_map
-                    if isinstance(name, str) and name.lower() not in RESERVED_MCP_SERVER_NAMES
-                }
+                disabled = {name: {"enabled": False} for name in mcp_map if isinstance(name, str)}
                 if disabled:
                     thread_config["mcp_servers"] = disabled
 
@@ -1384,7 +1352,15 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         effort = _codex_reasoning_effort(self._current_effort)
         if effort:
             turn_params["effort"] = effort
-        resp = await self._rpc_call("turn/start", turn_params)
+        try:
+            resp = await self._rpc_call("turn/start", turn_params)
+        except EngineConnectionError as exc:
+            if not effort or "effort" not in str(exc).lower():
+                raise
+            # The RPC rejected turn/start before accepting input. Never replay an accepted turn.
+            del turn_params["effort"]
+            resp = await self._rpc_call("turn/start", turn_params)
+            self._current_effort = None
         turn = resp.get("turn")
         if isinstance(turn, Mapping) and isinstance(turn.get("id"), str) and turn["id"] not in self._finished_turn_ids:
             self._active_turn_id = turn["id"]
@@ -1762,11 +1738,6 @@ class CodexDriver:
                                 auth_url = res.get("authUrl") or res.get("verificationUrl")
                                 if isinstance(auth_url, str) and auth_url.strip():
                                     state.authorize_url = auth_url.strip()
-                                    (
-                                        state.expected_callback_port,
-                                        state.expected_callback_path,
-                                        state.expected_oauth_state,
-                                    ) = _extract_oauth_callback_expectation(state.authorize_url)
                                 user_code = res.get("userCode")
                                 if isinstance(user_code, str) and user_code.strip():
                                     state.user_code = user_code.strip()
@@ -1843,29 +1814,7 @@ class CodexDriver:
             return self._to_oauth_response(state)
 
         if callback_url and callback_url.strip():
-            if state.expected_callback_port is None or state.expected_callback_path is None:
-                raise ValueError("Codex OAuth login session does not expose a local callback listener")
-            parsed = urlparse(callback_url.strip())
-            if parsed.scheme not in ("http", "https") or parsed.hostname not in ("localhost", "127.0.0.1"):
-                raise ValueError("callback_url must target localhost / 127.0.0.1")
-            if parsed.port != state.expected_callback_port:
-                raise ValueError("callback_url port does not match active OAuth login listener")
-            if (parsed.path or "/") != state.expected_callback_path:
-                raise ValueError("callback_url path does not match active OAuth login listener")
-            if state.expected_oauth_state is not None:
-                submitted_states = parse_qs(parsed.query).get("state") or []
-                if submitted_states != [state.expected_oauth_state]:
-                    raise ValueError("callback_url state does not match active OAuth login")
-            local_url = f"http://127.0.0.1:{state.expected_callback_port}{state.expected_callback_path}"
-            if parsed.query:
-                local_url = f"{local_url}?{parsed.query}"
-            async with httpx2.AsyncClient(
-                timeout=10.0,
-                follow_redirects=False,
-                trust_env=False,
-                verify=default_ssl_context(trust_env=False),
-            ) as client:
-                await client.get(local_url)
+            await forward_callback(state.authorize_url, callback_url)
         elif code and code.strip():
             raise ValueError("Codex remote callback requires pasting the full localhost callback URL")
         else:

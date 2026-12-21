@@ -1,7 +1,11 @@
 import { DesktopVersions } from "@/desktop/DesktopSettings";
+import { RevealFile } from "@/desktop/RevealFile";
 import { useDesktopHost } from "@/desktop/host";
+import { downloadBlob } from "@/utils/download";
+import { errMsg } from "@/utils/async";
+import { SettingCard, SettingRow } from "./SettingRows";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, ChevronRight, ExternalLink, Loader2, Play, RefreshCcw } from "lucide-react";
+import { AlertTriangle, Download, ChevronRight, ExternalLink, Loader2, Play, RefreshCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { BRAND, getDocsUrl } from "@/branding";
@@ -157,6 +161,11 @@ export function AboutSettingsView() {
         </div>
       </section>}
 
+      <section className="flex flex-col gap-3">
+        <h3 className="text-base font-semibold">{t("diagnostics_section_title")}</h3>
+        <SettingCard><DiagnosticsRow /></SettingCard>
+      </section>
+
       <section className="flex flex-col items-start gap-2 surface-raised ring-1 ring-border/60 p-4">
         <h3 className="text-sm font-medium">{t("common:documentation")}</h3>
         <a
@@ -201,5 +210,61 @@ export function AboutSettingsView() {
         </div>
       </section>
     </div>
+  );
+}
+
+function DiagnosticsRow() {
+  const { t } = useTranslation("dashboard");
+  const desktop = useDesktopHost();
+  const [saved, setSaved] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const download = async () => {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      if (desktop?.capabilities.localDiagnostics) {
+        const result = await desktop.diagnostics.exportBundle();
+        setSaved(result.savedPath);
+        if (result.error) setDownloadError(result.error);
+        return;
+      }
+      const { blob, filename } = await API.downloadDiagnostics();
+      downloadBlob(blob, filename);
+    } catch (err) {
+      if (mountedRef.current) setDownloadError(errMsg(err));
+    } finally {
+      if (mountedRef.current) setDownloading(false);
+    }
+  };
+
+  return (
+    <SettingRow
+      label={<span className="text-sm">{t("diagnostics_section_desc")}</span>}
+      description={
+        downloadError && (
+          <p role="alert" className="text-destructive">
+            {t("diagnostics_download_failed", { error: downloadError })}
+          </p>
+        )
+      }
+    >
+      {desktop?.capabilities.localDiagnostics && (
+        <Button className="mr-2" variant="outline" onClick={() => void desktop.diagnostics.openLogsDir()}>{t("desktop_logs")}</Button>
+      )}
+      <Button variant="outline" onClick={() => void download()} disabled={downloading}>
+        {downloading ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Download aria-hidden data-icon="inline-start" />}
+        {downloading ? t("diagnostics_downloading") : t(desktop?.capabilities.localDiagnostics ? "desktop_bundle" : "diagnostics_download")}
+      </Button>
+      {desktop && saved && <RevealFile desktop={desktop} path={saved} />}
+    </SettingRow>
   );
 }

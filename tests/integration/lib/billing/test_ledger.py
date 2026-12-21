@@ -762,7 +762,12 @@ class TestSettlementEvents:
         ledger = Ledger(session_factory=db_factory, publish_change=publisher)
 
         async with ledger.record(
-            project_name="", call_type="text", model="m", provider="anthropic", purpose=CallPurpose.ENDPOINT_TRIAL
+            project_name=None,
+            scope_kind="endpoint_trial",
+            call_type="text",
+            model="m",
+            provider="anthropic",
+            purpose=CallPurpose.ENDPOINT_TRIAL,
         ) as call:
             call.success(_text_result())
 

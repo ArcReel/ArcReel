@@ -6,7 +6,7 @@ sidebar_position: 9
 
 # Harnesses, MCP, and Memory {#agent-engines}
 
-ArcReel 1.0.0 decouples the embedded ArcReel Agent runtime from the creative capability layer, allowing you to choose across multiple Harnesses while sharing one loopback MCP toolset, a unified third-party MCP server registry, cross-Harness skills, and dual-scope LLM Wiki memory.
+ArcReel 1.0.0 decouples the embedded ArcReel Agent runtime from the creative capability layer, allowing you to choose across multiple Harnesses while sharing one loopback MCP toolset, a unified third-party MCP server registry, cross-Harness skills, and global and project memory.
 
 ## 1. Harnesses and Four-Protocol Routing {#engines-and-routing}
 
@@ -32,7 +32,11 @@ ArcReel Agent supports two source categories:
 
 You can run multiple sessions bound to different provider credentials or direct Agent connections concurrently within the same project. While a session is idle, you can switch provider models or direct connections on the same Harness, reasoning effort, and the four-level permission mode (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, defaulting to `auto`) from the chat composer; to switch to a different underlying Harness, start a new session. Models you favorite in the model picker stay favorited across all sessions. If the current Harness does not support the selected permission mode, the session uses a safer mode the Harness supports, and the chat composer shows the mode in effect and why; if the Harness cannot enforce `approval-required`, the session refuses to start instead of downgrading.
 
-When the Agent requests approval to generate storyboard grids, the card lists eligible shots and explains any skips. If a selected shot is missing a storyboard prompt, `generate_grid` submits no tasks for the entire batch. The card shows zero eligible shots. Add the missing prompt and try again. With `submit_generation`, other eligible groups can still run, and only those groups count toward the estimate.
+Click the model name in the composer to open the picker at the active Agent. Click a model on the right to switch. Models with the same name show their IDs. The menu between the model and permissions controls reasoning effort. The default is Medium when available, otherwise the first supported level. Models that explicitly lack reasoning support have no effort menu. Local ACP sessions use the levels reported by the program when available.
+
+Type `@` or choose **+ → Mention a project item** to search episodes, loaded shots, characters, scenes, props, and products. The current view appears first. Use the arrow keys to select an item, Enter to add it, or Esc to close the list. Add multiple items and remove each with its × button. Changing views leaves your references unchanged. Only the message text contributes to the session title.
+
+When the Agent requests storyboard grids, the approval card lists eligible shots and explains skips. Only eligible groups contribute to the estimate and run through `submit_generation`.
 
 ### Queue, steer, and rewrite messages {#queued-messages}
 
@@ -52,7 +56,7 @@ Open **Settings → Agent → Harness** to check installation status, version, a
 2. For **Subscription account (OAuth)**, select **Connect account** on the Claude Code, Codex or Antigravity card and sign in. For **Local ACP program**, choose a preset or select **Custom command** to enter a command and arguments. Both options accept multiple model IDs. You can also select models detected for the subscription. Leave the default unset to use the CLI default.
 3. Click **Set as default** on a card. Click **Edit** to adjust that Agent’s reasoning effort. **Default permission for new sessions** at the top applies to all Agents. Existing sessions and production models stay unchanged.
 
-In **My Agents**, click **Send test message** on a ready card to send a real request immediately. This may incur charges or use subscription quota. Each Agent sends the message through its own Harness. If the model used for the test does not support the Agent’s saved reasoning effort, the test uses the Harness default and leaves the saved setting unchanged. Subscription Agents check sign-in first, and local ACP Agents complete a handshake first. The card streams the reply and shows the elapsed time when the test finishes. Click **Stop** to end the test. Requests already sent may still incur charges.
+In **My Agents**, click **Send test message** on a ready card to send a real request immediately. This may incur charges or use subscription quota. Each Agent sends the message through its own Harness. If the model used for the test does not support the Agent’s saved reasoning effort, the test adjusts the level to match model capabilities and leaves the saved setting unchanged. Subscription Agents check sign-in first, and local ACP Agents complete a handshake first. The card streams the reply and shows the elapsed time when the test finishes. Click **Stop** to end the test. Requests already sent may still incur charges.
 
 The test session starts in an empty temporary directory, and ArcReel denies all approval requests. These measures do not provide an OS-level filesystem sandbox. A custom local ACP command can still access files elsewhere with the permissions of the account running it. Run only commands you trust.
 
@@ -69,9 +73,11 @@ To connect an external agent, open **Settings → Agent → External Access**. A
   - **Cursor** — Add the configuration to `.cursor/mcp.json`.
   - **Generic JSON** — Use this for other MCP clients that support Streamable HTTP.
 
-The Docker runtime image pre-bundles the standalone [Pi release](https://github.com/earendil-works/pi/releases) (`/opt/pi`) and Node.js so unified provider API-key users work out of the box. Claude Code, Codex, Antigravity, and other local ACP agents reuse executables on the runtime environment's `PATH` (the host for source deployments, or binaries installed/mounted inside the container for Docker deployments) or an explicit configured path (local ACP presets also discover and cache entries from the official ACP Registry). For a manual npm installation of Pi in source deployments, run `npm install -g @earendil-works/pi-coding-agent`.
+The Docker image includes the standalone [Pi release](https://github.com/earendil-works/pi/releases) (`/opt/pi`) and Node.js. For a source deployment, install Pi with `npm install -g @earendil-works/pi-coding-agent`. You can discover other local ACP programs through the official ACP Registry.
 
-ArcReel checks explicit paths first, then the matching environment variable, then the login shell `PATH`. When invoking Pi with a provider API key, ArcReel probes `--version` to select the key reference format and defaults to modern explicit environment variable references if a wrapper script does not print a version number.
+On Linux or macOS, open **Settings → Agent → Harness** and select **Install** or **Update** beside Claude Code, Codex or Antigravity. ArcReel runs the official installer on the server and checks the version before switching. You can cancel during installation. Keep the Docker data volume when rebuilding the container. It stores command links in `runtime/cli-bin` and installation files in `runtime/managed-cli`.
+
+ArcReel checks explicit paths first, then the matching environment variable, then the managed directory and the system and login shell `PATH`. Update explicit paths manually or clear the override to use the managed version. When invoking Pi with a provider API key, ArcReel probes `--version` to select the key reference format and defaults to modern explicit environment variable references if a wrapper script does not print a version number.
 
 ## 2. OAuth Sign-In and Team Compliance Guidance {#oauth-and-compliance}
 
@@ -79,11 +85,11 @@ Subscription sign-in strictly delegates to each Harness's official unmodified CL
 
 ### 2.1 Local Browser Sign-In {#oauth-local}
 
-On a workstation with a desktop browser, open Settings → Agent, add a subscription connection, and start sign-in to launch the official browser authorization flow. If you have already signed in via the host terminal, ArcReel detects and reuses the existing login state.
+Add a subscription account in **Settings → Agent → My Agents**. ArcReel detects an existing CLI sign-in on the server. Otherwise select **Get authorization link**, then **Open authorization page**, or copy the link into your browser. Sign-in finishes automatically when the browser can reach the local CLI callback.
 
 ### 2.2 Headless Remote and Docker Sign-In {#oauth-remote}
 
-On a headless Linux server or inside a Docker container, ArcReel presents a device-code flow or an "Open authorization page → paste callback URL" flow directly in the web UI, requiring no SSH terminal access.
+If your browser cannot reach localhost after authorization, copy the entire URL from the address bar, paste it in ArcReel and select **Complete login**. Codex requires the full callback URL. Claude Code and Antigravity also accept a code if the authorization page provides one. If a device code appears, enter it on the authorization page.
 
 To preserve sign-in state across container rebuilds, mount the per-Harness state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`); if any connection configures a custom `state_dir` outside those four defaults, mount and persist that directory as well (Antigravity multi-profile isolation separates `--gemini-dir`, `--app-data-dir`, and file-backed token storage; see [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore)). On cold resume, if the signed-in subscription account differs from the one that created the session, the composer shows a non-blocking notice and continuing uses the currently signed-in account.
 
@@ -97,20 +103,21 @@ Every embedded session automatically mounts the built-in `arcreel` loopback Stre
 
 Both hosts show the same risk information for shared tools. MCP annotations identify read-only and destructive operations. Tool descriptions distinguish edits from paid generation. A batch takes the highest risk of its operations. The external host decides which calls to allow.
 
-If you have saved permission rules, review them after upgrading. Use `preview_video_generation` to check a quote and `submit_video_generation` to submit a paid batch. Use `create_timeline` to start from a script and `copy_timeline` to copy an existing cut. Use `rename_timeline`, `restore_timeline_revision` and `delete_timeline` to manage timelines. Rules for the old names `generate_videos` and `manage_timeline` do not apply to these tools.
+If you have saved permission rules, review them after upgrading. Use `estimate_generation` to check a quote and `submit_generation` to submit a paid batch. Use `create_timeline` to start from a script and `copy_timeline` to copy an existing cut. Use `rename_timeline`, `restore_timeline_revision` and `delete_timeline` to manage timelines. Rules for the old names `generate_videos` and `manage_timeline` do not apply to these tools.
 
 **Settings → Agent → MCP servers** opens with **Entire instance (all projects)** selected. Changes at this scope affect all projects. To change just one project, select it in the scope menu and verify its name before adding a server or overriding an inherited switch. Session overrides apply only to the corresponding session.
 
 - **Three-layer precedence**: instance → project → session overrides, supporting both `stdio` and `http` transports.
 - **Encrypted secret storage**: sensitive environment variables, headers, and client secrets are stored in the server-side `SecretStore` or expanded via `${ENV_VAR}`, never saved as plaintext in config files.
 - **Read-only local CLI discovery and import**: scans existing Claude Code, Codex, and Antigravity MCP configs on the host for one-click import without ever writing back to external CLI config files. Import automatically strips hardcoded secrets matching built-in sensitive key/header name and value-prefix rules, but custom auth headers outside those patterns may remain in plain fields—review imported environment variables and headers after import and move any sensitive values into encrypted secret fields.
-- **Isolation boundaries**: process-environment filtering ensures third-party MCP subprocesses do not receive `ARCREEL_API_TOKEN` or media provider secrets via environment variables. However, credentials of enabled third-party MCP servers are visible to that session's CLI/MCP runtime environment, and `stdio` subprocesses run as the same OS user as ArcReel with the same file-read permissions (including credential files on disk); see [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox) and the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md). Visual review child sessions (`delegate_task(role="review")`) mount no third-party MCP servers and receive a server-enforced read-only `arcreel` MCP token subset; this token restricts the `arcreel` MCP tool surface only and does not restrict host shell or filesystem capabilities of custom local ACP executables, so do not treat it as a general-purpose read-only sandbox.
+- **Isolation boundaries**: process-environment filtering ensures third-party MCP subprocesses do not receive `ARCREEL_API_TOKEN` or media provider secrets via environment variables. However, credentials of enabled third-party MCP servers are visible to that session's CLI/MCP runtime environment, and `stdio` subprocesses run as the same OS user as ArcReel with the same file-read permissions (including credential files on disk); see [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox) and the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md). Child sessions inherit the parent permission ceiling and cannot delegate again.
 
-## 4. Dual-Scope LLM Wiki Memory {#llm-wiki-memory}
+## 4. Global and project memory {#llm-wiki-memory}
 
-ArcReel provides both project memory (`<project>/.arcreel/memory/`) and user memory (`<data_root>/users/<user_id>/memory/`) using a pure Markdown LLM Wiki model shared across all embedded Harnesses and external `/mcp`, with zero extra LLM/Embedding API key or external vector database requirements:
+Try saying “Remember to use hard cuts between scenes in this film.” The Agent maintains lasting preferences and stable creative rules for the current project by default. Tell it explicitly when a preference applies across projects. Review production rules in **Project settings → Project memory** and shared preferences in **Settings → Agent → Memory**.
 
-- **Directory structure**: each scope maintains `index.md` (compatible with legacy `MEMORY.md` L0 summary indexes), an append-only `log.md`, and topic pages with lightweight frontmatter and `[[wiki-links]]`.
-- **10 dual-scope MCP tools**: five project-scope and five user-scope tools (`list`, `search`, `read`, `write`, `delete`), maintained autonomously by the authenticated agent following the Ingest / Query / Lint conventions in shared `AGENTS.md`.
-- **Portable search across SQLite and PostgreSQL**: search indexing uses the portable `agent_memory_search_docs` table, incrementally refreshes after UI edits, tool writes, manual disk edits, or trash restores, and can be rebuilt from Markdown at any time.
-- **Project trash semantics**: deleting a project memory entry moves it to the project trash (restorable for 30 days). Project memory is excluded from project ZIP archive exports.
+Both switches default to on. Turning off either switch keeps saved notes but removes the startup digest and memory tools for that project. The global switch applies to all projects. Previously sent context stays in existing conversations. Start a new conversation for a clean context.
+
+In either list, search the text or reason, filter by kind and check the source and update time. You can add or edit entries manually. **Undo edit** restores the previous version. Undo an archive immediately or restore entries later from **Archived**. Legacy Markdown files are read-only. After the initial import, maintain entries in the memory list.
+
+With memory on, the Agent checks existing notes with `memory_search`, adds or revises entries by ID with `memory_save` and archives duplicate or outdated entries by ID with `memory_forget`. Delegated sessions can only search. The startup digest fits whole entries into a 1,800-character body. All remaining entries are searchable. External `/mcp` calls require a project even for global notes. Discovery checks the global switch and calls also check the target project.

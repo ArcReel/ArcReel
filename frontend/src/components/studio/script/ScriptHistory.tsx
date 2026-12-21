@@ -46,8 +46,15 @@ function ChangedFields({ before, after, kind }: { before: Shot; after: Shot; kin
     ...shotAssetFields(kind),
     ...["source_text", "image_prompt", "video_prompt", "section", "note"].map(key => ({ key, label: "script_" + key })),
     { key: "image_model", label: "shots_image_model" },
+    { key: "image_resolution", label: "image_resolution" },
     { key: "video_model", label: "shots_video_model" },
+    { key: "video_resolution", label: "video_resolution" },
   ].filter(({ key }) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+  function labelText(label: string) {
+    if (label === "image_resolution") return `${t("shots_image_model")} · ${t("mat_resolution")}`;
+    if (label === "video_resolution") return `${t("shots_video_model")} · ${t("mat_resolution")}`;
+    return t(label);
+  }
   function display(shot: Shot, key: string) {
     if (key === "utterances") return shot.utterances?.map(line =>
       [line.speaker || t("script_voiceover"), line.text].join(" · ")).join("\n") || "—";
@@ -57,7 +64,7 @@ function ChangedFields({ before, after, kind }: { before: Shot; after: Shot; kin
   }
   return <dl className="space-y-3">
     {fields.map(({ key, label }) => <div key={key}>
-      <dt className="mb-1 text-xs text-muted-foreground">{t(label)}</dt>
+      <dt className="mb-1 text-xs text-muted-foreground">{labelText(label)}</dt>
       <dd className="grid grid-cols-2 gap-2 whitespace-pre-wrap wrap-anywhere">
         <span className={wells[0]}>{display(before, key)}</span>
         <span className={wells[1]}>{display(after, key)}</span>

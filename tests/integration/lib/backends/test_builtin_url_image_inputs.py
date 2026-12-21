@@ -205,7 +205,8 @@ async def _seed_formal_project_image(
         session.add(
             FormalObjectRef(
                 object_id=formal.id,
-                project_name="demo_project",
+                holder_kind="project",
+                holder_id="demo_project",
                 content_version_id="cv-shot-1",
                 state="active",
             )

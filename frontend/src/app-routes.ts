@@ -37,7 +37,7 @@ const SETTINGS_SECTION_PAGE: Record<SettingsSection, SettingsPage> = {
   general: "general",
   "media-storage": "storage",
   "deleted-projects": "storage",
-  diagnostics: "storage",
+  diagnostics: "about",
   storage: "storage",
   appearance: "general",
   providers: "providers",
@@ -64,6 +64,7 @@ export function parseSettingsSection(search: string): SettingsSection {
   const params = new URLSearchParams(search);
   const value = params.get("section");
   if ((value === "general" || value === "storage") && params.get("focus") === "deleted-projects") return "deleted-projects";
+  if (value === "diagnostics" || params.get("tab") === "diagnostics" || params.get("focus") === "diagnostics") return "about";
   if (value === "storage") return "media-storage";
   if (value === "agent-tools-memory") return "mcp-servers";
   return SETTINGS_SECTIONS.find((section) => section === value) ?? "general";

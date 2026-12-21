@@ -19,8 +19,14 @@ description: 查看项目待处理清单、管理项目设置与故事设定、�
 
 | 宿主 | 项目定位与文件读取 | 长任务与等待 | 视觉审阅与重上下文 |
 | --- | --- | --- | --- |
-| **内嵌 ArcReel Agent** | 会话 cwd 已绑定项目根，省略 `project` 参数；读项目文件可用只读文件工具或 `read_project_file` | 异步返回 `generation_batch`，完成后服务端自动唤醒交付终态 | 批量审图、审片调 `delegate_task(role="review")`；长原文细读或独立准备调 `delegate_task(role="general")` 只收回精简摘要 |
-| **外部 MCP 宿主** | 无本地项目目录；先调 `list_projects` 或 `create_project` 确定项目，后续项目级调用显式传 `project` | 按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true` | 按[审图细则](../generate-assets/references/image-review.md)与[审片细则](../edit-video/references/footage-review.md)直接调 `inspect_images` / `inspect_video_units` |
+| **内嵌 ArcReel Agent** | 会话 cwd 已绑定项目根，省略 `project` 参数；读项目文件可用只读文件工具或 `read_project_file` | 异步返回 `generation_batch`，完成后服务端自动唤醒交付终态 | 按需用 `inspect_media` 查看媒体；长原文细读或独立准备调 `delegate_task(role="general")` 只收回精简摘要 |
+| **外部 MCP 宿主** | 无本地项目目录；先调 `list_projects` 或 `create_project` 确定项目，后续项目级调用显式传 `project` | 按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true` | 按[审图细则](../generate-assets/references/image-review.md)与[审片细则](../edit-video/references/footage-review.md)按需调用 `inspect_media` |
+
+## 素材与自由生成
+
+用 `mcp__arcreel__list_materials` 分页查当前项目、全局库（`global`）或只读来源（`project_sources`）。用 `mcp__arcreel__manage_material` 采用全局素材、另存独立副本、保存正式目标版本、应用到目标或调整项目素材名称与收藏。
+内嵌会话用 `mcp__arcreel__import_material` 传项目内 `local_path`。外部宿主用相同 Bearer 凭证向 `POST /api/v1/projects/{project_name}/materials/upload-ticket` 上传 multipart 字段 `file`，十分钟内传一次性 `upload_ticket`。
+自由创作时用 `mcp__arcreel__estimate_generation` 传 `target="free_image"` 或 `"free_video"`、`prompt`、可选 `reference_inputs`、`count`（1 至 8）与模型参数。按相同参数调用 `mcp__arcreel__submit_generation`，产物进入当前项目素材库。重试同一请求时沿用 `client_request_id`。
 
 ## 项目设置与故事设定
 

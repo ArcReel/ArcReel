@@ -7,7 +7,7 @@ import shutil
 from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,7 @@ from lib.agent.cli_lifecycle import (
 )
 from lib.config.repository import SystemSettingRepository
 from lib.infra.data_root_layout import DataRootLayout
+from server.agent_runtime.cli_installer import CliJob, install_cli, supports_install
 from server.agent_runtime.process_env import build_agent_cli_env, build_claude_cli_env
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,8 @@ class CliEngineStatus:
     version: str | None
     manual_install_hint: str
     node_available: bool | None = None
+    can_install: bool = False
+    job: CliJob | None = None
 
 
 async def _probe_cli_version(
@@ -97,6 +100,8 @@ class CliLifecycleManager:
     ) -> None:
         self._data_root = data_root
         self._version_probe = version_probe
+        self.jobs: dict[str, CliJob] = {}
+        self._tasks: dict[str, asyncio.Task[None]] = {}
 
     @property
     def data_root(self) -> Path:
@@ -148,6 +153,8 @@ class CliLifecycleManager:
             explicit_path=(explicit_path or "").strip() or None,
             version=version,
             manual_install_hint=spec.manual_install_hint,
+            can_install=supports_install(engine_kind) and resolved.source != "explicit",
+            job=self.jobs.get(engine_kind),
             node_available=await asyncio.to_thread(
                 lambda: shutil.which("node", path=build_agent_cli_env().get("PATH")) is not None
             )
@@ -163,8 +170,33 @@ class CliLifecycleManager:
         ]
         return list(await asyncio.gather(*tasks))
 
+    def start_job(self, engine: str, action: Literal["install", "update"]) -> CliJob | None:
+        # No await between checking and registering on the application event loop.
+        if not supports_install(engine):
+            raise ValueError(engine)
+        if (current := self._tasks.get(engine)) and not current.done():
+            return None
+        job = CliJob(action)
+        self.jobs[engine] = job
+        self._tasks[engine] = asyncio.create_task(install_cli(DataRootLayout(self.data_root), engine, job))
+        return job
+
+    async def cancel_job(self, engine: str, job_id: str) -> CliJob | None:
+        job = self.jobs.get(engine)
+        if not job or job.id != job_id:
+            return None
+        task = self._tasks[engine]
+        if job.phase in {"download", "install", "verify"} and not task.cancelling():
+            task.cancel()
+        await asyncio.gather(asyncio.shield(task), return_exceptions=True)
+        if task.cancelled():  # Cancelled before its first event loop turn.
+            job.phase = "cancelled"
+        return job
+
     async def shutdown(self) -> None:
-        return None
+        await asyncio.gather(*(self.cancel_job(kind, job.id) for kind, job in self.jobs.items()))
+        self._tasks.clear()
+        self.jobs.clear()
 
 
 def get_explicit_cli_paths_from_settings(settings: Mapping[str, str]) -> dict[str, str]:

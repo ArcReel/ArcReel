@@ -174,6 +174,7 @@ class DataValidator:
         "output",
         "versions",
         "revisions",
+        "materials",
         "grids",
         "bgm",
         "renders",

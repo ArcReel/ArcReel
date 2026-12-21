@@ -1,235 +1,298 @@
-import { MEMORY_FILE_PARAM } from "@/app-routes";
-import { useCallback, useMemo, useState } from "react";
-import { useLocation, useSearch } from "wouter";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileText, History, ListTree, Loader2, Plus } from "lucide-react";
+import { Brain, BookOpen, CirclePause, Archive, ArchiveRestore, Pencil, Plus, Search, Undo2 } from "lucide-react";
+import { cn } from "cn";
 
-import { API } from "@/api";
-import { DetailPane } from "@/components/studio/shared/DetailPane";
-import type { SecondaryRailGroup } from "@/components/studio/shared/SecondaryRail";
-import { Button } from "@/components/ui/button";
-import { useAgentMemory, type AgentMemoryState } from "@/hooks/useAgentMemory";
-import { useAppStore } from "@/stores/app-store";
-import type { AgentMemoryScope } from "@/types/agent/agent-memory";
+import { Link } from "wouter";
+import { API, ApiRequestError } from "@/api";
+import { settingsSectionPath } from "@/app-routes";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { useAgentMemory } from "@/hooks/useAgentMemory";
+import { MEMORY_KINDS, type AgentMemoryScope, type MemoryFact, type MemoryInput, type MemoryKind } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
 
-import { MemoryConfirmDialog, type MemoryConfirmRequest } from "./MemoryConfirmDialog";
-import { MemoryCreateForm } from "./MemoryCreateForm";
-import { MemoryFileEditor, type MemoryEditorLayout } from "./MemoryFileEditor";
-import {
-  INDEX_LINE_LIMIT,
-  NEW_MEMORY_FILE,
-  isIndexFilename,
-  memoryEntries,
-  resolveSelection,
-  type MemoryEntry,
-  type MemorySelection,
-} from "./memory-files";
+import { MemorySkeleton } from "../StudioSkeleton";
 
-export interface MemoryWorkspace extends AgentMemoryState {
-  entries: MemoryEntry[];
-  selection: MemorySelection;
-  group: SecondaryRailGroup;
-  activeId: string;
-  hrefFor: (file: string) => string;
-  revision: number;
-  bumpRevision: () => void;
+const blank: MemoryInput = { text: "", why: null, kind: "preference" };
+
+function fields({ text, why, kind }: MemoryInput): MemoryInput {
+  return { text, why, kind };
 }
 
-export function useMemoryWorkspace(scope: AgentMemoryScope, hrefFor: (file: string) => string): MemoryWorkspace {
+function KindPills({ value, onChange, filter = false }: {
+  value: MemoryKind | null;
+  onChange: (kind: MemoryKind) => void;
+  filter?: boolean;
+}) {
   const { t } = useTranslation("dashboard");
-  const memory = useAgentMemory(scope);
-  const search = useSearch();
-  const [revision, setRevision] = useState(0);
-  const bumpRevision = useCallback(() => setRevision((value) => value + 1), []);
-  const entries = useMemo(() => memoryEntries(memory.overview), [memory.overview]);
-  const selection = resolveSelection(new URLSearchParams(search).get(MEMORY_FILE_PARAM), entries);
-
-  const group = useMemo<SecondaryRailGroup>(
-    () => ({
-      id: "files",
-      label: t("agent_memory_files"),
-      items: entries.map((entry) => ({
-        id: entry.name,
-        label: entry.name,
-        description:
-          entry.kind === "index"
-            ? t(entry.overLimit ? "agent_memory_index_over_limit" : "agent_memory_index_stats", {
-                count: entry.lineCount,
-                limit: INDEX_LINE_LIMIT,
-              })
-            : entry.kind === "log"
-              ? t("agent_memory_log_stats", { count: entry.lineCount })
-              : (entry.description ?? t("agent_memory_no_description")),
-        icon:
-          entry.kind === "index" ? (
-            <ListTree className="size-4" />
-          ) : entry.kind === "log" ? (
-            <History className="size-4" />
-          ) : (
-            <FileText className="size-4" />
-          ),
-        href: hrefFor(entry.name),
-      })),
-      action: {
-        id: NEW_MEMORY_FILE,
-        label: t("agent_memory_new_file"),
-        icon: <Plus className="size-4" />,
-        href: hrefFor(NEW_MEMORY_FILE),
-      },
-    }),
-    [entries, hrefFor, t],
-  );
-
-  return {
-    ...memory,
-    entries,
-    selection,
-    group,
-    activeId: selection.kind === "file" ? selection.entry.name : NEW_MEMORY_FILE,
-    hrefFor,
-    revision,
-    bumpRevision,
-  };
+  return MEMORY_KINDS.map((kind) => (
+    <Button type="button" key={kind} size="sm" variant="ghost" aria-pressed={value === kind}
+      className={cn("rounded-full", value === kind ? "bg-primary/12 text-primary" : "text-muted-foreground",
+        !filter && "border-border")}
+      onClick={() => onChange(kind)}>
+      {t(`agent_memory_${kind}`)}
+    </Button>
+  ));
 }
 
-export function MemoryLoadState({ workspace, className }: { workspace: MemoryWorkspace; className?: string }) {
+export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
   const { t } = useTranslation("dashboard");
-  if (workspace.error !== null) {
-    return (
-      <div role="alert" className={className}>
-        <div className="flex flex-col items-start gap-3">
-          <p className="text-sm text-destructive">{t("agent_memory_load_failed", { message: workspace.error })}</p>
-          <Button variant="outline" size="sm" onClick={() => void workspace.reload()}>
-            {t("common:retry")}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-  if (workspace.overview === null) {
-    return (
-      <p className={className}>
-        <span className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-          {t("common:loading")}
-        </span>
-      </p>
-    );
-  }
-  return null;
-}
+  const [query, setQuery] = useState("");
+  const [kind, setKind] = useState<MemoryKind | null>(null);
+  const { overview, error, reload, replace } = useAgentMemory(scope, query);
+  const [showArchive, setShowArchive] = useState(false);
+  const [justArchived, setJustArchived] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [draft, setDraft] = useState<MemoryInput & { id?: string }>(blank);
+  const [duplicate, setDuplicate] = useState<MemoryFact | null>(null);
+  const project = scope.level === "project";
+  const title = t(project ? "agent_memory_project_title" : "agent_memory_global");
 
-export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace; layout: MemoryEditorLayout }) {
-  const { t } = useTranslation("dashboard");
-  const [, navigate] = useLocation();
-  const [confirm, setConfirm] = useState<MemoryConfirmRequest | null>(null);
-  const { scope, reload, forget, entries, selection, hrefFor, bumpRevision } = workspace;
-  const dir = workspace.overview?.path ?? "";
-
-  const onSaved = useCallback(() => {
-    void reload();
-    bumpRevision();
-  }, [bumpRevision, reload]);
-
-  const onRebuildIndex = useCallback(async () => {
+  const run = async (operation: () => Promise<void>) => {
+    setBusy(true);
+    setFailure("");
     try {
-      const result = await API.rebuildAgentMemoryIndex(scope);
-      bumpRevision();
-      useAppStore.getState().pushToast(t("agent_memory_rebuild_success", { count: result.indexed_files }), "success");
+      await operation();
     } catch (err) {
-      useAppStore.getState().pushToast(t("agent_memory_action_failed", { message: errMsg(err) }), "error");
+      setFailure(t("agent_memory_action_failed", { message: errMsg(err) }));
+    } finally {
+      setBusy(false);
     }
-  }, [bumpRevision, scope, t]);
+  };
 
-  const requestDelete = (name: string) =>
-    setConfirm({
-      title: t("agent_memory_delete_confirm_title", { name }),
-      description: t(
-        isIndexFilename(name)
-          ? scope.level === "user"
-            ? "agent_memory_delete_index_confirm_desc"
-            : "agent_memory_delete_index_project_confirm_desc"
-          : scope.level === "user"
-            ? "agent_memory_delete_confirm_desc"
-            : "agent_memory_delete_project_confirm_desc",
-      ),
-      confirmLabel: scope.level === "user" ? t("common:delete") : t("file_view_move_to_trash"),
-      run: async () => {
-        await API.deleteAgentMemoryFile(scope, name);
-        forget(name);
-        navigate(hrefFor(""), { replace: true });
-        await reload();
-        bumpRevision();
-      },
-    });
+  const retry = error && (
+    <div role="alert" className="flex items-center gap-3 text-sm text-destructive">
+      {t("agent_memory_load_failed", { message: error })}
+      <Button variant="outline" onClick={() => void reload()}>{t("common:retry")}</Button>
+    </div>
+  );
+  // Reserve the same space above Agent configuration for loading, filtering and toggles.
+  const frame = project ? "h-[34rem] overflow-y-auto" : "min-h-96";
+  if (!overview) return <section className={frame}>{retry || <MemorySkeleton />}</section>;
 
-  const requestClear = () =>
-    setConfirm({
-      title:
-        scope.level === "user"
-          ? t("agent_memory_clear_user_confirm_title")
-          : t("agent_memory_clear_project_confirm_title"),
-      description: t(
-        scope.level === "user" ? "agent_memory_clear_confirm_desc" : "agent_memory_clear_project_confirm_desc",
-        { count: entries.length },
-      ),
-      confirmLabel: t("agent_memory_clear"),
-      run: async () => {
-        await API.clearAgentMemory(scope);
-        forget();
-        navigate(hrefFor(""), { replace: true });
-        await reload();
-        bumpRevision();
-      },
-    });
-
-  let detail;
-  if (selection.kind === "file") {
-    detail = (
-      <MemoryFileEditor
-        key={selection.entry.name}
-        scope={scope}
-        entry={selection.entry}
-        entries={entries}
-        hrefFor={hrefFor}
-        dir={dir}
-        layout={layout}
-        onSaved={onSaved}
-        onRebuildIndex={() => void onRebuildIndex()}
-        onDelete={() => requestDelete(selection.entry.name)}
-        onClear={requestClear}
-      />
-    );
-  } else {
-    const form = (
-      <MemoryCreateForm
-        scope={scope}
-        entries={entries}
-        empty={selection.empty}
-        intro={layout === "pane" ? t("agent_memory_user_desc") : undefined}
-        layout={layout}
-        onCreated={async (name, signal) => {
-          await reload();
-          bumpRevision();
-          if (!signal.aborted) navigate(hrefFor(name), { replace: true });
-        }}
-      />
-    );
-    detail =
-      layout === "pane" ? (
-        <DetailPane>
-          <div className="px-6 py-6">{form}</div>
-        </DetailPane>
-      ) : (
-        form
-      );
-  }
-
+  const blocked = project && !overview.global_enabled;
+  const enabled = !blocked && overview.enabled;
+  const archived = showArchive && overview.archived_count > 0;
+  const emptyActive = !archived && !overview.total_active && !query && !kind;
+  const matches = (archived ? overview.archived_facts : overview.facts).filter((fact) => !kind || fact.kind === kind);
+  const reset = () => {
+    setQuery("");
+    setShowArchive(false);
+    setJustArchived(null);
+    setKind(null);
+  };
+  const open = (fact?: MemoryFact) => {
+    setFailure("");
+    setEditorOpen(true);
+    setDuplicate(null);
+    setDraft(fact ? { ...fields(fact), id: fact.id } : blank);
+  };
+  const close = () => {
+    setEditorOpen(false);
+    setFailure("");
+  };
+  const save = (input: MemoryInput, id?: string) => run(async () => {
+    try {
+      await API.saveMemoryFact(scope, fields(input), id);
+    } catch (err) {
+      const detail = err instanceof ApiRequestError && err.status === 409 && err.diagnostic;
+      if (id || !detail || typeof detail !== "object" || !("code" in detail)
+        || detail.code !== "memory_duplicate" || !("existing_id" in detail)) throw err;
+      // The match may have been added or edited in another tab.
+      const current = await API.getMemoryFacts(scope);
+      if (!query) replace(current);
+      const existing = current.facts.find((fact) => fact.id === detail.existing_id);
+      if (!existing) throw err;
+      setDuplicate(existing);
+      return;
+    }
+    if (!id) reset();
+    close();
+    await reload();
+  });
+  const change = (id: string, action: "archive" | "restore" | "undo") => run(async () => {
+    if (action === "archive") {
+      await API.deleteMemoryFact(scope, id);
+      setJustArchived(id);
+    } else {
+      await API.revertMemoryFact(scope, id, action);
+      setJustArchived(null);
+      if (action === "restore" && overview.archived_count === 1) setShowArchive(false);
+    }
+    await reload();
+  });
+  const add = <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => open()} disabled={busy}>
+    <Plus aria-hidden />{t("agent_memory_add")}
+  </Button>;
+  const exampleKey = project ? "agent_memory_example" : "agent_memory_example_global";
+  const alert = failure && <p role="alert" className="text-sm text-destructive">{failure}</p>;
   return (
-    <>
-      {detail}
-      <MemoryConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
-    </>
+    <section className={cn("flex min-w-0 flex-col gap-5", frame)}>
+      <header className="surface-island flex items-center gap-4 p-5">
+        <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl",
+          enabled ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}>
+          <Brain aria-hidden className="size-5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold">{title}</h2>
+            {enabled && <span className="text-xs text-muted-foreground">{t("agent_memory_active", { count: overview.total_active })}</span>}
+          </div>
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+            {t(project ? "agent_memory_project_desc" : "agent_memory_user_desc")}
+          </p>
+          {enabled && overview.overflow_count > 0 && (
+            <p className="mt-1 text-xs text-muted-foreground">{t("agent_memory_overflow", { count: overview.overflow_count })}</p>
+          )}
+        </div>
+        <Switch aria-label={title} checked={enabled} disabled={busy || blocked}
+          onCheckedChange={(next) => void run(async () => {
+            replace(await API.setMemoryEnabled(scope, next));
+            reset();
+          })} />
+      </header>
+      {retry}
+      {!editorOpen && alert}
+      {enabled && justArchived && (
+        <div role="status" className="flex items-center justify-between rounded-lg bg-muted px-3 py-1 text-sm">
+          {t("agent_memory_archived_done")}
+          <Button variant="link" size="sm" disabled={busy} onClick={() => void change(justArchived, "restore")}>{t("common:undo")}</Button>
+        </div>
+      )}
+      {!enabled || (!overview.total_active && !overview.archived_count) ? (
+        <div className="flex grow flex-col items-center justify-center gap-3 px-5 py-14 text-center">
+          {enabled ? <BookOpen aria-hidden className="size-8 text-primary" /> : <CirclePause aria-hidden className="size-8 text-muted-foreground" />}
+          <h3 className="font-medium">{t(enabled ? "agent_memory_empty" : blocked ? "agent_memory_blocked" : "agent_memory_off")}</h3>
+          <p className="mb-2 max-w-sm text-sm text-muted-foreground">
+            {t(enabled ? exampleKey : blocked ? "agent_memory_blocked_hint" : "agent_memory_off_hint")}
+          </p>
+          {enabled && add}
+          {blocked && (
+            <Link className={buttonVariants({ variant: "outline" })} href={settingsSectionPath("agent-memory")}>
+              {t("agent_memory_global_settings")}
+            </Link>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative min-w-40 flex-1">
+              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input type="search" className="pl-9" aria-label={t("agent_memory_search")} placeholder={t("agent_memory_search")}
+                value={query} onChange={(e) => setQuery(e.target.value)} />
+            </div>
+            {add}
+          </div>
+          <div className="mb-1 flex flex-wrap items-center gap-1">
+            <Button size="sm" variant="ghost" aria-pressed={!kind}
+              className={cn("rounded-full", !kind && "bg-primary/12 text-primary")}
+              onClick={() => setKind(null)}>{t("agent_memory_all")}</Button>
+            <KindPills filter value={kind} onChange={setKind} />
+            {overview.archived_count > 0 && (
+              <Button size="sm" variant="ghost" aria-pressed={archived}
+                className={cn("ml-auto rounded-full", archived ? "bg-primary/12 text-primary" : "text-muted-foreground")}
+                onClick={() => { setShowArchive(!archived); setJustArchived(null); }}>
+                <Archive aria-hidden />{t("agent_memory_archived", { count: overview.archived_count })}
+              </Button>
+            )}
+          </div>
+          {!matches.length && (
+            <div className="py-10 text-center text-sm text-muted-foreground">
+              {emptyActive ? <p>{t(exampleKey)}</p> : (
+                <>
+                  <p>{t("agent_memory_no_matches")}</p>
+                  <Button variant="link" onClick={reset}>{t("agent_memory_reset")}</Button>
+                </>
+              )}
+            </div>
+          )}
+          {matches.map((fact) => (
+            <article key={fact.id} className="surface-island flex flex-wrap items-start gap-2 px-4 py-3.5">
+              <div className="min-w-[min(16rem,100%)] flex-1 self-center">
+                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1.5">
+                  <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">
+                    {t(`agent_memory_${fact.kind}`)}
+                  </span>
+                  <div className="min-w-[min(12rem,100%)] flex-1 wrap-anywhere">
+                    <p className="text-sm leading-6 font-medium whitespace-pre-wrap">{fact.text}</p>
+                    {fact.why && <p className="mt-1 text-[13px] leading-5 text-muted-foreground">{fact.why}</p>}
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      {t(`agent_memory_origin_${fact.origin}`)} · <time dateTime={fact.updated_at}>
+                        {new Date(fact.updated_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                      </time>
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="ml-auto flex flex-wrap items-center text-muted-foreground">
+                {archived ? (
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => void change(fact.id, "restore")}>
+                    <ArchiveRestore aria-hidden />{t("agent_memory_restore")}
+                  </Button>
+                ) : (
+                  <>
+                    {fact.previous && (
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => void change(fact.id, "undo")}>
+                        <Undo2 aria-hidden />{t("agent_memory_undo_revision")}
+                      </Button>
+                    )}
+                    <Button variant="ghost" size="icon" disabled={busy} aria-label={t("common:edit")} title={t("common:edit")}
+                      onClick={() => open(fact)}><Pencil aria-hidden /></Button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => void change(fact.id, "archive")}>
+                      <Archive aria-hidden />{t("agent_memory_archive")}
+                    </Button>
+                  </>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+      <Dialog open={editorOpen} onOpenChange={(next) => {
+        if (!next && !busy) close();
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t(draft.id ? "agent_memory_edit" : "agent_memory_add")}</DialogTitle>
+          </DialogHeader>
+          <DialogBody>
+            <div className="flex flex-col gap-4">
+              <label className="flex flex-col gap-2">{t("agent_memory_text")}
+                <Textarea value={draft.text} disabled={busy} onChange={(e) => {
+                  setDuplicate(null);
+                  setDraft({ ...draft, text: e.target.value });
+                }} />
+              </label>
+              <fieldset className="flex flex-wrap gap-1" disabled={busy}>
+                <legend className="mb-2">{t("agent_memory_kind")}</legend>
+                <KindPills value={draft.kind} onChange={(next) => setDraft({ ...draft, kind: next })} />
+              </fieldset>
+              <label className="flex flex-col gap-2">{t("agent_memory_why")}
+                <Input value={draft.why ?? ""} disabled={busy} onChange={(e) => setDraft({ ...draft, why: e.target.value || null })} />
+              </label>
+              {duplicate && (
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-3">
+                  <span>{t("agent_memory_duplicate")}</span>
+                  <Button size="sm" variant="outline" onClick={() => open(duplicate)}>
+                    {t("agent_memory_edit_existing")}
+                  </Button>
+                </div>
+              )}
+              {alert}
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={close}>{t("common:cancel")}</Button>
+            <Button disabled={!draft.text.trim() || busy || !!duplicate} onClick={() => void save(draft, draft.id)}>{t("common:save")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
   );
 }

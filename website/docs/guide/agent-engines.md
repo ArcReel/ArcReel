@@ -6,7 +6,7 @@ sidebar_position: 9
 
 # Harness、MCP 与记忆 {#agent-engines}
 
-ArcReel 1.0.0 将内嵌 ArcReel Agent 的运行时与创作能力层解耦，支持在多个 Harness 之间自由选型，并为全部 Harness 提供一致的回环 MCP 工具集、统一第三方 MCP 服务注册表、跨 Harness 共享技能与双作用域 LLM Wiki 记忆。
+ArcReel 1.0.0 将内嵌 ArcReel Agent 的运行时与创作能力层解耦，支持在多个 Harness 之间自由选型，并为全部 Harness 提供一致的回环 MCP 工具集、统一第三方 MCP 服务注册表、跨 Harness 共享技能与全局和项目记忆。
 
 ## 1. Harness 与四协议路由 {#engines-and-routing}
 
@@ -32,7 +32,11 @@ ArcReel Agent 支持两类来源：
 
 同一项目下可并发运行绑定不同供应商凭证或智能体直连的多个会话。会话内空闲时可在对话栏切换同 Harness 下的供应商模型、直连、推理强度与四级权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，默认 `auto`）；若需改用另一底层 Harness，请新建会话。模型选择器中的收藏对所有会话生效。所选权限模式不受当前 Harness 支持时，会话改用 Harness 支持的更安全档位，对话栏显示实际档位与原因；Harness 无法强制执行 `approval-required` 时，会话拒绝启动，不会降级。
 
-Agent 申请生成宫格联合图时，审批卡会列出本次可生成的镜头和跳过原因。如果选中的镜头缺少分镜图提示词，`generate_grid` 整批都不会提交，审批卡显示「将生成 0 项」。请补全提示词后重试。使用 `submit_generation` 时，其他符合条件的组仍可提交，费用只按这些组估算。
+点击对话栏的模型名称，左侧会定位到当前 Agent。点击右侧模型即可切换。同名模型下方显示模型 ID。模型和权限之间的菜单用于选择推理强度。未指定档位时优先使用「中」，没有「中」时使用第一个可用档位。模型明确不支持推理时隐藏菜单。本地 ACP 会话优先显示程序报告的档位。
+
+在输入框键入 `@` 或点击 **+ → 引用项目内容**，可搜索分集、已加载的镜头、角色、场景、道具和商品。当前视图排在首位。用上下方向键选择，按回车添加，按 Esc 关闭。可以添加多条引用，点击每条旁的 × 单独移除。切换画布不会添加或替换引用，会话标题只取消息正文。
+
+Agent 申请生成宫格联合图时，审批卡列出可生成的镜头和跳过原因。`submit_generation` 仅提交符合条件的组，费用只按这些组估算。
 
 ### 排队、插话与改写消息 {#queued-messages}
 
@@ -52,7 +56,7 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
 2. 使用「订阅账号（OAuth）」时，在 Claude Code、Codex 或 Antigravity 卡片上点击「连接账号」并登录。使用「本地 ACP 程序」时，选择预置程序，或点击「自定义命令」填写命令和参数。两种方式都可添加多个模型 ID，订阅账号还可选择探测到的模型。未指定默认模型时沿用 CLI 默认值。
 3. 在卡片中点击「设为默认」。要调整该 Agent 的推理强度，点击「编辑」。顶部的「新会话默认权限」适用于所有 Agent 的新会话。已有会话和制作模型不受影响。
 
-在「我的 Agent」中，点击已就绪卡片上的「发送测试消息」会立即发出一条真实请求，可能计费或消耗订阅额度。Agent 通过自己的 Harness 发送测试消息。如果实际使用的模型不支持 Agent 保存的推理强度，本次测试会改用 Harness 默认值，不改动已保存的设置。订阅账号会先检查登录状态，本地 ACP 程序会先完成握手。卡片会逐步显示回复和最终耗时。点击「停止」可中止测试，已发送的请求仍可能计费。
+在「我的 Agent」中，点击已就绪卡片上的「发送测试消息」会立即发出一条真实请求，可能计费或消耗订阅额度。Agent 通过自己的 Harness 发送测试消息。如果实际使用的模型不支持 Agent 保存的推理强度，本次测试会按模型能力调整档位，不改动已保存的设置。订阅账号会先检查登录状态，本地 ACP 程序会先完成握手。卡片会逐步显示回复和最终耗时。点击「停止」可中止测试，已发送的请求仍可能计费。
 
 测试会话从空的临时目录启动，ArcReel 会拒绝所有审批请求。自定义本地 ACP 命令仍可能凭运行账号的权限访问其他目录中的文件。临时目录和审批限制不提供操作系统级的文件系统沙箱，请只运行可信的命令。
 
@@ -69,9 +73,11 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
   - **Cursor** 将配置写入 `.cursor/mcp.json`。
   - **通用 JSON** 适用于支持 Streamable HTTP 的其他 MCP 客户端。
 
-Docker 运行镜像预置独立 [Pi 发行包](https://github.com/earendil-works/pi/releases)（`/opt/pi`）和 Node.js，仅配置统一供应商 API 密钥即可开箱即用；Claude Code、Codex、Antigravity 与其他本地 ACP 程序直接复用当前运行环境（源码部署为宿主机，Docker 部署为容器内安装或挂载的可执行文件）的 `PATH` 或显式配置路径（本地 ACP 预设支持从官方 ACP Registry 动态发现并本地缓存）。若源码部署需要自行安装 Pi，可使用 `npm install -g @earendil-works/pi-coding-agent`。
+Docker 镜像预装了独立 [Pi 发行包](https://github.com/earendil-works/pi/releases)（`/opt/pi`）和 Node.js。源码部署可用 `npm install -g @earendil-works/pi-coding-agent` 安装 Pi。其他本地 ACP 程序可通过官方 ACP Registry 发现和配置。
 
-ArcReel 依次查找显式配置的路径、对应环境变量和登录 Shell 的 `PATH`。使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
+在 Linux 或 macOS 上，打开「设置 → Agent → Harness」，点击 Claude Code、Codex 或 Antigravity 旁的「安装」或「更新」。ArcReel 在服务器上运行官方安装程序，验证版本后才切换。安装过程中可以取消。Docker 重建时请保留数据卷，其中的 `runtime/cli-bin` 和 `runtime/managed-cli` 分别存放命令入口和安装文件。
+
+ArcReel 依次查找显式配置的路径、对应环境变量、托管目录和系统（含登录 Shell）的 `PATH`。手动指定路径时，请自行更新该文件。要改用托管版本，请先清除路径覆盖。使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
 
 ## 2. OAuth 登录与团队合规指引 {#oauth-and-compliance}
 
@@ -79,11 +85,11 @@ ArcReel 的订阅登录严格委托各 Harness 官方未修改 CLI 流程，不�
 
 ### 2.1 本机浏览器登录 {#oauth-local}
 
-在有桌面浏览器的本机环境中，进入「设置 → Agent」添加订阅登录连接，点击登录即可唤起官方浏览器授权流程；若宿主机已在终端完成登录，ArcReel 可直接探测并复用已有登录态。
+在「设置 → Agent → 我的 Agent」添加订阅账号。若服务器上的 CLI 已登录，ArcReel 会自动检测。否则，点击「获取授权链接」，再点击「打开官方授权页」或复制链接到浏览器。授权后，浏览器能访问 CLI 的本地回调地址时会自动完成登录。
 
 ### 2.2 远端自托管与 Docker 无浏览器登录 {#oauth-remote}
 
-在无桌面环境的 Linux 服务器或 Docker 容器中，点击登录后 ArcReel 会直接在网页端提供设备码或「打开授权页 → 粘贴回调 URL」流程，无需 SSH 到宿主机执行命令。
+如果授权后浏览器提示无法连接 localhost，请复制地址栏中的完整网址，回到 ArcReel 粘贴并点击「完成登录」。Codex 需要完整的回调网址。Claude Code 和 Antigravity 也可以粘贴授权页提供的授权码。若显示设备码，请按提示在授权页输入。
 
 为确保容器重建后登录态不丢失，请在 Compose 配置中挂载各 Harness 对应的状态卷（`claude_data`、`codex_data`、`gemini_data`、`pi_data`）；若某条接入配置了默认卷之外的自定义 `state_dir`，也须将该路径一并挂载持久化（Antigravity 多配置隔离会同时隔离 `--gemini-dir`、`--app-data-dir` 与文件令牌存储），详见[持久化目录](../ops/deployment.md#sqlite-volumes)与[备份与恢复](../ops/deployment.md#backup-and-restore)。冷恢复会话时，若检测到当前登录的订阅账号与创建该会话时不同，对话栏会显示非阻断提示，继续发送将使用当前登录账号并更新会话绑定。
 
@@ -97,20 +103,21 @@ ArcReel 的订阅登录严格委托各 Harness 官方未修改 CLI 流程，不�
 
 两个宿主对同一工具显示相同的风险信息。MCP 注解标明只读和删除覆盖，工具描述还会区分编辑和付费生成。批次按其中最高风险的操作归类。外部宿主自行决定是否放行。
 
-升级后请检查已保存的授权规则。查询视频报价用 `preview_video_generation`，提交付费批次用 `submit_video_generation`。按脚本新建、复制、改名、恢复修订和删除时间线分别用 `create_timeline`、`copy_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
+升级后请检查已保存的授权规则。查询视频报价用 `estimate_generation`，提交付费批次用 `submit_generation`。按脚本新建、复制、改名、恢复修订和删除时间线分别用 `create_timeline`、`copy_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
 
 打开「设置 → Agent → MCP 服务」时，默认选中「整个实例（所有项目）」，在此范围内的修改会影响所有项目。只想修改某个项目时，先在「服务生效范围」中选中该项目，核对项目名后再添加服务或覆盖继承的开关。会话级覆盖仍只作用于对应会话。
 
 - **三级覆盖**：支持「实例级 → 项目级 → 会话级」覆盖，支持 `stdio` 与 `http` 传输类型。
 - **密钥安全存储**：敏感环境变量、请求头与客户端密钥统一存入服务端加密密钥库（`SecretStore`）或通过 `${ENV_VAR}` 展开，配置文件不存明文。
 - **本机 CLI 只读发现与导入**：支持只读扫描本机 Claude Code、Codex、Antigravity 已有 MCP 配置并一键导入，绝不回写外部 CLI 配置文件；导入时会按常见敏感键名/请求头名与凭据前缀规则自动剥离硬编码密钥，但未命中内置规则的自定义密钥头（如非标准鉴权头）仍可能保留在普通字段中，导入后请核对环境变量与请求头，将敏感值移入加密密钥字段。
-- **隔离边界**：进程环境变量过滤确保第三方 MCP 子进程不会通过环境变量收到 `ARCREEL_API_TOKEN` 或媒体供应商密钥；但已启用的第三方 MCP 自身凭据对所属会话的 CLI/MCP 运行环境可见，且 `stdio` 子进程与 ArcReel 服务以同一操作系统用户运行，可读取该用户有权限访问的文件（含磁盘凭据文件），详细边界见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)与[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)。视觉评审子会话（`delegate_task(role="review")`）不挂载任何第三方 MCP 服务，且其内置 `arcreel` 令牌在服务端物理限定为只读工具子集；注意该只读令牌仅约束 `arcreel` MCP 工具调用面，不会限制自定义本地 ACP 可执行文件自身的宿主 Shell 或文件系统能力，请勿将其视为通用只读沙箱。
+- **隔离边界**：进程环境变量过滤确保第三方 MCP 子进程不会通过环境变量收到 `ARCREEL_API_TOKEN` 或媒体供应商密钥；但已启用的第三方 MCP 自身凭据对所属会话的 CLI/MCP 运行环境可见，且 `stdio` 子进程与 ArcReel 服务以同一操作系统用户运行，可读取该用户有权限访问的文件（含磁盘凭据文件），详细边界见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)与[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)。子会话继承父会话的权限上限，无法再次委派。
 
-## 4. 双作用域 LLM Wiki 记忆 {#llm-wiki-memory}
+## 4. 全局和项目记忆 {#llm-wiki-memory}
 
-ArcReel 内置项目记忆（`<项目目录>/.arcreel/memory/`）与用户记忆（`<数据根>/users/<user_id>/memory/`）两套作用域，采用纯 Markdown 真相源的 LLM Wiki 模型，对全部 Harness 与外部 `/mcp` 开放，无需额外配置 LLM 或 Embedding API 密钥，也无需部署外部向量数据库进程：
+在对话里直接说「记住，这部片的转场尽量用硬切」。Agent 会维护长期偏好和稳定的创作约定，默认只记在当前项目。要跨项目沿用，请明确告诉 Agent。到「项目设置 → 项目记忆」查看本片约定，到「设置 → Agent → 记忆」查看全局偏好。
 
-- **目录结构**：每套作用域包含目录索引 `index.md`（兼容既有 `MEMORY.md` 的 L0 一句话摘要目录）、追加式更新与健康检查日志 `log.md`，以及带轻量 frontmatter 与 `[[wiki-links]]` 互链的主题页面。
-- **10 个双作用域 MCP 工具**：内置 `list/search/read/write/delete` 两组共 10 个工具，分别覆盖项目记忆与用户记忆；由当前已认证智能体按共享 `AGENTS.md` 中的 Ingest / Query / Lint 规程自主维护。
-- **跨数据库即时检索**：检索索引落在可移植表 `agent_memory_search_docs`，在 SQLite 与 PostgreSQL 上表现一致。在 Web 界面记忆面板编辑、通过工具写入、手动修改磁盘文件或从回收站恢复后自动增量刷新，随时可从 Markdown 完整重建。
-- **项目回收站语义**：删除项目记忆条目会移入项目回收站并可在 30 天内恢复；项目记忆不随项目 ZIP 归档导出。
+两个开关默认开启。关闭任一开关后，已保存的记忆保留，该项目的会话不再加载启动摘要，也不提供记忆工具。全局开关影响所有项目。已发送的内容仍在原对话里，需要清空上下文时请新建对话。
+
+两处都可以搜索正文或原因、按类型筛选、查看来源和更新时间。需要时可手动补充或编辑，点「撤销修改」可退回上一版。归档后可以立即撤销，也可以在「已归档」中恢复。旧 Markdown 文件只读，首次导入后请在记忆列表中维护条目。
+
+开启后，Agent 会先用 `memory_search` 核对已有记忆，用 `memory_save` 新增或按 ID 修改，用 `memory_forget` 按 ID 归档重复或过时的条目。子会话只能搜索。启动摘要正文最多 1800 个字符，只收录完整条目，其余仍可搜索。外部 `/mcp` 即使访问全局记忆也要指定项目。工具发现时检查全局开关，调用时还会检查目标项目。

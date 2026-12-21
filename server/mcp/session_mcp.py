@@ -4,8 +4,7 @@ Replaces the legacy in-process Python SDK MCP transport with a loopback-only Str
 endpoint authenticated via revocable ``Authorization: Bearer arcreel-sess-...`` headers (never
 putting tokens in the URL path). Each token binds ``(session_id, project_name, data_root,
 user_id, role, parent_session_id, parent_tool_call_id)`` on the server side so embedded tool
-calls never pass ``project``, unscoped tool admission is enforced centrally, ``role="review"``
-physically mounts only read-only tools, and child sessions physically cannot invoke
+calls never pass ``project``, unscoped tool admission is enforced centrally, and child sessions physically cannot invoke
 ``delegate_task``.
 """
 
@@ -37,7 +36,9 @@ from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from lib.agent.memory_facts import SessionMemory
 from lib.db.base import DEFAULT_USER_ID
+from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.script.source_loader import SourceLoader
 from server.agent_runtime.authorization import SessionPermissions
@@ -48,6 +49,7 @@ from server.agent_runtime.delegation import (
     DelegateTaskRequest,
     delegate_task_summary,
 )
+from server.agent_toolset.agent_memory import MEMORY_TOOL_NAMES
 from server.agent_toolset.declaration import (
     AgentToolDeclaration,
     ToolDeclaration,
@@ -61,10 +63,8 @@ from server.agent_toolset.envelope import encode_outcome, json_value
 from server.agent_toolset.toolset import (
     AGENT_TOOLSET,
     READ_ONLY_TOOL_IDS,
-    REVIEW_ROLE_TOOL_IDS,
     SESSION_ALLOWED_TOOL_IDS,
     SESSION_DENIED_UNSCOPED_TOOL_IDS,
-    is_review_allowed,
     is_session_allowed,
     tool_risk,
 )
@@ -78,10 +78,10 @@ SESSION_MCP_PATH = "/mcp"
 SESSION_MCP_RELAY_PREFIX = "/mcp/relay"
 SESSION_TOKEN_PREFIX = "arcreel-sess-"
 _MAX_REQUEST_BODY_BYTES = SourceLoader.DEFAULT_MAX_BYTES * 6 + 1024 * 1024
-_DELEGATE_TASK_DESCRIPTION = "单层委派，review 只读。async 唤醒，wait 返回摘要。"
+_DELEGATE_TASK_DESCRIPTION = "单层委派，继承父会话模型、连接和权限上限。async 唤醒，wait 返回摘要。"
 
 
-SessionRole = Literal["main", "general", "review"]
+SessionRole = Literal["main", "general"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +140,8 @@ class SessionMCPTokenRegistry:
             raise ValueError("session_id must be non-empty")
         if not project_name.strip():
             raise ValueError("project_name must be non-empty")
+        if str(role) not in ("main", "general"):
+            raise ValueError("invalid session role")
         if role == "main" and parent_session_id is not None:
             raise ValueError("child session cannot be issued role='main'")
         token = f"{SESSION_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
@@ -346,12 +348,17 @@ def build_session_mcp_server(
     """Build the low-level MCP ``Server`` whose tools & scope resolve dynamically per bearer token."""
     declared = {d.name: d for d in declarations}
     session_allowed = {name: d for name, d in declared.items() if is_session_allowed(d)}
-    review_allowed = {name: d for name, d in declared.items() if is_review_allowed(d)}
     main_tools = [_declaration_to_mcp_tool(d) for d in session_allowed.values()]
     general_tools = list(main_tools)
     if orchestrator is not None:
         main_tools.append(_delegate_mcp_tool())
-    review_tools = [_declaration_to_mcp_tool(d) for d in review_allowed.values()]
+
+    async def memory_tools(grant: SessionMCPTokenGrant) -> frozenset[str]:
+        layout = DataRootLayout(grant.data_root)
+        memory = SessionMemory(layout, grant.user_id, layout.projects_dir / grant.project_name)
+        if not await asyncio.to_thread(memory.enabled):
+            return frozenset()
+        return MEMORY_TOOL_NAMES if grant.allow_delegate else frozenset({"memory_search"})
 
     async def list_tools(
         _ctx: ServerRequestContext, _params: types.PaginatedRequestParams | None
@@ -359,9 +366,10 @@ def build_session_mcp_server(
         grant = _CURRENT_SESSION_GRANT.get()
         if grant is None:
             return types.ListToolsResult(tools=[])
-        if grant.role == "review":
-            return types.ListToolsResult(tools=review_tools)
-        return types.ListToolsResult(tools=main_tools if grant.allow_delegate else general_tools)
+        tools = main_tools if grant.allow_delegate else general_tools
+        hidden = MEMORY_TOOL_NAMES - await memory_tools(grant)
+        tools = [tool for tool in tools if tool.name not in hidden]
+        return types.ListToolsResult(tools=tools)
 
     async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> types.CallToolResult:
         tool_name = params.name
@@ -369,6 +377,9 @@ def build_session_mcp_server(
         grant = _CURRENT_SESSION_GRANT.get()
         if grant is None:
             return _problem_call_result(ToolProblem("unauthorized", "缺少有效的会话级 MCP 令牌"))
+
+        if tool_name in MEMORY_TOOL_NAMES and tool_name not in await memory_tools(grant):
+            return _problem_call_result(ToolProblem("tool_not_found", "工具不存在"))
 
         tool_call_id = _engine_tool_use_id(ctx.meta) or f"call-{uuid.uuid4().hex[:16]}"
         caller = CallerContext(
@@ -426,17 +437,6 @@ def build_session_mcp_server(
         declaration = session_allowed.get(tool_name)
         if declaration is None:
             return _problem_call_result(ToolProblem("tool_not_found", f"工具 '{tool_name}' 不存在"))
-
-        if grant.role == "review" and tool_name not in review_allowed:
-            return _problem_call_result(
-                ToolProblem(
-                    "tool_not_allowed_in_review_role",
-                    (
-                        f"视觉/只读评审子会话（role='review'）在服务端物理禁止调用写工具或付费生成工具 '{tool_name}'；"
-                        "请仅使用只读工具并将修改建议汇总返回给主会话。"
-                    ),
-                )
-            )
 
         risk = tool_risk(tool_name, arguments) or declaration.risk
         if denial := await grant.permissions.authorize(grant.session_id, tool_call_id, tool_name, arguments, risk):
@@ -709,7 +709,6 @@ session_mcp_host = SessionMCPHost(registry=session_mcp_registry)
 
 __all__ = [
     "READ_ONLY_TOOL_IDS",
-    "REVIEW_ROLE_TOOL_IDS",
     "SESSION_ALLOWED_TOOL_IDS",
     "SESSION_DENIED_UNSCOPED_TOOL_IDS",
     "SESSION_MCP_PATH",

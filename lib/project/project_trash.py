@@ -367,6 +367,12 @@ def restore(project_dir: Path, record_id: str) -> RestoreResult:
     record = require_record(project_dir, record_id)
     if record.download_only:
         raise ConflictError("trash_restore_download_only", id=record.id)
+    if record.object.get("kind") == "project_material":
+        from lib.project.trash_restore import restore_material
+
+        result = restore_material(project_dir, record)
+        _notify(project_dir)
+        return result
     if record.has_snapshot:
         from lib.project.trash_restore import restore_structural
 

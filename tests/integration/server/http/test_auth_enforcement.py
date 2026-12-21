@@ -25,6 +25,7 @@ PUBLIC_OPERATIONS = frozenset(
         "POST /api/v1/auth/token",
         "GET /api/v1/files/{project_name}/{path}",
         "GET /api/v1/global-assets/{asset_type}/{filename}",
+        "GET /api/v1/global-materials/{media_subdir}/{filename}",
     }
 )
 
@@ -43,6 +44,7 @@ SSE_PATHS = (
     "/api/v1/projects/demo/assistant/sessions/s1/entries/stream",
     "/api/v1/projects/demo/assistant/sessions/s1/stream",
     "/api/v1/projects/demo/events/stream",
+    "/api/v1/events/stream",
 )
 
 # 验证「放行」的探针端点：受保护，且处理函数只读进程内常量。换端点时要保持这个性质——
@@ -134,6 +136,7 @@ def test_public_endpoints_stay_reachable(auth_coverage_client):
     )
     assert auth_coverage_client.get("/api/v1/files/demo/x.png").status_code != 401
     assert auth_coverage_client.get("/api/v1/global-assets/characters/x.png").status_code != 401
+    assert auth_coverage_client.get("/api/v1/global-materials/images/x.png").status_code != 401
 
 
 def _login_token(client: TestClient) -> str:
@@ -159,8 +162,8 @@ def test_sse_endpoints_accept_bearer_token(auth_coverage_client, path):
     建立），这里只断言认证层没有拒绝。
     """
     token = _login_token(auth_coverage_client)
-    response = auth_coverage_client.get(path, headers={"Authorization": f"Bearer {token}"})
-    assert response.status_code != 401
+    with auth_coverage_client.stream("GET", path, headers={"Authorization": f"Bearer {token}"}) as response:
+        assert response.status_code != 401
 
 
 @pytest.mark.parametrize("path", SSE_PATHS)
@@ -170,8 +173,8 @@ def test_sse_endpoints_accept_api_key(auth_coverage_client, path):
     key_hash = auth_module.hash_api_key(key)
     auth_module._set_api_key_cache(key_hash, {"sub": "apikey:coverage", "via": "apikey"})
     try:
-        response = auth_coverage_client.get(path, headers={"Authorization": f"Bearer {key}"})
-        assert response.status_code != 401
+        with auth_coverage_client.stream("GET", path, headers={"Authorization": f"Bearer {key}"}) as response:
+            assert response.status_code != 401
     finally:
         auth_module.invalidate_api_key_cache(key_hash)
 
@@ -179,8 +182,8 @@ def test_sse_endpoints_accept_api_key(auth_coverage_client, path):
 @pytest.mark.parametrize("path", SSE_PATHS)
 def test_sse_endpoints_allow_anonymous_when_auth_disabled(auth_coverage_client, path):
     """AUTH_ENABLED=false 时 SSE 与其它受保护端点一致，匿名请求也放行。"""
-    with patch.dict(os.environ, {"AUTH_ENABLED": "false"}):
-        assert auth_coverage_client.get(path).status_code != 401
+    with patch.dict(os.environ, {"AUTH_ENABLED": "false"}), auth_coverage_client.stream("GET", path) as response:
+        assert response.status_code != 401
 
 
 def test_trial_artifact_rejects_query_token(auth_coverage_client):

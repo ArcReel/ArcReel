@@ -181,13 +181,30 @@ class ProjectSummaryService(ProjectFactsReader):
         edited: set[int] = set()
         if episodes and not summary.needs_repair:
             root = self.pm.get_project_path(name)
+            from lib.edit_timeline.materials import project_sources, resolve
+            from lib.edit_timeline.model import MaterialClipSource
+
             available = {ep.episode: ep.video_ids for ep in episodes}
-            for document in EditTimelineStore(self.pm, name).list_documents():
-                if document.episode not in available:
-                    continue
+            documents = [
+                document
+                for document in EditTimelineStore(self.pm, name).list_documents()
+                if document.episode in available
+            ]
+            referenced_materials = {
+                clip.source.material_id
+                for document in documents
+                for clip in document.latest.content.clips
+                if isinstance(clip.source, MaterialClipSource)
+            }
+            materials = project_sources(root, verify_ids=referenced_materials) if referenced_materials else {}
+            for document in documents:
                 track = document.latest.content.clips
                 clips += len(track)
-                video_clips += sum(clip.unit_id in available[document.episode] for clip in track)
+                for clip in track:
+                    if isinstance(clip.source, MaterialClipSource):
+                        video_clips += int(resolve(materials, clip.source) is not None)
+                    elif clip.unit_id in available[document.episode]:
+                        video_clips += 1
                 if track:
                     edited.add(document.episode)
                 directory = root / timeline_renders_dir(document.episode, document.id)

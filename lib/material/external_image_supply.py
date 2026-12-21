@@ -523,7 +523,8 @@ async def _try_issue_formal_object(
                     await session.execute(
                         select(FormalObjectRef).where(
                             FormalObjectRef.object_id == row.id,
-                            FormalObjectRef.project_name == holder_key,
+                            FormalObjectRef.holder_kind == "task",
+                            FormalObjectRef.holder_id == holder_key.removeprefix(TASK_HOLDER_PREFIX),
                             FormalObjectRef.content_version_id == ref_version_id,
                             FormalObjectRef.state == REF_ACTIVE,
                         )
@@ -533,7 +534,8 @@ async def _try_issue_formal_object(
                     session.add(
                         FormalObjectRef(
                             object_id=row.id,
-                            project_name=holder_key,
+                            holder_kind="task",
+                            holder_id=holder_key.removeprefix(TASK_HOLDER_PREFIX),
                             content_version_id=ref_version_id,
                             state=REF_ACTIVE,
                             created_at=prepared_at,
@@ -1173,7 +1175,8 @@ async def _sweep_formal_object_leases(
                                 await session.execute(
                                     select(FormalObjectRef).where(
                                         FormalObjectRef.object_id == formal_row.id,
-                                        FormalObjectRef.project_name == holder_key,
+                                        FormalObjectRef.holder_kind == "task",
+                                        FormalObjectRef.holder_id == holder_key.removeprefix(TASK_HOLDER_PREFIX),
                                         FormalObjectRef.content_version_id == ref_cv_id,
                                         FormalObjectRef.state == REF_ACTIVE,
                                     )

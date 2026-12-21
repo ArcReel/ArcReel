@@ -88,6 +88,7 @@ deploy/projects/               data root
 ├── projects/<project-name>/   projects and generated assets
 ├── deleted_projects/          deleted projects, kept for 30 days
 ├── global_assets/             global asset library
+├── global_materials/          global material files and image working copies
 ├── users/<user_id>/memory/    Agent user memory
 ├── arcreel.db                 default SQLite database (with -wal / -shm)
 ├── logs/                      application logs
@@ -96,7 +97,7 @@ deploy/projects/               data root
 └── runtime/                   migration markers, generation admission locks, image thumbnail cache, and other runtime state
 ```
 
-Only directories under `projects/` whose names contain letters, digits, or hyphens and that contain a `project.json` file count as projects. No other entry in the data root appears in the project list. The diagnostic bundle downloaded from Settings → Storage & Trash → Diagnostics lists the actual locations of the data root and each kind of data above.
+Only directories under `projects/` whose names contain letters, digits, or hyphens and that contain a `project.json` file count as projects. No other entry in the data root appears in the project list. The diagnostic bundle downloaded from Settings → About → Diagnostics lists the actual locations of the data root and each kind of data above.
 
 > Back up the entire data root, not just the database. The database stores tasks, configuration, and index information, while the project directories store source media and generated files. They must remain consistent.
 
@@ -594,7 +595,7 @@ ArcReel handles cache headers and compression itself, so the reverse proxy needs
 
 The reverse proxy should pass these response headers through unchanged. Do not override them with `expires`, `add_header Cache-Control`, or `proxy_hide_header`.
 
-Nginx example. The example splits out the media file paths: SSE and regular API traffic run with proxy buffering off so events reach the browser in real time, while `/api/v1/files/` and `/api/v1/global-assets/` run with proxy buffering on so Nginx receives images and videos first and releases the backend connection early.
+Nginx example. The example splits out the media file paths: SSE and regular API traffic run with proxy buffering off so events reach the browser in real time, while `/api/v1/files/`, `/api/v1/global-assets/`, and `/api/v1/global-materials/` run with proxy buffering on so Nginx receives images and videos first and releases the backend connection early.
 
 ```nginx
 server {
@@ -614,7 +615,7 @@ server {
     gzip_types text/plain text/css text/markdown application/json application/javascript image/svg+xml;
 
     # Project media and global assets: read-only GET, buffering on
-    location ~ ^/api/v1/(files|global-assets)/ {
+    location ~ ^/api/v1/(files|global-assets|global-materials)/ {
         proxy_pass http://127.0.0.1:1241;
         proxy_http_version 1.1;
 
@@ -624,6 +625,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
 
         proxy_buffering on;
+        proxy_read_timeout 3600s;
     }
 
     location / {
@@ -653,7 +655,7 @@ ArcReel 1.0.0 targets single-operator and small-team self-hosted deployments and
 Runtime safety relies on the following explicit controls:
 
 - **Embedded session permissions**. New sessions default to Auto (`auto`). Claude Code and Codex use native review when available. Without native review, Auto asks only before deleting or overwriting. Approval required allows only reads without asking. Auto-accept edits also allows edits. Full access allows all actions. The highest risk in a batch determines approval for the whole batch. Allow for session is available only for project edits (`edit`) and Harness file writes (`file_write`). Each grant covers one category across tools in the current session. Tightening permissions clears conflicting grants. When generation, deletion, overwrites, commands or other actions trigger a prompt, decide each request separately.
-- **Harness limits and delegation**. If a mode is unavailable, the composer shows the closest supported stricter mode. If none is available, the session cannot start. The official container fixes mounted volume permissions on startup and drops privileges to the non-root `arcreel` user (UID 1000), allowing all four Claude Code modes including Full access. If you explicitly run ArcReel as root, Claude Code disables only Full access with a root-specific notice while keeping Auto (`auto`) available. Child agents cannot exceed the parent session’s permissions. The parent session handles their approval requests. Review agents are read-only.
+- **Harness limits and delegation**. If a mode is unavailable, the composer shows the closest supported stricter mode. If none is available, the session cannot start. The official container fixes mounted volume permissions on startup and drops privileges to the non-root `arcreel` user (UID 1000), allowing all four Claude Code modes including Full access. If you explicitly run ArcReel as root, Claude Code disables only Full access with a root-specific notice while keeping Auto (`auto`) available. Child agents cannot exceed the parent session’s permissions. The parent session handles their approval requests.
 - **Process-environment secret isolation**: media provider secrets are banned from server and child process environment variables, and denylist filtering prevents agent and third-party MCP subprocesses from inheriting `ARCREEL_*` internal tokens or media provider secrets. Environment-variable filtering does not provide file-level isolation: `stdio` third-party MCP subprocesses run as the same OS user as ArcReel and can read files accessible to that user (such as Vertex credential files under the data root); enable only trusted MCP servers and see the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md);
 - **Explicit CLI path validation**: configured explicit CLI paths must be existing absolute paths, and local ACP commands are passed as literal argv arrays without shell expansion;
 - **Multi-engine state volumes**: separate mounts for `.claude`, `.codex`, `.gemini`, and `.pi` preserve headless remote OAuth sign-in state across container rebuilds.

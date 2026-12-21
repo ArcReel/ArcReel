@@ -98,8 +98,11 @@ export interface UsageDailyBucket {
   cost_by_media_type: Partial<Record<CallType, number>>;
 }
 
+export type UsageScopeKind = "project" | "global" | "endpoint_trial";
+
 export interface UsageProjectRow extends UsageStatsBlock {
-  project_name: string;
+  project_name: string | null;
+  scope_kind?: UsageScopeKind;
 }
 
 export interface UsageProviderRow extends UsageStatsBlock {

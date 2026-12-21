@@ -30,6 +30,7 @@ from server.agent_runtime.drivers.codex import (
 from server.agent_runtime.drivers.pi import (
     PiDriver,
     PiSessionHandle,
+    build_pi_models_config,
     detect_local_arcreel_mcp_shadows,
     verify_arcreel_mcp_binding,
 )
@@ -272,9 +273,9 @@ def test_codex_independent_policy_mapping_and_fail_closed(tmp_path: Path) -> Non
     assert full_access.approval_policy["granular"]["mcp_elicitations"] is True
     assert full_access.approval_policy["granular"]["sandbox_approval"] is False
 
-    review_mode = map_codex_policies("full-access", project_cwd=project_cwd, role="review")
-    assert review_mode.sandbox_mode == "read-only"
-    assert review_mode.sandbox_policy == {"type": "readOnly", "networkAccess": False}
+    probe_mode = map_codex_policies("full-access", project_cwd=project_cwd, role="probe")
+    assert probe_mode.sandbox_mode == "read-only"
+    assert probe_mode.sandbox_policy == {"type": "readOnly", "networkAccess": False}
 
     with pytest.raises(PermissionModeUnsupportedError):
         map_codex_policies(
@@ -286,7 +287,7 @@ def test_codex_independent_policy_mapping_and_fail_closed(tmp_path: Path) -> Non
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("mode", "reviewer"), [("full-access", "user"), ("auto", "auto_review")])
-async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
+async def test_codex_driver_api_isolation_elicitation_and_probe_mcp_isolation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode, reviewer
 ) -> None:
     monkeypatch.setenv("AUTH_PASSWORD", "super-secret-auth-pw")
@@ -382,27 +383,27 @@ async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
     assert probe.plan_tier == "plus"
     assert len(probe.limits) == 2
 
-    review_capture = tmp_path / "codex-review-capture.json"
-    review_stub = _make_codex_stub(tmp_path, review_capture)
-    review_driver = CodexDriver(default_cli_path=str(review_stub))
-    review_spec = EngineSessionSpec(
-        session_id="sess-codex-review",
+    probe_capture = tmp_path / "codex-probe-capture.json"
+    probe_stub = _make_codex_stub(tmp_path, probe_capture)
+    probe_driver = CodexDriver(default_cli_path=str(probe_stub))
+    probe_spec = EngineSessionSpec(
+        session_id="sess-codex-probe",
         project_name="demo",
         project_cwd=project_cwd,
         data_root=data_root,
         user_id="default",
-        role="review",
+        role="probe",
         api_binding=binding,
         model="gpt-5.4",
         permission_mode="full-access",
         mcp_url="http://127.0.0.1:18888/mcp",
-        mcp_bearer_token="arcreel-sess-token-review",
+        mcp_bearer_token="arcreel-sess-token-probe",
     )
-    review_handle = await review_driver.open_session(review_spec)
-    await review_handle.start()
-    await review_handle.close()
-    review_data = json.loads(review_capture.read_text(encoding="utf-8"))
-    thread_start_req = next(m for m in review_data["rpc"] if m.get("method") == "thread/start")
+    probe_handle = await probe_driver.open_session(probe_spec)
+    await probe_handle.start()
+    await probe_handle.close()
+    probe_data = json.loads(probe_capture.read_text(encoding="utf-8"))
+    thread_start_req = next(m for m in probe_data["rpc"] if m.get("method") == "thread/start")
     assert thread_start_req["params"]["sandbox"] == "read-only"
     assert thread_start_req["params"]["config"]["mcp_servers"]["host_extra"]["enabled"] is False
 
@@ -464,22 +465,22 @@ async def test_codex_rewrite_hands_off_clean_history_to_fresh_thread(
 
 
 @pytest.mark.asyncio
-async def test_codex_review_refuses_start_when_mcp_set_unverifiable(tmp_path: Path) -> None:
+async def test_codex_probe_refuses_start_when_mcp_set_unverifiable(tmp_path: Path) -> None:
     capture = tmp_path / "codex-rpc.json"
     driver = CodexDriver(default_cli_path=str(_make_codex_stub(tmp_path, capture, config_read_fails=True)))
     project_cwd = tmp_path / "demo"
     project_cwd.mkdir()
     handle = await driver.open_session(
         EngineSessionSpec(
-            session_id="review-unverified",
+            session_id="probe-unverified",
             project_name="demo",
             project_cwd=project_cwd,
             data_root=tmp_path / "data",
             user_id="default",
-            role="review",
+            role="probe",
             permission_mode="full-access",
             mcp_url="http://127.0.0.1:18888/mcp",
-            mcp_bearer_token="arcreel-review-token",
+            mcp_bearer_token="arcreel-probe-token",
         )
     )
     try:
@@ -642,28 +643,28 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
             expected_mcp_url="http://127.0.0.1:18889/mcp",
         )
 
-    review_capture = tmp_path / "pi-review-capture.json"
-    review_pi = _make_pi_stub(tmp_path, review_capture)
-    review_driver = PiDriver(default_cli_path=str(review_pi))
-    review_spec = EngineSessionSpec(
-        session_id="sess-pi-review",
+    probe_capture = tmp_path / "pi-probe-capture.json"
+    probe_pi = _make_pi_stub(tmp_path, probe_capture)
+    probe_driver = PiDriver(default_cli_path=str(probe_pi))
+    probe_spec = EngineSessionSpec(
+        session_id="sess-pi-probe",
         project_name="demo",
         project_cwd=project_cwd,
         data_root=data_root,
         user_id="default",
-        role="review",
+        role="probe",
         api_binding=binding,
         model="gpt-4o-mini",
         permission_mode="full-access",
         mcp_url="http://127.0.0.1:18889/mcp",
-        mcp_bearer_token="arcreel-sess-token-pi-review",
+        mcp_bearer_token="arcreel-sess-token-pi-probe",
     )
-    review_handle = await review_driver.open_session(review_spec)
-    await review_handle.start()
-    await review_handle.close()
-    review_captured = json.loads(review_capture.read_text(encoding="utf-8"))
-    assert "--no-builtin-tools" in review_captured["args"]
-    assert review_captured["bridge_cfg"]["thirdPartyServers"] == []
+    probe_handle = await probe_driver.open_session(probe_spec)
+    await probe_handle.start()
+    await probe_handle.close()
+    probe_captured = json.loads(probe_capture.read_text(encoding="utf-8"))
+    assert "--no-builtin-tools" in probe_captured["args"]
+    assert probe_captured["bridge_cfg"]["thirdPartyServers"] == []
 
 
 def _codex_usage_turn(handle: CodexSessionHandle, turn_id: str, *, last_input: int, total_input: int) -> dict[str, Any]:
@@ -1099,11 +1100,18 @@ async def test_codex_and_pi_hot_effort_switch_and_codex_tip_fork(tmp_path: Path)
     async def _fake_rpc(command: dict[str, Any], *, deadline_seconds: float = 30.0) -> dict[str, Any]:
         del deadline_seconds
         sent_commands.append(command)
+        if command.get("level") == "xhigh":
+            raise EngineConnectionError("unsupported thinking level")
         return {"success": True}
 
     pi_handle._rpc_command = _fake_rpc
     await pi_handle.set_reasoning_effort("high")
     assert sent_commands == [{"type": "set_thinking_level", "level": "high"}]
+
+    with pytest.raises(EngineConnectionError):
+        await pi_handle.set_reasoning_effort("xhigh")
+    assert (await pi_handle.send_message("continue", message_uuid="u-eff-2")).accepted_by_engine
+    assert sent_commands[-1]["type"] == "prompt"
 
     # Pi refuses tip fork without anchor instead of silently opening parent session in-place.
     pi_tip_fork = PiSessionHandle(
@@ -1147,3 +1155,55 @@ async def test_codex_and_pi_hot_effort_switch_and_codex_tip_fork(tmp_path: Path)
     assert all("ghp_secret_value" not in item for item in overrides)
     assert 'mcp_servers.github.env_vars=["GITHUB_TOKEN"]' in overrides
     assert codex_env["GITHUB_TOKEN"] == "ghp_secret_value"
+
+
+@pytest.mark.parametrize(
+    ("protocol", "path", "expected"),
+    [
+        ("gemini", "", "/v1beta"),
+        ("gemini", "/relay/v1/", "/relay/v1"),
+        ("gemini", "/v1beta", "/v1beta"),
+        ("gemini", "/v1alpha", "/v1alpha"),
+        ("gemini", "/v1beta1", "/v1beta1"),
+        ("anthropic", "/proxy/v1/messages", "/proxy"),
+        ("anthropic", "/proxy/v1", "/proxy/v1"),
+        ("openai_chat", "", "/v1"),
+        ("openai_chat", "/v1/chat/completions", "/v1"),
+        ("openai_responses", "/gateway/responses", "/gateway"),
+        ("openai_responses", "/gateway/v3", "/gateway/v3"),
+    ],
+)
+def test_pi_provider_api_root(protocol, path, expected):
+    config = build_pi_models_config(
+        protocol=protocol, base_url="https://example.org" + path, model_ids=["custom"], explicit_key_ref=False
+    )
+    assert config["providers"]["arcreel"]["baseUrl"] == "https://example.org" + expected
+
+
+def test_pi_catalog_limits_and_unknown_fallback():
+    config = build_pi_models_config(
+        protocol="openai_chat",
+        base_url="https://example.org/v1",
+        model_ids=["qwen-flash", "private-model"],
+        explicit_key_ref=False,
+    )
+    known, unknown = config["providers"]["arcreel"]["models"]
+    assert (known["contextWindow"], known["maxTokens"]) == (1000000, 32768)
+    assert (unknown["contextWindow"], unknown["maxTokens"]) == (128000, 16384)
+
+
+@pytest.mark.asyncio
+async def test_codex_retries_only_rejected_effort_before_acceptance(tmp_path):
+    attempts = []
+
+    async def rpc(method, params):
+        attempts.append(params.get("effort"))
+        if "effort" in params:
+            raise EngineConnectionError("Unsupported reasoning_effort")
+        return {"turn": {"id": "accepted"}}
+
+    handle = _codex_handle_with_rpc(tmp_path, rpc)
+    await handle.set_reasoning_effort("high")
+    receipt = await handle.send_message("hello", message_uuid="one")
+    assert receipt.accepted_by_engine
+    assert attempts == ["high", None]

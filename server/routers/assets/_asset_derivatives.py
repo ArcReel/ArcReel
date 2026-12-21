@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.infra.api_errors import NotFoundError, UnprocessableError
@@ -54,7 +54,13 @@ class _DerivativeCreateRequest(BaseModel):
 class _DerivativeUpdateRequest(BaseModel):
     """更新衍生描述。改名走 ``/rename``，资产图路径由生成侧写入，均不在此。"""
 
-    description: str
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    description: str | None = None
+    image_model: str | None = Field(default=None, min_length=1)
+    image_resolution: str | None = Field(default=None, min_length=1)
+    video_model: str | None = Field(default=None, min_length=1)
+    video_resolution: str | None = Field(default=None, min_length=1)
 
 
 class _DerivativeRenameRequest(BaseModel):
@@ -197,7 +203,11 @@ def register_derivative_routes(
             derivative = table[key]
             if not isinstance(derivative, dict):
                 raise ValueError(f"derivative {key!r} must be an object")
-            derivative["description"] = req.description
+            for key, value in req.model_dump(exclude_unset=True).items():
+                if value is None:
+                    derivative.pop(key, None)
+                else:
+                    derivative[key] = value
 
         result = await _run(
             project_name,

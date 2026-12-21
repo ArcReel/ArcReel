@@ -30,6 +30,7 @@ from lib.generation.generation_result import (
     artifact_is_reusable,
     select_generation_targets,
 )
+from lib.generation.spec import generation_options, resolve_target_settings
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager, find_episode, is_reference_video_project
 from lib.prompts.prompt_builders import render_storyboard_image_prompt
@@ -38,7 +39,6 @@ from lib.references.reference_admission import admit_storyboard_item
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script.script_models import get_generated_assets, resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton
-from lib.script.shot_models import shot_project
 from lib.script.storyboard_sequence import (
     build_storyboard_dependency_plan,
     get_storyboard_items,
@@ -241,17 +241,28 @@ async def plan_storyboard_image_batch(
                     observation=observation,
                 )
                 # 以重读脚本里的模型和实际参考图判准入，放行后才能为下一镜预留参考图。
-                model = item.get("image_model")
-                lane: ImageLane = "i2i" if visuals else "t2i"
-                if visuals:
+                model = generation_options.get().get("model") or item.get("image_model")
+                extra = generation_options.get().get("reference_inputs", ())
+                lane: ImageLane = "i2i" if visuals or extra else "t2i"
+                if visuals or extra:
                     if model not in limits:
                         limits[model] = await reference_image_limit(
-                            project_name, shot_project(project, item), project_path
+                            project_name, resolve_target_settings(project, item), project_path
                         )
                     maximum, name = limits[model]
                     require_reference_image_limit(visuals, maximum, model=name)
+                    if maximum is not None and len(visuals) + len(extra) > maximum:
+                        raise ImageCapabilityError(
+                            "image_reference_images_exceeded",
+                            model=name,
+                            count=len(visuals) + len(extra),
+                            limit=maximum,
+                            names=", ".join(ref.get("material_id") or ref.get("locator", "") for ref in extra),
+                        )
                 if (model, lane) not in problems:
-                    problems[model, lane] = await image_lane_problem(shot_project(project, item), lane, capabilities)
+                    problems[model, lane] = await image_lane_problem(
+                        resolve_target_settings(project, item), lane, capabilities
+                    )
                 problem = problems[model, lane]
                 if problem is None:
                     lanes[state.unit_id] = lane

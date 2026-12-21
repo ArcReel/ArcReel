@@ -399,7 +399,7 @@ async def test_archive_carries_remote_content_and_imports_into_target_storage(
             ]
             assert bucket.objects == {(TARGET_BUCKET, _key(IMAGE_A)): IMAGE_A, (TARGET_BUCKET, _key(IMAGE_B)): IMAGE_B}
             assert {row.state for row in objects} == {"stored"}
-            assert sorted((ref.state, ref.project_name, ref.content_version_id) for ref in refs) == sorted(
+            assert sorted((ref.state, ref.holder_id, ref.content_version_id) for ref in refs) == sorted(
                 ("active", "demo", record["content_version_id"]) for record in imported
             )
             assert _cleanup(other.api) == 3
@@ -560,7 +560,7 @@ async def test_current_archive_of_a_generated_image_follows_the_target_storage(
         assert list(bucket.objects) == [(TARGET_BUCKET, _key(IMAGE_B))]
         async with file_db_factory() as session:
             refs = list((await session.execute(select(FormalObjectRef))).scalars())
-        assert [(ref.project_name, ref.state, ref.content_version_id) for ref in refs] == [
+        assert [(ref.holder_id, ref.state, ref.content_version_id) for ref in refs] == [
             ("demo", "active", record["content_version_id"])
         ]
         assert _cleanup(other.api) == 2
@@ -933,7 +933,38 @@ async def test_overwrite_import_failure_preserves_existing_project_unversioned_m
 
         async with file_db_factory() as session:
             refs = list((await session.execute(select(FormalObjectRef))).scalars())
-        tombstone_refs = [ref for ref in refs if ref.project_name != "demo"]
-        active_demo_refs = [ref for ref in refs if ref.project_name == "demo" and ref.state == "active"]
+        tombstone_refs = [ref for ref in refs if ref.holder_id != "demo"]
+        active_demo_refs = [ref for ref in refs if ref.holder_id == "demo" and ref.state == "active"]
         assert len(tombstone_refs) == 2
         assert len(active_demo_refs) == 2
+
+
+@pytest.mark.parametrize(("scope", "target"), [("current_only", "local"), ("full", "object_storage")])
+async def test_owned_material_archive_is_portable(
+    monkeypatch, tmp_path, source_sessions, file_db_factory, scope, target
+):
+    from lib.material.materials import create_project_material_from_bytes, get_project_material
+
+    _memory_tos(monkeypatch)
+    with _source_instance(monkeypatch, tmp_path, source_sessions) as source:
+        await _use_storage(source_sessions, "object_storage", _connection(SOURCE_BUCKET, SOURCE_SK))
+        root = source.projects.get_project_path("demo")
+        item = await create_project_material_from_bytes(root, IMAGE_A, "palette.png")
+        (root / item.relative_path).unlink()
+        response = _export(source.api, scope)
+        assert response.status_code == 200, response.text
+        with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+            assert z.read("demo/" + item.relative_path) == IMAGE_A
+            assert SOURCE_BUCKET.encode() not in z.read("demo/materials/index.json")
+    with _serving(monkeypatch, tmp_path / "target", file_db_factory) as other:
+        if target == "object_storage":
+            await _use_storage(file_db_factory, target, _connection(TARGET_BUCKET, TARGET_SK))
+        imported = _import(other.api, response.content)
+        assert imported.status_code == 200, imported.text
+        root = other.projects.get_project_path("demo")
+        restored = get_project_material(root, item.id)
+        assert restored.content_version_id == item.content_version_id
+        assert (restored.storage or {}).get("bucket") == (TARGET_BUCKET if target == "object_storage" else None)
+        if restored.storage:
+            (root / restored.relative_path).unlink()
+        assert other.api.get("/api/v1/files/demo/" + item.relative_path).content == IMAGE_A

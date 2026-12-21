@@ -184,7 +184,7 @@ class Ledger:
         self._session_factory = session_factory or safe_session_factory
         self._publish_change = publish_change
 
-    def _publish(self, project_name: str, changes: Sequence[dict[str, Any]]) -> None:
+    def _publish(self, project_name: str | None, changes: Sequence[dict[str, Any]]) -> None:
         """发一批结算事件。项目名为空（端点试跑）不发；发布失败不向上抛——账已落库，
         事件只是实时性优化，消费方有轮询兜底。"""
         if not project_name or not changes:
@@ -194,7 +194,7 @@ class Ledger:
         except Exception:
             logger.exception("发送记账结算项目事件失败 project=%s count=%d", project_name, len(changes))
 
-    def _emit_recorded(self, project_name: str, call_id: int, status: CallStatus) -> None:
+    def _emit_recorded(self, project_name: str | None, call_id: int, status: CallStatus) -> None:
         """结算落库后推一条 ``usage_record / recorded``；pending 阶段不发。"""
         self._publish(project_name, [build_usage_record_change(call_id, status)])
 
@@ -202,7 +202,8 @@ class Ledger:
     async def record(
         self,
         *,
-        project_name: str,
+        project_name: str | None,
+        scope_kind: str = "project",
         call_type: CallType,
         model: str,
         provider: str,
@@ -227,6 +228,7 @@ class Ledger:
         """
         call_id = await self._open_call(
             project_name=project_name,
+            scope_kind=scope_kind,
             call_type=call_type,
             model=model,
             prompt=prompt,
@@ -371,7 +373,7 @@ class Ledger:
         async with self._session_factory() as session:
             return await UsageRepository(session).start_call(**kwargs)
 
-    async def _open_call(self, *, project_name: str, **kwargs: Any) -> int:
+    async def _open_call(self, *, project_name: str | None, **kwargs: Any) -> int:
         """记账括号的开账写入不被取消打断：取消到达时先等 pending 行落库拿到 id，按 cancelled
         结算后再把取消继续传播。
 
@@ -471,6 +473,6 @@ class Ledger:
                 error_code=None if safe is None else safe.error_code,
                 error_params=None if safe is None else safe.error_params,
             )
-            project_name = await repo.get_call_project_name(call_id) if affected else ""
+            project_name = await repo.get_call_project_name(call_id) if affected else None
         self._emit_recorded(project_name, call_id, status)
         return affected

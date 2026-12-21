@@ -47,6 +47,7 @@ from lib.material.formal_objects import (
     ObjectStorageRelocatingError,
     add_reference,
     collect_unreferenced_objects,
+    project_holder,
     retain_formal_objects,
     sweep_formal_objects,
 )
@@ -548,7 +549,7 @@ async def test_interrupted_convergence_blocks_writes_allows_key_rotation_and_sup
     with pytest.raises(ObjectStorageRelocatingError):
         await add_reference(
             ObjectLocator(other_storage["connection_id"], other_storage["bucket"], other_storage["key"]),
-            "demo",
+            project_holder("demo"),
             "cv-new",
             session_factory=sessions,
         )
@@ -1350,7 +1351,7 @@ async def test_force_disconnect_reconciles_promoted_project_on_disk_full(
             await force_disconnect_connection(layout, convergence_sessions, acknowledged_unrecoverable_keys=[])
     async with convergence_sessions() as session:
         refs = await session.scalars(
-            select(FormalObjectRef.project_name).where(FormalObjectRef.state.in_(("active", "trashed")))
+            select(FormalObjectRef.holder_id).where(FormalObjectRef.state.in_(("active", "trashed")))
         )
         assert set(refs) == {second.holder_key}
     assert first.holder_key != second.holder_key
@@ -1413,7 +1414,7 @@ async def test_force_disconnect_reuses_promoted_copy_and_reconciles_interrupted_
     assert (await holder.promote_item(first, data)).promoted
     assert not any(path.exists() for path in second.local_paths)
     async with convergence_sessions() as session:
-        refs = await session.scalars(select(FormalObjectRef.project_name).where(FormalObjectRef.state == "active"))
+        refs = await session.scalars(select(FormalObjectRef.holder_id).where(FormalObjectRef.state == "active"))
         assert set(refs) == {first.holder_key, second.holder_key}
 
     plan = await inspect_relocation_plan(layout, convergence_sessions)
@@ -1522,3 +1523,36 @@ async def test_plan_rechecks_connection_after_holder_scan(
             scan.resume.set()
             run.resume.set()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_owned_material_relocation_preserves_active_trashed_and_global_copies(
+    convergence_api, convergence_sessions, convergence_pm, s3
+):
+    from lib.material.global_materials import (
+        adopt_global_to_project,
+        create_global_material_from_bytes,
+        get_global_material,
+    )
+    from lib.material.materials import delete_project_material, get_project_material, restore_project_material
+
+    pm = convergence_pm
+    conn_id = await _enable_remote(convergence_sessions)
+    root = pm.get_project_path("demo")
+    content = solid_png_bytes((30, 70, 100))
+    item = await create_global_material_from_bytes(pm.data_root, content, "frame.png")
+    active = await adopt_global_to_project(pm.data_root, root, item.id)
+    archived = await adopt_global_to_project(pm.data_root, root, item.id)
+    record = await delete_project_material(root, archived.id)
+    _cleanup_cache(convergence_api)
+    response = convergence_api.post(
+        "/api/v1/object-storage/connection/relocation/run",
+        json={"expected_connection_id": conn_id, "mode": "delete", "delete_remote_objects": True},
+    )
+    assert response.is_success, response.text
+    assert response.json()["status"] == "completed"
+    assert (await get_global_material(item.id)).storage is None
+    assert (pm.data_root / item.relative_path).read_bytes() == content
+    await restore_project_material(root, record.id)
+    for copy in (active, archived):
+        assert get_project_material(root, copy.id).storage is None
+        assert (root / copy.relative_path).read_bytes() == content

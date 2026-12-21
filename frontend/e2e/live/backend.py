@@ -353,7 +353,7 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
             spec_body = prompt.removeprefix("MCP_WRITE_MEMORY:")
             filename, _, content = spec_body.partition("|")
             tool_use_id = f"toolu_{uuid.uuid4().hex[:8]}"
-            tool_args = {"filename": filename.strip(), "content": content, "mode": "replace"}
+            tool_args = {"text": content, "kind": "fact", "scope": "project"}
             ctx.emit(
                 {
                     "type": "assistant",
@@ -363,7 +363,7 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
                         {
                             "type": "tool_use",
                             "id": tool_use_id,
-                            "name": "mcp__arcreel__write_project_memory",
+                            "name": "mcp__arcreel__memory_save",
                             "input": tool_args,
                         }
                     ],
@@ -372,7 +372,7 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
                 }
             )
             raw_result = await _call_session_mcp_tool(
-                ctx.spec.mcp_url, ctx.spec.mcp_bearer_token, "write_project_memory", tool_args
+                ctx.spec.mcp_url, ctx.spec.mcp_bearer_token, "memory_save", tool_args
             )
             ctx.emit(
                 {

@@ -12,16 +12,15 @@ from lib.artifacts.manifest_types import StoryboardFormat
 from lib.artifacts.rendered_artifact import timeline_renders_dir
 from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.version_media import version_media
-from lib.bgm.library import resolve_bgm_sources
-from lib.edit_timeline.bgm import bgm_ids
+from lib.edit_timeline.materials import duration_us, project_sources, resolve
 from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision
-from lib.edit_timeline.sources import selected_snapshot
+from lib.edit_timeline.sources import PendingMedia, selected_snapshot
 from lib.edit_timeline.subtitles import subtitle_bounds, timed_subtitles
 from lib.final_cut.basis import output_profile_for_project, provider_audio_recorded, video_resource_type_for
 from lib.final_cut.render_plan import OutputProfile
-from lib.infra.content_digest import sha256_file
 from lib.jianying_draft.basis import DraftNarration, default_draft_narration, draft_unit_ids, effective_unit_variant
 from lib.jianying_draft.placement import DraftPlacement, UnitMaterial, place_timeline
+from lib.material.materials import MaterialRecord
 from lib.speech.narration_delivery import USE_TTS
 from lib.speech.speech_artifact_provenance import project_subtitle_utterances
 from lib.speech.speech_composition import admit_script_unit
@@ -38,12 +37,14 @@ class TimelinePreviewMedia(BaseModel):
     episode: int = Field(exclude=True)
     profile: OutputProfile = Field(exclude=True)
     missing: tuple[str, ...] = Field(exclude=True)
-    bgm_digests: dict[str, str] = Field(exclude=True)
+    missing_audio: tuple[str, ...] = Field(default=(), exclude=True)
+    material_digests: dict[str, str] = Field(exclude=True)
+    materials: dict[str, MaterialRecord] = Field(default_factory=dict, exclude=True)
 
     def storyboard_basis(self, kind: StoryboardFormat) -> ArtifactBasis:
         """当前产物判定和执行前核对用同一份输入摘要。"""
         if kind == StoryboardFormat.ANIMATIC:
-            inputs = {**self.model_dump(mode="json"), "output": asdict(self.profile), "music": self.bgm_digests}
+            inputs = {**self.model_dump(mode="json"), "output": asdict(self.profile), "music": self.material_digests}
         elif kind == StoryboardFormat.PDF:
             inputs = {
                 "revision": self.revision,
@@ -76,6 +77,7 @@ def preview_media(
     items: Mapping[str, dict[str, Any]],
     *,
     images_only: bool,
+    pending: PendingMedia | None = None,
 ) -> TimelinePreviewMedia:
     narration = default_draft_narration(project)
     versions = VersionManager(root)
@@ -83,12 +85,12 @@ def preview_media(
     bounds = subtitle_bounds(content)
     units = {}
     for key in draft_unit_ids(content, items):
-        video = selected_snapshot(versions, video_resource_type_for(kind), key)
+        video = selected_snapshot(versions, video_resource_type_for(kind), key, pending=pending)
         picture = ({} if images_only else video) or selected_snapshot(versions, "storyboards", key)
         info = version_media(video)
         duration = info.video_us if info else None
         admission = admit_script_unit(kind, items[key])
-        audio = selected_snapshot(versions, "audio", key)
+        audio = selected_snapshot(versions, "audio", key, pending=pending)
         sound = version_media(audio)
         variant = effective_unit_variant(narration, admission.mode, has_narration_audio=bool(sound and sound.audio_us))
         voice = sound.audio_us if sound and variant == USE_TTS else None
@@ -108,14 +110,23 @@ def preview_media(
             narration_duration_us=voice,
             subtitles=cues,
         )
-    bgm = resolve_bgm_sources(root, project, bgm_ids(content.bgm), lambda path: sha256_file(root / path))
-    schedule = place_timeline(content, units, bgm, allow_gaps=True)
+    materials = dict(project_sources(root, content))
+    schedule = place_timeline(content, units, materials, allow_gaps=True)
     placed = {c.clip_id for c in schedule.clips if c.is_image and c.video_path}
+    missing_audio = tuple(
+        dict.fromkeys(
+            a.material_id
+            for a in content.audio_clips
+            if not (record := resolve(materials, a)) or duration_us(record) < a.out_us
+        )
+    )
     return TimelinePreviewMedia(
         episode=document.episode,
         profile=output_profile_for_project(project, kind),
-        missing=tuple(dict.fromkeys(c.unit_id for c in content.clips if images_only and c.id not in placed)),
-        bgm_digests={key: source.content_digest for key, source in bgm.items()},
+        missing=tuple(dict.fromkeys(c.unit_id or c.id for c in content.clips if images_only and c.id not in placed)),
+        missing_audio=missing_audio,
+        material_digests={key: source.content_digest for key, source in materials.items()},
+        materials=materials,
         timeline_id=document.id,
         revision=target.number,
         narration=narration,

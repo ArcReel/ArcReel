@@ -20,6 +20,7 @@ from lib.material.frozen_images import format_freeze_holder_key
 from lib.project.project_manager import get_project_manager
 from lib.project.task_project_claim import TaskProjectClaim, claim_task_project
 from lib.script.reference_video.execution_checkpoint import (
+    FreeVideoSubmissionCheckpoint,
     VideoResumeState,
     classify_video_resume_state,
     cleanup_staged_provider_media_async,
@@ -55,12 +56,26 @@ def _task_may_hold_remote_freeze_refs(task: dict[str, Any]) -> bool:
     except (ValueError, KeyError, TypeError) as exc:
         logger.debug("invalid video checkpoint for task_id=%s: %s", task.get("task_id"), exc)
         return False
-    return any(item.storage is not None for item in checkpoint.media)
+    return not isinstance(checkpoint, FreeVideoSubmissionCheckpoint) and any(
+        item.storage is not None for item in checkpoint.media
+    )
 
 
 async def cleanup_video_staging(task: dict[str, Any]) -> None:
     """Best-effort cleanup when either video route becomes terminal outside normal finalization."""
 
+    if task.get("task_type") == "free_video":
+        import shutil
+
+        from lib.material.formal_objects import release_task_freeze_references
+        from lib.script.reference_video.execution_checkpoint import free_staging_path
+
+        try:
+            await asyncio.to_thread(lambda: shutil.rmtree(free_staging_path(task), ignore_errors=True))
+            await release_task_freeze_references(format_freeze_holder_key(task["task_id"]))
+        except Exception:
+            logger.warning("free video cleanup failed", exc_info=True)
+        return
     if task.get("task_type") not in ("video", "reference_video"):
         return
     try:
@@ -154,7 +169,7 @@ class VideoResumeRunner:
         task_type = task.get("task_type", "unknown")
 
         checkpoint = None
-        if task_type in ("video", "reference_video"):
+        if task_type in ("video", "reference_video", "free_video"):
             state, checkpoint = classify_video_resume_state(task)
             if state is not VideoResumeState.READY:
                 code = (
@@ -201,7 +216,10 @@ class VideoResumeRunner:
 
         async def _execute_with_video_cleanup() -> dict[str, Any]:
             try:
-                return await self._resume_executor(task, job_id=job_id)
+                from lib.generation.generation_queue import claimed_media_task
+
+                with claimed_media_task.set(task):
+                    return await self._resume_executor(task, job_id=job_id)
             finally:
                 if checkpoint is not None:
                     await run_noninterruptible_async(cleanup_video_staging(task))

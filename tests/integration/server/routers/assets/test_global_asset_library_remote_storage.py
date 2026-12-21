@@ -350,8 +350,8 @@ async def test_remote_image_through_global_library_survives_source_deletion(
     )
     await sweep_formal_objects(library_sessions, now=utc_now() + timedelta(days=1))
     assert library_bucket.stored_keys() == [key]
-    holders = {(ref.project_name, ref.state) for ref in await _refs(library_sessions)}
-    assert holders == {(holder, "active"), ("other", "active")}
+    holders = {(ref.holder_kind, ref.holder_id, ref.state) for ref in await _refs(library_sessions)}
+    assert holders == {("asset_library", entry.id, "active"), ("project", "other", "active")}
 
     _cleanup(library_api)
     target = library_api.get("/api/v1/files/other/characters/Alice.png")
@@ -363,7 +363,9 @@ async def test_remote_image_through_global_library_survives_source_deletion(
     assert library_api.delete(f"/api/v1/assets/{entry.id}").status_code == 204
     assert await _links_of(library_sessions, holder) == []
     assert [link.selected for link in await _links_of(library_sessions, "other")] == [True]
-    assert {(ref.project_name, ref.state) for ref in await _refs(library_sessions)} == {("other", "active")}
+    assert {(ref.holder_kind, ref.holder_id, ref.state) for ref in await _refs(library_sessions)} == {
+        ("project", "other", "active")
+    }
     assert library_bucket.stored_keys() == [key]
     assert not [op for op, _key in library_bucket.calls if op == "delete"]
 
@@ -375,11 +377,17 @@ async def test_startup_settlement_keeps_the_library_reference(
     await _remote(library_sessions)
     assert _upload(library_api, solid_png_bytes((120, 60, 30), size=(64, 64))).status_code == 200
     assert _save_to_library(library_api).status_code == 200
-    holder = library_holder((await _library_asset(library_sessions)).id)
+    asset_id = (await _library_asset(library_sessions)).id
     [row] = await _objects(library_sessions)
     async with library_sessions() as session:
         session.add(
-            FormalObjectRef(object_id=row.id, project_name=holder, attempt_id="crashed-attempt", state="pending")
+            FormalObjectRef(
+                object_id=row.id,
+                holder_kind="asset_library",
+                holder_id=asset_id,
+                attempt_id="crashed-attempt",
+                state="pending",
+            )
         )
         await session.commit()
 
@@ -391,8 +399,8 @@ async def test_startup_settlement_keeps_the_library_reference(
         now=utc_now() + timedelta(days=30),
     )
     await sweep_formal_objects(library_sessions, now=utc_now() + timedelta(days=1))
-    refs = {(ref.project_name, ref.state) for ref in await _refs(library_sessions)}
-    assert refs == {(holder, "active"), ("demo", "active")}
+    refs = {(ref.holder_kind, ref.holder_id, ref.state) for ref in await _refs(library_sessions)}
+    assert refs == {("asset_library", asset_id, "active"), ("project", "demo", "active")}
     [kept] = await _objects(library_sessions)
     assert kept.state == "stored"
 
@@ -475,8 +483,16 @@ async def test_concurrent_replacements_of_a_library_image_each_retire_the_image_
 
     entry = await _library_asset(library_sessions)
     assert entry.image_digest == hashlib.sha256(third).hexdigest()
-    held = {(ref.project_name, ref.content_version_id, ref.state) for ref in await _refs(library_sessions)}
-    assert held == {(library_holder(asset_id), entry.image_content_id, "active")}
+    held = {
+        (
+            ref.holder_kind,
+            ref.holder_id,
+            ref.content_version_id,
+            ref.state,
+        )
+        for ref in await _refs(library_sessions)
+    }
+    assert held == {("asset_library", asset_id, entry.image_content_id, "active")}
 
 
 async def test_skipped_library_entry_does_not_fetch_its_evicted_remote_image(

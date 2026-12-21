@@ -202,7 +202,7 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
   lens.append(frost, orb);
   const sidebarInner = start.side !== finish.side && shell.dataset.sidebar === "full"
     ? sidebar.querySelector<HTMLElement>("[data-sidebar-inner]") : null;
-  sidebarInner?.style.setProperty("--sg-sidebar-full-w", `${finish.side}px`);
+  if (sidebarInner) sidebarInner.style.width = `calc(${finish.side}px - 1rem)`;
   const original = panel.style.cssText;
   // 让对话在雾面上独立淡出，避免收起首帧被不透明的背板遮住。
   Object.assign(panel.style, {
@@ -226,7 +226,7 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
     }
     if (glide) {
       delete shell.dataset.agentMorphing;
-      sidebarInner?.style.removeProperty("--sg-sidebar-full-w");
+      sidebarInner?.style.removeProperty("width");
       sidebarInner?.style.removeProperty("opacity");
       // 后退或布局偏好变化时 React 可能已经写入新的列宽。
       if (shell.style.getPropertyValue("--studio-cols") === appliedColumns) {

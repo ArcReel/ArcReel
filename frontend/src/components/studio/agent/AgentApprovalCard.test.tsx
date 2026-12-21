@@ -56,10 +56,10 @@ describe("AgentApprovalCard", () => {
 
   it("flags unknown pricing when generation has no estimate request", () => {
     render(<AgentApprovalCard pendingApproval={makeApproval({
-      category: "generate", tool_name: "mcp__arcreel__generate_storyboards", tool_input: { script: "episode_1.json" },
+      category: "generate", tool_name: "mcp__arcreel__submit_generation", tool_input: { target: "storyboards", episode_id: 1 },
     })} responding={false} onRespond={vi.fn()} />);
     const card = screen.getByRole("region", { name: "待审批操作" });
-    expect(card).toHaveTextContent("生成分镜图");
+    expect(card).toHaveTextContent("提交生成");
     expect(card).toHaveTextContent("价格未知");
     expect(card).not.toHaveTextContent(/生成\s*生成|调用参数|episode_1\.json.*}/);
   });

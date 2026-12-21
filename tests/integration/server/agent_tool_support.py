@@ -161,7 +161,6 @@ async def run_generate_videos(
     ctx: ToolHarness,
     target: dict[str, Any],
     *,
-    script: str = "episode_1.json",
     preview: bool = False,
     batch_waiter: BatchWaiter | None = None,
     **arguments: Any,
@@ -169,9 +168,9 @@ async def run_generate_videos(
     """经工具声明预检或提交视频批次。"""
 
     return await run_declared_tool(
-        "preview_video_generation" if preview else "submit_video_generation",
+        "estimate_generation" if preview else "submit_generation",
         ctx,
-        {"script": script, "target": target, **arguments},
+        {"episode_id": target.get("episode_id", 1), "target": "videos", "unit_ids": target.get("ids"), **arguments},
         batch_waiter=batch_waiter,
     )
 
@@ -299,7 +298,7 @@ async def session_mcp_client(
     project_name: str,
     data_root: Path,
     user_id: str = DEFAULT_USER_ID,
-    role: Literal["main", "review"] = "main",
+    role: Literal["main", "general"] = "main",
     permissions: SessionPermissions | None = None,
     declarations: Iterable[AgentToolDeclaration] | None = None,
     services_factory: Callable[[SessionMCPTokenGrant], Services] | None = None,

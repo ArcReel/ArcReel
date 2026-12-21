@@ -170,6 +170,12 @@ class AgentModelCapability:
     allowed_reasoning_efforts: tuple[ReasoningEffort, ...]
 
     @property
+    def default_effort(self) -> ReasoningEffort | None:
+        if "medium" in self.allowed_reasoning_efforts:
+            return "medium"
+        return next(iter(self.allowed_reasoning_efforts), None)
+
+    @property
     def hide_reasoning_effort(self) -> bool:
         return self.reasoning_efforts_known and len(self.allowed_reasoning_efforts) == 0
 
@@ -529,6 +535,9 @@ async def has_any_agent_source(
     return any(item.health_status == "ready" for item in options.agents)
 
 
+DEFAULT_AGENT_REASONING_EFFORTS: tuple[ReasoningEffort, ...] = ("low", "medium", "high")
+
+
 def evaluate_agent_model_capability(
     *,
     provider_id: str | None = None,
@@ -541,7 +550,7 @@ def evaluate_agent_model_capability(
             effective_model=None,
             entry_display_name=None,
             reasoning_efforts_known=False,
-            allowed_reasoning_efforts=REASONING_EFFORTS,
+            allowed_reasoning_efforts=DEFAULT_AGENT_REASONING_EFFORTS,
         )
 
     entry = None
@@ -559,11 +568,11 @@ def evaluate_agent_model_capability(
             effective_model=effective,
             entry_display_name=entry.display_name if entry is not None else None,
             reasoning_efforts_known=False,
-            allowed_reasoning_efforts=REASONING_EFFORTS,
+            allowed_reasoning_efforts=DEFAULT_AGENT_REASONING_EFFORTS,
         )
     allowed = cast(
         tuple[ReasoningEffort, ...],
-        tuple(level for level in entry.facts.reasoning_efforts if level in REASONING_EFFORTS),
+        tuple(level for level in entry.facts.reasoning_efforts if level in REASONING_EFFORTS and level != "off"),
     )
     return AgentModelCapability(
         effective_model=effective,
@@ -1006,6 +1015,7 @@ async def resolve_switch_target(
     current: AgentSessionConfig,
     *,
     current_engine_kind: str | None = None,
+    native_efforts: Collection[ReasoningEffort] | None = None,
     from_defaults: bool = False,
     enabled_drivers: Collection[str] | None = None,
     agent_id_provided: bool = False,
@@ -1066,6 +1076,8 @@ async def resolve_switch_target(
     else:
         cfg = AgentSessionConfig(engine_kind=agent.engine_kind if agent else current_engine_kind, model=target_model)
         cap = evaluate_agent_model_capability(model=target_model)
+        if not changed and target_model == current.model and native_efforts is not None:
+            cap = replace(cap, reasoning_efforts_known=True, allowed_reasoning_efforts=tuple(native_efforts))
         pricing = AgentPricing(
             provider_id=None,
             source_kind="direct",
@@ -1087,13 +1099,21 @@ async def resolve_switch_target(
         effort = normalize_agent_reasoning_effort(reasoning_effort)
     elif changed and agent:
         effort = normalize_agent_reasoning_effort(agent.reasoning_effort)
+    touching_effort = from_defaults or agent_id_provided or model_provided or reasoning_effort_provided
     reset_from = None
-    if effort is not None and cap.reasoning_efforts_known and effort not in cap.allowed_reasoning_efforts:
+    if (
+        touching_effort
+        and effort is not None
+        and cap.reasoning_efforts_known
+        and effort not in cap.allowed_reasoning_efforts
+    ):
         if not changed and cfg.model == current.model and reasoning_effort_provided:
             raise UnsupportedAgentReasoningEffortError(
                 effort=effort, model=cap.effective_model or "", allowed=cap.allowed_reasoning_efforts
             )
         reset_from, effort = effort, None
+    if effort is None and (target_id is not None or cfg.model) and (touching_effort or reset_from is not None):
+        effort = cap.default_effort
     permission = (
         normalize_permission_mode(permission_mode, default=current.permission_mode)
         if permission_mode_provided

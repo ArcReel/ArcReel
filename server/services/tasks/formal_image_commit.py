@@ -67,6 +67,10 @@ def register_formal_task_artifact(
 
 
 def get_aspect_ratio(project: dict, resource_type: str) -> str:
+    from lib.generation.spec import generation_options
+
+    if ratio := generation_options.get().get("aspect_ratio"):
+        return str(ratio)
     if resource_type in ("characters", "scenes", "props", "products", CHARACTER_DERIVATIVE_RESOURCE_TYPE):
         return ASSET_SHEET_CANVAS_RATIO
     return resolve_video_aspect_ratio(project, resource_type)
@@ -78,6 +82,7 @@ class FormalImageCommitOutcome:
 
     version: int
     created_at: str
+    historical_path: str | None = None
 
 
 type StagedImageCommit = Callable[[Path, Path, Mapping[str, Any]], int]
@@ -112,6 +117,7 @@ def _commit_staged_formal_image(
     commit_metadata: MetadataCommitter,
     selected_upload: bool = False,
     on_commit: ContentVersionCommitHook | None = None,
+    request_basis: str | None = None,
 ) -> FormalImageCommitOutcome:
     """Commit metadata → selected bytes/version → Manifest through one nested transaction.
 
@@ -178,6 +184,53 @@ def _commit_staged_formal_image(
             )
         )
 
+    from lib.generation.result_sink import CandidateSelection, FormalTargetSink
+
+    if CandidateSelection.current():
+
+        def matches() -> bool:
+            expected = request_basis if request_basis is not None else (basis.digest if basis is not None else None)
+            if expected is None:
+                return True
+            try:
+                from lib.generation.generation_queue import claimed_media_task
+                from lib.generation.request_identity import request_input
+
+                task = claimed_media_task.get()
+                assert task
+                current, _ = request_input(
+                    None, task["project_name"], task["task_type"], resource_id, task.get("script_file"), task["payload"]
+                )
+                return current == expected
+            except ValueError, KeyError, FileNotFoundError:
+                return False
+
+        metadata = dict(version_metadata)
+        if isinstance(basis, ArtifactBasis):
+            metadata[IMAGE_ARTIFACT_BASIS_FIELD] = basis.to_evidence_dict()
+        resolved_basis_box.append(basis)
+        sink = FormalTargetSink(
+            versions,
+            resource_type,
+            resource_id,
+            prompt,
+            current_file,
+            metadata,
+            select_current=matches,
+            on_select=lambda: commit_metadata(_register),
+        )
+        paid = sink.publish(staged_file)
+        record = next(
+            row
+            for row in versions.get_versions(resource_type, resource_id)["versions"]
+            if row["version"] == paid.version
+        )
+        return FormalImageCommitOutcome(
+            version=paid.version,
+            created_at=record["created_at"],
+            historical_path=None if paid.selected else record["file"],
+        )
+
     commit_metadata(_activate)
     if (
         len(version_box) != 1
@@ -205,6 +258,7 @@ def staged_formal_image_callback(
     commit_metadata: MetadataCommitter,
     selected_upload: bool = False,
     on_commit: ContentVersionCommitHook | None = None,
+    request_basis: str | None = None,
 ) -> StagedImageCommit:
     """Wrap one metadata committer into the staged activation callback of an image task."""
 
@@ -225,6 +279,7 @@ def staged_formal_image_callback(
             commit_metadata=commit_metadata,
             selected_upload=selected_upload,
             on_commit=on_commit,
+            request_basis=request_basis,
         )
         outcome_box.append(outcome)
         return outcome.version
@@ -287,6 +342,7 @@ def asset_sheet_formal_image_callback(
     basis: ArtifactBasis | ArtifactBasisDescriptor | None,
     outcome_box: list[FormalImageCommitOutcome],
     project_manager: ProjectManager,
+    request_basis: str | None = None,
 ) -> StagedImageCommit:
     """Build the shared staged activation callback for every asset-sheet task."""
 
@@ -315,6 +371,7 @@ def asset_sheet_formal_image_callback(
         basis=basis,
         outcome_box=outcome_box,
         commit_metadata=_commit_metadata,
+        request_basis=request_basis,
     )
 
 
@@ -331,6 +388,7 @@ def storyboard_formal_image_callback(
     outcome_box: list[FormalImageCommitOutcome],
     project_manager: ProjectManager,
     selected_upload: bool = False,
+    request_basis: str | None = None,
 ) -> StagedImageCommit:
     """Build a staged storyboard activation using the shared formal image seam."""
 
@@ -362,6 +420,7 @@ def storyboard_formal_image_callback(
         outcome_box=outcome_box,
         commit_metadata=_commit_metadata,
         selected_upload=selected_upload,
+        request_basis=request_basis,
     )
 
 
@@ -477,7 +536,7 @@ async def run_formal_image_task(
     outcome = formal_outcomes[0]
     result: dict[str, Any] = {
         "version": outcome.version,
-        "file_path": plan.artifact_path,
+        "file_path": outcome.historical_path or plan.artifact_path,
         "created_at": outcome.created_at,
         "resource_type": plan.resource_type,
         "resource_id": plan.resource_id,
@@ -564,6 +623,7 @@ def grid_formal_image_callback(
         def _complete(current_grid: Any) -> None:
             current_grid.grid_image_path = artifact_path
             current_grid.status = "completed"
+            current_grid.error_message = None
             current_grid.split_at = None
 
         committed_grid = grid_manager.update_formal(resource_id, _complete, on_commit=activate)
@@ -571,6 +631,7 @@ def grid_formal_image_callback(
             raise ValueError(f"grid not found: {resource_id}")
         grid.grid_image_path = committed_grid.grid_image_path
         grid.status = committed_grid.status
+        grid.error_message = committed_grid.error_message
         grid.split_at = committed_grid.split_at
 
     return staged_formal_image_callback(

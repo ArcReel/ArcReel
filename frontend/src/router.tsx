@@ -27,7 +27,7 @@ import {
 const SystemSettingsLayout = lazyNamed(() => import("@/components/studio/system-settings/SystemSettingsLayout"), "SystemSettingsLayout");
 const StudioLobby = lazyNamed(() => import("@/components/studio/StudioLobby"), "StudioLobby");
 const StudioWorkbench = lazyNamed(() => import("@/components/studio/StudioWorkbench"), "StudioWorkbench");
-const AssetLibraryPage = lazyNamed(() => import("@/components/studio/library/AssetLibraryPage"), "AssetLibraryPage");
+const LibraryPage = lazyNamed(() => import("@/components/studio/library/LibraryPage"), "LibraryPage");
 const OnboardingTour = lazyNamed(() => import("@/onboarding/OnboardingTour"), "OnboardingTour");
 
 function ReturnToTracker() {
@@ -117,7 +117,7 @@ export function AppRoutes({ initializing = false }: { initializing?: boolean }) 
               <GlobalShell>
                 <Switch>
                   <Route path={ROUTE_APP_SETTINGS} component={SystemSettingsLayout} />
-                  <Route path={ROUTE_APP_ASSETS} component={AssetLibraryPage} />
+                  <Route path={ROUTE_APP_ASSETS} component={LibraryPage} />
                   <Route path={ROUTE_APP_STUDIO} component={StudioLobby} />
                 </Switch>
               </GlobalShell>

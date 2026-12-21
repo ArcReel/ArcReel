@@ -3,6 +3,7 @@ import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from "re
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { ColumnResize } from "./layout/ColumnResize";
+import { MaterialLibrary } from "./materials/MaterialLibrary";
 import { AssetStage } from "./assets/AssetStage";
 import { Button } from "@/components/ui/button";
 import { useStudio } from "./studio-context";
@@ -129,6 +130,8 @@ export function StudioWorkArea() {
         <Suspense fallback={<StageLoading source />}><SourceWorkspace /></Suspense>
       ) : location.view === "workbench" && location.episode === null ? (
         <StageLoading />
+      ) : location.view === "materials" ? (
+        <MaterialLibrary projectName={location.project} />
       ) : location.view === "assets" ? (
         <AssetStage>{(stage, inspector) => <StageColumns stage={stage} inspector={inspector} />}</AssetStage>
       ) : (

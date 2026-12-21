@@ -31,7 +31,7 @@ from tests.fakes import (
     use_generation_queue,
     use_project_manager,
 )
-from tests.integration.server.agent_tool_support import ToolHarness, read_generation_result, run_declared_tool
+from tests.integration.server.agent_tool_support import ToolHarness, fake_caps_resolver, run_declared_tool
 
 
 @pytest.mark.parametrize(
@@ -229,10 +229,12 @@ async def test_agent_asset_generation_reports_conflicting_edit(asset_project, fi
         asset_project.data_root,
         asset_project,
         queue=queue,
+        config_resolver=fake_caps_resolver(),
         caller=CallerContext(user_id="default", source="mcp"),
     )
-    outcome = await run_declared_tool("generate_assets", harness, {"type": "character", "names": ["Héro"]})
-    assert outcome.problem is not None
+    outcome = await run_declared_tool(
+        "submit_generation", harness, {"target": "asset_sheets", "force": True, "unit_ids": ["character/Héro"]}
+    )
     assert outcome.problem.code == "asset_resource_busy"
 
 
@@ -462,12 +464,14 @@ async def test_same_batch_derivative_queues_with_parent_while_independent_deriva
             asset_project.data_root,
             asset_project,
             queue=queue,
+            config_resolver=fake_caps_resolver(),
             caller=CallerContext(user_id="default", source="mcp"),
         )
         independent = await run_declared_tool(
-            "generate_assets", harness, {"type": "character", "names": ["Héro/Autumn"]}
+            "submit_generation",
+            harness,
+            {"target": "asset_sheets", "force": True, "unit_ids": ["character/Héro/Autumn"]},
         )
-        assert independent.problem is not None
         assert independent.problem.code == "asset_resource_busy"
 
 
@@ -524,7 +528,9 @@ async def test_embedded_asset_batch_keeps_busy_reason_when_read_again(asset_proj
         media_type="image",
         provider_id="test",
     )
-    harness = ToolHarness("demo", asset_project.data_root, asset_project, queue=queue)
+    harness = ToolHarness(
+        "demo", asset_project.data_root, asset_project, queue=queue, config_resolver=fake_caps_resolver()
+    )
 
     async def settle_batch(*, project_name, specs, batch_id, queue, user_id):
         enqueued = asyncio.Event()
@@ -544,14 +550,29 @@ async def test_embedded_asset_batch_keeps_busy_reason_when_read_again(asset_proj
         return waiting.result()
 
     submitted = await run_declared_tool(
-        "generate_assets", harness, {"type": "character", "names": ["Héro", "Idle"]}, batch_waiter=settle_batch
+        "submit_generation",
+        harness,
+        {"target": "asset_sheets", "force": True, "unit_ids": ["character/Héro", "character/Idle"]},
+        batch_waiter=settle_batch,
     )
-    result = read_generation_result(submitted)
-    busy = next(item.problem for item in result.items if item.unit_id == "character/Héro")
+    busy = next(item.problem for item in submitted.value.members if item.unit_id == "character/Héro")
     assert busy is not None
     assert busy.code == "asset_resource_busy"
 
-    reread = await run_declared_tool("get_generation_batch", harness, {"batch_id": submitted.value["batch_id"]})
+    reread = await run_declared_tool("get_generation_batch", harness, {"batch_id": submitted.value.batch_id})
     assert reread.value is not None
     assert reread.value.done
     assert next(member.problem for member in reread.value.members if member.unit_id == "character/Héro") == busy
+
+
+async def test_only_siblings_can_finish_while_selecting_an_asset_candidate(file_db_factory):
+    async with file_db_factory() as session:
+        receipt = await TaskRepository(session).enqueue(
+            project_name="demo", task_type="character", media_type="image", resource_id="Alice", count=3
+        )
+        target = AssetTarget("character", "Alice", "image")
+        await require_asset_idle(session, "demo", target, restoring_group=receipt["candidate_group_id"])
+        with pytest.raises(AssetResourceBusy):
+            await require_asset_idle(session, "demo", target, restoring_group="different")
+        with pytest.raises(AssetResourceBusy):
+            await require_asset_idle(session, "demo", target)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API } from "@/api";
+import { readCustomProviders, readProviders } from "@/utils/providers/catalog-requests";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import type { CustomProviderInfo, ProviderInfo } from "@/types";
 import { errMsg, voidCall } from "@/utils/async";
@@ -29,7 +29,7 @@ export function useProviderCatalog(language: string): ProviderCatalog {
   const abortRef = useRef<AbortController | null>(null);
   const hasLoadedRef = useRef(false);
 
-  const load = useCallback(async (silent: boolean): Promise<CatalogRefreshResult> => {
+  const load = useCallback(async (silent: boolean, fresh = false): Promise<CatalogRefreshResult> => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -42,16 +42,16 @@ export function useProviderCatalog(language: string): ProviderCatalog {
     }
     try {
       const [presetRes, customRes] = await Promise.all([
-        API.getProviders({ signal: controller.signal }),
-        API.listCustomProviders({ signal: controller.signal }),
+        readProviders(language, fresh),
+        readCustomProviders(language, fresh),
       ]);
       if (controller.signal.aborted) return { status: "aborted" };
-      setProviders(presetRes.providers);
-      setCustomProviders(customRes.providers);
+      setProviders(presetRes);
+      setCustomProviders(customRes);
       hasLoadedRef.current = true;
       setError(null);
-      void useConfigStatusStore.getState().refresh();
-      return { status: "ok", customProviders: customRes.providers };
+      void useConfigStatusStore.getState().refresh({ providers: presetRes, customProviders: customRes });
+      return { status: "ok", customProviders: customRes };
     } catch (err) {
       if (controller.signal.aborted) return { status: "aborted" };
       if (!silent) setError(errMsg(err));
@@ -61,16 +61,16 @@ export function useProviderCatalog(language: string): ProviderCatalog {
         setLoadingToken((current) => (current === token || current === 0 ? null : current));
       }
     }
-  }, []);
+  }, [language]);
 
-  const refresh = useCallback(() => load(true), [load]);
+  const refresh = useCallback(() => load(true, true), [load]);
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 
   const loadedKeyRef = useRef<number | null>(null);
   useEffect(() => {
     const silent = hasLoadedRef.current && loadedKeyRef.current === reloadKey;
     loadedKeyRef.current = reloadKey;
-    voidCall(load(silent));
+    voidCall(load(silent, reloadKey > 0));
     return () => abortRef.current?.abort();
   }, [reloadKey, language, load]);
 

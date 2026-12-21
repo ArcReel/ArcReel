@@ -1,0 +1,144 @@
+.mat-library .mat-gallery {
+  --gallery-clearance: max(12rem, calc(var(--dock-height, 9rem) + 1.5rem));
+  padding-bottom: var(--gallery-clearance);
+  scroll-padding-bottom: var(--gallery-clearance);
+}
+.mat-tile {
+  box-shadow: 0 0 0 1px rgb(0 0 0 / .06);
+}
+.mat-tile[data-audio] { background-color: var(--sg-well); color: var(--sg-ink); }
+.dark .mat-tile { box-shadow: 0 0 0 1px rgb(255 255 255 / .08); }
+.mat-tile:has(.mat-preview:is(:focus-visible, [aria-pressed="true"])) {
+  box-shadow: 0 0 0 2px var(--sg-island), 0 0 0 4px var(--sg-brand);
+}
+.mat-grid { transition: opacity 150ms var(--sg-ease-out); }
+.mat-grid[data-refreshing="true"] {
+  opacity: .75;
+  transition-delay: 120ms;
+}
+.mat-tile:not([data-audio]) .mat-preview { position: absolute; inset: 0; }
+.mat-frame, .mat-tile[data-new] {
+  transition: opacity 220ms var(--sg-ease-out), transform 220ms var(--sg-ease-out);
+}
+.mat-frame[data-ready="false"] { opacity: 0; }
+.mat-skeleton-layer, .mat-failed { transition: opacity 180ms var(--sg-ease-out); }
+.mat-skeleton-layer[data-loading="false"] { opacity: 0; }
+.mat-skeleton-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: .035;
+}
+.mat-generating-tile::before {
+  content: "";
+  position: absolute;
+  inset: -35%;
+  background: radial-gradient(ellipse 65% 65% at 35% 30%, var(--sg-brand-line), transparent 72%);
+  opacity: .55;
+}
+.mat-spinner { display: none; }
+@keyframes mat-breathe { to { opacity: .085; } }
+@keyframes mat-aura {
+  from { opacity: .48; transform: translate3d(-6%, -3%, 0); }
+  to { opacity: .88; transform: translate3d(10%, 5%, 0); }
+}
+@starting-style {
+  .mat-failed, .mat-tile[data-new]:not(:has([data-ready="true"])) { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-sg-motion="full"] .mat-frame[data-ready="false"] { transform: scale(1.015); }
+  [data-sg-motion="full"] .mat-skeleton-layer:not([data-loading="false"])::before {
+    animation: mat-breathe 1.4s ease-in-out infinite alternate;
+  }
+  [data-sg-motion="full"] .mat-generating-tile::before {
+    animation: mat-aura 1.4s ease-in-out infinite alternate;
+  }
+  [data-sg-motion="full"] .mat-spinner { display: block; animation: var(--animate-spin); }
+  [data-sg-motion="full"] .mat-spinner + .mat-dot { display: none; }
+  @starting-style {
+    [data-sg-motion="full"] .mat-tile[data-new]:not(:has([data-ready="true"])) { transform: scale(.985); }
+  }
+}
+.mat-composer.glass-surface { --sg-glass-bg: rgb(255 255 255 / .88); }
+.dark .mat-composer.glass-surface { --sg-glass-bg: rgb(24 27 34 / .85); }
+:root:not(.dark) .mat-tile[data-audio] .mat-actions {
+  background: rgb(0 0 0 / .55);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .06);
+}
+.mat-caption {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 2rem .75rem .625rem;
+}
+.mat-tile:has(.mat-actions) .mat-caption { padding-right: 5.25rem; }
+.mat-tile:has(.mat-actions > :nth-child(3)) .mat-caption { padding-right: 7.25rem; }
+.mat-preview[aria-pressed="true"] .mat-check,
+.mat-library .mat-preview[aria-pressed] .mat-check { display: grid; }
+.mat-preview[aria-pressed="false"] .mat-check svg,
+.mat-preview[aria-pressed="true"] .mat-star,
+.mat-library .mat-preview[aria-pressed] .mat-star { display: none; }
+.mat-preview[aria-pressed="true"] .mat-check {
+  background: var(--sg-brand);
+  color: var(--sg-brand-ink);
+}
+.mat-actions button:is(:hover, [aria-expanded="true"]), .mat-darkroom .glass-media button:hover {
+  color: white;
+  background: rgb(255 255 255 / .17);
+}
+@media (hover: hover) and (pointer: fine) {
+  .mat-tile:not([data-audio], :hover, :focus-within, :has([aria-expanded="true"])) .mat-reveal {
+    opacity: 0;
+  }
+  .mat-reveal { transition: opacity 150ms var(--sg-ease-out); }
+  .mat-tile:focus-within .mat-reveal { transition: none; }
+  [data-sg-motion="full"] .mat-tile:hover .mat-frame[data-ready="true"] { transform: scale(1.02); }
+}
+:is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) .sg-seg-thumb {
+  transition: transform 180ms var(--sg-ease-out);
+}
+:is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) .sg-press {
+  transition: transform 140ms var(--sg-ease-out), scale 140ms var(--sg-ease-out), background-color 140ms var(--sg-ease-out);
+}
+:is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) :focus-visible,
+[data-sg-motion="reduce"] :is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) :is(.sg-seg-thumb, .mat-reveal, .sg-press) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) :is(.sg-seg-thumb, .mat-reveal, .sg-press) {
+    transition: none;
+    scale: none !important;
+  }
+  .mat-tile:hover .mat-frame { transform: none !important; }
+}
+/* Keep the opaque scrim slightly ahead of the viewer so thumbnails never bleed through,
+ * without introducing a pure-black void before the cached preview rises in. */
+.mat-darkroom.shot-darkroom[data-size="viewer"],
+[data-slot="dialog-overlay"]:has(~ .mat-darkroom.shot-darkroom) {
+  background: #0a0b0d;
+}
+[data-slot="dialog-overlay"]:has(~ .mat-darkroom.shot-darkroom) {
+  transition-duration: 100ms;
+}
+.mat-darkroom.shot-darkroom.sg-popup[data-size="viewer"] {
+  transition-duration: 140ms;
+  transition-delay: 20ms;
+}
+/* Base UI waits for the popup, so fade its children slightly ahead of the root on exit. */
+.mat-darkroom.shot-darkroom[data-ending-style] > * {
+  opacity: 0;
+  transition: opacity 85ms var(--sg-ease-exit);
+}
+.mat-darkroom.shot-darkroom.sg-popup[data-size="viewer"][data-ending-style] {
+  transition-delay: 30ms;
+  transition-duration: 95ms;
+}
+/* The darkroom stays neutral, including the inspector in the light theme. */
+.mat-darkroom .glass-surface {
+  --sg-glass-bg: linear-gradient(165deg, rgb(46 49 56 / .94), rgb(30 32 37 / .9));
+  --sg-glass-rim-hi: rgb(255 255 255 / .24);
+  --sg-glass-rim-lo: rgb(255 255 255 / .08);
+  --sg-glass-sheen: rgb(255 255 255 / .06);
+  --sg-glass-bevel: inset 0 1px rgb(255 255 255 / .1);
+}

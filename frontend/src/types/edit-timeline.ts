@@ -22,7 +22,7 @@ export interface EditTimelineSummary extends EditTimelineRef {
   update_summary: string;
 }
 
-export type EditClipStatus = "ready" | "video_missing" | "unit_deleted" | "video_short" | "range_unknown" | "video_unreadable";
+export type EditClipStatus = "missing" | "ready" | "video_missing" | "unit_deleted" | "video_short" | "range_unknown" | "video_unreadable";
 
 export interface EditClipTrim {
   source_in: number;
@@ -40,9 +40,22 @@ export interface EditClipNarration {
   end: number | null;
 }
 
-export interface EditClip {
-  id: string;
+export type EditClip = ({
+  source_kind: "shot";
   unit_id: string;
+  material_id?: null;
+  media_type?: "video";
+  name?: null;
+  content_version_id?: null;
+} | {
+  source_kind: "material";
+  unit_id: null;
+  material_id: string;
+  media_type: "image" | "video";
+  name: string | null;
+  content_version_id: string;
+}) & {
+  id: string;
   status: EditClipStatus;
   start: number;
   duration: number;
@@ -66,9 +79,16 @@ export interface EditSubtitleLine {
   text: string;
 }
 
-export interface EditBgmClip {
+export const AUDIO_ROLES = ["music", "sfx", "ambience", "voiceover"] as const;
+export type AudioRole = (typeof AUDIO_ROLES)[number];
+
+export interface AudioClip {
   id: string;
-  bgm_id: string;
+  material_id: string;
+  content_version_id: string | null;
+  role: AudioRole;
+  lane: number;
+  status: "ready" | "missing";
   name: string | null;
   source_duration: number | null;
   start: number;
@@ -92,7 +112,7 @@ export type EditTimelineIssueCode =
   | "narration_overrun"
   | "narration_source_collision"
   | "subtitle_missing_glyphs"
-  | "bgm_missing";
+  | "material_missing";
 
 export interface EditTimelineIssue {
   code: EditTimelineIssueCode;
@@ -114,31 +134,34 @@ export interface EditSubtitleOverride {
 }
 
 export interface EditTimelineReadout {
+  schema_version: 3;
   timeline: EditTimelineRef & { episode: number };
   revision: number;
   latest_revision: number;
   duration: number;
   clips: EditClip[];
-  bgm: EditBgmClip[];
+  audio_clips: AudioClip[];
   /** 服务端总会返回；旧替身省略时按无改字处理。 */
   subtitle_overrides?: EditSubtitleOverride[];
   issues: EditTimelineIssue[];
 }
 
 type Trim = Pick<EditClipTrim, "source_in" | "source_out">;
-type Music = Partial<Pick<EditBgmClip, "start" | "source_in" | "source_out" | "volume" | "fade_in" | "fade_out">>;
+type AudioPatch = { trim?: Trim } & Partial<Pick<AudioClip, "start" | "role" | "material_id" | "volume" | "fade_in" | "fade_out">>;
 
 export type TimelineOperation =
   | { op: "insert"; unit_id: string; after: string | null; source_volume?: number; trim?: Trim | null; hold?: number; transition_to_next?: EditClipTransition | null }
-  | { op: "delete" | "delete_bgm" | "place_narration"; clip: string }
+  | { op: "delete" | "delete_audio" | "place_narration"; clip: string }
+  | { op: "insert"; material_id: string; after: string | null; duration?: number; trim?: Trim; source_volume?: number; hold?: number; transition_to_next?: EditClipTransition | null }
+  | { op: "rebind_material"; clip: string; material_id: string }
   | { op: "move"; clip: string; after: string | null }
   | { op: "split"; clip: string; source_at: number }
   | { op: "set_trim"; clip: string; trim: Trim | null }
   | { op: "set_hold"; clip: string; hold: number }
   | { op: "set_volume"; clip: string; volume: number }
   | { op: "set_transition"; clip: string; transition: PanelTransition | null }
-  | ({ op: "insert_bgm"; bgm_id: string; start: number } & Music)
-  | ({ op: "set_bgm"; clip: string } & Music)
+  | ({ op: "add_audio"; material_id: string; role: AudioRole; start: number } & AudioPatch)
+  | ({ op: "update_audio"; clip: string } & AudioPatch)
   | { op: "set_subtitle"; clip: string; index?: number | null; source: string; text: string | null };
 
 export interface EditTimelineRequest {
@@ -171,7 +194,8 @@ export interface EditTimelinePreviewMedia {
     duration_us: number;
     clips: {
       clip_id: string;
-      unit_id: string;
+      unit_id: string | null;
+      material_id?: string | null;
       video_path: string;
       video_version: number | null;
       content_version_id: string | null;
@@ -190,7 +214,9 @@ export interface EditTimelinePreviewMedia {
     narrations: PlacedAudio[];
     /** text 是实际显示的文字；这条剪法改过字时 source_text 是原句。sentence 是镜头内第几句，与 clip_id 一起定位改字。 */
     subtitles: { clip_id: string; start_us: number; duration_us: number; text: string; source_text?: string | null; sentence: number }[];
-    bgm: (PlacedAudio & {
+    audio_clips: (PlacedAudio & {
+      material_id: string;
+      role: AudioRole;
       source_in_us: number;
       volume: number;
       fade_in_us: number;
@@ -199,11 +225,11 @@ export interface EditTimelinePreviewMedia {
   };
 }
 
-export interface ProjectBgm {
+export interface TimelineMaterial {
   id: string;
   name: string;
-  duration: number;
-  gain: number;
-  path: string;
-  url: string;
+  relative_path: string;
+  content_version_id: string;
+  media_type: "image" | "video" | "audio";
+  duration_seconds: number | null;
 }

@@ -44,3 +44,8 @@ it("keeps a quiet baseline without Web Audio or a source URL", () => {
   rerender(<TrackClipAudio url="/missing" duration={1} width={9} />);
   expect(path).toHaveAttribute("d", "M0 10H9");
 });
+
+it("draws the entire fade on a 200ms sound", () => {
+  const { container } = render(<TrackClipAudio duration={0.2} fadeOut={0.2} width={12} />);
+  expect(container.querySelector('[data-fade="out"]')).toHaveAttribute("d", "M12 0H0L12 20Z");
+});

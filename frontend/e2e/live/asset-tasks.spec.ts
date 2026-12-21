@@ -149,6 +149,7 @@ test("applying library assets reports a busy item and still applies an idle matc
   const { task_id } = await post<{ task_id: string }>(request, `${projectApi}/generate/character/${busy}`);
 
   await page.goto("/app/assets");
+  await page.getByRole("button", { name: "资产", exact: true }).click();
   await assetMenu(page, busy).click();
   await page.getByRole("menuitem", { name: "应用到项目…" }).click();
   const dialog = page.getByRole("dialog", { name: `把「${busy}」应用到项目` });
@@ -262,6 +263,10 @@ test("batch settlement sends a notification after task results fall off the rece
   await expect(page).toHaveURL(`/app/studio/${project}/episodes/1/shots?shot=${item.segment_id}`);
   await page.getByRole("button", { name: "返回原处" }).click();
   await expect(inspector.getByRole("heading", { name: "角色甲" })).toBeVisible();
+  const scope = page.getByRole("combobox", { name: "分集" });
+  await expect(scope).toContainText("全部分集");
+  await scope.click();
+  await page.getByRole("option", { name: /第 1 集/ }).click();
   await page.getByRole("button", { name: /^补本集设定图/ }).click();
   const batch = page.getByRole("dialog", { name: /补本集设定图/ });
   const { generation_batch: { members } } = await submit<Submission>(
@@ -280,6 +285,8 @@ test("batch settlement sends a notification after task results fall off the rece
   const original = `/app/studio/${project}/episodes/1/shots`;
   await expectRunningTogether(request, projectApi, ids);
   await studio.goto(original);
+  const selected = `${original}?shot=${item.segment_id}`;
+  await expect(studio).toHaveURL(selected);
   await studio.getByRole("button", { name: "任务", exact: true }).click();
   await expect(studio.getByTestId("studio-tasks-popover")).toContainText("进行中 2 · 排队 0");
   await studio.keyboard.press("Escape");
@@ -300,7 +307,7 @@ test("batch settlement sends a notification after task results fall off the rece
   await result.getByRole("button", { name: "查看" }).click();
   await expect(studio.getByRole("button", { name: /角色[甲乙]/, pressed: true })).toBeVisible();
   await studio.getByRole("button", { name: "返回原处" }).click();
-  await expect(studio).toHaveURL(original);
+  await expect(studio).toHaveURL(selected);
 });
 
 test("catalog preview formats and combined filters work before episode creation", async ({ page, request }) => {

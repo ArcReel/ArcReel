@@ -263,7 +263,9 @@ def _effective_resolution(
 ) -> str | None:
     if resolution_override is not None:
         return resolution_override.resolution or snapshot.default_resolution
-    saved = project_resolution(project, snapshot.provider_id, snapshot.model_id) if project is not None else None
+    saved = (
+        project_resolution(project, snapshot.provider_id, snapshot.model_id, "video") if project is not None else None
+    )
     return saved or snapshot.default_resolution
 
 

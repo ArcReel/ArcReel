@@ -1,9 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { createDeferred } from "@/test/deferred";
+import type { EngineAuthProbe } from "@/types/agent/agent-connection";
 
 import { AddCredentialModal } from "./AddCredentialModal";
 
@@ -26,6 +28,30 @@ describe("AddCredentialModal", () => {
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(await screen.findByRole("button", { name: "放弃修改" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "保存并离开" })).not.toBeInTheDocument();
+  });
+
+  it("获取授权链接后，迟到的已登录探测结果不会遮住正在进行的授权", async () => {
+    const user = userEvent.setup();
+    const probe = createDeferred<EngineAuthProbe>();
+    vi.spyOn(API, "probeAgentOAuth").mockReturnValue(probe.promise);
+    vi.spyOn(API, "startAgentOAuthLogin").mockResolvedValue({
+      engine_kind: "claude_code", login_id: "login-1", mode: "remote_callback", status: "pending",
+      authorize_url: "https://example.com/authorize", user_code: null, error: null,
+      account_ref: null, account_label: null, plan_tier: null,
+    });
+    render(<AddCredentialModal open onSubmit={vi.fn()} onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "获取授权链接" }));
+    expect(await screen.findByRole("link", { name: /打开官方授权页/ })).toBeVisible();
+    await act(async () => probe.resolve({
+      engine_kind: "claude_code", cli_installed: true, logged_in: true, cli_path: null,
+      cli_version: null, auth_method: null, state_dir: null, limits: [], available_models: [],
+      account_ref: "a", account_label: "Account A", plan_tier: null,
+    }));
+
+    expect(screen.getByRole("link", { name: /打开官方授权页/ })).toBeVisible();
+    expect(screen.getByPlaceholderText("粘贴回调 URL 或授权码…")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
   });
 
   it("编辑时只重新检测到不同账号也能保存并离开", async () => {

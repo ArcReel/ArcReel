@@ -150,6 +150,7 @@ def _expected_row(**overrides: Any) -> dict[str, Any]:
     row: dict[str, Any] = {
         "id": 1,
         "user_id": "default",
+        "scope_kind": "project",
         "project_name": "demo",
         "call_type": "image",
         "model": "",
@@ -1024,7 +1025,8 @@ class TestTextChannel:
                 purpose="script_generation",
                 call_type="text",
                 model="gemini-3-flash-preview",
-                project_name="",
+                scope_kind="global",
+                project_name=None,
                 prompt="p",
                 provider="gemini-aistudio",
                 cost_amount=None,

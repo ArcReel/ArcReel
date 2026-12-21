@@ -21,7 +21,7 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
     { section: "arcreel-agent", label: t("settings_arcreel_agent"), tier: "full" },
     { section: "agent-harness", label: "Harness", tier: "constrained" },
     { section: "mcp-servers", label: t("settings_mcp_servers"), tier: "constrained" },
-    { section: "agent-memory", label: t("settings_agent_memory"), tier: "bleed" },
+    { section: "agent-memory", label: t("settings_agent_memory"), tier: "constrained" },
     { section: "external-agent", label: t("settings_external_agent"), tier: "constrained" },
   ];
   return (

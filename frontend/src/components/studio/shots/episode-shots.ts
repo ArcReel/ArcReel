@@ -35,6 +35,7 @@ export interface ShotFacts {
   /** 旧联合图分到这一镜的来源；切分后仍保留。 */
   gridId: string | null;
   excerpt: string;
+  searchText: string;
   status?: ShotArtifactStatus;
   task?: TaskItem;
   reference: boolean;
@@ -59,7 +60,8 @@ export function shotFacts(row: Shot, kind: Kind): ShotFacts {
     video,
     thumbnail: image || media?.video_thumbnail || null,
     gridId: media?.grid_id || null,
-    excerpt: textFor(row, kind).replace(/\s+/g, " ").trim(),
+    excerpt: (kind === "segments" ? row.novel_text ?? "" : textFor({ ...row, image_prompt: null }, kind)).replace(/\s+/g, " ").trim(),
+    searchText: textFor(row, kind).replace(/\s+/g, " ").trim(),
   };
 }
 
@@ -169,6 +171,7 @@ export interface ShotsView {
   viewerMode?: "image" | "video";
   /** 查看器对比同类媒体的两个版本，独立于舞台的图像与视频对照。 */
   compareVersions?: boolean;
+  candidateGroup?: string;
 }
 
 /** 只为当前镜头回退，不改写用户选中的对照模式。 */
@@ -218,5 +221,5 @@ export function matchesShot(shot: ShotFacts, view: Pick<ShotsView, "query" | "fi
   if (view.filter === "no_image" && !missingImage) return false;
   if (view.filter === "no_video" && !missingVideo) return false;
   if (view.filter === "has_video" && missingVideo) return false;
-  return matchesEpisodeItemSearch(view.query, { id: shot.id, text: shot.excerpt });
+  return matchesEpisodeItemSearch(view.query, { id: shot.id, text: shot.searchText });
 }

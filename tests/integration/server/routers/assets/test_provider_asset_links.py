@@ -365,7 +365,7 @@ async def test_formal_object_is_presigned_directly_and_never_swept_as_relay(api,
 
 async def _holders(sessions) -> set[tuple[str, str]]:
     async with sessions() as session:
-        return {(ref.project_name, ref.state) for ref in (await session.execute(select(FormalObjectRef))).scalars()}
+        return {(ref.holder_id, ref.state) for ref in (await session.execute(select(FormalObjectRef))).scalars()}
 
 
 @pytest.mark.parametrize("departure", [False, True])

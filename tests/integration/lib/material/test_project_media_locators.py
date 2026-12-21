@@ -225,7 +225,7 @@ async def _all_formal_refs(sessions: async_sessionmaker[AsyncSession]) -> list[t
         rows = (
             await session.execute(
                 select(
-                    FormalObjectRef.project_name,
+                    FormalObjectRef.holder_id,
                     FormalObjectRef.content_version_id,
                     FormalObjectRef.state,
                     FormalObject.object_key,
@@ -593,7 +593,8 @@ async def test_formal_commit_settlement_startup_recovery_and_zero_ref_collection
         session.add(
             FormalObjectRef(
                 object_id=obj.id,
-                project_name="demo",
+                holder_kind="project",
+                holder_id="demo",
                 attempt_id="interrupted-attempt-1",
                 state=REF_PENDING,
             )

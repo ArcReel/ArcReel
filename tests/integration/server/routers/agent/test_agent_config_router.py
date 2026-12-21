@@ -488,7 +488,7 @@ async def test_provider_probe_drops_unsupported_reasoning_effort(agent_config_ap
     monkeypatch.setattr(session_config, "evaluate_agent_model_capability", capability)
     assert (await client.post(f"{url}/test")).json()["overall"] == "ok"
     (spec,) = driver.opened_specs
-    assert spec.reasoning_effort is None
+    assert spec.reasoning_effort == "high"
     assert spec.connection is None
 
 
@@ -677,10 +677,12 @@ async def _assert_probe_spec(spec, source, model):
     assert spec.model == model
     assert spec.reasoning_effort == "high"
     assert spec.explicit_cli_path == sys.executable
-    assert spec.role == "review"
+    assert spec.role == "probe"
     assert spec.permission_mode == "approval-required"
     assert spec.max_turns == 1
-    assert not spec.allow_review_tools
+    assert not spec.mcp_servers
+    assert spec.mcp_url is None
+    assert spec.mcp_bearer_token is None
     assert spec.env_overrides["ARCREEL_API_TOKEN"] == ""
     request = ApprovalRequest(approval_id="a", session_id=spec.session_id, category="command", tool_name="shell")
     assert (await spec.on_approval(request)).decision == "deny"
@@ -703,7 +705,7 @@ async def _stream_reply(ctx):
     ctx.emit({"type": "result", "subtype": "success", "result": "Still here!"})
 
 
-@pytest.mark.parametrize(("engine", "source"), [("claude_code", "oauth"), ("acp", "local_acp")])
+@pytest.mark.parametrize(("engine", "source"), [("claude_code", "oauth"), ("codex", "oauth"), ("acp", "local_acp")])
 async def test_direct_stream_only_emits_assistant_body_once(agent_config_app, agent_config_client, engine, source):
     driver = FakeEngineDriver(engine_kind=engine, turn_handler=_stream_reply, before_start=_check_isolation)
     url = await _direct_test_url(agent_config_app, agent_config_client, driver)
@@ -816,3 +818,32 @@ async def test_disconnect_closes_live_session(agent_config_app, agent_config_cli
     assert disconnected.is_set()
     assert stopped.is_set()
     assert not driver.opened_specs[0].project_cwd.exists()
+
+
+@pytest.mark.parametrize("body", [{}, {"mode": "browser"}, {"mode": "remote_callback"}])
+async def test_web_login_always_returns_link_without_opening_host_browser(agent_config_app, agent_config_client, body):
+    registry = DriverRegistry({"claude_code": FakeEngineDriver(engine_kind="claude_code")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    login = await agent_config_client.post("/api/v1/agent/oauth/login", json=body)
+    assert login.status_code == 200
+    assert login.json()["mode"] == "remote_callback"
+    assert login.json()["authorize_url"].startswith("https://claude.ai/")
+    assert login.json()["status"] == "pending"
+
+
+async def test_invalid_web_callback_and_expired_login_are_actionable(agent_config_app, agent_config_client):
+    class RejectCallback(FakeEngineDriver):
+        async def complete_oauth_callback(self, *args, **kwargs):
+            raise ValueError("Do not expose pasted code or raw driver output")
+
+        async def poll_oauth_login(self, login_id):
+            raise KeyError(login_id)
+
+    registry = DriverRegistry({"claude_code": RejectCallback(engine_kind="claude_code")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    base = "/api/v1/agent/oauth/login/expired"
+    invalid = await agent_config_client.post(f"{base}/callback", json={"code": "invalid-code"})
+    assert invalid.status_code == 422
+    assert "Do not expose" not in invalid.text
+    assert "invalid-code" not in invalid.text
+    assert (await agent_config_client.get(base)).status_code == 404

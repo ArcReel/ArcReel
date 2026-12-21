@@ -6929,6 +6929,20 @@
     },
     {
       "maker": "google",
+      "name": "gemini-4-neon",
+      "media_type": "text",
+      "display_name": "Gemini 4 Neon",
+      "facts": {
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      }
+    },
+    {
+      "maker": "google",
       "name": "gemini-flash-latest",
       "media_type": "text",
       "display_name": "Gemini Flash Latest",
@@ -9838,7 +9852,8 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 16384
+        "max_output_tokens": 16384,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",

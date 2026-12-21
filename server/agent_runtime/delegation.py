@@ -3,9 +3,6 @@
 Main sessions (``role="main"``, ``parent_session_id=None``) may delegate bounded subtasks to a
 single-layer child session:
 
-- ``role="review"``: server issues a revocable loopback MCP token physically restricted to
-  read-only tools (``REVIEW_ROLE_TOOL_IDS``), rejecting all writes and paid generation tools at
-  the MCP server boundary; supports specifying a vision-capable ``agent_id`` / ``model``.
 - ``role="general"``: server issues a revocable loopback MCP token with session-allowed tools
   minus ``delegate_task`` for long source reading, multi-episode preparation, and concise summary.
 
@@ -41,36 +38,23 @@ logger = logging.getLogger(__name__)
 DEFAULT_WAIT_TIMEOUT_SECONDS = 60.0
 MAX_WAIT_TIMEOUT_SECONDS = 300.0
 
-DelegatedRole = Literal["review", "general"]
+DelegatedRole = Literal["general"]
 DelegatedMode = Literal["async", "wait"]
 
 
 class DelegateTaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    role: DelegatedRole
+    role: DelegatedRole = "general"
     task: str = Field(min_length=1, max_length=20000)
     mode: DelegatedMode = "async"
-    title: str | None = None
-    agent_id: int | None = Field(default=None, gt=0)
-    model: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=200)
     timeout_seconds: float | None = Field(default=None, gt=0, le=MAX_WAIT_TIMEOUT_SECONDS)
 
     @model_validator(mode="after")
     def _validate_mode_options(self) -> DelegateTaskRequest:
         if self.mode == "async" and self.timeout_seconds is not None:
             raise ValueError("mode='async' 不接受 timeout_seconds 参数")
-        if self.role == "general" and self.agent_id is not None:
-            raise ValueError(
-                "role='general' 仅允许继承父会话凭据，禁止跨供应商或跨直连切换来源（跨源委派仅限只读 role='review'）"
-            )
-        for field_name, limit in (
-            ("title", 200),
-            ("model", 128),
-        ):
-            val = getattr(self, field_name)
-            if val is not None and (len(val) == 0 or len(val) > limit):
-                raise ValueError(f"{field_name} 长度必须在 1..{limit} 之间")
         return self
 
 
@@ -83,8 +67,6 @@ class DelegateTaskAccepted(BaseModel):
     status: Literal["running"] = "running"
     delivery_id: str
     title: str | None = None
-    agent_id: int | None = None
-    model: str | None = None
 
 
 class DelegateTaskCompleted(BaseModel):
@@ -97,8 +79,6 @@ class DelegateTaskCompleted(BaseModel):
     summary: str
     error: str | None = None
     title: str | None = None
-    agent_id: int | None = None
-    model: str | None = None
 
 
 type DelegateTaskResult = DelegateTaskAccepted | DelegateTaskCompleted
@@ -126,8 +106,6 @@ class DelegatedSessionSpec:
     role: DelegatedRole
     task: str
     title: str | None
-    agent_id: int | None
-    model: str | None
     mcp_url: str
     mcp_bearer_token: str
     emit_event: Callable[[dict[str, Any]], Awaitable[None]]
@@ -159,7 +137,7 @@ class SessionTokenIssuer(Protocol):
         project_name: str,
         data_root: Path,
         user_id: str,
-        role: Literal["main", "general", "review"],
+        role: Literal["main", "general"],
         parent_session_id: str | None = None,
         parent_tool_call_id: str | None = None,
         permissions: SessionPermissions | None = None,
@@ -251,8 +229,8 @@ class DelegatedTaskOrchestrator:
         delegated_session_id = f"sub-{uuid.uuid4().hex}"
         permissions = SessionPermissions(
             ready=False,
-            mode=parent_permissions.mode if parent_permissions and request.role != "review" else "approval-required",
-            prompt=parent_permissions.prompt if parent_permissions and request.role != "review" else None,
+            mode=parent_permissions.mode if parent_permissions else "approval-required",
+            prompt=parent_permissions.prompt if parent_permissions else None,
             parent_tool_use_id=parent_tool_call_id,
             parent=parent_permissions,
         )
@@ -281,8 +259,6 @@ class DelegatedTaskOrchestrator:
             role=request.role,
             task=request.task,
             title=request.title,
-            agent_id=request.agent_id,
-            model=request.model,
             mcp_url=self._mcp_url_provider(),
             mcp_bearer_token=issued.token,
             emit_event=_emit_sub_event,
@@ -335,8 +311,6 @@ class DelegatedTaskOrchestrator:
                     summary=outcome.summary,
                     error=outcome.error,
                     title=request.title,
-                    agent_id=request.agent_id,
-                    model=request.model,
                 )
             )
 
@@ -369,8 +343,6 @@ class DelegatedTaskOrchestrator:
                 role=request.role,
                 delivery_id=delivery.delivery_id,
                 title=request.title,
-                agent_id=request.agent_id,
-                model=request.model,
             )
         )
 
@@ -413,8 +385,6 @@ class DelegatedTaskOrchestrator:
             "summary": outcome.summary,
             "error": outcome.error,
             "title": spec.title,
-            "agent_id": spec.agent_id,
-            "model": spec.model,
         }
         persisted = False
         for attempt in range(3):

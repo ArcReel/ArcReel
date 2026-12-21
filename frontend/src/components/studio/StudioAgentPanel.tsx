@@ -15,7 +15,6 @@ import { useStudio, useStudioAgent } from "./studio-context";
 import { NEW_SESSION } from "./agent/useStudioSessionRoute";
 import type { StudioLocation } from "./studio-location";
 
-/** 草稿引用的对象：随画布选中项变化，首次输入时冻结。 */
 function refFromLocation(location: StudioLocation): DraftRef | null {
   const selection = location.selection;
   if (selection?.kind === "asset") return { kind: "asset", asset_type: selection.asset_type, asset_id: selection.asset_id };

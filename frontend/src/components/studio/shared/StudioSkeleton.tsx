@@ -1,7 +1,7 @@
 import { useGlobalShellClass, useTopBarChrome, useWindowChrome } from "@/desktop/host";
 import type { AssetSheetType } from "@/types";
 import { assetAspect, assetGrid } from "../assets/model/asset-type-icons";
-import type { CSSProperties, ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { PreviewCanvas } from "./PreviewCanvas";
 import { useStudioLayout } from "../layout/useStudioLayout";
@@ -38,6 +38,25 @@ function Paragraphs() {
         </div>
       </div>)}
   </div>;
+}
+
+export function MemorySkeleton() {
+  return <Skeleton className="flex h-full flex-col gap-5 overflow-hidden">
+    <div className="surface-island flex items-center gap-4 p-5">
+      <Bar className="size-10 shrink-0 rounded-xl" />
+      <div className="flex-1 space-y-3"><Bar className="h-4 w-24" /><Bar className="h-3 w-3/4" /></div>
+      <Bar className="h-5 w-9 rounded-full" />
+    </div>
+    <div className="space-y-3">
+      <div className="flex gap-3"><Bar className="h-9 flex-1" /><Bar className="h-9 w-28" /></div>
+      <Bar className="h-8 w-2/3" />
+      {[1, 2, 3, 4].map(row => (
+        <div key={row} className="surface-island flex items-center gap-3 p-4">
+          <Bar className="h-6 w-12" /><Bar className="h-4 w-1/2" /><Bar className="ml-auto h-7 w-24" />
+        </div>
+      ))}
+    </div>
+  </Skeleton>;
 }
 
 export function EpisodeSourceSkeleton() {
@@ -159,7 +178,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
     {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
     <div className={`flex min-w-0 flex-1 flex-col ${chrome ? "gap-0" : "gap-(--studio-gap)"}`}>
       {chrome === null && <TopBar />}
-      {stage === "settings" ? <ProjectSettingsSkeleton /> : (
+      {stage === "materials" ? <MaterialLibrarySkeleton /> : stage === "settings" ? <ProjectSettingsSkeleton /> : (
         <div className="flex min-h-0 flex-1 gap-(--studio-gap)">
           {layout.binPx > 0 && <div className="surface-island shrink-0 space-y-2 overflow-hidden p-2" style={{ width: layout.binPx }}>
             {[1, 2, 3, 4].map(i => <Bar key={i} className="h-14 w-full" />)}
@@ -307,6 +326,82 @@ export function LibraryGridSkeleton({ type }: { type: AssetSheetType | "all" }) 
   </div>;
 }
 
+const MATERIAL_SKELETON_RATIOS = [16 / 9, 3 / 4, 1, 4 / 3, 9 / 16, 4 / 3, 16 / 9, 1, 3 / 4, 16 / 9, 1, 4 / 3];
+
+function MaterialMasonrySkeleton() {
+  const grid = useRef<HTMLDivElement>(null);
+  const [count, setCount] = useState(5);
+  useLayoutEffect(() => {
+    const node = grid.current;
+    if (!node) return;
+    const width = node.clientWidth;
+    if (width > 0) setCount(width >= 1280 ? 5 : width >= 980 ? 4 : width >= 680 ? 3 : width >= 420 ? 2 : 1);
+  }, []);
+  const columns = Array.from({ length: count }, (_, i) => ({ index: i + 1, height: 0, relative: 0, fixed: 0 }));
+  return (
+    <div
+      ref={grid}
+      aria-hidden
+      className="grid items-start gap-x-3.5"
+      style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
+    >
+      {MATERIAL_SKELETON_RATIOS.map((ratio, index) => {
+        const column = columns.reduce((a, b) => (a.height <= b.height ? a : b));
+        const style: CSSProperties = {
+          gridColumn: column.index,
+          gridRow: 1,
+          marginTop: `calc(${column.relative * 100}% + ${column.fixed}rem)`,
+          aspectRatio: ratio,
+        };
+        column.height += 1 / ratio;
+        column.relative += 1 / ratio;
+        column.fixed += 0.875;
+        return (
+          <div
+            key={index}
+            style={style}
+            className="w-full rounded-2xl bg-foreground/[0.06] in-data-[sg-motion=full]:animate-pulse dark:bg-white/[0.05]"
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function LibraryHeaderSkeleton() {
+  return (
+    <header className="shrink-0 space-y-4 px-5 pt-4 pb-2 md:px-7">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Bar className="mr-auto h-9 w-36 rounded-full" />
+        <Bar className="h-9 w-56 rounded-full sm:w-64" />
+        <Bar className="h-9 w-24 rounded-full" />
+        <Bar className="h-9 w-20 rounded-full" />
+        <Bar className="h-9 w-20 rounded-full" />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Bar className="h-9 w-72 max-w-full rounded-full" />
+      </div>
+    </header>
+  );
+}
+
+function MaterialLibrarySkeleton() {
+  return (
+    <Skeleton className="surface-island flex min-h-0 flex-1 flex-col overflow-hidden">
+      <LibraryHeaderSkeleton />
+      <div className="min-h-0 flex-1 overflow-hidden px-5 pt-2 md:px-7">
+        <MaterialMasonrySkeleton />
+      </div>
+    </Skeleton>
+  );
+}
+
+function isAssetLibrarySearch(): boolean {
+  if (typeof window === "undefined") return false;
+  const query = new URLSearchParams(window.location.search);
+  return query.get("library") === "assets" || query.has("tab") || query.has("q");
+}
+
 export function GlobalBodySkeleton({ assets, settings }: { assets?: boolean; settings?: boolean }) {
   if (settings) return (
     <Skeleton className="flex min-h-0 flex-1 gap-2">
@@ -330,14 +425,10 @@ export function GlobalBodySkeleton({ assets, settings }: { assets?: boolean; set
   if (!assets) return <Skeleton className="min-h-0 flex-1 overflow-hidden [scrollbar-gutter:stable]">
     <LobbyCardsSkeleton />
   </Skeleton>;
-  return <Skeleton className="surface-island min-h-0 flex-1 overflow-hidden">
-    <div className="mx-auto max-w-7xl space-y-6 p-5 md:p-7">
-      <div className="flex flex-wrap items-center gap-3">
-        <Bar className="mr-auto h-7 w-24" />
-        <Bar className="h-8 w-56" />
-        <Bar className="h-8 w-28" />
-      </div>
-      <Bar className="h-[calc(2rem+6px)] w-64 max-w-full rounded-full" />
+  if (!isAssetLibrarySearch()) return <MaterialLibrarySkeleton />;
+  return <Skeleton className="surface-island flex min-h-0 flex-1 flex-col overflow-hidden">
+    <LibraryHeaderSkeleton />
+    <div className="min-h-0 flex-1 overflow-hidden px-5 pt-2 md:px-7">
       <LibraryGridSkeleton type="all" />
     </div>
   </Skeleton>;
@@ -409,5 +500,71 @@ export function AssetGridSkeleton({ type = "character" }: { type?: AssetSheetTyp
       <div style={{ aspectRatio: assetAspect[type] }} className="rounded-2xl bg-foreground/10" />
       <Bar className="h-4 w-2/3" /><Bar className="h-3 w-1/3" />
     </div>)}
+  </Skeleton>;
+}
+
+export function ProviderRowsSkeleton({ rows = 4 }: { rows?: number }) {
+  return <Skeleton className="divide-y divide-border/60">
+    {Array.from({ length: rows }, (_, i) => (
+      <div key={i} className="flex h-16 items-center gap-3 px-4">
+        <Bar className="size-4" /><Bar className="h-4 w-7 rounded-full" />
+        <div className="mr-auto w-1/2 space-y-2"><Bar className="h-3.5 w-1/2" /><Bar /></div>
+        <Bar className="h-6 w-14" />
+      </div>
+    ))}
+  </Skeleton>;
+}
+
+export function CredentialRowSkeleton() {
+  return <Skeleton className="flex h-20 items-center gap-2 px-4">
+    <Bar className="size-6 rounded-full" />
+    <div className="mr-auto w-1/2 space-y-1.5"><Bar className="h-4 w-24" /><Bar /><Bar className="h-3 w-2/3" /></div>
+    <Bar className="h-8 w-20" />
+  </Skeleton>;
+}
+
+export function ProviderModelsSkeleton({ actions, runningControls }: { actions?: ReactNode; runningControls?: ReactNode }) {
+  return <>
+    <div className="flex flex-wrap items-center gap-2">
+      <Bar className="h-[calc(2rem+6px)] w-40 rounded-full" />
+      <Bar className="h-[calc(2rem+6px)] w-48 rounded-full" />
+      {actions ?? <Bar className="ml-auto h-8 w-44" />}
+    </div>
+    {runningControls ?? <Bar className="h-11" />}
+    <div className="flex flex-col gap-1">
+      <div className="flex h-4 items-center px-1"><Bar className="h-3 w-14" /></div>
+      <div className="surface-raised overflow-hidden ring-1 ring-border/60"><ProviderRowsSkeleton /></div>
+    </div>
+  </>;
+}
+
+export function ProviderDetailSkeleton() {
+  return <Skeleton className="mx-auto flex w-full max-w-4xl flex-col gap-6 overflow-hidden px-4 pt-3 sm:px-6 xl:px-8">
+    <div className="flex h-13.5 items-start gap-3">
+      <Bar className="size-12" /><div className="w-1/2 space-y-2"><Bar className="h-6 w-2/3" /><Bar /></div>
+    </div>
+    <div className="surface-raised overflow-hidden ring-1 ring-border/60">
+      <div className="flex items-center justify-between border-b border-border/60 px-4 py-3.5">
+        <div className="flex h-11 w-1/2 flex-col justify-between"><Bar className="h-5 w-24" /><Bar /></div>
+        <Bar className="h-8 w-32" />
+      </div>
+      <CredentialRowSkeleton />
+    </div>
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between"><Bar className="h-10 w-32" /><Bar className="h-8 w-56" /></div>
+      <ProviderModelsSkeleton />
+    </div>
+  </Skeleton>;
+}
+
+export function ProviderGallerySkeleton() {
+  return <Skeleton className="space-y-5 overflow-hidden p-6">
+    <div className="flex justify-between"><Bar className="h-9 w-1/3" /><Bar className="h-9 w-1/4" /></div>
+    <Bar className="h-5 w-24" />
+    <div className="grid gap-3 @xl/page:grid-cols-2 @4xl/page:grid-cols-3">
+      {Array.from({ length: 15 }, (_, i) => <div key={i} className="surface-raised flex items-center gap-3 p-4">
+        <Bar className="size-7" /><div className="w-2/3 space-y-2"><Bar className="h-4 w-3/4" /><Bar /></div>
+      </div>)}
+    </div>
   </Skeleton>;
 }

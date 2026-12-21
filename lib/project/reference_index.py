@@ -43,7 +43,16 @@ from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, END_FRAME_RESOURCE_TYPE
 from lib.script.script_models import get_generated_assets
 
-__all__ = ["FileOwner", "FileReference", "FileRole", "ReferenceIndex", "is_infrastructure_path"]
+__all__ = [
+    "FileOwner",
+    "FileReference",
+    "FileRole",
+    "ReferenceIndex",
+    "find_active_tasks_referencing_material",
+    "inspect_material_impact",
+    "is_infrastructure_path",
+    "scan_material_references",
+]
 
 
 class FileRole(StrEnum):
@@ -169,6 +178,12 @@ class ReferenceIndex:
         index = cls(project_dir)
         project = _read_json(project_dir / "project.json") or {}
         index._mark("project.json", FileRole.STRUCTURE, _PROJECT)
+        from lib.material.materials import INDEX, read_index
+
+        index._mark(INDEX, FileRole.STRUCTURE, _PROJECT)
+        for item in read_index(project_dir):
+            index._mark(item.relative_path, FileRole.REFERENCED, FileOwner("material", item.id), current=True)
+            index._resources.add(("materials", item.id))
         index._index_assets(project)
         index._index_project_files(project)
         index._index_scripts(project_dir, project)
@@ -445,3 +460,126 @@ def _manifest_owner(kind: ArtifactKind, components: tuple[str | int, ...]) -> tu
     if kind in TIMELINE_ARTIFACT_KINDS:
         return FileOwner("timeline", id=str(components[1]), episode=episode), FileRole.REFERENCED
     return FileOwner("episode", episode=episode), FileRole.REFERENCED
+
+
+def scan_material_references(project_dir: Path, item: Any) -> dict[str, Any]:
+    """Scan active project metadata, scripts, and timelines for references to one material."""
+    identities = {item.id, item.relative_path}
+    if item.source_kind == "legacy_bgm":
+        identities.add((item.source_detail or {})["bgm_id"])
+
+    def uses(value: Any, path: str = "") -> list[str]:
+        if isinstance(value, str):
+            return [path] if value in identities else []
+        if isinstance(value, dict):
+            return [
+                hit
+                for k, v in value.items()
+                if k not in ("source_detail", "generation_params")
+                for hit in uses(v, f"{path}/{k}")
+            ]
+        if isinstance(value, list):
+            return [hit for i, v in enumerate(value) for hit in uses(v, f"{path}/{i}")]
+        return []
+
+    def timeline_uses(content: Any, prefix: str = "") -> list[str]:
+        # Ignore matching names, summaries, subtitle text and reasons. V2 stored BGM IDs directly.
+        if not isinstance(content, dict):
+            return []
+        hits = []
+        for field in ("clips", "audio_clips", "bgm"):
+            for index, clip in enumerate(content.get(field) or []):
+                if not isinstance(clip, dict):
+                    continue
+                source = clip.get("source", clip)
+                if not isinstance(source, dict):
+                    continue
+                path = f"{prefix}/{field}/{index}" + ("/source" if "source" in clip else "")
+                hits.extend(
+                    f"{path}/{key}"
+                    for key in ("material_id", "bgm_id", "legacy_bgm_id")
+                    if isinstance(source.get(key), str) and source[key] in identities
+                )
+        return hits
+
+    active = []
+    timelines = []
+    history = []
+    for file in [project_dir / "project.json", *sorted((project_dir / "scripts").glob("*.json"))]:
+        payload = _read_json(file)
+        if file.name == "project.json" and payload:
+            payload.pop("bgm", None)
+        active.extend({"file": file.relative_to(project_dir).as_posix(), "path": p} for p in uses(payload))
+    for file in sorted((project_dir / "edit_timelines").glob("episode_*/*.json")):
+        doc = _read_json(file)
+        if not doc or doc.get("id") != file.stem:
+            continue
+        summary = {"timeline_id": file.stem, "name": doc.get("name"), "episode": doc.get("episode")}
+        latest = doc.get("latest", {})
+        if hits := timeline_uses(latest.get("content"), "/content"):
+            timelines.append({**summary, "revision": latest.get("number"), "paths": hits})
+        history.extend(
+            {**summary, "revision": int(revision.stem), "paths": hits}
+            for revision in sorted((project_dir / "revisions" / "timeline" / file.stem).glob("*.json"))
+            if revision.stem.isdigit()
+            and int(revision.stem) != latest.get("number")
+            and (hits := timeline_uses(_read_json(revision)))
+        )
+    return {
+        "material_id": item.id,
+        "active_usages": active,
+        "current_timelines": timelines,
+        "historical_revisions": history,
+    }
+
+
+async def find_active_tasks_referencing_material(
+    project_name: str, item: Any, *, session_factory: Any = None
+) -> list[dict[str, Any]]:
+    from sqlalchemy import select
+
+    from lib.db import async_session_factory
+    from lib.db.models.task import Task
+
+    identities = {item.id, item.relative_path}
+    if item.source_kind == "legacy_bgm":
+        identities.add((item.source_detail or {})["bgm_id"])
+
+    def uses(value: Any, path: str = "") -> list[str]:
+        if isinstance(value, str):
+            return [path] if value in identities else []
+        if isinstance(value, dict):
+            return [
+                hit
+                for k, v in value.items()
+                if k not in ("source_detail", "generation_params")
+                for hit in uses(v, f"{path}/{k}")
+            ]
+        if isinstance(value, list):
+            return [hit for i, v in enumerate(value) for hit in uses(v, f"{path}/{i}")]
+        return []
+
+    factory = session_factory or async_session_factory
+    async with factory() as session:
+        rows = await session.execute(
+            select(
+                Task.task_id, Task.status, Task.payload_json, Task.execution_checkpoint_json, Task.resource_id
+            ).where(Task.project_name == project_name, Task.status.in_(("queued", "running")))
+        )
+        return [
+            {"task_id": key, "status": status}
+            for key, status, payload, checkpoint, resource_id in rows
+            if uses([payload, checkpoint, resource_id])
+        ]
+
+
+async def inspect_material_impact(project_dir: Path, material_id: str) -> dict[str, Any]:
+    """Report references without treating a saved copy's provenance as a live use."""
+    import asyncio
+
+    from lib.material.materials import get_project_material
+
+    item = await asyncio.to_thread(get_project_material, project_dir, material_id)
+    result = await asyncio.to_thread(scan_material_references, project_dir, item)
+    result["active_tasks"] = await find_active_tasks_referencing_material(project_dir.name, item)
+    return result

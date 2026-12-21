@@ -90,3 +90,23 @@ async def test_unknown_project_is_reported(blank_pm: ProjectManager) -> None:
         await BgmLibraryService(blank_pm).list("absent")
 
     assert refused.value.code == "project_not_found"
+
+
+async def test_v22_bgm_keeps_playback_path_and_material_identity_on_repeated_load(blank_pm):
+    from lib.material.materials import read_index
+    from lib.project.project_migrations.runner import migrate_project_dir
+
+    service = BgmLibraryService(blank_pm)
+    track = await service.upload("demo", filename="music.wav", content=wav_bytes(1, tone_hz=440))
+    root = blank_pm.get_project_path("demo")
+    (root / "materials/index.json").unlink()
+    project = blank_pm.load_project("demo")
+    project["schema_version"] = 22
+    (root / "project.json").write_text(json.dumps(project))
+    assert migrate_project_dir(root)
+    (item,) = read_index(root)
+    assert item.relative_path == track.file
+    assert item.content_digest == track.content_digest
+    assert await service.list("demo") == (track,)
+    assert not migrate_project_dir(root)
+    assert read_index(root) == [item]

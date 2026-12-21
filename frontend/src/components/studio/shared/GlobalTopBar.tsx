@@ -98,7 +98,7 @@ export function GlobalTopBar() {
         <span ref={thumb} aria-hidden hidden={settings} className="sg-seg-thumb" />
         {([
           [ROUTE_APP_STUDIO, FolderOpen, t("studio_lobby_projects")],
-          [ROUTE_APP_ASSETS, Library, t("studio_lobby_assets")],
+          [ROUTE_APP_ASSETS, Library, t("studio_materials")],
         ] as const).map(([href, Icon, title]) => (
           <Link key={href} href={href} aria-label={title} title={title} aria-current={current === href ? "page" : undefined}
             data-selected={current === href || undefined} className={navClass(current === href)}>

@@ -27,7 +27,7 @@ _AV_PKT_FLAG_DISCARD = 0x0004
 _AV_NOPTS_VALUE = -(2**63)
 
 _INPUT_FORMAT_RE = re.compile(r"^Input #0, (\S+), from ", re.MULTILINE)
-_HEADER_RE = re.compile(r"^#(tb|media_type|codec_id) (\d+): (\S+)$")
+_HEADER_RE = re.compile(r"^#(tb|media_type|codec_id|dimensions) (\d+): (\S+)$")
 
 
 class MediaProbeError(ValueError):
@@ -43,6 +43,8 @@ class MediaStream:
     """该流未丢弃的包覆盖的时长；没有可计时的包时为 None。"""
     packet_count: int
     """未丢弃的包数；视频流通常等于帧数。"""
+    width: int | None = None
+    height: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +67,8 @@ class _StreamAccumulator:
     start: int | None = None
     end: int | None = None
     packet_count: int = 0
+    width: int | None = None
+    height: int | None = None
 
     def add_packet(self, pts: int, duration: int) -> None:
         self.packet_count += 1
@@ -104,6 +108,8 @@ def _parse_framecrc(output: str) -> dict[int, _StreamAccumulator]:
             if key == "tb":
                 numerator, _, denominator = value.partition("/")
                 stream.time_base = Fraction(int(numerator), int(denominator))
+            elif key == "dimensions":
+                stream.width, stream.height = map(int, value.split("x"))
             elif key == "media_type":
                 stream.kind = value
             else:
@@ -135,6 +141,8 @@ def _build_probe(container_formats: frozenset[str], accumulators: dict[int, _Str
                 codec=accumulator.codec,
                 duration_seconds=float(span[1] - span[0]) if span is not None else None,
                 packet_count=accumulator.packet_count,
+                width=accumulator.width,
+                height=accumulator.height,
             )
         )
     container_duration = float(max(end for _, end in spans) - min(start for start, _ in spans)) if spans else None

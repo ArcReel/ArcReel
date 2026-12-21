@@ -14,9 +14,10 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.bgm.service import BgmLibraryService
 from lib.edit_timeline import EditTimelineService
-from lib.edit_timeline.operations import InsertBgm, SetHold, SetTransition, TransitionSpec
+from lib.edit_timeline.operations import AddAudio, SetHold, SetTransition, TransitionSpec, TrimSpec
 from lib.edit_timeline.store import EditTimelineStore
 from lib.jianying_draft.errors import JianyingDraftError
+from lib.material.materials import find_bgm_material
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 from tests.factories import wav_bytes
 from tests.integration.server.services.presentation.timeline_render_support import (
@@ -298,17 +299,23 @@ async def test_bgm_track_maps_placement_trim_gain_volume_and_fades_and_cuts_at_t
         base_revision=revision,
         summary="加 BGM",
         operations=[
-            InsertBgm(
-                op="insert_bgm",
-                bgm_id=track.id,
+            AddAudio(
+                op="add_audio",
+                role="music",
+                material_id=find_bgm_material(pm.get_project_path("demo"), track.id).id,
                 start=0,
-                source_in=0.2,
-                source_out=1.2,
+                trim=TrimSpec(source_in=0.2, source_out=1.2),
                 volume=0.5,
                 fade_in=0.3,
                 fade_out=0.2,
             ),
-            InsertBgm(op="insert_bgm", bgm_id=track.id, start=1.5, fade_in=0.5),
+            AddAudio(
+                op="add_audio",
+                role="music",
+                material_id=find_bgm_material(pm.get_project_path("demo"), track.id).id,
+                start=1.5,
+                fade_in=0.5,
+            ),
         ],
         author=CREATOR,
     )

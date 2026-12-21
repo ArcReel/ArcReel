@@ -162,6 +162,8 @@ async def create_export_token(
     scope: str = Query("full"),
 ):
     """签发短时效下载 token，用于浏览器原生下载认证。"""
+    if scope == "current_only":
+        scope = "current"
     if scope not in ("full", "current"):
         raise HTTPException(status_code=422, detail=_t("scope_invalid"))
 
@@ -190,6 +192,8 @@ async def export_project_archive(
     scope: str = Query("full"),
 ):
     """将项目导出为 ZIP。需要 download_token 认证（通过 POST /export/token 获取）。"""
+    if scope == "current_only":
+        scope = "current"
     if scope not in ("full", "current"):
         raise HTTPException(status_code=422, detail=_t("scope_invalid"))
 

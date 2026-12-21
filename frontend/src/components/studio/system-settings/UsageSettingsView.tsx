@@ -44,6 +44,9 @@ const VIEWS: { value: UsageView; labelKey: string }[] = [
 
 function taskMatchesFilters(task: TaskItem, filters: UsageRecordsFilters): boolean {
   if (filters.project !== null && task.project_name !== filters.project) return false;
+  if (filters.scopeKind === "endpoint_trial") return false;
+  if (filters.scopeKind === "global" && task.project_name) return false;
+  if (filters.scopeKind === "project" && !task.project_name) return false;
   if (filters.mediaType !== null && task.media_type !== filters.mediaType) return false;
   if (filters.provider !== null && task.provider_id !== filters.provider) return false;
   if (filters.segment !== null && task.resource_id !== filters.segment) return false;
@@ -57,10 +60,10 @@ export function UsageSettingsView() {
   const search = useSearch();
 
   const parsedFilters = useMemo(() => parseUsageFilters(search), [search]);
-  const { view, range, project, provider, model, mediaType, segment, status } = parsedFilters;
+  const { view, range, project, scopeKind, provider, model, mediaType, segment, status } = parsedFilters;
   const filters = useMemo(
-    () => ({ view, range, project, provider, model, mediaType, segment, status }),
-    [view, range, project, provider, model, mediaType, segment, status],
+    () => ({ view, range, project, scopeKind, provider, model, mediaType, segment, status }),
+    [view, range, project, scopeKind, provider, model, mediaType, segment, status],
   );
   const recordId = useMemo(() => parseUsageRecordId(search), [search]);
 

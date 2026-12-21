@@ -63,7 +63,8 @@ export const TrackClipVideo = memo(function TrackClipVideo({ clip, thumbnail, im
     style={thumbnail ? { "--tile": `url(${JSON.stringify(thumbnail)})` } as CSSProperties : undefined}>
     <span className="flex min-w-0 items-center gap-1">
       {!thumbnail && <ImageOff aria-hidden className="size-3 shrink-0" />}
-      <b className="truncate">{clip.unit_id}</b>
+      {clip.source_kind === "material" && <span className="rounded bg-black/60 px-1">{t("edit_material")}</span>}
+      <b className="truncate">{clip.name ?? clip.unit_id ?? clip.material_id}</b>
     </span>
     <span className="flex min-w-0 items-center gap-1">
       <span data-edit-kind={kind} className="size-2.5 shrink-0 overflow-hidden rounded-full text-transparent @min-[72px]:size-auto @min-[72px]:truncate @min-[72px]:rounded @min-[72px]:px-1 @min-[72px]:text-xs">
