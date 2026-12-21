@@ -84,6 +84,7 @@ interface AssistantState {
 
   skills: SkillInfo[];
   skillsRevision: number;
+  refreshSkills: (options?: { fresh?: boolean; onFocus?: boolean }) => void;
   isDraftSession: boolean;
 
   sessionResumeSignals: SessionResumeSignal[];
@@ -206,6 +207,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     respondingApprovalId: null,
     skills: [],
     skillsRevision: 0,
+    refreshSkills: () => {},
     isDraftSession: false,
     sessionResumeSignals: [],
     sessionActivities: {},

@@ -4,6 +4,7 @@ import { API } from "@/api";
 import i18n from "@/i18n";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { SkillInfo } from "@/types";
+import { StudioContext, type StudioContextValue } from "../studio-context";
 import { AgentComposer } from "./AgentComposer";
 
 const skill = (name: string, description: string, icon: string): SkillInfo => ({
@@ -23,20 +24,24 @@ const SKILLS: SkillInfo[] = [
 ];
 
 function renderComposer(onSend = vi.fn().mockResolvedValue(true)) {
+  const go = vi.fn();
+  const studio = { go, location: { project: "demo" } } as unknown as StudioContextValue;
   return {
-    onSend,
+    onSend, go,
     ...render(
-      <AgentComposer
-        currentRef={null} draftKey="demo:draft"
-        disabled={false}
-        running={false}
-        sending={false}
-        placeholder="输入消息"
-        onSend={onSend}
-        onInterrupt={vi.fn()}
-        onQueueAction={async () => true}
-        onSwitchConfig={vi.fn().mockResolvedValue(true)}
-      />,
+      <StudioContext.Provider value={studio}>
+        <AgentComposer
+          currentRef={null} draftKey="demo:draft"
+          disabled={false}
+          running={false}
+          sending={false}
+          placeholder="输入消息"
+          onSend={onSend}
+          onInterrupt={vi.fn()}
+          onQueueAction={async () => true}
+          onSwitchConfig={vi.fn().mockResolvedValue(true)}
+        />
+      </StudioContext.Provider>,
     ),
   };
 }
@@ -44,7 +49,7 @@ function renderComposer(onSend = vi.fn().mockResolvedValue(true)) {
 describe("SlashCommandMenu & AgentComposer slash interaction", () => {
   beforeEach(() => {
     vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [] });
-    useAssistantStore.setState({ skills: SKILLS });
+    useAssistantStore.setState({ ...useAssistantStore.getInitialState(), skills: SKILLS });
   });
 
   afterEach(async () => {
@@ -63,7 +68,7 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
     fireEvent.change(screen.getByPlaceholderText("输入消息"), { target: { value: "/", selectionStart: 1 } });
     expect(await screen.findByText("Custom editor")).toBeInTheDocument();
     expect(screen.getByText("全局")).toBeInTheDocument();
-    expect(screen.getByText("未托管")).toBeInTheDocument();
+    expect(screen.getByText("本机")).toBeInTheDocument();
     expect(screen.queryByText("/hidden")).not.toBeInTheDocument();
   });
 
@@ -82,5 +87,66 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSend).toHaveBeenCalledWith("/edit-video", undefined);
+  });
+
+  it("groups workflow, custom and machine skills in keyboard order", async () => {
+    useAssistantStore.getState().setSkills([
+      { ...skill("local", "Machine", "zap"), scope: "engine" },
+      { ...skill("skill-creator", "", "wrench"), scope: "builtin" },
+      { ...skill("generate-script", "", "file-text"), scope: "builtin" },
+      { ...skill("aaa", "", "wand"), scope: "global" },
+      skill("zzz", "", "wand"),
+    ]);
+    renderComposer();
+    const input = screen.getByPlaceholderText("输入消息");
+    fireEvent.change(input, { target: { value: "/" } });
+    expect(await screen.findByText("内置创作技能")).toBeInTheDocument();
+    expect(screen.getByText("项目与全局技能")).toBeInTheDocument();
+    expect(screen.getByText("本机技能")).toBeInTheDocument();
+    expect(screen.getAllByRole("option").map(row => row.getAttribute("data-value")).slice(0, 5))
+      .toEqual(["generate-script", "skill-creator", "zzz", "aaa", "local"]);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("/skill-creator ");
+  });
+
+  it("ranks exact, prefix, title, boundary, short and full description matches", async () => {
+    useAssistantStore.getState().setSkills([
+      skill("long", "mix", ""),
+      { ...skill("short", "", ""), short_description: "mix" },
+      skill("audio-mix", "", ""),
+      { ...skill("label", "", ""), metadata: { title: "Mix sound" } },
+      skill("mixer", "", ""),
+      skill("mix", "", ""),
+    ]);
+    renderComposer();
+    fireEvent.change(screen.getByPlaceholderText("输入消息"), { target: { value: "/mix" } });
+    expect((await screen.findAllByRole("option")).slice(0, 6).map(row => row.getAttribute("data-value")))
+      .toEqual(["mix", "mixer", "label", "audio-mix", "short", "long"]);
+    expect(screen.getAllByText("项目")).toHaveLength(6);
+  });
+
+  it.each(["16/9", "/2026"])("submits %s with Enter when no command matches", async value => {
+    const { go, onSend } = renderComposer();
+    const input = screen.getByPlaceholderText("输入消息");
+    fireEvent.change(input, { target: { value } });
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+    expect(onSend).toHaveBeenCalledWith(value, undefined);
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it.each(["click", "keyboard"])("opens skill settings by %s", async method => {
+    useAssistantStore.getState().setSkills([skill("mix", "", "")]);
+    const { go, onSend } = renderComposer();
+    const input = screen.getByPlaceholderText("输入消息");
+    fireEvent.change(input, { target: { value: "/" } });
+    const manage = await screen.findByText("添加或管理技能…");
+    if (method === "click") fireEvent.click(manage);
+    else {
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "Enter" });
+    }
+    expect(go).toHaveBeenCalledWith({ project: "demo", view: "settings", settingsTab: "skills" });
+    expect(onSend).not.toHaveBeenCalled();
   });
 });

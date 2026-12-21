@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ArrowUp, Loader2, AtSign, Paperclip, Plus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -30,7 +30,8 @@ import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { useMentions } from "./useMentions";
 import { AgentQueuedTray } from "./AgentQueuedTray";
-import { isCommittedSlashCommand, SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
+import { StudioContext } from "../studio-context";
+import { MANAGE_SKILLS, isCommittedSlashCommand, SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
 
 const AgentModelPicker = lazy(() => import("./AgentModelPicker"));
 
@@ -115,6 +116,7 @@ export function AgentComposer({
   const [slashListId, setSlashListId] = useState<string | undefined>();
   const [slashActiveId, setSlashActiveId] = useState<string | undefined>();
   const slashSkills = useSlashCommands(slash?.filter ?? null);
+  const studio = useContext(StudioContext);
   const slashOpen = slashSkills.length > 0;
   const closeSlash = useCallback(() => {
     setSlash(null);
@@ -228,9 +230,15 @@ export function AgentComposer({
     [closeSlash, setText, slash, text],
   );
 
+  const manageSkills = () => {
+    closeSlash();
+    if (studio) studio.go({ ...studio.location, view: "settings", settingsTab: "skills" });
+  };
+
   const moveSlashActive = (step: number) => {
-    const from = Math.max(0, slashSkills.findIndex((skill) => skill.name === slashActive));
-    setSlashActive(slashSkills[(from + step + slashSkills.length) % slashSkills.length].name);
+    const names = [...slashSkills.map((skill) => skill.name), MANAGE_SKILLS];
+    const from = Math.max(0, names.indexOf(slashActive ?? ""));
+    setSlashActive(names[(from + step + names.length) % names.length]);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -263,6 +271,7 @@ export function AgentComposer({
       }
       if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault();
+        if (slashActive === MANAGE_SKILLS) return manageSkills();
         const skill = slashSkills.find((item) => item.name === slashActive) ?? slashSkills[0];
         selectSlashCommand(`/${skill.name}`);
         return;
@@ -423,6 +432,7 @@ export function AgentComposer({
               placeholder={placeholder}
               aria-label={t("assistant_input")}
               aria-autocomplete="list"
+              onFocus={() => useAssistantStore.getState().refreshSkills({ onFocus: true })}
               aria-expanded={slashOpen || !!mention.token}
               aria-controls={mention.token ? mention.listId : slashOpen ? slashListId : undefined}
               aria-activedescendant={mention.active ? mention.listId + "-active" : slashOpen ? slashActiveId : undefined}
@@ -513,6 +523,8 @@ export function AgentComposer({
         <SlashCommandMenu
           anchor={groupRef}
           skills={slashSkills}
+          searching={!!slash?.filter.trim()}
+          onManage={manageSkills}
           active={slashActive}
           onActiveChange={setSlashActive}
           onSelect={selectSlashCommand}
