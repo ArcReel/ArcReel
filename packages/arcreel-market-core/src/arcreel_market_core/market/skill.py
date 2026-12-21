@@ -120,10 +120,12 @@ def _frontmatter(slug: str, content: bytes) -> dict[str, Any]:
         or not isinstance(header.get("description"), str)
         or not header["description"].strip()
         or not isinstance(header.get("user-invocable", True), bool)
-        or not isinstance(header.get("metadata", {}), dict)
     ):
         raise invalid
-    metadata = {**header.get("metadata", {}), **header}
+    meta = header.get("metadata")
+    if not isinstance(meta, dict):
+        meta = {}
+    metadata = {**meta, **header}
     projection = {
         "name": slug,
         "description": header["description"].strip(),
@@ -138,7 +140,7 @@ def _frontmatter(slug: str, content: bytes) -> dict[str, Any]:
     if parse_semver(projection["version"]) is None:
         raise invalid
     projection["user_invocable"] = header.get("user-invocable", True)
-    title = header.get("metadata", {}).get("title") or header.get("title")
+    title = meta.get("title") or header.get("title")
     if isinstance(title, str) and title.strip():
         projection["title"] = title.strip()
     return projection
