@@ -191,6 +191,22 @@ it("uses the newly configured image model when returning to the shot after addin
   });
 });
 
+it("uploads and applies a drop in the storyboard picker only once", async () => {
+  const { stage } = storyboard("9:16");
+  vi.spyOn(materialsApi, "list").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  fireEvent.click(stage.getByRole("button", { name: "从库选分镜图" }));
+  expect(await screen.findByRole("dialog", { name: "分镜图" })).toBeVisible();
+  const file = new File(["image"], "board.png", { type: "image/png" });
+  vi.spyOn(materialsApi, "upload").mockResolvedValue({ id: "mat" } as Awaited<ReturnType<typeof materialsApi.upload>>);
+  const apply = vi.spyOn(materialsApi, "apply").mockResolvedValue({});
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  fireEvent.click(screen.getByText("本地上传"));
+  fireEvent.drop(screen.getByText("拖放文件或点击选择"), { dataTransfer: { files: [file] } });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(materialsApi.upload).toHaveBeenCalledTimes(1);
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
 it("returns from empty video to the storyboard picker and applies a dropped image to the selected shot", async () => {
   const { stage } = storyboard({ storyboard: "4:3", video: "9:16" });
   fireEvent.click(stage.getByRole("button", { name: "视频" }));

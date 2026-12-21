@@ -152,7 +152,8 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
                         {name && <span className="max-w-[45%] truncate rounded-md bg-muted px-1.5 text-xs font-semibold">{name}</span>}
                         <span className="truncate">{resource && `${resource} · `}{type}</span>
                       </span>
-                      {detail && <span className={cn("block truncate text-xs", status === "failed" ? "text-destructive" : "text-muted-foreground")}>{detail}</span>}
+                      {detail && <span title={status === "failed" ? detail : undefined}
+                        className={cn("text-xs", status === "failed" ? "line-clamp-2 wrap-anywhere text-destructive" : "block truncate text-muted-foreground")}>{detail}</span>}
                     </Content>
                     <TaskElapsedReadout task={task} className="shrink-0 text-xs leading-6 whitespace-nowrap text-muted-foreground tabular-nums" />
                     {status === "running" && <progress className="sg-progress my-2.5 h-1 w-10" aria-label={prompt || task.resource_id} />}

@@ -802,12 +802,13 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
     }
   };
   const blocked = !!setupHint || needsFreshImage || disabled || dirty || running || busy || !estimate?.targets.length;
+  const estimateFailure = !running && state?.status === "failed" && <ShotEstimateFailure failure={state} />;
   const hints = <>
     {setupHint && <p className="text-xs text-muted-foreground">{setupHint}</p>}
     {count > 1 && !running && <ShotEstimateFacts state={state} count={count} />}
     {needsFreshImage && !setupHint && <p className="text-xs text-muted-foreground">{t("shots_video_needs_fresh_image")}</p>}
     {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
-    {!running && state?.status === "failed" && <ShotEstimateFailure failure={state} />}
+    {estimateFailure}
     {skipped && !(setupHint && needsModel) && !running && !skipped.request_duration_seconds ? (
       <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>
     ) : null}
@@ -836,8 +837,11 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
   return <>
     {actionButton}
     {preview && createPortal(
-      <Button size="sm" className="rounded-full px-4" disabled={blocked} onClick={() => void submit()}>
-        {label}{count > 1 && ` × ${count}`}
-      </Button>, preview)}
+      <div className="flex min-w-0 flex-col items-center gap-1">
+        <Button size="sm" className="rounded-full px-4" disabled={blocked} onClick={() => void submit()}>
+          {label}{count > 1 && ` × ${count}`}
+        </Button>
+        {estimateFailure}
+      </div>, preview)}
   </>;
 }

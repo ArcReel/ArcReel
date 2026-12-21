@@ -209,7 +209,7 @@ For Storyboard to Video, write visual prompts for a few shots and produce their 
 
 In the storyboard stage, select a shot without an image. The frame uses the project aspect ratio and shows the shot ID and prompt. Click **Generate storyboard image**, choose **Pick storyboard** to use an existing image, or drop an image into the frame.
 
-If a generation button is disabled, check the hint below it. You can select an available model for this shot in the inspector. If no models are available, click **Set up** to open **Providers** in global settings. Return to the same shot after configuring a provider.
+If a generation button is disabled, check the hint below the generate button in the inspector. You can select an available model for this shot in the inspector. If no models are available, click **Set up** to open **Providers** in global settings. Return to the same shot after configuring a provider.
 
 ### 5.5 Video Clips {#video-clips}
 

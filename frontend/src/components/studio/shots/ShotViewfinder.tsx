@@ -35,6 +35,7 @@ export function ShotViewfinder({ shot, file, video, disabled }: {
   const needsImage = video && !shot.reference && (!shot.image || shot.status?.storyboard_status === "stale");
   const prompt = (video ? shot.row.video_prompt : shot.row.image_prompt) || shot.excerpt;
   const drop = async (event: DragEvent) => {
+    if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     event.preventDefault();
     const image = event.dataTransfer.files[0];
     if (video || unavailable || !image) return;
@@ -50,7 +51,11 @@ export function ShotViewfinder({ shot, file, video, disabled }: {
   };
 
   return <div className="absolute inset-0 bg-background text-foreground dark:bg-muted/80"
-    onDragOver={event => event.preventDefault()} onDrop={event => void drop(event)} aria-busy={uploading}>
+    onDragOver={event => {
+      if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+      event.preventDefault();
+    }}
+    onDrop={event => void drop(event)} aria-busy={uploading}>
     {["top-3 left-3 border-t border-l rounded-tl", "top-3 right-3 border-t border-r rounded-tr",
       "bottom-3 left-3 border-b border-l rounded-bl", "bottom-3 right-3 border-b border-r rounded-br"].map(corner =>
       <span key={corner} aria-hidden className={`pointer-events-none absolute size-4 border-foreground/35 ${corner}`} />)}
