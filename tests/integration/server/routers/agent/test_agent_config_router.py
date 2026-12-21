@@ -488,7 +488,7 @@ async def test_provider_probe_drops_unsupported_reasoning_effort(agent_config_ap
     monkeypatch.setattr(session_config, "evaluate_agent_model_capability", capability)
     assert (await client.post(f"{url}/test")).json()["overall"] == "ok"
     (spec,) = driver.opened_specs
-    assert spec.reasoning_effort is None
+    assert spec.reasoning_effort == "high"
     assert spec.connection is None
 
 

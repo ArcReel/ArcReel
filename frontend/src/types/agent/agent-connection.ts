@@ -22,12 +22,20 @@ export interface AgentEngineRouteOption {
   wire_protocol: AgentWireProtocol;
 }
 
+export const DEFAULT_AGENT_REASONING_EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high"];
+
+export function selectedEffort(levels: readonly ReasoningEffort[], preferred: ReasoningEffort | null) {
+  if (preferred && levels.includes(preferred)) return preferred;
+  return levels.includes("medium") ? "medium" : levels[0] ?? null;
+}
+
 export interface AgentModelOption {
   model_id: string;
   display_name: string;
   default_wire_protocol: AgentWireProtocol;
   default_engine_kind: string;
   engine_options: AgentEngineRouteOption[];
+  allowed_reasoning_efforts?: ReasoningEffort[];
 }
 
 export interface AgentProviderGroup {

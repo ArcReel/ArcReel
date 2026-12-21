@@ -92,6 +92,7 @@ class EngineCapabilities(BaseModel):
     supports_approvals: bool = True
     supports_hot_model_switch: bool = True
     supports_hot_effort_switch: bool = False
+    native_reasoning_efforts: dict[ReasoningEffort, str] | None = None
     supports_context_usage: bool = True
     usage_reporting: Literal["per_request", "per_turn", "unavailable"] = "per_request"
     supports_account_limits: bool = False

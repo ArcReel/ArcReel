@@ -284,10 +284,12 @@ it("新会话只保存改动项，切换模型后按新 Agent 的能力和默认
     .mockResolvedValueOnce({ agents: [{ ...first, reasoning_effort: "high" }, other, broken], provider_groups: [] })
     .mockResolvedValue({ agents: [first, { ...other, model: "opus" }, broken], provider_groups: [] });
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  let finishPermission!: (value: AgentSessionDefaultsResponse) => void;
+  const pendingPermission = new Promise<AgentSessionDefaultsResponse>(resolve => { finishPermission = resolve; });
   const patch = vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValueOnce(high).mockResolvedValueOnce(next)
-    .mockResolvedValue({ ...next, permission_mode: "approval-required" });
+    .mockReturnValue(pendingPermission);
   render(<CredentialsSection />);
-  await user.click(await screen.findByRole("button", { name: /推理强度.*由 Harness 决定/ }));
+  await user.click(await screen.findByRole("button", { name: /推理强度.*低/ }));
   expect(screen.queryByRole("menuitemradio", { name: "中" })).not.toBeInTheDocument();
   await user.click(await screen.findByRole("menuitemradio", { name: "高" }));
   expect(patch).toHaveBeenLastCalledWith({ reasoning_effort: "high" });
@@ -307,6 +309,9 @@ it("新会话只保存改动项，切换模型后按新 Agent 的能力和默认
   const permissions = within(screen.getByRole("group", { name: "权限" }));
   await user.click(permissions.getByRole("button", { name: "每次审批" }));
   expect(patch).toHaveBeenLastCalledWith({ permission_mode: "approval-required" });
+  expect(permissions.getByRole("button", { name: "每次审批" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /默认模型.*#8 Twin · opus/ })).toBeEnabled();
+  await act(async () => finishPermission({ ...next, permission_mode: "approval-required" }));
   expect(permissions.getByRole("button", { name: "每次审批", pressed: true })).toBeVisible();
 });
 
