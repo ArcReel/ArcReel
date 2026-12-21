@@ -408,6 +408,7 @@ export default {
   source_shrink_input: "Collapse text area",
   source_auto_analysis: "Auto-analyzed",
   source_analysis_hint: "The first import automatically analyzes the synopsis, genre and story world. You can refine them anytime.",
+  source_generate_story: "Generate story setting with AI",
   source_manual_story: "Fill in manually",
   source_first: "Start Episode 1 directly",
   source_first_hint: "Best for a single episode, an episode draft, or writing a script from scratch.",

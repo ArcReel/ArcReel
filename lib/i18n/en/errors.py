@@ -37,6 +37,7 @@ MESSAGES = {
     "project_not_found": "Project '{name}' does not exist or is not initialized",
     "resource_not_found": "The requested resource does not exist",
     "overview_ai_response_invalid": "The AI response could not be parsed into a project overview. Please retry or switch to a different model/provider",
+    "overview_source_required": "Import source text before generating the story setting.",
     "overview_inputs_changed": "The source text, source type or project language changed. The generated story setting was not saved. Check your project settings.",
     "overview_changed_elsewhere": "The story setting changed elsewhere. Your edits were not saved. Copy your edits, click “Discard changes” and reload the page. Once it loads, review the latest version, merge your edits and save.",
     "overview_generation_failed": "Overview generation failed. Please retry later or switch to a different model/provider",

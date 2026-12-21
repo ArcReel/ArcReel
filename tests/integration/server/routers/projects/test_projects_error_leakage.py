@@ -1,5 +1,6 @@
 """projects 路由的领域错误映射与非 500 响应脱敏契约。"""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +52,37 @@ def _patch_text_generator(monkeypatch, *, create_error: Exception | None = None,
 
 class TestProjectDomainErrorMapping:
     """保留路由特有领域错误映射（200 局部错误脱敏 / 400 / 422 / 导入 500 自定义载体 / JSONDecodeError 区分）。"""
+
+    def test_generate_empty_overview_on_demand(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path)
+        create_real_project(pm, "demo", overview={"synopsis": "", "genre": ""})
+        pm.update_project(
+            "demo", lambda p: p.update(story_initialized=True, whole_source_files=[{"source_file": "source/book.txt"}])
+        )
+        path = pm.get_project_path("demo") / "source/book.txt"
+        url = "/api/v1/projects/demo/overview/generate"
+        with build_projects_client(monkeypatch, pm) as client:
+            before = pm.load_project("demo")
+            assert client.post(url).json() == {
+                "overview": None,
+                "overview_error": zh_errors.MESSAGES["overview_source_required"],
+            }
+            path.write_text("正文", encoding="utf-8")
+            _patch_text_generator(monkeypatch, create_error=NoAvailableProviderError("/secret", media_type="text"))
+            failed = client.post(url, headers={"Accept-Language": "en"})
+            assert "Settings → Default models" in failed.json()["overview_error"]
+            assert "/secret" not in failed.text
+            assert pm.load_project("demo") == before
+
+            story = {"synopsis": "新故事", "genre": "奇幻", "theme": "", "world_setting": "", "language": "zh"}
+            _patch_text_generator(monkeypatch, generate_result=SimpleNamespace(text=json.dumps(story)))
+            generated = client.post(url)
+            saved = pm.load_project("demo")
+            assert generated.status_code == 200
+            assert generated.json() == {"overview": saved["overview"], "updated_at": saved["metadata"]["updated_at"]}
+            assert saved["overview"]["synopsis"] == story["synopsis"]
+            _patch_text_generator(monkeypatch, create_error=RuntimeError("unexpected model call"))
+            assert client.post(url).json() == generated.json()
 
     def test_set_project_source_overview_error_does_not_leak_path(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)

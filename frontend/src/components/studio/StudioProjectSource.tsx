@@ -1,6 +1,6 @@
 import { type ReactNode, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BookCheck, BookOpen, FileText, Scissors, Sparkles, Upload } from "lucide-react";
+import { BookCheck, BookOpen, FileText, LoaderCircle, Scissors, Sparkles, Upload } from "lucide-react";
 import { enqueueEpisodePlanning, EPISODE_PLANNING_SLOTS } from "@/actions/generation";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { episodesApi } from "@/api/episodes";
@@ -26,6 +26,9 @@ import { useSourceFeedback, willGenerateStory } from "./script/useEpisodeSource"
 import { EpisodeActions } from "./EpisodeActions";
 import { isSessionChange, switchEpisode } from "./studio-location";
 import { STORY_FIELDS, storySetting } from "./settings/model/project-settings-form";
+
+// 故事设定尚无报价，取得报价后在导入和按需生成入口共用。
+const STORY_PRICE: string = "";
 
 const SourceImportDialog = lazy(() => import("./script/SourceImportDialog"));
 
@@ -62,7 +65,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
   const [confirm, setConfirm] = useState(false);
   const modelPrice = ` · ${t("agent_approval_estimate_unknown")}`;
   // null 表示不生成故事设定，空串表示尚无报价。
-  const storyPrice: string | null = willGenerateStory(metadata) ? "" : null;
+  const storyPrice = willGenerateStory(metadata) ? STORY_PRICE : null;
   useEffect(() => {
     if (busy || stale) return;
     let active = true;
@@ -272,6 +275,18 @@ function useStoryEditor(saved: ProjectData["overview"]) {
   const [edit, setEdit] = useState<{ base: typeof overview; draft: typeof overview }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  async function generate() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await episodesApi.generateOverview(project);
+      if (result.overview === null) setError(result.overview_error);
+      else await refreshAfterWrite(project, t);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally { setBusy(false); }
+  }
   const changed = STORY_FIELDS.filter(field => edit && edit.draft[field].trim() !== edit.base[field]);
   function discard() { setEdit(undefined); setError(""); }
   async function save() {
@@ -289,14 +304,17 @@ function useStoryEditor(saved: ProjectData["overview"]) {
     } finally { setBusy(false); }
   }
   useLeaveGuard({ dirty: !!changed.length, saving: busy, save, discard, allowNavigation: to => isSessionChange(location, to) });
-  return { overview, edit, setEdit, busy, error, changed, discard, save };
+  function start() {
+    setError("");
+    setEdit({ base: overview, draft: overview });
+  }
+  return { overview, edit, setEdit, busy, error, changed, discard, save, generate, start };
 }
 
-function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard, save, welcome, autoAnalyze }:
-  ReturnType<typeof useStoryEditor> & { welcome?: boolean; autoAnalyze?: boolean }) {
+function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard, save, generate, start, welcome, autoAnalyze, storyPrice }:
+  ReturnType<typeof useStoryEditor> & { welcome?: boolean; autoAnalyze?: boolean; storyPrice?: string | null }) {
   const { t } = useTranslation("dashboard");
-  const empty = !STORY_FIELDS.some(field => overview[field]);
-  const start = () => setEdit({ base: overview, draft: overview });
+  const empty = !STORY_FIELDS.some(field => overview[field].trim());
   return <section className={welcome
     ? "surface-raised flex flex-col gap-3 rounded-2xl p-5 text-sm ring-1 ring-border/60"
     : "space-y-3 rounded-2xl bg-muted/40 p-3.5 ring-1 ring-border/50"}>
@@ -325,15 +343,15 @@ function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard,
       <p className={welcome ? "leading-relaxed text-muted-foreground" : "text-xs leading-relaxed text-muted-foreground"}>
         {t(autoAnalyze ? "source_analysis_hint" : "source_empty_story")}
       </p>
-      {welcome ? (
-        <Button variant="link" size="sm" className="self-start px-0 text-muted-foreground" onClick={start}>
-          {t("source_manual_story")}
-        </Button>
-      ) : (
-        <Button variant="outline" size="xs" className="w-full justify-center rounded-xl border-border/60 bg-background/65 text-xs" onClick={start}>
-          {t("common:edit")}
-        </Button>
-      )}
+      {!welcome && <Button disabled={busy} aria-busy={busy} className="h-auto min-h-8 w-full rounded-xl py-1.5 text-center text-xs whitespace-normal"
+        onClick={() => void generate()}>
+        {busy ? <LoaderCircle aria-hidden className="motion-safe:animate-spin" /> : <Sparkles aria-hidden />}
+        {t("source_generate_story")}{storyPrice}
+      </Button>}
+      {error && <p role="alert" className="text-xs text-warn wrap-anywhere">{error}</p>}
+      <Button variant="link" size="sm" disabled={busy} className="self-start px-0 text-muted-foreground" onClick={start}>
+        {t("source_manual_story")}
+      </Button>
     </div> : <>
       {overview.synopsis && <Synopsis text={overview.synopsis} />}
       <dl className="space-y-2">
@@ -429,7 +447,7 @@ function ProjectSourceInspector({ project, story }: { project: ProjectData; stor
   const { t } = useTranslation("dashboard");
   const { episodes, whole_source_files: files = [] } = project;
   return <div className="space-y-3.5 text-sm">
-    <StoryOverview {...story} />
+    <StoryOverview {...story} storyPrice={STORY_PRICE} />
     <EpisodeLedger episodes={episodes} />
     {!!files.length && <section className="space-y-2.5 rounded-2xl bg-muted/40 p-3.5 ring-1 ring-border/50">
       <header className="flex items-center justify-between gap-2">

@@ -1061,6 +1061,8 @@ class ProjectStore(AgentProfileSync):
                     tried_encodings=["utf-8"],
                 ) from exc
 
+            if not content.strip():
+                continue
             remaining = max_chars - total_chars
             if remaining <= 0:
                 break
@@ -1072,7 +1074,10 @@ class ProjectStore(AgentProfileSync):
         return "\n\n".join(contents)
 
     async def generate_overview(self, project_name: str) -> dict:
-        """生成故事设定，返回提交时实际保存的设定。
+        return (await self.generate_overview_receipt(project_name))["overview"]
+
+    async def generate_overview_receipt(self, project_name: str) -> dict:
+        """生成故事设定，从同一份项目快照返回设定与更新时间。
 
         首次导入时优先保留已有设定。若尚无设定且模型输入已变化，
         抛出 OverviewInputsChangedError，不写入过期设定或推断语言。
@@ -1081,6 +1086,13 @@ class ProjectStore(AgentProfileSync):
         from lib.backends.text_backends.base import TextGenerationRequest, TextTaskType
         from lib.backends.text_generator import TextGenerator
         from lib.prompts.prompt_builders_script import build_overview_prompt
+
+        def has_story(project: dict) -> bool:
+            story = project.get("overview") or {}
+            return any(str(story.get(key) or "").strip() for key in ("synopsis", "genre", "theme", "world_setting"))
+
+        def receipt(project: dict) -> dict:
+            return {"overview": project["overview"], "updated_at": project["metadata"]["updated_at"]}
 
         def inputs(project: dict):
             return (
@@ -1091,9 +1103,12 @@ class ProjectStore(AgentProfileSync):
 
         def snapshot():
             with self.locked_source_mutation(project_name):
-                return inputs(self.load_project(project_name))
+                project = self.load_project(project_name)
+                return project, None if has_story(project) else inputs(project)
 
-        baseline = await asyncio.to_thread(snapshot)
+        original, baseline = await asyncio.to_thread(snapshot)
+        if baseline is None:
+            return receipt(original)
         source_content, source_kind, target_language = baseline
         if not source_content:
             raise EmptySourceError("source 目录为空，无法生成概述")
@@ -1118,7 +1133,7 @@ class ProjectStore(AgentProfileSync):
         overview_dict["generated_at"] = datetime.now(UTC).isoformat()
 
         def _mutate(project: dict) -> None:
-            if project.get("overview"):
+            if has_story(project):
                 return
             if inputs(project) != baseline:
                 raise OverviewInputsChangedError
@@ -1129,7 +1144,7 @@ class ProjectStore(AgentProfileSync):
         from lib.infra.async_thread import run_noninterruptible_sync
 
         saved = await run_noninterruptible_sync(self.update_project, project_name, _mutate)
-        return saved["overview"]
+        return receipt(saved)
 
 
 def _default_project_manager_factory(data_root: Path) -> ProjectManager:

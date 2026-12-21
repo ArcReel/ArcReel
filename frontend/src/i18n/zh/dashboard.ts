@@ -409,6 +409,7 @@ export default {
   source_shrink_input: "收起输入框",
   source_auto_analysis: "自动分析",
   source_analysis_hint: "首次导入后会自动分析故事梗概、题材与世界观，之后可随时补充修改。",
+  source_generate_story: "AI 生成故事设定",
   source_manual_story: "手动填写",
   source_first: "直接新建第 1 集",
   source_first_hint: "适合单集短片、已有单集原文，或直接开始写脚本。",

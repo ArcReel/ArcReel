@@ -411,6 +411,7 @@ export default {
   source_shrink_input: "Свернуть поле ввода",
   source_auto_analysis: "Автоанализ",
   source_analysis_hint: "При первом импорте система определит жанр, составит синопсис и опишет мир истории. Всё это можно уточнить позже.",
+  source_generate_story: "Создать сеттинг с ИИ",
   source_manual_story: "Заполнить вручную",
   source_first: "Сразу создать серию 1",
   source_first_hint: "Для короткометражки, готового текста одной серии или сценария с нуля.",

@@ -514,6 +514,40 @@ function StoryboardFields({
   </div>;
 }
 
+function DurationNumber({ value, min, max, onChange }: {
+  value: number | null | undefined; min: number; max: number; onChange: (n: number) => void;
+}) {
+  const { t } = useTranslation("dashboard");
+  // 仅暂存未输入完的数字。有效值直接进入镜头草稿，滑块和快捷操作共用它。
+  const [pending, setPending] = useState<string>();
+  return <div className="inline-flex items-center gap-2 font-mono tabular-nums">
+    <span className="text-[11px] text-muted-foreground">{min}–{max}s</span>
+    <label className="inline-flex h-7 items-center gap-1 rounded-full bg-background/85 px-2.5 ring-1 ring-border/60 focus-within:ring-primary">
+      <input className="w-10 bg-transparent text-right outline-none" type="number" inputMode="numeric"
+        aria-label={t("script_seconds")} min={min} max={max} step={1} value={pending ?? value ?? ""}
+        onChange={e => {
+          const n = e.target.valueAsNumber;
+          if (Number.isInteger(n) && n >= min && n <= max) {
+            setPending(undefined);
+            onChange(n);
+          } else setPending(e.target.value);
+        }}
+        onBlur={e => {
+          const n = e.target.valueAsNumber;
+          setPending(undefined);
+          if (pending !== undefined && Number.isFinite(n)) onChange(Math.max(min, Math.min(max, Math.round(n))));
+        }}
+        onKeyDown={e => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
+        }} />
+      <span className="text-muted-foreground">s</span>
+    </label>
+  </div>;
+}
+
 function Duration({ kind, value, patch, caps, speech }: EditorProps & { caps: ModelCapabilities; speech?: string }) {
   const { t } = useTranslation("dashboard");
   const slots = useMemo(
@@ -525,7 +559,8 @@ function Duration({ kind, value, patch, caps, speech }: EditorProps & { caps: Mo
   const duration = value.duration_seconds;
   const set = (seconds: number | null) => patch({ duration_seconds: seconds });
   const segmented = slots.length >= 2 && slots.length <= 4;
-  const dropdown = slots.length >= 5;
+  const contiguousRange = slots.length >= 5 && Number.isInteger(slots[0]) && slots.every((n, i) => n === slots[0] + i);
+  const dropdown = slots.length >= 5 && !contiguousRange;
   const fixedSlot = slots.length === 1 ? slots[0] : null;
   const unsupported = duration != null && slots.length > 0 && !slots.includes(duration);
   const needsLonger = estimate > (duration ?? 0);
@@ -575,6 +610,8 @@ function Duration({ kind, value, patch, caps, speech }: EditorProps & { caps: Mo
             value={duration != null && slots.includes(duration) ? String(duration) : ""}
             options={slots.map((n) => ({ value: String(n), label: n + "s" }))}
             onChange={(v) => set(Number(v))} />
+        ) : contiguousRange ? (
+          <DurationNumber min={slots[0]} max={slots[slots.length - 1]} value={duration} onChange={set} />
         ) : dropdown ? (
           <Select
             value={duration != null && slots.includes(duration) ? String(duration) : null}
@@ -601,6 +638,9 @@ function Duration({ kind, value, patch, caps, speech }: EditorProps & { caps: Mo
           </div>
         )}
       </div>
+      {contiguousRange && <input type="range" aria-label={t("script_seconds")} min={slots[0]} max={slots[slots.length - 1]}
+        step={1} value={duration ?? slots[0]} onChange={e => set(e.target.valueAsNumber)}
+        className="block h-5 w-full cursor-pointer accent-primary disabled:cursor-default disabled:opacity-50" />}
       {hintParts.length > 0 || actionLabel ? (
         <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-background/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
           <span className="min-w-0 flex-1">{hintParts.join(" · ")}</span>

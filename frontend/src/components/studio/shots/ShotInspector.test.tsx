@@ -207,7 +207,7 @@ it("shows resolved project default models and effective project params in the me
   expect(boardAction).toBeDisabled();
 });
 
-it("uses a compact select dropdown when a video model exposes 5 or more discrete durations", async () => {
+function setupDuration(slots: number[]) {
   useProjectsStore.setState({
     currentProjectName: target.project,
     currentProjectData: {
@@ -243,15 +243,50 @@ it("uses a compact select dropdown when a video model exposes 5 or more discrete
   vi.spyOn(API, "getVideoCapabilities").mockResolvedValue({
     provider_id: "gemini-aistudio",
     model: "gemini-omni-1.2-flash",
-    supported_durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    supported_durations: slots,
     max_duration: 15,
     max_reference_images: null,
     first_frame: true,
     last_frame: false,
     source: "registry",
     voice_consistency: "none",
-    duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], excluded: {} },
+    duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: slots, excluded: {} },
   });
+}
+
+it("syncs a continuous range with typed values and clamps incomplete input only on commit", async () => {
+  setupDuration(Array.from({ length: 13 }, (_, i) => i + 3));
+  vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({ draft: 8 });
+  inspector();
+  const slider = await screen.findByRole("slider", { name: "时长（秒）" });
+  const number = screen.getByRole("spinbutton", { name: "时长（秒）" });
+  expect(screen.getByText("3–15s")).toBeVisible();
+  fireEvent.change(slider, { target: { value: "6" } });
+  expect(number).toHaveValue(6);
+  fireEvent.click(await screen.findByRole("button", { name: /延长至 8/ }));
+  expect(slider).toHaveValue("8");
+  expect(number).toHaveValue(8);
+  number.focus();
+  fireEvent.change(number, { target: { value: "1" } });
+  expect(slider).toHaveValue("8");
+  fireEvent.change(number, { target: { value: "12" } });
+  expect(slider).toHaveValue("12");
+  fireEvent.change(number, { target: { value: "99" } });
+  fireEvent.keyDown(number, { key: "Enter" });
+  expect(slider).toHaveValue("15");
+  expect(number).toHaveValue(15);
+  fireEvent.change(number, { target: { value: "-1" } });
+  fireEvent.blur(number);
+  expect(slider).toHaveValue("3");
+  fireEvent.change(number, { target: { value: "" } });
+  fireEvent.blur(number);
+  expect(number).toHaveValue(3);
+  fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+  expect(number).toHaveValue(null);
+});
+
+it("uses a compact select dropdown for a non-contiguous duration list", async () => {
+  setupDuration([3, 5, 8, 10, 15]);
   inspector();
   const trigger = await screen.findByRole("combobox", { name: "时长（秒）" });
   expect(trigger).toBeVisible();

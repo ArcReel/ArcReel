@@ -195,6 +195,12 @@ export const episodesApi = {
     return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episode-planning/stop`, { method: "POST" });
   },
 
+  async generateOverview(projectName: string): Promise<
+    { overview: ProjectOverview; updated_at: string } | { overview: null; overview_error: string }
+  > {
+    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/overview/generate`, { method: "POST" });
+  },
+
   /** 只提交改动的故事设定字段，并附上编辑前读到的原值；被别处改过时返回 409。 */
   async updateOverview(
     projectName: string,

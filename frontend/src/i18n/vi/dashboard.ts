@@ -409,6 +409,7 @@ export default {
   source_shrink_input: "Thu nhỏ ô nhập",
   source_auto_analysis: "Phân tích tự động",
   source_analysis_hint: "Lần nhập đầu tiên sẽ tự động phân tích tóm tắt, thể loại và thế giới câu chuyện. Bạn có thể bổ sung hoặc chỉnh sửa bất cứ lúc nào.",
+  source_generate_story: "Tạo thiết lập câu chuyện bằng AI",
   source_manual_story: "Điền thủ công",
   source_first: "Tạo ngay tập 1",
   source_first_hint: "Dành cho phim ngắn, bản thảo một tập hoặc khi bạn muốn tự viết kịch bản từ đầu.",

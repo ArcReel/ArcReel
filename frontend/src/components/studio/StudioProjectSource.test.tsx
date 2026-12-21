@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { episodesApi } from "@/api/episodes";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -30,4 +30,44 @@ it("分集结束后仍可查找原文和追加导入，不能再次切分", asyn
   expect(screen.getByText("2 / 2")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "导入" }));
   expect(screen.getByRole("textbox", { name: "导入" })).toBeVisible();
+});
+
+function renderStory(imported = true) {
+  vi.spyOn(episodesApi, "getWholeSource").mockResolvedValue(null);
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: {
+    title: "故事", content_mode: "drama", style: "", characters: {}, episodes: [],
+    whole_source_files: imported ? [{ source_file: "source/book.txt", source_kind: "novel" }] : [],
+  } });
+  const context = { location: { project: "demo", view: "source" } } as StudioContextValue;
+  render(<StudioContext.Provider value={context}>
+    <ProjectSourceWorkspace>{(stage, inspector) => <>{stage}{inspector}</>}</ProjectSourceWorkspace>
+  </StudioContext.Provider>);
+}
+
+it("导入后可按需生成故事设定，失败时仍能手动填写", async () => {
+  const generate = vi.spyOn(episodesApi, "generateOverview").mockResolvedValue({ overview: null, overview_error: "请先配置文本模型" });
+  renderStory();
+  const ai = screen.getByRole("button", { name: "AI 生成故事设定" });
+  expect(ai).toHaveClass("bg-primary");
+  fireEvent.click(ai);
+  expect(ai).toBeDisabled();
+  expect(generate).toHaveBeenCalledWith("demo");
+  expect(await screen.findByText("请先配置文本模型")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "手动填写" }));
+  expect(screen.getByRole("button", { name: "保存" })).toBeVisible();
+  expect(screen.queryByText("请先配置文本模型")).not.toBeInTheDocument();
+});
+
+it("生成成功后刷新项目", async () => {
+  vi.spyOn(episodesApi, "generateOverview").mockResolvedValue({ overview: { synopsis: "新故事" }, updated_at: "now" });
+  const refresh = vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  renderStory();
+  fireEvent.click(screen.getByRole("button", { name: "AI 生成故事设定" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalledWith("demo", undefined));
+});
+
+it("首次导入前只提示自动分析并提供手动入口", async () => {
+  renderStory(false);
+  expect(await screen.findByRole("button", { name: "手动填写" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "AI 生成故事设定" })).not.toBeInTheDocument();
 });

@@ -151,6 +151,15 @@ async def cut_source(name: str, req: SplitRequest, _t: Translator):
         raise episode_source_http_error(exc, _t) from exc
 
 
+@router.post("/projects/{name}/overview/generate", dependencies=[Depends(require_project_migration_ok)])
+async def generate_overview(name: str, _t: Translator, names: DisplayNamesCatalog):
+    """按需补全空白故事设定，保留已保存的内容。"""
+    manager = get_project_manager()
+    if not await asyncio.to_thread(manager.project_exists, name):
+        raise NotFoundError("project_not_found", name=name)
+    return await initial_overview(manager, name, _t, names, include_updated_at=True)
+
+
 @router.patch("/projects/{name}/overview", dependencies=[Depends(require_project_migration_ok)])
 async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator):
     """手动编辑故事设定。在项目锁内按字段核对提交方读到的原值，任一字段已被别处改动就整体拒绝。"""

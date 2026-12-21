@@ -137,7 +137,9 @@ describe("SystemSettingsLayout", () => {
     ] });
     renderPage("/app/settings", "section=providers&cap=audio");
     const notice = await screen.findByRole("note", { name: "配置不完整" });
-    expect(await screen.findByText("多模型平台。首充最高赠25$")).toBeVisible();
+    const subtitle = await screen.findByText("多模型平台。首充最高赠25$");
+    expect(subtitle).toHaveAttribute("title", subtitle.textContent);
+    expect(subtitle).toHaveClass("truncate");
     expect(await screen.findByRole("link", { name: /官网/ })).toHaveAttribute("href", sponsor.url);
     expect(screen.queryByText("Google Gemini")).not.toBeInTheDocument();
     await user.click(within(notice).getByRole("link", { name: "未配置支持文本生成的供应商" }));
