@@ -337,6 +337,7 @@ class SessionLifecycle:
                 data_root=self._host.data_root,
                 user_id=user_id,
                 role="main",
+                agent_id=runtime_source.agent_id,
                 connection=connection,
                 api_binding=api_binding,
                 model=model,

@@ -16,6 +16,8 @@ class ProfileMetadata:
     name: str
     description: str
     user_invocable: bool = True
+    title: str | None = None
+    short_description: str | None = None
 
 
 def parse_profile_metadata(path: Path) -> ProfileMetadata:
@@ -53,8 +55,12 @@ def parse_skill_text(content: str) -> ProfileMetadata:
         raise FrontmatterError("description must be a non-empty string")
     if not isinstance(user_invocable, bool):
         raise FrontmatterError("user-invocable must be a boolean")
+    metadata = loaded.get("metadata")
+    fields = {**loaded, **metadata} if isinstance(metadata, dict) else loaded
     return ProfileMetadata(
         name=name.strip(),
         description=description.strip(),
         user_invocable=user_invocable,
+        title=fields.get("title") if isinstance(fields.get("title"), str) else None,
+        short_description=fields.get("short_description") if isinstance(fields.get("short_description"), str) else None,
     )

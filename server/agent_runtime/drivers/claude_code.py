@@ -503,7 +503,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             "--replay-user-messages",
             "--permission-prompt-tool",
             "stdio",
-            "--setting-sources=project",
+            "--setting-sources=project" if self._spec.role == "probe" else "--setting-sources=user,project",
         ]
 
         cli_perm = _CLAUDE_PERMISSION_MODE_MAP[self._effective_permission_mode]

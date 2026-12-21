@@ -7,9 +7,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from lib.agent.skill_files import own_hash
+from lib.agent.skill_manager import SkillManager
 from lib.project.project_manager import ProjectManager
 from lib.project.reference_index import FileRole, ReferenceIndex
-from server.agent_runtime.service import AssistantService
 from server.http.error_handlers import register_error_handlers
 from server.routers.agent import skills
 from server.services.project.project_archive import ProjectArchiveService
@@ -44,8 +44,7 @@ def test_local_adoption_and_modified_builtin_protection(instance):
     interpreter.symlink_to(edited)
     assert not next(row for row in client.get(BASE).json()["skills"] if row["name"] == "edit-video")["modified"]
     edited.write_text(edited.read_text() + "\nLocal edit")
-    service = AssistantService(pm.layout.root, data_root=pm.layout.root)
-    entries = {s["name"]: s for s in service.list_available_skills("demo")}
+    entries = {s["name"]: s for s in SkillManager(pm, "demo").list(effective_only=True)}
     assert entries["dialogue"]["scope"] == "project"
     assert entries["edit-video"]["modified"]
     body = {"action": "reset", "scope": "builtin", "name": "edit-video"}

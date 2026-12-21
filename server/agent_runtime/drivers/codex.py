@@ -1469,13 +1469,8 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         await self._run_close_once(_do_close)
 
 
-async def _run_codex_rpc_probe(
-    cli_path: str,
-    *,
-    env: dict[str, str],
-    deadline_seconds: float = _PROBE_TIMEOUT_S,
-) -> tuple[dict[str, Any], dict[str, Any], str | None]:
-    """Run a short-lived ``codex app-server`` handshake to read account and rate-limit windows."""
+@contextlib.asynccontextmanager
+async def _codex_probe_session(cli_path: str, env: dict[str, str], deadline_seconds: float):
     proc = await spawn_cli(
         cli_path,
         "app-server",
@@ -1483,7 +1478,7 @@ async def _run_codex_rpc_probe(
         stdin=asyncio.subprocess.PIPE,
         engine="codex",
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
         env=env,
         limit=_CLI_STDOUT_BUFFER_LIMIT,
     )
@@ -1525,17 +1520,41 @@ async def _run_codex_rpc_probe(
             )
             init_res = await wait_id(1)
             await send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
-            await send({"jsonrpc": "2.0", "id": 2, "method": "account/read", "params": {"refreshToken": False}})
-            acct_res = await wait_id(2)
-            limits_res: dict[str, Any] = {}
-            if isinstance(acct_res.get("account"), Mapping):
-                await send({"jsonrpc": "2.0", "id": 3, "method": "account/rateLimits/read"})
-                limits_res = await wait_id(3)
-            codex_home = str(init_res.get("codexHome") or "") or None
-            return acct_res, limits_res, codex_home
+            yield send, wait_id, init_res
     finally:
         close_subprocess_stdin(proc)
         await _terminate_process(proc)
+
+
+async def list_codex_skills(cli_path: str, env: dict[str, str], project: Path, fresh: bool) -> dict[str, Any]:
+    async with _codex_probe_session(cli_path, env, 4) as (send, wait_id, _):
+        await send(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "skills/list",
+                "params": {"cwds": [str(project)], "forceReload": fresh},
+            }
+        )
+        return await wait_id(2)
+
+
+async def _run_codex_rpc_probe(
+    cli_path: str,
+    *,
+    env: dict[str, str],
+    deadline_seconds: float = _PROBE_TIMEOUT_S,
+) -> tuple[dict[str, Any], dict[str, Any], str | None]:
+    """Run a short-lived ``codex app-server`` handshake to read account and rate-limit windows."""
+    async with _codex_probe_session(cli_path, env, deadline_seconds) as (send, wait_id, init_res):
+        await send({"jsonrpc": "2.0", "id": 2, "method": "account/read", "params": {"refreshToken": False}})
+        acct_res = await wait_id(2)
+        limits_res: dict[str, Any] = {}
+        if isinstance(acct_res.get("account"), Mapping):
+            await send({"jsonrpc": "2.0", "id": 3, "method": "account/rateLimits/read"})
+            limits_res = await wait_id(3)
+        codex_home = str(init_res.get("codexHome") or "") or None
+        return acct_res, limits_res, codex_home
 
 
 class CodexDriver:
