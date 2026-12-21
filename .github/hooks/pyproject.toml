@@ -1,0 +1,8 @@
+[project]
+name = "arcreel-hooks"
+version = "0.0.0"
+requires-python = ">=3.14"
+dependencies = [
+    "pre-commit==4.7.0",
+    "virtualenv>=21.14.9",
+]

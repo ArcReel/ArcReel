@@ -31,8 +31,11 @@ cd ArcReel-links
 uv sync
 cd frontend && pnpm install && cd ..
 
-# 一次性安装 pre-commit 钩子（ruff / eslint / actionlint / zizmor）
-uv run pre-commit install
+# 安装 pre-commit 钩子（ruff / eslint / actionlint / zizmor）。原先从根项目虚拟环境安装的也需重装。
+uv run --project .github/hooks --locked pre-commit install
+
+# 仅当之前单独安装过 pre-push（basedpyright）时，取消下一行的注释并执行，更新钩子使用的 Python 路径。
+# uv run --project .github/hooks --locked pre-commit install --hook-type pre-push
 
 # 初始化数据库
 uv run alembic upgrade head

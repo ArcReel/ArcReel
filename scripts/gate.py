@@ -82,8 +82,8 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
         Step((*UV, "python", "-m", "pytest"), ROOT / "packages" / "arcreel-catalog-core"),
     ),
     "workflows": (
-        Step((*UV, "pre-commit", "run", "--all-files", "actionlint")),
-        Step((*UV, "pre-commit", "run", "--all-files", "zizmor")),
+        Step((*UV, "--project", ".github/hooks", "--locked", "pre-commit", "run", "--all-files", "actionlint")),
+        Step((*UV, "--project", ".github/hooks", "--locked", "pre-commit", "run", "--all-files", "zizmor")),
     ),
     "frontend": (Step(("pnpm", "check:static"), FRONT), FRONTEND_SUITE),
     "desktop": (Step(("pnpm", "typecheck"), ROOT / "desktop"), Step(("pnpm", "test"), ROOT / "desktop")),

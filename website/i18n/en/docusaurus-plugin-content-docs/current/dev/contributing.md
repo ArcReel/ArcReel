@@ -38,8 +38,13 @@ cd ArcReel-links
 uv sync
 cd frontend && pnpm install && cd ..
 
-# Install the pre-commit hooks once (ruff / eslint / actionlint / zizmor)
-uv run pre-commit install
+# Install the pre-commit hooks (ruff / eslint / actionlint / zizmor).
+# Run this again if you installed them from the root virtual environment.
+uv run --project .github/hooks --locked pre-commit install
+
+# Only if you previously installed pre-push (basedpyright) separately,
+# uncomment and run the next line to update the hook's Python path.
+# uv run --project .github/hooks --locked pre-commit install --hook-type pre-push
 
 # Initialize the database
 uv run alembic upgrade head

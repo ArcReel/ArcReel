@@ -63,6 +63,7 @@ coverage.xml
 .testmondata*
 
 **/*.lock
+!.github/hooks/uv.lock
 
 claude_data/
 

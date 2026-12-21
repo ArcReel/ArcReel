@@ -2,7 +2,7 @@ version: 2
 updates:
   # 应用依赖按锁文件批量升级。常规 PR 上限为 0，安全更新仍按目录分组。
   - package-ecosystem: "uv"
-    directory: "/"
+    directories: ["/", "/.github/hooks"]
     schedule:
       interval: "weekly"
       day: "monday"
