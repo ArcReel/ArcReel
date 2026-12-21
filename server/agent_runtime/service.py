@@ -31,6 +31,7 @@ from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_queue import get_generation_queue
 from lib.i18n import DEFAULT_LOCALE, _
 from lib.infra.data_root_layout import DataRootLayout
+from lib.project.focus import AssetTarget, EpisodeTarget, ShotTarget
 from lib.project.project_manager import ProjectManager, find_episode
 from server.agent_runtime.driver import (
     ApprovalResolution,
@@ -64,6 +65,7 @@ from server.agent_runtime.session_manager import (
     SessionBusyError,
     SessionManager,
 )
+from server.agent_runtime.session_models import extract_title_from_content
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.wakeup_delivery import (
     WakeupBlockedError,
@@ -382,6 +384,11 @@ class AssistantService:
                         "connection_missing": missing,
                         "account_changed": account_changed,
                         "capabilities": capabilities,
+                        "reasoning_effort": (
+                            getattr(resident.handle, "active_reasoning_effort", resident.reasoning_effort)
+                            if resident
+                            else meta.reasoning_effort
+                        ),
                         "permission_mode": resident.permission_mode if resident else mode,
                         "permission_fallback_reason": resident.permissions.fallback_reason
                         if resident
@@ -513,10 +520,21 @@ class AssistantService:
         self,
         content: str,
         images: list[ImageAttachment] | None = None,
+        references: list[EpisodeTarget | ShotTarget | AssetTarget] | None = None,
     ) -> str | list[dict[str, Any]]:
         text = content.strip()
         if not text and not images:
             raise ValueError("消息内容不能为空")
+        if references:
+            mentions = []
+            for ref in references:
+                if isinstance(ref, AssetTarget):
+                    mentions.append(f"@{ref.asset_type}/{ref.asset_id}")
+                elif isinstance(ref, ShotTarget):
+                    mentions.append(f"@episode/{ref.episode_id}/shot/{ref.shot_id}")
+                else:
+                    mentions.append(f"@episode/{ref.episode_id}")
+            text = "\n".join([text, *mentions]).strip()
         if not images:
             return text
         blocks: list[dict[str, Any]] = [self._image_block(img) for img in images]
@@ -538,6 +556,7 @@ class AssistantService:
         locale: str = DEFAULT_LOCALE,
         client_key: str | None = None,
         episode_id: int | None = None,
+        references: list[EpisodeTarget | ShotTarget | AssetTarget] | None = None,
         agent_id_provided: bool = False,
         agent_id: int | None = None,
         model_provided: bool = False,
@@ -565,10 +584,11 @@ class AssistantService:
                     if existing_accepted is not None:
                         return self._accepted_response(session_id, existing_accepted)
                 meta = await self._ensure_session_config_initialized(meta)
-                prompt = self._prepare_content(content, images)
+                prompt = self._prepare_content(content, images, references)
                 accepted = await self.session_manager.send_message(
                     session_id,
                     prompt,
+                    title=extract_title_from_content(content),
                     meta=meta,
                     locale=locale,
                     user_entry=self._build_user_log_entry(prompt),
@@ -579,6 +599,7 @@ class AssistantService:
 
         new_session_kwargs: dict[str, Any] = {
             "episode_id": episode_id,
+            "references": references,
             "agent_id_provided": agent_id_provided,
             "agent_id": agent_id,
             "model_provided": model_provided,
@@ -699,6 +720,7 @@ class AssistantService:
         client_key: str | None,
         *,
         episode_id: int | None = None,
+        references: list[EpisodeTarget | ShotTarget | AssetTarget] | None = None,
         agent_id_provided: bool = False,
         agent_id: int | None = None,
         model_provided: bool = False,
@@ -708,7 +730,7 @@ class AssistantService:
         permission_mode_provided: bool = False,
         permission_mode: str | None = None,
     ) -> dict[str, Any]:
-        prompt = self._prepare_content(content, images)
+        prompt = self._prepare_content(content, images, references)
         config = await self._resolve_new_session_config(
             agent_id_provided=agent_id_provided,
             agent_id=agent_id,
@@ -723,6 +745,7 @@ class AssistantService:
             project_name,
             prompt,
             locale=locale,
+            title=extract_title_from_content(content),
             user_entry=self._build_user_log_entry(prompt),
             episode_id=episode_id,
             client_key=client_key,
@@ -1200,6 +1223,7 @@ class AssistantService:
             meta = await self._ensure_session_config_initialized(meta)
             factory = self._db_session_factory()
             assert factory is not None
+            resident = self.session_manager.sessions.get(session_id)
             async with factory() as db:
                 resolved = await resolve_switch_target(
                     db,
@@ -1213,10 +1237,15 @@ class AssistantService:
                         engine_kind=meta.engine_kind,
                         state_namespace=meta.state_namespace,
                         model=meta.model,
-                        reasoning_effort=meta.reasoning_effort,
+                        reasoning_effort=(
+                            getattr(resident.handle, "active_reasoning_effort", resident.reasoning_effort)
+                            if resident
+                            else meta.reasoning_effort
+                        ),
                         permission_mode=meta.permission_mode,
                     ),
                     current_engine_kind=meta.engine_kind,
+                    native_efforts=resident.handle.capabilities.native_reasoning_efforts if resident else None,
                     enabled_drivers=self.session_manager.drivers.engine_kinds,
                     agent_id_provided=agent_id_provided,
                     agent_id=agent_id,
@@ -1305,6 +1334,11 @@ class AssistantService:
                     "account_changed": self._account_changed(updated, resolved.connection),
                     "status": resident.status if resident is not None else updated.status,
                     "capabilities": resident.handle.capabilities if resident else driver.capabilities,
+                    "reasoning_effort": (
+                        getattr(resident.handle, "active_reasoning_effort", resident.reasoning_effort)
+                        if resident
+                        else updated.reasoning_effort
+                    ),
                     "permission_mode": resident.permission_mode if resident else updated.permission_mode,
                     "permission_fallback_reason": resident.permissions.fallback_reason
                     if resident

@@ -1,5 +1,8 @@
+import { cn } from "cn";
+import { MEDIA_COLOR } from "./providerModelDisplay";
+import { ProviderDetailSkeleton } from "../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { API } from "@/api";
@@ -89,6 +92,7 @@ function ProviderDetailHeader({ providerId, detail }: { providerId: string; deta
   const { t } = useTranslation("dashboard");
   const mediaTypes = [...(detail.media_types ?? [])].sort((a, b) => mediaTypeRank(a) - mediaTypeRank(b));
   const policyNotice = PROVIDER_POLICY_NOTICES[providerId];
+  const description = detail.sponsor?.tagline || detail.description;
   return (
     <div className="flex items-start gap-3">
       <div className="surface-well grid size-12 shrink-0 place-items-center rounded-xl">
@@ -100,21 +104,20 @@ function ProviderDetailHeader({ providerId, detail }: { providerId: string; deta
           <Badge variant={detail.status === "ready" ? "secondary" : "outline"}>
             {t(STATUS_LABEL_KEY[detail.status])}
           </Badge>
+          <span className="ml-auto flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            {mediaTypes.map((kind) => (
+              <span key={kind} className="inline-flex items-center gap-1.5">
+                <span aria-hidden className={cn("size-1.5 rounded-full", MEDIA_COLOR[kind as keyof typeof MEDIA_COLOR])} />
+                {MEDIA_TYPE_LABEL_KEY[kind] ? t(MEDIA_TYPE_LABEL_KEY[kind]) : kind}
+              </span>
+            ))}
+          </span>
         </div>
-        {detail.description && (
-          <p className="truncate text-sm text-muted-foreground" title={detail.description}>{detail.description}</p>
+        {description && (
+          <p className="truncate text-sm text-muted-foreground" title={description}>{description}</p>
         )}
         {detail.sponsor?.benefit && <p className="text-sm text-subtle-foreground">{detail.sponsor.benefit}</p>}
         {policyNotice && <ProviderPolicyNotice notice={policyNotice} className="text-xs text-muted-foreground" />}
-        {mediaTypes.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {mediaTypes.map((kind) => (
-              <Badge key={kind} variant="outline">
-                {MEDIA_TYPE_LABEL_KEY[kind] ? t(MEDIA_TYPE_LABEL_KEY[kind]) : kind}
-              </Badge>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );
@@ -140,6 +143,29 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
   const [subscription, setSubscription] = useState<boolean>();
   const [connectionVersion, setConnectionVersion] = useState(0);
   const multiplierInputId = useId();
+
+  // Children need the config to render, but their first reads can start immediately.
+  const credentials = useRef<ReturnType<typeof API.listCredentials> | null>(null);
+  const models = useRef<ReturnType<typeof API.listProviderModels> | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    credentials.current = API.listCredentials(providerId, options);
+    models.current = API.listProviderModels(providerId, options);
+    // A child may never mount if config loading fails. The original promises still reject for consumers.
+    void Promise.allSettled([credentials.current, models.current]);
+    return () => controller.abort();
+  }, [providerId, reloadKey]);
+  const takeCredentials = useCallback(() => {
+    const pending = credentials.current;
+    credentials.current = null;
+    return pending;
+  }, []);
+  const takeModels = useCallback(() => {
+    const pending = models.current;
+    models.current = null;
+    return pending;
+  }, []);
 
   const applyDetail = useCallback((next: ProviderConfigDetail) => {
     detailRef.current = next;
@@ -266,10 +292,7 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
   if (!detail || !multiplier) {
     return (
       <DetailPane>
-        <p className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-          {t("common:loading")}
-        </p>
+        <ProviderDetailSkeleton />
       </DetailPane>
     );
   }
@@ -283,6 +306,7 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 pt-3 pb-6 sm:px-6 xl:px-8">
         <ProviderDetailHeader providerId={providerId} detail={detail} />
         <CredentialList
+          takeInitial={takeCredentials}
           getKeyUrl={detail.sponsor?.url}
           providerId={providerId}
           supportsBaseUrl={detail.supports_base_url}
@@ -296,6 +320,7 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
         />
 
         <ProviderModelList
+          takeInitial={takeModels}
           providerId={providerId}
           providerName={detail.display_name}
           connectionVersion={connectionVersion}

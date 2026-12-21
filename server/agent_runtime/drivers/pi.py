@@ -12,8 +12,9 @@ from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
-from arcreel_catalog_core import ReasoningEffort
+from arcreel_catalog_core import ReasoningEffort, TextFacts
 from lib.agent.cli_lifecycle import (
     CliPathInvalidError,
     get_engine_cli_spec,
@@ -26,6 +27,7 @@ from lib.agent.permissions import (
 )
 from lib.agent.pricing import UpstreamApiBinding
 from lib.agent.protocols import validate_state_namespace
+from lib.catalog import query as catalog
 from lib.infra.async_thread import run_sync_transaction
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
 from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
@@ -136,12 +138,16 @@ def pi_api_type_for_protocol(protocol: str | None) -> str:
 def _normalize_pi_base_url(raw: str, protocol: str | None) -> str:
     cleaned = raw.strip().rstrip("/")
     proto = (protocol or "openai_chat").strip().lower()
+    if proto == "gemini" and not cleaned.endswith(("/v1", "/v1beta", "/v1alpha", "/v1beta1")):
+        return f"{cleaned}/v1beta"
     if proto == "openai_chat" and cleaned.endswith("/chat/completions"):
         cleaned = cleaned[: -len("/chat/completions")].rstrip("/")
     elif proto == "openai_responses" and cleaned.endswith("/responses"):
         cleaned = cleaned[: -len("/responses")].rstrip("/")
     elif proto == "anthropic" and cleaned.endswith("/v1/messages"):
         cleaned = cleaned[: -len("/v1/messages")].rstrip("/")
+    elif proto in {"openai_chat", "openai_responses"} and not urlsplit(cleaned).path:
+        return f"{cleaned}/v1"
     return cleaned
 
 
@@ -162,27 +168,35 @@ def build_pi_models_config(
     base_url: str,
     model_ids: list[str],
     explicit_key_ref: bool,
+    provider_id: str | None = None,
+    entry_binding: str | None = None,
 ) -> dict[str, Any]:
     """Build Pi ``models.json`` referencing ``ARCREEL_PI_API_KEY`` by env var name (zero plaintext key)."""
     api_type = pi_api_type_for_protocol(protocol)
     normalized_url = _normalize_pi_base_url(base_url, protocol)
     unique_models = list(dict.fromkeys(m.strip() for m in model_ids if m and m.strip())) or ["default"]
+    models = []
+    for model_id in unique_models:
+        entry = catalog.provider_model_entry(provider_id, model_id, "text") if provider_id else None
+        if entry is None:
+            entry = catalog.find_entry(model_id, media_type="text", binding=catalog.binding_key(entry_binding, "text"))
+        facts = entry.facts if entry and isinstance(entry.facts, TextFacts) else None
+        models.append(
+            {
+                "id": model_id,
+                "name": model_id,
+                "reasoning": facts is None or facts.reasoning_efforts != (),
+                "input": ["text", "image"],
+                "contextWindow": entry.context_length if entry and entry.context_length else 128000,
+                "maxTokens": facts.max_output_tokens if facts and facts.max_output_tokens else 16384,
+                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            }
+        )
     provider_cfg: dict[str, Any] = {
         "baseUrl": normalized_url,
         "api": api_type,
         "apiKey": f"${_PI_API_KEY_ENV_VAR}" if explicit_key_ref else _PI_API_KEY_ENV_VAR,
-        "models": [
-            {
-                "id": model_id,
-                "name": model_id,
-                "reasoning": True,
-                "input": ["text", "image"],
-                "contextWindow": 128000,
-                "maxTokens": 16384,
-                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-            }
-            for model_id in unique_models
-        ],
+        "models": models,
     }
     if api_type == "openai-completions":
         provider_cfg["authHeader"] = True
@@ -378,7 +392,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._current_model: str | None = spec.model.strip() if spec.model and spec.model.strip() else None
-        self._current_effort: ReasoningEffort | None = spec.reasoning_effort
+        self._active_reasoning_effort: ReasoningEffort | None = spec.reasoning_effort
         self._is_streaming = False
         self._current_stream_msg_id: str | None = None
         self._last_stop_reason: str | None = None
@@ -435,9 +449,11 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             model_ids = [m for m in (self._current_model,) if m and m.strip()]
             models_cfg = build_pi_models_config(
                 protocol=api_binding.wire_protocol,
+                provider_id=api_binding.provider_id,
                 explicit_key_ref=self._explicit_key_ref,
                 base_url=api_binding.base_url,
                 model_ids=model_ids,
+                entry_binding=self._spec.pricing.entry_binding,
             )
             models_path = agent_dir / "models.json"
             models_path.write_text(json.dumps(models_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -523,10 +539,6 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         if effective_model:
             cli_args.extend(["--model", effective_model])
 
-        thinking = _pi_thinking_level(self._spec.reasoning_effort)
-        if thinking:
-            cli_args.extend(["--thinking", thinking])
-
         if self._spec.append_system_prompt:
             cli_args.extend(["--append-system-prompt", self._spec.append_system_prompt])
 
@@ -591,6 +603,14 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         if self._spec.fork_from_thread_id and self._spec.fork_anchor_uuid:
             await self._rpc_command({"type": "fork", "entryId": self._spec.fork_anchor_uuid})
 
+        if self._spec.reasoning_effort:
+            try:
+                await self.set_reasoning_effort(self._spec.reasoning_effort)
+            except EngineConnectionError:
+                self._active_reasoning_effort = None
+                logger.info(
+                    "Pi rejected initial thinking level %s, keeping the active level", self._spec.reasoning_effort
+                )
         state_resp = await self._rpc_command({"type": "get_state"})
         data = state_resp.get("data")
         if isinstance(data, Mapping):
@@ -990,9 +1010,11 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         if api_binding is not None and self._agent_dir:
             models_cfg = build_pi_models_config(
                 protocol=api_binding.wire_protocol,
+                provider_id=api_binding.provider_id,
                 explicit_key_ref=self._explicit_key_ref,
                 base_url=api_binding.base_url,
                 model_ids=[cleaned],
+                entry_binding=self._spec.pricing.entry_binding,
             )
             models_path = self._agent_dir / "models.json"
             await run_sync_transaction(
@@ -1011,7 +1033,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
     async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None:
         level = _pi_thinking_level(effort) or "off"
         await self._rpc_command({"type": "set_thinking_level", "level": level})
-        self._current_effort = effort
+        self._active_reasoning_effort = effort
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = resolve_effective_permission_mode(

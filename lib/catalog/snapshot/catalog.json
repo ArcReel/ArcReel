@@ -3091,7 +3091,14 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -3165,7 +3172,14 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -3239,7 +3253,14 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -3312,7 +3333,8 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 64000
+        "max_output_tokens": 64000,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -3390,7 +3412,14 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -3516,7 +3545,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 64000
+        "max_output_tokens": 64000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -3589,7 +3623,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -3667,7 +3707,14 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -3745,7 +3792,14 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -3822,7 +3876,14 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -3899,7 +3960,14 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -3973,7 +4041,8 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 64000
+        "max_output_tokens": 64000,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -4050,7 +4119,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -4127,7 +4202,14 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -4205,7 +4287,14 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -6738,7 +6827,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -6974,7 +7068,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7144,7 +7243,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7238,7 +7342,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7316,7 +7425,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7397,7 +7511,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7458,7 +7577,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7506,7 +7630,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7569,7 +7698,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7630,7 +7764,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7757,7 +7896,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7818,7 +7962,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7879,7 +8028,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -7940,7 +8095,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 65536
+        "max_output_tokens": 65536,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -11283,7 +11444,8 @@
       "facts": {
         "image_input": false,
         "structured_output": false,
-        "max_output_tokens": 4096
+        "max_output_tokens": 4096,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -11334,7 +11496,8 @@
       "facts": {
         "image_input": false,
         "structured_output": false,
-        "max_output_tokens": 8192
+        "max_output_tokens": 8192,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -11385,7 +11548,8 @@
       "facts": {
         "image_input": true,
         "structured_output": false,
-        "max_output_tokens": 4096
+        "max_output_tokens": 4096,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -11438,7 +11602,8 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 32768
+        "max_output_tokens": 32768,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -11488,7 +11653,8 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 32768
+        "max_output_tokens": 32768,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -11539,7 +11705,8 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 32768
+        "max_output_tokens": 32768,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -11594,7 +11761,8 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 16384
+        "max_output_tokens": 16384,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -11645,7 +11813,8 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 4096
+        "max_output_tokens": 4096,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -11698,7 +11867,8 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 16384
+        "max_output_tokens": 16384,
+        "reasoning_efforts": []
       },
       "price": {
         "currency": "USD",
@@ -11752,7 +11922,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -11807,7 +11982,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -11861,7 +12041,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -11911,7 +12096,10 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 272000
+        "max_output_tokens": 272000,
+        "reasoning_efforts": [
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -11966,7 +12154,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -12020,7 +12213,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -12071,7 +12270,12 @@
       "facts": {
         "image_input": true,
         "structured_output": false,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -12126,7 +12330,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -12219,7 +12429,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -12383,7 +12599,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -12494,7 +12716,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -12585,7 +12813,12 @@
       "facts": {
         "image_input": true,
         "structured_output": false,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -12670,7 +12903,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -12832,7 +13071,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -12949,7 +13193,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -13056,7 +13306,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -13162,7 +13418,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -13269,7 +13531,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -13374,7 +13642,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -13472,7 +13746,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -13557,7 +13837,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -13662,7 +13948,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -13768,7 +14060,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -13866,7 +14164,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -13951,7 +14255,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -14056,7 +14366,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -14154,7 +14470,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -14259,7 +14581,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -14357,7 +14685,13 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 128000
+        "max_output_tokens": 128000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -15100,7 +15434,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 100000
+        "max_output_tokens": 100000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -15151,7 +15490,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 100000
+        "max_output_tokens": 100000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -15204,7 +15548,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 100000
+        "max_output_tokens": 100000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -15255,7 +15604,12 @@
       "facts": {
         "image_input": false,
         "structured_output": true,
-        "max_output_tokens": 100000
+        "max_output_tokens": 100000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -15305,7 +15659,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 100000
+        "max_output_tokens": 100000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",
@@ -15356,7 +15715,12 @@
       "facts": {
         "image_input": true,
         "structured_output": true,
-        "max_output_tokens": 100000
+        "max_output_tokens": 100000,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "price": {
         "currency": "USD",

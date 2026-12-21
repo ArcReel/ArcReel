@@ -62,7 +62,7 @@ export function AgentDock({ agent, approvalId, onLocate, follow, composer, draft
             supportsInterrupt={config?.capabilities?.supports_interrupt !== false}
             supportsSteer={config?.capabilities?.supports_steer}
             placeholder={placeholder}
-            onSend={(text, images, episode) => { follow?.(); return agent.sendMessage(text, images, draftKey, episode); }}
+            onSend={(text, images) => { follow?.(); return agent.sendMessage(text, images, draftKey); }}
             onFeedback={(id, text) => { follow?.(); voidCall(agent.respondApproval(id, "deny_with_feedback", text)); }}
             onInterrupt={() => voidCall(agent.interrupt())}
             onQueueAction={agent.updateQueuedMessage}

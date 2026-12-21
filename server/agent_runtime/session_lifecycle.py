@@ -18,6 +18,7 @@ from lib.agent.session_config import (
     CrossEngineSwitchUnsupportedError,
     MissingAgentError,
     ResolvedRuntimeSource,
+    evaluate_agent_model_capability,
     resolve_session_runtime_source,
 )
 from lib.config.repository import SystemSettingRepository
@@ -302,6 +303,10 @@ class SessionLifecycle:
 
         project_cwd = self._host._project_cwd(project_name)
         pricing = runtime_source.pricing
+        if reasoning_effort is None:
+            reasoning_effort = evaluate_agent_model_capability(
+                provider_id=pricing.provider_id, model=model, entry_binding=pricing.entry_binding
+            ).default_effort
         billing_mode = runtime_source.billing_mode
         env_overrides = build_process_env_overrides(api_binding=api_binding, model=model, role="main")
 
@@ -404,6 +409,7 @@ class SessionLifecycle:
             managed_holder.append(managed)
 
             await handle.start()
+            managed.reasoning_effort = getattr(handle, "active_reasoning_effort", managed.reasoning_effort)
             permissions.activate(permission_mode, handle.capabilities)
             if permissions.fallback_reason:
                 managed.session_allowed_rules.clear()
@@ -608,10 +614,12 @@ class SessionLifecycle:
                 )
                 if not updated:
                     raise FileNotFoundError(session_id)
+            effort_changed = managed.reasoning_effort != meta.reasoning_effort
             if (
                 managed.permissions.fallback_reason
                 or managed.handle.capabilities != driver.capabilities
                 or account_changed
+                or effort_changed
             ):
                 rev = self._host.config_revision(session_id) + 1
                 self._host._config_revisions[session_id] = rev
@@ -622,6 +630,7 @@ class SessionLifecycle:
                         "config_epoch": self._host.config_epoch,
                         "config_revision": rev,
                         **meta.config_payload(),
+                        "reasoning_effort": managed.reasoning_effort,
                         "engine_kind": managed.engine_kind,
                         "permission_mode": managed.permission_mode,
                         "permission_fallback_reason": managed.permissions.fallback_reason,

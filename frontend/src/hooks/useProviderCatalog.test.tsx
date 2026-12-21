@@ -39,6 +39,18 @@ afterEach(() => {
 });
 
 describe("useProviderCatalog", () => {
+  it("shares concurrent reads without letting an unmounted consumer cancel its peer", async () => {
+    const response = createDeferred<{ providers: ProviderInfo[] }>();
+    const list = vi.spyOn(API, "getProviders").mockReturnValue(response.promise);
+    vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+    const first = renderHook(() => useProviderCatalog("zh"));
+    const second = renderHook(() => useProviderCatalog("zh"));
+    first.unmount();
+    await act(async () => response.resolve({ providers: [preset("shared")] }));
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(second.result.current.providers).toEqual([preset("shared")]);
+  });
+
   it("resolves refresh with the latest custom providers", async () => {
     vi.spyOn(API, "getProviders").mockResolvedValue({ providers: [preset("a")] });
     let saved = false;

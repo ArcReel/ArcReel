@@ -1,3 +1,4 @@
+import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
@@ -319,10 +320,7 @@ export function MarketInstallDialog({
               </p>
             )}
             {!preview && !error && (
-              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" aria-hidden />
-                {t("common:loading")}
-              </p>
+              <FileRowsSkeleton />
             )}
             {preview && (
               <>

@@ -39,7 +39,7 @@ function rowKey(item: PendingItem) {
   return JSON.stringify([item.target, item.reason, item.action]);
 }
 
-function CanvasItems({ items, scriptOnly }: { items: PendingItem[]; scriptOnly: boolean }) {
+function CanvasItems({ items, scriptOnly, fallback }: { items: PendingItem[]; scriptOnly: boolean; fallback?: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const key = `pending.gaps:${location.episode}`;
@@ -51,7 +51,7 @@ function CanvasItems({ items, scriptOnly }: { items: PendingItem[]; scriptOnly: 
   const hasShots = gaps.some((item) => item.shot_number);
   const filter = typeof value === "string" && hasShots ? value : "";
   const scroll = useStudioScrollMemory<HTMLDivElement>(key);
-  if (!gaps.length) return null;
+  if (!gaps.length) return fallback;
   const visible = gaps.filter((item) => !filter || item.shot_number?.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
     <div className="flex min-h-0 flex-col gap-2" data-testid="studio-failure-canvas">
@@ -96,11 +96,11 @@ export function StudioPendingProvider({ children }: { children: ReactNode }) {
   return <PendingContext.Provider value={{ items, retry: () => retry(attempt + 1) }}>{children}</PendingContext.Provider>;
 }
 
-function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
+function PendingList(props: { close: () => void } | { scriptOnly: boolean; fallback?: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const { items, retry } = useContext(PendingContext);
 
-  if (!items) return "close" in props ? <p role="status">{t("common:loading")}</p> : null;
+  if (!items) return "close" in props ? <p role="status">{t("common:loading")}</p> : props.fallback;
   if ("error" in items) return (
     <StudioErrorBanner
       error={items.error}
@@ -108,7 +108,7 @@ function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
       action={{ label: t("common:retry"), onClick: retry }}
     />
   );
-  if ("scriptOnly" in props) return <CanvasItems items={items} scriptOnly={props.scriptOnly} />;
+  if ("scriptOnly" in props) return <CanvasItems items={items} {...props} />;
   const { close } = props;
   if (!items.length) return <p className="text-muted-foreground">{t("pending_empty")}</p>;
   return (["assets", ...STUDIO_STAGES] as const).map((stage) => {
@@ -122,9 +122,9 @@ function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
   });
 }
 
-export function StudioFailureCanvas({ scriptOnly = false }: { scriptOnly?: boolean }) {
+export function StudioFailureCanvas({ scriptOnly = false, fallback }: { scriptOnly?: boolean; fallback?: ReactNode }) {
   const { location } = useStudio();
-  return <PendingList key={JSON.stringify([location.project, location.episode])} scriptOnly={scriptOnly} />;
+  return <PendingList key={JSON.stringify([location.project, location.episode])} scriptOnly={scriptOnly} fallback={fallback} />;
 }
 
 export function StudioNextStep() {

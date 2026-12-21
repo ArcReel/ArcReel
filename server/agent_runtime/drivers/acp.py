@@ -224,25 +224,27 @@ def _parse_acp_config_options(
     return supports_model, model_config_id, reasoning_config_id, reasoning_values, tuple(parsed)
 
 
-def _resolve_acp_reasoning_value(effort: str | None, available_values: Sequence[str]) -> str | None:
-    if not effort or not effort.strip():
+_ACP_EFFORT_NAMES: dict[ReasoningEffort, tuple[str, ...]] = {
+    "off": ("off", "none", "disabled", "0"),
+    "low": ("low", "minimal", "min"),
+    "medium": ("medium", "med", "normal"),
+    "high": ("high",),
+    "xhigh": ("xhigh", "extra_high", "very_high"),
+    "max": ("max",),
+}
+
+
+def _native_efforts(values: Sequence[str]) -> dict[ReasoningEffort, str] | None:
+    if not values:
         return None
-    cleaned = effort.strip().lower()
-    if not available_values:
-        return cleaned
-    by_lower = {val.lower(): val for val in available_values}
-    synonyms: dict[str, tuple[str, ...]] = {
-        "off": ("off", "none", "disabled", "0"),
-        "low": ("low", "minimal", "min"),
-        "medium": ("medium", "med", "default", "normal"),
-        "high": ("high",),
-        "xhigh": ("xhigh", "max", "extra_high", "very_high", "high"),
-        "max": ("max", "xhigh", "high"),
-    }
-    for candidate in synonyms.get(cleaned, (cleaned,)):
-        if candidate in by_lower:
-            return by_lower[candidate]
-    return None
+    by_name = {value.lower(): value for value in values}
+    levels = {}
+    for effort, names in _ACP_EFFORT_NAMES.items():
+        for name in names:
+            if name in by_name:
+                levels[effort] = by_name[name]
+                break
+    return levels
 
 
 def _antigravity_state_args(state_dir: str | None) -> list[str]:
@@ -396,6 +398,7 @@ def negotiate_acp_capabilities(
         supports_approvals=enforces_approval_required,
         supports_hot_model_switch=supports_set_model,
         supports_hot_effort_switch=bool(reasoning_config_id),
+        native_reasoning_efforts=_native_efforts(reasoning_option_values),
         supports_context_usage=True,
         usage_reporting="per_turn",
         supports_account_limits=False,
@@ -996,9 +999,17 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             with contextlib.suppress(_AcpJsonRpcError):
                 await self.set_model(self._spec.model.strip())
 
-        if self.can_hot_switch_reasoning_effort(self._spec.reasoning_effort):
-            with contextlib.suppress(_AcpJsonRpcError):
-                await self.set_reasoning_effort(self._spec.reasoning_effort)
+        effort = self._spec.reasoning_effort
+        levels = self.capabilities.native_reasoning_efforts
+        if levels and effort not in levels:
+            effort = "medium" if "medium" in levels else next(iter(levels))
+        if self.can_hot_switch_reasoning_effort(effort):
+            try:
+                await self.set_reasoning_effort(effort)
+            except _AcpJsonRpcError:
+                self._active_reasoning_effort = None
+        elif levels is not None:
+            self._active_reasoning_effort = None
 
     async def _send_rpc(
         self,
@@ -1507,6 +1518,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             update={
                 "supports_hot_model_switch": self._features.supports_set_model,
                 "supports_hot_effort_switch": bool(self._features.reasoning_config_id),
+                "native_reasoning_efforts": _native_efforts(reasoning_vals),
             }
         )
 
@@ -1540,13 +1552,15 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
     def can_hot_switch_reasoning_effort(self, effort: ReasoningEffort | None) -> bool:
         if not self._engine_thread_id or not self._features.reasoning_config_id or effort is None:
             return False
-        return _resolve_acp_reasoning_value(effort, self._features.reasoning_option_values) is not None
+        levels = self.capabilities.native_reasoning_efforts
+        return levels is None or effort in levels
 
     async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None:
         config_id = self._features.reasoning_config_id
         if not self._engine_thread_id or not config_id or effort is None:
             raise CapabilityUnsupportedError("hot_effort_switch", engine_kind="acp")
-        target_value = _resolve_acp_reasoning_value(effort, self._features.reasoning_option_values)
+        levels = self.capabilities.native_reasoning_efforts
+        target_value = levels.get(effort) if levels is not None else effort
         if not target_value:
             raise CapabilityUnsupportedError("hot_effort_switch", engine_kind="acp")
         resp = await self._send_rpc(

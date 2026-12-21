@@ -37,6 +37,7 @@ MESSAGES = {
     "project_not_found": "Dự án '{name}' không tồn tại hoặc chưa được khởi tạo",
     "resource_not_found": "Tài nguyên được yêu cầu không tồn tại",
     "overview_ai_response_invalid": "Không thể phân tích phản hồi của AI thành tổng quan dự án, vui lòng thử lại hoặc đổi mô hình/nhà cung cấp",
+    "overview_source_required": "Hãy nhập văn bản gốc trước khi tạo thiết lập câu chuyện.",
     "overview_inputs_changed": "Văn bản gốc, loại văn bản hoặc ngôn ngữ dự án đã thay đổi. Thiết lập câu chuyện vừa tạo chưa được lưu. Hãy kiểm tra cài đặt dự án.",
     "overview_changed_elsewhere": "Thiết lập câu chuyện đã thay đổi ở nơi khác. Các chỉnh sửa của bạn chưa được lưu. Hãy sao chép các chỉnh sửa, nhấp vào “Hủy thay đổi” rồi tải lại trang. Khi trang tải xong, hãy kiểm tra bản mới nhất, kết hợp các chỉnh sửa và lưu.",
     "overview_generation_failed": "Tạo tổng quan thất bại, vui lòng thử lại sau hoặc đổi mô hình/nhà cung cấp",
