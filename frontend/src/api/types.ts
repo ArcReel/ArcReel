@@ -72,6 +72,7 @@ export type ScriptEditOperation =
   | { op: "undo" | "restore"; revision: number };
 
 export interface ScriptRevision {
+  writing_base?: number | null;
   number: number;
   author: { kind: "creator" | "arcreel_agent" | "external_agent" };
   summary: string;

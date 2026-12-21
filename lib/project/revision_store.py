@@ -38,6 +38,7 @@ class RevisionSummary(BaseModel, frozen=True):
     moved_ids: tuple[str, ...] = ()
     restored_from: int | None = Field(default=None, ge=1, strict=True)
     was_restored: bool = False
+    writing_base: int | None = None
     migrated: bool = False
     created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
 
@@ -51,7 +52,6 @@ class RevisionInfo(RevisionSummary, frozen=True):
         validation_alias=AliasChoices("guarded_enqueues", "failed_enqueues"),
         exclude_if=lambda value: not value,
     )
-    writing_base: int | None = None
 
 
 class Revision(RevisionInfo, frozen=True):

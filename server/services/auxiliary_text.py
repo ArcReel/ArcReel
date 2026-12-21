@@ -132,7 +132,13 @@ async def auxiliary_targets(
                 model = requested
                 value = selection
         choices = [(value, model)]
-        if unrestricted and not pinned and agent.model and agent.model != model:
+        if (
+            not agent.provider_id
+            and not pinned
+            and agent.model
+            and agent.model != model
+            and (agent.models is None or agent.model in models)
+        ):
             choices.append((f"{value}:{agent.model}", agent.model))
         for key, candidate in choices:
             supports = vision.get(
@@ -194,7 +200,7 @@ class AuxiliaryTextService:
                     if isinstance(target, HttpTarget):
                         text = await self._http(target, project_name, prompt, purpose, images)
                     else:
-                        text = await self._agent(target, project_name, prompt, images, settings, session_id)
+                        text = await self._agent(target, project_name, prompt, purpose, images, settings, session_id)
                     if text.strip():
                         return text.strip()
             except Exception as exc:
@@ -230,6 +236,7 @@ class AuxiliaryTextService:
         target: AgentTarget,
         name: str,
         prompt: str,
+        purpose: CallPurpose,
         images: tuple[Path, ...],
         settings: dict[str, str],
         session_id: str | None,
@@ -303,22 +310,26 @@ class AuxiliaryTextService:
                         await handle.close(interrupt_first=status == CallStatus.FAILED)
                 except Exception:
                     logger.debug("Failed to close text probe", exc_info=True)
-                if calls := meter.close_turn(usage):
-                    try:
-                        await self.ledger.record_agent_turn(
-                            project_name=name,
-                            session_id=session_id or spec.session_id,
-                            prompt=prompt,
-                            user_id=spec.user_id,
-                            provider=source.api_binding.provider_id
-                            if source.api_binding
-                            else agent_provider_id(target.agent_id),
-                            pricing=spec.pricing,
-                            status=status,
-                            calls=[agent_model_call(u) for u in calls],
-                            billing_mode=source.pricing.billing_mode,
-                        )
-                    except Exception:
-                        logger.exception("Failed to record auxiliary agent usage")
+                finally:
+                    if calls := meter.close_turn(usage):
+                        try:
+                            await asyncio.shield(
+                                self.ledger.record_agent_turn(
+                                    project_name=name,
+                                    session_id=session_id,
+                                    purpose=purpose,
+                                    prompt=prompt,
+                                    user_id=spec.user_id,
+                                    provider=source.api_binding.provider_id
+                                    if source.api_binding
+                                    else agent_provider_id(target.agent_id),
+                                    pricing=spec.pricing,
+                                    status=status,
+                                    calls=[agent_model_call(u) for u in calls],
+                                    billing_mode=source.pricing.billing_mode,
+                                )
+                            )
+                        except Exception:
+                            logger.exception("Failed to record auxiliary agent usage")
         finally:
             await asyncio.to_thread(tmp.cleanup)

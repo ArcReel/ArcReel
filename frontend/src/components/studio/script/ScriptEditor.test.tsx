@@ -186,7 +186,7 @@ it("shows both revisions and requires review against the latest before restoring
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#3/ })));
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#2/ })));
   expect(episodesApi.getScriptHistory).toHaveBeenCalledTimes(2);
-  expect(drawer.queryByRole("button", { name: /撤销第 2 版/ })).toBeNull();
+  expect(drawer.queryByRole("button", { name: /撤销第 2 版/ })).not.toBeInTheDocument();
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: "恢复第 2 版" })));
   expect(submit).not.toHaveBeenCalled();
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: "用第 2 版替换整稿" })));

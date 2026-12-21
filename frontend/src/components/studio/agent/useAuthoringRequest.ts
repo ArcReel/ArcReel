@@ -3,12 +3,13 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import { useStudio, useStudioAgent } from "../studio-context";
 import { NEW_SESSION } from "./useStudioSessionRoute";
 
-type Destination = { mode: "new" } | { mode: "episode"; episodeId: number };
+type Destination = { mode: "new" } | { mode: "episode" | "story"; episodeId: number };
 
-function idleSession(project: string, episode: number) {
-  const state = useAssistantStore.getState();
+function idleSession(state: ReturnType<typeof useAssistantStore.getState>, project: string, episode: number, story: boolean) {
   const candidates = state.sessions.filter(session => {
-    if (session.project_name !== project || session.episode_id !== episode || session.archived_readonly ||
+    if (story && session.id !== state.currentSessionId) return false;
+    if (session.episode_id !== episode && !(story && session.episode_id == null)) return false;
+    if (session.project_name !== project || session.archived_readonly ||
       session.status === "running" || session.attention || (session.activity && session.activity !== "idle")) return false;
     return session.id !== state.currentSessionId || !(state.sending || state.messagesLoading ||
       state.sessionConfig?.archived_readonly || state.sessionStatus === "running" ||
@@ -21,20 +22,25 @@ function idleSession(project: string, episode: number) {
 export function useAuthoringRequest(destination: Destination) {
   const agent = useStudioAgent();
   const { openSession, location } = useStudio();
-  const episode = destination.mode === "episode" ? destination.episodeId : undefined;
+  const episode = destination.mode === "new" ? undefined : destination.episodeId;
+  const story = destination.mode === "story";
+  const waitingForDraft = useAssistantStore(state =>
+    story && !idleSession(state, location.project, destination.episodeId, true),
+  );
   const [sending, setSending] = useState<{ episode?: number }>();
-  const pending = !!sending && sending.episode === episode;
+  const pending = waitingForDraft || (!!sending && sending.episode === episode);
 
   async function send(content: string) {
     if (pending) return;
     const request = { episode };
     setSending(request);
     try {
-      let session = episode === undefined ? undefined : idleSession(location.project, episode);
+      let session = episode === undefined ? undefined : idleSession(useAssistantStore.getState(), location.project, episode, story);
+      if (story && !session) return;
       if (session && episode !== undefined && session.id !== useAssistantStore.getState().currentSessionId) {
         await agent.switchSession(session.id);
         if (useAssistantStore.getState().currentSessionId !== session.id) return;
-        if (idleSession(location.project, episode)?.id !== session.id) session = undefined;
+        if (idleSession(useAssistantStore.getState(), location.project, episode, false)?.id !== session.id) session = undefined;
       }
       if (!session) agent.createNewSession();
       openSession(session?.id ?? NEW_SESSION);

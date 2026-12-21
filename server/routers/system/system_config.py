@@ -349,7 +349,9 @@ class ModelCandidatesResponse(BaseModel):
 
 
 class SystemConfigPatchRequest(BaseModel):
-    text_generation_model: str | None = Field(default=None, pattern=r"^(?:http:[^/\s]+/\S+|agent:[1-9]\d*(?::\S+)?)?$")
+    text_generation_model: str | None = Field(
+        default=None, pattern=r"^(?:http:[^/\s]+/\S+(?: +\S+)*|agent:[1-9]\d*(?::\S+)?)?$"
+    )
     default_video_backend: str | None = None
     default_video_backend_i2v: str | None = None
     default_video_backend_r2v: str | None = None

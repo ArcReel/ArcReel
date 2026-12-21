@@ -155,7 +155,9 @@ export default function RevisionPair({ file, cache }: Props) {
   if (failed) return <>{header}<p className="px-5" role="alert">{t("script_history_error")}</p></>;
   if (!latest || !left || !right) return <>{header}<HistorySkeleton /></>;
   const versions = [...latest.history].reverse();
-  const canUndo = latest.history.some((rev) => rev.number === right - 1);
+  const canUndo = latest.history.some(rev =>
+    right === 1 ? rev.number === 1 && rev.writing_base === 0 : rev.number === right - 1,
+  );
   const apply = async (op: "undo" | "restore") => {
     setConfirm(false);
     if (await commit(latest.revision, { op, revision: right })) return;

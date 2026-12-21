@@ -312,13 +312,14 @@ class Ledger:
         self,
         *,
         project_name: str,
-        session_id: str,
+        session_id: str | None = None,
         prompt: str | None,
         user_id: str,
         provider: str,
         pricing: AgentPricing,
         status: CallStatus,
         calls: Sequence[AgentModelCall],
+        purpose: CallPurpose = CallPurpose.ASSISTANT_SESSION,
         billing_mode: str = "metered",
     ) -> None:
         """Agent 会话的一轮：每个模型写一条终态行，按会话连接时取下的 Agent 接入倍率与条目绑定计价。
@@ -331,6 +332,7 @@ class Ledger:
             self._write_agent_turn(
                 project_name=project_name,
                 session_id=session_id,
+                purpose=purpose,
                 prompt=prompt,
                 user_id=user_id,
                 provider=provider,

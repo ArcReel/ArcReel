@@ -3,6 +3,7 @@ import { BookOpen, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useStudio } from "../studio-context";
+import { useAuthoringRequest } from "../agent/useAuthoringRequest";
 import { NEW_SESSION } from "../agent/useStudioSessionRoute";
 import { useScript } from "../script/useScriptManuscript";
 
@@ -10,7 +11,8 @@ import { useScript } from "../script/useScriptManuscript";
 export function StoryDraftStage() {
   const { t } = useTranslation("dashboard");
   const { location, openSession } = useStudio();
-  const { changeView, begin, author, episode } = useScript();
+  const { changeView, begin, episode } = useScript();
+  const author = useAuthoringRequest({ mode: "story", episodeId: episode });
   // useWorkspaceProjection 在换项目时清空会话。切换会话快照期间不露出上一份稿件。
   const session = useAssistantStore(s => s.currentSessionId);
   const loading = useAssistantStore(s => s.messagesLoading);

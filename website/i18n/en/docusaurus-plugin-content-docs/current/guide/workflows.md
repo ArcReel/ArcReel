@@ -295,7 +295,7 @@ Adapt these stages to your project. You can create a blank script and write dial
 
 **Split with AI** opens a new conversation. Script requests use the current conversation if it belongs to this episode and is idle. Otherwise, ArcReel opens the most recent idle conversation for the episode or starts a new one.
 
-Choose **Auxiliary text model** under **Providers and models** in **Default models**. It names conversations and fills in an empty story setting after a source upload. You can also generate the synopsis on the source page. These actions run without opening chat. Model calls may incur charges.
+Choose **Auxiliary text model** under **Providers and models** in **Default models**. It names conversations automatically. Only when all story overview fields are empty does ArcReel generate a synopsis after upload or show the generate button on the source page. You can edit each field at any time. These actions run without opening chat. Model calls may incur charges.
 
 Open **Source & episodes** in the sidebar. Click where the episode ends and select **Create episode N up to here**, or choose **Split with AI** to ask the Agent to divide the remaining text by story arc. Each episode owns its own copy. Later changes to the full source leave those copies intact. After the final split, you can still read and search the full text or select **Import** to add more text.
 

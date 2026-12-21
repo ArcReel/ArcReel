@@ -168,10 +168,7 @@ export function createAssistantStreamController(deps: {
       }
     },
     session_title(payload) {
-      const existing = store.getState().sessions.find(s => s.id === sessionId);
-      if (existing && typeof payload.title === "string") {
-        store.getState().updateSessionMeta({ ...existing, title: payload.title });
-      }
+      if (typeof payload.title === "string") store.getState().applySessionTitle(sessionId, payload.title);
     },
     session_config(payload) {
       const epoch = typeof payload.config_epoch === "string" ? payload.config_epoch : null;

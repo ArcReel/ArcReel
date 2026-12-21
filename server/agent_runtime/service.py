@@ -732,9 +732,7 @@ class AssistantService:
             return
         if not await self.meta_store.update_title(session_id, title, expected=fallback):
             return
-        if managed := self.session_manager.sessions.get(session_id):
-            self.session_manager.notify_activity(session_id, title=title)
-            managed.channel.broadcast({"type": "session_title", "session_id": session_id, "title": title})
+        self.session_manager.broadcast_title(meta, title)
 
     async def _create_new_session(
         self,
