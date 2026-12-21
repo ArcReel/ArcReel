@@ -226,6 +226,7 @@ export function CredentialList({
   }, [providerId, onBillingChange, defaultBillingMode, takeInitial]);
 
   const handleChanged = useCallback(() => {
+    useAppStore.getState().invalidateCapabilities();
     // 写入完成后旧连接的测试结果立即失效，无需等待凭证列表返回。
     onChanged?.();
     return load();
@@ -258,7 +259,8 @@ export function CredentialList({
           setCredentials((prev) => (prev.some((c) => c.id === created.id) ? prev : [...prev, created]));
           void runTest(created.id, { auto: true });
         }
-      } else if (event.changed) {
+      } else {
+        if (!event.changed) return;
         invalidateTest(event.credId);
       }
       void handleChanged();

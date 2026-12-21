@@ -140,6 +140,7 @@ export function ProviderModelList({
       setPending((prev) => new Set(prev).add(model.model_id));
       try {
         const updated = await API.setProviderModelEnabled(providerId, model.model_id, enabled);
+        useAppStore.getState().invalidateCapabilities();
         setModels((prev) => prev?.map((m) => (m.model_id === updated.model_id ? updated : m)) ?? prev);
         if (listLoadingRef.current) setReloadKey((k) => k + 1);
         onModelsChanged?.();
@@ -226,6 +227,7 @@ export function ProviderModelList({
 
   const handleAdded = useCallback(
     (model: ProviderModelItem) => {
+      useAppStore.getState().invalidateCapabilities();
       setModels((prev) => {
         if (!prev) return prev;
         return prev.some((m) => m.model_id === model.model_id)
@@ -243,6 +245,7 @@ export function ProviderModelList({
   const [saving, setSaving] = useState(false);
   const batchBusy = saving || pending.size > 0;
   const changed = () => {
+    useAppStore.getState().invalidateCapabilities();
     setReloadKey((k) => k + 1);
     onModelsChanged?.();
   };

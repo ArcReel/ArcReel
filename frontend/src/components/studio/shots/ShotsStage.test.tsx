@@ -12,6 +12,7 @@ import { StudioPendingProvider } from "../StudioPendingItems";
 import { StudioContext, type StudioContextValue } from "../studio-context";
 import { useStudioStore } from "../studio-store";
 import { matchesShot, shotFacts, ShotReadContext, shotsViewKey, type EpisodeScriptRead } from "./episode-shots";
+import { CredentialList } from "../system-settings/CredentialList";
 import { ShotsStage } from "./ShotsStage";
 
 afterEach(() => {
@@ -131,12 +132,13 @@ function storyboard(aspect_ratio: string | { storyboard: string; video?: string 
     shots: [shotFacts({ segment_id: "E1S03", note: "雨后", image_prompt: "薄雾", generated_assets: { storyboard_image: image } }, "segments")],
   };
   const context = { layout: { stagePx: 800 }, location: { project: "demo", episode: 1, selection: { kind: "shot", shot_id: "E1S03" } } } as StudioContextValue;
-  render(<Router hook={router.hook}><StudioContext.Provider value={context}>
+  const shot = <Router hook={router.hook}><StudioContext.Provider value={context}>
     <ShotReadContext.Provider value={read}>
       <PreviewActionsProvider><main><ShotsStage /></main><ShotInspector /></PreviewActionsProvider>
     </ShotReadContext.Provider>
-  </StudioContext.Provider></Router>);
-  return { router, stage: within(screen.getByRole("main")) };
+  </StudioContext.Provider></Router>;
+  const { rerender } = render(shot);
+  return { router, shot, rerender, stage: within(screen.getByRole("main")) };
 }
 
 it.each([
@@ -148,6 +150,45 @@ it.each([
   expect(heading.closest(".shot-frame")).toHaveTextContent("E1S03 · 雨后");
   fireEvent.click(await stage.findByRole("button", { name: "去配置图像模型" }));
   expect(router.history.at(-1)).toBe("/app/settings?section=providers");
+});
+
+it("uses the newly configured image model when returning to the shot after adding a key", async () => {
+  const { stage, shot, rerender } = storyboard("16:9");
+  fireEvent.click(await stage.findByRole("button", { name: "去配置图像模型" }));
+  expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeDisabled();
+
+  const credential = {
+    id: 1, provider: "openai", name: "新账号", is_active: true, api_key_masked: "…1234",
+    credentials_filename: null, base_url: null, created_at: "2026-06-01T00:00:00Z",
+  };
+  vi.spyOn(API, "listCredentials").mockResolvedValueOnce({ credentials: [] }).mockResolvedValue({ credentials: [credential] });
+  vi.spyOn(API, "checkProviderConnectivity").mockResolvedValue({
+    success: true, operation: null, latency_ms: 1, error_code: null, message: "",
+  });
+  vi.spyOn(API, "createCredential").mockImplementation(async () => {
+    vi.mocked(API.getSystemConfig).mockResolvedValue({
+      settings: { default_image_backend: "openai/gpt-image-2", default_video_backend: "",
+        video_generate_audio: false, video_poll_timeout_seconds: 3600 },
+      options: { image_backends: ["openai/gpt-image-2"], video_backends: [], text_backends: [] },
+    });
+    return credential;
+  });
+  rerender(<CredentialList providerId="openai" supportsBaseUrl={false}
+    secretFields={[{ key: "api_key", label: "API Key" }]} secretFieldGroups={[["api_key"]]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "添加密钥" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("名称"), { target: { value: credential.name } });
+  fireEvent.change(dialog.getByLabelText("密钥"), { target: { value: "test-key" } });
+  fireEvent.click(dialog.getByRole("button", { name: "添加密钥" }));
+  expect(await screen.findByText(credential.name)).toBeVisible();
+
+  rerender(shot);
+  expect(await screen.findByLabelText("图像模型")).toBeEnabled();
+  await waitFor(() => {
+    const actions = screen.getAllByRole("button", { name: /生成分镜图/ });
+    expect(actions).toHaveLength(2);
+    for (const action of actions) expect(action).toBeEnabled();
+  });
 });
 
 it("returns from empty video to the storyboard picker and applies a dropped image to the selected shot", async () => {

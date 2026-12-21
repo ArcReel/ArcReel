@@ -6,6 +6,7 @@ import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { API } from "@/api";
+import { useAppStore } from "@/stores/app-store";
 import { errMsg, reportNonAbortError, voidCall } from "@/utils/async";
 import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
 import { ProviderPolicyNotice } from "@/components/shared/model-config/ProviderPolicyNotice";
@@ -241,6 +242,7 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
       let advanced = value.advanced;
       if (Object.keys(patch).length > 0) {
         await API.patchProviderConfig(providerId, patch);
+        useAppStore.getState().invalidateCapabilities();
         onSaved?.();
         try {
           const updated = await refetchDetail();
