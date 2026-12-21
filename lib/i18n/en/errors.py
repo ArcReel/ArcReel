@@ -685,6 +685,8 @@ MESSAGES = {
     "invalid_discovery_format": "Unsupported model discovery format: {discovery_format}",
     "request_invalid": "Invalid request, please check and retry",
     "memory_not_found": "Memory not found",
+    "memory_legacy_read_only": "Memory now uses structured facts. Legacy Markdown files are read-only. Use /facts to manage memory.",
+    "memory_no_revision": "No revision to undo",
     "memory_duplicate": "A memory with this text already exists",
     "memory_invalid_filename": "Invalid memory file name '{filename}': only top-level .md files are allowed",
     "memory_file_not_found": "Memory file '{filename}' does not exist",

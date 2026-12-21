@@ -765,41 +765,30 @@ describe("API", () => {
   });
 
   describe("Agent 记忆的两级路径与正文契约", () => {
-    it("routes user/project scopes, reads and writes text/plain verbatim, and clears/deletes on both levels", async () => {
+    it("routes user/project scopes, reads legacy text/plain verbatim, and clears on both levels", async () => {
       const fetchMock = vi
         .fn()
         .mockResolvedValueOnce(new Response(JSON.stringify({ path: "/m", index: {}, files: [] }), { status: 200 }))
         .mockResolvedValueOnce(new Response(JSON.stringify({ path: "/m", index: {}, files: [] }), { status: 200 }))
         .mockResolvedValueOnce(new Response("---\nname: tone\n---\n正文", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ name: "tone.md" }), { status: 200 }))
         .mockResolvedValueOnce(new Response(JSON.stringify({ cleared: true }), { status: 200 }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ cleared: true }), { status: 200 }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ name: "MEMORY.md" }), { status: 200 }));
+        .mockResolvedValueOnce(new Response(JSON.stringify({ cleared: true }), { status: 200 }));
       vi.stubGlobal("fetch", fetchMock);
 
       await API.getAgentMemory({ level: "user" });
       await API.getAgentMemory({ level: "project", projectName: "my project" });
       const content = await API.getAgentMemoryFile({ level: "user" }, "tone.md");
-      await API.saveAgentMemoryFile({ level: "project", projectName: "demo" }, "tone.md", "正文");
       await API.clearAgentMemory({ level: "user" });
       await API.clearAgentMemory({ level: "project", projectName: "demo" });
-      await API.deleteAgentMemoryFile({ level: "user" }, "MEMORY.md");
 
       expect(content).toBe("---\nname: tone\n---\n正文");
       expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
         "/api/v1/agent/memory",
         "/api/v1/projects/my%20project/agent-memory",
         "/api/v1/agent/memory/files/tone.md",
-        "/api/v1/projects/demo/agent-memory/files/tone.md",
         "/api/v1/agent/memory/clear",
         "/api/v1/projects/demo/agent-memory/clear",
-        "/api/v1/agent/memory/files/MEMORY.md",
       ]);
-      const saveInit = fetchMock.mock.calls[3][1] as RequestInit;
-      expect(saveInit.method).toBe("PUT");
-      expect(saveInit.body).toBe("正文");
-      expect(new Headers(saveInit.headers).get("Content-Type")).toBe("text/plain");
-      expect((fetchMock.mock.calls[6][1] as RequestInit).method).toBe("DELETE");
     });
 
     it("rejects on 404 for both project and user memory files instead of resolving JSON error body as content", async () => {

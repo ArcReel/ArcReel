@@ -15,8 +15,9 @@ from lib.agent.agent_memory_search import (
     sync_user_memory_search_best_effort,
 )
 from lib.agent.agent_memory_store import AgentMemoryStore
-from lib.agent.memory_facts import FactInput, FactStore, ranked
-from lib.infra.api_errors import BadRequestError, NotFoundError
+from lib.agent.memory_facts import FactInput, FactStore, pack_digest
+from lib.agent.memory_search import search_facts
+from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import get_project_manager
 from server.http.auth import CurrentUser, CurrentUserInfo
@@ -102,26 +103,11 @@ async def read_user_memory_file(filename: str, user: CurrentUser):
 
 
 @user_router.put("/files/{filename}")
-async def write_user_memory_file(filename: str, request: Request, user: CurrentUser):
-    """幂等写入当前用户的单个记忆文件并同步检索索引。"""
-    content = await request.body()
-    directory = await _run(
-        lambda: _user_store(user),
-        lambda store: (store.write(filename, content), store.directory)[1],
-    )
-    await sync_user_memory_search_best_effort(user.id, directory)
-    return {"name": filename}
-
-
 @user_router.delete("/files/{filename}")
-async def delete_user_memory_file(filename: str, user: CurrentUser):
-    """删除当前用户的单个记忆文件并同步检索索引。"""
-    directory = await _run(
-        lambda: _user_store(user),
-        lambda store: (store.delete(filename), store.directory)[1],
-    )
-    await sync_user_memory_search_best_effort(user.id, directory)
-    return {"name": filename}
+@project_router.put("/files/{filename}")
+@project_router.delete("/files/{filename}")
+async def legacy_memory_read_only(filename: str, user: CurrentUser):
+    raise ConflictError("memory_legacy_read_only")
 
 
 @user_router.post("/clear")
@@ -177,31 +163,6 @@ async def read_project_memory_file(project_name: str, filename: str):
     return _text_response(await _run(lambda: _project_store(project_name), lambda store: store.read(filename)))
 
 
-@project_router.put("/files/{filename}")
-async def write_project_memory_file(project_name: str, filename: str, request: Request):
-    """幂等写入项目的单个记忆文件并同步检索索引。"""
-    content = await request.body()
-    project_dir = await _run(
-        lambda: _project_store(project_name),
-        lambda store: (store.write(filename, content), store.project_dir)[1],
-    )
-    if project_dir is not None:
-        await sync_project_memory_search_best_effort(project_name, project_dir)
-    return {"name": filename}
-
-
-@project_router.delete("/files/{filename}")
-async def delete_project_memory_file(project_name: str, filename: str):
-    """删除项目的单个记忆文件（移入项目回收站）并同步检索索引。"""
-    project_dir = await _run(
-        lambda: _project_store(project_name),
-        lambda store: (store.delete(filename), store.project_dir)[1],
-    )
-    if project_dir is not None:
-        await sync_project_memory_search_best_effort(project_name, project_dir)
-    return {"name": filename}
-
-
 @project_router.post("/clear")
 async def clear_project_memory(project_name: str):
     """清空项目记忆事实，将旧文件移入项目回收站并同步检索索引。"""
@@ -221,20 +182,30 @@ def _fact_store(request: Request, user: CurrentUserInfo) -> FactStore:
     return FactStore(store.directory, store.project_dir)
 
 
-def _overview(store: FactStore, user: CurrentUserInfo) -> dict[str, Any]:
+def _overview(store: FactStore, user: CurrentUserInfo, q: str = "") -> dict[str, Any]:
     enabled = store.enabled()
-    global_enabled = FactStore(_user_store(user).directory).enabled() if store.project_name else enabled
+    shared = FactStore(_user_store(user).directory) if store.project_name else store
+    global_enabled = shared.enabled() if store.project_name else enabled
+    visible = enabled and global_enabled
+    facts = store.facts(include_archived=True) if visible else []
+    active = [fact for fact in facts if fact.status == "active"]
+    archived = [fact for fact in facts if fact.status == "archived"]
+    context = active + shared.active() if visible and store.project_name else active
     return {
         "enabled": enabled,
         "global_enabled": global_enabled,
-        "facts": ranked(store.active()) if enabled and global_enabled else [],
+        "total_active": len(active),
+        "archived_count": len(archived),
+        "overflow_count": pack_digest(search_facts(context)).overflow_count,
+        "facts": search_facts(active, q),
+        "archived_facts": search_facts(archived, q),
     }
 
 
 @user_router.get("/facts")
 @project_router.get("/facts")
-async def list_facts(request: Request, user: CurrentUser):
-    return await run_sync_transaction(lambda: _overview(_fact_store(request, user), user))
+async def list_facts(request: Request, user: CurrentUser, q: str = ""):
+    return await run_sync_transaction(lambda: _overview(_fact_store(request, user), user, q))
 
 
 @user_router.put("/settings")
@@ -265,3 +236,15 @@ async def edit_fact(request: Request, user: CurrentUser, data: FactInput, fact_i
 async def delete_fact(request: Request, user: CurrentUser, fact_id: str):
     await run_sync_transaction(lambda: _fact_store(request, user).archive(fact_id))
     return {"archived": fact_id}
+
+
+@user_router.post("/facts/{fact_id}/restore")
+@project_router.post("/facts/{fact_id}/restore")
+async def restore_fact(request: Request, user: CurrentUser, fact_id: str):
+    return await run_sync_transaction(lambda: _fact_store(request, user).change(fact_id, "restore"))
+
+
+@user_router.post("/facts/{fact_id}/undo")
+@project_router.post("/facts/{fact_id}/undo")
+async def undo_fact(request: Request, user: CurrentUser, fact_id: str):
+    return await run_sync_transaction(lambda: _fact_store(request, user).change(fact_id, "undo"))

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Brain, BookOpen, CirclePause, Pencil, Pin, Plus, Search, Trash2 } from "lucide-react";
+import { Brain, BookOpen, CirclePause, Archive, ArchiveRestore, Pencil, Plus, Search, Undo2 } from "lucide-react";
 import { cn } from "cn";
 
 import { Link } from "wouter";
@@ -16,12 +16,11 @@ import { MEMORY_KINDS, type AgentMemoryScope, type MemoryFact, type MemoryInput,
 import { errMsg } from "@/utils/async";
 
 import { MemorySkeleton } from "../StudioSkeleton";
-import { MemoryConfirmDialog, type MemoryConfirmRequest } from "./MemoryConfirmDialog";
 
-const blank: MemoryInput = { text: "", why: null, kind: "preference", pinned: false };
+const blank: MemoryInput = { text: "", why: null, kind: "preference" };
 
-function fields({ text, why, kind, pinned }: MemoryInput): MemoryInput {
-  return { text, why, kind, pinned };
+function fields({ text, why, kind }: MemoryInput): MemoryInput {
+  return { text, why, kind };
 }
 
 function KindPills({ value, onChange, filter = false }: {
@@ -42,13 +41,13 @@ function KindPills({ value, onChange, filter = false }: {
 
 export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
   const { t } = useTranslation("dashboard");
-  const { overview, error, reload, replace } = useAgentMemory(scope);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<MemoryKind | null>(null);
-  const [pinned, setPinned] = useState(false);
+  const { overview, error, reload, replace } = useAgentMemory(scope, query);
+  const [showArchive, setShowArchive] = useState(false);
+  const [justArchived, setJustArchived] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const [confirm, setConfirm] = useState<MemoryConfirmRequest | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<MemoryInput & { id?: string }>(blank);
   const [duplicate, setDuplicate] = useState<MemoryFact | null>(null);
@@ -79,12 +78,13 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
 
   const blocked = project && !overview.global_enabled;
   const enabled = !blocked && overview.enabled;
-  const matches = overview.facts.filter((fact) => (!pinned || fact.pinned)
-    && (!kind || fact.kind === kind)
-    && [fact.text, fact.why].some((v) => v?.toLowerCase().includes(query.trim().toLowerCase())));
+  const archived = showArchive && overview.archived_count > 0;
+  const emptyActive = !archived && !overview.total_active && !query && !kind;
+  const matches = (archived ? overview.archived_facts : overview.facts).filter((fact) => !kind || fact.kind === kind);
   const reset = () => {
     setQuery("");
-    setPinned(false);
+    setShowArchive(false);
+    setJustArchived(null);
     setKind(null);
   };
   const open = (fact?: MemoryFact) => {
@@ -106,7 +106,7 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
         || detail.code !== "memory_duplicate" || !("existing_id" in detail)) throw err;
       // The match may have been added or edited in another tab.
       const current = await API.getMemoryFacts(scope);
-      replace(current);
+      if (!query) replace(current);
       const existing = current.facts.find((fact) => fact.id === detail.existing_id);
       if (!existing) throw err;
       setDuplicate(existing);
@@ -114,17 +114,22 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
     }
     if (!id) reset();
     close();
-    // Use the same ranking as a full page load, including kind priority and timestamp ties.
     await reload();
   });
-  const remove = (fact: MemoryFact) => setConfirm({
-    title: t("agent_memory_delete"), description: fact.text, confirmLabel: t("common:delete"),
-    run: async () => {
-      await API.deleteMemoryFact(scope, fact.id);
-      replace((current) => ({ ...current, facts: current.facts.filter((f) => f.id !== fact.id) }));
-    },
+  const change = (id: string, action: "archive" | "restore" | "undo") => run(async () => {
+    if (action === "archive") {
+      await API.deleteMemoryFact(scope, id);
+      setJustArchived(id);
+    } else {
+      await API.revertMemoryFact(scope, id, action);
+      setJustArchived(null);
+      if (action === "restore" && overview.archived_count === 1) setShowArchive(false);
+    }
+    await reload();
   });
-  const add = <Button onClick={() => open()} disabled={busy}><Plus aria-hidden />{t("agent_memory_add")}</Button>;
+  const add = <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => open()} disabled={busy}>
+    <Plus aria-hidden />{t("agent_memory_add")}
+  </Button>;
   const alert = failure && <p role="alert" className="text-sm text-destructive">{failure}</p>;
   return (
     <section className={cn("flex min-w-0 flex-col gap-5", frame)}>
@@ -134,10 +139,16 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
           <Brain aria-hidden className="size-5" />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="text-base font-semibold">{title}</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold">{title}</h2>
+            {enabled && <span className="text-xs text-muted-foreground">{t("agent_memory_active", { count: overview.total_active })}</span>}
+          </div>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
             {t(project ? "agent_memory_project_desc" : "agent_memory_user_desc")}
           </p>
+          {enabled && overview.overflow_count > 0 && (
+            <p className="mt-1 text-xs text-muted-foreground">{t("agent_memory_overflow", { count: overview.overflow_count })}</p>
+          )}
         </div>
         <Switch aria-label={title} checked={enabled} disabled={busy || blocked}
           onCheckedChange={(next) => void run(async () => {
@@ -147,7 +158,13 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
       </header>
       {retry}
       {!editorOpen && alert}
-      {!enabled || !overview.facts.length ? (
+      {enabled && justArchived && (
+        <div role="status" className="flex items-center justify-between rounded-lg bg-muted px-3 py-1 text-sm">
+          {t("agent_memory_archived_done")}
+          <Button variant="link" size="sm" disabled={busy} onClick={() => void change(justArchived, "restore")}>{t("common:undo")}</Button>
+        </div>
+      )}
+      {!enabled || (!overview.total_active && !overview.archived_count) ? (
         <div className="flex grow flex-col items-center justify-center gap-3 px-5 py-14 text-center">
           {enabled ? <BookOpen aria-hidden className="size-8 text-primary" /> : <CirclePause aria-hidden className="size-8 text-muted-foreground" />}
           <h3 className="font-medium">{t(enabled ? "agent_memory_empty" : blocked ? "agent_memory_blocked" : "agent_memory_off")}</h3>
@@ -176,21 +193,27 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
               className={cn("rounded-full", !kind && "bg-primary/12 text-primary")}
               onClick={() => setKind(null)}>{t("agent_memory_all")}</Button>
             <KindPills filter value={kind} onChange={setKind} />
-            <Button size="sm" variant="ghost" aria-pressed={pinned}
-              className={cn("ml-auto rounded-full", pinned ? "bg-primary/12 text-primary" : "text-muted-foreground")}
-              onClick={() => setPinned(!pinned)}>
-              <Pin aria-hidden className={pinned ? "fill-current" : ""} />{t("agent_memory_pinned")}
-            </Button>
+            {overview.archived_count > 0 && (
+              <Button size="sm" variant="ghost" aria-pressed={archived}
+                className={cn("ml-auto rounded-full", archived ? "bg-primary/12 text-primary" : "text-muted-foreground")}
+                onClick={() => { setShowArchive(!archived); setJustArchived(null); }}>
+                <Archive aria-hidden />{t("agent_memory_archived", { count: overview.archived_count })}
+              </Button>
+            )}
           </div>
           {!matches.length && (
             <div className="py-10 text-center text-sm text-muted-foreground">
-              <p>{t("agent_memory_no_matches")}</p>
-              <Button variant="link" onClick={reset}>{t("agent_memory_reset")}</Button>
+              {emptyActive ? <p>{t("agent_memory_example")}</p> : (
+                <>
+                  <p>{t("agent_memory_no_matches")}</p>
+                  <Button variant="link" onClick={reset}>{t("agent_memory_reset")}</Button>
+                </>
+              )}
             </div>
           )}
           {matches.map((fact) => (
-            <article key={fact.id} className="surface-island flex items-start gap-2 px-4 py-3.5">
-              <div className="min-w-0 flex-1 self-center">
+            <article key={fact.id} className="surface-island flex flex-wrap items-start gap-2 px-4 py-3.5">
+              <div className="min-w-[min(16rem,100%)] flex-1 self-center">
                 <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1.5">
                   <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">
                     {t(`agent_memory_${fact.kind}`)}
@@ -198,26 +221,38 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
                   <div className="min-w-[min(12rem,100%)] flex-1 wrap-anywhere">
                     <p className="text-sm leading-6 font-medium whitespace-pre-wrap">{fact.text}</p>
                     {fact.why && <p className="mt-1 text-[13px] leading-5 text-muted-foreground">{fact.why}</p>}
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      {t(`agent_memory_origin_${fact.origin}`)} · <time dateTime={fact.updated_at}>
+                        {new Date(fact.updated_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                      </time>
+                    </p>
                   </div>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center text-muted-foreground">
-                <Button size="icon" variant="ghost" disabled={busy} aria-pressed={fact.pinned}
-                  aria-label={t(fact.pinned ? "agent_memory_unpin" : "agent_memory_pin")}
-                  title={t(fact.pinned ? "agent_memory_unpin" : "agent_memory_pin")}
-                  onClick={() => void save({ ...fact, pinned: !fact.pinned }, fact.id)}>
-                  <Pin aria-hidden className={fact.pinned ? "fill-primary text-primary" : ""} />
-                </Button>
-                <Button variant="ghost" size="icon" disabled={busy} aria-label={t("common:edit")} title={t("common:edit")}
-                  onClick={() => open(fact)}><Pencil aria-hidden /></Button>
-                <Button variant="ghost" size="icon" disabled={busy} aria-label={t("common:delete")} title={t("common:delete")}
-                  className="hover:text-destructive" onClick={() => remove(fact)}><Trash2 aria-hidden /></Button>
+              <div className="ml-auto flex flex-wrap items-center text-muted-foreground">
+                {archived ? (
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => void change(fact.id, "restore")}>
+                    <ArchiveRestore aria-hidden />{t("agent_memory_restore")}
+                  </Button>
+                ) : (
+                  <>
+                    {fact.previous && (
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => void change(fact.id, "undo")}>
+                        <Undo2 aria-hidden />{t("agent_memory_undo_revision")}
+                      </Button>
+                    )}
+                    <Button variant="ghost" size="icon" disabled={busy} aria-label={t("common:edit")} title={t("common:edit")}
+                      onClick={() => open(fact)}><Pencil aria-hidden /></Button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => void change(fact.id, "archive")}>
+                      <Archive aria-hidden />{t("agent_memory_archive")}
+                    </Button>
+                  </>
+                )}
               </div>
             </article>
           ))}
         </div>
       )}
-      <MemoryConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
       <Dialog open={editorOpen} onOpenChange={(next) => {
         if (!next && !busy) close();
       }}>
@@ -239,10 +274,6 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
               </fieldset>
               <label className="flex flex-col gap-2">{t("agent_memory_why")}
                 <Input value={draft.why ?? ""} disabled={busy} onChange={(e) => setDraft({ ...draft, why: e.target.value || null })} />
-              </label>
-              <label className="flex items-center gap-3">
-                <Switch checked={draft.pinned} disabled={busy} onCheckedChange={(next) => setDraft({ ...draft, pinned: next })} />
-                {t("agent_memory_pin")}
               </label>
               {duplicate && (
                 <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-3">

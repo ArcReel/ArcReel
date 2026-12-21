@@ -108,8 +108,10 @@ If you have saved permission rules, review them after upgrading. Use `estimate_g
 
 ## 4. Global and project memory {#llm-wiki-memory}
 
-Use **Settings → Agent → Memory** for preferences that apply across projects. Keep decisions specific to one production in **Project settings → Project memory**. Add one note at a time, choose its kind and optionally explain why. If the same text already exists in that scope, choose **Edit existing memory** to review the original kind, reason and pin status. Changes take effect only when you save. Search the text or reason, filter by kind or pin status, and edit or delete individual notes. Deletion archives the note.
+Try saying “Remember to use hard cuts between scenes in this film.” The Agent maintains lasting preferences and stable creative rules for the current project by default. Tell it explicitly when a preference applies across projects. Review production rules in **Project settings → Project memory** and shared preferences in **Settings → Agent → Memory**.
 
 Both switches default to on. Turning off either switch keeps saved notes but removes the startup digest and memory tools for that project. The global switch applies to all projects. Previously sent context stays in existing conversations. Start a new conversation for a clean context.
 
-When memory is on, the startup digest prioritizes pinned notes within 1,800 characters. The Agent can search with `memory_search`, save with `memory_save` and archive by ID with `memory_forget`. External `/mcp` calls require a project even for global notes. Discovery checks the global switch and calls also check the target project.
+In either list, search the text or reason, filter by kind and check the source and update time. You can add or edit entries manually. **Undo edit** restores the previous version. Undo an archive immediately or restore entries later from **Archived**. Legacy Markdown files are read-only. After the initial import, maintain entries in the memory list.
+
+With memory on, the Agent checks existing notes with `memory_search`, adds or revises entries by ID with `memory_save` and archives duplicate or outdated entries by ID with `memory_forget`. Delegated sessions can only search. The startup digest fits whole entries into a 1,800-character body. All remaining entries are searchable. External `/mcp` calls require a project even for global notes. Discovery checks the global switch and calls also check the target project.

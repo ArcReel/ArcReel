@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from lib.agent.agent_memory_paths import project_memory_dir
-from lib.agent.agent_memory_store import INDEX_FILENAME, MAX_FILE_BYTES, WIKI_LOG_FILENAME
+from lib.agent.agent_memory_store import INDEX_FILENAME, WIKI_LOG_FILENAME
 from lib.i18n.zh import errors as zh_errors
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
@@ -65,6 +65,12 @@ def memory_dir(base: str, demo_data_root):
     return project_memory_dir(_demo_dir(demo_data_root))
 
 
+def seed_file(base, root, filename, content):
+    directory = memory_dir(base, root)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / filename).write_bytes(content)
+
+
 class TestListing:
     def test_missing_directory_lists_as_empty(self, client, base, demo_data_root):
         response = client.get(base)
@@ -115,55 +121,31 @@ class TestListing:
             ("tone.md", {"name": "Tone", "description": "Short lines", "type": "user"}),
         ]
 
-    def test_oversized_index_is_flagged_but_still_writable(self, client, base):
-        write = client.put(f"{base}/files/{INDEX_FILENAME}", content=b"line\n" * 201)
-
-        assert write.status_code == 200
+    def test_oversized_index_is_flagged(self, client, base, demo_data_root):
+        seed_file(base, demo_data_root, INDEX_FILENAME, b"line\n" * 201)
         assert client.get(base).json()["index"]["over_limit"] is True
 
-    def test_invalid_frontmatter_type_leaves_the_entry_untagged(self, client, base):
-        client.put(f"{base}/files/tone.md", content=b"---\nname: Tone\ntype: unknown\n---\n")
-
+    def test_invalid_frontmatter_type_leaves_the_entry_untagged(self, client, base, demo_data_root):
+        seed_file(base, demo_data_root, "tone.md", b"---\nname: Tone\ntype: unknown\n---\n")
         assert client.get(base).json()["files"][0]["frontmatter"] is None
 
 
-class TestReadWriteDelete:
-    def test_upsert_read_and_delete_round_trip(self, client, base, demo_data_root):
-        assert client.put(f"{base}/files/tone.md", content=b"first").status_code == 200
-        assert client.put(f"{base}/files/tone.md", content=b"second").status_code == 200
-
-        read = client.get(f"{base}/files/tone.md")
-        assert read.status_code == 200
-        assert read.content == b"second"
+class TestLegacyFiles:
+    def test_files_are_read_only(self, client, base, demo_data_root):
+        seed_file(base, demo_data_root, "tone.md", b"first")
+        url = f"{base}/files/tone.md"
+        for response in (client.put(url, content=b"next"), client.delete(url)):
+            assert response.status_code == 409
+            assert response.json()["detail"] == zh_errors.MESSAGES["memory_legacy_read_only"]
+        read = client.get(url)
+        assert read.content == b"first"
         assert read.headers["content-type"] == "text/plain; charset=utf-8"
-        assert (memory_dir(base, demo_data_root) / "tone.md").read_bytes() == b"second"
-
-        assert client.delete(f"{base}/files/tone.md").status_code == 200
-        assert client.get(f"{base}/files/tone.md").status_code == 404
-
-    def test_reserved_index_is_deletable(self, client, base):
-        client.put(f"{base}/files/{INDEX_FILENAME}", content=b"- tone.md\n")
-
-        assert client.delete(f"{base}/files/{INDEX_FILENAME}").status_code == 200
-        assert client.get(base).json()["index"]["exists"] is False
 
     def test_missing_file_reads_404_with_its_error_key(self, client, base):
         response = client.get(f"{base}/files/absent.md")
 
         assert response.status_code == 404
         assert response.json()["detail"] == zh_errors.MESSAGES["memory_file_not_found"].format(filename="absent.md")
-
-    def test_oversized_body_is_refused(self, client, base, demo_data_root):
-        response = client.put(f"{base}/files/tone.md", content=b"x" * (MAX_FILE_BYTES + 1))
-
-        assert response.status_code == 400
-        assert response.json()["detail"] == zh_errors.MESSAGES["memory_file_too_large"].format(
-            filename="tone.md", limit_kib=256
-        )
-        assert not (memory_dir(base, demo_data_root) / "tone.md").exists()
-
-    def test_body_at_the_limit_is_accepted(self, client, base):
-        assert client.put(f"{base}/files/tone.md", content=b"x" * MAX_FILE_BYTES).status_code == 200
 
     @pytest.mark.parametrize(
         ("encoded", "decoded"),
@@ -174,14 +156,10 @@ class TestReadWriteDelete:
             ("..%5Cescape.md", "..\\escape.md"),
         ],
     )
-    def test_illegal_names_are_refused_on_every_method(self, client, base, encoded, decoded):
-        for response in (
-            client.get(f"{base}/files/{encoded}"),
-            client.put(f"{base}/files/{encoded}", content=b"body"),
-            client.delete(f"{base}/files/{encoded}"),
-        ):
-            assert response.status_code == 400
-            assert response.json()["detail"] == zh_errors.MESSAGES["memory_invalid_filename"].format(filename=decoded)
+    def test_illegal_names_are_refused(self, client, base, encoded, decoded):
+        response = client.get(f"{base}/files/{encoded}")
+        assert response.status_code == 400
+        assert response.json()["detail"] == zh_errors.MESSAGES["memory_invalid_filename"].format(filename=decoded)
 
     def test_traversal_never_writes_outside_the_memory_directory(self, client, base, demo_data_root):
         response = client.put(f"{base}/files/..%2F..%2Fescape.md", content=b"leak")
@@ -192,20 +170,20 @@ class TestReadWriteDelete:
 
 
 class TestClear:
-    def test_clear_removes_facts_and_prevents_reimport_without_enabling_memory(self, client, base):
-        client.put(f"{base}/files/notes.md", content=b"legacy")
+    def test_clear_removes_facts_and_prevents_reimport_without_enabling_memory(self, client, base, demo_data_root):
+        seed_file(base, demo_data_root, "notes.md", b"legacy")
         assert client.post(f"{base}/facts", json={"text": "new", "kind": "fact"}).status_code == 200
         assert len(client.get(f"{base}/facts").json()["facts"]) == 2
         client.put(f"{base}/settings", json={"enabled": False})
 
         assert client.post(f"{base}/clear").json() == {"cleared": True}
         assert client.get(f"{base}/facts").json()["enabled"] is False
-        client.put(f"{base}/files/notes.md", content=b"restored")
+        seed_file(base, demo_data_root, "notes.md", b"restored")
         assert client.put(f"{base}/settings", json={"enabled": True}).json()["facts"] == []
 
     def test_clear_empties_the_directory_without_an_index(self, client, base, demo_data_root):
-        client.put(f"{base}/files/tone.md", content=b"body")
-        client.put(f"{base}/files/{INDEX_FILENAME}", content=b"- tone.md\n")
+        seed_file(base, demo_data_root, "tone.md", b"body")
+        seed_file(base, demo_data_root, INDEX_FILENAME, b"- tone.md\n")
 
         response = client.post(f"{base}/clear")
 
@@ -238,19 +216,13 @@ class TestProjectScoping:
         assert client.get("/api/v1/projects/absent/agent-memory").status_code == 404
 
     def test_project_memory_lands_under_the_project_directory(self, client, demo_data_root):
-        client.put(f"{PROJECT_BASE}/files/tone.md", content=b"body")
-
-        assert (project_memory_dir(_demo_dir(demo_data_root)) / "tone.md").read_bytes() == b"body"
-        assert not DataRootLayout(demo_data_root).user_memory_dir("default").exists()
-
-    def test_user_memory_is_not_visible_from_the_project_route(self, client):
-        client.put(f"{USER_BASE}/files/tone.md", content=b"body")
-
-        assert client.get(PROJECT_BASE).json()["files"] == []
+        client.post(f"{PROJECT_BASE}/facts", json={"text": "body", "kind": "fact"})
+        assert (project_memory_dir(_demo_dir(demo_data_root)).parent / "memory-facts.json").exists()
+        assert client.get(f"{USER_BASE}/facts").json()["facts"] == []
 
     def test_blocked_migration_freezes_project_writes_but_not_reads(self, client, demo_data_root, monkeypatch):
 
-        client.put(f"{PROJECT_BASE}/files/tone.md", content=b"body")
+        seed_file(PROJECT_BASE, demo_data_root, "tone.md", b"body")
         record_migration_failure(_demo_dir(demo_data_root), RuntimeError("broken chain"), schema_version=1)
         use_project_manager(monkeypatch, ProjectManager(str(demo_data_root)))
 
@@ -259,16 +231,18 @@ class TestProjectScoping:
         assert client.put(f"{PROJECT_BASE}/files/tone.md", content=b"next").status_code == 409
         assert client.delete(f"{PROJECT_BASE}/files/tone.md").status_code == 409
         assert client.post(f"{PROJECT_BASE}/clear").status_code == 409
-        assert client.put(f"{USER_BASE}/files/tone.md", content=b"body").status_code == 200
+        assert client.post(f"{PROJECT_BASE}/facts", json={"text": "body", "kind": "fact"}).status_code == 409
+        assert client.post(f"{USER_BASE}/facts", json={"text": "body", "kind": "fact"}).status_code == 200
 
 
 class TestSearchAndRebuild:
-    def test_search_syncs_ui_and_external_edits_and_supports_rebuild(self, client, base, demo_data_root):
-        put = client.put(
-            f"{base}/files/style.md",
-            content="---\nname: 画面规范\ndescription: 低饱和电影感\ntype: project\n---\n参见 [[pacing]]，保持冷灰基调。\n".encode(),
+    def test_search_syncs_external_edits_and_supports_rebuild(self, client, base, demo_data_root):
+        seed_file(
+            base,
+            demo_data_root,
+            "style.md",
+            "---\nname: 画面规范\ndescription: 低饱和电影感\ntype: project\n---\n参见 [[pacing]]，保持冷灰基调。\n".encode(),
         )
-        assert put.status_code == 200
 
         search = client.get(f"{base}/search", params={"q": "冷灰基调"})
         assert search.status_code == 200
@@ -304,12 +278,12 @@ class TestAuthentication:
 
 def test_atomic_fact_crud_and_toggles(client, base):
     url = f"{base}/facts"
-    data = {"text": "  Quiet scene ", "kind": "style", "why": "space", "pinned": True}
+    data = {"text": "  Quiet scene ", "kind": "style", "why": "space"}
     fact = client.post(url, json=data).json()
     assert fact["text"] == "Quiet scene"
     assert fact["origin"] == "user"
     assert fact["project_name"] == ("demo" if base == PROJECT_BASE else None)
-    duplicate = client.post(url, json={"text": "quiet  SCENE", "kind": "decision", "why": None, "pinned": False})
+    duplicate = client.post(url, json={"text": "quiet  SCENE", "kind": "decision", "why": None})
     assert duplicate.status_code == 409
     assert duplicate.json()["diagnostic"] == {"code": "memory_duplicate", "existing_id": fact["id"]}
     assert client.get(url).json()["facts"] == [fact]
@@ -323,3 +297,12 @@ def test_atomic_fact_crud_and_toggles(client, base):
     assert client.delete(item).status_code == 200
     assert client.get(url).json()["facts"] == []
     assert client.delete(item).status_code == 404
+    assert client.get(url).json()["archived_facts"][0]["id"] == fact["id"]
+    assert client.post(item + "/restore").json()["status"] == "active"
+    assert client.post(item + "/undo").json() == fact
+    assert client.post(item + "/undo").status_code == 409
+    assert client.post(url, json={**data, "pinned": True}).status_code == 422
+    other = client.post(url, json={**data, "text": "35mm 拍青灰夜景"}).json()
+    results = client.get(url, params={"q": "夜景 35mm"}).json()
+    assert results["facts"] == [other]
+    assert results["total_active"] == 2

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useDebouncedValue } from "./useDebouncedValue";
 import { API } from "@/api";
 import type { MemoryOverview, AgentMemoryScope } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
@@ -19,7 +20,8 @@ interface LoadedMemory {
   error: string | null;
 }
 
-export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
+export function useAgentMemory(scope: AgentMemoryScope, query = ""): AgentMemoryState {
+  const q = useDebouncedValue(query.trim());
   const level = scope.level;
   const projectName = scope.level === "project" ? scope.projectName : null;
   const target = useMemo<AgentMemoryScope>(
@@ -40,7 +42,7 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
       const token = ++tokenRef.current;
       if (trackReloading) setReloadingToken(token);
       try {
-        const next = await API.getMemoryFacts(target, { signal: controller.signal });
+        const next = await API.getMemoryFacts(target, { signal: controller.signal, q });
         if (controller.signal.aborted) return;
         setLoaded({ target, data: next, error: null });
       } catch (err) {
@@ -51,7 +53,7 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
         setReloadingToken((current) => (current === token ? null : current));
       }
     },
-    [target],
+    [target, q],
   );
 
   const reload = useCallback(() => fetchMemory(true), [fetchMemory]);

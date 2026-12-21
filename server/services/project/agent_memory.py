@@ -5,8 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from lib.agent.memory_facts import FactInput, Kind, Scope, SessionMemory
-from lib.infra.api_errors import ApiError
+from lib.agent.memory_facts import FactInput, Kind, Scope, SessionMemory, pack_digest
+from lib.infra.api_errors import ApiError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from server.services.runtime import (
     CallerContext,
@@ -28,7 +28,10 @@ class SearchMemoryRequest(BaseModel):
 
 
 class SaveMemoryRequest(FactInput):
-    scope: Scope = Field(description="本项目约定用 project，跨项目偏好用 global")
+    id: str | None = Field(default=None, min_length=1, description="更新同范围内的已有记忆")
+    text: str = Field(min_length=1, max_length=500, description="一条独立、可复用的创作约定")
+    why: str | None = Field(default=None, max_length=240, description="原因或适用背景")
+    scope: Scope = Field(default="project", description="本项目约定用 project，跨项目偏好用 global")
 
 
 class ForgetMemoryRequest(BaseModel):
@@ -49,8 +52,10 @@ async def _run(
 
     try:
         return await run_sync_transaction(guarded)
+    except NotFoundError as exc:
+        return tool_problem("在指定范围内未找到该 ID 对应的有效记忆，请先用 memory_search 核对。", code=exc.key)
     except ApiError as exc:
-        return tool_problem("未找到记忆或内容重复", code=exc.key)
+        return tool_problem("记忆内容重复", code=exc.key)
     except Exception as exc:
         return tool_error("memory", exc)
 
@@ -66,12 +71,32 @@ async def save(
     request: ToolRequest[SaveMemoryRequest], scope: ProjectScope, caller: CallerContext, services: Services
 ) -> ToolOutcome[Any]:
     data = request.value
-    return await _run(scope, caller, services, lambda m: m.store(data.scope).save(data, "agent"))
+    if caller.role != "main" or caller.parent_session_id:
+        return tool_problem("子会话只能检索记忆", code="tool_not_found")
+
+    def write(memory: SessionMemory) -> dict[str, Any]:
+        fact, action = memory.store(data.scope).save_with_action(data, "agent", data.id)
+        digest = pack_digest(memory.search())
+        result: dict[str, Any] = {
+            "fact": fact,
+            "action": action,
+            "total_active": digest.total_active,
+            "in_digest_count": digest.in_digest_count,
+            "overflow_count": digest.overflow_count,
+        }
+        if digest.overflow_count:
+            result["hint"] = "部分记忆需用 memory_search 查找，可合并重复或过时的条目。"
+        return result
+
+    return await _run(scope, caller, services, write)
 
 
 async def forget(
     request: ToolRequest[ForgetMemoryRequest], scope: ProjectScope, caller: CallerContext, services: Services
 ) -> ToolOutcome[Any]:
+    if caller.role != "main" or caller.parent_session_id:
+        return tool_problem("子会话只能检索记忆", code="tool_not_found")
+
     def archive(memory: SessionMemory) -> dict[str, str]:
         fact_id = request.value.id
         store = (

@@ -353,10 +353,12 @@ def build_session_mcp_server(
     if orchestrator is not None:
         main_tools.append(_delegate_mcp_tool())
 
-    async def memory_enabled(grant: SessionMCPTokenGrant) -> bool:
+    async def memory_tools(grant: SessionMCPTokenGrant) -> frozenset[str]:
         layout = DataRootLayout(grant.data_root)
         memory = SessionMemory(layout, grant.user_id, layout.projects_dir / grant.project_name)
-        return await asyncio.to_thread(memory.enabled)
+        if not await asyncio.to_thread(memory.enabled):
+            return frozenset()
+        return MEMORY_TOOL_NAMES if grant.allow_delegate else frozenset({"memory_search"})
 
     async def list_tools(
         _ctx: ServerRequestContext, _params: types.PaginatedRequestParams | None
@@ -365,8 +367,8 @@ def build_session_mcp_server(
         if grant is None:
             return types.ListToolsResult(tools=[])
         tools = main_tools if grant.allow_delegate else general_tools
-        if not await memory_enabled(grant):
-            tools = [tool for tool in tools if tool.name not in MEMORY_TOOL_NAMES]
+        hidden = MEMORY_TOOL_NAMES - await memory_tools(grant)
+        tools = [tool for tool in tools if tool.name not in hidden]
         return types.ListToolsResult(tools=tools)
 
     async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> types.CallToolResult:
@@ -376,7 +378,7 @@ def build_session_mcp_server(
         if grant is None:
             return _problem_call_result(ToolProblem("unauthorized", "缺少有效的会话级 MCP 令牌"))
 
-        if tool_name in MEMORY_TOOL_NAMES and not await memory_enabled(grant):
+        if tool_name in MEMORY_TOOL_NAMES and tool_name not in await memory_tools(grant):
             return _problem_call_result(ToolProblem("tool_not_found", "工具不存在"))
 
         tool_call_id = _engine_tool_use_id(ctx.meta) or f"call-{uuid.uuid4().hex[:16]}"

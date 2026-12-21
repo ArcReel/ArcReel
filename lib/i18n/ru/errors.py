@@ -682,6 +682,8 @@ MESSAGES = {
     "invalid_discovery_format": "Неподдерживаемый формат обнаружения моделей: {discovery_format}",
     "request_invalid": "Недопустимый запрос; проверьте данные и повторите попытку",
     "memory_not_found": "Запись не найдена",
+    "memory_legacy_read_only": "Память теперь хранится в структурированных записях. Старые файлы Markdown доступны только для чтения. Используйте /facts.",
+    "memory_no_revision": "Нет изменений для отмены",
     "memory_duplicate": "Запись с таким текстом уже существует",
     "memory_invalid_filename": "Недопустимое имя файла памяти «{filename}»: разрешены только .md-файлы верхнего уровня",
     "memory_file_not_found": "Файл памяти «{filename}» не существует",

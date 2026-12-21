@@ -6,7 +6,7 @@ import { useAgentMemory } from "@/hooks/useAgentMemory";
 import type { MemoryOverview } from "@/types/agent/agent-memory";
 
 const OVERVIEW: MemoryOverview = {
-  enabled: true, global_enabled: true, facts: [],
+  enabled: true, global_enabled: true, facts: [], total_active: 0, archived_count: 0, overflow_count: 0, archived_facts: [],
 };
 
 afterEach(() => {

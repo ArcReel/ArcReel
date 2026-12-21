@@ -65,11 +65,11 @@ export interface MemoryInput {
   text: string;
   kind: MemoryKind;
   why: string | null;
-  pinned: boolean;
 }
 
 export interface MemoryFact extends MemoryInput {
   id: string;
+  previous: (MemoryInput & { updated_at: string }) | null;
   scope: "global" | "project";
   project_name: string | null;
   origin: "user" | "agent" | "migrated";
@@ -81,5 +81,9 @@ export interface MemoryFact extends MemoryInput {
 export interface MemoryOverview {
   enabled: boolean;
   global_enabled: boolean;
+  total_active: number;
+  archived_count: number;
+  overflow_count: number;
+  archived_facts: MemoryFact[];
   facts: MemoryFact[];
 }

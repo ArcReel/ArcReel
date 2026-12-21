@@ -15,8 +15,8 @@ AGENT_MEMORY_TOOLS = (
     ),
     ToolDeclaration(
         name="memory_save",
-        description="保存一条明确、稳定的创作约定。同作用域相同文本更新类型与所提供的字段。仅跨项目偏好用 global。",
-        risk=ToolRisk.DESTRUCTIVE,
+        description="先检索再保存一条长期创作约定。偏好改变时传入同范围的 ID 更新原条目。仅明确跨项目时用 global。",
+        risk=ToolRisk.EDIT,
         migration=BLOCKED,
         request_model=agent_memory.SaveMemoryRequest,
         domain_key="memory",
@@ -24,8 +24,8 @@ AGENT_MEMORY_TOOLS = (
     ),
     ToolDeclaration(
         name="memory_forget",
-        description="用户要求忘记某项约定时，先用 memory_search 确认，再按 ID 归档单条记忆。",
-        risk=ToolRisk.DESTRUCTIVE,
+        description="用 memory_search 核对后，按 ID 归档一条重复、过时或用户要求忘记的记忆，可在设置中恢复。",
+        risk=ToolRisk.EDIT,
         migration=BLOCKED,
         request_model=agent_memory.ForgetMemoryRequest,
         domain_key="memory",

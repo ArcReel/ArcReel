@@ -80,7 +80,7 @@ test("agent session runs real loopback Session MCP tool call, supports SSE Last-
   const pending = await readSsePrefix(sseUrl, { Accept: "text/event-stream" }, isApproval);
   const { approval } = JSON.parse(pending.find(isApproval)!.data) as { approval: { approval_id: string } };
   expect(approval).toMatchObject({
-    category: "destructive",
+    category: "edit",
     tool_name: "mcp__arcreel__memory_save",
     tool_input: { text: memoryBody, kind: "fact", scope: "project" },
   });

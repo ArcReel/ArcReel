@@ -59,14 +59,61 @@ def test_only_project_fact_mutations_record_activity(memory):
 def test_digest_budget_priority_and_search(memory):
     assert not memory.digest()
     memory.project_store.save(FactInput(text="short", kind="constraint"), "agent")
-    memory.global_store.save(FactInput(text="a" * 2000, kind="fact", why="Night", pinned=True), "user")
+    memory.global_store.save(FactInput(text="a" * 2000, kind="fact", why="Night"), "user")
     assert len(memory.search("night", "global", "fact")) == 1
     assert not memory.search("night", "project")
-    assert not memory.digest(5)
-    assert len(memory.digest(120)) == 120
-    assert memory.digest(120).endswith("…")
-    assert "short" not in memory.digest(120)
-    assert memory.digest().endswith("short")
+    assert "Additional memories via memory_search: 2" in memory.digest(5)
+    assert "short" in memory.digest(120)
+    assert "a" * 10 not in memory.digest()
+    assert "Additional memories via memory_search: 1" in memory.digest()
     memory.project_store.path.write_text("{", encoding="utf-8")
     assert not memory.enabled()
     assert not memory.digest()
+
+
+def test_legacy_snapshot_and_single_undo(memory):
+    import json
+
+    store = memory.global_store
+    first = store.save(FactInput(text="old", kind="style", why="reason"), "user")
+    state = json.loads(store.path.read_text())
+    state["facts"][0]["pinned"] = True
+    store.path.write_text(json.dumps(state))
+    assert store.active() == [first]
+    second = store.save(FactInput(text="two", kind="fact"), "agent", first.id)
+    third = store.save(FactInput(text="three", kind="decision", why=None), "agent", first.id)
+    assert third.previous.text == "two"
+    assert third.previous.why == "reason"
+    assert store.change(first.id, "undo") == second.model_copy(update={"previous": None})
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("夜景 35mm", "35mm 拍青灰夜景"),
+        ("冷色调 暗", "画面偏冷色调、整体偏暗"),
+        ("16:9", "16:9"),
+        ("Ｓ-Log3 ４Ｋ", "S-Log3 4K"),
+        ("暗", "画面偏冷色调、整体偏暗"),
+        ("京 都", "京都"),
+        ("4", None),
+        ("16:90", None),
+        ("35", None),
+    ],
+)
+def test_search_terms(memory, query, expected):
+    for text in ("35mm 拍青灰夜景", "画面偏冷色调、整体偏暗", "16:9", "S-Log3 4K", "京都", "夜景", "116:9"):
+        memory.project_store.save(FactInput(text=text, kind="style"), "agent")
+    hits = memory.search(query)
+    assert (hits[0].text if hits else None) == expected
+
+
+def test_search_prioritizes_body_scope_and_phrase(memory):
+    for store in (memory.project_store, memory.global_store):
+        store.save(FactInput(text="blue hour", kind="style"), "agent")
+    memory.project_store.save(FactInput(text="hour blue", kind="style"), "agent")
+    memory.project_store.save(FactInput(text="dusk", why="blue hour", kind="style"), "agent")
+    hits = memory.search("blue hour")
+    assert [f.text for f in hits] == ["blue hour", "blue hour", "hour blue", "dusk"]
+    assert hits[0].scope == "project"
+    assert memory.search()[0].text == "dusk"
