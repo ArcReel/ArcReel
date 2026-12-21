@@ -34,6 +34,8 @@ ICONS = {
     "generate-script": "file-text",
     "generate-assets": "users",
     "generate-storyboard": "images",
+    "generate-video": "video",
+    "skill-creator": "wrench",
     "edit-video": "scissors",
 }
 type Action = Literal["install", "edit", "remove", "reset", "toggle"]

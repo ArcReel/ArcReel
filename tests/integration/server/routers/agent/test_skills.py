@@ -33,7 +33,7 @@ def instance(tmp_path, monkeypatch, bound_db_factory):
         yield client, pm, project
 
 
-def test_unmanaged_and_modified_builtin_protection(instance):
+def test_local_adoption_and_modified_builtin_protection(instance):
     client, pm, project = instance
     manual = project / ".agents/skills/dialogue/SKILL.md"
     manual.parent.mkdir()
@@ -46,7 +46,7 @@ def test_unmanaged_and_modified_builtin_protection(instance):
     edited.write_text(edited.read_text() + "\nLocal edit")
     service = AssistantService(pm.layout.root, data_root=pm.layout.root)
     entries = {s["name"]: s for s in service.list_available_skills("demo")}
-    assert entries["dialogue"]["scope"] == "unmanaged"
+    assert entries["dialogue"]["scope"] == "project"
     assert entries["edit-video"]["modified"]
     body = {"action": "reset", "scope": "builtin", "name": "edit-video"}
     assert client.post(BASE, json=body).status_code == 409

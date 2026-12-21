@@ -229,3 +229,59 @@ def test_reject_tar_links_and_oversized_archives():
         unpack(_tar(link=True), GitHubSource.parse("org/repo"))
     with pytest.raises(ValueError, match="Archive too large"):
         unpack(bytes(MAX_BYTES + 1))
+
+
+def test_runtime_skill_adoption_and_iteration(tmp_path):
+    pm = ProjectManager(tmp_path)
+    project = pm.create_project("demo")
+    manager = SkillManager(pm, "demo")
+    runtime = project / ".agents/skills/author"
+    guide = runtime / "references/guide.md"
+    guide.parent.mkdir(parents=True)
+    (runtime / "scripts").mkdir()
+    (runtime / "scripts/helper.py").write_bytes(b"print(1)")
+    (runtime / ".DS_Store").write_bytes(b"cache")
+    for content in (None, b"---\nname: [", _text("different"), _text("author", " ")):
+        if content:
+            (runtime / "SKILL.md").write_bytes(content)
+        assert next(r for r in manager.list() if r["name"] == "author")["scope"] == "unmanaged"
+        assert not (manager.root / "author").exists()
+
+    (runtime / "SKILL.md").write_bytes(_text("author"))
+    for version in (b"first", b"edited"):
+        guide.write_bytes(version)
+        row = next(r for r in manager.list(effective_only=True) if r["name"] == "author")
+        assert row["scope"] == "project"
+        assert not row["modified"]
+        assert not row["projection_modified"]
+        files = read_folder(runtime)
+        assert manager.get("project", "author").files == files
+        assert not (manager.root / "author/.DS_Store").exists()
+        assert (project / ".claude/skills/author/references/guide.md").read_bytes() == version
+        assert read_lock(manager.root)["skills"]["author"] == {
+            "sourceType": "local",
+            "source": "author",
+            "computedHash": own_hash(files),
+            "ownHash": own_hash(files),
+        }
+    manager.change("toggle", "project", ["author"], enabled=False)
+    assert not runtime.exists()
+    manager.change("toggle", "project", ["author"], enabled=True)
+    assert guide.read_bytes() == b"edited"
+    manager.change("remove", "project", ["author"])
+    assert not runtime.exists()
+
+
+@pytest.mark.parametrize("source", ["market", "github", "zip"])
+def test_runtime_edits_preserve_installed_skill_provenance(tmp_path, source):
+    pm = ProjectManager(tmp_path)
+    project = pm.create_project("demo")
+    manager = SkillManager(pm, "demo")
+    package = Skill("demo", {"SKILL.md": _text("demo")}, "project", {"sourceType": source})
+    manager.change("install", "project", ["demo"], packages=[package])
+    (project / ".agents/skills/demo/SKILL.md").write_bytes(_text("demo", "changed"))
+    row = next(r for r in manager.list() if r["name"] == "demo")
+    assert row["modified"]
+    assert row["projection_modified"]
+    assert manager.get("project", "demo").files == package.files
+    assert read_lock(manager.root)["skills"]["demo"]["sourceType"] == source
