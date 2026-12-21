@@ -53,6 +53,8 @@ class SkillManager:
         self.root = project_skills_dir(self.project) if self.project else self.global_root
 
     def _catalog(self) -> Catalog:
+        if self.project:
+            self.pm.sync_agent_profile(self.project)
         profile = agent_profile_dir()
         mode = self.pm._resolve_content_mode(self.project) if self.project else "narration"
         return catalog(profile, resolve_profile_files_for_mode(profile, mode), self.global_root, self.project)
@@ -79,8 +81,6 @@ class SkillManager:
         return result
 
     def list(self, *, effective_only: bool = False, detail: bool = False) -> list[dict[str, Any]]:
-        if self.project:
-            self.pm.sync_agent_profile(self.project)
         sources = self._catalog()
         runtime = self._runtime(sources)
         skills = sources.skills
@@ -219,7 +219,7 @@ class SkillManager:
                         else:
                             trash = checked_path(self.root, ".trash", uuid4().hex)
                             trash.mkdir(parents=True)
-                            target.rename(trash / name)
+                            replace_folder(trash / name, read_folder(target))
                     if action == "remove":
                         replace_folder(target, {})
                         lock["skills"].pop(name, None)

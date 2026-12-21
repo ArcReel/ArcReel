@@ -93,7 +93,7 @@ def save_lock(root: Path, data: dict[str, Any]) -> None:
     atomic_write_json(checked_path(root, LOCK), {**data, "version": 2})
 
 
-def read_folder(root: Path, *, clean: bool = True) -> Files:
+def read_folder(root: Path) -> Files:
     checked_path(root)
     files: Files = {}
     total = 0
@@ -101,7 +101,7 @@ def read_folder(root: Path, *, clean: bool = True) -> Files:
     def visit(directory: Path) -> None:
         nonlocal total
         for path in directory.iterdir():
-            if clean and ignored(path.name):
+            if ignored(path.name):
                 continue
             checked_path(directory, path.name)
             if path.is_dir():

@@ -204,7 +204,7 @@ class ReferenceIndex:
         parts = PurePosixPath(rel).parts
         if (
             parts[:2] == (ARCREEL_DIRNAME, "skills")
-            or rel in {self._canonical("AGENTS.md"), self._canonical("CLAUDE.md")}
+            or rel in {self._canonical("AGENTS.md"), self._canonical("CLAUDE.md"), self._canonical("skills-lock.json")}
             or parts[:1]
             in {
                 (".agents",),

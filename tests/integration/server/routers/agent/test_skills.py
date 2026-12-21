@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from lib.agent.skill_files import own_hash
 from lib.project.project_manager import ProjectManager
 from lib.project.reference_index import FileRole, ReferenceIndex
 from server.agent_runtime.service import AssistantService
@@ -38,6 +39,10 @@ def test_unmanaged_and_modified_builtin_protection(instance):
     manual.parent.mkdir()
     manual.write_text(CONTENT)
     edited = project / ".agents/skills/edit-video/SKILL.md"
+    interpreter = edited.parent / ".venv/bin/python"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.symlink_to(edited)
+    assert not next(row for row in client.get(BASE).json()["skills"] if row["name"] == "edit-video")["modified"]
     edited.write_text(edited.read_text() + "\nLocal edit")
     service = AssistantService(pm.layout.root, data_root=pm.layout.root)
     entries = {s["name"]: s for s in service.list_available_skills("demo")}
@@ -49,6 +54,8 @@ def test_unmanaged_and_modified_builtin_protection(instance):
     assert client.post(BASE, json={**body, "confirm_overwrite": True}).is_success
     assert not edited.read_text().endswith("Local edit")
     assert any(f.read_text().endswith("Local edit") for f in (project / ".arcreel/trash").rglob("SKILL.md"))
+    assert not list((project / ".arcreel/trash").rglob(".venv"))
+    assert not interpreter.is_symlink()
     pm.force_resync_profile(project)
     assert manual.read_text() == CONTENT
 
@@ -72,7 +79,9 @@ def test_author_edit_package_and_project_archive_round_trip(instance):
     ).is_success
     assert next(s for s in client.get(BASE).json()["skills"] if s["scope"] == "global")["source_type"] == "zip"
     rel = ".arcreel/skills/dialogue/SKILL.md"
-    assert ReferenceIndex.build(project).role_of(rel) == FileRole.AGENT_CONFIG
+    index = ReferenceIndex.build(project)
+    assert index.role_of(rel) == FileRole.AGENT_CONFIG
+    assert index.role_of("skills-lock.json") == FileRole.AGENT_CONFIG
     service = ProjectArchiveService(pm)
     path, _ = service.export_project("demo")
     with zipfile.ZipFile(path) as archive:
@@ -93,6 +102,10 @@ def test_modified_source_and_runtime_are_both_saved_before_replacement(instance)
     assert client.post(BASE, json=body).is_success
     source = project / ".arcreel/skills/dialogue/SKILL.md"
     runtime = project / ".agents/skills/dialogue/SKILL.md"
+    for skill in (source, runtime):
+        link = skill.parent / "node_modules/bin"
+        link.parent.mkdir()
+        link.symlink_to(skill)
     source.write_text(CONTENT + " source edit")
     runtime.write_text(CONTENT + " runtime edit")
     details = client.get(BASE).json()["skills"]
@@ -106,3 +119,29 @@ def test_modified_source_and_runtime_are_both_saved_before_replacement(instance)
         CONTENT + " source edit",
         CONTENT + " runtime edit",
     }
+
+
+def test_archive_adopts_cli_skill_before_first_web_read(instance):
+    client, pm, project = instance
+    skill = project / ".agents/skills/dialogue"
+    skill.mkdir()
+    (skill / "SKILL.md").write_bytes(CONTENT.encode())
+    entry = {"source": "org/repo", "sourceType": "github", "computedHash": own_hash({"SKILL.md": CONTENT.encode()})}
+    lock = {"version": 2, "skills": {"dialogue": entry}}
+    (project / "skills-lock.json").write_text(json.dumps(lock))
+    service = ProjectArchiveService(pm)
+    path, _ = service.export_project("demo")
+    with zipfile.ZipFile(path) as archive:
+        assert archive.read("demo/.arcreel/skills/dialogue/SKILL.md") == CONTENT.encode()
+        assert "demo/skills-lock.json" not in archive.namelist()
+        assert not any("/.agents/" in name for name in archive.namelist())
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("demo/skills-lock.json", "invalid runtime lock")
+    result = service.import_project_archive(path, uploaded_filename="demo.zip", conflict_policy="rename")
+    new = pm.get_project_path(result.project_name)
+    assert json.loads((new / "skills-lock.json").read_text()) == lock
+    assert (new / ".agents/skills/dialogue/SKILL.md").read_text() == CONTENT
+    row = next(row for row in client.get(BASE).json()["skills"] if row["name"] == "dialogue")
+    assert row["scope"] == "project"
+    assert row["effective"]
+    assert not row["modified"]

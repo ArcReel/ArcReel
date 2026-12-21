@@ -1,5 +1,6 @@
 import io
 import json
+import shutil
 import stat
 import tarfile
 import zipfile
@@ -56,8 +57,20 @@ def test_priority_toggles_create_and_uninstall(tmp_path, monkeypatch):
     assert shared.root in pm.layout.system_dirs
     local.change("install", "project", [name], packages=[Skill(name, {"SKILL.md": _text(name)}, "project", {})])
     assert bridge.read_bytes() == _text(name)
+    cli = json.loads((project / "skills-lock.json").read_text())
+    assert cli == {
+        "version": 2,
+        "skills": {
+            name: {
+                "sourceType": "local",
+                "source": f"./.arcreel/skills/{name}",
+                "computedHash": own_hash(read_folder(projected)),
+            }
+        },
+    }
     local.change("toggle", "project", [name], enabled=False)
     assert bridge.read_bytes() == _text(name, "shared")
+    assert read_lock(project) == {"version": 2, "skills": {}}
     shared.change("toggle", "global", [name], enabled=False)
     assert b"edit-video" in bridge.read_bytes()
     assert bridge.read_bytes() != _text(name, "shared")
@@ -66,10 +79,53 @@ def test_priority_toggles_create_and_uninstall(tmp_path, monkeypatch):
     assert not bridge.exists()
     local.change("toggle", "project", [name], enabled=True)
     assert bridge.read_bytes() == _text(name)
+    assert read_lock(project) == cli
     local.change("remove", "project", [name])
+    assert not read_lock(project)["skills"]
+    assert not (local.root / name).exists()
     assert not bridge.exists()
     shared.change("toggle", "global", [name], enabled=True)
     assert bridge.read_bytes() == _text(name, "shared")
+
+
+def test_cli_install_update_and_remove_preserve_projection_boundaries(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARCREEL_PROFILE_DIR")
+    pm = ProjectManager(tmp_path)
+    project = pm.create_project("demo")
+    manager = SkillManager(pm, "demo")
+    root = project / ".agents/skills"
+    path = root / "demo"
+    path.mkdir()
+    (path / ".venv").mkdir()
+    (path / ".venv/python").symlink_to("missing")
+    lock = project / "skills-lock.json"
+    source = manager.root / "demo"
+    for version in ("first", "updated"):
+        content = _text("demo", version)
+        (path / "SKILL.md").write_bytes(content)
+        entry = {"source": "org/repo", "sourceType": "github", "computedHash": own_hash({"SKILL.md": content})}
+        builtin = {**entry, "computedHash": own_hash(read_folder(root / "edit-video"))}
+        lock.write_text(json.dumps({"version": 2, "skills": {"demo": entry, "edit-video": builtin}}))
+        assert manager.get("project", "demo").files == {"SKILL.md": content}
+        assert (source / "SKILL.md").read_bytes() == content
+        assert not (source / ".venv").exists()
+        assert not (manager.root / "edit-video").exists()
+        assert read_lock(project)["skills"] == {"demo": entry}
+        assert read_lock(manager.root)["skills"]["demo"]["computedHash"] == entry["computedHash"]
+    shutil.rmtree(path)
+    lock.write_text(json.dumps({"version": 2, "skills": {}}))
+    assert not any(item["name"] == "demo" for item in manager.list())
+    assert not source.exists()
+    assert "demo" not in read_lock(manager.root)["skills"]
+    pm.sync_agent_profile(project)
+    assert not path.exists()
+
+
+def test_skill_links_outside_caches_are_rejected(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/run.py").symlink_to("missing")
+    with pytest.raises(ValueError, match="Skill links"):
+        read_folder(tmp_path)
 
 
 def test_v1_lock_preserves_market_provenance_and_global_edits(tmp_path):
@@ -77,6 +133,8 @@ def test_v1_lock_preserves_market_provenance_and_global_edits(tmp_path):
     manager = SkillManager(pm)
     path = manager.root / "my-skill"
     path.mkdir(parents=True)
+    (path / "__pycache__").mkdir()
+    (path / "__pycache__/link").symlink_to("missing")
     text = _text("my-skill")
     (path / "SKILL.md").write_bytes(text)
     entry = {"source": "example", "sourceType": "market", "skillVersion": "1.2", "computedHash": "old"}
@@ -88,6 +146,7 @@ def test_v1_lock_preserves_market_provenance_and_global_edits(tmp_path):
     manager.change("remove", "global", ["my-skill"], confirm_overwrite=True)
     [backup] = (manager.root / ".trash").rglob("SKILL.md")
     assert backup.read_bytes() == text
+    assert not (backup.parent / "__pycache__").exists()
     assert read_lock(manager.root)["version"] == 2
 
 

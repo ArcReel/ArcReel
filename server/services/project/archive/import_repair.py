@@ -14,7 +14,7 @@ from typing import Any, NoReturn
 
 from arcreel_market_core.validation_messages import MessageRef, ValidationMessage
 from lib.agent.profile_manifest import refresh_relocated_skill_projections
-from lib.agent.skill_files import portable_skill_path
+from lib.agent.skill_files import LOCK, portable_skill_path
 from lib.artifacts.rendered_artifact import RENDERS_DIRNAME
 from lib.artifacts.sqlite_history import ResourceBatch, SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
@@ -124,7 +124,7 @@ class ProjectArchiveImportRepairer:
 
     _ROOT_VISIBLE_ENTRIES = frozenset(DataValidator.ALLOWED_ROOT_ENTRIES - _ARCHIVE_EXCLUDED_ROOTS)
 
-    _AGENT_RUNTIME_EXCLUDES = frozenset({".agents", "AGENTS.md", ".claude", "CLAUDE.md"})
+    _AGENT_RUNTIME_EXCLUDES = frozenset({".agents", "AGENTS.md", ".claude", "CLAUDE.md", LOCK})
 
     @staticmethod
     def _raise_artifact_activation_validation_error(
@@ -1765,7 +1765,7 @@ class ProjectArchiveImportRepairer:
             relative_parts = member.parts[root_length:]
             if not relative_parts:
                 continue
-            if relative_parts == (ARCHIVE_MANIFEST_NAME,):
+            if relative_parts == (ARCHIVE_MANIFEST_NAME,) or relative_parts[0] in self._AGENT_RUNTIME_EXCLUDES:
                 continue
             if (relative_parts[:-1] == ("versions",) and is_history_database_name(relative_parts[-1])) or (
                 self._is_hidden_member(relative_parts) and not portable_skill_path(relative_parts)

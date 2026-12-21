@@ -130,4 +130,6 @@ Select **New skill**, fill in `name` and `description` at the top of `SKILL.md`,
 
 Select **Import skills** to search skills.sh, enter a GitHub repository such as `owner/repo@v1` or a subdirectory URL, or upload a ZIP. Review the instructions and file list before selecting skills. Packages with a `scripts/` directory may run code. Only install trusted content. An unavailable audit gives no assurance of safety. Open an installed skill to export a ZIP or check for updates to a GitHub skill.
 
+You can also run `npx skills` from the project root to install, update or remove project skills. When you open the skill list or export a backup, ArcReel syncs changes from `skills-lock.json` and `.agents/skills/`. The root lockfile lists only enabled project skills. ArcReel rebuilds it when you import a backup.
+
 Project backups include project skills, their source lock and project switches. They exclude global skills, runtime copies and unmanaged skills placed directly in `.agents/skills/`. Sync preserves locally edited runtime copies. Confirming a reset moves the old files to the project trash.

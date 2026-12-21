@@ -32,13 +32,17 @@ from typing import Literal, cast
 import portalocker
 
 from lib.agent.skill_files import (
+    LOCK,
     SKILL_PREFIX,
     Skill,
     catalog,
     checked_path,
     own_hash,
+    project_skills_dir,
     read_folder,
+    read_lock,
     replace_folder,
+    save_lock,
     valid_name,
 )
 from lib.artifacts.formal_write import project_metadata_lock
@@ -107,11 +111,10 @@ def _dir_sha256(root: Path) -> str:
     digest = hashlib.sha256()
     if not root.is_dir():
         return digest.hexdigest()
-    files = sorted(_walk_files(root, root))
-    for rel in files:
+    for rel, content in sorted(read_folder(root).items()):
         digest.update(rel.encode("utf-8"))
         digest.update(b"\0")
-        digest.update(sha256_file(root / rel).encode("ascii"))
+        digest.update(hashlib.sha256(content).hexdigest().encode("ascii"))
         digest.update(b"\n")
     return digest.hexdigest()
 
@@ -309,6 +312,10 @@ def _create_posix_symlink(rel_target: str, link_path: Path) -> None:
     os.symlink(rel_target, link_path, target_is_directory=True)
 
 
+def _copy_clean_skill(source: Path, target: Path) -> None:
+    replace_folder(target, read_folder(source))
+
+
 @dataclasses.dataclass(frozen=True)
 class SkillProjectionAdapter:
     """Explicit platform seam for skill directory projection (symlink / NTFS junction / copy)."""
@@ -318,7 +325,7 @@ class SkillProjectionAdapter:
     remove_windows_junction: Callable[[Path], None] = _remove_windows_junction
     is_windows_junction: Callable[[Path], bool] = _is_windows_junction
     create_posix_symlink: Callable[[str, Path], None] = _create_posix_symlink
-    copy_tree: Callable[[Path, Path], object] = shutil.copytree
+    copy_tree: Callable[[Path, Path], object] = _copy_clean_skill
 
 
 DEFAULT_PROJECTION_ADAPTER = SkillProjectionAdapter()
@@ -1001,6 +1008,105 @@ def _upgrade_skill_entries(project: Path, manifest: Manifest) -> None:
         manifest.skills[name] = {"scope": "builtin", "hash": own_hash(files) if clean and files else "legacy"}
 
 
+_CLI_FIELDS = ("source", "sourceType", "computedHash")
+
+
+def _cli_entry(skill: Skill) -> dict[str, str]:
+    source = skill.entry.get("source", skill.name)
+    kind = skill.entry.get("sourceType", "local")
+    if kind in {"zip", "market"} or (kind == "local" and source == skill.name):
+        # Web-authored and uploaded skills have no external directory to restore from.
+        source = f"./.arcreel/skills/{skill.name}"
+        kind = "local"
+    return {"source": source, "sourceType": kind, "computedHash": skill.entry.get("computedHash") or skill.digest}
+
+
+def _reconcile_cli_skills(project: Path, manifest: Manifest) -> bool:
+    """Only changes to the last published CLI lock can claim or retire a projection."""
+    _upgrade_skill_entries(project, manifest)
+    if not checked_path(project, LOCK).is_file():
+        return False
+    external = read_lock(project)["skills"]
+    root = checked_path(project, ".agents", "skills")
+    portable = project_skills_dir(project)
+    lock = read_lock(portable)
+    changed = False
+    for name in sorted(external.keys() | manifest.skills.keys()):
+        if not valid_name(name):
+            continue
+        before = manifest.skills.get(name, {})
+        entry = external.get(name)
+        path = checked_path(root, name)
+        if entry is None:
+            # A missing runtime directory alone may be a local customization.
+            if before.get("scope") != "project" or "computedHash" not in before or path.exists():
+                continue
+            target = checked_path(portable, name)
+            if target.is_dir():
+                backup_project_skill(project, target)
+                replace_folder(target, {})
+            lock["skills"].pop(name, None)
+            del manifest.skills[name]
+            changed = True
+            continue
+        if not path.is_dir() or all(before.get(key) == entry.get(key) for key in _CLI_FIELDS):
+            continue
+        files = read_folder(path)
+        if "SKILL.md" not in files:
+            continue
+        digest = own_hash(files)
+        if (
+            before
+            and before.get("scope") != "project"
+            and (before["hash"] == digest or entry.get("computedHash") != digest)
+        ):
+            continue
+        target = checked_path(portable, name)
+        if not target.is_dir() or read_folder(target) != files:
+            backup_project_skill(project, target)
+            replace_folder(target, files)
+        lock["skills"][name] = entry
+        key = f"project:{name}"
+        if key in lock.get("disabled", []):
+            lock["disabled"].remove(key)
+        manifest.skills[name] = {
+            "scope": "project",
+            "hash": digest,
+            **{key: entry[key] for key in _CLI_FIELDS if key in entry},
+        }
+        changed = True
+    if changed:
+        save_lock(portable, lock)
+    return changed
+
+
+def reconcile_cli_skills_for_export(project: Path) -> None:
+    """Capture CLI changes without refreshing unrelated runtime files during export."""
+    if not checked_path(project, LOCK).is_file():
+        return
+    with _project_lock(project):
+        manifest, original = _load_raw_manifest(project) or (Manifest.empty(), None)
+        if _reconcile_cli_skills(project, manifest):
+            save_manifest(project, manifest, original)
+
+
+def _publish_cli_lock(project: Path, manifest: Manifest, desired: dict[str, Skill]) -> None:
+    entries = {}
+    for name, record in manifest.skills.items():
+        if record["scope"] != "project":
+            continue
+        skill = desired.get(name)
+        if not skill or skill.scope != "project" or not checked_path(project, ".agents", "skills", name).is_dir():
+            for key in _CLI_FIELDS:
+                record.pop(key, None)
+            continue
+        entries[name] = _cli_entry(skill)
+        record.update(entries[name])
+    data = {"version": 2, "skills": entries}
+    if not checked_path(project, LOCK).exists() or read_lock(project) != data:
+        save_lock(project, data)
+
+
 def _sync_skills(
     project: Path,
     manifest: Manifest,
@@ -1009,7 +1115,6 @@ def _sync_skills(
     reset: set[str] | None = None,
 ) -> None:
     root = checked_path(project, ".agents", "skills")
-    _upgrade_skill_entries(project, manifest)
     for name in sorted(manifest.skills.keys() | desired.keys()):
         path = checked_path(root, name)
         before = manifest.skills.get(name)
@@ -1036,13 +1141,14 @@ def _sync_skills(
             replace_folder(path, skill.files)
             stats["upgraded" if exists else "created"] += 1
         manifest.skills[name] = {"scope": skill.scope, "hash": skill.digest}
+    _publish_cli_lock(project, manifest, desired)
 
 
 def backup_project_skill(project: Path, path: Path) -> None:
     if not path.is_dir():
         return
     relative = path.relative_to(project).as_posix()
-    files = [f"{relative}/{rel}" for rel in read_folder(path, clean=False)]
+    files = [f"{relative}/{rel}" for rel in read_folder(path)]
     if files:
         with project_metadata_lock(project):
             project_trash.record_deletion(project, {"kind": "agent_profile", "path": relative}, files)
@@ -1073,6 +1179,7 @@ def sync_profile_to_project(
             manifest = _migrate_v1_to_v2(project_dir, manifest, original_bytes, stats)
             original_bytes = None
 
+        _reconcile_cli_skills(project_dir, manifest)
         sources = catalog(
             profile_dir, mapping, DataRootLayout.for_project_dir(project_dir).global_skills_dir, project_dir
         )
@@ -1187,7 +1294,7 @@ def force_resync_profile(
     with _project_lock(project_dir):
         manifest, original_bytes = load_manifest(project_dir) or (Manifest.empty(), None)
         stats = _new_stats()
-        _upgrade_skill_entries(project_dir, manifest)
+        _reconcile_cli_skills(project_dir, manifest)
         reset = (
             set(manifest.skills)
             if paths is None

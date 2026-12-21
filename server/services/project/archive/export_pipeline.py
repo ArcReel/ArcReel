@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from arcreel_market_core.validation_messages import ValidationMessage
+from lib.agent.profile_manifest import reconcile_cli_skills_for_export
 from lib.agent.skill_files import portable_skill_path
 from lib.artifacts.artifact_activation import (
     snapshot_preserved_artifact_manifest,
@@ -230,6 +231,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
         scope: str,
     ) -> tuple[tempfile.TemporaryDirectory[str], Path, dict[str, Any], ArchiveDiagnostics]:
         source_dir = self.project_manager.get_project_path(project_name)
+        reconcile_cli_skills_for_export(source_dir)
         temp_dir = tempfile.TemporaryDirectory(prefix="arcreel-export-")
         try:
             snapshot_dir = Path(temp_dir.name) / project_name
