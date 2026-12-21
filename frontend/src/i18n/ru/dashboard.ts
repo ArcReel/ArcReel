@@ -3049,6 +3049,8 @@ export default {
   'skill_name_generate_script': 'Сценарий',
   'skill_name_generate_assets': 'Ассеты',
   'skill_name_generate_storyboard': 'Раскадровка и видео',
+  'skill_name_skill_creator': 'Создание навыков',
+  'skill_desc_skill_creator': 'Оформить рабочий процесс как пакет навыка или улучшить существующий навык',
   'skill_name_edit_video': 'Монтаж и экспорт',
   'skill_name_adapt_custom_endpoint': 'Адаптировать пользовательскую конечную точку',
   'skill_desc_generate_script': 'Развивать идею, управлять исходным текстом и сериями, писать и править сценарий',

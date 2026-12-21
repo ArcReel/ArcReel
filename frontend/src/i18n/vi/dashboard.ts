@@ -3112,6 +3112,8 @@ export default {
   'skill_name_generate_script': 'Kịch bản',
   'skill_name_generate_assets': 'Tài sản',
   'skill_name_generate_storyboard': 'Phân cảnh & Video',
+  'skill_name_skill_creator': 'Tạo kỹ năng',
+  'skill_desc_skill_creator': 'Đóng gói quy trình thành kỹ năng có thể tái sử dụng hoặc cải thiện kỹ năng hiện có',
   'skill_name_edit_video': 'Dựng phim & Xuất bản',
   'skill_name_adapt_custom_endpoint': 'Điều chỉnh điểm cuối gọi tùy chỉnh',
   'skill_desc_generate_script': 'Phát triển từ một ý tưởng, quản lý văn bản nguồn và tập, hoặc viết và chỉnh sửa kịch bản',

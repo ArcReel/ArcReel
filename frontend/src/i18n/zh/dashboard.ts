@@ -3003,6 +3003,8 @@ export default {
   'skill_name_generate_script': '脚本创作',
   'skill_name_generate_assets': '资产设定图',
   'skill_name_generate_storyboard': '分镜与视频',
+  'skill_name_skill_creator': '创建技能',
+  'skill_desc_skill_creator': '将常用流程写成可复用的技能包，或改进现有技能',
   'skill_name_edit_video': '剪辑与出片',
   'skill_name_adapt_custom_endpoint': '适配自定义调用端点',
   'skill_desc_generate_script': '从一句灵感起稿、管理原文与分集，或生成、续写与局部修订脚本',

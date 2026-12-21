@@ -7,6 +7,7 @@
     "./skills/generate-assets",
     "./skills/generate-storyboard",
     "./skills/edit-video",
+    "./skills/skill-creator",
     "./skills/adapt-custom-endpoint"
   ]
 }

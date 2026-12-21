@@ -3003,6 +3003,8 @@ export default {
   'skill_name_generate_script': 'Script',
   'skill_name_generate_assets': 'Assets',
   'skill_name_generate_storyboard': 'Storyboarding & Video',
+  'skill_name_skill_creator': 'Skill Creator',
+  'skill_desc_skill_creator': 'Turn a workflow into a reusable skill package or refine an existing skill',
   'skill_name_edit_video': 'Editing & Export',
   'skill_name_adapt_custom_endpoint': 'Adapt custom call endpoint',
   'skill_desc_generate_script': 'Draft from a story idea, manage source text and episodes, or write and revise scripts',
