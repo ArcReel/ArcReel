@@ -119,7 +119,7 @@ Then open **Settings**.
 
 ### 3.1 Configure Unified Providers and Default Models {#configure-media-providers}
 
-Add keys under Settings → Providers & Models (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose image, video and narration defaults under Settings → Providers & Models → Default models. Text authoring uses the Agent selected in the project conversation. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available Harness driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence. The default Docker image pre-bundles the Pi CLI so unified provider API-key users work out of the box; if you want to use Claude Code, Codex, or Antigravity, install or configure the matching CLI under Settings → Agent → Harness.
+Add keys under Settings → Providers & Models (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose image, video and narration defaults under Settings → Providers & Models → Default models. Text authoring uses the Agent selected in the project conversation. Before creating the project, check that the video model supports your [generation method](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available Harness driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence. The default Docker image pre-bundles the Pi CLI so unified provider API-key users work out of the box; if you want to use Claude Code, Codex, or Antigravity, install or configure the matching CLI under Settings → Agent → Harness.
 
 ### 3.2 Confirm Agent CLI Readiness and Optional Direct Connections {#configure-assistant}
 
@@ -149,7 +149,7 @@ If the original already contains scenes and dialogue, choose **Existing screenpl
 
 #### One-line Idea {#source-idea}
 
-Enter a project title and click **Create and start shaping**. If you leave the idea blank, the project title becomes the starting idea. Review or edit the prefilled message in the new Agent session for Episode 1, then send it. Follow the Agent’s replies live in **Story draft** as it asks questions and proposes an outline. Once you confirm it, the Agent saves the prose as a novel under **Script → Episode source**. If prompted to approve the write, check the text and episode first.
+Enter a project title and click **Create and start shaping**. The new Episode 1 session starts with your idea or, if blank, the project title. The default message asks the Agent to pose one question at a time and save the prose as the episode source once you approve the outline. Follow the replies in **Story draft**. To skip the prose, edit the message before sending it. Try "Write the opening scene directly from this idea. Keep the ending unresolved. Write shots only, without generating images."
 
 #### Blank Project {#source-blank}
 
@@ -181,7 +181,7 @@ Inside an episode, the top bar switches between **Script**, **Storyboard** and *
 
 In **Script**, click the episode title in the header to rename it. Press Enter to save or Esc to discard the change. Drag the divider to the right of the Agent panel or to the left of the inspector to resize it. You can also focus the divider with Tab and use the left and right arrow keys. Your device remembers each width. Double-click the divider to restore the default.
 
-Work through the process in stages instead of asking it to "generate the entire final video" at once.
+One project Agent can split episodes, register assets, write the script, review footage and export the video. For a first test, try "Adapt the opening scene only. Register the characters and location, write the shots, then check the pacing. Hold off on images." Once the direction works, try "Generate missing asset sheets and videos for this episode, then edit and export the final cut." Generation may cost money. Check [session permissions](./agent-engines.md#session-permissions) first.
 
 ### 5.1 Content Analysis {#content-analysis}
 
@@ -211,7 +211,7 @@ For Storyboard to Video, write visual prompts for a few shots and produce their 
 
 Select a shot in **Storyboard**. If the video model offers a continuous range of at least five whole-second values, drag the slider or enter the duration in seconds in the inspector. Press Enter or leave the field to bring an out-of-range value back to the nearest limit. Click **Save** to keep the change.
 
-Generate one video first: in Storyboard to Video, pick a shot and generate from its selected storyboard image; in Reference to Video, pick a video clip entry and generate from the images and other references in the script. Review motion, duration, and audio before submitting the remaining clips. See [Generation Routes](./workflows.md#video-production-routes) for grids and reference selection.
+Generate one video first: in Storyboard to Video, pick a shot and generate from its selected storyboard image; in Reference to Video, pick a video clip entry and generate from the images and other references in the script. Review motion, duration, and audio before submitting the remaining clips. See [Generation methods](./workflows.md#video-production-routes) for grids and reference selection.
 
 Links to storyboards or video units in Agent replies can be opened in a new tab or pasted into the address bar. When the episode page loads, it selects the linked unit and scrolls it into view. If the link includes a timestamp, the preview seeks to that point.
 

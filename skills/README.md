@@ -1,10 +1,23 @@
 # ArcReel skills
 
-ArcReel publishes its public Agent skills to [ArcReel/skills](https://github.com/ArcReel/skills) for lightweight installation:
+Connect an external Agent to [ArcReel](https://github.com/ArcReel/ArcReel). In the workspace where you want to use the Agent, run
 
 ```bash
 npx skills add ArcReel/skills
 ```
 
-- This directory is the source of truth for external-host-only `setup-arcreel-skills` and the [MIT License](LICENSE).
-- All shared creative skills (`generate-script`, `generate-assets`, `generate-storyboard`, `edit-video`, `manage-project`, and `adapt-custom-endpoint`) along with their workflow references and visual review rubrics live as a single source of truth in `agent_runtime_profile/.agents/skills/`. `.github/workflows/sync-public-skills.yml` mirrors them directly into `ArcReel/skills` — they are deliberately not duplicated here.
+Select the skills for your host. Run `setup-arcreel-skills` with your instance's `/mcp` URL and access token. Keep the token out of version control. A successful `list_projects` call verifies the connection, even if the list is empty.
+
+ArcReel also includes these five skills in the workbench.
+
+| Skill | When to use it |
+| --- | --- |
+| `generate-script` | Start with an idea, split source text into episodes or revise a script. |
+| `generate-assets` | Define characters, looks, locations, props and products, then review their reference images. |
+| `generate-storyboard` | Plan grids, generate images or video and resume interrupted tasks. |
+| `edit-video` | Review footage, edit a timeline and export a video or Jianying draft. |
+| `adapt-custom-endpoint` | Validate and test a custom image or video endpoint. |
+
+The [distribution mirror](https://github.com/ArcReel/skills) syncs on release. Contribute changes to the [setup skill and package metadata](https://github.com/ArcReel/ArcReel/tree/main/skills) or [shared skills](https://github.com/ArcReel/ArcReel/tree/main/agent_runtime_profile/.agents/skills) in ArcReel.
+
+[MIT License](LICENSE)

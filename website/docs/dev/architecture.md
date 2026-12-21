@@ -106,7 +106,11 @@ flowchart TB
 | 会话串行化与持久化完成唤醒 | 每会话按 `keyed_locks.py` 串行化用户消息、配置切换、分支与自主唤醒；异步批次通过 `submission_state` 与 `wakeup_delivery` 持久化唤醒对账。[ADR 0018](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0018-conversation-delivery.md) |
 | 全局和项目记忆 | 按作用域加锁并原子写入 `users/<user_id>/memory-facts.json` 和 `.arcreel/memory-facts.json`，直接检索条目。首次快照记录旧 Markdown 的导入结果。调用 `/clear` 会清空该作用域的条目和旧文件，保留开关设置和空快照，防止恢复的旧文件被再次导入。 [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) |
 
-`agent_runtime_profile/` 统一管理共享 Skill 与极薄的内嵌宿主壳 `AGENTS.{drama,narration,ad}.md`。`lib/agent/profile_manifest.py` 按 [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) 将配置三方同步到项目 `.agents/skills/` 与 `AGENTS.md`（对 Claude Code 自动建立单技能软链/NTFS 目录联接及 `@AGENTS.md` 桥接）并保留项目侧定制。若要调整随版本交付的默认创作行为，请直接从配置源修改。
+所有项目共用 `agent_runtime_profile/AGENTS.md`。`server/agent_runtime/session_models.py` 根据当前创作类型和生成方式注入对应的镜头结构。项目 Agent 使用同一组工具分集、登记资产、分批写稿、审片和导出。`SessionPermissions` 限定[会话权限档位](../guide/agent-engines.md#session-permissions)，混合操作按请求中最高风险审批。创作技能不另设审批流程。
+
+`lib/agent/skill_files.py` 从内置目录、实例的 `global_skills/` 和项目的 `.arcreel/skills/` 读取技能。同名时，启用的项目版本优先，其次是全局和内置版本。`lib/agent/profile_manifest.py` 将生效版本同步到 `.agents/skills/`，保留本地改写，为 Claude Code 创建链接或 NTFS 目录联接及 `@AGENTS.md` 桥接。项目根目录的 `skills-lock.json` 与 `npx skills` 互通。项目备份保存受管项目技能和来源锁，导入时重建运行副本。参见 [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md)。
+
+[市场](../guide/market.md#browse-entries)通过索引分发技能目录，安装时校验文件清单和摘要。市场安装与 GitHub、ZIP 导入共用技能管理入口。公开的 `ArcReel/skills` 镜像另由 `sync-public-skills.yml` 按发行标签重建，包含五个内置技能和 `skills/setup-arcreel-skills/`。在主仓 `skills/` 维护镜像说明和插件清单。改动内置技能后运行 `uv run python scripts/lint_agent_runtime_profile.py` 核对链接、工具名和评测集。
 
 ## 项目数据与素材 {#project-and-asset-model}
 

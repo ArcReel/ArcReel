@@ -29,7 +29,9 @@ When creating an Agent at `/api/v1/agent/agents`, set `source_kind` to `provider
 
 See [Harnesses, MCP, and Memory](./agent-engines.md) for Harness selection, OAuth sign-in, MCP registry, and memory setup.
 
-Session source, main chat model, reasoning effort, and permission mode are persisted per session: while idle, you can switch among provider models or direct connections on the same Harness, main models, reasoning effort, or permission mode; to use a different underlying Harness, start a new session. Switching a provider's active credential affects only new sessions without altering existing sessions bound to the previous credential. Updating a credential's key, base URL, or billing mode in place seamlessly reconnects resumable idle sessions on the next send. Messages sent during a turn normally join the queue. During approval, sending text [declines the current request and gives the Agent feedback](./agent-engines.md#queued-messages). If a session's bound credential or direct connection is deleted, sending, non-source edits, and auto-wakeup are blocked until you select another source.
+Each session saves its connection method, main chat model, reasoning effort and [permission mode](./agent-engines.md#session-permissions). When idle, use the composer to switch between provider models or direct connections on the same Harness, adjust reasoning effort or change permissions. Start a new session to switch Harnesses.
+
+Changing a provider's active credential affects new sessions only. Existing sessions keep the previous credential. If you edit its key, base URL or billing mode in place, resumable idle sessions reconnect on the next send. Messages sent during a turn normally join the queue. During approval, sending text [declines the request and gives the Agent feedback](./agent-engines.md#queued-messages). If the bound credential or direct connection is deleted, choose another connection before sending messages, changing other settings or resuming automatic wakeups.
 
 #### Wire Protocols and Automatic Harness Routing {#agent-protocol}
 

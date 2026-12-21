@@ -4,7 +4,7 @@
     "should_trigger": true
   },
   {
-    "query": "继续，角色应该提取完了，接下来该干嘛",
+    "query": "只有一个点子，请直接写两个镜头，不用先写小说",
     "should_trigger": true
   },
   {
@@ -12,19 +12,11 @@
     "should_trigger": true
   },
   {
-    "query": "我上次做到一半的那个项目 my_novel_01，帮我看看进度到哪了",
-    "should_trigger": true
+    "query": "帮我看看项目进度，只列出待处理事项",
+    "should_trigger": false
   },
   {
-    "query": "下一步",
-    "should_trigger": true
-  },
-  {
-    "query": "开个新项目叫 test_romance，我待会上传小说文本",
-    "should_trigger": true
-  },
-  {
-    "query": "帮我看看现在有哪些项目，以及各自做到什么进度了",
+    "query": "把高潮里那段内心独白改成看得见的动作",
     "should_trigger": true
   },
   {

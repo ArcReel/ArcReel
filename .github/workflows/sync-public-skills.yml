@@ -40,23 +40,19 @@ jobs:
 
       - name: Mirror skills
         run: |
-          rm -rf staging-skills
-          mkdir -p staging-skills
-          rsync -a --exclude /LICENSE --exclude /README.md source/skills/ staging-skills/
-          profile_skills=source/agent_runtime_profile/.agents/skills
-          if [ ! -d "$profile_skills" ]; then
-            profile_skills=source/agent_runtime_profile/.claude/skills
-          fi
-          rsync -a "$profile_skills/" staging-skills/
-          rsync -a --delete staging-skills/ distribution/skills/
-          cp source/skills/LICENSE distribution/LICENSE
+          rm -rf distribution/skills
+          cp -R source/agent_runtime_profile/.agents/skills distribution/skills
+          cp -R source/skills/setup-arcreel-skills distribution/skills/
+          cp source/skills/LICENSE source/skills/README.md distribution/
+          mkdir -p distribution/.claude-plugin
+          cp source/skills/.claude-plugin/plugin.json distribution/.claude-plugin/
 
       - name: Push changes
         working-directory: distribution
         env:
           PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git add -A LICENSE skills
+          git add -A LICENSE README.md .claude-plugin/plugin.json skills
           if ! git diff --cached --quiet; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

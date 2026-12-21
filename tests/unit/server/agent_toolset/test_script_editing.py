@@ -17,6 +17,7 @@ def test_script_schema_explains_character_speech_and_asset_mentions():
     scene = models["DramaSceneInput"]["properties"]
     assert "顺序" in scene["utterances"]["description"]
     assert "@[" in scene["image_prompt"]["description"]
+    assert "@[" not in scene["video_prompt"]["description"]
     assert "@[" in models["ReferenceVideoUnitInput"]["properties"]["text"]["description"]
 
 

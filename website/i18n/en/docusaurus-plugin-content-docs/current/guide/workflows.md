@@ -16,13 +16,13 @@ Under **Shots**, enter and save the storyboard image prompt. Choose an image mod
 
 ## 1. Two Dimensions to Choose Separately {#two-dimensions}
 
-Choose a **content mode** and a **generation route** when creating the project. The content mode determines the script structure. The route determines whether video starts from storyboard images or other references. Both choices are fixed after creation. Grids are an image-generation option within Storyboard to Video.
+Choose a **content mode** and a **generation method** when creating the project. The content mode determines the script structure. The method determines whether video starts from storyboard images or other references. Both choices are fixed after creation. Grids are an image-generation option within Storyboard to Video.
 
 Projects based on source text also need a [content source](#content-sources). A Drama project can mark each source as a novel or screenplay.
 
 ### Mode Selection Table {#mode-selection-table}
 
-| Goal | Content Mode | Generation Route |
+| Goal | Content Mode | Generation Method |
 |---|---|---|
 | Novel recap or narration-led video | Narration/Commentary | Start with Storyboard to Video to check each frame |
 | Continuous plot, character dialogue, or a complete screenplay | Drama | Choose Storyboard to Video to control the starting frame, or Reference to Video to send character and other asset sheets directly |
@@ -106,7 +106,8 @@ Ads can use original product photos directly for storyboard image generation.
 
 ```mermaid
 flowchart LR
-    A["Source Text"] --> B["Narration Segments"]
+    A["Source text or idea"] --> R["Register assets"]
+    R --> B["Narration Segments"]
     B --> C["Visual Descriptions"]
     C --> D["Storyboard Images"]
     D --> E["Video Clips"]
@@ -142,10 +143,10 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    A["Novel / Screenplay"] --> B["Episode Planning"]
-    B --> C["Write the script"]
-    C --> D["Check references and register assets"]
-    D --> E["Character / Scene Assets"]
+    A["Source text or idea"] --> B["Episode Planning"]
+    B --> C["Register characters, looks, scenes and props"]
+    C --> D["Write in batches and review the full script"]
+    D --> E["Check asset sheets"]
     E --> F["Storyboards"]
     F --> G["Video"]
     G --> H["Final Cut / Jianying Draft"]
@@ -195,7 +196,7 @@ An ad has one episode. You can enter a brief during creation and edit it later i
 - Whether the ending has a clear call to action;
 - Whether voice-over copy and subtitles comply with platform rules.
 
-## 4. Generation Modes {#video-production-routes}
+## 4. Generation methods {#video-production-routes}
 
 ### 4.1 Storyboard to Video {#storyboard-image-route}
 
@@ -296,7 +297,19 @@ Selecting **Split with AI**, **Generate story setting with AI**, or **Generate s
 
 Open **Source & episodes** in the sidebar. Click where the episode ends and select **Create episode N up to here**, or choose **Split with AI** to ask the Agent to divide the remaining text by story arc. Each episode owns its own copy. Later changes to the full source leave those copies intact. After the final split, you can still read and search the full text or select **Import** to add more text.
 
-In **Script**, save the episode source and select **Generate script**. The Agent saves complete shots with their visual prompts in batches. For an existing script, open the **···** menu for **Continue writing** or **Rewrite entire episode**.
+If you have source text, save it in **Script** and select **Generate script**. Otherwise, describe the scene in chat. For an existing script, open **···** and select **Continue writing** or **Rewrite entire episode**.
+
+### Refine the script in one conversation {#writing-passes}
+
+Say where to stop. Try "Adapt the rainy confrontation into a 30-second scene. Keep the dialogue verbatim and show me the grid groups before generating any images." The project Agent checks shared assets and registers missing characters, looks, scenes and props. Registering descriptions does not submit image tasks. For a series, check the previous episode's last two or three shots. Before drafting independent episodes in parallel, establish shared assets in the main session.
+
+The first pass saves complete beats in batches. A long exchange may include a question, a pause and a reaction. Preserve spoken lines verbatim, including the speaker of an off-screen line. Convey a thought once through action or narration. The second pass reviews the entire episode and revises the opening hook, variation in shot size and moments of strongest conflict. Check the changes in **Episode outline**.
+
+Asset sheets define the stable appearance. Check camera position, eyelines, lighting and temporary changes in each shot, such as sleeves soaked in the previous shot. Time the performance, allowing at least enough time to speak the lines. When a reference-to-video model supports multiple cuts and multiple visual and audio references, you can stage a shot and reverse shot in one unit. Use `@[Character]{line}` for the speaker and a separate reference in the action to show the character on screen.
+
+Ask the Agent to sample asset sheets, storyboard images and the final cut. It can check contact sheets and verify black frames, freezes and cuts against the footage. Local sessions with compatible models can also inspect media files directly. Enable [creative skills](./agent-engines.md#creative-skills) for a genre, adaptation technique or specific model.
+
+### Check source text and revisions {#review-script-revisions}
 
 If another window also changed the text, compare your draft with the latest version in **Episode source**. Copy anything you want to keep into the draft before replacing the latest text. Only the draft will remain. If you changed just the source type, you can keep the latest text.
 
@@ -307,10 +320,10 @@ After you create a shot from a selection or generate a script, click a shot ID b
 Select a shot ID beside a paragraph to open it in **Compare**. Select the paragraph number on the shot to return to the passage. **Compare** shows **Not linked yet** when a passage is missing. For repeated passages, only older shots without a saved source position show **Not linked yet**. You can send up to 500 characters to the Agent to split into shots. For a whole episode, use **Generate script** or **Continue writing**.
 
 - Saved shots survive interruptions. Check the latest source and script, then select **Continue writing** to ask the Agent to fill gaps.
-- Rewriting replaces the shots in the episode. Review the impact in the conversation before confirming.
+- Rewriting replaces the episode's shots and counts as an overwrite. Check the impact and session permissions first.
 - Check the revision history before undoing changes. Later edits to the same shot may cause a conflict.
 
-Embedded Agents and external MCP clients read the remaining source with `read_source_window` and pass the window revision and absolute file offsets to `cut_episodes`. To write a script, read `get_episode_source` and `get_episode_script`, then pass the script revision as `base_revision` to `patch_episode_script`. Use `append` for batches of new shots. Submit `replace` on its own after the author confirms a rewrite. On a conflict, reread the latest script and review concurrent edits first.
+Embedded Agents and external MCP clients read the remaining source with `read_source_window` and pass the window revision and absolute file offsets to `cut_episodes`. To write a script, read `get_episode_source` and `get_episode_script`, then pass the script revision as `base_revision` to `patch_episode_script`. Use `append` for batches of new shots with the same `generation_id` for the drafting run. Submit `replace` on its own for an authorized rewrite. On a conflict, reread the latest script and review concurrent edits first.
 
 In Studio’s Script stage, choose **Write the first shot** or select a passage from the episode text. Edit text, visuals, camera directions and dialogue directly in each card. Save or discard changes before editing another shot. Select a rhythm bar in **Episode outline** to focus a shot, or an asset name to open its sheet. Leave the duration blank or start with the speech estimate and adjust it to the action. If a line runs long, extend the shot to the shortest supported duration that fits or split it in two. Without a model, you can use the estimated duration. If a model doesn’t support a saved duration, choose the nearest available duration or split the shot.
 
@@ -331,7 +344,7 @@ Define:
 - Whether narration is needed;
 - Whether further editing in Jianying is needed.
 
-The project overview and episode plans use the language set for the project. If you leave it unset, both use the language of the source text. The first overview also detects and saves that language. Any language you choose while the overview is being generated takes precedence.
+When you ask the Agent to write a story overview or plan episodes, specify the language to use in the conversation.
 
 ### Stage 2: Content Structure {#stage-content-structure}
 

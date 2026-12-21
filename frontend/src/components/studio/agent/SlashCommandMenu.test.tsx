@@ -20,7 +20,6 @@ const SKILLS: SkillInfo[] = [
   skill("generate-assets", "LLM assets trigger", "users"),
   skill("generate-script", "LLM script trigger", "file-text"),
   skill("generate-storyboard", "LLM storyboard trigger", "images"),
-  skill("manage-project", "LLM project trigger", "sliders-horizontal"),
 ];
 
 function renderComposer(onSend = vi.fn().mockResolvedValue(true)) {

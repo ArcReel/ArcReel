@@ -99,16 +99,11 @@ uv run uvicorn server.app:app --port 1241
 
 You can also run `uv run python -m server.app`. It does not enable reload on Windows and reads the listen address from `LISTEN_HOST` and `LISTEN_PORT`. Without reload, restart the backend manually after changing code.
 
-### A subagent fails with `Refusing to use … as an isolation worktree`. What should I do? {#subagent-isolation-worktree}
+### Does a subagent need a separate Git worktree? {#subagent-isolation-worktree}
 
-When the Agent dispatches a subagent, it can ask for the subagent to run in an isolated worktree. ArcReel has subagents share the project directory with the Agent, and Claude Code first uses git to confirm that this directory can serve as the isolated directory; if it cannot confirm this, it refuses the dispatch. Handle it according to the reason in the error:
+The embedded Agent delegates one level of child sessions through `delegate_task`. Each subagent works in the same project and inherits the main session's model, connection and permission ceiling. The main session establishes shared assets before assigning independent episodes. Child sessions cannot delegate further.
 
-- **`git could not be run to resolve it`**: git is not available in the runtime environment. Official images include git starting with v0.37.0; for Docker deployments, update the image as described in [How do I update Docker?](#docker-update). When starting from source, install git and restart the backend.
-- **`git resolves its working tree to …`**: the project directory is inside the ArcReel source repository. When starting from source, the default data root `projects/` is inside the source repository. Move the data root outside the source repository:
-  1. Stop the backend.
-  2. Move the entire data root directory out of the source repository, for example to `~/arcreel-data`. The path in the error is `<data root>/projects/<project name>`; drop the trailing `/projects/<project name>` to get the data root. The data root also holds the default SQLite database, logs, and Vertex credentials, so move it as a whole.
-  3. Set `ARCREEL_DATA_DIR` to the absolute path of the new directory. This usually goes in `.env`; if the startup environment (such as the shell or a systemd service configuration) already sets this variable, change it there, otherwise the value in `.env` does not take effect.
-  4. Start the backend. Existing Agent sessions are linked to the new path automatically at startup.
+If you see `Refusing to use … as an isolation worktree`, check whether you are using an older version or the host's own delegation mechanism. Current project sessions can delegate without moving the data directory or creating a Git worktree.
 
 ## Providers, models, and APIs {#providers-models-api}
 
@@ -167,7 +162,7 @@ If a media generation request times out while reading the response, or the gatew
 
 ### How should I choose the project mode, and between storyboard and reference-to-video? Can I change them after creation? {#choose-mode-and-route}
 
-Choose the content mode and generation route when creating the project. Both are fixed after creation. Use Storyboard to Video to review each starting image, or Reference to Video to send asset sheets and other references directly to the video model. Check whether the selected model accepts your inputs. Enable grids in a supported Storyboard to Video project if needed. See the [mode selection table](./workflows.md#mode-selection-table).
+Choose the content mode and generation method when creating the project. Both are fixed after creation. Use Storyboard to Video to review each starting image, or Reference to Video to send asset sheets and other references directly to the video model. Check whether the selected model accepts your inputs. Enable grids in a supported Storyboard to Video project if needed. See the [mode selection table](./workflows.md#mode-selection-table).
 
 If the provider did not receive the expected images, check the storyboard's starting image or the asset sheets referenced by the video unit, then check the [model's effective capabilities](./providers.md#model-settings).
 
@@ -179,7 +174,7 @@ A scanned PDF with no extractable text cannot be used directly and must go throu
 
 ### Why can't I move to the next stage, or why did the Agent stop? {#stage-blocked}
 
-Start with Production Status in the episode and any failed tasks. Follow the workspace messages to clear prerequisites:
+Check the requested scope and look for a pending [approval](./agent-engines.md#session-permissions) or question in the conversation. If you asked for a preview only, the Agent stops there. Name the episode and next step to continue. Then check Production Status and any failed tasks.
 
 1. Check whether the episode has a script. Start with a blank script or edit the existing one.
 2. Check the assets referenced in the script and their required asset sheets. Storyboard to Video also needs a usable storyboard image.
@@ -191,7 +186,7 @@ See [Production Stages](./workflows.md#production-stages) for what to review at 
 
 Image, video, and audio jobs use independent task channels. Only queued tasks can be canceled. Once a task starts running, it can no longer be canceled: the provider call already sent runs to completion and its result is saved as an artifact, so the cost already incurred is not wasted. If you are not satisfied with the result, switch back to an earlier version in the version history or regenerate. If you cancel a task with dependencies, the UI lists the queued downstream tasks that will be canceled with it.
 
-Long-text tasks such as episode planning show live waiting phases and elapsed time while running. If a task reaches the local wait limit, ArcReel stops waiting locally and warns that the provider may still complete and charge for the request—check the result before retrying.
+You can split the source into episodes manually or select **Split with AI** to ask the Agent to do it in the current project conversation. If the Agent stops midway, review the conversation and check the existing episodes, including where the last one ends in the source. Then ask the Agent to continue from that point with the remaining text.
 
 The task panel does not have one retry button that works for every task type. After a failure, expand the error details, correct the configuration or input, then regenerate from the corresponding asset, storyboard, or video action. Do not click Generate repeatedly before understanding the cause.
 
