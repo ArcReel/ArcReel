@@ -35,8 +35,11 @@ from lib.market.submissions import (
     remote_diagnostics,
     submission_files,
 )
+from server.agent_runtime.keyed_locks import KeyedLocks
 from server.http.i18n import Translator
 from server.routers.providers._market_installations import run_skill_action
+
+_skill_submission_locks = KeyedLocks()
 
 router = APIRouter(prefix="/market/submissions", tags=["Market"])
 
@@ -327,19 +330,21 @@ async def submit_skill(
 ):
     skill = await _checked_draft(body, _t)
     status = await _submit(official, _t, SKILL_ENTRY_TYPE, skill.name, skill.files, body.github_username)
-    row = await session.scalar(
-        select(MarketSubmission).where(
-            MarketSubmission.entry_type == "skill",
-            MarketSubmission.token == status.token,
-            MarketSubmission.project_name == body.project,
+    async with _skill_submission_locks.lock_for(status.token):
+        row = await session.scalar(
+            select(MarketSubmission).where(
+                MarketSubmission.entry_type == SKILL_ENTRY_TYPE,
+                MarketSubmission.token == status.token,
+            )
         )
-    )
-    if row is None:
-        row = MarketSubmission(entry_type="skill", scope=skill.scope, project_name=body.project)
-        session.add(row)
-    row.title = skill.metadata().title or skill.name
-    row.submitted_at = utc_now()
-    for field, value in _fields(status).items():
-        setattr(row, field, value)
-    await session.commit()
+        if row is None:
+            row = MarketSubmission(entry_type=SKILL_ENTRY_TYPE)
+            session.add(row)
+        row.scope = skill.scope
+        row.project_name = body.project
+        row.title = skill.metadata().title or skill.name
+        row.submitted_at = utc_now()
+        for field, value in _fields(status).items():
+            setattr(row, field, value)
+        await session.commit()
     return {"type": status.type, "slug": status.slug, "pr_url": status.pr_url, "status": status.status}

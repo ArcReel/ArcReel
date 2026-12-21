@@ -341,7 +341,7 @@ function ModelFields({ row, protocol, baseUrl, onUpdate, onRemove }: ModelFields
                   {t("cp_open_endpoint")}
                 </Link>
               )}
-              <Link href={marketSettingsPath("browse", { media })} className={buttonVariants({ variant: "link", size: "sm" })}>
+              <Link href={marketSettingsPath("browse", { type: "endpoint", media })} className={buttonVariants({ variant: "link", size: "sm" })}>
                 <Store aria-hidden data-icon="inline-start" />
                 {t("cp_endpoint_from_market")}
               </Link>

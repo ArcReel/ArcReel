@@ -207,7 +207,15 @@ class Skill:
     def with_frontmatter(
         self, *, name: str, title: str = "", description: str = "", author: str = "", fork: bool = False
     ) -> Skill:
-        header, body = split_skill_text(self.files["SKILL.md"].decode("utf-8-sig"))
+        if "SKILL.md" not in self.files:
+            raise ValueError("Missing SKILL.md")
+        text = self.files["SKILL.md"].decode("utf-8-sig")
+        if self.scope == "unmanaged" and not text.lstrip().startswith("---"):
+            meta = self.metadata()
+            header: dict[str, Any] = {"description": meta.description or meta.name}
+            body = text
+        else:
+            header, body = split_skill_text(text)
         if not isinstance(header.get("metadata"), dict):
             header["metadata"] = {}
         metadata = header["metadata"]

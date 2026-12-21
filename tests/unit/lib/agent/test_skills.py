@@ -20,7 +20,7 @@ def _text(name: str, description: str = "example") -> bytes:
 
 
 def test_fork_requires_skill_markdown():
-    with pytest.raises(ValueError, match="Missing SKILL.md"):
+    with pytest.raises(ValueError, match=r"Missing SKILL\.md"):
         Skill("original", {}, "unmanaged", {}).with_frontmatter(name="copy", fork=True)
 
 
@@ -34,7 +34,7 @@ def test_fork_plain_markdown_preserves_body_and_builds_valid_metadata(body, desc
     assert copy.metadata().title == "My guide"
     assert copy.metadata().description == description
     assert copy.files["SKILL.md"].endswith(body)
-    assert copy.entry["sourceType"] == "local"
+    assert copy.entry.get("sourceType") == "local"
 
 
 def test_clean_hash_matches_cli_and_ignores_caches(tmp_path):

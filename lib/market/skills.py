@@ -5,8 +5,6 @@ import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-import portalocker
-
 from arcreel_market_core.market.address import source_identity
 from arcreel_market_core.market.index import SkillIndexEntry
 from lib.agent.skill_files import Skill, checked_path, project_skills_dir, read_folder, read_lock, valid_name
@@ -54,15 +52,6 @@ def installed_scopes(manager: SkillManager) -> dict[tuple[str, str], set[str]]:
         except ValueError, OSError:
             continue
     return scopes
-
-
-def install_skill(manager: SkillManager, skill: Skill, confirm_overwrite: bool) -> bool:
-    runtime = manager.pm.layout.runtime_dir
-    runtime.mkdir(parents=True, exist_ok=True)
-    with portalocker.Lock(runtime / "market-skill-install.lock", mode="a", timeout=10):
-        first = (source_identity(skill.entry.get("source", "")), skill.name) not in installed_scopes(manager)
-        manager.change("install", skill.scope, [skill.name], packages=[skill], confirm_overwrite=confirm_overwrite)
-        return first
 
 
 def skill_installations(

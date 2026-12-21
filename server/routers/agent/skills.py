@@ -187,7 +187,7 @@ async def download_skill(request: Request, scope: Scope, name: str):
     def export(manager: SkillManager) -> bytes:
         skill = manager.get(scope, name)
         for path, data in skill.files.items():
-            if contains_secret(data):
+            if contains_secret(data, path=path):
                 raise UnprocessableError("skill_export_secret", file=path).with_diagnostic({"file": path})
         return export_zip(skill)
 

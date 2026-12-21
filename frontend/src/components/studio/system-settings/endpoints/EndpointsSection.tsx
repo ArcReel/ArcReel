@@ -421,7 +421,7 @@ export function EndpointsSection() {
           className={buttonVariants({ variant: "outline", size: "sm", className: "mt-2 ml-2" })}>
           <Store aria-hidden /><span className="sr-only @5xl/page:not-sr-only">{t("market_add_endpoint")}</span>
         </Link>
-        <SecondaryRail label={t("ce_rail_label")} groups={railGroups} activeId={selectedKey} replace />
+        <SecondaryRail className="min-h-0 flex-1" label={t("ce_rail_label")} groups={railGroups} activeId={selectedKey} replace />
       </div>
 
       {selection ? (

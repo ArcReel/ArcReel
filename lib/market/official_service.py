@@ -9,7 +9,9 @@
 落到通用键），``code`` 与 ``params`` 原样挂在诊断上；取不回或响应不可用时为 502 ``official_service_unavailable``。
 """
 
+import asyncio
 import base64
+import json
 import logging
 import os
 import uuid
@@ -35,6 +37,7 @@ ENABLED_SETTING = "official_service_enabled"
 NOTICE_SEEN_SETTING = "official_service_notice_seen"
 INSTANCE_ID_SETTING = "official_service_instance_id"
 RATINGS_SETTING = "market_user_ratings"
+REPORTED_INSTALLS_SETTING = "market_reported_installs"
 INSTANCE_HEADER = "X-ArcReel-Instance"
 REQUEST_TIMEOUT_SECONDS = 3.0
 AGGREGATES_BATCH_SIZE = 100
@@ -248,6 +251,7 @@ class OfficialServiceGateway:
         timeout: float = REQUEST_TIMEOUT_SECONDS,
     ) -> None:
         self._session_factory = session_factory
+        self._install_lock = asyncio.Lock()
         self._base_url = official_service_url() if base_url is None else base_url.strip().rstrip("/")
         self._http_client = http_client
         self._timeout = timeout
@@ -279,6 +283,7 @@ class OfficialServiceGateway:
             settings = SystemSettingRepository(session)
             await settings.delete(INSTANCE_ID_SETTING)
             await settings.delete(RATINGS_SETTING)
+            await settings.delete(REPORTED_INSTALLS_SETTING)
             await session.commit()
         return await self.state()
 
@@ -309,9 +314,31 @@ class OfficialServiceGateway:
         try:
             client = await self.open()
             if client is not None:
-                await client.report_install(ref, version=version, app_version=app_version)
+                await self.ensure_install_reported(client, ref, version=version, app_version=app_version)
         except Exception:
             logger.warning("Official service install report failed for %s/%s", ref.type, ref.slug, exc_info=True)
+
+    async def ensure_install_reported(
+        self, client: OfficialServiceClient, ref: EntryRef, *, version: str, app_version: str
+    ) -> None:
+        """安装和评分共用同一份记录。仅在上报成功且实例未重置时记入。"""
+        key = f"{ref.type}/{ref.source}/{ref.slug}"
+        async with self._install_lock:
+            async with self._session_factory() as session:
+                stored = json.loads(await SystemSettingRepository(session).get(REPORTED_INSTALLS_SETTING, "{}"))
+            entries = stored["entries"] if stored.get("instance_id") == client.instance_id else []
+            if key in entries:
+                return
+            await client.report_install(ref, version=version, app_version=app_version)
+            async with self._session_factory() as session:
+                settings = SystemSettingRepository(session)
+                await settings.insert_if_absent(REPORTED_INSTALLS_SETTING, "{}")
+                if await settings.get(INSTANCE_ID_SETTING) == client.instance_id:
+                    entries.append(key)
+                    await settings.set(
+                        REPORTED_INSTALLS_SETTING, json.dumps({"instance_id": client.instance_id, "entries": entries})
+                    )
+                    await session.commit()
 
     async def _create_instance_id(self) -> str:
         """并发首次生成时以先落库者为准；先落库的标识随即被重置删除时重新生成。"""

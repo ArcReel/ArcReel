@@ -51,11 +51,17 @@ _AUTH_VALUE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
+_SCRIPT_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rb", ".php", ".go", ".rs")
+_RUNTIME_REFERENCE = re.compile(rb"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*(?:\(|\[|\.[a-zA-Z_]\w*$)")
 
-def contains_secret(content: bytes) -> bool:
+
+def contains_secret(content: bytes, *, path: str = "") -> bool:
     if _SECRET.search(content):
         return True
+    script = path.lower().endswith(_SCRIPT_SUFFIXES)
     for match in _ASSIGNMENT.finditer(content):
+        if script and match[3] and _RUNTIME_REFERENCE.match(match[3]):
+            continue
         value = next(group for group in match.groups() if group is not None).strip()
         if len(value) >= 4 and not _PLACEHOLDER.fullmatch(value):
             return True
@@ -159,7 +165,7 @@ def _skill_document(slug: str, files: Mapping[str, bytes]) -> dict[str, Any]:
         raise _error(path, MarketIssueCode.SKILL_SIZE)
     manifest = []
     for name, content in sorted(files.items()):
-        if contains_secret(content):
+        if contains_secret(content, path=name):
             raise _error(f"{path}/{name}", MarketIssueCode.SKILL_SECRET)
         manifest.append({"path": name, "sha256": hashlib.sha256(content).hexdigest()})
     entry = {

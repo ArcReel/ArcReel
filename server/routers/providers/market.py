@@ -53,7 +53,7 @@ from lib.market.official_service import (
     OfficialServiceGateway,
     get_official_service_gateway,
 )
-from lib.market.skills import SkillInstallation, install_skill, installed_scopes, skill_installations
+from lib.market.skills import SkillInstallation, installed_scopes, skill_installations
 from lib.market.sources import DuplicateSourceError, MarketSourceService, get_market_source_service
 from server.http.i18n import Translator
 from server.routers.providers._market_installations import (
@@ -653,6 +653,7 @@ async def rate_entry(
     source_id: int,
     slug: str,
     body: RateMarketEntryRequest,
+    read_app_version: AppVersionReader,
     official: OfficialService,
     session: AsyncSession = Depends(get_async_session),
 ) -> Response:
@@ -669,7 +670,13 @@ async def rate_entry(
     if (source.canonical_key, slug) not in records and (source_identity(source.canonical_key), slug) not in scopes:
         raise ConflictError("market_entry_rating_not_installed")
     client = await official.require()
-    await client.rate(EntryRef(type=entry.type, source=source.canonical_key, slug=entry.slug), body.stars)
+    ref = EntryRef(type=entry.type, source=source.canonical_key, slug=entry.slug)
+    if app_version := _app_version(read_app_version):
+        record = records.get((source.canonical_key, slug))
+        await official.ensure_install_reported(
+            client, ref, version=record.installed_version if record else entry.version, app_version=app_version
+        )
+    await client.rate(ref, body.stars)
     settings = SystemSettingRepository(session)
     await settings.insert_if_absent(RATINGS_SETTING, "{}")
     await session.execute(select(SystemSetting.id).where(SystemSetting.key == RATINGS_SETTING).with_for_update())
@@ -762,10 +769,13 @@ async def install_market_skill(
     app_version = _app_version(read_app_version)
     if entry.min_app_version and not meets_min_app_version(entry.min_app_version, app_version or ""):
         raise UnprocessableError("market_entry_requires_newer_app", version=entry.min_app_version)
-    first_install = await run_skill_action(
-        body.project, lambda manager: install_skill(manager, skill, body.confirm_overwrite)
+    await run_skill_action(
+        body.project,
+        lambda manager: manager.change(
+            "install", skill.scope, [skill.name], packages=[skill], confirm_overwrite=body.confirm_overwrite
+        ),
     )
-    if first_install and source.kind == OFFICIAL_KIND and app_version:
+    if source.kind == OFFICIAL_KIND and app_version:
         background_tasks.add_task(
             official.report_install,
             EntryRef(type=entry.type, source=source.canonical_key, slug=slug),

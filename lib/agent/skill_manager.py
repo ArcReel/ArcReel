@@ -35,7 +35,7 @@ ICONS = {
     "generate-script": "file-text",
     "generate-assets": "users",
     "generate-storyboard": "images",
-    "generate-video": "video",
+    "adapt-custom-endpoint": "wrench",
     "skill-creator": "wrench",
     "edit-video": "scissors",
 }

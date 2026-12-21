@@ -157,11 +157,11 @@ The official service is an overlay run by the ArcReel team that records install 
 ### 6.1 Install Counts and Ratings {#installs-and-ratings}
 
 - Cards of entries from the official market source show install counts and ratings next to the market source: the download icon marks the install count (a rounded display value from the official service), and the star marks the average rating and the number of ratings. Until there are enough ratings, only the number of ratings appears. Entries from third-party market sources show no numbers and are never sent to the official service.
-- In the install confirmation dialog, you can rate an entry from 1 to 5 stars and change the rating anytime. Only installed entries can be rated. If the official service has no record of this ArcReel installing the entry (for example, because the official service was off at install time), you are told the entry cannot be rated. You can rate a skill installed globally or in any project from global settings. Reopening the dialog shows the last rating submitted by this instance.
+- In the install confirmation dialog, you can rate an entry from 1 to 5 stars and change the rating anytime. Only installed entries can be rated. If this instance has yet to report the installation, ArcReel reports it before submitting your rating. You can rate a skill installed globally or in any project from global settings. Reopening the dialog shows the last rating submitted by this instance.
 
 ### 6.2 What Is Reported {#what-is-reported}
 
-On the first installation of an official skill or endpoint, the local server reports the source, entry type, slug, entry version, and app version. The request header includes the instance ID. Updates, additional project installations, uninstalls, and third-party installations do not trigger reports. Failed reports do not affect installation and are never retried.
+On the first installation of an official skill or endpoint, the local server reports the source, entry type, slug, entry version, and app version. The request header includes the instance ID. After a successful report, updates and installations in other projects send no further reports for that instance. Failed reports do not affect installation. Uninstalls and third-party installations send no reports.
 
 The instance ID is a randomly generated UUID, created the first time it is needed and stored locally. It is not tied to your machine or any account, and the official service stores only its hash.
 
@@ -172,7 +172,7 @@ The first time you open the "Skill Market" section with the official service on,
 On the "Settings" tab of the "Skill Market" section, the "Official service" block provides:
 
 - **Use the official service**: when turned off, the market page no longer shows install counts, ratings, or the notice, and the local server sends nothing to the official service.
-- **Reset instance ID**: deletes the current instance ID; a new one is created the next time the official service is contacted. The official service then treats this ArcReel as a new instance, and earlier install reports and ratings are no longer linked to it. Entries installed before the reset must be reinstalled before you can rate them again.
+- **Reset instance ID**: deletes the current instance ID; a new one is created the next time the official service is contacted. The official service then treats this ArcReel as a new instance, and earlier install reports and ratings are no longer linked to it. You can rate previously installed entries without reinstalling them.
 
 For self-hosted deployments, set the environment variable `ARCREEL_OFFICIAL_SERVICE_URL` to empty to turn off the official service entirely; see [Deployment](../ops/deployment.md).
 
