@@ -116,6 +116,10 @@ async def test_submission_proxies_definition_icon_and_meta(client_factory: Clien
     assert response.json() == {
         "endpoint_id": endpoint_id,
         "endpoint_key": f"ce-{endpoint_id}",
+        "entry_type": "endpoint",
+        "title": "示例端点",
+        "scope": None,
+        "project_name": None,
         "endpoint_display_name": "示例端点",
         "type": "endpoint",
         "slug": "acme-video",
@@ -506,3 +510,35 @@ async def _list_without_outbound_after_merge(client: httpx2.AsyncClient) -> list
         remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=_status_body("merged"))
         await client.get("/market/submissions")
     return await _list_without_outbound(client)
+
+
+async def test_mixed_submissions_survive_endpoint_deletion(client_factory, session_factory):
+    from lib.db.models.custom_endpoint import CustomEndpoint
+    from lib.db.models.market_submission import MarketSubmission
+
+    async with client_factory() as client:
+        endpoint_id = await _create_endpoint(client)
+        with capture_http(assert_all_called=True) as remote:
+            remote.post(SUBMISSIONS_URL).respond(json=_status_body("merged"))
+            await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
+        async with session_factory() as session:
+            session.add(
+                MarketSubmission(
+                    entry_type="skill",
+                    title="Writer",
+                    scope="global",
+                    slug="writer",
+                    type="skill",
+                    token="second",
+                    status="merged",
+                    pr_url=PR_URL,
+                )
+            )
+            await session.commit()
+            assert {s["entry_type"] for s in await _list_without_outbound(client)} == {"skill", "endpoint"}
+            await session.delete(await session.get(CustomEndpoint, endpoint_id))
+            await session.commit()
+        skill, endpoint = await _list_without_outbound(client)
+        assert skill["title"] == "Writer"
+        assert endpoint["endpoint_key"] is None
+        assert endpoint["title"] == "示例端点"

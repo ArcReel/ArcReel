@@ -1,4 +1,4 @@
-"""分享提交记录：本地端点与官方服务提交令牌的绑定，以及最近一次取回的状态。"""
+"""分享提交记录：本地技能或端点与官方服务提交令牌的绑定，以及最近一次取回的状态。"""
 
 from datetime import datetime
 
@@ -13,8 +13,13 @@ class MarketSubmission(Base):
 
     __tablename__ = "market_submission"
 
-    custom_endpoint_id: Mapped[int] = mapped_column(
-        ForeignKey("custom_endpoint.id", ondelete="CASCADE"), primary_key=True
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    entry_type: Mapped[str] = mapped_column(String, server_default="endpoint")
+    title: Mapped[str] = mapped_column(String, server_default="")
+    scope: Mapped[str | None] = mapped_column(String)
+    project_name: Mapped[str | None] = mapped_column(String)
+    custom_endpoint_id: Mapped[int | None] = mapped_column(
+        ForeignKey("custom_endpoint.id", ondelete="SET NULL"), unique=True
     )
     token: Mapped[str] = mapped_column(String, nullable=False)
     type: Mapped[str] = mapped_column(String, nullable=False)

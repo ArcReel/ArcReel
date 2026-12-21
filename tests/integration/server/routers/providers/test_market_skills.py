@@ -152,8 +152,8 @@ def test_local_preflight_export_and_submission(instance, project):
     client, pm, _, _ = instance
     path = "/projects/demo/agent-skills" if project else "/agent/skills"
     root = pm.get_project_path("demo") / ".arcreel/skills" if project else pm.layout.global_skills_dir
-    draft = {"name": "dialogue", "project": project}
-    content = TEXT + "\nUse basic storytelling exercises.\napi_key = ${API_KEY}"
+    draft = {"name": "dialogue", "project": project, "title": "Writer", "description": "Coach", "author": "Alex"}
+    content = TEXT.replace("version: 1.0.0\n", "") + "\nUse basic storytelling exercises.\napi_key = ${API_KEY}"
     assert client.post(
         path, json={"action": "install", "content": content, "scope": "project" if project else "global"}
     ).is_success
@@ -162,7 +162,11 @@ def test_local_preflight_export_and_submission(instance, project):
     assert check["diagnostics"] == []
     checked = {**draft, "digest": check["digest"]}
     response = client.post(SHARE + "/export", json=checked)
-    assert zipfile.ZipFile(io.BytesIO(response.content)).read("skills/dialogue/SKILL.md") == content.encode()
+    normalized = zipfile.ZipFile(io.BytesIO(response.content)).read("skills/dialogue/SKILL.md")
+    assert all(
+        field in normalized for field in (b"title: Writer", b"description: Coach", b"version: 1.0.0", b"author: Alex")
+    )
+    assert file.read_text() == content
     with capture_http(assert_all_called=True) as remote:
         submission = remote.post(OFFICIAL + "submissions").respond(
             json={
@@ -176,7 +180,21 @@ def test_local_preflight_export_and_submission(instance, project):
         assert client.post(SHARE, json=checked).json()["pr_url"] == "https://example.org/pr"
         payload = request_json(only_request(submission))
         assert payload["type"] == "skill"
-        assert base64.b64decode(payload["files"]["SKILL.md"]) == content.encode()
+        assert base64.b64decode(payload["files"]["SKILL.md"]) == normalized
+        remote.get(OFFICIAL + "submissions/token").respond(
+            json={
+                "type": "skill",
+                "slug": "dialogue",
+                "token": "token",
+                "status": "merged",
+                "pr_url": "https://example.org/pr",
+            }
+        )
+        [row] = client.get("/market/submissions").json()["submissions"]
+        assert row["entry_type"] == "skill"
+        assert row["title"] == "Writer"
+        assert row["project_name"] == project
+        assert row["status"] == "merged"
         file.write_text(TEXT + " changed")
         assert client.post(SHARE, json=checked).status_code == 409
         for text, code in (
