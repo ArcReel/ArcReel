@@ -149,6 +149,17 @@ def test_skill_can_document_prose_and_runtime_credentials(market, text):
     assert check_source(market) == []
 
 
+@pytest.mark.parametrize("metadata", ["metadata:", "metadata: text"])
+def test_skill_without_metadata_mapping_uses_top_level_title(market, metadata):
+    (market / "skills/dialogue/SKILL.md").write_text(
+        f"---\nname: dialogue\ndescription: Dialogue\ntitle: Dialogue coach\n{metadata}\n---\nBody"
+    )
+    skill = build_index(market)["entries"][1]
+    assert skill["title"] == "Dialogue coach"
+    assert skill["author"] == "Anonymous"
+    assert skill["version"] == "1.0.0"
+
+
 def test_skill_card_uses_display_title_and_hides_non_invocable_commands(market):
     path = market / "skills/dialogue/SKILL.md"
     path.write_text(path.read_text().replace("metadata:", "user-invocable: false\nmetadata:\n  title: Dialogue coach"))
