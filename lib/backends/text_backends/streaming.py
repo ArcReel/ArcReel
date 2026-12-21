@@ -10,7 +10,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 
 import httpx2
-from grpc.aio import AioRpcError
 
 from lib.backends.backend_runtime import is_retryable_http_status
 from lib.backends.grok_shared import grok_should_retry
@@ -99,6 +98,8 @@ _SCHEMA_ERROR_RE = re.compile(
 
 def extract_protocol_error_info(exc: Exception) -> tuple[str, str, str]:
     """从各家 SDK 协议异常提取归一化的 (param, code, text)。"""
+    from grpc.aio import AioRpcError
+
     raw_param = getattr(exc, "param", None)
     param = raw_param.strip().lower() if isinstance(raw_param, str) else ""
 
@@ -199,6 +200,8 @@ DEFAULT_WAIT_LIMITS = WaitLimits()
 
 
 def _transport_failure(exc: Exception) -> tuple[bool, bool]:
+    from grpc.aio import AioRpcError
+
     candidate: BaseException | None = exc
     seen = set()
     while candidate is not None and id(candidate) not in seen:

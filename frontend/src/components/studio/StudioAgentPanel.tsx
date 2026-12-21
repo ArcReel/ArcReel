@@ -1,3 +1,4 @@
+import { useWindowChrome } from "@/desktop/host";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -36,6 +37,7 @@ function collectSubagents(turns: Turn[], draft: Turn | null): ContentBlock[] {
 }
 
 export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
+  const chrome = useWindowChrome();
   const { t } = useTranslation("dashboard");
   const { location, layout, go, openFocus, openSession, closeAgent } = useStudio();
   const agent = useStudioAgent();
@@ -119,7 +121,7 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
       style={drawerVars}
       className={cn(
         "surface-island @container/agent flex min-h-0 min-w-0 flex-col overflow-hidden",
-        drawer && "absolute inset-y-(--studio-gap) left-(--studio-drawer-left) z-sticky w-(--studio-drawer-w)",
+        drawer && `absolute left-(--studio-drawer-left) z-sticky w-(--studio-drawer-w) ${chrome ? "top-[50px] bottom-(--studio-gap)" : "inset-y-(--studio-gap)"}`,
       )}
     >
       <div className="flex min-h-0 flex-1 flex-col">

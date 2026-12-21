@@ -130,7 +130,8 @@ export function StudioSidebar() {
     >
       <div
         data-sidebar-inner=""
-        className={cn("flex min-h-0 flex-1 shrink-0 flex-col gap-1", rail && "w-[calc(4rem-12px)]")}
+        className="flex min-h-0 flex-1 shrink-0 flex-col gap-1"
+        style={rail ? { width: layout.sidebarPx - 12 } : undefined}
       >
         <div className={cn("flex shrink-0 items-center gap-1", rail ? "flex-col" : "px-0.5 pt-0.5")}>
           <Link

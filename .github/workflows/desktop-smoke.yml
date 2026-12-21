@@ -1,0 +1,34 @@
+name: Desktop packaged smoke
+
+on:
+  pull_request:
+    paths:
+      - desktop/**
+      - server/desktop_entry.py
+      - frontend/src/desktop/**
+      - .github/actions/desktop-setup/**
+      - .github/workflows/desktop-*.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/desktop-setup
+      - run: pnpm --dir desktop package
+      - run: pnpm --dir desktop verify:packaged
+      - if: runner.os == 'macOS'
+        run: pnpm --dir desktop smoke:packaged --dmg
+      - if: runner.os == 'Windows'
+        run: pnpm --dir desktop smoke:packaged --installer

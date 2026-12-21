@@ -4,9 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 
 import httpx2
-from openai import APIStatusError
 
-from lib.backends.openai_shared import create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.text_backends.base import (
     TextCapability,
@@ -51,6 +49,8 @@ class OpenAITextBackend:
         vision: bool = True,
         token_param: TokenParam | None = None,
     ):
+        from lib.backends.openai_shared import create_openai_client
+
         text_endpoint_protocol(endpoint)
         self._client = create_openai_client(
             api_key=api_key,
@@ -88,6 +88,8 @@ class OpenAITextBackend:
         )
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
+        from openai import APIStatusError
+
         effort = validate_reasoning_effort(
             request.reasoning_effort,
             endpoint=self._endpoint,

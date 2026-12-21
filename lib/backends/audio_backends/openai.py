@@ -19,7 +19,6 @@ from lib.backends.audio_backends.base import (
 )
 from lib.backends.audio_profiles import AudioProfile, endpoint_profile
 from lib.backends.backend_runtime import submit_sdk
-from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS, create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.config.url_utils import is_official_openai_base_url
@@ -49,6 +48,8 @@ class OpenAIAudioBackend:
         model: str,
         provider_name: str = PROVIDER_OPENAI,
     ) -> None:
+        from lib.backends.openai_shared import create_openai_client
+
         self._client = create_openai_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         self._official_host = is_official_openai_base_url(base_url)
         self._model = model
@@ -88,6 +89,8 @@ class OpenAIAudioBackend:
 
     async def _request_speech(self, request: AudioSynthesisRequest) -> bytes:
         """提交合成请求（计费段），返回音频字节；重试由共享执行器 :func:`submit_sdk` 承担。"""
+        from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS
+
         kwargs: dict = {
             "model": self._model,
             "input": request.text,

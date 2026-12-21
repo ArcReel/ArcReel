@@ -138,3 +138,17 @@ assert forbidden.isdisjoint(sys.modules), forbidden & sys.modules.keys()
         timeout=120,
     )
     assert result.returncode == 0, f"视频契约首位导入加载了运行依赖：\n{result.stderr}"
+
+
+def test_server_startup_defers_provider_sdks_and_document_parsers() -> None:
+    code = """
+import sys
+import uvicorn, server.app
+
+deferred = {
+    "anthropic", "openai", "google.genai", "grpc", "xai_sdk", "boto3", "botocore",
+    "mammoth", "docx2txt", "pdf_oxide", "bs4",
+}
+assert deferred.isdisjoint(sys.modules), deferred & sys.modules.keys()
+"""
+    subprocess.run([sys.executable, "-c", code], cwd=_REPO_ROOT, check=True, timeout=120)

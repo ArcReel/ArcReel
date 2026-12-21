@@ -715,6 +715,8 @@ describe("API", () => {
     it("openAssistantEntriesStream resumes with Last-Event-ID after a drop and stops permanently on 401", async () => {
       vi.useFakeTimers();
       setToken("jwt-1");
+      const location = { href: "", pathname: "/app/studio", search: "", hash: "" };
+      vi.stubGlobal("location", location);
       const fake = stubSseFetch((index) => (index < 2 ? 200 : 401));
       const onEvent = vi.fn();
       const onError = vi.fn();
@@ -758,6 +760,7 @@ describe("API", () => {
       expect(fake.connections).toHaveLength(3);
       expect(handle.closed).toBe(true);
       expect(onError).toHaveBeenLastCalledWith(expect.objectContaining({ status: 401, retryable: false }));
+      expect(location.href).toBe("/login?from=%2Fapp%2Fstudio");
       expect(localStorage.getItem("arcreel_auth_token")).toBeNull();
       await vi.advanceTimersByTimeAsync(60_000);
       expect(fake.connections).toHaveLength(3);

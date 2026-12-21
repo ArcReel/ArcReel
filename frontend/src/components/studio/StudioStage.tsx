@@ -1,3 +1,4 @@
+import { useWindowChrome } from "@/desktop/host";
 import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
@@ -8,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import { useStudio } from "./studio-context";
 import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
-import { StudioPendingProvider } from "./StudioPendingItems";
 import { InspectorSkeleton, ProjectSettingsSkeleton, ShotsStageSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
 import { useInspectorPresence } from "./shared/useInspectorPresence";
 import { StudioTopBar } from "./StudioTopBar";
@@ -118,30 +118,29 @@ function InspectorScroll({ children }: { children: ReactNode }) {
 }
 
 export function StudioWorkArea() {
+  const chrome = useWindowChrome();
   const { location } = useStudio();
   const mount = STAGE_MOUNTS[location.stage];
   return (
-    <StudioPendingProvider>
-      <div data-testid="studio-workarea" className="relative flex min-h-0 min-w-0 flex-col gap-(--studio-gap)">
-        <StudioTopBar />
-        {location.view === "settings" ? (
-          <Suspense fallback={<ProjectSettingsSkeleton />}><StudioProjectSettings key={location.project} /></Suspense>
-        ) : location.view === "source" ? (
-          <Suspense fallback={<StageLoading source />}><SourceWorkspace /></Suspense>
-        ) : location.view === "workbench" && location.episode === null ? (
-          <StageLoading />
-        ) : location.view === "materials" ? (
-          <MaterialLibrary projectName={location.project} />
-        ) : location.view === "assets" ? (
-          <AssetStage>{(stage, inspector) => <StageColumns stage={stage} inspector={inspector} />}</AssetStage>
-        ) : (
-          <StageScope>
-            <StageColumns stage={mount.stage()} bin={mount.bin?.()}
-              title={mount.title?.()} inspector={mount.inspector()} />
-          </StageScope>
-        )}
-      </div>
-    </StudioPendingProvider>
+    <div data-testid="studio-workarea" className={`relative flex min-h-0 min-w-0 flex-col ${chrome ? "gap-0" : "gap-(--studio-gap)"}`}>
+      {chrome === null && <StudioTopBar />}
+      {location.view === "settings" ? (
+        <Suspense fallback={<ProjectSettingsSkeleton />}><StudioProjectSettings key={location.project} /></Suspense>
+      ) : location.view === "source" ? (
+        <Suspense fallback={<StageLoading source />}><SourceWorkspace /></Suspense>
+      ) : location.view === "workbench" && location.episode === null ? (
+        <StageLoading />
+      ) : location.view === "materials" ? (
+        <MaterialLibrary projectName={location.project} />
+      ) : location.view === "assets" ? (
+        <AssetStage>{(stage, inspector) => <StageColumns stage={stage} inspector={inspector} />}</AssetStage>
+      ) : (
+        <StageScope>
+          <StageColumns stage={mount.stage()} bin={mount.bin?.()}
+            title={mount.title?.()} inspector={mount.inspector()} />
+        </StageScope>
+      )}
+    </div>
   );
 }
 

@@ -24,7 +24,6 @@ from lib.backends.gemini_shared import (
     load_vertex_credentials,
 )
 from lib.backends.minimax_shared import minimax_text_base_url
-from lib.backends.openai_shared import enforce_openai_auth_header
 from lib.config.url_utils import (
     OFFICIAL_ANTHROPIC_BASE_URL,
     OFFICIAL_OPENAI_BASE_URL,
@@ -187,6 +186,8 @@ def open_openai_probe_client(
     并配合 :func:`openai_probe_extra_headers` 去除 Authorization 请求头。
     """
     from openai import OpenAI
+
+    from lib.backends.openai_shared import enforce_openai_auth_header
 
     key = (api_key or "").strip()
     if require_api_key and not key:

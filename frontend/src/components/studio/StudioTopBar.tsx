@@ -1,3 +1,4 @@
+import { useTopBarChrome } from "@/desktop/host";
 import { useLayoutEffect, useRef, useState } from "react";
 import { episodesApi } from "@/api/episodes";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
@@ -26,6 +27,7 @@ const NO_EPISODES: never[] = [];
  * 检查器收成抽屉且未打开时，这里给出唯一的打开入口；抽屉打开后由检查器自身的关闭按钮收回。
  */
 export function StudioTopBar() {
+  const chrome = useTopBarChrome("studio");
   const { t } = useTranslation("dashboard");
   const { location, layout, go, openNotification, canReturn, returnToOrigin, dismissReturn } = useStudio();
   const project = useStudioProject();
@@ -46,7 +48,8 @@ export function StudioTopBar() {
   return (
     <header
       data-testid="studio-topbar"
-      className="glass-surface sg-topbar z-sticky flex h-[52px] shrink-0 items-center gap-3 rounded-[1.125rem] pr-2 pl-4"
+      {...chrome}
+      className={cn("sg-topbar z-sticky flex shrink-0 items-center gap-3 pr-2 pl-4", chrome.className)}
     >
       <div className="@container/header flex min-w-0 flex-1 items-center gap-1">
         <div className="min-w-0 flex-1 leading-tight">

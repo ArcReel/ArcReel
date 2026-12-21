@@ -1,0 +1,129 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { expect, it } from "vitest";
+import {
+  createLocalCapabilities,
+  createRemoteCapabilities,
+  probeErrors,
+} from "../../shared/desktop-bridge";
+import { normalizeRemoteUrl, TargetStore } from "../target-store";
+import { probeRemote } from "../remote-probe";
+
+it("canonicalizes HTTP origins and preserves deployment paths", () => {
+  expect(normalizeRemoteUrl(" https://HOST:443/path///?x=1#test ")).toBe(
+    "https://host/path",
+  );
+  expect(normalizeRemoteUrl("http://[::1]:1234/")).toBe("http://[::1]:1234");
+});
+
+it.each([
+  "file:///tmp",
+  "javascript:alert(1)",
+  "data:,abc",
+  "http://me@host",
+  "https://@host",
+  "http://user:pw@host",
+  "https:///path",
+  "http:",
+  "abc",
+  "",
+])("rejects %j", async (value) => {
+  expect(() => normalizeRemoteUrl(value)).toThrow();
+  expect(await probeRemote(value)).toEqual({
+    ok: false,
+    error: probeErrors.invalid,
+  });
+});
+
+it("persists the selection, deduplicates normalized URLs and forgets an active target safely", () => {
+  const dir = mkdtempSync(join(tmpdir(), "targets-"));
+  try {
+    const store = new TargetStore(dir);
+    expect(store.getActive()).toEqual({ kind: "local" });
+    const a = store.upsertAndActivate({ label: "First", baseUrl: "http://a" });
+    store.setLocal();
+    const next = new TargetStore(dir);
+    expect(next.getActive()).toEqual({ kind: "local" });
+    next.upsertAndActivate({ label: "Edited", baseUrl: "http://A:80/?foo" });
+    expect(next.list()).toEqual([{ ...a, label: "Edited" }]);
+    const b = next.upsertAndActivate({ label: "", baseUrl: "https://b" });
+    expect(b.id).not.toBe(a.id);
+    expect(() => next.updateUrl(b.id, "http://a/")).toThrow();
+    next.updateUrl(b.id, "https://c/");
+    next.remove(a.id);
+    const again = new TargetStore(dir);
+    expect(again.getActive()).toEqual({ kind: "remote", id: b.id });
+    expect(again.list()).toEqual([{ ...b, baseUrl: "https://c" }]);
+    again.remove(b.id);
+    expect(new TargetStore(dir).getActive()).toEqual({ kind: "local" });
+    writeFileSync(join(dir, "targets.json"), "{");
+    expect(new TargetStore(dir).getActive()).toEqual({ kind: "local" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("probes public endpoints only, including older servers and connection failures", async () => {
+  const paths: string[] = [];
+  let health = '{"status":"ok"}';
+  let auth = '{"enabled":true}';
+  const server = createServer((req, res) => {
+    paths.push(req.url!);
+    const body = req.url === "/health" ? health : auth;
+    if (body === "hang") return;
+    res.writeHead(body ? 200 : 404).end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("No listener");
+  const url = "http://127.0.0.1:" + address.port;
+  try {
+    expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: true });
+    for (auth of ['{"enabled":false}', ""])
+      expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: false });
+    auth = '{"auth_enabled":true}';
+    expect(await probeRemote(url)).toEqual({
+      ok: false,
+      error: probeErrors.server,
+    });
+    for (health of ["", "not JSON", '{"status":"down"}'])
+      expect(await probeRemote(url)).toEqual({
+        ok: false,
+        error: probeErrors.server,
+      });
+    health = "hang";
+    expect(await probeRemote(url)).toEqual({
+      ok: false,
+      error: probeErrors.timeout,
+    });
+    expect(paths).toEqual([
+      ...Array(4).fill(["/health", "/api/v1/auth/status"]).flat(),
+      ...Array(4).fill("/health"),
+    ]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  expect(await probeRemote(url)).toEqual({
+    ok: false,
+    error: probeErrors.unreachable,
+  });
+}, 12000);
+
+it("offers switching on both targets and limits remote integrations", () => {
+  expect(createLocalCapabilities().remoteConnections).toBe(true);
+  expect(createRemoteCapabilities()).toEqual({
+    windowChrome: true,
+    appUpdater: true,
+    nativeNotifications: true,
+    revealFile: true,
+    jianyingDirectExport: true,
+    remoteConnections: true,
+    keepAwake: false,
+    localDataDir: false,
+    localDiagnostics: false,
+    externalAgentLoopback: false,
+  });
+});

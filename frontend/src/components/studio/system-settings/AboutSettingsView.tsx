@@ -1,3 +1,6 @@
+import { DesktopVersions } from "@/desktop/DesktopSettings";
+import { RevealFile } from "@/desktop/RevealFile";
+import { useDesktopHost } from "@/desktop/host";
 import { downloadBlob } from "@/utils/download";
 import { errMsg } from "@/utils/async";
 import { SettingCard, SettingRow } from "./SettingRows";
@@ -24,6 +27,7 @@ const ABOUT_DATE_OPTS: Intl.DateTimeFormatOptions = {
 
 export function AboutSettingsView() {
   const { t, i18n } = useTranslation(["dashboard", "common", "onboarding"]);
+  const desktop = useDesktopHost();
   const startTour = useOnboardingStore((s) => s.start);
   const [data, setData] = useState<GetSystemVersionResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -59,8 +63,8 @@ export function AboutSettingsView() {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- mount 后异步拉取版本，回调内回写状态
-    void fetchVersion();
-  }, [fetchVersion]);
+    if (!desktop?.capabilities.appUpdater) void fetchVersion();
+  }, [desktop, fetchVersion]);
 
   const latest = data?.latest ?? null;
   const checkError = error ?? data?.update_check_error;
@@ -76,7 +80,7 @@ export function AboutSettingsView() {
         </div>
       </header>
 
-      <section aria-labelledby={versionLabelId} className="flex flex-col surface-raised ring-1 ring-border/60">
+      {desktop?.capabilities.appUpdater ? <DesktopVersions desktop={desktop} /> : <section aria-labelledby={versionLabelId} className="flex flex-col surface-raised ring-1 ring-border/60">
         <div className="flex flex-wrap items-start justify-between gap-4 p-4">
           <div className="flex min-w-0 flex-col gap-2">
             <p id={versionLabelId} className="text-xs font-medium text-muted-foreground">
@@ -155,7 +159,7 @@ export function AboutSettingsView() {
             </CollapsibleContent>
           </Collapsible>
         </div>
-      </section>
+      </section>}
 
       <section className="flex flex-col gap-3">
         <h3 className="text-base font-semibold">{t("diagnostics_section_title")}</h3>
@@ -211,6 +215,8 @@ export function AboutSettingsView() {
 
 function DiagnosticsRow() {
   const { t } = useTranslation("dashboard");
+  const desktop = useDesktopHost();
+  const [saved, setSaved] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const mountedRef = useRef(true);
@@ -225,6 +231,12 @@ function DiagnosticsRow() {
     setDownloading(true);
     setDownloadError(null);
     try {
+      if (desktop?.capabilities.localDiagnostics) {
+        const result = await desktop.diagnostics.exportBundle();
+        setSaved(result.savedPath);
+        if (result.error) setDownloadError(result.error);
+        return;
+      }
       const { blob, filename } = await API.downloadDiagnostics();
       downloadBlob(blob, filename);
     } catch (err) {
@@ -245,10 +257,14 @@ function DiagnosticsRow() {
         )
       }
     >
+      {desktop?.capabilities.localDiagnostics && (
+        <Button className="mr-2" variant="outline" onClick={() => void desktop.diagnostics.openLogsDir()}>{t("desktop_logs")}</Button>
+      )}
       <Button variant="outline" onClick={() => void download()} disabled={downloading}>
         {downloading ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Download aria-hidden data-icon="inline-start" />}
-        {downloading ? t("diagnostics_downloading") : t("diagnostics_download")}
+        {downloading ? t("diagnostics_downloading") : t(desktop?.capabilities.localDiagnostics ? "desktop_bundle" : "diagnostics_download")}
       </Button>
+      {desktop && saved && <RevealFile desktop={desktop} path={saved} />}
     </SettingRow>
   );
 }

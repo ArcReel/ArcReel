@@ -1,3 +1,4 @@
+import { useDesktopHost } from "@/desktop/host";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { scrollIntoViewUntilSettled } from "@/utils/scroll-into-view";
@@ -7,11 +8,13 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { AccessTokensSection, useAccessTokens } from "./AccessTokensSection";
 import { CopyableValue } from "./CopyableValue";
 
-const MCP_ENDPOINT = `${window.location.origin}/mcp`;
-const INSTALL_GUIDE_URL = `${window.location.origin}/agent-installation-guide.md`;
-
 export function ExternalAgentSection({ focusTokens }: { focusTokens: boolean }) {
   const { t } = useTranslation("dashboard");
+  const desktop = useDesktopHost();
+  const baseOrigin = desktop?.capabilities.externalAgentLoopback && desktop.target.loopbackUrl
+    ? desktop.target.loopbackUrl : window.location.origin;
+  const MCP_ENDPOINT = `${baseOrigin}/mcp`;
+  const INSTALL_GUIDE_URL = `${baseOrigin}/agent-installation-guide.md`;
   const [mode, setMode] = useState<"auto" | "manual">("auto");
   const [fresh, setFresh] = useState<{ id: number; key: string }>();
   const access = useAccessTokens(
@@ -62,7 +65,7 @@ export function ExternalAgentSection({ focusTokens }: { focusTokens: boolean }) 
               <CopyableValue value={t("ext_agent_prompt", { guideUrl: INSTALL_GUIDE_URL })}
                 copyLabel={t("ext_agent_copy_prompt")} multiline />
             </Step>
-          ) : <ManualSetup secret={fresh?.key} clear={() => setFresh(undefined)} />}
+          ) : <ManualSetup endpoint={MCP_ENDPOINT} secret={fresh?.key} clear={() => setFresh(undefined)} />}
         </ol>
       </div>
       <div ref={tokens} tabIndex={-1} role="region" aria-label={t("settings_access_tokens")}><AccessTokensSection access={access} /></div>
@@ -70,29 +73,30 @@ export function ExternalAgentSection({ focusTokens }: { focusTokens: boolean }) 
   );
 }
 
-function mcpJson(includeType: boolean) {
+function mcpJson(endpoint: string, includeType: boolean) {
   return JSON.stringify({
     mcpServers: {
       arcreel: {
         type: includeType ? "http" : undefined,
-        url: MCP_ENDPOINT,
+        url: endpoint,
         headers: { Authorization: "Bearer <YOUR_ARC_TOKEN>" },
       },
     },
   }, null, 2);
 }
 
-const snippets = {
+const makeSnippets = (MCP_ENDPOINT: string) => ({
   claude: `claude mcp add --transport http arcreel ${MCP_ENDPOINT} --header "Authorization: Bearer <YOUR_ARC_TOKEN>"`,
   codex: `[mcp_servers.arcreel]
 url = "${MCP_ENDPOINT}"
 `,
-  cursor: mcpJson(false),
-  json: mcpJson(true),
-};
+  cursor: mcpJson(MCP_ENDPOINT, false),
+  json: mcpJson(MCP_ENDPOINT, true),
+});
 
-function ManualSetup({ secret, clear }: { secret?: string; clear: () => void }) {
+function ManualSetup({ endpoint, secret, clear }: { endpoint: string; secret?: string; clear: () => void }) {
   const { t } = useTranslation("dashboard");
+  const snippets = makeSnippets(endpoint);
   const [client, setClient] = useState<keyof typeof snippets>("claude");
   const value = client === "codex"
     ? snippets.codex + (secret ? `http_headers = { Authorization = "Bearer ${secret}" }` : 'bearer_token_env_var = "ARCREEL_API_KEY"')

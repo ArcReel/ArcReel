@@ -233,6 +233,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     ensure_auth_password()
     warn_if_auth_disabled()
 
+    report: Callable[[str], None] | None = getattr(app.state, "desktop_boot_reporter", None)
+    if report is not None:
+        report("migrating")
     await init_db()
 
     layout = DataRootLayout.current()
@@ -317,6 +320,8 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     _profile_sync_stats = await asyncio.to_thread(_pm.sync_all_agent_profiles)
     _log_profile_sync_outcome(_profile_sync_stats)
 
+    if report is not None:
+        report("starting_workers")
     await startup_http_client()
 
     session_manager = assistant.assistant_service.session_manager

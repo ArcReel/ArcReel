@@ -1,3 +1,6 @@
+import { DesktopConnections } from "@/desktop/DesktopConnections";
+import { DataDirectory, KeepAwake } from "@/desktop/DesktopSettings";
+import { useDesktopHost } from "@/desktop/host";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { isThemePreference, setThemePreference, THEME_PREFERENCES, useThemePreference } from "@/theme";
 import { useEffect, useId, useState } from "react";
@@ -26,6 +29,7 @@ function isSupportedLanguage(value: unknown): value is SupportedLanguage {
 
 export function GeneralSettingsView() {
   const { t } = useTranslation("dashboard");
+  const desktop = useDesktopHost();
   const theme = useThemePreference();
   return (
     <div className="flex flex-col gap-6">
@@ -65,7 +69,9 @@ export function GeneralSettingsView() {
           </RadioGroup>
         </div>
       </SettingCard>
-      <SettingCard title={t("settings_login_title")}><LoginRow /></SettingCard>
+      {desktop?.capabilities.keepAwake && <KeepAwake desktop={desktop} />}
+      {desktop?.capabilities.remoteConnections && <DesktopConnections desktop={desktop} />}
+      {desktop?.mode !== "local" && <SettingCard title={t("settings_login_title")}><LoginRow /></SettingCard>}
     </div>
   );
 }
@@ -107,12 +113,14 @@ function ThemePreview({ theme }: { theme: (typeof THEME_PREFERENCES)[number] }) 
 
 export function StorageSettingsView({ section }: { section: SettingsSection }) {
   const { t } = useTranslation("dashboard");
+  const desktop = useDesktopHost();
   const items: SubnavItem[] = [
     { section: "media-storage", label: t("settings_media_storage"), tier: "constrained" },
     { section: "deleted-projects", label: t("settings_trash"), tier: "constrained" },
   ];
   return (
     <SubnavPage label={t("settings_nav_storage")} items={items} active={section}>
+      {desktop?.capabilities.localDataDir && section !== "deleted-projects" && <DataDirectory desktop={desktop} />}
       {section === "deleted-projects" ? <DeletedProjectsSection />
         : <MediaStorageSection />}
     </SubnavPage>

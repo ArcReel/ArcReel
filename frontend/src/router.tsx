@@ -1,3 +1,4 @@
+import { DesktopWindowBridge } from "@/desktop/DesktopWindowBridge";
 import { useEffect } from "react";
 import { Route, Switch, Redirect, useLocation } from "wouter";
 import { parseAppLink } from "@/utils/app-link";
@@ -92,8 +93,7 @@ function LegacyProjectRedirect() {
 
 export function AppRoutes({ initializing = false }: { initializing?: boolean }) {
   useStudioGlassScope();
-  if (initializing) return <RouteLoading initializing />;
-  return (
+  const content = initializing ? <RouteLoading initializing /> : (
     <LeaveGuardProvider>
       <ConfigStatusLoader />
       <ReturnToTracker />
@@ -138,4 +138,5 @@ export function AppRoutes({ initializing = false }: { initializing?: boolean }) 
       <StudioToastOverlay />
     </LeaveGuardProvider>
   );
+  return <><DesktopWindowBridge />{content}</>;
 }

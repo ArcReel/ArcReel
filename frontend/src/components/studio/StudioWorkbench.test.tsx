@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -292,6 +292,7 @@ it("从全集定位到单镜视频，放大后仍查看该视频并暂停底层�
   const dialog = await screen.findByRole("dialog");
   expect.soft(dialog.querySelector("video")).toHaveAttribute("src", expect.stringContaining("/videos/a.mp4"));
   expect(pause.mock.contexts).toContain(video);
+  cleanup();
 });
 
 it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留旧标题", async () => {

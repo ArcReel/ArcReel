@@ -16,12 +16,12 @@
 """
 
 import json
+import sys
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
 import httpx2
-from openai import APITimeoutError
 
 from lib.backends.http_status_errors import ArtifactDownloadError, TextWaitTimeout
 from lib.infra.api_errors import ApiError
@@ -116,8 +116,13 @@ def _classify_single(exc: BaseException) -> tuple[CallErrorCode, dict[str, Any]]
         return CallErrorCode.RATE_LIMITED, _retry_after_params(exc)
     if _provider_error_code(exc) in CONTENT_POLICY_PROVIDER_CODES:
         return CallErrorCode.CONTENT_POLICY, {}
-    if isinstance(exc, TimeoutError | httpx2.TimeoutException | APITimeoutError) or status in _TIMEOUT_STATUS_CODES:
+    if isinstance(exc, TimeoutError | httpx2.TimeoutException) or status in _TIMEOUT_STATUS_CODES:
         return CallErrorCode.TIMEOUT, {}
+    if "openai" in sys.modules:
+        from openai import APITimeoutError
+
+        if isinstance(exc, APITimeoutError):
+            return CallErrorCode.TIMEOUT, {}
     return None
 
 

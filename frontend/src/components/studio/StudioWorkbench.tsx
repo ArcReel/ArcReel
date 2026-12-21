@@ -1,3 +1,4 @@
+import { useWindowChrome } from "@/desktop/host";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Redirect, useLocation, useRouter } from "wouter";
 import { useHistoryState } from "wouter/use-browser-location";
@@ -25,6 +26,8 @@ import { useOpenNotification } from "./useOpenNotification";
 import { entryEpisode, rememberEpisode, useStudioStore } from "./studio-store";
 import { StudioSidebar } from "./StudioSidebar";
 import { StudioWorkArea } from "./StudioStage";
+import { StudioTopBar } from "./StudioTopBar";
+import { StudioPendingProvider } from "./StudioPendingItems";
 
 /** 一次 Escape 只收起一个抽屉。焦点在外时，先收起最近打开的抽屉。 */
 function useDrawerEscape(agent: boolean, inspector: boolean, closeAgent: () => void, closeInspector: () => void) {
@@ -212,6 +215,7 @@ function StudioProject({
     [appLinkId, closeAgent, dismissReturn, go, layout, location, openFocus, openNotification, openSession, returnStack.length, returnToOrigin],
   );
 
+  const chrome = useWindowChrome();
   const outer = [layout.sidebarPx, layout.agentPx].filter((w) => w > 0).map((w) => `${w}px`);
   const shellVars = {
     "--studio-gap": `${layout.gap}px`,
@@ -222,6 +226,7 @@ function StudioProject({
   return (
     <StudioContext.Provider value={value}>
       <StudioAgentContext.Provider value={agent}>
+      <StudioPendingProvider>
       {rootRedirect ? <Redirect to={rootRedirect} replace /> : null}
       <div
         data-testid="studio-shell"
@@ -234,8 +239,11 @@ function StudioProject({
         data-steps={layout.steps.join(" ")}
         data-stage-min={layout.stageMin}
         style={shellVars}
-        className="surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
+        className={chrome
+          ? "surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) grid-rows-[50px_minmax(0,1fr)] gap-x-(--studio-gap) gap-y-0 overflow-hidden px-(--studio-gap) pb-(--studio-gap) pt-0"
+          : "surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) gap-(--studio-gap) overflow-hidden p-(--studio-gap)"}
       >
+        {chrome && <StudioTopBar />}
         <StudioSidebar />
         <div hidden data-agent-echo><BrandOrb size="sm" /></div>
         {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}
@@ -243,6 +251,7 @@ function StudioProject({
         <StudioWorkArea />
         {layout.agent === "drawer" ? <StudioAgentPanel drawer /> : null}
       </div>
+      </StudioPendingProvider>
       </StudioAgentContext.Provider>
     </StudioContext.Provider>
   );

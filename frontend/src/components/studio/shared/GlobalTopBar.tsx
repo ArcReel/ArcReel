@@ -1,3 +1,5 @@
+import { DesktopUpdatePill } from "@/desktop/DesktopWindowBridge";
+import { useDesktopHost, useTopBarChrome } from "@/desktop/host";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
@@ -67,6 +69,8 @@ type EpisodeOrders = ReadonlyMap<string, readonly number[]>;
 
 export function GlobalTopBar() {
   const { t } = useTranslation(["dashboard", "common", "assets"]);
+  const desktop = useDesktopHost();
+  const chrome = useTopBarChrome("global");
   const configComplete = useConfigStatusStore((s) => s.isComplete);
   const [path] = useLocation();
   const current = path.replace(/\/$/, "");
@@ -83,7 +87,8 @@ export function GlobalTopBar() {
   const label = (name: string) => labels.get(name) ?? name;
 
   return (
-    <header data-testid="lobby-topbar" className="glass-surface flex h-[52px] shrink-0 items-center gap-0.5 rounded-[1.125rem] px-1 sm:gap-2 sm:px-3">
+    <header data-testid="lobby-topbar" {...chrome}
+      className={cn("flex shrink-0 items-center gap-0.5 px-1 sm:gap-2 sm:px-3", chrome.className)}>
       <div className="hidden shrink-0 items-center gap-2 px-1 sm:flex">
         <img src="/logo-light.svg" alt="" className="size-7 dark:hidden" />
         <img src="/logo.svg" alt="" className="hidden size-7 dark:block" />
@@ -103,6 +108,12 @@ export function GlobalTopBar() {
         ))}
       </nav>
       <span className="flex-1" />
+      {desktop?.mode === "remote" && (
+        <span title={desktop.target.label} className="max-w-36 truncate rounded-full bg-foreground/5 px-2 py-0.5 text-xs text-muted-foreground">
+          {desktop.target.label}
+        </span>
+      )}
+      <DesktopUpdatePill />
       <ActiveAgents episodeOrders={episodeOrders} sessions={sessions} label={label} />
       <TaskCenterPopover labels={labels} />
       <Link

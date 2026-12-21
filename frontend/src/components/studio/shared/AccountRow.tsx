@@ -1,3 +1,5 @@
+import { DesktopConnections } from "@/desktop/DesktopConnections";
+import { useDesktopHost } from "@/desktop/host";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { LogOut, MoreHorizontal, Settings, UserRound } from "lucide-react";
@@ -13,6 +15,7 @@ export function AccountRow({ rail, global }: { rail?: boolean; global?: boolean 
   const signedIn = useAuthStore((s) => s.token !== null);
   const confirmLeave = useConfirmLeave();
   const logout = useAuthStore((s) => s.logout);
+  const desktop = useDesktopHost();
   const compact = global || rail;
   return (
     <Popover>
@@ -26,12 +29,13 @@ export function AccountRow({ rail, global }: { rail?: boolean; global?: boolean 
       </PopoverTrigger>
       <PopoverContent side={global ? "bottom" : "right"} align="end" className="glass-surface w-56 gap-1 rounded-2xl">
         <PopoverTitle className="truncate px-2 py-1">{name}</PopoverTitle>
+        {desktop?.capabilities.remoteConnections && <DesktopConnections desktop={desktop} compact />}
         <Link href={ROUTE_APP_SETTINGS} className={buttonVariants({ variant: "ghost", className: "justify-start" })}>
           <Settings aria-hidden />{t("studio_global_settings")}
         </Link>
         {signedIn ? <Button variant="ghost" className="justify-start text-destructive" onClick={() => confirmLeave(logout)}>
           <LogOut aria-hidden />{t("common:logout")}
-        </Button> : <p className="px-2 py-1 text-xs text-muted-foreground">{t("studio_lobby_auth_off")}</p>}
+        </Button> : desktop?.mode !== "local" && <p className="px-2 py-1 text-xs text-muted-foreground">{t("studio_lobby_auth_off")}</p>}
       </PopoverContent>
     </Popover>
   );

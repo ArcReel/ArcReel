@@ -53,7 +53,7 @@ from lib.backends.image_backends.base import (
     per_image_usage,
 )
 from lib.backends.input_limits import excess_image_names
-from lib.backends.openai_shared import OPENAI_IMAGE_QUALITY_MAP as _QUALITY_MAP
+from lib.backends.openai_image_quality import quality_for as _quality_for
 from lib.backends.providers import PROVIDER_OPENROUTER
 from lib.backends.transport_layer import TransportLayer
 from lib.infra.async_thread import run_noninterruptible_sync
@@ -75,14 +75,8 @@ _RASTER_OUTPUT_FORMATS = frozenset({"png", "jpeg", "jpg", "webp"})
 _HTTP_TIMEOUT = httpx2.Timeout(300.0, connect=15.0)
 _MODELS_TIMEOUT = httpx2.Timeout(15.0, connect=5.0)
 
-_QUALITY_MAP_CI = {k.lower(): v for k, v in _QUALITY_MAP.items()}
-
 _MODEL_PARAMS_TTL_SECONDS = 3600.0
 _MODEL_PARAMS_FAILURE_TTL_SECONDS = 60.0
-
-
-def _quality_for(image_size: str | None) -> str | None:
-    return _QUALITY_MAP_CI.get(image_size.strip().lower()) if image_size else None
 
 
 def _enum_values(supported: dict, name: str) -> list[str]:

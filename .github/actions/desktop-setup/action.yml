@@ -1,0 +1,27 @@
+name: Prepare desktop build
+description: Install locked dependencies, test the shell and bundle the frontend and native runtime.
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: latest-known
+        require-checksums: true
+        enable-cache: true
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: desktop/package.json
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "26"
+        cache: pnpm
+        cache-dependency-path: |
+          desktop/pnpm-lock.yaml
+          frontend/pnpm-lock.yaml
+    - shell: bash
+      run: |
+        pnpm --dir frontend install --frozen-lockfile
+        pnpm --dir desktop install --frozen-lockfile
+        pnpm --dir desktop typecheck
+        pnpm --dir desktop test
+        pnpm --dir desktop package:runtime

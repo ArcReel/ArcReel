@@ -37,6 +37,7 @@ export type StudioYieldStep =
   | "inspector-drawer";
 
 export interface StudioLayoutInput {
+  desktopChrome?: "darwin" | "win32" | null;
   viewportWidth: number;
   rootFontSize: number;
   stage: StudioStage | "settings" | "source" | "assets" | "materials";
@@ -59,6 +60,7 @@ export interface StudioLayoutPlan {
   mode: "columns" | "drawers";
   sidebar: "full" | "rail";
   sidebarPx: number;
+  leftGutter: number;
   scale: number;
   inspectorMin: number;
   canExpandSidebar: boolean;
@@ -93,7 +95,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   const scale = input.rootFontSize / BASE_FONT_SIZE;
   // 预算按实际渲染的整数列宽和间距计算，避免分别取整后挤占舞台。
   const px = (value: number) => Math.round(value * scale);
-  const gap = px(W.gap);
+  const gap = input.desktopChrome ? W.gap : px(W.gap);
   const outline = input.inspectorKind === "outline";
   const inspectorMin = outline ? W.outlineMin : W.inspectorMin;
   const defaultInspector = outline ? W.outline : W.inspector;
@@ -113,8 +115,10 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   };
   let draft = { ...base };
 
+  const rail = input.desktopChrome ? 64 : px(W.sidebarRail);
+  const full = px(input.desktopChrome ? 224 : W.sidebar);
   const width = {
-    sidebar: () => px(draft.sidebar === "rail" ? W.sidebarRail : W.sidebar),
+    sidebar: () => draft.sidebar === "rail" ? rail : full,
     agent: () => (draft.agent === "pref" ? agentPref : draft.agent === "min" ? px(W.agentMin) : 0),
     inspector: () =>
       draft.inspector === "pref"
@@ -178,6 +182,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     mode: drawers ? "drawers" : "columns",
     sidebar: draft.sidebar,
     sidebarPx: width.sidebar(),
+    leftGutter: gap,
     scale,
     inspectorMin,
     canExpandSidebar: draft.sidebar === "full" || (!pinned && !inspectorDocked &&
