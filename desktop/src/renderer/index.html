@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'"
+    />
+    <title>ArcReel</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script defer src="./index.js"></script>
+  </head>
+  <body>
+    <header></header>
+    <main>
+      <div class="identity">
+        <picture
+          ><source media="(prefers-color-scheme: dark)" srcset="./logo.svg" />
+          <img src="./logo-light.svg" width="64" height="64" alt=""
+        /></picture>
+        <h1>ArcReel</h1>
+      </div>
+      <section id="boot">
+        <div id="stage" role="status"></div>
+        <div class="track"><div></div></div>
+      </section>
+      <section id="maintenance" hidden>
+        <h2></h2>
+        <div id="reassure"></div>
+        <p role="alert"></p>
+        <details>
+          <summary></summary>
+          <pre></pre>
+        </details>
+        <footer>
+          <button id="retry"></button>
+          <button id="logs"></button>
+          <button id="copy"></button>
+        </footer>
+      </section>
+      <section id="remote-error" hidden>
+        <h2 id="remote-title"></h2>
+        <div id="workspace"></div>
+        <div id="address"></div>
+        <p role="alert" id="cause"></p>
+        <form hidden>
+          <input type="url" required />
+          <button id="save"></button>
+        </form>
+        <footer>
+          <button id="reconnect"></button>
+          <button id="edit"></button>
+          <button id="local"></button>
+        </footer>
+      </section>
+    </main>
+  </body>
+</html>

@@ -60,6 +60,7 @@ runs:
             - 'frontend/src/test/contracts/**'
           frontend:
             - 'frontend/**'
+            - 'desktop/src/shared/desktop-bridge.ts'
           # public/ 目录与根目录 README.md 是 Dockerfile 的 COPY 源且不属于
           # backend/frontend 域，单独变更时需经 docker-verify 验证镜像装配
           docker:

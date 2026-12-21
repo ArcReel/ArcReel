@@ -4,3 +4,6 @@ paths:
       # concurrency.queue 是 GitHub 正式支持的键（queue: single 为默认，queue: max 保留
       # 至多 100 个 pending 运行），actionlint 1.7.12 的 syntax-check 尚未收录它。
       - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/desktop-release.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

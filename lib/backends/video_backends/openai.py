@@ -4,9 +4,7 @@ import asyncio
 import logging
 from pathlib import Path
 from types import EllipsisType
-from typing import ClassVar
-
-from openai import AsyncOpenAI, BadRequestError
+from typing import TYPE_CHECKING, ClassVar
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.aspect_size import VIDEO_TIER_SHORT_EDGE, parse_aspect_ratio, resolution_to_short_edge
@@ -32,7 +30,6 @@ from lib.backends.backend_runtime import (
 )
 from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.input_limits import excess_image_names
-from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS, create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.metering import video_usage
@@ -44,6 +41,9 @@ from lib.billing.metering import Usage
 from lib.capabilities.kernel import AudioProtocol, Endpoint
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
+
+if TYPE_CHECKING:
+    from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +150,8 @@ class OpenAIVideoBackend(
         base_url: str | None = None,
         transport_layer: TransportLayer | None = None,
     ):
+        from lib.backends.openai_shared import create_openai_client
+
         self._client = create_openai_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         if not model:
             raise ValueError("OpenAIVideoBackend 需要指定模型")
@@ -298,6 +300,8 @@ class OpenAIVideoBackend(
     async def _download_and_build_result(
         self, client: AsyncOpenAI, final, request: VideoGenerationRequest, kwargs: dict
     ) -> VideoGenerationResult:
+        from openai import BadRequestError
+
         # 兼容网关的 /content 可能暂回 400。保持单次 GET 失败即停，允许手动续取原任务。
         with classify_video_download_errors(BadRequestError):
             content = await self._download_content_with_retry(client, final.id)
@@ -322,6 +326,8 @@ class OpenAIVideoBackend(
         )
 
     async def _create_video(self, request: VideoGenerationRequest, **kwargs):
+        from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS
+
         """仅创建视频任务（经共享提交执行器单层重试）；SDK 内建重试已关闭，轮询交由 _poll_until_complete 自管。"""
         return await submit_sdk(
             lambda: self._client.videos.create(**kwargs),  # pyright: ignore[reportDeprecated]  # 兼容网关仍提供 Videos API
@@ -364,6 +370,8 @@ class OpenAIVideoBackend(
 
 
 def _should_retry_openai_poll(exc: Exception) -> bool:
+    from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS
+
     return should_retry_poll(exc, retry_not_found=False, transport_errors=OPENAI_TRANSPORT_ERRORS)
 
 

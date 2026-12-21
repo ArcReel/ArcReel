@@ -7,19 +7,9 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from dataclasses import asdict
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx2
-from anthropic import (
-    AsyncAnthropic,
-    BadRequestError,
-    DefaultAsyncHttpxClient,
-    UnprocessableEntityError,
-    transform_schema,
-)
-from anthropic.lib.streaming._messages import accumulate_event
-from anthropic.types import MessageDeltaUsage, Usage
-from anthropic.types.parsed_message import ParsedMessage
 
 from lib.backends.image_backends.base import image_to_base64_data_uri
 from lib.backends.providers import PROVIDER_ANTHROPIC
@@ -43,6 +33,10 @@ from lib.backends.transport_layer import TransportLayer, layer_async_client
 from lib.config.url_utils import OFFICIAL_ANTHROPIC_BASE_URL
 from lib.infra.httpx_shared import default_ssl_context
 
+if TYPE_CHECKING:
+    from anthropic.types import Usage
+    from anthropic.types.parsed_message import ParsedMessage
+
 
 class AnthropicTextBackend:
     """Anthropic Messages 文本生成后端，服务内置与自定义供应商的 ``anthropic-messages`` 端点。
@@ -59,6 +53,8 @@ class AnthropicTextBackend:
         provider_name: str = PROVIDER_ANTHROPIC,
         transport_layer: TransportLayer | None = None,
     ):
+        from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
+
         cleaned_key = (api_key or "").strip()
         effective_base = (base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL
         origin = httpx2.URL(effective_base).origin
@@ -106,6 +102,10 @@ class AnthropicTextBackend:
         )
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
+        from anthropic import BadRequestError, UnprocessableEntityError, transform_schema
+        from anthropic.lib.streaming._messages import accumulate_event
+        from anthropic.types import MessageDeltaUsage, Usage
+
         effort = validate_reasoning_effort(
             request.reasoning_effort,
             endpoint="anthropic-messages",

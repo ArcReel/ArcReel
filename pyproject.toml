@@ -250,7 +250,7 @@ layers = [
 
 [tool.deptry]
 exclude = ["venv", "\\.venv", "\\.direnv", "\\.git", "setup\\.py", "\\.worktrees", "\\.claude/worktrees"]
-known_first_party = ["lib", "server", "alembic", "scripts", "tests"]
+known_first_party = ["desktop", "lib", "server", "alembic", "scripts", "tests"]
 
 [tool.deptry.per_rule_ignores]
 DEP002 = [
@@ -313,7 +313,7 @@ extend-immutable-calls = [
 ]
 
 [tool.basedpyright]
-include = ["lib", "server", "alembic", "tests", "scripts", "packages/arcreel-market-core/src", "packages/arcreel-market-core/tests", "packages/arcreel-catalog-core/src", "packages/arcreel-catalog-core/tests"]
+include = ["lib", "server", "alembic", "tests", "scripts", "desktop/scripts", "packages/arcreel-market-core/src", "packages/arcreel-market-core/tests", "packages/arcreel-catalog-core/src", "packages/arcreel-catalog-core/tests"]
 exclude = [
     "**/__pycache__",
     ".venv",

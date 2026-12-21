@@ -16,6 +16,7 @@ import logging
 import httpx2
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
+from lib.backends.openai_image_quality import OPENAI_IMAGE_QUALITY_MAP as OPENAI_IMAGE_QUALITY_MAP
 from lib.backends.transport_layer import TransportLayer, layer_async_client
 from lib.config.url_utils import OFFICIAL_OPENAI_BASE_URL
 from lib.infra.httpx_shared import default_ssl_context
@@ -24,13 +25,6 @@ logger = logging.getLogger(__name__)
 
 OPENAI_RETRYABLE_ERRORS: tuple[type[Exception], ...] = ()
 OPENAI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
-
-OPENAI_IMAGE_QUALITY_MAP: dict[str, str] = {
-    "512px": "low",
-    "1K": "medium",
-    "2K": "high",
-    "4K": "high",
-}
 
 try:
     from openai import (

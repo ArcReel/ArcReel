@@ -4,12 +4,9 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import asdict
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import httpx2
-from google import genai
-from google.genai import types
-from google.genai.errors import ClientError
 from PIL import Image
 
 from arcreel_catalog_core import ReasoningEffort
@@ -30,6 +27,10 @@ from .base import (
 )
 from .reasoning import encode_gemini_thinking_config, validate_reasoning_effort
 from .streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute_stream, is_native_schema_rejection
+
+if TYPE_CHECKING:
+    from google import genai
+    from google.genai import types
 
 DEFAULT_MODEL = "gemini-3.8-flash"
 
@@ -150,6 +151,8 @@ class GeminiTextBackend:
         reasoning_effort: ReasoningEffort | None = None,
     ) -> genai.types.GenerateContentConfigDict:
         """构建 generate_content 的 config 字典。"""
+        from google.genai import types
+
         config: genai.types.GenerateContentConfigDict = {}
         if response_schema:
             config["response_mime_type"] = "application/json"
@@ -168,6 +171,8 @@ class GeminiTextBackend:
         return config
 
     def _build_contents(self, request: TextGenerationRequest) -> types.UserContent:
+        from google.genai import types
+
         parts = []
         with ExitStack() as images:
             for image in request.images or []:
@@ -233,9 +238,14 @@ class GeminiTextBackend:
             provider=self.name,
             model=self.model,
         )
-        config = self._build_config(request.response_schema, request.system_prompt, request.max_output_tokens, effort)
+        config = await asyncio.to_thread(
+            self._build_config, request.response_schema, request.system_prompt, request.max_output_tokens, effort
+        )
         contents = await asyncio.to_thread(self._build_contents, request)
         async with self._session() as aio:
+            from google.genai import types
+            from google.genai.errors import ClientError
+
             try:
                 chunks = cast(
                     AsyncIterator[types.GenerateContentResponse],

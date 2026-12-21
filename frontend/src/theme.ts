@@ -1,3 +1,4 @@
+import { getDesktopHost } from "@/desktop/host";
 import { useSyncExternalStore } from "react";
 
 /**
@@ -27,6 +28,7 @@ function systemPrefersDark(): boolean {
 function applyTheme(initial = false) {
   const preference = getThemePreference();
   const dark = preference === "dark" || (preference === "system" && systemPrefersDark());
+  getDesktopHost()?.window.setTheme(preference, dark);
   const root = document.documentElement;
   if (root.classList.contains("dark") === dark) return;
   if (!initial) root.dataset.themeSwitching = "1";

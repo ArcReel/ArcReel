@@ -4,6 +4,10 @@ __pycache__
 *.pyc
 node_modules
 frontend/node_modules
+desktop/node_modules
+desktop/dist/
+desktop/staging/
+desktop/out/
 .env
 .env.local
 CLAUDE.local.md

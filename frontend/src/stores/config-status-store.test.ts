@@ -49,6 +49,7 @@ describe("config-status-store", () => {
     useConfigStatusStore.setState(useConfigStatusStore.getInitialState(), true);
     useEndpointCatalogStore.setState(useEndpointCatalogStore.getInitialState(), true);
     vi.restoreAllMocks();
+    vi.spyOn(API, "getAutoBackends").mockResolvedValue({ t2i: null, i2i: null, i2v: null, r2v: null, text: "gemini/text" });
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(makeConfigResponse());
   });
 

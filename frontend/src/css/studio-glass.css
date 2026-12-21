@@ -646,6 +646,8 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     box-shadow: inset 0 1px 2px rgb(0 0 0 / .35), 0 1px 0 rgb(255 255 255 / .05);
 }
 .sg-topbar .sg-seg button { font-size: .93rem; height: min(2.43rem, 38px); padding-inline: .57rem .93rem; }
+.sg-topbar[data-desktop-drag] nav { display: flex; }
+.sg-topbar[data-desktop-drag] .sg-seg button { height: 28px; }
 .sg-pending-short { display: none; }
 @container studio-top (width < 65rem) {
     .sg-topbar .sg-seg-meta { display: none; }

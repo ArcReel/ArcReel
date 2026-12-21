@@ -268,6 +268,11 @@ def _is_windows_junction(path: Path) -> bool:
     return bool(reparse_flag and (file_attributes & reparse_flag) and not path.is_symlink())
 
 
+def _decode_windows_console(data: bytes) -> str:
+    encoding = "oem" if os.name == "nt" else "utf-8"
+    return data.decode(encoding, errors="replace").strip()
+
+
 def _create_windows_junction(source: Path, target: Path) -> None:
     """Create an NTFS directory junction without requiring admin or Developer Mode."""
     comspec = os.environ.get("COMSPEC") or shutil.which("cmd")
@@ -276,11 +281,12 @@ def _create_windows_junction(source: Path, target: Path) -> None:
     result = subprocess.run(
         [comspec, "/c", "mklink", "/J", str(target), str(source.resolve())],
         capture_output=True,
-        text=True,
         check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode != 0:
-        raise OSError(result.stderr.strip() or result.stdout.strip() or f"mklink /J exited {result.returncode}")
+        detail = _decode_windows_console(result.stderr) or _decode_windows_console(result.stdout)
+        raise OSError(detail or f"mklink /J exited {result.returncode}")
 
 
 def _remove_windows_junction(target: Path) -> None:

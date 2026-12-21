@@ -6,8 +6,6 @@ import math
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar, Literal
 
-import openai
-
 from arcreel_catalog_core import ImageFacts, ScaledOutputTokenBase
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, aspect_size, resolution_to_short_edge
 from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
@@ -22,13 +20,7 @@ from lib.backends.image_backends.base import (
     per_image_usage,
     save_image_from_response_item,
 )
-from lib.backends.openai_shared import (
-    OPENAI_IMAGE_QUALITY_MAP as _QUALITY_MAP,
-)
-from lib.backends.openai_shared import (
-    OPENAI_TRANSPORT_ERRORS,
-    create_openai_client,
-)
+from lib.backends.openai_image_quality import quality_for as _quality_for
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
@@ -46,12 +38,6 @@ ImageBackendMode = Literal["both", "generations_only", "edits_only"]
 _GPT_IMAGE_MAX_LONG_EDGE = 3840
 _GPT_IMAGE_STABLE_LONG_EDGE = 2560
 _GPT_IMAGE_MAX_RATIO = 3.0
-
-_QUALITY_MAP_CI = {k.lower(): v for k, v in _QUALITY_MAP.items()}
-
-
-def _quality_for(image_size: str | None) -> str | None:
-    return _QUALITY_MAP_CI.get(image_size.strip().lower()) if image_size else None
 
 
 def _resolve_openai_params(
@@ -189,6 +175,8 @@ class OpenAIImageBackend(UrlImageInputMixin):
         transport_layer: TransportLayer | None = None,
         mode: ImageBackendMode = "both",
     ):
+        from lib.backends.openai_shared import create_openai_client
+
         self._client = create_openai_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         self._model = model or DEFAULT_MODEL
         self._capabilities = set(self._MODE_TO_CAPS[mode])
@@ -244,6 +232,8 @@ class OpenAIImageBackend(UrlImageInputMixin):
         return await (self._generate_edit(request) if has_refs else self._generate_create(request))
 
     async def _generate_create(self, request: ImageGenerationRequest) -> ImageGenerationResult:
+        from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS
+
         kwargs = {
             "model": self._model,
             "prompt": request.prompt,
@@ -259,6 +249,10 @@ class OpenAIImageBackend(UrlImageInputMixin):
         return await self._save_and_return(response, request, params)
 
     async def _generate_edit(self, request: ImageGenerationRequest) -> ImageGenerationResult:
+        import openai
+
+        from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS
+
         images = await asyncio.to_thread(
             read_reference_images, (ref.path for ref in request.reference_images), self.model
         )

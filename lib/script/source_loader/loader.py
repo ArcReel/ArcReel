@@ -6,27 +6,43 @@ from typing import Literal
 
 from lib.infra.path_safety import safe_join
 
-from .base import ExtractedText, NormalizeResult
-from .docx import DocxExtractor
-from .epub import EpubExtractor
+from .base import ExtractedText, FormatExtractor, NormalizeResult
 from .errors import (
     ConflictError,
     FileSizeExceededError,
     UnsupportedFormatError,
 )
-from .pdf import PdfOxideExtractor
 from .txt import TxtExtractor
 
 OnConflict = Literal["fail", "replace", "rename"]
 
 _MAX_CONFLICT_ITER = 10000
 
+
+def _docx_extractor() -> FormatExtractor:
+    from .docx import DocxExtractor
+
+    return DocxExtractor()
+
+
+def _epub_extractor() -> FormatExtractor:
+    from .epub import EpubExtractor
+
+    return EpubExtractor()
+
+
+def _pdf_extractor() -> FormatExtractor:
+    from .pdf import PdfOxideExtractor
+
+    return PdfOxideExtractor()
+
+
 _EXTRACTORS = {
     ".txt": TxtExtractor,
     ".md": TxtExtractor,
-    ".docx": DocxExtractor,
-    ".epub": EpubExtractor,
-    ".pdf": PdfOxideExtractor,
+    ".docx": _docx_extractor,
+    ".epub": _epub_extractor,
+    ".pdf": _pdf_extractor,
 }
 
 

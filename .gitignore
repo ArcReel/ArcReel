@@ -77,3 +77,12 @@ deploy/production/claude_data/
 deploy/production/pgdata/
 
 docs/verification-reports/
+
+!desktop/build/
+desktop/build/runtime/
+desktop/staging/
+desktop/resources/runtime/
+desktop/.cache/
+desktop/node_modules/
+desktop/dist/
+desktop/out/

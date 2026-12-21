@@ -16,6 +16,7 @@ on:
       - "agent_runtime_profile/**"
       - "public/**"
       - "frontend/**"
+      - "desktop/src/shared/desktop-bridge.ts"
       - "pyproject.toml"
       - "uv.lock"
       - "README.md"

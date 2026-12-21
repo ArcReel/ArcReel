@@ -1,0 +1,114 @@
+import {
+  probeErrors,
+  type StatusBridge,
+  type StatusSnapshot,
+} from "../shared/desktop-bridge";
+declare global {
+  interface Window {
+    __arcreelDesktopInternal: StatusBridge;
+  }
+}
+const api = window.__arcreelDesktopInternal;
+const zh = navigator.language.startsWith("zh");
+document.documentElement.lang = zh ? "zh" : "en";
+const text = (cn: string, en: string) => (zh ? cn : en);
+const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
+const stages = {
+  boot: text("正在启动本地服务", "Starting local services"),
+  importing: text("正在准备运行环境", "Preparing the environment"),
+  migrating: text("正在加载工作空间", "Loading your workspace"),
+  starting_workers: text("即将进入工作台", "Almost ready"),
+  ready: text("正在打开工作台", "Opening your workspace"),
+  error: text("正在检查本地服务", "Checking local services"),
+};
+el("h2").textContent = text("ArcReel 暂时无法启动", "ArcReel couldn’t start");
+el("#reassure").textContent = text(
+  "你的项目和本地数据均不受影响。",
+  "Your projects and local data are safe.",
+);
+el("summary").textContent = text("查看技术详情", "Technical details");
+el("#retry").textContent = text("重新启动", "Restart");
+el("#logs").textContent = text("打开日志目录", "Open Logs");
+const copy = text("复制诊断信息", "Copy Diagnostics");
+el("#copy").textContent = copy;
+el("#retry").onclick = () => api.retry();
+el("#logs").onclick = () => api.openLogsDir();
+el("#copy").onclick = async () => {
+  await api.copyDiagnostics();
+  el("#copy").textContent = text("已复制", "Copied");
+  setTimeout(() => {
+    el("#copy").textContent = copy;
+  }, 1600);
+};
+const input = document.querySelector("input")!;
+const form = document.querySelector("form")!;
+el("#remote-title").textContent = text(
+  "无法连接到远程工作区",
+  "Cannot connect to remote workspace",
+);
+el("#local").textContent = text("切换回本机模式", "Switch to Local");
+el("#local").onclick = () => api.switchToLocal();
+el("#edit").textContent = text("修改地址", "Edit Address");
+el("#edit").onclick = () => {
+  form.hidden = !form.hidden;
+  if (!form.hidden) input.select();
+};
+input.ariaLabel = text("工作区地址", "Workspace address");
+el("#save").textContent = text("保存并连接", "Save and connect");
+const retry = text("重试连接", "Retry");
+el("#reconnect").textContent = retry;
+async function reconnect(action: () => Promise<void>) {
+  const controls =
+    document.querySelectorAll<HTMLButtonElement>("#reconnect, #save");
+  controls.forEach((button) => (button.disabled = true));
+  el("#reconnect").textContent = text("连接中…", "Connecting…");
+  try {
+    await action();
+  } catch {
+    el("#cause").textContent = text(
+      "无法保存，请检查地址是否有效或已存在。",
+      "Could not save. Check for an invalid or duplicate address.",
+    );
+  } finally {
+    controls.forEach((button) => (button.disabled = false));
+    el("#reconnect").textContent = retry;
+  }
+}
+el("#reconnect").onclick = () => reconnect(() => api.retry());
+form.onsubmit = (event) => {
+  event.preventDefault();
+  void reconnect(() => api.updateRemoteUrl(input.value));
+};
+function render(state: StatusSnapshot) {
+  if ("mode" in state) {
+    el("#boot").hidden = true;
+    el("#maintenance").hidden = true;
+    el("#remote-error").hidden = false;
+    el("#workspace").textContent = state.label;
+    el("#address").textContent = input.value = state.baseUrl;
+    const cause =
+      state.error === probeErrors.timeout
+        ? text("连接超时，请稍后重试。", probeErrors.timeout)
+        : state.error === probeErrors.server
+          ? text("此地址没有返回有效的 ArcReel 服务响应。", probeErrors.server)
+          : text(
+              "请检查地址和网络，并确认远程服务已启动。",
+              probeErrors.unreachable,
+            );
+    el("#cause").textContent =
+      cause + (state.error.startsWith("ERR_") ? " (" + state.error + ")" : "");
+    return;
+  }
+  el("#remote-error").hidden = true;
+  const failed = state.state === "maintenance";
+  el("#maintenance").hidden = !failed;
+  el("#boot").hidden = failed;
+  el("#stage").textContent =
+    state.state === "retrying"
+      ? text("正在重新启动本地服务", "Restarting local services")
+      : stages[state.stage ?? "boot"];
+  el("p").textContent = state.conclusion?.[zh ? "zh" : "en"] ?? "";
+  el("pre").textContent = state.tail?.join("\n") ?? "";
+}
+api.onBootState(render);
+void api.getBootState().then(render);

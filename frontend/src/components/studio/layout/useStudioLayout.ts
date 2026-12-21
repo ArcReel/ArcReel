@@ -1,3 +1,4 @@
+import { useWindowChrome } from "@/desktop/host";
 import type { ProjectData } from "@/types";
 import { isSourceWelcome } from "../studio-context";
 import type { StudioLocation } from "../studio-location";
@@ -38,6 +39,7 @@ function stageColumns(
  * 读取视口宽度与根字号后计算列宽方案。
  */
 export function useStudioLayout(location: StudioLocation, project?: ProjectData | null, inspectorDrawerOpen = false): StudioLayoutPlan {
+  const desktopChrome = useWindowChrome();
   const sidebarPreference = useStudioStore((s) => s.sidebarPreference);
   const agentWidth = useStudioStore((s) => s.agentWidth);
   const inspectorWidth = useStudioStore((s) => s.inspectorWidth);
@@ -62,6 +64,7 @@ export function useStudioLayout(location: StudioLocation, project?: ProjectData 
   return planStudioLayout({
     ...stageColumns(location, project),
     agentOpen: location.session !== null,
+    desktopChrome,
     sidebarPreference,
     inspectorDrawerOpen,
     agentWidth,
