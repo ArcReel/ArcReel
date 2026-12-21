@@ -231,6 +231,44 @@ def test_reject_tar_links_and_oversized_archives():
         unpack(bytes(MAX_BYTES + 1))
 
 
+@pytest.mark.parametrize("same", [True, False])
+def test_runtime_adoption_recovers_matching_copy_without_claiming_conflicts(tmp_path, same):
+    pm = ProjectManager(tmp_path)
+    project = pm.create_project("demo")
+    manager = SkillManager(pm, "demo")
+    runtime = project / ".agents/skills/author"
+    portable = manager.root / "author"
+    runtime.mkdir(parents=True)
+    portable.mkdir(parents=True)
+    (runtime / "SKILL.md").write_bytes(_text("author"))
+    original = _text("author") if same else _text("author", "independent")
+    (portable / "SKILL.md").write_bytes(original)
+
+    for _ in range(2):
+        row = next(r for r in manager.list(effective_only=True) if r["name"] == "author")
+        assert row["scope"] == ("project" if same else "unmanaged")
+        assert (portable / "SKILL.md").read_bytes() == original
+        assert (runtime / "SKILL.md").read_bytes() == _text("author")
+        if same:
+            assert read_lock(manager.root)["skills"]["author"]["ownHash"] == own_hash(read_folder(runtime))
+        else:
+            assert "author" not in read_lock(manager.root)["skills"]
+
+
+def test_runtime_edit_keeps_external_local_directory(tmp_path):
+    pm = ProjectManager(tmp_path)
+    project = pm.create_project("demo")
+    manager = SkillManager(pm, "demo")
+    entry = {"sourceType": "local", "source": "../library/author"}
+    package = Skill("author", {"SKILL.md": _text("author")}, "project", entry)
+    manager.change("install", "project", ["author"], packages=[package])
+    updated = _text("author", "updated")
+    (project / ".agents/skills/author/SKILL.md").write_bytes(updated)
+    assert manager.get("project", "author").files["SKILL.md"] == updated
+    for root in (project, manager.root):
+        assert read_lock(root)["skills"]["author"]["source"] == "../library/author"
+
+
 def test_runtime_skill_adoption_and_iteration(tmp_path):
     pm = ProjectManager(tmp_path)
     project = pm.create_project("demo")

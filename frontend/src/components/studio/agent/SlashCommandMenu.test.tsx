@@ -110,6 +110,18 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
     expect(input).toHaveValue("/skill-creator ");
   });
 
+  it("matches every word across the command name and localized title", async () => {
+    await i18n.changeLanguage("en");
+    useAssistantStore.getState().setSkills([
+      { ...skill("edit-video", "", "scissors"), scope: "builtin" },
+      skill("video-only", "preview", ""),
+      skill("export-only", "deliver", ""),
+    ]);
+    renderComposer();
+    fireEvent.change(screen.getByPlaceholderText("输入消息"), { target: { value: "/video  export" } });
+    expect((await screen.findAllByRole("option")).map(row => row.getAttribute("data-value"))).toEqual(["edit-video", "@manage"]);
+  });
+
   it("ranks exact, prefix, title, boundary, short and full description matches", async () => {
     useAssistantStore.getState().setSkills([
       skill("long", "mix", ""),
