@@ -18,6 +18,7 @@ class ProfileMetadata:
     user_invocable: bool = True
     title: str | None = None
     short_description: str | None = None
+    author: str | None = None
 
 
 def parse_profile_metadata(path: Path) -> ProfileMetadata:
@@ -30,7 +31,7 @@ def parse_profile_metadata(path: Path) -> ProfileMetadata:
     return parse_skill_text(content)
 
 
-def parse_skill_text(content: str) -> ProfileMetadata:
+def split_skill_text(content: str) -> tuple[dict[str, Any], str]:
     lines = content.lstrip("\ufeff").splitlines()
     if not lines or lines[0] != "---":
         raise FrontmatterError("frontmatter must start with a YAML delimiter")
@@ -46,6 +47,11 @@ def parse_skill_text(content: str) -> ProfileMetadata:
     if not isinstance(loaded, dict):
         raise FrontmatterError("frontmatter must be an object")
 
+    return loaded, "".join(content.splitlines(keepends=True)[end + 1 :])
+
+
+def parse_skill_text(content: str) -> ProfileMetadata:
+    loaded, _ = split_skill_text(content)
     name = loaded.get("name")
     description = loaded.get("description")
     user_invocable = loaded.get("user-invocable", True)
@@ -61,6 +67,7 @@ def parse_skill_text(content: str) -> ProfileMetadata:
         name=name.strip(),
         description=description.strip(),
         user_invocable=user_invocable,
+        author=fields.get("author") if isinstance(fields.get("author"), str) else None,
         title=fields.get("title") if isinstance(fields.get("title"), str) else None,
         short_description=fields.get("short_description") if isinstance(fields.get("short_description"), str) else None,
     )

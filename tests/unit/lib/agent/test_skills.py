@@ -10,7 +10,7 @@ import pytest
 
 from lib.agent.skill_files import MAX_BYTES, Skill, own_hash, read_folder, read_lock
 from lib.agent.skill_manager import SkillManager
-from lib.agent.skill_packages import GitHubSource, audit, export_zip, preview, search, unpack
+from lib.agent.skill_packages import GitHubSource, export_zip, search, unpack
 from lib.infra.api_errors import ConflictError
 from lib.project.project_manager import ProjectManager
 
@@ -178,7 +178,7 @@ def _tar(link=False, *, root_skill=True):
 
 
 @pytest.mark.asyncio
-async def test_discover_multiple_skills_search_audit_and_offline_fallback(tmp_path):
+async def test_discover_multiple_skills_search_and_offline_fallback(tmp_path):
     data = _tar()
 
     def respond(request):
@@ -187,21 +187,17 @@ async def test_discover_multiple_skills_search_audit_and_offline_fallback(tmp_pa
             return httpx2.Response(200, content=data)
         if request.url.path.endswith("/search") and request.url.params["q"] == "writer":
             return httpx2.Response(200, json={"skills": [{"name": "a", "source": "org/repo"}]})
-        if request.url.path.endswith("/a"):
-            return httpx2.Response(200, json={"audits": [{"riskLevel": "high"}]})
         raise httpx2.ConnectError("offline")
 
     source = GitHubSource.parse("org/repo@v1")
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
         assert await search(client, "writer") == [{"name": "a", "source": "org/repo"}]
         assert await search(client, "empty") == []
-        assert await audit(client, source.repo, "b") == "unknown"
         packages = unpack(await source.download(client, "https://proxy.test"), source)
-        details = {s["name"]: s for s in await preview(client, packages, source)}
+        details = {s.name: s.describe(detail=True) for s in packages}
     assert set(details) == {"root", "a", "b"}
     assert details["a"]["has_scripts"]
-    assert details["a"]["audit"] == "high"
-    assert details["root"]["files"] == ["SKILL.md"]
+    assert details["root"]["files"][0].path == "SKILL.md"
     [single] = unpack(_tar(root_skill=False), GitHubSource.parse("https://github.com/org/repo/tree/v1/skills/a"))
     assert unpack(export_zip(single))[0].files == single.files
     manager = SkillManager(ProjectManager(tmp_path))

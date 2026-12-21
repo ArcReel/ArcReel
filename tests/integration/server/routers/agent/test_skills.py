@@ -144,3 +144,40 @@ def test_archive_adopts_cli_skill_before_first_web_read(instance):
     assert row["scope"] == "project"
     assert row["effective"]
     assert not row["modified"]
+
+
+def test_skill_archive_preview_fork_promotion_and_safe_export(instance):
+    client, pm, _ = instance
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("SKILL.md", CONTENT)
+        archive.writestr("scripts/check.py", "print(42)")
+        archive.writestr("assets/raw.bin", b"\0\xff")
+    files = {"file": ("dialogue.skill", data.getvalue())}
+    preview = "/agent/skills/preview"
+    assert client.post(preview, files={"file": ("dialogue.exe", data.getvalue())}).status_code == 400
+    [item] = client.post(preview, files=files).json()["skills"]
+    assert item["files"][1]["content"] is None
+    assert item["files"][2]["content"] == "print(42)"
+    selection = json.dumps({"dialogue": item["computed_hash"]})
+    assert client.post(BASE + "/install", files=files, data={"selection": selection}).is_success
+    assert client.get(BASE + "/project/dialogue").json()["files"] == item["files"]
+    command = {"scope": "project", "name": "dialogue", "action": "promote"}
+    assert client.post(BASE, json=command).is_success
+    assert client.post(BASE, json=command).status_code == 409
+    assert client.post(BASE, json={**command, "confirm_overwrite": True}).is_success
+    assert client.get("/agent/skills/global/dialogue").json()["files"] == item["files"]
+    fork = {**command, "action": "fork", "new_name": "remix", "title": "New dialogue"}
+    assert client.post(BASE, json={**fork, "new_name": "../bad"}).status_code == 400
+    assert client.post(BASE, json=fork).is_success
+    copy = client.get(BASE + "/project/remix").json()
+    assert copy["source_type"] == "local"
+    assert copy["title"] == "New dialogue"
+    assert copy["files"][1:] == item["files"][1:]
+    assert "forked_from:" in copy["content"]
+    assert client.post(BASE, json={**fork, "scope": "builtin", "name": "edit-video", "new_name": "my-edit"}).is_success
+    (pm.layout.global_skills_dir / "dialogue/scripts/check.py").write_text("secret=literal-value")
+    blocked = client.get("/agent/skills/global/dialogue/export")
+    assert blocked.status_code == 422
+    assert "scripts/check.py" in blocked.json()["detail"]
+    assert "literal-value" not in blocked.text

@@ -1,6 +1,5 @@
 """Read bounded archives in memory. No archive member is extracted on the host."""
 
-import asyncio
 import gzip
 import io
 import json
@@ -186,32 +185,3 @@ async def search(client: httpx2.AsyncClient, query: str) -> list[dict[str, str]]
         for item in matches[:30]
         if isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("source"), str)
     ]
-
-
-async def audit(client: httpx2.AsyncClient, repo: str, name: str) -> str:
-    data = await _online(client, f"v1/skills/audit/{quote(repo, safe='')}/{quote(name, safe='')}")
-    levels = ["unknown", "low", "medium", "high", "critical"]
-    risk = 0
-    if isinstance(data.get("audits"), list):
-        for item in data["audits"]:
-            if not isinstance(item, dict):
-                continue
-            level = str(item.get("riskLevel") or item.get("risk")).lower()
-            if level in levels:
-                risk = max(risk, levels.index(level))
-            if item.get("status") in ("warn", "fail"):
-                risk = max(risk, 2 if item["status"] == "warn" else 3)
-    return levels[risk]
-
-
-async def preview(client: httpx2.AsyncClient | None, packages: list[Skill], github: GitHubSource | None) -> list[dict]:
-    items = await asyncio.to_thread(lambda: [package.describe(detail=True) for package in packages])
-    if github and client:
-
-        async def annotate(item: dict) -> None:
-            item["audit"] = await audit(client, github.repo, item["name"])
-
-        async with asyncio.TaskGroup() as group:
-            for item in items[:24]:
-                group.create_task(annotate(item))
-    return items

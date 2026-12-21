@@ -17,6 +17,7 @@ from lib.agent.skill_files import (
     SkillLockEntry,
     catalog,
     checked_path,
+    file_previews,
     own_hash,
     project_skills_dir,
     read_folder,
@@ -102,7 +103,7 @@ class SkillManager:
                 if effective_only:
                     continue
                 item = {
-                    "files": sorted(skill.files),
+                    "files": file_previews(skill.files) if detail else [],
                     "content": skill.files.get("SKILL.md", b"").decode("utf-8-sig", errors="replace"),
                     "name": name,
                     "scope": scope,
@@ -137,6 +138,25 @@ class SkillManager:
         if not skill or skill.scope != scope:
             raise NotFoundError("skill_missing", name=name)
         return skill
+
+    def copy_skill(self, scope: Scope, name: str, *, new_name: str | None, title: str, confirm_overwrite: bool) -> None:
+        skill = self.get(scope, name)
+        if new_name is None:
+            if scope != "project":
+                raise ValueError("Only project skills can be promoted")
+            target = SkillManager(self.pm)
+        else:
+            if not valid_name(new_name) or new_name == name:
+                raise ValueError("Invalid new skill name")
+            skill = skill.with_frontmatter(name=new_name, title=title.strip(), fork=True)
+            target = self
+        target.change(
+            "install",
+            "project" if target.project else "global",
+            [skill.name],
+            packages=[skill],
+            confirm_overwrite=confirm_overwrite,
+        )
 
     def change(
         self,

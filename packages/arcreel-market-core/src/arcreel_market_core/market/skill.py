@@ -52,7 +52,7 @@ _AUTH_VALUE = re.compile(
 )
 
 
-def _contains_secret(content: bytes) -> bool:
+def contains_secret(content: bytes) -> bool:
     if _SECRET.search(content):
         return True
     for match in _ASSIGNMENT.finditer(content):
@@ -153,7 +153,7 @@ def _skill_document(slug: str, files: Mapping[str, bytes]) -> dict[str, Any]:
         raise _error(path, MarketIssueCode.SKILL_SIZE)
     manifest = []
     for name, content in sorted(files.items()):
-        if _contains_secret(content):
+        if contains_secret(content):
             raise _error(f"{path}/{name}", MarketIssueCode.SKILL_SECRET)
         manifest.append({"path": name, "sha256": hashlib.sha256(content).hexdigest()})
     entry = {

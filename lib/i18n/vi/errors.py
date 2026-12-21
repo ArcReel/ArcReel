@@ -714,6 +714,7 @@ MESSAGES = {
     "official_service_disabled": "Dịch vụ chính thức đã bị tắt",
     "official_service_unavailable": "Hiện không thể kết nối dịch vụ chính thức, vui lòng thử lại sau",
     "market_entry_rating_not_installed": "Cài đặt mục này để đánh giá",
+    "skill_export_secret": "Hãy xóa thông tin xác thực có thể có trong {file} trước khi xuất.",
     "market_submission_invalid": "Nội dung gửi chưa qua kiểm tra cục bộ. Hãy sửa các lỗi được báo rồi gửi lại",
     "market_submission_literal_credential": "Giá trị này có vẻ là khóa bí mật được điền trực tiếp: chia sẻ sẽ công khai định nghĩa nguyên trạng, hãy xóa giá trị này trước khi chia sẻ",
     "market_submission_icon_encoding_invalid": "Nội dung tệp biểu tượng không hợp lệ",
