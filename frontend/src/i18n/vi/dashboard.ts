@@ -4276,7 +4276,7 @@ export default {
   agent_cli_job_failed: "Thao tác thất bại",
   agent_cli_job_completed: "Hoàn tất thao tác CLI cho {{name}}.",
   agent_cli_path_dialog_title: "Cấu hình đường dẫn CLI {{name}}",
-  agent_cli_path_dialog_desc: "Nhập đường dẫn tuyệt đối đến tệp thực thi. Để trống để ưu tiên bản quản lý rồi tìm trong PATH.",
+  agent_cli_path_dialog_desc: "Nhập đường dẫn tuyệt đối đến tệp thực thi. Nếu để trống, ArcReel lần lượt kiểm tra biến môi trường, bản cài đặt do ArcReel quản lý và PATH.",
   agent_cli_explicit_path_label: "Đường dẫn tệp thực thi chỉ định",
   agent_cli_explicit_path_hint: "Phải là đường dẫn tuyệt đối đến tệp thực thi hiện có.",
   agent_cli_clear_path: "Xóa ghi đè",

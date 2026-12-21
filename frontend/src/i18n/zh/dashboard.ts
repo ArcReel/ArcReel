@@ -4274,7 +4274,7 @@ export default {
   agent_cli_job_failed: "操作失败",
   agent_cli_job_completed: "{{name}} CLI 操作已完成。",
   agent_cli_path_dialog_title: "配置 {{name}} CLI 路径",
-  agent_cli_path_dialog_desc: "填写可执行文件的绝对路径。留空时，优先使用托管版本，再从 PATH 查找。",
+  agent_cli_path_dialog_desc: "填写可执行文件的绝对路径。留空时，依次检查环境变量、托管安装目录和 PATH。",
   agent_cli_explicit_path_label: "显式可执行文件路径",
   agent_cli_explicit_path_hint: "必须指向本机已存在的绝对可执行文件路径。",
   agent_cli_clear_path: "清除覆盖",

@@ -257,6 +257,7 @@ async def test_direct_model_choices_round_trip_and_switch(agent_config_client, a
     options = (await client.get(f"{base}/model-options")).json()
     assert len(options["agents"]) == 1
     assert options["agents"][0]["models"] == ["first", "second"]
+    assert options["direct_model_efforts"]["second"] == ["low", "medium", "high"]
     switched = await client.put(f"{base}/session-defaults", json={"agent_id": conn["id"], "model": "second"})
     assert switched.status_code == 200, switched.text
     assert switched.json()["model"] == "second"
@@ -265,7 +266,9 @@ async def test_direct_model_choices_round_trip_and_switch(agent_config_client, a
     assert (updated["model"], updated["models"]) == ("second", ["third"])
     updated = (await client.patch(url, json={"model": None})).json()
     assert (updated["model"], updated["models"]) == (None, ["third"])
-    assert (await client.patch(url, json={"models": None})).json()["models"] is None
+    assert (await client.patch(url, json={"models": None, "model": "kimi-k3-256k"})).json()["models"] is None
+    options = (await client.get(f"{base}/model-options")).json()
+    assert options["direct_model_efforts"]["kimi-k3-256k"] == ["low", "high", "max"]
     assert (await client.get(f"{base}/agents")).json()["agents"][0]["models"] is None
 
 

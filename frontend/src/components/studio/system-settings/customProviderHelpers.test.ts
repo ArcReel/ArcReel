@@ -241,6 +241,12 @@ describe("mergeDiscoveredModels", () => {
     ]);
   });
 
+  it("preserves separate draft rows sharing a trimmed model ID", () => {
+    const prev = [row("same", "openai-chat", true), row(" same ", "newapi-video", false)];
+    const merged = mergeDiscoveredModels(prev, [row("same", "openai-chat", false)], ENDPOINT_TO_MEDIA);
+    expect(merged).toEqual(prev);
+  });
+
   it("keeps multiple manually-added rows with empty model_id (no Map key collision)", () => {
     const prev = [
       row("", "openai-chat", false),

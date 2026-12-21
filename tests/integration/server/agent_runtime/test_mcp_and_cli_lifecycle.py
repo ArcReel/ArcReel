@@ -391,20 +391,6 @@ async def test_retire_and_restore_registry_records(session_factory, tmp_path):
         assert len(await repo.list_rows(scope="instance")) == 1
 
 
-async def test_retirement_removes_only_project_memory(session_factory):
-    from lib.db.base import utc_now
-    from lib.db.models.agent_memory_search import AgentMemorySearchDoc
-    from lib.db.repositories.project_records import retire_project_records
-
-    async with session_factory() as db:
-        for kind in ("project", "user"):
-            db.add(AgentMemorySearchDoc(scope_kind=kind, scope_key="demo", filename="page.md", updated_at=utc_now()))
-        await db.flush()
-        await retire_project_records(db, "demo")
-        assert await db.get(AgentMemorySearchDoc, ("project", "demo", "page.md")) is None
-        assert await db.get(AgentMemorySearchDoc, ("user", "demo", "page.md")) is not None
-
-
 async def test_cli_mutations_require_creator_identity(session_factory, tmp_path, monkeypatch):
     from server.http.auth import EMBEDDED_AGENT_SUB, create_token
 
@@ -423,9 +409,7 @@ async def test_cli_mutations_require_creator_identity(session_factory, tmp_path,
             assert (await client.get("/api/v1/agent/cli/status", headers=headers)).status_code == expected
 
 
-async def test_purge_removes_only_tombstone_secrets_and_memory(session_factory):
-    from lib.db.base import utc_now
-    from lib.db.models.agent_memory_search import AgentMemorySearchDoc
+async def test_purge_removes_only_tombstone_secrets(session_factory):
     from lib.material.formal_objects import deleted_project_holder, release_holder
 
     tombstone = "demo#deleted-20261207T120000Z"
@@ -433,14 +417,9 @@ async def test_purge_removes_only_tombstone_secrets_and_memory(session_factory):
         repo = McpServerRepository(db)
         for project in (tombstone, "demo"):
             await repo.create(name="example", scope="project", scope_id=project, command="example")
-            db.add(
-                AgentMemorySearchDoc(scope_kind="project", scope_key=project, filename="page.md", updated_at=utc_now())
-            )
         await db.commit()
     await release_holder(deleted_project_holder(tombstone), session_factory)
     async with session_factory() as db:
-        assert await db.get(AgentMemorySearchDoc, ("project", tombstone, "page.md")) is None
-        assert await db.get(AgentMemorySearchDoc, ("project", "demo", "page.md")) is not None
         [row] = await McpServerRepository(db).list_rows(scope="project")
         assert row.scope_id == "demo"
 

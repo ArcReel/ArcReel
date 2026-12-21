@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -12,6 +12,7 @@ import type {
   CustomProviderModelInfo,
   EndpointDescriptor,
 } from "@/types";
+import { ProviderSection } from "./ProviderSection";
 import { CustomProviderForm } from "./CustomProviderForm";
 
 const CHAT_ENDPOINT: EndpointDescriptor = {
@@ -112,6 +113,36 @@ describe("CustomProviderForm", () => {
     vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: [CHAT_ENDPOINT, IMAGE_ENDPOINT] });
     vi.spyOn(API, "createCustomProvider").mockRejectedValue(new Error("unexpected create"));
     vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [], discoverable: false });
+  });
+
+  it("retains the new provider draft through catalog failure and retry", async () => {
+    const initial = createDeferred<{ providers: [] }>();
+    vi.spyOn(API, "getProviders").mockReturnValueOnce(initial.promise).mockResolvedValue({ providers: [] });
+    vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+    const location = memoryLocation({ path: "/app/settings?section=providers&custom=new" });
+    render(<Router hook={location.hook} searchHook={location.searchHook}><ProviderSection /></Router>);
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Draft" } });
+    await act(async () => initial.reject(new Error("offline")));
+    expect(screen.getByRole("alert")).toHaveTextContent("offline");
+    expect(screen.getByLabelText("名称")).toHaveValue("Draft");
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("名称")).toHaveValue("Draft");
+  });
+
+  it("trims discovered IDs before matching existing draft names and adding new rows", async () => {
+    vi.spyOn(API, "discoverModels").mockResolvedValue({
+      not_applicable: false, reason: null,
+      models: [model(1, " gpt-4o "), model(2, " new-model ")],
+    });
+    renderForm();
+    fillRequiredFields();
+    fireEvent.click(screen.getByRole("button", { name: "同步模型" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "同步模型" }));
+    expect(await dialog.findByText("新增 1 · 更新 1 · 移除 0")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "关闭" }));
+    expect(screen.getByText("new-model")).toHaveTextContent(/^new-model$/, { normalizeWhitespace: false });
   });
 
   it("blocks the save and names the missing field in the save bar when the provider name is empty", async () => {

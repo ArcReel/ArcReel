@@ -82,7 +82,8 @@ def test_negotiate_fail_closed_when_approval_required_unsupported(
         )
 
 
-def test_negotiate_parses_config_options_and_gracefully_handles_custom_modes() -> None:
+@pytest.mark.parametrize("medium", ["medium", "default"])
+def test_negotiate_parses_config_options_and_gracefully_handles_custom_modes(medium: str) -> None:
     caps, features = negotiate_acp_capabilities(
         {"agentCapabilities": {"sessionCapabilities": {"fork": {}}}},
         {
@@ -92,7 +93,7 @@ def test_negotiate_parses_config_options_and_gracefully_handles_custom_modes() -
                 {
                     "id": "thought_level",
                     "category": "thought_level",
-                    "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}],
+                    "options": [{"value": "low"}, {"value": medium}, {"value": "high"}],
                 },
             ],
         },
@@ -104,8 +105,8 @@ def test_negotiate_parses_config_options_and_gracefully_handles_custom_modes() -
     assert caps.supports_hot_model_switch is True
     assert "auto" in caps.supported_permission_modes
     assert features.reasoning_config_id == "thought_level"
-    assert features.reasoning_option_values == ("low", "medium", "high")
-    assert caps.native_reasoning_efforts == {"low": "low", "medium": "medium", "high": "high"}
+    assert features.reasoning_option_values == ("low", medium, "high")
+    assert caps.native_reasoning_efforts == {"low": "low", "medium": medium, "high": "high"}
 
 
 @pytest.mark.parametrize(

@@ -16,6 +16,7 @@ function renderModels(source: "oauth" | "provider") {
   };
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(config);
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({
+    direct_model_efforts: source === "oauth" ? { sonnet: ["low", "high", "max"] } : {},
     favorites: ["agent:7"],
     agents: [{
       id: 7, account_ref: null, state_dir: null, created_at: null, provider_id: source === "provider" ? "anthropic" : null, wire_protocol: null,
@@ -64,6 +65,15 @@ it.each(["oauth", "provider"] as const)("%s 的旧收藏指向默认模型，支
   fireEvent.click(screen.getByTestId("agent-option-agent:7:sonnet"));
   expect(openChange).toHaveBeenCalledWith(false);
   expect(onSwitchConfig).toHaveBeenCalledWith({ agent_id: 7, model: "sonnet" });
+});
+
+it("预览直连模型时只显示目录中支持的推理强度", async () => {
+  const { onSwitchConfig } = renderModels("oauth");
+  fireEvent.focus(await screen.findByTestId("agent-option-agent:7:sonnet"));
+  const panel = within(screen.getByTestId("agent-effort-panel"));
+  expect(panel.queryByRole("radio", { name: "中" })).not.toBeInTheDocument();
+  fireEvent.click(panel.getByRole("radio", { name: "最高" }));
+  expect(onSwitchConfig).toHaveBeenCalledWith({ agent_id: 7, model: "sonnet", reasoning_effort: "max" });
 });
 
 it("斜穿 opus 进入强度栏后仍提交高亮的 sonnet，垂直移动和键盘聚焦即时切换", async () => {

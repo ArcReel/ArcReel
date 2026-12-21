@@ -75,6 +75,22 @@ describe("useAgentMemory", () => {
     expect(result.current.overview).toEqual(OVERVIEW);
   });
 
+  it("防抖期间撤回输入后忽略临时搜索词的重载结果", async () => {
+    let finish!: (data: MemoryOverview) => void;
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValueOnce(OVERVIEW)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const { result, rerender } = renderHook(
+      (query: string) => useAgentMemory({ level: "user" }, query), { initialProps: "" },
+    );
+    await waitFor(() => expect(result.current.overview).toEqual(OVERVIEW));
+    rerender("夜景");
+    act(() => { void result.current.reload(); });
+    rerender("");
+    await act(async () => finish({ ...OVERVIEW, total_active: 1 }));
+    expect(result.current.overview).toEqual(OVERVIEW);
+    expect(result.current.loading).toBe(false);
+  });
+
   it("旧闭包触发 reload 时使用最新搜索词，不覆盖新查询", async () => {
     const getFacts = vi.spyOn(API, "getMemoryFacts").mockResolvedValue(OVERVIEW);
     const { result, rerender } = renderHook(

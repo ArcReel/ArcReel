@@ -99,11 +99,11 @@ export function mergeDiscoveredModels<T extends MergeRow>(
   }
 
   const remaining = new Map<string, T>();
-  const emptyIdRows: T[] = [];
+  const unmatchedRows: T[] = [];
   for (const r of prev) {
     const key = r.model_id.trim();
-    if (key) remaining.set(key, r);
-    else emptyIdRows.push(r);
+    if (key && !remaining.has(key)) remaining.set(key, r);
+    else unmatchedRows.push(r);
   }
 
   const merged: { row: T; fromExisting: boolean }[] = [];
@@ -120,7 +120,7 @@ export function mergeDiscoveredModels<T extends MergeRow>(
   for (const r of remaining.values()) {
     merged.push({ row: r, fromExisting: true });
   }
-  for (const r of emptyIdRows) {
+  for (const r of unmatchedRows) {
     merged.push({ row: r, fromExisting: true });
   }
 

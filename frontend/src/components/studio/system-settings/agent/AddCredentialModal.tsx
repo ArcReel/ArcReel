@@ -38,7 +38,7 @@ interface Props {
   onSubmit: (req: CreateAgentRequest) => Promise<void>;
   onClose: () => void;
   onClosed?: () => void;
-  onBack?: () => void;
+  onCancel?: () => void;
   children?: ReactNode;
 }
 
@@ -48,12 +48,17 @@ export function AddCredentialModal(props: Props | PickerProps) {
   const { t } = useTranslation("dashboard");
   const confirmLeave = useConfirmLeave();
   const [submitting, setSubmitting] = useState(false);
+  const saved = useRef(false);
   const picking = !("onSubmit" in props);
   const cancel = () => {
     if (picking) {
       if (!props.busy) props.onClose();
     } else if (!submitting) {
-      confirmLeave(props.onBack ?? props.onClose, { scope: "direct-agent" });
+      saved.current = false;
+      confirmLeave(() => {
+        // 保存并离开会在提交成功后继续执行此回调，退出动画期间保留详情。
+        if (!saved.current) (props.onCancel ?? props.onClose)();
+      }, { scope: "direct-agent" });
     }
   };
 
@@ -66,7 +71,10 @@ export function AddCredentialModal(props: Props | PickerProps) {
         </DialogHeader>
         {/* 预设详情沿用当前弹窗，返回时保留已加载的列表和搜索词。 */}
         <div hidden={!picking} className={picking ? "contents" : undefined}>{props.children}</div>
-        {!picking && <DirectAgentForm {...props} cancel={cancel} submitting={submitting} setSubmitting={setSubmitting} />}
+        {!picking && <DirectAgentForm {...props} onSaved={() => {
+          saved.current = true;
+          props.onClose();
+        }} cancel={cancel} submitting={submitting} setSubmitting={setSubmitting} />}
       </DialogContent>
     </Dialog>
   );
@@ -79,13 +87,14 @@ function DirectAgentForm({
   initial,
   onSubmit,
   onClose,
-  onBack,
+  onCancel,
+  onSaved,
   cancel,
   submitting,
   setSubmitting,
-}: Props & { cancel: () => void; submitting: boolean; setSubmitting: (value: boolean) => void }) {
+}: Props & { onSaved: () => void; cancel: () => void; submitting: boolean; setSubmitting: (value: boolean) => void }) {
   const { t } = useTranslation("dashboard");
-  const form = useCredentialForm(initial);
+  const form = useCredentialForm(initial, mode);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [oauthProbe, setOauthProbe] = useState<EngineAuthProbe | null>(null);
@@ -286,7 +295,7 @@ function DirectAgentForm({
           plan_tier: account?.plan_tier,
         });
       }
-      onClose();
+      onSaved();
       return true;
     } catch (err) {
       setSubmitError(errMsg(err));
@@ -296,7 +305,7 @@ function DirectAgentForm({
     }
   };
 
-  const changed = form.isDirty(initial) || (mode === "edit" && accountChanged);
+  const changed = form.isDirty || (mode === "edit" && accountChanged);
   const submitDisabled =
     submitting ||
     (mode === "edit" && !changed) ||
@@ -313,7 +322,7 @@ function DirectAgentForm({
     dirty: open && (changed || !!oauthCallbackInput || !!completedLogin),
     saving: submitting,
     save: submitDisabled ? null : handleSubmit,
-    discard: onBack ?? onClose,
+    discard: onCancel ?? onClose,
   });
 
   return (
@@ -461,9 +470,12 @@ function DirectAgentForm({
                   {t("agent_engine_override_label")} · {isLocalAcp ? "ACP" : isAntigravity ? "Antigravity" : isCodexOAuth ? "Codex" : "Claude Code"}
                 </p>
               )}
-              <AgentChoice label={t("agent_reasoning_effort_label")} value={form.effort}
-                items={ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))}
-                onChange={id => form.setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? form.effort)} />
+              <AgentChoice label={t("agent_reasoning_effort_label")} value={form.effort ?? ""}
+                items={[
+                  ...(mode === "edit" ? [{ value: "", label: t("default_label") }] : []),
+                  ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) })),
+                ]}
+                onChange={id => form.setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
               <Field label={t("display_name")} htmlFor="cred-name">
                 <Input
                   id="cred-name"

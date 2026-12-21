@@ -49,10 +49,10 @@ export function useAgentMemory(scope: AgentMemoryScope, query = ""): AgentMemory
       if (trackReloading) setReloadingToken(token);
       try {
         const next = await API.getMemoryFacts(target, { signal: controller.signal, q: search });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || search !== queryRef.current) return;
         setLoaded({ target, data: next, error: null });
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || search !== queryRef.current) return;
         const error = errMsg(err);
         setLoaded((previous) => ({ target, data: previous?.target === target ? previous.data : null, error }));
       } finally {

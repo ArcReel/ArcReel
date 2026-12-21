@@ -109,9 +109,13 @@ def test_search_terms(memory, query, expected):
 
 
 def test_search_compound_token_boundaries(memory):
-    for text in ("Aspect ratio:16:9", "Use 35mm-lens for night exteriors", "116:9 framing"):
+    for text in ("Aspect ratio:16:9", "Use 35mm-lens for night exteriors", "116:9 framing", "Use S-Log3-to-Rec709 LUT"):
         memory.project_store.save(FactInput(text=text, kind="style"), "agent")
     assert [f.text for f in memory.search("16:9")] == ["Aspect ratio:16:9"]
+    assert not memory.search("35")
+    assert not memory.search("Log3:to")
+    for term in ("S-Log3", "Log3-to", "to-Rec709"):
+        assert [f.text for f in memory.search(term)] == ["Use S-Log3-to-Rec709 LUT"]
     assert [f.text for f in memory.search("35mm")] == ["Use 35mm-lens for night exteriors"]
 
 

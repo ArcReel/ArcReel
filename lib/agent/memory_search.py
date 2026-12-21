@@ -1,6 +1,5 @@
 """Small per-query BM25 index over the current memory snapshot."""
 
-import itertools
 import math
 import re
 import unicodedata
@@ -20,25 +19,22 @@ def _normalize(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
-def _tokens(text: str, singles: set[str] | None = None, *, expand_compounds: bool = False):
+def _tokens(text: str, singles: set[str] | None = None, *, compound_widths: set[int] | None = None):
     for match in _TOKEN.finditer(text):
         run = match[1]
         if not run or len(run) == 1:
             token = match[0]
             yield token
-            if expand_compounds and not run and ("-" in token or ":" in token):
+            if compound_widths is not None and not run and ("-" in token or ":" in token):
+                # Only expand widths present in the query, keeping separators and whole word boundaries.
+                boundaries = [-1, *(m.start() for m in _PART_SPLIT.finditer(token)), len(token)]
                 seen = {token}
-                colon_parts = token.split(":")
-                for left, right in itertools.pairwise(colon_parts):
-                    if left.isdigit() and right.isdigit():
-                        ratio = f"{left}:{right}"
-                        if ratio not in seen:
-                            seen.add(ratio)
-                            yield ratio
-                for part in _PART_SPLIT.split(token):
-                    if part and part not in seen:
-                        seen.add(part)
-                        yield part
+                for width in compound_widths:
+                    for i in range(len(boundaries) - width):
+                        part = token[boundaries[i] + 1 : boundaries[i + width]]
+                        if part not in seen:
+                            seen.add(part)
+                            yield part
         else:
             for i in range(len(run) - 1):
                 yield run[i : i + 2]
@@ -60,11 +56,12 @@ def search_facts(facts: list[ScopedFact], query: str = "") -> list[ScopedFact]:
     if not terms:
         return []
     singles = {term for term in terms if len(term) == 1}
+    widths = {1 + term.count("-") + term.count(":") for term in terms}
     fields = [(_normalize(f.text), _normalize(f.why or "")) for f in recent]
     docs = [
         (
-            Counter(_tokens(text, singles, expand_compounds=True)),
-            Counter(_tokens(why, singles, expand_compounds=True)),
+            Counter(_tokens(text, singles, compound_widths=widths)),
+            Counter(_tokens(why, singles, compound_widths=widths)),
         )
         for text, why in fields
     ]

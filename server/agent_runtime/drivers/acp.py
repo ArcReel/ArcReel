@@ -229,7 +229,7 @@ def _parse_acp_config_options(
 _ACP_EFFORT_NAMES: dict[ReasoningEffort, tuple[str, ...]] = {
     "off": ("off", "none", "disabled", "0"),
     "low": ("low", "minimal", "min"),
-    "medium": ("medium", "med", "normal"),
+    "medium": ("medium", "med", "normal", "default"),
     "high": ("high",),
     "xhigh": ("xhigh", "extra_high", "very_high"),
     "max": ("max",),

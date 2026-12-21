@@ -8,8 +8,8 @@ Create Date: 2026-12-09 03:00:00.000000
    names, keys, and enums to unbounded ``VARCHAR`` / ``String`` and error messages, paths,
    and URLs to ``TEXT``) to eliminate PostgreSQL ``StringDataRightTruncation`` hazards that
    SQLite silently accepts.
-2. Converges all 10 legacy ``Text`` ``*_json`` columns (``tasks``, ``batches``,
-   ``agent_sessions``, ``agent_memory_search_docs``, ``agent_wakeup_deliveries``,
+2. Converges all 9 legacy ``Text`` ``*_json`` columns (``tasks``, ``batches``,
+   ``agent_sessions``, ``agent_wakeup_deliveries``,
    ``api_calls``) to native ``sa.JSON()`` with safe conversion of NULL, blank, and
    malformed legacy rows on both SQLite and PostgreSQL.
 3. Converts ``worker_lease.lease_until`` from epoch ``Float`` (``double precision``) to
@@ -23,7 +23,6 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
 
 import sqlalchemy as sa
 from alembic.operations import BatchOperations
@@ -51,8 +50,6 @@ class _ColumnAlter:
     old_type: sa.types.TypeEngine[object]
     new_type: sa.types.TypeEngine[object]
     nullable: bool
-    old_server_default: str | sa.TextClause | Literal[False] | None = False
-    new_server_default: str | sa.TextClause | Literal[False] | None = False
     json_fallback: str | None = None
     wrap_invalid_json: bool = False
 
@@ -67,7 +64,6 @@ class _TableSpec:
 # Frozen inventory of every application-owned UTC timestamp column at a9b4e7c2d615.
 _UTC_COLUMNS: dict[str, tuple[str, ...]] = {
     "agent_connections": ("created_at", "updated_at"),
-    "agent_memory_search_docs": ("updated_at",),
     "agent_session_event_log": ("created_at", "updated_at"),
     "agent_session_user_message_links": ("created_at", "updated_at"),
     "agent_sessions": ("created_at", "updated_at"),
@@ -127,26 +123,6 @@ _TABLE_SPECS: tuple[_TableSpec, ...] = (
             _ColumnAlter("account_ref", sa.String(256), sa.String(), True),
             _ColumnAlter("account_label", sa.String(256), sa.String(), True),
             _ColumnAlter("plan_tier", sa.String(64), sa.String(), True),
-        ),
-    ),
-    _TableSpec(
-        "agent_memory_search_docs",
-        columns=(
-            _ColumnAlter("scope_kind", sa.String(16), sa.String(), False),
-            _ColumnAlter("scope_key", sa.String(255), sa.String(), False),
-            _ColumnAlter("filename", sa.String(128), sa.String(), False),
-            _ColumnAlter("content_sha256", sa.String(64), sa.String(), False),
-            _ColumnAlter("title", sa.String(255), sa.String(), False),
-            _ColumnAlter("memory_type", sa.String(32), sa.String(), True),
-            _ColumnAlter(
-                "wiki_links_json",
-                sa.Text(),
-                sa.JSON(),
-                False,
-                old_server_default="[]",
-                new_server_default=sa.text("'[]'"),
-                json_fallback="[]",
-            ),
         ),
     ),
     _TableSpec(
@@ -756,14 +732,6 @@ def _apply_table_spec_postgres(bind: sa.Connection, spec: _TableSpec, *, downgra
         if not downgrade and isinstance(dst_type, sa.JSON):
             if col.wrap_invalid_json:
                 _pg_prepare_wrapped_text_before_json(bind, spec.name, col)
-            if col.old_server_default is not False or col.new_server_default is not False:
-                op.alter_column(
-                    spec.name,
-                    col.name,
-                    existing_type=src_type,
-                    server_default=None,
-                    existing_nullable=col.nullable,
-                )
             op.alter_column(
                 spec.name,
                 col.name,
@@ -772,25 +740,9 @@ def _apply_table_spec_postgres(bind: sa.Connection, spec: _TableSpec, *, downgra
                 existing_nullable=col.nullable,
                 postgresql_using=_pg_text_to_json_using(quoted_col, col),
             )
-            if col.new_server_default not in (False, None):
-                op.alter_column(
-                    spec.name,
-                    col.name,
-                    existing_type=dst_type,
-                    server_default=col.new_server_default,
-                    existing_nullable=col.nullable,
-                )
             continue
 
         if downgrade and isinstance(src_type, sa.JSON):
-            if col.new_server_default not in (False, None):
-                op.alter_column(
-                    spec.name,
-                    col.name,
-                    existing_type=src_type,
-                    server_default=None,
-                    existing_nullable=col.nullable,
-                )
             op.alter_column(
                 spec.name,
                 col.name,
@@ -801,14 +753,6 @@ def _apply_table_spec_postgres(bind: sa.Connection, spec: _TableSpec, *, downgra
             )
             if col.wrap_invalid_json:
                 _pg_unwrap_wrapped_text_after_downgrade(bind, spec.name, col)
-            if col.old_server_default not in (False, None):
-                op.alter_column(
-                    spec.name,
-                    col.name,
-                    existing_type=dst_type,
-                    server_default=col.old_server_default,
-                    existing_nullable=col.nullable,
-                )
             continue
 
         op.alter_column(
@@ -855,22 +799,12 @@ def _emit_sqlite_column_alters(
     for col in reversed(columns) if downgrade else columns:
         src_type = col.new_type if downgrade else col.old_type
         dst_type = col.old_type if downgrade else col.new_type
-        target_default = col.old_server_default if downgrade else col.new_server_default
-        if target_default is not False:
-            batch_op.alter_column(
-                col.name,
-                existing_type=src_type,
-                type_=dst_type,
-                existing_nullable=col.nullable,
-                server_default=target_default,
-            )
-        else:
-            batch_op.alter_column(
-                col.name,
-                existing_type=src_type,
-                type_=dst_type,
-                existing_nullable=col.nullable,
-            )
+        batch_op.alter_column(
+            col.name,
+            existing_type=src_type,
+            type_=dst_type,
+            existing_nullable=col.nullable,
+        )
 
 
 def upgrade() -> None:

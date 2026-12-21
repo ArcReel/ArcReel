@@ -199,7 +199,7 @@ export function CredentialsSection() {
     preset: dialog.preset,
     onSubmit: saveDirect,
     onClose: () => setOpen(false),
-    onBack: editor ? () => setDialog(null) : undefined,
+    onCancel: editor ? () => setDialog(null) : undefined,
   } : { busy, onClose: cancel };
 
   return (
