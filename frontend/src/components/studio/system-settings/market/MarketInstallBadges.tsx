@@ -3,11 +3,13 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import type { MarketInstallationState } from "@/types";
 
-export function MarketInstallBadges({ state, modified }: { state: MarketInstallationState; modified: boolean }) {
+export function MarketInstallBadges({ state, modified, global, project }: { state?: MarketInstallationState; modified: boolean; global?: boolean; project?: boolean }) {
   const { t } = useTranslation("dashboard");
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      {state === "current" && (
+      {global && <Badge variant="outline">{t("market_global_installed")}</Badge>}
+      {project && <Badge variant="outline">{t("market_project_installed")}</Badge>}
+      {state === "current" && !global && !project && (
         <Badge variant="outline">
           <Check data-icon="inline-start" className="text-good" aria-hidden />
           {t("market_installed")}

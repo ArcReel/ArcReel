@@ -58,6 +58,7 @@ export function MarketSection() {
   const tabParam = params.get("tab");
   const tab = TABS.find((item) => item === tabParam) ?? "browse";
   const mediaParam = parseMarketMedia(params.get("media"));
+  const initialKind = mediaParam || params.get("type") === "endpoint" ? "endpoint" : "skill";
   const [sources, setSources] = useState<MarketSourceInfo[]>([]);
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
   const [entries, setEntries] = useState<MarketEntry[] | null>(null);
@@ -283,8 +284,9 @@ export function MarketSection() {
         </div>
         <TabsContent value="browse" className="mt-2">
           <MarketBrowseTab
-            key={mediaParam ?? "all"}
-            destination={destination()}
+            key={mediaParam ?? initialKind}
+            initialKind={initialKind}
+            officialEnabled={officialEnabled}
             initialMedia={mediaParam}
             sources={sources}
             entries={loadedProject === project ? entries : null}
@@ -325,6 +327,7 @@ export function MarketSection() {
         <MarketSkillDialog
           key={`${skillEntry.source_id}/${skillEntry.slug}/${skillEntry.version}`}
           entry={skillEntry}
+          myRating={shownAggregates.get(aggregateKey(skillEntry.source_id, skillEntry.slug))?.my_rating}
           project={project}
           destination={destination}
           loaded={loadedProject === project}

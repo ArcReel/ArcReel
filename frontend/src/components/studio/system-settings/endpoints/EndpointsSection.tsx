@@ -1,7 +1,7 @@
 import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useSearch } from "wouter";
-import { FileJson2, Lock, Plus, Workflow } from "lucide-react";
+import { Link, useLocation, useSearch } from "wouter";
+import { Store, FileJson2, Lock, Plus, Workflow } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API, ApiRequestError } from "@/api";
 import { errMsg, voidCall } from "@/utils/async";
@@ -9,10 +9,10 @@ import { isoTimestampMicros } from "@/utils/date-format";
 import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
-import { endpointSettingsPath, providerSettingsPath } from "@/app-routes";
+import { marketSettingsPath, endpointSettingsPath, providerSettingsPath } from "@/app-routes";
 import { SecondaryRail, type SecondaryRailGroup, type SecondaryRailItem } from "@/components/studio/shared/SecondaryRail";
 import { DetailPane } from "@/components/studio/shared/DetailPane";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import type {
   AnyEndpointDefinition,
   CustomEndpointInfo,
@@ -120,7 +120,7 @@ export function EndpointsSection() {
         if (!official.enabled) return;
         const { submissions: listed } = await API.listMarketSubmissions({ signal: controller.signal });
         if (!controller.signal.aborted) {
-          setSubmissions(new Map(listed.map((submission) => [submission.endpoint_id, submission])));
+          setSubmissions(new Map(listed.flatMap((item) => item.endpoint_id === null ? [] : [[item.endpoint_id, item] as const])));
         }
       })(),
       () => {
@@ -416,7 +416,13 @@ export function EndpointsSection() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <SecondaryRail label={t("ce_rail_label")} groups={railGroups} activeId={selectedKey} replace />
+      <div className="flex min-h-0 flex-col">
+        <Link href={marketSettingsPath("browse", { type: "endpoint" })} title={t("market_add_endpoint")}
+          className={buttonVariants({ variant: "outline", size: "sm", className: "mt-2 ml-2" })}>
+          <Store aria-hidden /><span className="sr-only @5xl/page:not-sr-only">{t("market_add_endpoint")}</span>
+        </Link>
+        <SecondaryRail label={t("ce_rail_label")} groups={railGroups} activeId={selectedKey} replace />
+      </div>
 
       {selection ? (
         <EndpointDetail
@@ -458,8 +464,10 @@ export function EndpointsSection() {
                     (selection.mode === "custom" || selection.mode === "comfyui"
                       ? submissions.get(selection.record.id)
                       : undefined) ?? null,
-                  onSubmitted: (submission) =>
-                    setSubmissions((current) => new Map(current).set(submission.endpoint_id, submission)),
+                  onSubmitted: (submission) => {
+                    const id = submission.endpoint_id;
+                    if (id !== null) setSubmissions((current) => new Map(current).set(id, submission));
+                  },
                 }
               : undefined
           }

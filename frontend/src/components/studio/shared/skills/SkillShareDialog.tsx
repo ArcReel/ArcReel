@@ -2,19 +2,25 @@ import { useEffect, useState } from "react";
 import { Download, ExternalLink } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { providersApi } from "@/api/providers";
-import { skillsApi } from "@/api/skills";
+import { ApiRequestError } from "@/api/errors";
+import { Input } from "@/components/ui/input";
+import { skillsApi, type ManagedSkill } from "@/api/skills";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { errMsg } from "@/utils/async";
 
-export function SkillShareDialog({ name, project, onClose }: {
-  name: string;
+export function SkillShareDialog({ skill, project, onClose }: {
+  skill: ManagedSkill;
   project?: string;
   onClose: () => void;
 }) {
   const { t } = useTranslation("dashboard");
+  const { name } = skill;
+  const [fields, setFields] = useState({
+    title: skill.title || name, description: skill.description, author: skill.author || "", github_username: "",
+  });
   const [check, setCheck] = useState<Awaited<ReturnType<typeof skillsApi.checkShare>>>();
   const [official, setOfficial] = useState(false);
   const [error, setError] = useState("");
@@ -23,26 +29,33 @@ export function SkillShareDialog({ name, project, onClose }: {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    skillsApi.checkShare(project, name, signal).then(
+    const timer = setTimeout(() => void skillsApi.checkShare(project, name, fields, signal).then(
       (result) => { if (!signal.aborted) setCheck(result); },
       (err: unknown) => { if (!signal.aborted) setError(errMsg(err)); },
-    );
+    ), 180);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [name, project, fields]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     providersApi.getOfficialService({ signal }).then(
       (state) => { if (!signal.aborted) setOfficial(state.available && state.enabled); },
       () => { if (!signal.aborted) setOfficial(false); },
     );
     return () => controller.abort();
-  }, [name, project]);
+  }, []);
 
   const share = async (action: "export" | "submit") => {
     if (!check?.digest || check.diagnostics.length || busy) return;
     setError("");
     setBusy(true);
     try {
-      if (action === "export") await skillsApi.exportShare(project, name, check.digest);
-      else setLink((await skillsApi.submitShare(project, name, check.digest)).pr_url);
+      if (action === "export") await skillsApi.exportShare(project, name, check.digest, fields);
+      else setLink((await skillsApi.submitShare(project, name, check.digest, fields)).pr_url);
     } catch (err) {
-      setError(errMsg(err));
+      setError(action === "submit" && err instanceof ApiRequestError && (err.status === 400 || err.status === 422)
+        ? t("market_skill_fallback") : errMsg(err));
     } finally {
       setBusy(false);
     }
@@ -55,6 +68,18 @@ export function SkillShareDialog({ name, project, onClose }: {
         <DialogDescription>{t("market_skill_public")}</DialogDescription>
       </DialogHeader>
       <DialogBody className="space-y-3">
+        {([
+          ["title", "skills_title", 128], ["description", "skills_description", 2000],
+          ["author", "skills_author", 80], ["github_username", "market_share_github_label", 39],
+        ] as const).map(([key, label, limit]) => <label key={key} className="grid gap-1 text-sm font-medium">
+          {t(label)}
+          <Input value={fields[key]} disabled={busy || !!link} maxLength={limit}
+            onChange={(event) => {
+              setCheck(undefined);
+              setError("");
+              setFields({ ...fields, [key]: event.target.value });
+            }} />
+        </label>)}
         {!check && !error && <p role="status">{t("market_share_checking")}</p>}
         {check?.diagnostics.map((item, i) => (
           <p key={i} role="alert" className="break-words text-destructive">{item.file} {item.path} · {item.message}</p>

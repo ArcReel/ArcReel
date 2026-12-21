@@ -9,6 +9,7 @@ import {
   Plug,
   SlidersHorizontal,
   Sparkles,
+  Store,
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -28,6 +29,7 @@ import { FileRowsSkeleton } from "../shared/StudioSkeleton";
 import { AboutSettingsView } from "./AboutSettingsView";
 import { AgentSettingsView } from "./AgentSettingsView";
 import { GeneralSettingsView, StorageSettingsView } from "./GeneralSettingsView";
+import { MarketSection } from "./market/MarketSection";
 import { ProvidersSettingsView } from "./ProvidersSettingsView";
 
 const UsageSettingsView = lazyNamed(() => import("./UsageSettingsView"), "UsageSettingsView");
@@ -54,6 +56,7 @@ const PAGES: Record<SettingsPage, PageDef> = {
     icon: Sparkles,
     section: "arcreel-agent",
   },
+  market: { labelKey: "market_section_title", icon: Store, section: "market" },
   usage: { group: "settings_stats", labelKey: "settings_nav_usage", icon: BarChart3, section: "usage" },
   about: { labelKey: "settings_nav_about", icon: Info, section: "about" },
 };
@@ -150,6 +153,8 @@ function SettingsPageContent({ page, section }: { page: SettingsPage; section: S
       return <ProvidersSettingsView section={section} />;
     case "agent":
       return <AgentSettingsView section={section} />;
+    case "market":
+      return <SettingsBody tier="full"><MarketSection /></SettingsBody>;
     case "usage":
       return (
         <SettingsBody tier="full">
