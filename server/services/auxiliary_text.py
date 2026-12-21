@@ -120,22 +120,35 @@ async def auxiliary_targets(
             model = models[0]
         value = f"agent:{agent.id}"
         preferred = {"codex": "gpt-6-luna", "claude_code": "claude-haiku-5-5"}.get(agent.engine_kind)
-        if preferred in models:
+        unrestricted = not agent.provider_id and agent.models is None
+        if preferred and (preferred in models or unrestricted):
             model = preferred
         elif agent.engine_kind in ("pi", "acp"):
             model = next((m for m in models if _LIGHT.search(m)), model)
-        if selection.startswith(value + ":"):
+        pinned = selection.startswith(value + ":")
+        if pinned:
             requested = selection[len(value) + 1 :]
-            if requested in models or (not agent.provider_id and agent.models is None):
+            if requested in models or unrestricted:
                 model = requested
                 value = selection
-        supports = vision.get((agent.provider_id, model), agent.engine_kind in {"codex", "claude_code", "pi", "acp"})
-        label = f"Agent · {agent.display_name}" + (f" · {model}" if model else "")
-        targets.append(
-            AgentTarget(value, label, agent.id, agent.engine_kind, model, supports, bool(_LIGHT.search(model or "")))
-        )
+        choices = [(value, model)]
+        if unrestricted and not pinned and agent.model and agent.model != model:
+            choices.append((f"{value}:{agent.model}", agent.model))
+        for key, candidate in choices:
+            supports = vision.get(
+                (agent.provider_id, candidate), agent.engine_kind in {"codex", "claude_code", "pi", "acp"}
+            )
+            label = f"Agent · {agent.display_name}" + (f" · {candidate}" if candidate else "")
+            targets.append(
+                AgentTarget(
+                    key, label, agent.id, agent.engine_kind, candidate, supports, bool(_LIGHT.search(candidate or ""))
+                )
+            )
     if selection:
-        targets.sort(key=lambda t: t.value != selection)
+        targets.sort(
+            key=lambda t: t.value == selection or (isinstance(t, AgentTarget) and selection == f"agent:{t.agent_id}"),
+            reverse=True,
+        )
     return targets
 
 
