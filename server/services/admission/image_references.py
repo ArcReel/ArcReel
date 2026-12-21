@@ -1,7 +1,7 @@
 """图片生成准入与规划复用执行器的模型上限和参考图装配。"""
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,6 +20,8 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_result import GenerationAction, GenerationProblem
 from lib.i18n import _
 from lib.prompts.reference_image_numbering import require_reference_image_limit
+from lib.script.grid.layout import GridLayout, max_cell_count, plan_grid_chunks, video_aspect_ratio_of
+from lib.script.storyboard_sequence import get_storyboard_items
 from lib.video_runtime.image_resolution import ImageRuntime
 from server.services.tasks.generation_context import ImageLaneRequest, ImageLaneResult, resolve_generation_context
 
@@ -117,6 +119,43 @@ def limit_problem(exc: ImageCapabilityError) -> GenerationProblem:
     return GenerationProblem(
         code=exc.code, detail=_(exc.code, **exc.params), action=GenerationAction.FIX_INPUT, params=exc.params
     )
+
+
+def plan_auto_grid_chunks(
+    project: dict,
+    script: dict,
+    project_path: Path,
+    members: Sequence[dict[str, Any]],
+    *,
+    maximum: int | None,
+    large_t2i: bool,
+    large_i2i: bool,
+    extra_count: int = 0,
+) -> Iterator[tuple[list[dict[str, Any]], GridLayout]]:
+    """按顺序尽量装满一张宫格。单镜超限仍单独交给准入，保留标准错误和超限参考图名。"""
+    aspect = video_aspect_ratio_of(project)
+    if maximum is None and large_t2i == large_i2i:
+        yield from plan_grid_chunks(members, aspect, allow_large_grid=large_t2i)
+        return
+
+    _, field, *_ = get_storyboard_items(script)
+    observation = project_input_observation(project_path)
+    chunk: list[dict[str, Any]] = []
+    paths: set[str] = set()
+    for item in members:
+        # 与准入共用装配结果的规范路径，每镜只读一次，跨镜共用的资产图、构图参考只占一格。
+        assembled = grid_references(project, script, member_ids=[str(item[field])], observation=observation)
+        incoming = {ref.artifact_path for ref in assembled.references}
+        count = len(paths | incoming) + extra_count
+        capacity = max_cell_count(allow_large_grid=large_i2i if count else large_t2i)
+        if chunk and (len(chunk) >= capacity or (maximum is not None and count > maximum)):
+            yield from plan_grid_chunks(chunk, aspect, allow_large_grid=True)
+            chunk = []
+            paths.clear()
+        chunk.append(item)
+        paths.update(incoming)
+    if chunk:
+        yield from plan_grid_chunks(chunk, aspect, allow_large_grid=True)
 
 
 def check_grid_image_limit(

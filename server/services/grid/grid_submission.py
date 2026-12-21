@@ -62,6 +62,7 @@ from server.services.admission.image_references import (
     i2i_external_image_supply_problem,
     image_lane_problem,
     limit_problem,
+    plan_auto_grid_chunks,
     reference_image_limit,
 )
 from server.services.admission.reference_admission import reference_admission_problems
@@ -585,7 +586,7 @@ class _Planner:
                     ids = tuple(self._id(item) for item in chunk)
                     self._append(index, chunk, layout, ids, GridChunkAction.UNSPLIT, grid)
             for members in by_model.values():
-                self._plan_members(index, members, missing_only=missing_only)
+                self._plan_members(index, members, missing_only=missing_only, automatic=scene_ids is None)
         withheld: list[BlockedScene] = []
         holding = [b.scene_id for b in self._blocked if b.problem.code != "image_reference_images_exceeded"]
         if holding and not partial:
@@ -614,7 +615,7 @@ class _Planner:
             section=self._section,
         )
 
-    def _plan_members(self, index: int, members: list[dict[str, Any]], *, missing_only: bool) -> None:
+    def _plan_members(self, index: int, members: list[dict[str, Any]], *, missing_only: bool, automatic: bool) -> None:
         from lib.script.shot_models import resolve_grid_spec
 
         resolve_grid_spec(self._project, self._script, tuple(self._id(item) for item in members))
@@ -622,7 +623,7 @@ class _Planner:
         # 保留跳过和受阻的结论，只重排仍需生成的镜头。每轮要么结束，要么严格缩小选区。
         while members:
             start = len(self._chunks)
-            for chunk, layout in self._chunks_of(members):
+            for chunk, layout in self._chunks_of(members, automatic=automatic):
                 ids = tuple(self._id(item) for item in chunk)
                 resolve_grid_spec(self._project, self._script, ids)
                 self._add_chunk(index, chunk, layout, ids, missing_only=missing_only)
@@ -635,13 +636,14 @@ class _Planner:
                 if c.action is GridChunkAction.GENERATE and (active := self._overlapping_grids(c))
             }
             settled = [c for c in planned if not c.submits]
-            if not (overlap and settled):
+            # 自动分组保留连续镜头的边界，不能在剔除超限单镜后再把它两侧的镜头拼起来。
+            if automatic or not (overlap and settled):
                 for i, current in enumerate(planned):
                     if grid_ids := overlap.get(current.scene_ids):
                         planned[i] = self._conflict(current, grid_ids)
                 self._chunks[start:] = planned
                 settled = [c for c in planned if c.action is not GridChunkAction.GENERATE]
-            if not settled or len(settled) == len(planned):
+            if automatic or not settled or len(settled) == len(planned):
                 break
             self._chunks[start:] = settled
             excluded = {key for c in settled for key in c.scene_ids}
@@ -661,11 +663,24 @@ class _Planner:
         self._blocked.extend(BlockedScene.from_state(self._targets[key], problem) for key in chunk.report_ids)
         return replace(chunk, action=GridChunkAction.BLOCKED)
 
-    def _chunks_of(self, members: list[dict[str, Any]]):
+    def _chunks_of(self, members: list[dict[str, Any]], *, automatic: bool):
         # 先试排大图。只有实际携带参考图的联合图才使用图生图分辨率。
         from lib.generation.spec import generation_options
 
         extra_refs = generation_options.get().get("reference_inputs") or ()
+        if automatic:
+            settings = self._settings[_grid_settings_key(members[0])]
+            yield from plan_auto_grid_chunks(
+                self._project,
+                self._script,
+                self._project_path,
+                members,
+                maximum=settings.limit[0],
+                large_t2i=settings.large_t2i,
+                large_i2i=settings.large_i2i,
+                extra_count=len(extra_refs),
+            )
+            return
         for chunk, layout in plan_grid_chunks(members, self._aspect_ratio, allow_large_grid=True):
             if len(chunk) > 9:
                 references = check_grid_image_limit(

@@ -314,3 +314,59 @@ async def test_grid_planner_rejects_same_group_resolution_mismatch_and_isolates_
     assert chunk_sizes_by_group[0] == [10]
     assert max(chunk_sizes_by_group[1]) <= 9
     assert sum(chunk_sizes_by_group[1]) == 10
+
+
+async def _submit_auto_grid(fake_ctx: ToolHarness, monkeypatch, casts: list[str]):
+    from lib.artifacts.artifact_manifest import ArtifactKey
+    from server.services.grid import grid_submission
+    from tests.integration.server.services.tasks.generation_tasks_support import register_stale_visual_claim
+
+    _enable_grid(fake_ctx, per_group=len(casts))
+    for kind, names in (("scene", ["客厅"]), ("character", ["甲", "乙", "丙", "丁"])):
+        folder = f"{kind}s"
+        (fake_ctx.project_path / folder).mkdir(exist_ok=True)
+        for name in names:
+            path = f"{folder}/{name}.png"
+            fake_ctx.pm.project_payload[folder][name] = {"description": name, f"{kind}_sheet": path}
+            (fake_ctx.project_path / path).write_bytes(b"sheet")
+            register_stale_visual_claim(fake_ctx.project_path, ArtifactKey.asset_sheet(kind, name), path)
+    for shot, cast in zip(fake_ctx.pm.script_payload["segments"], casts, strict=True):
+        shot.update(scenes=["客厅"], characters_in_segment=list(cast))
+
+    async def image_limit(*_args):
+        return 4, "local"
+
+    monkeypatch.setattr(grid_submission, "reference_image_limit", image_limit)
+    queued: list[list[str]] = []
+
+    async def enqueue(*, payload, resource_id, **_kwargs):
+        queued.append(payload["scene_ids"])
+        return {"task_id": resource_id}
+
+    async def wait(_task_id):
+        return {"status": "succeeded"}
+
+    out = await run_declared_tool(
+        "submit_generation",
+        fake_ctx,
+        {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+        batch_waiter=_fake_grid_waiter(enqueue, wait),
+    )
+    return queued, read_generation_result(out)
+
+
+async def test_auto_grid_splits_at_unique_reference_limit(fake_ctx: ToolHarness, monkeypatch) -> None:
+    queued, result = await _submit_auto_grid(fake_ctx, monkeypatch, ["甲", "甲乙", "丙", "丁"])
+    assert queued == [["E1S01", "E1S02", "E1S03"], ["E1S04"]]
+    assert result.succeeded == ["E1S01", "E1S02", "E1S03", "E1S04"]
+
+
+async def test_auto_grid_blocks_only_the_oversized_shot(fake_ctx: ToolHarness, monkeypatch) -> None:
+    queued, result = await _submit_auto_grid(fake_ctx, monkeypatch, ["甲", "甲乙丙丁", "乙", "丙"])
+    assert queued == [["E1S01"], ["E1S03", "E1S04"]]
+    assert result.succeeded == ["E1S01", "E1S03", "E1S04"]
+    assert result.blocked == ["E1S02"]
+    problem = next(item.problem for item in result.items if item.unit_id == "E1S02")
+    assert problem is not None
+    assert problem.code == "image_reference_images_exceeded"
+    assert (problem.params["count"], problem.params["limit"]) == (5, 4)

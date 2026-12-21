@@ -25,7 +25,7 @@ from lib.project.asset_derivatives import (
 )
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_key
 from lib.script.grid.grid_resolution import resolve_large_grid_allowed
-from lib.script.grid.layout import max_cell_count, plan_grid_chunks, video_aspect_ratio_of
+from lib.script.grid.layout import max_cell_count
 from lib.script.storyboard_sequence import get_storyboard_items, group_shots_by_scene
 from lib.speech.narration_config import (
     NARRATION_DELIVERY_FIELD,
@@ -35,7 +35,12 @@ from lib.speech.narration_config import (
 )
 from lib.video_runtime.audio import AudioRuntime, assemble_audio
 from server.services.admission.asset_prompt_preview import render_asset_prompt
-from server.services.admission.image_references import check_grid_image_limit, project_image_lane, reference_image_limit
+from server.services.admission.image_references import (
+    check_grid_image_limit,
+    plan_auto_grid_chunks,
+    project_image_lane,
+    reference_image_limit,
+)
 from server.services.admission.prompt_preview import (
     ItemPromptPreview,
     RenderedPrompt,
@@ -412,8 +417,8 @@ async def _resolve_grid_capabilities(
                 items, field, *_ = get_storyboard_items(script)
                 inputs: list[dict[str, Any]] = []
                 for group in group_shots_by_scene(items):
-                    for chunk, _layout in plan_grid_chunks(
-                        group, video_aspect_ratio_of(project), allow_large_grid=allowed
+                    for chunk, _layout in plan_auto_grid_chunks(
+                        project, script, path, group, maximum=limit[0], large_t2i=allowed, large_i2i=allowed
                     ):
                         ids = [str(item[field]) for item in chunk]
                         try:

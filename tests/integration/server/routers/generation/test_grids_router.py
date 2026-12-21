@@ -502,13 +502,15 @@ def test_grid_capability_reports_real_chunk_counts_and_overflow(monkeypatch, tmp
     with client:
         response = client.get("/api/v1/projects/demo/grid-capability?episode=1&script_file=episode_1.json")
     assert response.status_code == 200, response.text
-    (chunk,) = response.json()["reference_inputs"]
-    assert chunk["scene_ids"] == ["E1S01", "E1S02", "E1S03", "E1S04"]
-    assert (chunk["count"], chunk["limit"]) == (1, limit)
-    if limit == 0:
-        assert "小林" in chunk["message"]
-    else:
-        assert not chunk.get("message")
+    chunks = response.json()["reference_inputs"]
+    ids = ["E1S01", "E1S02", "E1S03", "E1S04"]
+    assert [chunk["scene_ids"] for chunk in chunks] == ([[key] for key in ids] if limit == 0 else [ids])
+    for chunk in chunks:
+        assert (chunk["count"], chunk["limit"]) == (1, limit)
+        if limit == 0:
+            assert "小林" in chunk["message"]
+        else:
+            assert not chunk.get("message")
 
 
 def test_list_and_get_grid_success_and_sanitize_traceback(monkeypatch, tmp_path, bound_db_factory):
