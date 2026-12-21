@@ -46,7 +46,6 @@ depends_on: str | Sequence[str] | None = None
 # Freeze the application-owned UTC columns at e5f3b9a8c412 so replay is independent of future ORM changes.
 _UTC_COLUMNS = {
     "agent_connections": ("created_at", "updated_at"),
-    "agent_memory_search_docs": ("updated_at",),
     "agent_session_event_log": ("created_at", "updated_at"),
     "agent_session_user_message_links": ("created_at", "updated_at"),
     "agent_sessions": ("created_at", "updated_at"),

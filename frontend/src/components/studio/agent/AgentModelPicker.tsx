@@ -99,7 +99,9 @@ function buildCatalog(options: AgentModelOptionsResponse, t: (key: string) => st
         patch: { agent_id: agent.id, model },
         providerId,
         model,
-        allowedEfforts: modelOption?.allowed_reasoning_efforts,
+        allowedEfforts: !providerId && model
+          ? options.direct_model_efforts?.[model]
+          : modelOption?.allowed_reasoning_efforts,
       });
     }
   }
@@ -135,7 +137,7 @@ function useAgentModelOptions(pickerOpen: boolean) {
     API.getAgentModelOptions({ signal: controller.signal })
       .then((res) => {
         if (controller.signal.aborted) return;
-        setOptions({ agents: res.agents ?? [], provider_groups: res.provider_groups ?? [] });
+        setOptions({ ...res, agents: res.agents ?? [], provider_groups: res.provider_groups ?? [] });
         setFavorites(favoriteKeys(res));
         setLoadState("ready");
       })

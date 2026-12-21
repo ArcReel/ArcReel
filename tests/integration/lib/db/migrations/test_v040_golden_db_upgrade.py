@@ -149,9 +149,7 @@ async def _assert_pre_upgrade_v040_state(engine: AsyncEngine) -> None:
         assert versions == [_V040_ALEMBIC_HEAD]
         tables = set(await conn.run_sync(lambda c: sa_inspect(c).get_table_names()))
         assert {"agent_anthropic_credentials", "agent_session_entries", "agent_session_summaries"} <= tables
-        assert {"agent_connections", "agent_wakeup_deliveries", "mcp_servers", "agent_memory_search_docs"}.isdisjoint(
-            tables
-        )
+        assert {"agent_connections", "agent_wakeup_deliveries", "mcp_servers"}.isdisjoint(tables)
 
 
 async def _assert_post_upgrade_contracts(
@@ -165,7 +163,7 @@ async def _assert_post_upgrade_contracts(
         assert versions == [expected_head]
 
         tables = set(await conn.run_sync(lambda c: sa_inspect(c).get_table_names()))
-        assert {"agents", "agent_wakeup_deliveries", "mcp_servers", "agent_memory_search_docs"} <= tables
+        assert {"agents", "agent_wakeup_deliveries", "mcp_servers"} <= tables
         assert {"agent_anthropic_credentials", "agent_session_entries", "agent_session_summaries"}.isdisjoint(tables)
 
         def _index_names(sync_conn: Any, table_name: str) -> set[str]:
@@ -177,7 +175,7 @@ async def _assert_post_upgrade_contracts(
         batches_indexes = await conn.run_sync(_index_names, "batches")
         assert "ix_batches_origin_session_id" in batches_indexes
         assert "ix_mcp_server_user_scope" in await conn.run_sync(_index_names, "mcp_servers")
-        assert "ix_agent_memory_search_docs_scope" in await conn.run_sync(_index_names, "agent_memory_search_docs")
+
         assert {"ix_provider_credential_provider", "uq_provider_credential_one_active"} <= await conn.run_sync(
             _index_names, "provider_credential"
         )

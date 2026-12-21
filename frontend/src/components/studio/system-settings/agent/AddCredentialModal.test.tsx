@@ -14,6 +14,40 @@ beforeEach(() => {
 });
 
 describe("AddCredentialModal", () => {
+  it("仅修改显示名时保留未指定的推理强度", async () => {
+    const user = userEvent.setup();
+    const submit = vi.fn().mockResolvedValue(undefined);
+    render(<AddCredentialModal open mode="edit" initial={{ engine_kind: "codex", reasoning_effort: null }}
+      onSubmit={submit} onClose={vi.fn()} />);
+    const save = screen.getByRole("button", { name: "保存" });
+    expect(save).toBeDisabled();
+    await user.type(screen.getByLabelText("显示名"), "Office");
+    await user.click(save);
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Office", reasoning_effort: null }));
+  });
+
+  it("ACP 预设保存并离开时只关闭弹窗，普通取消才返回选择器", async () => {
+    const user = userEvent.setup();
+    const back = vi.fn();
+    const close = vi.fn();
+    const submit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <LeaveGuardProvider>
+        <AddCredentialModal open initial={{ source_kind: "local_acp", engine_kind: "acp", cli_path: "example" }}
+          onSubmit={submit} onClose={close} onCancel={back} />
+      </LeaveGuardProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(back).toHaveBeenCalledTimes(1);
+    back.mockClear();
+    await user.type(screen.getByLabelText("显示名"), "Draft");
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(await screen.findByRole("button", { name: "保存并离开" }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ reasoning_effort: "medium" }));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(back).not.toHaveBeenCalled();
+  });
+
   it("账号尚未确认时，填写显示名后也不能通过离开提示保存", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "probeAgentOAuth").mockImplementation(() => new Promise(() => {}));

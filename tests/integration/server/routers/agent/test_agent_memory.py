@@ -235,35 +235,6 @@ class TestProjectScoping:
         assert client.post(f"{USER_BASE}/facts", json={"text": "body", "kind": "fact"}).status_code == 200
 
 
-class TestSearchAndRebuild:
-    def test_search_syncs_external_edits_and_supports_rebuild(self, client, base, demo_data_root):
-        seed_file(
-            base,
-            demo_data_root,
-            "style.md",
-            "---\nname: 画面规范\ndescription: 低饱和电影感\ntype: project\n---\n参见 [[pacing]]，保持冷灰基调。\n".encode(),
-        )
-
-        search = client.get(f"{base}/search", params={"q": "冷灰基调"})
-        assert search.status_code == 200
-        body = search.json()
-        assert body["indexed_files"] == 1
-        assert [hit["filename"] for hit in body["hits"]] == ["style.md"]
-        assert body["hits"][0]["links"] == ["pacing"]
-
-        (memory_dir(base, demo_data_root) / "style.md").write_text(
-            "---\nname: 画面规范\ndescription: 暖金逆光\ntype: project\n---\n改为暖金逆光质感。\n",
-            encoding="utf-8",
-        )
-        updated = client.get(f"{base}/search", params={"q": "暖金逆光"})
-        assert updated.status_code == 200
-        assert [hit["filename"] for hit in updated.json()["hits"]] == ["style.md"]
-
-        rebuild = client.post(f"{base}/rebuild-index")
-        assert rebuild.status_code == 200
-        assert rebuild.json() == {"rebuilt": True, "indexed_files": 1}
-
-
 class TestAuthentication:
     def test_routes_require_login(self, demo_data_root, monkeypatch):
         monkeypatch.setattr(agent_memory, "get_project_manager", lambda: ProjectManager(str(demo_data_root)))

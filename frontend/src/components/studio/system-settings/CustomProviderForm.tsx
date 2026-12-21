@@ -406,7 +406,8 @@ export function CustomProviderForm({
     const res = await API.discoverModels(fetchConnection);
     if (res.not_applicable) throw new Error(res.reason ?? t("discovery_not_applicable"));
     const { endpointToMediaType, endpointToImageCapabilities } = useEndpointCatalogStore.getState();
-    const discoveredById = new Map(res.models.map((m) => [m.model_id, m]));
+    const discovered = res.models.map((m) => ({ ...m, model_id: m.model_id.trim() }));
+    const discoveredById = new Map(discovered.map((m) => [m.model_id, m]));
     let updated = 0;
     const nextExisting = models.map((row) => {
       const match = discoveredById.get(row.model_id.trim());
@@ -418,7 +419,7 @@ export function CustomProviderForm({
       return row;
     });
     const known = new Set(models.map((m) => m.model_id.trim()));
-    const rows = res.models.filter((m) => !known.has(m.model_id)).map((model) => newModelRow({
+    const rows = discovered.filter((m) => !known.has(m.model_id)).map((model) => newModelRow({
       model_id: model.model_id,
       display_name: model.display_name,
       endpoint: model.endpoint,

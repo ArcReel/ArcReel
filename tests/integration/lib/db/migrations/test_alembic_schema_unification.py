@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 from sqlalchemy.pool import NullPool
 
 from lib.db.models import (
-    AgentMemorySearchDoc,
     ApiCall,
 )
 from lib.db.repositories.task_repo import TaskRepository
@@ -523,66 +522,6 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
             await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-non-str-val'"))
         ).scalar_one()
         assert json.loads(restored_nonstr) == {"__legacy_malformed_text__": 123}
-
-
-async def test_wiki_links_json_server_default_preserved_across_upgrade_and_downgrade(
-    isolated_db: _IsolatedDb,
-) -> None:
-    """Omitting wiki_links_json on raw INSERT uses DB server_default '[]' on both SQLite and PostgreSQL."""
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "upgrade", "head")
-
-    now = datetime.now(UTC).replace(microsecond=0)
-    async with isolated_db.engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO agent_memory_search_docs (scope_kind, scope_key, filename, mtime_ns, size_bytes, "
-                "content_sha256, title, description, body_text, search_blob, updated_at) "
-                "VALUES ('project', 'demo', 'after-upgrade.md', 1, 5, 'sha1', 'T1', '', 'body', 'blob', :now)"
-            ),
-            {"now": now},
-        )
-
-    sessions = async_sessionmaker(isolated_db.engine, expire_on_commit=False)
-    async with sessions() as session:
-        doc = (
-            await session.execute(
-                select(AgentMemorySearchDoc).where(AgentMemorySearchDoc.filename == "after-upgrade.md")
-            )
-        ).scalar_one()
-        assert doc.wiki_links_json == []
-
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "downgrade", _PRE_UNIFICATION_REV)
-
-    async with isolated_db.engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO agent_memory_search_docs (scope_kind, scope_key, filename, mtime_ns, size_bytes, "
-                "content_sha256, title, description, body_text, search_blob, updated_at) "
-                "VALUES ('project', 'demo', 'after-downgrade.md', 2, 5, 'sha2', 'T2', '', 'body', 'blob', :now)"
-            ),
-            {"now": now},
-        )
-        raw_default = (
-            await conn.execute(
-                text("SELECT wiki_links_json FROM agent_memory_search_docs WHERE filename = 'after-downgrade.md'")
-            )
-        ).scalar_one()
-        assert raw_default == "[]"
-
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "upgrade", "head")
-
-    async with isolated_db.engine.connect() as conn:
-        await conn.run_sync(assert_strict_orm_parity)
-
-    async with sessions() as session:
-        docs = {
-            row.filename: row.wiki_links_json
-            for row in (await session.execute(select(AgentMemorySearchDoc))).scalars().all()
-        }
-        assert docs == {"after-upgrade.md": [], "after-downgrade.md": []}
 
 
 async def test_sqlite_json_migration_batches_over_500_rows(isolated_db: _IsolatedDb) -> None:

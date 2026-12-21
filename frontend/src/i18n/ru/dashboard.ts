@@ -4338,7 +4338,7 @@ export default {
   agent_cli_job_failed: "Ошибка операции",
   agent_cli_job_completed: "Операция CLI для {{name}} завершена.",
   agent_cli_path_dialog_title: "Настроить путь CLI {{name}}",
-  agent_cli_path_dialog_desc: "Укажите абсолютный путь к исполняемому файлу. Если поле пустое, сначала ищем управляемую версию, затем проверяем PATH.",
+  agent_cli_path_dialog_desc: "Укажите абсолютный путь к исполняемому файлу. Если поле пустое, ArcReel сначала проверяет переменную окружения, затем управляемую установку и в конце PATH.",
   agent_cli_explicit_path_label: "Явный путь к исполняемому файлу",
   agent_cli_explicit_path_hint: "Должен указывать на существующий файл по абсолютному пути.",
   agent_cli_clear_path: "Сбросить путь",

@@ -1,7 +1,7 @@
 """add cli_args column to agent_connections for literal local ACP argv
 
 Revision ID: d4f2a8c7e301
-Revises: c3e8f1a4b902
+Revises: c3e5f8a2b194
 Create Date: 2026-12-07 20:00:00.000000
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "d4f2a8c7e301"
-down_revision: str | Sequence[str] | None = "c3e8f1a4b902"
+down_revision: str | Sequence[str] | None = "c3e5f8a2b194"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -29,7 +29,6 @@ import type {
   AgentMemoryOverview,
   MemoryFact, MemoryInput, MemoryOverview,
   AgentMemoryScope,
-  AgentMemorySearchResponse,
 } from "@/types/agent/agent-memory";
 import type {
   AccountLimitsResponse,
@@ -136,25 +135,6 @@ export const agentApi = {
 
   async clearAgentMemory(scope: AgentMemoryScope): Promise<{ cleared: boolean }> {
     return apiTransport.request(`${agentMemoryBase(scope)}/clear`, { method: "POST" });
-  },
-
-  async searchAgentMemory(
-    scope: AgentMemoryScope,
-    query: string,
-    options: { limit?: number; rebuild?: boolean; signal?: AbortSignal } = {}
-  ): Promise<AgentMemorySearchResponse> {
-    const params = new URLSearchParams({ q: query });
-    if (options.limit !== undefined) params.set("limit", String(options.limit));
-    if (options.rebuild) params.set("rebuild", "true");
-    return apiTransport.request(`${agentMemoryBase(scope)}/search?${params.toString()}`, {
-      signal: options.signal,
-    });
-  },
-
-  async rebuildAgentMemoryIndex(
-    scope: AgentMemoryScope
-  ): Promise<{ rebuilt: boolean; indexed_files: number }> {
-    return apiTransport.request(`${agentMemoryBase(scope)}/rebuild-index`, { method: "POST" });
   },
 
   /** 跨项目运行中或等你确认的会话，供大厅顶栏胶囊直达。 */

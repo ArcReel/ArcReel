@@ -13,7 +13,6 @@ from sqlalchemy import case, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.base import utc_now
-from lib.db.models.agent_memory_search import AgentMemorySearchDoc
 from lib.db.models.api_call import ApiCall
 from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.models.mcp_server import McpServer
@@ -53,16 +52,7 @@ async def _move_project_mcp(session: AsyncSession, source: str, target: str) -> 
     )
 
 
-async def _clear_project_memory_index(session: AsyncSession, project_name: str) -> None:
-    await session.execute(
-        delete(AgentMemorySearchDoc).where(
-            AgentMemorySearchDoc.scope_kind == "project", AgentMemorySearchDoc.scope_key == project_name
-        )
-    )
-
-
 async def purge_retired_project_records(session: AsyncSession, tombstone: str) -> None:
-    await _clear_project_memory_index(session, tombstone)
     await session.execute(delete(McpServer).where(McpServer.scope == "project", McpServer.scope_id == tombstone))
 
 
@@ -105,7 +95,6 @@ async def retire_project_records(session: AsyncSession, project_name: str) -> tu
         .values(holder_kind="deleted_project", holder_id=tombstone)
     )
     await _move_project_mcp(session, project_name, tombstone)
-    await _clear_project_memory_index(session, project_name)
     return tombstone, running_task_ids
 
 

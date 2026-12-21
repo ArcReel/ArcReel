@@ -54,7 +54,7 @@ export function useProviderCatalog(language: string): ProviderCatalog {
       return { status: "ok", customProviders: customRes };
     } catch (err) {
       if (controller.signal.aborted) return { status: "aborted" };
-      if (!silent) setError(errMsg(err));
+      if (!silent || !hasLoadedRef.current) setError(errMsg(err));
       return { status: "failed" };
     } finally {
       if (tokenRef.current === token) {

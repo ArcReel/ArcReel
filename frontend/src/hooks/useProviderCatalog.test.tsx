@@ -95,6 +95,21 @@ describe("useProviderCatalog", () => {
     expect(result.current.providers.map((p) => p.id)).toEqual(["fresh"]);
   });
 
+  it("exposes a retryable error when a silent refresh supersedes the first load and fails", async () => {
+    vi.spyOn(API, "getProviders")
+      .mockReturnValueOnce(createDeferred<{ providers: ProviderInfo[] }>().promise)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ providers: [preset("fresh")] });
+    vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+    const { result } = renderHook(() => useProviderCatalog("zh"));
+    await act(async () => { await result.current.refresh(); });
+    expect(result.current.error).toBe("offline");
+    expect(result.current.loading).toBe(false);
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.providers).toEqual([preset("fresh")]));
+    expect(result.current.error).toBeNull();
+  });
+
   it("keeps the previous catalog when a silent language refetch fails", async () => {
     let failing = false;
     vi.spyOn(API, "getProviders").mockImplementation(() =>

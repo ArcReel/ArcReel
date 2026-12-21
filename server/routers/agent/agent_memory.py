@@ -1,19 +1,12 @@
-"""Agent 记忆的两根对称 REST 路由：用户记忆与项目记忆（含全文检索与索引重建）。"""
+"""Agent 记忆的两根对称 REST 路由：用户记忆与项目记忆。"""
 
-import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from lib.agent.agent_memory_search import (
-    search_scope_with_factory,
-    sync_project_memory_search_best_effort,
-    sync_scope_with_factory,
-    sync_user_memory_search_best_effort,
-)
 from lib.agent.agent_memory_store import AgentMemoryStore
 from lib.agent.memory_facts import FactInput, FactStore, pack_digest
 from lib.agent.memory_search import search_facts
@@ -48,9 +41,8 @@ async def _run(build_store: Callable[[], AgentMemoryStore], action: Callable[[Ag
     return await run_sync_transaction(lambda: action(build_store()))
 
 
-def _clear(store: AgentMemoryStore) -> AgentMemoryStore:
+def _clear(store: AgentMemoryStore) -> None:
     FactStore(store.directory, store.project_dir).clear()
-    return store
 
 
 def _text_response(content: bytes) -> Response:
@@ -61,39 +53,6 @@ def _text_response(content: bytes) -> Response:
 async def list_user_memory(user: CurrentUser):
     """列出当前用户的记忆目录内容。"""
     return await _run(lambda: _user_store(user), lambda store: store.overview())
-
-
-@user_router.get("/search")
-async def search_user_memory(
-    user: CurrentUser,
-    q: str = Query(default=""),
-    limit: int = Query(default=20, ge=1, le=100),
-    rebuild: bool = Query(default=False),
-):
-    """检索当前用户的记忆 Wiki（自动与磁盘 Markdown 同步，兼容 SQLite 与 PostgreSQL）。"""
-    store = await asyncio.to_thread(_user_store, user)
-    result = await search_scope_with_factory(
-        scope_kind="user",
-        scope_key=user.id,
-        directory=store.directory,
-        query=q,
-        limit=limit,
-        rebuild=rebuild,
-    )
-    return result.to_dict()
-
-
-@user_router.post("/rebuild-index")
-async def rebuild_user_memory_index(user: CurrentUser):
-    """从磁盘 Markdown 全量重建当前用户的记忆检索索引。"""
-    store = await asyncio.to_thread(_user_store, user)
-    indexed_files = await sync_scope_with_factory(
-        scope_kind="user",
-        scope_key=user.id,
-        directory=store.directory,
-        force_rebuild=True,
-    )
-    return {"rebuilt": True, "indexed_files": indexed_files}
 
 
 @user_router.get("/files/{filename}")
@@ -112,9 +71,8 @@ async def legacy_memory_read_only(filename: str, user: CurrentUser):
 
 @user_router.post("/clear")
 async def clear_user_memory(user: CurrentUser):
-    """清空当前用户的记忆事实和旧文件并同步检索索引。"""
-    store = await _run(lambda: _user_store(user), _clear)
-    await sync_user_memory_search_best_effort(user.id, store.directory)
+    """清空当前用户的记忆事实和旧文件。"""
+    await _run(lambda: _user_store(user), _clear)
     return {"cleared": True}
 
 
@@ -122,39 +80,6 @@ async def clear_user_memory(user: CurrentUser):
 async def list_project_memory(project_name: str):
     """列出项目的记忆目录内容。"""
     return await _run(lambda: _project_store(project_name), lambda store: store.overview())
-
-
-@project_router.get("/search")
-async def search_project_memory(
-    project_name: str,
-    q: str = Query(default=""),
-    limit: int = Query(default=20, ge=1, le=100),
-    rebuild: bool = Query(default=False),
-):
-    """检索项目的记忆 Wiki（自动与磁盘 Markdown 同步，兼容 SQLite 与 PostgreSQL）。"""
-    store = await asyncio.to_thread(_project_store, project_name)
-    result = await search_scope_with_factory(
-        scope_kind="project",
-        scope_key=project_name,
-        directory=store.directory,
-        query=q,
-        limit=limit,
-        rebuild=rebuild,
-    )
-    return result.to_dict()
-
-
-@project_router.post("/rebuild-index")
-async def rebuild_project_memory_index(project_name: str):
-    """从磁盘 Markdown 全量重建项目的记忆检索索引。"""
-    store = await asyncio.to_thread(_project_store, project_name)
-    indexed_files = await sync_scope_with_factory(
-        scope_kind="project",
-        scope_key=project_name,
-        directory=store.directory,
-        force_rebuild=True,
-    )
-    return {"rebuilt": True, "indexed_files": indexed_files}
 
 
 @project_router.get("/files/{filename}")
@@ -165,10 +90,8 @@ async def read_project_memory_file(project_name: str, filename: str):
 
 @project_router.post("/clear")
 async def clear_project_memory(project_name: str):
-    """清空项目记忆事实，将旧文件移入项目回收站并同步检索索引。"""
-    store = await _run(lambda: _project_store(project_name), _clear)
-    if store.project_dir is not None:
-        await sync_project_memory_search_best_effort(project_name, store.project_dir)
+    """清空项目记忆事实，将旧文件移入项目回收站。"""
+    await _run(lambda: _project_store(project_name), _clear)
     return {"cleared": True}
 
 

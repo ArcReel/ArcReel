@@ -218,6 +218,7 @@ class AgentListResponse(BaseModel):
 
 class AgentModelOptionsResponse(BaseModel):
     agents: list[AgentResponse]
+    direct_model_efforts: dict[str, list[ReasoningEffort]]
     provider_groups: list[AgentProviderGroupResponse]
     favorites: list[str] = Field(default_factory=list)
 
@@ -253,7 +254,18 @@ async def get_agent_model_options(
         enabled_drivers=registry.engine_kinds,
         locale=locale,
     )
+    direct_models = {
+        model
+        for item in options.agents
+        if not item.agent.provider_id
+        for model in (*item.eligible_models, item.agent.model)
+        if model
+    }
     return AgentModelOptionsResponse(
+        direct_model_efforts={
+            model: list(evaluate_agent_model_capability(model=model).allowed_reasoning_efforts)
+            for model in sorted(direct_models)
+        },
         agents=[_agent_response(item) for item in options.agents],
         provider_groups=[
             AgentProviderGroupResponse(

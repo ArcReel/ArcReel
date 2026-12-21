@@ -37,25 +37,6 @@ export interface AgentMemoryOverview {
   files: AgentMemoryFile[];
 }
 
-export interface AgentMemorySearchHit {
-  filename: string;
-  title: string;
-  description: string | null;
-  memory_type: AgentMemoryType | null;
-  score: number;
-  line: number;
-  snippet: string;
-  links: string[];
-  modified_at: string;
-}
-
-export interface AgentMemorySearchResponse {
-  query: string;
-  hits: AgentMemorySearchHit[];
-  indexed_files: number;
-  rebuilt: boolean;
-}
-
 export type AgentMemoryScope = { level: "user" } | { level: "project"; projectName: string };
 
 export const MEMORY_KINDS = ["preference", "fact", "decision", "constraint", "style"] as const;

@@ -54,6 +54,7 @@ export interface AgentProviderGroup {
 export interface AgentModelOptionsResponse {
   agents: Agent[];
   provider_groups: AgentProviderGroup[];
+  direct_model_efforts?: Record<string, ReasoningEffort[]>;
   /** 收藏键：agent:<ID>[:<模型>]。 */
   favorites?: string[];
 }

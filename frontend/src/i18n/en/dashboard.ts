@@ -4274,7 +4274,7 @@ export default {
   agent_cli_job_failed: "Operation failed",
   agent_cli_job_completed: "CLI operation completed for {{name}}.",
   agent_cli_path_dialog_title: "Configure {{name}} CLI Path",
-  agent_cli_path_dialog_desc: "Enter the absolute path to the executable. Leave it blank to use the managed version first, then search PATH.",
+  agent_cli_path_dialog_desc: "Enter the absolute path to the executable. If left blank, ArcReel checks the environment variable, then the managed installation, then PATH.",
   agent_cli_explicit_path_label: "Explicit Executable Path",
   agent_cli_explicit_path_hint: "Must be an absolute path to an existing executable file.",
   agent_cli_clear_path: "Clear Override",
