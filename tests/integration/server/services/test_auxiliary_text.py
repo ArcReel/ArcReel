@@ -58,6 +58,28 @@ async def test_auto_ranks_whole_words_and_selected_agent_model_first(db_factory)
         assert targets[0].model == "gpt-6"
 
 
+async def test_unrestricted_codex_tries_luna_then_configured_model(db_factory):
+    async with db_factory() as db:
+        agent = await AgentRepository(db).create(
+            display_name="Codex", engine_kind="codex", provider_id=None, models=None, model="gpt-6.3-astra"
+        )
+        await db.commit()
+    driver = FakeEngineDriver(engine_kind="codex", default_reply="summary", fail_next_send=RuntimeError("unavailable"))
+    service = aux.AuxiliaryTextService(session_factory=db_factory, drivers=DriverRegistry({"codex": driver}))
+    assert await service.generate("demo", "summarize", CallPurpose.PROJECT_OVERVIEW) == "summary"
+    first, fallback = driver.opened_specs
+    assert first.model == "gpt-6-luna"
+    assert first.reasoning_effort == "low"
+    assert fallback.model == "gpt-6.3-astra"
+
+    async with db_factory() as db:
+        await ConfigService(db).set_setting("text_generation_model", f"agent:{agent.id}:gpt-6-luna")
+        await db.commit()
+    driver.fail_next_send = RuntimeError("unavailable")
+    with pytest.raises(ConflictError, match="auxiliary_text_unavailable"):
+        await service.generate("demo", "summarize", CallPurpose.PROJECT_OVERVIEW)
+
+
 async def test_http_metering_and_vision_fallback_to_isolated_agent(db_factory, tmp_path, monkeypatch):
     provider, agent = await _seed(db_factory)
     async with db_factory() as db:
