@@ -263,3 +263,34 @@ def test_custom_provider_anthropic_discovery_connectivity_and_billing_mode(custo
         )
         assert updated.status_code == 200
         assert updated.json()["billing_mode"] == "metered"
+
+
+def test_provider_projection_follows_locale_credentials_and_catalog(custom_providers_app_session_factory, monkeypatch):
+    from unittest.mock import Mock
+
+    from lib.catalog import query as catalog
+
+    caps = Mock(wraps=providers._video_model_caps)
+    monkeypatch.setattr(providers, "_video_model_caps", caps)
+    with TestClient(_make_app(custom_providers_app_session_factory)) as client:
+
+        def read(locale="zh"):
+            response = client.get("/api/v1/providers", headers={"accept-language": locale})
+            return {p["id"]: p for p in response.json()["providers"]}
+
+        first = read()
+        cold = caps.call_count
+        assert cold > 0
+        assert read() == first
+        assert caps.call_count == cold
+        assert read("en")["modelgo"]["sponsor"] != first["modelgo"]["sponsor"]
+        assert client.post("/api/v1/providers/openai/credentials", json={"name": "key", "api_key": "test"}).is_success
+        assert read()["openai"]["credential_count"] == 1
+        try:
+            catalog.install_user_added_models(
+                [catalog.UserAddedModel(provider_id="openai", model_id="local-chat", media_type="text")]
+            )
+            assert "local-chat" in read()["openai"]["models"]
+        finally:
+            catalog.install_user_added_models(())
+        assert "local-chat" not in read()["openai"]["models"]

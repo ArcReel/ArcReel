@@ -43,7 +43,7 @@ ArcReel 1.0.0 manages all HTTP API keys under **Unified Providers**, with separa
 
 Open **Global settings** from the project lobby. In a project, click the account at the bottom of the sidebar and choose **Global settings**. Under **General**, change the language, check sign-in status or select the Light, Dark or System theme preview. Transparency and motion follow your system accessibility preferences.
 
-Use **Storage & Trash** to restore deleted projects, configure media storage or download diagnostics. Choose generation defaults under **Providers & Models → Default models**.
+Use **Storage & Trash** to restore deleted projects, or configure media storage. Download diagnostics from **About**. Choose generation defaults under **Providers & Models → Default models**.
 
 #### Unified Provider Credentials {#media-and-text-credentials}
 

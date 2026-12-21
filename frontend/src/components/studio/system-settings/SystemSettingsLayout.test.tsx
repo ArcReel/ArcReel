@@ -166,7 +166,6 @@ describe("SystemSettingsLayout", () => {
     ["section=storage&focus=deleted-projects", "回收站", "已删除项目"],
     ["section=storage", "媒体存储", "媒体存储"],
     ["section=media-storage", "媒体存储", "媒体存储"],
-    ["section=diagnostics", "诊断", "诊断包"],
   ])("存储链接 %s 只展示对应分区", (search, tab, title) => {
     renderPage("/app/settings", search);
     expect(screen.getByRole("link", { name: "存储与回收站" })).toHaveAttribute("aria-current", "page");
@@ -174,6 +173,14 @@ describe("SystemSettingsLayout", () => {
     expect(screen.getByRole("heading", { name: title })).toBeVisible();
     expect(screen.getAllByRole("heading", { name: /^(媒体存储|已删除项目|诊断包)$/ })).toHaveLength(1);
   });
+
+  it.each(["section=diagnostics", "tab=diagnostics", "section=storage&focus=diagnostics", "section=about"])(
+    "诊断链接 %s 在关于页提供导出", (search) => {
+      renderPage("/app/settings", search);
+      expect(screen.getByRole("link", { name: "关于" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("heading", { name: "诊断包" })).toBeVisible();
+    },
+  );
 
   it("旧工具与记忆链接选中 MCP 服务，可直接切到记忆", async () => {
     const user = userEvent.setup();

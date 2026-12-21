@@ -6,7 +6,7 @@ import type {
   DraftDeltaPayload,
   DraftState,
   FailureObservation,
-  FocusTarget,
+  DraftRef,
   PendingApproval,
   PendingQuestion,
   QueuedMessage,
@@ -33,12 +33,17 @@ export type SessionResumeSignal =
   | { kind: "resync"; projectName: string; refreshList: boolean }
   | { kind: "list"; projectName: string };
 
-export type DraftRef = Extract<FocusTarget, { kind: "shot" | "asset" | "episode" }>;
+export type { DraftRef } from "@/types/projects/focus";
+
+export function draftRefKey(ref: DraftRef) {
+  if (ref.kind === "asset") return `asset:${ref.asset_type}:${ref.asset_id}`;
+  if (ref.kind === "shot") return `shot:${ref.episode_id}:${ref.shot_id}`;
+  return `episode:${ref.episode_id}`;
+}
 
 interface ComposerDraft {
   text: string;
-  /** 未设置时跟随选中项；null 表示首次输入时没有选中项。 */
-  reference?: DraftRef | null | "dismissed";
+  references: DraftRef[];
 }
 
 interface AssistantState {
@@ -58,7 +63,7 @@ interface AssistantState {
   /** 未发送的输入框文字与引用，按项目与会话分开保存；面板关闭或切换会话后回来仍在。 */
   composerDrafts: Record<string, ComposerDraft>;
   /** 当前会话已提交的画布引用。排队时保留，直到对应用户条目进入消息流才标记。 */
-  submittedRefs: Record<string, DraftRef>;
+  submittedRefs: Record<string, DraftRef[]>;
   sending: boolean;
   interrupting: boolean;
   error: string | null;
@@ -100,8 +105,9 @@ interface AssistantState {
   removeQueuedMessage: (id: string) => void;
   setInput: (input: string) => void;
   setComposerDraft: (key: string, text: string) => void;
-  acceptComposerDraft: (key: string, submitted: string, target: string) => void;
-  setComposerReference: (key: string, reference: DraftRef | null | "dismissed") => void;
+  acceptComposerDraft: (key: string, submitted: ComposerDraft, target: string) => void;
+  setComposerReference: (key: string, reference: DraftRef) => void;
+  removeComposerReference: (key: string, reference: DraftRef) => void;
   setSending: (sending: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
   setError: (error: string | null, detail?: string | null) => void;
@@ -309,29 +315,41 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     setComposerDraft: (key, text) => {
       const drafts = get().composerDrafts;
       const next = { ...drafts };
-      if (!text) delete next[key];
-      else if (text.trim() || !drafts[key]?.text.trim()) next[key] = { ...drafts[key], text };
-      else next[key] = { text };
+      const references = drafts[key]?.references ?? [];
+      if (!text && !references.length) delete next[key];
+      else next[key] = { text, references };
       set({ composerDrafts: next });
     },
     acceptComposerDraft: (key, submitted, target) => {
       const drafts = get().composerDrafts;
       const draft = drafts[key];
       if (!draft) return;
-      const sent = submitted.trimEnd();
+      const sent = submitted.text.trimEnd();
       // 预填会去掉末尾空白再换行追加。被替换的草稿不属于本次发送。
-      if (sent && draft.text !== submitted && !draft.text.startsWith(`${sent}\n`)) return;
+      if (sent && draft.text !== submitted.text && !draft.text.startsWith(`${sent}\n`)) return;
       const text = draft.text.slice(sent.length).trimStart();
       const next = { ...drafts };
       delete next[key];
       // 目标已有独立草稿时，保留两份各自的引用。
       const destination = drafts[target] ? key : target;
-      if (text) next[destination] = { ...draft, text };
+      const references = draft.references.filter(ref => !submitted.references.includes(ref));
+      if (text || references.length) next[destination] = { references, text };
       set({ composerDrafts: next });
     },
     setComposerReference: (key, reference) => {
       const drafts = get().composerDrafts;
-      set({ composerDrafts: { ...drafts, [key]: { text: drafts[key]?.text ?? "", reference } } });
+      const draft = drafts[key] ?? { text: "", references: [] };
+      if (draft.references.some(ref => draftRefKey(ref) === draftRefKey(reference))) return;
+      set({ composerDrafts: { ...drafts, [key]: { ...draft, references: [...draft.references, reference] } } });
+    },
+    removeComposerReference: (key, reference) => {
+      const next = { ...get().composerDrafts };
+      const draft = next[key];
+      if (!draft) return;
+      const references = draft.references.filter(ref => draftRefKey(ref) !== draftRefKey(reference));
+      if (draft.text || references.length) next[key] = { ...draft, references };
+      else delete next[key];
+      set({ composerDrafts: next });
     },
     setSending: (sending) => set({ sending }),
     setInterrupting: (interrupting) => set({ interrupting }),

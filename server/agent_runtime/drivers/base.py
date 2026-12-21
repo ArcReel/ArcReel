@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mappin
 from pathlib import Path
 from typing import Any, ClassVar
 
+from arcreel_catalog_core import ReasoningEffort
 from lib.infra.async_thread import run_noninterruptible_async
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.driver import (
@@ -156,6 +157,11 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
     _closed: bool
     _temp_dir: Path | None
     _close_task: asyncio.Task[None] | None
+    _active_reasoning_effort: ReasoningEffort | None
+
+    @property
+    def active_reasoning_effort(self) -> ReasoningEffort | None:
+        return getattr(self, "_active_reasoning_effort", self._spec.reasoning_effort)
 
     @staticmethod
     def _consume_close_task_exception(task: asyncio.Task[None]) -> None:
@@ -187,7 +193,7 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
                 raise EngineInputNotSentError(f"{self.engine_label} CLI stdin rejected input") from exc
             await proc.stdin.drain()
 
-    async def _read_stderr(self) -> None:
+    async def _read_stderr(self, observe: Callable[[str], None] | None = None) -> None:
         proc = self._process
         if proc is None or proc.stderr is None:
             return
@@ -199,6 +205,8 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
                 line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
                 if not line:
                     continue
+                if observe:
+                    observe(line)
                 if self._spec.on_stderr is not None:
                     self._spec.on_stderr(line)
                 else:

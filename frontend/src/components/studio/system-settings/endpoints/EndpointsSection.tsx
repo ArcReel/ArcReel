@@ -1,6 +1,7 @@
+import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
-import { FileJson2, Loader2, Lock, Plus, Workflow } from "lucide-react";
+import { FileJson2, Lock, Plus, Workflow } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API, ApiRequestError } from "@/api";
 import { errMsg, voidCall } from "@/utils/async";
@@ -409,10 +410,7 @@ export function EndpointsSection() {
 
   if (loading) {
     return (
-      <div className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
-        <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-        {t("common:loading")}
-      </div>
+      <FileRowsSkeleton />
     );
   }
 

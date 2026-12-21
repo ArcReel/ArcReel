@@ -1,7 +1,7 @@
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { isThemePreference, setThemePreference, THEME_PREFERENCES, useThemePreference } from "@/theme";
-import { useEffect, useId, useRef, useState } from "react";
-import { Check, Download, Loader2, LogOut } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { Check, LogOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
@@ -12,9 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LANGUAGE_DISPLAY_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from "@/i18n";
 import { useAuthStore } from "@/stores/auth-store";
-import { errMsg, isAbortError } from "@/utils/async";
+import { isAbortError } from "@/utils/async";
 import { SubnavPage, type SubnavItem } from "./SettingsSubnav";
-import { downloadBlob } from "@/utils/download";
 import { DeletedProjectsPanel } from "./DeletedProjectsPanel";
 import { MediaStorageSection } from "./media-storage/MediaStorageSection";
 import { SettingCard, SettingRow, SettingsPageHeader } from "./SettingRows";
@@ -111,17 +110,11 @@ export function StorageSettingsView({ section }: { section: SettingsSection }) {
   const items: SubnavItem[] = [
     { section: "media-storage", label: t("settings_media_storage"), tier: "constrained" },
     { section: "deleted-projects", label: t("settings_trash"), tier: "constrained" },
-    { section: "diagnostics", label: t("settings_diagnostics"), tier: "constrained" },
   ];
   return (
     <SubnavPage label={t("settings_nav_storage")} items={items} active={section}>
       {section === "deleted-projects" ? <DeletedProjectsSection />
-        : section === "diagnostics" ? (
-          <div className="flex flex-col gap-3">
-            <h2 className="text-xl font-semibold tracking-tight">{t("diagnostics_section_title")}</h2>
-            <SettingCard><DiagnosticsRow /></SettingCard>
-          </div>
-        ) : <MediaStorageSection />}
+        : <MediaStorageSection />}
     </SubnavPage>
   );
 }
@@ -194,50 +187,6 @@ function LoginRow() {
       <Button variant="outline" onClick={() => confirmLeave(logout)}>
         <LogOut aria-hidden data-icon="inline-start" />
         {t("common:logout")}
-      </Button>
-    </SettingRow>
-  );
-}
-
-function DiagnosticsRow() {
-  const { t } = useTranslation("dashboard");
-  const [downloading, setDownloading] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const download = async () => {
-    setDownloading(true);
-    setDownloadError(null);
-    try {
-      const { blob, filename } = await API.downloadDiagnostics();
-      downloadBlob(blob, filename);
-    } catch (err) {
-      if (mountedRef.current) setDownloadError(errMsg(err));
-    } finally {
-      if (mountedRef.current) setDownloading(false);
-    }
-  };
-
-  return (
-    <SettingRow
-      label={<span className="text-sm">{t("diagnostics_section_desc")}</span>}
-      description={
-        downloadError && (
-          <p role="alert" className="text-destructive">
-            {t("diagnostics_download_failed", { error: downloadError })}
-          </p>
-        )
-      }
-    >
-      <Button variant="outline" onClick={() => void download()} disabled={downloading}>
-        {downloading ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Download aria-hidden data-icon="inline-start" />}
-        {downloading ? t("diagnostics_downloading") : t("diagnostics_download")}
       </Button>
     </SettingRow>
   );

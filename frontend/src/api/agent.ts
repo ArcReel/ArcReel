@@ -1,3 +1,4 @@
+import type { DraftRef } from "@/types/projects/focus";
 import { createParser } from "eventsource-parser";
 import type {
   ActiveAgentSession,
@@ -6,7 +7,6 @@ import type {
   AgentSessionConfigPatch,
   AgentSessionConfigSwitchResponse,
   AgentSessionDefaultsResponse,
-  AgentModelCapabilitiesResponse,
   ImagePayload,
   EntriesResponse,
   AcceptedMessageResponse,
@@ -214,11 +214,11 @@ export const agentApi = {
     images?: ImagePayload[],
     clientKey?: string,
     sessionConfig?: AgentSessionConfigPatch,
-    episodeId?: number,
+    references?: DraftRef[],
   ): Promise<AcceptedMessageResponse> {
     const body: Record<string, unknown> = {
       content,
-      episode_id: episodeId,
+      references: references?.length ? references : undefined,
       session_id: sessionId || undefined,
       images: images || [],
       client_key: clientKey || undefined,
@@ -441,24 +441,6 @@ export const agentApi = {
       method: "PUT",
       body: JSON.stringify(patch),
     });
-  },
-
-  async getAgentModelCapabilities(
-    params: {
-      agent_id?: number | null;
-      model?: string | null;
-    },
-    options: { signal?: AbortSignal } = {}
-  ): Promise<AgentModelCapabilitiesResponse> {
-    const query = new URLSearchParams();
-    if (params.agent_id !== undefined && params.agent_id !== null) {
-      query.set("agent_id", String(params.agent_id));
-    }
-    if (params.model !== undefined && params.model !== null && params.model.trim()) {
-      query.set("model", params.model.trim());
-    }
-    const qs = query.toString();
-    return apiTransport.request(`/agent/model-capabilities${qs ? `?${qs}` : ""}`, { signal: options.signal });
   },
 
   async createAgent(
