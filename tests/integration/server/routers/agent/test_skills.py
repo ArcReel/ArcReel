@@ -59,6 +59,22 @@ def test_local_adoption_and_modified_builtin_protection(instance):
     assert manual.read_text() == CONTENT
 
 
+def test_fork_preserves_modified_builtin_package(instance):
+    client, _, project = instance
+    runtime = project / ".agents/skills/edit-video"
+    markdown = runtime / "SKILL.md"
+    markdown.write_text(markdown.read_text() + "\nLocal edit")
+    (runtime / "notes.md").write_text("Local notes")
+    original = next(row for row in client.get(BASE).json()["skills"] if row["name"] == "edit-video")
+    assert original["projection_modified"]
+    body = {"action": "fork", "scope": "builtin", "name": "edit-video", "new_name": "remix"}
+    assert client.post(BASE, json=body).is_success
+    copy = client.get(BASE + "/project/remix").json()
+    assert copy["source_type"] == "local"
+    assert copy["content"].endswith("Local edit")
+    assert next(file for file in copy["files"] if file["path"] == "notes.md")["content"] == "Local notes"
+
+
 def test_author_edit_package_and_project_archive_round_trip(instance):
     client, pm, project = instance
     body = {"action": "install", "scope": "project", "content": CONTENT}
@@ -150,7 +166,7 @@ def test_skill_archive_preview_fork_promotion_and_safe_export(instance):
     client, pm, _ = instance
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
-        archive.writestr("SKILL.md", CONTENT)
+        archive.writestr("SKILL.md", CONTENT.replace("name:", "metadata: null\nname:"))
         archive.writestr("scripts/check.py", "print(42)")
         archive.writestr("assets/raw.bin", b"\0\xff")
     files = {"file": ("dialogue.skill", data.getvalue())}
@@ -175,7 +191,6 @@ def test_skill_archive_preview_fork_promotion_and_safe_export(instance):
     assert copy["title"] == "New dialogue"
     assert copy["files"][1:] == item["files"][1:]
     assert "forked_from:" in copy["content"]
-    assert client.post(BASE, json={**fork, "scope": "builtin", "name": "edit-video", "new_name": "my-edit"}).is_success
     (pm.layout.global_skills_dir / "dialogue/scripts/check.py").write_text("secret=literal-value")
     blocked = client.get("/agent/skills/global/dialogue/export")
     assert blocked.status_code == 422

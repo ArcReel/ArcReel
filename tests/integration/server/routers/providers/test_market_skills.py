@@ -16,7 +16,7 @@ from lib.market.sources import seed_official_source
 from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
 from server.routers.agent import skills
-from server.routers.providers import _market_installations, market, market_submissions
+from server.routers.providers import _market_installations, market, market_submissions, official_service
 from server.routers.system.system_config import get_app_version_reader
 from server.services.project.project_archive import ProjectArchiveService
 from tests.http_capture import capture_http, only_request, request_json
@@ -55,7 +55,13 @@ def instance(tmp_path, monkeypatch, bound_db_factory, published):
     monkeypatch.setattr(skills, "get_project_manager", lambda: pm)
     monkeypatch.setattr(_market_installations, "get_project_manager", lambda: pm)
     app = FastAPI()
-    for router in (market.router, market_submissions.router, skills.router, skills.project_router):
+    for router in (
+        market.router,
+        market_submissions.router,
+        official_service.router,
+        skills.router,
+        skills.project_router,
+    ):
         app.include_router(router)
     register_error_handlers(app)
     network = httpx2.AsyncClient()
@@ -104,32 +110,12 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         }
         assert status() == {"installed_version": "1.0.0", "state": "current", "modified": False}
         assert client.get(ENTRY).json()["entry"]["installation"] is None
-        rating = remote.put(OFFICIAL + "ratings").respond(204)
         detail = client.get(ENTRY).json()["entry"]
         assert detail["installed_project"]
         assert detail["installed_anywhere"]
         assert not detail["installed_global"]
         assert detail["user_invocable"]
         assert detail["has_scripts"]
-        assert client.put(ENTRY + "/rating", json={"stars": 5}).is_success
-        assert request_json(only_request(rating))["type"] == "skill"
-        assert client.put(ENTRY + "/rating", json={"stars": 4, "project": "demo"}).is_success
-        remote.post(OFFICIAL + "aggregates").respond(
-            json={
-                "items": [
-                    {
-                        "source": "url:" + SOURCE + "arcreel-market.json",
-                        "type": "skill",
-                        "slug": "dialogue",
-                        "installs": 10,
-                        "rating_count": 1,
-                        "rating_average": None,
-                    }
-                ]
-            }
-        )
-        [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
-        assert stats["my_rating"] == 4
         project = pm.get_project_path("demo")
         root = project / ".arcreel/skills"
         record = json.loads((root / "skills-lock.json").read_bytes())["skills"]["dialogue"]
@@ -174,13 +160,57 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         assert next(s for s in managed if s["name"] == "dialogue")["market_state"] == "unavailable"
 
 
+def test_ratings_follow_official_service_instance(instance):
+    client, _, gateway, _ = instance
+    with capture_http(assert_all_called=True) as remote:
+        remote.get(SOURCE + "skills/dialogue/SKILL.md").respond(text=TEXT)
+        remote.get(SOURCE + "skills/dialogue/scripts/check.py").respond(content=SCRIPT)
+        remote.post(OFFICIAL + "installs").respond(204)
+        preview = client.get(ENTRY + "/skill").json()
+        assert client.post(ENTRY + "/skill", json={"digest": preview["digest"], "project": "demo"}).is_success
+        rating = remote.put(OFFICIAL + "ratings").respond(204)
+        assert client.put(ENTRY + "/rating", json={"stars": 5}).is_success
+        assert request_json(only_request(rating))["type"] == "skill"
+        assert client.put(ENTRY + "/rating", json={"stars": 4, "project": "demo"}).is_success
+        remote.post(OFFICIAL + "aggregates").respond(
+            json={
+                "items": [
+                    {
+                        "source": "url:" + SOURCE + "arcreel-market.json",
+                        "type": "skill",
+                        "slug": "dialogue",
+                        "installs": 10,
+                        "rating_count": 1,
+                        "rating_average": None,
+                    }
+                ]
+            }
+        )
+        [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
+        assert stats["my_rating"] == 4
+        assert client.post("/official-service/instance-id/reset").is_success
+        [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
+        assert stats["my_rating"] is None
+        assert stats["rating_count"] == 1
+
+        async def reset_during_rating(request):
+            await gateway.reset_instance_id()
+            return httpx2.Response(204, request=request)
+
+        rating.mock(side_effect=reset_during_rating)
+        assert client.put(ENTRY + "/rating", json={"stars": 3}).is_success
+        [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
+        assert stats["my_rating"] is None
+
+
 @pytest.mark.parametrize("project", [None, "demo"])
-def test_local_preflight_export_and_submission(instance, project):
+@pytest.mark.parametrize("metadata", ["", "metadata: null\n"])
+def test_local_preflight_export_and_submission(instance, project, metadata):
     client, pm, _, _ = instance
     path = "/projects/demo/agent-skills" if project else "/agent/skills"
     root = pm.get_project_path("demo") / ".arcreel/skills" if project else pm.layout.global_skills_dir
     draft = {"name": "dialogue", "project": project, "title": "Writer", "description": "Coach", "author": "Alex"}
-    content = TEXT.replace("version: 1.0.0\n", "") + "\nUse basic storytelling exercises.\napi_key = ${API_KEY}"
+    content = TEXT.replace("version: 1.0.0\n", metadata) + "\nUse basic storytelling exercises.\napi_key = ${API_KEY}"
     assert client.post(
         path, json={"action": "install", "content": content, "scope": "project" if project else "global"}
     ).is_success
