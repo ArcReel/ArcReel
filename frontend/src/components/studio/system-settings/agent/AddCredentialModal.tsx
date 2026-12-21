@@ -356,7 +356,7 @@ export function AddCredentialModal({
                     </Button>
                   </div>
 
-                  {detectedAccount ? (
+                  {detectedAccount && !pendingLoginId ? (
                     <div className="flex items-center gap-2 rounded-md border border-good/40 bg-good/10 px-3 py-2 text-xs text-good">
                       <CheckCircle aria-hidden className="size-4 shrink-0" />
                       <span>

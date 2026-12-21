@@ -24,6 +24,7 @@ function engine(name: string, overrides: Partial<CliEngineStatus> = {}): CliEngi
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -111,16 +112,49 @@ it("starts a managed install and cancels only the displayed job", async () => {
   expect(screen.queryByText("操作已取消")).not.toBeInTheDocument();
 });
 
+it("finishes the remount probe without rolling back a faster job poll", async () => {
+  vi.useFakeTimers();
+  const job = { action: "install", id: "cached", phase: "download", error: null } as const;
+  const current = engine("codex", { job });
+  const refresh = createDeferred<{ engines: CliEngineStatus[] }>();
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValueOnce({ engines: [current, engine("claude_code")] })
+    .mockReturnValueOnce(refresh.promise);
+  vi.spyOn(API, "getAgentCliJob").mockResolvedValue({ ...job, phase: "install" });
+  const first = render(<AgentCliSection />);
+  await act(async () => {});
+  first.unmount();
+
+  const onLoaded = vi.fn();
+  render(<AgentCliSection onLoaded={onLoaded} />);
+  await act(async () => vi.advanceTimersByTimeAsync(800));
+  expect(screen.getByText("正在安装")).toBeVisible();
+  await act(async () => refresh.resolve({ engines: [
+    { ...current, version: "1.0" },
+    engine("claude_code", { job: { ...job, id: "other" } }),
+  ] }));
+
+  expect(onLoaded).toHaveBeenCalledWith(true);
+  expect(screen.getByRole("button", { name: "刷新探测" })).toBeEnabled();
+  expect(screen.getByText("1.0")).toBeVisible();
+  expect(screen.getByRole("article", { name: "codex" })).toHaveTextContent("正在安装");
+  expect(screen.getByRole("article", { name: "claude_code" })).toHaveTextContent("正在下载安装程序");
+});
+
 it("resumes polling after remount and refreshes the version after publication", async () => {
   const job = { action: "update", id: "two", phase: "verify", error: null } as const;
   const current = engine("codex", { can_install: true, installed: true, job, version: "1.0" });
   const completed = { ...job, phase: "completed" } as const;
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValueOnce({ engines: [current] })
+    .mockReturnValueOnce(new Promise(() => {}))
     .mockResolvedValue({ engines: [{ ...current, version: "2.0", job: completed }] });
   vi.spyOn(API, "getAgentCliJob").mockResolvedValue(completed);
-  render(<AgentCliSection />);
+  const first = render(<AgentCliSection />);
   expect(await screen.findByText("正在验证版本")).toBeVisible();
+  first.unmount();
+  const onLoaded = vi.fn();
+  render(<AgentCliSection onLoaded={onLoaded} />);
   expect(await screen.findByText("2.0", {}, { timeout: 3000 })).toBeVisible();
+  expect(onLoaded).toHaveBeenCalledWith(true);
   expect(screen.getByRole("button", { name: "更新" })).toBeEnabled();
 });
 

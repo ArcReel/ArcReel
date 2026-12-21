@@ -189,34 +189,43 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
   const [savingPath, setSavingPath] = useState(false);
 
   const loadController = useRef<AbortController | null>(null);
+  const jobEpochs = useRef(new Map<string, number>());
   const reload = useCallback(async () => {
     loadController.current?.abort();
     const controller = new AbortController();
     loadController.current = controller;
     const { signal } = controller;
+    const epochsAtStart = new Map(jobEpochs.current);
     return API.listAgentCliStatuses({ signal }).then(
       ({ engines }) => {
         if (signal.aborted) return;
-        setStatuses(engines);
+        // A cached job can advance while the status probe is still in flight.
+        const epochsAtEnd = new Map(jobEpochs.current);
+        setStatuses((prev) => engines.map((engine) => {
+          const kind = engine.engine_kind;
+          if (epochsAtEnd.get(kind) === epochsAtStart.get(kind)) return engine;
+          const current = prev.find((item) => item.engine_kind === kind);
+          return current ? { ...engine, job: current.job } : engine;
+        }));
         setLoadError(null);
         setLoading(false);
-        return true;
       },
       (err: unknown) => {
         if (signal.aborted) return;
         setLoadError(errMsg(err));
         setLoading(false);
-        return false;
       },
     );
   }, []);
 
   useEffect(() => {
-    void reload().then((result) => {
-      if (result !== undefined) onLoaded?.(true);
-    });
+    void reload();
     return () => loadController.current?.abort();
-  }, [onLoaded, reload]);
+  }, [reload]);
+
+  useEffect(() => {
+    if (!loading) onLoaded?.(true);
+  }, [loading, onLoaded]);
 
   const openPathDialog = (engine: CliEngineStatus) => {
     setPathTarget(engine);
@@ -241,7 +250,7 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
   };
 
   const handleJobChange = useCallback((engineKind: CliEngineStatus["engine_kind"], next: CliJob | null) => {
-    loadController.current?.abort();
+    jobEpochs.current.set(engineKind, (jobEpochs.current.get(engineKind) ?? 0) + 1);
     setStatuses((prev) => prev.map((item) => item.engine_kind === engineKind ? { ...item, job: next } : item));
   }, []);
 
