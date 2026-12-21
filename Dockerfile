@@ -8,6 +8,7 @@ COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml 
 RUN pnpm install --frozen-lockfile
 
 COPY frontend/ ./
+COPY desktop/src/shared/desktop-bridge.ts /build/desktop/src/shared/desktop-bridge.ts
 RUN pnpm build
 
 FROM python:3.14-slim AS production
