@@ -40,6 +40,18 @@ describe("ProviderDetail", () => {
     vi.restoreAllMocks();
   });
 
+  it("starts child reads before configuration resolves and consumes each request once", async () => {
+    let resolve!: (detail: ProviderConfigDetail) => void;
+    vi.spyOn(API, "getProviderConfig").mockImplementation(() => new Promise((done) => { resolve = done; }));
+    render(<ProviderDetail providerId="gemini-aistudio" />);
+    expect(API.listCredentials).toHaveBeenCalledTimes(1);
+    expect(API.listProviderModels).toHaveBeenCalledTimes(1);
+    await act(async () => resolve(detailFor("zh")));
+    await screen.findByText("Gemini AI Studio（中文）");
+    expect(API.listCredentials).toHaveBeenCalledTimes(1);
+    expect(API.listProviderModels).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the saved detail when a slower language refetch lands last", async () => {
     let resolveLanguage: (detail: ProviderConfigDetail) => void = () => {};
     vi.spyOn(API, "getProviderConfig")

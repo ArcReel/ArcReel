@@ -1,5 +1,6 @@
+import { ProviderRowsSkeleton } from "../shared/StudioSkeleton";
 import { useState } from "react";
-import { Loader2, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { CatalogEntryLabel, CatalogMediaFilter, type MediaFilter } from "@/components/shared/model-config/CatalogEntryPicker";
@@ -195,10 +196,7 @@ function AddModelBody({
         </div>
       )}
       {busy && (
-        <p className="flex items-center gap-2 border-t border-border px-3 py-2 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-          {t("pm_add_adding")}
-        </p>
+        <ProviderRowsSkeleton rows={1} />
       )}
       {advanced && onManualEntry && (
         <div className="flex items-center gap-2 border-t border-border px-3 py-2 text-sm">

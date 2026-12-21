@@ -1,3 +1,4 @@
+import { CredentialRowSkeleton } from "../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, Loader2, MoreHorizontal, Pencil, Plus, Trash2, Upload, Wifi } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -73,6 +74,7 @@ function maskedForKey(cred: ProviderCredential, key: string): string | null | un
 const LABEL_CLS = "text-sm font-medium text-foreground";
 
 interface Props {
+  takeInitial?: () => ReturnType<typeof API.listCredentials> | null;
   getKeyUrl?: string;
   providerId: string;
   supportsBaseUrl: boolean;
@@ -98,6 +100,7 @@ type DialogDoneEvent =
   | { mode: "edit"; credId: number; changed: boolean };
 
 export function CredentialList({
+  takeInitial,
   getKeyUrl,
   providerId,
   supportsBaseUrl,
@@ -208,7 +211,7 @@ export function CredentialList({
     const controller = new AbortController();
     loadController.current = controller;
     try {
-      const { credentials: creds } = await API.listCredentials(providerId, { signal: controller.signal });
+      const { credentials: creds } = await (takeInitial?.() ?? API.listCredentials(providerId, { signal: controller.signal }));
       if (controller.signal.aborted) return;
       setCredentials(creds);
       const active = creds.find((c) => c.is_active);
@@ -220,7 +223,7 @@ export function CredentialList({
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [providerId, onBillingChange, defaultBillingMode]);
+  }, [providerId, onBillingChange, defaultBillingMode, takeInitial]);
 
   const handleChanged = useCallback(() => {
     // 写入完成后旧连接的测试结果立即失效，无需等待凭证列表返回。
@@ -288,10 +291,7 @@ export function CredentialList({
         </div>
       </div>
       {loading ? (
-        <p className="flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-          {t("common:loading")}
-        </p>
+        <CredentialRowSkeleton />
       ) : loadError ? (
         <div role="alert" className="flex items-center gap-3 px-4 py-3 text-sm text-warn">
           <span className="min-w-0 flex-1 wrap-break-word">{loadError}</span>

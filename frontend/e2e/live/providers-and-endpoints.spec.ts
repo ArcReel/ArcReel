@@ -135,16 +135,12 @@ test("custom provider CRUD, real connectivity probe, model discovery, reload rea
   await page.goto(`/app/settings?section=providers&custom=${provider.id}`);
   await expect(page.getByRole("heading", { name: "Live Relay Gateway" })).toBeVisible();
 
-  // Discover models over real HTTP from /__playwright/relay/v1/models and add one via UI.
-  await page.getByRole("region", { name: "模型" }).getByRole("button", { name: "获取模型" }).click();
+  // Sync over real HTTP from /__playwright/relay/v1/models.
+  await page.getByRole("region", { name: "模型" }).getByRole("button", { name: "同步模型" }).click();
   const discoverDialog = page.locator('[role="dialog"][data-slot="dialog-content"]');
-  const modelCheckbox = discoverDialog.getByRole("checkbox", { name: /live-chat-1/ });
-  await expect(modelCheckbox).toBeVisible();
-  if (!(await modelCheckbox.isChecked())) {
-    await modelCheckbox.check();
-  }
-  const addModelsBtn = discoverDialog.getByRole("button", { name: /^添加 \d+ 个模型$/ });
-  await addModelsBtn.click();
+  await discoverDialog.getByRole("button", { name: "同步模型" }).click();
+  await expect(discoverDialog.getByText(/新增 [1-9]/)).toBeVisible();
+  await discoverDialog.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(discoverDialog).toBeHidden();
 
   // Update provider display name, save, and verify both name + discovered model survive reload.

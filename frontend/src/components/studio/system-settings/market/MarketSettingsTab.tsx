@@ -1,3 +1,4 @@
+import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Loader2, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -176,10 +177,7 @@ function GithubProxySettings({ active }: { active: boolean }) {
       {loadError ? (
         <LoadErrorRow message={loadError} onRetry={() => void load()} />
       ) : saved === null ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" aria-hidden />
-          {t("common:loading")}
-        </p>
+        <FileRowsSkeleton />
       ) : (
         <>
           <div className="flex flex-col gap-1.5">
