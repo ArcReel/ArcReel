@@ -300,6 +300,7 @@ MESSAGES = {
     "val_market_skill_frontmatter": "请检查 SKILL.md 开头的 YAML。name 必须是 {slug}，description 不能为空，version 应为 x.y.z。",
     "val_market_skill_size": "技能限 256 个文件、总计 32 MiB，SKILL.md 不得超过 512 KiB。",
     "val_market_skill_secret": "文件中疑似含有明文凭证。请移除密钥、密码或令牌后再分享。",
+    "val_market_index_too_large": "索引 {size} 字节，超过上限 {limit} 字节",
     "val_market_index_unreadable": "无法读取索引文件：{detail}",
     "val_market_unsupported_schema_version": "索引格式版本 {version} 高于本工具支持的 {supported}",
     "val_market_missing_field": "缺少必填字段：{field}",

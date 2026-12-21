@@ -24,6 +24,7 @@ class MarketIssueCode(StrEnum):
     SKILL_FRONTMATTER = "skill_frontmatter"
     SKILL_SIZE = "skill_size"
     SKILL_SECRET = "skill_secret"
+    INDEX_TOO_LARGE = "index_too_large"
     INDEX_UNREADABLE = "index_unreadable"
     UNSUPPORTED_SCHEMA_VERSION = "unsupported_schema_version"
     MISSING_FIELD = "missing_field"

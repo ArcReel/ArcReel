@@ -153,15 +153,16 @@ def test_local_preflight_export_and_submission(instance, project):
     path = "/projects/demo/agent-skills" if project else "/agent/skills"
     root = pm.get_project_path("demo") / ".arcreel/skills" if project else pm.layout.global_skills_dir
     draft = {"name": "dialogue", "project": project}
+    content = TEXT + "\nUse basic storytelling exercises.\napi_key = ${API_KEY}"
     assert client.post(
-        path, json={"action": "install", "content": TEXT, "scope": "project" if project else "global"}
+        path, json={"action": "install", "content": content, "scope": "project" if project else "global"}
     ).is_success
     file = root / "dialogue/SKILL.md"
     check = client.post(SHARE + "/check", json=draft).json()
     assert check["diagnostics"] == []
     checked = {**draft, "digest": check["digest"]}
     response = client.post(SHARE + "/export", json=checked)
-    assert zipfile.ZipFile(io.BytesIO(response.content)).read("skills/dialogue/SKILL.md") == TEXT.encode()
+    assert zipfile.ZipFile(io.BytesIO(response.content)).read("skills/dialogue/SKILL.md") == content.encode()
     with capture_http(assert_all_called=True) as remote:
         submission = remote.post(OFFICIAL + "submissions").respond(
             json={
@@ -175,14 +176,21 @@ def test_local_preflight_export_and_submission(instance, project):
         assert client.post(SHARE, json=checked).json()["pr_url"] == "https://example.org/pr"
         payload = request_json(only_request(submission))
         assert payload["type"] == "skill"
-        assert base64.b64decode(payload["files"]["SKILL.md"]) == TEXT.encode()
+        assert base64.b64decode(payload["files"]["SKILL.md"]) == content.encode()
         file.write_text(TEXT + " changed")
         assert client.post(SHARE, json=checked).status_code == 409
-        for text, code in (("invalid", "skill_frontmatter"), (TEXT + "\nTOKEN=literal-value", "skill_secret")):
+        for text, code in (
+            ("invalid", "skill_frontmatter"),
+            (TEXT + "\nTOKEN=literal-value", "skill_secret"),
+            (TEXT + '\npassword = "my demo passphrase"', "skill_secret"),
+            (TEXT + "\nAuthorization: Basic dXNlcjpwYXNzd29yZA==", "skill_secret"),
+            (TEXT + "\nAuthorization: Bearer eyJhbGciOi...", "skill_secret"),
+        ):
             file.write_text(text)
             [issue] = client.post(SHARE + "/check", json=draft).json()["diagnostics"]
             assert issue["code"] == "val_market_" + code
             assert "literal-value" not in issue["message"]
+            assert "my demo passphrase" not in str(issue)
             for action in ("", "/export"):
                 assert client.post(SHARE + action, json=checked).status_code == 422
         assert submission.call_count == 1

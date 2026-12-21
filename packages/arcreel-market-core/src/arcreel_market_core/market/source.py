@@ -3,6 +3,8 @@
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from arcreel_market_core import MAX_INDEX_BYTES
+
 from .entry import check_entry_definition
 from .fetch import MarketPayloadNotJsonError, decode_json_payload
 from .icon import inspect_icon
@@ -27,11 +29,21 @@ def read_index_document(root: Path) -> Any:
     return read_json_file(path)
 
 
+def index_size_issue(size: int) -> MarketIssue | None:
+    if size <= MAX_INDEX_BYTES:
+        return None
+    return MarketIssue(
+        INDEX_FILENAME, ROOT_PATH, MarketIssueCode.INDEX_TOO_LARGE, {"size": size, "limit": MAX_INDEX_BYTES}
+    )
+
+
 def check_source(root: Path) -> list[MarketIssue]:
     """校验 ``root`` 下的市场源，返回全部诊断；空列表即合规。"""
     try:
+        if issue := index_size_issue((root / INDEX_FILENAME).lstat().st_size):
+            return [issue]
         document = read_index_document(root)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         return [MarketIssue(INDEX_FILENAME, ROOT_PATH, MarketIssueCode.INDEX_UNREADABLE, {"detail": str(exc)})]
     return check_source_document(root, document)
 

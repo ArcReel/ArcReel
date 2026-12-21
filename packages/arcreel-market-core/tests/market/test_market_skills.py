@@ -86,6 +86,15 @@ def test_unsafe_or_duplicate_manifest(market, rel):
         ("SKILL.md", b"---\nname: wrong\n---", "skill_frontmatter"),
         ("SKILL.md", b"x" * 524289, "skill_size"),
         ("scripts/check.py", b'API_KEY = "sensitive-value"', "skill_secret"),
+        ("notes.md", b'password = "my demo passphrase"', "skill_secret"),
+        ("notes.md", b"passwd: 'a long secret'", "skill_secret"),
+        ("notes.md", b'{"private_key": "my secret key"}', "skill_secret"),
+        ("notes.md", b'password = "env is a word"', "skill_secret"),
+        ("notes.md", b"access_token=literal-value", "skill_secret"),
+        ("notes.md", b"Authorization: Basic dXNlcjpwYXNzd29yZA==", "skill_secret"),
+        ("notes.md", b"Authorization: Bearer eyJhbGciOi...", "skill_secret"),
+        ("notes.md", b'"Basic dXNlcjpwYXNzd29yZA=="', "skill_secret"),
+        ("notes.md", b"'Bearer eyJhbGciOi...'", "skill_secret"),
         ("vault.txt", b"https://user:literal-value@example.org", "skill_secret"),
         ("notes.md", b"Bearer 1234567890abcdef", "skill_secret"),
         ("icon.png", b"bad image", "icon_format_invalid"),
@@ -93,7 +102,9 @@ def test_unsafe_or_duplicate_manifest(market, rel):
     ],
 )
 def test_unsafe_content_is_blocked_without_echo(market, name, data, code):
+    write_index(market, build_index(market))
     (market / "skills/dialogue" / name).write_bytes(data)
+    assert check_source(market)[0].code.value == code
     with pytest.raises(GenerateError) as error:
         build_index(market)
     assert error.value.issues[0].code.value == code
@@ -113,8 +124,22 @@ def test_unlisted_and_missing_files_or_symlinks(market):
     assert check_source(market)[0].code == MarketIssueCode.SYMLINK_NOT_ALLOWED
 
 
-def test_skill_can_document_runtime_credentials(market):
-    (market / "skills/dialogue/scripts/check.py").write_text(
-        'api_key = os.environ["API_KEY"]\n# Authorization: Bearer ${API_KEY}\n'
-    )
-    assert build_index(market)["entries"][1]["has_scripts"]
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"token": null}\npassword = <your password>\nsecret={{ secret }}',
+        "Use basic storytelling exercises.",
+        "Apply basic cinematography framing.",
+        'Try "basic storytelling" or "Basic cinematography".',
+        'api_key = os.environ["API_KEY"]\n# Authorization: Bearer ${API_KEY}',
+        "token=process.env.TOKEN\nsecret=os.getenv('SECRET')",
+        """auth_token="$TOKEN"\npasswd='${PASS}'""",
+        'Authorization: Basic $CREDENTIALS\n"Authorization": "Bearer {{ api_key }}"',
+        'password = "<your password>"\napiKey=YOUR_API_KEY\nprivate_key=REPLACE_ME',
+        'secret: example\npassword=""\ntoken: null\ncredential=true\npasswd=False',
+    ],
+)
+def test_skill_can_document_prose_and_runtime_credentials(market, text):
+    (market / "skills/dialogue/scripts/check.py").write_text(text)
+    write_index(market, build_index(market))
+    assert check_source(market) == []

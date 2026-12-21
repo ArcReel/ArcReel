@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 
+from arcreel_market_core import MAX_INDEX_BYTES
 from arcreel_market_core.validation_messages import Translator, code_translator
 
 from .address import GITHUB_RAW_HOST
@@ -21,7 +22,7 @@ from .index import INDEX_SCHEMA_VERSION, InvalidIndexError, MarketIndex, Unsuppo
 from .issues import MarketIssue
 
 FETCH_TIMEOUT_SECONDS = 10.0
-INDEX_MAX_BYTES = 1024 * 1024
+INDEX_MAX_BYTES = MAX_INDEX_BYTES  # Compatibility for existing importers.
 MAX_REDIRECTS = 5
 MAX_ETAG_LENGTH = 512
 MAX_JSON_DEPTH = 32
@@ -171,7 +172,7 @@ async def fetch_index(
     url = _with_cache_bust(index_url, cache_bust) if cache_bust is not None else index_url
     headers = {"If-None-Match": etag} if etag else None
     try:
-        response = await fetch_bytes(client, url, max_bytes=INDEX_MAX_BYTES, proxy_prefix=proxy_prefix, headers=headers)
+        response = await fetch_bytes(client, url, max_bytes=MAX_INDEX_BYTES, proxy_prefix=proxy_prefix, headers=headers)
     except MarketTransportError as exc:
         raise MarketFetchError(SourceStatus.UNREACHABLE, str(exc)) from exc
     except MarketPayloadTooLargeError as exc:

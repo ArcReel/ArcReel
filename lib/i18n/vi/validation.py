@@ -411,6 +411,7 @@ MESSAGES = {
     "val_market_skill_frontmatter": "Kiểm tra YAML ở đầu SKILL.md. Đặt name là {slug}, điền description và dùng phiên bản dạng x.y.z.",
     "val_market_skill_size": "Kỹ năng giới hạn 256 tệp và tổng cộng 32 MiB. SKILL.md tối đa 512 KiB.",
     "val_market_skill_secret": "Tệp có thể chứa thông tin xác thực. Hãy xóa khóa, mật khẩu hoặc mã thông báo trước khi chia sẻ.",
+    "val_market_index_too_large": "Chỉ mục có {size} byte, vượt giới hạn {limit} byte",
     "val_market_index_unreadable": "Không đọc được tệp chỉ mục: {detail}",
     "val_market_unsupported_schema_version": "Phiên bản định dạng chỉ mục {version} mới hơn phiên bản được hỗ trợ {supported}",
     "val_market_missing_field": "Thiếu trường bắt buộc: {field}",

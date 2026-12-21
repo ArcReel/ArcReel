@@ -13,8 +13,8 @@ from urllib.parse import quote
 
 import httpx2
 
+from arcreel_market_core import MAX_INDEX_BYTES
 from arcreel_market_core.market.fetch import (
-    INDEX_MAX_BYTES,
     MarketPayloadNotJsonError,
     MarketPayloadTooLargeError,
     MarketTransportError,
@@ -162,7 +162,7 @@ class MarketEntryService:
         index_url, entry, proxy_prefix = await self._locate(source_id, slug)
         if entry.type != ENDPOINT_ENTRY_TYPE:
             raise MarketEntryNotFoundError(MissingTarget.ENTRY)
-        content = await self._fetch(entry_asset_url(index_url, entry.path), INDEX_MAX_BYTES, proxy_prefix)
+        content = await self._fetch(entry_asset_url(index_url, entry.path), MAX_INDEX_BYTES, proxy_prefix)
         try:
             definition = decode_json_payload(content)
         except MarketPayloadNotJsonError as exc:

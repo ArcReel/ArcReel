@@ -11,7 +11,7 @@ from .icon import ICON_FORMATS
 from .index import ENDPOINT_ENTRY_TYPE, INDEX_SCHEMA_VERSION, InvalidIndexError
 from .issues import INDEX_FILENAME, ROOT_PATH, MarketIssue, MarketIssueCode
 from .skill import SKILLS_DIR, build_skill_entry, read_skill_directory
-from .source import check_source_document, read_index_document, read_json_file
+from .source import check_source_document, index_size_issue, read_index_document, read_json_file
 
 ENDPOINTS_DIR = "endpoints"
 DEFINITION_FILENAME = "definition.json"
@@ -75,6 +75,7 @@ def build_index(
     index: dict[str, Any] = {"schema_version": INDEX_SCHEMA_VERSION}
     index.update({field: header[field] for field in _HEADER_FIELDS if field in header})
     index["entries"] = entries
+    _index_bytes(index)
     if issues := check_source_document(root, index):
         raise GenerateError(issues)
     return index
@@ -84,11 +85,19 @@ def render_index(index: dict[str, Any]) -> str:
     return json.dumps(index, ensure_ascii=False, indent=2) + "\n"
 
 
+def _index_bytes(index: dict[str, Any]) -> bytes:
+    content = render_index(index).encode("utf-8")
+    if issue := index_size_issue(len(content)):
+        raise GenerateError([issue])
+    return content
+
+
 def write_index(root: Path, index: dict[str, Any]) -> Path:
+    content = _index_bytes(index)
     path = root / INDEX_FILENAME
     if path.is_symlink():
         path.unlink()
-    path.write_text(render_index(index), encoding="utf-8")
+    path.write_bytes(content)
     return path
 
 

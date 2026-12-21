@@ -9,7 +9,15 @@ import pytest
 from definition_factories import custom_endpoint_definition
 from PIL import Image
 
-from arcreel_market_core.market import INDEX_FILENAME, GenerateError, build_index, check_source, write_index
+from arcreel_market_core import MAX_INDEX_BYTES
+from arcreel_market_core.market import (
+    INDEX_FILENAME,
+    GenerateError,
+    build_index,
+    check_source,
+    render_index,
+    write_index,
+)
 
 
 def _definition(**meta: Any) -> dict[str, Any]:
@@ -32,6 +40,27 @@ def _png() -> bytes:
     buffer = BytesIO()
     Image.new("RGB", (32, 32)).save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def test_index_limit_counts_serialized_utf8_including_final_newline(tmp_path: Path):
+    base = build_index(tmp_path, name="市场", homepage="https://example.org/")
+    padding = MAX_INDEX_BYTES - len(render_index(base).encode())
+    homepage = base["homepage"] + "a" * padding
+    index = build_index(tmp_path, name="市场", homepage=homepage)
+    path = write_index(tmp_path, index)
+    assert path.stat().st_size == MAX_INDEX_BYTES
+    assert check_source(tmp_path) == []
+
+    with pytest.raises(GenerateError) as error:
+        build_index(tmp_path, homepage=homepage + "b")
+    [issue] = error.value.issues
+    assert issue.code == "index_too_large"
+    assert issue.params == {"size": MAX_INDEX_BYTES + 1, "limit": MAX_INDEX_BYTES}
+    with pytest.raises(GenerateError):
+        write_index(tmp_path, {**index, "homepage": homepage + "b"})
+    assert path.stat().st_size == MAX_INDEX_BYTES
+    path.write_bytes(path.read_bytes() + b" ")
+    assert check_source(tmp_path) == [issue]
 
 
 class TestRoundTrip:

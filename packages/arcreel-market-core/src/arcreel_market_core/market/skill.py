@@ -1,5 +1,7 @@
 """Project a skill folder into the same entry for source CI, submissions and downloads."""
 
+import base64
+import binascii
 import hashlib
 import ntpath
 import re
@@ -24,12 +26,53 @@ MAX_SKILL_FILES = 256
 _SECRET = re.compile(
     rb"\b(?:sk-(?:proj-)?[\w-]{12,}|gh[pousr]_[\w-]{16,}|github_pat_[\w-]{16,}|AKIA[A-Z0-9]{16}|AIza[\w-]{30,})"
     rb"|https?://[^/\s:@]+:[^/\s@$<>{}]+@"
-    rb"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
-    rb"|\b(?:bearer|basic)\s+[a-z0-9_+./=-]{8,}"
-    rb"|(?:api[_-]?key|access[_-]?key|token|secret|password|passwd|authorization|credential|cookie)"
-    rb"""["']?\s*[:=]\s*["']?(?!\$|\{\{|<|(?:os\.|process\.)?env(?:iron)?\b|os\.getenv\b|bearer\s+(?:\$|\{\{|<))[^\s"'$<{}]{4,}""",
+    rb"|-----BEGIN [A-Z ]*PRIVATE KEY-----",
     re.IGNORECASE,
 )
+
+# Keep spaces inside quoted values. For bare Authorization values include the scheme
+# so a reference such as Bearer $TOKEN is inspected as a whole.
+_ASSIGNMENT = re.compile(
+    rb"(?:api[_-]?key|access[_-]?key|private[_-]?key|token|secret|password|passwd|authorization|credential|cookie)"
+    rb"""["']?[ \t]*[:=][ \t]*"""
+    rb"""(?:"([^"\\\r\n]*(?:\\.[^"\\\r\n]*)*)"|'([^'\\\r\n]*(?:\\.[^'\\\r\n]*)*)'"""
+    rb"""|((?:(?:basic|bearer)[ \t]+)?(?:<[^>\r\n]*>|\{\{[^\r\n}]*\}\}|\$\{\w+\}|[^\s"',;)}\]]+)))""",
+    re.IGNORECASE,
+)
+_PLACEHOLDER = re.compile(
+    rb"(?:(?:basic|bearer)[ \t]+)?"
+    rb"(?:\$\w+|\$\{[^}]+\}|\{\{.*\}\}|<[^>]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none"
+    rb"|(?:(?:os\.|process\.)?env(?:iron)?[.\[]|os\.getenv\().*)",
+    re.IGNORECASE,
+)
+# Outside assignments only recognize complete header values, never a phrase in prose.
+_AUTH_VALUE = re.compile(
+    rb"""(?:^|(['"]))(basic|bearer)[ \t]+([a-z0-9_~+./-]+={0,2})(?(1)\1|[ \t]*\r?$)""",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _contains_secret(content: bytes) -> bool:
+    if _SECRET.search(content):
+        return True
+    for match in _ASSIGNMENT.finditer(content):
+        value = next(group for group in match.groups() if group is not None).strip()
+        if len(value) >= 4 and not _PLACEHOLDER.fullmatch(value):
+            return True
+    for match in _AUTH_VALUE.finditer(content):
+        scheme, token = match.group(2, 3)
+        if _PLACEHOLDER.fullmatch(token):
+            continue
+        if scheme.lower() == b"bearer":
+            if len(token) >= 8:
+                return True
+        else:
+            try:
+                if b":" in base64.b64decode(token, validate=True):
+                    return True
+            except binascii.Error:
+                continue
+    return False
 
 
 def _error(file: str, code: MarketIssueCode, **params: str) -> InvalidIndexError:
@@ -110,7 +153,7 @@ def _skill_document(slug: str, files: Mapping[str, bytes]) -> dict[str, Any]:
         raise _error(path, MarketIssueCode.SKILL_SIZE)
     manifest = []
     for name, content in sorted(files.items()):
-        if _SECRET.search(content):
+        if _contains_secret(content):
             raise _error(f"{path}/{name}", MarketIssueCode.SKILL_SECRET)
         manifest.append({"path": name, "sha256": hashlib.sha256(content).hexdigest()})
     entry = {
