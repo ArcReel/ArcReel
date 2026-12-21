@@ -84,6 +84,61 @@ class TestProjectDomainErrorMapping:
             _patch_text_generator(monkeypatch, create_error=RuntimeError("unexpected model call"))
             assert client.post(url).json() == generated.json()
 
+    async def test_concurrent_overview_generation_calls_model_once(self, tmp_path, monkeypatch):
+        import asyncio
+
+        pm = ProjectManager(tmp_path)
+        create_real_project(pm, "concurrent", overview={"synopsis": "", "genre": ""})
+        pm.update_project(
+            "concurrent",
+            lambda p: p.update(story_initialized=True, whole_source_files=[{"source_file": "source/book.txt"}]),
+        )
+        (pm.get_project_path("concurrent") / "source/book.txt").write_text("雾港来信正文", encoding="utf-8")
+
+        calls = 0
+        story = {
+            "synopsis": "灯塔守望者收到失踪十年的来信。",
+            "genre": "悬疑",
+            "theme": "重逢",
+            "world_setting": "冷雾海港小镇",
+            "language": "zh",
+        }
+
+        class _SlowGenerator:
+            async def generate(self, request, project_name=None):
+                nonlocal calls
+                calls += 1
+                await asyncio.sleep(0.05)
+                return SimpleNamespace(text=json.dumps(story))
+
+        async def _create(*args, **kwargs):
+            return _SlowGenerator()
+
+        monkeypatch.setattr(TextGenerator, "create", staticmethod(_create))
+        first, second = await asyncio.gather(
+            pm.generate_overview_receipt("concurrent"),
+            pm.generate_overview_receipt("concurrent"),
+        )
+        assert calls == 1
+        assert first == second
+        assert first["overview"]["synopsis"] == story["synopsis"]
+
+    def test_generate_overview_rejects_all_blank_story_fields(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path)
+        create_real_project(pm, "blank-story", overview={"synopsis": "", "genre": ""})
+        pm.update_project(
+            "blank-story",
+            lambda p: p.update(story_initialized=True, whole_source_files=[{"source_file": "source/book.txt"}]),
+        )
+        (pm.get_project_path("blank-story") / "source/book.txt").write_text("雾港来信正文", encoding="utf-8")
+        blank = {"synopsis": "  ", "genre": "", "theme": "", "world_setting": "", "language": "zh"}
+        _patch_text_generator(monkeypatch, generate_result=SimpleNamespace(text=json.dumps(blank)))
+        with build_projects_client(monkeypatch, pm) as client:
+            resp = client.post("/api/v1/projects/blank-story/overview/generate")
+            assert resp.status_code == 200
+            assert resp.json()["overview"] is None
+            assert resp.json()["overview_error"] == zh_errors.MESSAGES["overview_ai_response_invalid"]
+
     def test_set_project_source_overview_error_does_not_leak_path(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
         create_real_project(

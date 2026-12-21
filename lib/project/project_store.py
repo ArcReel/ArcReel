@@ -12,6 +12,7 @@ import shutil
 import threading
 import time
 import unicodedata
+import weakref
 from collections.abc import AsyncGenerator, Callable, Generator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, ExitStack, asynccontextmanager, contextmanager
 from datetime import UTC, datetime
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, Literal, Self
 
 import portalocker
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from lib.agent.profile_manifest import ContentMode
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
@@ -95,6 +96,15 @@ class ProjectOverview(BaseModel):
     theme: str = Field(description="核心主题，如：复仇与救赎、成长与蜕变")
     world_setting: str = Field(description="时代背景和世界观设定，100-200字")
     language: Literal["zh", "en", "vi", "ru"] = Field(description="源文的语言代码")
+
+    @model_validator(mode="after")
+    def _require_story_content(self) -> Self:
+        if not any(
+            str(getattr(self, field) or "").strip()
+            for field in ("synopsis", "genre", "theme", "world_setting")
+        ):
+            raise ValueError("故事设定字段不能全部为空")
+        return self
 
 
 @contextmanager
@@ -194,6 +204,20 @@ class ProjectStore(AgentProfileSync):
             self.projects_dir.mkdir(parents=True, exist_ok=True)
         self._script_reader = script_reader
         self._script_writer = script_writer
+        self._overview_locks_guard = threading.Lock()
+        self._overview_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
+            weakref.WeakKeyDictionary()
+        )
+
+    def _overview_lock(self, project_name: str) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        with self._overview_locks_guard:
+            per_project = self._overview_locks.setdefault(loop, {})
+            lock = per_project.get(project_name)
+            if lock is None:
+                lock = asyncio.Lock()
+                per_project[project_name] = lock
+            return lock
 
     def list_projects(self) -> list[str]:
         """列出所有项目（判定见 ``list_project_dirs``）。"""
@@ -1106,45 +1130,46 @@ class ProjectStore(AgentProfileSync):
                 project = self.load_project(project_name)
                 return project, None if has_story(project) else inputs(project)
 
-        original, baseline = await asyncio.to_thread(snapshot)
-        if baseline is None:
-            return receipt(original)
-        source_content, source_kind, target_language = baseline
-        if not source_content:
-            raise EmptySourceError("source 目录为空，无法生成概述")
+        async with self._overview_lock(project_name):
+            original, baseline = await asyncio.to_thread(snapshot)
+            if baseline is None:
+                return receipt(original)
+            source_content, source_kind, target_language = baseline
+            if not source_content:
+                raise EmptySourceError("source 目录为空，无法生成概述")
 
-        generator = await TextGenerator.create(
-            TextTaskType.OVERVIEW, project_name, purpose=CallPurpose.PROJECT_OVERVIEW
-        )
+            generator = await TextGenerator.create(
+                TextTaskType.OVERVIEW, project_name, purpose=CallPurpose.PROJECT_OVERVIEW
+            )
 
-        prompt = build_overview_prompt(source_content, source_kind=source_kind, target_language=target_language)
+            prompt = build_overview_prompt(source_content, source_kind=source_kind, target_language=target_language)
 
-        result = await generator.generate(
-            TextGenerationRequest(
-                prompt=prompt,
-                response_schema=ProjectOverview,
-            ),
-            project_name=project_name,
-        )
-        response_text = result.text
+            result = await generator.generate(
+                TextGenerationRequest(
+                    prompt=prompt,
+                    response_schema=ProjectOverview,
+                ),
+                project_name=project_name,
+            )
+            response_text = result.text
 
-        overview = ProjectOverview.model_validate_json(response_text)
-        overview_dict = overview.model_dump()
-        overview_dict["generated_at"] = datetime.now(UTC).isoformat()
+            overview = ProjectOverview.model_validate_json(response_text)
+            overview_dict = overview.model_dump()
+            overview_dict["generated_at"] = datetime.now(UTC).isoformat()
 
-        def _mutate(project: dict) -> None:
-            if has_story(project):
-                return
-            if inputs(project) != baseline:
-                raise OverviewInputsChangedError
-            project["overview"] = overview_dict
-            if target_language is None and project_source_language(project) is None:
-                project["source_language"] = overview_dict["language"]
+            def _mutate(project: dict) -> None:
+                if has_story(project):
+                    return
+                if inputs(project) != baseline:
+                    raise OverviewInputsChangedError
+                project["overview"] = overview_dict
+                if target_language is None and project_source_language(project) is None:
+                    project["source_language"] = overview_dict["language"]
 
-        from lib.infra.async_thread import run_noninterruptible_sync
+            from lib.infra.async_thread import run_noninterruptible_sync
 
-        saved = await run_noninterruptible_sync(self.update_project, project_name, _mutate)
-        return receipt(saved)
+            saved = await run_noninterruptible_sync(self.update_project, project_name, _mutate)
+            return receipt(saved)
 
 
 def _default_project_manager_factory(data_root: Path) -> ProjectManager:
