@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import { ListChecks, LocateFixed, X } from "lucide-react";
 import { cn } from "cn";
+import { TaskElapsedReadout } from "@/components/shared/task-status/TaskElapsedReadout";
 import { TextTaskPhaseLabel } from "@/components/shared/task-status/TextTaskProgress";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
@@ -139,6 +140,7 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
                         {providerReasonOf(task) || task.error_message || task.error_detail || t("usage_status_failed")}
                       </p>}
                     </div>
+                    <TaskElapsedReadout task={task} className="shrink-0 text-xs whitespace-nowrap text-muted-foreground" />
                     {status === "running" && <span className="max-w-32 text-xs text-muted-foreground">{t("studio_task_locked")}</span>}
                     {status === "queued" && <Button variant="ghost" size="xs" disabled={cancel.cancelling}
                       onClick={() => void cancel.requestSingle(task.task_id)}>{t("cancel_task")}</Button>}

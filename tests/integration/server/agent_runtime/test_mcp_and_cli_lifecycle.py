@@ -11,6 +11,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 
+from lib.agent.memory_facts import FactInput, SessionMemory
 from lib.db import get_async_session
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.agent import Agent
@@ -186,6 +187,10 @@ async def test_session_manager_and_general_delegation_respect_mcp_registry_bound
     project_dir = DataRootLayout(data_root).projects_dir / "demo"
     project_dir.mkdir(parents=True)
 
+    (project_dir / "project.json").write_text('{"content_mode":"drama","generation_mode":"reference_video"}')
+    memory = SessionMemory(DataRootLayout(data_root), DEFAULT_USER_ID, project_dir)
+    await asyncio.to_thread(memory.project_store.save, FactInput(text="Use natural light", kind="style"), "user")
+
     async with session_factory() as db:
         conn = Agent(
             display_name="Fake Engine",
@@ -250,6 +255,14 @@ async def test_session_manager_and_general_delegation_respect_mcp_registry_bound
     assert outcome.status == "completed"
     general_spec = fake_driver.handles[-1].spec
     assert general_spec.role == "general"
+    prompt = general_spec.append_system_prompt
+    assert str(project_dir) in prompt
+    assert "video_units[]" in prompt
+    assert "@[AssetName]" in prompt
+    assert "Use natural light" in prompt
+    assert "memory_search" in prompt
+    assert "memory_save" not in prompt
+    assert "memory_forget" not in prompt
     assert [s.name for s in general_spec.mcp_servers] == ["shared-docs"]
 
 

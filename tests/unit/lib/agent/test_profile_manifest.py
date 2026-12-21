@@ -13,7 +13,9 @@ import pytest
 from lib.agent.profile_manifest import (
     LOCK_FILENAME,
     MANIFEST_FILENAME,
+    ContentMode,
     _normalize_profile_rel_path,
+    sync_profile_to_project,
 )
 
 
@@ -62,8 +64,32 @@ def _fresh_project(tmp_path: Path, name: str = "proj") -> Path:
     return d
 
 
+@pytest.mark.parametrize("mode", ["drama", "narration", "ad"])
+@pytest.mark.parametrize("state", ["builtin", "edited", "deleted"])
+def test_unified_agents_upgrades_only_unmodified_variants(tmp_path: Path, mode: ContentMode, state: str) -> None:
+    legacy = _make_profile(tmp_path)
+    project = _fresh_project(tmp_path)
+    sync_profile_to_project(legacy, project, mode)
+    agents = project / "AGENTS.md"
+    assert agents.read_text() == f"{mode} top"
+    if state == "edited":
+        agents.write_text("custom rules")
+    elif state == "deleted":
+        agents.unlink()
+        sync_profile_to_project(legacy, project, mode)
+
+    current = Path(__file__).resolve().parents[4] / "agent_runtime_profile"
+    sync_profile_to_project(current, project, mode)
+    if state == "deleted":
+        assert not agents.exists()
+    elif state == "edited":
+        assert agents.read_text() == "custom rules"
+    else:
+        assert agents.read_bytes() == (current / "AGENTS.md").read_bytes()
+
+
 def test_profile_status_reports_nested_directory_symlink(tmp_path: Path) -> None:
-    from lib.agent.profile_manifest import get_profile_status, sync_profile_to_project
+    from lib.agent.profile_manifest import get_profile_status
 
     profile = _make_profile(tmp_path)
     project = _fresh_project(tmp_path / "proj_root")

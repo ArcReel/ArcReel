@@ -154,7 +154,7 @@ class SessionLifecycle:
             )
 
     def _issue_mcp_token(
-        self, session_id: str, project_name: str, permissions: SessionPermissions
+        self, session_id: str, project_name: str, permissions: SessionPermissions, user_id: str
     ) -> tuple[str | None, str | None]:
         if self._host._mcp_token_registry is None or self._host._mcp_url_provider is None:
             return None, None
@@ -164,7 +164,7 @@ class SessionLifecycle:
                 session_id=session_id,
                 project_name=project_name,
                 data_root=self._host.data_root,
-                user_id=DEFAULT_USER_ID,
+                user_id=user_id,
                 role="main",
                 permissions=permissions,
             )
@@ -268,6 +268,7 @@ class SessionLifecycle:
         reasoning_effort: ReasoningEffort | None,
         permission_mode: PermissionMode,
         locale: str,
+        user_id: str = DEFAULT_USER_ID,
         resume_thread_id: str | None = None,
         fork_from_thread_id: str | None = None,
         fork_anchor_uuid: str | None = None,
@@ -305,7 +306,7 @@ class SessionLifecycle:
         on_question, on_approval = self._make_interactive_handlers(session_id, managed_holder)
 
         permissions = SessionPermissions(mode=effective_permission, prompt=on_approval, ready=False)
-        mcp_url, mcp_token = self._issue_mcp_token(session_id, project_name, permissions)
+        mcp_url, mcp_token = self._issue_mcp_token(session_id, project_name, permissions, user_id)
         handle = None
         self._host.starting.add(session_id)
         try:
@@ -314,7 +315,7 @@ class SessionLifecycle:
                 data_root=self._host.data_root,
                 project_name=project_name,
                 session_id=session_id,
-                user_id=DEFAULT_USER_ID,
+                user_id=user_id,
             )
 
             prompt = partial(
@@ -323,6 +324,7 @@ class SessionLifecycle:
                 project_cwd=project_cwd,
                 data_root=self._host.data_root,
                 locale=locale,
+                user_id=user_id,
             )
             deferred = driver.engine_kind == "acp"
             spec = EngineSessionSpec(
@@ -330,7 +332,7 @@ class SessionLifecycle:
                 project_name=project_name,
                 project_cwd=project_cwd,
                 data_root=self._host.data_root,
-                user_id=DEFAULT_USER_ID,
+                user_id=user_id,
                 role="main",
                 connection=connection,
                 api_binding=api_binding,
@@ -570,6 +572,7 @@ class SessionLifecycle:
             reasoning_effort=meta.reasoning_effort,
             permission_mode=meta.permission_mode,
             locale=locale,
+            user_id=meta.user_id,
             resume_thread_id=resume_thread_id,
             fork_from_thread_id=fork_from_thread_id,
             fork_anchor_uuid=fork_anchor_uuid,

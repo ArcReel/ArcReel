@@ -17,6 +17,7 @@ def _row_to_dict(row: AgentSession) -> dict[str, Any]:
         "id": row.id,
         "sdk_session_id": row.sdk_session_id,
         "project_name": row.project_name,
+        "user_id": row.user_id,
         "title": row.title or "",
         "status": row.status,
         "superseded_by": row.superseded_by,

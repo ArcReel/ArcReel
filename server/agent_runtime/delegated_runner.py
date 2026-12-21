@@ -1,5 +1,6 @@
 """Production DelegatedSessionRunner running single-layer child sessions on DriverRegistry."""
 
+import asyncio
 import logging
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from lib.billing.ledger import Ledger
 from lib.config.repository import SystemSettingRepository
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
+from lib.i18n import DEFAULT_LOCALE
 from lib.i18n.display_names import agent_provider_id
 from lib.infra.data_root_layout import DataRootLayout
 from server.agent_runtime.authorization import SessionPermissions
@@ -37,6 +39,7 @@ logger = logging.getLogger(__name__)
 from server.agent_runtime.driver import EngineError
 from server.agent_runtime.session_models import (
     agent_model_call,
+    build_append_system_prompt,
     build_process_env_overrides,
     load_session_mcp_servers,
 )
@@ -71,16 +74,27 @@ class DriverDelegatedSessionRunner:
             model=model,
             role=spec.role,
         )
+        user_id = spec.user_id or DEFAULT_USER_ID
+        locale = settings.get("locale") or DEFAULT_LOCALE
+        context = await asyncio.to_thread(
+            build_append_system_prompt,
+            project_name=spec.project_name,
+            project_cwd=project_cwd,
+            data_root=spec.data_root,
+            locale=locale,
+            user_id=user_id,
+            can_write_memory=False,
+        )
         role_prompt = (
             "You are a managed general child agent for a bounded subtask. "
-            "Complete the assigned task using the provided ArcReel MCP tools and return a concise summary."
+            "Use the provided ArcReel MCP tools, do not delegate further, and return a concise summary."
         )
         child_mcp_servers = await load_session_mcp_servers(
             self._session_factory,
             data_root=spec.data_root,
             project_name=spec.project_name,
             session_id=spec.parent_session_id,
-            user_id=spec.user_id or DEFAULT_USER_ID,
+            user_id=user_id,
         )
 
         permissions = spec.permissions or SessionPermissions(mode="approval-required")
@@ -90,7 +104,8 @@ class DriverDelegatedSessionRunner:
             project_name=spec.project_name,
             project_cwd=project_cwd,
             data_root=spec.data_root,
-            user_id=spec.user_id,
+            user_id=user_id,
+            locale=locale,
             role=spec.role,
             connection=runtime_source.connection,
             api_binding=runtime_source.api_binding,
@@ -101,7 +116,7 @@ class DriverDelegatedSessionRunner:
             mcp_bearer_token=spec.mcp_bearer_token,
             mcp_servers=child_mcp_servers,
             explicit_cli_path=get_explicit_cli_paths_from_settings(settings).get(engine_kind),
-            append_system_prompt=role_prompt,
+            append_system_prompt=f"{role_prompt}\n{context}",
             env_overrides=env_overrides,
             pricing=runtime_source.pricing,
         )
