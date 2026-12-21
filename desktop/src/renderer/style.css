@@ -57,6 +57,18 @@ h1 {
   margin: 0;
   letter-spacing: -1.5px;
 }
+.beta {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  color: var(--brand);
+  border: 1px solid color-mix(in srgb, var(--brand) 24%, transparent);
+}
 #boot {
   margin: 24px auto;
   width: 260px;
