@@ -803,7 +803,7 @@ export default {
   'studio_lobby_agents_running': "{{n}} đang chạy",
   'studio_lobby_agents_waiting': "{{n}} chờ bạn xác nhận",
   'studio_lobby_agents_empty': "Hiện không có phiên Agent nào đang chạy",
-  'studio_lobby_agents_heading': "Phiên Agent đang hoạt động",
+  'studio_lobby_agents_heading': "Phiên Agent đang thực hiện",
   'studio_lobby_project_with_id': "{{title}} ({{name}})",
   'studio_lobby_tasks_heading': "Tác vụ đang chạy và đang chờ theo dự án",
   'studio_lobby_tasks_empty': "Không có tác vụ đang chạy hoặc đang chờ",

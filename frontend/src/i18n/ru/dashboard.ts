@@ -825,7 +825,7 @@ export default {
   'studio_lobby_agents_running': "Выполняется: {{n}}",
   'studio_lobby_agents_waiting': "Ждут вас: {{n}}",
   'studio_lobby_agents_empty': "Нет активных сессий Agent",
-  'studio_lobby_agents_heading': "Активные сессии Agent",
+  'studio_lobby_agents_heading': "Текущие сессии Agent",
   'studio_lobby_project_with_id': "{{title}} ({{name}})",
   'studio_lobby_tasks_heading': "Выполняемые и ожидающие задачи по проектам",
   'studio_lobby_tasks_empty': "Нет выполняемых или ожидающих задач",

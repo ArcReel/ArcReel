@@ -803,7 +803,7 @@ export default {
   'studio_lobby_agents_running': "运行中 {{n}}",
   'studio_lobby_agents_waiting': "等你确认 {{n}}",
   'studio_lobby_agents_empty': "当前没有运行中的 Agent 会话",
-  'studio_lobby_agents_heading': "活跃的 Agent 会话",
+  'studio_lobby_agents_heading': "进行中的 Agent 会话",
   'studio_lobby_project_with_id': "{{title}}（{{name}}）",
   'studio_lobby_tasks_heading': "各项目进行中与排队的任务",
   'studio_lobby_tasks_empty': "没有进行中或排队的任务",

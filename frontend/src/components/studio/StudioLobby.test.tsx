@@ -120,7 +120,7 @@ it("没有活跃会话时也能从顶栏打开 Agent 列表", async () => {
   vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
   await openLobby();
   fireEvent.click(screen.getByRole("button", { name: /^Agent ·/ }));
-  const popup = await screen.findByRole("dialog", { name: "活跃的 Agent 会话" });
+  const popup = await screen.findByRole("dialog", { name: "进行中的 Agent 会话" });
   expect(within(popup).getByText("当前没有运行中的 Agent 会话")).toBeVisible();
 });
 

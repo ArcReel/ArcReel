@@ -802,7 +802,7 @@ export default {
   'studio_lobby_agents_running': "{{n}} running",
   'studio_lobby_agents_waiting': "{{n}} waiting for you",
   'studio_lobby_agents_empty': "No Agent sessions are running",
-  'studio_lobby_agents_heading': "Active Agent sessions",
+  'studio_lobby_agents_heading': "In-progress Agent sessions",
   'studio_lobby_project_with_id': "{{title}} ({{name}})",
   'studio_lobby_tasks_heading': "Running and queued tasks by project",
   'studio_lobby_tasks_empty': "No running or queued tasks",
