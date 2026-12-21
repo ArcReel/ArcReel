@@ -100,8 +100,7 @@ class ProjectOverview(BaseModel):
     @model_validator(mode="after")
     def _require_story_content(self) -> Self:
         if not any(
-            str(getattr(self, field) or "").strip()
-            for field in ("synopsis", "genre", "theme", "world_setting")
+            str(getattr(self, field) or "").strip() for field in ("synopsis", "genre", "theme", "world_setting")
         ):
             raise ValueError("故事设定字段不能全部为空")
         return self
