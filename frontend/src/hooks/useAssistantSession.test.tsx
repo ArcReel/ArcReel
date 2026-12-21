@@ -128,6 +128,17 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().sessions[0].title).toBe("雨夜");
     });
 
+    it("keeps a streamed title when an earlier list refresh returns", async () => {
+      mockIdleSession();
+      await openSession();
+      const pending = createDeferred<{ sessions: SessionMeta[] }>();
+      vi.mocked(API.listAssistantSessions).mockReturnValueOnce(pending.promise);
+      act(() => useAssistantStore.getState().requestSessionResync("demo"));
+      act(() => FakeSseStream.instances.at(-1)!.emit("session_title", { session_id: "session-1", title: "雨夜" }));
+      await act(async () => pending.resolve({ sessions: [makeSession("session-1", "idle"), makeSession("new", "idle")] }));
+      expect(useAssistantStore.getState().sessions.map(s => s.title)).toEqual(["雨夜", "new"]);
+    });
+
     it("loads idle session timeline from entries endpoint and opens stream after last seq", async () => {
       mockIdleSession([
         userEntry(0, "历史消息"),
@@ -211,9 +222,10 @@ describe("useAssistantSession", () => {
     await act(async () => { renderHook(() => useAssistantSession("demo")); });
     act(() => useAssistantStore.getState().requestSessionResync("demo"));
     act(() => useAssistantStore.getState().applySessionActivity({
-      project_name: "demo", session_id: "s", status: "running", attention: "approval", resumed: false,
+      project_name: "demo", session_id: "s", status: "running", attention: "approval", resumed: false, title: "审批",
     }));
     await act(async () => pending.resolve({ sessions: [s, { ...makeSession("other", "running"), attention: "question" }] }));
+    expect(useAssistantStore.getState().sessions[0].title).toBe("审批");
     expect(useAssistantStore.getState().sessions.map((row) => row.attention)).toEqual(["approval", "question"]);
     expect(useAssistantStore.getState().currentSessionId).toBeNull();
   });

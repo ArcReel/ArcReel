@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from sqlalchemy import select
 
@@ -9,7 +11,7 @@ from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import ConflictError
 from server.agent_runtime.driver import DriverRegistry
-from server.agent_runtime.fake_driver import FakeEngineDriver
+from server.agent_runtime.fake_driver import FakeEngineDriver, FakeEngineSessionHandle
 from server.services import auxiliary_text as aux
 from server.services.model_candidates import enumerate_candidates
 
@@ -58,10 +60,11 @@ async def test_auto_ranks_whole_words_and_selected_agent_model_first(db_factory)
         assert targets[0].model == "gpt-6"
 
 
-async def test_unrestricted_codex_tries_luna_then_configured_model(db_factory):
+@pytest.mark.parametrize(("model", "models"), [("gpt-6.3-astra", None), ("gpt-6", ["gpt-6", "gpt-6-luna"])])
+async def test_direct_codex_tries_luna_then_configured_model(db_factory, model, models):
     async with db_factory() as db:
         agent = await AgentRepository(db).create(
-            display_name="Codex", engine_kind="codex", provider_id=None, models=None, model="gpt-6.3-astra"
+            display_name="Codex", engine_kind="codex", provider_id=None, models=models, model=model
         )
         await db.commit()
     driver = FakeEngineDriver(engine_kind="codex", default_reply="summary", fail_next_send=RuntimeError("unavailable"))
@@ -70,7 +73,11 @@ async def test_unrestricted_codex_tries_luna_then_configured_model(db_factory):
     first, fallback = driver.opened_specs
     assert first.model == "gpt-6-luna"
     assert first.reasoning_effort == "low"
-    assert fallback.model == "gpt-6.3-astra"
+    assert fallback.model == model
+    async with db_factory() as db:
+        row = await db.scalar(select(ApiCall).where(ApiCall.model == model))
+        assert row.purpose == "project_overview"
+        assert row.session_id is None
 
     async with db_factory() as db:
         await ConfigService(db).set_setting("text_generation_model", f"agent:{agent.id}:gpt-6-luna")
@@ -124,6 +131,34 @@ async def test_http_metering_and_vision_fallback_to_isolated_agent(db_factory, t
         assert rows[0].output_tokens == 2
         assert rows[-1].model == "gpt-6-luna"
         assert rows[-1].input_tokens == 1000
+        assert rows[-1].purpose == "style_analysis"
+        assert rows[-1].session_id is None
+
+
+async def test_cancel_during_probe_close_still_records_usage(db_factory, monkeypatch):
+    async with db_factory() as db:
+        await AgentRepository(db).create(display_name="Codex", engine_kind="codex", model="gpt-6")
+        await db.commit()
+    driver = FakeEngineDriver(engine_kind="codex", default_reply="title")
+    service = aux.AuxiliaryTextService(session_factory=db_factory, drivers=DriverRegistry({"codex": driver}))
+    closing = asyncio.Event()
+    original = FakeEngineSessionHandle.close
+
+    async def slow_close(self, **kwargs):
+        await original(self, **kwargs)
+        closing.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(FakeEngineSessionHandle, "close", slow_close)
+    task = asyncio.create_task(service.generate("demo", "name", CallPurpose.ASSISTANT_SESSION, session_id="real"))
+    await asyncio.wait_for(closing.wait(), 3)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with db_factory() as db:
+        [row] = await db.scalars(select(ApiCall))
+        assert row.session_id == "real"
+        assert row.input_tokens == 1000
 
 
 async def test_no_available_target(db_factory):
@@ -144,13 +179,16 @@ async def test_rejected_acp_probe_falls_back_without_relaxing_permissions(db_fac
             display_name="Claude", engine_kind="claude_code", model="sonnet", models=["sonnet", "claude-haiku-5-5"]
         )
         await db.commit()
-    blocked = FakeEngineDriver(engine_kind="acp", fail_next_send=RuntimeError("cannot enforce permissions"))
+
+    async def reject_probe(handle):
+        blocked.fail_next_send = RuntimeError("cannot enforce permissions")
+
+    blocked = FakeEngineDriver(engine_kind="acp", before_start=reject_probe)
     claude = FakeEngineDriver(default_reply="fallback")
     service = aux.AuxiliaryTextService(
         session_factory=db_factory, drivers=DriverRegistry({"acp": blocked, "claude_code": claude})
     )
     assert await service.generate("demo", "title", CallPurpose.ASSISTANT_SESSION) == "fallback"
-    [probe] = blocked.opened_specs
-    assert probe.model == "mini-1"
-    assert probe.permission_mode == "approval-required"
+    assert [probe.model for probe in blocked.opened_specs] == ["mini-1", "large"]
+    assert all(probe.permission_mode == "approval-required" for probe in blocked.opened_specs)
     assert claude.opened_specs[0].model == "claude-haiku-5-5"

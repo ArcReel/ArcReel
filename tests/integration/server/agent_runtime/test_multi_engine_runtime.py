@@ -698,8 +698,8 @@ async def test_queued_run_blocks_reconfiguration_between_results(queued_run) -> 
         await service.update_session_config("demo", sid, reasoning_effort_provided=True, reasoning_effort="high")
 
 
-@pytest.mark.parametrize("rename", [False, True])
-async def test_first_turn_title_and_episode_survive_reload(tmp_path, monkeypatch, rename):
+@pytest.mark.parametrize(("rename", "detach"), [(False, False), (True, False), (False, True)])
+async def test_first_turn_title_and_episode_survive_reload(tmp_path, monkeypatch, rename, detach):
     from server.services.auxiliary_text import AuxiliaryTextService
 
     waiting = asyncio.Event()
@@ -732,8 +732,19 @@ async def test_first_turn_title_and_episode_survive_reload(tmp_path, monkeypatch
             assert meta.title == "写一段雨夜追逐戏"
             if rename:
                 await store.update_title(sid, "我的标题")
-            release.set()
-            await asyncio.gather(*tasks)
+            await _wait_idle(service, sid)
+            async with service.session_manager.stream_messages(sid) as stream:
+                if detach:
+                    await service.session_manager.close_session(sid)
+                release.set()
+                await asyncio.gather(*tasks)
+                if not rename:
+                    async for item in stream:
+                        if isinstance(item, LiveMessage) and item.message.get("type") == "session_title":
+                            assert item.message["title"] == "雨夜追逐"
+                            break
+                    else:
+                        pytest.fail("Missing title event")
             assert (await store.get(sid)).title == ("我的标题" if rename else "雨夜追逐")
             assert (await store.list("demo"))[0].episode_id == 2
             assert [event["title"] for event in updates if "title" in event] == ([] if rename else ["雨夜追逐"])

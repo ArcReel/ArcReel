@@ -357,6 +357,20 @@ class TestBrokenCustomEndpointResilience:
         assert any("ce-999999" in rec.message for rec in caplog.records)
 
 
+async def test_auxiliary_custom_model_with_internal_space(make_client, session_factory_and_engine):
+    factory, _ = session_factory_and_engine
+    await _seed_custom_models(
+        factory, [{"model_id": "local model", "display_name": "Local", "endpoint": "openai-chat", "is_enabled": True}]
+    )
+    with make_client([]) as client:
+        url = "/api/v1/system/config"
+        options = client.get(url).json()["options"]["auxiliary_text_models"]
+        value = next(t["value"] for t in options if t["model_id"] == "local model")
+        for save in (client.patch, client.put):
+            assert save(url, json={"text_generation_model": value}).status_code == 200
+            assert client.get(url).json()["settings"]["text_generation_model"] == value
+
+
 def test_auxiliary_text_config_round_trip(make_client):
     with make_client(["anthropic"]) as client:
         url = "/api/v1/system/config"

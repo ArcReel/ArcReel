@@ -151,6 +151,19 @@ it("links repeated passages by code point span and never retargets a deleted spa
   expect(rows.map(p => p.shots)).toEqual([[], ["A"], ["D"], ["B", "D"]]);
 });
 
+it("undoes the first batch written to an empty manuscript", async () => {
+  const history: ScriptRevision[] = [{ number: 1, writing_base: 0, author: { kind: "creator" }, summary: "append",
+    changed_ids: ["E1S01"], anchors: [], moved_ids: [], created_at: "2026-01-01T00:00:00Z" }];
+  vi.spyOn(episodesApi, "getScriptHistory").mockResolvedValue({ ...snapshot(1, "开场"), history });
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue(receipt);
+  open();
+  fireEvent.click(screen.getByRole("button", { name: /修订历史/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "撤销第 1 版的改动" }));
+  expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    expected_revision: 1, operations: [{ op: "undo", revision: 1 }],
+  }));
+});
+
 it("shows both revisions and requires review against the latest before restoring an older script", async () => {
   const history: ScriptRevision[] = [2, 3].map(number => ({ number, author: { kind: "creator" }, summary: "update",
     changed_ids: ["E1S01"], anchors: [], moved_ids: [], created_at: "2026-01-01T00:00:00Z" }));
@@ -173,6 +186,7 @@ it("shows both revisions and requires review against the latest before restoring
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#3/ })));
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#2/ })));
   expect(episodesApi.getScriptHistory).toHaveBeenCalledTimes(2);
+  expect(drawer.queryByRole("button", { name: /撤销第 2 版/ })).toBeNull();
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: "恢复第 2 版" })));
   expect(submit).not.toHaveBeenCalled();
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: "用第 2 版替换整稿" })));
@@ -200,16 +214,21 @@ it("uses the active project conversation for continuation and asks before replac
   expect(agent.createNewSession).not.toHaveBeenCalled();
 });
 
-it("hands the idea draft to the same Agent for episode one source and script", () => {
+it.each([null, 1])("continues the visible idea draft in its session (episode %s)", async episode_id => {
   useProjectsStore.setState({ currentProjectData: {
     title: "信箱", from_idea: true, content_mode: "drama", style: "", characters: {},
     episodes: [{ episode: 1, title: "开篇", script_file: "", script_status: "none" }],
   } });
-  useAssistantStore.setState({ currentSessionId: "idea", sessions: [{ id: "idea", episode_id: 1, status: "idle", project_name: "demo", title: "", created_at: "", updated_at: "" }], turns: [
+  useAssistantStore.setState({ currentSessionId: "idea", sessions: [{ id: "idea", episode_id, status: "idle", project_name: "demo", title: "", created_at: "", updated_at: "" }], turns: [
     { type: "assistant", content: [{ type: "text", text: "她收到一封信。" }] },
   ] });
+  useAssistantStore.setState({ sessionStatus: "running" });
   open(true);
-  fireEvent.click(screen.getByRole("button", { name: "生成脚本" }));
+  const start = screen.getByRole("button", { name: "生成脚本" });
+  expect(start).toBeDisabled();
+  act(() => useAssistantStore.setState({ sessionStatus: "idle" }));
+  await act(async () => fireEvent.click(start));
+  expect(agent.createNewSession).not.toHaveBeenCalled();
   expect(context.openSession).toHaveBeenCalledWith("idea");
   expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("整理第 1 集原文"), undefined, undefined, 1);
 });
