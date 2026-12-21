@@ -26,6 +26,7 @@ import type {
 } from "@/types";
 import type {
   AgentMemoryOverview,
+  MemoryFact, MemoryInput, MemoryOverview,
   AgentMemoryScope,
   AgentMemorySearchResponse,
 } from "@/types/agent/agent-memory";
@@ -91,6 +92,30 @@ function isActiveAgentSession(value: unknown): value is ActiveAgentSession {
 }
 
 export const agentApi = {
+  async getMemoryFacts(scope: AgentMemoryScope, options: { signal?: AbortSignal; q?: string } = {}): Promise<MemoryOverview> {
+    const query = options.q ? `?q=${encodeURIComponent(options.q)}` : "";
+    return apiTransport.request(`${agentMemoryBase(scope)}/facts${query}`, { signal: options.signal });
+  },
+
+  async setMemoryEnabled(scope: AgentMemoryScope, enabled: boolean): Promise<MemoryOverview> {
+    return apiTransport.request(`${agentMemoryBase(scope)}/settings`, {
+      method: "PUT", body: JSON.stringify({ enabled }),
+    });
+  },
+
+  async saveMemoryFact(scope: AgentMemoryScope, input: MemoryInput, id?: string): Promise<MemoryFact> {
+    const path = `${agentMemoryBase(scope)}/facts${id ? "/" + encodeURIComponent(id) : ""}`;
+    return apiTransport.request(path, { method: id ? "PUT" : "POST", body: JSON.stringify(input) });
+  },
+
+  async deleteMemoryFact(scope: AgentMemoryScope, id: string): Promise<{ archived: string }> {
+    return apiTransport.request(`${agentMemoryBase(scope)}/facts/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  async revertMemoryFact(scope: AgentMemoryScope, id: string, action: "restore" | "undo"): Promise<MemoryFact> {
+    return apiTransport.request(`${agentMemoryBase(scope)}/facts/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+  },
+
   async getAgentMemory(
     scope: AgentMemoryScope,
     options: { signal?: AbortSignal } = {}
@@ -107,33 +132,6 @@ export const agentApi = {
     const response = await fetch(`${API_BASE}${url}`, withAuth({ signal: options.signal }));
     await throwIfNotOk(response, i18n.t("errors:memory_file_load_failed"));
     return response.text();
-  },
-
-  async saveAgentMemoryFile(
-    scope: AgentMemoryScope,
-    filename: string,
-    content: string
-  ): Promise<{ name: string }> {
-    const url = `${agentMemoryBase(scope)}/files/${encodeURIComponent(filename)}`;
-    const response = await fetch(
-      `${API_BASE}${url}`,
-      withAuth({
-        method: "PUT",
-        headers: { "Content-Type": "text/plain" },
-        body: content,
-      })
-    );
-    await throwIfNotOk(response, i18n.t("errors:memory_file_save_failed"));
-    return response.json() as Promise<{ name: string }>;
-  },
-
-  async deleteAgentMemoryFile(
-    scope: AgentMemoryScope,
-    filename: string
-  ): Promise<{ name: string }> {
-    return apiTransport.request(`${agentMemoryBase(scope)}/files/${encodeURIComponent(filename)}`, {
-      method: "DELETE",
-    });
   },
 
   async clearAgentMemory(scope: AgentMemoryScope): Promise<{ cleared: boolean }> {

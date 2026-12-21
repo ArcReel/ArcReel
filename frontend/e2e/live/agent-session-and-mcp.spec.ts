@@ -69,19 +69,20 @@ test("agent session runs real loopback Session MCP tool call, supports SSE Last-
   const sent = await post<{ session_id: string }>(request, `${API}/projects/${projectName}/assistant/sessions/send`, {
     content: `MCP_WRITE_MEMORY:${filename}|${memoryBody}`,
     agent_id: connection.id,
+    permission_mode: "approval-required",
   });
   expect(sent.session_id).toBeTruthy();
 
-  // Approve only this replacement, using the pending request from the real session stream.
+  // Approve only this edit, using the pending request from the real session stream.
   const sessionPath = `${API}/projects/${projectName}/assistant/sessions/${sent.session_id}`;
   const sseUrl = `${baseURL}${sessionPath}/entries/stream`;
   const isApproval = (message: EventSourceMessage) => message.event === "approval";
   const pending = await readSsePrefix(sseUrl, { Accept: "text/event-stream" }, isApproval);
   const { approval } = JSON.parse(pending.find(isApproval)!.data) as { approval: { approval_id: string } };
   expect(approval).toMatchObject({
-    category: "destructive",
-    tool_name: "mcp__arcreel__write_project_memory",
-    tool_input: { filename, mode: "replace" },
+    category: "edit",
+    tool_name: "mcp__arcreel__memory_save",
+    tool_input: { text: memoryBody, kind: "fact", scope: "project" },
   });
   await post(request, `${sessionPath}/approvals/${approval.approval_id}/respond`, { decision: "allow_once" });
 
@@ -102,7 +103,7 @@ test("agent session runs real loopback Session MCP tool call, supports SSE Last-
   };
   expect(entriesPayload.entries.length).toBeGreaterThanOrEqual(3);
   const serializedEntries = JSON.stringify(entriesPayload.entries);
-  expect(serializedEntries).toContain("mcp__arcreel__write_project_memory");
+  expect(serializedEntries).toContain("mcp__arcreel__memory_save");
   expect(serializedEntries).toContain(`Saved project memory ${filename} via session MCP.`);
 
   // 3. Verify real SSE replay recovery with Last-Event-ID returns the complete ordered suffix after replayFromSeq.
@@ -122,8 +123,7 @@ test("agent session runs real loopback Session MCP tool call, supports SSE Last-
   // 4. Verify the memory written via Session MCP renders in Project Settings → Memory after reload.
   await page.goto(`/app/studio/${projectName}/settings?tab=memory`);
   await page.reload();
-  await page.getByRole("link", { name: new RegExp(filename) }).filter({ visible: true }).first().click();
-  await expect(page.getByRole("textbox", { name: filename })).toHaveValue(memoryBody);
+  await expect(page.getByRole("article")).toContainText(memoryBody);
 });
 
 test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes project memory, and persists across reload", async ({
@@ -171,7 +171,7 @@ test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes pro
   await createdDialog.getByRole("button", { name: "完成" }).click();
   await expect(createdDialog).toBeHidden();
 
-  // 3. Call real POST /mcp initialize → tools/list → tools/call(write_project_memory).
+  // 3. Call real POST /mcp initialize → tools/list → tools/call(memory_save).
   const mcpHeaders: Record<string, string> = {
     Accept: "application/json, text/event-stream",
     Authorization: `Bearer ${apiKey}`,
@@ -200,7 +200,7 @@ test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes pro
     data: { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
   });
   await expect(listResp).toBeOK();
-  expect(await listResp.text()).toContain("write_project_memory");
+  expect(await listResp.text()).toContain("memory_save");
 
   const filename = "remote-mcp-note.md";
   const content = "# Remote MCP\nVerified via real /mcp JSON-RPC call.";
@@ -211,12 +211,13 @@ test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes pro
       id: 3,
       method: "tools/call",
       params: {
-        name: "write_project_memory",
+        name: "memory_save",
         arguments: {
           project: projectName,
-          filename,
-          content,
-          mode: "replace",
+          text: content,
+          why: filename,
+          kind: "fact",
+          scope: "project",
         },
       },
     },
@@ -229,8 +230,7 @@ test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes pro
   // 4. Verify the written memory appears in the project memory UI after a full page reload.
   await page.goto(`/app/studio/${projectName}/settings?tab=memory`);
   await page.reload();
-  await page.getByRole("link", { name: new RegExp(filename) }).filter({ visible: true }).first().click();
-  await expect(page.getByRole("textbox", { name: filename })).toHaveValue(content);
+  await expect(page.getByRole("article")).toContainText(content);
 });
 
 test("Agent composer keeps explicit episode references out of titles and preserves sidebar width", async ({ page, request }) => {

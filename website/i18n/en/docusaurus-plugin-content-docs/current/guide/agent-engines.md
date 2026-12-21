@@ -6,7 +6,7 @@ sidebar_position: 9
 
 # Harnesses, MCP, and Memory {#agent-engines}
 
-ArcReel 1.0.0 decouples the embedded ArcReel Agent runtime from the creative capability layer, allowing you to choose across multiple Harnesses while sharing one loopback MCP toolset, a unified third-party MCP server registry, cross-Harness skills, and dual-scope LLM Wiki memory.
+ArcReel 1.0.0 decouples the embedded ArcReel Agent runtime from the creative capability layer, allowing you to choose across multiple Harnesses while sharing one loopback MCP toolset, a unified third-party MCP server registry, cross-Harness skills, and global and project memory.
 
 ## 1. Harnesses and Four-Protocol Routing {#engines-and-routing}
 
@@ -110,11 +110,12 @@ If you have saved permission rules, review them after upgrading. Use `estimate_g
 - **Read-only local CLI discovery and import**: scans existing Claude Code, Codex, and Antigravity MCP configs on the host for one-click import without ever writing back to external CLI config files. Import automatically strips hardcoded secrets matching built-in sensitive key/header name and value-prefix rules, but custom auth headers outside those patterns may remain in plain fields—review imported environment variables and headers after import and move any sensitive values into encrypted secret fields.
 - **Isolation boundaries**: process-environment filtering ensures third-party MCP subprocesses do not receive `ARCREEL_API_TOKEN` or media provider secrets via environment variables. However, credentials of enabled third-party MCP servers are visible to that session's CLI/MCP runtime environment, and `stdio` subprocesses run as the same OS user as ArcReel with the same file-read permissions (including credential files on disk); see [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox) and the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md). Child sessions inherit the parent permission ceiling and cannot delegate again.
 
-## 4. Dual-Scope LLM Wiki Memory {#llm-wiki-memory}
+## 4. Global and project memory {#llm-wiki-memory}
 
-ArcReel provides both project memory (`<project>/.arcreel/memory/`) and user memory (`<data_root>/users/<user_id>/memory/`) using a pure Markdown LLM Wiki model shared across all embedded Harnesses and external `/mcp`, with zero extra LLM/Embedding API key or external vector database requirements:
+Try saying “Remember to use hard cuts between scenes in this film.” The Agent maintains lasting preferences and stable creative rules for the current project by default. Tell it explicitly when a preference applies across projects. Review production rules in **Project settings → Project memory** and shared preferences in **Settings → Agent → Memory**.
 
-- **Directory structure**: each scope maintains `index.md` (compatible with legacy `MEMORY.md` L0 summary indexes), an append-only `log.md`, and topic pages with lightweight frontmatter and `[[wiki-links]]`.
-- **10 dual-scope MCP tools**: five project-scope and five user-scope tools (`list`, `search`, `read`, `write`, `delete`), maintained autonomously by the authenticated agent following the Ingest / Query / Lint conventions in shared `AGENTS.md`.
-- **Portable search across SQLite and PostgreSQL**: search indexing uses the portable `agent_memory_search_docs` table, incrementally refreshes after UI edits, tool writes, manual disk edits, or trash restores, and can be rebuilt from Markdown at any time.
-- **Project trash semantics**: deleting a project memory entry moves it to the project trash (restorable for 30 days). Project memory is excluded from project ZIP archive exports.
+Both switches default to on. Turning off either switch keeps saved notes but removes the startup digest and memory tools for that project. The global switch applies to all projects. Previously sent context stays in existing conversations. Start a new conversation for a clean context.
+
+In either list, search the text or reason, filter by kind and check the source and update time. You can add or edit entries manually. **Undo edit** restores the previous version. Undo an archive immediately or restore entries later from **Archived**. Legacy Markdown files are read-only. After the initial import, maintain entries in the memory list.
+
+With memory on, the Agent checks existing notes with `memory_search`, adds or revises entries by ID with `memory_save` and archives duplicate or outdated entries by ID with `memory_forget`. Delegated sessions can only search. The startup digest fits whole entries into a 1,800-character body. All remaining entries are searchable. External `/mcp` calls require a project even for global notes. Discovery checks the global switch and calls also check the target project.
