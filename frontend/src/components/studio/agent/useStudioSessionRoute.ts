@@ -3,7 +3,7 @@ import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { StudioLocation } from "../studio-location";
 
-/** 地址里的新会话草稿哨兵；ScriptEditor 等入口用它打开空白会话并预填输入框。 */
+/** 地址里的新会话草稿哨兵。 */
 export const NEW_SESSION = "new";
 
 /**

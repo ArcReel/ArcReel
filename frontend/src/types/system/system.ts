@@ -1,29 +1,6 @@
 export const ALL_REASONING_EFFORTS = ["off", "low", "medium", "high", "xhigh", "max"] as const;
 export type ReasoningEffort = (typeof ALL_REASONING_EFFORTS)[number];
 
-export interface TextModelCapabilitiesResponse {
-  provider_id: string;
-  model_id: string;
-  endpoint: string;
-  expressible_efforts: ReasoningEffort[];
-  reasoning_efforts_known: boolean;
-  allowed_reasoning_efforts: ReasoningEffort[];
-}
-
-export interface TextModelTestRequest {
-  backend: string;
-  reasoning_effort?: string | null;
-}
-
-export interface TextModelTestResponse {
-  success: boolean;
-  message: string;
-  endpoint?: string | null;
-  reasoning_effort?: string | null;
-  latency_ms?: number | null;
-  error_detail?: string | null;
-}
-
 export interface SystemConfigSettings {
   default_video_backend: string;
   default_video_backend_i2v?: string;
@@ -31,14 +8,9 @@ export interface SystemConfigSettings {
   default_image_backend: string;
   default_image_backend_t2i?: string;
   default_image_backend_i2i?: string;
-  default_text_backend: string;
   default_audio_backend?: string;
   narration_voice?: string;
   narration_speed?: number | null;
-  text_backend_simple: string;
-  text_backend_complex: string;
-  text_reasoning_effort_simple?: string;
-  text_reasoning_effort_complex?: string;
   video_generate_audio: boolean;
   video_poll_timeout_seconds: number;
   agent_configured?: boolean;
@@ -77,10 +49,10 @@ export interface GetSystemConfigResponse {
 
 export type GenerationTypeBucket = "t2i" | "i2i" | "i2v" | "r2v";
 
-export type AutoBackendsResponse = Record<GenerationTypeBucket | "text", string | null> & { audio?: string | null };
+export type AutoBackendsResponse = Record<GenerationTypeBucket, string | null> & { audio?: string | null };
 
 export interface RecommendationChange {
-  media_type: "text" | "image" | "video" | "audio";
+  media_type: "image" | "video" | "audio";
   provider_id: string;
   recommended: string;
   current: string | null;
@@ -149,14 +121,9 @@ export interface SystemConfigPatch {
   default_image_backend?: string;
   default_image_backend_t2i?: string;
   default_image_backend_i2i?: string;
-  default_text_backend?: string;
   default_audio_backend?: string;
   narration_voice?: string;
   narration_speed?: number | null;
-  text_backend_simple?: string;
-  text_backend_complex?: string;
-  text_reasoning_effort_simple?: string;
-  text_reasoning_effort_complex?: string;
   video_generate_audio?: boolean;
   video_poll_timeout_seconds?: number;
   market_github_proxy_prefix?: string;

@@ -18,8 +18,8 @@ from lib.backends.text_backends.grok import GrokTextBackend
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from tests.fakes import bounded_poll_clock
 from tests.unit.lib.backends.text_backends.response_schema_support import (
+    ExampleResponse,
     class_docstring_texts,
-    response_schema_params,
 )
 
 
@@ -188,8 +188,8 @@ async def test_native_format_and_prompt_fallback(replay, reject):
     assert result.request_tokens() == ([] if reject else [_TOKENS])
 
 
-@pytest.mark.parametrize("model", response_schema_params())
-async def test_pydantic_schema_omits_docstrings(replay, model):
+async def test_pydantic_schema_omits_docstrings(replay):
+    model = ExampleResponse
     backend, stub = replay([_frame("partial", finish="REASON_MAX_LEN")])
     with pytest.raises(TextOutputTruncatedError):
         await backend.generate(TextGenerationRequest(prompt="hi", response_schema=model))

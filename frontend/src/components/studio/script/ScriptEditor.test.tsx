@@ -5,10 +5,11 @@ import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
 import { ScriptEditCommandError } from "@/api/errors";
 import type { EpisodeScriptSnapshot, ScriptRevision } from "@/api/types";
+import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import { seedTasks } from "@/test/task-state";
-import { makeNarrationSegment, makeTask } from "@/test/factories";
-import { StudioContext, type StudioContextValue } from "../studio-context";
+import { makeNarrationSegment } from "@/test/factories";
+import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
+import { StudioAgentContext, StudioContext, type StudioContextValue } from "../studio-context";
 import { type EpisodeScriptRead, shotFacts } from "../shots/episode-shots";
 import { ScriptContext, useScriptManuscript } from "./useScriptManuscript";
 import { ScriptEditor } from "./ScriptEditor";
@@ -17,7 +18,7 @@ import { extensionTier } from "./DialogueOverflowBanner";
 import { linkParagraphs, references } from "./manuscript";
 
 const file = "episode_1.json";
-const context = { location: { project: "demo", stage: "script", episode: 1 }, openFocus: vi.fn() } as unknown as StudioContextValue;
+const context = { openSession: vi.fn(), location: { project: "demo", stage: "script", episode: 1 }, openFocus: vi.fn() } as unknown as StudioContextValue;
 const receipt = { success: true, revision: 4, before_revision: 3, affected_ids: ["E1S01"], script: file, episode: 1, problems: [] };
 function snapshot(revision: number, novel_text: string): EpisodeScriptSnapshot {
   return { revision, script: { episode: 1, title: "开篇", content_mode: "narration", novel: { title: "雨", chapter: "一" },
@@ -32,9 +33,9 @@ function Stage({ read }: { read: EpisodeScriptRead }) {
 function open(empty = false) {
   const shots = empty ? [] : ["E1S01", "E1S02"].map(segment_id =>
     shotFacts({ ...makeNarrationSegment({ segment_id }) }, "segments"));
-  render(<StudioContext.Provider value={context}>
+  render(<StudioContext.Provider value={context}><StudioAgentContext.Provider value={agent}>
     <Stage read={{ kind: "segments", status: "ready", file, revision: 3, shots }} />
-  </StudioContext.Provider>);
+  </StudioAgentContext.Provider></StudioContext.Provider>);
 }
 
 beforeEach(() => {
@@ -46,8 +47,8 @@ beforeEach(() => {
   vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   vi.spyOn(API, "getSystemConfig").mockResolvedValue({
     settings: {
-      default_video_backend: "", default_image_backend: "", default_text_backend: "",
-      text_backend_simple: "", text_backend_complex: "", video_generate_audio: false,
+      default_video_backend: "", default_image_backend: "",
+      video_generate_audio: false,
       video_poll_timeout_seconds: 3600,
     },
     options: { image_backends: [], video_backends: [], text_backends: [] },
@@ -55,9 +56,12 @@ beforeEach(() => {
   vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({});
 });
 
+const agent = { sendMessage: vi.fn().mockResolvedValue(true), createNewSession: vi.fn() } as unknown as AssistantSessionApi;
+
 afterEach(() => {
+  vi.clearAllMocks();
+  useAssistantStore.setState(useAssistantStore.getInitialState(), true);
   vi.restoreAllMocks();
-  seedTasks([]);
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
 });
 
@@ -175,17 +179,39 @@ it("shows both revisions and requires review against the latest before restoring
   expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({ expected_revision: 3, operations: [{ op: "restore", revision: 2 }] }));
 });
 
-it("stops the running writer, then offers to resume while keeping completed shots", async () => {
-  const task = makeTask({ task_type: "text_script_writing", media_type: "text", resource_id: "episode-1",
-    project_name: "demo", status: "running" });
-  seedTasks([task]);
-  const stop = vi.spyOn(episodesApi, "stopScriptWriting").mockResolvedValue(undefined);
+it("opens the Agent session and sends the episode request without submitting a generation task", async () => {
+  open(true);
+  fireEvent.click(await screen.findByRole("button", { name: "生成脚本" }));
+  expect(context.openSession).toHaveBeenCalledWith("new");
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("第 1 集原文"), undefined);
+});
+
+it("uses the active project conversation for continuation and asks before replacing shots", async () => {
+  useAssistantStore.setState({ currentSessionId: "current" });
+  const user = userEvent.setup();
   open();
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "停止写稿" })));
-  expect(stop).toHaveBeenCalledWith("demo", task.task_id);
-  act(() => seedTasks([{ ...task, status: "cancelled", updated_at: "2026-04-21T00:00:00Z" }]));
-  expect(screen.getByRole("button", { name: /继续写稿/ })).toBeEnabled();
-  expect(screen.getByRole("article", { name: "E1S02" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "更多操作" }));
+  await user.click(await screen.findByRole("menuitem", { name: "继续写稿" }));
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("保留已写好的镜头"), undefined);
+  await user.click(screen.getByRole("button", { name: "更多操作" }));
+  await user.click(await screen.findByRole("menuitem", { name: /重做整集脚本/ }));
+  expect(agent.sendMessage).toHaveBeenLastCalledWith(expect.stringContaining("等我确认后再替换"), undefined);
+  expect(context.openSession).toHaveBeenCalledWith("current");
+  expect(agent.createNewSession).not.toHaveBeenCalled();
+});
+
+it("hands the idea draft to the same Agent for episode one source and script", () => {
+  useProjectsStore.setState({ currentProjectData: {
+    title: "信箱", from_idea: true, content_mode: "drama", style: "", characters: {},
+    episodes: [{ episode: 1, title: "开篇", script_file: "", script_status: "none" }],
+  } });
+  useAssistantStore.setState({ currentSessionId: "idea", turns: [
+    { type: "assistant", content: [{ type: "text", text: "她收到一封信。" }] },
+  ] });
+  open(true);
+  fireEvent.click(screen.getByRole("button", { name: "生成脚本" }));
+  expect(context.openSession).toHaveBeenCalledWith("idea");
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("整理第 1 集原文"), undefined);
 });
 
 it("pages old revisions separately from large shot changes", async () => {

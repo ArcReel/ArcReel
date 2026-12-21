@@ -7,7 +7,6 @@ import { useLocation } from "wouter";
 import { ListChecks, LocateFixed, X } from "lucide-react";
 import { cn } from "cn";
 import { TaskElapsedReadout } from "@/components/shared/task-status/TaskElapsedReadout";
-import { TextTaskPhaseLabel } from "@/components/shared/task-status/TextTaskProgress";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { CancelConfirmDialog } from "@/components/studio/shared/CancelConfirmDialog";
@@ -72,7 +71,6 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
   // The refresh owner combines listTasks with the complete active snapshot. A busy queue can outlive the recent page.
   const rows = useTasksStore((s) => s.rowsById);
   const recent = useTasksStore((s) => s.recentTaskIds);
-  const progress = useTasksStore((s) => s.progressById);
   const active = useTasksStore((s) => s.activeTaskIds);
   const refresh = useTasksStore((s) => s.refreshTasks);
   const connected = useTasksStore((s) => s.connected);
@@ -124,7 +122,6 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
                 const prompt = spec && typeof spec === "object" && "prompt" in spec && typeof spec.prompt === "string" ? spec.prompt : null;
                 const episode = task.scope_kind === "global" ? null : task.episode ?? episodeNumberFromTaskResource(task.resource_id) ?? episodeNumberFromScriptFile(task.script_file);
                 const target = task.scope_kind === "global" ? null : buildTaskTarget(task, data) ?? (episode ? { kind: "episode", episode_id: episode } as const : null);
-                const phase = progress.get(task.task_id) ?? task.progress;
                 const name = "project" in scope ? data?.title : scope.labels?.get(task.project_name);
                 return (
                   <div key={task.task_id} data-task={task.task_id} className="flex items-center gap-3 rounded-xl p-2 hover:bg-(--sg-hover)">
@@ -133,8 +130,6 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
                       <p className="truncate text-xs text-muted-foreground">
                         {task.scope_kind === "global" ? t("mat_global") : name || task.project_name}{episode && ` · ${t("studio_episode_number", { episode })}`}{task.source === "agent" && " · Agent"}
                       </p>
-                      {status === "running" && phase && <TextTaskPhaseLabel progress={phase}
-                        fallback={t("tool_task_status_in_progress")} className="text-xs text-muted-foreground" />}
                       {status === "running" && <progress className="sg-progress mt-1 block h-1 w-full" aria-label={prompt || task.resource_id} />}
                       {status === "failed" && <p className="text-xs wrap-anywhere text-destructive">
                         {providerReasonOf(task) || task.error_message || task.error_detail || t("usage_status_failed")}

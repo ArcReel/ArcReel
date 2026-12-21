@@ -52,7 +52,6 @@ export interface ProjectSettingsContext {
   options: {
     videoBackends: string[];
     imageBackends: string[];
-    textBackends: string[];
     audioBackends: string[];
     providerNames?: Record<string, string>;
     modelNames?: Record<string, string>;
@@ -82,18 +81,12 @@ export async function loadProjectSettingsContext(signal: AbortSignal): Promise<P
       image: settings?.default_image_backend ?? "",
       imageT2I: settings?.default_image_backend_t2i ?? "",
       imageI2I: settings?.default_image_backend_i2i ?? "",
-      textDefault: settings?.default_text_backend ?? "",
-      textSimple: settings?.text_backend_simple ?? "",
-      textComplex: settings?.text_backend_complex ?? "",
-      textReasoningSimple: settings?.text_reasoning_effort_simple ?? "",
-      textReasoningComplex: settings?.text_reasoning_effort_complex ?? "",
       auto,
     },
     globalGenerateAudio: settings?.video_generate_audio ?? true,
     options: {
       videoBackends: configRes.options?.video_backends ?? [],
       imageBackends: configRes.options?.image_backends ?? [],
-      textBackends: configRes.options?.text_backends ?? [],
       audioBackends: configRes.options?.audio_backends ?? [],
       providerNames: configRes.options?.provider_names,
       modelNames: configRes.options?.model_names,
@@ -414,7 +407,6 @@ export function useProjectSettingsEditor({
             options={{
               videoBackends: context.options.videoBackends,
               imageBackends: context.options.imageBackends,
-              textBackends: context.options.textBackends,
               providerNames,
               modelNames,
             }}

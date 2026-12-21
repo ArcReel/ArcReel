@@ -1,17 +1,9 @@
 """原文导入和按需生成故事设定。"""
 
 import logging
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import ValidationError
-
-from lib.backends.http_status_errors import TextWaitTimeout
-from lib.backends.text_backends.base import TextOutputTruncatedError
-from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
-from lib.catalog.errors import ModelNotInCatalogError
-from lib.config.resolver import NoAvailableProviderError
 from lib.episode.episode_paths import episode_source_relpath
 from lib.episode.episode_source_commands import (
     EpisodeSourceError,
@@ -26,13 +18,8 @@ from lib.episode.episode_sources import (
 )
 from lib.episode.source_kinds import SourceKind
 from lib.episode.source_trash import trash_source_file
-from lib.generation.task_failure import failure_message_key
-from lib.i18n import render_message
-from lib.i18n.display_names import DisplayNames
 from lib.project.project_manager import ProjectManager
-from lib.project.project_store import EmptySourceError, OverviewInputsChangedError
 from lib.script.source_loader import OnConflict, SourceLoader
-from server.services.runtime import no_available_provider_problem, truncation_problem
 
 logger = logging.getLogger(__name__)
 
@@ -120,34 +107,3 @@ def import_source(
             "used_encoding": result.used_encoding,
             "chapter_count": result.chapter_count,
         }
-
-
-async def generate_initial_overview(
-    manager: ProjectManager, name: str, translate: Callable[..., str], names: DisplayNames
-) -> dict[str, Any]:
-    """按需生成故事设定，失败时只返回本地化提示。"""
-    params: dict[str, Any] = {}
-    try:
-        return await manager.generate_overview_receipt(name)
-    except EmptySourceError:
-        key = "overview_source_required"
-    except OverviewInputsChangedError:
-        key = "overview_inputs_changed"
-    except (TextWaitTimeout, UnsupportedReasoningEffortError) as exc:
-        key, params = exc.code, exc.params
-    except ModelNotInCatalogError as exc:
-        key, params = failure_message_key(exc.code, exc.params), exc.params
-    except NoAvailableProviderError as exc:
-        key = no_available_provider_problem(exc).code
-    except TextOutputTruncatedError as exc:
-        problem = truncation_problem(exc)
-        key, params = problem.code, problem.params or {}
-    except ValidationError:
-        logger.exception("故事设定响应解析失败")
-        key = "overview_ai_response_invalid"
-    except Exception:
-        logger.exception("生成故事设定失败")
-        key = "overview_generation_failed"
-
-    message = render_message(key, params, translate, names)
-    return {"overview": None, "overview_error": message}

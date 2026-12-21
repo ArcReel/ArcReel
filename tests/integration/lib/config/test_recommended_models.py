@@ -169,11 +169,11 @@ class TestSeedProviderRecommendations:
 
         settings = await _settings(session_factory)
         assert settings["default_image_backend"] == "openai/gpt-image-2"
-        assert settings["default_text_backend"] == f"ark/{_recommended('ark', 'text')}"
+        assert "default_text_backend" not in settings
         assert settings["default_video_backend"] == f"ark/{_recommended('ark', 'video')}"
         assert "default_audio_backend" not in settings
         assert await _seen(session_factory) == {
-            f"ark:{media}": _recommended("ark", media) for media in ("image", "text", "video")
+            f"ark:{media}": _recommended("ark", media) for media in ("image", "video")
         }
 
     async def test_a_second_provider_only_fills_what_is_still_empty(self, session_factory):

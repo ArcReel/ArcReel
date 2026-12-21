@@ -1,6 +1,5 @@
 """Grid prompt builder for grid-image-to-video feature.
 
-整段提示词由 ``storyboard/grid`` 模版渲染，本模块产出各格槽位值。
 参考图与分镜图同一口径：prompt 首行为 ``Reference_Images`` 类型声明，各格正文里的 ``@[登记名]``
 按最终参考图列表的序位换成「图N」（见 :mod:`lib.prompts.reference_image_numbering`）。
 """
@@ -8,8 +7,7 @@
 from collections.abc import Mapping, Sequence
 from math import gcd
 
-from lib.prompts.prompt_style import normalize_style_value
-from lib.prompts.prompt_templates.builtin import builtin_templates
+from lib.prompts.prompt_utils import IMAGE_EXCLUSIONS, media_style_lines
 from lib.prompts.reference_image_numbering import (
     ReferenceImageSlot,
     reference_images_declaration,
@@ -80,7 +78,7 @@ def build_grid_prompt(
             declared as 图N on the first line and addressed as such in the cell texts.
 
     Returns:
-        The prompt rendered from the ``storyboard/grid`` template.
+        The complete grid prompt.
     """
     total = rows * cols
     n_scenes = len(scenes)
@@ -89,36 +87,39 @@ def build_grid_prompt(
 
     effective_grid_ar = grid_aspect_ratio or aspect_ratio
     first = scenes[0]
-    transitions = [
-        {
-            **_cell_position(idx, cols),
-            "from_id": str(scenes[idx - 1].get(id_field, "")),
-            "to_id": str(scenes[idx].get(id_field, "")),
-            "action": _extract_action(scenes[idx - 1]),
-            "description": _extract_image_desc(scenes[idx], references),
-        }
-        for idx in range(1, n_scenes)
+    panel_aspect_ratio = _compute_panel_aspect(effective_grid_ar, rows, cols)
+    parts = []
+    if declaration := reference_images_declaration(references):
+        parts.append(f"Reference_Images: {declaration}")
+    parts.append(f"""你是一位专业的分镜画师。请严格按照 {rows}×{cols} 宫格布局生成一张包含恰好 {total} 个等大画格的联合图。
+
+【布局要求】
+- 恰好 {rows} 行 {cols} 列，共 {total} 个画格，阅读顺序：从左到右，从上到下
+- 整体图片比例：{effective_grid_ar}
+- 每个画格比例：{panel_aspect_ratio}，所有画格大小完全相同
+- 画格之间无边框、无间隙、无留白，紧密排列
+- 不得合并画格、不得遗漏画格、不得错位排列
+- 所有画格保持一致的角色外观、光线和色彩风格""")
+    chain = ["【帧链节奏】", "本宫格采用首尾帧链式结构：", "- 格0 是第一个场景的开场画面"]
+    if n_scenes > 1:
+        chain.append(f"- 格1~格{n_scenes - 1} 是相邻场景的过渡帧（前一场景的结束 = 后一场景的开始）")
+    chain.append("- 相邻格之间应体现画面的自然过渡和动作延续")
+    parts.append("\n".join(chain))
+    cells = [
+        "【各格内容】",
+        f"格0（row1 col1）— {first.get(id_field, '')}开场：",
+        f"  {_extract_image_desc(first, references)}",
     ]
-    placeholders = [_cell_position(idx, cols) for idx in range(n_scenes, total)]
-    return builtin_templates.render(
-        "storyboard/grid",
-        reference_images=reference_images_declaration(references) or None,
-        rows=rows,
-        cols=cols,
-        cell_count=total,
-        grid_aspect_ratio=effective_grid_ar,
-        panel_aspect_ratio=_compute_panel_aspect(effective_grid_ar, rows, cols),
-        last_chain_cell=n_scenes - 1,
-        opening={
-            "scene_id": str(first.get(id_field, "")),
-            "description": _extract_image_desc(first, references),
-        },
-        transitions=transitions,
-        placeholders=placeholders,
-        style=normalize_style_value(style),
-        style_description=normalize_style_value(style_description),
-    )
-
-
-def _cell_position(index: int, cols: int) -> dict[str, int]:
-    return {"index": index, "row": index // cols + 1, "col": index % cols + 1}
+    for index in range(1, total):
+        label = f"格{index}（row{index // cols + 1} col{index % cols + 1}）— "
+        if index >= n_scenes:
+            cells.append(label + "空占位：纯灰色背景，无任何内容")
+        else:
+            prev, current = scenes[index - 1], scenes[index]
+            cells.append(f"{label}{prev.get(id_field, '')}→{current.get(id_field, '')}过渡：")
+            cells.append(f"  {_extract_action(prev)}，过渡到 {_extract_image_desc(current, references)}")
+    parts.append("\n".join(cells))
+    if lines := media_style_lines(style, style_description):
+        parts.append("\n".join(lines))
+    parts.append(f"Avoid: {IMAGE_EXCLUSIONS}、边框、画格间隙或留白、合并 / 缺失 / 错位的画格、连续全景（非分格）")
+    return "\n\n".join(parts)

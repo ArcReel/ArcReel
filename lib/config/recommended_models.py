@@ -20,7 +20,6 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from arcreel_catalog_core import MEDIA_TYPES
 from lib.backends.audio_profiles import AudioProfile
 from lib.catalog import builtin_models
 from lib.config import pre_upgrade_recommendations
@@ -39,7 +38,6 @@ SEEN_KEY_PREFIX = "recommendation_seen:"
 FROZEN_SETTING_KEY = "default_models_frozen"
 
 GLOBAL_DEFAULT_KEYS: dict[str, str] = {
-    "text": "default_text_backend",
     "image": "default_image_backend",
     "video": "default_video_backend",
     "audio": "default_audio_backend",
@@ -79,7 +77,7 @@ async def _read_seen(repo: SystemSettingRepository) -> dict[tuple[str, str], str
 async def _recommendations(session: AsyncSession, provider_id: str) -> dict[str, str]:
     """供应商当前各媒体类型下可用的推荐模型：已下线、被用户停用或低于最低应用版本的不算。"""
     found: dict[str, str] = {}
-    for media_type in MEDIA_TYPES:
+    for media_type in GLOBAL_DEFAULT_KEYS:
         model = await builtin_models.recommended_builtin_model(session, provider_id, media_type)
         if model is not None:
             found[media_type] = model
@@ -202,7 +200,7 @@ async def freeze_effective_defaults(session: AsyncSession) -> None:
             await repo.upsert(key, ProviderModel(pick.provider_id, pick.model).pair_key)
             logger.info("固化默认模型：%s = %s/%s", key, pick.provider_id, pick.model)
     for provider_id in table.ready:
-        for media_type in MEDIA_TYPES:
+        for media_type in GLOBAL_DEFAULT_KEYS:
             model = table.model(provider_id, media_type)
             if model is not None and media_type not in unknown:
                 await repo.insert_if_absent(_seen_key(provider_id, media_type), model)

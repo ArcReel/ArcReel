@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { useAssistantStore } from "@/stores/assistant-store";
+import { TRANSCODED_IMAGE_MIME_TYPE, transcodeImageToJpeg } from "@/utils/media/image-transcode";
+import { useAuthoringRequest } from "../agent/useAuthoringRequest";
+import { useEffect, useRef, useState } from "react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useTranslation } from "react-i18next";
@@ -46,6 +49,41 @@ function CurrentStyle({ value: style }: { value: ProjectStyle }) {
   );
 }
 
+function ExtractStyle({ preview }: { preview: string }) {
+  const { t } = useTranslation("dashboard");
+  const author = useAuthoringRequest();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+
+  async function extract() {
+    const controller = new AbortController();
+    active.current = controller;
+    const session = useAssistantStore.getState().currentSessionId;
+    setError("");
+    setLoading(true);
+    try {
+      const response = await fetch(preview, { signal: controller.signal });
+      if (!response.ok) throw new Error();
+      const blob = await response.blob();
+      const image = await transcodeImageToJpeg(new File([blob], "style", { type: blob.type }));
+      if (controller.signal.aborted || session !== useAssistantStore.getState().currentSessionId) return;
+      if ("failure" in image) throw new Error();
+      author.send(t("style_request"), [{ id: "style", mimeType: TRANSCODED_IMAGE_MIME_TYPE, dataUrl: image.dataUrl }]);
+    } catch {
+      if (!controller.signal.aborted) setError(t("image_unreadable_hint", { name: t("style_reference_image") }));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return <div>
+    <Button variant="outline" disabled={loading || author.pending} onClick={() => void extract()}>{t("extract_style")}</Button>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
 export function ProjectStyleCard({ value: style, onChange }: { value: ProjectStyle; onChange: (next: ProjectStyle) => void }) {
   const { t } = useTranslation("dashboard");
   const [mode, setMode] = useState<"template" | "image">(style.kind === "image" ? "image" : "template");
@@ -71,6 +109,7 @@ export function ProjectStyleCard({ value: style, onChange }: { value: ProjectSty
           ]}
         />
         <StylePicker mode={mode} value={style} onChange={onChange} />
+        {mode === "image" && style.kind === "image" && !style.file && <ExtractStyle key={style.preview} preview={style.preview} />}
       </section>
     </div>
   );

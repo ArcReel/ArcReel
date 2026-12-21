@@ -6,9 +6,6 @@ import type {
   GetSystemConfigResponse,
   GetSystemVersionResponse,
   NarrationDefaultsResponse,
-  TextModelCapabilitiesResponse,
-  TextModelTestRequest,
-  TextModelTestResponse,
   TtsModelCapabilitiesResponse,
   ModelCandidatesResponse,
   OnboardingStatus,
@@ -85,26 +82,6 @@ export const systemApi = {
     options: { signal?: AbortSignal } = {},
   ): Promise<TtsModelCapabilitiesResponse> {
     return apiTransport.request(`/system/tts-model-capabilities?backend=${encodeURIComponent(backend)}`, {
-      signal: options.signal,
-    });
-  },
-
-  async getTextModelCapabilities(
-    backend: string,
-    options: { signal?: AbortSignal } = {},
-  ): Promise<TextModelCapabilitiesResponse> {
-    return apiTransport.request(`/system/text-model-capabilities?backend=${encodeURIComponent(backend)}`, {
-      signal: options.signal,
-    });
-  },
-
-  async testTextModel(
-    req: TextModelTestRequest,
-    options: { signal?: AbortSignal } = {},
-  ): Promise<TextModelTestResponse> {
-    return apiTransport.request("/system/text-model-test", {
-      method: "POST",
-      body: JSON.stringify(req),
       signal: options.signal,
     });
   },

@@ -249,6 +249,9 @@ class FakeWorkerQueue:
     async def list_orphan_tasks_on_start(self):
         return self._orphans
 
+    async def retire_queued_text_tasks(self) -> None:
+        pass
+
     async def claim_next_task(self, media_type, **_kwargs) -> dict[str, Any] | None:
         if self.interrupted:
             self.claim_after_interruption.set()

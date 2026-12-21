@@ -12,29 +12,25 @@ import shutil
 import threading
 import time
 import unicodedata
-import weakref
 from collections.abc import AsyncGenerator, Callable, Generator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, ExitStack, asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, Literal, Self
+from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, Self
 
 import portalocker
-from pydantic import BaseModel, Field, model_validator
 
 from lib.agent.profile_manifest import ContentMode
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.episode.episode_ids import raise_episode_id_high_water
-from lib.episode.episode_paths import episode_script_relpath, episode_source_relpath
+from lib.episode.episode_paths import episode_script_relpath
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
     SOURCE_REMAINING_KEY,
     WHOLE_SOURCE_FILES_KEY,
     SourceOrigin,
-    episode_source_origin,
     record_source_remaining,
     source_planning_inputs,
-    whole_source_files,
 )
 from lib.episode.episode_target_duration import (
     EPISODE_TARGET_DURATION_FIELD,
@@ -42,7 +38,6 @@ from lib.episode.episode_target_duration import (
     MIN_EPISODE_TARGET_DURATION,
     is_valid_episode_target_duration,
 )
-from lib.episode.source_kinds import project_overview_source_kind
 from lib.infra.app_data_dir import get_app_data_dir_store
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import PROJECT_FILENAME, PROJECT_NAME_PATTERN, DataRootLayout, list_project_dirs
@@ -61,7 +56,6 @@ from lib.project.project_schema import (
     parse_project_schema_version,
     project_dir_has_supported_schema,
 )
-from lib.project.source_language import project_source_language
 from lib.project.task_project_claim import ensure_task_project_claim
 from lib.speech.narration_config import (
     NARRATION_CONFIG_FIELDS,
@@ -79,32 +73,6 @@ PROJECT_SLUG_SANITIZER = re.compile(r"[^a-zA-Z0-9]+")
 
 VALID_GENERATION_MODES: frozenset[str] = frozenset({"storyboard", "reference_video"})
 _DEFAULT_GENERATION_MODE = "storyboard"
-
-
-class EmptySourceError(ValueError):
-    """source 目录为空，无法生成概述；与「无可用文本供应商」等配置错误区分，避免路由层误判用户操作。"""
-
-
-class OverviewInputsChangedError(RuntimeError):
-    """首次生成故事设定期间，模型所用的项目输入已改变。"""
-
-
-class ProjectOverview(BaseModel):
-    """项目概述数据模型，用于 Gemini Structured Outputs"""
-
-    synopsis: str = Field(description="故事梗概，200-300字，概括主线剧情")
-    genre: str = Field(description="题材类型，如：古装宫斗、现代悬疑、玄幻修仙")
-    theme: str = Field(description="核心主题，如：复仇与救赎、成长与蜕变")
-    world_setting: str = Field(description="时代背景和世界观设定，100-200字")
-    language: Literal["zh", "en", "vi", "ru"] = Field(description="源文的语言代码")
-
-    @model_validator(mode="after")
-    def _require_story_content(self) -> Self:
-        if not any(
-            str(getattr(self, field) or "").strip() for field in ("synopsis", "genre", "theme", "world_setting")
-        ):
-            raise ValueError("故事设定字段不能全部为空")
-        return self
 
 
 @contextmanager
@@ -204,20 +172,6 @@ class ProjectStore(AgentProfileSync):
             self.projects_dir.mkdir(parents=True, exist_ok=True)
         self._script_reader = script_reader
         self._script_writer = script_writer
-        self._overview_locks_guard = threading.Lock()
-        self._overview_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
-            weakref.WeakKeyDictionary()
-        )
-
-    def _overview_lock(self, project_name: str) -> asyncio.Lock:
-        loop = asyncio.get_running_loop()
-        with self._overview_locks_guard:
-            per_project = self._overview_locks.setdefault(loop, {})
-            lock = per_project.get(project_name)
-            if lock is None:
-                lock = asyncio.Lock()
-                per_project[project_name] = lock
-            return lock
 
     def list_projects(self) -> list[str]:
         """列出所有项目（判定见 ``list_project_dirs``）。"""
@@ -921,7 +875,7 @@ class ProjectStore(AgentProfileSync):
         创建新的项目元数据文件
 
         `extras` 用于写入可选的模型/后端等字段（如 video_backend / image_provider_t2i /
-        image_provider_i2i / text_backend_{script,overview,style}）。调用方负责剔除空值，
+        image_provider_i2i）。调用方负责剔除空值，
         本方法只按字面写入 extras 中已有的键——退役的单字段 image_backend 不在写入范围
         （解析链不读取、写边界已拒绝），调用方不应再传入。
 
@@ -1060,117 +1014,6 @@ class ProjectStore(AgentProfileSync):
         return self.load_project(project_name)
 
     _LEGACY_ASSET_FIELDS = frozenset({"type", "importance"})
-
-    def _read_source_files(self, project_name: str, project: dict, max_chars: int = 50000) -> str:
-        """有分集原文时只读本集文件。切分前读已导入的整本，避免混入升级副本。"""
-        from lib.script.source_loader.errors import SourceDecodeError
-
-        project_dir = self.get_project_path(project_name)
-        files = [
-            episode_source_relpath(entry["episode"])
-            for entry in project.get("episodes", [])
-            if episode_source_origin(entry) is SourceOrigin.OWN
-        ] or whole_source_files(project)
-        contents = []
-        total_chars = 0
-        for rel in files:
-            file_path = project_dir / rel
-            if not file_path.is_file() or file_path.is_symlink():
-                continue
-            raw = file_path.read_bytes()
-            try:
-                content = raw.decode("utf-8")
-            except UnicodeDecodeError as exc:
-                raise SourceDecodeError(
-                    filename=file_path.name,
-                    tried_encodings=["utf-8"],
-                ) from exc
-
-            if not content.strip():
-                continue
-            remaining = max_chars - total_chars
-            if remaining <= 0:
-                break
-            if len(content) > remaining:
-                content = content[:remaining]
-            contents.append(f"--- {file_path.name} ---\n{content}")
-            total_chars += len(content)
-
-        return "\n\n".join(contents)
-
-    async def generate_overview(self, project_name: str) -> dict:
-        return (await self.generate_overview_receipt(project_name))["overview"]
-
-    async def generate_overview_receipt(self, project_name: str) -> dict:
-        """生成故事设定，从同一份项目快照返回设定与更新时间。
-
-        首次导入时优先保留已有设定。若尚无设定且模型输入已变化，
-        抛出 OverviewInputsChangedError，不写入过期设定或推断语言。
-        """
-        from lib.backends.providers import CallPurpose
-        from lib.backends.text_backends.base import TextGenerationRequest, TextTaskType
-        from lib.backends.text_generator import TextGenerator
-        from lib.prompts.prompt_builders_script import build_overview_prompt
-
-        def has_story(project: dict) -> bool:
-            story = project.get("overview") or {}
-            return any(str(story.get(key) or "").strip() for key in ("synopsis", "genre", "theme", "world_setting"))
-
-        def receipt(project: dict) -> dict:
-            return {"overview": project["overview"], "updated_at": project["metadata"]["updated_at"]}
-
-        def inputs(project: dict):
-            return (
-                self._read_source_files(project_name, project),
-                project_overview_source_kind(project),
-                project_source_language(project),
-            )
-
-        def snapshot():
-            with self.locked_source_mutation(project_name):
-                project = self.load_project(project_name)
-                return project, None if has_story(project) else inputs(project)
-
-        async with self._overview_lock(project_name):
-            original, baseline = await asyncio.to_thread(snapshot)
-            if baseline is None:
-                return receipt(original)
-            source_content, source_kind, target_language = baseline
-            if not source_content:
-                raise EmptySourceError("source 目录为空，无法生成概述")
-
-            generator = await TextGenerator.create(
-                TextTaskType.OVERVIEW, project_name, purpose=CallPurpose.PROJECT_OVERVIEW
-            )
-
-            prompt = build_overview_prompt(source_content, source_kind=source_kind, target_language=target_language)
-
-            result = await generator.generate(
-                TextGenerationRequest(
-                    prompt=prompt,
-                    response_schema=ProjectOverview,
-                ),
-                project_name=project_name,
-            )
-            response_text = result.text
-
-            overview = ProjectOverview.model_validate_json(response_text)
-            overview_dict = overview.model_dump()
-            overview_dict["generated_at"] = datetime.now(UTC).isoformat()
-
-            def _mutate(project: dict) -> None:
-                if has_story(project):
-                    return
-                if inputs(project) != baseline:
-                    raise OverviewInputsChangedError
-                project["overview"] = overview_dict
-                if target_language is None and project_source_language(project) is None:
-                    project["source_language"] = overview_dict["language"]
-
-            from lib.infra.async_thread import run_noninterruptible_sync
-
-            saved = await run_noninterruptible_sync(self.update_project, project_name, _mutate)
-            return receipt(saved)
 
 
 def _default_project_manager_factory(data_root: Path) -> ProjectManager:

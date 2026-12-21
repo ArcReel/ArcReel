@@ -14,7 +14,13 @@ from lib.episode.episode_management import (
     EpisodeManagementError,
     create_episode,
 )
-from lib.episode.episode_source_commands import SourceEdit, read_episode_source, set_episode_source_text
+from lib.episode.episode_source_commands import (
+    SourceEdit,
+    cut_episodes,
+    read_episode_source,
+    read_whole_source,
+    set_episode_source_text,
+)
 from lib.project.project_manager import ProjectManager
 
 A = "第一章。少年下山。遇见老人。第二章。城里起火。人群四散。第三章。夜雨。"
@@ -146,6 +152,21 @@ def _give_script(project_dir: Path, episode: int, *, storyboards: int = 0) -> No
 
 
 class TestDelete:
+    def test_deleting_an_episode_never_rewinds_the_split_position(self, tmp_path: Path):
+        pm = _pm(_project_dir(tmp_path, []))
+        source = read_whole_source(pm, "demo")
+        assert source
+        assert not source.exhausted
+        cut_episodes(pm, "demo", source.revision, [(CH2, {}), (CH3, {}), (len(A), {})])
+        preview = delete_episode(pm, "demo", 2)
+        assert isinstance(preview, EpisodeDeletionConfirmationRequired)
+        delete_episode(pm, "demo", 2, revision=preview.impact.revision)
+
+        remaining = read_whole_source(pm, "demo")
+        assert remaining
+        assert remaining.exhausted
+        assert [entry["episode"] for entry in pm.load_project("demo")["episodes"]] == [1, 3]
+
     def test_a_stale_confirmation_writes_nothing(self, tmp_path: Path):
         project_dir = _project_dir(tmp_path, [_own(1), _own(2)])
         preview = delete_episode(_pm(project_dir), "demo", 2)

@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import (
     ConfigResolver,
-    normalize_project_text_reasoning_effort,
 )
 from lib.db import async_session_factory
 from lib.infra.api_errors import BadRequestError, NotFoundError, UnprocessableError
@@ -64,7 +63,6 @@ from server.routers.projects.schemas import (
     WorkspaceEpisode,
     WorkspaceResponse,
     WorkspaceSummary,
-    validate_project_text_reasoning,
     validated_episode_target_duration,
     validated_speech_rate,
 )
@@ -102,25 +100,6 @@ _PROJECT_BACKEND_FIELDS = (
     "image_provider_t2i",
     "image_provider_i2i",
     "default_image_backend",
-    "text_backend_simple",
-    "text_backend_complex",
-    "default_text_backend",
-)
-
-
-_PROJECT_TEXT_REASONING_FIELDS = (
-    "text_reasoning_effort_simple",
-    "text_reasoning_effort_complex",
-)
-
-
-_PROJECT_TEXT_VALIDATION_FIELDS = frozenset(
-    {
-        "default_text_backend",
-        "text_backend_simple",
-        "text_backend_complex",
-        *_PROJECT_TEXT_REASONING_FIELDS,
-    }
 )
 
 
@@ -219,25 +198,6 @@ async def create_project(
         except NarrationConfigError as exc:
             raise UnprocessableError(exc.code) from exc
 
-        normalized_reasoning: dict[str, str] = {}
-        for field_name in _PROJECT_TEXT_REASONING_FIELDS:
-            if field_name in req.model_fields_set:
-                try:
-                    normalized = normalize_project_text_reasoning_effort(getattr(req, field_name))
-                except ValueError as exc:
-                    raise UnprocessableError("reasoning_effort_invalid", value=getattr(req, field_name)) from exc
-                if normalized is not None:
-                    normalized_reasoning[field_name] = normalized
-
-        if req.model_fields_set & _PROJECT_TEXT_VALIDATION_FIELDS:
-            candidate_project: dict[str, object] = {
-                field: value
-                for field in ("default_text_backend", "text_backend_simple", "text_backend_complex")
-                if (value := getattr(req, field))
-            }
-            candidate_project.update(normalized_reasoning)
-            await validate_project_text_reasoning(candidate_project)
-
         def _sync():
             manager = get_project_manager()
             title = (req.title or "").strip()
@@ -284,7 +244,6 @@ async def create_project(
             )
 
             extras = {field: value for field in _PROJECT_BACKEND_FIELDS if (value := getattr(req, field))}
-            extras.update(normalized_reasoning)
             if req.model_settings is not None:
                 extras["model_settings"] = req.model_settings
             extras["generation_mode"] = req.generation_mode

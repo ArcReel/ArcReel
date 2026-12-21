@@ -201,11 +201,6 @@ export interface ProjectData {
   narration_speed?: number | null;
   source_language?: string | null;
   speech_rate_units_per_second?: number | null;
-  text_backend_simple?: string | null;
-  text_backend_complex?: string | null;
-  default_text_backend?: string | null;
-  text_reasoning_effort_simple?: string | null;
-  text_reasoning_effort_complex?: string | null;
   model_settings?: Record<string, ModelSettingEntry>;
   video_model_settings?: Record<string, { resolution?: string | null }>;
   metadata?: {

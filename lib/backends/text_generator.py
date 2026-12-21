@@ -16,12 +16,9 @@ from lib.backends.text_backends.base import (
     TextGenerationRequest,
     TextGenerationResult,
     TextOutputTruncatedError,
-    TextTaskType,
 )
-from lib.backends.text_backends.streaming import current_text_task
 from lib.billing.ledger import Ledger
 from lib.db.base import DEFAULT_USER_ID
-from lib.video_runtime.text import resolve_and_assemble_text
 
 if TYPE_CHECKING:
     from lib.backends.text_backends.base import TextBackend
@@ -75,36 +72,6 @@ class TextGenerator:
         """按模型登记值解析的请求上限（单位 token）。"""
         return self._max_output_tokens
 
-    @property
-    def planning_output_budget(self) -> int:
-        return self._max_output_tokens or 8192
-
-    @classmethod
-    async def create(
-        cls,
-        task_type: TextTaskType,
-        project_name: str | None = None,
-        *,
-        purpose: CallPurpose,
-        user_id: str = DEFAULT_USER_ID,
-    ) -> TextGenerator:
-        """工厂方法：根据任务类型创建对应的 backend + ledger。
-
-        ``purpose`` 是必填的：文本调用没有任务可回指，来源只能由调用点声明，
-        同一个 ``task_type`` 会服务多种来源（剧本生成与分集规划都走 SCRIPT）。
-        """
-        backend, target = await resolve_and_assemble_text(task_type, project_name)
-        return cls(
-            backend,
-            Ledger(),
-            target.provider_id,
-            purpose=purpose,
-            user_id=user_id,
-            registered_max_output_tokens=target.max_output_tokens,
-            custom_model=target.is_custom,
-            reasoning_effort=target.reasoning_effort,
-        )
-
     async def generate(
         self,
         request: TextGenerationRequest,
@@ -123,9 +90,7 @@ class TextGenerator:
             ceiling = min(request.max_output_tokens, ceiling or DEFAULT_MAX_OUTPUT_TOKENS)
         effective_effort = request.reasoning_effort if request.reasoning_effort is not None else self._reasoning_effort
         request = replace(request, max_output_tokens=ceiling, reasoning_effort=effective_effort)
-        task = current_text_task()
         async with self.ledger.record(
-            task_id=task.task_id if task else None,
             project_name=project_name,
             scope_kind="project"
             if project_name

@@ -63,13 +63,6 @@ async function getConfigStatus(catalog?: ProviderSnapshot): Promise<{
       label: "image_provider_not_configured",
     });
   }
-  if (!hasMediaType("text")) {
-    issues.push({
-      key: "no-text-provider",
-      section: "providers",
-      label: "text_provider_not_configured",
-    });
-  }
 
   const settings = configRes.settings;
   const defaultModels = [
@@ -82,11 +75,6 @@ async function getConfigStatus(catalog?: ProviderSnapshot): Promise<{
       type: "image",
       layers: [settings.default_image_backend, settings.default_image_backend_t2i, settings.default_image_backend_i2i],
       auto: [autoBackends?.t2i, autoBackends?.i2i],
-    },
-    {
-      type: "text",
-      layers: [settings.default_text_backend, settings.text_backend_simple, settings.text_backend_complex],
-      auto: [autoBackends?.text, autoBackends?.text],
     },
   ] as const;
   const isSet = (value: string | undefined) => !!value?.includes("/");

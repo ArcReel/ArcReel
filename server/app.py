@@ -106,7 +106,6 @@ from server.routers.assets import (
 )
 from server.routers.episodes import (
     episode_management,
-    episode_planning,
     shot_status,
 )
 from server.routers.generation import (
@@ -346,7 +345,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     project_event_service = ProjectEventService(PROJECT_ROOT, data_root=layout.root)
     app.state.project_event_service = project_event_service
     shutdown.on_shutdown(project_event_service.stop_streams)
-    worker.text_progress.publish = project_event_service.publish_task_progress
     await project_event_service.start()
     logger.info("ProjectEventService 已启动")
     assistant.assistant_service.session_manager.set_activity_listener(
@@ -536,12 +534,6 @@ app.include_router(
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
     tags=["资产图"],
-)
-app.include_router(
-    episode_planning.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["分集规划"],
 )
 app.include_router(
     shot_uploads.router,

@@ -7,7 +7,7 @@
 
 ## 找回对象
 
-- `delete_asset`、`delete_timeline`、`delete_project_file`、`manage_episode(action="delete")`、`patch_episode_script` 的 `remove`、`redo_script` 与 `merge_asset` 删除的内容均移入项目回收站，不彻底删除。
+- `delete_asset`、`delete_timeline`、`delete_project_file`、`manage_episode(action="delete")`、`patch_episode_script` 的 `remove` 与 `merge_asset` 删除的内容均移入项目回收站，不彻底删除。
 - 恢复前先用 `mcp__arcreel__list_trash_records` 确认 `record_id`，再调 `mcp__arcreel__restore_trash_record`。恢复只新增不覆盖（加回的镜头分配新镜号，重名自动换名）；若返回 `degraded=true`，告知作者已恢复内容并引导其在 Web「项目设置 → 文件与备份」下载 `download_only` 结构文件。
 - **项目内的文件**可在 Web「项目设置 → 文件与备份」中找回，项目备份也在这里导出。清空回收站和彻底删除仅限作者自行操作。
 - **整个项目**由作者在 Web「全局设置 → 通用 → 已删除项目」中找回。

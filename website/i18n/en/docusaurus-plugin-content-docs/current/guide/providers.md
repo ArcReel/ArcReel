@@ -6,7 +6,7 @@ sidebar_position: 3
 
 # Provider and Model Configuration {#providers}
 
-ArcReel treats the Agent, text generation, image generation, video generation, and TTS as separate capabilities. You can choose different providers for different projects and media types instead of tying the entire production pipeline to one platform.
+The project Agent handles text authoring. You can choose separate providers and models for images, video and narration.
 
 ## 1. Unified Providers and Direct Agent Connections {#two-provider-categories}
 
@@ -14,7 +14,7 @@ ArcReel 1.0.0 unifies all HTTP API channels under a single **Provider** system (
 
 ### 1.1 Unified Providers (Media, Text, and Agent API Models) {#media-and-text-providers}
 
-Under Settings → Providers & Models, configure keys and enabled models for built-in providers (organized by vendor with independent connection profiles) or custom providers, then choose global defaults under Settings → Providers & Models → Default models. If you have no Agents, saving or activating your first eligible text provider creates a default Agent.
+Under Settings → Providers & Models, configure keys and enabled models for built-in providers (organized by vendor with independent connection profiles) or custom providers, then choose global image, video and narration defaults under Settings → Providers & Models → Default models. If you have no Agents, saving or activating your first eligible text provider creates a default Agent.
 
 Every built-in credential and custom provider declares an explicit **Billing method (`billing_mode`)**: **Pay-as-you-go** (`metered`) calls roll into estimated costs, while **Plan / Subscription** (`subscription`, such as Agent Plan, Coding Plan, or Token Plan) calls show as "Included in subscription". ArcReel records their usage and excludes them from estimated costs. Using a subscription plan's text model in non-Agent pipelines is not hard-blocked; Settings displays a subtle notice to review provider terms.
 
@@ -43,7 +43,7 @@ Use this table to select a compatible Harness in My Agents.
 | OpenAI Responses | Codex | Pi | OpenAI official and Responses-compatible channels or gateways |
 | OpenAI Chat Completions / Gemini | Pi | — | OpenAI Chat Completions channels, Google AI Studio (Gemini), and multi-protocol aggregators |
 
-> `gemini-vertex` (Vertex AI service account) does not currently include a service-account Agent driver and is excluded from the Agent picker; it continues to serve media and text pipelines.
+> `gemini-vertex` (Vertex AI service account) does not currently include a service-account Agent driver and is excluded from the Agent picker. It remains available for media generation.
 
 #### Connecting Custom API Gateways {#agent-gateway}
 
@@ -139,7 +139,6 @@ You can edit the display name, capabilities, durations, resolutions, maximum out
 
 Enter durations in whole positive seconds. Separate individual values or inclusive ranges with commas, for example `2-45, 60, 90-120`. Each list accepts up to 1024 values after expansion, including duplicates. The same rule applies separately to each resolution, reference-image, or end-frame duration list. After saving, consecutive values appear as a range.
 
-When a text model has a registered maximum output length, ArcReel uses the lower of that value and 64,000 tokens for the request limit and episode planning budget. Without a registered limit, requests use the upstream default, except that Anthropic Messages requests specify 16,384 tokens. Episode planning uses an 8,192-token estimate in this case. If a multi-episode batch is truncated and the window has attempts left, ArcReel halves the target episode count and retries once. If truncation persists, check the registered output length or choose a model with a higher output limit.
 
 When you save changes to official data, the catalog entry uses your values and official sync does not overwrite them. Use official values one at a time or choose Restore official data for the whole entry. If official data later includes a model you added by hand, choose Use official data to switch. Both actions immediately replace your changes. Check the affected providers before confirming.
 
@@ -228,29 +227,9 @@ Do not assume that every video model supports the same parameters. ArcReel provi
 
 ## 7. Text Provider Configuration {#text-providers}
 
-In global default model settings, choose a reasoning effort separately for simple and complex tasks. A project can inherit each global level or leave the choice to the provider (default). Available levels depend on model capabilities, including provider model overrides, and the levels the endpoint can express. When model capabilities are unknown, you can try any level the endpoint can express. Select **Send Test Message** and confirm in the dialog to send a short, potentially billable request with the selected model and effort (you can click **Cancel** in the dialog before sending; once sent, the request cannot be stopped mid-flight). The test leaves saved settings intact, and an unsupported level fails without an automatic downgrade.
+Choose the model, reasoning effort and permissions under **Settings → Agent → My Agents**. Sign in with a subscription, use a local ACP command or select a provider model with a compatible protocol. A subscription works without a separate text API provider.
 
-Text capabilities are used for:
-
-- Structured screenplays;
-- Prompt generation;
-- Multimodal understanding;
-- Text calls in cost estimates;
-- Custom auxiliary tasks.
-
-Consider:
-
-- The reliability of JSON or structured output;
-- Long context;
-- Chinese-language performance;
-- Visual understanding;
-- Speed;
-- Token pricing;
-- Rate limits.
-
-High-reasoning models are not necessarily suitable for every task. Complex content analysis and routine structured transformations can use different models.
-
-When generating text through an Anthropic Messages endpoint, ArcReel stops waiting after 180 seconds without new text or thinking content, or after 900 seconds for the whole generation. The provider may still complete the request and charge for it. If structured output fallback or truncation causes the task to fail, Usage Records retains the reported usage and its reference cost.
+To check connectivity for a single API model, select **Test** on its row in the provider details. The short test message may incur charges. To evaluate writing quality, try a passage in a project conversation.
 
 ## 8. TTS Configuration {#tts-providers}
 

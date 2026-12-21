@@ -31,6 +31,22 @@ async def tts_config_client(db_factory, monkeypatch: pytest.MonkeyPatch):
         yield api
 
 
+async def test_legacy_text_defaults_are_ignored_and_not_rewritten(db_factory, tts_config_client):
+    from lib.config.service import ConfigService
+
+    legacy = {"default_text_backend": "old", "text_backend_simple": "old/simple", "text_backend_complex": "old/complex"}
+    async with db_factory() as session:
+        config = ConfigService(session)
+        for key, value in legacy.items():
+            await config.set_setting(key, value)
+        await session.commit()
+    url = "/api/v1/system/config"
+    assert legacy.keys().isdisjoint((await tts_config_client.get(url)).json()["settings"])
+    assert (await tts_config_client.patch(url, json={"video_generate_audio": False})).status_code == 200
+    async with db_factory() as session:
+        assert legacy.items() <= (await ConfigService(session).get_all_settings()).items()
+
+
 @pytest.mark.parametrize(
     ("endpoint", "model", "supports_speed", "first_voice"),
     [

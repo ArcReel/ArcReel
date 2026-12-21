@@ -23,14 +23,13 @@ from lib.infra.async_thread import (
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import EpisodeScriptReboundError, get_project_manager
 from server.http.dependencies import require_project_migration_ok
-from server.http.i18n import DisplayNamesCatalog, Translator
+from server.http.i18n import Translator
 from server.routers.episodes._episode_source_errors import episode_source_http_error
 from server.routers.projects._source_uploads import extract_uploaded_source_text
 from server.routers.projects.schemas import (
     UpdateEpisodeRequest,
     UpdateOverviewRequest,
 )
-from server.services.project.source_import import generate_initial_overview
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -148,16 +147,6 @@ async def cut_source(name: str, req: SplitRequest, _t: Translator):
         return {"episode": ids[0], "cursor": cursor, "source_exhausted": exhausted}
     except EpisodeSourceError as exc:
         raise episode_source_http_error(exc, _t) from exc
-
-
-@router.post("/projects/{name}/overview/generate", dependencies=[Depends(require_project_migration_ok)])
-async def generate_overview(name: str, _t: Translator, names: DisplayNamesCatalog):
-    """按需补全空白故事设定，保留已保存的内容。"""
-    manager = get_project_manager()
-    if not await asyncio.to_thread(manager.project_exists, name):
-        raise NotFoundError("project_not_found", name=name)
-    with project_change_source("webui"):
-        return await generate_initial_overview(manager, name, _t, names)
 
 
 @router.patch("/projects/{name}/overview", dependencies=[Depends(require_project_migration_ok)])

@@ -309,22 +309,22 @@ async def test_custom_model_rename_rewrites_and_remove_clears_references(
     db_id = await _custom_provider(
         db_factory,
         [
-            {"model_id": "house-model", "display_name": "house-model", "endpoint": "openai-chat", "is_enabled": True},
-            {"model_id": "spare", "display_name": "spare", "endpoint": "openai-chat", "is_enabled": True},
+            {"model_id": "house-model", "display_name": "house-model", "endpoint": "openai-images", "is_enabled": True},
+            {"model_id": "spare", "display_name": "spare", "endpoint": "openai-images", "is_enabled": True},
         ],
     )
     provider_id = f"custom-{db_id}"
     async with db_factory() as session:
-        await ConfigService(session).set_setting("default_text_backend", f"{provider_id}/house-model")
+        await ConfigService(session).set_setting("default_image_backend", f"{provider_id}/house-model")
         await session.commit()
 
     pm = get_project_manager()
     pm.create_project("demo")
     pm.create_project_metadata("demo", title="演示")
-    pm.update_project("demo", lambda p: p.update({"text_backend_simple": f"{provider_id}/house-model"}))
+    pm.update_project("demo", lambda p: p.update({"image_provider_t2i": f"{provider_id}/house-model"}))
 
     refs = models_client.get(f"/api/v1/providers/{provider_id}/model-references", params={"model_id": "house-model"})
-    assert refs.json() == {"settings": ["default_text_backend"], "projects": [{"name": "demo", "title": "演示"}]}
+    assert refs.json() == {"settings": ["default_image_backend"], "projects": [{"name": "demo", "title": "演示"}]}
 
     resp = models_client.patch(f"/api/v1/providers/{provider_id}/models/house-model", json={"model_id": "house-v2"})
     assert (resp.status_code, resp.json()["model"]["model_id"], resp.json()["model"]["display_name"]) == (
@@ -337,13 +337,13 @@ async def test_custom_model_rename_rewrites_and_remove_clears_references(
         == 422
     )
     async with db_factory() as session:
-        assert await ConfigService(session).get_setting("default_text_backend", "") == f"{provider_id}/house-v2"
-    assert pm.load_project("demo")["text_backend_simple"] == f"{provider_id}/house-v2"
+        assert await ConfigService(session).get_setting("default_image_backend", "") == f"{provider_id}/house-v2"
+    assert pm.load_project("demo")["image_provider_t2i"] == f"{provider_id}/house-v2"
 
     assert models_client.delete(f"/api/v1/providers/{provider_id}/models/house-v2").status_code == 204
     async with db_factory() as session:
-        assert await ConfigService(session).get_setting("default_text_backend", "") == ""
-    assert "text_backend_simple" not in pm.load_project("demo")
+        assert await ConfigService(session).get_setting("default_image_backend", "") == ""
+    assert "image_provider_t2i" not in pm.load_project("demo")
 
     assert models_client.delete(f"/api/v1/providers/{provider_id}/models/spare").status_code == 204
     assert set(_models(models_client, provider_id)) == set()

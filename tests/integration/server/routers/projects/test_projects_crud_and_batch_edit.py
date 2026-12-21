@@ -244,7 +244,7 @@ class TestProjectsRouter:
         ("patch", "expected_status"),
         [
             ({"style_template_id": "no_such_template"}, 400),
-            ({"text_backend_complex": "no-slash"}, 400),
+            ({"image_provider_i2i": "no-slash"}, 400),
             ({"episode_target_duration": 5}, 422),
         ],
     )
@@ -258,6 +258,18 @@ class TestProjectsRouter:
 
         assert response.status_code == expected_status
         assert pm.load_project("ready") == before
+
+    def test_legacy_text_settings_do_not_block_project_read_or_update(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path)
+        create_real_project(pm, "ready")
+        legacy = {"default_text_backend": "retired", "text_backend_simple": "old", "text_backend_complex": "unknown"}
+        pm.update_project("ready", lambda project: project.update(legacy))
+        with build_projects_client(monkeypatch, pm) as client:
+            assert client.get("/api/v1/projects/ready").status_code == 200
+            assert client.patch("/api/v1/projects/ready", json={"title": "Updated"}).status_code == 200
+        saved = pm.load_project("ready")
+        assert saved["title"] == "Updated"
+        assert legacy.items() <= saved.items()
 
     def test_project_details_report_whether_each_derivative_is_referenced(self, tmp_path, monkeypatch):
         """读取项目时衍生附 ``referenced``：读时计算、不落盘（ADR 0006）。"""

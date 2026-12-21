@@ -103,8 +103,7 @@ export function InsertShot({ read, label = false }: { read: EpisodeScriptRead; l
 }
 
 export function taskPercent(shot: ShotFacts) {
-  const progress = shot.task?.progress;
-  const percentage = progress && "percent" in progress ? progress.percent : shot.task?.result?.progress_percent;
+  const percentage = shot.task?.progress?.percent ?? shot.task?.result?.progress_percent;
   return typeof percentage === "number" ? Math.min(100, Math.max(0, Math.round(percentage))) : undefined;
 }
 

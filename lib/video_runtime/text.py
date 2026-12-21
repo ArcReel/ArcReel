@@ -2,9 +2,6 @@
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable, Generator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -15,20 +12,16 @@ from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import get_provider_spec
 from lib.backends.text_backends.base import (
-    TEXT_TASK_TIERS,
-    VISION_REQUIRED_TASKS,
     TextBackend,
     TextCapability,
     TextGenerationRequest,
     TextGenerationResult,
-    TextTaskType,
 )
 from lib.backends.text_backends.reasoning import text_endpoint_protocol, validate_reasoning_effort
 from lib.capabilities.kernel import CapabilitySnapshot
 from lib.catalog import query as catalog
-from lib.catalog.errors import ModelDiscontinuedError
-from lib.config.resolver import ConfigResolver, NoAvailableProviderError, ProviderModel, VisionCapabilityError
-from lib.custom_provider import is_custom_provider, make_provider_id, parse_provider_id
+from lib.config.resolver import ConfigResolver, ProviderModel
+from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.backends import CustomTextBackend
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.custom_provider.endpoints import BackendBuilder, ProviderConnectionSnapshot
@@ -37,7 +30,6 @@ from lib.custom_provider.path_overrides import PathOverrides, effective_path_ove
 from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.project.project_manager import get_project_manager
 from lib.video_runtime.builtin import build_builtin_text
 
 if TYPE_CHECKING:
@@ -62,30 +54,6 @@ class CustomTextSpec:
 
 
 type TextAssemblySpec = BuiltinTextSpec | CustomTextSpec
-
-
-@dataclass(frozen=True)
-class TextTarget:
-    snapshot: CapabilitySnapshot
-    spec: TextAssemblySpec = field(repr=False)
-    reasoning_effort: ReasoningEffort | None = None
-
-    @property
-    def provider_id(self) -> str:
-        return self.snapshot.provider_id
-
-    @property
-    def model_id(self) -> str:
-        return self.snapshot.model_id
-
-    @property
-    def max_output_tokens(self) -> int | None:
-        value = self.snapshot.effective.get("max_output_tokens")
-        return value if isinstance(value, int) else None
-
-    @property
-    def is_custom(self) -> bool:
-        return isinstance(self.spec, CustomTextSpec)
 
 
 @dataclass(frozen=True)
@@ -115,80 +83,19 @@ class TextModelTestOutcome:
     output_tokens: int | None = None
 
 
-class TextRuntime:
-    def __init__(self, resolver: ConfigResolver):
-        self.resolver = resolver
-
-    async def for_task(self, task_type: TextTaskType, project_name: str | None = None) -> TextTarget:
-        project = (
-            await asyncio.to_thread(lambda: get_project_manager().load_project(project_name)) if project_name else None
-        )
-        tier = TEXT_TASK_TIERS[task_type].value
-        async with self.resolver.session(snapshot_settings=True) as resolver:
-            selected = await resolver.configured_text_identity(tier, project)
-            effort = await resolver.configured_text_reasoning_effort(tier, project)
-            if selected is None:
-                async with resolver._open_session() as (session, _):
-                    spec: TextAssemblySpec = await _automatic_text_spec(session)
-            else:
-                spec = await _resolve_text_spec_bound(resolver, selected, task_type=task_type)
-        if task_type in VISION_REQUIRED_TASKS and spec.snapshot.effective.get("image_input") is False:
-            raise VisionCapabilityError(
-                task_type=task_type,
-                provider_id=spec.snapshot.provider_id,
-                model_id=spec.snapshot.model_id,
-            )
-        validated_effort = validate_reasoning_effort(
-            effort,
-            endpoint=spec.endpoint,
-            snapshot=spec.snapshot,
-            provider=spec.snapshot.provider_id,
-            model=spec.snapshot.model_id,
-        )
-        return TextTarget(spec.snapshot, spec, reasoning_effort=validated_effort)
-
-
-async def _resolve_text_spec_bound(
-    bound: ConfigResolver,
-    selected: ProviderModel,
-    *,
-    task_type: TextTaskType | None = None,
-    allow_default_fallback: bool = True,
-) -> TextAssemblySpec:
-    if is_custom_provider(selected.provider_id):
-        async with bound._open_session() as (session, _):
-            return await _custom_text_spec(session, selected, allow_default_fallback=allow_default_fallback)
-    return await _builtin_text_spec(bound, selected, task_type=task_type)
-
-
-async def resolve_text_spec_for_model(
-    resolver: ConfigResolver,
-    selected: ProviderModel,
-    *,
-    task_type: TextTaskType | None = None,
-    allow_default_fallback: bool = True,
-) -> TextAssemblySpec:
-    """按选定 ``provider/model`` 解析文本装配规格（正式生成与文本试跑共用）。"""
+async def resolve_text_spec_for_model(resolver: ConfigResolver, selected: ProviderModel) -> TextAssemblySpec:
+    """探测只使用点名的模型。"""
     async with resolver.session() as bound:
-        return await _resolve_text_spec_bound(
-            bound, selected, task_type=task_type, allow_default_fallback=allow_default_fallback
-        )
+        if is_custom_provider(selected.provider_id):
+            async with bound._open_session() as (session, _):
+                return await _custom_text_spec(session, selected)
+        return await _builtin_text_spec(bound, selected)
 
 
-async def inspect_text_model_capabilities(
-    resolver: ConfigResolver,
-    selected: ProviderModel | None,
-    *,
-    allow_default_fallback: bool = False,
-) -> TextModelCapabilities:
-    """求值文本模型的端点协议与生效推理强度能力（不加载凭据，设置页、保存校验与试跑同源）。"""
-    if selected is None or is_custom_provider(selected.provider_id):
+async def inspect_text_model_capabilities(resolver: ConfigResolver, selected: ProviderModel) -> TextModelCapabilities:
+    if is_custom_provider(selected.provider_id):
         async with resolver.session() as bound, bound._open_session() as (session, _):
-            spec = (
-                await _automatic_text_spec(session)
-                if selected is None
-                else await _custom_text_spec(session, selected, allow_default_fallback=allow_default_fallback)
-            )
+            spec = await _custom_text_spec(session, selected)
         snapshot = spec.snapshot
         endpoint = spec.endpoint
     else:
@@ -221,7 +128,7 @@ async def run_text_model_test(
     from lib.backends.text_generator import TextGenerator
     from lib.billing.ledger import Ledger as BillingLedger
 
-    spec = await resolve_text_spec_for_model(resolver, selected, allow_default_fallback=False)
+    spec = await resolve_text_spec_for_model(resolver, selected)
     validated_effort = validate_reasoning_effort(
         reasoning_effort,
         endpoint=spec.endpoint,
@@ -266,15 +173,11 @@ async def run_text_model_test(
     )
 
 
-async def _builtin_text_spec(
-    resolver: ConfigResolver, selected: ProviderModel, *, task_type: TextTaskType | None
-) -> BuiltinTextSpec:
+async def _builtin_text_spec(resolver: ConfigResolver, selected: ProviderModel) -> BuiltinTextSpec:
     provider, model = selected.provider_id, selected.model_id
     view, endpoint = catalog.callable_model_view(provider, model, "text", submitted=False)
     builtin = get_provider_spec(provider, "text", endpoint)
     snapshot = builtin_text_snapshot_from_view(provider, model, view, endpoint=builtin.endpoint)
-    if task_type is not None and task_type in VISION_REQUIRED_TASKS and snapshot.effective.get("image_input") is False:
-        raise VisionCapabilityError(task_type=task_type, provider_id=provider, model_id=model)
     config = await load_builtin_config(resolver, provider, None)
     return BuiltinTextSpec(snapshot, builtin.endpoint, builtin.registry_backend, config)
 
@@ -311,9 +214,7 @@ async def _row_text_spec(session: AsyncSession, provider_id: str, row: CustomPro
     )
 
 
-async def _custom_text_spec(
-    session: AsyncSession, selected: ProviderModel, *, allow_default_fallback: bool = True
-) -> CustomTextSpec:
+async def _custom_text_spec(session: AsyncSession, selected: ProviderModel) -> CustomTextSpec:
     provider_id = selected.provider_id
     db_id = parse_provider_id(provider_id)
     repo = CustomProviderRepository(session)
@@ -321,35 +222,7 @@ async def _custom_text_spec(
     spec = await _row_text_spec(session, provider_id, row) if row is not None and row.is_enabled else None
     if spec is not None:
         return spec
-    if not allow_default_fallback:
-        raise ValueError(f"custom text model not found or disabled: {provider_id}/{selected.model_id}")
-    candidates: list[CustomTextSpec] = []
-    for default_row in await repo.list_default_models(db_id, "text"):
-        try:
-            candidate = await _row_text_spec(session, provider_id, default_row)
-        except ModelDiscontinuedError:
-            continue
-        if candidate is not None:
-            candidates.append(candidate)
-    if len(candidates) == 1:
-        return candidates[0]
-    raise ValueError(f"custom model not found: {provider_id}/{selected.model_id}")
-
-
-async def _automatic_text_spec(session: AsyncSession) -> CustomTextSpec:
-    for row in await CustomProviderRepository(session).list_enabled_models_by_media_type("text"):
-        if not row.is_default:
-            continue
-        try:
-            spec = await _row_text_spec(session, make_provider_id(row.provider_id), row)
-        except ModelDiscontinuedError:
-            continue
-        if spec is not None:
-            return spec
-    raise NoAvailableProviderError(
-        "没有设置 text 默认模型。请在「全局设置 → 默认模型」中选择，或先在「全局设置 → 供应商」配置供应商。",
-        media_type="text",
-    )
+    raise ValueError(f"custom text model not found or disabled: {provider_id}/{selected.model_id}")
 
 
 @dataclass(frozen=True)
@@ -388,30 +261,3 @@ def _build_text(spec: TextAssemblySpec) -> TextBackend:
 
 async def assemble_text(spec: TextAssemblySpec) -> TextBackend:
     return await asyncio.to_thread(_build_text, spec)
-
-
-_provider_observer: ContextVar[Callable[[str], Awaitable[None]] | None] = ContextVar(
-    "text_provider_observer", default=None
-)
-
-
-@contextmanager
-def observe_text_provider(observer: Callable[[str], Awaitable[None]]) -> Generator[None]:
-    token = _provider_observer.set(observer)
-    try:
-        yield
-    finally:
-        _provider_observer.reset(token)
-
-
-async def resolve_and_assemble_text(
-    task_type: TextTaskType, project_name: str | None = None
-) -> tuple[TextBackend, TextTarget]:
-    from lib.db import async_session_factory
-
-    target = await TextRuntime(ConfigResolver(async_session_factory)).for_task(task_type, project_name)
-    observer = _provider_observer.get()
-    if observer is not None:
-        await observer(target.provider_id)
-    backend = await assemble_text(target.spec)
-    return backend, target

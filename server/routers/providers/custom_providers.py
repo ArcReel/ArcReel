@@ -118,10 +118,7 @@ _BACKEND_SETTING_KEYS = (
     "default_image_backend",
     "default_image_backend_t2i",
     "default_image_backend_i2i",
-    "default_text_backend",
     "default_audio_backend",
-    "text_backend_simple",
-    "text_backend_complex",
 )
 
 _PROJECT_BACKEND_KEYS = (
@@ -130,9 +127,6 @@ _PROJECT_BACKEND_KEYS = (
     "image_provider_t2i",
     "image_provider_i2i",
     "default_image_backend",
-    "text_backend_simple",
-    "text_backend_complex",
-    "default_text_backend",
 )
 
 _GLOBAL_BUCKET_REFERENCE_KEYS = (

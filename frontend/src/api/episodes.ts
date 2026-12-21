@@ -4,8 +4,6 @@ import {
 import type { EpisodeShotStatusResponse, KeepStoryboardRequest, ProjectOverview } from "@/types";
 import type {
   CreateEpisodeBody,
-  EpisodePlanningResponse,
-  StopEpisodePlanningResponse,
   SourceKind,
   EpisodeSource,
   WholeSource,
@@ -131,37 +129,6 @@ export const episodesApi = {
     });
   },
 
-  /**
-   * 根据本集原文写稿。
-   * @enqueue
-   */
-  writeScript(project: string, episode: number, redo?: number): Promise<EpisodePlanningResponse> {
-    return apiTransport.request(`/projects/${encodeURIComponent(project)}/script-writing`, {
-      method: "POST",
-      body: JSON.stringify({ episode_id: episode, ...(redo && { base_revision: redo, confirmed: true }) }),
-    });
-  },
-
-  stopScriptWriting(project: string, taskId: string): Promise<void> {
-    return apiTransport.request(`/projects/${encodeURIComponent(project)}/script-writing/${encodeURIComponent(taskId)}/stop`, {
-      method: "POST",
-    });
-  },
-
-  /**
-   * 从整本上次停下的位置逐窗续切。
-   * @enqueue
-   */
-  async planEpisodes(
-    projectName: string,
-    instructions: string | null,
-  ): Promise<EpisodePlanningResponse> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episode-planning`, {
-      method: "POST",
-      body: JSON.stringify({ instructions }),
-    });
-  },
-
   updateEpisodeTitle(project: string, episode: number, title: string) {
     return apiTransport.request<SuccessResponse & { episode: { episode: number; title: string } }>(
       `/projects/${encodeURIComponent(project)}/episodes/${episode}`,
@@ -189,16 +156,6 @@ export const episodesApi = {
       method: "POST",
       body: JSON.stringify(body),
     });
-  },
-
-  async stopEpisodePlanning(projectName: string): Promise<StopEpisodePlanningResponse> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episode-planning/stop`, { method: "POST" });
-  },
-
-  async generateOverview(projectName: string): Promise<
-    { overview: ProjectOverview; updated_at: string } | { overview: null; overview_error: string }
-  > {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/overview/generate`, { method: "POST" });
   },
 
   /** 只提交改动的故事设定字段，并附上编辑前读到的原值；被别处改过时返回 409。 */

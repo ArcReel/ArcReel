@@ -1,13 +1,6 @@
 """引用模型的设置字段名：全局 ``system_settings`` 与项目 ``project.json`` 各自哪些键的值是 ``provider/model``。"""
 
-TEXT_BACKEND_SETTING_KEYS: tuple[str, ...] = (
-    "default_text_backend",
-    "text_backend_simple",
-    "text_backend_complex",
-)
-
 GLOBAL_MODEL_SETTING_KEYS: tuple[str, ...] = (
-    *TEXT_BACKEND_SETTING_KEYS,
     "default_image_backend",
     "default_image_backend_t2i",
     "default_image_backend_i2i",
@@ -18,7 +11,6 @@ GLOBAL_MODEL_SETTING_KEYS: tuple[str, ...] = (
 )
 
 PROJECT_MODEL_SETTING_KEYS: tuple[str, ...] = (
-    *TEXT_BACKEND_SETTING_KEYS,
     "default_image_backend",
     "image_provider_t2i",
     "image_provider_i2i",
@@ -42,7 +34,5 @@ MODEL_SETTING_MEDIA_TYPES: dict[str, str] = {
     "default_image_backend_i2i": "image",
     "audio_backend": "audio",
     "default_audio_backend": "audio",
-    "text_backend_simple": "text",
-    "text_backend_complex": "text",
-    "default_text_backend": "text",
+    "text_model": "text",
 }

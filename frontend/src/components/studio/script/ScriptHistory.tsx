@@ -85,8 +85,8 @@ function RevisionTime({ stamp }: { stamp: string }) {
 
 export default function RevisionPair({ file, cache }: Props) {
   const { t } = useTranslation("dashboard");
-  const { busy, notice, kind, commit, draft, sourceDirty, running } = useScript();
-  const readOnly = !!draft || sourceDirty || running;
+  const { busy, notice, kind, commit, draft, sourceDirty } = useScript();
+  const readOnly = !!draft || sourceDirty;
   const { location } = useStudio();
   const [latest, setLatest] = useState<History>();
   const [left, setLeft] = useState<number>();

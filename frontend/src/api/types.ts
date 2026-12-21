@@ -1,6 +1,5 @@
 
 import type {
-  TaskProgress,
   AssistantSessionActivityPayload,
   EpisodeScript,
   ModelSettingEntry,
@@ -137,7 +136,6 @@ export interface ProjectEventStreamOptions {
   activeEpisode?: () => number | null;
   projectName: string;
   onSnapshot?: (payload: ProjectEventSnapshotPayload) => void;
-  onTaskProgress?: (payload: TaskProgress) => void;
   onChanges?: (payload: ProjectChangeBatchPayload) => void;
   onProjectDeleted?: (payload: ProjectDeletedPayload) => void;
   onAssistantSessionActivity?: (payload: AssistantSessionActivityPayload) => void;
@@ -231,11 +229,6 @@ export interface CreateProjectPayload {
   video_backend?: string | null;
   image_backend?: string | null;
   default_image_backend?: string | null;
-  text_backend_simple?: string | null;
-  text_backend_complex?: string | null;
-  default_text_backend?: string | null;
-  text_reasoning_effort_simple?: string | null;
-  text_reasoning_effort_complex?: string | null;
   model_settings?: Record<string, ModelSettingEntry>;
   narration_delivery?: NarrationDelivery;
   audio_backend?: string;

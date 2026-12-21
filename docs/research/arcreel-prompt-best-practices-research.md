@@ -1,6 +1,6 @@
 # 图像与视频提示词的供应商指南取样
 
-2026-07-13 为 [#1092](https://github.com/ArcReel/ArcReel/issues/1092) 调研了八家供应商的一手指南，重点考察图像描述、图生视频的首帧用法、排除项写法以及语言选择。ArcReel 实际执行的规范见[图片提示词写作指南](../../lib/prompts/prompt_templates/templates/partials/shared/image_prompt_writing_guide.md)与[视频动作写作指南](../../lib/prompts/prompt_templates/templates/partials/shared/action_writing_guide.md)。
+2026-07-13 为 [#1092](https://github.com/ArcReel/ArcReel/issues/1092) 调研了八家供应商的一手指南，重点考察图像描述、图生视频的首帧用法、排除项写法以及语言选择。脚本创作规范见[内容与生成方式](../../agent_runtime_profile/.agents/skills/generate-script/references/content-and-modes.md)。
 
 ## 结论与边界
 

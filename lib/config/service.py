@@ -12,7 +12,6 @@ from lib.config.repository import ProviderConfigRepository, SystemSettingReposit
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.infra.schema_guards import is_int
 
-DEFAULT_TEXT_BACKEND = "gemini-aistudio/gemini-3.8-flash"
 DEFAULT_AUDIO_BACKEND = "dashscope/qwen3-tts-flash"
 MIN_VIDEO_POLL_TIMEOUT_SECONDS = 60
 
@@ -150,10 +149,6 @@ class ConfigService:
                 f"video poll timeout must be an integer of at least {MIN_VIDEO_POLL_TIMEOUT_SECONDS} seconds"
             )
         await self._setting_repo.set("video_poll_timeout_seconds", str(value))
-
-    async def get_default_text_backend(self) -> tuple[str, str]:
-        raw = await self._setting_repo.get("default_text_backend", DEFAULT_TEXT_BACKEND)
-        return self._parse_backend(raw, DEFAULT_TEXT_BACKEND)
 
     async def get_default_audio_backend(self) -> tuple[str, str]:
         raw = await self._setting_repo.get("default_audio_backend", DEFAULT_AUDIO_BACKEND)

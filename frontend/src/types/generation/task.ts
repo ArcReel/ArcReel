@@ -50,12 +50,6 @@ export interface SingleTaskSubmission {
   };
 }
 
-export type TaskProgress = { task_id: string; seq: number } & (
-  | { phase: "waiting"; model: string }
-  | { phase: "receiving"; characters: number; thinking: boolean }
-  | { phase: "retrying"; error: string; attempt: number; max_attempts: number }
-);
-
 export interface BatchProgress {
   batch_id: string;
   submission_state: "submitting" | "submitted";
@@ -76,7 +70,7 @@ export interface TaskItem {
   candidate_index?: number | null;
   scope_kind?: "global" | "project";
   batch_id?: string | null;
-  progress?: TaskProgress;
+  progress?: { percent: number };
   task_id: string;
   project_name: string;
   task_type: string;

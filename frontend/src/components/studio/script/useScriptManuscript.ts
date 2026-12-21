@@ -1,20 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
-import { enqueueScriptWriting } from "@/actions/generation";
-import { isResourceBusy, useActiveResourceIds, useLatestTasksByResource } from "@/stores/tasks-store";
-import { errMsg } from "@/utils/async";
+import { useAuthoringRequest } from "../agent/useAuthoringRequest";
 import { episodesApi } from "@/api/episodes";
 import { ScriptEditCommandError } from "@/api/errors";
 import type { EpisodeScriptSnapshot, ScriptEditOperation } from "@/api/types";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
-import { useAppStore } from "@/stores/app-store";
-import { episodeDisplayName } from "@/utils/episode-display";
-import { useAssistantStore } from "@/stores/assistant-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
-import { buildStudioPath, isSessionChange } from "../studio-location";
+import { isSessionChange } from "../studio-location";
 import { blank, changedFields, identity, rows, shapes, splitDuration, splitShot, type Kind, type Shot } from "./content";
 
 import type { EpisodeScriptRead } from "../shots/episode-shots";
@@ -49,7 +43,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   }, []);
   const [jump, setJump] = useState<{ id: string }>();
   const { t } = useTranslation("dashboard");
-  const { location, openFocus } = useStudio();
+  const { location } = useStudio();
   const project = location.project;
   // 草稿连同开始编辑时看到的版本、锚点一起保留，后台刷新只更新列表。
   const [draft, setDraft] = useState<Draft>();
@@ -59,33 +53,10 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   const [view, setView] = useState<"body" | "episode" | "compare">("body");
   const source = view === "episode" || view === "compare";
   const editor = useRef<HTMLDivElement>(null);
-  const [, navigate] = useLocation();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [remove, setRemove] = useState<{ base: number; id: string }>();
-  const slot = `episode-${episode}`;
-  const running = useActiveResourceIds("text_script_writing", project).has(slot);
-  const latestTask = useLatestTasksByResource(project, "text_script_writing").get(slot);
-  async function write(replace?: number) {
-    if (isResourceBusy("text_script_writing", project, slot)) return;
-    setNotice("");
-    const returnToScript = () => navigate(buildStudioPath({ ...location, session: null, approvalId: null }));
-    const { pushToast } = useAppStore.getState();
-    try {
-      const { deduped } = await enqueueScriptWriting({ project, episode, redo: replace });
-      if (!editor.current) {
-        const name = episodeDisplayName(projectData?.episodes ?? [], episode, t);
-        pushToast(deduped ? t("enqueue_deduped_toast") : t("writing_submitted", { name }), "info", {
-          action: { label: t("writing_view_task"), onClick: returnToScript },
-        });
-      } else if (deduped) pushToast(t("enqueue_deduped_toast"), "info");
-    } catch (error) {
-      if (editor.current) setNotice(errMsg(error));
-      else pushToast(t("submit_failed", { message: errMsg(error) }), "error", {
-        action: { label: t("script_back"), onClick: returnToScript },
-      });
-    }
-  }
+  const author = useAuthoringRequest();
   const at = (i: number) => (items[i] ? identity(items[i], kind) : null);
   const discard = () => {
     setDraft(undefined);
@@ -231,11 +202,8 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   }
 
   function askAgent(selection?: string) {
-    const assistant = useAssistantStore.getState();
-    if (!location.session) assistant.setIsDraftSession(true);
     const request = [t("script_request", { episode }), selection && t("source_handoff"), selection];
-    assistant.setInput([assistant.input, ...request].filter(Boolean).join("\n"));
-    openFocus({ kind: "session", session_id: location.session ?? "new" });
+    author.send(request.filter(Boolean).join("\n"));
   }
 
   const canEdit = !!meta && (status === "missing" || (status === "ready" && !!revision));
@@ -285,7 +253,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     history, setHistory, review, current, latest, anchor, adopt, notice, setNotice,
     draft, save, discard, commit, remove, setRemove,
     at, source, sourceOpened, setSourceOpened, sourceDirty, setSourceDirty, paragraphs, setSourceText,
-    view, changeView, write, running, latestTask, askAgent, begin, allowNavigation,
+    view, changeView, author, askAgent, begin, allowNavigation,
   };
 }
 

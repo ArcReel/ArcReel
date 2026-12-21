@@ -5,7 +5,7 @@
 | 主题 | 研究证据 | 采用的决定或实现 |
 | --- | --- | --- |
 | 广告剧本节奏 | [时长配比依据](arcreel-ad-section-timing-research.md) | [v0.40.0 时长分配模板](https://github.com/ArcReel/ArcReel/blob/v0.40.0/lib/prompts/prompt_templates/templates/partials/shared/ad_pacing/allocation.md) |
-| 图像与视频提示词 | [通用提示词](arcreel-prompt-best-practices-research.md)、[资产图版式](arcreel-asset-sheet-prompt-research.md) | [角色造型与设定图 ADR](../adr/0006-asset-identity-and-looks.md)、[提示词模板](../../lib/prompts/prompt_templates/templates/) |
+| 图像与视频提示词 | [通用提示词](arcreel-prompt-best-practices-research.md)、[资产图版式](arcreel-asset-sheet-prompt-research.md) | [角色造型与设定图 ADR](../adr/0006-asset-identity-and-looks.md)、[媒体提示词构建器](../../lib/prompts/prompt_builders.py) |
 | 分镜板生视频 | [业界做法](storyboard-to-video-industry-survey.md) | [路线决策 #1604](https://github.com/ArcReel/ArcReel/pull/1604)、[工作流指南](../../website/docs/guide/workflows.md) |
 | 声明式调用端点 | [视频协议取样](arcreel-video-api-protocol-research.md) | [声明式端点 ADR](../adr/0014-portable-endpoint-definitions.md) |
 | 创作 Agent 记忆 | [Claude 官方材料](agent-memory-definition-and-practice.md)、[Agent SDK 固定版本调查](agent-auto-memory-under-sdk.md)、[OpenClaw 取样](openclaw-text-memory.md) | [创作技能与记忆 ADR](../adr/0020-portable-agent-context.md)、[项目与实例边界 ADR](../adr/0023-portable-projects.md) |

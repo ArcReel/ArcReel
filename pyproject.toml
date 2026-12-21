@@ -40,7 +40,6 @@ dependencies = [
     "httpx2>=2.12.0",
     "grpcio>=1.83.0",
     "numpy>=2.5.2",
-    "jinja2>=3.1.6",
     "arcreel-market-core",
     "arcreel-catalog-core",
     "imageio-ffmpeg>=0.8.0",

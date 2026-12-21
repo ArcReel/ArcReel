@@ -44,15 +44,6 @@ class DuplicateClientRequestBatch(Exception):
         super().__init__(batch_id)
 
 
-def _retired_text_task(task_type: str, payload: object) -> bool:
-    return task_type in {
-        "text_drama_script_plan",
-        "text_narration_script_plan",
-        "text_reference_script_plan",
-        "text_episode_script",
-    } or (task_type == "text_episode_plan" and not {"gap", "replan"}.isdisjoint(_as_dict(payload)))
-
-
 def _active_dedupe_clauses(
     *,
     project_name: str,
@@ -882,6 +873,14 @@ class TaskRepository(BaseRepository):
         )
         return [_task_to_dict(t) for t in result.scalars().all()]
 
+    async def retire_queued_text_tasks(self) -> None:
+        queued = select(Task.task_id).where(Task.media_type == "text", Task.status == "queued")
+        error = encode_failure("legacy_text_task_retired")
+        for task_id in (await self.session.scalars(queued)).all():
+            if await self._mark_failed_from_status(task_id=task_id, error_message=error, expected_status="queued"):
+                await self._cascade_failed_queued(task_id=task_id, error_message=error)
+        await self.session.commit()
+
     async def claim_next(
         self,
         media_type: str,
@@ -913,7 +912,7 @@ class TaskRepository(BaseRepository):
 
         dependency = aliased(Task)
         candidate = (
-            select(Task.task_id, Task.task_type, Task.payload_json if media_type == "text" else literal(None))
+            select(Task.task_id)
             .outerjoin(dependency, dependency.task_id == Task.dependency_task_id)
             .where(
                 Task.status == "queued",
@@ -928,20 +927,9 @@ class TaskRepository(BaseRepository):
         if owned_task_ids:
             candidate = candidate.where(Task.task_id.not_in(owned_task_ids))
 
-        # v22 文本任务没有安全的执行入口。直接从 queued 落终态，不占槽、不产生 started_at。
-        while True:
-            row = (await self.session.execute(candidate)).first()
-            if row is None:
-                return None
-            target_task_id, task_type, payload = row
-            if media_type != "text" or not _retired_text_task(task_type, payload):
-                break
-            error = encode_failure("legacy_text_task_retired")
-            if await self._mark_failed_from_status(
-                task_id=target_task_id, error_message=error, expected_status="queued"
-            ):
-                await self._cascade_failed_queued(task_id=target_task_id, error_message=error)
-            await self.session.commit()
+        target_task_id = await self.session.scalar(candidate)
+        if target_task_id is None:
+            return None
 
         update_result = await self.session.execute(
             update(Task)

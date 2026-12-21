@@ -14,8 +14,6 @@ from typing import Annotated, Any, Final, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from lib.backends.text_backends.base import TextOutputTruncatedError
-from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import ConfigResolver, NoAvailableProviderError
 from lib.db import async_session_factory
@@ -222,16 +220,6 @@ async def migration_gate(scope: ProjectScope, services: Services) -> ToolProblem
     return migration_tool_problem(failure) if failure is not None else None
 
 
-def truncation_problem(exc: TextOutputTruncatedError) -> ToolProblem:
-    """文本模型输出被截断：各文本任务同一个问题码，出路是登记最大输出长度（自定义模型）或换一个文本模型。"""
-    return ToolProblem(
-        "text_output_truncated",
-        str(exc),
-        action=GenerationAction.CONFIGURE_PROVIDER,
-        params={"provider_id": exc.provider_id or exc.provider, "model": exc.model, "custom_model": exc.custom_model},
-    )
-
-
 def no_available_provider_problem(exc: NoAvailableProviderError) -> ToolProblem:
     return ToolProblem(
         f"{exc.media_type}_default_model_not_set",
@@ -239,10 +227,6 @@ def no_available_provider_problem(exc: NoAvailableProviderError) -> ToolProblem:
         action=GenerationAction.CONFIGURE_DEFAULT_MODEL,
         params={"media_type": exc.media_type},
     )
-
-
-def unsupported_reasoning_effort_problem(exc: UnsupportedReasoningEffortError) -> ToolProblem:
-    return ToolProblem(exc.code, str(exc), action=GenerationAction.CONFIGURE_DEFAULT_MODEL, params=dict(exc.params))
 
 
 def model_not_in_catalog_problem(exc: ModelNotInCatalogError) -> ToolProblem:
@@ -302,9 +286,7 @@ __all__ = [
     "no_available_provider_problem",
     "tool_error",
     "tool_problem",
-    "truncation_problem",
     "unexpected_problem",
-    "unsupported_reasoning_effort_problem",
     "validate_script_filename",
     "video_facts_problem",
 ]

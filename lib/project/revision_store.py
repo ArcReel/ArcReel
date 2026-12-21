@@ -113,14 +113,6 @@ class RevisionStore:
             info = entries[self._find(entries, number)]
             return Revision(**info.model_dump(), content=load_json(self._path(info.number)))
 
-    @contextmanager
-    def locked_latest_path(self, number: int) -> Generator[Path]:
-        """更新当前修订的写稿断点时，读取方不能在正式稿提交或回滚前读到新断点。"""
-        with self._locked() as entries:
-            if not entries or entries[-1].number != number:
-                raise KeyError(number)
-            yield self._path(number)
-
     def append_rollback_paths(self, base: int) -> tuple[Path, ...]:
         """没有项目写日志时，外层正式写事务需要保护索引、新修订和这次可能裁剪的旧稿。"""
         entries = self.history()

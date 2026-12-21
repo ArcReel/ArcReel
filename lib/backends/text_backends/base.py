@@ -217,37 +217,6 @@ class TextCapability(StrEnum):
     VISION = "vision"
 
 
-class TextTaskType(StrEnum):
-    """文本生成任务类型。"""
-
-    SCRIPT = "script"
-    OVERVIEW = "overview"
-    STYLE_ANALYSIS = "style"
-
-
-class TextTaskTier(StrEnum):
-    """文本任务档位。
-
-    调用点在代码里固定归档（见 TEXT_TASK_TIERS），用户只配置「每档用哪个文本 backend」，
-    不配置映射本身（ADR 0015）。
-    """
-
-    SIMPLE = "simple"
-    COMPLEX = "complex"
-
-
-TEXT_TASK_TIERS: dict[TextTaskType, TextTaskTier] = {
-    TextTaskType.SCRIPT: TextTaskTier.COMPLEX,
-    TextTaskType.OVERVIEW: TextTaskTier.SIMPLE,
-    TextTaskType.STYLE_ANALYSIS: TextTaskTier.SIMPLE,
-}
-
-if _missing := set(TextTaskType) - set(TEXT_TASK_TIERS):
-    raise RuntimeError(f"TextTaskType 成员未归档到 TEXT_TASK_TIERS: {sorted(m.value for m in _missing)}")
-
-VISION_REQUIRED_TASKS: frozenset[TextTaskType] = frozenset({TextTaskType.STYLE_ANALYSIS})
-
-
 @dataclass
 class ImageInput:
     """图片输入（用于 vision）。"""

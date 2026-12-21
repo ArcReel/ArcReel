@@ -19,7 +19,6 @@ import type {
   ProjectChangeBatchPayload,
   ProjectEventSnapshotPayload,
   ProjectDeletedPayload,
-  TaskProgress,
   AssistantSessionActivityPayload,
 } from "@/types";
 import type {
@@ -690,9 +689,6 @@ export const projectsApi = {
             break;
           case "project_deleted":
             options.onProjectDeleted?.(payload as unknown as ProjectDeletedPayload);
-            break;
-          case "task_progress":
-            options.onTaskProgress?.(payload as unknown as TaskProgress);
             break;
           case "assistant_session_activity": {
             const activity = parseSessionActivity(payload, options.projectName);

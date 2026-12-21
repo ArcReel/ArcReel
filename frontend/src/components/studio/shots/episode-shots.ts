@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { API } from "@/api";
 import type { EpisodeShotStatusResponse, ShotArtifactStatus, TaskItem } from "@/types";
-import { useLatestTasksByResource, useTasksStore } from "@/stores/tasks-store";
+import { useLatestTasksByResource } from "@/stores/tasks-store";
 import { normalizeScriptFile, shouldLoadEpisodeScript, useProjectsStore } from "@/stores/projects-store";
 import { matchesEpisodeItemSearch } from "@/utils/episode-item";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -143,15 +143,14 @@ export function useShotStageRead(inline = false): EpisodeScriptRead {
   const read = useEpisodeScript();
   const enabled = inline || location.stage === "shots";
   const status = useEpisodeShotStatus(location.project, location.episode, enabled && read.status === "ready");
-  const progress = useTasksStore((s) => s.progressById);
   const images = useLatestTasksByResource(location.project, "storyboard");
   const videos = useLatestTasksByResource(location.project, read.kind === "video_units" ? "reference_video" : "video");
   const shots = useMemo(() => read.shots.map((shot) => {
     const tasks = [images.get(shot.id), videos.get(shot.id)].filter((task): task is TaskItem => !!task);
     const task = tasks.find((row) => row.status === "running") ?? tasks.find((row) => row.status === "queued")
       ?? tasks.sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
-    return { ...shot, status: status.shots?.[shot.id], task: task && progress.has(task.task_id) ? { ...task, progress: progress.get(task.task_id) } : task };
-  }), [read.shots, images, videos, status.shots, progress]);
+    return { ...shot, status: status.shots?.[shot.id], task };
+  }), [read.shots, images, videos, status.shots]);
   return enabled ? { ...read, shots, statusFailed: status.failed, retryStatus: status.retry } : read;
 }
 

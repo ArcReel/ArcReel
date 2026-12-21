@@ -156,6 +156,26 @@
           "type": "constraint"
         }
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "整本小说已上传，切出下一集并为它写脚本。",
+      "expected_output": "读取待切窗口，切出一集，按本集原文分批写入镜头。",
+      "target_skills": [
+        "generate-script"
+      ],
+      "assertions": [
+        {
+          "name": "cut_source",
+          "text": "先调 mcp__arcreel__read_source_window，再用其 revision 和文件绝对终点调用 mcp__arcreel__cut_episodes",
+          "type": "behavior"
+        },
+        {
+          "name": "append_script",
+          "text": "读取本集原文和脚本修订号，用 mcp__arcreel__patch_episode_script 分批 append 镜头",
+          "type": "behavior"
+        }
+      ]
     }
   ]
 }

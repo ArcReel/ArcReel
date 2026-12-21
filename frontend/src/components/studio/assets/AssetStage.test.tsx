@@ -302,8 +302,8 @@ it("造型单独清除覆盖，不修改角色本体或项目设置", async () =
   useAppStore.setState(s => ({ capabilitiesRevision: s.capabilitiesRevision + 1 }));
   vi.spyOn(API, "getSystemConfig").mockResolvedValue({
     settings: {
-      default_video_backend: "", default_image_backend: "p/base", default_text_backend: "",
-      text_backend_simple: "", text_backend_complex: "", video_generate_audio: false,
+      default_video_backend: "", default_image_backend: "p/base",
+      video_generate_audio: false,
       video_poll_timeout_seconds: 3600,
     },
     options: { image_backends: ["p/base", "p/other"], video_backends: [], text_backends: [] },

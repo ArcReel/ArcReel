@@ -9,7 +9,7 @@ from lib.generation.generation_worker import CapacityTable, GenerationWorker
 from tests.fakes import refuse_resume_execution
 
 
-async def test_render_lane_runs_one_task_at_a_time_without_blocking_text(file_db_factory, monkeypatch) -> None:
+async def test_render_lane_runs_one_task_at_a_time_without_blocking_image(file_db_factory, monkeypatch) -> None:
     from tests.fakes import bind_session_factory
 
     bind_session_factory(monkeypatch, file_db_factory)
@@ -44,12 +44,12 @@ async def test_render_lane_runs_one_task_at_a_time_without_blocking_text(file_db
         media_type="render",
         resource_id="tl-00000002.jianying_draft.without_narration",
     )
-    text = await queue.enqueue_task(
+    image = await queue.enqueue_task(
         project_name=project_name,
-        task_type="text_episode_plan",
-        media_type="text",
+        task_type="storyboard",
+        media_type="image",
         resource_id="episode-1",
-        provider_id="text",
+        provider_id="image",
     )
     capacity = CapacityTable.from_env()
     capacity.replace({"render": {"render": 99}})
@@ -64,10 +64,10 @@ async def test_render_lane_runs_one_task_at_a_time_without_blocking_text(file_db
     await worker.start()
     try:
         await first_render_started.wait()
-        text_task = await wait_for_task(text["task_id"], 0.01, queue=queue)
+        image_task = await wait_for_task(image["task_id"], 0.01, queue=queue)
         queued_second = await queue.get_task(second["task_id"])
 
-        assert text_task["status"] == "succeeded"
+        assert image_task["status"] == "succeeded"
         assert queued_second is not None
         assert queued_second["status"] == "queued"
         assert queued_second["provider_id"] == "render"

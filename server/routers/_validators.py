@@ -13,9 +13,6 @@ from lib.infra.api_errors import BadRequestError
 from server.services.project.backend_validation import (
     validate_backend_value as validate_backend_value,
 )
-from server.services.project.backend_validation import (
-    validate_text_tier_reasoning_efforts as validate_text_tier_reasoning_efforts,
-)
 
 
 def split_video_backend_query(video_backend: str) -> tuple[str, str]:

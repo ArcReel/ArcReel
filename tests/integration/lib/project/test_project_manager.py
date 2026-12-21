@@ -1,24 +1,14 @@
-import asyncio
 import json
 import shutil
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
-from lib.backends.providers import CallPurpose
 from lib.project.project_manager import ProjectManager
-from lib.project.project_store import OverviewInputsChangedError
 from lib.script.script_structure_validator import ScriptStructureValidationError
-from tests.fakes import FakeTextGenerator, use_text_generator
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
-
-def _write(path: Path, text: str):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
 
 
 def _narration_script(resource_id: str) -> dict:
@@ -59,43 +49,6 @@ def _seed_episode_resource_claims(project_dir: Path, resource_id: str):
     return adapter, keys
 
 
-class _FakeTextBackend:
-    def __init__(self, language: str = "zh"):
-        self._language = language
-        self.last_request = None
-
-    @property
-    def name(self):
-        return "fake"
-
-    @property
-    def model(self):
-        return "fake-model"
-
-    @property
-    def capabilities(self):
-        return set()
-
-    async def generate(self, request):
-        from lib.backends.text_backends.base import TextGenerationResult
-
-        self.last_request = request
-        return TextGenerationResult(
-            text=json.dumps(
-                {
-                    "synopsis": "故事梗概",
-                    "genre": "悬疑",
-                    "theme": "真相",
-                    "world_setting": "古代",
-                    "language": self._language,
-                },
-                ensure_ascii=False,
-            ),
-            provider="fake",
-            model="fake-model",
-        )
-
-
 class TestProjectManager:
     @pytest.mark.parametrize("write_mode", ["fresh", "save", "locked"])
     def test_script_structure_guard_rejects_invalid_writes_unless_validation_is_disabled(self, tmp_path, write_mode):
@@ -127,35 +80,6 @@ class TestProjectManager:
             pm.save_script("demo", invalid, "episode_1.json", validate=False)
 
         assert pm.load_script("demo", "episode_1.json")["segments"][0]["duration_seconds"] == -1
-
-    @pytest.mark.asyncio
-    async def test_generate_overview_declares_project_overview_purpose(self, tmp_path, monkeypatch):
-        from lib.backends.text_generator import TextGenerator
-
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo")
-        pm.update_project("demo", lambda p: p.update(whole_source_files=[{"source_file": "source/1.txt"}]))
-        _write(pm.get_project_path("demo") / "source" / "1.txt", "source body")
-        captured: dict[str, object] = {}
-        original_create = TextGenerator.create
-
-        async def capture_create(task_type, project_name=None, *, purpose):
-            captured["purpose"] = purpose
-            return await original_create(task_type, project_name, purpose=purpose)
-
-        async def fake_backend(*args, **kwargs):
-            return _FakeTextBackend(), SimpleNamespace(
-                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
-            )
-
-        use_text_generator(monkeypatch, capture_create)
-        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", fake_backend)
-
-        overview = await pm.generate_overview("demo")
-
-        assert overview["genre"] == "悬疑"
-        assert captured["purpose"] is CallPurpose.PROJECT_OVERVIEW
 
     def test_delete_continues_after_a_concurrent_cleanup_removed_an_empty_subdirectory(self, tmp_path, monkeypatch):
         """删除中途并发的残余目录清理先删掉了一个空目录：rmtree 报目录不存在，但项目目录还在，要接着删净。"""
@@ -299,152 +223,3 @@ class TestProjectManager:
         ep1_entry = next(ep for ep in proj["episodes"] if ep["episode"] == 1)
         assert ep1_entry["title"] == "第一集原标题"
         assert ep1_entry["script_file"] == "scripts/episode_1.json"
-
-    @pytest.mark.parametrize(
-        ("lang", "source"),
-        [
-            ("en", "The last train leaves at dawn."),
-            ("zh", "末班列车在黎明出发。"),
-            ("vi", "Chuyến tàu cuối cùng rời ga lúc bình minh."),
-            ("ru", "Последний поезд уходит на рассвете."),
-        ],
-    )
-    @pytest.mark.asyncio
-    async def test_first_overview_uses_and_records_source_language(self, tmp_path, monkeypatch, lang, source):
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo")
-        pm.update_project("demo", lambda p: p.update(whole_source_files=[{"source_file": "source/1.txt"}]))
-        _write(pm.get_project_path("demo") / "source" / "1.txt", source)
-        response = {"synopsis": source, "genre": "", "theme": "", "world_setting": "", "language": lang}
-        generator = FakeTextGenerator(json.dumps(response))
-        use_text_generator(monkeypatch, generator.create)
-
-        overview = await pm.generate_overview("demo")
-
-        (request,) = generator.requests
-        assert source in request.prompt
-        assert "概述使用的语言：源文语言" in request.prompt
-        assert "language 填写源文的语言代码" in request.prompt
-        assert overview["language"] == lang
-        assert pm.load_project("demo")["source_language"] == lang
-
-    @pytest.mark.parametrize("when", ["before", "during"])
-    @pytest.mark.asyncio
-    async def test_overview_preserves_explicit_project_language(self, tmp_path, monkeypatch, when):
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo")
-        pm.update_project("demo", lambda p: p.update(whole_source_files=[{"source_file": "source/1.txt"}]))
-        _write(pm.get_project_path("demo") / "source" / "1.txt", "The last train leaves at dawn.")
-
-        def choose_vietnamese():
-            pm.update_project("demo", lambda project: project.update(source_language="vi"))
-
-        if when == "before":
-            choose_vietnamese()
-
-        class OverviewBackend(_FakeTextBackend):
-            async def generate(self, request):
-                if when == "during":
-                    await asyncio.to_thread(choose_vietnamese)
-                return await super().generate(request)
-
-        backend = OverviewBackend(language="en")
-
-        async def create_backend(*args, **kwargs):
-            return backend, SimpleNamespace(
-                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
-            )
-
-        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", create_backend)
-
-        if when == "during":
-            with pytest.raises(OverviewInputsChangedError):
-                await pm.generate_overview("demo")
-            assert not pm.load_project("demo").get("overview")
-        else:
-            overview = await pm.generate_overview("demo")
-            assert overview["language"] == "en"
-        assert pm.load_project("demo")["source_language"] == "vi"
-        assert backend.last_request is not None
-        assert ("概述使用的语言：vi" if when == "before" else "概述使用的语言：源文语言") in backend.last_request.prompt
-
-    @pytest.mark.asyncio
-    async def test_generate_overview_invalid_language_raises(self, tmp_path, monkeypatch):
-        """schema 违反 → ValidationError 干净抛出,source_language 不被写入."""
-        from pydantic import ValidationError
-
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo")
-        pm.update_project("demo", lambda p: p.update(whole_source_files=[{"source_file": "source/1.txt"}]))
-        _write(pm.get_project_path("demo") / "source" / "1.txt", "source body")
-
-        async def _fake_create_backend(*args, **kwargs):
-            return _FakeTextBackend(language="chinese"), SimpleNamespace(
-                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
-            )
-
-        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
-        with pytest.raises(ValidationError):
-            await pm.generate_overview("demo")
-        assert "source_language" not in pm.load_project("demo")
-
-    @pytest.mark.parametrize(
-        ("content_mode", "kinds", "expected"),
-        [
-            ("drama", ("screenplay", "screenplay"), "screenplay"),
-            ("drama", ("novel", "screenplay"), "novel"),
-            ("drama", (None, None), "novel"),
-            ("narration", ("screenplay", "screenplay"), "screenplay"),
-        ],
-    )
-    @pytest.mark.asyncio
-    async def test_generate_overview_routes_prompt_by_source_kinds(
-        self, tmp_path, monkeypatch, content_mode, kinds, expected
-    ):
-        """所有创作类型按原文类型生成设定。混合、缺省时按小说处理。"""
-        from lib.prompts.prompt_builders_script import build_overview_prompt
-
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo", content_mode=content_mode)
-        files = [
-            {"source_file": f"source/{index}.txt", **({} if kind is None else {"source_kind": kind})}
-            for index, kind in enumerate(kinds, start=1)
-        ]
-        pm.update_project("demo", lambda project: project.__setitem__("whole_source_files", files))
-        for index in range(1, len(kinds) + 1):
-            _write(pm.get_project_path("demo") / "source" / f"{index}.txt", f"源文本内容{index}")
-
-        backend = _FakeTextBackend()
-
-        async def _fake_create_backend(*args, **kwargs):
-            return backend, SimpleNamespace(
-                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
-            )
-
-        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
-        await pm.generate_overview("demo")
-
-        expected_source = "\n\n".join(f"--- {index}.txt ---\n源文本内容{index}" for index in range(1, len(kinds) + 1))
-        assert backend.last_request is not None
-        assert backend.last_request.prompt == build_overview_prompt(expected_source, source_kind=expected)
-
-
-async def test_generate_overview_raises_on_non_utf8_source(tmp_path):
-    import random
-
-    from lib.script.source_loader.errors import SourceDecodeError
-
-    pm = ProjectManager(tmp_path)
-    pm.create_project("demo")
-    pm.create_project_metadata("demo", "Demo")
-    bad = pm.get_project_path("demo") / "source" / "broken.txt"
-    pm.update_project("demo", lambda p: p.update(whole_source_files=[{"source_file": "source/broken.txt"}]))
-    bad.write_bytes(random.Random(42).randbytes(4000))
-
-    with pytest.raises(SourceDecodeError) as exc_info:
-        await pm.generate_overview("demo")
-    assert exc_info.value.filename == "broken.txt"

@@ -288,11 +288,6 @@ async def list_active_tasks(
         worker_queue = getattr(worker, "queue", None) if worker is not None else None
         queue = worker_queue if worker_queue is not None else services.queue
         items, truncated = await queue.get_active_snapshot(project_name=scope.project_name)
-        text_progress = getattr(worker, "text_progress", None) if worker is not None else None
-        if isinstance(text_progress, dict):
-            for row in items:
-                if row.get("status") == "running" and (progress := text_progress.get(row["task_id"])):
-                    row["progress"] = progress
         localized = await _localize_project_tasks(items, services)
         return ToolOutcome(value=ActiveTasksResult(items=localized, truncated=truncated))
     except Exception as exc:

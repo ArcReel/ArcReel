@@ -13,8 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from lib.config.resolver import ConfigResolver, normalize_project_text_reasoning_effort
-from lib.config.service import ConfigService
+from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
 from lib.episode.episode_target_duration import (
     EPISODE_TARGET_DURATION_FIELD,
@@ -44,7 +43,7 @@ from lib.speech.speech_rate import (
     SPEECH_RATE_FIELD,
     is_valid_speech_rate,
 )
-from server.services.project.backend_validation import validate_backend_value, validate_text_tier_reasoning_efforts
+from server.services.project.backend_validation import validate_backend_value
 from server.services.project.narration_settings import apply_project_tts_patch
 from server.services.project.style_reference import is_style_reference_path
 
@@ -57,23 +56,6 @@ PROJECT_BACKEND_FIELDS = (
     "image_provider_t2i",
     "image_provider_i2i",
     "default_image_backend",
-    "text_backend_simple",
-    "text_backend_complex",
-    "default_text_backend",
-)
-
-PROJECT_TEXT_REASONING_FIELDS = (
-    "text_reasoning_effort_simple",
-    "text_reasoning_effort_complex",
-)
-
-PROJECT_TEXT_VALIDATION_FIELDS = frozenset(
-    {
-        "default_text_backend",
-        "text_backend_simple",
-        "text_backend_complex",
-        *PROJECT_TEXT_REASONING_FIELDS,
-    }
 )
 
 SOURCE_LANGUAGE_VALUES = ("zh", "en", "vi", "ru")
@@ -81,6 +63,7 @@ SOURCE_LANGUAGE_VALUES = ("zh", "en", "vi", "ru")
 AGENT_PROJECT_SETTINGS = (
     "title",
     "style",
+    "style_description",
     "style_template_id",
     "clear_style_image",
     "aspect_ratio",
@@ -97,7 +80,6 @@ AGENT_PROJECT_SETTINGS = (
     "narration_speed",
     "character_voice_binding",
     *PROJECT_BACKEND_FIELDS,
-    *PROJECT_TEXT_REASONING_FIELDS,
     "model_settings",
 )
 
@@ -105,7 +87,6 @@ _POSITIVE_INT_SETTINGS = frozenset({EPISODE_TARGET_UNITS_FIELD, "default_duratio
 _NULLABLE_STRING_FIELDS = frozenset(
     {
         *PROJECT_BACKEND_FIELDS,
-        *PROJECT_TEXT_REASONING_FIELDS,
         "style_template_id",
         "audio_backend",
         "narration_voice",
@@ -130,7 +111,7 @@ def _coerce_numeric_string(value: str, parser: Callable[[str], int | float], mes
 
 def coerce_project_setting_value(key: str, value: Any) -> Any:
     """对单条 settings 值做类型校验与归一化（拒绝 bool 伪装成数字）。"""
-    if key in ("title", "style"):
+    if key in ("title", "style", "style_description"):
         if not isinstance(value, str):
             raise ValueError(f"{key} 必须是字符串,收到 {value!r}")
         return value
@@ -235,12 +216,6 @@ def coerce_project_setting_value(key: str, value: Any) -> Any:
     raise ValueError(f"settings 字段 {key!r} 缺类型校验")
 
 
-async def _validate_project_text_reasoning(project: dict[str, Any]) -> None:
-    async with async_session_factory() as session:
-        settings = await ConfigService(session).get_all_settings()
-        await validate_text_tier_reasoning_efforts(session, settings=settings, project=project)
-
-
 def _require_positive_int(field: str, value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise UnprocessableError("max_workers_must_be_positive_integer", field=field, value=value)
@@ -299,6 +274,8 @@ def apply_project_settings_patch_sync(
             project["title"] = patch["title"]
         if "style" in fields and patch["style"] is not None:
             project["style"] = patch["style"]
+        if "style_description" in fields:
+            project["style_description"] = patch["style_description"]
 
         for field in PROJECT_BACKEND_FIELDS:
             if field in fields:
@@ -308,21 +285,6 @@ def apply_project_settings_patch_sync(
                     project[field] = value
                 else:
                     project.pop(field, None)
-
-        for field in PROJECT_TEXT_REASONING_FIELDS:
-            if field in fields:
-                raw_effort = patch[field]
-                try:
-                    normalized = normalize_project_text_reasoning_effort(raw_effort)
-                except ValueError as exc:
-                    raise UnprocessableError("reasoning_effort_invalid", value=raw_effort) from exc
-                if normalized is None:
-                    project.pop(field, None)
-                else:
-                    project[field] = normalized
-
-        if fields & PROJECT_TEXT_VALIDATION_FIELDS:
-            bridge.run(_validate_project_text_reasoning(project))
 
         if "video_generate_audio" in fields:
             if patch["video_generate_audio"] is None:
@@ -527,8 +489,6 @@ async def patch_project_settings(
 __all__ = [
     "AGENT_PROJECT_SETTINGS",
     "PROJECT_BACKEND_FIELDS",
-    "PROJECT_TEXT_REASONING_FIELDS",
-    "PROJECT_TEXT_VALIDATION_FIELDS",
     "SOURCE_LANGUAGE_VALUES",
     "ProjectSettingsPatchResult",
     "apply_project_settings_patch_sync",

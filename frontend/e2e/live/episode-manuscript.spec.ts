@@ -11,9 +11,17 @@ test("原文选段建镜后保留本地草稿，核对另一窗口的修订再�
   await page.goto(`/app/studio/${name}/episodes/1/script`);
   const stage = page.getByTestId("studio-stage");
   const click = (name: string | RegExp) => stage.getByRole("button", { name, exact: typeof name === "string" }).click();
+  await post("/api/v1/agent/agents", {
+    display_name: "Manuscript Agent", source_kind: "oauth", engine_kind: "claude_code",
+    account_ref: "acct-manuscript", account_label: "manuscript@example.com", is_default: true,
+  });
+  const sent = page.waitForRequest(req => req.url().endsWith("/sessions/send") && req.method() === "POST");
   await click("生成脚本");
-  await expect(stage.getByRole("alert")).toContainText("价格未知");
-  await click("取消");
+  expect((await sent).postDataJSON()).toMatchObject({ content: expect.stringContaining("第 1 集原文") });
+  const composer = page.locator("[data-agent-composer]");
+  await expect(composer).toBeFocused();
+  await expect(page.getByTestId("studio-agent").getByText(/Agent reply: 请根据第 1 集原文/)).toBeVisible();
+  await page.goto(`/app/studio/${name}/episodes/1/script`);
   await click("原文");
   await expect(stage.getByRole("button", { name: "保存" })).toHaveCount(0);
   await stage.locator("[data-par]").first().focus();
@@ -168,9 +176,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await page.keyboard.press("Escape");
   await expect(inspector).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await stage.getByRole("button", { name: "AI 自动分集" }).click();
-  await expect(stage.getByText(/价格未知/)).toBeVisible();
-  await stage.getByRole("button", { name: "取消" }).click();
+  await expect(stage.getByRole("button", { name: "辅助切分" })).toBeEnabled();
   await expect(stage.getByRole("heading", { name: "book.txt" })).toBeVisible();
   await expect(stage).not.toContainText("source/");
   await expect(stage.getByText("待分集 · 约 9 字")).toBeVisible();
@@ -178,7 +184,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await expect(stage.getByText(/排在待分集的原文之后/)).toBeVisible();
   await stage.getByRole("button", { name: "取消" }).click();
   await expect(inspector.getByText("book.txt")).toBeVisible();
-  const cut = stage.getByRole("button", { name: "切到此处，建第 1 集" });
+  const cut = stage.getByRole("button", { name: "手动在此切出一集" });
   await expect(cut).toBeDisabled();
   await stage.getByRole("searchbox").fill("雨");
   await expect(stage.locator("mark")).toHaveText("雨");
@@ -214,7 +220,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   // 分段的两个换行符仍属于待分集的原文。
   await expect(stage.getByText("待分集 · 约 5 字")).toBeVisible();
   await selectFirst();
-  await stage.getByRole("button", { name: "切到此处，建第 2 集" }).click();
+  await stage.getByRole("button", { name: "手动在此切出一集" }).click();
   await expect(stage.getByText("原文已全部分集")).toBeVisible();
   await expect(stage.locator(".paper")).toContainText("雨落。");
   await expect(stage.locator(".paper")).toContainText("天晴。");
@@ -228,4 +234,44 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await stage.getByRole("textbox", { name: "导入", exact: true }).fill("星光。");
   await stage.getByRole("button", { name: "导入", exact: true }).click();
   await expect(stage.locator(".paper")).toContainText("星光。");
+});
+
+test("故事设定、辅助切分和风格提炼沿用已打开的项目会话", async ({ page, request }) => {
+  const name = "live-agent-authoring";
+  const project = `/api/v1/projects/${name}`;
+  await expect(await request.post("/api/v1/onboarding/seen", { data: {} })).toBeOK();
+  await expect(await request.post("/api/v1/agent/agents", { data: {
+    display_name: "Story Agent", source_kind: "oauth", engine_kind: "claude_code",
+    account_ref: "acct-story", account_label: "story@example.com", is_default: true,
+  } })).toBeOK();
+  await expect(await request.post("/api/v1/projects", { data: { name, title: name, content_mode: "narration", generation_mode: "storyboard" } })).toBeOK();
+  await page.goto(`/app/studio/${name}/source`);
+  const stage = page.getByTestId("studio-stage");
+  await stage.getByRole("textbox", { name: "导入", exact: true }).fill("山雨欲来。\n\n古城灯灭。");
+  await stage.getByRole("button", { name: "导入", exact: true }).click();
+
+  async function ask(label: string, expected: string) {
+    const sent = page.waitForResponse(res => res.url().endsWith(`${project}/assistant/sessions/send`));
+    await page.getByRole("button", { name: label, exact: true }).click();
+    const result = await sent;
+    expect(result.ok()).toBe(true);
+    const payload = result.request().postDataJSON() as { content: string; session_id?: string; images: unknown[] };
+    expect(payload.content).toContain(expected);
+    await expect(page.locator("[data-agent-composer]")).toBeFocused();
+    await page.getByRole("button", { name: "关闭 Agent 面板" }).click();
+    return { payload, session: (await result.json() as { session_id: string }).session_id };
+  }
+
+  const { session } = await ask("生成故事设定", "故事梗概");
+  expect(session).toBeTruthy();
+  expect((await ask("辅助切分", "剩余整本原文")).payload.session_id).toBe(session);
+
+  await page.getByRole("button", { name: "项目设置" }).click();
+  await page.getByRole("button", { name: "风格", exact: true }).click();
+  await page.getByRole("button", { name: "自定义参考图" }).click();
+  await page.locator('input[type="file"]').setInputFiles("public/android-chrome-192x192.png");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  const { payload } = await ask("让 Agent 提炼风格描述", "settings.style_description");
+  expect(payload.session_id).toBe(session);
+  expect(payload.images).toMatchObject([{ media_type: "image/jpeg" }]);
 });

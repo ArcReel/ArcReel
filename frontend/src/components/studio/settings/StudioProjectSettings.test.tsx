@@ -23,7 +23,7 @@ function openSettings(overview: ProjectOverview) {
   vi.spyOn(API, "getProviders").mockResolvedValue({ providers: [] });
   vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
   vi.spyOn(API, "getNarrationDefaults").mockResolvedValue({ audio_backend: "", narration_voice: "", narration_speed: 1 });
-  vi.spyOn(API, "getAutoBackends").mockResolvedValue({ t2i: null, i2i: null, i2v: null, r2v: null, text: null });
+  vi.spyOn(API, "getAutoBackends").mockResolvedValue({ t2i: null, i2i: null, i2v: null, r2v: null });
   const media = { default: [], buckets: {}, filtered: {} };
   vi.spyOn(API, "getModelCandidates").mockResolvedValue({
     image: media, video: media, provider_names: {}, model_names: {}, lifecycle: {},

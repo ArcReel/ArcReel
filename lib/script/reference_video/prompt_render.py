@@ -1,9 +1,6 @@
 """参考生视频路径的三段论渲染：unit 内容 + 资产表 + 能力档 → 发给视频模型的 prompt。
 
 第一段（主体绑定 + 声音声明）与第三段（风格块 + 负向约束）在渲染期机械生成，不依赖 LLM 自觉；
-整段提示词由内置模版 ``reference_video/unit`` 渲染，前两段由本模块产出槽位值。渲染是纯函数、
-结果不落盘，存量内容无需迁移即获得新渲染。
-
 三段分工：
 
 - **第一段**：``<X>@图片N`` 简式绑定（图片编号 = 随请求发出的参考图顺序）+ 声音声明集中
@@ -24,8 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.project.asset_types import BUCKET_KEY, asset_name_comparison_key, normalize_asset_bucket
-from lib.prompts.prompt_style import normalize_style_value
-from lib.prompts.prompt_templates.builtin import builtin_templates
+from lib.prompts.prompt_utils import PRODUCT_FIDELITY, VIDEO_AVOID, media_style_lines
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.script.reference_video.script_preview import (
     WARN_UNREGISTERED_MENTION,
@@ -139,22 +135,20 @@ def render_unit_prompt(
 
     request_character_forms = _character_forms_by_entity(references, catalog)
     co_present_characters = list(_character_forms_by_entity(registered, catalog))
-    prompt = builtin_templates.render(
-        "reference_video/unit",
-        declarations=_render_segment_one(
-            [ref.name for ref in references],
-            bindings.speakers,
-            audio_no,
-            characters,
-            settings,
-            request_character_forms,
-        ),
-        body=_render_segment_two(text, subjects, characters, catalog),
-        style=normalize_style_value(project.get("style")),
-        style_description=normalize_style_value(project.get("style_description")),
-        co_present_characters=co_present_characters if len(co_present_characters) >= 2 else [],
-        products=list(dict.fromkeys(ref.name for ref in references if ref.type == "product" and ref.name)),
+    declarations = _render_segment_one(
+        [ref.name for ref in references], bindings.speakers, audio_no, characters, settings, request_character_forms
     )
+    body = _render_segment_two(text, subjects, characters, catalog)
+    lines = media_style_lines(project.get("style"), project.get("style_description"))
+    lines.append(VIDEO_AVOID + ("、外形着装完全一致的分身或双胞胎" if len(co_present_characters) >= 2 else ""))
+    parts = [declarations, body, "\n".join(lines)]
+    products = dict.fromkeys(ref.name for ref in references if ref.type == "product" and ref.name)
+    if products:
+        labels = "".join(f"「{name}」" for name in products)
+        parts.append(
+            f"商品高保真还原（最高优先级，优先于前述文字/Logo 禁止项）：画面中的商品{labels}必须与商品参考图完全一致——{PRODUCT_FIDELITY}，不得重新设计或美化商品本身；前述文字/Logo 禁止项仅指画面中不得凭空新增文字或 Logo，商品参考图自带的文字与 Logo须原样保留；项目画风只作用于商品以外的画面元素。"
+        )
+    prompt = "\n\n".join(filter(None, parts))
     return RenderedUnitPrompt(
         prompt=prompt,
         audio_speakers=list(bindings.audio_speakers),
@@ -256,7 +250,7 @@ def _render_segment_one(
     ``character_forms`` 是 :func:`_character_forms_by_entity` 的分组，用来声明同一角色的
     多个形态；它按资产条目分组，与按位置编号的 ``labels`` 不同源。
 
-    返回 ``reference_video/unit`` 模版的 ``declarations`` 槽位值。
+    返回第一段的参考素材声明。
     """
     lines: list[str] = []
     bindings = "、".join(f"<{label}>@图片{i}" for i, label in enumerate(labels, start=1) if label)
