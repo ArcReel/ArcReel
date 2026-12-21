@@ -2,7 +2,6 @@
 
 import asyncio
 import base64
-from contextlib import suppress
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Response
@@ -272,15 +271,18 @@ def _skill_draft(manager: SkillManager, body: SkillDraft) -> tuple[Skill, list[S
     if skill.entry.get("sourceType", "local") != "local":
         raise BadRequestError("skill_invalid")
     try:
-        # The market validator supplies localized diagnostics for malformed source YAML.
-        with suppress(ValueError):
+        try:
             meta = skill.metadata()
-            skill = skill.with_frontmatter(
-                name=skill.name,
-                title=body.title.strip() or meta.title or skill.name,
-                description=body.description.strip(),
-                author=body.author.strip() or meta.author or (body.github_username or "").strip(),
-            )
+        except ValueError:
+            # Let the market validator report localized diagnostics for malformed source YAML.
+            build_skill_entry(skill.name, skill.files)
+            raise
+        skill = skill.with_frontmatter(
+            name=skill.name,
+            title=body.title.strip() or meta.title or skill.name,
+            description=body.description.strip(),
+            author=body.author.strip() or meta.author or (body.github_username or "").strip(),
+        )
         build_skill_entry(skill.name, skill.files)
     except InvalidIndexError as exc:
         return skill, [SubmissionDiagnostic(issue.file, issue.path, issue.message) for issue in exc.issues]

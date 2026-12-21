@@ -178,7 +178,7 @@ async def change_skill(request: Request, body: Change):
 @router.get("/{scope}/{name}")
 @project_router.get("/{scope}/{name}")
 async def get_skill(request: Request, scope: Scope, name: str):
-    return await _run(request, lambda manager: manager.get(scope, name).describe(detail=True))
+    return await _run(request, lambda manager: manager.get(scope, name, visible=True).describe(detail=True))
 
 
 @router.get("/{scope}/{name}/export")

@@ -208,9 +208,9 @@ class Skill:
         self, *, name: str, title: str = "", description: str = "", author: str = "", fork: bool = False
     ) -> Skill:
         header, body = split_skill_text(self.files["SKILL.md"].decode("utf-8-sig"))
-        metadata = header.setdefault("metadata", {})
-        if not isinstance(metadata, dict):
-            raise ValueError("Invalid metadata")
+        if not isinstance(header.get("metadata"), dict):
+            header["metadata"] = {}
+        metadata = header["metadata"]
         header["name"] = name
         if title:
             metadata["title"] = title

@@ -67,6 +67,7 @@ def test_fork_preserves_modified_builtin_package(instance):
     (runtime / "notes.md").write_text("Local notes")
     original = next(row for row in client.get(BASE).json()["skills"] if row["name"] == "edit-video")
     assert original["projection_modified"]
+    assert client.get(BASE + "/builtin/edit-video").json()["content"].endswith("Local edit")
     body = {"action": "fork", "scope": "builtin", "name": "edit-video", "new_name": "remix"}
     assert client.post(BASE, json=body).is_success
     copy = client.get(BASE + "/project/remix").json()

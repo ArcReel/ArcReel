@@ -46,7 +46,13 @@ from lib.market.entries import (
     merge_entries,
 )
 from lib.market.installations import InstallationState, definition_digest, write_installation
-from lib.market.official_service import EntryRef, OfficialServiceGateway, get_official_service_gateway
+from lib.market.official_service import (
+    INSTANCE_ID_SETTING,
+    RATINGS_SETTING,
+    EntryRef,
+    OfficialServiceGateway,
+    get_official_service_gateway,
+)
 from lib.market.skills import SkillInstallation, install_skill, installed_scopes, skill_installations
 from lib.market.sources import DuplicateSourceError, MarketSourceService, get_market_source_service
 from server.http.i18n import Translator
@@ -429,12 +435,9 @@ async def list_entries(
     )
 
 
-RATINGS = "market_user_ratings"
-
-
-async def _ratings(session: AsyncSession) -> dict[str, int]:
-    raw = await SystemSettingRepository(session).get(RATINGS, "{}")
-    return json.loads(raw)
+async def _ratings(settings: SystemSettingRepository, instance_id: str) -> dict[str, int]:
+    stored = json.loads(await settings.get(RATINGS_SETTING, "{}"))
+    return stored["ratings"] if stored.get("instance_id") == instance_id else {}
 
 
 @router.get("/entries/aggregates", response_model=MarketEntryAggregateListResponse)
@@ -452,7 +455,7 @@ async def list_entry_aggregates(
     aggregates = await client.aggregates(
         [EntryRef(type=item.entry.type, source=item.source.canonical_key, slug=item.entry.slug) for item in merged]
     )
-    ratings = await _ratings(session)
+    ratings = await _ratings(SystemSettingRepository(session), client.instance_id)
     return MarketEntryAggregateListResponse(
         items=[
             MarketEntryAggregateResponse(
@@ -668,12 +671,13 @@ async def rate_entry(
     client = await official.require()
     await client.rate(EntryRef(type=entry.type, source=source.canonical_key, slug=entry.slug), body.stars)
     settings = SystemSettingRepository(session)
-    await settings.insert_if_absent(RATINGS, "{}")
-    await session.execute(select(SystemSetting.id).where(SystemSetting.key == RATINGS).with_for_update())
-    ratings = await _ratings(session)
-    ratings[f"{entry.type}/{source.canonical_key}/{slug}"] = body.stars
-    await settings.set(RATINGS, json.dumps(ratings))
-    await session.commit()
+    await settings.insert_if_absent(RATINGS_SETTING, "{}")
+    await session.execute(select(SystemSetting.id).where(SystemSetting.key == RATINGS_SETTING).with_for_update())
+    if await settings.get(INSTANCE_ID_SETTING) == client.instance_id:
+        ratings = await _ratings(settings, client.instance_id)
+        ratings[f"{entry.type}/{source.canonical_key}/{slug}"] = body.stars
+        await settings.set(RATINGS_SETTING, json.dumps({"instance_id": client.instance_id, "ratings": ratings}))
+        await session.commit()
     return Response(status_code=204)
 
 

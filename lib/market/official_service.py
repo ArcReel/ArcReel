@@ -34,6 +34,7 @@ OFFICIAL_SERVICE_URL_ENV = "ARCREEL_OFFICIAL_SERVICE_URL"
 ENABLED_SETTING = "official_service_enabled"
 NOTICE_SEEN_SETTING = "official_service_notice_seen"
 INSTANCE_ID_SETTING = "official_service_instance_id"
+RATINGS_SETTING = "market_user_ratings"
 INSTANCE_HEADER = "X-ArcReel-Instance"
 REQUEST_TIMEOUT_SECONDS = 3.0
 AGGREGATES_BATCH_SIZE = 100
@@ -112,7 +113,7 @@ class OfficialServiceClient:
 
     def __init__(self, *, base_url: str, instance_id: str, http_client: httpx2.AsyncClient, timeout: float) -> None:
         self._base_url = base_url
-        self._instance_id = instance_id
+        self.instance_id = instance_id
         self._http_client = http_client
         self._timeout = timeout
 
@@ -123,7 +124,7 @@ class OfficialServiceClient:
                 method,
                 f"{self._base_url}/api/v1{path}",
                 json=json,
-                headers={INSTANCE_HEADER: self._instance_id},
+                headers={INSTANCE_HEADER: self.instance_id},
                 timeout=self._timeout,
             )
         except httpx2.HTTPError as exc:
@@ -275,7 +276,9 @@ class OfficialServiceGateway:
     async def reset_instance_id(self) -> OfficialServiceState:
         """删除实例标识；下次出站时生成新的，官方服务把它当作新实例。"""
         async with self._session_factory() as session:
-            await SystemSettingRepository(session).delete(INSTANCE_ID_SETTING)
+            settings = SystemSettingRepository(session)
+            await settings.delete(INSTANCE_ID_SETTING)
+            await settings.delete(RATINGS_SETTING)
             await session.commit()
         return await self.state()
 

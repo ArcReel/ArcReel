@@ -132,15 +132,19 @@ class SkillManager:
             result.append(item)
         return result
 
-    def get(self, scope: Scope, name: str) -> Skill:
+    def get(self, scope: Scope, name: str, *, visible: bool = False) -> Skill:
         sources = self._catalog()
-        skill = self._runtime(sources).get(name) if scope == "unmanaged" else sources.skills.get((scope, name))
-        if not skill or skill.scope != scope:
+        if visible or scope == "unmanaged":
+            actual = self._runtime(sources).get(name)
+            if actual and actual.scope == scope:
+                return actual
+        skill = sources.skills.get((scope, name))
+        if not skill:
             raise NotFoundError("skill_missing", name=name)
         return skill
 
     def copy_skill(self, scope: Scope, name: str, *, new_name: str | None, title: str, confirm_overwrite: bool) -> None:
-        skill = self.get(scope, name)
+        skill = self.get(scope, name, visible=True)
         if new_name is None:
             if scope != "project":
                 raise ValueError("Only project skills can be promoted")
