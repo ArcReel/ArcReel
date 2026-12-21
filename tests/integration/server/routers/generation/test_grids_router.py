@@ -38,7 +38,6 @@ def _narration_script(count: int = 4) -> dict:
             {
                 "segment_id": f"E1S{i:02d}",
                 "episode": 1,
-                "segment_break": False,
                 "duration_seconds": 4,
                 "novel_text": "text",
                 "characters_in_segment": [],
@@ -971,3 +970,29 @@ def test_grid_resolution_mismatch_prevents_reset(monkeypatch, tmp_path, bound_db
     assert response.json()["diagnostic"]["code"] == "grid_image_config_mismatch"
     assert GridManager(path).get(grid.id) == grid
     assert not _list_tasks(queue)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_grid_scene_transitions_apply_only_to_automatic_groups(monkeypatch, tmp_path, bound_db_factory, explicit):
+    script = _narration_script(5)
+    for item in script["segments"][2:4]:
+        item["scenes"] = ["街道"]
+    pm, root, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory, script=script)
+    pm.update_project(
+        "demo", lambda p: p["scenes"].update({"街道": {"description": "街道", "scene_sheet": "scenes/street.png"}})
+    )
+    (root / "scenes/street.png").write_bytes(image_bytes())
+    assert register_current_resource_artifact(root, resource_type="scenes", resource_id="街道")
+    ids = [item["segment_id"] for item in script["segments"]]
+    groups = [ids[:2], ids[2:4], ids[4:]]
+    with client:
+        preview = client.get("/api/v1/projects/demo/grid-capability?episode=1&script_file=episode_1.json")
+        assert preview.status_code == 200, preview.text
+        assert [chunk["scene_ids"] for chunk in preview.json()["reference_inputs"]] == groups
+        payload = {"script_file": "episode_1.json"}
+        if explicit:
+            payload["scene_ids"] = ids
+        response = client.post("/api/v1/projects/demo/generate/grid/1", json=payload)
+    assert response.status_code == 200, response.text
+    tasks = [_get_task(queue, task_id) for task_id in response.json()["task_ids"]]
+    assert [task["payload"]["scene_ids"] for task in tasks if task] == ([ids] if explicit else groups)

@@ -296,3 +296,98 @@ def test_v040_trash_snapshot_restores_deleted_asset_and_episode(tmp_path: Path) 
     assert (project_dir / "source/episode_2.txt").read_text(encoding="utf-8") == (
         "Chen lights the dockside lantern and points toward the departing ferry.\n"
     )
+
+
+@pytest.mark.parametrize("route", ["startup", "zip", "development-v23", "development-v23-zip"])
+def test_upgrade_reanchors_only_current_chained_storyboards(tmp_path: Path, route: str) -> None:
+    from lib.artifacts.artifact_manifest import ArtifactManifestEntry
+
+    manager = ProjectManager(tmp_path)
+    if route == "zip":
+        with zipfile.ZipFile(_EXPORT_ARCHIVE) as archive:
+            archive.extractall(tmp_path / "archive")
+        root = tmp_path / "archive/golden-v040"
+    else:
+        root = _extract_snapshot(_PROJECT_DIR_SNAPSHOT, tmp_path / "projects/golden-v040")
+        if route.startswith("development-v23"):
+            migrate_project_dir(root)
+            project = _read_json(root / "project.json")
+            project.pop("storyboard_basis_version")
+            (root / "project.json").write_text(json.dumps(project))
+
+    # v0.40.0 的 build_storyboard_image_visual_basis，前镜字节均取黄金样本 E1S1。
+    structured = route == "startup"
+    added = {
+        ArtifactKey.episode_storyboard(1, "E1S2"): ArtifactManifestEntry(
+            "storyboards/scene_E1S2.png",
+            "sha256-v1:6541225db64ea077b461124eb1af1f39c2aa00ad1c0fcb55da4cc1216725e64c"
+            if structured
+            else "sha256-v1:a642df512f77d291d5ff2b0d9d46e76c9eea72660609862a89b7896721fd3e38",
+        ),
+        ArtifactKey.episode_storyboard(1, "E1S3"): ArtifactManifestEntry(
+            "storyboards/scene_E1S3.png",
+            "sha256-v1:94a4966924e68c25eafe07a40d363794e39fc665b97ace2f8d492522cf36b1fa",
+        ),
+    }
+    path = root / "scripts/episode_1.json"
+    script = _read_json(path)
+    for index in range(2, 5):
+        shot_id = f"E1S{index}"
+        image = f"storyboards/scene_{shot_id}.png"
+        shutil.copyfile(root / "storyboards/scene_E1S1.png", root / image)
+        script["segments"].append(
+            {
+                "segment_id": shot_id,
+                "duration_seconds": 4,
+                "novel_text": "Dawn.",
+                "image_prompt": "Revised" if index == 3 else "Dawn",
+                "video_prompt": "Pan",
+                "characters_in_segment": [],
+                "props": [],
+                "scenes": [],
+                "segment_break": False,
+                "generated_assets": {"storyboard_image": image},
+            }
+        )
+    if structured:
+        script["segments"][1]["image_prompt"] = {"scene": "Dawn"}
+    path.write_text(json.dumps(script))
+    if route == "zip":
+        envelope = _read_json(root / ARCHIVE_MANIFEST_NAME)
+        claims = envelope["artifact_manifest"]["entries"]
+        for key, entry in added.items():
+            claims[key.encode()] = {
+                "artifact_path": entry.artifact_path,
+                "basis_digest": entry.basis_digest,
+                "content_digest": hashlib.sha256((root / entry.artifact_path).read_bytes()).hexdigest(),
+            }
+        claims[ArtifactKey.episode_script(1).encode()]["content_digest"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (root / ARCHIVE_MANIFEST_NAME).write_text(json.dumps(envelope))
+        archive_path = shutil.make_archive(str(tmp_path / "storyboards"), "zip", root.parent)
+        imported = ProjectArchiveService(manager).import_project_archive(Path(archive_path), confirm_report=True)
+        root = manager.get_project_path(imported.project_name)
+    else:
+        adapter = ProjectArtifactManifestAdapter(root)
+        for key, entry in added.items():
+            adapter.put_entry(key, entry)
+        if route == "development-v23-zip":
+            archive, _ = ProjectArchiveService(manager).export_project(root.name)
+            destination = ProjectManager(tmp_path / "imported")
+            try:
+                imported = ProjectArchiveService(destination).import_project_archive(archive, confirm_report=True)
+                root = destination.get_project_path(imported.project_name)
+            finally:
+                archive.unlink()
+        else:
+            assert run_project_migrations(root.parent).migrated == [root.name]
+    assert all("segment_break" not in shot for shot in _read_json(root / "scripts/episode_1.json")["segments"])
+    entries = ProjectArtifactManifestAdapter(root).snapshot_entries()
+    resolver = ArtifactCurrencyResolver(root)
+    for shot_id, expected in (("E1S2", ArtifactStatus.CURRENT), ("E1S3", ArtifactStatus.STALE)):
+        key = ArtifactKey.episode_storyboard(1, shot_id)
+        assert resolver.compare(key, artifact_path=entries[key].artifact_path).status is expected
+    stale = ArtifactKey.episode_storyboard(1, "E1S3")
+    assert entries[stale] == added[stale]
+    assert ArtifactKey.episode_storyboard(1, "E1S4") not in entries
+    assert not migrate_project_dir(root)
+    assert ProjectArtifactManifestAdapter(root).snapshot_entries() == entries

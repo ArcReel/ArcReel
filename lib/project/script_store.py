@@ -1063,7 +1063,6 @@ class ProjectScriptStore(ProjectStore):
         return {
             "scene_id": scene_id,
             "duration_seconds": duration_seconds,
-            "segment_break": False,
             "characters_in_scene": [],
             "scenes": [],
             "props": [],
@@ -1117,7 +1116,6 @@ class ProjectScriptStore(ProjectStore):
         scene["generated_assets"] = assets
 
         top_level_defaults = {
-            "segment_break": False,
             "characters_in_scene": [],
             "scenes": [],
             "props": [],

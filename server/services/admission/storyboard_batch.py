@@ -39,10 +39,7 @@ from lib.references.reference_admission import admit_storyboard_item
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script.script_models import get_generated_assets, resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton
-from lib.script.storyboard_sequence import (
-    build_storyboard_dependency_plan,
-    get_storyboard_items,
-)
+from lib.script.storyboard_sequence import get_storyboard_items
 from server.services.admission.cost_estimation import (
     ImageLane,
 )
@@ -50,7 +47,6 @@ from server.services.admission.image_references import (
     active_storyboard_ids,
     image_lane_problem,
     limit_problem,
-    planned_previous_storyboard_ids,
     reference_image_limit,
     storyboard_reference_images,
 )
@@ -118,7 +114,7 @@ def load_episode_storyboard_script(
 
 @dataclass(frozen=True, slots=True)
 class StoryboardImageBatchPlan:
-    """一次分镜图批量生成的规划：要提交的目标、逐项拒绝与复用、批内参考链。"""
+    """一次分镜图批量生成的规划：要提交的目标、逐项拒绝与复用。"""
 
     script_file: str
     items: Sequence[dict[str, Any]]
@@ -149,16 +145,13 @@ class StoryboardImageBatchPlan:
             TaskSpec.from_request(
                 task_type="storyboard",
                 media_type="image",
-                resource_id=plan.resource_id,
-                prompt=items_by_id[plan.resource_id].get("image_prompt"),
+                resource_id=unit_id,
+                prompt=items_by_id[unit_id].get("image_prompt"),
                 script_file=self.script_file,
-                dependency_resource_id=plan.dependency_resource_id,
-                dependency_group=plan.dependency_group,
-                dependency_index=plan.dependency_index,
-                unit_id=plan.resource_id,
+                unit_id=unit_id,
                 source=source,
             )
-            for plan in build_storyboard_dependency_plan(self.items, self.id_field, self.target_ids, self.script_file)
+            for unit_id in self.target_ids
         ]
 
 
@@ -206,7 +199,6 @@ async def plan_storyboard_image_batch(
     observation = await asyncio.to_thread(project_input_observation, project_path)
     limits: dict[str | None, tuple[int | None, str]] = {}
     problems: dict[tuple[str | None, ImageLane], GenerationProblem | None] = {}
-    planned_ids = set(active_ids)
     for state in sorted(selection.targets, key=lambda state: index_by_id[state.unit_id]):
         if missing_only and artifact_is_reusable(state):
             builder.skip(state)
@@ -237,10 +229,8 @@ async def plan_storyboard_image_batch(
                     project_path,
                     episode=episode,
                     resource_id=state.unit_id,
-                    planned_ids=planned_ids,
                     observation=observation,
                 )
-                # 以重读脚本里的模型和实际参考图判准入，放行后才能为下一镜预留参考图。
                 model = generation_options.get().get("model") or item.get("image_model")
                 extra = generation_options.get().get("reference_inputs", ())
                 lane: ImageLane = "i2i" if visuals or extra else "t2i"
@@ -278,7 +268,6 @@ async def plan_storyboard_image_batch(
             )
             continue
         targets.append(state)
-        planned_ids.add(state.unit_id)
 
     return StoryboardImageBatchPlan(
         script_file=script_file,
@@ -303,14 +292,13 @@ async def load_storyboard_image_batch_plan(
     unit_ids: list[str] | None = None,
     force: bool = False,
 ) -> tuple[StoryboardImageBatchPlan, ArtifactCurrencyResolver]:
-    """检查本批和相邻前镜的在途任务，重读脚本后再按当前镜头模型规划。"""
+    """检查本批的在途任务，重读脚本后再按当前镜头模型规划。"""
 
     if unit_ids is None:
         items, id_field, *_ = get_storyboard_items(loaded.script)
         resource_ids = [str(item[id_field]) for item in items if item.get(id_field)]
     else:
-        previous = planned_previous_storyboard_ids(loaded.script, unit_ids)
-        resource_ids = list(dict.fromkeys([*unit_ids, *previous]))
+        resource_ids = unit_ids
     active_ids = await active_storyboard_ids(
         queue,
         project_name=project_name,

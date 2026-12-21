@@ -57,6 +57,7 @@ from lib.project.project_change_hints import emit_project_change_hint
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.project_schema import (
     CURRENT_PROJECT_SCHEMA_VERSION,
+    STORYBOARD_BASIS_VERSION,
     parse_project_schema_version,
     project_dir_has_supported_schema,
 )
@@ -955,6 +956,7 @@ class ProjectStore(AgentProfileSync):
 
         project = {
             "schema_version": CURRENT_SCHEMA_VERSION,
+            "storyboard_basis_version": STORYBOARD_BASIS_VERSION,
             "title": project_title,
             "content_mode": resolved_mode,
             "aspect_ratio": aspect_ratio or "9:16",

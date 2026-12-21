@@ -96,3 +96,23 @@ def test_validator_rejects_duplicate_ad_reference_unit_ids(tmp_path: Path):
 
     assert not result.valid
     assert any("unit_id 重复 'E1U1'" in error for error in result.errors)
+
+
+def test_reference_speech_warns_only_when_spoken_lines_exceed_duration(tmp_path: Path):
+    project = _reference_project()
+    project.update(source_language="zh", speech_rate_units_per_second=4)
+    script = _valid_reference_script()
+    script["video_units"] = [
+        {"unit_id": "E1U1", "text": "@[张三]{快开门啊} {天亮了啊}", "duration_seconds": 1},
+        {"unit_id": "E1U2", "text": "推门，长时间凝望远方。" * 20, "duration_seconds": 1},
+        {"unit_id": "E1U3", "text": "{好}", "duration_seconds": 8},
+    ]
+    result = DataValidator().validate_episode_payload(tmp_path, project, script)
+    assert result.valid
+    [warning] = result.warning_messages
+    assert warning.key == "val_unit_speech_overflow"
+    assert warning.params["prefix"] == "video_units[0]"
+    assert warning.params["duration"] == 1
+    assert warning.params["spoken"] == 2
+    project["speech_rate_units_per_second"] = 8
+    assert not DataValidator().validate_episode_payload(tmp_path, project, script).warning_messages

@@ -56,7 +56,7 @@ from lib.script.grid.models import GridGeneration, build_grid_task_payload
 from lib.script.grid.prompt_builder import build_grid_prompt, pending_grid_prompt_ids
 from lib.script.script_models import get_generated_assets, resolve_content_mode
 from lib.script.script_skeleton import SkeletonRouteMismatchError, ensure_route_skeleton
-from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
+from lib.script.storyboard_sequence import get_storyboard_items, group_shots_by_scene
 from server.services.admission.image_references import (
     check_grid_image_limit,
     i2i_external_image_supply_problem,
@@ -568,7 +568,8 @@ class _Planner:
                         if sid not in in_flight_scenes:
                             unsplit_by_scene[sid] = record
 
-        for index, group in enumerate(group_scenes_by_segment_break(self._items, self._id_field)):
+        groups = group_shots_by_scene(self._items) if scene_ids is None else [self._items]
+        for index, group in enumerate(groups):
             by_model: dict[str | None, list[dict[str, Any]]] = {}
             unsplit_groups: dict[str, tuple[GridGeneration, list[dict[str, Any]]]] = {}
             for item in group:

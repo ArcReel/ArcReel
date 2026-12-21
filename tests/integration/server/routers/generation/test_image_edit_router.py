@@ -33,7 +33,6 @@ def _script_dict() -> dict:
             "characters_in_segment": [],
             "scenes": [],
             "props": [],
-            "segment_break": True,
             "generated_assets": {"storyboard_image": storyboard_image} if storyboard_image else {},
         }
 

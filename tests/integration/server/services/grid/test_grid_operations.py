@@ -70,9 +70,7 @@ async def test_grid_generation_wait_timeout_is_reported_as_interrupted_not_faile
     from lib.generation.generation_queue_client import TaskWaitTimeoutError
 
     fake_ctx.pm.project_payload["generation_mode"] = "storyboard"
-    fake_ctx.pm.script_payload["segments"] = [
-        {"segment_id": f"E1S0{i}", "image_prompt": "p", "segment_break": False} for i in range(1, 5)
-    ]
+    fake_ctx.pm.script_payload["segments"] = [{"segment_id": f"E1S0{i}", "image_prompt": "p"} for i in range(1, 5)]
 
     async def fake_enqueue(
         *, project_name, task_type, media_type, resource_id, payload, script_file, source, **_kwargs
@@ -104,11 +102,22 @@ async def test_grid_generation_wait_timeout_is_reported_as_interrupted_not_faile
 def _enable_grid(fake_ctx: ToolHarness, *, groups: int = 1, per_group: int = 4) -> list[str]:
     """开启宫格装配并铺 ``groups`` 个分组的分镜，返回分镜 ID。"""
     fake_ctx.pm.project_payload["generation_mode"] = "storyboard"
+    if groups > 1:
+        fake_ctx.pm.project_payload["scenes"] = {"室外": {"description": "街道", "scene_sheet": "scenes/street.png"}}
+        from lib.artifacts.artifact_manifest import ArtifactKey
+        from tests.integration.server.services.tasks.generation_tasks_support import register_stale_visual_claim
+
+        path = fake_ctx.project_path / "scenes/street.png"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"street")
+        register_stale_visual_claim(
+            fake_ctx.project_path, ArtifactKey.asset_sheet("scene", "室外"), "scenes/street.png"
+        )
     segments = [
         {
             "segment_id": f"E1S{g * per_group + i + 1:02d}",
             "image_prompt": "p",
-            "segment_break": i == 0 and g > 0,
+            "scenes": ["室外"] if g else [],
         }
         for g in range(groups)
         for i in range(per_group)

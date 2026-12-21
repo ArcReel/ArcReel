@@ -31,7 +31,6 @@ def _drama_plan() -> dict:
             {
                 "scene_id": "E1S01",
                 "duration_seconds": 8,
-                "segment_break": False,
                 "characters_in_scene": [],
                 "scenes": [],
                 "props": [],

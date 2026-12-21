@@ -83,7 +83,7 @@ from lib.artifacts.visual_artifact_provenance import (
 from lib.infra.content_digest import TextModeDigest
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
 from lib.project.project_migration_report import MigrationSkippedArtifact, skipped_artifact_identity
-from lib.project.project_schema import parse_project_schema_version, project_schema_is_current
+from lib.project.project_schema import needs_storyboard_upgrade, parse_project_schema_version, project_schema_is_current
 
 _EPISODE_RESOURCE_KINDS = frozenset(
     {
@@ -263,13 +263,18 @@ def verified_legacy_json_claims(
         project = json.loads((project_dir / "project.json").read_bytes().decode("utf-8"))
     except OSError, UnicodeError, ValueError:
         return frozenset()
-    if not isinstance(project, Mapping) or project_schema_is_current(project):
+    if not isinstance(project, Mapping):
+        return frozenset()
+    current = project_schema_is_current(project)
+    if current and not needs_storyboard_upgrade(project):
         return frozenset()
     if set(preserved.entries) != set(preserved.content_digests):
         raise ValueError("archive Artifact Manifest content evidence does not cover every formal claim")
     adapter = ProjectArtifactManifestAdapter(project_dir)
     verified = set()
     for key, entry in preserved.entries.items():
+        if current and key.kind is not ArtifactKind.EPISODE_SCRIPT:
+            continue
         if key.kind not in {
             ArtifactKind.EPISODE_SCRIPT,
             ArtifactKind.EPISODE_SUBTITLE,

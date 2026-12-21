@@ -21,25 +21,17 @@ from lib.script.reference_video.text_parser import render_mentions
 
 REFERENCE_IMAGES_KEY = "Reference_Images"
 
-PREVIOUS_STORYBOARD_ROLE = "previous_storyboard"
-
-PREVIOUS_STORYBOARD_REFERENCE_DESCRIPTION = "只参考构图与色调"
-
 _TYPE_DESCRIPTIONS: dict[str, str] = {
     "product": "商品参考图，画面中的商品须与之完全一致",
     "character": "角色参考图",
     "scene": "场景参考图",
     "prop": "道具参考图",
 }
-_PREVIOUS_STORYBOARD_DESCRIPTION = f"上一分镜图，{PREVIOUS_STORYBOARD_REFERENCE_DESCRIPTION}"
 _EXTRA_DESCRIPTION = "补充参考图"
 
 
 class ReferenceImageSlot(Protocol):
     """一张实际随请求发出的参考图：角色名与逻辑身份，不含路径。"""
-
-    @property
-    def role(self) -> str: ...
 
     @property
     def logical_type(self) -> str | None: ...
@@ -54,8 +46,6 @@ def reference_image_label(position: int) -> str:
 
 
 def _describe(slot: ReferenceImageSlot) -> str:
-    if slot.role == PREVIOUS_STORYBOARD_ROLE:
-        return _PREVIOUS_STORYBOARD_DESCRIPTION
     if slot.logical_type in _TYPE_DESCRIPTIONS:
         return _TYPE_DESCRIPTIONS[slot.logical_type]
     return _EXTRA_DESCRIPTION
@@ -78,11 +68,8 @@ def require_reference_image_limit(
     if max_reference_images is None or len(references) <= max_reference_images:
         return
     names = []
-    previous = {}
     for position, reference in enumerate(references[max_reference_images:], start=max_reference_images + 1):
         name = reference.logical_id or f"#{position}"
-        if reference.role == PREVIOUS_STORYBOARD_ROLE:
-            previous["previous_storyboard"] = name
         names.append(name)
     raise ImageCapabilityError(
         "image_reference_images_exceeded",
@@ -90,15 +77,14 @@ def require_reference_image_limit(
         count=len(references),
         limit=max_reference_images,
         names=", ".join(dict.fromkeys(names)),
-        **previous,
     )
 
 
 def mention_replacements(references: Sequence[ReferenceImageSlot]) -> dict[str, str]:
-    """引用名（比对坐标系）→ 该资产首张参考图的「图N」。上一分镜图与补充参考图没有可指认的名字。"""
+    """引用名（比对坐标系）→ 该资产首张参考图的「图N」。补充参考图没有可指认的名字。"""
     replacements: dict[str, str] = {}
     for position, slot in enumerate(references):
-        if slot.role == PREVIOUS_STORYBOARD_ROLE or slot.logical_id is None:
+        if slot.logical_id is None:
             continue
         replacements.setdefault(asset_name_comparison_key(slot.logical_id), reference_image_label(position))
     return replacements
@@ -111,8 +97,6 @@ def render_reference_mentions(text: str, references: Sequence[ReferenceImageSlot
 
 
 __all__ = [
-    "PREVIOUS_STORYBOARD_REFERENCE_DESCRIPTION",
-    "PREVIOUS_STORYBOARD_ROLE",
     "REFERENCE_IMAGES_KEY",
     "ReferenceImageSlot",
     "mention_replacements",

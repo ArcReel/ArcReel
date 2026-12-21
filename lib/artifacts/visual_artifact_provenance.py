@@ -194,9 +194,7 @@ UPLOADED_VIDEO_BASIS_KIND = "artifact-video/upload"
 def build_uploaded_storyboard_basis(*, content_digest: str) -> ArtifactBasis:
     """Describe a storyboard image the author uploaded as finished content.
 
-    The basis is the uploaded bytes alone: the prompt, referenced asset sheets,
-    project style, and the previous storyboard are not inputs, so editing them
-    never makes the upload stale.
+    Only the uploaded bytes determine currency.
     """
 
     return ArtifactBasis.build(
@@ -564,7 +562,7 @@ def without_asset_names(kind: str, inputs: Mapping[str, object]) -> dict[str, ob
     首张参考图的「图N」（``lib/prompts/reference_image_numbering.py``）。依据因此与之对齐：
     资产参考图的证据去掉逻辑身份里的名字，只留类型、角色、种类与内容指纹；图像提示词里指认
     资产参考图的 mention 换成「图N」，对不上参考图的 mention 原样保留（模型看到的就是名字）。
-    上一分镜图等非资产参考图的身份不是资产名，原样保留。
+    非资产参考图的逻辑身份原样保留。
 
     构造器与 v18→v19 迁移共用这一函数：迁移按版本记录冻结的记名依据改写出的形态，与构造器
     直接投影的形态逐字一致。已不含资产名的输入原样返回。

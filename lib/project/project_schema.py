@@ -15,6 +15,18 @@ CURRENT_PROJECT_SCHEMA_VERSION = 23
 MIN_SUPPORTED_PROJECT_SCHEMA_VERSION = 22
 MIN_SUPPORTED_APP_VERSION = "v0.40.0"
 SQLITE_HISTORY_SCHEMA_VERSION = 21
+STORYBOARD_BASIS_VERSION = 2
+
+
+def needs_storyboard_upgrade(project: Mapping[str, object]) -> bool:
+    """早期 v23 与 v22 使用相同的前镜参考规则。"""
+    return (
+        project.get("schema_version") == 23
+        and project.get("generation_mode") == "storyboard"
+        and project.get("storyboard_basis_version") is None
+        and bool(project.get("episodes"))
+    )
+
 
 ProjectSchemaState = Literal["missing", "supported", "too_old", "too_new", "invalid"]
 
@@ -27,6 +39,7 @@ class ProjectSchemaStatus:
     version: int | None = None
     reason: str | None = None
     io_error: OSError | None = None
+    legacy_storyboards: bool = False
 
 
 def unsupported_project_schema_message(schema_version: int) -> str:
@@ -127,7 +140,11 @@ def inspect_project_schema(
             version=version,
             reason=future_project_schema_message(version, max_supported=max_supported),
         )
-    return ProjectSchemaStatus("supported", version=version)
+    return ProjectSchemaStatus(
+        "supported",
+        version=version,
+        legacy_storyboards=needs_storyboard_upgrade(data),
+    )
 
 
 def project_dir_has_supported_schema(
@@ -157,11 +174,13 @@ __all__ = [
     "MIN_SUPPORTED_APP_VERSION",
     "MIN_SUPPORTED_PROJECT_SCHEMA_VERSION",
     "SQLITE_HISTORY_SCHEMA_VERSION",
+    "STORYBOARD_BASIS_VERSION",
     "ProjectSchemaState",
     "ProjectSchemaStatus",
     "future_project_schema_message",
     "inspect_project_schema",
     "invalid_project_schema_message",
+    "needs_storyboard_upgrade",
     "parse_project_schema_version",
     "parse_supported_project_schema_version",
     "project_dir_has_supported_schema",

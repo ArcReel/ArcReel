@@ -7,8 +7,6 @@ import pytest
 from lib.artifacts.visual_artifact_provenance import VisualReference
 from lib.backends.image_errors import ImageCapabilityError
 from lib.prompts.reference_image_numbering import (
-    PREVIOUS_STORYBOARD_REFERENCE_DESCRIPTION,
-    PREVIOUS_STORYBOARD_ROLE,
     mention_replacements,
     reference_images_declaration,
     render_reference_mentions,
@@ -32,18 +30,13 @@ def _product(name: str, kind: str) -> VisualReference:
     )
 
 
-_PREVIOUS = VisualReference(
-    path=Path("prev.png"), role=PREVIOUS_STORYBOARD_ROLE, logical_type="storyboard", logical_id="E1S01"
-)
 _EXTRA = VisualReference(path=Path("extra.png"), role="extra_reference")
 
 
 class TestReferenceImagesDeclaration:
     def test_numbers_follow_list_position_and_group_by_type(self):
-        references = [_sheet("character", "林清"), _sheet("character", "沈茹/黑化"), _sheet("scene", "书房"), _PREVIOUS]
-        assert reference_images_declaration(references) == (
-            f"图1、图2为角色参考图；图3为场景参考图；图4为上一分镜图，{PREVIOUS_STORYBOARD_REFERENCE_DESCRIPTION}。"
-        )
+        references = [_sheet("character", "林清"), _sheet("character", "沈茹/黑化"), _sheet("scene", "书房"), _EXTRA]
+        assert reference_images_declaration(references) == ("图1、图2为角色参考图；图3为场景参考图；图4为补充参考图。")
 
     def test_product_images_lead_and_carry_the_fidelity_clause(self):
         references = [_product("保温杯", "sheet"), _product("保温杯", "original"), _sheet("character", "Alice")]
@@ -63,8 +56,8 @@ class TestMentionReplacements:
         references = [_product("保温杯", "sheet"), _product("保温杯", "original"), _sheet("character", "林清")]
         assert mention_replacements(references) == {"保温杯": "图1", "林清": "图3"}
 
-    def test_previous_storyboard_and_extra_images_are_not_addressable_by_name(self):
-        assert mention_replacements([_PREVIOUS, _EXTRA]) == {}
+    def test_extra_images_are_not_addressable_by_name(self):
+        assert mention_replacements([_EXTRA]) == {}
 
 
 class TestRenderReferenceMentions:
@@ -85,16 +78,15 @@ class TestRenderReferenceMentions:
         assert render_reference_mentions(text, [_sheet("character", "林清")]) == text
 
 
-def test_excess_reports_each_asset_and_automatic_reference():
-    references = [_sheet("character", "角色"), _sheet("prop", "怀表"), _PREVIOUS]
+def test_excess_reports_each_asset_and_extra_reference():
+    references = [_sheet("character", "角色"), _sheet("prop", "怀表"), _EXTRA]
     with pytest.raises(ImageCapabilityError) as caught:
         require_reference_image_limit(references, 1, model="m")
     assert caught.value.code == "image_reference_images_exceeded"
-    assert caught.value.params["names"] == "怀表, E1S01"
-    assert caught.value.params["previous_storyboard"] == "E1S01"
+    assert caught.value.params["names"] == "怀表, #3"
     from lib.i18n import _
 
     for locale in ("en", "zh", "ru", "vi"):
         message = _(caught.value.code, locale=locale, **caught.value.params)
-        assert message.count("E1S01") == 2
+        assert message.count("#3") == 1
         assert "previous_storyboard" not in message

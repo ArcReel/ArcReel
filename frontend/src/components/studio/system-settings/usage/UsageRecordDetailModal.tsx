@@ -305,9 +305,6 @@ export function UsageRecordDetailModal({
     && !domainParams.names && typeof limit === "number" && typeof count === "number") {
     domainParams.names = count === limit + 1 ? `#${count}` : `#${limit + 1}–#${count}`;
   }
-  const previousStoryboardHint = detail?.error_code === "image_reference_images_exceeded" && domainParams.previous_storyboard
-    ? t("errors:previous_storyboard_limit_hint", domainParams)
-    : null;
   const nested = domainParams.detail;
   if (nested && typeof nested === "object" && "key" in nested && "params" in nested
     && typeof nested.key === "string" && nested.params && typeof nested.params === "object") {
@@ -401,7 +398,7 @@ export function UsageRecordDetailModal({
                           : phraseKey
                             ? t(`dashboard:${phraseKey}`)
                             : domainKey
-                              ? [t(domainKey, domainParams), previousStoryboardHint].filter(Boolean).join(" ")
+                              ? t(domainKey, domainParams)
                               : (detail.error_message ?? t("dashboard:usage_detail_empty"))}
                       </p>
                       {phraseKey && detail.error_code !== "text_wait_timeout" && detail.error_message && !messageIsDomainKey && (

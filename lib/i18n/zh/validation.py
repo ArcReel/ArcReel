@@ -75,6 +75,7 @@ MESSAGES = {
     "val_utterance_speaker_type": "{prefix} speaker 必须是字符串或 null",
     "val_utterance_dialogue_speaker": "{prefix} dialogue 必须带非空 speaker",
     "val_utterance_voiceover_speaker": "{prefix} voiceover 不得带 speaker",
+    "val_unit_speech_overflow": "{prefix} 的台词和画外音预计需要 {spoken:.1f} 秒，超过镜头时长 {duration} 秒。",
     "val_scene_speech_overflow": (
         "{prefix}: 估算说话时长 {spoken:.1f} 秒超过分镜时长 {duration} 秒逾 {tolerance:.0%}"
         "（容差上界 {budget:.1f} 秒），长对白可能说不完或语速畸快（仅提示，不阻塞保存）"

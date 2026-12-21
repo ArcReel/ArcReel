@@ -246,7 +246,6 @@ def _default_task_script() -> dict:
             {
                 "segment_id": "E1S01",
                 "duration_seconds": 4,
-                "segment_break": False,
                 "characters_in_segment": [],
                 "scenes": [],
                 "props": [],
@@ -255,7 +254,6 @@ def _default_task_script() -> dict:
             {
                 "segment_id": "E1S02",
                 "duration_seconds": 4,
-                "segment_break": False,
                 "characters_in_segment": ["Alice"],
                 "scenes": ["祠堂"],
                 "props": ["玉佩"],
@@ -264,7 +262,6 @@ def _default_task_script() -> dict:
             {
                 "segment_id": "E1S03",
                 "duration_seconds": 4,
-                "segment_break": True,
                 "characters_in_segment": ["Alice"],
                 "scenes": ["祠堂"],
                 "props": ["玉佩"],
@@ -411,7 +408,7 @@ _EIGHT_REFERENCE_CHARACTERS = ["配角1", "配角2", "配角3", "配角4", "配�
 
 
 def seed_eight_reference_project(tmp_path: Path, project_name: str = "demo") -> tuple[ProjectManager, Path]:
-    """E1S02 装配出 8 张参考图：6 张角色 sheet + 1 张场景 + 1 张道具（无上一分镜图），正文指认首角色、道具与场景。"""
+    """E1S02 装配出 8 张参考图：6 张角色 sheet + 1 张场景 + 1 张道具，正文指认首角色、道具与场景。"""
     pm, project_path = seed_real_task_project(tmp_path, project_name)
 
     def _add_chars(project: dict) -> None:

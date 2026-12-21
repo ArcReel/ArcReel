@@ -20,6 +20,18 @@ class TestGetGeneratedAssets:
 
 
 class TestScriptModels:
+    @pytest.mark.parametrize(
+        ("model", "fields"),
+        [
+            (NarrationSegment, {"segment_id": "E1S01", "characters_in_segment": [], "novel_text": "原文"}),
+            (DramaScene, {"scene_id": "E1S01", "characters_in_scene": []}),
+        ],
+    )
+    def test_legacy_break_is_accepted_but_not_exposed(self, model, fields):
+        shot = model.model_validate({**fields, "segment_break": True})
+        assert "segment_break" not in shot.model_dump()
+        assert "segment_break" not in model.model_json_schema()["properties"]
+
     def test_drama_scene_utterances_round_trips_ordered(self):
         """utterances 按时序接受 dialogue / voiceover 混合条目并 round-trip 不丢、不重排。"""
         utterances = [

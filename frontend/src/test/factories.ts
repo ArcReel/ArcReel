@@ -31,7 +31,6 @@ export function makeNarrationSegment(overrides: Partial<NarrationSegment> = {}):
     segment_id: "E1S01",
     episode: 1,
     duration_seconds: 8,
-    segment_break: false,
     novel_text: "旁白正文",
     characters_in_segment: [],
     scenes: [],

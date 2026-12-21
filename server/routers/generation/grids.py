@@ -41,7 +41,7 @@ from lib.script.grid.layout import grid_aspect_ratio_for, max_cell_count, plan_g
 from lib.script.grid.models import GridGeneration, build_grid_task_payload
 from lib.script.grid.prompt_builder import pending_grid_prompt_ids
 from lib.script.shot_models import resolve_grid_spec
-from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
+from lib.script.storyboard_sequence import get_storyboard_items, group_shots_by_scene
 from server.http.auth import CurrentUser
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.services.admission.image_references import (
@@ -272,7 +272,7 @@ async def get_grid_capability(
             script = _load_admitted_grid_script(project_name, project, script_file, episode)
             items, field, *_ = get_storyboard_items(script)
             inputs = []
-            for group in group_scenes_by_segment_break(items, field):
+            for group in group_shots_by_scene(items):
                 for chunk, _layout in plan_grid_chunks(group, video_aspect_ratio_of(project), allow_large_grid=allowed):
                     ids = [str(item[field]) for item in chunk]
                     try:

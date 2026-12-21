@@ -42,6 +42,7 @@
      - PostgreSQL 运行：`DATABASE_URL=postgresql+asyncpg://arcreel:arcreel@localhost:5432/postgres uv run python -m pytest -v -m "uses_db and not sqlite_only" tests/integration/lib/db/migrations/test_v040_golden_db_upgrade.py`
 2. **项目样本（`project-dir-v22.zip`、`export-full-v22.zip`、`project-trash-v22.zip`）**：
    - 在 `v0.40.0` 源码下以 `ProjectManager` 创建旁白项目 `golden-v040`（2 位角色 `Lin`/`Chen`、1 个场景 `Harbor`、2 集脚本及源文），经 `VersionManager` 写入历史版本（含 `audio/E1S1` 的 v1/v2 双版本和 `videos/E1S1` 上传版本），经 `register_current_artifact` 注册 8 条正式产物清单，压实 `versions/history.sqlite3` 后打包完整目录快照（保留 `.claude/` 等全部 profile 文件，仅排除 `*.lock` 与 SQLite sidecar）；随后调用 `ProjectArchiveService.export_project("golden-v040", scope="full")` 生成 `export-full-v22.zip`；最后调用 `ProjectManager.delete_asset` 删除角色 `Chen`、`delete_episode` 删除第 2 集并打包含 `.arcreel/trash/` 的 `project-trash-v22.zip`。
+   - 分镜图迁移用例在临时副本中为第一集追加三镜，沿用第一镜的图片字节。第二镜登记旧版含前镜的生成依据，第三镜登记后改提示词，第四镜不登记。分别核验目录升级和 ZIP 导入后仍为时新、过期和未登记，原 ZIP 不变。
    - 核验用例：[test_v040_golden_project_fixtures.py](../../integration/server/services/project/test_v040_golden_project_fixtures.py)。单独运行：`uv run python -m pytest -v tests/integration/server/services/project/test_v040_golden_project_fixtures.py`。
 3. **可执行复现步骤**：
    - 仓库提供独立生成脚本 [generate_v040_fixtures.py](generate_v040_fixtures.py)（导出干净 `v0.40.0` 源码树并连同可选本地 PostgreSQL 16 容器一次生成全部 10 个样本，内置 `UsageRepository`、`ffprobe` 与 `.arcreel_profile_manifest.json` 完整性校验）。

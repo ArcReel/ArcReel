@@ -45,7 +45,6 @@ async def test_storyboard_admission_reserves_every_image_in_the_later_submit(
         adapter = InMemoryArtifactManifestAdapter(artifacts=set(images))
         for index, path in enumerate(images):
             (root / path).write_bytes(image_bytes(index))
-        planned = {"E1S01"} if pending else set()
         failure = None
         try:
             check_storyboard_image_limit(
@@ -55,7 +54,6 @@ async def test_storyboard_admission_reserves_every_image_in_the_later_submit(
                 episode=1,
                 resource_id="E1S02",
                 limit=(limit, "vidu"),
-                planned_ids=planned,
                 observation=ManifestInputObservation(root, adapter),
             )
         except ImageCapabilityError as exc:
@@ -93,7 +91,7 @@ async def test_storyboard_admission_reserves_every_image_in_the_later_submit(
                         reference_sources=frozen.references.source_paths,
                     )
                 sent = len(request_json(only_request(submit)).get("images", []))
-        assert sent == count + int(pending and not segment_break)
+        assert sent == count
         assert (failure is not None) == (sent > limit)
         if failure is not None:
             assert failure.code == "image_reference_images_exceeded"

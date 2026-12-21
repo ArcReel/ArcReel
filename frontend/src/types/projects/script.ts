@@ -35,7 +35,6 @@ export interface NarrationSegment {
   segment_id: string;
   episode: number;
   duration_seconds: DurationSeconds;
-  segment_break: boolean;
   novel_text: string;
   source_anchor?: SourceAnchor;
   characters_in_segment: string[];
@@ -56,7 +55,6 @@ export interface NarrationSegment {
 export interface DramaScene {
   scene_id: string;
   duration_seconds: DurationSeconds;
-  segment_break: boolean;
   characters_in_scene: string[];
   scenes?: string[];
   props?: string[];

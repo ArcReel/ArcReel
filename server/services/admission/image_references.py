@@ -1,7 +1,7 @@
 """图片生成准入与规划复用执行器的模型上限和参考图装配。"""
 
 import logging
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,9 +19,7 @@ from lib.config.resolver import ConfigResolver, ImageBucketCapabilityError
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_result import GenerationAction, GenerationProblem
 from lib.i18n import _
-from lib.project.resource_paths import resource_relative_path
-from lib.prompts.reference_image_numbering import PREVIOUS_STORYBOARD_ROLE, require_reference_image_limit
-from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
+from lib.prompts.reference_image_numbering import require_reference_image_limit
 from lib.video_runtime.image_resolution import ImageRuntime
 from server.services.tasks.generation_context import ImageLaneRequest, ImageLaneResult, resolve_generation_context
 
@@ -154,30 +152,6 @@ def check_asset_image_limit(
     return len(visuals)
 
 
-def planned_previous_storyboard_id(items: Sequence[Any], id_field: str, index: int) -> str | None:
-    """按分镜连贯规则返回本分镜应衔接的上一分镜 ID；首镜或章节切分点返回 ``None``。"""
-    if index <= 0:
-        return None
-    item = items[index]
-    if not isinstance(item, Mapping) or item.get("segment_break"):
-        return None
-    previous_item = items[index - 1]
-    if not isinstance(previous_item, Mapping):
-        return None
-    return str(previous_item.get(id_field) or "").strip() or None
-
-
-def planned_previous_storyboard_ids(script: dict, requested_ids: Sequence[str] | None) -> list[str]:
-    items, id_field, *_ = get_storyboard_items(script)
-    requested = set(requested_ids) if requested_ids is not None else None
-    return [
-        previous_id
-        for index, item in enumerate(items)
-        if (requested is None or str(item.get(id_field)) in requested)
-        and (previous_id := planned_previous_storyboard_id(items, id_field, index)) is not None
-    ]
-
-
 async def active_storyboard_ids(
     queue: GenerationQueue, *, project_name: str, script_file: str, resource_ids: list[str], user_id: str
 ) -> frozenset[str]:
@@ -200,10 +174,8 @@ def storyboard_reference_images(
     *,
     episode: int,
     resource_id: str,
-    planned_ids: Set[str] = frozenset(),
     observation: InputObservation | None = None,
 ) -> list[VisualReference]:
-    """实有参考图加上在途或本批已放行的前镜，按执行时的装配规则去重。"""
     assembled = storyboard_image_input(
         project,
         script,
@@ -211,23 +183,7 @@ def storyboard_reference_images(
         resource_id=resource_id,
         observation=observation if observation is not None else project_input_observation(project_path),
     )
-    visuals = [ref.visual for ref in assembled.references]
-    if planned_ids and not any(ref.role == PREVIOUS_STORYBOARD_ROLE for ref in visuals):
-        items, id_field, *_ = get_storyboard_items(script)
-        resolved = find_storyboard_item(items, id_field, resource_id)
-        previous_id = planned_previous_storyboard_id(items, id_field, resolved[1]) if resolved else None
-        if previous_id is not None and previous_id in planned_ids:
-            expected_rel = resource_relative_path("storyboards", previous_id)
-            if expected_rel not in {ref.artifact_path for ref in assembled.references}:
-                visuals.append(
-                    VisualReference(
-                        project_path / expected_rel,
-                        role=PREVIOUS_STORYBOARD_ROLE,
-                        logical_type="storyboard",
-                        logical_id=previous_id,
-                    )
-                )
-    return visuals
+    return [ref.visual for ref in assembled.references]
 
 
 def check_storyboard_image_limit(
@@ -238,10 +194,8 @@ def check_storyboard_image_limit(
     episode: int,
     resource_id: str,
     limit: tuple[int | None, str],
-    planned_ids: Set[str] = frozenset(),
     observation: InputObservation | None = None,
 ) -> int:
-    """检查预计携带的参考图并返回预计参考图数量；``planned_ids`` 包含在途和本批已放行的分镜。"""
     maximum, model = limit
     visuals = storyboard_reference_images(
         project,
@@ -249,7 +203,6 @@ def check_storyboard_image_limit(
         project_path,
         episode=episode,
         resource_id=resource_id,
-        planned_ids=planned_ids,
         observation=observation,
     )
     require_reference_image_limit(visuals, maximum, model=model)

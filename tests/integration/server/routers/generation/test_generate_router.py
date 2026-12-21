@@ -1,6 +1,5 @@
 """单条生成路由（分镜图 / 视频 / 资产图）集成测试：真实 ProjectManager + 真实 SQLite GenerationQueue。"""
 
-import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -34,7 +33,6 @@ def _default_segments() -> list[dict[str, Any]]:
             "novel_text": "风吹过旷野。",
             "image_prompt": prompt,
             "video_prompt": "转身",
-            "segment_break": False,
             "characters_in_segment": [],
             "scenes": [],
             "props": [],
@@ -46,7 +44,6 @@ def _default_segments() -> list[dict[str, Any]]:
             "novel_text": "风吹过旷野。",
             "image_prompt": prompt,
             "video_prompt": "转身",
-            "segment_break": False,
             "characters_in_segment": ["Alice"],
             "scenes": ["祠堂"],
             "props": ["玉佩"],
@@ -58,7 +55,6 @@ def _default_segments() -> list[dict[str, Any]]:
             "novel_text": "风吹过旷野。",
             "image_prompt": prompt,
             "video_prompt": "转身",
-            "segment_break": True,
             "characters_in_segment": ["Alice"],
             "scenes": ["祠堂"],
             "props": ["玉佩"],
@@ -282,7 +278,7 @@ class TestGenerateRouter:
         assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
     @pytest.mark.parametrize("previous_state", ["active-pending", "available"])
-    async def test_storyboard_counts_active_or_available_previous_image_against_limit(
+    async def test_storyboard_ignores_active_or_available_previous_image(
         self, tmp_path, monkeypatch, db_factory, previous_state
     ):
         segments = _default_segments()
@@ -315,67 +311,8 @@ class TestGenerateRouter:
                 json={"script_file": "episode_1.json", "prompt": "雨夜"},
             )
 
-        assert response.status_code == 400, response.text
-        assert response.json()["diagnostic"] == {
-            "code": "image_reference_images_exceeded",
-            "params": {
-                "model": "gpt-image-2",
-                "count": 5,
-                "limit": 4,
-                "names": "E1S01",
-                "previous_storyboard": "E1S01",
-            },
-        }
-        assert (await queue.list_tasks(project_name="demo"))["total"] == before_total
-
-    async def test_storyboard_reloads_script_when_previous_finishes_before_queue_probe(
-        self, tmp_path, monkeypatch, db_factory
-    ):
-        """回归：查活动任务期间前一条分镜刚好落盘并登记，路由必须重读剧本计入前镜参考数。"""
-        segments = _default_segments()
-        segments[0]["generated_assets"] = {}
-        segments[1]["products_in_shot"] = ["保温杯"]
-        pm, project_dir = _seed_project(
-            tmp_path, script={"episode": 1, "content_mode": "narration", "segments": segments}
-        )
-        previous_path = project_dir / "storyboards" / "scene_E1S01.png"
-        previous_path.unlink()
-
-        class _ProbeRaceQueue(GenerationQueue):
-            async def get_active_tasks_for_resources(self, **kwargs):
-                def _commit_previous():
-                    previous_path.write_bytes(b"png")
-                    script_path = project_dir / "scripts" / "episode_1.json"
-                    data = json.loads(script_path.read_text(encoding="utf-8"))
-                    data["segments"][0]["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
-                    script_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                    _register_all_artifacts(project_dir, pm.load_project("demo"), data)
-
-                await asyncio.to_thread(_commit_previous)
-                return await super().get_active_tasks_for_resources(**kwargs)
-
-        race_queue = _ProbeRaceQueue(session_factory=db_factory, project_manager=pm)
-        use_image_admission_context(monkeypatch, fake_resolve_ctx(FakeGenerator(), image_max_reference_images=4))
-        app, _q = _build_app(monkeypatch, pm, db_factory, queue=race_queue)
-
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            response = await client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S02",
-                json={"script_file": "episode_1.json", "prompt": "雨夜"},
-            )
-
-        assert response.status_code == 400, response.text
-        assert response.json()["diagnostic"] == {
-            "code": "image_reference_images_exceeded",
-            "params": {
-                "model": "gpt-image-2",
-                "count": 5,
-                "limit": 4,
-                "names": "E1S01",
-                "previous_storyboard": "E1S01",
-            },
-        }
-        assert (await race_queue.list_tasks(project_name="demo"))["items"] == []
+        assert response.status_code == 200, response.text
+        assert (await queue.list_tasks(project_name="demo"))["total"] == before_total + 1
 
     async def test_pending_prompts_and_pending_authoring_refused_before_enqueue(
         self, tmp_path, monkeypatch, db_factory

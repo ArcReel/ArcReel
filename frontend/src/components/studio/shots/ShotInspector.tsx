@@ -136,13 +136,11 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const reference = read.kind === "video_units";
   const castKey = shapes[read.kind].cast;
   const refList = (field: unknown) => Array.isArray(field) && field.length > 0;
-  const shotIndex = shot ? read.shots.findIndex((item) => item.id === shot.id) : -1;
-  const hasPrevStoryboard = shotIndex > 0 && !value.segment_break && Boolean(read.shots[shotIndex - 1]?.image);
   const hasRefs = !reference && (
-    hasPrevStoryboard ||
     (castKey ? refList(value[castKey]) : false) ||
     refList(value.scenes) ||
     refList(value.props) ||
+    refList(value.extra_reference_materials) ||
     refList(value.products_in_shot)
   );
   const defaultImage = defaultMediaModel("image", project, settings, reference, hasRefs);

@@ -81,6 +81,7 @@ MESSAGES = {
     "val_utterance_speaker_type": "{prefix} speaker must be a string or null",
     "val_utterance_dialogue_speaker": "{prefix} dialogue must carry a non-empty speaker",
     "val_utterance_voiceover_speaker": "{prefix} voiceover must not carry a speaker",
+    "val_unit_speech_overflow": "Speech in {prefix} takes an estimated {spoken:.1f}s, longer than the {duration}s shot.",
     "val_scene_speech_overflow": (
         "{prefix}: estimated speech runs {spoken:.1f}s, exceeding the {duration}s scene duration by more than "
         "{tolerance:.0%} (tolerance ceiling {budget:.1f}s); long dialogue may not fit or may sound rushed "

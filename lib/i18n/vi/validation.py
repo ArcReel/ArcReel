@@ -81,6 +81,7 @@ MESSAGES = {
     "val_utterance_speaker_type": "{prefix} speaker phải là chuỗi hoặc null",
     "val_utterance_dialogue_speaker": "{prefix} dialogue phải có speaker không rỗng",
     "val_utterance_voiceover_speaker": "{prefix} voiceover không được có speaker",
+    "val_unit_speech_overflow": "Lời thoại trong {prefix} ước tính dài {spoken:.1f} giây, vượt quá thời lượng cảnh {duration} giây.",
     "val_scene_speech_overflow": (
         "{prefix}: thời lượng thoại ước tính {spoken:.1f} giây vượt thời lượng cảnh {duration} giây quá "
         "{tolerance:.0%} (trần dung sai {budget:.1f} giây); thoại dài có thể không kịp nói hoặc nghe quá nhanh "
