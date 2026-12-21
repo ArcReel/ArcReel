@@ -177,7 +177,7 @@ async def generate_grid(
     task_ids_by_grid = {member.unit_id: member.task_id for member in members if member.task_id}
     grid_ids = list(task_ids_by_grid)
     task_ids = [member.task_id for member in members if member.task_id]
-    unsplit_grid_ids = [chunk.grid.id for chunk in plan.unsplit if chunk.grid is not None]
+    unsplit_grid_ids = plan.unsplit_grid_ids
     blocked = [
         {
             "scene_id": item.scene_id,

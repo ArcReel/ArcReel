@@ -267,6 +267,10 @@ class GridSubmissionPlan:
     def unsplit(self) -> tuple[GridChunkPlan, ...]:
         return tuple(chunk for chunk in self.chunks if chunk.action is GridChunkAction.UNSPLIT)
 
+    @property
+    def unsplit_grid_ids(self) -> list[str]:
+        return list(dict.fromkeys(chunk.grid.id for chunk in self.unsplit if chunk.grid is not None))
+
 
 @dataclass(frozen=True, slots=True)
 class GridSubmissionTask:

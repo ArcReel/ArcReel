@@ -150,6 +150,24 @@ def _saved_grid(fake_ctx: ToolHarness, scene_ids: list[str], *, status: str) -> 
     return grid
 
 
+async def test_cross_scene_grid_awaits_split_once_but_skips_every_shot(fake_ctx: ToolHarness) -> None:
+    from lib.artifacts.artifact_manifest import ArtifactKey
+    from tests.integration.server.services.tasks.generation_tasks_support import register_stale_visual_claim
+
+    ids = _enable_grid(fake_ctx, groups=2, per_group=2)
+    grid = _saved_grid(fake_ctx, ids, status="completed")
+    register_stale_visual_claim(fake_ctx.project_path, ArtifactKey.episode_grid(1, grid.id), grid.grid_image_path)
+
+    out = await run_declared_tool(
+        "submit_generation",
+        fake_ctx,
+        {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+    )
+
+    assert [item.unit_id for item in read_generation_result(out).skipped] == ids
+    assert out.value["grid_ids_awaiting_split"] == [grid.id]
+
+
 def _queue_backed_enqueue(fake_ctx: ToolHarness, enqueued: list[str]):
     """入队落到测试队列（worker 不认领 image lane，任务一直 queued），规划时能探测到在途任务。"""
 
