@@ -1097,26 +1097,26 @@ def _reconcile_runtime_skills(project: Path, manifest: Manifest, reset: set[str]
         if before and (before["scope"] != "project" or entry.get("sourceType") != "local"):
             continue
         target = checked_path(portable, name)
-        if before is None and (target.exists() or entry or f"project:{name}" in lock.get("disabled", [])):
+        if before is None and (entry or f"project:{name}" in lock.get("disabled", [])):
             continue
         try:
             skill = Skill(name, read_folder(path), "project", entry)
             if before and skill.digest == before["hash"]:
                 continue
             skill.metadata()
+            baseline = own_hash(read_folder(target)) if target.exists() else None
         except ValueError, OSError, RecursionError:
             # Leave partial writes and invalid packages alone until the next sync.
             continue
-        if target.exists():
-            baseline = own_hash(read_folder(target))
-            if before and baseline not in {before["hash"], skill.digest}:
-                # Both copies changed independently. Preserve the conflict for explicit resolution.
+        if baseline != skill.digest:
+            if baseline is not None and (before is None or baseline != before["hash"]):
+                # Preserve an unrelated directory or independent edits to the portable copy.
                 continue
-        replace_folder(target, skill.files)
+            replace_folder(target, skill.files)
         lock["skills"][name] = {
             **entry,
             "sourceType": "local",
-            "source": name,
+            "source": entry.get("source") or name,
             "computedHash": skill.digest,
             "ownHash": skill.digest,
         }

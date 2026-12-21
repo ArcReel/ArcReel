@@ -101,7 +101,11 @@ export function useSlashCommands(filter: string | null): SkillInfo[] {
     const query = filter.trim().toLowerCase();
     const visible = skills.filter(skill => skill.user_invocable !== false);
     if (!query) return sortSlashSkills(visible);
-    return visible.map(skill => ({ skill, score: scoreProviderSkill(t, skill, query) }))
+    const words = query.split(/\s+/);
+    return visible.map(skill => ({
+      skill,
+      score: words.reduce((total, word) => total + scoreProviderSkill(t, skill, word), 0),
+    }))
       .filter(({ score }) => Number.isFinite(score))
       .sort((a, b) => a.score - b.score || skillLabel(t, a.skill).localeCompare(skillLabel(t, b.skill))
         || a.skill.name.localeCompare(b.skill.name))
