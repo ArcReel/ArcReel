@@ -36,7 +36,9 @@ from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from lib.agent.memory_facts import SessionMemory
 from lib.db.base import DEFAULT_USER_ID
+from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.script.source_loader import SourceLoader
 from server.agent_runtime.authorization import SessionPermissions
@@ -47,6 +49,7 @@ from server.agent_runtime.delegation import (
     DelegateTaskRequest,
     delegate_task_summary,
 )
+from server.agent_toolset.agent_memory import MEMORY_TOOL_NAMES
 from server.agent_toolset.declaration import (
     AgentToolDeclaration,
     ToolDeclaration,
@@ -350,13 +353,23 @@ def build_session_mcp_server(
     if orchestrator is not None:
         main_tools.append(_delegate_mcp_tool())
 
+    async def memory_tools(grant: SessionMCPTokenGrant) -> frozenset[str]:
+        layout = DataRootLayout(grant.data_root)
+        memory = SessionMemory(layout, grant.user_id, layout.projects_dir / grant.project_name)
+        if not await asyncio.to_thread(memory.enabled):
+            return frozenset()
+        return MEMORY_TOOL_NAMES if grant.allow_delegate else frozenset({"memory_search"})
+
     async def list_tools(
         _ctx: ServerRequestContext, _params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
         grant = _CURRENT_SESSION_GRANT.get()
         if grant is None:
             return types.ListToolsResult(tools=[])
-        return types.ListToolsResult(tools=main_tools if grant.allow_delegate else general_tools)
+        tools = main_tools if grant.allow_delegate else general_tools
+        hidden = MEMORY_TOOL_NAMES - await memory_tools(grant)
+        tools = [tool for tool in tools if tool.name not in hidden]
+        return types.ListToolsResult(tools=tools)
 
     async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> types.CallToolResult:
         tool_name = params.name
@@ -364,6 +377,9 @@ def build_session_mcp_server(
         grant = _CURRENT_SESSION_GRANT.get()
         if grant is None:
             return _problem_call_result(ToolProblem("unauthorized", "缺少有效的会话级 MCP 令牌"))
+
+        if tool_name in MEMORY_TOOL_NAMES and tool_name not in await memory_tools(grant):
+            return _problem_call_result(ToolProblem("tool_not_found", "工具不存在"))
 
         tool_call_id = _engine_tool_use_id(ctx.meta) or f"call-{uuid.uuid4().hex[:16]}"
         caller = CallerContext(

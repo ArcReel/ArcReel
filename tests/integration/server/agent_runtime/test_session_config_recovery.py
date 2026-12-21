@@ -32,6 +32,19 @@ async def runtime(tmp_path, file_db_factory):
         await service.shutdown()
 
 
+async def test_explicit_references_reach_agent_but_not_session_title(runtime):
+    from lib.project.focus import AssetTarget, ShotTarget
+
+    service, _ = runtime
+    result = await service.send_or_create(
+        "demo",
+        "Make it rain",
+        references=[ShotTarget(episode_id=2, shot_id="B02"), AssetTarget(asset_type="prop", asset_id="Umbrella")],
+    )
+    assert (await service.meta_store.get(result["session_id"])).title == "Make it rain"
+    assert result["entry"]["content"][0]["text"] == "Make it rain\n@episode/2/shot/B02\n@prop/Umbrella"
+
+
 async def test_new_session_uses_global_permission_when_omitted(runtime, file_db_factory):
     service, driver = runtime
     async with file_db_factory() as db:
@@ -57,6 +70,7 @@ async def test_first_send_retains_session_permission_when_inheriting_new_connect
     assert driver.opened_specs[-1].permission_mode == "approval-required"
     persisted = await service.meta_store.get(meta.id)
     assert persisted.agent_id == conn.id
+    assert persisted.reasoning_effort == "medium"
     assert persisted.permission_mode == "approval-required"
 
 

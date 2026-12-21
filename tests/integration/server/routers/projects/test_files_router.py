@@ -26,7 +26,7 @@ from lib.episode.episode_source_commands import (
     SourceEdit,
     cut_episodes,
     read_episode_source,
-    read_remainder,
+    read_whole_source,
     set_episode_source_text,
 )
 from lib.i18n.zh import assets as zh_assets
@@ -953,8 +953,9 @@ class TestSourceMultiFormatUpload:
         folder = pm.get_project_path("demo") / "source"
         with client:
             assert _upload_source(client, "demo", "Novel.txt", b"chapter").status_code == 200
-            remainder = read_remainder(pm, "demo")
-            assert remainder is not None
+            remainder = read_whole_source(pm, "demo")
+            assert remainder
+            assert not remainder.exhausted
             cut_episodes(pm, "demo", remainder.revision, [(2, {})])
             alias = folder / "novel.txt"
             if not alias.exists():

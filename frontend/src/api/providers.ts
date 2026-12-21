@@ -144,6 +144,19 @@ export const providersApi = {
     return apiTransport.request(`/providers/${encodeURIComponent(id)}/models`, { signal: options.signal });
   },
 
+  async batchProviderModels(id: string, action: "enable" | "disable" | "delete", modelIds: string[]): Promise<void> {
+    return apiTransport.request(`/providers/${encodeURIComponent(id)}/models/batch`, {
+      method: "POST",
+      body: JSON.stringify({ action, model_ids: modelIds }),
+    });
+  },
+
+  async syncProviderModels(id: string): Promise<{
+    added: number; updated: number; removed: number; skipped: string[]; warnings: string[];
+  }> {
+    return apiTransport.request(`/providers/${encodeURIComponent(id)}/models/sync`, { method: "POST" });
+  },
+
   async discoverProviderModels(
     id: string,
     options: { signal?: AbortSignal } = {}

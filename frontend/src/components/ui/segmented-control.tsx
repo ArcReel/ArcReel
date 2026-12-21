@@ -67,7 +67,7 @@ export function SegmentedControl<T extends string>({
     <div ref={group} role="group" aria-label={label}
       className={cn("sg-seg relative inline-flex items-center gap-0.5 bg-accent p-[3px]",
         variant === "pill" ? "rounded-full" : "rounded-xl", className)}>
-      <span aria-hidden ref={thumb} className="sg-seg-thumb" />
+      <span ref={thumb} aria-hidden className="sg-seg-thumb" />
       {options.map((option) => {
         const selected = value === option.value;
         return (

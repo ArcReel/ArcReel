@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 import textwrap
+import threading
 from pathlib import Path
 from typing import Any, Literal
 
@@ -95,7 +96,7 @@ def _write_acp_stub(path: Path) -> Path:
                     "loadSession": mode != "no_resume",
                     "mcpCapabilities": {"http": mode not in {"stdio_only"}},
                     "sessionCapabilities": {"load": {}, "resume": {}, "fork": {}} if mode != "no_resume" else {},
-                    "_meta": {"antigravity": {"tier": True, "systemPrompt": {"append": True}}},
+                    "_meta": {"antigravity": {"tier": True, "systemPrompt": {"append": mode != "deferred"}}},
                 }
                 if mode == "no_approval":
                     caps["permissionCapabilities"] = {"enforcesApprovalRequired": False}
@@ -996,3 +997,72 @@ async def test_acp_uses_nearest_stricter_available_mode(tmp_path, reject_auto):
         ][-1] == "acceptEdits"
     finally:
         await handle.close()
+
+
+async def test_deferred_first_turn_respects_memory_disabled_after_open(tmp_path: Path) -> None:
+    from functools import partial
+
+    from lib.agent.memory_facts import FactInput, SessionMemory
+    from lib.infra.data_root_layout import DataRootLayout
+    from server.agent_runtime.session_models import build_append_system_prompt
+
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, stub, state_file=state_file, stub_mode="deferred")
+    memory = SessionMemory(DataRootLayout(spec.data_root), spec.user_id, spec.project_cwd)
+    await asyncio.to_thread(memory.project_store.save, FactInput(text="private-setting", kind="decision"), "user")
+    prompt = partial(
+        build_append_system_prompt,
+        project_name=spec.project_name,
+        project_cwd=spec.project_cwd,
+        data_root=spec.data_root,
+        locale="en",
+    )
+    spec.deferred_system_prompt = prompt
+    assert "private-setting" in await asyncio.to_thread(prompt)
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        await asyncio.to_thread(memory.project_store.set_enabled, False)
+        await handle.send_message("hello", message_uuid="first")
+        await _collect_until_idle(handle)
+    finally:
+        await handle.close()
+    methods = json.loads(state_file.read_text())["methods"]
+    blocks = next(m["params"]["prompt"] for m in methods if m["method"] == "session/prompt")
+    assert "Current ArcReel project" in json.dumps(blocks)
+    assert "private-setting" not in json.dumps(methods)
+
+
+async def test_interrupt_during_deferred_digest_cancels_unsent_prompt(tmp_path: Path) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, stub, state_file=state_file, stub_mode="deferred")
+    started = threading.Event()
+    release = threading.Event()
+
+    def digest() -> str:
+        started.set()
+        assert release.wait(timeout=10)
+        return "startup context"
+
+    spec.deferred_system_prompt = digest
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        await handle.send_message("unsent", message_uuid="first")
+        assert await asyncio.to_thread(started.wait, 5)
+        await handle.interrupt()
+        release.set()
+        frames = await _collect_until_idle(handle)
+        assert [f["subtype"] for f in frames if f["type"] == "result"] == ["interrupted"]
+        assert [f["state"] for f in frames if f["type"] == "command_lifecycle"] == ["cancelled"]
+        await handle.send_message("retry", message_uuid="second")
+        await _collect_until_idle(handle)
+    finally:
+        release.set()
+        await handle.close()
+    methods = json.loads(state_file.read_text(encoding="utf-8"))["methods"]
+    [prompt] = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
+    assert "retry" in json.dumps(prompt)
+    assert "startup context" in json.dumps(prompt)

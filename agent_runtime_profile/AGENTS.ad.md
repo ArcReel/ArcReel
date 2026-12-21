@@ -16,14 +16,6 @@
 - **重上下文工作**：涉及大批量可独立验收的素材或卖点梳理等重上下文准备时，调用 `delegate_task`（`role="general"`）派发单层子会话；只传文件路径、目标 ID、输入版本与交付要求，只收回精简摘要或结构化问题。
 - **查看媒体**。按任务需要用 `mcp__arcreel__inspect_media` 查看图片或视频联系表，宿主支持时也可只读查看项目文件。可用 `delegate_task` 委派范围明确的独立任务。子会话继承当前模型、连接与权限上限，不能再次委派。
 
-## 双作用域 LLM Wiki 记忆（Ingest / Query / Lint）
-
-项目记忆（仅限本项目品牌/商品规范、画面偏好与修正，经 `mcp__arcreel__list_project_memory` / `mcp__arcreel__search_project_memory` / `mcp__arcreel__read_project_memory` / `mcp__arcreel__write_project_memory` / `mcp__arcreel__delete_project_memory` 管理，删除进项目回收站）与用户记忆（跨项目创作偏好与习惯，经 `mcp__arcreel__list_user_memory` / `mcp__arcreel__search_user_memory` / `mcp__arcreel__read_user_memory` / `mcp__arcreel__write_user_memory` / `mcp__arcreel__delete_user_memory` 管理）均以纯 Markdown 为真相源，每套作用域维护 `index.md`（L0 一句话摘要目录，兼容既有 `MEMORY.md`）、`log.md`（追加式变更与健康检查日志）及带轻量 YAML frontmatter（`name` / `description` / `type`）和 `[[wiki-links]]` 互链的主题页面。
-
-- **Query（查询）**：进入创作或遇到风格、节奏、卖点偏好相关决策前，先用 `list_*_memory` 查看索引摘要或 `search_*_memory` 检索关键词，再按需 `read_*_memory` 读取相关主题页。
-- **Ingest（写入）**：收到明确的跨会话创作偏好、稳定项目约定或重要修正时，用 `write_*_memory` 写入或更新对应主题页（使用 `[[page-name]]` 建立跨页互链），同步维护 `index.md` 单行摘要。若只有旧索引 `MEMORY.md`，首次写入 `index.md` 前先迁入既有单行摘要，再追加新条目。以 `mode="append"` 向 `log.md` 追加一条带日期的变更记录。
-- **Lint（整理）**：发现冲突、过时条目、冗余主题或断链时，整理合并相关页面、修复 `index.md` 与 `[[wiki-links]]`，并在 `log.md` 追加健康检查记录。
-
 ## 写入规范与工作边界
 
 - 正式数据（`project.json`、`scripts/`、`source/`、`versions/`、媒体目录）一律经 `mcp__arcreel__*` 事务修改，禁止用文件编辑或 shell 命令直接改写，避免绕过服务端写锁与修订号校验。

@@ -224,25 +224,27 @@ def _parse_acp_config_options(
     return supports_model, model_config_id, reasoning_config_id, reasoning_values, tuple(parsed)
 
 
-def _resolve_acp_reasoning_value(effort: str | None, available_values: Sequence[str]) -> str | None:
-    if not effort or not effort.strip():
+_ACP_EFFORT_NAMES: dict[ReasoningEffort, tuple[str, ...]] = {
+    "off": ("off", "none", "disabled", "0"),
+    "low": ("low", "minimal", "min"),
+    "medium": ("medium", "med", "normal"),
+    "high": ("high",),
+    "xhigh": ("xhigh", "extra_high", "very_high"),
+    "max": ("max",),
+}
+
+
+def _native_efforts(values: Sequence[str]) -> dict[ReasoningEffort, str] | None:
+    if not values:
         return None
-    cleaned = effort.strip().lower()
-    if not available_values:
-        return cleaned
-    by_lower = {val.lower(): val for val in available_values}
-    synonyms: dict[str, tuple[str, ...]] = {
-        "off": ("off", "none", "disabled", "0"),
-        "low": ("low", "minimal", "min"),
-        "medium": ("medium", "med", "default", "normal"),
-        "high": ("high",),
-        "xhigh": ("xhigh", "max", "extra_high", "very_high", "high"),
-        "max": ("max", "xhigh", "high"),
-    }
-    for candidate in synonyms.get(cleaned, (cleaned,)):
-        if candidate in by_lower:
-            return by_lower[candidate]
-    return None
+    by_name = {value.lower(): value for value in values}
+    levels = {}
+    for effort, names in _ACP_EFFORT_NAMES.items():
+        for name in names:
+            if name in by_name:
+                levels[effort] = by_name[name]
+                break
+    return levels
 
 
 def _antigravity_state_args(state_dir: str | None) -> list[str]:
@@ -396,6 +398,7 @@ def negotiate_acp_capabilities(
         supports_approvals=enforces_approval_required,
         supports_hot_model_switch=supports_set_model,
         supports_hot_effort_switch=bool(reasoning_config_id),
+        native_reasoning_efforts=_native_efforts(reasoning_option_values),
         supports_context_usage=True,
         usage_reporting="per_turn",
         supports_account_limits=False,
@@ -771,6 +774,7 @@ class _TurnAccumulator:
     message_uuid: str
     message_id: str
     accepted: bool = False
+    cancelled_before_send: bool = False
     started_stream: bool = False
     blocks: list[dict[str, Any]] = field(default_factory=list)
     emitted_tool_ids: set[str] = field(default_factory=set)
@@ -818,7 +822,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._context_usage: dict[str, Any] | None = None
         self._active_turn: _TurnAccumulator | None = None
         self._system_prompt_pending: bool = bool(
-            spec.append_system_prompt and not spec.resume_thread_id and not spec.fork_from_thread_id
+            (spec.append_system_prompt or spec.deferred_system_prompt)
+            and not spec.resume_thread_id
+            and not spec.fork_from_thread_id
         )
         self._injected_mcp_servers: list[dict[str, Any]] = []
         self._spawned_argv: tuple[str, ...] = ()
@@ -846,6 +852,11 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
     @property
     def spawned_argv(self) -> tuple[str, ...]:
         return self._spawned_argv
+
+    async def _resolve_system_prompt(self) -> str:
+        if self._spec.deferred_system_prompt:
+            return await asyncio.to_thread(self._spec.deferred_system_prompt)
+        return self._spec.append_system_prompt
 
     async def start(self) -> None:
         try:
@@ -956,10 +967,10 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 "cwd": str(self._spec.project_cwd),
                 "mcpServers": mcp_servers,
             }
-            if self._spec.append_system_prompt and self._features.supports_antigravity_system_prompt_append:
+            if self._system_prompt_pending and self._features.supports_antigravity_system_prompt_append:
                 new_params["_meta"] = {
                     "antigravity": {
-                        "systemPrompt": {"append": self._spec.append_system_prompt},
+                        "systemPrompt": {"append": await self._resolve_system_prompt()},
                     }
                 }
                 self._system_prompt_pending = False
@@ -988,9 +999,17 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             with contextlib.suppress(_AcpJsonRpcError):
                 await self.set_model(self._spec.model.strip())
 
-        if self.can_hot_switch_reasoning_effort(self._spec.reasoning_effort):
-            with contextlib.suppress(_AcpJsonRpcError):
-                await self.set_reasoning_effort(self._spec.reasoning_effort)
+        effort = self._spec.reasoning_effort
+        levels = self.capabilities.native_reasoning_efforts
+        if levels and effort not in levels:
+            effort = "medium" if "medium" in levels else next(iter(levels))
+        if self.can_hot_switch_reasoning_effort(effort):
+            try:
+                await self.set_reasoning_effort(effort)
+            except _AcpJsonRpcError:
+                self._active_reasoning_effort = None
+        elif levels is not None:
+            self._active_reasoning_effort = None
 
     async def _send_rpc(
         self,
@@ -1379,27 +1398,27 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             )
             self._active_turn = turn
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "running"})
-            prefix = ""
-            if self._system_prompt_pending and self._spec.append_system_prompt:
-                prefix = self._spec.append_system_prompt
-                self._system_prompt_pending = False
-
-            prompt_blocks = _content_to_acp_blocks(content, prefix=prefix)
             model_name = self._active_model or self._features.agent_name or "acp"
             try:
-                resp = await self._send_rpc(
-                    "session/prompt",
-                    {
-                        "sessionId": self._engine_thread_id,
-                        "prompt": prompt_blocks,
-                    },
-                    timeout_s=None,
-                )
-            except asyncio.CancelledError:
-                self._active_turn = None
-                raise
+                prefix = await self._resolve_system_prompt() if self._system_prompt_pending else ""
+                if turn.cancelled_before_send:
+                    # The first submitted prompt still needs a fresh digest.
+                    self._event_queue.put_nowait(
+                        {"type": "command_lifecycle", "command_uuid": message_uuid, "state": "cancelled"}
+                    )
+                    resp = {"stopReason": "cancelled"}
+                else:
+                    self._system_prompt_pending = False
+                    resp = await self._send_rpc(
+                        "session/prompt",
+                        {
+                            "sessionId": self._engine_thread_id,
+                            "prompt": _content_to_acp_blocks(content, prefix=prefix),
+                        },
+                        timeout_s=None,
+                    )
+                    self._confirm_prompt(turn)
             except Exception as exc:
-                self._active_turn = None
                 if not self._closed:
                     self._event_queue.put_nowait(
                         {
@@ -1416,8 +1435,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                     )
                 return
 
-            self._active_turn = None
-            self._confirm_prompt(turn)
+            finally:
+                self._active_turn = None
+
             resp_usage = _normalize_usage_dict(resp.get("usage") or _extract_dict(resp, "_meta").get("usage"))
             final_usage = resp_usage or turn.usage
             if not turn.blocks and isinstance(resp.get("output"), str) and resp["output"].strip():
@@ -1475,6 +1495,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
     async def interrupt(self) -> None:
+        if self._active_turn is not None and self._system_prompt_pending:
+            self._active_turn.cancelled_before_send = True
+            return
         if self._engine_thread_id and self._process is not None and self._process.returncode is None:
             with contextlib.suppress(EngineInputNotSentError):
                 await self._send_notification("session/cancel", {"sessionId": self._engine_thread_id})
@@ -1495,6 +1518,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             update={
                 "supports_hot_model_switch": self._features.supports_set_model,
                 "supports_hot_effort_switch": bool(self._features.reasoning_config_id),
+                "native_reasoning_efforts": _native_efforts(reasoning_vals),
             }
         )
 
@@ -1528,13 +1552,15 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
     def can_hot_switch_reasoning_effort(self, effort: ReasoningEffort | None) -> bool:
         if not self._engine_thread_id or not self._features.reasoning_config_id or effort is None:
             return False
-        return _resolve_acp_reasoning_value(effort, self._features.reasoning_option_values) is not None
+        levels = self.capabilities.native_reasoning_efforts
+        return levels is None or effort in levels
 
     async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None:
         config_id = self._features.reasoning_config_id
         if not self._engine_thread_id or not config_id or effort is None:
             raise CapabilityUnsupportedError("hot_effort_switch", engine_kind="acp")
-        target_value = _resolve_acp_reasoning_value(effort, self._features.reasoning_option_values)
+        levels = self.capabilities.native_reasoning_efforts
+        target_value = levels.get(effort) if levels is not None else effort
         if not target_value:
             raise CapabilityUnsupportedError("hot_effort_switch", engine_kind="acp")
         resp = await self._send_rpc(

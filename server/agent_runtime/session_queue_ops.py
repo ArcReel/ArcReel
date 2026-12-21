@@ -104,7 +104,7 @@ class SessionQueueOps:
         entry = user_entry or build_user_entry(
             [{"type": "text", "text": content}] if isinstance(content, str) else content
         )
-        resolved_title = title or extract_title_from_content(content)
+        resolved_title = title if title is not None else extract_title_from_content(content)
 
         managed = await self._host._lifecycle.open_handle_for_session(
             session_id=session_id,
@@ -182,6 +182,7 @@ class SessionQueueOps:
         content: str | list[dict[str, Any]],
         *,
         meta: SessionMeta,
+        title: str | None = None,
         locale: str = DEFAULT_LOCALE,
         user_entry: dict[str, Any] | None = None,
         episode_id: int | None = None,
@@ -209,7 +210,8 @@ class SessionQueueOps:
             )
             cli_uuid = str(uuid4())
             if not meta.title:
-                title = extract_title_from_content(content)
+                if title is None:
+                    title = extract_title_from_content(content)
                 if title:
                     try:
                         await self._host.meta_store.update_title(session_id, title)

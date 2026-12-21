@@ -1,5 +1,6 @@
 """Streamable-HTTP adapter for ArcReel's host-independent tools."""
 
+import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -9,13 +10,17 @@ from mcp.server import MCPServer
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import Tool
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from lib.agent.memory_facts import FactStore
+from lib.db.base import DEFAULT_USER_ID
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.script.source_loader import SourceLoader
+from server.agent_toolset.agent_memory import MEMORY_TOOL_NAMES
 from server.agent_toolset.remote import remote_tools
 from server.agent_toolset.toolset import AGENT_TOOLSET
 from server.http.auth import API_KEY_PREFIX
@@ -59,7 +64,17 @@ def build_remote_mcp_server(
         projects = projects or get_project_manager()
         services = Services.defaults(projects)
 
-    return MCPServer(
+    # Remote discovery has no project binding. Each invocation checks both switches.
+    memory = FactStore(projects.layout.user_memory_dir(DEFAULT_USER_ID))
+
+    class RemoteServer(MCPServer):
+        async def list_tools(self) -> list[Tool]:
+            tools = await super().list_tools()
+            if await asyncio.to_thread(memory.enabled):
+                return tools
+            return [tool for tool in tools if tool.name not in MEMORY_TOOL_NAMES]
+
+    return RemoteServer(
         "arcreel",
         tools=remote_tools(AGENT_TOOLSET, projects=projects, services=services),
         token_verifier=token_verifier or ArcApiKeyVerifier(),

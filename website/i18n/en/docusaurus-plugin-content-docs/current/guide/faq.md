@@ -83,7 +83,7 @@ These messages mean that the underlying agent CLI process did not start normally
 1. Confirm that the provider credential and text model are enabled, the subscription is signed in, or the local ACP command works. Check that the model ID matches one available on the server. Open **Settings → Agent → Harness** to inspect detected local CLIs or [configure an executable path](./agent-engines.md#cli-lifecycle) (the Docker image pre-bundles the Pi CLI).
 2. Confirm that the Docker container or server can reach the target upstream API or OAuth endpoint and that proxy, DNS, and TLS settings work.
 3. For OAuth connections in Docker, confirm that the Harness state volumes (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`) are mounted across container rebuilds.
-4. Download the diagnostic bundle from Settings → Storage & Trash → Diagnostics and inspect the specific upstream status code near the time of the error.
+4. Download the diagnostic bundle from Settings → About → Diagnostics and inspect the specific upstream status code near the time of the error.
 
 A successful connectivity check proves only that a minimal request succeeded. Long sessions may still be affected by quotas, context limits, rate limits, or proxy timeouts.
 
@@ -311,7 +311,7 @@ A generic frontend error cannot identify the root cause. First expand the task e
 docker compose logs arcreel
 ```
 
-You can also download the diagnostic bundle from Settings → Storage & Trash → Diagnostics. The diagnostic bundle attempts to mask known credentials in the system summary, but it does not rescan and redact the full contents of existing logs at download time. Before sharing it, manually inspect the entire bundle and remove API keys, Tokens, passwords, the complete `.env`, private endpoint addresses, and project content.
+You can also download the diagnostic bundle from Settings → About → Diagnostics. The diagnostic bundle attempts to mask known credentials in the system summary, but it does not rescan and redact the full contents of existing logs at download time. Before sharing it, manually inspect the entire bundle and remove API keys, Tokens, passwords, the complete `.env`, private endpoint addresses, and project content.
 
 ### How do I submit an actionable issue? {#how-to-report-issue}
 

@@ -1,3 +1,4 @@
+import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Copy, Download, ExternalLink, Loader2, Plus, Share2, Store, Trash2, Upload } from "lucide-react";
 import { Link } from "wouter";
@@ -551,10 +552,7 @@ export function EndpointDetail({
           )}
 
           {selection.mode !== "python" && !draft && !loadError && (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-              {t("common:loading")}
-            </p>
+            <FileRowsSkeleton />
           )}
 
           {draft && selection.mode !== "python" && (

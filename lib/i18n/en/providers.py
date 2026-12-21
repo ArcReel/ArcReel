@@ -24,7 +24,7 @@ MESSAGES: dict[str, str] = {
     "provider_name_kling": "Kling",
     "provider_name_modelgo": "ModelGo",
     "provider_vendor_modelgo": "ModelGo",
-    "provider_desc_modelgo": "A multi-model platform for text, image, video and speech generation.",
+    "provider_desc_modelgo": "A multi-model platform for text, image, video and speech generation. Up to $25 bonus on your first top-up.",
     "provider_sponsor_modelgo_tagline": "One API key for multiple AI models",
     "provider_sponsor_modelgo_benefit": "Up to $25 in bonus credit on your first top-up",
     "provider_name_agnes": "Agnes",

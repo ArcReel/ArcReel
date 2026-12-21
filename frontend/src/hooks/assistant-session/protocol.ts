@@ -198,7 +198,7 @@ export function buildDraftSessionConfigArg(draftConfig: AgentSessionConfig | nul
   return {
     ...(draftConfig.agent_id !== null ? { agent_id: draftConfig.agent_id } : {}),
     model: draftConfig.model,
-    reasoning_effort: draftConfig.reasoning_effort,
+    ...(draftConfig.reasoning_effort ? { reasoning_effort: draftConfig.reasoning_effort } : {}),
     ...(draftConfig.permission_fallback_reason ? {} : { permission_mode: draftConfig.permission_mode }),
   };
 }

@@ -449,9 +449,9 @@ export function AddCredentialModal({
                   {t("agent_engine_override_label")} · {isLocalAcp ? "ACP" : isAntigravity ? "Antigravity" : isCodexOAuth ? "Codex" : "Claude Code"}
                 </p>
               )}
-              <AgentChoice label={t("agent_reasoning_effort_label")} value={form.effort ?? "default"}
-                items={[{ value: "default", label: t("agent_reasoning_effort_engine") }, ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
-                onChange={id => form.setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
+              <AgentChoice label={t("agent_reasoning_effort_label")} value={form.effort}
+                items={ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))}
+                onChange={id => form.setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? form.effort)} />
               <Field label={t("display_name")} htmlFor="cred-name">
                 <Input
                   id="cred-name"

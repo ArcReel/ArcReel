@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { API } from "@/api";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useAppStore } from "@/stores/app-store";
-import { useProjectsStore } from "@/stores/projects-store";
+import { useProjectsStore, workspaceRequestRevision } from "@/stores/projects-store";
 import { selectWorkflowEpisodeTaskSignal, useTasksStore } from "@/stores/tasks-store";
 import { errMsg, reportNonAbortError } from "@/utils/async";
 import type { GenerationEstimate, GenerationEstimateRequest } from "@/types";
@@ -28,9 +28,11 @@ export type EstimateState =
   | { status: "failed"; message: string; retry: () => void };
 
 /** 与付费按钮、批量清单共用 POST generation/estimate；未返回报价时仍可批准。 */
-export function useGenerationEstimate(request: GenerationEstimateRequest | null | undefined): EstimateState | null {
-  const project = useProjectsStore((s) => s.currentProjectName);
-  const revision = useProjectsStore((s) => (project && request ? (s.projectSnapshotRevisions[project] ?? 0) : null));
+export function useGenerationEstimate(
+  request: GenerationEstimateRequest | null | undefined, projectName?: string,
+): EstimateState | null {
+  const project = useProjectsStore((s) => projectName ?? s.currentProjectName);
+  const revision = useProjectsStore((s) => project && request ? workspaceRequestRevision(s, project) : null);
   const config = useAppStore((s) => s.capabilitiesRevision);
   // 失败或取消可能只释放任务占用，不改项目快照。任务阶段变化与项目写入合并后按原请求重算。
   const taskSignal = useTasksStore((s) =>

@@ -1,176 +1,179 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Router } from "wouter";
-import { memoryLocation } from "wouter/memory-location";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
-import { API } from "@/api";
-import { AgentMemorySection } from "@/components/studio/system-settings/AgentMemorySection";
-import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
-import { createDeferred } from "@/test/deferred";
-import { useAppStore } from "@/stores/app-store";
-import type { AgentMemoryOverview } from "@/types/agent/agent-memory";
+import { API, ApiRequestError } from "@/api";
+import { MemoryWorkspace } from "../shared/memory/MemoryWorkspace";
+import type { MemoryFact } from "@/types/agent/agent-memory";
+import { AgentMemorySection } from "./AgentMemorySection";
 
-const USER = { level: "user" } as const;
-
-function overview(patch: Partial<AgentMemoryOverview> = {}): AgentMemoryOverview {
-  return {
-    path: "/data/users/default/memory",
-    index: { exists: true, line_count: 3, byte_size: 120, over_limit: false },
-    files: [
-      {
-        name: "aspect-ratio.md",
-        size: 200,
-        modified_at: "2026-08-25T02:00:00+00:00",
-        frontmatter: { name: "aspect-ratio", description: "创作者的默认画幅偏好", type: "user" },
-      },
-      {
-        name: "feedback-no-plot-changes.md",
-        size: 320,
-        modified_at: "2026-09-01T02:00:00+00:00",
-        frontmatter: { name: "feedback", description: "改稿时不要改动原文情节", type: "feedback" },
-      },
-    ],
-    ...patch,
-  };
-}
-
-const CONTENT: Record<string, string> = {
-  "MEMORY.md": "- [画幅偏好](aspect-ratio.md)\n",
-  "aspect-ratio.md": "---\nname: aspect-ratio\n---\n\n默认竖屏\n",
-  "feedback-no-plot-changes.md": "---\nname: feedback\n---\n\n不改情节\n",
+const fact: MemoryFact = {
+  id: "1", text: "手持摄影", kind: "style", previous: null, why: "纪实感",
+  scope: "global", project_name: null, status: "active", origin: "user", created_at: "", updated_at: "2026-12-18T12:00:00Z",
 };
+const overview = { enabled: true, global_enabled: true, facts: [fact], archived_facts: [], archived_count: 0, total_active: 1, overflow_count: 0 };
 
-function searchHit(filename: string) {
-  return {
-    filename, title: filename, description: null, memory_type: null,
-    score: 1, line: 1, snippet: "story", links: [], modified_at: "2026-09-02T02:00:00Z",
-  };
-}
-
-function renderSection(search = "section=agent-memory") {
-  const location = memoryLocation({ path: "/app/settings", searchPath: search, record: true });
-  render(
-    <Router hook={location.hook}>
-      <LeaveGuardProvider>
-        <AgentMemorySection />
-      </LeaveGuardProvider>
-    </Router>,
-  );
-  return location;
-}
-
-/** 二级栏标准档的文件列表（jsdom 不跑容器查询，紧凑档的同名列表也在 DOM 里）。 */
-async function fileList() {
-  const [standard] = await screen.findAllByRole("list", { name: "记忆文件" });
-  return standard;
-}
-
-const lastSearch = (location: ReturnType<typeof memoryLocation>) =>
-  new URLSearchParams(location.history.at(-1)?.split("?")[1] ?? "");
-
-beforeEach(() => {
-  useAppStore.setState(useAppStore.getInitialState(), true);
-  vi.restoreAllMocks();
-  vi.spyOn(API, "getAgentMemoryFile").mockImplementation(async (_scope, name) => CONTENT[name] ?? "");
-});
+afterEach(() => vi.restoreAllMocks());
 
 describe("AgentMemorySection", () => {
+  it("防抖后用服务端多词搜索结果，再按类型筛选", async () => {
+    const search = vi.spyOn(API, "getMemoryFacts").mockResolvedValueOnce({
+      ...overview, facts: [fact, { ...fact, id: "2", text: "广角" }],
+    }).mockResolvedValue(overview);
+    render(<AgentMemorySection />);
+    const field = await screen.findByRole("searchbox");
+    fireEvent.change(field, { target: { value: "纪实" } });
+    fireEvent.change(field, { target: { value: "纪实 手持" } });
+    await waitFor(() => expect(screen.queryByText("广角")).not.toBeInTheDocument());
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(search).toHaveBeenLastCalledWith({ level: "user" }, expect.objectContaining({ q: "纪实 手持" }));
+    expect(screen.getByText(fact.text)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "偏好" }));
+    expect(screen.getByText("没有匹配的记忆")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("清除筛选"));
+    expect(field).toHaveValue("");
+  });
 
-  it("保存失败时提示条显示原因，修改保留", async () => {
-    vi.spyOn(API, "getAgentMemory").mockResolvedValue(overview());
-    vi.spyOn(API, "saveAgentMemoryFile").mockRejectedValue(new Error("磁盘已满"));
-    renderSection();
+  it("全局关闭时项目不能开启或展示记忆", async () => {
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValue({ ...overview, global_enabled: false });
+    render(<MemoryWorkspace scope={{ level: "project", projectName: "demo" }} />);
+    expect(await screen.findByText("全局记忆已关闭")).toBeInTheDocument();
+    expect(screen.getByRole("switch")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("link", { name: "前往全局记忆设置" })).toHaveAttribute("href", "/app/settings?section=agent-memory");
+    expect(screen.queryByText("手持摄影")).not.toBeInTheDocument();
+  });
 
-    const editor = await screen.findByRole("textbox", { name: "MEMORY.md" });
-    fireEvent.change(editor, { target: { value: "改过的内容" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  it("新增内容重复时保留草稿，选择编辑后载入已有记忆的最新字段", async () => {
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValueOnce({ ...overview, facts: [], total_active: 0 }).mockResolvedValue(overview);
+    const save = vi.spyOn(API, "saveMemoryFact").mockRejectedValueOnce(
+      new ApiRequestError("duplicate", { code: "memory_duplicate", existing_id: fact.id }, 409),
+    ).mockResolvedValue(fact);
+    render(<AgentMemorySection />);
+    fireEvent.click(await screen.findByText("手动补充"));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("记忆内容"), { target: { value: " 手持摄影 " } });
+    fireEvent.click(dialog.getByText("保存"));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("这条记忆已存在");
+    expect(dialog.getByLabelText("记忆内容")).toHaveValue(" 手持摄影 ");
+    expect(dialog.getByText("保存")).toBeDisabled();
+    fireEvent.click(dialog.getByText("编辑已有记忆"));
+    expect(dialog.getByRole("heading")).toHaveTextContent("编辑记忆");
+    expect(dialog.getByLabelText("记忆内容")).toHaveValue(fact.text);
+    expect(dialog.getByLabelText("原因（选填）")).toHaveValue(fact.why);
+    expect(dialog.getByRole("button", { name: "风格" })).toHaveAttribute("aria-pressed", "true");
+    expect(dialog.queryByRole("switch")).not.toBeInTheDocument();
+    expect(save).toHaveBeenCalledTimes(1);
+    fireEvent.click(dialog.getByText("保存"));
+    expect(save).toHaveBeenLastCalledWith({ level: "user" }, {
+      text: fact.text, kind: fact.kind, why: fact.why,
+    }, fact.id);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
 
+  it("展示来源和摘要溢出，撤销最后一次修改", async () => {
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValueOnce({
+      ...overview, overflow_count: 2, facts: [{ ...fact, text: "广角", origin: "agent", previous: fact }],
+    }).mockResolvedValue(overview);
+    const undo = vi.spyOn(API, "revertMemoryFact").mockResolvedValue(fact);
+    render(<AgentMemorySection />);
+    expect(await screen.findByText(/摘要未收录的 2/)).toBeInTheDocument();
+    expect(screen.getByRole("article")).toHaveTextContent("Agent");
+    fireEvent.click(screen.getByRole("button", { name: "撤销修改" }));
+    expect(await screen.findByText(fact.text)).toBeInTheDocument();
+    expect(undo).toHaveBeenCalledWith({ level: "user" }, fact.id, "undo");
+    expect(screen.queryByText(/摘要未收录/)).not.toBeInTheDocument();
+    expect(screen.queryByText("撤销修改")).not.toBeInTheDocument();
+  });
+
+  it("项目加载时用骨架占位，数据返回后移除", async () => {
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValue(overview);
+    render(<MemoryWorkspace scope={{ level: "project", projectName: "demo" }} />);
+    expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true");
+    await screen.findByText(fact.text);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it.each(["手动补充", "编辑"])("%s 关闭动画期间保留表单内容", async (action) => {
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValue(overview);
+    render(<AgentMemorySection />);
+    fireEvent.click(await screen.findByRole("button", { name: action }));
+    const popup = screen.getByRole("dialog");
+    popup.getAnimations = () => [];
+    fireEvent.change(within(popup).getByLabelText("记忆内容"), { target: { value: "保留到淡出结束" } });
+    fireEvent.click(within(popup).getByText("取消"));
+    expect(popup).toBeInTheDocument();
+    expect(within(popup).getByLabelText("记忆内容")).toHaveValue("保留到淡出结束");
+    await waitFor(() => expect(popup).not.toBeInTheDocument());
+  });
+
+  it("项目开关不改动全局开关", async () => {
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValue(overview);
+    const change = vi.spyOn(API, "setMemoryEnabled").mockResolvedValue({ ...overview, enabled: false, facts: [] });
+    const scope = { level: "project", projectName: "demo" } as const;
+    render(<MemoryWorkspace scope={scope} />);
+    fireEvent.click(await screen.findByRole("switch"));
+    expect(await screen.findByText("记忆已关闭")).toBeInTheDocument();
+    expect(change).toHaveBeenCalledWith(scope, false);
+    expect(screen.queryByText("手持摄影")).not.toBeInTheDocument();
+  });
+
+  it.each(["撤销", "恢复"])("归档后可以%s", async (action) => {
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValueOnce(overview)
+      .mockResolvedValueOnce({ ...overview, facts: [], total_active: 0, archived_count: 1, archived_facts: [{ ...fact, status: "archived" }] })
+      .mockResolvedValue(overview);
+    vi.spyOn(API, "deleteMemoryFact").mockResolvedValue({ archived: fact.id });
+    const restore = vi.spyOn(API, "revertMemoryFact").mockResolvedValue(fact);
+    render(<AgentMemorySection />);
+    fireEvent.click(await screen.findByRole("button", { name: "归档" }));
+    const archive = await screen.findByRole("button", { name: "已归档 (1)" });
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+    expect(screen.getByText(/在对话中直接说/)).toBeInTheDocument();
+    expect(screen.queryByText("清除筛选")).not.toBeInTheDocument();
+    if (action === "恢复") fireEvent.click(archive);
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    expect(await screen.findByRole("button", { name: "归档" })).toBeInTheDocument();
+    expect(restore).toHaveBeenCalledWith({ level: "user" }, fact.id, "restore");
+  });
+
+  it("空状态添加，失败保留草稿，编辑后显示新内容", async () => {
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValueOnce({ ...overview, facts: [], total_active: 0 })
+      .mockResolvedValueOnce(overview).mockResolvedValue({ ...overview, facts: [{ ...fact, text: "固定机位" }] });
+    vi.spyOn(API, "saveMemoryFact").mockRejectedValueOnce(new Error("磁盘已满"))
+      .mockResolvedValueOnce(fact).mockResolvedValueOnce({ ...fact, text: "固定机位" });
+    render(<AgentMemorySection />);
+    fireEvent.click(await screen.findByText("手动补充"));
+    const field = screen.getByLabelText("记忆内容");
+    fireEvent.change(field, { target: { value: "手持摄影" } });
+    fireEvent.click(screen.getByText("保存"));
     expect(await screen.findByRole("alert")).toHaveTextContent("磁盘已满");
-    expect(editor).toHaveValue("改过的内容");
+    expect(field).toHaveValue("手持摄影");
+    fireEvent.click(screen.getByText("保存"));
+    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    fireEvent.change(screen.getByLabelText("记忆内容"), { target: { value: "固定机位" } });
+    fireEvent.click(screen.getByText("保存"));
+    await waitFor(() => expect(screen.getByRole("article")).toHaveTextContent("固定机位"));
   });
 
-  it("新建在途时切到别的文件：创建完成后刷新列表，但不把人拉回新文件", async () => {
-    const getMemory = vi.spyOn(API, "getAgentMemory").mockResolvedValue(overview());
-    const pending = createDeferred<{ name: string }>();
-    vi.spyOn(API, "saveAgentMemoryFile").mockReturnValue(pending.promise);
-    const location = renderSection();
-
-    fireEvent.click(within(await fileList()).getByRole("link", { name: "新建记忆文件" }));
-    fireEvent.change(await screen.findByRole("textbox", { name: "文件名" }), { target: { value: "tone.md" } });
-    fireEvent.click(screen.getByRole("button", { name: "创建" }));
-    fireEvent.click(within(await fileList()).getByRole("link", { name: /^aspect-ratio\.md/ }));
-    await waitFor(() => expect(lastSearch(location).get("file")).toBe("aspect-ratio.md"));
-    const loads = getMemory.mock.calls.length;
-
-    pending.resolve({ name: "tone.md" });
-    await waitFor(() => expect(getMemory.mock.calls.length).toBeGreaterThan(loads));
-    expect(lastSearch(location).get("file")).toBe("aspect-ratio.md");
+  it("全局与项目空状态给出匹配作用域的引导示例", async () => {
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValue({ ...overview, facts: [], total_active: 0 });
+    const { unmount } = render(<AgentMemorySection />);
+    expect(await screen.findByText(/以后所有项目的转场都优先用硬切/)).toBeInTheDocument();
+    unmount();
+    render(<MemoryWorkspace scope={{ level: "project", projectName: "demo" }} />);
+    expect(await screen.findByText(/这部片的转场尽量用硬切/)).toBeInTheDocument();
   });
 
-  it("新建：文件名不合规或重名时就地报错、不发请求；创建后选中新文件", async () => {
-    const getMemory = vi.spyOn(API, "getAgentMemory").mockResolvedValue(overview());
-    const save = vi.spyOn(API, "saveAgentMemoryFile").mockResolvedValue({ name: "tone.md" });
-    const location = renderSection();
-
-    fireEvent.click(within(await fileList()).getByRole("link", { name: "新建记忆文件" }));
-    const input = await screen.findByRole("textbox", { name: "文件名" });
-    const create = screen.getByRole("button", { name: "创建" });
-
-    fireEvent.change(input, { target: { value: "../escape.md" } });
-    fireEvent.click(create);
-    expect(await screen.findByRole("alert")).toHaveTextContent(/以 \.md 结尾/);
-    fireEvent.change(input, { target: { value: "aspect-ratio.md" } });
-    fireEvent.click(create);
-    expect(await screen.findByRole("alert")).toHaveTextContent("已存在同名文件");
-    fireEvent.change(input, { target: { value: "memory.md" } });
-    fireEvent.click(create);
-    expect(await screen.findByRole("alert")).toHaveTextContent("已存在同名文件");
-    expect(save).not.toHaveBeenCalled();
-
-    const withTone = overview();
-    withTone.files.push({
-      name: "tone.md",
-      size: 80,
-      modified_at: "2026-09-02T02:00:00+00:00",
-      frontmatter: { name: "tone", description: "这条记忆的一句话说明", type: "user" },
-    });
-    getMemory.mockResolvedValue(withTone);
-    fireEvent.change(input, { target: { value: "tone.md" } });
-    fireEvent.click(create);
-
-    await waitFor(() => expect(lastSearch(location).get("file")).toBe("tone.md"));
-    const [scope, filename, content] = save.mock.calls[0];
-    expect(scope).toEqual(USER);
-    expect(filename).toBe("tone.md");
-    expect(content).toMatch(/^---\nname: tone\n/);
-    expect(content).toContain("type: user");
-    expect(await screen.findByRole("heading", { level: 2, name: "tone.md" })).toBeInTheDocument();
-  });
-
-  it("打开目录外的检索结果后，目录刷新失败仍保留草稿并允许重试", async () => {
-    const refresh = createDeferred<AgentMemoryOverview>();
-    vi.spyOn(API, "getAgentMemory")
-      .mockResolvedValueOnce(overview())
-      .mockReturnValueOnce(refresh.promise)
-      .mockResolvedValue(overview());
-    vi.spyOn(API, "searchAgentMemory").mockResolvedValue({
-      query: "story", indexed_files: 1, rebuilt: false, hits: [searchHit("fresh.md")],
-    });
-    renderSection();
-
-    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "story" } });
-    fireEvent.click(await screen.findByRole("button", { name: /fresh\.md/ }));
-    const editor = await screen.findByRole("textbox", { name: "fresh.md" });
-    fireEvent.change(editor, { target: { value: "未保存的草稿" } });
-    refresh.reject(new Error("目录刷新失败"));
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("目录刷新失败");
-    expect(screen.getByRole("textbox", { name: "fresh.md" })).toHaveValue("未保存的草稿");
-    expect(within(await fileList()).getByRole("link", { name: /aspect-ratio/ })).toBeVisible();
-    fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
-    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-    expect(screen.getByRole("textbox", { name: "fresh.md" })).toHaveValue("未保存的草稿");
+  it("归档延迟返回期间修改搜索词，刷新仍使用最新搜索词", async () => {
+    let finishArchive!: () => void;
+    const getFacts = vi.spyOn(API, "getMemoryFacts").mockResolvedValue(overview);
+    vi.spyOn(API, "deleteMemoryFact").mockImplementationOnce(
+      () => new Promise((resolve) => { finishArchive = () => resolve({ archived: fact.id }); }),
+    );
+    render(<AgentMemorySection />);
+    const search = await screen.findByRole("searchbox");
+    fireEvent.click(screen.getByRole("button", { name: "归档" }));
+    fireEvent.change(search, { target: { value: "夜景" } });
+    finishArchive();
+    await waitFor(() => expect(getFacts).toHaveBeenLastCalledWith({ level: "user" }, expect.objectContaining({ q: "夜景" })));
   });
 });

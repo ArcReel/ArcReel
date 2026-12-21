@@ -392,6 +392,8 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         self._write_lock = asyncio.Lock()
         self._pending_controls: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._req_counter = 0
+        self._effort_rejected = False
+        self._active_reasoning_effort: ReasoningEffort | None = spec.reasoning_effort
         self._closed = False
         self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
@@ -559,6 +561,34 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         env = await run_sync_transaction(self._build_env)
         cmd = self._build_command(cli_path, mcp_path)
         try:
+            await self._initialize(cmd, env)
+        except (EngineConnectionError, EngineProcessError) as exc:
+            if self._stderr_task is not None:
+                await asyncio.wait({self._stderr_task}, timeout=0.5)
+            if not self._spec.reasoning_effort or not (self._effort_rejected or self._rejects_effort(str(exc))):
+                raise
+            await shutdown_subprocess(self._process, close_stdin_wait=1.0)
+            await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+            self._event_queue = asyncio.Queue()
+            flag = "--thinking" if self._spec.reasoning_effort == "off" else "--effort"
+            index = cmd.index(flag)
+            del cmd[index : index + 2]
+            self._active_reasoning_effort = None
+            await self._initialize(cmd, env)
+
+    @staticmethod
+    def _rejects_effort(message: str) -> bool:
+        return bool(
+            re.search(r"(?:--thinking|effort)", message, re.I)
+            and re.search(r"unknown|invalid|unsupported|not supported|does not support|unrecognized", message, re.I)
+        )
+
+    def _observe_stderr(self, line: str) -> None:
+        if self._rejects_effort(line):
+            self._effort_rejected = True
+
+    async def _initialize(self, cmd: list[str], env: dict[str, str]) -> None:
+        try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdin=asyncio.subprocess.PIPE,
@@ -569,13 +599,15 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                 limit=_CLI_STDOUT_BUFFER_LIMIT,
             )
         except FileNotFoundError as exc:
-            raise EngineCLINotFoundError(f"Claude Code CLI not found at {cli_path!r}") from exc
+            raise EngineCLINotFoundError(f"Claude Code CLI not found at {cmd[0]!r}") from exc
         except (OSError, NotImplementedError) as exc:
             raise EngineConnectionError(f"Failed to spawn Claude Code CLI: {exc}") from exc
 
         self._process = proc
         self._stdout_task = asyncio.create_task(self._read_stdout(), name=f"claude-stdout-{self._spec.session_id}")
-        self._stderr_task = asyncio.create_task(self._read_stderr(), name=f"claude-stderr-{self._spec.session_id}")
+        self._stderr_task = asyncio.create_task(
+            self._read_stderr(self._observe_stderr), name=f"claude-stderr-{self._spec.session_id}"
+        )
 
         try:
             async with asyncio.timeout(_INITIALIZE_TIMEOUT_S):
