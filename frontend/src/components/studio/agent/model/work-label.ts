@@ -181,8 +181,8 @@ const BUILTIN_TOOLS: Record<string, { key: string; icon: LucideIcon }> = {
 function arcreelToolIcon(id: string): LucideIcon {
   if (id.startsWith("generate") || id === "submit_generation") return Sparkles;
   if (id.startsWith("inspect") || id.startsWith("get") || id.startsWith("list") || id.startsWith("read")) return Eye;
-  if (id.includes("timeline") || id.includes("revision") || id.includes("final_cut") || id.includes("jianying")) return Film;
-  if (id.includes("draft") || id.startsWith("patch") || id.startsWith("edit")) return FilePen;
+  if (id.includes("timeline") || id.includes("revision")) return Film;
+  if (id.includes("draft") || id.startsWith("patch") || id.startsWith("edit") || id.startsWith("upsert_")) return FilePen;
   return Wrench;
 }
 

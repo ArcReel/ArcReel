@@ -12,7 +12,7 @@ from lib.i18n import _ as i18n_message
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
 from lib.material.formal_objects import reconcile_and_collect
-from lib.project.asset_types import ASSET_SPECS
+from lib.project.asset_types import ASSET_SPECS, resolve_asset_type
 from lib.project.project_migration_failure import load_migration_failure
 from lib.project.project_migrations import migrate_project_with_verdict
 from lib.speech.narration_config import NarrationConfigError
@@ -40,7 +40,6 @@ from server.services.runtime import (
 
 logger = logging.getLogger(__name__)
 
-ASSET_TABLES = tuple(spec.bucket_key for spec in ASSET_SPECS.values())
 PROJECT_OVERVIEW_FIELDS = ("synopsis", "genre", "theme", "world_setting")
 
 
@@ -51,23 +50,10 @@ def _zh(key: str, **kwargs: Any) -> str:
 class PatchProjectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    table: str | None = Field(
-        default=None,
-        description=f"（资产 upsert 分支，与 entries 同时给出）资产表，取值 {list(ASSET_TABLES)} 之一",
-        json_schema_extra={"enum": [*ASSET_TABLES, None]},
-    )
-    entries: dict[str, Any] | None = Field(
-        default=None,
-        description=(
-            "（资产 upsert 分支）{ 名称: { description, voice_style 等字段 } } 映射，至少一条；名称不存在则新增、"
-            "存在则合并改字段。角色条目可带 derivatives: { 衍生名: { description } }，登记本体之外的另一套外观，"
-            "按衍生名合并（同名改描述、新名加入、未提及的保留），description 写相对本体的变化"
-        ),
-    )
     settings: dict[str, Any] | None = Field(
         default=None,
         description=(
-            f"（settings 写入分支）顶层字段映射，可写字段 {list(PROJECT_SETTINGS)}。"
+            f"创作与模型设置的顶层字段映射，可写字段 {list(PROJECT_SETTINGS)}。"
             "narration_delivery 可独立切换。audio_backend 创建或切换项目配音覆盖，"
             "可同时传 narration_voice 与 narration_speed。单独传 audio_backend: null 恢复跟随全局。"
         ),
@@ -75,30 +61,59 @@ class PatchProjectRequest(BaseModel):
     overview: dict[str, Any] | None = Field(
         default=None,
         description=(
-            f"（项目概述分支）概述字段映射，键须在白名单 {list(PROJECT_OVERVIEW_FIELDS)} 内；只更新传入字段，"
-            "概述不存在时创建"
+            f"故事设定字段映射，键须在白名单 {list(PROJECT_OVERVIEW_FIELDS)} 内；只更新传入字段，概述不存在时创建"
         ),
     )
 
     @model_validator(mode="after")
     def _validate_shape(self) -> PatchProjectRequest:
-        has_upsert = self.table is not None or self.entries is not None
-        branches = (has_upsert, self.settings is not None, self.overview is not None)
-        if sum(branches) > 1:
-            raise ValueError("table/entries、settings、overview 三选一,不能同时给出多个")
-        if not any(branches):
-            raise ValueError("必须提供 table+entries(资产 upsert)、settings(顶层字段)或 overview(项目概述)之一")
-        if has_upsert:
-            if self.table is None or self.entries is None:
-                raise ValueError("资产 upsert 分支必须同时提供 table 和 entries")
-            if self.table not in ASSET_TABLES:
-                raise ValueError(f"table 必须是 {list(ASSET_TABLES)} 之一")
-            if not self.entries:
-                raise ValueError("entries 必须是非空 { 名称: 字段对象 } 映射")
+        if (self.settings is None) == (self.overview is None):
+            raise ValueError("settings 和 overview 必须且只能提供一个")
         if self.settings is not None and not self.settings:
             raise ValueError("settings 必须是非空 { 字段名: 值 } 映射")
         if self.overview is not None and not self.overview:
             raise ValueError("overview 必须是非空 { 字段名: 值 } 映射")
+        return self
+
+
+class DerivativeEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    description: str = Field(description="该造型相对角色本体的外观变化，如服饰、发型或年龄差异。")
+
+
+class AssetEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    description: str = Field(default="", description="资产的完整视觉描述，用于生成设定图。省略保留已有描述。")
+    aliases: list[str] = Field(default_factory=list, description="角色、场景或道具的别名列表。传空列表清空别名。")
+    voice_style: str = Field(default="", description="仅角色。描述音色、语速与说话习惯，不填音频文件路径。")
+    derivatives: dict[str, DerivativeEntry] = Field(
+        default_factory=dict, description="仅角色。以造型名为键，新增或更新变化描述。未提及的造型和已有图片保留。"
+    )
+    selling_points: list[str] = Field(
+        default_factory=list, description="仅商品。按展示顺序列出商品卖点，传空列表清空。"
+    )
+
+
+class UpsertProjectAssetsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    table: Literal["characters", "scenes", "props", "products"] = Field(
+        description="本批要登记或更新的资产表，分别对应角色、场景、道具、商品。角色造型写在本体的 derivatives 中。"
+    )
+    entries: dict[str, AssetEntry] = Field(
+        min_length=1, description="以资产名为键，值为要写入的字段。新名称创建条目，已有名称只合并本次提供的字段。"
+    )
+
+    @model_validator(mode="after")
+    def validate_entries(self) -> UpsertProjectAssetsRequest:
+        writable = ASSET_SPECS[resolve_asset_type(self.table)].agent_writable_fields
+        for name, entry in self.entries.items():
+            if not entry.model_fields_set:
+                raise ValueError(f"{name} 至少提供一个可写字段")
+            if invalid := entry.model_fields_set - writable:
+                raise ValueError(f"{self.table} 不支持字段 {sorted(invalid)}")
         return self
 
 
@@ -136,30 +151,33 @@ def _format_overview(changes: dict[str, str]) -> str:
 def _format_upsert(table: str, result: dict[str, Any]) -> str:
     added = sorted(result.get("added") or [])
     merged = sorted(result.get("merged") or [])
-    noop = sorted(result.get("noop") or [])
-    dropped_fields = result.get("dropped_fields") or {}
-    dropped_legacy = result.get("dropped_legacy") or {}
     parts = []
     if added:
         parts.append(f"新增 {len(added)} 个: {', '.join(added)}")
     if merged:
         parts.append(f"合并改字段 {len(merged)} 个: {', '.join(merged)}")
-    if noop:
-        parts.append(f"无可写字段已跳过 {len(noop)} 个: {', '.join(noop)}")
-    lines = [
-        f"{'ℹ️' if not added and not merged else '✅'} {table}: {'; '.join(parts) if parts else '无变更（所有条目均无可写字段）'}"
-    ]
-    if dropped_fields:
-        detail = "; ".join(f"{name}: {', '.join(fields)}" for name, fields in sorted(dropped_fields.items()))
-        lines += [
-            f"⚠️  以下字段不在 Agent 可编辑范围,已忽略 → {detail}",
-            "   说明: reference_image 由用户上传/系统管理;",
-            "   character_sheet / scene_sheet / prop_sheet 由资产生成流水线回写,不可手动设置。",
-        ]
-    if dropped_legacy:
-        detail = "; ".join(f"{name}: {', '.join(fields)}" for name, fields in sorted(dropped_legacy.items()))
-        lines.append(f"ℹ️  以下历史字段已废弃,本次未持久化 → {detail}")
-    return "\n".join(lines)
+    return f"{table}: {'; '.join(parts) or '无变更'}"
+
+
+async def upsert_project_assets(
+    request: ToolRequest[UpsertProjectAssetsRequest],
+    scope: ProjectScope,
+    _caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[PatchProjectResult]:
+    value = request.value
+    entries = {name: entry.model_dump(exclude_unset=True) for name, entry in value.entries.items()}
+    try:
+        changes = await run_sync_transaction(services.projects.upsert_assets, scope.project_name, value.table, entries)
+    except ApiError as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_request", _zh(exc.key, **exc.params)))
+    except ValueError as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
+    except Exception as exc:
+        return ToolOutcome(problem=unexpected_problem("upsert_project_assets", exc))
+    return ToolOutcome(
+        value=PatchProjectResult(message=_format_upsert(value.table, changes), operation="assets", changes=changes)
+    )
 
 
 def _patch_project_sync(
@@ -196,44 +214,29 @@ def _patch_project_sync(
                 False,
                 None,
             )
-        if value.settings is not None:
-            coerced = {}
-            try:
-                for key, field_value in value.settings.items():
-                    if key not in PROJECT_SETTINGS:
-                        raise ValueError(f"settings 字段 {key!r} 不在白名单 {list(PROJECT_SETTINGS)} 内")
-                    coerced[key] = coerce_project_setting_value(key, field_value)
-            except ValueError as exc:
-                return ToolOutcome(problem=ToolProblem("invalid_request", str(exc))), False, None
-            patch_result = apply_project_settings_patch_sync(
-                manager=services.projects,
-                project_name=scope.project_name,
-                patch=coerced,
-                bridge=bridge,
-                capabilities=services.capabilities,
-            )
-            return (
-                ToolOutcome(
-                    value=PatchProjectResult(
-                        message=_format_settings(patch_result.diagnostics),
-                        operation="settings",
-                        changes=patch_result.diagnostics,
-                    )
-                ),
-                patch_result.removed_remote_style,
-                patch_result.project_dir,
-            )
-        assert value.table is not None
-        assert value.entries is not None
-        changes = services.projects.upsert_assets(scope.project_name, value.table, value.entries)
+        assert value.settings is not None
+        coerced = {}
+        for key, field_value in value.settings.items():
+            if key not in PROJECT_SETTINGS:
+                raise ValueError(f"settings 字段 {key!r} 不在白名单 {list(PROJECT_SETTINGS)} 内")
+            coerced[key] = coerce_project_setting_value(key, field_value)
+        patch_result = apply_project_settings_patch_sync(
+            manager=services.projects,
+            project_name=scope.project_name,
+            patch=coerced,
+            bridge=bridge,
+            capabilities=services.capabilities,
+        )
         return (
             ToolOutcome(
                 value=PatchProjectResult(
-                    message=_format_upsert(value.table, changes), operation="assets", changes=changes
+                    message=_format_settings(patch_result.diagnostics),
+                    operation="settings",
+                    changes=patch_result.diagnostics,
                 )
             ),
-            False,
-            None,
+            patch_result.removed_remote_style,
+            patch_result.project_dir,
         )
     except NarrationConfigError as exc:
         return (
@@ -296,12 +299,13 @@ async def retry_project_migration(
 
 
 __all__ = [
-    "ASSET_TABLES",
     "PROJECT_OVERVIEW_FIELDS",
     "PROJECT_SETTINGS",
     "PatchProjectRequest",
     "PatchProjectResult",
+    "UpsertProjectAssetsRequest",
     "patch_project",
     "retry_project_migration",
     "run_project_migration_retry",
+    "upsert_project_assets",
 ]

@@ -823,7 +823,7 @@ async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_
     state = json.loads(state_file.read_text(encoding="utf-8"))
     bridge_tools = json.loads(state["bridge_tools"])
     tool_names = {tool["name"] for tool in bridge_tools["result"]["tools"]}
-    assert {"cancel_generation_batch", "inspect_media"}.issubset(tool_names)
+    assert {"cancel_generation", "inspect_media"}.issubset(tool_names)
 
     assert state["third_party_mcp_rc"] == 0
     leaked = json.loads(state["third_party_mcp_stdout"])

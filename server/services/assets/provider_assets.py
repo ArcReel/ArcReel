@@ -95,6 +95,9 @@ class SelectProviderLibraryAssetRequest(BaseModel):
 class ProviderAssetLinkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    action: Literal["recheck", "release"] = Field(
+        description="recheck 安排立即复查，已结束任务不变。release 仅解除关联，保留本地图片和远端素材。"
+    )
     link_id: StrictInt = Field(ge=1, description="关联 ID，取自 query_provider_assets(view=links) 返回的 links[].id")
 
 
@@ -201,31 +204,17 @@ async def select_provider_library_asset(
     return await _run("select_provider_library_asset", services, select)
 
 
-async def recheck_provider_asset_link(
+async def update_provider_asset_link(
     request: ToolRequest[ProviderAssetLinkRequest],
     scope: ProjectScope,
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[link_ops.LinkResponse]:
-    link_id = request.value.link_id
+    operation = link_ops.recheck if request.value.action == "recheck" else link_ops.release
     return await _run(
-        "recheck_provider_asset_link",
+        "update_provider_asset_link",
         services,
-        lambda session: link_ops.recheck(session, project_name=scope.project_name, link_id=link_id),
-    )
-
-
-async def release_provider_asset_link(
-    request: ToolRequest[ProviderAssetLinkRequest],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[link_ops.LinkResponse]:
-    link_id = request.value.link_id
-    return await _run(
-        "release_provider_asset_link",
-        services,
-        lambda session: link_ops.release(session, project_name=scope.project_name, link_id=link_id),
+        lambda session: operation(session, project_name=scope.project_name, link_id=request.value.link_id),
     )
 
 
@@ -247,10 +236,9 @@ __all__ = [
     "SelectProviderLibraryAssetRequest",
     "UploadToProviderAssetLibraryRequest",
     "query_provider_assets",
-    "recheck_provider_asset_link",
-    "release_provider_asset_link",
     "select_provider_library_asset",
     "select_summary",
+    "update_provider_asset_link",
     "upload_summary",
     "upload_to_provider_asset_library",
 ]

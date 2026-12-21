@@ -151,7 +151,7 @@ export function ShotsStage() {
               className="rounded-full px-4"
               onClick={() => go({ ...location, stage: "script", selection: null })}
             >
-              {t("pending_write_script")}
+              {t("pending_patch_episode_script")}
             </Button>
           </div>
         </div>

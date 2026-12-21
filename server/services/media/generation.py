@@ -83,7 +83,7 @@ from server.services.tasks.formal_image_commit import get_aspect_ratio
 
 
 class GenerationRequest(BaseModel):
-    count: int = Field(default=1, ge=1, le=8, strict=True)
+    count: int = Field(default=1, ge=1, le=8, strict=True, description="每个目标生成的候选数量，默认 1。")
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     target: (
@@ -103,10 +103,12 @@ class GenerationRequest(BaseModel):
         None,
         description="生成目标。正式镜头传 episode_id，时间线补片传 timeline_id，自由生成传 prompt，局部编辑传 resource_type 和 edits。",
     )
-    scope: Literal["single", "batch", "export"] = "batch"
+    scope: Literal["single", "batch", "export"] = Field(
+        default="batch", description="通常省略。single 限定一个 unit_id，时间线补片由 target 自动选择 export。"
+    )
     action: (
         Literal["storyboard", "asset", "video", "image_edits", "narration_audio", "free_image", "free_video"] | None
-    ) = None
+    ) = Field(default=None, description="已提供 target 时省略，由服务端推导生成动作。")
     model: str | None = Field(None, pattern=r"^[^/]+/.+$", description="仅本次指定 provider/model，不修改项目设置")
     resolution: str | None = Field(None, min_length=1)
     aspect_ratio: str | None = Field(None, pattern=r"^[1-9]\d*:[1-9]\d*$")
@@ -143,6 +145,14 @@ class GenerationRequest(BaseModel):
             raise ValueError("target/scope mismatch")
         return {**data, "action": action, "scope": scope}
 
+    def submission_arguments(self) -> dict[str, Any]:
+        arguments = self.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+        if self.target:
+            arguments.pop("action", None)
+            if self.scope == "export":
+                arguments.pop("scope", None)
+        return arguments
+
     @property
     def references(self) -> tuple[ReferenceInput, ...]:
         return self.reference_inputs + tuple(
@@ -160,8 +170,13 @@ class GenerationRequest(BaseModel):
         default=None, description="分镜图默认逐张生成。批量可选 grid 生成联合图，审阅后再切分"
     )
     asset_type: AssetType | None = Field(default=None, description="只补这一类设定图；省略则覆盖全部类型")
-    confirmed_request_duration_seconds: PositiveInt | None = None
-    confirmed_request_durations: dict[str, PositiveInt] | None = None
+    confirmed_request_duration_seconds: PositiveInt | None = Field(
+        default=None,
+        description="参考生视频跨档时适用于所有选中镜头的申请秒数。各镜头档位不同时改用 confirmed_request_durations。",
+    )
+    confirmed_request_durations: dict[str, PositiveInt] | None = Field(
+        default=None, description="按镜头 ID 指定本次采用的跨档申请秒数，取自 estimate_generation 的同名字段。"
+    )
 
     @model_validator(mode="after")
     def validate_scope(self) -> Self:
@@ -950,7 +965,13 @@ async def estimate_generation(
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[GenerationToolValue]:
-    return await _run(request, scope, caller, services, preview=True)
+    outcome = await _run(request, scope, caller, services, preview=True)
+    if isinstance(outcome.value, dict):
+        arguments = request.value.submission_arguments()
+        if caller.source == "mcp":
+            arguments["project"] = scope.project_name
+        outcome.value["submit_arguments"] = arguments
+    return outcome
 
 
 async def submit_generation(

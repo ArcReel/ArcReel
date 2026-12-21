@@ -2,14 +2,12 @@
 
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk
 from server.services.presentation.edit_timelines import (
-    CopyTimelineRequest,
     CreateTimelineRequest,
     EditTimelineRequest,
     GetTimelineRequest,
     RenameTimelineRequest,
     RestoreTimelineRevisionRequest,
     TimelineRequest,
-    copy_timeline,
     create_timeline,
     delete_timeline,
     edit_timeline,
@@ -21,6 +19,28 @@ from server.services.presentation.edit_timelines import (
     timeline_readout_summary,
     timeline_renamed_summary,
     timeline_write_summary,
+)
+from server.services.presentation.timeline_export import (
+    ExportTimelineRequest,
+    export_projection,
+    export_summary,
+    export_timeline,
+)
+
+EXPORT_TIMELINE = ToolDeclaration(
+    name="export_timeline",
+    risk=ToolRisk.EDIT,
+    description=(
+        "本机导出剪辑时间线，不产生生成费用。format=final_cut 渲染成片并登记下载链接，"
+        "format=jianying_draft 导出剪映草稿。空时间线或存在适用的 blocking 问题时拒绝提交。"
+    ),
+    request_model=ExportTimelineRequest,
+    migration=BLOCKED,
+    domain_key="timeline_export",
+    handler=export_timeline,
+    long_task=True,
+    summary=export_summary,
+    projection=export_projection,
 )
 
 GET_TIMELINE = ToolDeclaration(
@@ -41,22 +61,11 @@ GET_TIMELINE = ToolDeclaration(
 CREATE_TIMELINE = ToolDeclaration(
     name="create_timeline",
     risk=ToolRisk.EDIT,
-    description="按本集脚本新建剪辑时间线。",
+    description="传 episode 按本集脚本新建剪辑时间线，或传 timeline 和可选 revision 复制为同集独立时间线。",
     request_model=CreateTimelineRequest,
     migration=BLOCKED,
     domain_key="edit_timeline",
     handler=create_timeline,
-    summary=timeline_readout_summary,
-)
-
-COPY_TIMELINE = ToolDeclaration(
-    name="copy_timeline",
-    risk=ToolRisk.EDIT,
-    description="复制指定修订为同集独立时间线，省略修订号时复制最新版。",
-    request_model=CopyTimelineRequest,
-    migration=BLOCKED,
-    domain_key="edit_timeline",
-    handler=copy_timeline,
     summary=timeline_readout_summary,
 )
 
@@ -115,7 +124,7 @@ EDIT_TIMELINE = ToolDeclaration(
 EDIT_TIMELINE_TOOLS = (
     GET_TIMELINE,
     CREATE_TIMELINE,
-    COPY_TIMELINE,
+    EXPORT_TIMELINE,
     RENAME_TIMELINE,
     RESTORE_TIMELINE_REVISION,
     DELETE_TIMELINE,
@@ -123,11 +132,11 @@ EDIT_TIMELINE_TOOLS = (
 )
 
 __all__ = [
-    "COPY_TIMELINE",
     "CREATE_TIMELINE",
     "DELETE_TIMELINE",
     "EDIT_TIMELINE",
     "EDIT_TIMELINE_TOOLS",
+    "EXPORT_TIMELINE",
     "GET_TIMELINE",
     "RENAME_TIMELINE",
     "RESTORE_TIMELINE_REVISION",

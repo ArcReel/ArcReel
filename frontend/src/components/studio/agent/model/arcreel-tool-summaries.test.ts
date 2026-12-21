@@ -12,3 +12,17 @@ it.each([
   const input = { filename: "notes.md", query: "光影" };
   expect(toolLabel(`mcp__arcreel__${id}`, input, i18n.t, [])).toMatchObject({ name, summary });
 });
+
+it("区分资产写入、造型重命名与不同交付格式", async () => {
+  await i18nReady;
+  const label = (id: string, input: Record<string, unknown>) =>
+    toolLabel(`mcp__arcreel__${id}`, input, i18n.t, []);
+  expect(label("upsert_project_assets", { entries: { 小林: {} } })).toMatchObject({
+    name: "编辑项目资产",
+    summary: "小林",
+  });
+  expect(label("rename_asset", { character_name: "小林", old_name: "雨夜", new_name: "冬夜" }).summary)
+    .toBe("小林 · 雨夜 → 冬夜");
+  expect(label("export_timeline", { format: "final_cut" }).summary).toBe("渲染成片");
+  expect(label("export_timeline", { format: "jianying_draft" }).summary).toBe("导出剪映草稿");
+});

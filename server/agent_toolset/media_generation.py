@@ -52,7 +52,7 @@ GET_ASSET_SHEET_STATUS = ToolDeclaration(
     risk=ToolRisk.READ_ONLY,
     description=(
         "查询全项目资产图状态（角色/场景/道具/商品及衍生：current / stale / missing / blocked、generating 与缺描述统计），"
-        "支持按 type / episode_id / only_pending 筛选。只读；升级失败时返回 project_migration_failed。"
+        "支持按 type / episode_id / only_pending 筛选。用 derivatives_only=true 列出全部或指定 character_name 的造型。只读；升级失败时返回 project_migration_failed。"
     ),
     request_model=AssetSheetStatusRequest,
     migration=READ_CHECK,
@@ -89,7 +89,7 @@ ESTIMATE_GENERATION = ToolDeclaration(
     name="estimate_generation",
     risk=ToolRisk.READ_ONLY,
     migration=BLOCKED,
-    description="按 target 估算正式目标、编辑、配音或项目自由生成。分镜图和视频按镜头列出新生成或重做、跳过原因和本次调用分组，按币种合计费用，另列未知数量。不会提交任务。",
+    description="按 target 估算正式目标、编辑、配音或项目自由生成。分镜图和视频按镜头列出新生成或重做、跳过原因和本次调用分组，按币种合计费用，另列未知数量。不会提交任务。返回的 submit_arguments 可直接用作 submit_generation 参数，跨档时长另传 confirmed_request_durations。",
     request_model=GenerationRequest,
     domain_key="generation_estimate",
     handler=estimate_generation,
@@ -98,7 +98,7 @@ ESTIMATE_GENERATION = ToolDeclaration(
 
 SUBMIT_GENERATION = generation_tool(
     name="submit_generation",
-    description="按 estimate_generation 相同参数提交付费生成。free_image/free_video 进入当前项目素材库。按目标返回任务和提交回执。force 只用于点名重做。批量出图用 storyboard_method=grid 生成联合图，经审阅后用 split_grids 切分。",
+    description="提交付费生成。可直接传入 estimate_generation 返回的 submit_arguments 中的字段。free_image/free_video 进入当前项目素材库。按目标返回任务和提交回执。force 只用于点名重做。批量出图用 storyboard_method=grid 生成联合图，经审阅后用 split_grids 切分。",
     request_model=GenerationRequest,
     handler=submit_generation,
 )

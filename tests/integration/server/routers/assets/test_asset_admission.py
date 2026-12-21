@@ -559,7 +559,7 @@ async def test_embedded_asset_batch_keeps_busy_reason_when_read_again(asset_proj
     assert busy is not None
     assert busy.code == "asset_resource_busy"
 
-    reread = await run_declared_tool("get_generation_batch", harness, {"batch_id": submitted.value.batch_id})
+    reread = await run_declared_tool("get_generation_status", harness, {"batch_id": submitted.value.batch_id})
     assert reread.value is not None
     assert reread.value.done
     assert next(member.problem for member in reread.value.members if member.unit_id == "character/Héro") == busy

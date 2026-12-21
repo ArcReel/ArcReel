@@ -713,7 +713,7 @@ class DataValidator:
     def validate_project_payload(self, project: dict[str, Any]) -> ValidationResult:
         """对内存中的 project.json dict 做结构校验（不读盘）。
 
-        供写入前校验复用——`patch_project` 在 `update_project` 的 mutation 内 apply 改动后、
+        供写入前校验复用——`upsert_project_assets` 在 `update_project` 的 mutation 内 apply 改动后、
         落盘前调用本方法，非法则中止写入，避免「先写后验、失败仍留脏数据」。
         """
         errors: list[ValidationMessage] = []

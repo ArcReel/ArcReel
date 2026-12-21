@@ -15,7 +15,7 @@ GENERATE_CHARACTER_VOICE_SAMPLE = ToolDeclaration(
     risk=ToolRisk.GENERATE,
     description=(
         "两步角色声音样例第 1 步（生成候选，付费）：按指定音色与台词提交角色 TTS 试听样本任务并返回 task_id。"
-        "绝不自动绑定或修改角色 reference_audio；须待生成完成并经用户试听认可后，再调用 confirm_character_voice_sample 采用。"
+        "绝不自动绑定或修改角色 reference_audio；生成完成后可调用 confirm_character_voice_sample 采用。"
     ),
     request_model=GenerateCharacterVoiceSampleRequest,
     migration=BLOCKED,

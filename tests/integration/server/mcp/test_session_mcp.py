@@ -49,7 +49,7 @@ from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.wakeup_delivery import WakeupDeliveryCoordinator, WakeupDeliveryEnvelope
 from server.agent_toolset.toolset import (
     SESSION_ALLOWED_TOOL_IDS,
-    SESSION_DENIED_UNSCOPED_TOOL_IDS,
+    SESSION_DENIED_TOOL_IDS,
 )
 from server.http.auth import create_token
 from server.mcp.session_mcp import (
@@ -257,8 +257,8 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
     ):
         listed = {tool.name: tool for tool in (await session.list_tools()).tools}
 
-        assert set(listed) == set(SESSION_ALLOWED_TOOL_IDS)
-        assert SESSION_DENIED_UNSCOPED_TOOL_IDS.isdisjoint(listed)
+        assert set(listed) == set(SESSION_ALLOWED_TOOL_IDS) - {"retry_project_migration"}
+        assert SESSION_DENIED_TOOL_IDS.isdisjoint(listed)
         assert "list_global_assets" in listed
         assert all("project" not in tool.input_schema["properties"] for tool in listed.values())
 
@@ -266,9 +266,16 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
         assert denied.is_error is True
         assert denied.structured_content["problem"]["code"] == "tool_not_allowed_in_session"
 
-        content = await session.call_tool("get_project_content", {})
+        content = await session.call_tool("get_project_context", {})
         assert content.is_error is False
-        assert content.structured_content["project_content"]["project"]["title"] == "Demo"
+        assert content.structured_content["project_context"]["project"]["title"] == "Demo"
+
+        assert content.structured_content["project_context"]["assets"]["characters"] == ["张三"]
+        assert "characters" not in content.structured_content["project_context"]["project"]
+        detailed = await session.call_tool("get_project_context", {"section": "assets", "detail": "full"})
+        assert detailed.structured_content["project_context"] == {
+            "assets": {"characters": pm.load_project("demo")["characters"], "scenes": {}, "props": {}, "products": {}}
+        }
 
         assert {
             "generate_script_plan",
@@ -288,6 +295,14 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
         assert batch_data["done"] is False
         assert batch_data["members"][0]["unit_id"] == "character/张三"
         assert batch_data["members"][0]["status"] == "queued"
+
+        active = await session.call_tool("get_generation_status", {})
+        task_id = batch_data["members"][0]["task_id"]
+        assert [item["task_id"] for item in active.structured_content["active_tasks"]["items"]] == [task_id]
+        cancelled = await session.call_tool("cancel_generation", {"task_id": task_id})
+        assert cancelled.structured_content["task_cancellation"]["task_id"] == task_id
+        refreshed = await session.call_tool("get_generation_status", {"batch_id": batch_data["batch_id"]})
+        assert refreshed.structured_content["generation_batch"]["members"][0]["status"] == "cancelled"
 
         pm.add_character("demo", "李四", "")
         blocked = await session.call_tool(
@@ -474,10 +489,14 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                 async with ClientSession(s2c_recv, c2s_send) as stdio_client:
                     await stdio_client.initialize()
                     tools = {t.name for t in (await stdio_client.list_tools()).tools}
-                    assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {"memory_save", "memory_forget"}
-                    ok = await stdio_client.call_tool("get_project_content", {})
+                    assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {
+                        "memory_save",
+                        "memory_forget",
+                        "retry_project_migration",
+                    }
+                    ok = await stdio_client.call_tool("get_project_context", {})
                     assert ok.is_error is False
-                    assert ok.structured_content["project_content"]["project"]["title"] == "Demo"
+                    assert ok.structured_content["project_context"]["project"]["title"] == "Demo"
                     refused = await stdio_client.call_tool("patch_project", {"overview": {"synopsis": "no"}})
                     assert refused.is_error is True
                     assert refused.structured_content["problem"]["code"] == "permission_denied"
@@ -496,7 +515,11 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
             ):
                 await proc_client.initialize()
                 tools = {t.name for t in (await proc_client.list_tools()).tools}
-                assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {"memory_save", "memory_forget"}
+                assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {
+                    "memory_save",
+                    "memory_forget",
+                    "retry_project_migration",
+                }
 
 
 async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: Path) -> None:
@@ -664,7 +687,7 @@ async def authorized_host(tmp_path):
         effects.append(request)
         return ToolOutcome(problem=ToolProblem("recorded", "Reached the test service"))
 
-    tools = {"get_project_content", "edit_timeline", "rename_timeline", "submit_generation", "patch_episode_script"}
+    tools = {"get_project_context", "edit_timeline", "rename_timeline", "submit_generation", "patch_episode_script"}
     host = SessionMCPHost(
         declarations=[replace(d, handler=record) for d in AGENT_TOOLSET if d.name in tools],
         services_factory=lambda _: Services(projects=projects, capabilities=FakeConfigResolver()),
@@ -716,7 +739,7 @@ async def test_engine_permission_matrix(authorized_host, engine):
         ],
     }[engine]
     actions = [
-        ("get_project_content", {}, "read_only"),
+        ("get_project_context", {}, "read_only"),
         ("edit_timeline", _EDIT, "edit"),
         ("submit_generation", _GENERATE, "generate"),
         ("edit_timeline", _MIXED, "destructive"),
@@ -767,6 +790,8 @@ async def test_engine_permission_matrix(authorized_host, engine):
                 if index >= (2 if fallback else allowed):
                     prompt = (await wait_message(stream, "approval"))["approval"]
                     assert prompt["category"] == risk
+                    if name == "submit_generation":
+                        assert prompt["estimate_request"] == {**args, "scope": "batch", "action": "asset"}
                     await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision="deny"))
                     assert (await call).structured_content["problem"]["code"] == "permission_denied"
                     assert not effects

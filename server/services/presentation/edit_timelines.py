@@ -97,7 +97,19 @@ class CreateTimelineRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str = Field(min_length=1, max_length=TIMELINE_NAME_MAX_LENGTH, description="显示名（同集不可重名）")
-    episode: PositiveEpisode = Field(description="集 ID")
+    episode: PositiveEpisode | None = Field(default=None, description="按该集脚本新建时间线。与 timeline 二选一。")
+    timeline: str | None = Field(
+        default=None, min_length=1, description="复制该时间线为同集独立副本。取自 get_timeline(view=list)。"
+    )
+    revision: StrictInt | None = Field(default=None, ge=1, description="仅复制时可指定源修订号，省略时复制最新版。")
+
+    @model_validator(mode="after")
+    def validate_source(self) -> Self:
+        if (self.episode is None) == (self.timeline is None):
+            raise ValueError("episode 和 timeline 必须且只能提供一个")
+        if self.timeline is None and self.revision is not None:
+            raise ValueError("仅复制时间线时可指定 revision")
+        return self
 
 
 class TimelineRequest(BaseModel):
@@ -108,11 +120,6 @@ class TimelineRequest(BaseModel):
 
 class RenameTimelineRequest(TimelineRequest):
     name: str = Field(min_length=1, max_length=TIMELINE_NAME_MAX_LENGTH, description="新显示名（同集不可重名）")
-
-
-class CopyTimelineRequest(TimelineRequest):
-    name: str = Field(min_length=1, max_length=TIMELINE_NAME_MAX_LENGTH, description="副本显示名（同集不可重名）")
-    revision: StrictInt | SkipJsonSchema[None] = Field(default=None, ge=1, description="源修订号，省略时复制最新版")
 
 
 class TimelineWrite(BaseModel):
@@ -234,23 +241,15 @@ async def create_timeline(
 ) -> ToolOutcome[EditTimelineReadout]:
     value = request.value
     service = EditTimelineService(services.projects)
-    readout = await service.create_from_script(
-        scope.project_name, episode=value.episode, name=value.name, author=_author(caller)
-    )
-    return ToolOutcome(value=readout)
-
-
-@_timeline_errors
-async def copy_timeline(
-    request: ToolRequest[CopyTimelineRequest],
-    scope: ProjectScope,
-    caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[EditTimelineReadout]:
-    value = request.value
-    readout = await EditTimelineService(services.projects).copy(
-        scope.project_name, value.timeline, name=value.name, revision=value.revision, author=_author(caller)
-    )
+    if value.timeline is not None:
+        readout = await service.copy(
+            scope.project_name, value.timeline, name=value.name, revision=value.revision, author=_author(caller)
+        )
+    else:
+        assert value.episode is not None
+        readout = await service.create_from_script(
+            scope.project_name, episode=value.episode, name=value.name, author=_author(caller)
+        )
     return ToolOutcome(value=readout)
 
 
@@ -419,7 +418,6 @@ def timeline_query_summary(result: TimelineQueryResult) -> str:
 
 
 __all__ = [
-    "CopyTimelineRequest",
     "CreateTimelineRequest",
     "EditTimelineBody",
     "EditTimelineRequest",
@@ -430,7 +428,6 @@ __all__ = [
     "RestoreTimelineRevisionRequest",
     "TimelineQueryResult",
     "TimelineRequest",
-    "copy_timeline",
     "create_timeline",
     "delete_timeline",
     "edit_timeline",

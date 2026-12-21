@@ -13,15 +13,12 @@ from server.agent_toolset.declaration import (
     Blocked,
     ToolDeclaration,
     ToolRisk,
-    UnscopedToolDeclaration,
 )
 from server.agent_toolset.edit_timelines import EDIT_TIMELINE_TOOLS
 from server.agent_toolset.episode_planning import EPISODE_PLANNING_TOOLS
-from server.agent_toolset.final_cuts import FINAL_CUT_TOOLS
 from server.agent_toolset.generation_batches import GENERATION_BATCH_TOOLS
 from server.agent_toolset.global_asset_library import GLOBAL_ASSET_LIBRARY_TOOLS
 from server.agent_toolset.grid_storyboards import GRID_STORYBOARD_TOOLS
-from server.agent_toolset.jianying_drafts import JIANYING_DRAFT_TOOLS
 from server.agent_toolset.materials import MATERIAL_TOOLS
 from server.agent_toolset.media_generation import MEDIA_GENERATION_TOOLS
 from server.agent_toolset.orientation import ORIENTATION_TOOLS
@@ -47,8 +44,6 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *ASSET_LIBRARY_TOOLS,
     *RESOURCE_VERSION_TOOLS,
     *EDIT_TIMELINE_TOOLS,
-    *FINAL_CUT_TOOLS,
-    *JIANYING_DRAFT_TOOLS,
     *REPAIR_CHANNEL_TOOLS,
     *SCRIPT_EDITING_TOOLS,
     *EPISODE_PLANNING_TOOLS,
@@ -82,8 +77,8 @@ MIGRATION_BLOCKED_TOOL_IDS: frozenset[str] = frozenset(
 
 
 def is_session_allowed(declaration: AgentToolDeclaration) -> bool:
-    """会话级 MCP 是否挂载该工具：项目作用域工具一律挂载，无作用域工具按 ``session_policy`` 准入。"""
-    return not isinstance(declaration, UnscopedToolDeclaration) or declaration.session_policy == "allow"
+    """会话允许的工具上限；迁移重试还要按当前项目裁决。"""
+    return declaration.session_policy != "deny"
 
 
 READ_ONLY_TOOL_IDS: frozenset[str] = frozenset(
@@ -94,7 +89,7 @@ SESSION_ALLOWED_TOOL_IDS: frozenset[str] = frozenset(
     declaration.name for declaration in AGENT_TOOLSET if is_session_allowed(declaration)
 )
 
-SESSION_DENIED_UNSCOPED_TOOL_IDS: frozenset[str] = frozenset(
+SESSION_DENIED_TOOL_IDS: frozenset[str] = frozenset(
     declaration.name for declaration in AGENT_TOOLSET if not is_session_allowed(declaration)
 )
 
@@ -110,7 +105,7 @@ __all__ = [
     "MIGRATION_BLOCKED_TOOL_IDS",
     "READ_ONLY_TOOL_IDS",
     "SESSION_ALLOWED_TOOL_IDS",
-    "SESSION_DENIED_UNSCOPED_TOOL_IDS",
+    "SESSION_DENIED_TOOL_IDS",
     "is_session_allowed",
     "tool_risk",
 ]

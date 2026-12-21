@@ -77,8 +77,8 @@ def _retry_download_ineligible_problem(task: Mapping[str, Any], task_id: str) ->
     if status == "succeeded":
         return ToolProblem(
             "task_retry_download_unavailable",
-            f"任务「{task_id}」已完成，无需接续下载；请调用 get_generation_batch 刷新最新产物状态",
-            action="get_generation_batch",
+            f"任务「{task_id}」已完成，无需接续下载；请调用 get_generation_status 刷新最新产物状态",
+            action="get_generation_status",
             params={"task_id": task_id, "status": status},
         )
     if status in {"queued", "running"}:
@@ -117,7 +117,7 @@ async def retry_task_download(
                 problem=ToolProblem(
                     "task_not_found",
                     f"任务「{task_id}」不存在或不属于当前项目「{scope.project_name}」；"
-                    "请先从 get_generation_batch 核对 task_id",
+                    "请先从 get_generation_status 核对 task_id",
                     action="check_task_id",
                     params={"task_id": task_id},
                 )
@@ -171,7 +171,7 @@ def retry_task_download_summary(result: RetryTaskDownloadResult) -> str:
         if result.resource_type and result.resource_id
         else result.task_id
     )
-    return f"✅ 已提交任务 {result.task_id}（{target}）接续下载（未新建付费生成）；请稍后刷新 get_generation_batch 确认落盘"
+    return f"✅ 已提交任务 {result.task_id}（{target}）接续下载（未新建付费生成）；请稍后刷新 get_generation_status 确认落盘"
 
 
 class ActiveTasksResult(BaseModel):
@@ -291,7 +291,7 @@ async def list_active_tasks(
         localized = await _localize_project_tasks(items, services)
         return ToolOutcome(value=ActiveTasksResult(items=localized, truncated=truncated))
     except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"list_active_tasks 失败: {exc}"))
+        return ToolOutcome(problem=ToolProblem("internal_error", f"get_generation_status 失败: {exc}"))
 
 
 def list_active_tasks_summary(result: ActiveTasksResult) -> str:
@@ -318,7 +318,7 @@ async def cancel_task(
                 problem=ToolProblem(
                     "task_not_found",
                     f"任务「{task_id}」不存在或不属于当前项目「{scope.project_name}」；"
-                    "请先用 list_active_tasks 或 get_generation_batch 核对 task_id",
+                    "请先用 get_generation_status 核对 task_id",
                     action="check_task_id",
                     params={"task_id": task_id},
                 )
@@ -353,7 +353,7 @@ async def cancel_task(
             )
         )
     except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"cancel_task 失败: {exc}"))
+        return ToolOutcome(problem=ToolProblem("internal_error", f"cancel_generation 失败: {exc}"))
 
 
 def cancel_task_summary(result: CancelTaskResult) -> str:

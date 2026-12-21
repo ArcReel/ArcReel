@@ -66,7 +66,7 @@ class SessionPermissions:
             if estimate is not None:
                 request = request.model_copy(
                     update={
-                        "estimate_request": estimate.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+                        "estimate_request": estimate.submission_arguments()
                         | {"scope": estimate.scope, "action": estimate.action, "force": estimate.force}
                     }
                 )

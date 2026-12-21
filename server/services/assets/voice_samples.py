@@ -118,9 +118,9 @@ async def generate_character_voice_sample(
         return tool_problem(f"角色名不合法: {value.character_name!r}", code="asset_invalid_name")
     except KeyError:
         return tool_problem(
-            f"角色「{value.character_name}」不存在；请先调用 get_project_content 核对角色名",
+            f"角色「{value.character_name}」不存在；请先调用 get_project_context 核对角色名",
             code="character_not_found",
-            action="get_project_content",
+            action="get_project_context",
             params={"character_name": value.character_name},
         )
     except FileNotFoundError as exc:
@@ -239,9 +239,9 @@ async def confirm_character_voice_sample(
         char_name = await asyncio.to_thread(_resolve_char_name)
     except KeyError:
         return tool_problem(
-            f"角色「{value.character_name}」不存在；请先调用 get_project_content 核对角色名",
+            f"角色「{value.character_name}」不存在；请先调用 get_project_context 核对角色名",
             code="character_not_found",
-            action="get_project_content",
+            action="get_project_context",
             params={"character_name": value.character_name},
         )
     except FileNotFoundError as exc:

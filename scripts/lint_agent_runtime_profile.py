@@ -2,7 +2,7 @@
 """Static integrity checks for the materialized Agent Runtime Profile.
 
 校验范围限于能对照代码真相源的结构：frontmatter 与变体身份、按创作类型物化后的
-Markdown 指针可达性、`mcp__arcreel__*` 工具名是否已注册、eval id 是否唯一，以及 eval 点名的
+Markdown 指针可达性、`mcp__arcreel__*` 工具名是否对内嵌会话开放、eval id 是否唯一，以及 eval 点名的
 skill 与工具是否仍存在。
 档案散文本身不做措辞校验——越界行为（如直改正式脚本）由 ``AgentAccessPolicy``
 在工具边界上拒绝，不靠对散文做黑名单。
@@ -24,7 +24,7 @@ from lib.agent.profile_manifest import (
     ProfileMisconfiguredError,
     resolve_profile_files_for_mode,
 )
-from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
+from server.agent_toolset.toolset import SESSION_ALLOWED_TOOL_IDS
 
 _MCP_RE = re.compile(r"mcp__arcreel__([a-zA-Z0-9_*.-]+)")
 _MCP_SENTENCE_PUNCTUATION = ".,;:!?"
@@ -196,7 +196,7 @@ def lint_profile(profile_dir: Path, *, registered_tools: set[str] | None = None)
     if not profile_dir.is_dir():
         return [f"profile directory does not exist: {profile_dir}"]
     _validate_metadata(profile_dir, errors)
-    tool_ids = set(ARCREEL_MCP_TOOL_IDS) if registered_tools is None else registered_tools
+    tool_ids = set(SESSION_ALLOWED_TOOL_IDS) if registered_tools is None else registered_tools
     for mode in sorted(VALID_CONTENT_MODES):
         _validate_projection(profile_dir, cast(ContentMode, mode), tool_ids, errors)
     _validate_evals(profile_dir, tool_ids, errors)

@@ -10,22 +10,25 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from lib.episode.episode_sources import whole_source_files
+from lib.infra.api_errors import ConflictError
 from lib.infra.content_digest import prefixed, prefixed_canonical_json_digest
 from lib.infra.path_safety import safe_join
 from lib.infra.schema_guards import is_str
-from lib.project.pending_items import PendingItem, PendingItemsReader
+from lib.project.asset_types import ASSET_SPECS
+from lib.project.pending_items import PendingItemsReader
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import project_migration_failure
 from lib.project.revision_store import RevisionSummary
 from lib.script.script_history import ScriptRevisionNotFound, read_history, script_revision
 from server.services.runtime import (
     CallerContext,
-    NoArguments,
     ProjectScope,
     Services,
     ToolOutcome,
     ToolProblem,
     ToolRequest,
+    migration_gate,
     migration_tool_problem,
 )
 
@@ -55,9 +58,16 @@ class ProjectFileRequest(BaseModel):
     )
 
 
-class ProjectContent(BaseModel):
-    revision: str
-    project: dict[str, Any]
+class ProjectContextRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    section: Literal["all", "project", "assets", "pending_items"] = Field(
+        default="all", description="默认全部。project 查项目和分集，assets 查资产，pending_items 只读待处理清单。"
+    )
+    detail: Literal["summary", "full"] = Field(
+        default="summary",
+        description="默认只列项目要点与各类资产名。full 返回完整项目配置与分集或所选资产的详细字段（含角色造型）。",
+    )
 
 
 class EpisodeScriptContent(BaseModel):
@@ -75,12 +85,12 @@ class ProjectFileEntry(BaseModel):
 
 class ProjectFilesContent(BaseModel):
     scope: Literal["all", "source"] = "all"
-    revision: str
+    content_digest: str
     files: list[ProjectFileEntry]
 
 
 class ProjectFileContent(BaseModel):
-    revision: str
+    content_digest: str
     etag: str
     path: str
     content: Any
@@ -166,11 +176,11 @@ def decode_business_file(project_dir: Path, relative: str) -> tuple[Any, str, st
     text = raw.decode("utf-8")
     if path.suffix.lower() == ".json":
         content = json.loads(text)
-        revision = prefixed_canonical_json_digest(content)
+        digest = prefixed_canonical_json_digest(content)
     else:
         content = text
-        revision = etag
-    return content, revision, etag, len(raw)
+        digest = etag
+    return content, digest, etag, len(raw)
 
 
 def _business_file_entries(
@@ -216,41 +226,53 @@ def file_problem(name: str, exc: BaseException) -> ToolProblem:
     return ToolProblem("internal_error", f"{name} 失败: {exc}")
 
 
-def _get_project_content_sync(project_name: str, projects: ProjectManager) -> ProjectContent:
-    project = projects.load_project(project_name)
-    return ProjectContent(revision=prefixed_canonical_json_digest(project), project=project)
+def _project_context(name: str, projects: ProjectManager, request: ProjectContextRequest) -> dict[str, Any]:
+    project = projects.load_project(name)
+    result: dict[str, Any] = {}
+    full = request.detail == "full"
+    if request.section in ("all", "project"):
+        if full:
+            result["project"] = project
+            result["content_digest"] = prefixed_canonical_json_digest(project)
+        else:
+            keys = ("title", "content_mode", "generation_mode", "aspect_ratio", "target_duration", "style")
+            overview = {key: project[key] for key in keys if key in project}
+            overview["whole_source_files"] = whole_source_files(project)
+            overview["episodes"] = [
+                {
+                    key: entry[key]
+                    for key in ("episode", "title", "script_file", "source_origin", "source_kind")
+                    if key in entry
+                }
+                for entry in project.get("episodes", [])
+                if isinstance(entry, dict)
+            ]
+            result["project"] = overview
+    if request.section == "assets" or (request.section == "all" and not full):
+        assets = {spec.bucket_key: project.get(spec.bucket_key, {}) for spec in ASSET_SPECS.values()}
+        result["assets"] = assets if full else {key: list(entries) for key, entries in assets.items()}
+    if request.section in ("all", "pending_items"):
+        result["pending_items"] = PendingItemsReader(projects).for_project(name, project)
+    return result
 
 
-async def get_pending_items(
-    _request: ToolRequest[NoArguments],
+async def get_project_context(
+    request: ToolRequest[ProjectContextRequest],
     scope: ProjectScope,
     _caller: CallerContext,
     services: Services,
-) -> ToolOutcome[list[PendingItem]]:
+) -> ToolOutcome[dict[str, Any]]:
+    if problem := await migration_gate(scope, services):
+        return ToolOutcome(problem=problem)
     try:
-        return ToolOutcome(
-            value=await asyncio.to_thread(PendingItemsReader(services.projects).read, scope.project_name)
-        )
-    except FileNotFoundError:
-        return ToolOutcome(problem=ToolProblem("project_not_found", "项目未找到", action="list_projects"))
-    except Exception:
-        return ToolOutcome(
-            problem=ToolProblem("internal_error", "无法读取待处理清单，请检查项目后重试", action="get_project_content")
-        )
-
-
-async def get_project_content(
-    _request: ToolRequest[NoArguments],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[ProjectContent]:
-    try:
-        content = await asyncio.to_thread(_get_project_content_sync, scope.project_name, services.projects)
+        content = await asyncio.to_thread(_project_context, scope.project_name, services.projects, request.value)
+    except ConflictError as exc:
+        problem = await migration_gate(scope, services)
+        return ToolOutcome(problem=problem or ToolProblem(exc.key, str(exc), params=dict(exc.params)))
     except FileNotFoundError as exc:
         return ToolOutcome(problem=ToolProblem("project_not_found", f"项目未找到或缺 project.json: {exc}"))
     except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"get_project_content 失败: {exc}"))
+        return ToolOutcome(problem=ToolProblem("internal_error", f"get_project_context 失败: {exc}"))
     return ToolOutcome(value=content)
 
 
@@ -321,8 +343,8 @@ async def list_project_files(
                 source_only=scope_kind == "source",
             )
         )
-        revision = prefixed_canonical_json_digest([entry.model_dump() for entry in files])
-        return ToolOutcome(value=ProjectFilesContent(scope=scope_kind, revision=revision, files=files))
+        digest = prefixed_canonical_json_digest([entry.model_dump() for entry in files])
+        return ToolOutcome(value=ProjectFilesContent(scope=scope_kind, content_digest=digest, files=files))
     except Exception as exc:
         return ToolOutcome(problem=file_problem("list_project_files", exc))
 
@@ -335,10 +357,10 @@ async def read_project_file(
 ) -> ToolOutcome[ProjectFileContent]:
     path = request.value.path
     try:
-        content, revision, etag, _size = await asyncio.to_thread(
+        content, digest, etag, _size = await asyncio.to_thread(
             lambda: decode_business_file(services.projects.get_project_path(scope.project_name), path)
         )
-        return ToolOutcome(value=ProjectFileContent(revision=revision, etag=etag, path=path, content=content))
+        return ToolOutcome(value=ProjectFileContent(content_digest=digest, etag=etag, path=path, content=content))
     except Exception as exc:
         return ToolOutcome(problem=file_problem("read_project_file", exc))
 
@@ -348,7 +370,7 @@ __all__ = [
     "EpisodeScriptContent",
     "EpisodeScriptRequest",
     "ListProjectFilesRequest",
-    "ProjectContent",
+    "ProjectContextRequest",
     "ProjectFileContent",
     "ProjectFileEntry",
     "ProjectFileRequest",
@@ -356,8 +378,7 @@ __all__ = [
     "decode_business_file",
     "file_problem",
     "get_episode_script",
-    "get_pending_items",
-    "get_project_content",
+    "get_project_context",
     "list_project_files",
     "read_project_file",
 ]

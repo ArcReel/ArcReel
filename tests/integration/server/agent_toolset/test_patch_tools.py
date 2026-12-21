@@ -16,7 +16,7 @@ from lib.project.data_validator import DataValidator
 from lib.project.project_manager import ProjectManager
 from lib.script.script_batch_edit import script_revision
 from server.agent_runtime.authorization import SessionPermissions
-from server.agent_toolset.repair_channel import PATCH_EPISODE_META, PATCH_PROJECT
+from server.agent_toolset.repair_channel import PATCH_EPISODE_META, PATCH_PROJECT, UPSERT_PROJECT_ASSETS
 from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
 from server.services.episodes.script_editing import ScriptPatchResult
 from server.services.project.project_events import ProjectEventService
@@ -387,7 +387,7 @@ class TestPatchProject:
         判定会让新错误 piggyback 通过，error set diff 才能堵这条旁路。"""
         _make_project_invalid_outside_assets(ctx)
         out = await run_declared_tool(
-            PATCH_PROJECT,
+            UPSERT_PROJECT_ASSETS,
             ctx,
             {"table": "scenes", "entries": {"空场景": {"description": 1}}},
         )
@@ -398,7 +398,7 @@ class TestPatchProject:
         """两个 raw key strip 后等价（如 "李白" 与 "  李白  "）→ fail-loud，避免后者
         silent overwrite 前者的 attrs；Agent 应明确感知 collision 并去重。"""
         out = await run_declared_tool(
-            PATCH_PROJECT,
+            UPSERT_PROJECT_ASSETS,
             ctx,
             {
                 "table": "characters",
@@ -424,7 +424,7 @@ class TestPatchProject:
     )
     async def test_malformed_derivatives_rejected_and_not_written(self, ctx: ToolHarness, derivatives: object) -> None:
         out = await run_declared_tool(
-            PATCH_PROJECT,
+            UPSERT_PROJECT_ASSETS,
             ctx,
             {"table": "characters", "entries": {"李白": {"description": "白衣剑客", "derivatives": derivatives}}},
         )
@@ -583,7 +583,7 @@ async def test_rejects_unregistered_assets_without_changing_project_or_script(ct
     assert problem.operation_index == 0
     assert all(
         name in problem.action
-        for name in ["角色A/夜装", "角色B", "小屋", "钟", "访客", "街道", "patch_project", "完整描述"]
+        for name in ["角色A/夜装", "角色B", "小屋", "钟", "访客", "街道", "upsert_project_assets", "完整描述"]
     )
     assert (ctx.project_path / "project.json").read_bytes() == before
     assert _load(ctx) == script
@@ -618,3 +618,45 @@ async def test_competing_first_appends_create_one_reference_script(tmp_path):
     assert script_revision(saved) == 1
     assert [unit["unit_id"] for unit in saved["video_units"]] == ["E1U1"]
     assert saved["video_units"][0]["text"] == ("白天" if results[0].success else "夜晚")
+
+
+async def test_asset_upsert_and_rename_respect_migration_repair_boundary(ctx):
+    from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE, record_migration_failure
+    from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+
+    entries = {"角色A": {"derivatives": {"雨夜": {"description": "披雨衣"}}}}
+    saved = await run_declared_tool("upsert_project_assets", ctx, {"table": "characters", "entries": entries})
+    assert saved.problem is None
+    assert ctx.pm.load_project("demo")["characters"]["角色A"]["description"] == "主角"
+    rename = {"character_name": "角色A", "old_name": "雨夜", "new_name": "雨天"}
+    renamed = await run_declared_tool("rename_asset", ctx, rename)
+    assert renamed.problem is None
+    status = await run_declared_tool(
+        "get_asset_sheet_status", ctx, {"character_name": "角色A", "derivatives_only": True}
+    )
+    assert status.value.summary.total == 1
+    (row,) = status.value.assets
+    assert (row["unit_id"], row["description"], row["status"]) == ("character/角色A/雨天", "披雨衣", "missing")
+
+    record_migration_failure(
+        ctx.project_path, ValueError("bad metadata"), schema_version=CURRENT_PROJECT_SCHEMA_VERSION
+    )
+    refused = await run_declared_tool("rename_asset", ctx, {**rename, "old_name": "雨天", "new_name": "暴雨"})
+    assert refused.problem.code == MIGRATION_FAILURE_CODE
+    repaired = await run_declared_tool(
+        "rename_asset", ctx, {"table": "characters", "old_name": "角色A", "new_name": "小林"}
+    )
+    assert repaired.problem is None
+    assert "雨天" in ctx.pm.load_project("demo")["characters"]["小林"]["derivatives"]
+
+
+async def test_episode_deletion_requires_a_fresh_impact_revision(ctx):
+    created = await run_declared_tool("manage_episode", ctx, {"action": "create", "title": "尾声"})
+    episode = {"episode_id": created.value.episode_id}
+    preview = await run_declared_tool("delete_episode", ctx, episode)
+    assert preview.value.status == "confirmation_required"
+    stale = await run_declared_tool("delete_episode", ctx, {**episode, "revision": "outdated"})
+    assert stale.value.status == "confirmation_required"
+    deleted = await run_declared_tool("delete_episode", ctx, {**episode, "revision": preview.value.impact["revision"]})
+    assert deleted.value.status == "deleted"
+    assert all(item["episode"] != episode["episode_id"] for item in ctx.pm.load_project("demo")["episodes"])

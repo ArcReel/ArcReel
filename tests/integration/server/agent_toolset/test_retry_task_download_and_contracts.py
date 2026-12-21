@@ -271,13 +271,13 @@ async def test_retry_task_download_reopens_in_place_without_creating_paid_task_o
     )
     assert offline_retry.problem is not None
     assert offline_retry.problem.code == "task_retry_download_unavailable"
-    assert offline_retry.problem.action == "get_generation_batch"
+    assert offline_retry.problem.action == "get_generation_status"
     assert offline_retry.problem.params == {"task_id": task_id, "status": "succeeded"}
 
     stopping_retry = await invoke_declaration(RETRY_TASK_DOWNLOAD, {"task_id": task_id}, scope, caller, services)
     assert stopping_retry.problem is not None
     assert stopping_retry.problem.code == "task_retry_download_unavailable"
-    assert stopping_retry.problem.action == "get_generation_batch"
+    assert stopping_retry.problem.action == "get_generation_status"
     assert stopping_retry.problem.params == {"task_id": task_id, "status": "succeeded"}
 
 
@@ -320,7 +320,7 @@ async def test_retry_task_download_rejects_cross_project_task_id(tmp_path: Path,
 @pytest.mark.parametrize(
     ("status", "error_message", "expected_action"),
     [
-        ("succeeded", None, "get_generation_batch"),
+        ("succeeded", None, "get_generation_status"),
         ("running", None, "wait_for_task"),
         ("queued", None, "wait_for_task"),
         ("failed", encode_failure("internal_server_error"), "inspect_task_failure"),

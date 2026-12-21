@@ -1,4 +1,4 @@
-"""宫格分镜工具的声明：查询明细列表、生成与单张重绘宫格联合图，经用户同意后切分落格。"""
+"""宫格分镜工具的声明：查询明细列表、生成与单张重绘宫格联合图，切分落格。"""
 
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk
 from server.services.grid.grid_operations import (
@@ -28,7 +28,7 @@ SPLIT_GRIDS = ToolDeclaration(
     risk=ToolRisk.EDIT,
     description=(
         "将已就绪的宫格联合图切分落格为对应分镜图（旧分镜图保留在版本历史）。"
-        "仅在用户审阅联合图并明确同意切分后调用；grid_id 取自 submit_generation 或 list_grids 结果。"
+        "grid_id 取自 submit_generation 或 list_grids 结果。"
     ),
     request_model=SplitGridsRequest,
     migration=BLOCKED,

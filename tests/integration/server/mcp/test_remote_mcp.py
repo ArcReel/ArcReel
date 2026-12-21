@@ -122,10 +122,39 @@ async def test_mcp_hosts_publish_the_same_risks(remote_projects, remote_server) 
     ):
         external = {t.name: t for t in (await remote.list_tools()).tools}
         embedded = {t.name: t for t in (await session.list_tools()).tools}
+        for name in ("list_projects", "create_project", "list_project_files", "read_project_file"):
+            denied = await session.call_tool(name, {})
+            assert denied.structured_content["problem"]["code"] == "tool_not_allowed_in_session"
+        files = await remote.call_tool("list_project_files", {"project": "demo"})
+        assert files.structured_content["project_files"]["content_digest"]
+        result = await remote.call_tool("read_project_file", {"project": "demo", "path": "project.json"})
+        file = result.structured_content["project_file"]
+        assert file["content"]["title"] == "Demo"
+        full = await remote.call_tool(
+            "get_project_context", {"project": "demo", "section": "project", "detail": "full"}
+        )
+        context = full.structured_content["project_context"]
+        assert context["project"] == file["content"]
+        assert file["content_digest"] == context["content_digest"]
+        assert file["content_digest"].startswith("sha256-v1:")
+        assert "revision" not in file
 
     assert {
         "generate_videos",
         "manage_timeline",
+        "get_project_content",
+        "get_pending_items",
+        "list_character_derivatives",
+        "rename_character_derivative",
+        "list_active_tasks",
+        "get_generation_batch",
+        "cancel_generation_batch",
+        "cancel_task",
+        "recheck_provider_asset_link",
+        "release_provider_asset_link",
+        "copy_timeline",
+        "render_final_cut",
+        "export_jianying_draft",
         "get_workflow_plan",
         "get_script_plan_content",
         "patch_script_plan",
@@ -140,8 +169,10 @@ async def test_mcp_hosts_publish_the_same_risks(remote_projects, remote_server) 
         "read_source_window",
         "cut_episodes",
         "create_timeline",
-        "copy_timeline",
-        "retry_project_migration",
+        "delete_episode",
+        "upsert_project_assets",
+        "get_project_context",
+        "export_timeline",
     } <= embedded.keys()
     assert {"write_script", "redo_script", "plan_episodes"}.isdisjoint(embedded.keys() | external.keys())
     assert embedded["patch_episode_script"].annotations.destructive_hint
@@ -153,7 +184,13 @@ async def test_mcp_hosts_publish_the_same_risks(remote_projects, remote_server) 
         schema = embedded[name].input_schema
         assert schema["additionalProperties"] is False
         assert {"preview"}.isdisjoint(schema["properties"])
-    assert external.keys() - embedded.keys() == {"list_projects", "create_project"}
+    assert external.keys() - embedded.keys() == {
+        "list_projects",
+        "create_project",
+        "list_project_files",
+        "read_project_file",
+        "retry_project_migration",
+    }
     for name, tool in external.items():
         assert isinstance(tool_risk(name), ToolRisk), name
         assert tool.annotations is not None, name
@@ -161,11 +198,36 @@ async def test_mcp_hosts_publish_the_same_risks(remote_projects, remote_server) 
         assert tool.description
     for name, tool in embedded.items():
         assert tool.annotations == external[name].annotations, name
-        assert tool.description == external[name].description, name
+        if name in {"submit_generation", "export_timeline"}:
+            assert "自动唤醒" in tool.description
+            assert "poll_after_seconds" not in tool.description
+            assert "自动唤醒" not in external[name].description
+            assert "get_generation_status" in external[name].description
+            assert "poll_after_seconds" in external[name].description
+        else:
+            assert tool.description == external[name].description, name
     assert embedded["query_provider_assets"].annotations.read_only_hint
-    assert not embedded["recheck_provider_asset_link"].annotations.read_only_hint
+    assert not embedded["update_provider_asset_link"].annotations.read_only_hint
     assert "user_requested" not in embedded["upload_to_provider_asset_library"].input_schema["properties"]
     assert tool_risk("upload_to_provider_asset_library") is ToolRisk.EDIT
+
+
+async def test_session_rechecks_migration_on_discovery_and_invocation(remote_projects):
+    project = remote_projects.get_project_path("demo")
+    async with session_mcp_client(project_name="demo", data_root=remote_projects.data_root) as session:
+        retry = "retry_project_migration"
+        assert retry not in {tool.name for tool in (await session.list_tools()).tools}
+        denied = await session.call_tool(retry, {})
+        assert denied.structured_content["problem"]["code"] == "tool_not_found"
+        record_migration_failure(project, ValueError("bad project"), schema_version=CURRENT_PROJECT_SCHEMA_VERSION)
+        assert retry in {tool.name for tool in (await session.list_tools()).tools}
+        for args in ({}, {"section": "pending_items"}, {"section": "assets"}):
+            failed = await session.call_tool("get_project_context", args)
+            assert failed.structured_content["problem"]["code"] == MIGRATION_FAILURE_CODE
+        repaired = await session.call_tool(retry, {})
+        assert not repaired.is_error
+        assert retry not in {tool.name for tool in (await session.list_tools()).tools}
+        assert not (await session.call_tool("get_project_context", {})).is_error
 
 
 def test_remote_mcp_accepts_source_upload_sized_requests(remote_server) -> None:
@@ -364,32 +426,24 @@ async def test_remote_media_submission_returns_complete_durable_batch_and_dedupe
         ) as client,
         Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        first = await session.call_tool(
-            "submit_generation",
-            {
-                "project": "demo",
-                "target": "asset_sheets",
-                "force": True,
-                "unit_ids": ["character/张三", "character/李四"],
-            },
-        )
-        second = await session.call_tool(
-            "submit_generation",
-            {
-                "project": "demo",
-                "target": "asset_sheets",
-                "force": True,
-                "unit_ids": ["character/张三", "character/李四"],
-            },
-        )
+        arguments = {
+            "project": "demo",
+            "target": "asset_sheets",
+            "force": True,
+            "unit_ids": ["character/张三", "character/李四"],
+        }
+        estimate = await session.call_tool("estimate_generation", arguments)
+        assert estimate.structured_content["submit_arguments"] == arguments
+        first = await session.call_tool("submit_generation", estimate.structured_content["submit_arguments"])
+        second = await session.call_tool("submit_generation", arguments)
         first_batch = first.structured_content["generation_batch"]
         second_batch = second.structured_content["generation_batch"]
         cancelled = await session.call_tool(
-            "cancel_generation_batch",
+            "cancel_generation",
             {"project": "demo", "batch_id": second_batch["batch_id"]},
         )
         reread = await session.call_tool(
-            "get_generation_batch",
+            "get_generation_status",
             {"project": "demo", "batch_id": first_batch["batch_id"]},
         )
 
@@ -459,9 +513,9 @@ async def test_remote_asset_batch_keeps_busy_reason_through_terminal_read(remote
         assert busy["problem"]["action"] == "wait_for_task"
 
         batch_args = {"project": "demo", "batch_id": batch["batch_id"]}
-        cancelled = await session.call_tool("cancel_generation_batch", batch_args)
+        cancelled = await session.call_tool("cancel_generation", batch_args)
         assert not cancelled.is_error
-        reread = await session.call_tool("get_generation_batch", batch_args)
+        reread = await session.call_tool("get_generation_status", batch_args)
 
     assert not reread.is_error
     assert reread.structured_content is not None
@@ -534,7 +588,7 @@ async def test_remote_api_keys_share_the_persisted_single_operator_owner(
         first_batch = first.structured_content["generation_batch"]
         foreign_read = await call_as(
             "arc-user-b",
-            "get_generation_batch",
+            "get_generation_status",
             {"project": "demo", "batch_id": first_batch["batch_id"]},
         )
         second = await call_as(
@@ -544,7 +598,7 @@ async def test_remote_api_keys_share_the_persisted_single_operator_owner(
         )
         foreign_cancel = await call_as(
             "arc-user-b",
-            "cancel_generation_batch",
+            "cancel_generation",
             {"project": "demo", "batch_id": first_batch["batch_id"]},
         )
 
@@ -597,16 +651,16 @@ async def test_remote_mcp_redacts_unexpected_tool_exception(remote_server, monke
         ) as client,
         Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        result = await session.call_tool("get_project_content", {"project": "demo"})
+        result = await session.call_tool("get_project_context", {"project": "demo"})
 
     assert result.is_error is True
     rendered = "".join(block.text for block in result.content if isinstance(block, TextContent))
-    assert "Error executing tool get_project_content" in rendered
+    assert "Error executing tool get_project_context" in rendered
     assert "sk-secret-999" not in rendered
     assert "/srv/arcreel/private.db" not in rendered
 
     formatted_logs = log_stream.getvalue()
-    assert "UnexpectedToolError: Error executing tool get_project_content" in formatted_logs
+    assert "UnexpectedToolError: Error executing tool get_project_context" in formatted_logs
     assert "sk-secret-999" not in formatted_logs
     assert "token=••••" in formatted_logs
 
@@ -685,11 +739,11 @@ async def test_pending_items_are_shared_advice_and_never_gate_saves(remote_proje
         session_mcp_client(project_name="demo", data_root=remote_projects.data_root, role="general") as child,
     ):
         for host, args in ((remote, {"project": "demo"}), (child, {})):
-            tool = next(t for t in (await host.list_tools()).tools if t.name == "get_pending_items")
+            tool = next(t for t in (await host.list_tools()).tools if t.name == "get_project_context")
             assert tool.annotations.read_only_hint
-            result = await host.call_tool(tool.name, args)
+            result = await host.call_tool(tool.name, {**args, "section": "pending_items"})
             assert not result.is_error
-            assert result.structured_content == data
+            assert result.structured_content == {"project_context": data}
 
 
 async def test_material_ticket_bound_to_project_and_bearer(remote_projects, remote_batch_server, monkeypatch):

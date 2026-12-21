@@ -152,7 +152,7 @@ async def save_asset_to_global_library(
         return tool_problem(
             str(exc),
             code=exc.code,
-            action="get_project_content" if exc.code == "asset_not_found" else None,
+            action="get_project_context" if exc.code == "asset_not_found" else None,
         )
     except GlobalAssetConflictError as exc:
         return tool_problem(

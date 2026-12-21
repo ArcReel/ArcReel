@@ -28,7 +28,7 @@ from lib.edit_timeline import (
     TimelineSummary,
 )
 from lib.edit_timeline.errors import edit_timeline_message
-from lib.final_cut.basis import FinalCutVariant, SubtitleMode
+from lib.final_cut.basis import FinalCutVariant, SubtitleMode, final_cut_download_url
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.overview import EpisodeEditOverview, episode_edit_overview
 from lib.final_cut.service import FinalCutService, FinalCutStatus
@@ -55,7 +55,6 @@ from server.http.render_downloads import (
 )
 from server.services.media.render_submission import enqueue_render_batch
 from server.services.presentation.edit_timelines import EditTimelineBody, RestoreTimelineBody
-from server.services.presentation.final_cuts import final_cut_download_url
 from server.services.presentation.storyboard_export import StoryboardExport, prepare_export
 from server.services.presentation.timeline_preview import TimelinePreviewMedia, TimelinePreviewService
 from server.services.runtime import CallerContext

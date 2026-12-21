@@ -186,7 +186,7 @@ async def test_agent_identity_writes_share_guard_and_text_updates_pass(asset_wri
     assert sheet.read_bytes() == original
 
     patched = await run_declared_tool(
-        "patch_project", harness, {"table": "characters", "entries": {"Alice": {"description": "agent update"}}}
+        "upsert_project_assets", harness, {"table": "characters", "entries": {"Alice": {"description": "agent update"}}}
     )
     assert patched.problem is None, patched.problem
     assert manager.load_project("demo")["characters"]["Alice"]["description"] == "agent update"

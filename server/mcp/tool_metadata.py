@@ -1,5 +1,7 @@
 """内嵌与外部 MCP 共享的风险注解和完整工具说明。"""
 
+from typing import Literal
+
 from mcp.types import ToolAnnotations
 
 from server.agent_toolset.declaration import (
@@ -17,11 +19,10 @@ _RISK_LABELS = {
     ToolRisk.DESTRUCTIVE: "删除覆盖",
 }
 
-_LONG_TASK_NOTE = (
-    "\n\n提交后立即返回批次句柄 generation_batch。内嵌会话在批次完成后自动唤醒。"
-    "外部宿主按 poll_after_seconds 间隔调用 get_generation_batch，直到 done=true 再读取终态结果。"
-    "可用 cancel_generation_batch 取消排队任务。"
-)
+_LONG_TASK_NOTE = {
+    "session": "批次到达终态后自动唤醒当前会话，无需轮询。",
+    "remote": "按 poll_after_seconds 间隔调用 get_generation_status(batch_id)，直到 done=true 再读取终态结果。",
+}
 
 
 def tool_annotations(risk: ToolRisk) -> ToolAnnotations:
@@ -35,7 +36,7 @@ def risk_description(risk: ToolRisk, description: str) -> str:
     return f"【{_RISK_LABELS[risk]}】{description}"
 
 
-def tool_description(declaration: AgentToolDeclaration) -> str:
+def tool_description(declaration: AgentToolDeclaration, *, host: Literal["session", "remote"]) -> str:
     description = risk_description(declaration.risk, declaration.description)
     if declaration.request_risk is not None:
         description = "最高风险" + description
@@ -43,5 +44,6 @@ def tool_description(declaration: AgentToolDeclaration) -> str:
         if isinstance(declaration.migration, Blocked):
             description += MIGRATION_REFUSAL_NOTE
         if declaration.long_task:
-            description += _LONG_TASK_NOTE
+            description += "\n\n提交后立即返回批次句柄 generation_batch。" + _LONG_TASK_NOTE[host]
+            description += "可用 cancel_generation 取消排队任务。"
     return description

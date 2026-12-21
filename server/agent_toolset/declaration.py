@@ -139,6 +139,7 @@ class ToolDeclaration[RequestT: BaseModel, ResultT]:
     handler: ScopedHandler[RequestT, ResultT]
     risk: ToolRisk
     output_model: type[BaseModel] | None = None
+    session_policy: Literal["allow", "deny", "migration_failure"] = "allow"
     long_task: bool = False
     request_risk: Callable[[RequestT], ToolRisk] | None = None
     summary: Callable[[ResultT], str | None] | None = None

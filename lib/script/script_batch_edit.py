@@ -572,7 +572,7 @@ class ScriptBatchEditor:
                             revision=before_revision,
                             code="references_invalid",
                             reason="、".join(missing),
-                            action="请先用 patch_project 登记以下资产或造型并填写完整描述，再提交分镜："
+                            action="请先用 upsert_project_assets 登记以下资产或造型并填写完整描述，再提交分镜："
                             + "、".join(missing),
                             unit_id=unit_id,
                             operation_index=_responsible_operation(unit_id, path, operations, created_by),
