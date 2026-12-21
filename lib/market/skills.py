@@ -1,0 +1,58 @@
+"""Skill installations live with their files, including when a project moves."""
+
+import io
+import zipfile
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from arcreel_market_core.market.address import source_identity
+from arcreel_market_core.market.index import SkillIndexEntry
+from lib.agent.skill_files import Skill, checked_path, read_folder, read_lock, valid_name
+from lib.agent.skill_manager import SkillManager
+
+from .entries import SourcedEntry
+from .installations import InstallationState, version_state
+
+
+@dataclass(frozen=True)
+class SkillInstallation:
+    installed_version: str
+    state: InstallationState
+    modified: bool
+
+
+def skill_entries(entries: Iterable[SourcedEntry]) -> dict[tuple[str, str], SkillIndexEntry]:
+    return {
+        (source_identity(item.source.canonical_key), item.entry.slug): item.entry
+        for item in entries
+        if item.source.is_enabled and isinstance(item.entry, SkillIndexEntry)
+    }
+
+
+def skill_installations(
+    manager: SkillManager, entries: Iterable[SourcedEntry]
+) -> dict[tuple[str, str], SkillInstallation]:
+    root = manager.root
+    available = skill_entries(entries)
+    installations = {}
+    for name, record in read_lock(root)["skills"].items():
+        if record.get("sourceType") != "market" or not valid_name(name) or name != record.get("slug"):
+            continue
+        folder = checked_path(root, name)
+        if not folder.is_dir():
+            continue
+        identity = (source_identity(record.get("source", "")), name)
+        version = record.get("skillVersion", "")
+        skill = Skill(name, read_folder(folder), "project" if manager.project else "global", record)
+        installations[identity] = SkillInstallation(
+            version, version_state(version, available.get(identity)), skill.modified
+        )
+    return installations
+
+
+def submission_zip(skill: Skill) -> bytes:
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in sorted(skill.files.items()):
+            archive.writestr(f"skills/{skill.name}/{name}", content)
+    return output.getvalue()

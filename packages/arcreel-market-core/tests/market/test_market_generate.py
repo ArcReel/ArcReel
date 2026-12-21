@@ -96,7 +96,7 @@ class TestRoundTrip:
         write_index(tmp_path, build_index(tmp_path, name="空市场"))
 
         assert json.loads((tmp_path / INDEX_FILENAME).read_text(encoding="utf-8")) == {
-            "schema_version": "1.0.0",
+            "schema_version": "1.1.0",
             "name": "空市场",
             "entries": [],
         }

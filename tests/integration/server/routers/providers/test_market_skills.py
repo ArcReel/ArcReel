@@ -1,0 +1,188 @@
+import base64
+import io
+import json
+import zipfile
+
+import httpx2
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from arcreel_market_core.market.skill import build_skill_entry
+from lib.db.models.market_source import MarketSource
+from lib.market.entries import MarketEntryService, get_market_entry_service
+from lib.market.official_service import OfficialServiceGateway, get_official_service_gateway
+from lib.market.sources import seed_official_source
+from lib.project.project_manager import ProjectManager
+from server.http.error_handlers import register_error_handlers
+from server.routers.agent import skills
+from server.routers.providers import _market_installations, market, market_submissions
+from server.routers.system.system_config import get_app_version_reader
+from server.services.project.project_archive import ProjectArchiveService
+from tests.http_capture import capture_http, only_request, request_json
+
+SOURCE = "https://market.test/"
+OFFICIAL = "https://official.test/api/v1/market/"
+ENTRY = "/market/sources/1/entries/dialogue"
+SHARE = "/market/submissions/skills"
+TEXT = "---\nname: dialogue\ndescription: Dialogue coach\nversion: 1.0.0\n---\nWrite dialogue."
+SCRIPT = b"print(42)"
+
+
+@pytest.fixture
+async def published(bound_db_factory):
+    async with bound_db_factory() as session:
+        await seed_official_source(session, address=SOURCE + "arcreel-market.json")
+
+    async def publish(text):
+        entry = build_skill_entry("dialogue", {"SKILL.md": text.encode(), "scripts/check.py": SCRIPT})
+        async with bound_db_factory() as session:
+            source = await session.get(MarketSource, 1)
+            assert source
+            source.cached_index = {"schema_version": "1.1.0", "name": "Market", "entries": [entry]}
+            await session.commit()
+
+    await publish(TEXT)
+    return publish
+
+
+@pytest.fixture
+def instance(tmp_path, monkeypatch, bound_db_factory, published):
+    monkeypatch.delenv("ARCREEL_PROFILE_DIR")
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "", "narration")
+    monkeypatch.setattr(skills, "get_project_manager", lambda: pm)
+    monkeypatch.setattr(_market_installations, "get_project_manager", lambda: pm)
+    app = FastAPI()
+    for router in (market.router, market_submissions.router, skills.router, skills.project_router):
+        app.include_router(router)
+    register_error_handlers(app)
+    network = httpx2.AsyncClient()
+    gateway = OfficialServiceGateway(bound_db_factory, base_url="https://official.test", http_client=lambda: network)
+    app.dependency_overrides[get_market_entry_service] = lambda: MarketEntryService(
+        bound_db_factory, http_client=lambda: network
+    )
+    app.dependency_overrides[get_official_service_gateway] = lambda: gateway
+    app.dependency_overrides[get_app_version_reader] = lambda: lambda: "1.0.0"
+    with TestClient(app) as client:
+        assert client.portal
+        try:
+            yield client, pm, gateway, client.portal.call
+        finally:
+            client.portal.call(network.aclose)
+
+
+def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, tmp_path, monkeypatch):
+    client, pm, gateway, call = instance
+
+    def status(project="demo"):
+        [entry] = client.get("/market/entries", params={"type": "skill", "project": project}).json()["entries"]
+        return entry["installation"]
+
+    with capture_http(assert_all_called=True) as remote:
+        markdown = remote.get(SOURCE + "skills/dialogue/SKILL.md").respond(text=TEXT)
+        script = remote.get(SOURCE + "skills/dialogue/scripts/check.py").respond(content=b"changed")
+        assert client.get(ENTRY + "/skill").status_code == 502
+        script.respond(content=SCRIPT)
+        preview = client.get(ENTRY + "/skill").json()
+        assert preview["content"] == TEXT
+        assert preview["has_scripts"]
+        assert len(preview["files"]) == 2
+        assert status() is None
+        report = remote.post(OFFICIAL + "installs").respond(204)
+        body = {"digest": preview["digest"], "project": "demo"}
+        assert client.post(ENTRY + "/skill", json={**body, "digest": "0" * 64}).status_code == 409
+        assert client.post(ENTRY + "/skill", json=body).is_success
+        assert request_json(only_request(report)) == {
+            "source": "url:" + SOURCE + "arcreel-market.json",
+            "type": "skill",
+            "slug": "dialogue",
+            "version": "1.0.0",
+            "app_version": "1.0.0",
+        }
+        assert status() == {"installed_version": "1.0.0", "state": "current", "modified": False}
+        assert client.get(ENTRY).json()["entry"]["installation"] is None
+        rating = remote.put(OFFICIAL + "ratings").respond(204)
+        assert client.put(ENTRY + "/rating", json={"stars": 4}).status_code == 409
+        assert client.put(ENTRY + "/rating", json={"stars": 4, "project": "demo"}).is_success
+        assert request_json(only_request(rating))["type"] == "skill"
+        project = pm.get_project_path("demo")
+        root = project / ".arcreel/skills"
+        record = json.loads((root / "skills-lock.json").read_bytes())["skills"]["dialogue"]
+        assert record["sourceType"] == "market"
+        assert record["slug"] == "dialogue"
+        assert record["source"] == "url:" + SOURCE + "arcreel-market.json"
+        assert record["skillVersion"] == "1.0.0"
+        assert record["ownHash"] == record["computedHash"] == preview["digest"]
+        local = root / "dialogue/SKILL.md"
+        local.write_text(TEXT + " edited")
+        assert status()["modified"]
+        updated = TEXT.replace("1.0.0", "1.1.0")
+        call(published, updated)
+        markdown.respond(text=updated)
+        assert status() == {"state": "update_available", "modified": True, "installed_version": "1.0.0"}
+        archive = ProjectArchiveService(pm)
+        path, _ = archive.export_project("demo")
+        other = ProjectManager(tmp_path / "destination" / "projects")
+        imported = ProjectArchiveService(other).import_project_archive(path, uploaded_filename="demo.zip")
+        expected = status()
+        with monkeypatch.context() as destination:
+            destination.setattr(_market_installations, "get_project_manager", lambda: other)
+            assert status(imported.project_name) == expected
+        assert client.post(ENTRY + "/skill", json=body).status_code == 409
+        body["digest"] = client.get(ENTRY + "/skill").json()["digest"]
+        assert client.post(ENTRY + "/skill", json=body).status_code == 409
+        assert local.read_text() == TEXT + " edited"
+        assert client.post(ENTRY + "/skill", json={**body, "confirm_overwrite": True}).is_success
+        assert local.read_text() == updated
+        assert any(file.read_text() == TEXT + " edited" for file in (project / ".arcreel/trash").rglob("SKILL.md"))
+        assert status() == {"state": "current", "modified": False, "installed_version": "1.1.0"}
+        assert report.call_count == 2
+        call(lambda: gateway.update(enabled=False, notice_seen=True))
+        assert client.post(ENTRY + "/skill", json={"digest": body["digest"]}).is_success
+        assert report.call_count == 2
+        assert client.patch("/market/sources/1", json={"is_enabled": False}).is_success
+        managed = client.get("/agent/skills").json()["skills"]
+        assert next(s for s in managed if s["name"] == "dialogue")["market_state"] == "unavailable"
+
+
+@pytest.mark.parametrize("project", [None, "demo"])
+def test_local_preflight_export_and_submission(instance, project):
+    client, pm, _, _ = instance
+    path = "/projects/demo/agent-skills" if project else "/agent/skills"
+    root = pm.get_project_path("demo") / ".arcreel/skills" if project else pm.layout.global_skills_dir
+    draft = {"name": "dialogue", "project": project}
+    assert client.post(
+        path, json={"action": "install", "content": TEXT, "scope": "project" if project else "global"}
+    ).is_success
+    file = root / "dialogue/SKILL.md"
+    check = client.post(SHARE + "/check", json=draft).json()
+    assert check["diagnostics"] == []
+    checked = {**draft, "digest": check["digest"]}
+    response = client.post(SHARE + "/export", json=checked)
+    assert zipfile.ZipFile(io.BytesIO(response.content)).read("skills/dialogue/SKILL.md") == TEXT.encode()
+    with capture_http(assert_all_called=True) as remote:
+        submission = remote.post(OFFICIAL + "submissions").respond(
+            json={
+                "type": "skill",
+                "slug": "dialogue",
+                "token": "token",
+                "status": "open",
+                "pr_url": "https://example.org/pr",
+            }
+        )
+        assert client.post(SHARE, json=checked).json()["pr_url"] == "https://example.org/pr"
+        payload = request_json(only_request(submission))
+        assert payload["type"] == "skill"
+        assert base64.b64decode(payload["files"]["SKILL.md"]) == TEXT.encode()
+        file.write_text(TEXT + " changed")
+        assert client.post(SHARE, json=checked).status_code == 409
+        for text, code in (("invalid", "skill_frontmatter"), (TEXT + "\nTOKEN=literal-value", "skill_secret")):
+            file.write_text(text)
+            [issue] = client.post(SHARE + "/check", json=draft).json()["diagnostics"]
+            assert issue["code"] == "val_market_" + code
+            assert "literal-value" not in issue["message"]
+            for action in ("", "/export"):
+                assert client.post(SHARE + action, json=checked).status_code == 422
+        assert submission.call_count == 1

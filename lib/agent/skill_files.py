@@ -9,6 +9,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
+from arcreel_market_core.market.skill_paths import ignored as ignored
 from lib.agent.agent_memory_paths import ARCREEL_DIRNAME
 from lib.agent.profile_frontmatter import ProfileMetadata, parse_skill_text
 from lib.infra.json_io import atomic_write_json, load_json
@@ -21,9 +22,6 @@ SKILL_PREFIX = ".agents/skills/"
 LOCK = "skills-lock.json"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_FILES = 4096
-IGNORED = frozenset(
-    {".git", "metadata.json", ".DS_Store", "__pycache__", "__pypackages__", ".venv", "node_modules", ".pytest_cache"}
-)
 
 
 class SkillLockEntry(TypedDict, total=False):
@@ -39,10 +37,6 @@ class SkillLockEntry(TypedDict, total=False):
     skillVersion: str
     installedAt: str
     updatedAt: str
-
-
-def ignored(name: str) -> bool:
-    return name in IGNORED or name.endswith(".pyc")
 
 
 def valid_name(name: str) -> bool:
@@ -77,7 +71,8 @@ def read_lock(root: Path) -> dict[str, Any]:
         or not all(
             isinstance(item, dict)
             and all(
-                isinstance(item.get(key, ""), str) for key in ("source", "sourceType", "ref", "computedHash", "ownHash")
+                isinstance(item.get(key, ""), str)
+                for key in ("source", "sourceType", "ref", "computedHash", "ownHash", "slug", "skillVersion")
             )
             for item in data["skills"].values()
         )

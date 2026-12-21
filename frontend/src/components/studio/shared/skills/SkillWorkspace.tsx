@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Download, FileText, Plus, RotateCcw, Trash2, Upload, Zap } from "lucide-react";
+import { AlertTriangle, Download, FileText, Plus, RotateCcw, Share2, Trash2, Upload, Zap } from "lucide-react";
 import { ApiRequestError } from "@/api/errors";
 import { skillsApi, type ManagedSkill, type SkillChange, type SkillPreview } from "@/api/skills";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -14,6 +14,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { errMsg, voidCall } from "@/utils/async";
 import { AgentChoice } from "../../system-settings/agent/AgentChoice";
+import { MarketInstallBadges } from "../../system-settings/market/MarketInstallBadges";
+import { SkillShareDialog } from "./SkillShareDialog";
 import { SkillsSkeleton } from "../StudioSkeleton";
 
 type Panel = { kind: "create" | "import" } | { kind: "details"; skill: ManagedSkill };
@@ -125,6 +127,7 @@ export function SkillWorkspace({ project }: { project?: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [sharing, setSharing] = useState<string>();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [content, setContent] = useState("");
   const [destination, setDestination] = useState(project);
@@ -200,7 +203,8 @@ export function SkillWorkspace({ project }: { project?: string }) {
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
                     <span className="truncate">{skill.name}</span>
-                    {skill.modified && <Badge variant="outline">{t("skills_modified")}</Badge>}
+                    {skill.market_state && <MarketInstallBadges state={skill.market_state} modified={!!skill.modified} />}
+                    {!skill.market_state && skill.modified && <Badge variant="outline">{t("skills_modified")}</Badge>}
                     {project && skill.global_disabled && <Badge variant="secondary">{t("skills_disabled")}</Badge>}
                     {!skill.effective && skill.enabled && <Badge variant="secondary">{t("skills_shadowed")}</Badge>}
                     {skill.has_scripts && <AlertTriangle aria-label={t("skills_risk")} className="size-3.5 text-warn" />}
@@ -248,6 +252,13 @@ export function SkillWorkspace({ project }: { project?: string }) {
             change({ action: "reset", scope: detail.scope, name: detail.name })}>
             <RotateCcw aria-hidden />{t("skills_reset")}
           </Button>}
+          {detail && editable && detail.source_type === "local" && !detail.projection_modified && (
+            <Button variant="outline" disabled={busy || content !== detail.content}
+              title={content !== detail.content ? t("market_share_save_first") : undefined}
+              onClick={() => { setPanel(null); setSharing(detail.name); }}>
+              <Share2 aria-hidden />{t("market_skill_share")}
+            </Button>
+          )}
           {detail && detail.scope !== "builtin" && <Button variant="outline" disabled={busy}
             onClick={() => run(() => skillsApi.download(project, detail))}><Download aria-hidden />{t("skills_export")}</Button>}
           {editable && <Button disabled={busy || !content.trim() || content === detail?.content} onClick={() =>
@@ -256,6 +267,7 @@ export function SkillWorkspace({ project }: { project?: string }) {
         </DialogFooter>}
       </DialogContent>
     </Dialog>
+    {sharing && <SkillShareDialog project={project} name={sharing} onClose={() => setSharing(undefined)} />}
     <AlertDialog open={!!confirmation} onOpenChange={value => { if (!value) setConfirmation(null); }}>
       <AlertDialogContent>
         <AlertDialogHeader>

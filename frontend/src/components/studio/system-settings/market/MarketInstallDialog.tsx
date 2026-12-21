@@ -144,7 +144,7 @@ export function MarketInstallDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [overwriteId, setOverwriteId] = useState<number | null>(null);
-  const [installed, setInstalled] = useState(entry.installation);
+  const [installed, setInstalled] = useState(entry.installation?.endpoint_id ? entry.installation : null);
   const [success, setSuccess] = useState<CustomEndpointInfo | null>(null);
   const [updatedTo, setUpdatedTo] = useState<string | null>(null);
   const [references, setReferences] = useState<EndpointReference[] | null>(null);
@@ -170,7 +170,7 @@ export function MarketInstallDialog({
           validation,
           endpoints: endpoints.endpoints,
         });
-        setInstalled(detail.entry.installation);
+        setInstalled(detail.entry.installation?.endpoint_id ? detail.entry.installation : null);
       } catch (e) {
         if (!controller.signal.aborted) setError(errMsg(e));
       }

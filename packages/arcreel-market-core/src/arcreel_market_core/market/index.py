@@ -5,6 +5,7 @@
 """
 
 import json
+import ntpath
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from functools import cache
@@ -17,12 +18,15 @@ from jsonschema.exceptions import ValidationError
 from arcreel_market_core.endpoint_definition import parse_semver
 
 from .issues import INDEX_FILENAME, ROOT_PATH, MarketIssue, MarketIssueCode, join_path
+from .skill_paths import has_scripts, valid_skill_paths
 
 INDEX_SCHEMA_PATH = Path(__file__).parent / "index_schema.json"
 
-INDEX_SCHEMA_VERSION = "1.0.0"
+INDEX_SCHEMA_VERSION = "1.1.0"
 
 ENDPOINT_ENTRY_TYPE = "endpoint"
+SKILL_ENTRY_TYPE = "skill"
+ENTRY_TYPES = (ENDPOINT_ENTRY_TYPE, SKILL_ENTRY_TYPE)
 
 _FORMAT_CODES = {
     "slug": MarketIssueCode.SLUG_INVALID,
@@ -36,7 +40,7 @@ _FORMAT_KEYWORDS = frozenset({"pattern", "not"})
 
 @dataclass(frozen=True)
 class MarketIndexEntry:
-    """一个调用端点条目。``path`` / ``icon`` 是相对索引所在目录的路径。"""
+    """``path`` / ``icon`` 是相对索引所在目录的路径。"""
 
     type: str
     slug: str
@@ -49,6 +53,18 @@ class MarketIndexEntry:
     homepage: str | None = None
     icon: str | None = None
     min_app_version: str | None = None
+
+
+@dataclass(frozen=True)
+class SkillFile:
+    path: str
+    sha256: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class SkillIndexEntry(MarketIndexEntry):
+    files: tuple[SkillFile, ...]
+    has_scripts: bool
 
 
 @dataclass(frozen=True)
@@ -113,7 +129,7 @@ def parse_index(document: object) -> MarketIndex:
         name=document["name"],
         description=document.get("description"),
         homepage=document.get("homepage"),
-        entries=tuple(_project_entry(entry) for entry in document["entries"] if entry["type"] == ENDPOINT_ENTRY_TYPE),
+        entries=tuple(_project_entry(entry) for entry in document["entries"] if entry["type"] in ENTRY_TYPES),
     )
 
 
@@ -134,6 +150,36 @@ def index_schema_issues(document: object) -> list[MarketIssue]:
 
 
 def _project_entry(entry: dict[str, Any]) -> MarketIndexEntry:
+    if entry["type"] == SKILL_ENTRY_TYPE:
+        files = tuple(SkillFile(file["path"], file["sha256"]) for file in entry["files"])
+        slug = entry["slug"]
+        paths = [file.path for file in files]
+        icons = [path for path in paths if "/" not in path and path.startswith("icon.")]
+        if (
+            entry["name"] != slug
+            or ntpath.isreserved(slug)
+            or entry["path"] != f"skills/{slug}"
+            or not valid_skill_paths(paths)
+            or entry["has_scripts"] != has_scripts(paths)
+            or len(icons) > 1
+            or entry.get("icon") != (f"skills/{slug}/{icons[0]}" if icons else None)
+        ):
+            raise InvalidIndexError([_issue(f"skills/{slug}", MarketIssueCode.SKILL_MANIFEST)])
+        return SkillIndexEntry(
+            type=SKILL_ENTRY_TYPE,
+            slug=slug,
+            path=entry["path"],
+            name=entry["name"],
+            author=entry["author"],
+            version=entry["version"],
+            media_type="",
+            description=entry["description"],
+            homepage=entry.get("homepage"),
+            icon=entry.get("icon"),
+            min_app_version=entry.get("min_app_version"),
+            files=files,
+            has_scripts=entry["has_scripts"],
+        )
     return MarketIndexEntry(
         type=entry["type"],
         slug=entry["slug"],

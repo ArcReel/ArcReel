@@ -1,36 +1,33 @@
-"""分享到官方市场：本地预检、经官方服务创建提交，以及本地保存的提交状态。
-
-提交的是端点已保存的定义与可选图标；本地预检不通过即 422，不出站。每个端点只记最近一次提交的令牌，
-状态列表在进入页面时向官方服务各查一次，取不回时保留上次状态并标记 ``stale``。官方服务关闭时，
-创建提交与状态列表均 409 ``official_service_disabled``，本地预检不受影响。
-
-本地记录只在官方服务返回之后以单条语句写入：创建提交按端点 upsert，状态刷新只在令牌未变时生效，
-因此同一端点的并发提交与刷新不会互相覆盖，出站期间也不持有写锁。
-"""
+"""端点与技能的本地预检、官方代交和技能投稿包导出。端点另存最近一次提交状态。"""
 
 import asyncio
 import base64
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from arcreel_market_core.market import SKILL_ENTRY_TYPE, InvalidIndexError
+from arcreel_market_core.market.skill import build_skill_entry
+from lib.agent.skill_files import Skill
+from lib.agent.skill_manager import SkillManager
 from lib.custom_provider import make_endpoint_key
 from lib.db import get_async_session
 from lib.db.base import utc_now
 from lib.db.models.custom_endpoint import CustomEndpoint
 from lib.db.models.market_submission import MarketSubmission
-from lib.infra.api_errors import BadGatewayError, NotFoundError, UnprocessableError
+from lib.infra.api_errors import BadGatewayError, BadRequestError, ConflictError, NotFoundError, UnprocessableError
 from lib.market.official_service import (
     OfficialServiceError,
     OfficialServiceGateway,
     SubmissionStatus,
     get_official_service_gateway,
 )
+from lib.market.skills import submission_zip
 from lib.market.submissions import (
     SUBMISSION_TYPE,
     SubmissionDiagnostic,
@@ -39,6 +36,7 @@ from lib.market.submissions import (
     submission_files,
 )
 from server.http.i18n import Translator
+from server.routers.providers._market_installations import run_skill_action
 
 router = APIRouter(prefix="/market/submissions", tags=["Market"])
 
@@ -166,11 +164,26 @@ async def create_submission(
         raise UnprocessableError("market_submission_invalid").with_diagnostic(
             {"diagnostics": _diagnostics_payload(diagnostics, _t)}
         )
+    status = await _submit(official, _t, SUBMISSION_TYPE, body.slug, files, body.github_username)
+    await _record_submission(session, endpoint.id, status)
+    await session.commit()
+    row = await session.get(MarketSubmission, endpoint.id, populate_existing=True)
+    if row is None:
+        raise NotFoundError("custom_endpoint_not_found")
+    return _response(row, endpoint)
+
+
+async def _submit(
+    official: OfficialServiceGateway,
+    _t: Translator,
+    entry_type: str,
+    slug: str,
+    files: dict[str, bytes],
+    username: str | None,
+) -> SubmissionStatus:
     client = await official.require()
     try:
-        status = await client.create_submission(
-            type=SUBMISSION_TYPE, slug=body.slug, files=files, github_username=body.github_username or None
-        )
+        return await client.create_submission(type=entry_type, slug=slug, files=files, github_username=username or None)
     except OfficialServiceError as exc:
         if exc.code == "submission_invalid":
             exc.with_diagnostic(
@@ -180,12 +193,6 @@ async def create_submission(
                 }
             )
         raise
-    await _record_submission(session, endpoint.id, status)
-    await session.commit()
-    row = await session.get(MarketSubmission, endpoint.id, populate_existing=True)
-    if row is None:
-        raise NotFoundError("custom_endpoint_not_found")
-    return _response(row, endpoint)
 
 
 @router.get("", response_model=MarketSubmissionListResponse)
@@ -234,3 +241,60 @@ async def list_submissions(
     return MarketSubmissionListResponse(
         submissions=[_response(row, endpoint, stale=row.custom_endpoint_id in stale) for row, endpoint in rows]
     )
+
+
+class SkillDraft(BaseModel):
+    project: str | None = None
+    name: str = Field(min_length=1, max_length=64)
+
+
+class CheckedSkillDraft(SkillDraft):
+    digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    github_username: str | None = Field(default=None, max_length=39)
+
+
+def _skill_draft(manager: SkillManager, body: SkillDraft) -> tuple[Skill, list[SubmissionDiagnostic]]:
+    skill = manager.get("project" if manager.project else "global", body.name)
+    if skill.entry.get("sourceType", "local") != "local":
+        raise BadRequestError("skill_invalid")
+    try:
+        build_skill_entry(skill.name, skill.files)
+    except InvalidIndexError as exc:
+        return skill, [SubmissionDiagnostic(issue.file, issue.path, issue.message) for issue in exc.issues]
+    return skill, []
+
+
+async def _checked_draft(body: CheckedSkillDraft, _t: Translator) -> Skill:
+    skill, issues = await run_skill_action(body.project, lambda manager: _skill_draft(manager, body))
+    if issues:
+        raise UnprocessableError("market_submission_invalid").with_diagnostic(
+            {"diagnostics": _diagnostics_payload(issues, _t)}
+        )
+    if await asyncio.to_thread(lambda: skill.digest) != body.digest:
+        raise ConflictError("skill_preview_changed")
+    return skill
+
+
+@router.post("/skills/check")
+async def check_skill(body: SkillDraft, _t: Translator):
+    skill, issues = await run_skill_action(body.project, lambda manager: _skill_draft(manager, body))
+    if issues:
+        return {"diagnostics": _diagnostics_payload(issues, _t)}
+    return {"diagnostics": [], "digest": await asyncio.to_thread(lambda: skill.digest), "files": sorted(skill.files)}
+
+
+@router.post("/skills/export")
+async def export_skill_submission(body: CheckedSkillDraft, _t: Translator) -> Response:
+    skill = await _checked_draft(body, _t)
+    return Response(
+        await asyncio.to_thread(submission_zip, skill),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{skill.name}-market.zip"'},
+    )
+
+
+@router.post("/skills")
+async def submit_skill(body: CheckedSkillDraft, official: OfficialService, _t: Translator):
+    skill = await _checked_draft(body, _t)
+    status = await _submit(official, _t, SKILL_ENTRY_TYPE, skill.name, skill.files, body.github_username)
+    return {"type": status.type, "slug": status.slug, "pr_url": status.pr_url, "status": status.status}

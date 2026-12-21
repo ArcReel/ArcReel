@@ -164,6 +164,65 @@ describe("MarketSection", () => {
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(SYSTEM_CONFIG);
   });
 
+
+  it.each([undefined, "demo"])("筛选与预览技能，按选定范围安装到 %s", async (project) => {
+    const skill = makeEntry({ type: "skill", slug: "dialogue", name: "Dialogue", media_type: "" });
+    vi.mocked(API.listMarketEntries).mockResolvedValue({ entries: [...ENTRIES, skill], app_version: "1.0.0" });
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [{
+      name: "demo", title: "演示项目", style: "", thumbnail: null, status: {}, last_activity_at: null,
+    }] });
+    vi.spyOn(API, "previewMarketSkill").mockResolvedValue({
+      version: skill.version, digest: "checked", content: "Use short sentences.", has_scripts: true,
+      files: [{ path: "scripts/check.py", sha256: "a".repeat(64) }],
+    });
+    const install = vi.spyOn(API, "installMarketSkill").mockResolvedValue({
+      state: "current", installed_version: skill.version, modified: false,
+    });
+    renderMarket();
+    expect(await screen.findByText("Dialogue")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "调用端点" }));
+    expect(screen.queryByText("Dialogue")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "创作技能" }));
+    expect(screen.queryByText("Alpha Video")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText("Dialogue"));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText("Use short sentences.")).toBeVisible();
+    expect(dialog.getByText("scripts/check.py")).toBeVisible();
+    expect(dialog.getByText(/含脚本/)).toBeVisible();
+    if (project) {
+      await userEvent.click(dialog.getByRole("combobox"));
+      await userEvent.click(await screen.findByRole("option", { name: "演示项目" }));
+    }
+    await waitFor(() => expect(API.listMarketEntries).toHaveBeenCalledWith(expect.objectContaining({ project })));
+    await userEvent.click(dialog.getByText("确认安装"));
+    expect(install).toHaveBeenCalledWith(1, "dialogue", "checked", project, false);
+  });
+
+  it("升级本地改过的技能前明确确认回收站备份", async () => {
+    const skill = makeEntry({
+      type: "skill", slug: "dialogue", name: "Dialogue", media_type: "",
+      installation: { state: "update_available", installed_version: "1.0.0", modified: true },
+    });
+    vi.mocked(API.listMarketEntries).mockResolvedValue({ entries: [skill], app_version: "1.0.0" });
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+    vi.spyOn(API, "previewMarketSkill").mockResolvedValue({
+      version: skill.version, digest: "checked", content: "New skill", has_scripts: false,
+      files: [{ path: "SKILL.md", sha256: "a".repeat(64) }],
+    });
+    const install = vi.spyOn(API, "installMarketSkill").mockResolvedValue({
+      state: "current", installed_version: skill.version, modified: false,
+    });
+    renderMarket();
+    expect(await screen.findByText("可更新")).toBeVisible();
+    expect(screen.getByText("已本地修改")).toBeVisible();
+    await userEvent.click(screen.getByText("更新"));
+    await userEvent.click(await screen.findByText("更新到 v1.2.0"));
+    expect(await screen.findByText(/回收站/)).toBeVisible();
+    expect(install).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "确认" }));
+    expect(install).toHaveBeenCalledWith(1, "dialogue", "checked", undefined, true);
+  });
+
   it("shows proxy save actions only until the edit is discarded", async () => {
     renderMarket("settings");
     const prefix = await screen.findByRole("textbox", { name: "代理前缀" });

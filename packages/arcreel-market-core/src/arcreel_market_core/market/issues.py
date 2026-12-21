@@ -1,6 +1,6 @@
 """市场源诊断载体：稳定码 + 文件与 JSON 内定位 + locale-neutral 消息。
 
-每个码都有 ``val_market_<code>`` 消息键，新增码必须同步三种语言的消息。
+每个码都有 ``val_market_<code>`` 消息键，新增码必须同步各语言的消息。
 """
 
 from collections.abc import Mapping
@@ -20,6 +20,10 @@ INDEX_FILENAME = "arcreel-market.json"
 class MarketIssueCode(StrEnum):
     """市场源校验能产出的全部诊断码。"""
 
+    SKILL_MANIFEST = "skill_manifest"
+    SKILL_FRONTMATTER = "skill_frontmatter"
+    SKILL_SIZE = "skill_size"
+    SKILL_SECRET = "skill_secret"
     INDEX_UNREADABLE = "index_unreadable"
     UNSUPPORTED_SCHEMA_VERSION = "unsupported_schema_version"
     MISSING_FIELD = "missing_field"

@@ -1,0 +1,142 @@
+"""Project a skill folder into the same entry for source CI, submissions and downloads."""
+
+import hashlib
+import ntpath
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from arcreel_market_core.endpoint_definition import parse_semver
+
+from .icon import inspect_icon
+from .index import INDEX_SCHEMA_VERSION, SKILL_ENTRY_TYPE, InvalidIndexError, SkillIndexEntry, parse_index
+from .issues import ROOT_PATH, MarketIssue, MarketIssueCode
+from .skill_paths import has_scripts
+
+SKILLS_DIR = "skills"
+MAX_SKILL_BYTES = 32 * 1024 * 1024
+MAX_MARKDOWN_BYTES = 512 * 1024
+MAX_SKILL_FILES = 256
+
+_SECRET = re.compile(
+    rb"\b(?:sk-(?:proj-)?[\w-]{12,}|gh[pousr]_[\w-]{16,}|github_pat_[\w-]{16,}|AKIA[A-Z0-9]{16}|AIza[\w-]{30,})"
+    rb"|https?://[^/\s:@]+:[^/\s@$<>{}]+@"
+    rb"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    rb"|\b(?:bearer|basic)\s+[a-z0-9_+./=-]{8,}"
+    rb"|(?:api[_-]?key|access[_-]?key|token|secret|password|passwd|authorization|credential|cookie)"
+    rb"""["']?\s*[:=]\s*["']?(?!\$|\{\{|<|(?:os\.|process\.)?env(?:iron)?\b|os\.getenv\b|bearer\s+(?:\$|\{\{|<))[^\s"'$<{}]{4,}""",
+    re.IGNORECASE,
+)
+
+
+def _error(file: str, code: MarketIssueCode, **params: str) -> InvalidIndexError:
+    return InvalidIndexError([MarketIssue(file, ROOT_PATH, code, params)])
+
+
+def read_skill_directory(directory: Path) -> dict[str, bytes]:
+    files = {}
+    remaining = MAX_SKILL_BYTES
+    if directory.is_symlink() or directory.is_junction():
+        raise _error(directory.name, MarketIssueCode.SYMLINK_NOT_ALLOWED, value=directory.name)
+    if not directory.is_dir():
+        raise _error(directory.name, MarketIssueCode.FILE_MISSING, value=directory.name)
+    pending = [directory]
+    while pending:
+        for path in pending.pop().iterdir():
+            rel = path.relative_to(directory)
+            if path.is_symlink() or path.is_junction():
+                raise _error(rel.as_posix(), MarketIssueCode.SYMLINK_NOT_ALLOWED, value=rel.as_posix())
+            if len(rel.parts) > 32 or ntpath.isreserved(path.name) or "\\" in path.name:
+                raise _error(rel.as_posix(), MarketIssueCode.PATH_NOT_RELATIVE, value=rel.as_posix())
+            if path.is_dir():
+                pending.append(path)
+                continue
+            if not path.is_file() or len(files) >= MAX_SKILL_FILES or path.stat().st_size > remaining:
+                raise _error(rel.as_posix(), MarketIssueCode.SKILL_SIZE)
+            content = path.read_bytes()
+            remaining -= len(content)
+            files[rel.as_posix()] = content
+    return files
+
+
+def _frontmatter(slug: str, content: bytes) -> dict[str, Any]:
+    invalid = _error(f"skills/{slug}/SKILL.md", MarketIssueCode.SKILL_FRONTMATTER, slug=slug)
+    try:
+        lines = content.decode("utf-8-sig").splitlines()
+        if not lines or lines[0] != "---":
+            raise invalid
+        header = yaml.safe_load("\n".join(lines[1 : lines.index("---", 1)]))
+    except yaml.YAMLError, ValueError, RecursionError, OverflowError:
+        raise invalid from None
+    if (
+        not isinstance(header, dict)
+        or header.get("name") != slug
+        or not isinstance(header.get("description"), str)
+        or not header["description"].strip()
+        or not isinstance(header.get("user-invocable", True), bool)
+        or not isinstance(header.get("metadata", {}), dict)
+    ):
+        raise invalid
+    metadata = {**header.get("metadata", {}), **header}
+    projection = {
+        "name": slug,
+        "description": header["description"].strip(),
+        "author": metadata.get("author", "Anonymous"),
+        "version": metadata.get("version", "1.0.0"),
+    }
+    for key in ("homepage", "min_app_version"):
+        if key in metadata:
+            projection[key] = metadata[key]
+    if any(not isinstance(value, str) or not value.strip() for value in projection.values()):
+        raise invalid
+    if parse_semver(projection["version"]) is None:
+        raise invalid
+    return projection
+
+
+def _skill_document(slug: str, files: Mapping[str, bytes]) -> dict[str, Any]:
+    path = f"{SKILLS_DIR}/{slug}"
+    markdown = files.get("SKILL.md")
+    if markdown is None:
+        raise _error(path, MarketIssueCode.FILE_MISSING, value="SKILL.md")
+    if (
+        len(markdown) > MAX_MARKDOWN_BYTES
+        or len(files) > MAX_SKILL_FILES
+        or sum(map(len, files.values())) > MAX_SKILL_BYTES
+    ):
+        raise _error(path, MarketIssueCode.SKILL_SIZE)
+    manifest = []
+    for name, content in sorted(files.items()):
+        if _SECRET.search(content):
+            raise _error(f"{path}/{name}", MarketIssueCode.SKILL_SECRET)
+        manifest.append({"path": name, "sha256": hashlib.sha256(content).hexdigest()})
+    entry = {
+        "type": SKILL_ENTRY_TYPE,
+        "slug": slug,
+        "path": path,
+        **_frontmatter(slug, markdown),
+        "files": manifest,
+        "has_scripts": has_scripts(list(files)),
+    }
+    for name, content in files.items():
+        if "/" not in name and name.startswith("icon."):
+            entry["icon"] = f"{path}/{name}"
+            if issues := inspect_icon(entry["icon"], content):
+                raise InvalidIndexError(issues)
+    return entry
+
+
+def build_skill_entry(slug: str, files: Mapping[str, bytes]) -> dict[str, Any]:
+    entry = _skill_document(slug, files)
+    parse_index({"schema_version": INDEX_SCHEMA_VERSION, "name": "market", "entries": [entry]})
+    return entry
+
+
+def verify_skill_entry(entry: SkillIndexEntry, files: Mapping[str, bytes]) -> None:
+    expected = _skill_document(entry.slug, files)
+    parsed = parse_index({"schema_version": INDEX_SCHEMA_VERSION, "name": "market", "entries": [expected]})
+    if parsed.entries[0] != entry:
+        raise _error(entry.path, MarketIssueCode.SKILL_MANIFEST)

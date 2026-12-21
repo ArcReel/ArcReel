@@ -118,6 +118,13 @@ class SkillManager:
                 path=f"{SKILL_PREFIX}{name}/SKILL.md",
                 icon=ICONS.get(name) if scope == "builtin" else None,
             )
+            if source.entry.get("sourceType") == "market":
+                item.update(
+                    source_type="market",
+                    source=source.entry.get("source"),
+                    slug=source.entry.get("slug"),
+                    installed_version=source.entry.get("skillVersion"),
+                )
             result.append(item)
         return result
 
