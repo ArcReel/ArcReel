@@ -63,6 +63,12 @@ def extract_uploaded_source_text(file: UploadFile, _t: Translator) -> str:
 __all__ = ["extract_uploaded_source_text", "source_loader_http_error"]
 
 
-async def initial_overview(manager: ProjectManager, name: str, _t: Translator, names: DisplayNamesCatalog) -> dict:
+async def initial_overview(
+    manager: ProjectManager, name: str, _t: Translator, names: DisplayNamesCatalog, *, include_updated_at: bool = False
+) -> dict:
     with project_change_source("webui"):
-        return await generate_initial_overview(manager, name, _t, names)
+        result = await generate_initial_overview(manager, name, _t, names)
+    # 导入响应只附加设定或错误，不能把设定的提交时间当成原文的修订时间。
+    if not include_updated_at:
+        result.pop("updated_at", None)
+    return result

@@ -106,15 +106,17 @@ export function ProviderGallery({ vendors, cap, query, setQuery }: {
 
 function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
   const { t } = useTranslation("dashboard");
-  const { sponsor, configured } = plan;
+  const { configured, sponsor } = plan;
   const label = sponsor ? plan.displayName ?? plan.label : vendor.label;
   const icon = sponsor ? plan.id : vendor.icon;
-  const detail = sponsor ? sponsor.tagline : vendor.plans.length > 1
-    ? configured ? plan.label : t("provider_plan_count", { count: vendor.plans.length })
-    : configured && t("provider_model_count", { count: plan.models });
+  const detail = sponsor
+    ? sponsor.benefit || plan.description || sponsor.tagline
+    : vendor.plans.length > 1
+      ? configured ? plan.label : t("provider_plan_count", { count: vendor.plans.length })
+      : configured && t("provider_model_count", { count: plan.models });
   return (
     <div className={cn("sg-card-interactive surface-raised relative flex min-w-0 items-center gap-3 p-4 ring-1",
-      sponsor ? "ring-primary/25" : "ring-border/60")}>
+      sponsor ? "ring-primary/30" : "ring-border/60")}>
       {icon ? <ProviderIcon providerId={icon} className="size-7 shrink-0" />
         : <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-lg bg-muted">{vendor.initial}</span>}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -124,15 +126,18 @@ function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
             <span className="truncate" title={label}>{label}</span>
             {configured && <span className="size-1.5 shrink-0 rounded-full bg-good" />}
           </Link>
-          {sponsor && <a href={sponsor.url} target="_blank" rel="noopener noreferrer"
-            className="relative z-10 ml-auto shrink-0 text-xs text-muted-foreground hover:text-primary">{t("provider_website")} ↗</a>}
         </div>
-        <div className="flex h-4 items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex min-h-4 items-center gap-2 text-xs text-muted-foreground">
           <Capabilities media={sponsor ? plan.media : vendor.plans.flatMap((p) => p.media)} />
           <span className="truncate" title={detail || undefined}>{detail}</span>
         </div>
       </div>
-      {!sponsor && <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity" />}
+      {sponsor?.url ? (
+        <a href={sponsor.url} target="_blank" rel="noopener noreferrer"
+          className="relative z-10 shrink-0 rounded-full px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-primary">
+          {t("provider_website")} ↗
+        </a>
+      ) : <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity" />}
     </div>
   );
 }

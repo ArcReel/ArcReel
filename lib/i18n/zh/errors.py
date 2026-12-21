@@ -37,6 +37,7 @@ MESSAGES = {
     "project_not_found": "项目 '{name}' 不存在或未初始化",
     "resource_not_found": "请求的资源不存在",
     "overview_ai_response_invalid": "AI 返回内容无法解析为项目概述，请重试或更换模型/供应商",
+    "overview_source_required": "请先导入原文，再生成故事设定。",
     "overview_inputs_changed": "原文、原文类型或项目语言已更改，本次生成的故事设定未保存。请核对项目设置。",
     "overview_changed_elsewhere": "故事设定已在别处修改，本次未保存。请先复制你的修改，点击「放弃修改」并重新加载页面。加载成功后，核对最新内容，再合并修改并保存。",
     "overview_generation_failed": "概述生成失败，请稍后重试或更换模型/供应商",

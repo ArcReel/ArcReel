@@ -31,7 +31,7 @@ from lib.generation.task_failure import failure_message_key
 from lib.i18n import render_message
 from lib.i18n.display_names import DisplayNames
 from lib.project.project_manager import ProjectManager
-from lib.project.project_store import OverviewInputsChangedError
+from lib.project.project_store import EmptySourceError, OverviewInputsChangedError
 from lib.script.source_loader import OnConflict, SourceLoader
 from server.services.runtime import no_available_provider_problem, truncation_problem
 
@@ -131,7 +131,9 @@ async def generate_initial_overview(
     """原文已保存。Web 与工具只附上故事设定或本地化提示，不透出异常原文。"""
     params: dict[str, Any] = {}
     try:
-        return {"overview": await manager.generate_overview(name)}
+        return await manager.generate_overview_receipt(name)
+    except EmptySourceError:
+        key = "overview_source_required"
     except OverviewInputsChangedError:
         key = "overview_inputs_changed"
     except (TextWaitTimeout, UnsupportedReasoningEffortError) as exc:
@@ -147,7 +149,7 @@ async def generate_initial_overview(
         logger.exception("故事设定响应解析失败")
         key = "overview_ai_response_invalid"
     except Exception:
-        logger.exception("导入原文后生成故事设定失败")
+        logger.exception("生成故事设定失败")
         key = "overview_generation_failed"
 
     message = render_message(key, params, translate, names) if names is not None else translate(key, **params)

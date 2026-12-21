@@ -681,13 +681,14 @@ async def ensure_content_version_file(
     from lib.artifacts.version_media import MEDIA_KINDS
 
     project_path = Path(project_path)
+    fetched = False
     if content_version.stored is not None:
         fetched = await ensure_work_file(project_path, content_version.locator.path, session_factory=session_factory)
-        if (fetched or missing_media) and content_version.material.resource_type in MEDIA_KINDS:
-            path = project_path / content_version.locator.path
-            async with _fetch_lock(path):
-                with hold_work_file(path):
-                    await run_sync_transaction(VersionManager(project_path).backfill_remote_media, content_version)
+    if (fetched or missing_media) and content_version.material.resource_type in MEDIA_KINDS:
+        path = project_path / content_version.locator.path
+        async with _fetch_lock(path):
+            with hold_work_file(path):
+                await run_sync_transaction(VersionManager(project_path).backfill_media, content_version)
     return await asyncio.to_thread(LocalMaterialStorage(project_path).open, content_version)
 
 

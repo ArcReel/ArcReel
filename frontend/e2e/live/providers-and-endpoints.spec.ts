@@ -227,3 +227,10 @@ test("manually added video model keeps its duration range through reload and re-
   await expect(durations).toHaveValue("2-45");
   await expect(page.getByRole("textbox", { name: "720p的可选时长" })).toHaveValue("2-45");
 });
+
+test("ModelGo 的首充说明在供应商卡片内完整显示", async ({ page }) => {
+  await page.goto("/app/settings?section=providers");
+  const description = page.getByText(/新用户首充最高赠 25 美元/);
+  await expect(description).toBeVisible();
+  expect(await description.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+});

@@ -20,6 +20,12 @@ import {
 export type { ProjectRefreshScope, RefreshProjectResult };
 export {  episodeScriptRevisionKey, normalizeScriptFile, shouldLoadEpisodeScript };
 
+// 与工作区并发发出的请求属于即将到达的首份快照，后续刷新才使结果失效。
+export function workspaceRequestRevision(state: ProjectsState, project: string) {
+  const revision = state.projectSnapshotRevisions[project] ?? 0;
+  return state.currentProjectName === project && state.currentProjectData ? revision : revision + 1;
+}
+
 export const useProjectsStore = create<ProjectsState>((set, get, store) => {
   const scriptLoader = createEpisodeScriptLoader({
     get,

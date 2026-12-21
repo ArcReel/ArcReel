@@ -7,6 +7,7 @@ import { useTaskFailureNotifications } from "@/hooks/useTaskFailureNotifications
 import { API } from "@/api";
 import { useItemLocationsStore } from "@/stores/item-locations-store";
 import { useProjectsStore } from "@/stores/projects-store";
+import { useTasksStore } from "@/stores/tasks-store";
 import { useAppStore } from "@/stores/app-store";
 import type { ProjectData, TaskItem } from "@/types";
 
@@ -47,11 +48,26 @@ const PROJECT = {
 describe("useTaskFailureNotifications", () => {
   beforeEach(() => {
     useAppStore.setState(useAppStore.getInitialState(), true);
-    seedTaskState({ tasks: [], connected: true });
+    seedTaskState({ tasks: [], connected: true, refreshScope: { projectName: "demo" } });
     useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: PROJECT });
   });
 
   afterEach(async () => { await i18n.changeLanguage("zh"); });
+
+  it("ignores historical failures on each entry from a connected lobby", () => {
+    const history = task({ status: "failed", position: 1 });
+    for (const visit of [1, 2]) {
+      seedTaskState({ refreshScope: { projectName: null }, tasks: [], connected: true });
+      const view = render(<Harness project="demo" />);
+      act(() => useTasksStore.getState().setRefreshScope({ projectName: "demo" }));
+      act(() => seedTaskState({ connected: true, tasks: [history] }));
+      expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
+      act(() => seedTaskState({ tasks: [history, { ...history, task_id: `new-${visit}` }] }));
+      expect(useAppStore.getState().workspaceNotifications).toHaveLength(1);
+      view.unmount();
+      useAppStore.getState().clearWorkspaceNotifications();
+    }
+  });
 
   it("does not notify for pre-existing failures on baseline, then notifies once for a new failure", async () => {
     vi.spyOn(API, "locateItems").mockResolvedValue({ items: [] });
