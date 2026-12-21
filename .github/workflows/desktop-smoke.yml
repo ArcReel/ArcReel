@@ -4,11 +4,23 @@ on:
   pull_request:
     paths:
       - desktop/**
+      - server/app.py
       - server/desktop_entry.py
+      - pyproject.toml
+      - uv.lock
+      - packages/**
+      - frontend/package.json
+      - frontend/pnpm-lock.yaml
       - frontend/src/desktop/**
       - .github/actions/desktop-setup/**
       - .github/workflows/desktop-*.yml
+  schedule:
+    - cron: "0 3 * * 0"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
