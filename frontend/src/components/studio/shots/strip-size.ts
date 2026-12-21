@@ -11,9 +11,8 @@ export function useStripSize() {
 
 const STRIP_REM = { s: 3.75, m: 5, l: 7 };
 
-export function stripStyle(size: StripSize, stagePx: number, portrait: boolean) {
+export function stripStyle(size: StripSize, stagePx: number, ratio: number) {
   const effective = size === "auto" ? (stagePx >= 1100 ? "l" : stagePx >= 700 ? "m" : "s") : size;
   const height = STRIP_REM[effective];
-  const ratio = portrait ? 9 / 16 : 16 / 9;
   return { "--strip-h": `${height}rem`, "--strip-w": `${Math.max(height * ratio, 3.6)}rem` } as CSSProperties;
 }

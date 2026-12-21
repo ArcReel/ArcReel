@@ -51,6 +51,7 @@ it("only offers cancellation while the task is queued", () => {
   fireEvent.click(screen.getByRole("button", { name: "取消" }));
   expect(cancel).toHaveBeenCalledWith("t1");
   result.rerender(overlay({ task: { ...task, status: "running", result: { progress_percent: 61 } } }));
+  expect(screen.queryByText("已开始，无法取消")).not.toBeInTheDocument();
   expect(screen.getByRole("progressbar")).toHaveAttribute("value", "61");
   expect(screen.queryByRole("button", { name: "取消" })).not.toBeInTheDocument();
 });

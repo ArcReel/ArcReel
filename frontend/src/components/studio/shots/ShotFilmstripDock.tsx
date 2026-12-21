@@ -1,3 +1,4 @@
+import { aspectValue, previewAspect } from "@/utils/preview-aspect";
 import { CanvasAgentMarker } from "../agent/CanvasAgentMarker";
 import { useCanvasAgentMarkers, type AgentMarker } from "../agent/useCanvasAgentMarkers";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -189,7 +190,7 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
   const select = (id: string) => go({ ...location, selection: { kind: "shot", shot_id: id } });
 
 
-  const vars = stripStyle(density.size, layout.stagePx, project?.aspect_ratio === "9:16");
+  const vars = stripStyle(density.size, layout.stagePx, aspectValue(previewAspect(project)));
   return (
     <section aria-label={t("shots_strip")} data-testid="shot-strip" className="glass-surface mx-2.5 mb-2.5 flex shrink-0 items-center gap-1 rounded-2xl px-2">
       <ShotFilterControls read={read} density={density} />

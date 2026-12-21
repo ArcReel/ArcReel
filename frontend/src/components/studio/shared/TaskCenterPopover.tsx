@@ -4,7 +4,7 @@ import { errMsg } from "@/utils/async";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
-import { ListChecks, LocateFixed, X } from "lucide-react";
+import { CircleCheck, CircleAlert, ListChecks, X } from "lucide-react";
 import { cn } from "cn";
 import { TaskElapsedReadout } from "@/components/shared/task-status/TaskElapsedReadout";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { CancelConfirmDialog } from "@/components/studio/shared/CancelConfirmDia
 import { useTaskCancellation } from "@/components/studio/shared/use-task-cancellation";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useTasksStore } from "@/stores/tasks-store";
-import type { FocusTarget, TaskItem } from "@/types";
+import type { FocusTarget, ProjectData, TaskItem } from "@/types";
 import { buildTaskTarget, episodeNumberFromScriptFile, episodeNumberFromTaskResource, providerReasonOf } from "@/utils/tasks/task-target";
 import { buildStudioPath, resolveStudioFocus, studioProjectPath } from "../studio-location";
 import type { StudioContextValue } from "../studio-context";
@@ -61,6 +61,19 @@ export function TaskCenterPopover(props: Scope) {
       </PopoverContent>
     </Popover>
   );
+}
+
+function taskDestination(task: TaskItem, project: ProjectData | null): FocusTarget | null {
+  if (task.scope_kind === "global") return null;
+  const target = buildTaskTarget(task, project);
+  if (target) return target;
+  const episode = task.episode ?? episodeNumberFromTaskResource(task.resource_id) ?? episodeNumberFromScriptFile(task.script_file);
+  if (!episode) return null;
+  const timeline = task.payload.timeline_id;
+  if (task.media_type === "render" && typeof timeline === "string" && timeline) {
+    return { kind: "timeline", episode_id: episode, timeline_id: timeline };
+  }
+  return { kind: "episode", episode_id: episode };
 }
 
 function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
@@ -119,34 +132,38 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
               </div>
               {group.map((task) => {
                 const spec = task.payload.spec;
-                const prompt = spec && typeof spec === "object" && "prompt" in spec && typeof spec.prompt === "string" ? spec.prompt : null;
-                const episode = task.scope_kind === "global" ? null : task.episode ?? episodeNumberFromTaskResource(task.resource_id) ?? episodeNumberFromScriptFile(task.script_file);
-                const target = task.scope_kind === "global" ? null : buildTaskTarget(task, data) ?? (episode ? { kind: "episode", episode_id: episode } as const : null);
-                const name = "project" in scope ? data?.title : scope.labels?.get(task.project_name);
+                const rawPrompt = spec && typeof spec === "object" && "prompt" in spec ? spec.prompt : task.payload.prompt;
+                const prompt = typeof rawPrompt === "string" ? rawPrompt : null;
+                const target = taskDestination(task, data);
+                const globalAsset = task.scope_kind === "global";
+                const name = "project" in scope ? null : globalAsset ? t("mat_global") : scope.labels?.get(task.project_name) || task.project_name;
+                const resource = globalAsset ? null : target?.kind === "episode" || target?.kind === "timeline"
+                  ? t("studio_episode_number", { episode: target.episode_id })
+                  : target?.kind === "shot" ? target.shot_id : task.resource_id;
+                const type = t(`task_type_${task.task_type}`, { defaultValue: t("studio_generation") });
+                const detail = status === "failed" ? providerReasonOf(task) || task.error_message || task.error_detail || t("usage_status_failed") : prompt;
+                const clickable = !!target || globalAsset || !project;
+                const Content = clickable ? "button" : "div";
                 return (
-                  <div key={task.task_id} data-task={task.task_id} className="flex items-center gap-3 rounded-xl p-2 hover:bg-(--sg-hover)">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{prompt || task.resource_id} · {t(`task_type_${task.task_type}`, { defaultValue: t("studio_generation") })}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {task.scope_kind === "global" ? t("mat_global") : name || task.project_name}{episode && ` · ${t("studio_episode_number", { episode })}`}{task.source === "agent" && " · Agent"}
-                      </p>
-                      {status === "running" && <progress className="sg-progress mt-1 block h-1 w-full" aria-label={prompt || task.resource_id} />}
-                      {status === "failed" && <p className="text-xs wrap-anywhere text-destructive">
-                        {providerReasonOf(task) || task.error_message || task.error_detail || t("usage_status_failed")}
-                      </p>}
-                    </div>
-                    <TaskElapsedReadout task={task} className="shrink-0 text-xs whitespace-nowrap text-muted-foreground" />
-                    {status === "running" && <span className="max-w-32 text-xs text-muted-foreground">{t("studio_task_locked")}</span>}
-                    {status === "queued" && <Button variant="ghost" size="xs" disabled={cancel.cancelling}
+                  <div key={task.task_id} data-task={task.task_id} className={cn("relative flex items-start gap-2 rounded-xl p-2", clickable && "hover:bg-(--sg-hover)")}>
+                    <Content type={clickable ? "button" : undefined} className={cn("min-w-0 flex-1 text-left", clickable && "cursor-pointer outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring")}
+                      onClick={clickable ? () => locate(task, target) : undefined}>
+                      <span className="flex h-6 items-center gap-1.5 font-medium">
+                        {name && <span className="max-w-[45%] truncate rounded-md bg-muted px-1.5 text-xs font-semibold">{name}</span>}
+                        <span className="truncate">{resource && `${resource} · `}{type}</span>
+                      </span>
+                      {detail && <span className={cn("block truncate text-xs", status === "failed" ? "text-destructive" : "text-muted-foreground")}>{detail}</span>}
+                    </Content>
+                    <TaskElapsedReadout task={task} className="shrink-0 text-xs leading-6 whitespace-nowrap text-muted-foreground tabular-nums" />
+                    {status === "running" && <progress className="sg-progress my-2.5 h-1 w-10" aria-label={prompt || task.resource_id} />}
+                    {status === "succeeded" && <CircleCheck aria-label={t(label)} className="my-1 size-4 text-muted-foreground" />}
+                    {status === "failed" && <CircleAlert aria-label={t(label)} className="my-1 size-4 text-destructive" />}
+                    {status === "queued" && <Button className="relative" variant="ghost" size="xs" disabled={cancel.cancelling}
                       onClick={() => void cancel.requestSingle(task.task_id)}>{t("cancel_task")}</Button>}
                     {status === "failed" && task.scope_kind === "global" && task.error_code === "artifact_download_failed" && task.provider_job_id && task.provider_id &&
-                      <Button size="xs" variant="outline" onClick={() => void useTasksStore.getState().retryDownload(task.task_id)
+                      <Button className="relative" size="xs" variant="outline" onClick={() => void useTasksStore.getState().retryDownload(task.task_id)
                         .catch((error: unknown) => useAppStore.getState().pushToast(errMsg(error), "error"))}>
                         {t("tool_name_retry_task_download")}
-                      </Button>}
-                    {(status === "succeeded" || status === "failed") && (target || !project) &&
-                      <Button size="xs" variant="secondary" onClick={() => locate(task, target)}>
-                        <LocateFixed aria-hidden />{t("view_location")}
                       </Button>}
                   </div>
                 );

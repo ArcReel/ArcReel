@@ -1,3 +1,5 @@
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
 import { materialsApi } from "@/api/materials";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -18,9 +20,12 @@ const read: EpisodeScriptRead = { kind: "segments", file: "episode_1.json", revi
   shots: [shotFacts(original, "segments"), shotFacts({ segment_id: "E1S02" }, "segments")] };
 
 function inspector(script = read) {
-  render(<StudioContext.Provider value={context}>
-    <ShotReadContext.Provider value={script}><ShotInspectorTitle /><ShotInspector /></ShotReadContext.Provider>
-  </StudioContext.Provider>);
+  const router = memoryLocation({ path: "/app/studio/demo/episodes/1/shots?shot=E1S01", record: true });
+  const view = (value: EpisodeScriptRead) => <Router hook={router.hook}><StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={value}><ShotInspectorTitle /><ShotInspector /></ShotReadContext.Provider>
+  </StudioContext.Provider></Router>;
+  const { rerender } = render(view(script));
+  return { router, update: (value: EpisodeScriptRead) => rerender(view(value)) };
 }
 
 beforeEach(() => {
@@ -75,44 +80,73 @@ it("rebases the edited prompt on the remote revision and retries only the local 
   })));
 });
 
-function emptyCatalog() {
+function catalogWithoutDefaults(image_backends: string[] = [], video_backends: string[] = []) {
   vi.mocked(API.getSystemConfig).mockResolvedValue({
     settings: {
       default_video_backend: "", default_image_backend: "",
       video_generate_audio: false,
       video_poll_timeout_seconds: 3600,
     },
-    options: { image_backends: [], video_backends: [], text_backends: [] },
+    options: { image_backends, video_backends, text_backends: [] },
   });
   useProjectsStore.setState({ currentProjectName: target.project });
 }
 
 const withPreview = { ...read, shots: [{ ...read.shots[0], image: "a.png", video: "a.mp4" }] };
 
-it("shows setup and missing reference without flashing actions while config and estimate load", async () => {
-  emptyCatalog();
+it("keeps disabled actions during loading and links missing providers to global settings", async () => {
+  catalogWithoutDefaults();
   const capabilities = vi.spyOn(API, "getVideoCapabilities");
   let resolveEstimate!: (result: Awaited<ReturnType<typeof API.estimateGeneration>>) => void;
   vi.mocked(API.estimateGeneration).mockReturnValue(new Promise(resolve => { resolveEstimate = resolve; }));
-  const expectNoActions = () => {
-    expect(screen.queryAllByRole("button", { name: /重做分镜图|重新生成视频/ })).toHaveLength(0);
+  const expectDisabledActions = () => {
+    expect(screen.getByRole("button", { name: /重做分镜图/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
     expect(screen.queryByLabelText("每项数量")).not.toBeInTheDocument();
   };
-  inspector(withPreview);
-  expectNoActions();
-  expect(await screen.findByText("需要图像和视频模型")).toBeVisible();
-  expectNoActions();
+  const { router } = inspector(withPreview);
+  expectDisabledActions();
+  expect(await screen.findByText("需要配置图像和视频模型")).toBeVisible();
+  expectDisabledActions();
   resolveEstimate({ targets: [], skipped: [{ unit_id: target.id, reason: "reference_asset_missing" }], estimated_cost: null, unpriced_count: 0 });
   expect(await screen.findByText("引用的资产还没有资产图。")).toBeVisible();
-  expectNoActions();
+  expectDisabledActions();
   expect(capabilities).not.toHaveBeenCalled();
   expect(screen.queryByTestId("shot-inspector-footer")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "去配置" }));
+  expect(router.history.at(-1)).toBe("/app/settings?section=providers");
+});
+
+it("offers inline overrides when backends exist without defaults", async () => {
+  catalogWithoutDefaults(["openai/gpt-image-2"], ["google/veo"]);
+  const edit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
+    success: true, revision: 4, before_revision: 3, affected_ids: [target.id], script: read.file!, episode: 1, problems: [],
+  });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  vi.mocked(API.estimateGeneration).mockResolvedValue({
+    targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
+  });
+  const { update } = inspector();
+  expect(await screen.findByText("请先选择图像模型")).toBeVisible();
+  expect(screen.getByText("请先选择视频模型")).toBeVisible();
+  expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /生成视频/ })).toBeDisabled();
+  expect(screen.getByLabelText("视频模型")).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "去配置" }));
   expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
+  fireEvent.click(screen.getByLabelText("图像模型"));
+  fireEvent.click(await screen.findByRole("option", { name: /gpt-image-2/ }));
+  await waitFor(() => expect(edit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    operations: [{ op: "update", id: target.id, fields: { image_model: "openai/gpt-image-2" } }],
+  })));
+  update({ ...read, revision: 4, shots: [shotFacts({ ...original, image_model: "openai/gpt-image-2" }, "segments")] });
+  await waitFor(() => expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeEnabled());
+  expect(screen.getByText("需要配置视频模型")).toBeVisible();
+  expect(screen.queryByText("请先选择图像模型")).not.toBeInTheDocument();
 });
 
 it("keeps storyboard controls stable when applying and discarding the estimated video duration", async () => {
-  emptyCatalog();
+  catalogWithoutDefaults();
   vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({ draft: 3 });
   vi.mocked(API.estimateGeneration).mockResolvedValue({
     targets: [], skipped: [{ unit_id: target.id, reason: "image_default_model_not_set" }], estimated_cost: null, unpriced_count: 0,
@@ -120,7 +154,7 @@ it("keeps storyboard controls stable when applying and discarding the estimated 
   inspector(withPreview);
   const board = within(screen.getByRole("region", { name: "分镜图" }));
   const expectStableBoard = () => {
-    expect(board.queryByRole("button", { name: /重做分镜图/ })).not.toBeInTheDocument();
+    expect(board.getByRole("button", { name: /重做分镜图/ })).toBeDisabled();
     expect(board.queryByLabelText("每项数量")).not.toBeInTheDocument();
     expect(board.getByRole("button", { name: "从库选分镜图" })).toBeEnabled();
   };
@@ -195,7 +229,7 @@ it("shows resolved project default models and effective project params in the me
   expect(screen.getByRole("button", { name: "生成视频" })).toBeDisabled();
   expect(screen.getByText("需先生成分镜图")).toBeVisible();
   const boardAction = await screen.findByRole("button", { name: /生成分镜图/ });
-  expect(boardAction).toBeEnabled();
+  await waitFor(() => expect(boardAction).toBeEnabled());
   fireEvent.change(screen.getByRole("textbox", { name: "视频提示词" }), { target: { value: "推近" } });
   expect(boardAction).toBeEnabled();
   expect(boardAction).toBeVisible();

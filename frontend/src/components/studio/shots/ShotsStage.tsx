@@ -1,3 +1,5 @@
+import { aspectValue, previewAspect } from "@/utils/preview-aspect";
+import { ShotViewfinder } from "./ShotViewfinder";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Expand, FileText, Grid2X2 } from "lucide-react";
@@ -30,7 +32,6 @@ function typing(target: EventTarget | null) {
 
 export function ShotsStage() {
   const read = useShotRead();
-  const portrait = useStudioProject()?.aspect_ratio === "9:16";
   const [view, updateView] = useShotsView();
   useShotDraftGuard(read);
   const { location, go, appLinkId } = useStudio();
@@ -163,7 +164,7 @@ export function ShotsStage() {
   }
   return <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
     <div inert={view.grid} className="contents">
-      <ShotPreview read={read} videoRef={videoRef} portrait={portrait} />
+      <ShotPreview read={read} videoRef={videoRef} />
       <ShotFilmstripDock read={read} />
     </div>
     <ShotGrid read={read} open={view.grid} instant={instantGrid} />
@@ -210,7 +211,7 @@ export function useShotDraftGuard(read: EpisodeScriptRead, inlineId?: string) {
   }, [target, revision, draft?.written]);
 }
 
-function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {
+function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const [view, updateView, selectPreview] = useShotsView();
@@ -218,9 +219,14 @@ function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: Ep
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const shot = id ? read.shots.find((item) => item.id === id) : undefined;
   const reference = read.kind === "video_units";
+  const project = useStudioProject();
+  const imageAspect = previewAspect(project);
+  const videoAspect = previewAspect(project, "video");
   const preview = reference ? "video" : shotPreviewMode(view.preview, shot);
   const video = preview === "video";
   const compare = preview === "compare";
+  const aspect = video ? videoAspect : imageAspect;
+  const overlay = shot?.task?.status === "queued" || shot?.task?.status === "running" || shot?.task?.status === "failed";
   const mediaUrl = (path?: string | null) => path ? API.getFileUrl(location.project, path, fingerprint(path)) : null;
   const imageUrl = video ? null : mediaUrl(shot?.image);
   const clipUrl = video || compare ? mediaUrl(shot?.video) : null;
@@ -250,13 +256,13 @@ function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: Ep
           <Grid2X2 />{t("shots_grid_title", { count: read.shots.length })}
         </Button>
       ) : imageUrl || clipUrl ? (
-        <PreviewGrid compare={compare} portrait={portrait}>
-          {imageUrl && <StageFrame key="image" portrait={portrait} tag={compare ? t("shots_preview_image") : undefined}>
+        <PreviewGrid compare={compare} portrait={aspectValue(aspect) < 1}>
+          {imageUrl && <StageFrame key="image" aspect={imageAspect} tag={compare ? t("shots_preview_image") : undefined}>
             <button type="button" className="relative size-full cursor-zoom-in" aria-label={t("shots_view", { id })} onClick={openImage}>
               <CrossfadeImage src={imageUrl} alt={shot.id} className="object-contain" fallback={null} />
             </button>
           </StageFrame>}
-          {clipUrl && <StageFrame key="video" portrait={portrait} tag={compare ? t("shots_preview_video") : undefined}>
+          {clipUrl && <StageFrame key="video" aspect={videoAspect} tag={compare ? t("shots_preview_video") : undefined}>
             <ShotClip src={clipUrl} videoRef={videoRef} covered={view.grid || view.viewing} onExpand={openVideo} />
           </StageFrame>}
         </PreviewGrid>
@@ -266,8 +272,11 @@ function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: Ep
             <p>{t("shots_video_unselected", { version: unselected.version })}</p>
             <Button size="sm" variant="secondary" onClick={open}>{t("shots_video_history")}</Button>
           </div>
-        : <div className="max-w-md space-y-2 p-5 text-center text-sm"><p className="font-medium text-foreground">{t(video ? "shots_no_video" : "shots_no_image")}</p>
-            <p className="line-clamp-4 text-xs text-muted-foreground wrap-anywhere">{shot.excerpt}</p></div>}
+        : !overlay && read.file && <PreviewGrid portrait={aspectValue(aspect) < 1}>
+            <StageFrame aspect={aspect}>
+              <ShotViewfinder key={shot.id} shot={shot} file={read.file} video={video} disabled={disabled} />
+            </StageFrame>
+          </PreviewGrid>}
       {shot && <ShotStateOverlay shot={shot} video={video} comparingMedia={compare} disabled={disabled} />}
     </PreviewCanvas>
     <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2">

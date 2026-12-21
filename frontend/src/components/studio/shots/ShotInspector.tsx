@@ -1,8 +1,13 @@
-import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
-import type { LibraryItem, MaterialRecord } from "@/types/materials";
-import { materialsApi } from "@/api/materials";
+import { createPortal } from "react-dom";
+import { useLocation } from "wouter";
+import { settingsSectionPath } from "@/app-routes";
+import { previewAspect } from "@/utils/preview-aspect";
+import { PreviewActions } from "./ShotPreviewLayout";
+import { useStudioStore } from "../studio-store";
+import { useShotMaterial } from "./ShotViewfinder";
+import type { MaterialRecord } from "@/types/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
-import { useMemo, useState, type ReactNode } from "react";
+import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Plus, Scissors, Settings2, Trash2, X } from "lucide-react";
 import { cn } from "cn";
@@ -146,10 +151,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const defaultImage = defaultMediaModel("image", project, settings, reference, hasRefs);
   const defaultVideo = defaultMediaModel("video", project, settings, reference, hasRefs);
   const specifiedVideo = value.video_model || defaultVideo;
-  // 未配置供应商时没有可查询的能力。候选读取失败则仍交给能力接口判定。
-  const noVideoModel = !specifiedVideo && options?.video_backends.length === 0;
-  const noImageModel = !value.image_model && !defaultImage && options?.image_backends.length === 0;
-  const checkVideo = !!specifiedVideo || (options !== undefined && !noVideoModel);
+  const checkVideo = !!specifiedVideo || options === null;
   const caps = useModelCapabilities({
     projectName: location.project, videoBackend: value.video_model ?? null, videoResolution: value.video_resolution, enabled: !!shot && checkVideo,
     usesReferenceImages: reference, usesEndFrame: !!value.end_frame_image,
@@ -170,7 +172,6 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const outside = !inlineId && isFiltered(view) && !matchesShot(shot, view);
   const readOnly = outside || read.revision === null;
   const pending = isShotDraftPending(draft);
-  const unresolved = noVideoModel || caps.videoModelUnresolved;
   const videoReady = checkVideo && !caps.videoModelUnresolved && !caps.loading && (reference || (!!shot.image && shot.status?.storyboard_status !== "stale"));
   const dirty = isDirty(draft);
   const storyboardDirty = !!draft && Object.keys(draft.patch).some(key => !videoOnlyFields.has(key));
@@ -205,8 +206,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
     project,
     defaultImage,
     defaultVideo,
-    noImageModel,
-    unresolved,
+    videoSetup: modelSetup(specifiedVideo, options?.video_backends),
   };
 
   return (
@@ -255,6 +255,9 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             {t("shots_only_this")}
           </p>
         )}
+        {(reference || inlineId) && <ModelSetupStrip
+          image={inlineId && needsBoard ? modelSetup(value.image_model || defaultImage, options?.image_backends) : undefined}
+          video={needsBoard ? undefined : modelMeta.videoSetup} />}
         {inlineId ? (
           <div className="space-y-3 px-2 py-1">
             <fieldset disabled={readOnly || pending} className="min-w-0">
@@ -268,10 +271,9 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
                 </label>
               )}
             </fieldset>
-            {options === undefined ? <ActionPlaceholder /> : (
-              <GenerateButton resource={needsBoard ? "storyboard" : reference ? "reference_video" : "video"}
-                shot={shot} dirty={needsBoard ? storyboardDirty : dirty} disabled={readOnly || pending} noImageModel={needsBoard && noImageModel} />
-            )}
+            <MediaActionDock {...modelMeta} media={needsBoard ? "image" : "video"} shot={shot} value={value} patch={patch}
+              disabled={readOnly || pending} dirty={needsBoard ? storyboardDirty : dirty} videoReady={videoReady}
+              capsLoading={caps.loading} reference={reference} />
           </div>
         ) : reference ? (
           <section className={cardClass} aria-label={t("shots_preview_video")}>
@@ -343,8 +345,7 @@ type ModelProps = {
   project: ProjectData | null | undefined;
   defaultImage: string;
   defaultVideo: string;
-  noImageModel: boolean;
-  unresolved: boolean;
+  videoSetup: ModelSetup;
 };
 
 function StoryboardFields({
@@ -362,20 +363,15 @@ function StoryboardFields({
   const updateLine = (index: number, next: Utterance) =>
     setLines(lines.map((line, i) => (index === i ? next : line)));
   const well = "rounded-xl border border-border/50 bg-background/85 leading-relaxed focus-visible:border-primary/50 dark:bg-background/85";
-  const dock = { ...modelMeta, value, patch, shot, disabled, videoReady, capsLoading };
-  const { location, go } = useStudio();
+  const { location } = useStudio();
   const [extra, setExtra] = useState<MaterialRecord[]>([]);
   const extraIds = useMemo(() => extra.map(item => item.id), [extra]);
   const project = location.project;
   const endFingerprint = useProjectsStore(s => value.end_frame_image ? s.getAssetFingerprint(value.end_frame_image) : null);
-  const apply = async (target_kind: "storyboard" | "end_frame", item?: LibraryItem) => {
-    if (!item) await materialsApi.clearEnd(project, shot.id, file);
-    else if ("id" in item) await materialsApi.apply(project, item.id, { target_kind, unit_id: shot.id, script_file: file });
-    else await materialsApi.selectEnd(project, shot.id, file, item.relative_path);
-    await refreshAfterWrite(project, t);
-  };
-  const loadingModels = modelMeta.options === undefined;
-  const bothMissing = modelMeta.noImageModel && modelMeta.unresolved && !value.video_model;
+  const apply = useShotMaterial(shot.id, file);
+  const defaultImage = extraIds.length
+    ? defaultMediaModel("image", modelMeta.project, modelMeta.settings, false, true) : modelMeta.defaultImage;
+  const dock = { ...modelMeta, defaultImage, value, patch, shot, disabled, videoReady, capsLoading };
   const bodyText = value[body] ?? "";
   const speech = [
     kind === "segments" && bodyText.trim() && t("shots_narration"),
@@ -385,7 +381,7 @@ function StoryboardFields({
   ].filter(Boolean).join(" · ");
   const contextPreview = (bodyText || value.source_text || "").replace(/\s+/g, " ").trim();
   return <div className="space-y-3.5 text-sm">
-    {loadingModels ? <ActionPlaceholder /> : bothMissing && <ModelSetupStrip media="both" onConfigure={() => go({ ...location, view: "settings", settingsTab: "models" })} />}
+    <ModelSetupStrip image={modelSetup(value.image_model || defaultImage, modelMeta.options?.image_backends)} video={dock.videoSetup} />
     <section className={cardClass} aria-label={t("shots_preview_image")}>
       <h3 className="flex items-center gap-1.5 text-sm font-semibold">
         <ImageIcon aria-hidden className="size-4" />{t("shots_preview_image")}
@@ -422,15 +418,7 @@ function StoryboardFields({
           </div>
         )}
       </div>
-      {loadingModels || (bothMissing && !value.image_resolution) ? (
-        // 配置与估算分两次返回，给可能晚到的引用资产提示留一行。
-        <div className="min-h-4">
-          {!loadingModels && <GenerateButton extraIds={extraIds} setupShown noImageModel resource="storyboard"
-            shot={shot} disabled={disabled} dirty={storyboardDirty} />}
-        </div>
-      ) : (
-        <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} setupShown={bothMissing} />
-      )}
+      <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} />
     </section>
     <section className={cardClass} aria-label={t("shots_preview_video")}>
       <h3 className="flex items-center gap-1.5 text-sm font-semibold">
@@ -493,7 +481,7 @@ function StoryboardFields({
           <PickerButton compact projectName={project} purpose="end_frame" label={t("shots_pick_end_frame")} disabled={disabled || dirty} onPick={([item]) => apply("end_frame", item)} />
         </div>
       </div>
-      {!loadingModels && <MediaActionDock media="video" {...dock} dirty={dirty} setupShown={bothMissing} />}
+      <MediaActionDock media="video" {...dock} dirty={dirty} />
     </section>
     <details className="group rounded-xl bg-muted/30 px-3 py-2">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
@@ -653,20 +641,26 @@ function Duration({ kind, value, patch, caps, speech }: EditorProps & { caps: Mo
   );
 }
 
-function ActionPlaceholder() {
-  return <div aria-hidden className="w-full rounded-xl border border-transparent bg-muted/60 py-2">
-    <div className="h-6" />
-  </div>;
+type ModelSetup = "providers" | "select" | undefined;
+
+function modelSetup(model: string, backends?: string[]): ModelSetup {
+  if (model || !backends) return undefined;
+  return backends.length ? "select" : "providers";
 }
 
-function ModelSetupStrip({ media, onConfigure }: { media: "image" | "video" | "both"; onConfigure: () => void }) {
+function ModelSetupStrip({ image, video }: { image: ModelSetup; video: ModelSetup }) {
   const { t } = useTranslation("dashboard");
-  const video = media === "video";
+  const { location, go } = useStudio();
+  const [, navigate] = useLocation();
+  if (!image && !video) return null;
+  const onConfigure = () => image === "providers" || video === "providers"
+    ? navigate(settingsSectionPath("providers"))
+    : go({ ...location, view: "settings", settingsTab: "models" });
   return (
     <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-warn/25 bg-warn/8 py-2 pr-2 pl-3">
       <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground/90">
         {video ? <Clapperboard aria-hidden className="size-3.5 shrink-0 text-warn" /> : <ImageIcon aria-hidden className="size-3.5 shrink-0 text-warn" />}
-        <span className="truncate">{t(media === "both" ? "shots_needs_models" : video ? "shots_needs_video_model" : "shots_needs_image_model")}</span>
+        <span className="truncate">{t(image && video ? "shots_needs_models" : video ? "shots_needs_video_model" : "shots_needs_image_model")}</span>
       </span>
       <Button size="xs" variant="outline" className="shrink-0 rounded-full" onClick={onConfigure}>
         <Settings2 aria-hidden />{t("shots_configure")}
@@ -676,8 +670,8 @@ function ModelSetupStrip({ media, onConfigure }: { media: "image" | "video" | "b
 }
 
 function MediaActionDock({
-  extraIds, media, options, settings, project, value, patch, defaultImage, defaultVideo, noImageModel, unresolved,
-  shot, disabled, dirty, videoReady, capsLoading, reference, snap, setupShown,
+  extraIds, media, options, settings, project, value, patch, defaultImage, defaultVideo, videoSetup,
+  shot, disabled, dirty, videoReady, capsLoading, reference, snap,
 }: ModelProps & Pick<EditorProps, "value" | "patch"> & {
   extraIds?: string[];
   media: "image" | "video";
@@ -687,33 +681,49 @@ function MediaActionDock({
   videoReady: boolean;
   capsLoading: boolean;
   reference?: boolean;
-  setupShown?: boolean;
   snap?: (seconds: number) => void;
 }) {
   const { t } = useTranslation("dashboard");
-  const { location, go } = useStudio();
+  const { location, go, layout } = useStudio();
   const video = media === "video";
   const field = video ? "video_model" : "image_model";
-  const defaultModel = video ? defaultVideo : extraIds?.length
-    ? defaultMediaModel("image", project, settings, false, true) : defaultImage;
+  const defaultModel = video ? defaultVideo : defaultImage;
   const activeModel = value[field] || defaultModel;
-  const missing = video ? unresolved : noImageModel;
+  const setup = video ? videoSetup : modelSetup(activeModel, options?.image_backends);
+  const preview = useContext(PreviewActions)?.[media];
+  const [, navigate] = useLocation();
+  const dock = useRef<HTMLDivElement>(null);
+  const focusPicker = () => {
+    if (layout.inspector === "drawer") useStudioStore.getState().setInspectorDrawerOpen(true);
+    requestAnimationFrame(() => {
+      const picker = dock.current?.querySelector<HTMLElement>('[data-slot="combobox-trigger"]');
+      picker?.scrollIntoView({ block: "center" });
+      picker?.focus();
+    });
+  };
   const openModels = () => go({ ...location, view: "settings", settingsTab: "models" });
 
   const setting = activeModel ? project?.model_settings?.[activeModel] : undefined;
   const audio = project?.video_generate_audio ?? settings?.video_generate_audio;
-  const aspectRatio = typeof project?.aspect_ratio === "string" ? project.aspect_ratio : null;
+  const aspectRatio = project ? previewAspect(project) : null;
   const params = (video
     ? [audio !== undefined && audio !== null ? t(audio ? "shots_param_audio_on" : "shots_param_audio_off") : null]
     : [aspectRatio, setting?.quality]
   ).filter((item): item is string => Boolean(item));
 
-  if (options === undefined || (video && capsLoading)) return <ActionPlaceholder />;
-  const needsSetup = missing && !value[field] && !value[`${media}_resolution`];
-  if (needsSetup && setupShown) return null;
+  const waiting = options === undefined || (video && capsLoading);
+  const needsImage = video && !reference && (!shot.image || shot.status?.storyboard_status === "stale");
+  const setupHint = setup === "providers" ? t(video ? "shots_setup_video_hint" : "shots_setup_image_hint")
+    : setup === "select" ? t(video ? "shots_choose_video_hint" : "shots_choose_image_hint") : null;
   return (
-    <div className="space-y-2 border-t border-border/45 pt-2.5 empty:hidden">
-      {!needsSetup && (options || params.length > 0) && (
+    <div ref={dock} className="space-y-2 border-t border-border/45 pt-2.5">
+      {preview && setup && createPortal(
+        <Button size="sm" className="rounded-full px-4" disabled={disabled}
+          onClick={setup === "providers" ? () => navigate(settingsSectionPath("providers")) : focusPicker}>
+          {setup === "providers" ? t(video ? "shots_setup_video" : "shots_setup_image")
+            : t(video ? "shots_select_video_model" : "shots_select_image_model")}
+        </Button>, preview)}
+      {setup !== "providers" && (options || params.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           {options && <TargetOverrideControls media={media} options={options} project={project} defaultModel={defaultModel}
             disabled={disabled} value={value} patch={patch} />}
@@ -727,47 +737,33 @@ function MediaActionDock({
           )}
         </div>
       )}
-      {video ? (
-        needsSetup ? (
-          <ModelSetupStrip media="video" onConfigure={openModels} />
-        ) : !reference && (!shot.image || shot.status?.storyboard_status === "stale") ? (
-          <div className="w-full space-y-1">
-            <Button variant="outline" className="h-auto min-h-9 w-full justify-center px-2" disabled>
-              {t(`shots_video_${shot.video ? "redo" : "new"}`)}
-            </Button>
-            <p className="text-xs text-muted-foreground">
-              {t(shot.status?.storyboard_status === "stale" ? "shots_video_needs_fresh_image" : "shots_video_needs_image")}
-            </p>
-          </div>
-        ) : (
-          <GenerateButton resource={reference ? "reference_video" : "video"} shot={shot} disabled={disabled} dirty={dirty} snap={snap} />
-        )
-      ) : (
-        <GenerateButton extraIds={extraIds} setupShown={setupShown} noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
-      )}
+      <GenerateButton resource={video ? reference ? "reference_video" : "video" : "storyboard"}
+        extraIds={extraIds} secondary={!video && videoReady} shot={shot} dirty={dirty} snap={snap}
+        disabled={disabled || waiting || needsImage || (video && !!setup)}
+        setupHint={setupHint} preview={setup ? null : preview} />
+      {needsImage && !setup && !shot.image && <p className="text-xs text-muted-foreground">{t("shots_video_needs_image")}</p>}
     </div>
   );
 }
 
-export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap, retry, secondary, noImageModel, footer, setupShown }: {
+export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap, retry, secondary, footer, setupHint, preview }: {
   extraIds?: string[];
   footer?: boolean;
-  setupShown?: boolean;
-  noImageModel?: boolean;
+  setupHint?: string | null;
+  preview?: HTMLElement | null;
   secondary?: boolean;
   retry?: boolean;
   resource: "storyboard" | "video" | "reference_video"; shot: ShotFacts; disabled: boolean; dirty: boolean; snap?: (seconds: number) => void;
 }) {
   const { t } = useTranslation("dashboard");
-  const { location, go } = useStudio();
+  const { location } = useStudio();
   const project = location.project;
   const episode = location.episode;
   const action = resource === "reference_video" ? "video" : resource;
   const existing = action === "storyboard" ? !!shot.image : !!shot.video;
   const running = useActiveResourceIds(resource, project).has(shot.id);
   const [busy, setBusy] = useState(false);
-  const [selectedCount, setCount] = useState<number | null>(null);
-  const count = selectedCount ?? 1;
+  const [count, setCount] = useState(1);
   const stale = shot.status?.storyboard_status === "stale";
   const needsFreshImage = resource === "video" && stale;
   // 估算与提交共用这一份请求；换镜后键变化，旧镜的报价不会显示在新镜上。
@@ -784,18 +780,6 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
       ? !!skipped && NEEDS_VIDEO_MODEL.has(skipped.reason)
       : skipped?.reason === "image_default_model_not_set";
   const label = retry ? t("common:retry") : action === "storyboard" && stale ? t("shots_storyboard_update") : t(`shots_${action}_${existing ? "redo" : "new"}`);
-
-  // 目录已确认缺少模型时，估算只提供额外的跳过原因。未返回或暂停估算都不能恢复生成操作。
-  if (needsModel || (noImageModel && !running)) {
-    const hint = !needsModel && skipped && <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>;
-    if (setupShown) return hint || null;
-    return <div className="w-full space-y-1">
-      <ModelSetupStrip media={action === "video" ? "video" : "image"} onConfigure={() => go({ ...location, view: "settings", settingsTab: "models" })} />
-      {hint}
-    </div>;
-  }
-  // 改数量后的重新报价保留用户正在操作的选择器。
-  if (!footer && !retry && !running && selectedCount === null && state?.status === "loading") return <ActionPlaceholder />;
 
   const submit = async () => {
     if (!request || busy) return;
@@ -817,13 +801,14 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
       setBusy(false);
     }
   };
-  const blocked = needsFreshImage || disabled || dirty || running || busy || !estimate?.targets.length;
+  const blocked = !!setupHint || needsFreshImage || disabled || dirty || running || busy || !estimate?.targets.length;
   const hints = <>
+    {setupHint && <p className="text-xs text-muted-foreground">{setupHint}</p>}
     {count > 1 && !running && <ShotEstimateFacts state={state} count={count} />}
-    {needsFreshImage && <p className="text-xs text-muted-foreground">{t("shots_video_needs_fresh_image")}</p>}
+    {needsFreshImage && !setupHint && <p className="text-xs text-muted-foreground">{t("shots_video_needs_fresh_image")}</p>}
     {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
     {!running && state?.status === "failed" && <ShotEstimateFailure failure={state} />}
-    {skipped && !running && !skipped.request_duration_seconds ? (
+    {skipped && !(setupHint && needsModel) && !running && !skipped.request_duration_seconds ? (
       <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>
     ) : null}
   </>;
@@ -831,16 +816,16 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
     <div className={footer ? "mt-auto flex w-full flex-col gap-2.5" : "min-w-28 flex-1 space-y-1"}>
       {footer && hints}
       <div className="flex items-center gap-1.5">
-        {!retry && <CandidateCount count={count} change={setCount} disabled={disabled || running || busy} />}
+        {!retry && !setupHint && (footer || !disabled || running) && <CandidateCount count={count} change={setCount} disabled={disabled || running || busy} />}
         <Button
-          variant={secondary || (!estimate && !running) ? "outline" : "default"}
+          variant={setupHint || secondary || (!estimate && !running) ? "outline" : "default"}
           className={cn("h-auto min-h-9 min-w-0 flex-1 flex-wrap justify-center px-2 whitespace-normal", footer && "py-2 disabled:opacity-90")}
           disabled={blocked}
           title={needsFreshImage ? t("shots_video_needs_fresh_image") : undefined}
           onClick={() => void submit()}
         >
           <span>{running ? t("shots_generating") : label}</span>
-          {!running && state && state.status !== "failed" && (!skipped || skipped.request_duration_seconds) && (
+          {!setupHint && !running && state && state.status !== "failed" && (!skipped || skipped.request_duration_seconds) && (
             <span className="tabular-nums">{skipped ? quotedCostText(skipped) : estimateTotalText(state)}</span>
           )}
         </Button>
@@ -848,5 +833,11 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
       {!footer && hints}
     </div>
   );
-  return actionButton;
+  return <>
+    {actionButton}
+    {preview && createPortal(
+      <Button size="sm" className="rounded-full px-4" disabled={blocked} onClick={() => void submit()}>
+        {label}{count > 1 && ` × ${count}`}
+      </Button>, preview)}
+  </>;
 }

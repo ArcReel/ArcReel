@@ -207,6 +207,10 @@ To try an image or video, open **Materials** and enter a prompt at the bottom. T
 
 For Storyboard to Video, write visual prompts for a few shots and produce their storyboard images. Check the composition and assets before generating more. For Reference to Video, go to [Video Clips](#video-clips).
 
+In the storyboard stage, select a shot without an image. The frame uses the project aspect ratio and shows the shot ID and prompt. Click **Generate storyboard image**, choose **Pick storyboard** to use an existing image, or drop an image into the frame.
+
+If a generation button is disabled, check the hint below it. You can select an available model for this shot in the inspector. If no models are available, click **Set up** to open **Providers** in global settings. Return to the same shot after configuring a provider.
+
 ### 5.5 Video Clips {#video-clips}
 
 Select a shot in **Storyboard**. If the video model offers a continuous range of at least five whole-second values, drag the slider or enter the duration in seconds in the inspector. Press Enter or leave the field to bring an out-of-range value back to the nearest limit. Click **Save** to keep the change.
@@ -225,7 +229,7 @@ In a Narration project, select TTS narration in Project Settings and choose the 
 
 The **Next step** button in the header shows the current pending count; click it to open the list grouped by stage, then select an item to jump straight to that gap. After jumping to a different location, choose **Back to where I was** to return.
 
-Open **Tasks** in the project sidebar to see running, queued, failed, and completed tasks. When you cancel a queued task, review any affected dependencies before confirming. Bulk cancellation applies only to queued tasks in the current project. Tasks that have started cannot be cancelled. Open **Tasks** in the lobby header to see tasks across projects.
+Open **Tasks** in the project sidebar to see running, queued, failed, and completed tasks. When you cancel a queued task, review any affected dependencies before confirming. Bulk cancellation applies only to queued tasks in the current project. Tasks that have started cannot be cancelled. Open **Tasks** in the lobby header to see tasks across projects. Each lobby row identifies the project or global library. Click any task with a destination to open its shot, asset, or stage, even while the task is queued or running.
 
 Open **Global settings → Usage & cost** to see calls in progress, outcomes, usage, and reference costs. If the active task list is marked incomplete, it shows only some of the queued and running tasks. The estimate covers only eligible targets for this operation. You can still submit when the price is unknown.
 

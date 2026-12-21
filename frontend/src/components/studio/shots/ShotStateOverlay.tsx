@@ -1,3 +1,4 @@
+import { TaskElapsedReadout } from "@/components/shared/task-status/TaskElapsedReadout";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Sparkles } from "lucide-react";
@@ -34,14 +35,14 @@ export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
         <div className="flex items-center gap-2"><Sparkles className="size-4" />
           <b>{t(task.status === "running" ? "shots_generating" : "shots_queued")}</b>
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{task.model ?? task.provider_id ?? task.task_id}</span>
+          <TaskElapsedReadout task={task} className="text-xs tabular-nums" />
           {task.status === "queued" ? <Button variant="outline" size="sm" disabled={disabled || writing}
             onClick={() => void run(() => useTasksStore.getState().cancelTask(task.task_id))}>{t("common:cancel")}</Button>
-            : <span className="font-mono">{pct === undefined ? "—" : pct}%</span>}
+            : pct !== undefined && <span className="tabular-nums">{pct}%</span>}
         </div>
-        {task.status === "running" && <>
+        {task.status === "running" &&
           <progress max={100} value={pct} className="block h-1.5 w-full accent-primary" />
-          <p className="text-xs text-muted-foreground">{t("studio_task_locked")}</p>
-        </>}
+        }
       </div>}</ShotPresence>
       <ShotPresence className="shot-status">{task?.status === "failed" && <div className="glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
         <AlertTriangle className="size-4 text-warn" /><div className="min-w-32 flex-1">
