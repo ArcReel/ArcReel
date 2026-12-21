@@ -127,13 +127,30 @@ describe("ACP & Antigravity connection modal", () => {
     await user.click(screen.getByRole("button", { name: "供应商模型" }));
     expect(screen.getByRole("link", { name: /去启用供应商/ })).toHaveAttribute("href", "/app/settings?section=providers&cap=text");
     await user.click(screen.getByRole("button", { name: "本地 ACP 程序" }));
+    const registryCall = respondAt("GET", "/agent/acp/registry", () => ({
+      entries: [...registryPayload.entries, ...Array.from({ length: 6 }, (_, i) => ({
+        ...registryPayload.entries[1], entry_id: `other-${i}`, display_name: `Other ${i}`,
+      }))],
+    }));
+    await user.click(await screen.findByRole("button", { name: "刷新探测" }));
+    await waitFor(() => expect(registryCall).toHaveBeenCalledTimes(1));
+    expect(new URL(registryCall.mock.calls[0][0].url).searchParams.get("refresh")).toBe("true");
+    await user.type(await screen.findByTestId("acp-registry-filter"), "gem");
     const preset = await screen.findByRole("button", { name: "Gemini CLI (ACP)" });
-    expect(screen.queryByText("Antigravity")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).queryByText("Antigravity")).not.toBeInTheDocument();
     await user.click(preset);
     const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText("npm install -g @google/gemini-cli")).toBeVisible();
+    expect(dialog.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: /安装/ })).not.toBeInTheDocument();
     expect(dialog.getByDisplayValue("gemini")).toBeVisible();
     expect(dialog.getByDisplayValue("--experimental-acp")).toBeVisible();
     expect(dialog.getByDisplayValue("Gemini CLI (ACP)")).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "取消" }));
+    expect(dialog.getByDisplayValue("gem")).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Gemini CLI (ACP)" })).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "Other 0" })).not.toBeInTheDocument();
+    expect(registryCall).toHaveBeenCalledTimes(1);
   });
 
   it("builds a custom local ACP connection with literal argv array", async () => {
@@ -159,44 +176,5 @@ describe("ACP & Antigravity connection modal", () => {
         cli_args: ["--stdio", "$(echo literal)"],
       }),
     );
-  });
-
-  it("requires explicit confirmation before installing an unverified ACP registry entry", async () => {
-    const registryCall = respondAt("GET", "/agent/acp/registry", () => registryPayload);
-    const installCall = respondAt("POST", "/agent/acp/registry/gemini-cli-acp/install", () => ({
-      entry_id: "gemini-cli-acp",
-      status: "manual_confirmed",
-      job_id: null,
-      install_hint: "npm install -g @google/gemini-cli",
-      allow_silent_auto_update: false,
-    }));
-
-    render(
-      <AddCredentialModal
-        open
-        initial={{ source_kind: "local_acp" }}
-        registry={registryPayload.entries.filter((e) => e.entry_id !== "antigravity")}
-        onSubmit={vi.fn()}
-        onClose={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(await screen.findByTestId("acp-registry-entry-gemini-cli-acp"));
-    const installBtn = screen.getByTestId("acp-install-registry-entry");
-    expect(installBtn).toBeDisabled();
-
-    fireEvent.click(screen.getByTestId("acp-confirm-unverified"));
-    expect(installBtn).toBeEnabled();
-    fireEvent.click(installBtn);
-
-    await waitFor(() => expect(installCall).toHaveBeenCalledTimes(1));
-    expect(await installCall.mock.calls[0][0].json()).toEqual({ confirmed: true });
-    expect(screen.getByTestId("acp-command-input")).toHaveValue("gemini");
-    expect(screen.getByTestId("acp-arg-input-0")).toHaveValue("--experimental-acp");
-
-    const refreshBtn = screen.getByTestId("acp-registry-refresh");
-    fireEvent.click(refreshBtn);
-    await waitFor(() => expect(registryCall).toHaveBeenCalledTimes(1));
-    expect(new URL(registryCall.mock.calls[0][0].url).searchParams.get("refresh")).toBe("true");
   });
 });

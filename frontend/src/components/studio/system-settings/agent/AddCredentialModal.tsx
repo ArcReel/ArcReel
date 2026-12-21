@@ -8,7 +8,6 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -33,24 +32,60 @@ import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEd
 const ANTIGRAVITY_PRESET_ID = "antigravity";
 interface Props {
   open: boolean;
-  registry?: AcpRegistryEntry[];
+  preset?: AcpRegistryEntry;
   mode?: "create" | "edit";
   initial?: Partial<CreateAgentRequest>;
   onSubmit: (req: CreateAgentRequest) => Promise<void>;
   onClose: () => void;
+  onClosed?: () => void;
+  onBack?: () => void;
+  children?: ReactNode;
 }
 
-export function AddCredentialModal({
+type PickerProps = Pick<Props, "open" | "mode" | "onClose" | "onClosed"> & { children: ReactNode; busy: boolean };
+
+export function AddCredentialModal(props: Props | PickerProps) {
+  const { t } = useTranslation("dashboard");
+  const confirmLeave = useConfirmLeave();
+  const [submitting, setSubmitting] = useState(false);
+  const picking = !("onSubmit" in props);
+  const cancel = () => {
+    if (picking) {
+      if (!props.busy) props.onClose();
+    } else if (!submitting) {
+      confirmLeave(props.onBack ?? props.onClose, { scope: "direct-agent" });
+    }
+  };
+
+  return (
+    <Dialog open={props.open} onOpenChange={next => { if (!next) cancel(); }}
+      onOpenChangeComplete={next => { if (!next) props.onClosed?.(); }}>
+      <DialogContent size="lg" className={props.mode === "edit" ? undefined : "@container/page h-[46rem]"}>
+        <DialogHeader>
+          <DialogTitle>{t(props.mode === "edit" ? "edit_credential_title" : "add_credential")}</DialogTitle>
+        </DialogHeader>
+        {/* 预设详情沿用当前弹窗，返回时保留已加载的列表和搜索词。 */}
+        <div hidden={!picking} className={picking ? "contents" : undefined}>{props.children}</div>
+        {!picking && <DirectAgentForm {...props} cancel={cancel} submitting={submitting} setSubmitting={setSubmitting} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DirectAgentForm({
   open,
-  registry,
+  preset,
   mode = "create",
   initial,
   onSubmit,
   onClose,
-}: Props) {
+  onBack,
+  cancel,
+  submitting,
+  setSubmitting,
+}: Props & { cancel: () => void; submitting: boolean; setSubmitting: (value: boolean) => void }) {
   const { t } = useTranslation("dashboard");
   const form = useCredentialForm(initial);
-  const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [oauthProbe, setOauthProbe] = useState<EngineAuthProbe | null>(null);
@@ -60,7 +95,6 @@ export function AddCredentialModal({
   const [oauthCallbackInput, setOauthCallbackInput] = useState("");
   const [callbackError, setCallbackError] = useState<string | null>(null);
   const [busyLoginOperation, setBusyLoginOperation] = useState<number | null>(null);
-  const confirmLeave = useConfirmLeave();
   const oauthBusy = busyLoginOperation !== null;
 
   const loginOperation = useRef(0);
@@ -235,7 +269,7 @@ export function AddCredentialModal({
           ...req,
           source_kind: "local_acp",
           engine_kind: "acp",
-          preset_id: form.presetId || ACP_CUSTOM_PRESET_ID,
+          preset_id: initial?.preset_id || ACP_CUSTOM_PRESET_ID,
           cli_path: form.cliPath.trim(),
           cli_args: form.cliArgs,
         });
@@ -279,41 +313,19 @@ export function AddCredentialModal({
     dirty: open && (changed || !!oauthCallbackInput || !!completedLogin),
     saving: submitting,
     save: submitDisabled ? null : handleSubmit,
-    discard: onClose,
+    discard: onBack ?? onClose,
   });
-  const cancel = () => confirmLeave(onClose, { scope: "direct-agent" });
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && !submitting && cancel()}>
-      <DialogContent size="lg">
-        <DialogHeader>
-          <DialogTitle>{mode === "edit" ? t("edit_credential_title") : t("add_credential")}</DialogTitle>
-          <DialogDescription>{t("agent_provider_dialog_desc")}</DialogDescription>
-        </DialogHeader>
+    <>
         <DialogBody>
           <div className="flex flex-col gap-5">
             <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/30 p-4">
               {isLocalAcp ? (
                 <AcpLocalCommandEditor
-                  registry={registry}
-                  mode={mode}
-                  presetId={form.presetId || ACP_CUSTOM_PRESET_ID}
+                  selectedEntry={preset}
                   cliPath={form.cliPath}
                   cliArgs={form.cliArgs}
-                  onSelectPreset={(entry) => {
-                    if (entry === null) {
-                      form.setPresetId(ACP_CUSTOM_PRESET_ID);
-                      form.setCliPath("");
-                      form.setCliArgs([]);
-                    } else {
-                      form.setPresetId(entry.entry_id);
-                      form.setCliPath(entry.command);
-                      form.setCliArgs([...entry.args]);
-                      if (!form.displayName.trim()) {
-                        form.setDisplayName(entry.display_name);
-                      }
-                    }
-                  }}
                   onChangeCliPath={form.setCliPath}
                   onChangeCliArgs={form.setCliArgs}
                 />
@@ -495,8 +507,7 @@ export function AddCredentialModal({
             {mode === "edit" ? t("common:save") : t("common:add")}
           </Button>
         </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    </>
   );
 }
 

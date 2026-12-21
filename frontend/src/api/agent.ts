@@ -33,7 +33,6 @@ import type {
 } from "@/types/agent/agent-memory";
 import type {
   AccountLimitsResponse,
-  AcpRegistryInstallResponse,
   AcpRegistryResponse,
   Agent,
   AgentModelOptionsResponse,
@@ -409,16 +408,6 @@ export const agentApi = {
     return apiTransport.request(`/agent/acp/registry${query}`, { signal: options.signal });
   },
 
-  async installAcpRegistryEntry(
-    entryId: string,
-    payload: { confirmed: boolean; version?: string | null },
-  ): Promise<AcpRegistryInstallResponse> {
-    return apiTransport.request(`/agent/acp/registry/${encodeURIComponent(entryId)}/install`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  },
-
   async listAgentEngines(options: { signal?: AbortSignal } = {}): Promise<{ engines: EngineCapabilities[] }> {
     return apiTransport.request("/agent/engines", { signal: options.signal });
   },
@@ -459,10 +448,6 @@ export const agentApi = {
       method: "PATCH",
       body: JSON.stringify(data),
     });
-  },
-
-  async cloneAgent(id: number): Promise<Agent> {
-    return apiTransport.request(`/agent/agents/${id}/clone`, { method: "POST" });
   },
 
   async deleteAgent(id: number): Promise<void> {
