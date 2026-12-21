@@ -85,6 +85,56 @@ async def test_invalid_hosts_are_denied_before_routing(kind, hosts):
     assert json.loads(body["body"]) == {"detail": "Invalid Host header"}
 
 
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [(b"host", b"127.0.0.1:12410"), (b"origin", b"https://evil.example")],
+        [(b"host", b"127.0.0.1:12410"), (b"sec-fetch-site", b"cross-site")],
+        [(b"host", b"127.0.0.1:12410"), (b"sec-fetch-site", b"same-site")],
+        [(b"host", b"127.0.0.1:12410"), (b"origin", b"null")],
+    ],
+)
+async def test_cross_site_mutating_requests_are_denied(headers):
+    app, send = AsyncMock(), AsyncMock()
+    scope: Scope = {"type": "http", "method": "POST", "headers": headers}
+    await entry.LoopbackHostGuardMiddleware(app)(scope, AsyncMock(), send)
+    app.assert_not_called()
+    start, body = [call.args[0] for call in send.await_args_list]
+    assert start["status"] == 403
+    assert json.loads(body["body"]) == {"detail": "Cross-site request rejected"}
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [(b"host", b"127.0.0.1:12410")],
+        [(b"host", b"127.0.0.1:12410"), (b"origin", b"arcreel-app://local"), (b"sec-fetch-site", b"same-origin")],
+        [(b"host", b"127.0.0.1:12410"), (b"origin", b"http://127.0.0.1:12410"), (b"sec-fetch-site", b"same-origin")],
+        [(b"host", b"localhost:12410"), (b"origin", b"http://localhost:12410"), (b"sec-fetch-site", b"none")],
+    ],
+)
+async def test_local_and_cli_mutating_requests_pass(headers):
+    app, send = AsyncMock(), AsyncMock()
+    scope: Scope = {"type": "http", "method": "POST", "headers": headers}
+    await entry.LoopbackHostGuardMiddleware(app)(scope, AsyncMock(), send)
+    app.assert_awaited_once()
+    send.assert_not_called()
+
+
+async def test_cross_site_websocket_origin_is_denied():
+    app, send = AsyncMock(), AsyncMock()
+    scope: Scope = {
+        "type": "websocket",
+        "headers": [(b"host", b"127.0.0.1:12410"), (b"origin", b"https://evil.example")],
+        "extensions": {"websocket.http.response": {}},
+    }
+    await entry.LoopbackHostGuardMiddleware(app)(scope, AsyncMock(), send)
+    app.assert_not_called()
+    start, body = [call.args[0] for call in send.await_args_list]
+    assert start["status"] == 403
+    assert json.loads(body["body"]) == {"detail": "Cross-site request rejected"}
+
+
 @pytest.mark.parametrize("early", [True, False])
 async def test_watchdog_handles_closed_pipe_before_or_after_loop_attachment(monkeypatch, early):
     timer = Mock()

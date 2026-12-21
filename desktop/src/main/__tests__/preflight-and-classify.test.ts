@@ -1,7 +1,7 @@
 import { it, expect } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtempSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync, writeFileSync } from "node:fs";
 import { classifyFailure } from "../classify-failure";
 import { preflight } from "../preflight";
 import { parseBootLine } from "../sidecar-manager";
@@ -17,6 +17,9 @@ it("checks both files and write access, removes the probe, warns for OneDrive", 
     warnings: [expect.stringContaining("OneDrive")],
   });
   expect(readdirSync(data)).toEqual([]);
+  writeFileSync(join(data, ".arcreel-write-probe"), "stale");
+  expect(preflight(runtime, data).hardFailure).toBeNull();
+  expect(readdirSync(data)).toEqual([".arcreel-write-probe"]);
   for (const field of ["python", "entry"])
     expect(preflight({ ...runtime, [field]: cwd }, data).hardFailure).toContain(
       "Missing",

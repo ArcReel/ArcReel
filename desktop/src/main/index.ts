@@ -600,12 +600,46 @@ function registerIPC() {
       return { ok: false, error: String(error) };
     }
   });
-  handle("detectJianyingDraftDir", async () =>
-    detectJianyingDraftDir(process.platform, app.getPath("home"), env),
-  );
-  handle("installJianyingDraft", (params) =>
-    installJianyingDraft(params, remote ? trustedTargetOrigin() : loopback()),
-  );
+  const approvedDraftRoots = new Set<string>();
+  handle("detectJianyingDraftDir", async () => {
+    const detected = detectJianyingDraftDir(
+      process.platform,
+      app.getPath("home"),
+      env,
+    );
+    if (detected.path) approvedDraftRoots.add(resolve(detected.path));
+    return detected;
+  });
+  handle("installJianyingDraft", async (params) => {
+    if (!isAbsolute(params.draftRootDir)) throw Error("Invalid draft request");
+    const root = resolve(params.draftRootDir);
+    if (!approvedDraftRoots.has(root)) {
+      const detected = detectJianyingDraftDir(
+        process.platform,
+        app.getPath("home"),
+        env,
+      );
+      if (detected.path && resolve(detected.path) === root) {
+        approvedDraftRoots.add(root);
+      } else {
+        const answer = await dialog.showMessageBox(win, {
+          type: "question",
+          buttons: ["允许写入", "取消"],
+          defaultId: 1,
+          cancelId: 1,
+          message: "允许将剪映草稿写入此目录？",
+          detail: root,
+        });
+        if (answer.response !== 0)
+          throw Error("Unapproved draft root directory");
+        approvedDraftRoots.add(root);
+      }
+    }
+    return installJianyingDraft(
+      { ...params, draftRootDir: root },
+      remote ? trustedTargetOrigin() : loopback(),
+    );
+  });
   handle("exportBundle", async () => {
     try {
       const { filePath, canceled } = await dialog.showSaveDialog(win, {
@@ -638,7 +672,9 @@ function registerIPC() {
       defaultPath: opts?.defaultPath,
       properties: ["openDirectory", "createDirectory"],
     });
-    return answer.canceled ? null : (answer.filePaths[0] ?? null);
+    const picked = answer.canceled ? null : (answer.filePaths[0] ?? null);
+    if (picked) approvedDraftRoots.add(resolve(picked));
+    return picked;
   });
   handle("reveal", async (path) => {
     if (!isAbsolute(path) || !(await stat(path).catch(() => null)))

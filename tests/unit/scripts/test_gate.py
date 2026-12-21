@@ -35,6 +35,7 @@ def test_triggers_only_name_known_domains() -> None:
     ("path", "expected"),
     [
         ("desktop/src/main/index.ts", ["desktop"]),
+        ("desktop/src/shared/desktop-bridge.ts", ["frontend", "desktop", "e2e-live"]),
         ("desktop/scripts/build.mjs", ["desktop"]),
         ("desktop/scripts/bundle_runtime.py", ["backend", "e2e-live"]),
         ("lib/foo.py", ["backend", "e2e-live"]),

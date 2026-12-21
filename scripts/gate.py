@@ -125,7 +125,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     "market-core": ("packages/arcreel-market-core/*", ".python-version"),
     "catalog-core": ("packages/arcreel-catalog-core/*", ".python-version"),
     "workflows": (".github/*", ".pre-commit-config.yaml"),
-    "frontend": ("frontend/*",),
+    "frontend": ("frontend/*", "desktop/src/shared/desktop-bridge.ts"),
     "desktop": ("desktop/*",),
     "website": ("website/*", "CONTRIBUTING.md", "README.md", "README.en.md"),
 }

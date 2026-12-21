@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdirSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { isOneDrivePath } from "./paths";
@@ -27,13 +28,25 @@ export function preflight(
     if (!isFile(file))
       return { hardFailure: "Missing runtime file: " + file, warnings };
   }
-  const probe = join(dataDir, ".arcreel-write-probe");
+  const probe = join(
+    dataDir,
+    `.arcreel-write-probe-${process.pid}-${randomBytes(4).toString("hex")}`,
+  );
+  let created = false;
   try {
     mkdirSync(dataDir, { recursive: true });
     writeFileSync(probe, "", { flag: "wx" });
-    unlinkSync(probe);
+    created = true;
   } catch (e) {
     return { hardFailure: "Data directory: " + String(e), warnings };
+  } finally {
+    if (created) {
+      try {
+        unlinkSync(probe);
+      } catch {
+        /* Best-effort cleanup of probe file. */
+      }
+    }
   }
   return { hardFailure: null, warnings };
 }

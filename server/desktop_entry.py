@@ -56,6 +56,21 @@ def bind_loopback_socket(host: str = "127.0.0.1", preferred_port: int = 12410) -
 
 
 _HOST = re.compile(rb"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?|::1", re.IGNORECASE)
+_ALLOWED_ORIGIN = re.compile(
+    rb"(?:https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?|arcreel-app://local)",
+    re.IGNORECASE,
+)
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_ALLOWED_FETCH_SITES = frozenset({b"same-origin", b"none"})
+
+
+async def _deny_guard(scope: Scope, receive: Receive, send: Send, detail: str) -> None:
+    from starlette.responses import JSONResponse
+
+    if scope["type"] == "websocket" and "websocket.http.response" not in scope.get("extensions", {}):
+        await send({"type": "websocket.close", "code": 1008})
+    else:
+        await JSONResponse({"detail": detail}, status_code=403)(scope, receive, send)
 
 
 class LoopbackHostGuardMiddleware:
@@ -64,15 +79,20 @@ class LoopbackHostGuardMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in {"http", "websocket"}:
-            hosts = [value for key, value in scope["headers"] if key.lower() == b"host"]
+            headers = scope["headers"]
+            hosts = [value for key, value in headers if key.lower() == b"host"]
             if len(hosts) != 1 or not _HOST.fullmatch(hosts[0]):
-                from starlette.responses import JSONResponse
-
-                if scope["type"] == "websocket" and "websocket.http.response" not in scope.get("extensions", {}):
-                    await send({"type": "websocket.close", "code": 1008})
-                else:
-                    await JSONResponse({"detail": "Invalid Host header"}, status_code=403)(scope, receive, send)
+                await _deny_guard(scope, receive, send, "Invalid Host header")
                 return
+            mutating = scope["type"] == "websocket" or str(scope.get("method", "GET")).upper() not in _SAFE_METHODS
+            if mutating:
+                fetch_sites = [value.lower() for key, value in headers if key.lower() == b"sec-fetch-site"]
+                origins = [value for key, value in headers if key.lower() == b"origin"]
+                if any(site not in _ALLOWED_FETCH_SITES for site in fetch_sites) or any(
+                    not _ALLOWED_ORIGIN.fullmatch(origin) for origin in origins
+                ):
+                    await _deny_guard(scope, receive, send, "Cross-site request rejected")
+                    return
         await self.app(scope, receive, send)
 
 
