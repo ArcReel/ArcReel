@@ -11,9 +11,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from lib.infra.data_root_layout import DataRootLayout
+
 logger = logging.getLogger(__name__)
 
-CliResolutionSource = Literal["explicit", "path", "none"]
+CliResolutionSource = Literal["explicit", "managed", "path", "none"]
 
 MANAGED_ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "acp", "pi")
 
@@ -157,9 +159,15 @@ def _standard_fallback_bin_dirs(home_dir: Path | None = None) -> list[Path]:
     ]
 
 
-def cli_search_path(search_path: str | None = None, *, include_login_shell: bool = True) -> str:
+def cli_search_path(
+    search_path: str | None = None, *, include_login_shell: bool = True, data_root: Path | None = None
+) -> str:
     base_path = search_path if search_path is not None else os.environ.get("PATH", "")
     paths = [base_path]
+    if data_root is not None or search_path is None:
+        layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
+        if layout.cli_bin_dir.is_dir():
+            paths.insert(0, str(layout.cli_bin_dir))
     if include_login_shell and search_path is None:
         paths.append(get_login_shell_path() or "")
     return os.pathsep.join(dict.fromkeys(part for path in paths for part in path.split(os.pathsep) if part))
@@ -171,9 +179,10 @@ def _find_in_search_path(
     search_path: str | None = None,
     home_dir: Path | None = None,
     include_login_shell: bool = True,
+    data_root: Path | None = None,
 ) -> Path | None:
     is_windows = platform.system() == "Windows"
-    combined_path = cli_search_path(search_path, include_login_shell=include_login_shell)
+    combined_path = cli_search_path(search_path, include_login_shell=include_login_shell, data_root=data_root)
 
     for name in binary_names:
         target = f"{name}.exe" if is_windows and not name.lower().endswith(".exe") else name
@@ -237,7 +246,7 @@ def validate_literal_argv(
     include_login_shell: bool = True,
 ) -> tuple[str, list[str]]:
     """Validate a literal ``argv`` array (executable + literal args, never shell-expanded)."""
-    del data_root, project_cwd
+    del project_cwd
     if not argv:
         raise CliPathInvalidError("ACP command argv must not be empty", message_key="acp_command_required")
     cleaned_args: list[str] = []
@@ -266,6 +275,7 @@ def validate_literal_argv(
         search_path=search_path,
         home_dir=home_dir,
         include_login_shell=include_login_shell,
+        data_root=data_root,
     )
     if found is not None:
         return str(found), literal_args
@@ -287,8 +297,8 @@ def resolve_cli_executable(
     include_login_shell: bool = True,
     env: Mapping[str, str] | None = None,
 ) -> ResolvedCli:
-    """Resolve an agent CLI: explicit path / env override > host PATH + login shell."""
-    del data_root, project_cwd
+    """Resolve an agent CLI: explicit path / env override > managed CLI > host PATH + login shell."""
+    del project_cwd
     spec = get_engine_cli_spec(engine_kind)
     env_map = env if env is not None else os.environ
 
@@ -324,13 +334,15 @@ def resolve_cli_executable(
         search_path=search_path,
         home_dir=home_dir,
         include_login_shell=include_login_shell,
+        data_root=data_root,
     )
     if from_path is not None:
+        layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
         return ResolvedCli(
             engine_kind=engine_kind,
             executable_path=str(from_path),
             real_path=os.path.realpath(from_path),
-            source="path",
+            source="managed" if from_path.parent == layout.cli_bin_dir else "path",
         )
 
     return ResolvedCli(

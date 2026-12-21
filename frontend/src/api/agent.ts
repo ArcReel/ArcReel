@@ -14,6 +14,7 @@ import type {
   QueuedMessageAction,
   SkillInfo,
   CliEngineStatus,
+  CliJob,
   CliStatusListResponse,
   CreateMcpServerRequest,
   DiscoveredMcpServer,
@@ -561,6 +562,18 @@ export const agentApi = {
 
   async listAgentCliStatuses(options: { signal?: AbortSignal } = {}): Promise<CliStatusListResponse> {
     return apiTransport.request("/agent/cli/status", { signal: options.signal });
+  },
+
+  async startAgentCliJob(engine: string, action: CliJob["action"]): Promise<CliJob> {
+    return apiTransport.request(`/agent/cli/${encodeURIComponent(engine)}/jobs/${action}`, { method: "POST" });
+  },
+
+  async getAgentCliJob(engine: string, signal: AbortSignal): Promise<CliJob | null> {
+    return apiTransport.request(`/agent/cli/${encodeURIComponent(engine)}/job`, { signal });
+  },
+
+  async cancelAgentCliJob(engine: string, id: string): Promise<CliJob> {
+    return apiTransport.request(`/agent/cli/${encodeURIComponent(engine)}/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
 
   async setAgentCliPath(engineKind: string, cliPath: string | null): Promise<CliEngineStatus> {

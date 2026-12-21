@@ -194,6 +194,11 @@ class DataRootLayout:
         return self.runtime_dir / "secret-store.key"
 
     @property
+    def cli_bin_dir(self) -> Path:
+        """托管 CLI 的稳定入口，指向已验证的安装版本。"""
+        return self.runtime_dir / "cli-bin"
+
+    @property
     def managed_cli_dir(self) -> Path:
         """ArcReel 托管智能体 CLI 的版本化安装根目录。"""
         return self.runtime_dir / "managed-cli"

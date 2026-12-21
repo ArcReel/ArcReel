@@ -73,9 +73,11 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
   - **Cursor** 将配置写入 `.cursor/mcp.json`。
   - **通用 JSON** 适用于支持 Streamable HTTP 的其他 MCP 客户端。
 
-Docker 运行镜像预置独立 [Pi 发行包](https://github.com/earendil-works/pi/releases)（`/opt/pi`）和 Node.js，仅配置统一供应商 API 密钥即可开箱即用；Claude Code、Codex、Antigravity 与其他本地 ACP 程序直接复用当前运行环境（源码部署为宿主机，Docker 部署为容器内安装或挂载的可执行文件）的 `PATH` 或显式配置路径（本地 ACP 预设支持从官方 ACP Registry 动态发现并本地缓存）。若源码部署需要自行安装 Pi，可使用 `npm install -g @earendil-works/pi-coding-agent`。
+Docker 镜像预装了独立 [Pi 发行包](https://github.com/earendil-works/pi/releases)（`/opt/pi`）和 Node.js。源码部署可用 `npm install -g @earendil-works/pi-coding-agent` 安装 Pi。其他本地 ACP 程序可通过官方 ACP Registry 发现和配置。
 
-ArcReel 依次查找显式配置的路径、对应环境变量和登录 Shell 的 `PATH`。使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
+在 Linux 或 macOS 上，打开「设置 → Agent → Harness」，点击 Claude Code、Codex 或 Antigravity 旁的「安装」或「更新」。ArcReel 在服务器上运行官方安装程序，验证版本后才切换。安装过程中可以取消。Docker 重建时请保留数据卷，其中的 `runtime/cli-bin` 和 `runtime/managed-cli` 分别存放命令入口和安装文件。
+
+ArcReel 依次查找显式配置的路径、对应环境变量、托管目录和系统（含登录 Shell）的 `PATH`。手动指定路径时，请自行更新该文件。要改用托管版本，请先清除路径覆盖。使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
 
 ## 2. OAuth 登录与团队合规指引 {#oauth-and-compliance}
 
@@ -83,11 +85,11 @@ ArcReel 的订阅登录严格委托各 Harness 官方未修改 CLI 流程，不�
 
 ### 2.1 本机浏览器登录 {#oauth-local}
 
-在有桌面浏览器的本机环境中，进入「设置 → Agent」添加订阅登录连接，点击登录即可唤起官方浏览器授权流程；若宿主机已在终端完成登录，ArcReel 可直接探测并复用已有登录态。
+在「设置 → Agent → 我的 Agent」添加订阅账号。若服务器上的 CLI 已登录，ArcReel 会自动检测。否则，点击「获取授权链接」，再点击「打开官方授权页」或复制链接到浏览器。授权后，浏览器能访问 CLI 的本地回调地址时会自动完成登录。
 
 ### 2.2 远端自托管与 Docker 无浏览器登录 {#oauth-remote}
 
-在无桌面环境的 Linux 服务器或 Docker 容器中，点击登录后 ArcReel 会直接在网页端提供设备码或「打开授权页 → 粘贴回调 URL」流程，无需 SSH 到宿主机执行命令。
+如果授权后浏览器提示无法连接 localhost，请复制地址栏中的完整网址，回到 ArcReel 粘贴并点击「完成登录」。Codex 需要完整的回调网址。Claude Code 和 Antigravity 也可以粘贴授权页提供的授权码。若显示设备码，请按提示在授权页输入。
 
 为确保容器重建后登录态不丢失，请在 Compose 配置中挂载各 Harness 对应的状态卷（`claude_data`、`codex_data`、`gemini_data`、`pi_data`）；若某条接入配置了默认卷之外的自定义 `state_dir`，也须将该路径一并挂载持久化（Antigravity 多配置隔离会同时隔离 `--gemini-dir`、`--app-data-dir` 与文件令牌存储），详见[持久化目录](../ops/deployment.md#sqlite-volumes)与[备份与恢复](../ops/deployment.md#backup-and-restore)。冷恢复会话时，若检测到当前登录的订阅账号与创建该会话时不同，对话栏会显示非阻断提示，继续发送将使用当前登录账号并更新会话绑定。
 

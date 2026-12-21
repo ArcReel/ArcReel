@@ -15,9 +15,6 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
-
-import httpx2
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.cli_lifecycle import resolve_cli_executable
@@ -30,7 +27,6 @@ from lib.agent.protocols import validate_state_namespace
 from lib.agent.session_config import claude_reasoning_cli_args
 from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
 from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
@@ -57,6 +53,7 @@ from server.agent_runtime.drivers.base import (
     terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
+from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.process_env import build_claude_cli_env
 
 logger = logging.getLogger(__name__)
@@ -1126,17 +1123,7 @@ class ClaudeCodeDriver:
             return self._to_oauth_response(state)
 
         if callback_url and callback_url.strip():
-            parsed = urlparse(callback_url.strip())
-            if parsed.scheme not in ("http", "https") or parsed.hostname not in ("localhost", "127.0.0.1"):
-                raise ValueError("callback_url must target localhost / 127.0.0.1")
-            port = parsed.port
-            if port is None:
-                raise ValueError("callback_url must include the local callback port")
-            local_url = f"http://127.0.0.1:{port}{parsed.path}"
-            if parsed.query:
-                local_url = f"{local_url}?{parsed.query}"
-            async with httpx2.AsyncClient(timeout=10.0, follow_redirects=False, verify=default_ssl_context()) as client:
-                await client.get(local_url)
+            await forward_callback(state.authorize_url, callback_url)
         elif code and code.strip():
             proc = state.process
             if proc is not None and proc.stdin is not None and not proc.stdin.is_closing():

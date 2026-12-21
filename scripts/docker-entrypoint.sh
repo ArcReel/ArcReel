@@ -4,6 +4,12 @@ set -eu
 ARCREEL_USER="arcreel"
 ARCREEL_HOME="/home/arcreel"
 
+DATA_ROOT="${ARCREEL_DATA_DIR:-${AI_ANIME_PROJECTS:-/app/projects}}"
+case "$DATA_ROOT" in
+    /*) ;;
+    *) DATA_ROOT="/app/$DATA_ROOT" ;;
+esac
+
 # Isolate root-phase command lookup (including `id` and `gosu`) from arcreel-writable PATH entries.
 ORIG_PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -88,9 +94,9 @@ if [ "$(id -u)" -eq 0 ]; then
 
     GOSU_BIN="$(command -v gosu)"
     export HOME="$ARCREEL_HOME"
-    export PATH="$ORIG_PATH"
+    export PATH="$ORIG_PATH:$DATA_ROOT/runtime/cli-bin"
     exec "$GOSU_BIN" "$ARCREEL_USER" "$@"
 fi
 
-export PATH="$ORIG_PATH"
+export PATH="$ORIG_PATH:$DATA_ROOT/runtime/cli-bin"
 exec "$@"
