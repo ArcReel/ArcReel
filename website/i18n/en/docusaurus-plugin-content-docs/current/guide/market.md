@@ -10,7 +10,7 @@ Browse creative skills and endpoints from one or more market sources, install th
 
 ## 1. What Are the Market and Market Sources {#what-is-market}
 
-- **Market**: the "Providers & Models → Market" section of global settings, with three tabs: "Browse", "My shares", and "Settings". Browsing and installing run only on your local ArcReel and the market source repositories. They do not depend on any central service, and no account is required. Install counts and ratings come from an official service you can turn off; see [Install Counts, Ratings, and the Official Service](#official-service).
+- **Market**: the "Skill Market" section of global settings, with three tabs: "Browse", "My submissions", and "Settings". Browsing and installing run only on your local ArcReel and the market source repositories. They do not depend on any central service, and no account is required. Install counts and ratings come from an official service you can turn off; see [Install Counts, Ratings, and the Official Service](#official-service).
 - **Market source**: a GitHub repository (or an equivalent `https://` direct link) whose root index file `arcreel-market.json` lists its market entries. The ArcReel backend fetches the index, endpoint definitions, and skill files on your behalf and only accesses raw file URLs.
 - **Official market source**: [`ArcReel/arcreel-market`](https://github.com/ArcReel/arcreel-market) ships preconfigured. It can be disabled, renamed, and reordered, but not deleted. Every other source you add yourself is a third-party market source.
 - **Market entry**: an installable item in an index, which can be a creative skill, a declarative endpoint, or a ComfyUI endpoint. An entry is uniquely identified by its slug within its market source. The same slug in different market sources does not mean the same definition; such entries are displayed side by side.
@@ -19,7 +19,7 @@ The market is a user feature: the embedded Agent does not browse or install mark
 
 ## 2. Manage Market Sources {#manage-sources}
 
-Open the "Settings" tab in the "Market" section; the "Market sources" list is where you manage sources. The list order is the display order of the entry grid. Each row shows the status, display name (the official source carries an "Official" badge), address, and last successful refresh time.
+Open the "Settings" tab in the "Skill Market" section; the "Market sources" list is where you manage sources. Each row shows the status, display name (the official source carries an "Official" badge), address, and last successful refresh time.
 
 ### 2.1 Add a Market Source {#add-source}
 
@@ -51,23 +51,23 @@ Endpoints determine where your API key goes. Skills can include scripts the agen
 - **Delete**: choose "Delete" from the "More actions" menu; it runs after confirmation. The official market source cannot be deleted; disable it instead if needed.
 - **Homepage**: when the index provides a homepage, the "More actions" menu shows "Open homepage".
 
-When you open the "Market" section, enabled market sources last refreshed more than 1 hour ago are refreshed automatically in the background, while the page shows cached content first. If a refresh fails, the last successful snapshot is kept, and a banner above the grid lists each affected source's status, error, and snapshot time. Market source statuses are "OK", "Not refreshed yet", "Unreachable", "Invalid index", and "Requires a newer ArcReel".
+When you open the "Skill Market" section, enabled market sources last refreshed more than 1 hour ago are refreshed automatically in the background, while the page shows cached content first. If a refresh fails, the last successful snapshot is kept, and a banner above the grid lists each affected source's status, error, and snapshot time. Market source statuses are "OK", "Not refreshed yet", "Unreachable", "Invalid index", and "Requires a newer ArcReel".
 
 ### 2.3 GitHub Access Proxy {#github-proxy-prefix}
 
-If your deployment cannot reach `raw.githubusercontent.com` directly, find "GitHub access proxy" on the "Settings" tab in the "Providers & Models → Market" section of global settings and enter a proxy prefix. When set, ArcReel prepends the prefix to every `raw.githubusercontent.com` address, covering index, definition, skill file, and icon fetches as well as the model catalog's official sync. Leave it empty to connect directly.
+If your deployment cannot reach `raw.githubusercontent.com` directly, find "GitHub access proxy" on the "Settings" tab in the "Skill Market" section of global settings and enter a proxy prefix. When set, ArcReel prepends the prefix to every `raw.githubusercontent.com` address, covering index, definition, skill file, and icon fetches as well as the model catalog's official sync. Leave it empty to connect directly.
 
 This is a single global setting, empty by default, and ArcReel does not preconfigure any proxy address. Once set, failed requests do not fall back to a direct connection. The proxy can see the requests passing through it, so only use a proxy you trust.
 
 ## 3. Browse and Install {#browse-and-install}
 
-You can also enter the "Market" section by clicking "Get from market" in the "Endpoints" section.
+Under **Providers & Models → Custom endpoints**, select **Add a community endpoint** to browse endpoints directly.
 
 ### 3.1 Browse Entries {#browse-entries}
 
-In Browse, find entries by name, author, description, or market source, or filter to installed entries.
+**Browse** opens on **Creative skills**. Switch to **Endpoints** to filter by image or video. Search by name, slug, author, or description. Select the hint to see matches in the other category. With the official service on, entries default to **Most popular** by install count. Choose **Highest rated** to see entries with at least three ratings first, or **Name** for alphabetical order. With the service off, entries appear alphabetically.
 
-Select **Creative skills** and choose **Global** or a project under **Install skills in**. Cards show the installation status for that destination. Select **View skill** and review `SKILL.md` and the file manifest. Skills with a `scripts/` directory show a warning. Check the source and contents before installing. Only project skills travel with a project backup.
+Cards show whether a skill is installed globally or in a project. Open the skill and select files to review `SKILL.md`, references, and scripts. Once you trust the source, choose **Global** or a project under **Install skills in** in the dialog. Only project skills travel with project backups.
 
 Check that the skill is enabled in the corresponding [skill list](./agent-engines.md#skill-scope). To try multiple cuts in a dialogue scene, install the skill in the current project and ask the Agent to apply it to a prompt preview only. The model must still support the required references and duration.
 
@@ -157,19 +157,19 @@ The official service is an overlay run by the ArcReel team that records install 
 ### 6.1 Install Counts and Ratings {#installs-and-ratings}
 
 - Cards of entries from the official market source show install counts and ratings next to the market source: the download icon marks the install count (a rounded display value from the official service), and the star marks the average rating and the number of ratings. Until there are enough ratings, only the number of ratings appears. Entries from third-party market sources show no numbers and are never sent to the official service.
-- In the header of the install confirmation dialog, you can rate an entry from 1 to 5 stars and change the rating anytime. Only installed entries can be rated. If the official service has no record of this ArcReel installing the entry (for example, because the official service was off at install time), you are told the entry cannot be rated.
+- In the install confirmation dialog, you can rate an entry from 1 to 5 stars and change the rating anytime. Only installed entries can be rated. If the official service has no record of this ArcReel installing the entry (for example, because the official service was off at install time), you are told the entry cannot be rated. You can rate a skill installed globally or in any project from global settings. Reopening the dialog shows the last rating submitted by this instance.
 
 ### 6.2 What Is Reported {#what-is-reported}
 
-When you install an endpoint for the first time or install or update a skill from the official market source, the local server reports it to the official service once: the market source, entry type, slug, entry version, and app version, with the instance ID in a request header. Endpoint updates, uninstalls, and installs from third-party market sources are never reported. A failed report does not affect the installation and is not retried.
+On the first installation of an official skill or endpoint, the local server reports the source, entry type, slug, entry version, and app version. The request header includes the instance ID. Updates, additional project installations, uninstalls, and third-party installations do not trigger reports. Failed reports do not affect installation and are never retried.
 
 The instance ID is a randomly generated UUID, created the first time it is needed and stored locally. It is not tied to your machine or any account, and the official service stores only its hash.
 
-The first time you open the "Market" section with the official service on, a notice at the top explains what is reported. Click "Got it", or click "Turn off official service" right away.
+The first time you open the "Skill Market" section with the official service on, a notice at the top explains what is reported. Click "Got it", or click "Turn off official service" right away.
 
 ### 6.3 Turn Off the Official Service and Reset the Instance ID {#turn-off-official-service}
 
-On the "Settings" tab of the "Market" section, the "Official service" block provides:
+On the "Settings" tab of the "Skill Market" section, the "Official service" block provides:
 
 - **Use the official service**: when turned off, the market page no longer shows install counts, ratings, or the notice, and the local server sends nothing to the official service.
 - **Reset instance ID**: deletes the current instance ID; a new one is created the next time the official service is contacted. The official service then treats this ArcReel as a new instance, and earlier install reports and ratings are no longer linked to it. Entries installed before the reset must be reinstalled before you can rate them again.
@@ -178,9 +178,9 @@ For self-hosted deployments, set the environment variable `ARCREEL_OFFICIAL_SERV
 
 ### 6.4 Share to the Official Market {#share-to-official-market}
 
-Open a skill you created in global or project settings, save it and select **Share to Market**. Local checks cover files, frontmatter, icons and suspected credentials. Inspect each file and remove private materials, credentials and internal URLs. Automated checks may miss them.
+Open a skill you created in global or project settings, save it and select **Share to Market**. Local checks cover files, frontmatter, icons and suspected credentials. Inspect each file and remove private materials, credentials and internal URLs. Automated checks may miss them. Confirm the display name, short description, and author credit. Optionally enter a GitHub username for a PR mention. The submission package uses `1.0.0` if the version is missing. Your local skill stays unchanged.
 
-Select **Export submission ZIP** to download a package containing `skills/<slug>/`. Follow the [contribution instructions](#contribute-and-host) to submit it yourself. If the official service is on and accepts skills, you can also select **Submit official market PR** and open the public PR link in the dialog. Exporting a ZIP does not submit the skill.
+Select **Download submission ZIP** to download a package containing `skills/<slug>/`. Follow the [contribution instructions](#contribute-and-host) to submit it yourself. If the official service is on and accepts skills, you can also select **Submit official market PR** and open the public PR link in the dialog. Exporting a ZIP does not submit the skill.
 
 When the official service is on, your own declarative and ComfyUI endpoints under "Endpoints" have a "Share to official market" button in the header. Save any unsaved changes first: the saved definition of the endpoint is what gets submitted.
 
@@ -191,7 +191,7 @@ When the official service is on, your own declarative and ComfyUI endpoints unde
 
 Endpoint definitions contain no credentials; the `auth` section holds only placeholders. The submitted content appears publicly in the PR. Anything that looks like a secret written in directly blocks the submission: literal credentials in the `auth` section, literal values named `api_key`, `token`, `secret`, `Authorization`, `Cookie`, and similar at any depth of a ComfyUI workflow, or in the request headers, body, or URL query parameters of a declarative endpoint, and request header values that look like keys. Clear them before sharing. Submitting the same slug again while the PR is open pushes your changes to the same PR; submitting after the PR is merged or closed opens a new PR for review.
 
-The endpoint header and the "My shares" tab in the "Market" section show the status of each endpoint's latest submission (In review / Accepted / Rejected) with a PR link, refreshed once when you open the page. When the official service is unreachable, the last known status is shown.
+**Skill Market → My submissions** shows the status and PR links for skills and endpoints. Endpoint details show the latest submission. Deleting a local endpoint preserves its submission record. Opening the page refreshes the status. If the official service is unreachable, the last known status remains visible.
 
 ## 7. Contribute and Host Your Own Market Source {#contribute-and-host}
 
@@ -200,4 +200,4 @@ The official market source repository documentation is authoritative for the con
 - [Official market source README](https://github.com/ArcReel/arcreel-market/blob/main/README.en.md): browsing entries and hosting your own market source;
 - [Official market source CONTRIBUTING](https://github.com/ArcReel/arcreel-market/blob/main/CONTRIBUTING.md): contribution workflow and content guidelines.
 
-"Read the contribution guide" on the "My shares" tab of the "Market" section, and "Contribute to market" next to "Export" in endpoint details, also point to the CONTRIBUTING document above.
+"Read the contribution guide" on the "My submissions" tab of the "Skill Market" section, and "Contribute to market" next to "Export" in endpoint details, also point to the CONTRIBUTING document above.

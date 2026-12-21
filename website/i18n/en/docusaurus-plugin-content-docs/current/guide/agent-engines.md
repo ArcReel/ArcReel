@@ -147,7 +147,11 @@ Select **New skill**, fill in `name` and `description` at the top of `SKILL.md`,
 
 ### Install and update skills {#skill-installation}
 
-Select **Import skills** to search skills.sh, enter a GitHub repository such as `owner/repo@v1` or a subdirectory URL, or upload a ZIP. Review the instructions and file list before selecting skills. Packages with a `scripts/` directory may run code. Only install trusted content. An unavailable audit gives no assurance of safety. Open an installed external skill to export a ZIP or check for updates to a GitHub skill. You can also [install from the market](./market.md#browse-entries) or [share your own skill](./market.md#share-to-official-market).
+In **Import skills**, search skills.sh or enter a GitHub repository such as `owner/repo@v1` or a subdirectory URL. You can also choose or drop a `.zip` or `.skill` file. Select a file to read instructions, references, or scripts. Binary and large files show only their size and SHA-256. Skills with a `scripts/` directory can run code. Install only trusted skills. You can check GitHub skills for updates.
+
+Open any skill and select **Copy as new skill**. Enter a new ID and an optional display name. The copy keeps the supporting files and credits the original. It appears in the current project or global skills list. To reuse a project skill across projects, select **Copy to global skills**. Confirm before backing up and replacing a skill with the same name.
+
+Select **Export ZIP** on any skill except a built-in one. If the check finds possible credentials, remove them from the indicated file and try again. Review every file before sharing because automatic checks can miss secrets. You can also [install from the market](./market.md#browse-entries) or [share your own skill](./market.md#share-to-official-market).
 
 To use an adaptation technique for just one series, install it as a project skill with its own name. Type `/` in chat to check the name and scope, then give a specific instruction such as "Use the suspense adaptation skill to rewrite the opening. Edit the script only." A project skill with the same name replaces the other version while enabled. Check which version is active after disabling it.
 
