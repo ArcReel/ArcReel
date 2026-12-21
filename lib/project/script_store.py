@@ -17,6 +17,7 @@ from lib.config.model_setting_keys import PROJECT_MODEL_SETTING_KEYS
 from lib.episode.episode_paths import episode_script_filename, episode_source_path
 from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin, episode_entry, episode_source_origin
 from lib.episode.source_text import normalize_source_text
+from lib.infra.content_digest import canonical_json_digest
 from lib.infra.data_root_layout import PROJECT_NAME_PATTERN, is_project_dir
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json, load_json, load_json_or_none
 from lib.infra.project_write_journal import active_journal
@@ -417,7 +418,12 @@ class ProjectScriptStore(ProjectStore):
             if not path.parent.is_symlink() and not path.is_symlink() and path.is_file():
                 project = self._read_project_raw_unlocked(project_name)
                 if episode_source_origin(episode_entry(project, episode) or {}) is SourceOrigin.OWN:
-                    link_source(script, normalize_source_text(path.read_text(encoding="utf-8")), before_script)
+                    text = normalize_source_text(path.read_text(encoding="utf-8"))
+                    digest = metadata["revision_source_digest"] = canonical_json_digest(text)
+                    restored = change.restored_source_digests if change else {}
+                    link_source(
+                        script, text, before_script, stale_ids={i for i, old in restored.items() if old != digest}
+                    )
         record_script_change(scripts_dir.parent, before_script, script, change)
         self._persist_script_json(output_path, script)
 

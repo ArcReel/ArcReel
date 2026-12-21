@@ -34,10 +34,19 @@ def locate_excerpt(text: str, excerpt: str, cursor: int = 0) -> tuple[int, int] 
         if pos < 0 or pos != compact.rfind(part, end):
             return None
         end = pos + len(part)
-    return indices[start], indices[end - 1] + 1
+    stop = indices[end - 1] + 1
+    while stop < len(text) and text[stop] in "。！？；…”’）」』】.!?;\"')]}":
+        stop += 1
+    return indices[start], stop
 
 
-def link_source(script: dict, text: str, before: dict | None = None) -> None:
+def link_source(
+    script: dict,
+    text: str,
+    before: dict | None = None,
+    *,
+    stale_ids: set[str] | None = None,
+) -> None:
     """选区和写稿游标优先。旧稿按镜头顺序定位，找不到时只接受全文唯一匹配。"""
     items, key, kind = resolve_items(script)
     field = "novel_text" if kind == "segments" else "source_text"
@@ -50,8 +59,15 @@ def link_source(script: dict, text: str, before: dict | None = None) -> None:
         excerpt = row.get(field)
         excerpt = excerpt.strip() if isinstance(excerpt, str) else ""
         span = row.get("source_anchor")
-        # 原文编辑后摘录可能已不同。普通改稿和恢复旧版都沿用当前镜号的原文位置。
-        if old.get("source_anchor") and "source_anchor" not in row:
+        # 原文编辑只移动当前稿的选区。跨原文版本恢复时，同一摘录沿用已移动的选区
+        # （含改写和已删除标记），恢复已删镜头或不同摘录则重新定位。
+        if stale_ids and row.get(key) in stale_ids:
+            if old.get(field) == row.get(field) and old.get("source_anchor"):
+                span = row["source_anchor"] = old["source_anchor"]
+            elif span and span["end"]:
+                row.pop("source_anchor")
+                span = None
+        elif old.get("source_anchor") and "source_anchor" not in row:
             span = row["source_anchor"] = old["source_anchor"]
         elif (
             span

@@ -64,6 +64,7 @@ class ScriptChange:
     anchors: set[str | None] = field(default_factory=set)
     moved_ids: set[str] = field(default_factory=set)
     restored_from: int | None = None
+    restored_source_digests: dict[str, str | None] = field(default_factory=dict)
     generation_id: str | None = None
     writing_base: int | None = None
 
@@ -161,6 +162,9 @@ def apply_history(
         candidate.update(target.content)
         after = shot_map(candidate)
         change.restored_from = number
+        change.restored_source_digests = dict.fromkeys(
+            after, candidate.get("metadata", {}).get("revision_source_digest")
+        )
         change.changed_ids.extend(i for i in before | after if before.get(i) != after.get(i))
         if list(before) != list(after):
             for entry in entries:
@@ -196,6 +200,10 @@ def apply_history(
             else:
                 candidate["metadata"].pop("writing")
         touched = {str(i) for i in row.changed_ids}
+        # 同一生成组可跨多个快照，逆序撤销时以每镜最终恢复的那一版为准。
+        change.restored_source_digests.update(
+            dict.fromkeys(touched, prior.get("metadata", {}).get("revision_source_digest"))
+        )
         inverse = ScriptChange(changed_ids=list(touched))
         after = shot_map(dict(row.content))
         reposition = set(row.moved_ids) | (previous.keys() - after.keys())

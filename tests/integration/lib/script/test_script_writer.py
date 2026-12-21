@@ -19,19 +19,19 @@ def _shot(text):
     return json.dumps({"novel_text": text, "characters_in_segment": [], "image_prompt": "远景", "video_prompt": "推近"})
 
 
-def _book(tmp_path):
+def _book(tmp_path, mode="narration"):
     pm = ProjectManager(tmp_path)
-    pm.create_project("book", content_mode="narration")
-    pm.create_project_metadata("book", "Book", "", "narration")
+    pm.create_project("book", content_mode=mode)
+    pm.create_project_metadata("book", "Book", "", mode)
 
     def read():
         return pm.load_script("book", "episode_1.json")
 
-    def edit(*, conflict=False, **op):
+    def edit(*, conflict=False, generation_id=None, **op):
         command = ScriptBatchEditCommand.model_validate(
             {"episode": 1, "expected_revision": script_revision(read()), "operations": [op]}
         )
-        result = ScriptBatchEditor(pm).execute("book", command)
+        result = ScriptBatchEditor(pm).execute("book", command, generation_id=generation_id)
         if conflict:
             assert not result.success
             assert result.problems[0].code == "revision_conflict"
@@ -247,6 +247,77 @@ async def test_edited_anchor_does_not_cover_another_identical_passage(tmp_path):
     writer = ScriptWriter(pm, "book", source, "next", None)
     await writer.feed(_shot("甲丙。") + _shot("甲乙。"))
     assert read()["segments"][-1]["source_anchor"] == {"start": 4, "end": 7}
+
+
+@pytest.mark.parametrize("action", ["undo", "undo_generation", "restore"])
+@pytest.mark.parametrize("mode", ["drama", "narration"])
+def test_history_reanchors_after_source_prepend(tmp_path, action, mode):
+    pm, read, edit = _book(tmp_path, mode)
+    create_episode(pm, "book", source_text="门开。风吹。雨停。")
+    source = read_episode_source(pm, "book", 1)
+    if mode == "drama":
+        kind, key = "scenes", "scene_id"
+        shot = {"source_text": "风吹。", "characters_in_scene": []}
+    else:
+        kind, key = "segments", "segment_id"
+        shot = json.loads(_shot("风吹。"))
+    pm.save_script("book", {"episode": 1, "title": "风", kind: []}, "episode_1.json")
+    edit(op="append", items=[shot])
+    before = read()
+    row = before[kind][0]
+    assert row["source_anchor"] == {"start": 3, "end": 6}
+    edit(op="update", id=row[key], fields={"note": "temporary"}, generation_id="draft")
+    target = script_revision(before if action == "restore" else read())
+    source = set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="天黑。" + source.text))
+    assert read()[kind][0]["source_anchor"] == {"start": 6, "end": 9}
+    edit(op=action, revision=target)
+    restored = read()[kind][0]
+    assert not restored.get("note")
+    span = restored["source_anchor"]
+    assert span == {"start": 6, "end": 9}
+    assert source.text[span["start"] : span["end"]] == "风吹。"
+
+
+def test_undo_relocates_removed_shot_without_a_live_selection(tmp_path):
+    pm, read, edit = _book(tmp_path, "drama")
+    create_episode(pm, "book", source_text="门开。风吹。雨停。")
+    source = read_episode_source(pm, "book", 1)
+    pm.save_script("book", {"episode": 1, "title": "风", "scenes": []}, "episode_1.json")
+    edit(op="append", items=[{"source_text": "风吹。", "characters_in_scene": []}])
+    edit(op="remove", id=read()["scenes"][0]["scene_id"])
+    set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="天黑。" + source.text))
+    edit(op="undo", revision=script_revision(read()))
+    assert read()["scenes"][0]["source_anchor"] == {"start": 6, "end": 9}
+
+
+def test_adapted_patch_keeps_explicit_selection_and_undo(tmp_path):
+    pm, read, edit = _book(tmp_path, "drama")
+    create_episode(pm, "book", source_text="门开。风吹。雨停。")
+    pm.save_script("book", {"episode": 1, "title": "风", "scenes": []}, "episode_1.json")
+    selection = {"start": 3, "end": 6}
+    edit(op="append", items=[{"source_text": "一阵凉意", "characters_in_scene": [], "source_anchor": selection}])
+    scene = read()["scenes"][0]
+    assert scene["source_anchor"] == selection
+    edit(op="update", id=scene["scene_id"], fields={"source_anchor": {"start": 0, "end": 9}})
+    assert read()["scenes"][0]["source_anchor"] == {"start": 0, "end": 9}
+    edit(op="undo", revision=script_revision(read()))
+    assert read()["scenes"][0]["source_anchor"] == selection
+
+
+@pytest.mark.parametrize("ending", ["。", "！？；…”’）", ".!?;\"')"])
+def test_adapted_patch_covers_sentence_endings(tmp_path, ending):
+    pm, read, edit = _book(tmp_path, "drama")
+    first = "清晨，天亮了" + ending
+    text = first + "远处，大门打开了。"
+    create_episode(pm, "book", source_text=text)
+    pm.save_script("book", {"episode": 1, "title": "晨", "scenes": []}, "episode_1.json")
+    shot = {"characters_in_scene": [], "image_prompt": "清晨", "video_prompt": "拉远"}
+    edit(op="append", items=[{**shot, "source_text": excerpt} for excerpt in ("清晨天亮了", "远处大门打开了")])
+    assert [row["source_anchor"] for row in read()["scenes"]] == [
+        {"start": 0, "end": len(first)},
+        {"start": len(first), "end": len(text)},
+    ]
+    assert not ScriptWriter(pm, "book", read_episode_source(pm, "book", 1), "resume", None).gaps
 
 
 async def test_adapted_drama_covers_contiguous_source_without_copying_it(tmp_path):
