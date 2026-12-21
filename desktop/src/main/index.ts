@@ -600,45 +600,61 @@ function registerIPC() {
       return { ok: false, error: String(error) };
     }
   });
-  const approvedDraftRoots = new Set<string>();
+  const approvedDraftRoots = new Map<string, Set<string>>();
+  const draftApprovals = (key = remote?.id ?? "local") => {
+    let roots = approvedDraftRoots.get(key);
+    if (!roots) approvedDraftRoots.set(key, (roots = new Set<string>()));
+    return roots;
+  };
+  const currentOrigin = () => (remote ? trustedTargetOrigin() : loopback());
   handle("detectJianyingDraftDir", async () => {
     const detected = detectJianyingDraftDir(
       process.platform,
       app.getPath("home"),
       env,
     );
-    if (detected.path) approvedDraftRoots.add(resolve(detected.path));
+    if (detected.path) draftApprovals().add(resolve(detected.path));
     return detected;
   });
   handle("installJianyingDraft", async (params) => {
     if (!isAbsolute(params.draftRootDir)) throw Error("Invalid draft request");
+    const targetKey = remote?.id ?? "local";
+    const origin = currentOrigin();
     const root = resolve(params.draftRootDir);
-    if (!approvedDraftRoots.has(root)) {
+    const approvals = draftApprovals(targetKey);
+    if (!approvals.has(root)) {
       const detected = detectJianyingDraftDir(
         process.platform,
         app.getPath("home"),
         env,
       );
       if (detected.path && resolve(detected.path) === root) {
-        approvedDraftRoots.add(root);
+        approvals.add(root);
       } else {
         const answer = await dialog.showMessageBox(win, {
           type: "question",
-          buttons: ["允许写入", "取消"],
-          defaultId: 1,
-          cancelId: 1,
-          message: "允许将剪映草稿写入此目录？",
+          buttons: [
+            zh() ? "取消" : "Cancel",
+            zh() ? "允许写入" : "Allow write",
+          ],
+          defaultId: 0,
+          cancelId: 0,
+          message: zh()
+            ? "允许将剪映草稿写入此目录？"
+            : "Allow writing JianYing draft to this folder?",
           detail: root,
         });
-        if (answer.response !== 0)
+        if (answer.response !== 1)
           throw Error("Unapproved draft root directory");
-        approvedDraftRoots.add(root);
+        if (
+          (remote?.id ?? "local") !== targetKey ||
+          currentOrigin() !== origin
+        )
+          throw Error("Workspace changed");
+        approvals.add(root);
       }
     }
-    return installJianyingDraft(
-      { ...params, draftRootDir: root },
-      remote ? trustedTargetOrigin() : loopback(),
-    );
+    return installJianyingDraft({ ...params, draftRootDir: root }, origin);
   });
   handle("exportBundle", async () => {
     try {
@@ -673,7 +689,7 @@ function registerIPC() {
       properties: ["openDirectory", "createDirectory"],
     });
     const picked = answer.canceled ? null : (answer.filePaths[0] ?? null);
-    if (picked) approvedDraftRoots.add(resolve(picked));
+    if (picked) draftApprovals().add(resolve(picked));
     return picked;
   });
   handle("reveal", async (path) => {
