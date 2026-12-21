@@ -137,6 +137,10 @@ def _frontmatter(slug: str, content: bytes) -> dict[str, Any]:
         raise invalid
     if parse_semver(projection["version"]) is None:
         raise invalid
+    projection["user_invocable"] = header.get("user-invocable", True)
+    title = header.get("metadata", {}).get("title") or header.get("title")
+    if isinstance(title, str) and title.strip():
+        projection["title"] = title.strip()
     return projection
 
 
@@ -180,6 +184,11 @@ def build_skill_entry(slug: str, files: Mapping[str, bytes]) -> dict[str, Any]:
 
 def verify_skill_entry(entry: SkillIndexEntry, files: Mapping[str, bytes]) -> None:
     expected = _skill_document(entry.slug, files)
+    # Older indexes only contain the slug and manifest.
+    if entry.user_invocable is None:
+        expected.pop("user_invocable")
+    if entry.title is None:
+        expected.pop("title", None)
     parsed = parse_index({"schema_version": INDEX_SCHEMA_VERSION, "name": "market", "entries": [expected]})
     if parsed.entries[0] != entry:
         raise _error(entry.path, MarketIssueCode.SKILL_MANIFEST)

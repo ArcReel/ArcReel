@@ -88,7 +88,8 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         preview = client.get(ENTRY + "/skill").json()
         assert preview["content"] == TEXT
         assert preview["has_scripts"]
-        assert len(preview["files"]) == 2
+        assert preview["files"][1]["content"] == SCRIPT.decode()
+        assert not preview["installed_anywhere"]
         assert status() is None
         report = remote.post(OFFICIAL + "installs").respond(204)
         body = {"digest": preview["digest"], "project": "demo"}
@@ -104,9 +105,31 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         assert status() == {"installed_version": "1.0.0", "state": "current", "modified": False}
         assert client.get(ENTRY).json()["entry"]["installation"] is None
         rating = remote.put(OFFICIAL + "ratings").respond(204)
-        assert client.put(ENTRY + "/rating", json={"stars": 4}).status_code == 409
-        assert client.put(ENTRY + "/rating", json={"stars": 4, "project": "demo"}).is_success
+        detail = client.get(ENTRY).json()["entry"]
+        assert detail["installed_project"]
+        assert detail["installed_anywhere"]
+        assert not detail["installed_global"]
+        assert detail["user_invocable"]
+        assert detail["has_scripts"]
+        assert client.put(ENTRY + "/rating", json={"stars": 5}).is_success
         assert request_json(only_request(rating))["type"] == "skill"
+        assert client.put(ENTRY + "/rating", json={"stars": 4, "project": "demo"}).is_success
+        remote.post(OFFICIAL + "aggregates").respond(
+            json={
+                "items": [
+                    {
+                        "source": "url:" + SOURCE + "arcreel-market.json",
+                        "type": "skill",
+                        "slug": "dialogue",
+                        "installs": 10,
+                        "rating_count": 1,
+                        "rating_average": None,
+                    }
+                ]
+            }
+        )
+        [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
+        assert stats["my_rating"] == 4
         project = pm.get_project_path("demo")
         root = project / ".arcreel/skills"
         record = json.loads((root / "skills-lock.json").read_bytes())["skills"]["dialogue"]
@@ -138,10 +161,14 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         assert local.read_text() == updated
         assert any(file.read_text() == TEXT + " edited" for file in (project / ".arcreel/trash").rglob("SKILL.md"))
         assert status() == {"state": "current", "modified": False, "installed_version": "1.1.0"}
-        assert report.call_count == 2
+        assert report.call_count == 1
+        pm.create_project("second")
+        pm.create_project_metadata("second", "Second", "", "narration")
+        assert client.post(ENTRY + "/skill", json={**body, "project": "second"}).is_success
+        assert report.call_count == 1
         call(lambda: gateway.update(enabled=False, notice_seen=True))
         assert client.post(ENTRY + "/skill", json={"digest": body["digest"]}).is_success
-        assert report.call_count == 2
+        assert report.call_count == 1
         assert client.patch("/market/sources/1", json={"is_enabled": False}).is_success
         managed = client.get("/agent/skills").json()["skills"]
         assert next(s for s in managed if s["name"] == "dialogue")["market_state"] == "unavailable"

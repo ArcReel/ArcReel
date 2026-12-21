@@ -65,6 +65,8 @@ class SkillFile:
 class SkillIndexEntry(MarketIndexEntry):
     files: tuple[SkillFile, ...]
     has_scripts: bool
+    user_invocable: bool | None = None
+    title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -179,6 +181,8 @@ def _project_entry(entry: dict[str, Any]) -> MarketIndexEntry:
             min_app_version=entry.get("min_app_version"),
             files=files,
             has_scripts=entry["has_scripts"],
+            user_invocable=entry.get("user_invocable"),
+            title=entry.get("title"),
         )
     return MarketIndexEntry(
         type=entry["type"],

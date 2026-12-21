@@ -5,9 +5,11 @@ import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+import portalocker
+
 from arcreel_market_core.market.address import source_identity
 from arcreel_market_core.market.index import SkillIndexEntry
-from lib.agent.skill_files import Skill, checked_path, read_folder, read_lock, valid_name
+from lib.agent.skill_files import Skill, checked_path, project_skills_dir, read_folder, read_lock, valid_name
 from lib.agent.skill_manager import SkillManager
 
 from .entries import SourcedEntry
@@ -27,6 +29,40 @@ def skill_entries(entries: Iterable[SourcedEntry]) -> dict[tuple[str, str], Skil
         for item in entries
         if item.source.is_enabled and isinstance(item.entry, SkillIndexEntry)
     }
+
+
+def installed_scopes(manager: SkillManager) -> dict[tuple[str, str], set[str]]:
+    """Read each lock once. Only the current destination needs a full content hash."""
+    scopes: dict[tuple[str, str], set[str]] = {}
+    roots = {manager.global_root: "global"}
+    if manager.project:
+        roots[manager.root] = "project"
+    for project in manager.pm.list_projects():
+        try:
+            path = checked_path(manager.pm.projects_dir, project)
+            roots[project_skills_dir(path)] = "project"
+        except ValueError:
+            continue
+    for root, scope in roots.items():
+        try:
+            for name, record in read_lock(root)["skills"].items():
+                if record.get("sourceType") != "market" or name != record.get("slug") or not valid_name(name):
+                    continue
+                if checked_path(root, name, "SKILL.md").is_file():
+                    identity = source_identity(record.get("source", "")), name
+                    scopes.setdefault(identity, set()).add(scope)
+        except ValueError, OSError:
+            continue
+    return scopes
+
+
+def install_skill(manager: SkillManager, skill: Skill, confirm_overwrite: bool) -> bool:
+    runtime = manager.pm.layout.runtime_dir
+    runtime.mkdir(parents=True, exist_ok=True)
+    with portalocker.Lock(runtime / "market-skill-install.lock", mode="a", timeout=10):
+        first = (source_identity(skill.entry.get("source", "")), skill.name) not in installed_scopes(manager)
+        manager.change("install", skill.scope, [skill.name], packages=[skill], confirm_overwrite=confirm_overwrite)
+        return first
 
 
 def skill_installations(

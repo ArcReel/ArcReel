@@ -38,6 +38,7 @@ def test_mixed_index_and_legacy_endpoint(market):
     endpoint, skill = index["entries"]
     assert skill["type"] == "skill"
     assert skill["has_scripts"]
+    assert skill["user_invocable"] is True
     assert (skill["name"], skill["description"], skill["author"], skill["version"]) == (
         "dialogue",
         "Dialogue",
@@ -48,6 +49,9 @@ def test_mixed_index_and_legacy_endpoint(market):
         {"path": name, "sha256": hashlib.sha256((market / "skills/dialogue" / name).read_bytes()).hexdigest()}
         for name in ("SKILL.md", "scripts/check.py")
     ]
+    write_index(market, index)
+    assert not check_source(market)
+    skill.pop("user_invocable")
     write_index(market, index)
     assert not check_source(market)
     legacy = parse_index({**index, "schema_version": "1.0.0", "entries": [endpoint, {"type": "future"}]})
@@ -143,3 +147,14 @@ def test_skill_can_document_prose_and_runtime_credentials(market, text):
     (market / "skills/dialogue/scripts/check.py").write_text(text)
     write_index(market, build_index(market))
     assert check_source(market) == []
+
+
+def test_skill_card_uses_display_title_and_hides_non_invocable_commands(market):
+    path = market / "skills/dialogue/SKILL.md"
+    path.write_text(path.read_text().replace("metadata:", "user-invocable: false\nmetadata:\n  title: Dialogue coach"))
+    index = build_index(market)
+    skill = index["entries"][1]
+    assert skill["title"] == "Dialogue coach"
+    assert not skill["user_invocable"]
+    write_index(market, index)
+    assert not check_source(market)
