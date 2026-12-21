@@ -220,6 +220,7 @@ function alive(pid) {
     process.kill(pid, 0);
     return true;
   } catch (error) {
+    if (error.code === "EPERM") return true;
     if (error.code !== "ESRCH") throw error;
     return false;
   }
