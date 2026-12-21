@@ -81,6 +81,9 @@ jobs:
           require-checksums: true
           enable-cache: true
 
+      - name: Check pre-commit lockfile
+        run: uv lock --project .github/hooks --check
+
       - name: Workflow security audit (zizmor)
         run: uvx zizmor@1.29.0 --offline --min-severity medium .github .pre-commit-config.yaml
 
