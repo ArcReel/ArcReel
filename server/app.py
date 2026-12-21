@@ -92,7 +92,7 @@ from server.http.shutdown import ShutdownController
 from server.mcp.remote_mcp import mount_remote_mcp, remote_mcp_host
 from server.mcp.session_mcp import SessionMCPLoopbackServer, session_mcp_host, session_mcp_registry
 from server.routers import materials
-from server.routers.agent import agent_cli, agent_config, agent_memory, assistant, mcp_registry
+from server.routers.agent import agent_cli, agent_config, agent_memory, assistant, mcp_registry, skills
 from server.routers.assets import (
     asset_library,
     asset_sheets,
@@ -626,6 +626,13 @@ app.include_router(
 app.include_router(materials.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["素材"])
 app.include_router(materials.router, prefix="/api", dependencies=[Depends(get_current_user)], include_in_schema=False)
 app.include_router(assets.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["全局资产库"])
+app.include_router(skills.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent 技能"])
+app.include_router(
+    skills.project_router,
+    prefix="/api/v1",
+    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
+    tags=["Agent 技能"],
+)
 app.include_router(
     agent_memory.user_router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent 记忆"]
 )

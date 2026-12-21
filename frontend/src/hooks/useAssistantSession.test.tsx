@@ -495,6 +495,21 @@ describe("useAssistantSession", () => {
   });
 
   describe("session and project lifecycle isolation", () => {
+    it("keeps the refreshed skill list when the initial request finishes after a settings change", async () => {
+      const pending = createDeferred<{ skills: SkillInfo[] }>();
+      vi.spyOn(API, "listAssistantSkills").mockReturnValueOnce(pending.promise).mockResolvedValue({
+        skills: [{ name: "dialogue", description: "Style", scope: "global", path: "dialogue/SKILL.md" }],
+      });
+      renderHook(() => useAssistantSession("demo"));
+      act(() => useAssistantStore.setState(state => ({ skillsRevision: state.skillsRevision + 1 })));
+      await waitFor(() => expect(useAssistantStore.getState().skills[0]?.name).toBe("dialogue"));
+      await act(async () => {
+        pending.resolve({ skills: [] });
+        await pending.promise;
+      });
+      expect(useAssistantStore.getState().skills.map(skill => skill.name)).toEqual(["dialogue"]);
+    });
+
     it("resets timeline on project switch and ignores delayed sessions, skills, and loadSession responses", async () => {
       const deferredSessionsA = createDeferred<{ sessions: SessionMeta[] }>();
       const deferredSkillsA = createDeferred<{ skills: SkillInfo[] }>();

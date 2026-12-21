@@ -1,4 +1,9 @@
 MESSAGES = {
+    "skill_confirm_overwrite": "Kỹ năng {name} đã tồn tại hoặc đã được sửa cục bộ. Xác nhận để sao lưu và thay thế.",
+    "skill_missing": "Không tìm thấy kỹ năng {name}.",
+    "skill_invalid": "Kiểm tra nguồn, đường dẫn và kích thước gói. SKILL.md cần name và description hợp lệ.",
+    "skill_download_failed": "Không thể tải gói GitHub. Hãy kiểm tra kho, phiên bản và cài đặt proxy.",
+    "skill_preview_changed": "Gói đã thay đổi. Hãy xem trước lại.",
     "agent_login_expired": "Phiên đăng nhập đã hết hạn. Hãy lấy liên kết ủy quyền mới.",
     "agent_callback_invalid": "Kiểm tra xem URL chuyển hướng hoặc mã có đầy đủ và thuộc phiên đăng nhập này không.",
     "cli_operation_failed": "Thao tác CLI thất bại. Hãy xem chi tiết chẩn đoán.",

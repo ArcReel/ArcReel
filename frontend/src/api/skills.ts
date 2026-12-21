@@ -1,0 +1,73 @@
+import type { SkillInfo } from "@/types";
+import { downloadBlob } from "@/utils/download";
+import { API_BASE, apiTransport, throwIfNotOk, withAuth } from "./transport";
+import i18n from "@/i18n";
+
+export type SkillScope = "builtin" | "global" | "project" | "unmanaged";
+export interface SkillPreview {
+  name: string;
+  content: string;
+  files: string[];
+  has_scripts: boolean;
+  computed_hash: string;
+  audit?: "unknown" | "low" | "medium" | "high" | "critical";
+}
+
+export type ManagedSkill = SkillInfo & SkillPreview & {
+  scope: SkillScope;
+  source?: string;
+  ref?: string;
+  enabled: boolean;
+  effective: boolean;
+  global_disabled: boolean;
+  projection_modified: boolean;
+};
+
+export type SkillChange = {
+  action: "toggle" | "edit" | "remove" | "reset" | "install";
+  scope: SkillScope;
+  name?: string;
+  enabled?: boolean;
+  content?: string;
+};
+
+const base = (project?: string) => project ? `/projects/${encodeURIComponent(project)}/agent-skills` : "/agent/skills";
+
+function packageForm(source: string | File) {
+  const body = new FormData();
+  if (typeof source === "string") body.append("source", source);
+  else body.append("file", source);
+  return body;
+}
+
+export const skillsApi = {
+  list(project?: string, signal?: AbortSignal) {
+    return apiTransport.request<{ skills: ManagedSkill[] }>(base(project), { signal });
+  },
+  change(project: string | undefined, change: SkillChange, confirm: boolean) {
+    return apiTransport.request(base(project), {
+      method: "POST", body: JSON.stringify({ ...change, confirm_overwrite: confirm }),
+    });
+  },
+  search(q: string) {
+    return apiTransport.request<{ skills: { name: string; source: string }[] }>(
+      `${base()}/search?q=${encodeURIComponent(q)}`,
+    );
+  },
+  preview(source: string | File) {
+    return apiTransport.request<{ skills: SkillPreview[] }>(`${base()}/preview`, {
+      method: "POST", headers: {}, body: packageForm(source),
+    });
+  },
+  install(project: string | undefined, source: string | File, selected: SkillPreview[], confirm: boolean) {
+    const body = packageForm(source);
+    body.append("selection", JSON.stringify(Object.fromEntries(selected.map(item => [item.name, item.computed_hash]))));
+    body.append("confirm_overwrite", String(confirm));
+    return apiTransport.request(`${base(project)}/install`, { method: "POST", headers: {}, body });
+  },
+  async download(project: string | undefined, skill: ManagedSkill) {
+    const response = await fetch(`${API_BASE}${base(project)}/${skill.scope}/${encodeURIComponent(skill.name)}/export`, withAuth());
+    await throwIfNotOk(response, i18n.t("errors:request_failed"));
+    downloadBlob(await response.blob(), `${skill.name}.zip`);
+  },
+};

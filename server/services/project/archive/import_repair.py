@@ -14,6 +14,7 @@ from typing import Any, NoReturn
 
 from arcreel_market_core.validation_messages import MessageRef, ValidationMessage
 from lib.agent.profile_manifest import refresh_relocated_skill_projections
+from lib.agent.skill_files import portable_skill_path
 from lib.artifacts.rendered_artifact import RENDERS_DIRNAME
 from lib.artifacts.sqlite_history import ResourceBatch, SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
@@ -1766,9 +1767,9 @@ class ProjectArchiveImportRepairer:
                 continue
             if relative_parts == (ARCHIVE_MANIFEST_NAME,):
                 continue
-            if (
-                relative_parts[:-1] == ("versions",) and is_history_database_name(relative_parts[-1])
-            ) or self._is_hidden_member(relative_parts):
+            if (relative_parts[:-1] == ("versions",) and is_history_database_name(relative_parts[-1])) or (
+                self._is_hidden_member(relative_parts) and not portable_skill_path(relative_parts)
+            ):
                 continue
 
             try:

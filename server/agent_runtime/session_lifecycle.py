@@ -23,6 +23,7 @@ from lib.config.repository import SystemSettingRepository
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.agent import Agent
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.project.project_manager import ProjectManager
 from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.context_usage import ContextUsageTracker
@@ -288,6 +289,7 @@ class SessionLifecycle:
             self.note_account_change(expected_account_ref, live_account_ref)
 
         project_cwd = self._host._project_cwd(project_name)
+        await asyncio.to_thread(lambda: ProjectManager(self._host.data_root).sync_session_profile(project_cwd))
         pricing = runtime_source.pricing
         if reasoning_effort is None:
             reasoning_effort = evaluate_agent_model_capability(

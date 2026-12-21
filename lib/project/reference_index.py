@@ -140,7 +140,7 @@ def is_infrastructure_path(rel: str) -> bool:
         return True
     if parts[0] in {".agents", ".claude"}:
         return False
-    if parts[:2] == (ARCREEL_DIRNAME, MEMORY_DIRNAME) or parts == (ARCREEL_DIRNAME,):
+    if parts[:2] in {(ARCREEL_DIRNAME, MEMORY_DIRNAME), (ARCREEL_DIRNAME, "skills")} or parts == (ARCREEL_DIRNAME,):
         return any(part.startswith(".") for part in parts[2:])
     return any(part.startswith(".") or part == "__MACOSX" or is_versioned_backup_name(part) for part in parts)
 
@@ -202,10 +202,15 @@ class ReferenceIndex:
             return self._refs[rel]
         rel = self._storage_path(rel)
         parts = PurePosixPath(rel).parts
-        if rel in {self._canonical("AGENTS.md"), self._canonical("CLAUDE.md")} or parts[:1] in {
-            (".agents",),
-            (".claude",),
-        }:
+        if (
+            parts[:2] == (ARCREEL_DIRNAME, "skills")
+            or rel in {self._canonical("AGENTS.md"), self._canonical("CLAUDE.md")}
+            or parts[:1]
+            in {
+                (".agents",),
+                (".claude",),
+            }
+        ):
             return _AGENT_CONFIG
         if parts[:2] == (ARCREEL_DIRNAME, MEMORY_DIRNAME) and len(parts) == 3:
             return FileReference(FileRole.MEMORY, FileOwner("memory", id=parts[2]))
@@ -224,7 +229,14 @@ class ReferenceIndex:
     def _storage_path(self, rel: str) -> str:
         """存储目录用标准拼写识别；只接受文件系统确认属于同一目录的别名。"""
         parts = PurePosixPath(rel).parts
-        for prefix in ("source/raw", "source", ".agents", ".claude", f"{ARCREEL_DIRNAME}/{MEMORY_DIRNAME}"):
+        for prefix in (
+            "source/raw",
+            "source",
+            ".agents",
+            ".claude",
+            f"{ARCREEL_DIRNAME}/{MEMORY_DIRNAME}",
+            f"{ARCREEL_DIRNAME}/skills",
+        ):
             expected = PurePosixPath(prefix).parts
             if self._canonical(prefix) == "/".join(parts[: len(expected)]):
                 return "/".join((*expected, *parts[len(expected) :]))

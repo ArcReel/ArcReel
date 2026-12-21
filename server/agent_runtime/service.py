@@ -12,10 +12,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from fastapi import Request
 from fastapi.sse import ServerSentEvent
 
-from lib.agent.agent_profile import agent_profile_dir
 from lib.agent.permissions import DEFAULT_PERMISSION_MODE, permission_fallback_reason
-from lib.agent.profile_frontmatter import FrontmatterError, parse_profile_metadata
-from lib.agent.profile_manifest import VALID_CONTENT_MODES
 from lib.agent.session_config import (
     AgentSessionConfig,
     CrossEngineSwitchUnsupportedError,
@@ -25,6 +22,7 @@ from lib.agent.session_config import (
     resolve_agent_session_defaults,
     resolve_switch_target,
 )
+from lib.agent.skill_manager import SkillManager
 from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
@@ -1688,110 +1686,5 @@ class AssistantService:
         await self.wakeup_coordinator.stop()
         await self.session_manager.shutdown_gracefully()
 
-    _SKILL_ICONS: ClassVar[dict[str, str]] = {
-        "generate-script": "file-text",
-        "generate-assets": "users",
-        "generate-storyboard": "images",
-        "edit-video": "scissors",
-        "manage-project": "sliders-horizontal",
-    }
-
-    def list_available_skills(self, project_name: str | None = None) -> list[dict[str, str]]:
-        if project_name:
-            self.pm.get_project_path(project_name)
-        source_roots = {"agent": agent_profile_dir() / ".agents" / "skills"}
-        skills: list[dict[str, str]] = []
-        seen_keys: set[str] = set()
-        for scope, root in source_roots.items():
-            if not root.exists() or not root.is_dir():
-                continue
-            try:
-                directories = sorted(root.iterdir())
-            except OSError:
-                continue
-            for skill_dir in directories:
-                if not skill_dir.is_dir():
-                    continue
-                skill_file = self._resolve_skill_entry_file(skill_dir)
-                if skill_file is None:
-                    continue
-                try:
-                    metadata = self._load_skill_metadata(skill_file, skill_dir.name)
-                except OSError:
-                    continue
-                if metadata is None or not metadata["user_invocable"]:
-                    continue
-                key = f"{scope}:{metadata['name']}"
-                if key in seen_keys:
-                    continue
-                seen_keys.add(key)
-                skill_entry: dict[str, Any] = {
-                    "name": metadata["name"],
-                    "description": metadata["description"],
-                    "scope": scope,
-                    "path": str(skill_file),
-                }
-                icon = self._SKILL_ICONS.get(metadata["name"])
-                if icon:
-                    skill_entry["icon"] = icon
-                skills.append(skill_entry)
-        return skills
-
-    @staticmethod
-    def _resolve_skill_entry_file(skill_dir: Path) -> Path | None:
-        variants = [skill_dir / f"SKILL.{mode}.md" for mode in sorted(VALID_CONTENT_MODES)]
-        existing = [v for v in variants if v.is_file()]
-        common = skill_dir / "SKILL.md"
-        if common.is_file():
-            if existing:
-                logger.warning("skill %s 同时存在 common 与 content_mode 变体，跳过", skill_dir.name)
-                return None
-            return common
-        if not existing:
-            return None
-        if len(existing) != len(variants):
-            missing = [path.name for path in variants if path not in existing]
-            logger.warning("skill %s 的 content_mode 变体不完整，缺少 %s，跳过", skill_dir.name, missing)
-            return None
-        try:
-            metadata = [AssistantService._load_skill_metadata(v, skill_dir.name) for v in existing]
-        except OSError:
-            return None
-        if any(item is None for item in metadata):
-            return None
-        identities = {(item["name"], item["user_invocable"]) for item in metadata if item is not None}
-        if len(identities) > 1:
-            logger.warning(
-                "skill %s 各 content_mode 变体的 name 或 user-invocable 不一致，跳过；"
-                "请保证所有 SKILL.<mode>.md frontmatter 身份一致",
-                skill_dir.name,
-            )
-            return None
-        return existing[0]
-
-    @staticmethod
-    def _load_skill_metadata(skill_file: Path, fallback_name: str) -> dict[str, Any] | None:
-        try:
-            content = skill_file.read_text(encoding="utf-8-sig")
-        except UnicodeError as exc:
-            logger.warning("invalid skill encoding in %s: %s; skipping", skill_file, exc)
-            return None
-        if content.lstrip().startswith("---"):
-            try:
-                metadata = parse_profile_metadata(skill_file)
-            except FrontmatterError as exc:
-                logger.warning("invalid skill frontmatter in %s: %s; skipping", skill_file, exc)
-                return None
-            return {
-                "name": metadata.name,
-                "description": metadata.description,
-                "user_invocable": metadata.user_invocable,
-            }
-        name = fallback_name
-        description = ""
-        for line in content.splitlines():
-            text = line.strip()
-            if text and not text.startswith("#"):
-                description = text
-                break
-        return {"name": name, "description": description, "user_invocable": True}
+    def list_available_skills(self, project_name: str | None = None) -> list[dict[str, Any]]:
+        return SkillManager(self.pm, project_name).list(effective_only=True)

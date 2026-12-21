@@ -378,7 +378,11 @@ export interface EntriesResponse {
 export interface SkillInfo {
   name: string;
   description: string;
-  scope: "project" | "user";
+  scope: "builtin" | "global" | "project" | "unmanaged" | "user";
+  user_invocable?: boolean;
+  source_type?: string;
+  modified?: boolean;
+  has_scripts?: boolean;
   path: string;
   icon?: string;
 }

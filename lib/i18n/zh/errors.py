@@ -1,4 +1,9 @@
 MESSAGES = {
+    "skill_confirm_overwrite": "技能 {name} 已存在或在本地改过。确认后将备份旧文件并替换。",
+    "skill_missing": "找不到技能 {name}。",
+    "skill_invalid": "请检查来源、路径和包大小。SKILL.md 须包含有效的 name 和 description。",
+    "skill_download_failed": "无法下载 GitHub 技能包，请检查仓库地址、版本和代理设置。",
+    "skill_preview_changed": "技能包已变更，请重新预览。",
     "agent_login_expired": "登录已过期，请重新获取授权链接",
     "agent_callback_invalid": "无法完成登录。请检查回调地址或授权码，确认来自本次登录。",
     "cli_operation_failed": "CLI 操作失败，请查看诊断详情",

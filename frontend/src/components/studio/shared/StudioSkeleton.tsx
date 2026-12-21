@@ -40,6 +40,21 @@ function Paragraphs() {
   </div>;
 }
 
+export function SkillsSkeleton() {
+  return <Skeleton className="space-y-3">
+    <Bar className="h-5 w-24" />
+    <div className="surface-island divide-y">
+      {[1, 2, 3, 4, 5, 6].map(row => (
+        <div key={row} className="flex h-20 items-center gap-3 px-4">
+          <Bar className="size-8" />
+          <div className="flex-1 space-y-2"><Bar className="h-4 w-1/3" /><Bar className="h-3 w-4/5" /></div>
+          <Bar className="h-5 w-9 rounded-full" />
+        </div>
+      ))}
+    </div>
+  </Skeleton>;
+}
+
 export function MemorySkeleton() {
   return <Skeleton className="flex h-full flex-col gap-5 overflow-hidden">
     <div className="surface-island flex items-center gap-4 p-5">

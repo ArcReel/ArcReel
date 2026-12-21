@@ -1,4 +1,9 @@
 MESSAGES = {
+    "skill_confirm_overwrite": "Skill {name} already exists or was modified locally. Confirm to back it up and replace it.",
+    "skill_missing": "Skill {name} was not found.",
+    "skill_invalid": "Check the source, path and package size. SKILL.md requires a valid name and description.",
+    "skill_download_failed": "Could not download the GitHub package. Check the repository, ref and proxy settings.",
+    "skill_preview_changed": "The package changed. Preview it again.",
     "agent_login_expired": "Sign-in expired. Get a new authorization link.",
     "agent_callback_invalid": "Check that the callback URL or code is complete and belongs to this sign-in.",
     "cli_operation_failed": "The CLI operation failed. Check the diagnostic details.",

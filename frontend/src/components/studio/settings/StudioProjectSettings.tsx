@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, Brain, Film, FolderTree, Mic, Palette, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { AlertCircle, Brain, Zap, Film, FolderTree, Mic, Palette, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
+import { PROJECT_SETTINGS_TABS as STUDIO_SETTINGS_TABS } from "@/app-routes";
+import { SkillWorkspace } from "../shared/skills/SkillWorkspace";
 import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { SettingsFrame } from "../shared/SettingsFrame";
 import { ProjectSettingsSkeleton } from "../shared/StudioSkeleton";
@@ -26,8 +28,6 @@ import { useStudio, useStudioProject } from "../studio-context";
 import { buildStudioPath } from "../studio-location";
 import { StudioProjectFiles } from "./StudioProjectFiles";
 
-/** 项目设置六部分。生成方式在「基础」里只读；项目级 MCP 不在这里（见全局设置的 Agent 页）。 */
-const STUDIO_SETTINGS_TABS = ["basics", "style", "models", "voice", "memory", "files"] as const;
 type StudioSettingsTab = (typeof STUDIO_SETTINGS_TABS)[number];
 
 function studioSettingsTab(value: string | null): StudioSettingsTab {
@@ -40,6 +40,7 @@ const TABS: Record<StudioSettingsTab, { labelKey: string; icon: LucideIcon }> = 
   models: { labelKey: "project_settings_tab_models", icon: Film },
   voice: { labelKey: "project_settings_tab_voice", icon: Mic },
   memory: { labelKey: "agent_memory_project_title", icon: Brain },
+  skills: { labelKey: "settings_agent_skills", icon: Zap },
   files: { labelKey: "project_settings_tab_files", icon: FolderTree },
 };
 
@@ -125,6 +126,8 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
   let content: ReactNode;
   if (isFormTab(tab)) {
     content = <Scroll>{editor.render(tab)}</Scroll>;
+  } else if (tab === "skills") {
+    content = <Scroll><SkillWorkspace key={projectName} project={projectName} /></Scroll>;
   } else if (tab === "memory") {
     content = (
       <Scroll>

@@ -1,0 +1,170 @@
+import io
+import json
+import stat
+import tarfile
+import zipfile
+
+import httpx2
+import pytest
+
+from lib.agent.skill_files import MAX_BYTES, Skill, own_hash, read_folder, read_lock
+from lib.agent.skill_manager import SkillManager
+from lib.agent.skill_packages import GitHubSource, audit, export_zip, preview, search, unpack
+from lib.infra.api_errors import ConflictError
+from lib.project.project_manager import ProjectManager
+
+
+def _text(name: str, description: str = "example") -> bytes:
+    return f"---\nname: {name}\ndescription: {description}\n---\nInstructions".encode()
+
+
+def test_clean_hash_matches_cli_and_ignores_caches(tmp_path):
+    (tmp_path / "SKILL.md").write_bytes(b"a\r\n")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/b.md").write_bytes(b"b\n")
+    for path in (
+        "__pycache__/code",
+        "docs/tmp.pyc",
+        ".git/config",
+        ".DS_Store",
+        ".venv/foo",
+        "node_modules/lib",
+        ".pytest_cache/results",
+        "__pypackages__/lib",
+        "metadata.json",
+    ):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_bytes(b"generated")
+    assert own_hash(read_folder(tmp_path)) == "b22c4d22aa319d2924312fa18fcbfedc88fa89c74dbd8f298c683e1caf7b7f24"
+    assert own_hash({"a": b"\0\r\n"}) != own_hash({"a": b"\0\n"})
+
+
+def test_priority_toggles_create_and_uninstall(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARCREEL_PROFILE_DIR")
+    pm = ProjectManager(tmp_path)
+    shared = SkillManager(pm)
+    name = "edit-video"
+    shared.change(
+        "install", "global", [name], packages=[Skill(name, {"SKILL.md": _text(name, "shared")}, "global", {})]
+    )
+    project = pm.create_project("demo")
+    local = SkillManager(pm, "demo")
+    projected = project / ".agents/skills" / name
+    bridge = project / ".claude/skills" / name / "SKILL.md"
+    assert not projected.is_symlink()
+    assert bridge.read_bytes() == _text(name, "shared")
+    assert shared.root in pm.layout.system_dirs
+    local.change("install", "project", [name], packages=[Skill(name, {"SKILL.md": _text(name)}, "project", {})])
+    assert bridge.read_bytes() == _text(name)
+    local.change("toggle", "project", [name], enabled=False)
+    assert bridge.read_bytes() == _text(name, "shared")
+    shared.change("toggle", "global", [name], enabled=False)
+    assert b"edit-video" in bridge.read_bytes()
+    assert bridge.read_bytes() != _text(name, "shared")
+    local.change("toggle", "builtin", [name], enabled=False)
+    assert not projected.exists()
+    assert not bridge.exists()
+    local.change("toggle", "project", [name], enabled=True)
+    assert bridge.read_bytes() == _text(name)
+    local.change("remove", "project", [name])
+    assert not bridge.exists()
+    shared.change("toggle", "global", [name], enabled=True)
+    assert bridge.read_bytes() == _text(name, "shared")
+
+
+def test_v1_lock_preserves_market_provenance_and_global_edits(tmp_path):
+    pm = ProjectManager(tmp_path)
+    manager = SkillManager(pm)
+    path = manager.root / "my-skill"
+    path.mkdir(parents=True)
+    text = _text("my-skill")
+    (path / "SKILL.md").write_bytes(text)
+    entry = {"source": "example", "sourceType": "market", "skillVersion": "1.2", "computedHash": "old"}
+    (manager.root / "skills-lock.json").write_text(json.dumps({"version": 1, "skills": {"my-skill": entry}}))
+    manager.change("toggle", "global", ["my-skill"], enabled=False)
+    assert read_lock(manager.root)["skills"]["my-skill"] == entry
+    with pytest.raises(ConflictError):
+        manager.change("remove", "global", ["my-skill"])
+    manager.change("remove", "global", ["my-skill"], confirm_overwrite=True)
+    [backup] = (manager.root / ".trash").rglob("SKILL.md")
+    assert backup.read_bytes() == text
+    assert read_lock(manager.root)["version"] == 2
+
+
+def _tar(link=False, *, root_skill=True):
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as tar:
+        if not root_skill:
+            readme = tarfile.TarInfo("repo-main/CLAUDE.md")
+            readme.type = tarfile.SYMTYPE
+            readme.linkname = "AGENTS.md"
+            tar.addfile(readme)
+        for path, content in {
+            "SKILL.md": _text("root"),
+            "skills/a/SKILL.md": _text("a"),
+            "skills/a/scripts/run.py": b"print(1)",
+            "deep/nested/b/SKILL.md": _text("b"),
+        }.items():
+            if not root_skill and path == "SKILL.md":
+                continue
+            item = tarfile.TarInfo("repo-main/" + path)
+            if link:
+                item.type = tarfile.SYMTYPE
+                item.linkname = "elsewhere"
+            item.size = len(content)
+            tar.addfile(item, io.BytesIO(content))
+    return data.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_discover_multiple_skills_search_audit_and_offline_fallback(tmp_path):
+    data = _tar()
+
+    def respond(request):
+        if request.url.host == "proxy.test":
+            assert str(request.url) == "https://proxy.test/https://codeload.github.com/org/repo/tar.gz/v1"
+            return httpx2.Response(200, content=data)
+        if request.url.path.endswith("/search") and request.url.params["q"] == "writer":
+            return httpx2.Response(200, json={"skills": [{"name": "a", "source": "org/repo"}]})
+        if request.url.path.endswith("/a"):
+            return httpx2.Response(200, json={"audits": [{"riskLevel": "high"}]})
+        raise httpx2.ConnectError("offline")
+
+    source = GitHubSource.parse("org/repo@v1")
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+        assert await search(client, "writer") == [{"name": "a", "source": "org/repo"}]
+        assert await search(client, "empty") == []
+        assert await audit(client, source.repo, "b") == "unknown"
+        packages = unpack(await source.download(client, "https://proxy.test"), source)
+        details = {s["name"]: s for s in await preview(client, packages, source)}
+    assert set(details) == {"root", "a", "b"}
+    assert details["a"]["has_scripts"]
+    assert details["a"]["audit"] == "high"
+    assert details["root"]["files"] == ["SKILL.md"]
+    [single] = unpack(_tar(root_skill=False), GitHubSource.parse("https://github.com/org/repo/tree/v1/skills/a"))
+    assert unpack(export_zip(single))[0].files == single.files
+    manager = SkillManager(ProjectManager(tmp_path))
+    selected = [s for s in packages if s.name != "root"]
+    manager.change("install", "global", ["a", "b"], packages=selected)
+    assert read_lock(manager.root)["skills"]["a"]["subpath"] == "skills/a"
+    assert not (manager.root / "root").exists()
+
+
+@pytest.mark.parametrize("path", ["../bad", "/absolute", "C:/drive", "a\\bad", "link"])
+def test_reject_unsafe_members(path):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("SKILL.md", _text("demo"))
+        info = zipfile.ZipInfo(path)
+        if path == "link":
+            info.external_attr = stat.S_IFLNK << 16
+        archive.writestr(info, "target")
+    with pytest.raises(ValueError, match=r"Invalid archive path|Unsupported zip member"):
+        unpack(data.getvalue())
+
+
+def test_reject_tar_links_and_oversized_archives():
+    with pytest.raises(ValueError, match="Unsupported tar member"):
+        unpack(_tar(link=True), GitHubSource.parse("org/repo"))
+    with pytest.raises(ValueError, match="Archive too large"):
+        unpack(bytes(MAX_BYTES + 1))

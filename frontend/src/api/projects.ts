@@ -207,7 +207,7 @@ export const projectsApi = {
   },
 
   async resetAgentProfile(name: string): Promise<AgentProfileStatus> {
-    return apiTransport.request(`/projects/${encodeURIComponent(name)}/agent-profile/reset`, {
+    return apiTransport.request(`/projects/${encodeURIComponent(name)}/agent-profile/reset?confirm_overwrite=true`, {
       method: "POST",
     });
   },

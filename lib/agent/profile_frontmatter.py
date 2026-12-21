@@ -25,7 +25,11 @@ def parse_profile_metadata(path: Path) -> ProfileMetadata:
     except UnicodeError as exc:
         raise FrontmatterError("frontmatter is not valid UTF-8") from exc
 
-    lines = content.splitlines()
+    return parse_skill_text(content)
+
+
+def parse_skill_text(content: str) -> ProfileMetadata:
+    lines = content.lstrip("\ufeff").splitlines()
     if not lines or lines[0] != "---":
         raise FrontmatterError("frontmatter must start with a YAML delimiter")
     try:
