@@ -139,7 +139,7 @@ Narration and drama projects without episodes open in **Source & episodes**. Pro
 
 #### Novel {#source-novel}
 
-Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, open **Source & episodes** to split the full source. On the first import, ArcReel tries once to generate the story setting (synopsis, genre, theme, and world) with the text model. This may incur charges. The source stays saved if generation fails. If the story setting is empty, select **Generate story setting with AI** to retry or **Fill in manually** in the right panel of **Source & episodes**. ArcReel does not automatically overwrite the story setting afterward.
+Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, open **Source & episodes** to split the full source. You can import text without a model. In the right panel, select **Fill in manually** or **Generate story setting with AI**. Only AI generation calls the text model and may incur charges.
 
 In the project sidebar, open **Project Settings → Basics**, edit the story setting, and click **Save**. Future episode planning and script writing use the new setting. Existing scripts stay unchanged. If another window saves the same field first, your edits remain in the form. Copy any text you want to keep before clicking **Discard changes** to see the latest version.
 
@@ -173,7 +173,7 @@ You can adjust the visual style, models, and voiceover in project settings. If s
 
 Open an Agent session from the project sidebar. Send a short message and check that the Agent responds.
 
-**Project assets** in the sidebar is shared across episodes. You can add characters and scenes before creating an episode. Narration and drama projects also have **Source & episodes**, where you can import the full text. If the project has no source files or episodes, import a novel or screenplay or select **Start Episode 1 directly**. The first import automatically analyzes the story setting. To provide your own details first, select **Fill in manually** and save. Importing preserves your saved details.
+**Project assets** in the sidebar is shared across episodes. You can add characters and scenes before creating an episode. Narration and drama projects also have **Source & episodes**, where you can import the full text. If the project has no source files or episodes, import a novel or screenplay or select **Start Episode 1 directly**. To provide your own details first, select **Fill in manually** and save. Importing preserves your saved details.
 
 After you import a file or create an episode, use **Story setting & episodes** on the right to edit the story setting, track episode progress and see imported files. When space is tight, select **Open story setting & episodes** in the top bar. Select **+** (**New episode**) beside **Episodes** in the sidebar to open a new episode. Use the menu on a sidebar episode to rename, move or delete it. Review the impact list before confirming deletion.
 

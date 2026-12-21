@@ -1,0 +1,63 @@
+import pytest
+from pydantic import ValidationError
+
+from server.agent_toolset.declaration import ToolRisk
+from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
+from server.agent_toolset.toolset import tool_risk
+from server.services.episodes.script_editing import PatchEpisodeScriptRequest
+
+SHOT = {"characters_in_scene": [], "utterances": [{"kind": "dialogue", "speaker": "甲", "text": "喂？"}]}
+
+
+def test_script_schema_explains_character_speech_and_asset_mentions():
+    models = PATCH_EPISODE_SCRIPT.input_schema["$defs"]
+    kind = models["Utterance"]["properties"]["kind"]["description"]
+    for word in ("dialogue", "voiceover", "speaker=null"):
+        assert word in kind
+    scene = models["DramaSceneInput"]["properties"]
+    assert "顺序" in scene["utterances"]["description"]
+    assert "@[" in scene["image_prompt"]["description"]
+    assert "@[" in models["ReferenceVideoUnitInput"]["properties"]["text"]["description"]
+
+
+@pytest.mark.parametrize("revision", ["abcd" * 16, "1", True, 1.0, None, 0])
+def test_revision_error_identifies_integer_source(revision):
+    with pytest.raises(ValidationError, match=r"get_episode_script.*整数 revision"):
+        PatchEpisodeScriptRequest.model_validate(
+            {
+                "script": "episode_1.json",
+                "operations": [{"op": "remove", "id": "E1S01"}],
+                **({"base_revision": revision} if revision is not None else {}),
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"characters_in_scene": "甲"},
+        {"novel_text": "甲", "characters_in_segment": [], "generated_assets": {}},
+        {"text": "场景", "duration_seconds": "5"},
+        {**SHOT, "utterances": [{"kind": "dialogue", "speaker": "", "text": "喂？"}]},
+    ],
+)
+def test_invalid_shot_is_located_in_the_batch(bad):
+    with pytest.raises(ValidationError) as error:
+        PatchEpisodeScriptRequest.model_validate(
+            {"script": "episode_1.json", "operations": [{"op": "append", "items": [SHOT, bad]}]}
+        )
+    assert error.value.errors()[0]["loc"][:5] == ("operations", 0, "append", "items", 1)
+
+
+def test_risk_tracks_whole_episode_replacement():
+    def risk(op, **kwargs):
+        return tool_risk(
+            "patch_episode_script",
+            {"script": "episode_1.json", "base_revision": 1, "operations": [{"op": op, **kwargs}]},
+        )
+
+    assert risk("append", items=[SHOT]) is ToolRisk.EDIT
+    assert risk("insert", item=SHOT) is ToolRisk.EDIT
+    assert risk("replace", items=[SHOT]) is ToolRisk.DESTRUCTIVE
+    assert risk("replace", items=[]) is ToolRisk.DESTRUCTIVE
+    assert tool_risk("upload_source") is ToolRisk.EDIT

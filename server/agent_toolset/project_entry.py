@@ -3,13 +3,17 @@
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk, UnscopedToolDeclaration
 from server.services.project.entry import (
     CreateProjectToolRequest,
+    CutEpisodesRequest,
     EditSourceTextRequest,
     GetEpisodeSourceRequest,
+    ReadSourceWindowRequest,
     UploadSourceRequest,
     create_project,
+    cut_source_episodes,
     edit_source_text,
     get_episode_source,
     list_projects,
+    read_whole_source_window,
     upload_source,
 )
 from server.services.runtime import NoArguments
@@ -38,12 +42,32 @@ CREATE_PROJECT = UnscopedToolDeclaration(
 
 UPLOAD_SOURCE = ToolDeclaration(
     name="upload_source",
-    risk=ToolRisk.GENERATE,
-    description="追加整本原文（whole_source）或新建一集（episode）。首次导入时调用文本模型生成故事设定。修改现有集请用 edit_source_text。",
+    risk=ToolRisk.EDIT,
+    description="追加整本原文（whole_source）或新建一集（episode）。仅保存原文，不调用模型。整本用 read_source_window 读取后用 cut_episodes 切分。修改现有集请用 edit_source_text。",
     request_model=UploadSourceRequest,
     migration=BLOCKED,
     domain_key="source",
     handler=upload_source,
+)
+
+READ_SOURCE_WINDOW = ToolDeclaration(
+    name="read_source_window",
+    risk=ToolRisk.READ_ONLY,
+    description="读取首个待切整本原文文件的窗口。offset、total_length 和 remaining_ranges 按文件内 Unicode 码点计。next_cursor 为空表示到达文件末尾，读取不推进切分进度。",
+    request_model=ReadSourceWindowRequest,
+    migration=BLOCKED,
+    domain_key="source_window",
+    handler=read_whole_source_window,
+)
+
+CUT_EPISODES = ToolDeclaration(
+    name="cut_episodes",
+    risk=ToolRisk.EDIT,
+    description="用 read_source_window 的 revision 和文件内绝对终点一次切出多集独立原文。任一集无效则整批回滚。成功后重读窗口。无需模型。",
+    request_model=CutEpisodesRequest,
+    migration=BLOCKED,
+    domain_key="source_cut",
+    handler=cut_source_episodes,
 )
 
 EDIT_SOURCE_TEXT = ToolDeclaration(
@@ -67,12 +91,22 @@ GET_EPISODE_SOURCE = ToolDeclaration(
     handler=get_episode_source,
 )
 
-PROJECT_ENTRY_TOOLS = (GET_EPISODE_SOURCE, LIST_PROJECTS, CREATE_PROJECT, UPLOAD_SOURCE, EDIT_SOURCE_TEXT)
+PROJECT_ENTRY_TOOLS = (
+    GET_EPISODE_SOURCE,
+    LIST_PROJECTS,
+    CREATE_PROJECT,
+    UPLOAD_SOURCE,
+    READ_SOURCE_WINDOW,
+    CUT_EPISODES,
+    EDIT_SOURCE_TEXT,
+)
 
 __all__ = [
     "CREATE_PROJECT",
+    "CUT_EPISODES",
     "EDIT_SOURCE_TEXT",
     "LIST_PROJECTS",
     "PROJECT_ENTRY_TOOLS",
+    "READ_SOURCE_WINDOW",
     "UPLOAD_SOURCE",
 ]

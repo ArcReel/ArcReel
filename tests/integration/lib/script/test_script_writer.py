@@ -247,3 +247,42 @@ async def test_edited_anchor_does_not_cover_another_identical_passage(tmp_path):
     writer = ScriptWriter(pm, "book", source, "next", None)
     await writer.feed(_shot("甲丙。") + _shot("甲乙。"))
     assert read()["segments"][-1]["source_anchor"] == {"start": 4, "end": 7}
+
+
+async def test_adapted_drama_covers_contiguous_source_without_copying_it(tmp_path):
+    pm = ProjectManager(tmp_path)
+    pm.create_project("book", content_mode="drama")
+    pm.create_project_metadata("book", "Book", "", "drama")
+    first = "夜色渐深，远处传来几声犬吠。他推门而入。"
+    second = "母亲放下手里的活，抬起头看他。"
+    create_episode(pm, "book", source_text=first + second)
+    source = read_episode_source(pm, "book", 1)
+    writer = ScriptWriter(pm, "book", source, "first", None)
+    shot = {"characters_in_scene": [], "image_prompt": "室内", "video_prompt": "缓推"}
+    await writer.feed(json.dumps({**shot, "source_text": "夜色渐深……推门而入"}))
+    boundary = {"start": len(first), "end": len(first + second)}
+    await writer.feed(json.dumps({**shot, "source_text": "母子重逢", "source_anchor": boundary}))
+    scenes = pm.load_script("book", "episode_1.json")["scenes"]
+    assert [row["source_anchor"] for row in scenes] == [{"start": 0, "end": len(first)}, boundary]
+    assert not ScriptWriter(pm, "book", source, "resume", None).gaps
+
+
+async def test_writer_rechecks_changed_source_range_before_next_batch(tmp_path):
+    pm = ProjectManager(tmp_path)
+    pm.create_project("book", content_mode="drama")
+    pm.create_project_metadata("book", "Book", "", "drama")
+    create_episode(pm, "book", source_text="门开。风吹。雨停。")
+    writer = ScriptWriter(pm, "book", read_episode_source(pm, "book", 1), "draft", None)
+    shot = {"characters_in_scene": [], "image_prompt": "室内", "video_prompt": "拉远"}
+    await writer.feed(json.dumps({**shot, "source_text": "门开。"}) + json.dumps({**shot, "source_text": "风吹。"}))
+    command = ScriptBatchEditCommand.model_validate(
+        {
+            "episode": 1,
+            "expected_revision": 1,
+            "operations": [{"op": "update", "id": "E1S01", "fields": {"source_anchor": {"start": 0, "end": 9}}}],
+        }
+    )
+    assert ScriptBatchEditor(pm).execute("book", command).success
+    with pytest.raises(WritingStopped, match="writing_conflict"):
+        await writer.feed(json.dumps({**shot, "source_text": "雨停。"}))
+    assert len(pm.load_script("book", "episode_1.json")["scenes"]) == 2

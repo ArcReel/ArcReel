@@ -601,7 +601,7 @@ def test_save_links_repeated_reference_units_in_source_order(tmp_path: Path) -> 
     assert [unit["source_anchor"] for unit in units] == [{"start": 0, "end": 6}, {"start": 9, "end": 15}]
 
 
-def test_source_text_from_another_episode_warns_without_blocking(tmp_path: Path) -> None:
+def test_source_text_from_another_episode_stays_unlinked(tmp_path: Path) -> None:
     pm, service = _reference_project(
         tmp_path,
         sources={
@@ -617,7 +617,7 @@ def test_source_text_from_another_episode_warns_without_blocking(tmp_path: Path)
     )
 
     assert result.success
-    assert result.warnings[0]["code"] == "source_text_not_verbatim"
+    assert "source_anchor" not in pm.load_script("demo", "episode_1.json")["video_units"][0]
     assert pm.load_script("demo", "episode_1.json")["video_units"][0]["source_text"] == "天亮后，他进了城。"
 
 

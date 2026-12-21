@@ -10,9 +10,8 @@ import os
 import shutil
 import stat
 import tempfile
-import uuid
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from contextlib import AsyncExitStack, ExitStack, suppress
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import AsyncExitStack, ExitStack
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal
@@ -23,28 +22,24 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
-from lib.backends.http_status_errors import TextWaitTimeout
 from lib.bgm.library import BGM_DIR, BGM_EXTENSIONS, BGM_MAX_BYTES, BgmTrack
 from lib.bgm.service import BgmError, BgmLibraryService
-from lib.config.resolver import NoAvailableProviderError, VisionCapabilityError
 from lib.episode.episode_source_commands import (
     EpisodeSourceError,
 )
 from lib.episode.source_kinds import SourceKind
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
-from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError
+from lib.infra.api_errors import NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import GLOBAL_ASSETS_DIRNAME, GLOBAL_MATERIALS_DIRNAME, DataRootLayout
 from lib.infra.image_thumbnails import ensure_image_thumbnail, is_thumbnail_source, snap_thumbnail_width
 from lib.infra.image_utils import IMAGE_FILE_EXTENSIONS, normalize_uploaded_image, validate_image_bytes
-from lib.infra.json_io import atomic_write_bytes
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.material.formal_objects import formal_commit
 from lib.material.global_library import ensure_global_image, ensure_global_material_file
 from lib.material.project_media import (
     collect_displaced_media,
     commit_unversioned_media_bytes,
-    commit_unversioned_media_file,
     ensure_project_media_store,
     list_unversioned_media_locators,
     project_media_path_occupied,
@@ -84,24 +79,13 @@ from lib.speech.audio_utils import (
     AUDIO_REFERENCE_MIN_SECONDS,
     probe_audio_duration_seconds,
 )
-from server.http.i18n import DisplayNamesCatalog, Translator
+from server.http.i18n import Translator
 from server.routers.episodes._episode_source_errors import episode_source_http_error
 from server.routers.projects._file_responses import cached_file_response, guess_media_type
-from server.routers.projects._source_uploads import initial_overview, source_loader_http_error
+from server.routers.projects._source_uploads import source_loader_http_error
 from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
 from server.services.project.source_import import SourceUploadRole, import_source
-from server.services.project.style_reference import (
-    PUBLIC_ROOT_MEDIA_STEM as PUBLIC_ROOT_MEDIA_STEM,
-)
-from server.services.project.style_reference import (
-    STYLE_UPLOAD_MARKER as STYLE_UPLOAD_MARKER,
-)
-from server.services.project.style_reference import (
-    invalidate_pending_style_upload as invalidate_pending_style_upload,
-)
-from server.services.project.style_reference import (
-    is_style_reference_path as is_style_reference_path,
-)
+from server.services.project.style_reference import PUBLIC_ROOT_MEDIA_STEM, save_style_reference
 
 router = APIRouter()
 
@@ -130,15 +114,6 @@ PUBLIC_MEDIA_DIRS: frozenset[str] = frozenset(
 PUBLIC_VERSIONS_DIR = "versions"
 PUBLIC_MEDIA_EXTENSIONS: frozenset[str] = frozenset({*_IMAGE_EXTS, ".mp4", ".wav", ".mp3", ".m4a"})
 _PUBLIC_FILE_HEADERS: dict[str, str] = {"X-Content-Type-Options": "nosniff"}
-
-
-def _style_state_snapshot(project: Mapping[str, object]) -> tuple[object, object, object, object]:
-    return (
-        project.get("style_image"),
-        project.get("style_template_id"),
-        project.get("style"),
-        project.get("style_description"),
-    )
 
 
 def _extract_product_ref_seq(stem: str, product_name: str) -> int | None:
@@ -490,7 +465,6 @@ async def upload_file(
     project_name: str,
     upload_type: str,
     _t: Translator,
-    names: DisplayNamesCatalog,
     file: UploadFile = File(...),
     name: str | None = None,
     on_conflict: OnConflict = "fail",
@@ -536,7 +510,6 @@ async def upload_file(
     if upload_type == "source":
         return await _handle_source_upload(
             role=role,
-            names=names,
             project_name=project_name,
             file=file,
             on_conflict=on_conflict,
@@ -825,7 +798,6 @@ async def _handle_source_upload(
     file: UploadFile,
     on_conflict: OnConflict,
     role: SourceUploadRole,
-    names: DisplayNamesCatalog,
     source_kind: SourceKind | None,
     _t: Translator,
 ):
@@ -841,9 +813,7 @@ async def _handle_source_upload(
 
     try:
         with project_change_source("webui"):
-            result, first = await run_sync_transaction(_sync)
-            if first:
-                result.update(await initial_overview(manager, project_name, _t, names))
+            result = await run_sync_transaction(_sync)
         return {"success": True, **result}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
@@ -944,7 +914,6 @@ async def get_source_file(project_name: str, filename: str, _t: Translator):
 
 @router.post("/projects/{project_name}/style-image")
 async def upload_style_image(project_name: str, _t: Translator, file: UploadFile = File(...)):
-    """先对独立临时副本执行风格分析，再在项目锁内复核当前状态并经正式提交落定新风格图与描述。被更新选择取代时返回 409。"""
     original_filename = _require_filename(file, _t)
 
     ext = Path(original_filename).suffix.lower()
@@ -954,124 +923,21 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
             detail=_t("unsupported_image_type", ext=ext, allowed=".png, .jpg, .jpeg, .webp"),
         )
 
-    cleanup = ExitStack()
+    content = await file.read()
     try:
-        content = await file.read()
+        normalized, raw_ext = await asyncio.to_thread(normalize_uploaded_image, content, ext)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=_t("invalid_image_file")) from exc
 
-        def _sync_prepare():
-            manager = get_project_manager()
-            project_dir = manager.get_project_path(project_name)
-            marker = project_dir / STYLE_UPLOAD_MARKER
-            with project_metadata_lock(project_dir, journal=False):
-                try:
-                    content_norm, raw_ext = normalize_uploaded_image(content, ext)
-                except ValueError as exc:
-                    raise HTTPException(status_code=400, detail=_t("invalid_image_file")) from exc
-                new_ext = normalize_media_extension(raw_ext)
-                project_snapshot = _style_state_snapshot(manager.load_project(project_name))
-                staging = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="arcreel-style-")))
-                staged = staging / f"style_reference{new_ext}"
-                staged.write_bytes(content_norm)
-                token = uuid.uuid4().hex.encode()
-                atomic_write_bytes(marker, token, journal=False)
-
-            def release_marker():
-                with suppress(FileNotFoundError), project_metadata_lock(project_dir, journal=False):
-                    if marker.read_bytes() == token:
-                        marker.unlink()
-
-            cleanup.callback(release_marker)
-            return project_dir, staged, new_ext, project_dir / staged.name, marker, token, project_snapshot
-
-        project_dir, staged, new_ext, output_path, marker, token, style_snapshot = await run_sync_transaction(
-            _sync_prepare
+    try:
+        style_filename = await save_style_reference(
+            get_project_manager(), project_name, normalized, normalize_media_extension(raw_ext)
         )
-        style_filename = output_path.name
-
-        from lib.backends.providers import CallPurpose
-        from lib.backends.text_backends.base import ImageInput, TextGenerationRequest, TextTaskType
-        from lib.backends.text_generator import TextGenerator
-        from lib.prompts.prompt_templates.builtin import builtin_templates
-
-        generator = await TextGenerator.create(
-            TextTaskType.STYLE_ANALYSIS, project_name, purpose=CallPurpose.STYLE_ANALYSIS
-        )
-        result = await generator.generate(
-            TextGenerationRequest(
-                prompt=builtin_templates.render("text/style_analysis"), images=[ImageInput(path=staged)]
-            ),
-            project_name=project_name,
-        )
-        style_description = result.text
-
-        def _sync_save() -> None:
-            manager = get_project_manager()
-            project_file = project_dir / ProjectManager.PROJECT_FILE
-
-            def current_style_project() -> dict:
-                project = manager.load_project(project_name)
-                if (
-                    not marker.exists()
-                    or marker.read_bytes() != token
-                    or _style_state_snapshot(project) != style_snapshot
-                ):
-                    raise HTTPException(status_code=409, detail=_t("style_upload_superseded"))
-                return project
-
-            with project_metadata_lock(project_dir, journal=False):
-                current_style_project()
-                ensure_project_media_store(project_dir)
-            with project_metadata_lock(project_dir):
-                current_project = current_style_project()
-                old_style_image = current_project.get("style_image")
-                old_to_remove = (
-                    old_style_image
-                    if isinstance(old_style_image, str)
-                    and old_style_image
-                    and old_style_image != style_filename
-                    and is_style_reference_path(old_style_image)
-                    else None
-                )
-                tx_paths = [project_file, output_path]
-                if old_to_remove is not None:
-                    tx_paths.append(project_dir / old_to_remove)
-
-                def _mutate(project_data: dict) -> None:
-                    project_data["style_image"] = style_filename
-                    project_data["style_description"] = style_description
-                    project_data.pop("style_template_id", None)
-                    project_data["style"] = ""
-
-                with project_change_source("webui"), formal_write_transaction(*tx_paths):
-                    if old_to_remove is not None:
-                        remove_unversioned_media(project_dir, old_to_remove, remove_local_file=True)
-                    commit_unversioned_media_file(project_dir, style_filename, staged, extension=new_ext)
-                    manager.update_project_locked(project_name, _mutate)
-                with suppress(OSError):
-                    if marker.read_bytes() == token:
-                        marker.unlink()
-            emit_project_change_hint(project_name, source="webui", changed_paths=[ProjectManager.PROJECT_FILE])
-
-        async with collect_displaced_media(), formal_commit(project_name):
-            await run_sync_transaction(_sync_save)
-        return {
-            "success": True,
-            "style_image": style_filename,
-            "style_description": style_description,
-            "url": f"/api/v1/files/{project_name}/{style_filename}",
-        }
-
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except NoAvailableProviderError as exc:
-        raise BadRequestError("text_default_model_not_set").with_diagnostic(
-            {"code": "text_default_model_not_set"}
-        ) from exc
-    except TextWaitTimeout as exc:
-        raise ApiError(exc.code, status_code=504).with_diagnostic({"code": exc.code}) from exc
-    except VisionCapabilityError as e:
-        raise BadRequestError(
-            "vision_model_required", provider=e.provider_id, model=e.model_id, task=e.task_type.value
-        ) from e
-    finally:
-        await run_sync_transaction(cleanup.close)
+    return {
+        "success": True,
+        "style_image": style_filename,
+        "style_description": "",
+        "url": f"/api/v1/files/{project_name}/{style_filename}",
+    }

@@ -46,7 +46,7 @@ from lib.speech.speech_rate import (
 )
 from server.services.project.backend_validation import validate_backend_value, validate_text_tier_reasoning_efforts
 from server.services.project.narration_settings import apply_project_tts_patch
-from server.services.project.style_reference import invalidate_pending_style_upload, is_style_reference_path
+from server.services.project.style_reference import is_style_reference_path
 
 logger = logging.getLogger(__name__)
 
@@ -476,7 +476,6 @@ def apply_project_settings_patch_sync(
                 removed = remove_unversioned_media(project_dir, old_rel, remove_local_file=True)
                 if removed is not None and removed.stored is not None:
                     removed_remote_style = True
-        invalidate_pending_style_upload(project_dir)
 
     if change_source is not None:
         with project_change_source(change_source):

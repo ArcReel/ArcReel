@@ -188,10 +188,7 @@ export function NewProjectDialog({
     if (sourceKind) {
       if (project.whole_source_files?.length) return { target: studioProjectPath(name), existingSource: true };
       const file = sourceFile ?? new File([sourceText], "source.txt", { type: "text/plain" });
-      const result = await API.uploadFile(name, "source", file, null, { onConflict: "fail", sourceKind });
-      if (result.overview_error && sessionVersion === useAuthStore.getState().sessionVersion) {
-        useAppStore.getState().pushToast(t("studio_new_story_skipped", { message: result.overview_error }), "warning");
-      }
+      await API.uploadFile(name, "source", file, null, { onConflict: "fail", sourceKind });
       // 整本原文落在项目根的原文视图，从这里续切分集。
       return { target: studioProjectPath(name) };
     }

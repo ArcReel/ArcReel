@@ -1,4 +1,4 @@
-"""统一导入原文，首次导入后生成故事设定，生成失败不撤销原文。"""
+"""原文导入和按需生成故事设定。"""
 
 import logging
 from collections.abc import Callable
@@ -16,7 +16,6 @@ from lib.episode.episode_paths import episode_source_relpath
 from lib.episode.episode_source_commands import (
     EpisodeSourceError,
     add_own_source_episode,
-    claim_story,
     register_whole_source_file,
 )
 from lib.episode.episode_sources import (
@@ -76,17 +75,15 @@ def import_source(
     kind: SourceKind | None,
     on_conflict: OnConflict,
     role: SourceUploadRole,
-) -> tuple[dict[str, Any], bool]:
+) -> dict[str, Any]:
     normalized = validate_source_filename(filename, role)
     if role == "episode":
         extracted = SourceLoader.extract(path, original_filename=filename)
         with manager.locked_source_registration(name) as (folder, project, undo):
-            first = claim_story(project)
             episode = add_own_source_episode(folder.parent, project, extracted.text, undo=undo, source_kind=kind)
             rel = episode_source_relpath(episode)
-            return {"episode": episode, "filename": Path(rel).name, "path": rel, "original_filename": filename}, first
+            return {"episode": episode, "filename": Path(rel).name, "path": rel, "original_filename": filename}
     with manager.locked_source_registration(name) as (folder, project, undo):
-        first = claim_story(project)
         if project.get("content_mode") == "ad":
             raise EpisodeSourceError("episode_manage_ad_episode_locked", "广告项目只有一集")
         load_filename = filename
@@ -122,13 +119,13 @@ def import_source(
             "original_filename": filename,
             "used_encoding": result.used_encoding,
             "chapter_count": result.chapter_count,
-        }, first
+        }
 
 
 async def generate_initial_overview(
-    manager: ProjectManager, name: str, translate: Callable[..., str], names: DisplayNames | None = None
+    manager: ProjectManager, name: str, translate: Callable[..., str], names: DisplayNames
 ) -> dict[str, Any]:
-    """原文已保存。Web 与工具只附上故事设定或本地化提示，不透出异常原文。"""
+    """按需生成故事设定，失败时只返回本地化提示。"""
     params: dict[str, Any] = {}
     try:
         return await manager.generate_overview_receipt(name)
@@ -152,5 +149,5 @@ async def generate_initial_overview(
         logger.exception("生成故事设定失败")
         key = "overview_generation_failed"
 
-    message = render_message(key, params, translate, names) if names is not None else translate(key, **params)
+    message = render_message(key, params, translate, names)
     return {"overview": None, "overview_error": message}

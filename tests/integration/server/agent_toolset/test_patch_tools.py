@@ -269,7 +269,7 @@ async def test_concurrent_writers_share_shot_and_anchor_conflicts(ctx, monkeypat
 
 class TestPatchEpisodeScript:
     async def test_four_operation_union_commits_as_one_batch(self, ctx: ToolHarness) -> None:
-        """内嵌信封：摘要在前，其后的 JSON 就是结构化结果，重新生成提示与 mention 警告同时出现在两处。"""
+        ctx.pm.add_character("demo", "无名路人", "路过的行人")
         revision = script_revision(_load(ctx))
         arguments = {
             "script": "episode_1.json",
@@ -296,7 +296,7 @@ class TestPatchEpisodeScript:
         assert patched["regeneration_required_ids"] == ["E1S01"]
         assert patched["warnings"][0]["params"] == {"unit_id": "E1S01", "name": "无名路人"}
         assert "无名路人" in summary
-        assert "重新生成" in summary
+        assert "重新生成" not in summary
         saved = _load(ctx)["segments"]
         assert [segment["segment_id"] for segment in saved] == ["E1S01", "E1S02", "E1S04"]
         assert saved[0]["image_prompt"] == "@[无名路人]回头"
@@ -322,10 +322,13 @@ class TestPatchEpisodeScript:
 
     async def test_invalid_value_rolls_back_whole_batch(self, ctx: ToolHarness) -> None:
         """某条把合法剧本改非法（duration 非数字）→ 写盘统一入口挡下，整批不落盘。"""
-        _rejected(
-            await _patch(
-                ctx, _updates({"E1S01": {"duration_seconds": "unknown"}, "E1S02": {"image_prompt": "本应回滚"}})
+        assert (
+            _problem_code(
+                await _patch(
+                    ctx, _updates({"E1S01": {"duration_seconds": "unknown"}, "E1S02": {"image_prompt": "本应回滚"}})
+                )
             )
+            == "invalid_request"
         )
         saved = _load(ctx)["segments"]
         assert saved[0]["duration_seconds"] == 4
@@ -342,7 +345,7 @@ class TestPatchEpisodeScript:
         script["video_units"][0]["needs_replan"] = True
         ref_ctx.pm.save_script("demo", script, "episode_1.json")
 
-        _rejected(await _patch(ref_ctx, _updates({"E1U1": {"needs_replan": False}})))
+        assert _problem_code(await _patch(ref_ctx, _updates({"E1U1": {"needs_replan": False}}))) == "invalid_request"
 
         assert _load(ref_ctx)["video_units"][0]["needs_replan"] is True
 
@@ -446,3 +449,164 @@ async def test_episode_source_conflicts_across_web_and_mcp(ctx, monkeypatch):
             await call("edit_source_text", revision=current["revision"], replacements=patch)
             assert web.put(url, json={"revision": current["revision"], "text": "旧稿"}).status_code == 409
             assert web.get(url).json()["text"] == "秋。冬。"
+
+
+async def test_offline_novel_to_grouped_script_batches(tmp_path, monkeypatch):
+    from tests.fakes import use_text_generator
+
+    async def offline(*args, **kwargs):
+        pytest.fail("原文和脚本编辑不能调用模型")
+
+    use_text_generator(monkeypatch, offline)
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo", content_mode="drama")
+    pm.create_project_metadata("demo", "Demo", "", "drama")
+    root = pm.get_project_path("demo")
+    novel = "清晨，天亮了。" + "雨" * 24993 + "🌧夜" * 12500
+    async with session_mcp_client(
+        project_name="demo", data_root=tmp_path, permissions=SessionPermissions(prompt=allow_once)
+    ) as agent:
+
+        async def call(name, **fields):
+            response = await agent.call_tool(name, fields)
+            return json.loads([block.text for block in response.content if isinstance(block, types.TextContent)][-1])
+
+        uploaded = await call("upload_source", filename="novel.txt", content=novel)
+        assert (root / uploaded["source"]["path"]).read_text() == novel
+        first = (await call("read_source_window", limit=20000))["source_window"]
+        assert first["total_length"] == 50000
+        assert first["text"] == novel[:20000]
+        assert first["remaining_ranges"] == [{"source_file": "source/novel.txt", "start": 0, "end": 50000}]
+        revision = first["revision"]
+        second = (await call("read_source_window", revision=revision, offset=first["next_cursor"], limit=30000))[
+            "source_window"
+        ]
+        assert second["text"] == novel[20000:]
+        assert second.get("next_cursor") is None
+        invalid = await call("cut_episodes", revision=revision, cuts=[{"end": 25000}, {"end": 25000}])
+        assert "source_end_invalid" in str(invalid)
+        assert not pm.load_project("demo")["episodes"]
+        assert not (root / "source/episode_1.txt").exists()
+        cut = await call(
+            "cut_episodes", revision=revision, cuts=[{"end": 25000, "title": "晨"}, {"end": 45000, "title": "夜"}]
+        )
+        assert cut["source_cut"]["episode_ids"] == [1, 2]
+        assert (root / "source/episode_1.txt").read_text() == novel[:25000]
+        assert (root / "source/episode_2.txt").read_text() == novel[25000:45000]
+        assert "source_cut_conflict" in str(await call("cut_episodes", revision=revision, cuts=[{"end": 50000}]))
+        tail = (await call("read_source_window"))["source_window"]
+        assert tail["offset"] == 45000
+        assert tail["text"] == novel[45000:]
+        assert (await call("cut_episodes", revision=tail["revision"], cuts=[{"end": 50000}]))["source_cut"][
+            "source_exhausted"
+        ]
+        assert (root / "source/episode_3.txt").read_text() == novel[45000:]
+
+        script = "episode_1.json"
+
+        async def patch(op, **args):
+            return (await call("patch_episode_script", script=script, operations=[op], **args))["script_patch"]
+
+        shot = {"characters_in_scene": [], "image_prompt": "清晨", "video_prompt": "拉远"}
+        append = {
+            "op": "append",
+            "items": [
+                {**shot, "source_text": "破晓", "source_anchor": {"start": 0, "end": 7}},
+                {**shot, "source_text": "雨"},
+            ],
+        }
+        wrong = await patch({"op": "append", "items": [{"text": "错误模式"}]}, base_revision=0)
+        assert not wrong["success"]
+        assert not (root / "scripts" / script).exists()
+        first_batch = await patch(append, generation_id="draft")
+        assert first_batch["before_revision"] == 0
+        assert first_batch["affected_ids"] == ["E1S01", "E1S02"]
+        for args in ({}, {"base_revision": 0}):
+            failed = await patch(append, **args)
+            assert "get_episode_script" in failed["problems"][0]["action"]
+        bad = await call("patch_episode_script", script=script, operations=[append], base_revision="a" * 64)
+        assert "get_episode_script" in str(bad)
+        assert "整数" in str(bad)
+        second_batch = await patch(append, generation_id="draft", base_revision=first_batch["revision"])
+        assert second_batch["affected_ids"] == ["E1S03", "E1S04"]
+        stale = await patch(append, base_revision=first_batch["revision"])
+        assert stale["problems"][0]["code"] == "revision_conflict"
+        assert "get_episode_script" in stale["problems"][0]["action"]
+        saved = (await call("get_episode_script", script=script, history=True))["episode_script"]
+        assert [r["generation_id"] for r in saved["history"]] == ["draft", "draft"]
+        assert pm.load_script("demo", script)["scenes"][0]["source_anchor"] == {"start": 0, "end": 7}
+        undone = await patch({"op": "undo_generation", "revision": 1}, base_revision=saved["revision"])
+        assert undone["success"]
+        assert pm.load_script("demo", script)["scenes"] == []
+        assert pm.load_project("demo")["episodes"][0]["item_id_high_water"] == 4
+        next_batch = await patch(append, base_revision=undone["revision"])
+        assert next_batch["affected_ids"] == ["E1S05", "E1S06"]
+        replacement = await patch({"op": "replace", "items": [shot]}, base_revision=next_batch["revision"])
+        assert replacement["success"]
+        assert [row["scene_id"] for row in pm.load_script("demo", script)["scenes"]] == ["E1S07"]
+
+
+async def test_rejects_unregistered_assets_without_changing_project_or_script(ctx):
+    before = (ctx.project_path / "project.json").read_bytes()
+    script = _load(ctx)
+    result = _rejected(
+        await _patch(
+            ctx,
+            [
+                {
+                    "op": "append",
+                    "items": [
+                        {
+                            **_segment("ignored"),
+                            "characters_in_segment": ["角色A/夜装", "角色B"],
+                            "scenes": ["小屋"],
+                            "props": ["钟"],
+                            "utterances": [{"kind": "dialogue", "speaker": "访客", "text": "你好"}],
+                            "video_prompt": "@[街道]",
+                        }
+                    ],
+                },
+                {"op": "append", "items": [_segment("later")]},
+            ],
+        )
+    )
+    problem = result.problems[0]
+    assert problem.code == "references_invalid"
+    assert problem.operation_index == 0
+    assert all(
+        name in problem.action
+        for name in ["角色A/夜装", "角色B", "小屋", "钟", "访客", "街道", "patch_project", "完整描述"]
+    )
+    assert (ctx.project_path / "project.json").read_bytes() == before
+    assert _load(ctx) == script
+
+
+async def test_competing_first_appends_create_one_reference_script(tmp_path):
+    from lib.episode.episode_management import create_episode
+
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "", "narration", extras={"generation_mode": "reference_video"})
+    create_episode(pm, "demo")
+    ctx = ToolHarness(project_name="demo", data_root=tmp_path, pm=pm)
+
+    async def append(text):
+        outcome = await run_declared_tool(
+            PATCH_EPISODE_SCRIPT,
+            ctx,
+            {
+                "script": "episode_1.json",
+                "base_revision": 0,
+                "operations": [{"op": "append", "items": [{"text": text}]}],
+            },
+        )
+        assert outcome.value, outcome.problem
+        return outcome.value
+
+    results = await asyncio.gather(append("白天"), append("夜晚"))
+    assert sum(result.success for result in results) == 1
+    assert [p.code for result in results for p in result.problems] == ["revision_conflict"]
+    saved = _load(ctx)
+    assert script_revision(saved) == 1
+    assert [unit["unit_id"] for unit in saved["video_units"]] == ["E1U1"]
+    assert saved["video_units"][0]["text"] == ("白天" if results[0].success else "夜晚")

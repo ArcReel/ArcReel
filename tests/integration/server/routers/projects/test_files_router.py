@@ -1,13 +1,9 @@
-import asyncio
 import dataclasses
-import json
 import os
 import shutil
 import sys
 from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
-from typing import ClassVar
 
 import pytest
 from fastapi import FastAPI
@@ -21,27 +17,22 @@ from lib.artifacts.artifact_manifest import (
     ArtifactStatus,
     ProjectArtifactManifestAdapter,
 )
-from lib.backends.providers import CallPurpose
 from lib.episode.episode_source_commands import (
-    SourceEdit,
     cut_episodes,
     read_episode_source,
     read_whole_source,
-    set_episode_source_text,
 )
 from lib.i18n.zh import assets as zh_assets
 from lib.i18n.zh import errors as zh_errors
 from lib.project import project_trash
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.project_summary import ProjectSummaryService
-from lib.prompts.prompt_templates.builtin import builtin_templates
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.projects import files
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import wav_bytes
 from tests.fakes import (
-    FakeTextGenerator,
     fail_project_json_write,
     use_project_manager,
     use_text_generator,
@@ -49,34 +40,6 @@ from tests.fakes import (
 )
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
-
-class _FakeTextBackend:
-    requests: ClassVar[list] = []
-
-    @property
-    def name(self):
-        return "fake"
-
-    @property
-    def model(self):
-        return "fake-model"
-
-    @property
-    def capabilities(self):
-        return set()
-
-    async def generate(self, request):
-        from lib.backends.text_backends.base import TextGenerationResult
-
-        _FakeTextBackend.requests.append(request)
-        return TextGenerationResult(text="cinematic, high contrast", provider="fake", model="fake-model")
-
-
-async def _fake_create_backend(*args, **kwargs):
-    return _FakeTextBackend(), SimpleNamespace(
-        provider_id="fake", max_output_tokens=None, is_custom=False, reasoning_effort=None
-    )
 
 
 def _img_bytes(fmt="JPEG", color=(255, 0, 0)):
@@ -95,7 +58,6 @@ def _client(monkeypatch, tmp_path):
     pm.add_product("demo", "保温杯", "不锈钢保温杯")
 
     use_project_manager(monkeypatch, pm)
-    monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
 
     app = FastAPI()
     register_error_handlers(app)
@@ -499,19 +461,12 @@ class TestFilesRouter:
                 assert served.content == raw
 
     def test_style_image_endpoints(self, tmp_path, monkeypatch):
-        from lib.backends.text_generator import TextGenerator
-
         client, pm = _client(monkeypatch, tmp_path)
-        captured: dict[str, object] = {}
-        original_create = TextGenerator.create
 
-        async def capture_create(task_type, project_name=None, *, purpose):
-            captured["purpose"] = purpose
-            return await original_create(task_type, project_name, purpose=purpose)
+        async def offline(*args, **kwargs):
+            pytest.fail("上传风格图不能调用文本模型")
 
-        use_text_generator(monkeypatch, capture_create)
-        monkeypatch.setattr(_FakeTextBackend, "requests", [])
-
+        use_text_generator(monkeypatch, offline)
         project = pm.load_project("demo")
         project["style_template_id"] = "live_premium_drama"
         project["style"] = "画风：真人电视剧风格，精品短剧画风，大师级构图"
@@ -523,11 +478,8 @@ class TestFilesRouter:
                 files={"file": ("style.jpg", _img_bytes("JPEG"), "image/jpeg")},
             )
             assert upload_style.status_code == 200
-            assert upload_style.json()["style_description"] == "cinematic, high contrast"
-            assert captured["purpose"] is CallPurpose.STYLE_ANALYSIS
-            (request,) = _FakeTextBackend.requests
-            assert request.prompt == builtin_templates.render("text/style_analysis")
-            assert "Do NOT describe the subject matter" in request.prompt
+            assert upload_style.json()["style_description"] == ""
+            assert (pm.get_project_path("demo") / upload_style.json()["style_image"]).is_file()
             after = pm.load_project("demo")
             assert after.get("style_image", "").startswith("style_reference")
             assert "style_template_id" not in after
@@ -966,35 +918,23 @@ class TestSourceMultiFormatUpload:
         assert alias.read_bytes() == b"chapter"
         assert project_trash.list_records(folder.parent) == []
 
-    @pytest.mark.parametrize("manual", [False, True])
-    def test_initial_overview_after_concurrent_source_edit(self, tmp_path, monkeypatch, manual):
+    def test_whole_source_and_episode_upload_offline(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
-        saved = {"synopsis": "手工设定"} if manual else None
 
-        def edit():
-            current = read_episode_source(pm, "demo", 1)
-            set_episode_source_text(pm, "demo", 1, SourceEdit(revision=current.revision, text="新正文"))
-            if manual:
-                pm.update_project("demo", lambda project: project.update(overview=saved))
+        async def offline(*args, **kwargs):
+            pytest.fail("导入原文不能调用文本模型")
 
-        class Generator(FakeTextGenerator):
-            async def generate(self, *args, **kwargs):
-                await asyncio.to_thread(edit)
-                return await super().generate(*args, **kwargs)
-
-        response = {"synopsis": "旧设定", "genre": "", "theme": "", "world_setting": "", "language": "en"}
-        use_text_generator(monkeypatch, Generator(json.dumps(response)).create)
+        use_text_generator(monkeypatch, offline)
+        novel = "春夏秋冬。" * 10000
         with client:
-            upload = client.post("/api/v1/projects/demo/upload/source?role=episode", files={"file": ("ep.txt", b"old")})
-
-        assert upload.status_code == 200
-        assert read_episode_source(pm, "demo", 1).text == "新正文"
-        project = pm.load_project("demo")
-        assert upload.json()["overview"] == project.get("overview") == saved
-        assert upload.json().get("overview_error") == (
-            None if manual else zh_errors.MESSAGES["overview_inputs_changed"]
-        )
-        assert "source_language" not in project
+            upload = _upload_source(client, "demo", "novel.txt", novel.encode())
+            episode = client.post(
+                "/api/v1/projects/demo/upload/source?role=episode", files={"file": ("ep.txt", b"first")}
+            )
+        assert upload.status_code == episode.status_code == 200
+        assert (pm.get_project_path("demo") / upload.json()["path"]).read_text() == novel
+        assert read_episode_source(pm, "demo", 1).text == "first"
+        assert not pm.load_project("demo").get("overview")
 
     def test_failed_replace_of_an_unregistered_file_keeps_the_old_file(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
@@ -1011,24 +951,3 @@ class TestSourceMultiFormatUpload:
         assert (project_dir / "source/extra.txt").read_text(encoding="utf-8") == "旧内容"
         assert (project_dir / "source/raw/extra.docx").read_bytes() == b"docx"
         assert project_trash.list_records(project_dir) == []
-
-
-class TestStyleImageDomainErrors:
-    """风格图上传的领域错误映射（400 vision / 422 reasoning / 后端 ValueError 不降级为 400）。"""
-
-    def test_upload_style_image_backend_value_error_maps_to_500_not_leaked(self, tmp_path, monkeypatch):
-        """非 vision 校验的后端构造 ValueError（如凭证文件路径缺失 project_id）不得原样透出为 400。"""
-        sentinel = "/secret/vertex_keys/service-account-9f8e.json"
-
-        async def _raise_backend_error(*args, **kwargs):
-            raise ValueError(f"凭证文件 {sentinel} 中未找到 project_id")
-
-        client, _ = _client(monkeypatch, tmp_path)
-        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _raise_backend_error)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/style-image",
-                files={"file": ("style.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-        assert resp.status_code == 500
-        assert sentinel not in resp.text

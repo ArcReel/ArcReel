@@ -80,8 +80,10 @@ class Utterance(BaseModel):
 
     model_config = _STRICT_CONFIG
 
-    kind: UtteranceKind = Field(description="发声类型：dialogue=带角色归属的角色发声、voiceover=无角色归属的叙述旁白")
-    speaker: str | None = Field(default=None, description="说话角色名；dialogue 必填非空、voiceover 必须为 null")
+    kind: UtteranceKind = Field(
+        description="有角色归属的发声用 dialogue 并填写非空 speaker，无角色归属的叙述者旁白用 voiceover 且 speaker=null。"
+    )
+    speaker: str | None = Field(default=None, description="说话角色名；dialogue 必填非空，voiceover 必须为 null。")
     text: str = Field(description="发声内容原文，逐字保留")
 
     @model_validator(mode="before")
@@ -240,7 +242,7 @@ class DramaScene(BaseModel):
         description="分镜级有序发声序列：角色台词（dialogue）与画外音（voiceover）按时序排列",
     )
     source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
-    source_text: str = Field(default="", description="逐字原文摘录（追溯锚，不朗读、不出音，best-effort）")
+    source_text: str = Field(default="", description="原文摘录或浓缩情节，用于追溯，不朗读")
     scene_description: SkipJsonSchema[str] = Field(default="", description="视觉改编描述")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
     end_frame_image: SkipJsonSchema[str | None] = Field(default=None, description="尾帧快照路径（项目内相对路径）")
@@ -432,7 +434,7 @@ class ReferenceVideoUnit(BaseModel):
     )
     needs_replan: SkipJsonSchema[bool] = Field(default=False, description="该单元需要人工重新规划")
     source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
-    source_text: SkipJsonSchema[str] = Field(default="", description="该单元所依据的逐字原文摘录")
+    source_text: SkipJsonSchema[str] = Field(default="", description="该单元所依据的原文摘录或浓缩情节")
     pending_authoring: SkipJsonSchema[bool] = Field(default=False, description="该条目待编写")
 
     @model_validator(mode="after")

@@ -5,7 +5,6 @@
 """
 
 import asyncio
-import base64
 import hashlib
 import io
 import json
@@ -25,7 +24,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.external_image_inputs import external_image_lease_context
 from lib.backends.video_backends.kling import KlingVideoBackend
-from lib.config.service import ConfigService
 from lib.db import get_async_session
 from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import FormalObjectRef
@@ -45,7 +43,7 @@ from tests.fakes import (
     use_object_storage_sdk,
     use_project_manager,
 )
-from tests.http_capture import capture_http, only_request, request_json
+from tests.http_capture import capture_http
 
 BUCKET = "cross-spec-bucket"
 S3_CONN = {
@@ -214,29 +212,14 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
     )
     assert r_pr.status_code == 200, r_pr.text
     prod_ref_rel = r_pr.json()["path"]
-    async with sessions.begin() as session:
-        config = ConfigService(session)
-        await config.set_provider_config("gemini-aistudio", "api_key", "test-gemini-key")
-        await config.set_setting("default_text_backend", "gemini-aistudio/gemini-3-flash-preview")
-
-    style_description = "cinematic neon style"
-    candidate = {"content": {"parts": [{"text": style_description}]}, "finishReason": "STOP"}
     with capture_http() as router:
-        analyze = router.post(path__regex="gemini-3-flash-preview:streamGenerateContent$").respond(
-            200,
-            headers={"Content-Type": "text/event-stream"},
-            content="data: " + json.dumps({"candidates": [candidate]}) + "\n\n",
-        )
         r_st = api.post(
             "/api/v1/projects/demo/style-image",
             files={"file": ("style.png", style_bytes, "image/png")},
         )
         assert r_st.status_code == 200, r_st.text
-        assert r_st.json()["style_description"] == style_description
-        parts = request_json(only_request(analyze))["contents"][0]["parts"]
-        (image,) = [part["inlineData"] for part in parts if "inlineData" in part]
-        assert image["mime_type"] == "image/png"
-        assert base64.urlsafe_b64decode(image["data"]) == style_bytes
+        assert r_st.json()["style_description"] == ""
+        assert not router.calls
 
     cleanup = api.post("/api/v1/object-storage/work-cache/cleanup", json={})
     assert cleanup.status_code == 200, cleanup.text

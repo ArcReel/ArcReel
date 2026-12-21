@@ -58,11 +58,10 @@ it("导入原文解释改编方式，按字符计数并保护未提交的稿件"
   expect(stage.getByRole("heading", { name: "导入小说或剧本" })).toBeVisible();
   expect(stage.getByRole("list", { name: "创作流程" })).toHaveTextContent("导入分集脚本分镜剪辑");
   expect(stage.getByRole("heading", { name: "从第 1 集开始" })).toBeVisible();
-  expect(stage.getByText("自动分析")).toBeVisible();
+  expect(stage.getByRole("button", { name: "手动填写" })).toBeVisible();
   expect(stage.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument();
   expect(stage.queryByText(/价格未知/)).not.toBeInTheDocument();
   expect(start).toBeEnabled();
-  expect(stage.getByText("首次导入会自动生成故事设定")).toBeVisible();
   expect(stage.getByText(/由 AI 改编为脚本/)).toBeVisible();
   fireEvent.click(stage.getByRole("button", { name: "剧本" }));
   expect(stage.getByText(/台词与画外音逐字保留/)).toBeVisible();

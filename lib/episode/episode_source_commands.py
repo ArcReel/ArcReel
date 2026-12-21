@@ -18,7 +18,6 @@ from lib.episode.episode_sources import (
     episode_source_origin,
     is_whole_source_file_path,
     remaining_sources,
-    whole_source_files,
 )
 from lib.episode.source_kinds import (
     DEFAULT_SOURCE_KIND,
@@ -139,18 +138,7 @@ class SourceEdit(BaseModel):
         return self
 
 
-def claim_story(project: dict) -> bool:
-    """首次导入在项目锁内领取一次生成机会，已有设定不得覆盖。"""
-    if project.get("story_initialized") or project.get("overview") or project.get("content_mode") == "ad":
-        return False
-    project["story_initialized"] = True
-    return not whole_source_files(project) and not any(
-        episode_source_origin(e) is SourceOrigin.OWN for e in project.get("episodes", [])
-    )
-
-
 class EpisodeSource(BaseModel):
-    first_import: bool = Field(default=False, exclude=True)
     episode_id: int
     text: str
     source_kind: SourceKind
@@ -183,9 +171,7 @@ def read_episode_source(pm: ProjectManager, name: str, episode: int) -> EpisodeS
         return episode_source_snapshot(folder.parent, pm.load_project(name), episode)
 
 
-def set_episode_source_text(
-    pm: ProjectManager, name: str, episode: int, edit: SourceEdit, *, importing: bool = False
-) -> EpisodeSource:
+def set_episode_source_text(pm: ProjectManager, name: str, episode: int, edit: SourceEdit) -> EpisodeSource:
     remapped = False
     with (
         pm.script_lock(name, episode_script_filename(episode)),
@@ -215,11 +201,8 @@ def set_episode_source_text(
             )
             if entry.get("script_file"):
                 remapped = pm.remap_source_locked(name, episode, edits or [(current.text, text)], undo)
-        first = importing and claim_story(project)
         entry.update(source_origin="own", source_kind=kind, source_revision=uuid4().hex)
-        result = EpisodeSource(
-            first_import=first, episode_id=episode, text=text, source_kind=kind, revision=entry["source_revision"]
-        )
+        result = EpisodeSource(episode_id=episode, text=text, source_kind=kind, revision=entry["source_revision"])
     if remapped:
         emit_project_change_hint(name, changed_paths=[episode_script_relpath(episode)])
     if backup is not None:
@@ -265,10 +248,64 @@ def read_whole_source(pm: ProjectManager, name: str) -> Remainder | ExhaustedSou
         return ExhaustedSource(text="\n\n".join(doc.text for doc in docs))
 
 
+class UncutRange(BaseModel):
+    source_file: str
+    start: int
+    end: int
+
+
+class SourceWindow(BaseModel):
+    source_file: str | None = None
+    source_kind: SourceKind | None = None
+    revision: str | None = None
+    offset: int = 0
+    limit: int
+    total_length: int = 0
+    text: str = ""
+    next_cursor: int | None = None
+    remaining_ranges: list[UncutRange] = Field(default_factory=list)
+
+
+def read_source_window(
+    pm: ProjectManager, name: str, offset: int | None = None, limit: int = 5000, revision: str | None = None
+) -> SourceWindow:
+    with pm.locked_source_mutation(name) as folder:
+        project = pm.load_project(name)
+        docs = discover_sources(folder.parent, project)
+        current = remainder(project, docs)
+        if revision is not None and (current is None or current.revision != revision):
+            raise EpisodeSourceError("source_cut_conflict", "切分进度已更新，请重新读取余段。")
+        if current is None:
+            return SourceWindow(limit=limit)
+        lengths = {doc.rel_path: len(doc.text) for doc in docs}
+        total = lengths[current.source_file]
+        start = current.offset if offset is None else offset
+        if not current.offset <= start <= total:
+            raise EpisodeSourceError("source_offset_invalid", f"offset 须在 {current.offset} 到 {total} 之间。")
+        end = min(start + limit, total)
+        return SourceWindow(
+            source_file=current.source_file,
+            source_kind=current.source_kind,
+            revision=current.revision,
+            offset=start,
+            limit=limit,
+            total_length=total,
+            text=current.text[start - current.offset : end - current.offset],
+            next_cursor=end if end < total else None,
+            remaining_ranges=[
+                UncutRange(
+                    source_file=doc.rel_path, start=lengths[doc.rel_path] - len(doc.text), end=lengths[doc.rel_path]
+                )
+                for doc in remaining_sources(project, docs)
+                if doc is not None
+            ],
+        )
+
+
 def cut_episodes(
-    pm: ProjectManager, name: str, revision: str, cuts: list[tuple[int, dict]]
+    pm: ProjectManager, name: str, revision: str, cuts: list[tuple[int, dict]], *, absolute: bool = False
 ) -> tuple[list[int], dict, bool, int]:
-    """手动或模型切分同一余段。终点按 Unicode 码点计数，相对于余段开头。"""
+    """手动或模型切分同一余段。终点按 Unicode 码点计数，默认相对余段，absolute 时相对文件开头。"""
     with pm.locked_source_registration(name) as (folder, project, undo):
         docs = discover_sources(folder.parent, project)
         current = remainder(project, docs)
@@ -277,6 +314,8 @@ def cut_episodes(
         start = 0
         ids = []
         for end, metadata in cuts:
+            if absolute:
+                end -= current.offset
             if not start < end <= len(current.text):
                 raise EpisodeSourceError("source_end_invalid", "请选择待切原文中的终点。")
             number = add_own_source_episode(

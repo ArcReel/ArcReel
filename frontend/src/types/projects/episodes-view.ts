@@ -21,7 +21,6 @@ export interface EpisodeSource {
   text: string;
   source_kind: SourceKind;
   revision: string;
-  overview_error?: string;
 }
 
 export type WholeSource =

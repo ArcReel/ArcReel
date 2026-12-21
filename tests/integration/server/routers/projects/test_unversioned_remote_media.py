@@ -1,8 +1,4 @@
-"""四类无版本项目图片接入对象存储、逻辑占用校验、清除回收、风格分析竞态与收敛闭环集成测试（Spec #4206 / Issue #4216）。
-
-保留真实 FastAPI 路由、SQLite 数据库、正式提交、项目锁、回收站、文件视图与收敛编排，
-仅在对象存储 SDK（``use_object_storage_sdk``）与风格分析文本模型（``use_text_generator``）边界替换替身。
-"""
+"""项目图片经真实路由和项目锁提交，用对象存储替身验证远端文件的替换和回收。"""
 
 import asyncio
 import hashlib
@@ -15,13 +11,12 @@ from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from threading import Event
-from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
 import portalocker
 import pytest
-from fastapi import Depends, FastAPI, HTTPException, UploadFile
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import select
@@ -33,7 +28,6 @@ from lib.artifacts.generation_input import asset_sheet_input, project_input_obse
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.db import get_async_session
 from lib.db.models.object_storage import FormalObject, FormalObjectRef
-from lib.i18n import _
 from lib.material.formal_objects import (
     REF_ACTIVE,
     REF_TRASHED,
@@ -70,7 +64,6 @@ from tests.fakes import (
     s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
-    use_text_generator,
 )
 
 OLD_BUCKET = "unversioned-old-bucket"
@@ -142,17 +135,6 @@ def _img_bytes(fmt: str, color: tuple[int, int, int], size: tuple[int, int] = (8
     buf = io.BytesIO()
     Image.new("RGB", size, color).save(buf, format=fmt)
     return buf.getvalue()
-
-
-def _install_style_analyzer(monkeypatch: pytest.MonkeyPatch, text: str = "watercolor pastel style") -> None:
-    async def generate(request: Any, *, project_name: str):
-        assert await asyncio.to_thread(request.images[0].path.is_file)
-        return SimpleNamespace(text=text)
-
-    async def create(*args: Any, **kwargs: Any):
-        return SimpleNamespace(generate=generate)
-
-    use_text_generator(monkeypatch, create)
 
 
 def _seed_episode_script(pm: ProjectManager, project_name: str) -> None:
@@ -245,7 +227,6 @@ def media_env(
 
     bucket = _MemoryS3()
     use_object_storage_sdk(monkeypatch, lambda _cfg: bucket)
-    _install_style_analyzer(monkeypatch)
 
     app = FastAPI(dependencies=[Depends(require_valid_project_name)])
     for module in (
@@ -842,60 +823,18 @@ def test_whole_asset_delete_restore_and_purge_preserves_and_releases_evicted_rem
     assert (OLD_BUCKET, prod_loc.stored.key) not in media_env.bucket.objects
 
 
-@pytest.mark.asyncio
-async def test_slow_style_analysis_does_not_overwrite_newer_template_selection(
-    media_env: _Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """慢风格分析在独立临时副本执行；分析期间用户切回风格模板，慢请求提交复核返回 409 且零远端上传。"""
+def test_template_selection_replaces_uploaded_style(media_env: _Env) -> None:
     media_env.enable_object_storage()
-    started = asyncio.Event()
-    resume = asyncio.Event()
-
-    async def slow_generate(request: Any, *, project_name: str):
-        assert await asyncio.to_thread(request.images[0].path.is_file)
-        assert not await asyncio.to_thread((media_env.project_dir / "style_reference.png").exists)
-        started.set()
-        await resume.wait()
-        return SimpleNamespace(text="slow analyzed style")
-
-    async def create(*args: Any, **kwargs: Any):
-        return SimpleNamespace(generate=slow_generate)
-
-    use_text_generator(monkeypatch, create)
-    puts_before = len(media_env.bucket.put_calls())
-    slow_task = asyncio.create_task(
-        files.upload_style_image(
-            "demo",
-            _,
-            UploadFile(io.BytesIO(_img_bytes("PNG", (250, 10, 10))), filename="slow.png"),
-        )
+    response = media_env.client.post(
+        "/api/v1/projects/demo/style-image", files={"file": ("style.png", _img_bytes("PNG", (1, 2, 3)), "image/png")}
     )
-    try:
-        await asyncio.wait_for(started.wait(), timeout=10)
-
-        assert not (media_env.project_dir / "style_reference.png").exists()
-        template_id = list_template_ids()[0]
-        patch_resp = await projects.update_project(
-            "demo",
-            projects.UpdateProjectRequest(style_template_id=template_id),
-            _,
-        )
-        assert patch_resp["success"] is True
-
-        resume.set()
-        with pytest.raises(HTTPException) as exc_info:
-            await slow_task
-    finally:
-        resume.set()
-        await asyncio.gather(slow_task, return_exceptions=True)
-    assert exc_info.value.status_code == 409
-
+    assert response.status_code == 200
+    template_id = list_template_ids()[0]
+    assert media_env.client.patch("/api/v1/projects/demo", json={"style_template_id": template_id}).is_success
     saved = media_env.pm.load_project("demo")
-    assert saved.get("style_template_id") == template_id
+    assert saved["style_template_id"] == template_id
     assert "style_image" not in saved
-    assert not (media_env.project_dir / "style_reference.png").exists()
     assert get_unversioned_media_locator(media_env.project_dir, "style_reference.png") is None
-    assert len(media_env.bucket.put_calls()) == puts_before
 
 
 def test_clearing_or_replacing_character_ref_pointing_to_sheet_preserves_active_sheet(media_env: _Env) -> None:
@@ -1019,15 +958,13 @@ def test_brand_new_project_rolls_back_media_locator_on_compound_write_failure(tm
     assert get_unversioned_media_locator(project_dir, rel) is None
 
 
-def test_style_cleanup_failure_preserves_pending_upload(media_env: _Env, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_style_cleanup_failure_preserves_registered_image(media_env: _Env, monkeypatch: pytest.MonkeyPatch) -> None:
     png = _img_bytes("PNG", (1, 2, 3))
     response = media_env.client.post(
         "/api/v1/projects/demo/style-image", files={"file": ("style.png", png, "image/png")}
     )
     assert response.status_code == 200
     rel = response.json()["style_image"]
-    marker = media_env.project_dir / files.STYLE_UPLOAD_MARKER
-    marker.write_text("pending-upload")
     project = media_env.project_dir / "project.json"
     before = project.read_bytes()
     locator = get_unversioned_media_locator(media_env.project_dir, rel)
@@ -1047,49 +984,6 @@ def test_style_cleanup_failure_preserves_pending_upload(media_env: _Env, monkeyp
     assert cleanup_hit
     assert project.read_bytes() == before
     assert get_unversioned_media_locator(media_env.project_dir, rel) == locator
-    assert marker.read_text() == "pending-upload"
-
-
-@pytest.mark.parametrize("existing_image", [False, True])
-def test_style_marker_removal_failure_rolls_back_clear(
-    media_env: _Env, monkeypatch: pytest.MonkeyPatch, existing_image: bool
-) -> None:
-    png = _img_bytes("PNG", (1, 2, 3))
-    rel = None
-    locator = None
-    if existing_image:
-        response = media_env.client.post(
-            "/api/v1/projects/demo/style-image", files={"file": ("style.png", png, "image/png")}
-        )
-        assert response.status_code == 200
-        rel = response.json()["style_image"]
-        locator = get_unversioned_media_locator(media_env.project_dir, rel)
-        assert locator is not None
-
-    marker = media_env.project_dir / files.STYLE_UPLOAD_MARKER
-    marker.write_text("pending-upload")
-    project = media_env.project_dir / "project.json"
-    before = project.read_bytes()
-    unlink = Path.unlink
-
-    marker_hit_after_cleanup = False
-
-    def fail_marker_removal(path: Path, *args, **kwargs):
-        nonlocal marker_hit_after_cleanup
-        if path == marker:
-            marker_hit_after_cleanup = rel is None or not (media_env.project_dir / rel).exists()
-            raise PermissionError("marker removal failed")
-        return unlink(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "unlink", fail_marker_removal)
-    response = media_env.client.patch("/api/v1/projects/demo", json={"clear_style_image": True, "title": "Changed"})
-    assert response.status_code == 500
-    assert marker_hit_after_cleanup
-    assert marker.read_text() == "pending-upload"
-    assert project.read_bytes() == before
-    if rel is not None:
-        assert (media_env.project_dir / rel).read_bytes() == png
-        assert get_unversioned_media_locator(media_env.project_dir, rel) == locator
 
 
 def _before_end_frame_project_lock(

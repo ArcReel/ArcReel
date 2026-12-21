@@ -3,7 +3,6 @@
 import asyncio
 from pathlib import Path
 
-from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.infra.async_thread import run_sync_transaction
@@ -11,7 +10,6 @@ from lib.infra.image_utils import normalize_storyboard_upload
 from lib.infra.path_safety import safe_join
 from lib.material.formal_objects import formal_commit
 from lib.material.materials import get_project_material
-from lib.material.project_media import collect_displaced_media, commit_unversioned_media_bytes, remove_unversioned_media
 from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.project.asset_types import ASSET_SPECS, validate_asset_name
 from lib.project.project_change_hints import emit_project_change_hint
@@ -26,7 +24,7 @@ from server.services.currency.upload_finalize import (
     stage_uploaded_bytes,
 )
 from server.services.project.end_frame import set_end_frame_from_bytes
-from server.services.project.style_reference import invalidate_pending_style_upload, is_style_reference_path
+from server.services.project.style_reference import save_style_reference
 
 
 async def apply_material_to_target(
@@ -114,27 +112,8 @@ async def apply_material_to_target(
             project_name=name, script_file=script_file, shot_id=unit_id, content=png, projects=manager
         )
     elif target_kind == "style_reference":
-        rel = "style_reference.png"
-
-        def style():
-            with (
-                project_metadata_lock(project_dir),
-                formal_write_transaction(project_dir / "project.json", project_dir / rel),
-            ):
-                previous = manager.load_project(name).get("style_image")
-                if previous and is_style_reference_path(previous) and previous != rel:
-                    remove_unversioned_media(project_dir, previous)
-                commit_unversioned_media_bytes(project_dir, rel, png)
-
-                def select(project: dict):
-                    project.update(style_image=rel, style="", style_description="")
-                    project.pop("style_template_id", None)
-
-                manager.update_project_locked(name, select)
-                invalidate_pending_style_upload(project_dir)
-
-        async with collect_displaced_media(), formal_commit(name):
-            await run_sync_transaction(style)
+        rel = await save_style_reference(manager, name, png, ".png")
+        return {"success": True, "relative_path": rel}
     else:
         raise ValueError("missing target identifiers")
     emit_project_change_hint(name, source="webui", changed_paths=[rel, "project.json"])

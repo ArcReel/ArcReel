@@ -40,7 +40,7 @@ export type ProjectStyle =
       file: File | null;
     };
 
-/** 故事设定：分集规划与写稿的上下文，首次导入原文时自动生成一次，之后由作者编辑。 */
+/** 故事设定：分集规划与写稿的上下文。 */
 export const STORY_FIELDS = ["synopsis", "genre", "theme", "world_setting"] as const;
 export type StoryField = (typeof STORY_FIELDS)[number];
 export type StorySetting = Record<StoryField, string>;

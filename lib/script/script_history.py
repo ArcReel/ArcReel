@@ -24,11 +24,11 @@ def shot_map(script: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 @dataclass(frozen=True)
 class WritingBasis:
-    """缺口依赖稿上顺序、镜号、摘录与断点。提示词和备注仍按实际操作的镜头检查冲突。"""
+    """缺口依赖稿上顺序、镜号、摘录、原文区间与断点。提示词和备注仍按实际操作的镜头检查冲突。"""
 
     kind: str
     excerpt_field: str
-    excerpts: tuple[tuple[str, str], ...]
+    excerpts: tuple[tuple[str, str, dict[str, int] | None], ...]
     checkpoint: dict
 
     @classmethod
@@ -38,7 +38,7 @@ class WritingBasis:
         return cls(
             kind,
             field,
-            tuple((row[key], (row.get(field) or "").strip()) for row in rows),
+            tuple((row[key], (row.get(field) or "").strip(), row.get("source_anchor")) for row in rows),
             script.get("metadata", {}).get("writing", {}),
         )
 

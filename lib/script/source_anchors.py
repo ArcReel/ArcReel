@@ -1,6 +1,40 @@
 """镜头在规范化本集原文中的半开区间，偏移按 Unicode 码点计。"""
 
+import re
+import unicodedata
+
+from lib.episode.source_text import normalize_source_text
 from lib.script.script_editor import resolve_items
+
+
+def _content_char(char: str) -> bool:
+    return not char.isspace() and not unicodedata.category(char).startswith("P")
+
+
+def locate_excerpt(text: str, excerpt: str, cursor: int = 0) -> tuple[int, int] | None:
+    """优先精确匹配。改编稿可省略标点和空白，或用省略号连接首尾摘录。"""
+    excerpt = normalize_source_text(excerpt).strip()
+    if not excerpt:
+        return None
+    at = text.find(excerpt, cursor)
+    if at >= 0:
+        return at, at + len(excerpt)
+    fragments = re.split(r"…+|\.{3,}", excerpt)
+    parts = ["".join(filter(_content_char, part)) for part in fragments]
+    if not all(parts):
+        return None
+    indices = [i for i in range(cursor, len(text)) if _content_char(text[i])]
+    compact = "".join(text[i] for i in indices)
+    start = compact.find(parts[0])
+    if start < 0 or start != compact.rfind(parts[0]):
+        return None
+    end = start + len(parts[0])
+    for part in parts[1:]:
+        pos = compact.find(part, end)
+        if pos < 0 or pos != compact.rfind(part, end):
+            return None
+        end = pos + len(part)
+    return indices[start], indices[end - 1] + 1
 
 
 def link_source(script: dict, text: str, before: dict | None = None) -> None:
@@ -17,17 +51,24 @@ def link_source(script: dict, text: str, before: dict | None = None) -> None:
         excerpt = excerpt.strip() if isinstance(excerpt, str) else ""
         span = row.get("source_anchor")
         # 原文编辑后摘录可能已不同。普通改稿和恢复旧版都沿用当前镜号的原文位置。
-        if old.get("source_anchor"):
+        if old.get("source_anchor") and "source_anchor" not in row:
             span = row["source_anchor"] = old["source_anchor"]
-        elif span and (span["end"] > len(text) or text[span["start"] : span["end"]].strip() != excerpt):
+        elif (
+            span
+            and span != old.get("source_anchor")
+            and (
+                span["end"] > len(text) or (kind == "segments" and text[span["start"] : span["end"]].strip() != excerpt)
+            )
+        ):
             # 提交选段前可能有其他窗口改了原文。不能悄悄改指同文的第一处。
             span = row["source_anchor"] = {"start": 0, "end": 0}
         if not span and excerpt:
-            start = text.find(excerpt, cursor)
-            if start < 0 and text.find(excerpt) == text.rfind(excerpt):
-                start = text.find(excerpt)
-            if start >= 0:
-                span = row["source_anchor"] = {"start": start, "end": start + len(excerpt)}
+            match = locate_excerpt(text, excerpt, cursor)
+            if not match and text.find(excerpt) >= 0 and text.find(excerpt) == text.rfind(excerpt):
+                start = text.index(excerpt)
+                match = (start, start + len(excerpt))
+            if match:
+                span = row["source_anchor"] = {"start": match[0], "end": match[1]}
         if span:
             cursor = max(cursor, span["end"])
 

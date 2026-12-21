@@ -188,7 +188,7 @@ class TestProjectsRouter:
                     "updates": {
                         "source_text": "改写的原文",
                         "note": "备注",
-                        "characters_in_scene": [f" {nfd_cafe} ", "Map"],
+                        "characters_in_scene": [f" {nfd_cafe} "],
                         "scenes": [" Castle "],
                         "props": [" Map "],
                     },
@@ -197,10 +197,8 @@ class TestProjectsRouter:
             assert patched.status_code == 200
             scene = pm.load_script("ready", "episode_1.json")["scenes"][0]
             assert (scene["source_text"], scene["note"]) == ("改写的原文", "备注")
-            assert scene["characters_in_scene"] == ["Café", "Map"]
+            assert scene["characters_in_scene"] == ["Café"]
             assert "Map" not in pm.load_project("ready")["characters"]
-            warnings = patched.json()["edit_result"]["warnings"]
-            assert {"code": "unknown_reference", "unit_id": "E1S01", "name": "Map"} in warnings
             assert scene["scenes"] == ["Castle"]
             assert scene["props"] == ["Map"]
 
@@ -318,6 +316,7 @@ class TestProjectsRouter:
         ad_script["shots"][1]["needs_replan"] = True
         create_real_project(pm, "ad-ready", content_mode="ad", target_duration=60)
         pm.update_project("ad-ready", lambda p: p.update(products={"速干杯": {"description": "杯子"}}))
+        pm.add_character("ad-ready", "Alice", "主角")
         _write_raw_script(pm, "ad-ready", "episode_1.json", ad_script)
 
         with build_projects_client(monkeypatch, pm) as client:
@@ -504,7 +503,7 @@ class TestProjectsRouter:
             ),
         ],
     )
-    def test_three_storyboard_web_manual_edits_warn_on_mixed_speech_and_register_speaker(
+    def test_web_edits_require_registered_speaker_and_warn_on_mixed_speech(
         self,
         tmp_path,
         monkeypatch,
@@ -518,7 +517,13 @@ class TestProjectsRouter:
         pm = ProjectManager(tmp_path)
         create_real_project(pm, project_name, content_mode=content_mode, scripts={script_file: script})
         with build_projects_client(monkeypatch, pm) as client:
-            response = client.patch(endpoint, json={"base_revision": 1, "script_file": script_file, **request_body})
+            body = {"base_revision": 1, "script_file": script_file, **request_body}
+            rejected = client.patch(endpoint, json=body)
+            assert rejected.status_code == 400
+            assert "Alice" in rejected.text
+            assert "Alice" not in pm.load_project(project_name).get("characters", {})
+            pm.add_character(project_name, "Alice", "主角")
+            response = client.patch(endpoint, json=body)
         assert response.status_code == 200
         assert "mixed_speech" in {w["code"] for w in response.json()["edit_result"]["warnings"]}
         assert "Alice" in pm.load_project(project_name)["characters"]

@@ -139,7 +139,7 @@ class TestProjectDomainErrorMapping:
             assert resp.json()["overview"] is None
             assert resp.json()["overview_error"] == zh_errors.MESSAGES["overview_ai_response_invalid"]
 
-    def test_set_project_source_overview_error_does_not_leak_path(self, tmp_path, monkeypatch):
+    def test_generate_overview_error_does_not_leak_path(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
         create_real_project(
             pm, "leaky", episodes=[{"episode": 1, "script_file": "scripts/episode_1.json", "title": "1"}]
@@ -159,13 +159,16 @@ class TestProjectDomainErrorMapping:
             assert resp.status_code == 200
             payload = resp.json()
             assert payload["text"] == "正文"
+            assert "overview" not in payload
+            resp = client.post("/api/v1/projects/leaky/overview/generate")
+            payload = resp.json()
             assert payload["overview"] is None
             assert "/Users" not in resp.text
             assert "/var" not in resp.text
             assert "/secret/" not in resp.text
             assert payload["overview_error"] == zh_errors.MESSAGES["overview_generation_failed"]
 
-    def test_set_project_source_overview_model_not_in_catalog_guides_reselect(self, tmp_path, monkeypatch):
+    def test_generate_overview_model_not_in_catalog_guides_reselect(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
         create_real_project(
             pm, "retired-upload", episodes=[{"episode": 1, "script_file": "scripts/episode_1.json", "title": "1"}]
@@ -183,7 +186,7 @@ class TestProjectDomainErrorMapping:
                 },
             )
             assert resp.status_code == 200
-            payload = resp.json()
+            payload = client.post("/api/v1/projects/retired-upload/overview/generate").json()
             assert payload["overview"] is None
             assert "重新选择模型" in payload["overview_error"]
 
@@ -197,7 +200,7 @@ class TestProjectDomainErrorMapping:
             (NoAvailableProviderError("/secret/config", media_type="text"), "Settings → Default models"),
         ],
     )
-    def test_model_guidance_on_first_source_upload(self, tmp_path, monkeypatch, error, guidance):
+    def test_model_guidance_on_overview_generation(self, tmp_path, monkeypatch, error, guidance):
         pm = ProjectManager(tmp_path)
         create_real_project(pm, "first", episodes=[{"episode": 1, "script_file": "scripts/episode_1.json"}])
         _patch_text_generator(monkeypatch, gen_error=error)
@@ -208,12 +211,14 @@ class TestProjectDomainErrorMapping:
                 url, json={"text": "正文", "revision": client.get(url).json()["revision"]}, headers=headers
             )
             assert client.get(url).json()["text"] == "正文"
-        assert "/secret/" not in uploaded.text
-        assert uploaded.status_code == 200
-        assert uploaded.json()["overview"] is None
-        assert guidance in uploaded.json()["overview_error"]
+            generated = client.post("/api/v1/projects/first/overview/generate", headers=headers)
+        assert uploaded.is_success
+        assert "/secret/" not in generated.text
+        assert generated.status_code == 200
+        assert generated.json()["overview"] is None
+        assert guidance in generated.json()["overview_error"]
 
-    def test_first_upload_schema_failure_reports_ai_response_invalid(self, tmp_path, monkeypatch):
+    def test_overview_generation_schema_failure_reports_ai_response_invalid(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
         create_real_project(pm, "bad-schema", episodes=[{"episode": 1, "script_file": "scripts/episode_1.json"}])
         _patch_text_generator(monkeypatch, generate_result=SimpleNamespace(text="{}"))
@@ -221,10 +226,11 @@ class TestProjectDomainErrorMapping:
             url = "/api/v1/projects/bad-schema/episodes/1/source"
             uploaded = client.put(url, json={"text": "正文", "revision": client.get(url).json()["revision"]})
             assert uploaded.status_code == 200
-            assert uploaded.json()["overview_error"] == zh_errors.MESSAGES["overview_ai_response_invalid"]
+            generated = client.post("/api/v1/projects/bad-schema/overview/generate")
+            assert generated.json()["overview_error"] == zh_errors.MESSAGES["overview_ai_response_invalid"]
 
     @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
-    async def test_first_upload_truncation_names_the_model(
+    async def test_overview_generation_truncation_names_the_model(
         self, tmp_path, monkeypatch, db_factory, set_error_handler_sessions, locale
     ):
         async with db_factory() as session:
@@ -262,7 +268,8 @@ class TestProjectDomainErrorMapping:
             )
             assert uploaded.status_code == 200
             assert client.get(url).json()["text"] == "正文"
-            assert uploaded.json()["overview_error"] == MESSAGES[locale]["text_output_truncated"].format(
+            generated = client.post("/api/v1/projects/truncated/overview/generate", headers=headers)
+            assert generated.json()["overview_error"] == MESSAGES[locale]["text_output_truncated"].format(
                 model="My Text Model"
             )
 
