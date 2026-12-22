@@ -89,9 +89,9 @@ export function MarketSkillDialog({
               })}</DialogDescription>
             </div>
           </div>
-          {entry.description && <p className="text-[13px] leading-relaxed wrap-anywhere text-muted-foreground">{entry.description}</p>}
         </DialogHeader>
         <DialogBody className="space-y-4">
+          {entry.description && <p className="text-[13px] leading-relaxed wrap-anywhere text-muted-foreground">{entry.description}</p>}
           <div className="flex flex-wrap items-center gap-3">
             {destination(busy)}
             {installed && <MarketInstallBadges state={installed.state} modified={installed.modified} />}

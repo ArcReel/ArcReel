@@ -166,7 +166,7 @@ def _frontmatter(slug: str, content: bytes) -> dict[str, Any]:
     if parse_semver(projection["version"]) is None:
         raise invalid
     projection["user_invocable"] = header.get("user-invocable", True)
-    raw_icon = meta.get("icon") or header.get("icon")
+    raw_icon = meta["icon"] if "icon" in meta else header.get("icon")
     if isinstance(raw_icon, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", raw_icon.strip().lower()):
         projection["icon_name"] = raw_icon.strip().lower()
     title = meta.get("title") or header.get("title")

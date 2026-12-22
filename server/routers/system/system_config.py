@@ -299,7 +299,9 @@ def _model_names(candidates: list[ModelCandidate]) -> dict[str, str]:
     return {c.option: c.display_name for c in candidates}
 
 
-async def _build_options(svc: ConfigService, session: AsyncSession, locale: str = DEFAULT_LOCALE) -> _OptionsDict:
+async def _build_options(
+    svc: ConfigService, session: AsyncSession, locale: str = DEFAULT_LOCALE, *, selection: str
+) -> _OptionsDict:
     """Compute available backends from ready providers."""
     candidates, provider_names = await enumerate_candidates(svc, session, locale)
 
@@ -315,7 +317,14 @@ async def _build_options(svc: ConfigService, session: AsyncSession, locale: str 
             by_media[key].append(candidate.option)
 
     return _OptionsDict(
-        auxiliary_text_models=await auxiliary_targets(session, candidates, provider_names, _enabled_agent_drivers()),
+        auxiliary_text_models=await auxiliary_targets(
+            session,
+            candidates,
+            provider_names,
+            _enabled_agent_drivers(),
+            selection=selection,
+            prioritize_selection=False,
+        ),
         video_backends=by_media["video_backends"],
         image_backends=by_media["image_backends"],
         text_backends=by_media["text_backends"],
@@ -389,7 +398,8 @@ async def get_system_config(
         if video_generate_audio_raw
         else ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO
     )
-    options = await _build_options(svc, session, locale)
+    selection = all_s.get("text_generation_model", "")
+    options = await _build_options(svc, session, locale, selection=selection)
 
     narration_speed = ConfigService.parse_narration_speed(all_s.get("narration_speed", ""))
 
@@ -408,7 +418,7 @@ async def get_system_config(
             all_s.get("video_poll_timeout_seconds") or str(DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS)
         ),
         "agent_configured": any(t.kind == "agent" for t in options["auxiliary_text_models"]),
-        "text_generation_model": all_s.get("text_generation_model", ""),
+        "text_generation_model": selection,
         "market_github_proxy_prefix": all_s.get(PROXY_PREFIX_SETTING) or "",
     }
 

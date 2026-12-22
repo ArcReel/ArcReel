@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Bot, Check, ChevronDown, Search, Settings, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -49,6 +49,7 @@ function Capabilities({ choice }: { choice: Choice }) {
 export function AuxiliaryModelPicker(props: Props) {
   const { choices, value, onChange } = props;
   const { t } = useTranslation("dashboard");
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState("");
   const [query, setQuery] = useState("");
@@ -71,6 +72,7 @@ export function AuxiliaryModelPicker(props: Props) {
   function choose(next: string) {
     onChange(next);
     setOpen(false);
+    requestAnimationFrame(() => triggerRef.current?.scrollIntoView?.({ block: "nearest" }));
   }
 
   return <Popover open={open} onOpenChange={next => {
@@ -80,7 +82,7 @@ export function AuxiliaryModelPicker(props: Props) {
     }
     setOpen(next);
   }}>
-    <PopoverTrigger render={<Button variant="outline" className="w-full justify-between" />}
+    <PopoverTrigger ref={triggerRef} render={<Button variant="outline" className="w-full justify-between" />}
       data-testid="auxiliary-model-picker-trigger">
       <SourceIcon source={auto ? "" : selected?.source ?? value.split("/")[0].replace(/^http:/, "")} />
       <span className="min-w-0 flex-1 truncate text-left" title={auto ? autoHint : target}>

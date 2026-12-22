@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "cn";
 
@@ -13,11 +13,33 @@ const FooterSlotContext = createContext<FooterSlot | null>(null);
 
 /** 页面主体：按容器档位排版正文，非全出血档在底部提供 SettingsFooter 的保存栏插槽。 */
 export function SettingsBody({ tier, children }: { tier: ContainerTier; children: ReactNode }) {
+  const mainRef = useRef<HTMLElement>(null);
   const [footerElement, setFooterElement] = useState<HTMLDivElement | null>(null);
   const footerSlot = useMemo<FooterSlot | null>(
     () => (tier === "bleed" ? null : { tier, element: footerElement }),
     [tier, footerElement],
   );
+
+  useLayoutEffect(() => {
+    const main = mainRef.current;
+    if (!main || !footerElement) return;
+
+    // The portal takes space from the scrollport, including its margins when it stops being empty.
+    function footerHeight(footer: HTMLElement) {
+      if (!footer.offsetHeight) return 0;
+      const style = getComputedStyle(footer);
+      return footer.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+    }
+
+    let height = footerHeight(footerElement);
+    const observer = new ResizeObserver(() => {
+      const next = footerHeight(footerElement);
+      if (next > height && main.scrollTop > 0) main.scrollTop += next - height;
+      height = next;
+    });
+    observer.observe(footerElement);
+    return () => observer.disconnect();
+  }, [footerElement]);
 
   return (
     <div className="sg-settings-enter flex min-h-0 min-w-0 flex-1 flex-col">
@@ -25,7 +47,7 @@ export function SettingsBody({ tier, children }: { tier: ContainerTier; children
         {tier === "bleed" ? (
           <main className="@container/page relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
         ) : (
-          <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+          <main ref={mainRef} className="relative min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
             <div className="p-4 sm:p-6 xl:p-8">
               <div className={cn("@container/page mx-auto min-w-0", tier === "constrained" ? "max-w-3xl" : "max-w-[82rem]")}>
                 {children}

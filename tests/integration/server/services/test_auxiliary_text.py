@@ -59,6 +59,7 @@ async def test_auto_ranks_whole_words_and_selected_agent_model_first(db_factory)
         targets = await aux.auxiliary_targets(db, candidates, names, None, f"agent:{agent}:gpt-6")
         assert isinstance(targets[0], aux.AgentTarget)
         assert targets[0].model == "gpt-6"
+        assert [t.value for t in targets].count(f"agent:{agent}:gpt-6") == 1
 
 
 async def test_saved_oauth_model_remains_available_without_changing_auto_priority(db_factory):

@@ -59,3 +59,10 @@ it.each([null, "film"])("preserves references to an anchored icon when setting %
   expect(parse(changed.split("---")[1]).extra).toBe("camera");
   expect(readFrontmatterIcon(changed)).toBe(icon);
 });
+
+it("respects explicit null and refuses to edit unresolved aliases", () => {
+  expect(readFrontmatterIcon("---\nicon: camera\nmetadata: {icon: null}\n---\n")).toBeNull();
+  const broken = "---\nicon: camera\nextra: *missing\n---\nBody";
+  expect(readFrontmatterIcon(broken)).toBeNull();
+  expect(writeFrontmatterIcon(broken, "film")).toBe(broken);
+});
