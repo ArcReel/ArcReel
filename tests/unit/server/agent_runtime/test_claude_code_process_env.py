@@ -268,3 +268,11 @@ async def test_http_service_with_unresolved_template_is_skipped(
     assert config is not None
     assert "--strict-mcp-config" in cmd
     assert config["mcpServers"] == {}
+
+
+@pytest.mark.parametrize(
+    ("role", "sources"), [("main", "user,project"), ("general", "user,project"), ("probe", "project")]
+)
+async def test_skill_setting_sources(monkeypatch, tmp_path, role, sources):
+    cmd, _, _ = await _spawned_call(monkeypatch, tmp_path, None, {}, role=role)
+    assert f"--setting-sources={sources}" in cmd

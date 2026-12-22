@@ -139,6 +139,41 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().sessions.map(s => s.title)).toEqual(["雨夜", "new"]);
     });
 
+    it("immediately refreshes skills after a running turn ends", async () => {
+      mockRunningSession();
+      await openSession();
+      const skills = [{ name: "new", scope: "project" as const, description: "New", path: "" }];
+      vi.mocked(API.listAssistantSkills).mockResolvedValueOnce({ skills });
+      act(() => {
+        FakeSseStream.instances[0].emit("status", { status: "running" });
+        FakeSseStream.instances[0].emit("status", { status: "completed" });
+      });
+      expect(API.listAssistantSkills).toHaveBeenLastCalledWith("demo", expect.objectContaining({ fresh: true }));
+      await waitFor(() => expect(useAssistantStore.getState().skills).toEqual(skills));
+    });
+
+    it("restores a cached agent snapshot while refreshing and throttles focus", async () => {
+      mockIdleSession();
+      const list = vi.mocked(API.listAssistantSkills).mockImplementation(async (_, options) => ({
+        skills: [{ name: String(options?.agentId), scope: "engine", description: "", path: "" }],
+      }));
+      await openSession();
+      const config = useAssistantStore.getState().sessionConfig!;
+      const select = (agent_id: number) => useAssistantStore.getState().setSessionConfig({ ...config, agent_id });
+      await act(async () => select(1));
+      await act(async () => select(2));
+      expect(useAssistantStore.getState().skills[0].name).toBe("2");
+      list.mockReturnValueOnce(createDeferred<{ skills: SkillInfo[] }>().promise);
+      act(() => select(1));
+      expect(useAssistantStore.getState().skills[0].name).toBe("1");
+      list.mockClear();
+      act(() => useAssistantStore.getState().refreshSkills({ onFocus: true }));
+      expect(list).not.toHaveBeenCalled();
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
+      await act(async () => useAssistantStore.getState().refreshSkills({ onFocus: true }));
+      expect(list).toHaveBeenCalledWith("demo", expect.objectContaining({ agentId: 1 }));
+    });
+
     it("loads idle session timeline from entries endpoint and opens stream after last seq", async () => {
       mockIdleSession([
         userEntry(0, "历史消息"),

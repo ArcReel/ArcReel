@@ -20,7 +20,10 @@ function createSessionRuntime() {
     onTerminalFromRunning: (projectName) => refreshForProject(projectName),
   });
   const lifecycle = createAssistantSessionLifecycle({ store: useAssistantStore, stream });
-  refreshForProject = (projectName) => lifecycle.refreshSessions(projectName);
+  refreshForProject = (projectName) => {
+    lifecycle.refreshSessions(projectName);
+    useAssistantStore.getState().refreshSkills({ fresh: true });
+  };
   const actions = createAssistantSessionActions({ store: useAssistantStore, stream, lifecycle });
   return { lifecycle, actions };
 }

@@ -379,7 +379,10 @@ export interface EntriesResponse {
 export interface SkillInfo {
   name: string;
   description: string;
-  scope: "builtin" | "global" | "project" | "unmanaged" | "user";
+  scope: "builtin" | "global" | "project" | "unmanaged" | "user" | "engine";
+  title?: string;
+  metadata?: { title?: string };
+  short_description?: string;
   user_invocable?: boolean;
   source_type?: string;
   modified?: boolean;

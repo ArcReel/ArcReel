@@ -22,8 +22,8 @@ from lib.agent.session_config import (
     resolve_agent_session_defaults,
     resolve_switch_target,
 )
-from lib.agent.skill_manager import SkillManager
 from lib.backends.providers import CallPurpose
+from lib.config.repository import SystemSettingRepository
 from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
@@ -32,6 +32,7 @@ from lib.i18n import DEFAULT_LOCALE, _
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.focus import AssetTarget, EpisodeTarget, ShotTarget
 from lib.project.project_manager import ProjectManager, find_episode
+from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
     ApprovalResolution,
     DriverRegistry,
@@ -66,6 +67,7 @@ from server.agent_runtime.session_manager import (
 )
 from server.agent_runtime.session_models import extract_title_from_content
 from server.agent_runtime.session_store import SessionMetaStore
+from server.agent_runtime.skill_discovery import SkillDiscovery
 from server.agent_runtime.wakeup_delivery import (
     WakeupBlockedError,
     WakeupDeliveryCoordinator,
@@ -126,6 +128,7 @@ class AssistantService:
         self.data_root = self.layout.root
 
         self.pm = ProjectManager(self.data_root)
+        self.skill_discovery = SkillDiscovery(self.pm)
         self.meta_store = meta_store or SessionMetaStore()
         self.event_log_store = event_log_store or EventLogStore()
         self.session_manager = SessionManager(
@@ -1719,5 +1722,28 @@ class AssistantService:
         await self.wakeup_coordinator.stop()
         await self.session_manager.shutdown_gracefully()
 
-    def list_available_skills(self, project_name: str | None = None) -> list[dict[str, Any]]:
-        return SkillManager(self.pm, project_name).list(effective_only=True)
+    async def list_available_skills(
+        self, project_name: str, *, agent_id: int | None = None, fresh: bool = False
+    ) -> list[dict[str, Any]]:
+        factory = self._db_session_factory()
+        agent = binding = cli_path = None
+        if factory:
+            async with factory() as db:
+                if agent_id is None:
+                    _, _, agent = await resolve_agent_session_defaults(
+                        db, enabled_drivers=self.session_manager.drivers.engine_kinds
+                    )
+                else:
+                    agent = await AgentRepository(db).get(agent_id)
+                if agent and agent.provider_id:
+                    try:
+                        target = await resolve_switch_target(
+                            db, AgentSessionConfig(), agent_id_provided=True, agent_id=agent.id
+                        )
+                        binding = target.api_binding
+                    except MissingAgentError, ValueError:
+                        agent = None
+                if agent and agent.engine_kind == "codex":
+                    settings = await SystemSettingRepository(db).get_all()
+                    cli_path = get_explicit_cli_paths_from_settings(settings).get("codex")
+        return await self.skill_discovery.snapshot(project_name, agent, binding, cli_path, fresh=fresh)

@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import { API } from "@/api";
-import type { SessionMeta } from "@/types";
+import type { SessionMeta, SkillInfo } from "@/types";
 import { reportNonAbortError, voidCall } from "@/utils/async";
 import {
   defaultsResponseToConfig,
@@ -264,6 +264,8 @@ export function createAssistantSessionLifecycle(deps: {
     store.getState().setSessionListError(null);
   };
 
+  const skillSnapshots = new Map<string, SkillInfo[]>();
+
   const activateProject = (
     projectName: string,
     getT: () => TFunction<"dashboard">,
@@ -276,21 +278,38 @@ export function createAssistantSessionLifecycle(deps: {
     store.setState({ sessionActivities: {}, sessionTitles: {} });
 
     let request = 0;
-    const refreshSkills = () => {
+    let currentKey: string | undefined;
+    let lastFetch = 0;
+    const refreshSkills = ({ fresh = false, onFocus = false } = {}) => {
+      const agentId = store.getState().sessionConfig?.agent_id ?? null;
+      const key = JSON.stringify([projectName, agentId]);
+      if (onFocus && key === currentKey && Date.now() - lastFetch < 10_000) return;
       const id = ++request;
-      API.listAssistantSkills(projectName, { signal: currentProjectAbort.signal })
+      lastFetch = Date.now();
+      if (key !== currentKey) {
+        currentKey = key;
+        store.getState().setSkills(skillSnapshots.get(key) ?? []);
+      }
+      API.listAssistantSkills(projectName, { agentId, fresh, signal: currentProjectAbort.signal })
         .then((res) => {
           if (currentProjectAbort.signal.aborted || id !== request) return;
-          store.getState().setSkills(res.skills ?? []);
+          const skills = res.skills ?? [];
+          skillSnapshots.set(key, skills);
+          store.getState().setSkills(skills);
         })
         .catch((err: unknown) => {
           reportNonAbortError("assistant-session:list-skills", err, currentProjectAbort.signal);
         });
     };
-    store.getState().setSkills([]);
+    store.setState({ refreshSkills });
     refreshSkills();
     const unsubscribe = store.subscribe((next, previous) => {
-      if (next.skillsRevision !== previous.skillsRevision) refreshSkills();
+      if (next.skillsRevision !== previous.skillsRevision) {
+        skillSnapshots.clear();
+        refreshSkills({ fresh: true });
+      } else if (next.sessionConfig?.agent_id !== previous.sessionConfig?.agent_id) {
+        refreshSkills();
+      }
     });
     voidCall(loadProjectSessions(projectName, currentProjectAbort, getT));
 
@@ -298,6 +317,7 @@ export function createAssistantSessionLifecycle(deps: {
       unsubscribe();
       currentProjectAbort.abort();
       if (projectAbort === currentProjectAbort) {
+        store.setState({ refreshSkills: () => {} });
         projectAbort = null;
         projectAbortOwner = null;
         loadedSessionId = null;

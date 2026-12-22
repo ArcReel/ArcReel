@@ -58,6 +58,7 @@ from server.agent_runtime.drivers.base import (
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
+from server.agent_runtime.skill_discovery import record_commands
 
 logger = logging.getLogger(__name__)
 
@@ -615,6 +616,9 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                     "Pi rejected initial thinking level %s, keeping the active level", self._spec.reasoning_effort
                 )
         state_resp = await self._rpc_command({"type": "get_state"})
+        if self._spec.role != "probe":
+            # Discovery must not delay session startup on older Pi versions.
+            await self._write_json_line({"type": "get_commands", "id": "skill-discovery"})
         data = state_resp.get("data")
         if isinstance(data, Mapping):
             session_file = data.get("sessionFile") or data.get("sessionId")
@@ -690,6 +694,9 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 ftype = frame.get("type")
                 if ftype == "response":
                     req_id = frame.get("id")
+                    if req_id == "skill-discovery" and isinstance(frame.get("data"), dict):
+                        record_commands(self._spec, frame["data"].get("commands"), pi=True)
+                        continue
                     if isinstance(req_id, str):
                         fut = self._pending_rpc.get(req_id)
                         if fut is not None and not fut.done():

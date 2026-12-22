@@ -1080,13 +1080,58 @@ def _reconcile_cli_skills(project: Path, manifest: Manifest) -> bool:
     return changed
 
 
+def _reconcile_runtime_skills(project: Path, manifest: Manifest, reset: set[str] | None = None) -> bool:
+    changed = _reconcile_cli_skills(project, manifest)
+    root = checked_path(project, ".agents", "skills")
+    if not root.is_dir():
+        return changed
+    portable = project_skills_dir(project)
+    lock = read_lock(portable)
+    adopted = False
+    for path in sorted(root.iterdir()):
+        name = path.name
+        if not valid_name(name) or not path.is_dir() or (reset and name in reset):
+            continue
+        before = manifest.skills.get(name)
+        entry = lock["skills"].get(name, {})
+        if before and (before["scope"] != "project" or entry.get("sourceType") != "local"):
+            continue
+        target = checked_path(portable, name)
+        if before is None and (entry or f"project:{name}" in lock.get("disabled", [])):
+            continue
+        try:
+            skill = Skill(name, read_folder(path), "project", entry)
+            if before and skill.digest == before["hash"]:
+                continue
+            skill.metadata()
+            baseline = own_hash(read_folder(target)) if target.exists() else None
+        except ValueError, OSError, RecursionError:
+            # Leave partial writes and invalid packages alone until the next sync.
+            continue
+        if baseline != skill.digest:
+            if baseline is not None and (before is None or baseline != before["hash"]):
+                # Preserve an unrelated directory or independent edits to the portable copy.
+                continue
+            replace_folder(target, skill.files)
+        lock["skills"][name] = {
+            **entry,
+            "sourceType": "local",
+            "source": entry.get("source") or name,
+            "computedHash": skill.digest,
+            "ownHash": skill.digest,
+        }
+        manifest.skills[name] = {**(before or {}), "scope": "project", "hash": skill.digest}
+        adopted = True
+    if adopted:
+        save_lock(portable, lock)
+    return changed or adopted
+
+
 def reconcile_cli_skills_for_export(project: Path) -> None:
     """Capture CLI changes without refreshing unrelated runtime files during export."""
-    if not checked_path(project, LOCK).is_file():
-        return
     with _project_lock(project):
         manifest, original = _load_raw_manifest(project) or (Manifest.empty(), None)
-        if _reconcile_cli_skills(project, manifest):
+        if _reconcile_runtime_skills(project, manifest):
             save_manifest(project, manifest, original)
 
 
@@ -1184,7 +1229,7 @@ def sync_profile_to_project(
             manifest = _migrate_v1_to_v2(project_dir, manifest, original_bytes, stats)
             original_bytes = None
 
-        _reconcile_cli_skills(project_dir, manifest)
+        _reconcile_runtime_skills(project_dir, manifest, reset_skills)
         sources = catalog(
             profile_dir, mapping, DataRootLayout.for_project_dir(project_dir).global_skills_dir, project_dir
         )
@@ -1299,7 +1344,7 @@ def force_resync_profile(
     with _project_lock(project_dir):
         manifest, original_bytes = load_manifest(project_dir) or (Manifest.empty(), None)
         stats = _new_stats()
-        _reconcile_cli_skills(project_dir, manifest)
+        _reconcile_runtime_skills(project_dir, manifest)
         reset = (
             set(manifest.skills)
             if paths is None

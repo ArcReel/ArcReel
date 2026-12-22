@@ -191,6 +191,10 @@ class Skill:
             "has_scripts": any("scripts" in path.split("/")[:-1] for path in self.files),
             "computed_hash": self.digest,
         }
+        if meta.title:
+            result["title"] = meta.title
+        if meta.short_description:
+            result["short_description"] = meta.short_description
         if detail:
             result.update(files=sorted(self.files), content=self.files["SKILL.md"].decode("utf-8-sig"))
         return result

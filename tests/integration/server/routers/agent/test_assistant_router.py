@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -8,8 +10,9 @@ from lib.agent.session_config import (
     MissingAgentError,
     UnsupportedAgentReasoningEffortError,
 )
+from lib.db.repositories.agent_repo import AgentRepository
 from server.agent_runtime.driver import CapabilityUnsupportedError, EngineAccountMismatchError
-from server.agent_runtime.service import SessionSupersededError
+from server.agent_runtime.service import AssistantService, SessionSupersededError
 from server.agent_runtime.session_manager import (
     SessionArchivedError,
     SessionBusyError,
@@ -192,11 +195,6 @@ class _FakeService:
             raise ValueError("bad question")
         return {"status": "accepted", "session_id": session_id, "question_id": question_id, "answers": answers}
 
-    def list_available_skills(self, project_name=None):
-        if project_name == "missing":
-            raise FileNotFoundError(project_name)
-        return [{"name": "skill-a"}]
-
 
 _FAKE_USER = CurrentUserInfo(id="default", sub="testuser", role="admin")
 
@@ -215,6 +213,40 @@ def _client(monkeypatch):
 
 
 class TestAssistantRouter:
+    async def test_skill_snapshot_query(self, monkeypatch, tmp_path, bound_db_factory):
+        monkeypatch.delenv("ARCREEL_PROFILE_DIR")
+        service = AssistantService(tmp_path, data_root=tmp_path)
+        project = await asyncio.to_thread(service.pm.create_project, PROJECT)
+        async with bound_db_factory() as db:
+            repo = AgentRepository(db)
+            for name in ("first", "second"):
+                config = tmp_path / name
+                path = config / "skills" / name / "SKILL.md"
+                path.parent.mkdir(parents=True)
+                path.write_text(f"---\nname: {name}\ndescription: {name}\n---")
+                agent = await repo.create(display_name=name, state_dir=str(config))
+                if name == "first":
+                    await repo.set_default(agent.id)
+            await db.commit()
+
+        def exercise_endpoint():
+            with _client(monkeypatch) as client:
+                monkeypatch.setattr(assistant, "get_assistant_service", lambda: service)
+                url = PREFIX + "/skills"
+                default = client.get(url).json()["skills"]
+                assert [row["name"] for row in default if row["scope"] == "engine"] == ["first"]
+                selected = url + f"?agent_id={agent.id}"
+                rows = client.get(selected).json()["skills"]
+                assert [row["name"] for row in rows if row["scope"] == "engine"] == ["second"]
+                skill = project / ".agents/skills/created/SKILL.md"
+                skill.parent.mkdir()
+                skill.write_text("---\nname: created\ndescription: Created\nmetadata:\n  title: Custom\n---")
+                assert client.get(selected).json()["skills"] == rows
+                fresh = client.get(selected + "&fresh=true").json()["skills"]
+                assert next(row for row in fresh if row["name"] == "created")["title"] == "Custom"
+
+        await asyncio.to_thread(exercise_endpoint)
+
     def test_ownership_validation_wrong_project(self, monkeypatch):
         """Accessing a session through the wrong project should return 404."""
         with _client(monkeypatch) as client:

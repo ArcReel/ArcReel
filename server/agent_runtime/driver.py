@@ -249,6 +249,7 @@ class EngineSessionSpec:
     max_turns: int | None = None
     env_overrides: dict[str, str] = field(default_factory=dict)
     pricing: AgentPricing = field(default_factory=AgentPricing)
+    agent_id: int | None = None
     on_stderr: Callable[[str], None] | None = None
     on_question: Callable[[dict[str, Any]], Awaitable[dict[str, str]]] | None = None
     on_approval: Callable[[ApprovalRequest], Awaitable[ApprovalResolution]] | None = None

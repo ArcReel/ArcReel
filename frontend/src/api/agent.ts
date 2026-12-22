@@ -350,10 +350,13 @@ export const agentApi = {
 
   async listAssistantSkills(
     projectName: string,
-    options: { signal?: AbortSignal } = {}
+    options: { agentId?: number | null; fresh?: boolean; signal?: AbortSignal } = {}
   ): Promise<{ skills: SkillInfo[] }> {
+    const query = new URLSearchParams();
+    if (options.agentId != null) query.set("agent_id", String(options.agentId));
+    if (options.fresh) query.set("fresh", "true");
     return apiTransport.request(
-      `${assistantBase(projectName)}/skills`,
+      `${assistantBase(projectName)}/skills${query.size ? `?${query}` : ""}`,
       { signal: options.signal }
     );
   },

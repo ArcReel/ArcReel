@@ -34,6 +34,8 @@ ICONS = {
     "generate-script": "file-text",
     "generate-assets": "users",
     "generate-storyboard": "images",
+    "generate-video": "video",
+    "skill-creator": "wrench",
     "edit-video": "scissors",
 }
 type Action = Literal["install", "edit", "remove", "reset", "toggle"]
@@ -45,6 +47,8 @@ def _confirm(confirmed: bool, name: str) -> None:
 
 
 class SkillManager:
+    revision = 0
+
     def __init__(self, pm: ProjectManager, project_name: str | None = None):
         self.pm = pm
         self.project = pm.get_project_path(project_name) if project_name is not None else None
@@ -246,3 +250,4 @@ class SkillManager:
                 save_lock(self.root, lock)
             for project in projects:
                 self.pm.sync_agent_profile(project, reset_skills=resets.get(project))
+            SkillManager.revision += 1
