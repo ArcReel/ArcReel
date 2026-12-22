@@ -135,7 +135,6 @@ from server.routers.providers import (
     external_image_relay,
     market,
     market_submissions,
-    official_service,
     provider_models,
     providers,
 )
@@ -603,9 +602,6 @@ app.include_router(
 )
 app.include_router(market.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["市场"])
 app.include_router(market_submissions.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["市场"])
-app.include_router(
-    official_service.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["官方服务"]
-)
 app.include_router(
     grids.router,
     prefix="/api/v1",

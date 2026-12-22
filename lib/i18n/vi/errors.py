@@ -728,7 +728,7 @@ MESSAGES = {
     "official_service_error_rate_limited": "Yêu cầu quá thường xuyên, vui lòng thử lại sau",
     "official_service_error_internal_error": "Dịch vụ chính thức gặp lỗi nội bộ, vui lòng thử lại sau",
     "official_service_error_instance_id_missing": "Yêu cầu thiếu mã định danh thực thể",
-    "official_service_error_instance_id_invalid": "Mã định danh thực thể không hợp lệ, hãy đặt lại trong Cài đặt rồi thử lại",
+    "official_service_error_instance_id_invalid": "Mã định danh thực thể không hợp lệ",
     "official_service_error_instance_hash_unconfigured": "Dịch vụ chính thức tạm thời không khả dụng, vui lòng thử lại sau",
     "official_service_error_source_not_official": "Dịch vụ chính thức chỉ chấp nhận các mục từ nguồn chợ chính thức",
     "official_service_error_not_installed": "Dịch vụ chính thức không có bản ghi phiên bản này đã cài mục này nên không thể đánh giá",

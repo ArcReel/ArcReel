@@ -723,7 +723,7 @@ MESSAGES = {
     "official_service_error_rate_limited": "Слишком много запросов; повторите попытку позже",
     "official_service_error_internal_error": "В официальном сервисе произошла внутренняя ошибка; повторите попытку позже",
     "official_service_error_instance_id_missing": "В запросе отсутствует идентификатор экземпляра",
-    "official_service_error_instance_id_invalid": "Идентификатор экземпляра недопустим; сбросьте его в настройках и повторите попытку",
+    "official_service_error_instance_id_invalid": "Идентификатор экземпляра недопустим",
     "official_service_error_instance_hash_unconfigured": "Официальный сервис временно недоступен; повторите попытку позже",
     "official_service_error_source_not_official": "Официальный сервис принимает только записи из официального источника маркета",
     "official_service_error_not_installed": "У официального сервиса нет данных, что этот экземпляр установил запись, поэтому оценить её нельзя",

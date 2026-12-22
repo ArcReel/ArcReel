@@ -2,9 +2,8 @@ import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { ExternalLink } from "lucide-react";
 import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
-import { settingsSectionPath, endpointSettingsPath, marketSettingsPath } from "@/app-routes";
+import { settingsSectionPath, endpointSettingsPath } from "@/app-routes";
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import { buttonVariants } from "@/components/ui/button";
 import type { MarketSubmission } from "@/types";
 import { MARKET_CONTRIBUTING_URL } from "./market-links";
 import { MarketSubmissionBadge } from "./MarketSubmissionBadge";
@@ -23,12 +22,9 @@ export function MarketSharedTab({
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
       {officialEnabled === false ? (
-        <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
-          <p>{t("market_shared_requires_official")}</p>
-          <Link href={marketSettingsPath("settings")} className={buttonVariants({ variant: "outline", size: "sm" })}>
-            {t("market_open_settings")}
-          </Link>
-        </div>
+        <p className="rounded-lg border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+          {t("market_shared_requires_official")}
+        </p>
       ) : submissions === null ? (
         failed ? <p role="alert" className="text-sm text-muted-foreground">{t("common:load_failed")}</p> : <FileRowsSkeleton />
       ) : submissions.length === 0 ? (

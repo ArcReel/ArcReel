@@ -32,6 +32,7 @@ export interface MarketSourceInfo {
 }
 
 export interface MarketSourceListResponse {
+  official_service_available: boolean;
   sources: MarketSourceInfo[];
 }
 
@@ -99,13 +100,6 @@ export interface MarketEntryDetail {
   entry: MarketEntry;
   source: Pick<MarketSourceInfo, "id" | "kind" | "display_name" | "canonical_key" | "is_enabled" | "status" | "fetched_at" | "index">;
   app_version: string | null;
-}
-
-export interface OfficialServiceState {
-  available: boolean;
-  enabled: boolean;
-  notice_seen: boolean;
-  instance_id: string | null;
 }
 
 export interface MarketEntryAggregate {

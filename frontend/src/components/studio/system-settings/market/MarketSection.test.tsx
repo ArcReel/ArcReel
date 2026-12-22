@@ -8,7 +8,7 @@ import { API } from "@/api";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useAppStore } from "@/stores/app-store";
 import { createDeferred } from "@/test/deferred";
-import type { GetSystemConfigResponse, MarketEntry, MarketSourceInfo, OfficialServiceState } from "@/types";
+import type { GetSystemConfigResponse, MarketEntry, MarketSourceInfo, MarketSourceListResponse } from "@/types";
 import { MarketSection } from "./MarketSection";
 
 const RECENT = new Date(Date.now() - 13 * 60_000).toISOString();
@@ -95,12 +95,7 @@ const ENTRIES: MarketEntry[] = [
   }),
 ];
 
-const OFFICIAL_SERVICE_OFF: OfficialServiceState = {
-  available: true,
-  enabled: false,
-  notice_seen: true,
-  instance_id: null,
-};
+const SOURCES = [OFFICIAL, TEAM, DISABLED];
 
 const SYSTEM_CONFIG = {
   settings: { market_github_proxy_prefix: "https://old.example.com/" },
@@ -154,11 +149,10 @@ describe("MarketSection", () => {
   beforeEach(() => {
     useAppStore.setState(useAppStore.getInitialState(), true);
     vi.restoreAllMocks();
-    vi.spyOn(API, "listMarketSources").mockResolvedValue({ sources: [OFFICIAL, TEAM, DISABLED] });
-    vi.spyOn(API, "refreshMarketSources").mockResolvedValue({ sources: [] });
+    vi.spyOn(API, "listMarketSources").mockResolvedValue({ sources: SOURCES, official_service_available: false });
+    vi.spyOn(API, "refreshMarketSources").mockResolvedValue({ sources: [], official_service_available: false });
     vi.spyOn(API, "listMarketEntries").mockResolvedValue({ entries: ENTRIES, app_version: "0.30.0" });
     vi.spyOn(API, "getMarketEntryIcon").mockRejectedValue(new Error("no icon"));
-    vi.spyOn(API, "getOfficialService").mockResolvedValue(OFFICIAL_SERVICE_OFF);
     vi.spyOn(API, "listMarketEntryAggregates").mockResolvedValue({ items: [] });
     vi.spyOn(API, "listMarketSubmissions").mockResolvedValue({ submissions: [] });
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(SYSTEM_CONFIG);
@@ -192,7 +186,7 @@ describe("MarketSection", () => {
   });
 
   it("官方服务启用时按安装量排序，评分排序将不足三票的条目置后", async () => {
-    vi.mocked(API.getOfficialService).mockResolvedValue({ ...OFFICIAL_SERVICE_OFF, available: true, enabled: true });
+    vi.mocked(API.listMarketSources).mockResolvedValue({ sources: SOURCES, official_service_available: true });
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
     const entries = ["Alpha", "Bravo", "Charlie"].map((name) => makeEntry({ type: "skill", name, slug: name.toLowerCase() }));
     vi.mocked(API.listMarketEntries).mockResolvedValue({ entries, app_version: null });
@@ -212,7 +206,7 @@ describe("MarketSection", () => {
   });
 
   it("项目安装的技能在全局市场回显并允许修改自己的评分", async () => {
-    vi.mocked(API.getOfficialService).mockResolvedValue({ ...OFFICIAL_SERVICE_OFF, available: true, enabled: true });
+    vi.mocked(API.listMarketSources).mockResolvedValue({ sources: SOURCES, official_service_available: true });
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
     const entry = makeEntry({ type: "skill", installed_anywhere: true, installed_project: true });
     vi.mocked(API.listMarketEntries).mockResolvedValue({ entries: [entry], app_version: null });
@@ -242,10 +236,14 @@ describe("MarketSection", () => {
     await userEvent.type(screen.getByRole("searchbox"), "Zeta");
     await userEvent.click(screen.getByRole("button", { name: "调用端点 中还有匹配结果" }));
     expect(screen.getByText("Zeta Gateway")).toBeVisible();
+    await userEvent.click(screen.getByRole("tab", { name: "我的投稿" }));
+    expect(await screen.findByText("分享到官方市场需要使用官方服务。")).toBeVisible();
+    expect(API.listMarketEntryAggregates).not.toHaveBeenCalled();
+    expect(API.listMarketSubmissions).not.toHaveBeenCalled();
   });
 
   it("我的投稿区分技能、端点和已删除端点的记录", async () => {
-    vi.mocked(API.getOfficialService).mockResolvedValue({ ...OFFICIAL_SERVICE_OFF, enabled: true });
+    vi.mocked(API.listMarketSources).mockResolvedValue({ sources: SOURCES, official_service_available: true });
     const common = { endpoint_id: null, endpoint_key: null, endpoint_display_name: null,
       status: "merged" as const, stale: false, slug: "writer", type: "endpoint" };
     vi.mocked(API.listMarketSubmissions).mockResolvedValue({ submissions: [
@@ -441,7 +439,7 @@ describe("MarketSection", () => {
     });
 
     it("keeps an enablement change made while saving a new order", async () => {
-      const reorder = createDeferred<{ sources: MarketSourceInfo[] }>();
+      const reorder = createDeferred<MarketSourceListResponse>();
       vi.spyOn(API, "reorderMarketSources").mockReturnValue(reorder.promise);
       vi.spyOn(API, "updateMarketSource").mockImplementation(async (id, patch) => ({ ...TEAM, id, ...patch }));
       renderMarket("settings");
@@ -451,7 +449,7 @@ describe("MarketSection", () => {
       await userEvent.click(enableSwitch("团队市场"));
       await waitFor(() => expect(enableSwitch("团队市场")).not.toBeChecked());
 
-      reorder.resolve({ sources: [{ ...TEAM, position: 0 }, { ...OFFICIAL, position: 1 }, DISABLED] });
+      reorder.resolve({ official_service_available: false, sources: [{ ...TEAM, position: 0 }, { ...OFFICIAL, position: 1 }, DISABLED] });
 
       await waitFor(() => expect(sourceOrder()).toEqual(["团队市场", "ArcReel Market", "停用的源"]));
       expect(enableSwitch("团队市场")).not.toBeChecked();

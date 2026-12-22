@@ -1,8 +1,4 @@
-"""官方服务：地址与开关、实例标识，以及经共享 HTTP 客户端的出站调用。
-
-官方服务是市场之上的覆盖层（ADR 0026）。地址随版内置，可由环境变量
-``ARCREEL_OFFICIAL_SERVICE_URL`` 覆盖，覆盖为空即关闭；用户可见的总开关、首次告知标记与实例标识存系统设置。
-地址为空或开关关闭时 :meth:`OfficialServiceGateway.open` 返回 None，调用方据此对官方服务零出站。
+"""官方服务使用内置地址，可通过 ARCREEL_OFFICIAL_SERVICE_URL 覆盖。地址为空时不发起请求。
 
 出站复用共享 httpx2 客户端，投稿使用较长超时，所有请求均不重试。官方服务的非 2xx 响应体 ``{code, params}`` 转为
 :class:`OfficialServiceError`：状态码原样，文案键为 ``official_service_error_<code>``（目录未登记的 code
@@ -31,8 +27,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_OFFICIAL_SERVICE_URL = "https://arc-reel.com"
 OFFICIAL_SERVICE_URL_ENV = "ARCREEL_OFFICIAL_SERVICE_URL"
-ENABLED_SETTING = "official_service_enabled"
-NOTICE_SEEN_SETTING = "official_service_notice_seen"
 INSTANCE_ID_SETTING = "official_service_instance_id"
 RATINGS_SETTING = "market_user_ratings"
 INSTANCE_HEADER = "X-ArcReel-Instance"
@@ -113,16 +107,8 @@ class SubmissionStatus:
 SUBMISSION_STATUSES = frozenset({"open", "merged", "closed"})
 
 
-@dataclass(frozen=True)
-class OfficialServiceState:
-    available: bool
-    enabled: bool
-    notice_seen: bool
-    instance_id: str | None
-
-
 class OfficialServiceClient:
-    """已开启的官方服务的一次会话：每个请求携带实例标识头。"""
+    """官方服务会话。查询聚合数据时仅在本地使用实例标识。"""
 
     def __init__(self, *, base_url: str, instance_id: str, http_client: httpx2.AsyncClient, timeout: float) -> None:
         self._base_url = base_url
@@ -131,14 +117,20 @@ class OfficialServiceClient:
         self._timeout = timeout
 
     async def _send(
-        self, method: str, path: str, *, json: object | None = None, io_timeout: float | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        json: object | None = None,
+        io_timeout: float | None = None,
+        include_instance: bool = True,
     ) -> httpx2.Response:
         try:
             return await self._http_client.request(
                 method,
                 f"{self._base_url}/api/v1{path}",
                 json=json,
-                headers={INSTANCE_HEADER: self.instance_id},
+                headers={INSTANCE_HEADER: self.instance_id} if include_instance else None,
                 timeout=self._timeout if io_timeout is None else io_timeout,
             )
         except httpx2.HTTPError as exc:
@@ -150,10 +142,13 @@ class OfficialServiceClient:
         path: str,
         *,
         json: object | None = None,
+        include_instance: bool = True,
         timeout: float | None = None,  # noqa: ASYNC109 -- 转交 httpx2 的 I/O 超时配置
     ) -> httpx2.Response:
         """``path`` 相对 ``/api/v1``；2xx 原样返回，其余抛 :class:`OfficialServiceError` 或 502。"""
-        response = await self._send(method, path, json=json, io_timeout=timeout)
+        response = await self._send(
+            method, path, json=json, io_timeout=timeout, include_instance=include_instance
+        )
         if response.is_success:
             return response
         try:
@@ -180,7 +175,7 @@ class OfficialServiceClient:
         for start in range(0, len(refs), AGGREGATES_BATCH_SIZE):
             batch = refs[start : start + AGGREGATES_BATCH_SIZE]
             response = await self.request(
-                "POST", "/market/aggregates", json={"items": [ref.to_json() for ref in batch]}
+                "POST", "/market/aggregates", json={"items": [ref.to_json() for ref in batch]}, include_instance=False
             )
             aggregates.extend(_parse_aggregates(response, batch))
         return aggregates
@@ -281,16 +276,8 @@ def _parse_aggregates(response: httpx2.Response, refs: Sequence[EntryRef]) -> li
     return parsed
 
 
-def _is_enabled(raw: str) -> bool:
-    return raw.strip().lower() != "false"
-
-
 class OfficialServiceGateway:
-    """官方服务的开关与实例标识，以及按当前设置开出的 :class:`OfficialServiceClient`。
-
-    生产环境经 :func:`get_official_service_gateway` 共享一个实例；设置读写使用自己的数据库会话，
-    不牵连调用方的事务。
-    """
+    """按部署地址创建官方服务会话，使用独立的数据库事务维护实例标识。"""
 
     def __init__(
         self,
@@ -305,47 +292,19 @@ class OfficialServiceGateway:
         self._http_client = http_client
         self._timeout = timeout
 
-    async def state(self) -> OfficialServiceState:
-        async with self._session_factory() as session:
-            settings = SystemSettingRepository(session)
-            enabled = _is_enabled(await settings.get(ENABLED_SETTING))
-            notice_seen = await settings.get(NOTICE_SEEN_SETTING) == "true"
-            instance_id = await settings.get(INSTANCE_ID_SETTING) or None
-        available = bool(self._base_url)
-        return OfficialServiceState(
-            available=available, enabled=available and enabled, notice_seen=notice_seen, instance_id=instance_id
-        )
+    @property
+    def available(self) -> bool:
+        return bool(self._base_url)
 
-    async def update(self, *, enabled: bool | None = None, notice_seen: bool | None = None) -> OfficialServiceState:
+    async def get_or_create_instance_id(self) -> str:
         async with self._session_factory() as session:
-            settings = SystemSettingRepository(session)
-            if enabled is not None:
-                await settings.set(ENABLED_SETTING, "true" if enabled else "false")
-            if notice_seen is not None:
-                await settings.set(NOTICE_SEEN_SETTING, "true" if notice_seen else "false")
-            await session.commit()
-        return await self.state()
-
-    async def reset_instance_id(self) -> OfficialServiceState:
-        """删除实例标识；下次出站时生成新的，官方服务把它当作新实例。"""
-        async with self._session_factory() as session:
-            settings = SystemSettingRepository(session)
-            await settings.delete(INSTANCE_ID_SETTING)
-            await settings.delete(RATINGS_SETTING)
-            await session.commit()
-        return await self.state()
+            instance_id = await SystemSettingRepository(session).get(INSTANCE_ID_SETTING)
+        return instance_id or await self._create_instance_id()
 
     async def open(self) -> OfficialServiceClient | None:
-        """关闭时返回 None 且不生成实例标识；开启时按需生成实例标识。"""
         if not self._base_url:
             return None
-        async with self._session_factory() as session:
-            settings = SystemSettingRepository(session)
-            if not _is_enabled(await settings.get(ENABLED_SETTING)):
-                return None
-            instance_id = await settings.get(INSTANCE_ID_SETTING)
-        if not instance_id:
-            instance_id = await self._create_instance_id()
+        instance_id = await self.get_or_create_instance_id()
         return OfficialServiceClient(
             base_url=self._base_url, instance_id=instance_id, http_client=self._http_client(), timeout=self._timeout
         )
@@ -367,18 +326,18 @@ class OfficialServiceGateway:
             logger.warning("Official service install report failed for %s/%s", ref.type, ref.slug, exc_info=True)
 
     async def _create_instance_id(self) -> str:
-        """并发首次生成时以先落库者为准；先落库的标识随即被重置删除时重新生成。"""
-        while True:
-            candidate = str(uuid.uuid4())
-            async with self._session_factory() as session:
-                try:
-                    session.add(SystemSetting(key=INSTANCE_ID_SETTING, value=candidate))
-                    await session.commit()
-                    return candidate
-                except IntegrityError:
-                    await session.rollback()
-                    if existing := await SystemSettingRepository(session).get(INSTANCE_ID_SETTING):
-                        return existing
+        """并发首次生成时以先落库者为准。"""
+        candidate = str(uuid.uuid4())
+        async with self._session_factory() as session:
+            try:
+                session.add(SystemSetting(key=INSTANCE_ID_SETTING, value=candidate))
+                await session.commit()
+                return candidate
+            except IntegrityError:
+                await session.rollback()
+                if existing := await SystemSettingRepository(session).get(INSTANCE_ID_SETTING):
+                    return existing
+                raise
 
 
 _gateway: OfficialServiceGateway | None = None

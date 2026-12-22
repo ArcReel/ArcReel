@@ -11,7 +11,6 @@ import type {
   MarketEntryAggregate,
   MarketSourceInfo,
   MarketSubmission,
-  OfficialServiceState,
 } from "@/types";
 import { AgentChoice } from "../agent/AgentChoice";
 import { MarketSkillDialog } from "./MarketSkillDialog";
@@ -20,7 +19,6 @@ import { aggregateKey } from "./market-keys";
 import { MarketInstallDialog } from "./MarketInstallDialog";
 import { MarketSettingsTab } from "./MarketSettingsTab";
 import { MarketSharedTab } from "./MarketSharedTab";
-import { OfficialServiceNotice } from "./OfficialServiceNotice";
 
 const TABS: readonly MarketTab[] = ["browse", "shared", "settings"];
 
@@ -62,6 +60,7 @@ export function MarketSection() {
   const initialKind = mediaParam || params.get("type") === "endpoint" ? "endpoint" : "skill";
   const [sources, setSources] = useState<MarketSourceInfo[]>([]);
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
+  const [officialAvailable, setOfficialAvailable] = useState(false);
   const [entries, setEntries] = useState<MarketEntry[] | null>(null);
   const [project, setProject] = useState<string>();
   const [projects, setProjects] = useState<{ name: string; title: string }[]>([]);
@@ -71,9 +70,6 @@ export function MarketSection() {
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [installationRevision, setInstallationRevision] = useState(0);
   const [selected, setSelected] = useState<MarketEntry | null>(null);
-  const [official, setOfficial] = useState<OfficialServiceState | null>(null);
-  const [officialLoadError, setOfficialLoadError] = useState<string | null>(null);
-  const [officialBusy, setOfficialBusy] = useState(false);
   const [aggregates, setAggregates] = useState<ReadonlyMap<string, MarketEntryAggregate>>(new Map());
   const [aggregatesRevision, setAggregatesRevision] = useState(0);
   const [submissions, setSubmissions] = useState<MarketSubmission[] | null>(null);
@@ -86,9 +82,10 @@ export function MarketSection() {
     void (async () => {
       let loaded = false;
       try {
-        const { sources: cached } = await API.listMarketSources({ signal: controller.signal });
-        if (!mounted.current) return;
-        setSources(cached);
+        const cached = await API.listMarketSources({ signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setSources(cached.sources);
+        setOfficialAvailable(cached.official_service_available);
         loaded = true;
         setSourcesLoaded(true);
         const { sources: refreshed } = await API.refreshMarketSources({ staleOnly: true, signal: controller.signal });
@@ -141,29 +138,8 @@ export function MarketSection() {
     return () => controller.abort();
   }, [hasSkills, pushToast, t]);
 
-  const officialController = useRef<AbortController | null>(null);
-  const loadOfficial = useCallback(async () => {
-    officialController.current?.abort();
-    const controller = new AbortController();
-    officialController.current = controller;
-    setOfficialLoadError(null);
-    try {
-      const state = await API.getOfficialService({ signal: controller.signal });
-      if (!controller.signal.aborted) setOfficial(state);
-    } catch (err) {
-      if (!controller.signal.aborted) setOfficialLoadError(errMsg(err));
-    }
-  }, []);
-
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount 后异步拉取状态，回调内回写状态
-    void loadOfficial();
-    return () => officialController.current?.abort();
-  }, [loadOfficial]);
-
-  const officialEnabled = official?.enabled === true;
-  useEffect(() => {
-    if (!officialEnabled || !sourcesLoaded) return;
+    if (!officialAvailable) return;
     const controller = new AbortController();
     API.listMarketEntryAggregates({ type: "all", signal: controller.signal })
       .then(({ items }) => {
@@ -175,10 +151,10 @@ export function MarketSection() {
         if (!controller.signal.aborted) setAggregates(new Map());
       });
     return () => controller.abort();
-  }, [officialEnabled, sourcesLoaded, sourcesKey, installationRevision, aggregatesRevision]);
+  }, [officialAvailable, sourcesKey, installationRevision, aggregatesRevision]);
 
   useEffect(() => {
-    if (!officialEnabled) return;
+    if (!officialAvailable) return;
     const controller = new AbortController();
     API.listMarketSubmissions({ signal: controller.signal })
       .then(({ submissions: listed }) => {
@@ -189,21 +165,9 @@ export function MarketSection() {
         reportNonAbortError("market:list-submissions", err, controller.signal);
       });
     return () => controller.abort();
-  }, [officialEnabled]);
+  }, [officialAvailable]);
 
   const openEndpoint = (endpointKey: string) => navigate(endpointSettingsPath(endpointKey));
-
-  const updateOfficial = async (patch: { enabled?: boolean; notice_seen?: boolean }) => {
-    setOfficialBusy(true);
-    try {
-      const state = await API.updateOfficialService(patch);
-      if (mounted.current) setOfficial(state);
-    } catch (err) {
-      if (mounted.current) pushToast(t("official_service_update_failed", { message: errMsg(err) }), "error");
-    } finally {
-      if (mounted.current) setOfficialBusy(false);
-    }
-  };
 
   const refreshAll = useCallback(async () => {
     const targets = new Set(sources.filter((source) => source.is_enabled).map((source) => source.id));
@@ -244,8 +208,8 @@ export function MarketSection() {
   );
 
   const sourcesById = useMemo(() => new Map(sources.map((source) => [source.id, source])), [sources]);
-  const shownAggregates = officialEnabled ? aggregates : NO_AGGREGATES;
-  const shownSubmissions = officialEnabled ? submissions : null;
+  const shownAggregates = officialAvailable ? aggregates : NO_AGGREGATES;
+  const shownSubmissions = officialAvailable ? submissions : null;
   const skillEntry = selected?.type === "skill"
     ? entries?.find((item) => item.source_id === selected.source_id && item.slug === selected.slug && item.type === "skill")
     : null;
@@ -265,14 +229,6 @@ export function MarketSection() {
         <p className="text-sm text-muted-foreground">{t("market_section_desc")}</p>
       </header>
 
-      {officialEnabled && official?.notice_seen === false && (
-        <OfficialServiceNotice
-          busy={officialBusy}
-          onAcknowledge={() => void updateOfficial({ notice_seen: true })}
-          onTurnOff={() => void updateOfficial({ enabled: false, notice_seen: true })}
-        />
-      )}
-
       <Tabs value={tab} onValueChange={(next: MarketTab) => navigate(marketSettingsPath(next), { replace: true })}>
         <div className="overflow-x-auto p-1">
           <TabsList>
@@ -290,7 +246,7 @@ export function MarketSection() {
           <MarketBrowseTab
             key={mediaParam ?? initialKind}
             initialKind={initialKind}
-            officialEnabled={officialEnabled}
+            officialEnabled={officialAvailable}
             initialMedia={mediaParam}
             sources={sources}
             entries={loadedProject === project ? entries : null}
@@ -307,9 +263,9 @@ export function MarketSection() {
         </TabsContent>
         <TabsContent value="shared" className="mt-2">
           <MarketSharedTab
-            officialEnabled={official?.enabled}
+            officialEnabled={sourcesLoaded ? officialAvailable : undefined}
             submissions={shownSubmissions}
-            failed={officialLoadError !== null || submissionsFailed}
+            failed={(!sourcesLoaded && entriesFailed) || submissionsFailed}
           />
         </TabsContent>
         <TabsContent value="settings" keepMounted className="mt-2">
@@ -322,12 +278,6 @@ export function MarketSection() {
             refreshingAll={refreshingAll}
             onRefresh={(id) => void refreshOne(id)}
             onRefreshAll={() => void refreshAll()}
-            official={official}
-            officialLoadError={officialLoadError}
-            onOfficialRetry={() => void loadOfficial()}
-            officialBusy={officialBusy}
-            onOfficialChange={setOfficial}
-            onOfficialUpdate={(patch) => void updateOfficial(patch)}
           />
         </TabsContent>
       </Tabs>
@@ -340,7 +290,7 @@ export function MarketSection() {
           project={project}
           destination={destination}
           loaded={loadedProject === project}
-          official={officialEnabled && sourcesById.get(skillEntry.source_id)?.kind === "official"}
+          official={officialAvailable && sourcesById.get(skillEntry.source_id)?.kind === "official"}
           onRated={() => setAggregatesRevision((revision) => revision + 1)}
           onClose={() => setSelected(null)}
           onInstalled={() => {
@@ -354,7 +304,7 @@ export function MarketSection() {
           key={`${selected.source_id}/${selected.slug}`}
           entry={selected}
           official={
-            officialEnabled && sourcesById.get(selected.source_id)?.kind === "official"
+            officialAvailable && sourcesById.get(selected.source_id)?.kind === "official"
               ? {
                   aggregate: shownAggregates.get(aggregateKey(selected.source_id, selected.slug)) ?? null,
                   onRated: () => setAggregatesRevision((revision) => revision + 1),
