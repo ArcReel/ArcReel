@@ -10,7 +10,6 @@ import { useItemLocationsStore } from "@/stores/item-locations-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import type { ProjectChange } from "@/types";
-import { seedTasks } from "@/test/task-state";
 import { makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { createDeferred } from "@/test/deferred";
 import { FakeSseStream } from "@/test/fakeSseStream";
@@ -103,18 +102,6 @@ describe("useProjectEventsSSE", () => {
     expect(useTasksStore.getState().activeTaskIds.has(row.task_id)).toBe(true);
     expect(snapshot).toHaveBeenCalledTimes(1);
     useTasksStore.getState().setRefreshScope(null);
-  });
-
-  it("updates text progress without refreshing the task list", () => {
-    const row = makeTask({ task_id: "text", project_name: "demo", status: "running" });
-    seedTasks([row]);
-    const refresh = vi.spyOn(useTasksStore.getState(), "refreshTasks");
-    const stream = mockProjectEventStream();
-    renderHarness();
-    const event = { task_id: "text", phase: "waiting" as const, seq: 1, model: "m" };
-    act(() => stream.options?.onTaskProgress?.(event));
-    expect(useTasksStore.getState().progressById.get("text")).toEqual(event);
-    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("reports the failure without navigating when refresh fails with a non-null focus target", async () => {

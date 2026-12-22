@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from lib.prompts.prompt_templates.builtin import builtin_templates
+from lib.prompts.prompt_utils import render_storyboard_video_prompt
 from lib.script.reference_video.prompt_render import (
     render_unit_prompt,
     resolve_reference_audio_paths,
@@ -190,7 +190,7 @@ def test_unregistered_speaker_line_is_sent_verbatim_with_warning():
 
 def _video_avoid_line() -> str:
     """分镜视频提示词的 Avoid 行即视频负向提示词。"""
-    return builtin_templates.render("storyboard/video", body="正文").splitlines()[-1]
+    return render_storyboard_video_prompt("正文", content_mode="drama", voice_characters=None).splitlines()[-1]
 
 
 def _avoid_line(prompt: str) -> str:

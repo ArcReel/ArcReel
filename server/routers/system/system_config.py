@@ -42,7 +42,7 @@ from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.resolver import (
     ConfigResolver,
     ProviderModel,
-    normalize_global_text_reasoning_effort,
+    normalize_probe_reasoning_effort,
 )
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS, ConfigService
 from lib.config.tts import model_profile, patch_global_tts
@@ -58,7 +58,7 @@ from lib.video_runtime.text import inspect_text_model_capabilities, run_text_mod
 from server.http.auth import reject_embedded_agent
 from server.http.dependencies import get_config_service
 from server.http.i18n import Locale, Translator
-from server.routers._validators import validate_backend_value, validate_text_tier_reasoning_efforts
+from server.routers._validators import validate_backend_value
 from server.services.project.model_references import project_model_references
 
 logger = logging.getLogger(__name__)
@@ -404,11 +404,6 @@ def _lifecycle_notices(
 
 
 def _model_names(candidates: list[_ModelCandidate]) -> dict[str, str]:
-    """``"provider_id/model_id"`` → 已成文的模型名，两个端点共用的那张表。
-
-    不按媒体类型收窄：同屏的文本档位与旁白配音下拉取自 ``/system/config`` 的候选，共用这一份
-    译名表，缺键会让它们退回 model id。
-    """
     return {c.option: c.display_name for c in candidates}
 
 
@@ -467,17 +462,12 @@ class SystemConfigPatchRequest(BaseModel):
     default_image_backend: str | None = None
     default_image_backend_t2i: str | None = None
     default_image_backend_i2i: str | None = None
-    default_text_backend: str | None = None
     default_audio_backend: str | None = None
     narration_voice: str | None = None
     narration_speed: float | None = None
     market_github_proxy_prefix: str | None = None
     video_generate_audio: bool | None = None
     video_poll_timeout_seconds: int | None = None
-    text_backend_simple: str | None = None
-    text_backend_complex: str | None = None
-    text_reasoning_effort_simple: str | None = None
-    text_reasoning_effort_complex: str | None = None
 
 
 def _enabled_agent_drivers() -> frozenset[str] | None:
@@ -514,7 +504,6 @@ async def get_system_config(
         "default_image_backend": all_s.get("default_image_backend", ""),
         "default_image_backend_t2i": all_s.get("default_image_backend_t2i", ""),
         "default_image_backend_i2i": all_s.get("default_image_backend_i2i", ""),
-        "default_text_backend": all_s.get("default_text_backend", ""),
         "default_audio_backend": all_s.get("default_audio_backend", ""),
         "narration_voice": all_s.get("narration_voice", "") if all_s.get("default_audio_backend") else "",
         "narration_speed": narration_speed if all_s.get("default_audio_backend") else None,
@@ -523,10 +512,6 @@ async def get_system_config(
             all_s.get("video_poll_timeout_seconds") or str(DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS)
         ),
         "agent_configured": agent_configured,
-        "text_backend_simple": all_s.get("text_backend_simple") or "",
-        "text_backend_complex": all_s.get("text_backend_complex") or "",
-        "text_reasoning_effort_simple": all_s.get("text_reasoning_effort_simple") or "",
-        "text_reasoning_effort_complex": all_s.get("text_reasoning_effort_complex") or "",
         "market_github_proxy_prefix": all_s.get(PROXY_PREFIX_SETTING) or "",
     }
 
@@ -587,7 +572,6 @@ class AutoBackendsResponse(BaseModel):
     i2i: str | None
     i2v: str | None
     r2v: str | None
-    text: str | None
     audio: str | None = None
 
 
@@ -640,7 +624,7 @@ async def get_recommendation_changes(
 class AcknowledgeRecommendationRequest(BaseModel):
     """处理一条推荐变化：``apply`` 为真时改用推荐模型作为这个媒体类型的全局默认模型，否则保留当前设置。"""
 
-    media_type: Literal["text", "image", "video", "audio"]
+    media_type: Literal["image", "video", "audio"]
     recommended: str
     apply: bool
 
@@ -730,7 +714,7 @@ async def get_text_model_capabilities(
 ) -> TextModelCapabilitiesResponse:
     """所选文本模型（``provider/model``）的调用端点协议边界与生效推理强度能力快照。"""
     cleaned = backend.strip()
-    validate_backend_value(cleaned, "default_text_backend")
+    validate_backend_value(cleaned, "text_model")
     provider_id, model_id = cleaned.split("/", 1)
     resolver = ConfigResolver(async_session_factory, _bound_session=session)
     try:
@@ -778,10 +762,10 @@ async def run_text_model_connection_test(
 ) -> TextModelTestResponse:
     """以所选文本模型、调用端点与推理强度发起一次真实短文本试跑（绝不修改已保存配置）。"""
     cleaned = body.backend.strip()
-    validate_backend_value(cleaned, "default_text_backend")
+    validate_backend_value(cleaned, "text_model")
     provider_id, model_id = cleaned.split("/", 1)
     try:
-        normalized = normalize_global_text_reasoning_effort(body.reasoning_effort)
+        normalized = normalize_probe_reasoning_effort(body.reasoning_effort)
     except ValueError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=body.reasoning_effort) from exc
     effort = normalized or None
@@ -901,36 +885,12 @@ async def patch_system_config(
         "default_image_backend",
         "default_image_backend_t2i",
         "default_image_backend_i2i",
-        "default_text_backend",
-        "text_backend_simple",
-        "text_backend_complex",
     ):
         if backend_key in patch:
             value = str(patch[backend_key] or "").strip()
             if value:
                 validate_backend_value(value, backend_key)
             await svc.set_setting(backend_key, value)
-
-    for effort_key in ("text_reasoning_effort_simple", "text_reasoning_effort_complex"):
-        if effort_key in patch:
-            try:
-                normalized_effort = normalize_global_text_reasoning_effort(patch[effort_key])
-            except ValueError as exc:
-                raise UnprocessableError("reasoning_effort_invalid", value=patch[effort_key]) from exc
-            await svc.set_setting(effort_key, normalized_effort)
-
-    if any(
-        key in patch
-        for key in (
-            "default_text_backend",
-            "text_backend_simple",
-            "text_backend_complex",
-            "text_reasoning_effort_simple",
-            "text_reasoning_effort_complex",
-        )
-    ):
-        merged_settings = await svc.get_all_settings()
-        await validate_text_tier_reasoning_efforts(session, settings=merged_settings)
 
     if "market_github_proxy_prefix" in patch:
         prefix = str(patch["market_github_proxy_prefix"] or "").strip()

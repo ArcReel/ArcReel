@@ -236,7 +236,7 @@ class TestDeleteProviderCleansGlobalSettings:
         del_resp = custom_providers_client.delete(f"/api/v1/custom-providers/{pid}")
         assert del_resp.status_code == 204
 
-        assert await svc.get_setting("default_text_backend", "") == ""
+        assert await svc.get_setting("default_text_backend", "") == f"custom-{pid}/gpt-4o"
         assert await svc.get_setting("default_image_backend", "") == ""
         assert await svc.get_setting("default_audio_backend", "") == ""
         assert await svc.get_setting("default_video_backend", "") == "gemini-aistudio/veo-3"
@@ -270,8 +270,8 @@ class TestDeleteProviderCleansProjectRefs:
         assert del_resp.status_code == 204
 
         reloaded = pm.load_project("project-a")
-        assert "text_backend_complex" not in reloaded
-        assert "default_text_backend" not in reloaded
+        assert reloaded["text_backend_complex"] == f"{prefix}gpt-4o"
+        assert reloaded["default_text_backend"] == f"{prefix}gpt-4o-mini"
         assert "video_backend" not in reloaded
         assert "audio_backend" not in reloaded
         assert reloaded["image_provider_t2i"].startswith("gemini-aistudio/")
@@ -312,7 +312,7 @@ class TestFullUpdateCleansStaleModelRefs:
         )
         assert resp.status_code == 200
 
-        assert await svc.get_setting("default_text_backend", "") == ""
+        assert await svc.get_setting("default_text_backend", "") == f"custom-{pid}/gpt-4o"
         assert await svc.get_setting("default_image_backend", "") == f"custom-{pid}/dall-e-3"
         assert await svc.get_setting("text_backend_simple", "") == f"custom-{other_pid}/gpt-4o"
         assert await svc.get_setting("default_video_backend_i2v", "") == f"custom-{pid}/gpt-4o"

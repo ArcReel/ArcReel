@@ -625,7 +625,7 @@ def use_video_thumbnail_extractor(monkeypatch, extract: Callable[..., Any]) -> N
 
 
 def use_text_generator(monkeypatch, create: Callable[..., Any]) -> None:
-    monkeypatch.setattr("lib.backends.text_generator.TextGenerator.create", create)
+    monkeypatch.setattr("lib.backends.text_generator.TextGenerator.generate", create)
 
 
 class _MonkeypatchFinalizer:

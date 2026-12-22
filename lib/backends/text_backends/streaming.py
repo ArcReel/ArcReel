@@ -4,10 +4,9 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import AsyncGenerator, Callable, Generator
-from contextlib import aclosing, contextmanager, suppress
-from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing, suppress
+from dataclasses import dataclass
 
 import httpx2
 
@@ -29,30 +28,6 @@ from lib.backends.text_backends.base import (
 from lib.infra.retry import resolve_clock
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class TextTaskContext:
-    task_id: str
-    task_type: str
-    on_progress: Callable[[TextProgress], None] | None = None
-    characters: int = 0
-
-
-_text_task: ContextVar[TextTaskContext | None] = ContextVar("text_task", default=None)
-
-
-def current_text_task() -> TextTaskContext | None:
-    return _text_task.get()
-
-
-@contextmanager
-def bind_text_task(context: TextTaskContext) -> Generator[None]:
-    token = _text_task.set(context)
-    try:
-        yield
-    finally:
-        _text_task.reset(token)
 
 
 class NativeSchemaRejected(Exception):
@@ -242,13 +217,10 @@ class _Execution:
         self.fallback = False
         self.truncated = False
         self.received = False
-        self.task = _text_task.get()
 
     def report(self, progress: TextProgress) -> None:
         if self.request.on_progress:
             self.request.on_progress(progress)
-        if self.task and self.task.on_progress:
-            self.task.on_progress(replace(progress, characters=self.task.characters))
 
     def complete(self, result: TextGenerationResult) -> TextGenerationResult:
         if self.request.on_usage:
@@ -307,8 +279,6 @@ class _Execution:
                         # 本地提交结算后再开始空闲等待，整次生成的截止时间不顺延。
                         now = self.clock.monotonic()
                     self.characters += len(body)
-                    if self.task:
-                        self.task.characters += len(body)
                 if body or thinking:
                     self.report(TextProgress("receiving", self.model, self.characters, thinking, attempt))
                 idle_deadline = now + self.limits.idle
@@ -382,8 +352,7 @@ async def execute_stream(
             "text_generation %s",
             json.dumps(
                 {
-                    "task_id": run.task.task_id if run.task else None,
-                    "task_type": run.task.task_type if run.task else request.task_type,
+                    "task_type": request.task_type,
                     "provider": request.snapshot.provider_id if request.snapshot else provider,
                     "protocol": protocol,
                     "model": model,

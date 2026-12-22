@@ -27,7 +27,6 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.episode.episode_paths import episode_script_filename
-from lib.episode.episode_source_commands import episode_source_snapshot
 from lib.infra.validation_messages import default_translate
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key
 from lib.project.focus import ShotTarget
@@ -69,8 +68,6 @@ from lib.script.script_editor import (
 from lib.script.script_history import (
     HistoryConflict,
     ScriptChange,
-    WritingBasis,
-    WritingProgress,
     apply_history,
     changes_since,
     public_history,
@@ -180,7 +177,6 @@ class ScriptBatchEditResult(BaseModel):
     episode: int | None
     before_revision: int
     revision: int
-    writing_basis: WritingBasis | None = Field(default=None, exclude=True)
     preview_change: ShotChange | None = Field(default=None, exclude=True)
     committed_items: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
     regeneration_required_ids: tuple[str, ...] = Field(default=(), exclude=True)
@@ -279,16 +275,15 @@ class ScriptBatchEditor:
         command: ScriptBatchEditCommand,
         *,
         generation_id: str | None = None,
-        writing: WritingProgress | None = None,
     ) -> ScriptBatchEditResult:
         """所有入口在同一临界区内判断镜号、参照位置、分配新号并一次提交。"""
         change = ScriptChange(generation_id=generation_id)
-        create_episode = command.episode if writing and writing.create else None
+        create_episode = None
         if command.expected_revision == 0:
             create_episode = command.episode or self._pm.canonical_script_episode(command.script or "")
             if create_episode is None:
                 raise FileNotFoundError(command.script)
-        base_revision = 0 if create_episode is not None else command.expected_revision
+        base_revision = command.expected_revision
         verdict = load_migration_verdict(self._pm.get_project_path(project_name))
         if verdict is not None:
             return self._failure(
@@ -419,44 +414,9 @@ class ScriptBatchEditor:
                     later = changes_since(history, base_revision, before_revision)
                     if create_episode is not None:
                         change.writing_base = 0
-                    if generation_id and not writing:
+                    if generation_id:
                         first = next((row for row in history if row.generation_id == generation_id), None)
                         change.writing_base = first.number - 1 if first else before_revision
-                    if writing:
-                        source = episode_source_snapshot(
-                            self._pm.get_project_path(project_name), project, episode_value
-                        )
-                        if source.revision != writing.source_revision:
-                            raise _AbortEdit(
-                                self._failure(
-                                    script=resolved_script,
-                                    episode=episode_value,
-                                    revision=before_revision,
-                                    code="episode_source_conflict",
-                                    reason="episode_source_conflict",
-                                    action="refresh_script",
-                                )
-                            )
-                        if WritingBasis.capture(candidate) != writing.basis:
-                            raise HistoryConflict
-                        change.writing_base = before_revision
-                        if writing.written_ids:
-                            checkpoint = candidate.get("metadata", {}).get("writing")
-                            if (
-                                not checkpoint
-                                or checkpoint["generation_id"] != generation_id
-                                or checkpoint["written_ids"] != list(writing.written_ids)
-                            ):
-                                raise HistoryConflict
-                            group_base: int = checkpoint["base"]
-                            change.writing_base = group_base
-                            if not any(
-                                e.number == group_base + 1 and e.generation_id == generation_id for e in history
-                            ):
-                                raise HistoryConflict
-                        later = [entry for entry in later if entry.generation_id != generation_id]
-                        if writing.redo and later:
-                            raise HistoryConflict
                     for index, requested in enumerate(command.operations):
                         if isinstance(requested, HistoryOperation):
                             apply_history(
@@ -557,17 +517,6 @@ class ScriptBatchEditor:
                                 change.changed_ids.append(item_id)
                     if operations:
                         change.summary = operations[0].op if len(operations) == 1 else "batch"
-                    if writing:
-                        # 重做的首批可能同时移除旧稿，断点只记录新增或补写。
-                        candidate.setdefault("metadata", {})["writing"] = {
-                            "generation_id": generation_id,
-                            "base": change.writing_base,
-                            "revision": before_revision + 1,
-                            "source_revision": writing.source_revision,
-                            "position": writing.position,
-                            "completed_source_digest": writing.completed_source_digest,
-                            "written_ids": [*writing.written_ids, *change.changed_ids[-writing.count :]],
-                        }
                     if entry := find_episode(project, episode_number):
                         raise_item_id_high_water(entry, id_floor)
                 except (HistoryConflict, KeyError) as exc:
@@ -722,7 +671,6 @@ class ScriptBatchEditor:
             affected_ids=tuple(affected_ids),
             preview_change=preview,
             committed_items=final_items,
-            writing_basis=WritingBasis.capture(candidate) if writing else None,
             regeneration_required_ids=regeneration,
             warnings=(*storyboard_mention_warnings(project, candidate, unit_ids=affected_ids), *warnings),
         )

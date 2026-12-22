@@ -373,6 +373,14 @@ class TestPatchEpisodeMeta:
 
 
 class TestPatchProject:
+    async def test_save_style_description_preserves_reference(self, ctx: ToolHarness):
+        ctx.pm.update_project("demo", lambda project: project.update(style_image="style_reference.png"))
+        result = await run_declared_tool(PATCH_PROJECT, ctx, {"settings": {"style_description": "冷色，柔和侧光"}})
+        assert result.problem is None
+        saved = ctx.pm.load_project("demo")
+        assert saved["style_description"] == "冷色，柔和侧光"
+        assert saved["style_image"] == "style_reference.png"
+
     async def test_invalid_entry_rejected_even_when_project_already_invalid(self, ctx: ToolHarness) -> None:
         """「不更坏」error set diff 语义：项目本就脏（无关字段非法）时，upsert 引入的
         新错误（如新 entry 的 description 不是字符串）仍应被拒——单纯 `before_valid AND after.valid`

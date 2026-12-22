@@ -54,9 +54,6 @@ beforeEach(() => {
     settings: {
       default_image_backend: "p/new",
       default_video_backend: "",
-      default_text_backend: "",
-      text_backend_simple: "",
-      text_backend_complex: "",
       video_generate_audio: false,
       video_poll_timeout_seconds: 3600,
     },

@@ -17,15 +17,15 @@ description: 从一句灵感起稿、管理本集原文与整本分集规划，�
 ## 原文导入、修改与分集规划
 
 - **导入与修改原文**：整本导入用 `mcp__arcreel__upload_source`（`role="whole_source"`），单集导入用 `role="episode"`；按原稿形式选择 `source_kind`（小说 `novel` 或剧本 `screenplay`），与创作类型无关。修改已有分集原文前先调 `mcp__arcreel__get_episode_source` 取得本集 `revision`，再调 `mcp__arcreel__edit_source_text` 整段改写或局部替换；遇到写入冲突先保留拟稿，重读核对差异后再提交。
-- **续切整本原文（剧情与旁白）**：调用 `mcp__arcreel__plan_episodes` 从当前切分进度继续往后切，将作者的分集要求传入 `instructions`，逐批核对标题、钩子与首尾内容，达到约定范围或 `source_exhausted` 为真时停止。已切出的分集各自独立，调整单集时只改该集原文。
+- **续切整本原文（剧情与旁白）**：调 `mcp__arcreel__read_source_window` 读取待切范围，按剧情和作者要求选取完整分集边界。用窗口的 `revision` 与文件内 Unicode 码点绝对终点调 `mcp__arcreel__cut_episodes`。每批成功后重读窗口，达到约定范围或没有剩余原文时停止。已切出的分集各自独立，调整单集时只改该集原文。
 
 ## 按本集原文生成、续写或重做脚本
 
-- **生成与断点续写**：调用 `mcp__arcreel__write_script`（传 `episode_id`），由服务端文本模型直接读取本集原文并增量写入镜头，避免将长原文灌入对话上下文。若本集原文中途变动，保留已写入镜头并请作者核对变动。
-- **确认后重做整集**：作者明确要求替换现有脚本时，先调 `mcp__arcreel__get_episode_script` 核对当前内容与修订号，说明旧镜头及相关媒体将移入项目回收站；获确认后调用 `mcp__arcreel__redo_script` 提交 `episode_id` 与刚读到的 `base_revision`。
+- **生成与断点续写**：用 `mcp__arcreel__get_episode_source` 读本集原文，用 `mcp__arcreel__get_episode_script` 核对已有镜头和修订号。逐段创作镜头、台词与视觉提示词，用 `mcp__arcreel__patch_episode_script` 的 `append` 分批提交，目标集还没有正式稿时，传入该集的规范文件名（如 `episode_1.json`）和 `base_revision=0` 即可直接建稿。同一轮写稿的各批共用一个唯一的 `generation_id`，方便整轮撤销。每批用最新修订号作为 `base_revision`，续写只补缺失部分。原文变动时保留已有镜头并请作者核对。
+- **确认后重做整集**：先读本集原文与当前脚本，向作者说明替换范围与对已有媒体的影响。获确认后用 `mcp__arcreel__patch_episode_script` 单独提交 `replace` 和刚读到的 `base_revision`，发生冲突时重新核对。
 
 ## 建空稿与局部返工
 
-- 本集尚无正式脚本时，调用 `mcp__arcreel__manage_episode`（`action="start_blank_script"`）建立空白正式脚本。
+- 只有作者想先建空稿时，才调用 `mcp__arcreel__manage_episode`（`action="start_blank_script"`）建立空白正式脚本。
 - 局部改稿先调 `mcp__arcreel__get_episode_script` 取得当前脚本内容与 `revision`，再用一次 `mcp__arcreel__patch_episode_script` 传入 `base_revision` 与 `operations` 原子提交。保留作者未要求修改的台词、引用与手写视觉提示词。
 - 镜号在本集内保持稳定，移动不改号、插入取下一个镜号。台词超长、引用缺失或原文摘录尚未关联仅作编辑期提示，按作者意图拆镜、调整时长或补全资产；版本冲突时重读最新脚本并重算操作，不盲目覆盖。

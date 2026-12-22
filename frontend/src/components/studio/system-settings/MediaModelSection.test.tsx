@@ -18,9 +18,6 @@ const CONFIG = {
   settings: {
     default_video_backend: "gemini/veo-3",
     default_image_backend: "gemini/nano-banana",
-    default_text_backend: "gemini/g25",
-    text_backend_simple: "",
-    text_backend_complex: "",
     video_generate_audio: false,
     video_poll_timeout_seconds: 3600,
     market_github_proxy_prefix: "",
@@ -41,7 +38,7 @@ const CANDIDATES = {
   provider_names: {},
 };
 
-const NO_AUTO = { t2i: null, i2i: null, i2v: null, r2v: null, text: null };
+const NO_AUTO = { t2i: null, i2i: null, i2v: null, r2v: null };
 
 function mockConfig(settings: Record<string, unknown> = {}) {
   vi.spyOn(API, "getSystemConfig").mockResolvedValue({
@@ -86,6 +83,7 @@ describe("MediaModelSection", () => {
     render(<MediaModelSection />);
     await user.click(await screen.findByRole("button", { name: "切换到 second" }));
     await waitFor(() => expect(API.getSystemConfig).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("默认文本模型")).not.toBeInTheDocument();
     const voice = screen.getByLabelText("旁白音色 ID");
     await user.clear(voice);
     await user.type(voice, "my-voice");

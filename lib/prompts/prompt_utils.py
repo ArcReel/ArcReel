@@ -8,7 +8,7 @@ from typing import Any
 import yaml
 
 from lib.project.asset_types import normalize_asset_bucket, normalize_asset_name
-from lib.prompts.prompt_templates.builtin import builtin_templates
+from lib.prompts.prompt_style import normalize_style_value
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,19 @@ def _dump_prompt_yaml(ordered: Mapping[str, Any]) -> str:
         sort_keys=False,
         width=_PROMPT_YAML_WIDTH,
     )
+
+
+IMAGE_EXCLUSIONS = "水印、多余文字、Logo"
+VIDEO_AVOID = "Avoid: BGM、文字字幕、水印、Logo"
+PRODUCT_FIDELITY = "logo、文字、配色、材质、比例与结构不得改变或臆造"
+
+
+def media_style_lines(style: object, description: object) -> list[str]:
+    return [
+        f"{label}: {text}"
+        for label, value in (("Style", style), ("Visual style", description))
+        if (text := normalize_style_value(value))
+    ]
 
 
 _AVOID_LINE = re.compile(r"^Avoid:[ \t]*(.*)$")
@@ -64,13 +77,13 @@ def render_storyboard_video_prompt(
         # 已渲染请求重试时只补缺失的声明，保留作者的正文和台词顺序。
         if pending := [section for section in sections if f"\n{section}\n" not in f"\n{body}\n"]:
             body += "\n\n" + "\n".join(pending)
-    return builtin_templates.render("storyboard/video", body=body)
+    return f"{body}\n\n{VIDEO_AVOID}" if body else VIDEO_AVOID
 
 
 def split_avoid_lines(text: str) -> tuple[str, str]:
     """把提示词正文里的排除项行拆出来，返回 ``(正文, 排除项文本)``。
 
-    正文里的 ``Avoid:`` 行是各通道共享的排除项声明，由模版按产出媒体注入。多数供应商没有负向
+    正文里的 ``Avoid:`` 行是各通道共享的排除项声明，按产出媒体注入。多数供应商没有负向
     参数，这些行只能留在正文里当措辞；ComfyUI 端点有负向提示词的节点绑定，故要把它们从正文
     拆出来单独填。两侧共用这一份识别：正文该删哪些行的判据只有一条，通道之间不会一边删一边留。
 

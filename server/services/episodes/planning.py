@@ -1,44 +1,21 @@
-"""整本续切与集生命周期管理服务（HTTP 路由与 Agent MCP 共用）。"""
+"""集生命周期管理服务（HTTP 路由与 Agent MCP 共用）。"""
 
-import asyncio
 import logging
-from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from lib.backends.http_status_errors import TextWaitTimeout
-from lib.backends.text_backends.base import TextOutputTruncatedError
-from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
-from lib.catalog.errors import ModelNotInCatalogError
-from lib.config.resolver import NoAvailableProviderError
-from lib.db.base import DEFAULT_USER_ID
-from lib.db.repositories.task_repo import TaskNotCancellableError
 from lib.episode.episode_deletion import EpisodeDeletionResult, render_episode_deletion_text
 from lib.episode.episode_deletion import delete_episode as delete_episode_entry
-from lib.episode.episode_ids import episode_position
 from lib.episode.episode_management import EpisodeManagementError
 from lib.episode.episode_management import create_episode as create_episode_entry
 from lib.episode.episode_management import move_episode as move_episode_entry
-from lib.episode.episode_planner import (
-    EPISODE_PLANNING_NEXT_SLOT,
-    EPISODE_PLANNING_SLOT,
-    EPISODE_PLANNING_SLOTS,
-    EpisodePlanner,
-    NoCutPointError,
-)
 from lib.episode.episode_source_commands import EpisodeSourceError
 from lib.episode.source_kinds import SourceKind
-from lib.generation.generation_result import GenerationAction
 from lib.i18n import _ as i18n_message
 from lib.infra.async_thread import run_sync_transaction
 from lib.script.blank_script import BlankScriptError, start_blank_script
-from server.services.episodes.text_task_queue import (
-    TEXT_EPISODE_PLAN,
-    submit_text_task,
-)
 from server.services.project.content_read import file_problem
 from server.services.runtime import (
     CallerContext,
@@ -50,56 +27,17 @@ from server.services.runtime import (
     ToolProblem,
     ToolRequest,
     migration_gate,
-    model_not_in_catalog_problem,
-    no_available_provider_problem,
-    truncation_problem,
     unexpected_problem,
-    unsupported_reasoning_effort_problem,
 )
 from server.services.tasks.episode_activity import episode_has_active_tasks
-
-MAX_INSTRUCTIONS_LEN = 4000
 
 logger = logging.getLogger(__name__)
 
 EPISODE_META_FIELDS = ("title",)
-_STOPPED_PLANNING_WINDOWS: set[str] = set()
 
 
 def _zh(key: str, **kwargs: Any) -> str:
     return i18n_message(key, "zh", **kwargs)
-
-
-def clear_stopped_planning_window(task_id: str) -> None:
-    _STOPPED_PLANNING_WINDOWS.discard(task_id)
-
-
-class PlanEpisodesRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    instructions: str | SkipJsonSchema[None] = Field(
-        default=None,
-        description=(
-            "用户分集附加指令原文（可选，如「按章节对齐切分」）；原样注入规划 prompt 的「附加指令」分节，"
-            f"遵循强度由正文表达，需要强约束时在正文写明。每批调用都要重复带上，缺省 / 空白视同未传，最长 {MAX_INSTRUCTIONS_LEN} 字符"
-        ),
-    )
-
-    @field_validator("instructions")
-    @classmethod
-    def _validate_instructions(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if len(value) > MAX_INSTRUCTIONS_LEN:
-            raise ValueError(f"instructions 过长（{len(value)} 字符，上限 {MAX_INSTRUCTIONS_LEN}），请精简后重试")
-        return value.strip() or None
-
-
-class PlanEpisodesResult(ToolMessage):
-    episodes: list[dict[str, Any]]
-    cursor: dict[str, Any] | None
-    source_exhausted: bool
-    total_planned: int
 
 
 class PatchEpisodeMetaRequest(BaseModel):
@@ -128,223 +66,6 @@ class PatchEpisodeMetaResult(ToolMessage):
     script: str
     field: str
     value: str
-
-
-@dataclass(frozen=True, slots=True)
-class StopEpisodePlanningResult:
-    cancelled: list[str]
-    running: list[str]
-
-
-@dataclass(slots=True)
-class PlanningChain:
-    """Web 逐窗规划时，后续任务占用另一个槽，依赖当前任务成功。"""
-
-    task: Mapping[str, Any]
-    services: Services
-    _queued_next_task_id: str | None = None
-
-    async def queue_next_window(self) -> None:
-        task_id = str(self.task["task_id"])
-        if task_id in _STOPPED_PLANNING_WINDOWS:
-            return
-        slot = (
-            EPISODE_PLANNING_NEXT_SLOT
-            if self.task.get("resource_id") == EPISODE_PLANNING_SLOT
-            else EPISODE_PLANNING_SLOT
-        )
-        next_window = await self.services.queue.enqueue_task(
-            project_name=str(self.task["project_name"]),
-            task_type=TEXT_EPISODE_PLAN,
-            media_type="text",
-            resource_id=slot,
-            payload=dict(self.task.get("payload") or {}),
-            source=str(self.task.get("source") or "webui"),
-            user_id=str(self.task.get("user_id") or DEFAULT_USER_ID),
-            dependency_task_id=task_id,
-        )
-        if not next_window.get("deduped"):
-            self._queued_next_task_id = str(next_window["task_id"])
-            await self.cancel_if_stopped(suppress_error=True)
-
-    async def cancel_if_stopped(self, *, suppress_error: bool = False) -> None:
-        task_id = str(self.task["task_id"])
-        next_task_id = self._queued_next_task_id
-        if next_task_id is None or task_id not in _STOPPED_PLANNING_WINDOWS:
-            return
-        try:
-            await self.services.queue.cancel_task(next_task_id)
-        except Exception:
-            if not suppress_error:
-                raise
-            logger.warning(
-                "取消分集规划后续窗口失败: task_id=%s next_task_id=%s",
-                task_id,
-                next_task_id,
-                exc_info=True,
-            )
-        else:
-            self._queued_next_task_id = None
-
-    def clear_stop_mark(self) -> None:
-        _STOPPED_PLANNING_WINDOWS.discard(str(self.task["task_id"]))
-
-
-async def execute_plan_episodes(
-    request: ToolRequest[PlanEpisodesRequest],
-    scope: ProjectScope,
-    services: Services,
-    *,
-    planner_cls: type[EpisodePlanner] = EpisodePlanner,
-    chain: PlanningChain | None = None,
-) -> ToolOutcome[Any]:
-    if problem := await migration_gate(scope, services):
-        return ToolOutcome(problem=problem)
-    try:
-        try:
-            planner = await planner_cls.create(
-                await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
-            )
-            if chain is None:
-                result = await planner.plan(instructions=request.value.instructions)
-            else:
-                result = await planner.plan(
-                    instructions=request.value.instructions, on_more_to_plan=chain.queue_next_window
-                )
-        except TextOutputTruncatedError as exc:
-            outcome: ToolOutcome[Any] = ToolOutcome(problem=truncation_problem(exc))
-        except TextWaitTimeout as exc:
-            outcome = ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
-        except NoAvailableProviderError as exc:
-            outcome = ToolOutcome(problem=no_available_provider_problem(exc))
-        except UnsupportedReasoningEffortError as exc:
-            outcome = ToolOutcome(problem=unsupported_reasoning_effort_problem(exc))
-        except ModelNotInCatalogError as exc:
-            outcome = ToolOutcome(problem=model_not_in_catalog_problem(exc))
-        except EpisodeSourceError as exc:
-            outcome = ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
-        except NoCutPointError as exc:
-            outcome = ToolOutcome(
-                problem=ToolProblem(
-                    "episode_planning_no_cut_point",
-                    str(exc),
-                    action=GenerationAction.FIX_INPUT,
-                    params={"source_file": exc.source_file, "offset": exc.offset},
-                )
-            )
-        except Exception as exc:
-            outcome = ToolOutcome(problem=ToolProblem("episode_planning_failed", str(exc) or type(exc).__name__))
-        else:
-            project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
-            value = PlanEpisodesResult(
-                message=f"本批切出 {len(result.episodes)} 集。"
-                + ("整本已切完。" if result.source_exhausted else "可以继续切分。"),
-                episodes=[
-                    {
-                        "episode_id": episode.episode,
-                        "position": episode_position(project, episode.episode),
-                        "title": episode.title,
-                        "hook": episode.hook,
-                        "reading_units": episode.reading_units,
-                        "first_sentence": episode.first_sentence,
-                        "last_sentence": episode.last_sentence,
-                    }
-                    for episode in result.episodes
-                ],
-                cursor=result.cursor,
-                source_exhausted=result.source_exhausted,
-                total_planned=result.total_planned,
-            )
-            outcome = ToolOutcome(value=value)
-        if chain is not None:
-            await chain.cancel_if_stopped(suppress_error=outcome.problem is not None)
-        return outcome
-    finally:
-        if chain is not None:
-            chain.clear_stop_mark()
-
-
-async def plan_episodes(
-    request: ToolRequest[PlanEpisodesRequest],
-    scope: ProjectScope,
-    caller: CallerContext,
-    services: Services,
-    *,
-    planner_cls: type[EpisodePlanner] = EpisodePlanner,
-) -> ToolOutcome[Any]:
-    """规划一批：从规划起点读一个窗口，提交其中剧情弧完整的集。"""
-    if problem := await migration_gate(scope, services):
-        return ToolOutcome(problem=problem)
-    if planner_cls is not EpisodePlanner:
-        return await execute_plan_episodes(request, scope, services, planner_cls=planner_cls)
-    return await submit_text_task(
-        task_type=TEXT_EPISODE_PLAN,
-        operation="plan_episodes",
-        unit_id=EPISODE_PLANNING_SLOT,
-        payload=request.value.model_dump(mode="json"),
-        scope=scope,
-        caller=caller,
-        services=services,
-        conflict_resource_ids=EPISODE_PLANNING_SLOTS,
-    )
-
-
-async def start_episode_planning(
-    request: ToolRequest[PlanEpisodesRequest],
-    scope: ProjectScope,
-    caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[Any]:
-    """「AI 规划分集」：从规划起点逐窗规划到整本源文结尾，每一窗是一个排队的文本任务。"""
-    if problem := await migration_gate(scope, services):
-        return ToolOutcome(problem=problem)
-    payload: dict[str, Any] = {**request.value.model_dump(mode="json"), "continue_to_end": True}
-    return await submit_text_task(
-        task_type=TEXT_EPISODE_PLAN,
-        operation="plan_episodes",
-        unit_id=EPISODE_PLANNING_SLOT,
-        payload=payload,
-        scope=scope,
-        caller=caller,
-        services=services,
-        conflict_resource_ids=EPISODE_PLANNING_SLOTS,
-    )
-
-
-async def stop_episode_planning(
-    scope: ProjectScope, caller: CallerContext, services: Services
-) -> StopEpisodePlanningResult:
-    """停止分集规划：取消排队中的窗口；执行中的那一窗照常完成，它切出的集保留，但不再排下一窗。"""
-    cancelled: list[str] = []
-    running: list[str] = []
-    seen_running: set[str] = set()
-    while True:
-        active = await services.queue.get_active_tasks_for_resources(
-            project_name=scope.project_name,
-            task_type=TEXT_EPISODE_PLAN,
-            resource_ids=list(EPISODE_PLANNING_SLOTS),
-            user_id=caller.user_id,
-        )
-        new_running = False
-        for task in active:
-            task_id = str(task["task_id"])
-            if task.get("status") == "queued":
-                try:
-                    cancel_result = await services.queue.cancel_task(task_id)
-                except TaskNotCancellableError:
-                    pass
-                else:
-                    if cancel_result.get("cancelled"):
-                        cancelled.append(task_id)
-                    continue
-            if task_id not in seen_running:
-                seen_running.add(task_id)
-                running.append(task_id)
-                _STOPPED_PLANNING_WINDOWS.add(task_id)
-                new_running = True
-        if not new_running:
-            break
-    return StopEpisodePlanningResult(cancelled=cancelled, running=running)
 
 
 EpisodeManageAction = Literal["create", "delete", "move", "start_blank_script"]
@@ -618,15 +339,6 @@ __all__ = [
     "ManageEpisodeResult",
     "PatchEpisodeMetaRequest",
     "PatchEpisodeMetaResult",
-    "PlanEpisodesRequest",
-    "PlanEpisodesResult",
-    "PlanningChain",
-    "StopEpisodePlanningResult",
-    "clear_stopped_planning_window",
-    "execute_plan_episodes",
     "manage_episode",
     "patch_episode_meta",
-    "plan_episodes",
-    "start_episode_planning",
-    "stop_episode_planning",
 ]

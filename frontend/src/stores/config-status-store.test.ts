@@ -9,9 +9,6 @@ function makeConfigResponse(overrides?: Partial<GetSystemConfigResponse["setting
     settings: {
       default_video_backend: "gemini/veo-3",
       default_image_backend: "gemini/imagen-4",
-      default_text_backend: "",
-      text_backend_simple: "",
-      text_backend_complex: "",
       video_generate_audio: true,
       video_poll_timeout_seconds: 3600,
       agent_configured: false,
@@ -49,7 +46,7 @@ describe("config-status-store", () => {
     useConfigStatusStore.setState(useConfigStatusStore.getInitialState(), true);
     useEndpointCatalogStore.setState(useEndpointCatalogStore.getInitialState(), true);
     vi.restoreAllMocks();
-    vi.spyOn(API, "getAutoBackends").mockResolvedValue({ t2i: null, i2i: null, i2v: null, r2v: null, text: "gemini/text" });
+    vi.spyOn(API, "getAutoBackends").mockResolvedValue({ t2i: null, i2i: null, i2v: null, r2v: null });
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(makeConfigResponse());
   });
 
@@ -65,8 +62,17 @@ describe("config-status-store", () => {
     expect(issues.find((i) => i.key === "anthropic")).toBeUndefined();
     expect(issues.find((i) => i.key === "no-video-provider")).toBeTruthy();
     expect(issues.find((i) => i.key === "no-image-provider")).toBeTruthy();
-    expect(issues.find((i) => i.key === "no-text-provider")).toBeTruthy();
-    expect(issues).toHaveLength(3);
+    expect(issues.some((i) => i.key.includes("text"))).toBe(false);
+    expect(issues).toHaveLength(2);
+  });
+
+  it("does not require a text provider or a default text model for an embedded Agent", async () => {
+    vi.mocked(API.getSystemConfig).mockResolvedValue(makeConfigResponse({ agent_configured: true }));
+    vi.spyOn(API, "getProviders").mockResolvedValue(makeProviders([{ status: "ready" }]));
+    vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+    await useConfigStatusStore.getState().fetch();
+    expect(useConfigStatusStore.getState().issues).toEqual([]);
+    expect(useConfigStatusStore.getState().isEmbeddedAgentConfigured).toBe(true);
   });
 
   it("reports no issues when all configured", async () => {

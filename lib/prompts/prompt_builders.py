@@ -1,17 +1,11 @@
-"""图像 / 视频 / 资产 prompt 的统一真相源。
-
-WebUI（server/services/tasks/generation_tasks.py）和 Skill（agent_runtime_profile/.agents/skills/generate-assets）
-都从这里取最终 prompt 文本，确保入口一致、不漂移。
-
-资产图与分镜图的系统包装由内置模版渲染；本模块提供分镜图的渲染出口，把投影与「图N」编号作为槽位值装配。
-反向提示词写在正文末尾的 Avoid 键，不使用 backend 的 negative_prompt 参数通道。
-"""
+"""资产图与分镜图的最终请求正文。"""
 
 from collections.abc import Sequence
 
-from lib.prompts.prompt_style import normalize_style_value
-from lib.prompts.prompt_templates.builtin import builtin_templates
 from lib.prompts.prompt_utils import (
+    IMAGE_EXCLUSIONS,
+    PRODUCT_FIDELITY,
+    media_style_lines,
     require_image_prompt,
     yaml_section,
 )
@@ -24,14 +18,59 @@ from lib.prompts.reference_image_numbering import (
 
 
 def _asset_prompt(asset_type: str, name: str, description: str, style: str = "", style_description: str = "") -> str:
-    return builtin_templates.render(
-        "asset/sheet",
-        asset_type=asset_type,
-        name=name,
-        description=description,
-        style=normalize_style_value(style),
-        style_description=normalize_style_value(style_description),
+    parts = (
+        []
+        if asset_type in ("product", "character_derivative")
+        else ["\n".join(media_style_lines(style, style_description))]
     )
+    match asset_type:
+        case "character":
+            parts.extend(
+                [
+                    f"角色「{name}」的资产图。",
+                    description,
+                    "横版 16:9 三视图，纯白背景：正面 / 正侧（90° 侧视图）/ 背面水平排列。",
+                    "三个面板中角色的面部与头部特征、毛发或发型、服装、体型、配饰及已设定的外观特征完全一致，不凭空增补未设定的细节。",
+                ]
+            )
+        case "character_derivative":
+            parts.extend(
+                [
+                    description,
+                    "保持原图的三视图版式（正面 / 正侧 / 背面水平排列）、构图、比例、取景与纯白背景不变；除上述变化外，角色的面部与头部特征、毛发或发型、体型及原图和设定中已有的其余外观特征一律保持一致，不凭空增补未设定的细节。",
+                ]
+            )
+        case "scene":
+            parts.extend(
+                [
+                    f"场景「{name}」的资产图。",
+                    description,
+                    "单张环境全景建立镜头。",
+                    "画面中没有人物出镜。",
+                ]
+            )
+        case "prop":
+            parts.extend(
+                [
+                    f"道具「{name}」的资产图。",
+                    description,
+                    "单张道具资产图，纯净浅灰背景。",
+                ]
+            )
+        case "product":
+            parts.extend(
+                [
+                    f"商品「{name}」的标准资产图。",
+                    description,
+                    "单张商品资产图，纯净浅灰背景、均匀棚拍布光。",
+                    f"商品外观必须忠实于参考图中的真实商品：{PRODUCT_FIDELITY}。参考图中的手部、模特及其他出镜人物一律不保留，画面只呈现商品本体；包装上印刷的人像图案属于商品外观，须原样保留。",
+                ]
+            )
+        case _:
+            raise ValueError(asset_type)
+    people = "" if asset_type in ("character", "character_derivative") else "出镜人物、"
+    parts.append(f"Avoid: {people}{IMAGE_EXCLUSIONS}")
+    return "\n\n".join(filter(None, parts))
 
 
 def build_character_prompt(name: str, description: str, style: str = "", style_description: str = "") -> str:
@@ -71,14 +110,15 @@ def render_storyboard_image_prompt(
     项目风格、实际参考图编号和负向约束只在发送时加入，保存的正文保留原始 mention。
     """
     projected = require_image_prompt(image_prompt)
-    normalized_style = normalize_style_value(style)
-    normalized_description = normalize_style_value(style_description)
-    declaration = reference_images_declaration(references)
-
-    return builtin_templates.render(
-        "storyboard/image",
-        style=normalized_style,
-        style_description=normalized_description,
-        reference_images=yaml_section({REFERENCE_IMAGES_KEY: declaration}) if declaration else "",
-        text_body=render_reference_mentions(projected, references),
-    )
+    body = render_reference_mentions(projected, references)
+    lines = [line for line in media_style_lines(style, style_description) if f"\n{line}\n" not in f"\n{body}\n"]
+    seen = f"\n{body}\n" + "\n".join(lines) + "\n"
+    if declaration := reference_images_declaration(references):
+        reference_line = yaml_section({REFERENCE_IMAGES_KEY: declaration})
+        if f"\n{reference_line}\n" not in seen:
+            lines.append(reference_line)
+    avoid = f"Avoid: {IMAGE_EXCLUSIONS}"
+    parts = ["\n".join(lines), body]
+    if f"\n{avoid}\n" not in seen:
+        parts.append(avoid)
+    return "\n\n".join(filter(None, parts))

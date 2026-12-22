@@ -10,7 +10,7 @@ ArcReel supports multiple content sources and video generation methods. This pag
 
 ArcReel opens in the project lobby. You can skip the introduction and replay it later in **Settings → About**. Opening an existing project takes you back to the episode you last viewed on this device. Older bookmarks and review links in conversations still work, including timestamps on shots and timelines.
 
-To try one shot, create a blank narration project and choose storyboard-to-video mode. In the first episode, open the source text under **Script**, enter your text and save. Return to the script body to add the first shot manually or configure a text model and generate the script. Both paths work without an Agent.
+To try one shot, create a blank narration project in storyboard-to-video mode. Save the text under **Script → Episode source** in the first episode. Return to **Script** and add a shot manually or select **Generate script** to ask the project Agent.
 
 Under **Shots**, enter and save the storyboard image prompt. Choose an image model and generate the storyboard image. Under **Edit**, build a timeline from the script. With storyboard images alone you can export an image archive, a storyboard PDF and an animatic MP4 without a video model.
 
@@ -292,11 +292,11 @@ If someone changes the script during generation, the new video may appear only i
 
 Adapt these stages to your project. You can create a blank script and write dialogue, action and prompts without a video model. Check supported durations and reference materials before generating video.
 
-Episode planning and script writing show the current phase and elapsed time. After 15 seconds, the workspace reminds you that you can switch pages while the task runs.
+Selecting **Split with AI**, **Generate story setting with AI**, or **Generate script** sends the request to the project Agent and opens the conversation. You can add instructions, check progress, or stop the Agent there. Requests may incur charges.
 
-Open **Source & episodes** in the sidebar. Click where the episode ends and select **Create episode N up to here**. You can also choose **Split with AI** to have the text model split the remaining text. Review the scope and cost before confirming. Each episode owns its copy of the text. Changes to the full source leave these copies intact. After the final split, you can still read and search the full text in **Source & episodes** or select **Import** to add more text.
+Open **Source & episodes** in the sidebar. Click where the episode ends and select **Create episode N up to here**, or choose **Split with AI** to ask the Agent to divide the remaining text by story arc. Each episode owns its own copy. Later changes to the full source leave those copies intact. After the final split, you can still read and search the full text or select **Import** to add more text.
 
-In the episode’s **Script** stage, save the episode source and select **Generate script**. Check the scope and cost before confirming. For a complete script, open the **···** menu for **Continue writing** or **Rewrite entire episode**. You only need a text model. Each complete shot appears in the script with its visual prompts.
+In **Script**, save the episode source and select **Generate script**. The Agent saves complete shots with their visual prompts in batches. For an existing script, open the **···** menu for **Continue writing** or **Rewrite entire episode**.
 
 If another window also changed the text, compare your draft with the latest version in **Episode source**. Copy anything you want to keep into the draft before replacing the latest text. Only the draft will remain. If you changed just the source type, you can keep the latest text.
 
@@ -306,17 +306,11 @@ After you create a shot from a selection or generate a script, click a shot ID b
 
 Select a shot ID beside a paragraph to open it in **Compare**. Select the paragraph number on the shot to return to the passage. **Compare** shows **Not linked yet** when a passage is missing. For repeated passages, only older shots without a saved source position show **Not linked yet**. You can send up to 500 characters to the Agent to split into shots. For a whole episode, use **Generate script** or **Continue writing**.
 
-- **Stop writing** stops the stream on this instance and keeps committed shots. The model provider may still charge for requests already sent.
-- After an interruption, if the episode source is unchanged, select **Continue writing** to fill gaps from the last saved position. ArcReel discards partial shots. If an edited excerpt occurs more than once, check which passage it covers before continuing. If you fill the gaps by hand, select **Continue writing** and wait for the task to succeed before appending text. If no gaps remain, ArcReel skips the text model call.
-- If someone edits another shot’s source excerpt while the model is writing, ArcReel may stop saving new shots. Saved shots and manual edits remain in place. Requests already sent to the model may still incur charges. Refresh and check the script before deciding whether to continue.
-- **If the episode is only partly written**, changing the source text or type pauses writing and keeps the saved shots. Reviewing the source or changing it back won’t let you resume where you left off. To keep the existing shots, finish the script by hand. To generate the whole episode from the revised source, select **Rewrite entire episode**.
-- Once the episode is complete, if you only append text, **Continue writing** adds the new passage without restoring deleted shots. If you also edit earlier text, ArcReel matches the remaining shots’ excerpts against the revised source. It may generate shots again for passages you previously removed from the script. For existing shots, it fills only blank visual prompts when the excerpt matches the source. You can undo this new run separately.
-- **Rewrite entire episode** calls the text model and may incur charges. After you confirm **Replace script**, the first complete new shot replaces all shots in the episode. The old shots and their media move to the trash.
-- **Undo generation** also undoes any continuations. Edits to other shots stay in place. If someone has since edited the same shot, Studio reports a conflict.
+- Saved shots survive interruptions. Check the latest source and script, then select **Continue writing** to ask the Agent to fill gaps.
+- Rewriting replaces the shots in the episode. Review the impact in the conversation before confirming.
+- Check the revision history before undoing changes. Later edits to the same shot may cause a conflict.
 
-The built-in Agent and external MCP clients can submit the same task with `write_script`. Pass the episode ID without copying the source text. To replace the script, use `redo_script` with permission to delete and overwrite. Pass the revision from `get_episode_script` as `base_revision`.
-
-For targeted edits, pass the same revision to `patch_episode_script`. On a conflict, read the latest script and check concurrent edits first.
+Embedded Agents and external MCP clients read the remaining source with `read_source_window` and pass the window revision and absolute file offsets to `cut_episodes`. To write a script, read `get_episode_source` and `get_episode_script`, then pass the script revision as `base_revision` to `patch_episode_script`. Use `append` for batches of new shots. Submit `replace` on its own after the author confirms a rewrite. On a conflict, reread the latest script and review concurrent edits first.
 
 In Studio’s Script stage, choose **Write the first shot** or select a passage from the episode text. Edit text, visuals, camera directions and dialogue directly in each card. Save or discard changes before editing another shot. Select a rhythm bar in **Episode outline** to focus a shot, or an asset name to open its sheet. Leave the duration blank or start with the speech estimate and adjust it to the action. If a line runs long, extend the shot to the shortest supported duration that fits or split it in two. Without a model, you can use the estimated duration. If a model doesn’t support a saved duration, choose the nearest available duration or split the shot.
 

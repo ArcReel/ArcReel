@@ -137,15 +137,14 @@ async def test_mcp_hosts_publish_the_same_risks(remote_projects, remote_server) 
     assert {
         "get_episode_script",
         "patch_episode_script",
-        "plan_episodes",
-        "write_script",
-        "redo_script",
+        "read_source_window",
+        "cut_episodes",
         "create_timeline",
         "copy_timeline",
         "retry_project_migration",
     } <= embedded.keys()
-    assert "付费生成" in embedded["write_script"].description
-    assert embedded["redo_script"].annotations.destructive_hint
+    assert {"write_script", "redo_script", "plan_episodes"}.isdisjoint(embedded.keys() | external.keys())
+    assert embedded["patch_episode_script"].annotations.destructive_hint
     assert embedded["estimate_generation"].annotations.read_only_hint
     assert "付费生成" in embedded["submit_generation"].description
     assert not embedded["rename_timeline"].annotations.destructive_hint

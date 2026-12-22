@@ -62,7 +62,7 @@ class PendingItemsReader(ProjectSummaryService):
     ) -> Iterator[PendingItem]:
         episode = EpisodeTarget(episode_id=number)
         if self._episode_script_status(number, entry, resolver) == "none":
-            yield PendingItem(stage="script", reason="missing_script", action="write_script", target=episode)
+            yield PendingItem(stage="script", reason="missing_script", action="patch_episode_script", target=episode)
             return
         script = self._summary_script(name, entry, None)
         try:

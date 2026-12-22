@@ -23,7 +23,6 @@ import { isContinuousIntegerRange } from "@/utils/duration_format";
 import { ResolutionPicker } from "@/components/shared/model-config/ResolutionPicker";
 import { LayeredModelFields, useGenerationTypeBucketLabels, type LayeredSubField } from "@/components/shared/model-config/LayeredModelFields";
 import { degradeSubFieldsToSaved, effectiveModel, executingImageModel, executingVideoModel } from "@/components/shared/model-config/model-layers";
-import { TextTierFields } from "@/components/shared/model-config/TextTierFields";
 import {
   CHANNEL_MODEL_FIELDS,
   channelOverridden,
@@ -50,7 +49,6 @@ export interface ProjectModelsCardProps {
   options: {
     videoBackends: string[];
     imageBackends: string[];
-    textBackends: string[];
     providerNames: Record<string, string>;
     modelNames?: Record<string, string>;
   };
@@ -65,11 +63,6 @@ export interface ProjectModelsCardProps {
     image: string;
     imageT2I: string;
     imageI2I: string;
-    textDefault: string;
-    textSimple: string;
-    textComplex: string;
-    textReasoningSimple?: string;
-    textReasoningComplex?: string;
     auto?: AutoBackendsResponse | null;
   };
   videoGenerateAudio?: boolean | null;
@@ -117,11 +110,6 @@ export function ProjectModelsCard({
   const endpointToMediaType = useEndpointCatalogStore((s) => s.endpointToMediaType);
   const endpointConstraints = useEndpointCatalogStore((s) => s.endpointConstraints);
 
-  const planRiskProviders = useMemo(
-    () => new Set(providers.filter((provider) => provider.plan_risk_hint).map((provider) => provider.id)),
-    [providers],
-  );
-
   const bucketLabels = useGenerationTypeBucketLabels();
 
   const executingVideo = executingVideoModel(value, globalDefaults, usesReferenceImages);
@@ -163,16 +151,13 @@ export function ProjectModelsCard({
     if (channel === "video") {
       applyVideoLayer(clearedFields("video"));
       onVideoGenerateAudioChange?.(null);
-    } else if (channel === "image") {
-      applyImageLayer(clearedFields("image"));
     } else {
-      onChange({ ...value, ...clearedFields("text") });
+      applyImageLayer(clearedFields("image"));
     }
   };
   const resetAllChannels = () => {
     onChange({
       ...withImageLayer(withVideoLayer(value, clearedFields("video")), clearedFields("image")),
-      ...clearedFields("text"),
     });
     onVideoGenerateAudioChange?.(null);
   };
@@ -358,12 +343,10 @@ export function ProjectModelsCard({
   const globalChannelModel: Record<ModelChannel, string | undefined> = {
     video: effectiveModel(usesReferenceImages ? globalDefaults.videoR2V : globalDefaults.videoI2V, globalDefaults.video),
     image: effectiveModel(globalDefaults.imageT2I, globalDefaults.image),
-    text: effectiveModel(globalDefaults.textDefault),
   };
   const channelAuto: Record<ModelChannel, string | null | undefined> = {
     video: globalChannelModel.video ? undefined : globalDefaults.auto?.[usesReferenceImages ? "r2v" : "i2v"],
     image: globalChannelModel.image ? undefined : globalDefaults.auto?.t2i,
-    text: globalChannelModel.text ? undefined : globalDefaults.auto?.text,
   };
   const channelSource = (channel: ModelChannel, title: string) => {
     if (!channelOverridden(channel, value, audioOverride)) return null;
@@ -587,53 +570,6 @@ export function ProjectModelsCard({
         </LayeredModelFields>
       </ChannelCard>
 
-      <ChannelCard title={t("model_text")} source={channelSource("text", t("model_text"))}>
-        <TextTierFields
-          value={{
-            default: value.textBackendDefault,
-            simple: value.textBackendSimple,
-            complex: value.textBackendComplex,
-            simpleReasoningEffort: value.textReasoningEffortSimple ?? "",
-            complexReasoningEffort: value.textReasoningEffortComplex ?? "",
-          }}
-          onChange={(next) =>
-            onChange({
-              ...value,
-              textBackendDefault: next.default,
-              textBackendSimple: next.simple,
-              textBackendComplex: next.complex,
-              textReasoningEffortSimple: next.simpleReasoningEffort ?? "",
-              textReasoningEffortComplex: next.complexReasoningEffort ?? "",
-            })
-          }
-          options={options.textBackends}
-          providerNames={options.providerNames}
-          modelNames={options.modelNames}
-          defaultLabel={t("use_global_default")}
-          fallbacks={{
-            default: effectiveModel(globalDefaults.textDefault),
-            simple: effectiveModel(
-              value.textBackendDefault,
-              globalDefaults.textSimple,
-              globalDefaults.textDefault,
-            ),
-            complex: effectiveModel(
-              value.textBackendDefault,
-              globalDefaults.textComplex,
-              globalDefaults.textDefault,
-            ),
-          }}
-          auto={globalDefaults.auto?.text}
-          showTiers
-          lifecycle={candidates?.lifecycle}
-          reasoningMode="project"
-          inheritedReasoning={{
-            simple: globalDefaults.textReasoningSimple ?? "",
-            complex: globalDefaults.textReasoningComplex ?? "",
-          }}
-          planRiskProviders={planRiskProviders}
-        />
-      </ChannelCard>
     </div>
   );
 }

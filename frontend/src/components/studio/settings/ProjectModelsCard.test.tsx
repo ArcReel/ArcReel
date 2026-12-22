@@ -52,14 +52,12 @@ const CANDIDATES: ModelCandidatesResponse = {
 const EMPTY_VALUE = {
   videoBackend: "", videoProviderI2V: "", videoProviderR2V: "",
   imageBackendDefault: "", imageBackendT2I: "", imageBackendI2I: "",
-  textBackendDefault: "", textBackendSimple: "", textBackendComplex: "",
   defaultDuration: null, videoResolution: null, imageResolution: null, imageQuality: null,
 };
 
 const EMPTY_GLOBALS = {
   video: "", videoI2V: "", videoR2V: "",
   image: "", imageT2I: "", imageI2I: "",
-  textDefault: "", textSimple: "", textComplex: "",
 };
 
 describe("ProjectModelsCard", () => {
@@ -73,7 +71,7 @@ describe("ProjectModelsCard", () => {
       providers: [provider],
       capabilities: { ...projectModelCapabilities(null, null, "", false), supportedDurations: durations },
       i2vError: null,
-      options: { videoBackends: ["ark/seedance"], imageBackends: [], textBackends: [], providerNames: {} },
+      options: { videoBackends: ["ark/seedance"], imageBackends: [], providerNames: {} },
       globalDefaults: { ...EMPTY_GLOBALS, video: "ark/seedance" },
       onChange,
       onVideoGenerateAudioChange: audio,
@@ -106,7 +104,6 @@ describe("ProjectModelsCard", () => {
       options: {
         videoBackends: ["gemini/veo-3", "ark/seedance"],
         imageBackends: [],
-        textBackends: [],
         providerNames: { gemini: "Gemini", ark: "Ark" },
       },
       candidates: CANDIDATES,
@@ -121,6 +118,7 @@ describe("ProjectModelsCard", () => {
       />,
     );
 
+    expect(screen.queryByText("文本模型")).not.toBeInTheDocument();
     await user.click(screen.getAllByText("按用途指定模型")[0]);
     await user.click(screen.getByRole("combobox", { name: "图生视频" }));
     await user.click(await screen.findByRole("option", { name: /seedance/ }));

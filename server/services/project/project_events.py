@@ -388,11 +388,6 @@ class ProjectEventService:
         finally:
             await self._unsubscribe(project_name, queue)
 
-    def publish_task_progress(self, project_name: str, payload: dict[str, Any]) -> None:
-        channel = self._channels.get(project_name)
-        if channel is not None:
-            channel.sse.broadcast(("task_progress", payload))
-
     def locate_items(self, project_name: str, ids: list[str]) -> list[dict[str, Any]]:
         channel = self._channels.get(project_name)
         return locate_items(channel.snapshot if channel else None, ids)

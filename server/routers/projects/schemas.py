@@ -9,7 +9,6 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 logger = logging.getLogger(__name__)
 
 from lib.agent.profile_manifest import ContentMode
-from lib.db import async_session_factory
 from lib.episode.episode_target_duration import (
     MAX_EPISODE_TARGET_DURATION,
     MIN_EPISODE_TARGET_DURATION,
@@ -29,15 +28,6 @@ from lib.speech.speech_rate import MAX_SPEECH_RATE_UPS, MIN_SPEECH_RATE_UPS, is_
 from server.http.i18n import Translator
 
 router = APIRouter()
-
-
-async def validate_project_text_reasoning(project: dict) -> None:
-    from lib.config.service import ConfigService
-    from server.routers._validators import validate_text_tier_reasoning_efforts
-
-    async with async_session_factory() as session:
-        settings = await ConfigService(session).get_all_settings()
-        await validate_text_tier_reasoning_efforts(session, settings=settings, project=project)
 
 
 def _reject_bool_speech_rate(value: object) -> object:
@@ -106,11 +96,6 @@ class CreateProjectRequest(BaseModel):
     image_provider_t2i: str | None = None
     image_provider_i2i: str | None = None
     default_image_backend: str | None = None
-    text_backend_simple: str | None = None
-    text_backend_complex: str | None = None
-    default_text_backend: str | None = None
-    text_reasoning_effort_simple: str | None = None
-    text_reasoning_effort_complex: str | None = None
     model_settings: dict[str, dict[str, str | None]] | None = None
     narration_delivery: NarrationDelivery = POST_PRODUCTION
     audio_backend: str | None = None
@@ -162,11 +147,6 @@ class UpdateProjectRequest(BaseModel):
     narration_voice: str | None = None
     narration_speed: SpeechRateOverride = None
     speech_rate_units_per_second: SpeechRateOverride = None
-    text_backend_simple: str | None = None
-    text_backend_complex: str | None = None
-    default_text_backend: str | None = None
-    text_reasoning_effort_simple: str | None = None
-    text_reasoning_effort_complex: str | None = None
     style_template_id: str | None = None
     clear_style_image: bool | None = None
     episodes: list[EpisodePatch] | None = None
@@ -307,7 +287,6 @@ __all__ = [
     "WorkspaceEpisode",
     "WorkspaceResponse",
     "WorkspaceSummary",
-    "validate_project_text_reasoning",
     "validated_episode_target_duration",
     "validated_speech_rate",
 ]

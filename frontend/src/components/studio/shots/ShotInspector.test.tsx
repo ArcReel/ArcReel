@@ -78,8 +78,8 @@ it("rebases the edited prompt on the remote revision and retries only the local 
 function emptyCatalog() {
   vi.mocked(API.getSystemConfig).mockResolvedValue({
     settings: {
-      default_video_backend: "", default_image_backend: "", default_text_backend: "",
-      text_backend_simple: "", text_backend_complex: "", video_generate_audio: false,
+      default_video_backend: "", default_image_backend: "",
+      video_generate_audio: false,
       video_poll_timeout_seconds: 3600,
     },
     options: { image_backends: [], video_backends: [], text_backends: [] },
@@ -159,9 +159,6 @@ it("shows resolved project default models and effective project params in the me
     settings: {
       default_video_backend: "google/veo-3.1",
       default_image_backend: "volcengine/seedream-4.0",
-      default_text_backend: "",
-      text_backend_simple: "",
-      text_backend_complex: "",
       video_generate_audio: true,
       video_poll_timeout_seconds: 3600,
     },
@@ -223,9 +220,6 @@ function setupDuration(slots: number[]) {
     settings: {
       default_video_backend: "gemini-aistudio/gemini-omni-1.2-flash",
       default_image_backend: "",
-      default_text_backend: "",
-      text_backend_simple: "",
-      text_backend_complex: "",
       video_generate_audio: false,
       video_poll_timeout_seconds: 3600,
     },

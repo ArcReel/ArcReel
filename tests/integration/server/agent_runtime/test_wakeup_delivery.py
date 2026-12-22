@@ -77,21 +77,6 @@ async def _seed_session(meta_store: SessionMetaStore, session_id: str, project_n
     ("operation", "task_type", "media_type", "unit_id", "task_result", "expected_kind"),
     [
         (
-            "plan_episodes",
-            "text_episode_plan",
-            "text",
-            "episode-plan",
-            {
-                "message": "规划 2 集",
-                "episodes": [{"episode": 1}, {"episode": 2}],
-                "cursor": {"file": "source/novel.txt", "char_offset": 12000},
-                "source_exhausted": True,
-                "total_planned": 2,
-                "ledger_stats": {"covered_chars": 12000},
-            },
-            "episode_planning",
-        ),
-        (
             "render_final_cut",
             "render_final_cut",
             "render",

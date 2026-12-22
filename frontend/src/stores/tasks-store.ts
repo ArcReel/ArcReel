@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { API } from "@/api";
 import { parseItemIdEpisode } from "@/utils/episode-display";
-import type { TaskItem, TaskProgress, TaskStats, TaskStatus } from "@/types";
+import type { TaskItem, TaskStats, TaskStatus } from "@/types";
 import { isTerminalStatus } from "@/types/generation/task";
 
 const TASKS_PAGE_SIZE = 200;
@@ -13,7 +13,6 @@ const TASK_READ_TIMEOUT_MS = 10_000;
 const RESOURCE_KINDS = [
   "character", "character_derivative", "voice_sample", "scene", "prop", "product",
   "storyboard", "video", "tts", "reference_video", "grid",
-  "text_episode_script", "text_episode_plan", "text_script_writing", "text_script_plan",
 ] as const;
 
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -58,7 +57,6 @@ interface Lease {
 }
 
 interface TaskRows {
-  progressById: Map<string, TaskProgress>;
   rowsById: Map<string, TaskItem>;
   recentTaskIds: string[];
   activeTaskIds: Set<string>;
@@ -71,7 +69,7 @@ interface TaskRows {
 
 function emptyRows(): TaskRows {
   return {
-    progressById: new Map(), rowsById: new Map(), recentTaskIds: [], activeTaskIds: new Set(), activeTruncated: false,
+    rowsById: new Map(), recentTaskIds: [], activeTaskIds: new Set(), activeTruncated: false,
     optimisticMarks: new Map(), terminalSubmissions: [], tracked: new Map(),
   };
 }
@@ -81,7 +79,6 @@ interface TasksState extends TaskRows {
   connected: boolean;
   refreshScope: TasksRefreshScope | null;
   setRefreshScope: (scope: TasksRefreshScope | null) => void;
-  receiveProgress: (progress: TaskProgress) => void;
   refreshTasks: () => Promise<void>;
   retainTask: (projectName: string, taskId: string) => () => void;
   cancelTask: (id: string) => Promise<void>;
@@ -100,13 +97,6 @@ export function selectRecentTasks(s: TaskRows): TaskItem[] {
 
 export function selectActiveTasks(s: TaskRows): TaskItem[] {
   return Array.from(s.activeTaskIds, (id) => s.rowsById.get(id)!);
-}
-
-export function useActiveEpisodePlan(projectName: string): TaskItem | undefined {
-  return useTasksStore((s) => {
-    const plans = selectActiveTasks(s).filter((row) => row.project_name === projectName && row.task_type === "text_episode_plan");
-    return plans.find((row) => row.status === "running") ?? plans[0];
-  });
 }
 
 const ASSET_TASK_KINDS: ReadonlySet<string> = new Set([
@@ -162,17 +152,15 @@ export function selectWorkflowEpisodeTaskSignal(
     seen.add(task.task_id);
     if (episode !== null) {
       const kind = taskResourceKind(task);
-      if (kind !== "text_episode_plan") {
-        if (ASSET_TASK_KINDS.has(kind)) {
-          if (referencedAssets && !assetMatchesReferenced(task.resource_id, referencedAssets)) continue;
-        } else {
-          const taskEp = taskEpisodeNumber(task);
-          const matchesScript =
-            targetScriptFile !== null &&
-            task.script_file !== null &&
-            stripScriptsPrefix(task.script_file) === targetScriptFile;
-          if (!matchesScript && taskEp !== null && taskEp !== episode) continue;
-        }
+      if (ASSET_TASK_KINDS.has(kind)) {
+        if (referencedAssets && !assetMatchesReferenced(task.resource_id, referencedAssets)) continue;
+      } else {
+        const taskEp = taskEpisodeNumber(task);
+        const matchesScript =
+          targetScriptFile !== null &&
+          task.script_file !== null &&
+          stripScriptsPrefix(task.script_file) === targetScriptFile;
+        if (!matchesScript && taskEp !== null && taskEp !== episode) continue;
       }
     }
     parts.push(`${task.task_id}:${taskVisibilityPhase(task.status)}`);
@@ -195,9 +183,6 @@ function versionOrder(a: TaskItem, b: TaskItem): number {
 function pruneUnreferencedRows(s: TaskRows) {
   const referenced = new Set([...s.activeTaskIds, ...s.recentTaskIds, ...s.tracked.keys()]);
   for (const id of s.rowsById.keys()) if (!referenced.has(id)) s.rowsById.delete(id);
-  for (const id of s.progressById.keys()) {
-    if (!s.activeTaskIds.has(id) || s.rowsById.get(id)?.status !== "running") s.progressById.delete(id);
-  }
   return s;
 }
 
@@ -229,7 +214,7 @@ function reconcile(s: TaskRows, landed: Set<string>, missing = new Set<string>()
 
 function copyRows(s: TaskRows): TaskRows {
   return {
-    progressById: new Map(s.progressById), rowsById: new Map(s.rowsById), activeTaskIds: new Set(s.activeTaskIds),
+    rowsById: new Map(s.rowsById), activeTaskIds: new Set(s.activeTaskIds),
     recentTaskIds: s.recentTaskIds, activeTruncated: s.activeTruncated,
     optimisticMarks: new Map(s.optimisticMarks), terminalSubmissions: [], tracked: new Map(s.tracked),
   };
@@ -247,12 +232,6 @@ function mergeRow(s: TaskRows, row: TaskItem) {
   return true;
 }
 
-function acceptsProgress(s: TaskRows, progress: TaskProgress): boolean {
-  const id = progress.task_id;
-  return s.activeTaskIds.has(id) && s.rowsById.get(id)?.status === "running" &&
-    progress.seq > (s.progressById.get(id)?.seq ?? 0);
-}
-
 export function mergeTaskSnapshot(
   prev: TaskRows,
   active: { items: TaskItem[]; truncated: boolean },
@@ -263,11 +242,10 @@ export function mergeTaskSnapshot(
   next.activeTruncated = active.truncated;
   if (!active.truncated) next.activeTaskIds = protectedIds;
   const landed = new Set<string>();
-  for (const { progress, ...row } of active.items) {
+  for (const row of active.items) {
     mergeRow(next, row);
     if (isActiveStatus(next.rowsById.get(row.task_id)!.status)) {
       next.activeTaskIds.add(row.task_id);
-      if (progress?.task_id === row.task_id && acceptsProgress(next, progress)) next.progressById.set(row.task_id, progress);
       if (!active.truncated) landed.add(row.task_id);
     }
   }
@@ -281,7 +259,6 @@ export const useTasksStore = create<TasksState>((set, get) => {
   let revision = 0;
   let markSeq = 0;
   let writeRevisions = new Map<string, number>();
-  let snapshotEvents: Map<string, TaskProgress> | null = null;
   let flight: Promise<void> | null = null;
   let waiters: Array<() => void> = [];
   let requestAbort: AbortController | undefined;
@@ -349,8 +326,6 @@ export const useTasksStore = create<TasksState>((set, get) => {
     requestAbort = controller;
     const { signal } = controller;
     const timeout = setTimeout(() => controller.abort(), TASK_READ_TIMEOUT_MS);
-    const events = new Map<string, TaskProgress>();
-    snapshotEvents = events;
     let observedActive: TaskItem[] = [];
     try {
       const [active, recent, stats, global] = await Promise.all([
@@ -379,9 +354,6 @@ export const useTasksStore = create<TasksState>((set, get) => {
         mergedRecent,
         protectedIds,
       );
-      for (const progress of events.values()) {
-        if (acceptsProgress(next, progress)) next.progressById.set(progress.task_id, progress);
-      }
       set({ ...next, stats: stats.stats, connected: true });
       observedActive = active.items;
     } catch {
@@ -391,7 +363,6 @@ export const useTasksStore = create<TasksState>((set, get) => {
       clearTimeout(timeout);
       if (requestAbort === controller) requestAbort = undefined;
     }
-    if (snapshotEvents === events) snapshotEvents = null;
     if (generation === epoch) await lookupPending(projectName, observedActive, epoch);
   }
 
@@ -427,26 +398,12 @@ export const useTasksStore = create<TasksState>((set, get) => {
     setRefreshScope(scope) {
       if (scope && get().refreshScope?.projectName === scope.projectName) return;
       generation++;
-      snapshotEvents = null;
       waiters.forEach((resolve) => resolve());
       waiters = [];
       flight = null;
       requestAbort?.abort();
       writeRevisions = new Map();
       set({ ...emptyRows(), refreshScope: scope, stats: defaultTaskStats, connected: false });
-    },
-    receiveProgress(progress) {
-      const state = get();
-      if (!acceptsProgress(state, progress)) {
-        const row = state.rowsById.get(progress.task_id);
-        if (snapshotEvents && (!row || row.status === "queued") &&
-            progress.seq > (snapshotEvents.get(progress.task_id)?.seq ?? 0)) {
-          snapshotEvents.set(progress.task_id, progress);
-        }
-        return;
-      }
-      writeRevisions.set(progress.task_id, ++revision);
-      set({ progressById: new Map(state.progressById).set(progress.task_id, progress) });
     },
     refreshTasks() {
       if (!flight) return startRefresh();
@@ -506,19 +463,10 @@ export function isOccupyingStatus(status: TaskStatus): boolean {
   return status === "queued" || status === "running";
 }
 
-const SCRIPT_PLAN_TASK_TYPES: ReadonlySet<string> = new Set([
-  "text_drama_script_plan",
-  "text_narration_script_plan",
-  "text_reference_script_plan",
-]);
-
 export function taskResourceKind(task: TaskItem): ResourceKind | "" {
   if (task.task_type === "image_edit") {
     const kind = task.resource_type ?? task.payload.resource_type;
     return typeof kind === "string" && isResourceKind(kind) ? kind : "";
-  }
-  if (SCRIPT_PLAN_TASK_TYPES.has(task.task_type)) {
-    return "text_script_plan";
   }
   return isResourceKind(task.task_type) ? task.task_type : "";
 }

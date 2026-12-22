@@ -15,7 +15,6 @@ from lib.generation.generation_batch import (
     GenerationBatchRequestSnapshot,
 )
 from lib.generation.generation_queue import (
-    ActiveTaskRequestConflict,
     GenerationBatchNotFound,
     GenerationQueue,
     cleanup_fresh_generation_batch,
@@ -417,15 +416,15 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
 
     first_batch = await batch_queue.create_generation_batch(
         project_name="demo",
-        operation="plan_episodes",
+        operation="render_final_cut",
         requested=_snapshot("episode-1"),
         blocked=[],
         source="embedded",
     )
     first = await batch_queue.enqueue_task(
         project_name="demo",
-        task_type="text_episode_plan",
-        media_type="text",
+        task_type="render_final_cut",
+        media_type="render",
         resource_id="episode-1",
         payload={"episode": 1, "instructions": None},
         batch_id=first_batch,
@@ -433,7 +432,7 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
     )
     other_batch = await batch_queue.create_generation_batch(
         project_name="demo",
-        operation="plan_episodes",
+        operation="render_final_cut",
         requested=_snapshot("episode-1"),
         blocked=[],
         source="embedded",
@@ -441,8 +440,8 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
     )
     other = await batch_queue.enqueue_task(
         project_name="demo",
-        task_type="text_episode_plan",
-        media_type="text",
+        task_type="render_final_cut",
+        media_type="render",
         resource_id="episode-1",
         payload={"episode": 1, "instructions": None},
         batch_id=other_batch,
@@ -456,34 +455,6 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
         await batch_queue.get_generation_batch(project_name="demo", batch_id=first_batch, user_id="other-user")
     with pytest.raises(GenerationBatchNotFound):
         await batch_queue.cancel_generation_batch(project_name="demo", batch_id=other_batch)
-
-
-async def test_text_dedup_rejects_different_request_facts(batch_queue: GenerationQueue) -> None:
-    first = await batch_queue.enqueue_task(
-        project_name="demo",
-        task_type="text_episode_plan",
-        media_type="text",
-        resource_id="episode-1",
-        payload={"episode": 1, "instructions": "first"},
-    )
-    repeated = await batch_queue.enqueue_task(
-        project_name="demo",
-        task_type="text_episode_plan",
-        media_type="text",
-        resource_id="episode-1",
-        payload={"episode": 1, "instructions": "first", "projects_root": "/same-projects"},
-    )
-    assert repeated["task_id"] == first["task_id"]
-    assert repeated["deduped"] is True
-
-    with pytest.raises(ActiveTaskRequestConflict):
-        await batch_queue.enqueue_task(
-            project_name="demo",
-            task_type="text_episode_plan",
-            media_type="text",
-            resource_id="episode-1",
-            payload={"episode": 1, "instructions": "different"},
-        )
 
 
 async def test_interrupted_submission_with_enqueued_members_settles_and_reaches_terminal(

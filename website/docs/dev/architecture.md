@@ -42,7 +42,7 @@ flowchart TB
 
 ## 工作台与 API {#frontend-layer}
 
-`server/routers/` 提供项目、任务与设置相关的 HTTP 入口。对话 SSE 用于流式返回 Agent 回复，项目事件 SSE 用于通知工作台重新拉取项目数据，并通过独立轻量 `task_progress` 事件推送长文本任务的实时等待阶段；任务查询接口与活跃任务快照提供执行进度，并支持刷新、断线重连与跨项目视图恢复展示。代理配置详见[反向代理与 HTTPS](../ops/deployment.md#reverse-proxy-and-https)。
+`server/routers/` 提供项目、任务与设置相关的 HTTP 入口。对话 SSE 用于流式返回 Agent 回复，项目事件 SSE 用于通知工作台重新拉取项目数据；任务查询接口与活跃任务快照提供执行进度，并支持刷新、断线重连与跨项目视图恢复展示。代理配置详见[反向代理与 HTTPS](../ops/deployment.md#reverse-proxy-and-https)。
 
 `frontend/src/components` 按页面和工作区组织界面组件，`frontend/src/stores` 维护跨界面的共享状态。任务与产物的状态统一由后端判定。
 
@@ -79,7 +79,7 @@ flowchart TB
 
 `patch_episode_script` 的 `append` 按数组顺序追加镜头。仅无稿首批允许省略 `base_revision` 或传 0。后续传 `get_episode_script` 返回的整数 `revision`。各批共用 `generation_id` 后，可传任一批的修订号执行 `undo_generation`。先登记引用的资产和造型，缺失时整批拒绝。整集覆盖用单独的 `replace` 操作，按删除覆盖风险授权。
 
-本集原文由 `GET /episodes/{episode}/source` 或 `get_episode_source` 返回。`PUT` 同一路径或调用 `edit_source_text` 时，整段 `text`、局部 `replacements` 与类型 `source_kind` 都要携带实际读取的 `revision`。服务端在项目锁内核对，过期时 Web 返回 409。原文只存当前稿，和正式脚本各用自己的修订标识。`GET /whole-source` 没有整本原文时返回 `null`。还有余段时返回 `exhausted: false`、下一份余段和切分基线。全部切完后只返回 `exhausted: true` 和只读全文 `text`，多个文件按导入顺序用空行分隔。手动 `POST /whole-source/cut` 在 `revision` 对应的余段上按 Unicode 码点指定不含终点的 `end`。模型续切也在同一锁内核对进度并追加新集。
+本集原文由 `GET /episodes/{episode}/source` 或 `get_episode_source` 返回。`PUT` 同一路径或调用 `edit_source_text` 时，整段 `text`、局部 `replacements` 与类型 `source_kind` 都要携带实际读取的 `revision`。服务端在项目锁内核对，过期时 Web 返回 409。原文只存当前稿，和正式脚本各用自己的修订标识。`GET /whole-source` 没有整本原文时返回 `null`。还有余段时返回 `exhausted: false`、下一份余段和切分基线。全部切完后只返回 `exhausted: true` 和只读全文 `text`，多个文件按导入顺序用空行分隔。手动 `POST /whole-source/cut` 在 `revision` 对应的余段上按 Unicode 码点指定不含终点的 `end`。Agent 续切也在同一锁内核对进度并追加新集。
 
 单集脚本的修订号是递增的正整数。项目接口以 `/api/v1/projects/{name}` 为前缀。`GET /scripts/{file}` 返回正文和 `revision`。`POST /script-edits` 将实际读到的编号作为 `expected_revision`，单镜接口和 MCP 使用 `base_revision`。写锁内核对镜号和插入位置，省略 `after_id` 或传 `null` 都插在开头。不同镜头的修改可以并发提交。修改后又改回原文也算改动。冲突时 HTTP 返回 409，整批不写入，响应中的 `revision` 和 `changes` 用于核对变更。
 
@@ -122,7 +122,7 @@ flowchart TB
 
 ## 请求、任务与费用 {#generation-queue}
 
-`lib/generation/` 负责持久化生成任务并调度执行。生成 Worker 按供应商分别限制图像、视频和音频并发。文本任务共享进程级额度，最多同时执行 16 条，每轮最多认领 4 条，其余任务保持排队并可取消。任务行在执行时记录实际解析的文本供应商。本地渲染独占一条串行车道。任务进入终态后会驱动项目状态同步更新。
+`lib/generation/` 负责持久化生成任务并调度执行。Worker 按供应商限制图像、视频和音频并发，本地渲染串行执行。旧版排队的文本任务在启动恢复时标记为失败。
 
 Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST generation/submit` 提交。MCP 对应 `estimate_generation` 和 `submit_generation`。传 `target` 选择设定图（`asset_sheets`）、分镜（`storyboards`）、局部编辑（`image_edits`）、配音（`narration_audio`）、视频（`videos` 或 `reference_videos`）或时间线补片（`timeline_missing_videos`）。自由生成（`free_image` 或 `free_video`）需提供 `prompt`，结果进入当前项目素材库。`count` 为每个目标的候选数（1 到 8）。同一提交重试时沿用 `client_request_id`。
 
@@ -149,7 +149,7 @@ Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST ge
 
 `POST /api/v1/tasks/lookup` 接收 `task_ids` 字符串数组和可选的 `project_name`。同一 ID 只处理一次，超过 200 个不同 ID 时返回 HTTP 400。响应中的 `items` 使用单条任务详情的可见范围及本地化规则，`missing_ids` 包含不存在或超出查询范围的 ID。任务行的 `updated_at` 使用带微秒的 UTC ISO 8601 时间，重试下载回到执行中时，时间严格晚于失败行。参见 [ADR 0010](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0010-generation-batch-receipts.md)。
 
-长文本队列任务默认通过统一流式运行时执行，受建连 15 秒、有效正文或思考增量空闲停滞 180 秒与整次生成 900 秒三段等待上限约束；触达上限时以失败码 `text_wait_timeout` 停止本地等待，并明确提示供应商仍可能继续完成请求并计费。同进程 Worker 仅在内存中维护 `waiting`、`receiving`（含已接收字数或思考状态）与 `retrying` 三类真实阶段，通过项目事件流的独立 `task_progress` 事件（带单调 `seq`）节流推送，并在活跃任务快照中附带以供刷新、重连与跨项目界面补齐。参见 [ADR 0011](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0011-generation-recovery.md)。
+工作台通过 `useStudioAgent` 将故事设定、分集、写稿和参考图风格提炼请求发给项目会话。Agent 工具按修订号提交分集与镜头，工作台收到项目事件后刷新已提交的内容。
 
 项目资产写入与生成入队共用资产准入锁。上传、供应商素材导入、版本恢复或资产身份变更遇到冲突时，API 返回 HTTP 409，错误码为 `asset_resource_busy`。等待占用目标的任务结束后可重试。角色设定图与参考音频分别检查各自的占用。资产合并同时检查被并方和保留方。仅修改文本、重复提交相同字段值、确认声音通知、追加商品原图和 `dry_run` 预览可在生成期间执行。
 
@@ -166,9 +166,9 @@ Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST ge
 | `lib/capabilities/` | 纯能力内核（不依赖配置、装配、调用通道、数据库或网络），依据模型条目、调用端点协议硬边界与能力覆盖统一求值，产出不可变的能力快照。 |
 | `lib/config/` | 底层配置读取，只承载全局/项目设置、凭证与项目偏好读取，不承载跨内置与自定义供应商的目标选型、能力合成或项目能力投影。 |
 | `lib/backends/` 与 `lib/custom_provider/` | 定义文本、图像、视频和音频的调用通道协议、内置与自定义调用端点描述、端点定义独立解码及设置视图。 |
-| `lib/video_runtime/` | 统一运行时层，跨内置与自定义供应商执行目标选型与单次配置读取：为文本、图像和视频产出同源的能力快照与私有装配规格，为音频产出私有装配规格，供四类媒体的预检、预估、执行以及视频任务的在途续跑共用。 |
+| `lib/video_runtime/` | 解析媒体模型配置和能力，装配供应商通道，支持视频续跑和单模型连通性探测。 |
 
-供应商模型将 API 模型名与调用端点组合起来，并由后端供应商注册表统一维护厂商分组、扁平内置通道、接入方案标签、默认 `billing_mode` 与可用 Agent 线协议路由，同时服务媒体/文本流水线与 ArcReel Agent。模型条目保存模型自身的事实与价目表，调用端点声明协议硬边界与执行事实，渠道差异由协议允许范围内的能力覆盖表达；视频预检、费用估算与执行共用同一套纯同步视频请求事实求值。参见 [ADR 0015](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0015-request-capabilities.md)、[ADR 0013](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0013-catalog-and-provider-models.md)、[ADR 0017](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0017-engine-and-session-binding.md)。
+供应商模型将 API 模型名与调用端点组合起来，并由后端供应商注册表统一维护厂商分组、扁平内置通道、接入方案标签、默认 `billing_mode` 与可用 Agent 线协议路由，同时服务媒体生成与模型测试与 ArcReel Agent。模型条目保存模型自身的事实与价目表，调用端点声明协议硬边界与执行事实，渠道差异由协议允许范围内的能力覆盖表达；视频预检、费用估算与执行共用同一套纯同步视频请求事实求值。参见 [ADR 0015](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0015-request-capabilities.md)、[ADR 0013](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0013-catalog-and-provider-models.md)、[ADR 0017](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0017-engine-and-session-binding.md)。
 
 调用链路入口与上游文档来源见[供应商 API 索引](https://github.com/ArcReel/ArcReel/tree/main/docs/api-docs)，用户侧配置方式见[供应商与模型配置](../guide/providers.md)。
 

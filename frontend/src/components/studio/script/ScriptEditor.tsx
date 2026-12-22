@@ -16,7 +16,6 @@ import { useStudioScrollMemory } from "../studio-store";
 import { StoryDraftStage } from "../lobby/StoryDraftStage";
 import { useScript } from "./useScriptManuscript";
 import { ScriptCard, type CardAction } from "./ScriptCard";
-import { ScriptStreamingView } from "./ScriptStreamingView";
 import { ShotSummary } from "./ShotSummary";
 import { identity } from "./content";
 
@@ -100,9 +99,8 @@ function DraftActions() {
 
 function EmptyScript() {
   const { t } = useTranslation("dashboard");
-  const { read, meta, canEdit, running, changeView, begin, askAgent, sourceDirty } = useScript();
+  const { read, meta, canEdit, author, changeView, begin, sourceDirty } = useScript();
   const project = useStudioProject();
-  if (running) return null;
   if (read.status === "loading") return <ScriptCardsSkeleton />;
   if (!canEdit) return <ScriptStatus {...read} />;
   const missing = meta?.source_origin !== "own";
@@ -115,52 +113,41 @@ function EmptyScript() {
       <button className="flex min-h-28 min-w-44 flex-1 flex-col items-center justify-center gap-3 rounded-xl border hover:bg-muted"
         disabled={sourceDirty} onClick={() => void begin(null)}><PenLine className="text-primary" />{t("script_first")}</button>
     </div>
-    <Button size="sm" variant="ghost" onClick={() => askAgent()}>{t("script_agent")}</Button>
+    {missing && <Button size="sm" variant="ghost" disabled={author.pending || sourceDirty} onClick={() => author.send(t("idea_to_script", { episode: meta?.episode }))}>{t("script_agent")}</Button>}
   </div>;
 }
 
 function ScriptToolbar() {
   const { t } = useTranslation("dashboard");
-  const { items, begin, at, write, running, latestTask, writing, canEdit, meta, episode,
+  const { items, begin, at, author, askAgent, writing, canEdit, meta, episode,
     revision, commit, setHistory, setNotice, draft, sourceDirty } = useScript();
-  const [confirm, setConfirm] = useState<{ action: "writing_start" | "writing_continue" | "writing_redo"; base: number | null }>();
   const source = meta?.source_origin === "own";
-  const interrupted = latestTask?.status === "failed" || latestTask?.status === "cancelled";
-  const partial = interrupted || (writing && !writing.completed_source_digest) || meta?.script_status === "segmented";
+  const partial = (writing && !writing.completed_source_digest) || meta?.script_status === "segmented";
   const generate = source && (!items.length || partial);
-  const redo = confirm?.action === "writing_redo";
   const history = t("script_history") + " #" + revision;
   const warmHistory = () => { void import("./ScriptHistory").catch(() => undefined); };
-  if (running) return <ScriptStreamingView />;
   if (!canEdit) return null;
   const readOnly = !!draft || sourceDirty;
   return <>
-    {!readOnly && (generate ? <Button size="sm" onClick={() => setConfirm({ action: partial ? "writing_continue" : "writing_start", base: revision })}>
+    {!readOnly && (generate ? <Button size="sm" disabled={author.pending} onClick={() => askAgent()}>
       <Sparkles />{t(partial ? "writing_continue" : "writing_start")}
     </Button> : items.length > 0 && <Button size="sm" onClick={() => void begin(at(items.length - 1))}>
       <Plus />{t("script_add")}
     </Button>)}
     {!!revision && <Button size="icon-sm" variant="ghost" aria-label={history} title={history}
       onMouseEnter={warmHistory} onFocus={warmHistory}
-      onClick={() => { if (!readOnly) setNotice(""); setConfirm(undefined); setHistory(true); }}><History /></Button>}
+      onClick={() => { if (!readOnly) setNotice(""); setHistory(true); }}><History /></Button>}
     {!readOnly && !!revision && (writing || (source && !!items.length)) && <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("more_actions")} />}><MoreHorizontal /></DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {source && !generate && <DropdownMenuItem onClick={() => setConfirm({ action: "writing_continue", base: revision })}>{t("writing_continue")}</DropdownMenuItem>}
+        {source && !generate && <DropdownMenuItem disabled={author.pending} onClick={() => askAgent()}>{t("writing_continue")}</DropdownMenuItem>}
         {writing && <DropdownMenuItem onClick={() => void commit(revision, { op: "undo_generation", revision: writing.revision })}>{t("script_undo_generation")}</DropdownMenuItem>}
         {source && !!items.length && <>
           {(!generate || writing) && <DropdownMenuSeparator />}
-          <DropdownMenuItem variant="destructive" onClick={() => setConfirm({ action: "writing_redo", base: revision })}>{t("writing_redo")}…</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" disabled={author.pending} onClick={() => author.send(t("redo_request", { episode }))}>{t("writing_redo")}…</DropdownMenuItem>
         </>}
       </DropdownMenuContent>
     </DropdownMenu>}
-    {!readOnly && confirm && confirm.base === revision && source && <div role="alert" className="glass-surface absolute inset-x-2 top-full z-10 flex flex-wrap items-center gap-2 rounded-xl p-3 text-sm">
-      <span className="min-w-40 flex-1">{t("studio_episode_number", { episode })} · {redo ? t("writing_warning") : t(confirm.action === "writing_start" ? "writing_scope" : "writing_continue_scope")} · {t("agent_approval_estimate_unknown")}</span>
-      <Button size="sm" variant="ghost" onClick={() => setConfirm(undefined)}>{t("common:cancel")}</Button>
-      <Button size="sm" variant={redo ? "destructive" : "default"} onClick={() => { setConfirm(undefined); void write(redo ? confirm.base ?? undefined : undefined); }}>
-        {t(redo ? "writing_replace" : "common:confirm")}
-      </Button>
-    </div>}
   </>;
 }
 

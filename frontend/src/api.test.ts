@@ -659,10 +659,8 @@ describe("API", () => {
       const onChanges = vi.fn();
       const onProjectDeleted = vi.fn();
       const onAssistantSessionActivity = vi.fn();
-      const onTaskProgress = vi.fn();
-      const progress = { task_id: "id", phase: "waiting", seq: 1, model: "m" };
 
-      const handle = API.openProjectEventStream({ projectName: "my project", onSnapshot, onChanges, onTaskProgress, onProjectDeleted, onAssistantSessionActivity });
+      const handle = API.openProjectEventStream({ projectName: "my project", onSnapshot, onChanges, onProjectDeleted, onAssistantSessionActivity });
       await flushStream();
 
       expect(fake.latest.url).toBe("/api/v1/projects/my%20project/events/stream");
@@ -672,7 +670,6 @@ describe("API", () => {
 
       fake.latest.emit("snapshot", { fingerprint: "f1" });
       fake.latest.emit("changes", { fingerprint: "f2", changes: [] });
-      fake.latest.emit("task_progress", progress);
       const activity = { project_name: "my project", session_id: "s", status: "running", attention: "approval", resumed: false };
       for (const patch of [{ status: "other" }, { attention: true }, { resumed: "false" }, { session_id: "" }, { project_name: "other" }, {}]) {
         fake.latest.emit("assistant_session_activity", { ...activity, ...patch });
@@ -685,7 +682,6 @@ describe("API", () => {
       expect(onSnapshot).toHaveBeenCalledWith({ fingerprint: "f1" });
       expect(onChanges).toHaveBeenCalledTimes(1);
       expect(onChanges).toHaveBeenCalledWith({ fingerprint: "f2", changes: [] });
-      expect(onTaskProgress).toHaveBeenCalledWith(progress);
       expect(onAssistantSessionActivity).toHaveBeenCalledTimes(1);
       expect(onAssistantSessionActivity).toHaveBeenCalledWith(activity);
       expect(onProjectDeleted).toHaveBeenCalledWith({ project_name: "my project" });

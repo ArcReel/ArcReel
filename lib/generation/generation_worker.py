@@ -51,20 +51,16 @@ from lib.generation.generation_queue import (
     load_queued_task_project,
     resolve_video_execution_for_queued_task,
 )
-from lib.generation.generation_result import QueuedGenerationError
 from lib.generation.render_lane import RENDER_LANE_CONCURRENCY, RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID
 from lib.generation.restart_recovery import InterruptedCallSettler, RestartRecovery
-from lib.generation.task_failure import encode_failure, parse_failure
+from lib.generation.task_failure import encode_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.generation.task_ownership import TaskLease, TaskOwnership
 from lib.generation.task_writes import TaskWrites
-from lib.generation.text_progress import TaskProgressTable
-from lib.generation.text_task_lifecycle import TextTaskLifecycle
 from lib.generation.video_resume import ResumeExecutor, VideoResumeRunner, fail_task_of_deleted_project
 from lib.infra.async_thread import run_noninterruptible_async
 from lib.project.project_manager import get_project_manager
 from lib.project.task_project_claim import TaskProjectClaim, claim_task_project
-from lib.video_runtime.text import observe_text_provider
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -87,8 +83,6 @@ class TaskExecutor(Protocol):
 logger = logging.getLogger(__name__)
 
 _ORPHAN_RESCAN_LEASE_LOST_MULT = 3
-_TEXT_INFLIGHT_LIMIT = 16
-_TEXT_CLAIM_LIMIT = 4
 
 DEFAULT_PROVIDER = "gemini-aistudio"
 
@@ -454,7 +448,7 @@ class WorkerStoppingError(Exception):
 
 
 class GenerationWorker:
-    """Queue worker with per-provider media lanes, process-wide text and render lanes and single-active lease."""
+    """Queue worker with per-provider media lanes, a process-wide render lane and single-active lease."""
 
     def __init__(
         self,
@@ -463,7 +457,7 @@ class GenerationWorker:
         capacity: CapacityTable | None = None,
         slots: SlotTable | None = None,
         provider_projection: ProviderProjection = _extract_provider,
-        lanes: tuple[str, ...] = ("image", "video", "audio", "text", RENDER_MEDIA_TYPE),
+        lanes: tuple[str, ...] = ("image", "video", "audio", RENDER_MEDIA_TYPE),
         *,
         write_backoff: Callable[[float], Awaitable[None]] = asyncio.sleep,
         executor: TaskExecutor,
@@ -471,7 +465,6 @@ class GenerationWorker:
         settle_interrupted_calls: InterruptedCallSettler | None = None,
     ):
         self.queue = queue or get_generation_queue()
-        self.text_progress = TaskProgressTable()
         self._provider_projection = provider_projection
         self._executor = executor
         self._lanes = lanes
@@ -617,6 +610,7 @@ class GenerationWorker:
 
         if self._owns_lease and not self._orphan_handled_once:
             self._orphan_handled_once = True
+            await self.queue.retire_queued_text_tasks()
             await self._recovery.handle_orphans()
             async with self._call_settlement_lock:
                 await self._recovery.settle_interrupted_calls(
@@ -662,21 +656,12 @@ class GenerationWorker:
         槽位归属只看排队时记录的 provider，认领时不按项目现状推算，池满时一个认领周期的开销
         因此与排队任务数无关。排队期间项目改了供应商，由执行入口核对出漂移、改写记录并原位
         回队，新供应商在下一次认领时才占槽。没有记录的存量任务在认领时推算一次并写回。
-        文本任务共享进程槽，单轮限量认领。
         """
         claimed_any = False
 
-        text_claimed = 0
         for media_type in self._lanes:
             while not self._stop_event.is_set():
-                if media_type == "text":
-                    if text_claimed >= _TEXT_CLAIM_LIMIT or not self._slots.has_room(
-                        "text", "text", _TEXT_INFLIGHT_LIMIT
-                    ):
-                        break
-                    pool_full = frozenset()
-                else:
-                    pool_full = self._pool_full_providers(media_type)
+                pool_full = self._pool_full_providers(media_type)
                 task = await self.queue.claim_next_task(
                     media_type=media_type,
                     pool_full_providers=pool_full,
@@ -694,47 +679,43 @@ class GenerationWorker:
                     if self._stop_event.is_set():
                         await self._requeue_single_task(task["task_id"], project_name=project_name)
                         return claimed_any
-                    if media_type == "text":
-                        provider_id = "text"
-                        text_claimed += 1
-                    else:
-                        provider_id, recorded = await self._slot_provider(task, media_type)
-                        cap = self._capacity.get(provider_id, media_type)
-                        if self._stop_event.is_set():
-                            await self._requeue_single_task(task["task_id"], project_name=project_name)
-                            return claimed_any
+                    provider_id, recorded = await self._slot_provider(task, media_type)
+                    cap = self._capacity.get(provider_id, media_type)
+                    if self._stop_event.is_set():
+                        await self._requeue_single_task(task["task_id"], project_name=project_name)
+                        return claimed_any
 
-                        if cap <= 0:
-                            logger.warning(
-                                "供应商 %s 不支持 %s 生成，任务 %s 标记失败",
-                                provider_id,
-                                media_type,
-                                task["task_id"],
-                            )
-                            await self._writes.failed(
-                                task["task_id"],
-                                encode_failure(
-                                    "provider_unsupported_media",
-                                    provider_id=provider_id,
-                                    media_type=media_type,
-                                ),
-                            )
-                            claimed_any = True
+                    if cap <= 0:
+                        logger.warning(
+                            "供应商 %s 不支持 %s 生成，任务 %s 标记失败",
+                            provider_id,
+                            media_type,
+                            task["task_id"],
+                        )
+                        await self._writes.failed(
+                            task["task_id"],
+                            encode_failure(
+                                "provider_unsupported_media",
+                                provider_id=provider_id,
+                                media_type=media_type,
+                            ),
+                        )
+                        claimed_any = True
+                        continue
+
+                    if not self._slots.has_room(provider_id, media_type, cap):
+                        logger.info(
+                            "供应商 %s 的 %s 池满，task %s 回队等待下一 cycle",
+                            provider_id,
+                            media_type,
+                            task["task_id"],
+                        )
+                        if not recorded:
+                            recorded = await self._record_provider(task["task_id"], provider_id)
+                        await self._requeue_single_task(task["task_id"], project_name=project_name)
+                        if recorded:
                             continue
-
-                        if not self._slots.has_room(provider_id, media_type, cap):
-                            logger.info(
-                                "供应商 %s 的 %s 池满，task %s 回队等待下一 cycle",
-                                provider_id,
-                                media_type,
-                                task["task_id"],
-                            )
-                            if not recorded:
-                                recorded = await self._record_provider(task["task_id"], provider_id)
-                            await self._requeue_single_task(task["task_id"], project_name=project_name)
-                            if recorded:
-                                continue
-                            break
+                        break
 
                     claimed_any = True
                     execution = asyncio.create_task(
@@ -856,16 +837,7 @@ class GenerationWorker:
         """
         task_id = task["task_id"]
         with claim_task_project(task_id, task.get("project_name")) as claim:
-            if task.get("media_type") == "text":
-                lifecycle = TextTaskLifecycle(task, self.queue, self._writes)
-                lifecycle.log("running")
-                with (
-                    observe_text_provider(lifecycle.record_provider),
-                    self.text_progress.track(task["project_name"], task_id, task["task_type"]),
-                ):
-                    await self._run_claimed_task(task, claim, claimed_provider_id=None, lifecycle=lifecycle)
-            else:
-                await self._run_claimed_task(task, claim, claimed_provider_id=claimed_provider_id)
+            await self._run_claimed_task(task, claim, claimed_provider_id=claimed_provider_id)
 
     async def _run_claimed_task(
         self,
@@ -873,13 +845,11 @@ class GenerationWorker:
         claim: TaskProjectClaim,
         *,
         claimed_provider_id: str | None,
-        lifecycle: TextTaskLifecycle | None = None,
     ) -> None:
         task_id = task["task_id"]
         task_type = task.get("task_type", "unknown")
         provider_id = claimed_provider_id
-        if lifecycle is None:
-            logger.info("开始处理任务 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
+        logger.info("开始处理任务 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
 
         try:
             if task_type in ("video", "reference_video", "free_video"):
@@ -887,39 +857,22 @@ class GenerationWorker:
             result = await self._executor(task, claimed_provider_id=provider_id)
         except asyncio.CancelledError:
             await run_noninterruptible_async(self.queue.mark_task_interrupted(task_id))
-            if lifecycle:
-                lifecycle.log("cancelled", "interrupted")
             raise
         except Exception as exc:
             if claim.revoked:
                 await fail_task_of_deleted_project(self._writes, task)
-                if lifecycle:
-                    lifecycle.log("failed", "project_deleted_during_task")
                 return
-            if isinstance(exc, DispatchProviderChanged) and lifecycle is None:
+            if isinstance(exc, DispatchProviderChanged):
                 await self._requeue_changed_provider(task, claim, exc)
                 return
             reason = encode_task_failure_message(exc)
-            if lifecycle is None:
-                logger.exception("任务失败 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
-            affected = await run_noninterruptible_async(self._writes.failed(task_id, reason))
-            if lifecycle and affected:
-                if isinstance(exc, QueuedGenerationError):
-                    lifecycle.log("failed", exc.code)
-                else:
-                    parsed = parse_failure(reason)
-                    lifecycle.log("failed", parsed[0] if parsed else "unclassified")
+            logger.exception("任务失败 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
+            await run_noninterruptible_async(self._writes.failed(task_id, reason))
             return
 
         written = await run_noninterruptible_async(self._writes.succeeded(task_id, result, claim=claim))
         if written is None:
             await fail_task_of_deleted_project(self._writes, task)
-            if lifecycle:
-                lifecycle.log("failed", "project_deleted_during_task")
-            return
-        if lifecycle:
-            if written:
-                lifecycle.log("succeeded")
             return
         logger.info("任务完成 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
 

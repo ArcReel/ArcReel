@@ -1,11 +1,15 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { episodesApi } from "@/api/episodes";
 import { useProjectsStore } from "@/stores/projects-store";
-import { StudioContext, type StudioContextValue } from "./studio-context";
+import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
+import { StudioAgentContext, StudioContext, type StudioContextValue } from "./studio-context";
 import ProjectSourceWorkspace from "./StudioProjectSource";
 
+const agent = { sendMessage: vi.fn().mockResolvedValue(true), createNewSession: vi.fn() } as unknown as AssistantSessionApi;
+
 afterEach(() => {
+  vi.clearAllMocks();
   vi.restoreAllMocks();
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
 });
@@ -16,13 +20,13 @@ it("分集结束后仍可查找原文和追加导入，不能再次切分", asyn
     title: "故事", content_mode: "drama", style: "", characters: {}, episodes: [],
     whole_source_files: [{ source_file: "source/book.txt", source_kind: "novel" }],
   } });
-  const context = { location: { project: "demo", view: "source" } } as StudioContextValue;
-  render(<StudioContext.Provider value={context}>
+  const context = { openSession: vi.fn(), location: { project: "demo", view: "source" } } as unknown as StudioContextValue;
+  render(<StudioContext.Provider value={context}><StudioAgentContext.Provider value={agent}>
     <ProjectSourceWorkspace>{stage => stage}</ProjectSourceWorkspace>
-  </StudioContext.Provider>);
+  </StudioAgentContext.Provider></StudioContext.Provider>);
   expect(await screen.findByText("原文已全部分集")).toBeVisible();
   expect(screen.getByText("春风")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /切到此处|AI 自动分集/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /手动在此切出一集|辅助切分/ })).not.toBeInTheDocument();
   const search = screen.getByRole("searchbox", { name: "查找原文" });
   fireEvent.change(search, { target: { value: "风" } });
   expect(screen.getByText("1 / 2")).toBeVisible();
@@ -33,41 +37,34 @@ it("分集结束后仍可查找原文和追加导入，不能再次切分", asyn
 });
 
 function renderStory(imported = true) {
-  vi.spyOn(episodesApi, "getWholeSource").mockResolvedValue(null);
+  vi.spyOn(episodesApi, "getWholeSource").mockResolvedValue(imported ? { exhausted: false, text: "秋风", revision: "r1", source_file: "source/book.txt", offset: 0, source_kind: "novel" } : null);
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: {
     title: "故事", content_mode: "drama", style: "", characters: {}, episodes: [],
     whole_source_files: imported ? [{ source_file: "source/book.txt", source_kind: "novel" }] : [],
   } });
-  const context = { location: { project: "demo", view: "source" } } as StudioContextValue;
-  render(<StudioContext.Provider value={context}>
+  const context = { openSession: vi.fn(), location: { project: "demo", view: "source" } } as unknown as StudioContextValue;
+  render(<StudioContext.Provider value={context}><StudioAgentContext.Provider value={agent}>
     <ProjectSourceWorkspace>{(stage, inspector) => <>{stage}{inspector}</>}</ProjectSourceWorkspace>
-  </StudioContext.Provider>);
+  </StudioAgentContext.Provider></StudioContext.Provider>);
 }
 
-it("导入后可按需生成故事设定，失败时仍能手动填写", async () => {
-  const generate = vi.spyOn(episodesApi, "generateOverview").mockResolvedValue({ overview: null, overview_error: "请先配置文本模型" });
+it("生成故事设定直接发送到项目会话，仍可手动填写", () => {
   renderStory();
-  const ai = screen.getByRole("button", { name: "AI 生成故事设定" });
-  expect(ai).toHaveClass("bg-primary");
-  fireEvent.click(ai);
-  expect(ai).toBeDisabled();
-  expect(generate).toHaveBeenCalledWith("demo");
-  expect(await screen.findByText("请先配置文本模型")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "生成故事设定" }));
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("故事梗概"), undefined);
   fireEvent.click(screen.getByRole("button", { name: "手动填写" }));
   expect(screen.getByRole("button", { name: "保存" })).toBeVisible();
-  expect(screen.queryByText("请先配置文本模型")).not.toBeInTheDocument();
 });
 
-it("生成成功后刷新项目", async () => {
-  vi.spyOn(episodesApi, "generateOverview").mockResolvedValue({ overview: { synopsis: "新故事" }, updated_at: "now" });
-  const refresh = vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+it("辅助切分把剩余原文交给 Agent，手动切分仍由用户选点", async () => {
   renderStory();
-  fireEvent.click(screen.getByRole("button", { name: "AI 生成故事设定" }));
-  await waitFor(() => expect(refresh).toHaveBeenCalledWith("demo", undefined));
+  fireEvent.click(await screen.findByRole("button", { name: "辅助切分" }));
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("剩余整本原文"), undefined);
+  expect(screen.getByRole("button", { name: "手动在此切出一集" })).toBeDisabled();
 });
 
 it("导入前可手动填写故事设定", async () => {
   renderStory(false);
   expect(await screen.findByRole("button", { name: "手动填写" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "AI 生成故事设定" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "生成故事设定" })).not.toBeInTheDocument();
 });

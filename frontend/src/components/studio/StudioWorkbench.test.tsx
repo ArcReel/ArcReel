@@ -330,7 +330,7 @@ it("待处理项与下一步合并为单一入口，选中后跳转并提供返�
     sessions: [{ id: "s1", project_name: "live", title: "修正夜景灯光", status: "idle", created_at: "", updated_at: "" }],
   });
   vi.mocked(projectsApi.getPendingItems).mockResolvedValue({ pending_items: [
-    { stage: "script", target: { kind: "episode", episode_id: 2 }, reason: "missing_script", action: "write_script", shot_number: null },
+    { stage: "script", target: { kind: "episode", episode_id: 2 }, reason: "missing_script", action: "patch_episode_script", shot_number: null },
   ] });
   const router = await openWorkbench("live/episodes/1/script");
   const session = screen.getByRole("button", { name: /修正夜景灯光/ });

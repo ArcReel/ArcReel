@@ -1,25 +1,20 @@
-"""作为 ``response_schema`` 发给文本模型的全部结构化输出模型，供 schema 内容用例参数化。
-
-新增结构化输出调用点时把它的模型补进 :func:`response_schema_models`，让 schema 内容约束覆盖到它。
-"""
+"""文本协议响应 schema 测试。"""
 
 from typing import get_args
 
-import pytest
 from pydantic import BaseModel
 
 
-def response_schema_models() -> list[type[BaseModel]]:
-    """各调用点实际传入的 response_schema。"""
-    from lib.episode.episode_planner import DramaPlanDraft, NarrationPlanDraft
-    from lib.project.project_manager import ProjectOverview
+class ExampleEntry(BaseModel):
+    """Internal entry documentation."""
 
-    return [NarrationPlanDraft, DramaPlanDraft, ProjectOverview]
+    title: str
 
 
-def response_schema_params() -> list:
-    """:func:`response_schema_models` 的 pytest 参数形态；动态模型同名，id 带序号区分。"""
-    return [pytest.param(model, id=f"{i}-{model.__name__}") for i, model in enumerate(response_schema_models())]
+class ExampleResponse(BaseModel):
+    """Internal response documentation."""
+
+    entries: list[ExampleEntry]
 
 
 def _model_field_descriptions(model: type[BaseModel]) -> set[str]:

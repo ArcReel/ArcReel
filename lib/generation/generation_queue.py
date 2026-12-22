@@ -67,14 +67,6 @@ _REFERENCE_VIDEO_ENQUEUE_PAYLOAD_KEYS = frozenset(
 )
 
 
-_LEGACY_TEXT_PAYLOAD_KEYS = frozenset({"projects_root"})
-
-
-def text_task_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
-    """文本任务载荷里描述「这次请求做什么」的部分，用于判断两次提交是否为同一请求。"""
-    return {key: value for key, value in (payload or {}).items() if key not in _LEGACY_TEXT_PAYLOAD_KEYS}
-
-
 def _render_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     """渲染任务的整个载荷就是请求（剪辑时间线、修订与版本）；同一产物身份不同请求不去重。"""
     return dict(payload or {})
@@ -106,8 +98,6 @@ class TaskType(StrEnum):
     CHARACTER_DERIVATIVE = "character_derivative"
     IMAGE_EDIT = "image_edit"
     VOICE_SAMPLE = "voice_sample"
-    TEXT_EPISODE_PLAN = "text_episode_plan"
-    TEXT_SCRIPT_WRITING = "text_script_writing"
     RENDER_STORYBOARD_EXPORT = "render_storyboard_export"
     RENDER_FINAL_CUT = "render_final_cut"
     RENDER_JIANYING_DRAFT = "render_jianying_draft"
@@ -130,8 +120,6 @@ DEDUPE_FACT_EXTRACTORS: Mapping[TaskType, DedupeFactExtractor] = {
     TaskType.CHARACTER_DERIVATIVE: _media_request_facts,
     TaskType.IMAGE_EDIT: _media_request_facts,
     TaskType.VOICE_SAMPLE: _media_request_facts,
-    TaskType.TEXT_EPISODE_PLAN: text_task_request_facts,
-    TaskType.TEXT_SCRIPT_WRITING: text_task_request_facts,
     TaskType.RENDER_STORYBOARD_EXPORT: _render_request_facts,
     TaskType.RENDER_FINAL_CUT: _render_request_facts,
     TaskType.RENDER_JIANYING_DRAFT: _render_request_facts,
@@ -458,8 +446,6 @@ async def _derive_execution_model_for_enqueue(
         from lib.config.resolver import ProviderModel
 
         return ProviderModel(RENDER_PROVIDER_ID, ""), None
-    if media_type == "text":
-        return None
     is_video = media_type == "video" or task_type in ("video", "reference_video")
     is_audio = media_type == "audio" or task_type == "tts"
     try:
@@ -1210,6 +1196,10 @@ class GenerationQueue:
         if recovered > 0:
             logger.warning("回收 %d 个 running 任务", recovered)
         return recovered
+
+    async def retire_queued_text_tasks(self) -> None:
+        async with self._task_repo() as repo:
+            await repo.retire_queued_text_tasks()
 
     async def list_orphan_tasks_on_start(self) -> list[dict[str, Any]]:
         async with self._task_repo() as repo:

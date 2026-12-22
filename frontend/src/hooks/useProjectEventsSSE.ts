@@ -277,9 +277,6 @@ export function useProjectEventsSSE(
         }
         useAssistantStore.getState().requestSessionResync(projectName, reconnected);
       },
-      onTaskProgress(progress) {
-        if (!disposed) useTasksStore.getState().receiveProgress(progress);
-      },
       onChanges(payload: ProjectChangeBatchPayload) {
         if (disposed) return;
         lastFingerprintRef.current = payload.fingerprint;

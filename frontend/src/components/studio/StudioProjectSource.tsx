@@ -1,7 +1,7 @@
 import { type ReactNode, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BookCheck, BookOpen, FileText, LoaderCircle, Scissors, Sparkles, Upload } from "lucide-react";
-import { enqueueEpisodePlanning, EPISODE_PLANNING_SLOTS } from "@/actions/generation";
+import { useAuthoringRequest } from "./agent/useAuthoringRequest";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { episodesApi } from "@/api/episodes";
 import { projectsApi } from "@/api/projects";
@@ -11,11 +11,9 @@ import { Textarea } from "@/components/ui/textarea";
 import type { EpisodeMeta, ProjectData } from "@/types";
 import type { SourceKind, WholeSource } from "@/types/projects/episodes-view";
 import { useAppStore } from "@/stores/app-store";
-import { isResourceBusy, useActiveEpisodePlan, useActiveResourceIds } from "@/stores/tasks-store";
 import { episodeDisplayName } from "@/utils/episode-display";
 import { errMsg } from "@/utils/async";
-import { episodeSourceCharCount } from "@/utils/tasks/text-task-progress";
-import { SOURCE_FILE_EXTENSIONS, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
+import { episodeSourceCharCount, SOURCE_FILE_EXTENSIONS, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
 
 import { isSourceWelcome, useStudio, useStudioProject } from "./studio-context";
 import { SourcePaperReader } from "./script/SourcePaperReader";
@@ -36,9 +34,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const { project } = location;
-  const planning = useActiveEpisodePlan(project);
-  const activePlans = useActiveResourceIds("text_episode_plan", project);
-  const planningBusy = EPISODE_PLANNING_SLOTS.some((slot) => activePlans.has(slot));
+  const author = useAuthoringRequest();
   const [incoming, setIncoming] = useState<File>();
   const [readError, setReadError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -59,8 +55,6 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
   const first = story !== null;
   const importing = !files || showImport || !!draft;
   const position = metadata.split_position;
-  const [confirm, setConfirm] = useState(false);
-  const modelPrice = ` · ${t("agent_approval_estimate_unknown")}`;
   useEffect(() => {
     if (busy || stale) return;
     let active = true;
@@ -69,7 +63,6 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
         if (active) {
           setReadError("");
           setBook(result);
-          setConfirm(false);
           setEnd(0);
         }
       },
@@ -101,24 +94,11 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
     }
   }
 
-  function canAddEpisode() {
-    if (EPISODE_PLANNING_SLOTS.some((slot) => isResourceBusy("text_episode_plan", project, slot))) {
-      setMessage(t("episode_planning_busy"));
-      return false;
-    }
-    return !draft;
-  }
-
-  function split(mode: "manual" | "assisted") {
-    if (!book || book.exhausted || !canAddEpisode()) return;
+  function split() {
+    if (!book || book.exhausted || draft) return;
     void run(async () => {
-      if (mode === "manual") {
-        await episodesApi.cutEpisode(project, book.revision, length);
-        return { message: t("source_saved") };
-      }
-      const { taskIds, deduped } = await enqueueEpisodePlanning(project, null);
-      if (!taskIds.length) throw new Error(t("source_assist_failed"));
-      return { message: deduped ? "" : t("source_queued") };
+      await episodesApi.cutEpisode(project, book.revision, length);
+      return { message: t("source_saved") };
     });
   }
 
@@ -192,8 +172,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
         </div>
         {book && <div ref={setSearchTarget} hidden={importing}
           className="ml-auto w-32 max-w-full shrink-0 has-[output]:w-48 @min-[40rem]/desk:w-48 @min-[40rem]/desk:has-[output]:w-56" />}
-        {!!files && !importing && <Button variant="outline" size="sm" aria-label={importLabel} title={importLabel}
-          onClick={() => { setShowImport(true); setConfirm(false); }}>
+        {!!files && !importing && <Button variant="outline" size="sm" aria-label={importLabel} title={importLabel} onClick={() => setShowImport(true)}>
           <Upload /><span className="@max-[34rem]/desk:hidden">{importLabel}</span>
         </Button>}
       </header>}
@@ -231,27 +210,17 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
       </div>}
       {book && !book.exhausted && !importing && (
         <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
-          {confirm && !planning ? <>
-            <p role="alert" className="min-w-0 flex-[1_1_14rem] text-sm">{t("source_assist_scope")}{modelPrice}</p>
-            <Button variant="ghost" onClick={() => setConfirm(false)}>{t("common:cancel")}</Button>
-            <Button disabled={planningBusy} onClick={() => { setConfirm(false); split("assisted"); }}>{t("common:confirm")}</Button>
-          </> : <>
-            <p role="status" className="min-w-0 flex-[1_1_13rem] text-xs leading-relaxed text-muted-foreground">
-              {end ? <span className="inline-flex items-center gap-1.5 font-medium text-primary tabular-nums">
-                <Scissors className="size-4" />{t("source_selected", { length })}
-              </span> : t("source_tail")}
-            </p>
-            <div className="ml-auto flex flex-wrap justify-end gap-2">
-              {planning ? (
-                <Button variant="outline" onClick={() => void run(async () => { await episodesApi.stopEpisodePlanning(project); })}>
-                  {t("source_stop")}
-                </Button>
-              ) : <Button variant="outline" disabled={planningBusy} onClick={() => setConfirm(true)}>
-                <Sparkles />{t("source_assist")}
-              </Button>}
-              <Button disabled={!end || planningBusy} onClick={() => split("manual")}>{t("source_cut", { next })}</Button>
-            </div>
-          </>}
+          <p role="status" className="min-w-0 flex-[1_1_13rem] text-xs leading-relaxed text-muted-foreground">
+            {end ? <span className="inline-flex items-center gap-1.5 font-medium text-primary tabular-nums">
+              <Scissors className="size-4" />{t("source_selected", { length })}
+            </span> : t("source_tail")}
+          </p>
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
+            <Button variant="outline" disabled={author.pending} onClick={() => author.send(t("cut_request"))}>
+              <Sparkles />{t("source_assist")}
+            </Button>
+            <Button disabled={!end} onClick={split}>{t("source_cut", { next })}</Button>
+          </div>
         </footer>
       )}
     </fieldset>
@@ -266,18 +235,8 @@ function useStoryEditor(saved: ProjectData["overview"]) {
   const [edit, setEdit] = useState<{ base: typeof overview; draft: typeof overview }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function generate() {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const result = await episodesApi.generateOverview(project);
-      if (result.overview === null) setError(result.overview_error);
-      else await refreshAfterWrite(project, t);
-    } catch (e) {
-      setError(errMsg(e));
-    } finally { setBusy(false); }
-  }
+  const author = useAuthoringRequest();
+  const generate = () => author.send(t("overview_request"));
   const changed = STORY_FIELDS.filter(field => edit && edit.draft[field].trim() !== edit.base[field]);
   function discard() { setEdit(undefined); setError(""); }
   async function save() {
@@ -299,10 +258,10 @@ function useStoryEditor(saved: ProjectData["overview"]) {
     setError("");
     setEdit({ base: overview, draft: overview });
   }
-  return { overview, edit, setEdit, busy, error, changed, discard, save, generate, start };
+  return { overview, edit, setEdit, busy, pending: author.pending, error, changed, discard, save, generate, start };
 }
 
-function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard, save, generate, start, welcome }:
+function StoryOverview({ overview, edit, setEdit, busy, pending, error, changed, discard, save, generate, start, welcome }:
   ReturnType<typeof useStoryEditor> & { welcome?: boolean }) {
   const { t } = useTranslation("dashboard");
   const empty = !STORY_FIELDS.some(field => overview[field].trim());
@@ -333,9 +292,9 @@ function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard,
       <p className={welcome ? "leading-relaxed text-muted-foreground" : "text-xs leading-relaxed text-muted-foreground"}>
         {t("source_empty_story")}
       </p>
-      {!welcome && <Button disabled={busy} aria-busy={busy} className="h-auto min-h-8 w-full rounded-xl py-1.5 text-center text-xs whitespace-normal"
-        onClick={() => void generate()}>
-        {busy ? <LoaderCircle aria-hidden className="motion-safe:animate-spin" /> : <Sparkles aria-hidden />}
+      {!welcome && <Button disabled={busy || pending} aria-busy={pending} className="h-auto min-h-8 w-full rounded-xl py-1.5 text-center text-xs whitespace-normal"
+        onClick={generate}>
+        {pending ? <LoaderCircle aria-hidden className="motion-safe:animate-spin" /> : <Sparkles aria-hidden />}
         {t("source_generate_story")}
       </Button>}
       {error && <p role="alert" className="text-xs text-warn wrap-anywhere">{error}</p>}

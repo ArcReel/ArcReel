@@ -132,10 +132,6 @@ async def get_active_tasks(
     items, truncated = await queue.get_active_snapshot(project_name=project_name, user_id=user.id)
     if user.sub == EMBEDDED_AGENT_SUB:
         items = [row for row in items if row.get("scope_kind") != "global"]
-    if worker is not None:
-        for row in items:
-            if row["status"] == "running" and (progress := worker.text_progress.get(row["task_id"])):
-                row["progress"] = progress
     return {
         "items": await _with_resource_refs([localize_task(item, _t, names) for item in items], _t),
         "truncated": truncated,

@@ -10,7 +10,7 @@ import { useScript } from "../script/useScriptManuscript";
 export function StoryDraftStage() {
   const { t } = useTranslation("dashboard");
   const { location, openSession } = useStudio();
-  const { changeView, begin } = useScript();
+  const { changeView, begin, author, episode } = useScript();
   // useWorkspaceProjection 在换项目时清空会话。切换会话快照期间不露出上一份稿件。
   const session = useAssistantStore(s => s.currentSessionId);
   const loading = useAssistantStore(s => s.messagesLoading);
@@ -31,7 +31,10 @@ export function StoryDraftStage() {
       {active && draft && <i className="sb-caret" />}
     </div>
     <div className="flex flex-wrap gap-2 border-t pt-4">
-      <Button onClick={() => {
+      {text.length > 0 && <Button disabled={author.pending || !!draft} onClick={() => author.send(t("idea_to_script", { episode }))}>
+        <Sparkles aria-hidden />{t("writing_start")}
+      </Button>}
+      <Button variant="outline" onClick={() => {
         if (useAssistantStore.getState().sessionConfig?.archived_readonly) openSession(NEW_SESSION);
         else if (location.session) document.querySelector<HTMLTextAreaElement>("[data-agent-composer]")?.focus();
         else openSession(session ?? NEW_SESSION);

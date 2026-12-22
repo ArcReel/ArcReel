@@ -24,7 +24,6 @@ import {
   type LayeredSubField,
 } from "@/components/shared/model-config/LayeredModelFields";
 import { degradeSubFieldsToSaved } from "@/components/shared/model-config/model-layers";
-import { TextTierFields } from "@/components/shared/model-config/TextTierFields";
 import { videoOptionMetaRenderer } from "@/components/shared/model-config/video-option-meta";
 import { VideoModelSpecBar } from "@/components/shared/model-config/VideoModelSpecBar";
 import { InlineWarning } from "@/components/shared/InlineWarning";
@@ -57,11 +56,6 @@ const MEDIA_MODEL_KEYS = [
   "default_image_backend",
   "default_image_backend_t2i",
   "default_image_backend_i2i",
-  "default_text_backend",
-  "text_backend_simple",
-  "text_backend_complex",
-  "text_reasoning_effort_simple",
-  "text_reasoning_effort_complex",
   "default_audio_backend",
   "narration_voice",
   "narration_speed",
@@ -72,7 +66,6 @@ const MEDIA_MODEL_KEYS = [
 type MediaModelFields = Pick<SystemConfigPatch, (typeof MEDIA_MODEL_KEYS)[number]>;
 
 const RECOMMENDATION_DEFAULT_KEYS = {
-  text: "default_text_backend",
   image: "default_image_backend",
   video: "default_video_backend",
   audio: "default_audio_backend",
@@ -157,10 +150,6 @@ export function MediaModelSection() {
     customProviders,
     options,
     candidates,
-  );
-  const planRiskProviders = useMemo(
-    () => new Set(providers.filter((provider) => provider.plan_risk_hint).map((provider) => provider.id)),
-    [providers],
   );
   const bucketLabels = useGenerationTypeBucketLabels();
 
@@ -271,7 +260,6 @@ export function MediaModelSection() {
 
   const videoBackends: string[] = options.video_backends ?? [];
   const imageBackends: string[] = options.image_backends ?? [];
-  const textBackends: string[] = options.text_backends ?? [];
   const audioBackends: string[] = options.audio_backends ?? [];
 
   const currentVideo = fields.default_video_backend ?? "";
@@ -367,15 +355,6 @@ export function MediaModelSection() {
   const currentNarrationVoice = fields.narration_voice ?? audioVoices[0]?.id ?? "";
   const currentNarrationSpeed =
     fields.narration_speed;
-
-  const currentTextDefault = fields.default_text_backend ?? "";
-  const textTierValue = {
-    default: currentTextDefault,
-    simple: fields.text_backend_simple ?? "",
-    complex: fields.text_backend_complex ?? "",
-    simpleReasoningEffort: fields.text_reasoning_effort_simple ?? "",
-    complexReasoningEffort: fields.text_reasoning_effort_complex ?? "",
-  };
 
   const lifecycle = candidates?.lifecycle;
   const recommendationNotice = (mediaType: RecommendationChange["media_type"]) => (
@@ -512,40 +491,6 @@ export function MediaModelSection() {
           <NoProviders cap="image" />
         )}
         {recommendationNotice("image")}
-      </ChannelCard>
-
-      <ChannelCard title={t("default_models_channel_text")} description={t("text_models_desc")}>
-        {textBackends.length > 0 ? (
-          <TextTierFields
-            value={textTierValue}
-            onChange={(next) =>
-              setFields((prev) => ({
-                ...prev,
-                default_text_backend: next.default,
-                text_backend_simple: next.simple,
-                text_backend_complex: next.complex,
-                text_reasoning_effort_simple: next.simpleReasoningEffort ?? "",
-                text_reasoning_effort_complex: next.complexReasoningEffort ?? "",
-              }))
-            }
-            options={textBackends}
-            providerNames={allProviderNames}
-            modelNames={allModelNames}
-            defaultLabel={t("auto_select")}
-            defaultHint={t("auto")}
-            fallbacks={{
-              simple: currentTextDefault || undefined,
-              complex: currentTextDefault || undefined,
-            }}
-            auto={auto?.text}
-            lifecycle={lifecycle}
-            reasoningMode="global"
-            planRiskProviders={planRiskProviders}
-          />
-        ) : (
-          <NoProviders cap="text" />
-        )}
-        {recommendationNotice("text")}
       </ChannelCard>
 
       <ChannelCard title={t("default_models_channel_audio")} description={t("global_tts_inheritance_hint")}>

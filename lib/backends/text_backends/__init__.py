@@ -1,29 +1,21 @@
 """文本生成服务层公共 API。"""
 
 from lib.backends.text_backends.base import (
-    TEXT_TASK_TIERS,
-    VISION_REQUIRED_TASKS,
     ImageInput,
     TextBackend,
     TextCapability,
     TextGenerationRequest,
     TextGenerationResult,
-    TextTaskTier,
-    TextTaskType,
 )
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.backends.text_backends.registry import create_backend, get_registered_backends, register_backend
 
 __all__ = [
-    "TEXT_TASK_TIERS",
-    "VISION_REQUIRED_TASKS",
     "ImageInput",
     "TextBackend",
     "TextCapability",
     "TextGenerationRequest",
     "TextGenerationResult",
-    "TextTaskTier",
-    "TextTaskType",
     "UnsupportedReasoningEffortError",
     "create_backend",
     "get_registered_backends",

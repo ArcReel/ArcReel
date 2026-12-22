@@ -119,7 +119,7 @@ Then open **Settings**.
 
 ### 3.1 Configure Unified Providers and Default Models {#configure-media-providers}
 
-Add keys under Settings → Providers & Models (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose global defaults under Settings → Providers & Models → Default models. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available Harness driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence. The default Docker image pre-bundles the Pi CLI so unified provider API-key users work out of the box; if you want to use Claude Code, Codex, or Antigravity, install or configure the matching CLI under Settings → Agent → Harness.
+Add keys under Settings → Providers & Models (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose image, video and narration defaults under Settings → Providers & Models → Default models. Text authoring uses the Agent selected in the project conversation. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available Harness driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence. The default Docker image pre-bundles the Pi CLI so unified provider API-key users work out of the box; if you want to use Claude Code, Codex, or Antigravity, install or configure the matching CLI under Settings → Agent → Harness.
 
 ### 3.2 Confirm Agent CLI Readiness and Optional Direct Connections {#configure-assistant}
 
@@ -139,7 +139,7 @@ Narration and drama projects without episodes open in **Source & episodes**. Pro
 
 #### Novel {#source-novel}
 
-Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, open **Source & episodes** to split the full source. You can import text without a model. In the right panel, select **Fill in manually** or **Generate story setting with AI**. Only AI generation calls the text model and may incur charges.
+Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, open **Source & episodes** to split the full source. You can import text without a model. In the right panel, select **Fill in manually** or **Generate story setting with AI**. The latter sends a request to the project Agent to read the source and save the setting.
 
 In the project sidebar, open **Project Settings → Basics**, edit the story setting, and click **Save**. Future episode planning and script writing use the new setting. Existing scripts stay unchanged. If another window saves the same field first, your edits remain in the form. Copy any text you want to keep before clicking **Discard changes** to see the latest version.
 
@@ -167,7 +167,7 @@ Choose **Import from backup** and select your project ZIP. Review any upgrade no
 
 Enter the project title and adjust the content mode, aspect ratio, and video generation method as needed. Novels default to Narration/Commentary. Screenplays, ideas, and blank projects default to Drama. Once you choose a content mode, switching starting points preserves it. Video generation defaults to Storyboard to Video. The content mode determines the script structure independently of the source type. The generation method determines whether to create storyboard images first or generate video directly from references. **You cannot change the content mode or video generation method after creation.** See the [mode selection table](./workflows.md#mode-selection-table).
 
-You can adjust the visual style, models, and voiceover in project settings. If source import or episode creation fails after the project has been created, retry in the dialog or open the existing project to check its contents.
+You can adjust the visual style, models, and voiceover in project settings. After saving a style reference, select **Extract style with Agent** to send the image to the project conversation. Choose an Agent that accepts images. If source import or episode creation fails after the project has been created, retry in the dialog or open the existing project to check its contents.
 
 ## 5. Run the Workflow with the Agent {#run-workflow-with-assistant}
 
@@ -189,9 +189,9 @@ Tell the Agent the aspect ratio, audience, and target duration. In Narration or 
 
 ### 5.2 Episodes and Script {#episodes-and-script}
 
-For a long work, open **Source & episodes** and import the book. Click where you want an episode to end, check the marker and character count, then choose **Create episode N up to here**. You can also select **Split with AI** and review the scope and cost before confirming. Both options append episodes. Select **Import** to add chapters after any text still waiting to be split. Editing, moving or deleting an episode leaves the split position unchanged. Writing and splitting work without a video model.
+For a long work, open **Source & episodes** and import the book. Click where you want an episode to end, check the marker and character count, then choose **Create episode N up to here**. You can also select **Split with AI** and follow the Agent’s progress in the project conversation. Both options append episodes. Select **Import** to add chapters after any text still waiting to be split. Editing, moving or deleting an episode leaves the split position unchanged. Writing and splitting work without a video model.
 
-In **Compare**, select the paragraph number on a shot card to find its source passage. If the excerpt is missing, the shot shows **Not linked yet**. Use a selection to create a shot or append it to your Agent draft for review before sending.
+In **Compare**, select the paragraph number on a shot card to find its source passage. If the excerpt is missing, the shot shows **Not linked yet**. Use a selection to create a shot or send it directly to the project Agent to break it into shots.
 
 If another window or the Agent changed this episode’s source, your input stays in the editor. Review the latest text before saving again. Only the current source is kept.
 

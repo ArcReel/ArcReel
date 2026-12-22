@@ -8,7 +8,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, cast, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 
 if TYPE_CHECKING:
     from lib.db.engine import AsyncSessionFactory
@@ -17,7 +17,7 @@ from collections.abc import AsyncGenerator, Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from arcreel_catalog_core import REASONING_EFFORTS, DurationConstraints, ReasoningEffort
+from arcreel_catalog_core import REASONING_EFFORTS, DurationConstraints
 from lib.backends.audio_profiles import AudioProfile
 from lib.backends.input_limits import InputLimit
 from lib.backends.providers import is_custom_provider
@@ -309,80 +309,24 @@ def video_capability_satisfied(
     return generation_type not in unmet
 
 
-TextTierKey = Literal["simple", "complex"]
-
-_TEXT_TIER_SETTING_KEYS: dict[TextTierKey, str] = {
-    "simple": "text_backend_simple",
-    "complex": "text_backend_complex",
-}
-
-TEXT_REASONING_EFFORT_SETTING_KEYS: dict[TextTierKey, str] = {
-    "simple": "text_reasoning_effort_simple",
-    "complex": "text_reasoning_effort_complex",
-}
-
-PROJECT_TEXT_REASONING_EFFORT_DEFAULT = "default"
 _VALID_REASONING_EFFORTS: frozenset[str] = frozenset(REASONING_EFFORTS)
 
 
-def normalize_global_text_reasoning_effort(raw: object) -> str:
-    """规范化全局文本推理强度配置：空串/None/default 归一为 ``""``（默认不传参），其余须为规范档位。"""
+def normalize_probe_reasoning_effort(raw: object) -> str:
+    """规范化单模型探测的推理强度：空串/None/default 归一为 ``""``（默认不传参），其余须为规范档位。"""
     if raw is None:
         return ""
     if not isinstance(raw, str):
         raise ValueError(f"invalid reasoning effort: {raw!r}")
     cleaned = raw.strip().lower()
-    if not cleaned or cleaned == PROJECT_TEXT_REASONING_EFFORT_DEFAULT:
+    if not cleaned or cleaned == "default":
         return ""
     if cleaned not in _VALID_REASONING_EFFORTS:
         raise ValueError(f"invalid reasoning effort: {raw!r}")
     return cleaned
 
 
-def normalize_project_text_reasoning_effort(raw: object) -> str | None:
-    """规范化项目文本推理强度配置：空串/None 为 ``None``（继承全局），``"default"`` 为显式不传参，其余须为规范档位。"""
-    if raw is None:
-        return None
-    if not isinstance(raw, str):
-        raise ValueError(f"invalid reasoning effort: {raw!r}")
-    cleaned = raw.strip().lower()
-    if not cleaned:
-        return None
-    if cleaned == PROJECT_TEXT_REASONING_EFFORT_DEFAULT or cleaned in _VALID_REASONING_EFFORTS:
-        return cleaned
-    raise ValueError(f"invalid reasoning effort: {raw!r}")
-
-
-def resolve_text_reasoning_effort_value(
-    project: Mapping[str, object] | None,
-    settings: Mapping[str, str],
-    tier: TextTierKey,
-) -> ReasoningEffort | None:
-    """按项目档位 > 全局档位解析文本推理强度；项目显式 ``"default"`` 取消全局设置并返回 ``None``。"""
-    key = TEXT_REASONING_EFFORT_SETTING_KEYS[tier]
-    if project is not None and key in project:
-        project_val = normalize_project_text_reasoning_effort(project.get(key))
-        if project_val == PROJECT_TEXT_REASONING_EFFORT_DEFAULT:
-            return None
-        if project_val is not None:
-            return cast(ReasoningEffort, project_val)
-    global_val = normalize_global_text_reasoning_effort(settings.get(key))
-    return cast(ReasoningEffort, global_val) if global_val else None
-
-
-_TEXT_LAYERED_KEYS: dict[TextTierKey, _LayeredBackendKeys] = {
-    tier: _LayeredBackendKeys(
-        media_type="text",
-        project_bucket_key=tier_key,
-        project_default_key="default_text_backend",
-        global_bucket_key=tier_key,
-        global_default_key="default_text_backend",
-    )
-    for tier, tier_key in _TEXT_TIER_SETTING_KEYS.items()
-}
-
-
-AutoResolvePurpose = Literal["t2i", "i2i", "i2v", "r2v", "text", "audio"]
+AutoResolvePurpose = Literal["t2i", "i2i", "i2v", "r2v", "audio"]
 
 
 VoiceConsistency = Literal["native", "soft", "none"]
@@ -572,22 +516,6 @@ class NoAvailableProviderError(ValueError):
         self.media_type = media_type
 
 
-class VisionCapabilityError(ValueError):
-    """解析出的文本模型不支持图像输入（vision），无法执行需要 vision 的任务。
-
-    携带结构化字段供调用方（如面向用户的 router）按需本地化；``str(exc)`` 是英文技术
-    消息，供 log / 非用户可见路径直接使用。"""
-
-    def __init__(self, *, task_type: object, provider_id: str, model_id: str):
-        self.task_type: Any = task_type
-        self.provider_id = provider_id
-        self.model_id = model_id
-        task_label = getattr(task_type, "value", str(task_type))
-        super().__init__(
-            f"text model {provider_id}/{model_id} does not support vision, cannot perform task {task_label}"
-        )
-
-
 class VideoBucketCapabilityError(ValueError):
     """视频解析闸报错：解析出的模型缺所属任务类型桶要求的能力，或配置引用已不可用。
 
@@ -720,11 +648,6 @@ class ConfigResolver:
         async with self._open_session() as (_session, svc):
             return await self._resolve_video_generate_audio_from_project(svc, project)
 
-    async def default_text_backend(self) -> tuple[str, str]:
-        """返回全局默认文本 (provider_id, model_id)。"""
-        async with self._open_session() as (_session, svc):
-            return await svc.get_default_text_backend()
-
     async def audio_model_profile(self, provider: str, model: str) -> AudioProfile:
         from lib.config.tts import builtin_audio_profile, model_profile
 
@@ -823,19 +746,6 @@ class ConfigResolver:
         async with self._open_session() as (_, svc):
             pair = await self._configured_backend_pair(svc, project, keys, require_fallback_allowed=True)
             return ProviderModel(*pair) if pair else None
-
-    async def configured_text_identity(self, tier: TextTierKey, project: dict | None = None) -> ProviderModel | None:
-        keys = _TEXT_LAYERED_KEYS[tier]
-        async with self._open_session() as (_, svc):
-            pair = await self._configured_backend_pair(svc, project, keys, require_fallback_allowed=True)
-            return ProviderModel(*pair) if pair else None
-
-    async def configured_text_reasoning_effort(
-        self, tier: TextTierKey, project: dict | None = None
-    ) -> ReasoningEffort | None:
-        async with self._open_session() as (_, svc):
-            settings = await svc.get_all_settings()
-            return resolve_text_reasoning_effort_value(project, settings, tier)
 
     async def configured_audio_identity(self, project: dict | None, payload: dict | None) -> ProviderModel | None:
         if payload:

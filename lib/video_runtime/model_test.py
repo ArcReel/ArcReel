@@ -175,9 +175,7 @@ async def _probe_text_model(
     timeout_seconds: float,
 ) -> ModelTestResult:
     try:
-        spec = await resolve_text_spec_for_model(
-            resolver, ProviderModel(provider_id, model_id), allow_default_fallback=False
-        )
+        spec = await resolve_text_spec_for_model(resolver, ProviderModel(provider_id, model_id))
     except ModelDiscontinuedError:
         return ModelTestResult(
             success=False,

@@ -5,11 +5,6 @@ export interface ModelConfigValue {
   imageBackendDefault: string;
   imageBackendT2I: string;
   imageBackendI2I: string;
-  textBackendDefault: string;
-  textBackendSimple: string;
-  textBackendComplex: string;
-  textReasoningEffortSimple?: string;
-  textReasoningEffortComplex?: string;
   defaultDuration: number | null;
   videoResolution: string | null;
   videoResolutions?: Record<string, string | null>;
@@ -18,7 +13,7 @@ export interface ModelConfigValue {
   imageQuality: string | null;
 }
 
-export type ModelChannel = "video" | "image" | "text";
+export type ModelChannel = "video" | "image";
 
 type ChannelFields = Pick<
   ModelConfigValue,
@@ -28,23 +23,11 @@ type ChannelFields = Pick<
   | "imageBackendDefault"
   | "imageBackendT2I"
   | "imageBackendI2I"
-  | "textBackendDefault"
-  | "textBackendSimple"
-  | "textBackendComplex"
-  | "textReasoningEffortSimple"
-  | "textReasoningEffortComplex"
 >;
 
 export const CHANNEL_MODEL_FIELDS: Record<ModelChannel, readonly (keyof ChannelFields)[]> = {
   video: ["videoBackend", "videoProviderI2V", "videoProviderR2V"],
   image: ["imageBackendDefault", "imageBackendT2I", "imageBackendI2I"],
-  text: [
-    "textBackendDefault",
-    "textBackendSimple",
-    "textBackendComplex",
-    "textReasoningEffortSimple",
-    "textReasoningEffortComplex",
-  ],
 };
 
 export function countModelOverrides(value: ChannelFields, generateAudio: boolean | null): number {
