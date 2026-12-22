@@ -68,10 +68,11 @@ def skill_installations(
             continue
         identity = (source_identity(record.get("source", "")), name)
         version = record.get("skillVersion", "")
-        skill = Skill(name, read_folder(folder), "project" if manager.project else "global", record)
-        installations[identity] = SkillInstallation(
-            version, version_state(version, available.get(identity)), skill.modified
-        )
+        try:
+            modified = Skill(name, read_folder(folder), "project" if manager.project else "global", record).modified
+        except ValueError, OSError:
+            modified = True
+        installations[identity] = SkillInstallation(version, version_state(version, available.get(identity)), modified)
     return installations
 
 

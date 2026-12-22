@@ -297,3 +297,34 @@ def test_local_preflight_export_and_submission(instance, project, metadata):
             for action in ("", "/export"):
                 assert client.post(SHARE + action, json=checked).status_code == 422
         assert submission.call_count == 1
+
+
+def test_forked_builtin_endpoint_skill_exports_and_oversized_install_does_not_break_browse(instance):
+    client, pm, _, _ = instance
+    assert client.post(
+        "/agent/skills",
+        json={
+            "action": "fork",
+            "scope": "builtin",
+            "name": "adapt-custom-endpoint",
+            "new_name": "custom-endpoint-remix",
+        },
+    ).is_success
+    check = client.post(
+        SHARE + "/check",
+        json={"name": "custom-endpoint-remix", "description": "Endpoint helper", "author": "Alex"},
+    ).json()
+    assert check["diagnostics"] == []
+    assert client.get("/agent/skills/global/custom-endpoint-remix/export").is_success
+
+    with capture_http(assert_all_called=True) as remote:
+        remote.get(SOURCE + "skills/dialogue/SKILL.md").respond(text=TEXT)
+        remote.get(SOURCE + "skills/dialogue/scripts/check.py").respond(content=SCRIPT)
+        remote.post(OFFICIAL + "installs").respond(204)
+        preview = client.get(ENTRY + "/skill").json()
+        assert client.post(ENTRY + "/skill", json={"digest": preview["digest"]}).is_success
+    (pm.layout.global_skills_dir / "dialogue/bad-link").symlink_to(pm.layout.global_skills_dir)
+    entries = client.get("/market/entries?type=skill")
+    assert entries.is_success
+    [item] = entries.json()["entries"]
+    assert item["installation"]["modified"] is True

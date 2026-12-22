@@ -53,9 +53,13 @@ _AUTH_VALUE = re.compile(
 _SCRIPT_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rb", ".php", ".go", ".rs")
 _IDENTIFIER = r"[a-zA-Z_]\w*"
 _CHAIN = rf"{_IDENTIFIER}(?:\.{_IDENTIFIER})*"
+_EMPTY_LITERAL = r"""(?:""|''|None|null|undefined)"""
 _KEY = rf"""[ \t]*(?:"[^"\\\r\n]+"|'[^'\\\r\n]+'|{_IDENTIFIER})[ \t]*"""
-_EMPTY = r"""(?:,[ \t]*(?:""|''|None|null|undefined)[ \t]*)?"""
-_LINE_END = r"[ \t]*(?:;[ \t]*)?(?:(?:\#|//)[^\r\n]*)?\r?$"
+_EMPTY = rf"(?:,[ \t]*{_EMPTY_LITERAL}[ \t]*)?"
+_SAFE_ARG = rf"""(?:{_CHAIN}|""|''|f"[^"\\\r\n]*\{{[^"\r\n]+\}}[^"\\\r\n]*"|f'[^'\\\r\n]*\{{[^'\r\n]+\}}[^'\\\r\n]*')"""
+_SAFE_CALL = rf"{_CHAIN}\([ \t]*(?:{_SAFE_ARG}[ \t]*(?:,[ \t]*{_SAFE_ARG}[ \t]*)*)?\)"
+_FALLBACK = rf"(?:[ \t]+(?:or|\|\||\?\?)[ \t]+{_EMPTY_LITERAL})?"
+_LINE_END = rf"{_FALLBACK}[ \t]*(?:[}}\])]+[ \t]*)?(?:,[ \t]*|;[ \t]*)?(?:(?:\#|//)[^\r\n]*)?\r?$"
 _ENV_REFERENCE = re.compile(
     rf"""(?:
         (?:os\.|process\.)?env(?:iron)?(?:\.{_IDENTIFIER}|\[{_KEY}\]|\.get\({_KEY}{_EMPTY}\))
@@ -65,8 +69,9 @@ _ENV_REFERENCE = re.compile(
 )
 _RUNTIME_REFERENCE = re.compile(
     rf"""(?:
-        {_CHAIN}(?:\.{_IDENTIFIER}|\([ \t]*\)|\[{_KEY}\])
+        {_CHAIN}(?:\.{_IDENTIFIER}|\[{_KEY}\])
         |{_CHAIN}\.get\({_KEY}{_EMPTY}\)
+        |{_SAFE_CALL}
     ){_LINE_END}""".encode(),
     re.MULTILINE | re.VERBOSE,
 )
