@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -142,6 +142,8 @@ async def _record_submission(
     session: AsyncSession, endpoint: CustomEndpoint, status: SubmissionStatus
 ) -> MarketSubmissionResponse:
     """以本次提交覆盖该端点的记录；同一开放 PR 令牌改由新端点或已删端点后续提交时原子接管。"""
+    if session.get_bind().dialect.name == "postgresql":
+        await session.execute(select(func.pg_advisory_xact_lock(func.hashtext("market_submission"))))
     await session.execute(
         delete(MarketSubmission).where(
             MarketSubmission.custom_endpoint_id == endpoint.id,
