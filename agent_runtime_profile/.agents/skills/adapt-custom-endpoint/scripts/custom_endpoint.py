@@ -73,7 +73,8 @@ def _connection() -> tuple[str, str]:
         raise SystemExit(f"ArcReel settings mcp_url must end with /mcp: {settings_path}")
     if not isinstance(api_key, str):
         raise SystemExit(f"ArcReel settings api_key must start with arc-: {settings_path}")
-    api_key = _validated_token(api_key, f"{settings_path} api_key")
+    source = f"{settings_path} api_key"
+    api_key = _validated_token(api_key, source)
     if not api_key.startswith("arc-"):
         raise SystemExit(f"ArcReel settings api_key must start with arc-: {settings_path}")
     return _mcp_api_base(mcp_url, str(settings_path)), api_key
