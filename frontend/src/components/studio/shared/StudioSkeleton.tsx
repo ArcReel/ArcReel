@@ -1,3 +1,5 @@
+import { useProjectsStore } from "@/stores/projects-store";
+import { aspectValue, previewAspect } from "@/utils/preview-aspect";
 import { useGlobalShellClass, useTopBarChrome, useWindowChrome } from "@/desktop/host";
 import type { AssetSheetType } from "@/types";
 import { assetAspect, assetGrid } from "../assets/model/asset-type-icons";
@@ -8,7 +10,7 @@ import { useStudioLayout } from "../layout/useStudioLayout";
 import type { StudioLocation, StudioStage } from "../studio-location";
 import { PreviewCanvas as ShotCanvas, PreviewGrid, StageFrame } from "../shots/ShotPreviewLayout";
 import { stripStyle, useStripSize } from "../shots/strip-size";
-import { useStudio, useStudioProject } from "../studio-context";
+import { useStudio } from "../studio-context";
 import { SettingsFrame } from "./SettingsFrame";
 
 function Skeleton({ className, children }: { className: string; children: ReactNode }) {
@@ -138,13 +140,18 @@ export function EditStageSkeleton({ header, portrait = false }: { header?: React
   </Skeleton>;
 }
 
-function ShotsPlaceholder({ stagePx, portrait = false, reference = false, status }: {
-  stagePx: number; portrait?: boolean; reference?: boolean; status?: ReactNode;
+function ShotsPlaceholder({ stagePx, projectName, status }: {
+  stagePx: number; projectName: string; status?: ReactNode;
 }) {
+  const project = useProjectsStore((s) =>
+    (s.currentProjectName === projectName ? s.currentProjectData : null) ?? s.projects.find((p) => p.name === projectName),
+  );
+  const aspect = previewAspect(project);
+  const reference = project?.generation_mode === "reference_video";
   const { size } = useStripSize();
   return <>
     <ShotCanvas>
-      <PreviewGrid portrait={portrait}><StageFrame portrait={portrait} /></PreviewGrid>
+      <PreviewGrid portrait={aspectValue(aspect) < 1}><StageFrame aspect={aspect} /></PreviewGrid>
     </ShotCanvas>
     <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2">
       <div className="mr-auto min-w-0 flex-1">{status ?? <Bar className="h-4 w-1/3" />}</div>
@@ -152,7 +159,7 @@ function ShotsPlaceholder({ stagePx, portrait = false, reference = false, status
     </div>
     <div className="glass-surface mx-2.5 mb-2.5 flex shrink-0 items-center gap-1 rounded-2xl px-2">
       <Bar className="h-7 w-16" />
-      <div style={stripStyle(size, stagePx, portrait)} className="flex min-w-0 flex-1 gap-2 overflow-hidden p-2">
+      <div style={stripStyle(size, stagePx, aspectValue(aspect))} className="flex min-w-0 flex-1 gap-2 overflow-hidden p-2">
         {[1, 2, 3, 4, 5, 6, 7, 8].map(id =>
           <Bar key={id} className="h-(--strip-h) w-(--strip-w) shrink-0" />)}
       </div>
@@ -162,18 +169,16 @@ function ShotsPlaceholder({ stagePx, portrait = false, reference = false, status
 }
 
 export function ShotsStageSkeleton({ status }: { status?: ReactNode }) {
-  const { layout } = useStudio();
-  const project = useStudioProject();
+  const { layout, location } = useStudio();
   return <Skeleton className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-    <ShotsPlaceholder stagePx={layout.stagePx} portrait={project?.aspect_ratio === "9:16"}
-      reference={project?.generation_mode === "reference_video"} status={status} />
+    <ShotsPlaceholder stagePx={layout.stagePx} projectName={location.project} status={status} />
   </Skeleton>;
 }
 
-function StageSkeleton({ stage, stagePx }: { stagePx: number; stage: StudioStage | "source" | "assets" }) {
+function StageSkeleton({ stage, stagePx, projectName }: { projectName: string; stagePx: number; stage: StudioStage | "source" | "assets" }) {
   if (stage === "assets") return <AssetCatalogSkeleton />;
   if (stage === "edit") return <EditStageSkeleton />;
-  if (stage === "shots") return <Skeleton className="flex min-h-0 flex-1 flex-col overflow-hidden"><ShotsPlaceholder stagePx={stagePx} /></Skeleton>;
+  if (stage === "shots") return <Skeleton className="flex min-h-0 flex-1 flex-col overflow-hidden"><ShotsPlaceholder stagePx={stagePx} projectName={projectName} /></Skeleton>;
   return <SourceDeskSkeleton />;
 }
 
@@ -199,7 +204,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
             {[1, 2, 3, 4].map(i => <Bar key={i} className="h-14 w-full" />)}
           </div>}
           <div className={stage === "edit" ? "flex min-w-0 flex-1 flex-col" : "surface-island flex min-w-0 flex-1 flex-col overflow-hidden"}>
-            <StageSkeleton stage={stage} stagePx={layout.stagePx} />
+            <StageSkeleton stage={stage} stagePx={layout.stagePx} projectName={location.project} />
           </div>
           {layout.inspectorPx > 0 && <div className="surface-island shrink-0 overflow-hidden" style={{ width: layout.inspectorPx }}>
             <div className="flex h-10 items-center border-b px-3"><Bar className="h-4 w-20" /></div>

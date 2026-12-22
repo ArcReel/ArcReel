@@ -1,11 +1,18 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+import { useAppStore } from "@/stores/app-store";
+import { materialsApi } from "@/api/materials";
+import { PreviewActionsProvider } from "./ShotPreviewLayout";
+import { ShotInspector } from "./ShotInspector";
 import { API } from "@/api";
 import { useProjectsStore } from "@/stores/projects-store";
 import { StudioPendingProvider } from "../StudioPendingItems";
 import { StudioContext, type StudioContextValue } from "../studio-context";
 import { useStudioStore } from "../studio-store";
 import { matchesShot, shotFacts, ShotReadContext, shotsViewKey, type EpisodeScriptRead } from "./episode-shots";
+import { CredentialList } from "../system-settings/CredentialList";
 import { ShotsStage } from "./ShotsStage";
 
 afterEach(() => {
@@ -51,7 +58,7 @@ it("compares current media and falls back per shot without losing the comparison
   expect(modes.getByRole("button", { pressed: true })).toHaveAccessibleName("视频");
 });
 
-it("selects the first visible shot on entry and keeps image prompts out of the preview", () => {
+it("selects the first visible shot on entry and shows the visual prompt inside the empty frame", () => {
   const go = vi.fn();
   const read: EpisodeScriptRead = {
     kind: "scenes", file: "episode_1.json", revision: 1, status: "ready",
@@ -77,7 +84,7 @@ it("selects the first visible shot on entry and keeps image prompts out of the p
   rerender(stage("A"));
   expect(go).not.toHaveBeenCalled();
   rerender(stage("B"));
-  expect(screen.queryByText("镜头追随人物")).not.toBeInTheDocument();
+  expect(screen.getByText("镜头追随人物")).toBeVisible();
 
   const narration = shotFacts(
     { segment_id: "E1S01", novel_text: "旁白", utterances: [{ kind: "dialogue", speaker: "角色", text: "你好世界" }] },
@@ -102,4 +109,146 @@ it("shows a centered missing-script empty state once and navigates to script", a
   expect(screen.getAllByText("本集还没有脚本")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "编写脚本" }));
   expect(go).toHaveBeenCalledWith(expect.objectContaining({ stage: "script", selection: null }));
+});
+
+function storyboard(aspect_ratio: string | { storyboard: string; video?: string }, model: "none" | "select" | "default" = "none", image: string | null = null) {
+  const router = memoryLocation({ path: "/app/studio/demo/episodes/1/shots?shot=E1S03", record: true });
+  useAppStore.setState(s => ({ capabilitiesRevision: s.capabilitiesRevision + 1 }));
+  useProjectsStore.getState().setCurrentProject("demo", {
+    title: "Demo", content_mode: "narration", style: "", episodes: [], characters: {}, aspect_ratio,
+  });
+  vi.spyOn(API, "listGrids").mockResolvedValue([]);
+  vi.spyOn(API, "getVersions").mockResolvedValue({ current_version: 0, resource_type: "storyboards", resource_id: "E1S03", versions: [] });
+  vi.spyOn(API, "getSystemConfig").mockResolvedValue({
+    settings: { default_image_backend: model === "default" ? "openai/gpt-image-2" : "", default_video_backend: "",
+      video_generate_audio: false, video_poll_timeout_seconds: 3600 },
+    options: { image_backends: model === "none" ? [] : ["openai/gpt-image-2"], video_backends: [], text_backends: [] },
+  });
+  vi.spyOn(API, "estimateGeneration").mockResolvedValue({
+    targets: [{ unit_id: "E1S03" }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
+  });
+  const read: EpisodeScriptRead = {
+    kind: "segments", file: "episode_1.json", revision: 1, status: "ready",
+    shots: [shotFacts({ segment_id: "E1S03", note: "雨后", image_prompt: "薄雾", generated_assets: { storyboard_image: image } }, "segments")],
+  };
+  const context = { layout: { stagePx: 800 }, location: { project: "demo", episode: 1, selection: { kind: "shot", shot_id: "E1S03" } } } as StudioContextValue;
+  const shot = <Router hook={router.hook}><StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={read}>
+      <PreviewActionsProvider><main><ShotsStage /></main><ShotInspector /></PreviewActionsProvider>
+    </ShotReadContext.Provider>
+  </StudioContext.Provider></Router>;
+  const { rerender } = render(shot);
+  return { router, shot, rerender, stage: within(screen.getByRole("main")) };
+}
+
+it.each([
+  ["9:16", "9/16"], ["16:9", "16/9"], [{ storyboard: "3:4" }, "3/4"], ["1:1", "1/1"],
+] as const)("frames an empty shot at %j and links to providers", async (aspect, expected) => {
+  const { router, stage } = storyboard(aspect);
+  const heading = stage.getByRole("heading", { name: "还没有分镜图" });
+  expect(heading.closest(".shot-frame")).toHaveStyle({ aspectRatio: expected });
+  expect(heading.closest(".shot-frame")).toHaveTextContent("E1S03 · 雨后");
+  fireEvent.click(await stage.findByRole("button", { name: "去配置图像模型" }));
+  expect(router.history.at(-1)).toBe("/app/settings?section=providers");
+});
+
+it("uses the newly configured image model when returning to the shot after adding a key", async () => {
+  const { stage, shot, rerender } = storyboard("16:9");
+  fireEvent.click(await stage.findByRole("button", { name: "去配置图像模型" }));
+  expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeDisabled();
+
+  const credential = {
+    id: 1, provider: "openai", name: "新账号", is_active: true, api_key_masked: "…1234",
+    credentials_filename: null, base_url: null, created_at: "2026-06-01T00:00:00Z",
+  };
+  vi.spyOn(API, "listCredentials").mockResolvedValueOnce({ credentials: [] }).mockResolvedValue({ credentials: [credential] });
+  vi.spyOn(API, "checkProviderConnectivity").mockResolvedValue({
+    success: true, operation: null, latency_ms: 1, error_code: null, message: "",
+  });
+  vi.spyOn(API, "createCredential").mockImplementation(async () => {
+    vi.mocked(API.getSystemConfig).mockResolvedValue({
+      settings: { default_image_backend: "openai/gpt-image-2", default_video_backend: "",
+        video_generate_audio: false, video_poll_timeout_seconds: 3600 },
+      options: { image_backends: ["openai/gpt-image-2"], video_backends: [], text_backends: [] },
+    });
+    return credential;
+  });
+  rerender(<CredentialList providerId="openai" supportsBaseUrl={false}
+    secretFields={[{ key: "api_key", label: "API Key" }]} secretFieldGroups={[["api_key"]]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "添加密钥" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("名称"), { target: { value: credential.name } });
+  fireEvent.change(dialog.getByLabelText("密钥"), { target: { value: "test-key" } });
+  fireEvent.click(dialog.getByRole("button", { name: "添加密钥" }));
+  expect(await screen.findByText(credential.name)).toBeVisible();
+
+  rerender(shot);
+  expect(await screen.findByLabelText("图像模型")).toBeEnabled();
+  await waitFor(() => {
+    const actions = screen.getAllByRole("button", { name: /生成分镜图/ });
+    expect(actions).toHaveLength(2);
+    for (const action of actions) expect(action).toBeEnabled();
+  });
+});
+
+it("uploads and applies a drop in the storyboard picker only once", async () => {
+  const { stage } = storyboard("9:16");
+  vi.spyOn(materialsApi, "list").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  fireEvent.click(stage.getByRole("button", { name: "从库选分镜图" }));
+  expect(await screen.findByRole("dialog", { name: "分镜图" })).toBeVisible();
+  const file = new File(["image"], "board.png", { type: "image/png" });
+  vi.spyOn(materialsApi, "upload").mockResolvedValue({ id: "mat" } as Awaited<ReturnType<typeof materialsApi.upload>>);
+  const apply = vi.spyOn(materialsApi, "apply").mockResolvedValue({});
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  fireEvent.click(screen.getByText("本地上传"));
+  fireEvent.drop(screen.getByText("拖放文件或点击选择"), { dataTransfer: { files: [file] } });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(materialsApi.upload).toHaveBeenCalledTimes(1);
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+it("returns from empty video to the storyboard picker and applies a dropped image to the selected shot", async () => {
+  const { stage } = storyboard({ storyboard: "4:3", video: "9:16" });
+  fireEvent.click(stage.getByRole("button", { name: "视频" }));
+  expect((await stage.findByText("还没有视频")).closest(".shot-frame")).toHaveStyle({ aspectRatio: "9/16" });
+  fireEvent.click(stage.getByRole("button", { name: "先生成分镜图" }));
+  vi.spyOn(materialsApi, "list").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  fireEvent.click(stage.getByRole("button", { name: "从库选分镜图" }));
+  expect(await screen.findByRole("dialog", { name: "分镜图" })).toBeVisible();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  const file = new File(["image"], "board.png", { type: "image/png" });
+  vi.spyOn(materialsApi, "upload").mockResolvedValue({ id: "mat" } as Awaited<ReturnType<typeof materialsApi.upload>>);
+  const apply = vi.spyOn(materialsApi, "apply").mockResolvedValue({});
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  fireEvent.drop(stage.getByText("还没有分镜图"), { dataTransfer: { files: [file] } });
+  expect(materialsApi.upload).toHaveBeenCalledWith("demo", file);
+  await waitFor(() => expect(apply).toHaveBeenCalledWith("demo", "mat", {
+    target_kind: "storyboard", unit_id: "E1S03", script_file: "episode_1.json",
+  }));
+});
+
+it("focuses the inline image picker when only the default is missing", async () => {
+  const { stage } = storyboard("9:16", "select");
+  fireEvent.click(await stage.findByRole("button", { name: "选择图像模型" }));
+  await waitFor(() => expect(screen.getByLabelText("图像模型")).toHaveFocus());
+});
+
+it("submits the inspector candidate count from the viewfinder", async () => {
+  const { stage } = storyboard("16:9", "default");
+  const submit = vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
+    batch_id: "batch", project: "demo", done: false, skipped: [], members: [],
+  } });
+  fireEvent.change(await screen.findByLabelText("每项数量"), { target: { value: "3" } });
+  const generate = await stage.findByRole("button", { name: /生成分镜图.*3/ });
+  await waitFor(() => expect(generate).toBeEnabled());
+  fireEvent.click(generate);
+  expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({ action: "storyboard", unit_ids: ["E1S03"], count: 3 }));
+});
+
+it("offers video setup directly when a storyboard is available", async () => {
+  const { stage, router } = storyboard("16:9", "none", "board.png");
+  fireEvent.click(stage.getByRole("button", { name: "视频" }));
+  fireEvent.click(await stage.findByRole("button", { name: "去配置视频模型" }));
+  expect(router.history.at(-1)).toBe("/app/settings?section=providers");
 });

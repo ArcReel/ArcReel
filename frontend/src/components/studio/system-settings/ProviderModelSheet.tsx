@@ -405,8 +405,8 @@ function ModelSheetForm({
     currentTestState?.status === "running" || currentTestState?.status === "queued";
 
   const handleRestored = useCallback(async () => {
-    const updated = await API.getProviderModel(providerId, detail.model.model_id);
     useAppStore.getState().invalidateCapabilities();
+    const updated = await API.getProviderModel(providerId, detail.model.model_id);
     onDetailChange(updated);
     unit.setValue((prev) => ({ ...prev, entry: entryDraftOf(updated.entry) }));
     onSaved(updated.model, detail.model.model_id);

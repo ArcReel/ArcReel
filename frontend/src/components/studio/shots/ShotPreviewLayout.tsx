@@ -1,4 +1,19 @@
-import type { ReactNode } from "react";
+import { createContext, useState, type ReactNode } from "react";
+import { aspectValue, type PreviewAspect } from "@/utils/preview-aspect";
+
+type ActionTarget = HTMLDivElement | null;
+export const PreviewActions = createContext<{
+  image: ActionTarget;
+  video: ActionTarget;
+  setImage: (node: ActionTarget) => void;
+  setVideo: (node: ActionTarget) => void;
+} | null>(null);
+
+export function PreviewActionsProvider({ children }: { children: ReactNode }) {
+  const [image, setImage] = useState<ActionTarget>(null);
+  const [video, setVideo] = useState<ActionTarget>(null);
+  return <PreviewActions.Provider value={{ image, video, setImage, setVideo }}>{children}</PreviewActions.Provider>;
+}
 
 // 加载态与实屏共用同一组尺寸容器，画框同时受可用宽、高约束。
 export function PreviewCanvas({ shotId, children }: { shotId?: string; children: ReactNode }) {
@@ -14,11 +29,11 @@ export function PreviewGrid({ compare, portrait, children }: { compare?: boolean
   </div>;
 }
 
-export function StageFrame({ portrait, tag, children }: { portrait: boolean; tag?: string; children?: ReactNode }) {
+export function StageFrame({ aspect, tag, children }: { aspect: PreviewAspect; tag?: string; children?: ReactNode }) {
   return (
     <div className="flex min-h-0 min-w-0 items-center justify-center [container-type:size]">
-      <div className="surface-media relative overflow-hidden rounded-2xl shot-frame"
-        style={{ aspectRatio: portrait ? "9/16" : "16/9", height: portrait ? "min(100cqh, 100cqw * 16 / 9)" : "min(100cqh, 100cqw * 9 / 16)" }}>
+      <div className="surface-media relative max-h-full max-w-full overflow-hidden rounded-2xl shot-frame"
+        style={{ aspectRatio: aspect.replace(":", "/"), height: `min(100cqh, 100cqw / ${aspectValue(aspect)})` }}>
         {children}
         {tag && <span className="pointer-events-none absolute top-2 left-2">
           <span className="glass-media inline-block rounded-full px-2.5 py-1 text-xs font-medium">{tag}</span>

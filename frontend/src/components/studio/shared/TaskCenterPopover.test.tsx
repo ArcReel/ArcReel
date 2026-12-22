@@ -18,7 +18,7 @@ afterEach(() => {
 async function open() {
   const user = userEvent.setup();
   const openFocus = vi.fn();
-  const queued = makeTask({ task_id: "q", status: "queued", resource_id: "E1U2" });
+  const queued = makeTask({ task_id: "q", status: "queued", episode: 1, resource_id: "E1U2" });
   seedTaskState({
     connected: true,
     stats: { ...defaultTaskStats, running: 1, queued: 1 },
@@ -65,7 +65,7 @@ it("每秒只更新等待和运行读数，终态耗时固定，任务列表不�
 });
 
 it("按项目分组，只有排队项可取消，确认后移除", async () => {
-  const { panel, user, queued } = await open();
+  const { panel, user, queued, openFocus } = await open();
   expect(panel).toHaveTextContent("进行中 1 · 排队 1");
   expect(panel).not.toHaveTextContent("outside");
   expect(panel).toHaveTextContent("超时");
@@ -76,6 +76,8 @@ it("按项目分组，只有排队项可取消，确认后移除", async () => {
   });
   await user.click(within(panel).getByRole("button", { name: "取消任务" }));
   expect(cancel).not.toHaveBeenCalled();
+  expect(openFocus).not.toHaveBeenCalled();
+  expect(panel).not.toHaveTextContent("已开始，无法取消");
   await user.click(await screen.findByRole("button", { name: "确认取消" }));
   expect(cancel).toHaveBeenCalledWith("q");
   await waitFor(() => expect(panel).not.toHaveTextContent("E1U2"));
@@ -88,7 +90,7 @@ it("全部取消限定在当前项目，已完成任务定位到镜头", async (
   await user.click(within(panel).getByRole("button", { name: "全部取消" }));
   await user.click(await screen.findByRole("button", { name: "确认取消" }));
   expect(cancel).toHaveBeenCalledWith("proj");
-  await user.click(within(panel).getByRole("button", { name: "查看" }));
+  await user.click(within(panel).getByRole("button", { name: "E1U3 · 参考生视频" }));
   expect(openFocus).toHaveBeenCalledWith({ kind: "shot", episode_id: 1, shot_id: "E1U3" });
 });
 
@@ -118,7 +120,7 @@ it("全局模式下的联合图任务可按 script_file 定位到对应分集的
   );
   await user.click(screen.getByTestId("lobby-tasks"));
   const panel = await screen.findByTestId("lobby-tasks-popover");
-  await user.click(within(panel).getByRole("button", { name: "查看" }));
+  await user.click(within(panel).getByRole("button", { name: /proj.*多宫格分镜/ }));
   expect(router.history.at(-1)).toBe("/app/studio/proj/episodes/2/shots");
 });
 
@@ -135,6 +137,36 @@ it("大厅显示全局生成任务和下载重试，定位到素材库", async()
   expect(panel.getByRole("button",{name:"取消任务"})).toBeEnabled();
   await user.click(panel.getByRole("button",{name:"接续下载产物"}));
   expect(retry).toHaveBeenCalledWith(task.task_id);
-  await user.click(panel.getByRole("button",{name:"查看"}));
+  expect(router.history.at(-1)).toBe("/app/studio");
+  await user.click(panel.getByRole("button",{name:/全局素材库.*下载失败/}));
   expect(router.history.at(-1)).toBe("/app/assets");
+});
+
+it.each(["queued", "running", "failed", "succeeded"] as const)("大厅 %s 任务整行定位到项目镜头并关闭弹层", async status => {
+  const user = userEvent.setup();
+  const router = memoryLocation({ path: "/app/studio", record: true });
+  seedTaskState({ connected: true, tasks: [makeTask({
+    task_type: "storyboard", status, episode: 1, resource_id: "E1S03",
+    payload: status === "queued" ? { prompt: "雨夜的街角" } : { spec: { prompt: "雨夜的街角" } }, error_message: "请求超时",
+  })] });
+  render(<Router hook={router.hook}><TaskCenterPopover labels={new Map([["proj", "雾城"]])} /></Router>);
+  await user.click(screen.getByTestId("lobby-tasks"));
+  const row = await screen.findByRole("button", { name: /雾城.*E1S03 · 分镜图/ });
+  expect(row).not.toHaveTextContent(status === "failed" ? "雨夜的街角" : "请求超时");
+  await user.click(within(row).getByText(status === "failed" ? "请求超时" : "雨夜的街角"));
+  expect(router.history.at(-1)).toBe("/app/studio/proj/episodes/1/shots?shot=E1S03");
+  expect(screen.getByTestId("lobby-tasks")).toHaveAttribute("aria-expanded", "false");
+});
+
+it("opens the requested timeline from a running render using the keyboard", async () => {
+  const user = userEvent.setup();
+  const router = memoryLocation({ path: "/app/studio", record: true });
+  seedTaskState({ connected: true, tasks: [makeTask({
+    task_type: "render_final_cut", media_type: "render", status: "running", episode: 2, payload: { timeline_id: "cut2" },
+  })] });
+  render(<Router hook={router.hook}><TaskCenterPopover /></Router>);
+  await user.click(screen.getByTestId("lobby-tasks"));
+  (await screen.findByRole("button", { name: /第 2 集 · 成片渲染/ })).focus();
+  await user.keyboard("{Enter}");
+  expect(router.history.at(-1)).toBe("/app/studio/proj/episodes/2/edit?tl=cut2");
 });

@@ -1,5 +1,6 @@
+import { PreviewActions, PreviewActionsProvider } from "./shots/ShotPreviewLayout";
 import { useWindowChrome } from "@/desktop/host";
-import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { ColumnResize } from "./layout/ColumnResize";
@@ -87,7 +88,7 @@ function EpisodeOnly({ children }: { children: ReactNode }) {
 /** 脚本和分镜共用分集脚本投影，只有分镜阶段请求产物状态。 */
 function ShotScope({ children }: { children: ReactNode }) {
   const read = useShotStageRead();
-  return <ShotReadContext.Provider value={read}>{children}</ShotReadContext.Provider>;
+  return <ShotReadContext.Provider value={read}><PreviewActionsProvider>{children}</PreviewActionsProvider></ShotReadContext.Provider>;
 }
 
 function ScriptScope({ children, episode }: { children: ReactNode; episode: number }) {
@@ -209,8 +210,9 @@ function InspectorOverlay({ children, title }: { children: ReactNode; title?: Re
   const overlay = layout.mode === "drawers";
   const closed = layout.inspector === "drawer" && !open;
   const { panel, shown, closing } = useInspectorPresence<boolean, HTMLElement>(closed ? null : true);
-  // 资产编辑单元持有未提交的草稿，收起时隐藏，切换选择才卸载。
-  if (!shown && !isAsset) return null;
+  const preview = useContext(PreviewActions);
+  // 收起抽屉时保留资产草稿和取景框正在使用的生成操作。
+  if (!shown && !isAsset && !preview?.image && !preview?.video) return null;
   return (
     <aside
       ref={panel}

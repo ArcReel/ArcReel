@@ -1,3 +1,4 @@
+import { aspectValue, previewAspect } from "@/utils/preview-aspect";
 import { useCanvasAgentMarkers } from "../agent/useCanvasAgentMarkers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -34,7 +35,8 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
   const visible = read.shots.filter((shot) => matchesShot(shot, view));
   const [large, setLarge] = useState(false);
   const { sortDisabled, move } = useShotOrder(read);
-  const portrait = useStudioProject()?.aspect_ratio === "9:16";
+  const aspect = previewAspect(useStudioProject());
+  const portrait = aspectValue(aspect) < 1;
   const duration = read.shots.reduce((sum, shot) => sum + (shot.row.duration_seconds ?? 0), 0);
   const selected = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const picked = new Set(view.picked);
@@ -127,7 +129,7 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
                         (view.selecting ? checked : shot.id === selected) && "border-primary ring-2 ring-primary",
                       )}
                     >
-                      <span className={cn("relative flex w-full items-center justify-center overflow-hidden bg-muted", portrait ? "aspect-[9/16]" : "aspect-video")}>
+                      <span className="relative flex w-full items-center justify-center overflow-hidden bg-muted" style={{ aspectRatio: aspect.replace(":", "/") }}>
                         <CrossfadeImage
                           src={thumb}
                           alt=""

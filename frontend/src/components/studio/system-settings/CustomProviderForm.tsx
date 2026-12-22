@@ -201,6 +201,7 @@ export function CustomProviderForm({
           ...(value.noApiKey ? { api_key: "" } : value.apiKey ? { api_key: value.apiKey } : {}),
           ...workers,
         });
+        useAppStore.getState().invalidateCapabilities();
         if (value.apiKey || value.noApiKey || value.baseUrl !== savedValue.baseUrl || value.billingMode !== savedValue.billingMode) {
           setConnectionVersion((version) => version + 1);
         }

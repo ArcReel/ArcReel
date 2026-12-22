@@ -84,7 +84,7 @@ for (const initial of ["ready", "missing"] as const) {
       await expect(page.getByRole("textbox", { name: "分镜图提示词" })).toHaveValue("新提示词");
       expect(scriptReads).toBe(2);
       const queued = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/generation/submit"));
-      await page.getByRole("button", { name: /^生成分镜图(?:\s|$)/ }).click();
+      await page.getByTestId("studio-stage").getByRole("button", { name: /^生成分镜图(?:\s|$)/ }).click();
       const submission = await queued;
       expect(submission.request().postDataJSON()).toMatchObject({ action: "storyboard", episode_id: 1, unit_ids: ["E1S01"] });
       expect(submission.ok(), await submission.text()).toBe(true);
