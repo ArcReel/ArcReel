@@ -1243,6 +1243,8 @@ async def test_codex_compaction_rpc_and_summary(tmp_path, summary):
     assert frame["content"] == (summary or "Context compacted.")
     (entry,) = normalize_sdk_message_to_entries(frame)
     assert (entry["subtype"], entry["uuid"]) == ("compact_summary", "compact-item")
+    await handle.send_message("/skill:compact", message_uuid="skill")
+    assert calls[-1][0] == "turn/start"
     await handle.send_message("/compact keep notes", message_uuid="m2")
     assert calls[-1][0] == "turn/start"
 
@@ -1297,6 +1299,45 @@ async def test_pi_compact_while_streaming_waits_for_idle(tmp_path, monkeypatch, 
     finally:
         await service.shutdown()
         await engine.dispose()
+
+
+async def test_pi_compact_closed_stdin_rejects_before_start(tmp_path):
+    from tests.unit.server.agent_runtime.cli_process_support import CliProcess
+
+    spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default")
+    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle._process = proc = CliProcess(())
+    proc.stdin.close()
+    with pytest.raises(EngineInputNotSentError):
+        await handle.send_message("/compact", message_uuid="m")
+    assert handle._event_queue.empty()
+    assert not handle._pending_rpc
+
+
+async def test_pi_compact_timeout_stops_process_before_idle(tmp_path):
+    from tests.unit.server.agent_runtime.cli_process_support import CliProcess
+
+    spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default")
+    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle._process = proc = CliProcess(())
+
+    def receive(raw):
+        proc.receive(raw)
+        frame = proc.written[-1]
+        if frame["type"] == "compact":
+            handle._pending_rpc[frame["id"]].set_exception(TimeoutError())
+        else:
+            handle._pending_rpc[frame["id"]].set_result({"success": True})
+
+    proc.stdin.write.side_effect = receive
+    await handle.send_message("/compact", message_uuid="m")
+    async with asyncio.timeout(3):
+        events = handle.events()
+        frames = [await anext(events) for _ in range(5)]
+    assert frames[-2]["is_error"]
+    assert frames[-1]["state"] == "idle"
+    assert proc.returncode is not None
+    assert [cmd["type"] for cmd in proc.written] == ["compact", "abort_compact"]
 
 
 @pytest.mark.parametrize("abort", [True, False])

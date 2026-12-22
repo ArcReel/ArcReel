@@ -45,6 +45,14 @@ async def test_explicit_references_reach_agent_but_not_session_title(runtime):
     assert result["entry"]["content"][0]["text"] == "Make it rain\n@episode/2/shot/B02\n@prop/Umbrella"
 
 
+async def test_compact_ignores_draft_references(runtime):
+    from lib.project.focus import EpisodeTarget
+
+    service, _ = runtime
+    result = await service.send_or_create("demo", "/compact keep notes", references=[EpisodeTarget(episode_id=2)])
+    assert result["entry"]["content"][0]["text"] == "/compact keep notes"
+
+
 async def test_new_session_uses_global_permission_when_omitted(runtime, file_db_factory):
     service, driver = runtime
     async with file_db_factory() as db:

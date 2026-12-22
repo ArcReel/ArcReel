@@ -359,6 +359,22 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toBeUndefined();
     });
 
+    it("keeps staged references for the next prompt after a typed /compact", async () => {
+      mockIdleSession();
+      const send = vi.spyOn(API, "sendAssistantMessage").mockResolvedValue({
+        session_id: "session-1", status: "accepted", entry: null, queued_message: null,
+      });
+      const { result } = await openSession();
+      const key = "demo:session-1";
+      const ref = { kind: "episode", episode_id: 1 } as const;
+      await act(async () => {
+        useAssistantStore.getState().setComposerReference(key, ref);
+        await result.current.sendMessage("/compact keep notes", undefined, key);
+      });
+      expect(send.mock.calls[0][6]).toEqual([]);
+      expect(useAssistantStore.getState().composerDrafts[key]?.references).toEqual([ref]);
+    });
+
     it("reuses idempotency key on retry after failure, mints fresh key for different content, and separates startup failures", async () => {
       mockIdleSession();
       const sendSpy = vi

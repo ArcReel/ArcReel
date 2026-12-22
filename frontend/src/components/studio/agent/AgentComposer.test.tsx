@@ -53,6 +53,18 @@ describe("AgentComposer 草稿", () => {
     expect(send).toHaveBeenCalledExactlyOnceWith("/compact", undefined);
   });
 
+  it("草稿中有引用时隐藏会话指令，仍可选择技能", async () => {
+    useAssistantStore.setState({ currentSessionId: "s", skills: [
+      { name: "compact", kind: "command", scope: "engine", description: "", path: "" },
+      { name: "inspect", kind: "skill", scope: "engine", description: "", path: "" },
+    ] });
+    useAssistantStore.getState().setComposerReference("demo:s", { kind: "episode", episode_id: 1 });
+    renderComposer("demo:s");
+    fireEvent.change(screen.getByRole("combobox", { name: "Agent 输入" }), { target: { value: "/" } });
+    expect(await screen.findByText("/inspect")).toBeInTheDocument();
+    expect(screen.queryByText("/compact")).not.toBeInTheDocument();
+  });
+
   it("附图时只显示技能，移除图片后恢复会话指令", async () => {
     const canvas = stubImageCanvas();
     try {

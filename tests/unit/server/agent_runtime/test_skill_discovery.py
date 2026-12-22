@@ -32,6 +32,18 @@ def workspace(tmp_path, monkeypatch):
     return SkillDiscovery(pm), project
 
 
+async def test_project_compact_skill_has_distinct_trigger_even_before_session(workspace):
+    discovery, project = workspace
+    path = project / ".agents/skills/compact/SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nname: compact\ndescription: Shorten a script\nmetadata:\n  title: 精简脚本\n---\n")
+    for agent in (None, Agent(id=8, engine_kind="pi")):
+        rows = [r for r in await discovery.snapshot("demo", agent) if r["name"] == "compact"]
+        assert [r["kind"] for r in rows] == (["command", "skill"] if agent else ["skill"])
+        assert rows[-1]["trigger"] == "/skill:compact"
+        assert rows[-1]["title"] == "精简脚本"
+
+
 async def test_claude_plugins_settings_and_fresh(workspace, tmp_path):
     discovery, project = workspace
     config = tmp_path / "instance"
