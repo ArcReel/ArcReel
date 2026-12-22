@@ -1210,7 +1210,7 @@ async def test_codex_retries_only_rejected_effort_before_acceptance(tmp_path):
     assert attempts == ["high", None]
 
 
-@pytest.mark.parametrize("summary", ["kept notes", ""])
+@pytest.mark.parametrize("summary", ["kept notes", "", None])
 async def test_codex_compaction_rpc_and_summary(tmp_path, summary):
     calls = []
 
@@ -1229,18 +1229,16 @@ async def test_codex_compaction_rpc_and_summary(tmp_path, summary):
         ("thread/compact/start", {"threadId": "thread-1"}),
         ("turn/interrupt", {"threadId": "thread-1", "turnId": "compact-turn"}),
     ]
-    handle._handle_notification(
-        {
-            "method": "item/completed",
-            "params": {"item": {"type": "contextCompaction", "id": "item", "summary": summary}},
-        }
-    )
+    item = {"type": "contextCompaction", "id": "item"}
+    if summary is not None:
+        item["summary"] = summary
+    handle._handle_notification({"method": "item/completed", "params": {"item": item}})
     started, user, frame = _drain(handle)
     assert started == {"type": "command_lifecycle", "command_uuid": "m", "state": "started"}
     assert user["uuid"] == "m"
     assert user["content"] == "/compact"
     assert frame["is_compact_summary"]
-    assert frame["content"] == (summary or "Context compacted.")
+    assert frame["content"] == (summary or "")
     (entry,) = normalize_sdk_message_to_entries(frame)
     assert (entry["subtype"], entry["uuid"]) == ("compact_summary", "compact-item")
     await handle.send_message("/skill:compact", message_uuid="skill")
@@ -1314,49 +1312,59 @@ async def test_pi_compact_closed_stdin_rejects_before_start(tmp_path):
     assert not handle._pending_rpc
 
 
-async def test_pi_compact_timeout_stops_process_before_idle(tmp_path, monkeypatch):
+def _pi_compact_process():
     from tests.unit.server.agent_runtime.cli_process_support import CliProcess
 
-    spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default")
-    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
-    handle._process = proc = CliProcess(())
-
-    monkeypatch.setattr("server.agent_runtime.drivers.pi._COMPACT_TIMEOUT_S", 0.01)
+    proc = CliProcess(())
 
     def receive(raw):
         proc.receive(raw)
         frame = proc.written[-1]
-        if frame["type"] == "abort_compact":
-            handle._pending_rpc[frame["id"]].set_result({"success": True})
+        command = frame["type"]
+        if command == "abort":
+            proc.emit(type="response", id=frame["id"], command=command, success=True)
+        elif command == "abort_compact":
+            proc.emit(
+                type="response", id=frame["id"], command=command, success=False, error="Unknown command: abort_compact"
+            )
 
     proc.stdin.write.side_effect = receive
-    await handle.send_message("/compact", message_uuid="m")
-    async with asyncio.timeout(3):
-        events = handle.events()
-        frames = [await anext(events) for _ in range(5)]
-    assert frames[-2]["is_error"]
-    assert frames[-1]["state"] == "idle"
-    assert proc.returncode is not None
-    assert [cmd["type"] for cmd in proc.written] == ["compact", "abort_compact"]
+    return proc
 
 
-@pytest.mark.parametrize("abort", [True, False])
-async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort):
-    from tests.unit.server.agent_runtime.cli_process_support import CliProcess
+@pytest.mark.parametrize("delayed_exit", [False, True])
+async def test_pi_compact_timeout_reaches_consumer_before_stdout_closes(tmp_path, monkeypatch, delayed_exit):
+    spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default")
+    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle._process = proc = _pi_compact_process()
+    monkeypatch.setattr("server.agent_runtime.drivers.pi._COMPACT_TIMEOUT_S", 0.01)
+    if delayed_exit:
+        # Let stdout reach EOF while the driver is waiting for process termination.
+        proc.stdin.close.side_effect = None
+        proc.terminate = lambda: asyncio.get_running_loop().call_soon(proc.exit, 0)
+    reader = asyncio.create_task(handle._read_stdout())
+    try:
+        async with asyncio.timeout(3):
+            await handle.send_message("/compact", message_uuid="m")
+            frames = [frame async for frame in handle.events()]
+        (result,) = [frame for frame in frames if frame["type"] == "result"]
+        assert result["is_error"]
+        assert "timed out" in result["result"]
+        if not delayed_exit:
+            assert frames[-1]["state"] == "idle"
+        assert proc.returncode is not None
+        assert [cmd["type"] for cmd in proc.written] == ["compact", "abort"]
+    finally:
+        if proc.returncode is None:
+            proc.exit(0)
+        await reader
 
+
+@pytest.mark.parametrize(("abort", "summary"), [(True, None), (False, " done "), (False, None)])
+async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort, summary):
     spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default", resume_thread_id="pi-session")
     handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
-    proc = CliProcess(())
-    handle._process = proc
-    calls = asyncio.Queue()
-
-    def receive(raw):
-        frame = json.loads(raw)
-        calls.put_nowait(frame)
-        if frame["type"] == "abort_compact":
-            proc.emit(type="response", id=frame["id"], success=True)
-
-    proc.stdin.write.side_effect = receive
+    handle._process = proc = _pi_compact_process()
     reader = asyncio.create_task(handle._read_stdout())
     try:
         async with asyncio.timeout(3):
@@ -1365,15 +1373,15 @@ async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort):
             receipt = await handle.send_message("/compact", message_uuid="m")
             assert receipt.accepted_by_engine
             assert not receipt.queued
-            cmd = await calls.get()
+            cmd = proc.written[0]
             assert cmd["type"] == "compact"
             assert "customInstructions" not in cmd
             if abort:
                 await handle.interrupt()
-                assert (await calls.get())["type"] == "abort_compact"
+                assert proc.written[-1]["type"] == "abort"
                 proc.emit(type="response", id=cmd["id"], success=False, error="stopped")
             else:
-                proc.emit(type="response", id=cmd["id"], success=True, data={"summary": "done"})
+                proc.emit(type="response", id=cmd["id"], success=True, data={"summary": summary})
             events = handle.events()
             frames = [await anext(events) for _ in range(5 if abort else 6)]
             assert frames[0]["command_uuid"] == frames[1]["uuid"] == "m"
@@ -1386,7 +1394,7 @@ async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort):
                 assert result["result"] == "stopped"
             else:
                 assert frames[3]["is_compact_summary"]
-                assert frames[3]["content"] == "done"
+                assert frames[3]["content"] == ("done" if summary else "")
                 assert result["subtype"] == "success"
     finally:
         proc.exit(0)
