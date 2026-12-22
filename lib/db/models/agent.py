@@ -34,7 +34,6 @@ class Agent(TimestampMixin, Base):
     )
     preset_id: Mapped[str | None] = mapped_column(String, nullable=True)
     display_name: Mapped[str] = mapped_column(String, nullable=False)
-    model: Mapped[str | None] = mapped_column(String, nullable=True)
     models: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     cli_path: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -45,4 +44,3 @@ class Agent(TimestampMixin, Base):
     plan_tier: Mapped[str | None] = mapped_column(String, nullable=True)
     provider_id: Mapped[str | None] = mapped_column(String)
     wire_protocol: Mapped[str | None] = mapped_column(String)
-    reasoning_effort: Mapped[str | None] = mapped_column(String)

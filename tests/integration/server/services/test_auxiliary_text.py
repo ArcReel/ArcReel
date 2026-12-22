@@ -35,7 +35,7 @@ async def _seed(factory):
             ],
         )
         agent = await AgentRepository(db).create(
-            display_name="Studio", engine_kind="codex", model="gpt-6", models=["gpt-6", "gpt-6-luna"]
+            display_name="Studio", engine_kind="codex", models=["gpt-6", "gpt-6-luna"]
         )
         await db.commit()
         return provider.id, agent.id
@@ -64,9 +64,7 @@ async def test_auto_ranks_whole_words_and_selected_agent_model_first(db_factory)
 
 async def test_saved_oauth_model_remains_available_without_changing_auto_priority(db_factory):
     async with db_factory() as db:
-        agent = await AgentRepository(db).create(
-            display_name="Codex", engine_kind="codex", provider_id=None, models=None, model="gpt-6.3-astra"
-        )
+        agent = await AgentRepository(db).create(display_name="Codex", engine_kind="codex")
         selection = f"agent:{agent.id}:gpt-6"
         svc = ConfigService(db)
         await svc.set_setting("text_generation_model", selection)
@@ -75,38 +73,30 @@ async def test_saved_oauth_model_remains_available_without_changing_auto_priorit
         choices = config["options"]["auxiliary_text_models"]
         assert [(t.value, t.model) for t in choices] == [
             (f"agent:{agent.id}", "gpt-6-luna"),
-            (f"agent:{agent.id}:gpt-6.3-astra", "gpt-6.3-astra"),
             (selection, "gpt-6"),
         ]
         targets = await aux.auxiliary_targets(db, [], {}, None, selection)
         assert targets[0].value == selection
 
 
-@pytest.mark.parametrize(("model", "models"), [("gpt-6.3-astra", None), ("gpt-6", ["gpt-6", "gpt-6-luna"])])
-async def test_direct_codex_tries_luna_then_configured_model(db_factory, model, models):
+@pytest.mark.parametrize("models", [None, ["gpt-6", "gpt-6-luna"]])
+async def test_pinned_codex_model_is_metered_and_never_retried_as_luna(db_factory, models):
     async with db_factory() as db:
-        agent = await AgentRepository(db).create(
-            display_name="Codex", engine_kind="codex", provider_id=None, models=models, model=model
-        )
+        agent = await AgentRepository(db).create(display_name="Codex", engine_kind="codex", models=models)
+        await ConfigService(db).set_setting("text_generation_model", f"agent:{agent.id}:gpt-6")
         await db.commit()
-    driver = FakeEngineDriver(engine_kind="codex", default_reply="summary", fail_next_send=RuntimeError("unavailable"))
+    driver = FakeEngineDriver(engine_kind="codex", default_reply="summary")
     service = aux.AuxiliaryTextService(session_factory=db_factory, drivers=DriverRegistry({"codex": driver}))
     assert await service.generate("demo", "summarize", CallPurpose.PROJECT_OVERVIEW) == "summary"
-    first, fallback = driver.opened_specs
-    assert first.model == "gpt-6-luna"
-    assert first.reasoning_effort == "low"
-    assert fallback.model == model
     async with db_factory() as db:
-        row = await db.scalar(select(ApiCall).where(ApiCall.model == model))
+        row = await db.scalar(select(ApiCall).where(ApiCall.model == "gpt-6"))
         assert row.purpose == "project_overview"
         assert row.session_id is None
 
-    async with db_factory() as db:
-        await ConfigService(db).set_setting("text_generation_model", f"agent:{agent.id}:gpt-6-luna")
-        await db.commit()
     driver.fail_next_send = RuntimeError("unavailable")
     with pytest.raises(ConflictError, match="auxiliary_text_unavailable"):
         await service.generate("demo", "summarize", CallPurpose.PROJECT_OVERVIEW)
+    assert [spec.model for spec in driver.opened_specs] == ["gpt-6", "gpt-6"]
 
 
 async def test_http_metering_and_vision_fallback_to_isolated_agent(db_factory, tmp_path, monkeypatch):
@@ -159,7 +149,7 @@ async def test_http_metering_and_vision_fallback_to_isolated_agent(db_factory, t
 
 async def test_cancel_during_probe_close_still_records_usage(db_factory, monkeypatch):
     async with db_factory() as db:
-        await AgentRepository(db).create(display_name="Codex", engine_kind="codex", model="gpt-6")
+        await AgentRepository(db).create(display_name="Codex", engine_kind="codex")
         await db.commit()
     driver = FakeEngineDriver(engine_kind="codex", default_reply="title")
     service = aux.AuxiliaryTextService(session_factory=db_factory, drivers=DriverRegistry({"codex": driver}))
@@ -194,12 +184,10 @@ async def test_rejected_acp_probe_falls_back_without_relaxing_permissions(db_fac
     async with db_factory() as db:
         repo = AgentRepository(db)
         acp = await repo.create(
-            display_name="ACP", engine_kind="acp", source_kind="local_acp", model="large", models=["large", "mini-1"]
+            display_name="ACP", engine_kind="acp", source_kind="local_acp", models=["large", "mini-1"]
         )
         await repo.set_default(acp.id)
-        await repo.create(
-            display_name="Claude", engine_kind="claude_code", model="sonnet", models=["sonnet", "claude-haiku-5-5"]
-        )
+        await repo.create(display_name="Claude", engine_kind="claude_code", models=["sonnet", "claude-haiku-5-5"])
         await db.commit()
 
     async def reject_probe(handle):
@@ -211,6 +199,6 @@ async def test_rejected_acp_probe_falls_back_without_relaxing_permissions(db_fac
         session_factory=db_factory, drivers=DriverRegistry({"acp": blocked, "claude_code": claude})
     )
     assert await service.generate("demo", "title", CallPurpose.ASSISTANT_SESSION) == "fallback"
-    assert [probe.model for probe in blocked.opened_specs] == ["mini-1", "large"]
+    assert [probe.model for probe in blocked.opened_specs] == ["mini-1"]
     assert all(probe.permission_mode == "approval-required" for probe in blocked.opened_specs)
     assert claude.opened_specs[0].model == "claude-haiku-5-5"

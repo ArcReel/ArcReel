@@ -25,7 +25,9 @@ ArcReel 1.0.0 将所有 HTTP API 渠道收口为单一的**统一供应商**体�
 - **官方订阅 OAuth 登录**：直接复用 Claude Code、Codex 或 Antigravity 的官方订阅账号，自带状态目录隔离与账号额度窗口。
 - **自定义本地 ACP**：接入本地命令行 ACP 智能体。
 
-通过 `/api/v1/agent/agents` 创建 Agent 时，`source_kind` 可选 `provider`、`oauth` 或 `local_acp`。`model` 指定默认模型，`models` 指定候选模型 ID 列表。供应商 Agent 还需指定 `provider_id`，`models` 为空值时使用所有兼容的已启用文本模型。会话通过 `agent_id` 选择 Agent。
+通过 `POST /api/v1/agent/agents` 创建 Agent 时，`source_kind` 可选 `provider`、`oauth` 或 `local_acp`。`models` 指定候选模型 ID 列表。供应商 Agent 还需指定 `provider_id`，`models` 为空值时使用所有兼容的已启用文本模型。OAuth Agent 会将自定义模型追加到内置列表，本地 ACP 只列出自定义模型。
+
+通过 `PUT /api/v1/agent/session-defaults` 设置新会话的默认 Agent（`agent_id`）、模型（`model`）和推理强度（`reasoning_effort`）。创建或编辑 Agent 时提交 `model` 或 `reasoning_effort` 会返回 422。
 
 完整 Harness 选型、OAuth 登录与 MCP/记忆配置见[Harness、MCP 与记忆](./agent-engines.md)。
 

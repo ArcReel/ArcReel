@@ -99,13 +99,14 @@ async def test_atomic_config_switch_preserves_state_on_failure(tmp_path: Path) -
                 source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
-                model="claude-sonnet-4-6",
             )
             await AgentRepository(db).set_default(conn.id)
             await db.commit()
             conn_id = conn.id
 
-        res = await service.send_or_create("demo", "hello", agent_id_provided=True, agent_id=conn_id)
+        res = await service.send_or_create(
+            "demo", "hello", agent_id_provided=True, agent_id=conn_id, model_provided=True, model="claude-sonnet-4-6"
+        )
         session_id = res["session_id"]
         await _wait_idle(service, session_id)
 
