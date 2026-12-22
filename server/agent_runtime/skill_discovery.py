@@ -6,7 +6,7 @@ import re
 import time
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -23,16 +23,62 @@ type Key = tuple[int | None, str]
 _commands: dict[Key, list[Row]] = {}
 
 
+# Interactive TUI actions and settings controlled by ArcReel.
+UNSAFE_ENGINE_COMMANDS = frozenset(
+    [
+        "clear",
+        "reset",
+        "new",
+        "fork",
+        "resume",
+        "login",
+        "logout",
+        "exit",
+        "quit",
+        "q",
+        "vim",
+        "terminal-setup",
+        "ide",
+        "config",
+        "settings",
+        "model",
+        "permissions",
+        "theme",
+        "help",
+        "bug",
+        "feedback",
+        "doctor",
+        "mcp",
+        "reload-skills",
+        "reload-plugins",
+        "install-github-app",
+        "pr-comments",
+        "release-notes",
+        "upgrade",
+        "statusline",
+        "hooks",
+        "agents",
+        "plugin",
+        "plugins",
+        "skills",
+        "arcreel-set-permission",
+        "arcreel-verify-mcp",
+    ]
+)
+
+
 def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _engine_row(name: str, data: Row) -> Row:
+def _engine_row(name: str, data: Row, *, kind: Literal["skill", "command"] = "skill") -> Row:
     interface = data.get("interface") or data.get("metadata")
     fields = interface if isinstance(interface, dict) else {}
     return {
         "name": name,
         "scope": "engine",
+        "kind": kind,
+        "user_invocable": True,
         "path": "",
         "description": _text(data.get("description")),
         "title": _text(fields.get("displayName") or fields.get("title") or data.get("title")),
@@ -45,16 +91,30 @@ def _engine_row(name: str, data: Row) -> Row:
     }
 
 
-def record_commands(spec: EngineSessionSpec, commands: Any, *, pi: bool = False) -> None:
+def record_commands(spec: EngineSessionSpec, commands: Any, *, engine: Literal["pi", "acp", "claude_code"]) -> None:
     if spec.role == "probe" or not isinstance(commands, list):
         return
     agent_id = spec.agent_id or (spec.connection.id if spec.connection else None)
     rows = []
     for item in commands:
-        if not isinstance(item, dict) or (pi and item.get("source") != "skill"):
+        if isinstance(item, str):
+            item = {"name": item}
+        if not isinstance(item, dict):
             continue
         name = _text(item.get("name")).lstrip("/")
-        rows.append(_engine_row(name.removeprefix("skill:") if pi else name, item))
+        if engine == "pi" and item.get("source") == "skill":
+            rows.append(_engine_row(name.removeprefix("skill:"), item))
+            continue
+        if name.lower() in UNSAFE_ENGINE_COMMANDS:
+            continue
+        row = _engine_row(name, item, kind="command")
+        inputs = item.get("input")
+        hint = _text(item.get("argumentHint") or item.get("argument_hint"))
+        if not hint and isinstance(inputs, dict):
+            hint = _text(inputs.get("hint"))
+        if hint:
+            row["argument_hint"] = hint
+        rows.append(row)
     _commands[agent_id, str(spec.project_cwd)] = rows
     if len(_commands) > 128:
         _commands.pop(next(iter(_commands)))
@@ -190,7 +250,7 @@ async def _native(
                 ], set()
         except EngineError, OSError, ValueError, TimeoutError:
             pass
-        paths = [(state or home / ".codex") / "skills", shared]
+        paths = [project / ".agents/skills", (state or home / ".codex") / "skills", shared]
     elif kind == "acp":
         paths = [home / ".gemini/config/skills", shared, project / ".agents/skills"]
         if agent.state_dir:
@@ -240,17 +300,35 @@ class SkillDiscovery:
             rows, hidden = (
                 await _native(agent, binding, project, self.pm.layout.root, cli_path, fresh) if agent else ([], set())
             )
-            merged = {
-                s["name"]: s
+            skills_by_name: dict[str, Row] = {
+                s["name"]: {**s, "kind": "skill"}
                 for s in managed
                 if s["effective"] and s["enabled"] and s["user_invocable"] and s["name"] not in hidden
             }
             hidden.update(s["name"] for s in managed if not s["enabled"] or not s["user_invocable"])
-            for row in [*(commands or []), *rows]:
+            commands_by_name: dict[str, Row] = {}
+            if agent and agent.engine_kind in {"codex", "claude_code", "pi"}:
+                compact = _engine_row("compact", {"description": "Compact the conversation history."}, kind="command")
+                if agent.engine_kind != "codex":
+                    compact["argument_hint"] = "[instructions]"
+                commands_by_name["compact"] = compact
+
+            candidates: list[Row] = [*rows, *(commands or [])]
+            for row in sorted(candidates, key=lambda item: item["kind"] == "command"):
                 name = row["name"]
-                if name not in hidden and re.fullmatch(r"[\w.:-]+(?:/[\w.:-]+)*", name):
-                    merged.setdefault(name, row)
-            result = list(merged.values())
+                if not re.fullmatch(r"[\w.:-]+(?:/[\w.:-]+)*", name):
+                    continue
+                if row["kind"] == "skill":
+                    if name not in hidden:
+                        skills_by_name.setdefault(name, row.copy())
+                # Claude echoes skills as commands. The bare /compact trigger belongs to the engine.
+                elif name == "compact" or (name not in skills_by_name and name not in hidden):
+                    commands_by_name.setdefault(name, row)
+
+            for name, skill in skills_by_name.items():
+                if name == "compact" or name in commands_by_name:
+                    skill["trigger"] = f"/skill:{name}"
+            result = [*commands_by_name.values(), *skills_by_name.values()]
             self._cache[key] = (time.monotonic() + 25, revision, commands, result)
             if len(self._cache) > 128:
                 self._cache.pop(next(iter(self._cache)))

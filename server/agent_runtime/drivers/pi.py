@@ -59,11 +59,13 @@ from server.agent_runtime.drivers.base import (
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
 from server.agent_runtime.skill_discovery import record_commands
+from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command
 
 logger = logging.getLogger(__name__)
 
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _RPC_TIMEOUT_S = 30.0
+_COMPACT_TIMEOUT_S = 600.0
 _STARTUP_VERIFY_TIMEOUT_S = 15.0
 _APPROVAL_PREFIX = "__ARCREEL_APPROVAL__:"
 _QUESTION_PREFIX = "__ARCREEL_QUESTION__:"
@@ -396,6 +398,9 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._current_model: str | None = spec.model.strip() if spec.model and spec.model.strip() else None
         self._active_reasoning_effort: ReasoningEffort | None = spec.reasoning_effort
         self._is_streaming = False
+        self._compact_task: asyncio.Task[None] | None = None
+        self._compact_interrupted = False
+        self._last_compaction_summary: str | None = None
         self._current_stream_msg_id: str | None = None
         self._last_stop_reason: str | None = None
         self._last_error_message: str | None = None
@@ -655,6 +660,10 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         *,
         deadline_seconds: float = _RPC_TIMEOUT_S,
     ) -> dict[str, Any]:
+        req_id = await self._start_rpc(command)
+        return await self._wait_rpc(req_id, command["type"], deadline_seconds)
+
+    async def _start_rpc(self, command: dict[str, Any]) -> str:
         self._rpc_counter += 1
         req_id = f"pi-req-{self._rpc_counter}-{uuid.uuid4().hex[:6]}"
         loop = asyncio.get_running_loop()
@@ -662,10 +671,16 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._pending_rpc[req_id] = fut
         try:
             await self._write_json_line({**command, "id": req_id})
-            async with asyncio.timeout(deadline_seconds):
-                resp = await fut
+        except BaseException:
+            self._pending_rpc.pop(req_id, None)
+            raise
+        return req_id
+
+    async def _wait_rpc(self, req_id: str, command_type: str, deadline_seconds: float) -> dict[str, Any]:
+        try:
+            resp = await asyncio.wait_for(self._pending_rpc[req_id], timeout=deadline_seconds)
             if resp.get("success") is False:
-                raise EngineConnectionError(str(resp.get("error") or f"Pi command {command.get('type')!r} failed"))
+                raise EngineConnectionError(str(resp.get("error") or f"Pi command {command_type!r} failed"))
             return resp
         finally:
             self._pending_rpc.pop(req_id, None)
@@ -695,7 +710,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 if ftype == "response":
                     req_id = frame.get("id")
                     if req_id == "skill-discovery" and isinstance(frame.get("data"), dict):
-                        record_commands(self._spec, frame["data"].get("commands"), pi=True)
+                        record_commands(self._spec, frame["data"].get("commands"), engine="pi")
                         continue
                     if isinstance(req_id, str):
                         fut = self._pending_rpc.get(req_id)
@@ -715,7 +730,16 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait(exc)
         finally:
             rc = await proc.wait()
-            if rc not in (0, None) and not self._closed:
+            if (compact_task := self._compact_task) is not None and not self._closed:
+                # Deliver the result and idle before EOF detaches the resident.
+                if self._compact_interrupted:
+                    self._fail_pending_rpc(EngineConnectionError("Pi compaction interrupted"))
+                else:
+                    self._fail_pending_rpc(
+                        EngineProcessError(f"Pi CLI exited with code {rc} during compaction", exit_code=rc)
+                    )
+                await asyncio.wait([compact_task], timeout=2.0)
+            elif rc not in (0, None) and not self._closed:
                 err = EngineProcessError(f"Pi CLI exited with code {rc}", exit_code=rc)
                 self._fail_pending_rpc(err)
                 self._event_queue.put_nowait(err)
@@ -811,6 +835,14 @@ class PiSessionHandle(SubprocessSessionHandleBase):
 
     def _handle_pi_event(self, frame: dict[str, Any]) -> None:
         etype = frame.get("type")
+
+        if etype == "compaction_end" and self._compact_task is not None:
+            if frame.get("aborted"):
+                self._compact_interrupted = True
+            result = frame.get("result") or frame
+            if isinstance(result, dict):
+                self._last_compaction_summary = result.get("summary")
+            return
 
         if etype == "agent_start":
             self._is_streaming = True
@@ -964,6 +996,21 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         message_uuid: str,
         priority: Literal["now"] | None = None,
     ) -> InputReceipt:
+        if priority == "now" and is_non_steerable_command(content):
+            raise EngineInputNotSentError("Pi /compact cannot steer into an active turn")
+        compact, instructions = parse_compact_command(content)
+        # SessionQueueOps owns pending turns. Pi cannot accept even a steer during compaction.
+        if self._compact_task is not None or (compact and self._is_streaming):
+            raise EngineInputNotSentError("Pi session is busy")
+        if compact:
+            compact_cmd = {"type": "compact"}
+            if instructions:
+                compact_cmd["customInstructions"] = instructions
+            self._last_compaction_summary = None
+            self._compact_interrupted = False
+            req_id = await self._start_rpc(compact_cmd)
+            self._compact_task = asyncio.create_task(self._run_compact_turn(message_uuid, content, req_id))
+            return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=False)
         text, images = _split_content_for_pi(content)
         cmd: dict[str, Any] = {"type": "prompt", "message": text}
         if images:
@@ -982,6 +1029,56 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 self._pending_queued_inputs.remove(pending)
             raise
         return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=queued)
+
+    async def _run_compact_turn(self, message_uuid: str, content: str | list[dict[str, Any]], req_id: str) -> None:
+        emit = self._event_queue.put_nowait
+        emit({"type": "command_lifecycle", "command_uuid": message_uuid, "state": "started"})
+        emit({"type": "user", "uuid": message_uuid, "content": content, "timestamp": utc_now_iso()})
+        emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        try:
+            response = await self._wait_rpc(req_id, "compact", _COMPACT_TIMEOUT_S)
+            data = response.get("data")
+            summary = data.get("summary") if isinstance(data, dict) else None
+            emit(
+                {
+                    "type": "user",
+                    "is_compact_summary": True,
+                    "content": str(summary or self._last_compaction_summary or "").strip(),
+                    "timestamp": utc_now_iso(),
+                }
+            )
+            emit(
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "is_error": False,
+                    "session_id": self._engine_thread_id,
+                    "stop_reason": "stop",
+                }
+            )
+        except (EngineError, OSError, TimeoutError, RuntimeError) as exc:
+            if self._compact_interrupted:
+                emit(
+                    {
+                        "type": "result",
+                        "subtype": "interrupted",
+                        "is_error": False,
+                        "session_id": self._engine_thread_id,
+                        "stop_reason": "aborted",
+                    }
+                )
+                return
+            timed_out = isinstance(exc, TimeoutError)
+            stop_process = timed_out and self._process is not None and self._process.returncode is None
+            if stop_process:
+                await self._abort_compact()
+            message = "Pi compact timed out" if timed_out else str(exc) or "Pi compact failed"
+            emit({"type": "result", "subtype": "error", "is_error": True, "result": message})
+            if stop_process:
+                await shutdown_subprocess(self._process, terminate_grace=2.0)
+        finally:
+            self._compact_task = None
+            emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
     def _settle_dequeued_input(self, message: Mapping[str, Any]) -> None:
         """Pi 取出排队输入开始执行时发出 user 消息的 message_start：据此通知管理器结算对应的排队消息。"""
@@ -1004,13 +1101,31 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         message_uuid, _text = self._pending_queued_inputs.pop(index)
         self._event_queue.put_nowait({"type": "command_lifecycle", "command_uuid": message_uuid, "state": "started"})
 
+    async def _abort_compact(self) -> None:
+        with contextlib.suppress(EngineError, OSError, TimeoutError, RuntimeError):
+            await self._rpc_command({"type": "abort"}, deadline_seconds=1.0)
+
     async def interrupt(self) -> None:
+        compact_task = self._compact_task
+        if compact_task is not None:
+            self._compact_interrupted = True
         pending_ui = list(self._ui_tasks.values())
         for task in pending_ui:
             task.cancel()
         if pending_ui:
             await asyncio.gather(*pending_ui, return_exceptions=True)
-        await self._rpc_command({"type": "abort"}, deadline_seconds=10.0)
+        if compact_task is None:
+            await self._rpc_command({"type": "abort"}, deadline_seconds=10.0)
+            return
+
+        # Share one grace period between writing abort and waiting for the compact RPC.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(1.0):
+                await self._abort_compact()
+                await asyncio.wait([compact_task])
+        if not compact_task.done():
+            await shutdown_subprocess(self._process, terminate_grace=2.0)
+            await asyncio.wait([compact_task], timeout=2.0)
 
     async def set_model(self, model: str | None) -> None:
         cleaned = (model or "").strip()
@@ -1079,10 +1194,10 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         async def _do_close() -> None:
             try:
                 try:
-                    if interrupt_first and self._is_streaming:
+                    if interrupt_first and (self._is_streaming or self._compact_task is not None):
                         await self._interrupt_best_effort(timeout_seconds=3.0)
                 finally:
-                    await cancel_and_drain_tasks(list(self._ui_tasks.values()))
+                    await cancel_and_drain_tasks([self._compact_task, *self._ui_tasks.values()])
                     self._ui_tasks.clear()
 
                     await shutdown_subprocess(self._process, terminate_grace=2.0)

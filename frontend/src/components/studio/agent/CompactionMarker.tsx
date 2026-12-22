@@ -8,6 +8,17 @@ import { TextBlock } from "./TextBlock";
 
 export function CompactionMarker({ summary }: Readonly<{ summary?: string }>) {
   const { t } = useTranslation("dashboard");
+  const text = summary?.trim();
+  if (!text) {
+    return (
+      <Marker variant="separator">
+        <MarkerContent>
+          <span className="px-2 py-0.5 text-xs text-muted-foreground">{t("chat_compacted_label")}</span>
+        </MarkerContent>
+      </Marker>
+    );
+  }
+
   return (
     <Collapsible render={<div className="flex min-w-0 flex-col gap-2" />}>
       <Marker variant="separator">
@@ -24,7 +35,7 @@ export function CompactionMarker({ summary }: Readonly<{ summary?: string }>) {
       </Marker>
       <CollapsibleContent>
         <div className="max-w-[40em] rounded-lg bg-muted px-3 py-2 text-subtle-foreground">
-          <TextBlock text={summary} />
+          <TextBlock text={text} />
         </div>
       </CollapsibleContent>
     </Collapsible>

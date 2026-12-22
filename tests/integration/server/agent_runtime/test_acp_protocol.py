@@ -20,6 +20,7 @@ from server.agent_runtime.driver import (
     ApprovalResolution,
     CapabilityUnsupportedError,
     EngineConnectionError,
+    EngineInputNotSentError,
     EngineSessionSpec,
 )
 from server.agent_runtime.drivers.acp import AcpEngineDriver
@@ -1066,3 +1067,58 @@ async def test_interrupt_during_deferred_digest_cancels_unsent_prompt(tmp_path: 
     [prompt] = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
     assert "retry" in json.dumps(prompt)
     assert "startup context" in json.dumps(prompt)
+
+
+async def test_acp_native_compact_only_runs_as_a_prompt(tmp_path: Path) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, stub, state_file=state_file, stub_mode="full")
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        with pytest.raises(EngineInputNotSentError):
+            await handle.send_message("/compact", message_uuid="bad", priority="now")
+        await handle.send_message("/compact", message_uuid="good")
+        await _collect_until_idle(handle)
+    finally:
+        await handle.close()
+    methods = json.loads(state_file.read_text())["methods"]
+    assert [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"] == [
+        [{"type": "text", "text": "/compact"}]
+    ]
+
+
+async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
+
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, stub, state_file=state)
+    driver = AcpEngineDriver()
+    open_session = driver.open_session
+
+    async def open_stub(_spec):
+        return await open_session(spec)
+
+    monkeypatch.setattr(driver, "open_session", open_stub)
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    try:
+        prompt = "/skill:compact 精简第一集\n@episode/1"
+        sid = await service.session_manager.send_new_session("demo", prompt)
+        await _wait_idle(service, sid)
+        entries = await service.event_log_store.list_after(sid)
+        assert [e["content"] for e in entries if e["type"] == "user"] == [[{"type": "text", "text": prompt}]]
+        methods = json.loads(state.read_text())["methods"]
+        [blocks] = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
+        assert blocks == [
+            {
+                "type": "text",
+                "text": (
+                    '精简第一集\n@episode/1\n\n[The user invoked the "compact" skill. '
+                    'Invoke the Skill tool for "compact" and follow its instructions.]'
+                ),
+            }
+        ]
+    finally:
+        await service.shutdown()
+        await engine.dispose()

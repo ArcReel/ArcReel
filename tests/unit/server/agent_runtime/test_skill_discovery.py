@@ -8,10 +8,12 @@ import pytest
 from lib.agent.skill_manager import SkillManager
 from lib.db.models.agent import Agent
 from lib.project.project_manager import ProjectManager
-from server.agent_runtime.driver import EngineSessionSpec
+from server.agent_runtime.driver import EngineInputNotSentError, EngineSessionSpec
 from server.agent_runtime.drivers import codex
 from server.agent_runtime.drivers.acp import AcpSessionHandle
-from server.agent_runtime.skill_discovery import SkillDiscovery, record_commands
+from server.agent_runtime.drivers.claude_code import ClaudeCodeSessionHandle
+from server.agent_runtime.drivers.pi import PiSessionHandle
+from server.agent_runtime.skill_discovery import SkillDiscovery
 from tests.unit.server.agent_runtime.cli_process_support import CliProcess
 
 
@@ -28,6 +30,18 @@ def workspace(tmp_path, monkeypatch):
     pm = ProjectManager(tmp_path / "data")
     project = pm.create_project("demo")
     return SkillDiscovery(pm), project
+
+
+async def test_project_compact_skill_has_distinct_trigger_even_before_session(workspace):
+    discovery, project = workspace
+    path = project / ".agents/skills/compact/SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nname: compact\ndescription: Shorten a script\nmetadata:\n  title: 精简脚本\n---\n")
+    for agent in (None, Agent(id=8, engine_kind="pi")):
+        rows = [r for r in await discovery.snapshot("demo", agent) if r["name"] == "compact"]
+        assert [r["kind"] for r in rows] == (["command", "skill"] if agent else ["skill"])
+        assert rows[-1]["trigger"] == "/skill:compact"
+        assert rows[-1]["title"] == "精简脚本"
 
 
 async def test_claude_plugins_settings_and_fresh(workspace, tmp_path):
@@ -48,7 +62,7 @@ async def test_claude_plugins_settings_and_fresh(workspace, tmp_path):
     )
     (project / ".claude/settings.local.json").write_text(json.dumps({"skillOverrides": {"flag-yes": "off"}}))
     rows = await discovery.snapshot("demo", agent)
-    assert {r["name"] for r in rows if r["scope"] == "engine"} == {"flag-true", "tool:inspect"}
+    assert {r["name"] for r in rows if r["scope"] == "engine"} == {"flag-true", "tool:inspect", "compact"}
     write_skill(config / "skills", "new")
     assert await discovery.snapshot("demo", agent) == rows
     assert "new" in {s["name"] for s in await discovery.snapshot("demo", agent, fresh=True)}
@@ -74,11 +88,27 @@ async def test_acp_before_turn_and_pi_commands_are_isolated(workspace, tmp_path)
     assert {r["name"] for r in rows if r["scope"] == "engine"} == {"early", "state", "shared"}
     pi = Agent(id=2, engine_kind="pi")
     spec.connection = pi
-    record_commands(
-        spec, [{"source": "skill", "name": "skill:learn"}, {"source": "extension", "name": "ignore"}], pi=True
-    )
+    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    proc = CliProcess(())
+    handle._process = proc
+    commands = [
+        {"source": "skill", "name": "skill:learn"},
+        {"source": "extension", "name": "outline"},
+        {"source": "extension", "name": "arcreel-set-permission"},
+        {"source": "extension", "name": "arcreel-verify-mcp"},
+    ]
+    proc.emit(type="response", id="skill-discovery", data={"commands": commands})
+    proc.exit(0)
+    await handle._read_stdout()
     rows = await discovery.snapshot("demo", pi)
-    assert {r["name"] for r in rows if r["scope"] == "engine"} == {"learn", "pi-project", "shared"}
+    assert {r["name"] for r in rows if r["scope"] == "engine"} == {
+        "learn",
+        "pi-project",
+        "shared",
+        "outline",
+        "compact",
+    }
+    assert {r["name"] for r in rows if r["kind"] == "command"} == {"outline", "compact"}
 
 
 async def test_codex_rpc_dedup_and_disabled_invalidation(workspace, tmp_path, monkeypatch):
@@ -117,7 +147,10 @@ async def test_codex_rpc_dedup_and_disabled_invalidation(workspace, tmp_path, mo
     monkeypatch.setattr(codex, "_require_codex_cli_path", lambda *a, **kw: sys.executable)
     rows = await discovery.snapshot("demo", agent, fresh=True)
     assert [r["scope"] for r in rows if r["name"] == "skill-creator"] == ["builtin"]
-    assert [r["title"] for r in rows if r["scope"] == "engine"] == ["Extra"]
+    assert [r["title"] for r in rows if r["scope"] == "engine" and r["kind"] == "skill"] == ["Extra"]
+    (compact,) = [r for r in rows if r["kind"] == "command"]
+    assert compact["name"] == "compact"
+    assert "argument_hint" not in compact
     assert [f["method"] for f in frames] == ["initialize", "initialized", "skills/list"]
     assert frames[-1]["params"] == {"cwds": [str(project)], "forceReload": True}
     manager = SkillManager(discovery.pm, "demo")
@@ -137,3 +170,46 @@ async def test_codex_timeout_fallback(workspace, tmp_path, monkeypatch):
     monkeypatch.setattr(codex, "_require_codex_cli_path", lambda *a, **kw: sys.executable)
     monkeypatch.setattr(codex, "list_codex_skills", timeout)
     assert "system" in {s["name"] for s in await discovery.snapshot("demo", agent)}
+
+
+@pytest.mark.parametrize("field", ["slash_commands", "commands"])
+async def test_claude_init_filters_tui_and_preserves_skills(workspace, tmp_path, field):
+    discovery, project = workspace
+    agent = Agent(id=5, engine_kind="claude_code", state_dir=str(tmp_path / "state"))
+    write_skill(project / ".claude/skills", "inspect")
+    spec = EngineSessionSpec("s", "demo", project, tmp_path, "default", connection=agent)
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path=None, limits_cache={}, cli_manager=object())
+    proc = CliProcess(())
+    handle._process = proc
+    await discovery.snapshot("demo", agent)
+    with pytest.raises(EngineInputNotSentError):
+        await handle.send_message("/compact keep notes", message_uuid="bad", priority="now")
+    await handle.send_message("/compact", message_uuid="good")
+    assert [f["message"]["content"] for f in proc.written] == ["/compact"]
+    commands = ["skill-creator", "inspect", "compact", "/model", "QUIT", "mcp", "reload-plugins", {"name": "review"}]
+    proc.emit(type="system", subtype="init", **{field: commands})
+    proc.exit(0)
+    await handle._read_stdout()
+    rows = await discovery.snapshot("demo", agent)
+    assert {r["name"] for r in rows if r["kind"] == "command"} == {"compact", "review"}
+    assert [(r["scope"], r["kind"]) for r in rows if r["name"] == "skill-creator"] == [("builtin", "skill")]
+    assert [r["kind"] for r in rows if r["name"] == "inspect"] == ["skill"]
+    assert next(r for r in rows if r["name"] == "compact")["argument_hint"]
+
+
+async def test_acp_only_offers_reported_safe_commands(workspace, tmp_path):
+    discovery, project = workspace
+    agent = Agent(id=7, engine_kind="acp")
+    spec = EngineSessionSpec("s", "demo", project, tmp_path, "default", connection=agent)
+    handle = AcpSessionHandle(spec=spec)
+    assert not any(r["kind"] == "command" for r in await discovery.snapshot("demo", agent))
+    handle._handle_session_update(
+        {
+            "update": {
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": [{"name": "new"}, {"name": "/compact", "input": {"hint": "[focus]"}}],
+            }
+        }
+    )
+    (compact,) = [r for r in await discovery.snapshot("demo", agent) if r["kind"] == "command"]
+    assert (compact["name"], compact["argument_hint"]) == ("compact", "[focus]")

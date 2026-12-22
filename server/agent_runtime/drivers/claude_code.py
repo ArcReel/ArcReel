@@ -39,6 +39,7 @@ from server.agent_runtime.driver import (
     EngineCLINotFoundError,
     EngineConnectionError,
     EngineError,
+    EngineInputNotSentError,
     EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
@@ -56,6 +57,8 @@ from server.agent_runtime.drivers.base import (
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.process_env import build_claude_cli_env
+from server.agent_runtime.skill_discovery import record_commands
+from server.agent_runtime.slash_commands import is_non_steerable_command, translate_skill_command
 
 logger = logging.getLogger(__name__)
 
@@ -675,6 +678,10 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                     self._engine_thread_id = sid.strip()
 
                 frame_type = frame.get("type")
+                if frame_type == "system" and frame.get("subtype") == "init":
+                    record_commands(
+                        self._spec, frame.get("slash_commands") or frame.get("commands", []), engine="claude_code"
+                    )
                 if frame_type == "control_response":
                     self._handle_control_response(frame)
                     continue
@@ -819,9 +826,14 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         message_uuid: str,
         priority: Literal["now"] | None = None,
     ) -> InputReceipt:
+        if priority == "now" and is_non_steerable_command(content):
+            raise EngineInputNotSentError("Claude Code /compact cannot steer into an active turn")
         frame: dict[str, Any] = {
             "type": "user",
-            "message": {"role": "user", "content": content},
+            "message": {
+                "role": "user",
+                "content": translate_skill_command(content, engine_kind="claude_code"),
+            },
             "parent_tool_use_id": None,
             "uuid": message_uuid,
             "session_id": self._engine_thread_id or "default",

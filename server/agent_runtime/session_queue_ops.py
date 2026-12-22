@@ -12,6 +12,7 @@ from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtoc
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.session import SessionInput
 from lib.i18n import DEFAULT_LOCALE
+from lib.infra.api_errors import ConflictError
 from lib.infra.async_thread import settle_transaction
 from server.agent_runtime.driver import (
     ApprovalResolution,
@@ -32,6 +33,7 @@ from server.agent_runtime.session_models import (
     content_text,
     extract_title_from_content,
 )
+from server.agent_runtime.slash_commands import is_non_steerable_command
 
 if TYPE_CHECKING:
     from server.agent_runtime.session_manager import SessionManager
@@ -376,6 +378,10 @@ class SessionQueueOps:
             raise QueuedMessageNotFoundError(mid)
         managed = await self._host._lifecycle.ensure_resident(sid, meta=meta, locale=locale)
         async with managed.send_lock:
+            if managed.status == "running" and is_non_steerable_command(
+                row.entry["content"], engine_kind=managed.engine_kind
+            ):
+                raise ConflictError("compact_must_wait")
             if (
                 managed.attention()
                 or managed.interrupt_requested

@@ -325,3 +325,24 @@ async def test_default_permission_tracks_identity_across_cold_resume(cli_runtime
     assert "bypassPermissions" not in resumed
     assert (await manager.meta_store.get(sid)).permission_mode == "auto"
     assert manager.sessions[sid].permissions.fallback_reason == "root_prohibits_full_access"
+
+
+async def test_claude_skill_wire_and_history(cli_runtime):
+    manager, processes = cli_runtime
+    prompt = "/skill:compact 精简第一集\n@episode/1"
+    sid = await manager.send_new_session("demo", prompt)
+    proc = processes[0]
+    frame = proc.written[-1]
+    async with manager.stream_messages(sid) as stream, asyncio.timeout(3):
+        proc.emit(type="system", subtype="session_state_changed", state="running")
+        proc.emit(type="user", uuid=frame["uuid"], message=frame["message"])
+        proc.emit(type="system", subtype="session_state_changed", state="idle")
+        async for event in stream:
+            if isinstance(event, LiveMessage) and event.message.get("status") == "completed":
+                break
+    entries = await manager.event_log_store.list_after(sid)
+    assert [e["content"] for e in entries if e["type"] == "user"] == [[{"type": "text", "text": prompt}]]
+    assert frame["message"]["content"] == (
+        '精简第一集\n@episode/1\n\n[The user invoked the "compact" skill. '
+        'Invoke the Skill tool for "compact" and follow its instructions.]'
+    )

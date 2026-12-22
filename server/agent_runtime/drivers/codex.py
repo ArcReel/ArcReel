@@ -58,6 +58,7 @@ from server.agent_runtime.drivers.base import (
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.process_env import build_agent_cli_env
+from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command, translate_skill_command
 
 logger = logging.getLogger(__name__)
 
@@ -1076,6 +1077,19 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         item_type = str(item.get("type") or "")
         item_id = str(item.get("id") or f"item-{uuid.uuid4().hex[:8]}")
 
+        if item_type == "contextCompaction":
+            summary = str(item.get("summary") or item.get("text") or "").strip()
+            self._event_queue.put_nowait(
+                {
+                    "type": "user",
+                    "is_compact_summary": True,
+                    "content": summary,
+                    "uuid": f"compact-{item_id}",
+                    "timestamp": utc_now_iso(),
+                }
+            )
+            return
+
         if item_type == "agentMessage":
             text = str(item.get("text") or "")
             if not text:
@@ -1325,9 +1339,12 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         message_uuid: str,
         priority: Literal["now"] | None = None,
     ) -> InputReceipt:
+        if priority == "now" and is_non_steerable_command(content, engine_kind="codex"):
+            raise EngineInputNotSentError("Codex /compact cannot steer into an active turn")
         if not self._engine_thread_id:
             raise EngineInputNotSentError("Codex thread is not initialized")
-        inputs = _content_to_codex_inputs(content)
+        wire_content = translate_skill_command(content, engine_kind="codex")
+        inputs = _content_to_codex_inputs(wire_content)
         if priority == "now":
             active_turn = self._active_turn_id
             if active_turn is None:
@@ -1342,6 +1359,21 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             )
             return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True)
 
+        compact, _ = parse_compact_command(content, engine_kind="codex")
+        if compact:
+            resp = await self._rpc_call("thread/compact/start", {"threadId": self._engine_thread_id})
+        else:
+            resp = await self._start_prompt(inputs)
+        turn = resp.get("turn")
+        if isinstance(turn, Mapping) and isinstance(turn.get("id"), str) and turn["id"] not in self._finished_turn_ids:
+            self._active_turn_id = turn["id"]
+        self._event_queue.put_nowait({"type": "command_lifecycle", "command_uuid": message_uuid, "state": "started"})
+        self._event_queue.put_nowait(
+            {"type": "user", "uuid": message_uuid, "content": content, "timestamp": utc_now_iso()}
+        )
+        return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=False)
+
+    async def _start_prompt(self, inputs: list[dict[str, Any]]) -> dict[str, Any]:
         turn_params: dict[str, Any] = {
             "threadId": self._engine_thread_id,
             "input": inputs,
@@ -1364,19 +1396,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             del turn_params["effort"]
             resp = await self._rpc_call("turn/start", turn_params)
             self._current_effort = None
-        turn = resp.get("turn")
-        if isinstance(turn, Mapping) and isinstance(turn.get("id"), str) and turn["id"] not in self._finished_turn_ids:
-            self._active_turn_id = turn["id"]
-        self._event_queue.put_nowait({"type": "command_lifecycle", "command_uuid": message_uuid, "state": "started"})
-        self._event_queue.put_nowait(
-            {
-                "type": "user",
-                "uuid": message_uuid,
-                "content": content,
-                "timestamp": utc_now_iso(),
-            }
-        )
-        return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=False)
+        return resp
 
     async def interrupt(self) -> None:
         if not self._engine_thread_id or not self._active_turn_id:
