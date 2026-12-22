@@ -56,10 +56,10 @@ _CHAIN = rf"{_IDENTIFIER}(?:\.{_IDENTIFIER})*"
 _EMPTY_LITERAL = r"""(?:""|''|None|null|undefined)"""
 _KEY = rf"""[ \t]*(?:"[^"\\\r\n]+"|'[^'\\\r\n]+'|{_IDENTIFIER})[ \t]*"""
 _EMPTY = rf"(?:,[ \t]*{_EMPTY_LITERAL}[ \t]*)?"
-_SAFE_ARG = rf"""(?:{_CHAIN}|""|''|f"[^"\\\r\n]*\{{[^"\r\n]+\}}[^"\\\r\n]*"|f'[^'\\\r\n]*\{{[^'\r\n]+\}}[^'\\\r\n]*')"""
-_SAFE_CALL = rf"{_CHAIN}\([ \t]*(?:{_SAFE_ARG}[ \t]*(?:,[ \t]*{_SAFE_ARG}[ \t]*)*)?\)"
+_SAFE_ARG = rf"""(?:{_CHAIN}|""|'')"""
+_SAFE_CALL = rf"(?>{_CHAIN}\([ \t]*+(?:{_SAFE_ARG}[ \t]*+(?:,[ \t]*+{_SAFE_ARG}[ \t]*+)*+)?+\))"
 _FALLBACK = rf"(?:[ \t]+(?:or|\|\||\?\?)[ \t]+{_EMPTY_LITERAL})?"
-_LINE_END = rf"{_FALLBACK}[ \t]*(?:[}}\])]+[ \t]*)?(?:,[ \t]*|;[ \t]*)?(?:(?:\#|//)[^\r\n]*)?\r?$"
+_LINE_END = rf"{_FALLBACK}[ \t]*+(?:[}}\])]++[ \t]*+)?+(?:,[ \t]*+|;[ \t]*+)?+(?:(?:\#|//)[^\r\n]*+)?+\r?$"
 _ENV_REFERENCE = re.compile(
     rf"""(?:
         (?:os\.|process\.)?env(?:iron)?(?:\.{_IDENTIFIER}|\[{_KEY}\]|\.get\({_KEY}{_EMPTY}\))
