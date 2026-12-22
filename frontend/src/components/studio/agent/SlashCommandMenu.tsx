@@ -62,7 +62,7 @@ function scoreField(raw: string | undefined, query: string, base: number, fuzzy?
   const value = raw.toLowerCase();
   if (value === query) return base;
   if (value.startsWith(query)) return base + 2;
-  if (value.split(/[-_/\s]/).some(word => word.startsWith(query))) return base + 4;
+  if (value.split(/[-_/\s:]/).some(word => word.startsWith(query))) return base + 4;
   if (value.includes(query)) return base + 6;
   if (fuzzy === undefined) return Infinity;
   let cursor = 0;
@@ -74,14 +74,15 @@ function scoreField(raw: string | undefined, query: string, base: number, fuzzy?
 }
 
 function scoreProviderSkill(t: TFunction, skill: SkillInfo, query: string) {
+  const trigger = slashTriggerOf(skill).slice(1);
   return Math.min(
-    scoreField(skill.name, query, 0, 100),
-    scoreField(slashTriggerOf(skill).slice(1), query, 0),
+    scoreField(trigger, query, 0, 100),
+    trigger === skill.name ? Infinity : scoreField(skill.name, query, 3, 100),
     scoreField(skillLabel(t, skill), query, 1, 110),
     scoreField(skill.short_description, query, 20),
     scoreField(skillDescription(t, skill), query, 30),
     scoreField(skill.description, query, 30),
-    scoreField(scopeOf(skill), query, 40),
+    skill.kind === "command" ? Infinity : scoreField(scopeOf(skill), query, 40),
   );
 }
 
@@ -116,7 +117,10 @@ export function useSlashCommands(filter: string | null, { atStart, hasAttachment
       score: words.reduce((total, word) => total + scoreProviderSkill(t, skill, word), 0),
     }))
       .filter(({ score }) => Number.isFinite(score))
-      .sort((a, b) => a.score - b.score || skillLabel(t, a.skill).localeCompare(skillLabel(t, b.skill))
+      .sort((a, b) => a.score - b.score
+        || groupOf(a.skill) - groupOf(b.skill)
+        || rank(a.skill) - rank(b.skill)
+        || skillLabel(t, a.skill).localeCompare(skillLabel(t, b.skill))
         || a.skill.name.localeCompare(b.skill.name))
       .map(({ skill }) => skill);
   }, [filter, skills, t, atStart, hasAttachments, hasSession]);
@@ -219,7 +223,7 @@ export function SlashCommandMenu({
                               {skill.argument_hint === "[instructions]" ? t("slash_cmd_instructions") : skill.argument_hint}
                             </span>
                           )}
-                          {(searching || (skill.kind !== "command" && skill.scope !== "builtin")) && (
+                          {skill.kind !== "command" && (searching || skill.scope !== "builtin") && (
                             <span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-[10px] leading-4 text-muted-foreground">
                               {t(`skills_scope_${scopeOf(skill)}`)}
                             </span>
