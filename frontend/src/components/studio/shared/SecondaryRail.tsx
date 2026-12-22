@@ -27,9 +27,10 @@ interface SecondaryRailProps {
   groups: SecondaryRailGroup[];
   activeId: string | null;
   replace?: boolean;
+  className?: string;
 }
 
-export function SecondaryRail({ label, groups, activeId, replace }: SecondaryRailProps) {
+export function SecondaryRail({ label, groups, activeId, replace, className }: SecondaryRailProps) {
   const [chosenTab, setChosenTab] = useState<string | null>(null);
   const selectedGroup = groups.find(
     (group) => group.items.some((item) => item.id === activeId) || group.action?.id === activeId,
@@ -39,7 +40,7 @@ export function SecondaryRail({ label, groups, activeId, replace }: SecondaryRai
   return (
     <nav
       aria-label={label}
-      className="relative w-14 shrink-0 overflow-y-auto m-2 mr-0 rounded-xl bg-muted/50 @5xl/page:w-66"
+      className={cn("relative w-14 shrink-0 overflow-y-auto m-2 mr-0 rounded-xl bg-muted/50 @5xl/page:w-66", className)}
     >
       <div className="hidden px-3 py-4 @5xl/page:block">
         {groups.length > 1 ? (

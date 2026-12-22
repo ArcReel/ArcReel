@@ -18,8 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.db import get_async_session
 from lib.market.official_service import OfficialServiceGateway, get_official_service_gateway
+from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
-from server.routers.providers import custom_endpoints, market_submissions
+from server.routers.providers import _market_installations, custom_endpoints, market_submissions
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition
 from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http
@@ -116,6 +117,10 @@ async def test_submission_proxies_definition_icon_and_meta(client_factory: Clien
     assert response.json() == {
         "endpoint_id": endpoint_id,
         "endpoint_key": f"ce-{endpoint_id}",
+        "entry_type": "endpoint",
+        "title": "示例端点",
+        "scope": None,
+        "project_name": None,
         "endpoint_display_name": "示例端点",
         "type": "endpoint",
         "slug": "acme-video",
@@ -506,3 +511,101 @@ async def _list_without_outbound_after_merge(client: httpx2.AsyncClient) -> list
         remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=_status_body("merged"))
         await client.get("/market/submissions")
     return await _list_without_outbound(client)
+
+
+async def test_mixed_submissions_survive_endpoint_deletion(client_factory, session_factory):
+    from lib.db.models.custom_endpoint import CustomEndpoint
+    from lib.db.models.market_submission import MarketSubmission
+
+    async with client_factory() as client:
+        endpoint_id = await _create_endpoint(client)
+        with capture_http(assert_all_called=True) as remote:
+            remote.post(SUBMISSIONS_URL).respond(json=_status_body("merged"))
+            await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
+        async with session_factory() as session:
+            session.add(
+                MarketSubmission(
+                    entry_type="skill",
+                    title="Writer",
+                    scope="global",
+                    slug="writer",
+                    type="skill",
+                    token="second",
+                    status="merged",
+                    pr_url=PR_URL,
+                )
+            )
+            await session.commit()
+            assert {s["entry_type"] for s in await _list_without_outbound(client)} == {"skill", "endpoint"}
+            await session.delete(await session.get(CustomEndpoint, endpoint_id))
+            await session.commit()
+        skill, endpoint = await _list_without_outbound(client)
+        assert skill["title"] == "Writer"
+        assert endpoint["endpoint_key"] is None
+        assert endpoint["title"] == "示例端点"
+
+
+async def test_second_endpoint_updating_open_pr_rebinds_submission_row(client_factory, session_factory):
+    from lib.db.models.custom_endpoint import CustomEndpoint
+
+    async with client_factory() as client:
+        first_id = await _create_endpoint(client)
+        second_id = await _create_endpoint(client)
+        third_id = await _create_endpoint(client)
+        with capture_http(assert_all_called=True) as remote:
+            remote.post(SUBMISSIONS_URL).respond(201, json=_status_body("open"))
+            assert (
+                await client.post("/market/submissions", json={"endpoint_id": first_id, "slug": "acme-video"})
+            ).is_success
+            remote.post(SUBMISSIONS_URL).respond(200, json=_status_body("open"))
+            assert (
+                await client.post("/market/submissions", json={"endpoint_id": second_id, "slug": "acme-video"})
+            ).is_success
+            async with session_factory() as session:
+                await session.delete(await session.get(CustomEndpoint, second_id))
+                await session.commit()
+            remote.post(SUBMISSIONS_URL).respond(200, json=_status_body("open"))
+            assert (
+                await client.post("/market/submissions", json={"endpoint_id": third_id, "slug": "acme-video"})
+            ).is_success
+            remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(json=_status_body("open"))
+            [row] = (await client.get("/market/submissions")).json()["submissions"]
+        assert row["endpoint_id"] == third_id
+
+
+async def test_concurrent_skill_submissions_share_one_open_pr_across_scopes(
+    concurrent_client_factory, tmp_path, monkeypatch
+):
+    def prepare():
+        pm = ProjectManager(tmp_path)
+        project = pm.create_project("demo")
+        for root in (pm.layout.global_skills_dir, project / ".arcreel/skills"):
+            folder = root / "dialogue"
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text("---\nname: dialogue\ndescription: Coach\n---\nWrite.")
+        return pm
+
+    pm = await asyncio.to_thread(prepare)
+    monkeypatch.setattr(_market_installations, "get_project_manager", lambda: pm)
+    path = "/market/submissions/skills"
+    barrier = asyncio.Barrier(2)
+    status = {**_status_body(slug="dialogue"), "type": "skill"}
+
+    async def accepted(request):
+        await barrier.wait()
+        return httpx2.Response(201, json=status, request=request)
+
+    async with concurrent_client_factory() as client:
+        drafts = []
+        for project in (None, "demo"):
+            draft = {"name": "dialogue", "project": project, "description": "Coach", "author": "Alex"}
+            check = await client.post(path + "/check", json=draft)
+            drafts.append({**draft, "digest": check.json()["digest"]})
+        with capture_http(assert_all_called=True) as remote:
+            remote.post(SUBMISSIONS_URL).mock(side_effect=accepted)
+            remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(json=status)
+            async with asyncio.timeout(10):
+                responses = await asyncio.gather(*(client.post(path, json=draft) for draft in drafts))
+            assert all(response.is_success for response in responses)
+            [row] = (await client.get("/market/submissions")).json()["submissions"]
+            assert row["pr_url"] == PR_URL

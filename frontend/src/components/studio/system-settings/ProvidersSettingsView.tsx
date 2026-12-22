@@ -4,7 +4,6 @@ import type { SettingsSection } from "@/app-routes";
 import { ProviderSection } from "./ProviderSection";
 import { AssetLibrarySection } from "./asset-library/AssetLibrarySection";
 import { EndpointsSection } from "./endpoints/EndpointsSection";
-import { MarketSection } from "./market/MarketSection";
 import { MediaModelSection } from "./MediaModelSection";
 import { SubnavPage, type SubnavItem } from "./SettingsSubnav";
 
@@ -14,7 +13,6 @@ export function ProvidersSettingsView({ section }: { section: SettingsSection })
     { section: "providers", label: t("provider_plans"), tier: "bleed" },
     { section: "default-models", label: t("settings_default_models"), tier: "constrained" },
     { section: "endpoints", label: t("provider_endpoints"), tier: "bleed", advanced: true },
-    { section: "market", label: t("provider_market"), tier: "full", advanced: true },
     { section: "asset-library", label: t("settings_asset_library"), tier: "constrained", advanced: true },
   ];
   return (
@@ -32,8 +30,6 @@ function ProvidersSectionContent({ section }: { section: SettingsSection }) {
       return <AssetLibrarySection />;
     case "endpoints":
       return <EndpointsSection />;
-    case "market":
-      return <MarketSection />;
     default:
       return <ProviderSection />;
   }

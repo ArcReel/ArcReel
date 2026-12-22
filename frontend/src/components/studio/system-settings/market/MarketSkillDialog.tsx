@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle } from "lucide-react";
+import { SkillFileExplorer } from "../../shared/skills/SkillFileExplorer";
 import { useTranslation } from "react-i18next";
 import { API, ApiRequestError } from "@/api";
 import {
@@ -20,10 +20,11 @@ import { MarketInstallBadges } from "./MarketInstallBadges";
 type Preview = Awaited<ReturnType<typeof API.previewMarketSkill>>;
 
 export function MarketSkillDialog({
-  entry, project, destination, loaded, official, onRated, onClose, onInstalled,
+  entry, project, myRating, destination, loaded, official, onRated, onClose, onInstalled,
 }: {
   entry: MarketEntry;
   project?: string;
+  myRating?: number | null;
   destination: (disabled: boolean) => ReactNode;
   loaded: boolean;
   official: boolean;
@@ -86,28 +87,9 @@ export function MarketSkillDialog({
             {installed && <MarketInstallBadges state={installed.state} modified={installed.modified} />}
           </div>
           {!preview && !error && <p role="status">{t("common:loading")}</p>}
-          {preview && <>
-            {preview.has_scripts && <p className="flex items-start gap-2 rounded-lg bg-warn/10 p-3 text-warn">
-              <AlertTriangle className="size-4 shrink-0" aria-hidden />{t("skills_risk")}
-            </p>}
-            <section className="space-y-2">
-              <h3 className="font-medium">SKILL.md</h3>
-              <pre className="max-h-64 overflow-auto rounded-lg bg-muted/50 p-3 text-xs break-words whitespace-pre-wrap">
-                {preview.content}
-              </pre>
-            </section>
-            <section className="space-y-2">
-              <h3 className="font-medium">{t("market_skill_files")} · {preview.files.length}</h3>
-              <ul className="max-h-36 divide-y overflow-auto rounded-lg border px-3 font-mono text-xs">
-                {preview.files.map((file) => <li key={file.path} className="flex justify-between gap-2 py-2">
-                  <span className="break-all">{file.path}</span>
-                  <span className="shrink-0 text-muted-foreground" title={file.sha256}>SHA-256 {file.sha256.slice(0, 12)}…</span>
-                </li>)}
-              </ul>
-            </section>
-          </>}
+          {preview && <SkillFileExplorer skill={preview} />}
           {official && <MarketEntryRating sourceId={sourceId} slug={slug} project={project}
-            installed={!!installed} busy={busy} onBusyChange={setBusy} onRated={onRated} />}
+            myRating={myRating} installed={!!(installed || entry.installed_anywhere || preview?.installed_anywhere)} busy={busy} onBusyChange={setBusy} onRated={onRated} />}
           {error && <p role="alert" className="text-destructive">{error}</p>}
         </DialogBody>
         <DialogFooter>

@@ -41,8 +41,7 @@ _ASSIGNMENT = re.compile(
 )
 _PLACEHOLDER = re.compile(
     rb"(?:(?:basic|bearer)[ \t]+)?"
-    rb"(?:\$\w+|\$\{[^}]+\}|\{\{.*\}\}|<[^>]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none"
-    rb"|(?:(?:os\.|process\.)?env(?:iron)?[.\[]|os\.getenv\().*)",
+    rb"(?:\$\w+|\$\{[^}]+\}|\{\{.*\}\}|<[^>]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none)",
     re.IGNORECASE,
 )
 # Outside assignments only recognize complete header values, never a phrase in prose.
@@ -51,11 +50,38 @@ _AUTH_VALUE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
+_SCRIPT_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rb", ".php", ".go", ".rs")
+_IDENTIFIER = r"[a-zA-Z_]\w*"
+_CHAIN = rf"{_IDENTIFIER}(?:\.{_IDENTIFIER})*"
+_KEY = rf"""[ \t]*(?:"[^"\\\r\n]+"|'[^'\\\r\n]+'|{_IDENTIFIER})[ \t]*"""
+_EMPTY = r"""(?:,[ \t]*(?:""|''|None|null|undefined)[ \t]*)?"""
+_LINE_END = r"[ \t]*(?:;[ \t]*)?(?:(?:\#|//)[^\r\n]*)?\r?$"
+_ENV_REFERENCE = re.compile(
+    rf"""(?:
+        (?:os\.|process\.)?env(?:iron)?(?:\.{_IDENTIFIER}|\[{_KEY}\]|\.get\({_KEY}{_EMPTY}\))
+        |os\.getenv\({_KEY}{_EMPTY}\)
+    ){_LINE_END}""".encode(),
+    re.IGNORECASE | re.MULTILINE | re.VERBOSE,
+)
+_RUNTIME_REFERENCE = re.compile(
+    rf"""(?:
+        {_CHAIN}(?:\.{_IDENTIFIER}|\([ \t]*\)|\[{_KEY}\])
+        |{_CHAIN}\.get\({_KEY}{_EMPTY}\)
+    ){_LINE_END}""".encode(),
+    re.MULTILINE | re.VERBOSE,
+)
 
-def _contains_secret(content: bytes) -> bool:
+
+def contains_secret(content: bytes, *, path: str = "") -> bool:
     if _SECRET.search(content):
         return True
+    script = path.lower().endswith(_SCRIPT_SUFFIXES)
     for match in _ASSIGNMENT.finditer(content):
+        if match[3] and (
+            _ENV_REFERENCE.match(content, match.start(3))
+            or (script and _RUNTIME_REFERENCE.match(content, match.start(3)))
+        ):
+            continue
         value = next(group for group in match.groups() if group is not None).strip()
         if len(value) >= 4 and not _PLACEHOLDER.fullmatch(value):
             return True
@@ -120,10 +146,12 @@ def _frontmatter(slug: str, content: bytes) -> dict[str, Any]:
         or not isinstance(header.get("description"), str)
         or not header["description"].strip()
         or not isinstance(header.get("user-invocable", True), bool)
-        or not isinstance(header.get("metadata", {}), dict)
     ):
         raise invalid
-    metadata = {**header.get("metadata", {}), **header}
+    meta = header.get("metadata")
+    if not isinstance(meta, dict):
+        meta = {}
+    metadata = {**meta, **header}
     projection = {
         "name": slug,
         "description": header["description"].strip(),
@@ -137,6 +165,10 @@ def _frontmatter(slug: str, content: bytes) -> dict[str, Any]:
         raise invalid
     if parse_semver(projection["version"]) is None:
         raise invalid
+    projection["user_invocable"] = header.get("user-invocable", True)
+    title = meta.get("title") or header.get("title")
+    if isinstance(title, str) and title.strip():
+        projection["title"] = title.strip()
     return projection
 
 
@@ -153,7 +185,7 @@ def _skill_document(slug: str, files: Mapping[str, bytes]) -> dict[str, Any]:
         raise _error(path, MarketIssueCode.SKILL_SIZE)
     manifest = []
     for name, content in sorted(files.items()):
-        if _contains_secret(content):
+        if contains_secret(content, path=name):
             raise _error(f"{path}/{name}", MarketIssueCode.SKILL_SECRET)
         manifest.append({"path": name, "sha256": hashlib.sha256(content).hexdigest()})
     entry = {
@@ -180,6 +212,11 @@ def build_skill_entry(slug: str, files: Mapping[str, bytes]) -> dict[str, Any]:
 
 def verify_skill_entry(entry: SkillIndexEntry, files: Mapping[str, bytes]) -> None:
     expected = _skill_document(entry.slug, files)
+    # Older indexes only contain the slug and manifest.
+    if entry.user_invocable is None:
+        expected.pop("user_invocable")
+    if entry.title is None:
+        expected.pop("title", None)
     parsed = parse_index({"schema_version": INDEX_SCHEMA_VERSION, "name": "market", "entries": [expected]})
     if parsed.entries[0] != entry:
         raise _error(entry.path, MarketIssueCode.SKILL_MANIFEST)

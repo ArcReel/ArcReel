@@ -439,7 +439,8 @@ export const providersApi = {
       content: string;
       version: string;
       has_scripts: boolean;
-      files: { path: string; sha256: string }[];
+      files: import("./skills").SkillFile[];
+      installed_anywhere?: boolean;
       digest: string;
     }>(`/market/sources/${sourceId}/entries/${encodeURIComponent(slug)}/skill`, { signal });
   },

@@ -11,16 +11,16 @@ import { SkillWorkspace } from "./SkillWorkspace";
 const skill: ManagedSkill = {
   name: "dialogue", scope: "global", source_type: "github", source: "org/writers", description: "Dialogue",
   content: "---\nname: dialogue\ndescription: Dialogue\n---\n", path: "dialogue/SKILL.md",
-  files: ["SKILL.md", "scripts/run.py"], has_scripts: true, computed_hash: "hash", enabled: true,
+  files: [{ path: "SKILL.md", size: 42, sha256: "aa" }, { path: "scripts/run.py", size: 9, sha256: "bb", content: "print(42)" }], has_scripts: true, computed_hash: "hash", enabled: true,
   effective: true, global_disabled: false, projection_modified: false,
 };
 
 afterEach(() => vi.restoreAllMocks());
 
-it("全局技能页预览脚本和审计结果，只安装勾选的技能", async () => {
+it("全局技能页预览脚本，只安装勾选的技能", async () => {
   vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [] });
   vi.spyOn(skillsApi, "preview").mockResolvedValue({ skills: [
-    { ...skill, audit: "high" }, { ...skill, name: "lyrics", has_scripts: false },
+    skill, { ...skill, name: "lyrics", has_scripts: false },
   ] });
   const install = vi.spyOn(skillsApi, "install").mockResolvedValue({});
   render(<AgentSettingsView section="agent-skills" />);
@@ -28,8 +28,10 @@ it("全局技能页预览脚本和审计结果，只安装勾选的技能", asyn
   const dialog = within(screen.getByRole("dialog"));
   fireEvent.change(dialog.getByRole("textbox"), { target: { value: "org/writers" } });
   fireEvent.click(dialog.getByText("预览仓库"));
-  expect(await dialog.findByText(/高风险/)).toBeInTheDocument();
-  expect(dialog.getByText(/含脚本/)).toBeInTheDocument();
+  expect(await dialog.findByText(/含脚本/)).toBeInTheDocument();
+  expect(dialog.queryByText(/安全审计/)).not.toBeInTheDocument();
+  fireEvent.click(dialog.getAllByRole("button", { name: "scripts/run.py" })[0]);
+  expect(dialog.getByText("print(42)")).toBeVisible();
   fireEvent.click(dialog.getByRole("checkbox", { name: /dialogue/ }));
   fireEvent.click(dialog.getByText("安装所选技能 (1)"));
   await waitFor(() => expect(install).toHaveBeenCalledWith(undefined, "org/writers", [expect.objectContaining({ name: "dialogue" })], false));
@@ -63,7 +65,7 @@ it("项目内新建技能默认保存在当前项目", async () => {
   expect(save).toHaveBeenCalledWith("demo", expect.objectContaining({ action: "install", scope: "project", content: skill.content }), false);
 });
 
-it.each([undefined, "demo"])("自建技能通过预检后可离线导出投稿包 %s", async (project) => {
+it.each([undefined, "demo"])("自建技能通过预检后可离线下载投稿 ZIP 包 %s", async (project) => {
   vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [
     { ...skill, scope: project ? "project" : "global", source_type: "local" },
   ] });
@@ -78,10 +80,10 @@ it.each([undefined, "demo"])("自建技能通过预检后可离线导出投稿�
   fireEvent.click(await screen.findByText("dialogue"));
   fireEvent.click(screen.getByText("分享到市场"));
   expect(await screen.findByText("skills/dialogue/SKILL.md")).toBeVisible();
-  expect(check).toHaveBeenCalledWith(project, "dialogue", expect.any(AbortSignal));
+  expect(check).toHaveBeenCalledWith(project, "dialogue", expect.objectContaining({ title: "dialogue", description: "Dialogue" }), expect.any(AbortSignal));
   expect(screen.queryByText("提交官方市场 PR")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText("导出投稿包"));
-  expect(download).toHaveBeenCalledWith(project, "dialogue", "checked");
+  fireEvent.click(screen.getByText("下载投稿 ZIP 包"));
+  expect(download).toHaveBeenCalledWith(project, "dialogue", "checked", expect.any(Object));
 });
 
 it("预检显示凭证所在文件并阻止投稿与导出", async () => {
@@ -97,5 +99,66 @@ it("预检显示凭证所在文件并阻止投稿与导出", async () => {
   fireEvent.click(screen.getByText("分享到市场"));
   expect(await screen.findByRole("alert")).toHaveTextContent(/scripts\/run.py.*明文凭证/);
   expect(screen.getByText("提交官方市场 PR")).toBeDisabled();
-  expect(screen.getByText("导出投稿包")).toBeDisabled();
+  expect(screen.getByText("下载投稿 ZIP 包")).toBeDisabled();
+});
+
+
+it("本地化拖放导入只接受两种技能扩展名", async () => {
+  vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [] });
+  const preview = vi.spyOn(skillsApi, "preview").mockResolvedValue({ skills: [skill] });
+  render(<SkillWorkspace />);
+  fireEvent.click(await screen.findByText("导入技能"));
+  const drop = screen.getByRole("button", { name: /选择 .zip/ });
+  expect(screen.getByLabelText(/选择 .zip/)).toHaveClass("sr-only");
+  fireEvent.drop(drop, { dataTransfer: { files: [new File([], "bad.txt")] } });
+  expect(await screen.findByRole("alert")).toHaveTextContent(".skill");
+  expect(preview).not.toHaveBeenCalled();
+  const file = new File([], "writer.skill");
+  fireEvent.drop(drop, { dataTransfer: { files: [file] } });
+  expect(await screen.findByText("writer.skill")).toBeVisible();
+  expect(preview).toHaveBeenCalledWith(file);
+});
+
+it("项目技能可查看脚本、拦截含凭证的导出并复制到全局", async () => {
+  vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [{ ...skill, scope: "project" }] });
+  vi.spyOn(skillsApi, "download").mockRejectedValue(new ApiRequestError("scripts/run.py 中疑似含有明文凭证", {}, 422));
+  const change = vi.spyOn(skillsApi, "change").mockResolvedValue({});
+  render(<SkillWorkspace project="demo" />);
+  fireEvent.click(await screen.findByText("dialogue"));
+  fireEvent.click(screen.getByRole("button", { name: "scripts/run.py" }));
+  expect(screen.getByText("print(42)")).toBeVisible();
+  fireEvent.click(screen.getByText("导出 ZIP"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/明文凭证/);
+  fireEvent.click(screen.getByText("复制到全局"));
+  expect(change).toHaveBeenCalledWith("demo", { action: "promote", name: "dialogue", scope: "project" }, false);
+});
+
+it("内置技能可复制为当前工作区的新技能", async () => {
+  vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [{ ...skill, scope: "builtin" }] });
+  const change = vi.spyOn(skillsApi, "change").mockResolvedValue({});
+  render(<SkillWorkspace project="demo" />);
+  fireEvent.click(await screen.findByText("dialogue"));
+  fireEvent.click(screen.getByRole("button", { name: "复制为新技能" }));
+  fireEvent.change(screen.getByDisplayValue("dialogue-copy"), { target: { value: "writer" } });
+  fireEvent.change(screen.getByLabelText("展示名称"), { target: { value: "Writer" } });
+  fireEvent.click(screen.getByRole("button", { name: "复制为新技能" }));
+  expect(change).toHaveBeenCalledWith("demo", { action: "fork", name: "dialogue", scope: "builtin", new_name: "writer", title: "Writer" }, false);
+});
+
+it("官方服务不接受技能时仍能下载同一份预检后的投稿包", async () => {
+  vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [{ ...skill, source_type: "local", author: "Alex" }] });
+  vi.spyOn(providersApi, "getOfficialService").mockResolvedValue({
+    available: true, enabled: true, notice_seen: true, instance_id: null,
+  });
+  vi.spyOn(skillsApi, "checkShare").mockResolvedValue({ diagnostics: [], digest: "checked" });
+  const submit = vi.spyOn(skillsApi, "submitShare").mockRejectedValue(new ApiRequestError("unsupported", {}, 422));
+  render(<SkillWorkspace />);
+  fireEvent.click(await screen.findByText("dialogue"));
+  fireEvent.click(screen.getByText("分享到市场"));
+  fireEvent.change(screen.getByLabelText("一句话简介"), { target: { value: "Updated" } });
+  await waitFor(() => expect(screen.getByText("提交官方市场 PR")).toBeEnabled());
+  fireEvent.click(screen.getByText("提交官方市场 PR"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/手动提交/);
+  expect(submit).toHaveBeenCalledWith(undefined, "dialogue", "checked", expect.objectContaining({ author: "Alex", description: "Updated" }));
+  expect(screen.getByText("下载投稿 ZIP 包")).toBeEnabled();
 });

@@ -304,6 +304,7 @@ export function MarketInstallDialog({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 {official.aggregate && <MarketEntryStats aggregate={official.aggregate} />}
                 <MarketEntryRating
+                  myRating={official.aggregate?.my_rating}
                   sourceId={entry.source_id}
                   slug={entry.slug}
                   installed={installed !== null}

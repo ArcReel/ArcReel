@@ -8,6 +8,7 @@ import { errMsg } from "@/utils/async";
 const STARS = [1, 2, 3, 4, 5] as const;
 
 export function MarketEntryRating({
+  myRating,
   project,
   sourceId,
   slug,
@@ -16,6 +17,7 @@ export function MarketEntryRating({
   onBusyChange,
   onRated,
 }: {
+  myRating?: number | null;
   project?: string;
   sourceId: number;
   slug: string;
@@ -27,7 +29,7 @@ export function MarketEntryRating({
   const { t } = useTranslation("dashboard");
   const labelId = useId();
   const hintId = useId();
-  const [stars, setStars] = useState<number | null>(null);
+  const [submitted, setStars] = useState<number | null>(null);
   const [hovered, setHovered] = useState<number | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -47,6 +49,7 @@ export function MarketEntryRating({
     }
   };
 
+  const stars = submitted ?? myRating;
   const lit = installed ? (hovered ?? stars ?? 0) : 0;
 
   return (

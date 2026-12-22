@@ -519,7 +519,7 @@ export function EndpointDetail({
               <AlertDescription>
                 {t("ce_new_desc")}{" "}
                 <Link
-                  href={marketSettingsPath("browse", { media: draft ? definitionMediaType(draft) : null })}
+                  href={marketSettingsPath("browse", { type: "endpoint", media: draft ? definitionMediaType(draft) : null })}
                   className={buttonVariants({ variant: "link", size: "sm" })}
                 >
                   <Store aria-hidden data-icon="inline-start" />

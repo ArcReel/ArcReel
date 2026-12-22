@@ -59,6 +59,23 @@ def test_local_adoption_and_modified_builtin_protection(instance):
     assert manual.read_text() == CONTENT
 
 
+def test_fork_preserves_modified_builtin_package(instance):
+    client, _, project = instance
+    runtime = project / ".agents/skills/edit-video"
+    markdown = runtime / "SKILL.md"
+    markdown.write_text(markdown.read_text() + "\nLocal edit")
+    (runtime / "notes.md").write_text("Local notes")
+    original = next(row for row in client.get(BASE).json()["skills"] if row["name"] == "edit-video")
+    assert original["projection_modified"]
+    assert client.get(BASE + "/builtin/edit-video").json()["content"].endswith("Local edit")
+    body = {"action": "fork", "scope": "builtin", "name": "edit-video", "new_name": "remix"}
+    assert client.post(BASE, json=body).is_success
+    copy = client.get(BASE + "/project/remix").json()
+    assert copy["source_type"] == "local"
+    assert copy["content"].endswith("Local edit")
+    assert next(file for file in copy["files"] if file["path"] == "notes.md")["content"] == "Local notes"
+
+
 def test_author_edit_package_and_project_archive_round_trip(instance):
     client, pm, project = instance
     body = {"action": "install", "scope": "project", "content": CONTENT}
@@ -144,3 +161,42 @@ def test_archive_adopts_cli_skill_before_first_web_read(instance):
     assert row["scope"] == "project"
     assert row["effective"]
     assert not row["modified"]
+
+
+def test_skill_archive_preview_fork_promotion_and_safe_export(instance):
+    client, pm, _ = instance
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("SKILL.md", CONTENT.replace("name:", "metadata: null\nname:"))
+        archive.writestr("scripts/check.py", "print(42)")
+        archive.writestr("assets/raw.bin", b"\0\xff")
+    files = {"file": ("dialogue.skill", data.getvalue())}
+    preview = "/agent/skills/preview"
+    assert client.post(preview, files={"file": ("dialogue.exe", data.getvalue())}).status_code == 400
+    [item] = client.post(preview, files=files).json()["skills"]
+    assert item["files"][1]["content"] is None
+    assert item["files"][2]["content"] == "print(42)"
+    selection = json.dumps({"dialogue": item["computed_hash"]})
+    assert client.post(BASE + "/install", files=files, data={"selection": selection}).is_success
+    assert client.get(BASE + "/project/dialogue").json()["files"] == item["files"]
+    command = {"scope": "project", "name": "dialogue", "action": "promote"}
+    assert client.post(BASE, json=command).is_success
+    assert client.post(BASE, json=command).status_code == 409
+    assert client.post(BASE, json={**command, "confirm_overwrite": True}).is_success
+    assert client.get("/agent/skills/global/dialogue").json()["files"] == item["files"]
+    fork = {**command, "action": "fork", "new_name": "remix", "title": "New dialogue"}
+    assert client.post(BASE, json={**fork, "new_name": "../bad"}).status_code == 400
+    assert client.post(BASE, json=fork).is_success
+    copy = client.get(BASE + "/project/remix").json()
+    assert copy["source_type"] == "local"
+    assert copy["title"] == "New dialogue"
+    assert copy["files"][1:] == item["files"][1:]
+    assert "forked_from:" in copy["content"]
+    script = pm.layout.global_skills_dir / "dialogue/scripts/fetch.py"
+    script.write_text("token = get_access_token()")
+    assert client.get("/agent/skills/global/dialogue/export").status_code == 200
+    script.write_text('token = "my-secret-passphrase-123"')
+    blocked = client.get("/agent/skills/global/dialogue/export")
+    assert blocked.status_code == 422
+    assert "scripts/fetch.py" in blocked.json()["detail"]
+    assert "my-secret-passphrase-123" not in blocked.text

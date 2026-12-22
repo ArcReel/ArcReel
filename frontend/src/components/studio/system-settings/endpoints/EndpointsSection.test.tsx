@@ -27,6 +27,12 @@ async function importDuplicate(definition: typeof MINE.definition, action: "覆�
 describe("EndpointsSection", () => {
   beforeEach(stubEndpointsSection);
 
+  it("从社区添加端点直接打开市场端点分类", async () => {
+    renderSection("section=endpoints");
+    expect(await screen.findByRole("link", { name: "从社区添加端点" }))
+      .toHaveAttribute("href", "/app/settings?section=market&type=endpoint");
+  });
+
   it("delivers a copy imported after leaving without navigating until the notification is opened", async () => {
     const write = createDeferred<typeof MINE>();
     vi.spyOn(API, "createCustomEndpoint").mockReturnValue(write.promise);

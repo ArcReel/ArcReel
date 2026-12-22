@@ -1,5 +1,5 @@
 import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { AlertTriangle, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { MarketMediaType } from "@/app-routes";
@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { MarketEntry, MarketEntryAggregate, MarketSourceInfo } from "@/types";
 import { formatRelativeTime } from "@/utils/date-format";
+import { AgentChoice } from "../agent/AgentChoice";
 import { MarketEntryCard } from "./MarketEntryCard";
 import { aggregateKey } from "./market-keys";
 import { SourceStatusDot } from "./market-source-status";
@@ -24,12 +25,13 @@ type MediaFilter = (typeof MEDIA_FILTERS)[number]["id"];
 
 function matchesQuery(entry: MarketEntry, query: string): boolean {
   if (!query) return true;
-  const haystack = `${entry.name}\n${entry.author}\n${entry.description ?? ""}`.toLocaleLowerCase();
+  const haystack = `${entry.name}\n${entry.slug}\n${entry.author}\n${entry.description ?? ""}`.toLocaleLowerCase();
   return haystack.includes(query.toLocaleLowerCase());
 }
 
 export function MarketBrowseTab({
-  destination,
+  officialEnabled,
+  initialKind,
   initialMedia,
   sources,
   entries,
@@ -39,7 +41,8 @@ export function MarketBrowseTab({
   onOpen,
   onOpenEndpoint,
 }: {
-  destination: ReactNode;
+  officialEnabled: boolean;
+  initialKind: "skill" | "endpoint";
   initialMedia: MarketMediaType | null;
   sources: MarketSourceInfo[];
   entries: MarketEntry[] | null;
@@ -53,7 +56,9 @@ export function MarketBrowseTab({
   const [query, setQuery] = useState("");
   const [hiddenSourceIds, setHiddenSourceIds] = useState<ReadonlySet<number>>(new Set());
   const [onlyInstalled, setOnlyInstalled] = useState(false);
-  const [kind, setKind] = useState<"all" | "skill" | "endpoint">(initialMedia ? "endpoint" : "all");
+  const [kind, setKind] = useState(initialKind);
+  const [selectedSort, setSort] = useState<string>();
+  const sort = officialEnabled ? selectedSort ?? "popular" : "name";
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>(initialMedia ?? "all");
 
   const enabled = sources.filter((source) => source.is_enabled);
@@ -61,14 +66,29 @@ export function MarketBrowseTab({
   const sourcesById = new Map(sources.map((source) => [source.id, source]));
   const available = (entries ?? []).filter((entry) => sourcesById.get(entry.source_id)?.is_enabled === true);
   const trimmedQuery = query.trim();
-  const visible = available.filter(
+  const matching = available.filter(
     (entry) =>
       !hiddenSourceIds.has(entry.source_id) &&
       matchesQuery(entry, trimmedQuery) &&
-      (kind === "all" || kind === entry.type) &&
-      (kind !== "endpoint" || mediaFilter === "all" || entry.media_type === mediaFilter) &&
-      (!onlyInstalled || !!entry.installation),
+      (entry.type !== "endpoint" || mediaFilter === "all" || entry.media_type === mediaFilter) &&
+      (!onlyInstalled || !!entry.installation || !!entry.installed_anywhere),
   );
+  const other = kind === "skill" ? "endpoint" : "skill";
+  const total = available.filter((entry) => entry.type === kind).length;
+  const visible = matching.filter((entry) => entry.type === kind).sort((a, b) => {
+    const left = aggregates.get(aggregateKey(a.source_id, a.slug));
+    const right = aggregates.get(aggregateKey(b.source_id, b.slug));
+    const byName = a.name.localeCompare(b.name, i18n.language);
+    const byRating = (right?.rating_average ?? 0) - (left?.rating_average ?? 0);
+    if (sort === "popular") return (right?.installs ?? 0) - (left?.installs ?? 0) || byRating || byName;
+    if (sort === "rating") {
+      const x = left?.rating_count ?? 0;
+      const y = right?.rating_count ?? 0;
+      if (x >= 3 && y >= 3) return byRating || y - x || byName;
+      return Number(y >= 3) - Number(x >= 3) || byName;
+    }
+    return byName;
+  });
 
   return (
     <div className="flex flex-col gap-4">
@@ -111,13 +131,13 @@ export function MarketBrowseTab({
           label={t("market_type")}
           value={kind}
           options={[
-            { value: "all", label: t("market_media_all") },
             { value: "skill", label: t("market_skills") },
             { value: "endpoint", label: t("market_endpoints") },
           ]}
           onChange={setKind}
         />
-        {kind !== "endpoint" && destination}
+        {officialEnabled && <AgentChoice inline label={t("market_sort")} value={sort} onChange={setSort}
+          items={["popular", "rating", "name"].map((value) => ({ value, label: t(`market_sort_${value}`) }))} />}
         {kind === "endpoint" && <SegmentedControl
           label={t("market_media_filter_label")}
           options={MEDIA_FILTERS.map(({ id, labelKey }) => ({ value: id, label: t(labelKey) }))}
@@ -160,9 +180,14 @@ export function MarketBrowseTab({
       ) : (
         <>
           <p className="text-sm text-muted-foreground tabular-nums">
-            {visible.length === available.length
-              ? t("market_entry_count", { count: available.length })
-              : t("market_entry_count_filtered", { shown: visible.length, count: available.length })}
+            {visible.length === total
+              ? t("market_entry_count", { count: total })
+              : t("market_entry_count_filtered", { shown: visible.length, count: total })}
+            {trimmedQuery && matching.some((entry) => entry.type === other) && (
+              <button type="button" className="ml-3 text-primary hover:underline" onClick={() => setKind(other)}>
+                {t("market_other_matches", { tab: t(other === "skill" ? "market_skills" : "market_endpoints") })}
+              </button>
+            )}
           </p>
           {visible.length === 0 ? (
             <p className="rounded-lg border border-dashed border-border px-4 py-12 text-center text-sm text-muted-foreground">

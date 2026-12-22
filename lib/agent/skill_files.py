@@ -9,9 +9,11 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
+import yaml
+
 from arcreel_market_core.market.skill_paths import ignored as ignored
 from lib.agent.agent_memory_paths import ARCREEL_DIRNAME
-from lib.agent.profile_frontmatter import ProfileMetadata, parse_skill_text
+from lib.agent.profile_frontmatter import ProfileMetadata, parse_skill_text, split_skill_text
 from lib.infra.json_io import atomic_write_json, load_json
 
 type Scope = Literal["builtin", "global", "project", "unmanaged"]
@@ -147,6 +149,31 @@ def replace_folder(root: Path, files: Files) -> None:
 
 
 @dataclass(frozen=True)
+class FilePreview:
+    path: str
+    size: int
+    sha256: str
+    content: str | None
+
+
+def file_previews(files: Files) -> list[FilePreview]:
+    remaining = 1024 * 1024
+    result = []
+    for path in sorted(files, key=lambda p: (p != "SKILL.md", p)):
+        data = files[path]
+        text = None
+        limit = (512 if path == "SKILL.md" else 128) * 1024
+        if len(data) <= min(remaining, limit) and b"\0" not in data:
+            try:
+                text = data.decode("utf-8-sig")
+                remaining -= len(data)
+            except UnicodeDecodeError:
+                pass
+        result.append(FilePreview(path, len(data), hashlib.sha256(data).hexdigest(), text))
+    return result
+
+
+@dataclass(frozen=True)
 class Skill:
     name: str
     files: Files
@@ -177,6 +204,37 @@ class Skill:
             raise ValueError("Invalid skill name")
         return metadata
 
+    def with_frontmatter(
+        self, *, name: str, title: str = "", description: str = "", author: str = "", fork: bool = False
+    ) -> Skill:
+        if "SKILL.md" not in self.files:
+            raise ValueError("Missing SKILL.md")
+        text = self.files["SKILL.md"].decode("utf-8-sig")
+        if self.scope == "unmanaged" and not text.lstrip().startswith("---"):
+            meta = self.metadata()
+            header: dict[str, Any] = {"description": meta.description or meta.name}
+            body = text
+        else:
+            header, body = split_skill_text(text)
+        if not isinstance(header.get("metadata"), dict):
+            header["metadata"] = {}
+        metadata = header["metadata"]
+        header["name"] = name
+        if title:
+            metadata["title"] = title
+        if fork:
+            metadata["forked_from"] = f"{self.entry.get('source') or self.scope}:{self.name}"
+        else:
+            header["description"] = description or header.get("description")
+            header["author"] = metadata["author"] = (
+                author or metadata.get("author") or header.get("author") or "Anonymous"
+            )
+            header["version"] = header.get("version") or metadata.get("version") or "1.0.0"
+        text = "---\n" + yaml.safe_dump(header, allow_unicode=True, sort_keys=False) + "---\n" + body
+        return Skill(
+            name, {**self.files, "SKILL.md": text.encode()}, self.scope, {"sourceType": "local", "source": name}
+        )
+
     def describe(self, *, detail: bool = False) -> dict[str, Any]:
         meta = self.metadata()
         result: dict[str, Any] = {
@@ -191,12 +249,14 @@ class Skill:
             "has_scripts": any("scripts" in path.split("/")[:-1] for path in self.files),
             "computed_hash": self.digest,
         }
+        if meta.author:
+            result["author"] = meta.author
         if meta.title:
             result["title"] = meta.title
         if meta.short_description:
             result["short_description"] = meta.short_description
         if detail:
-            result.update(files=sorted(self.files), content=self.files["SKILL.md"].decode("utf-8-sig"))
+            result.update(files=file_previews(self.files), content=self.files["SKILL.md"].decode("utf-8-sig"))
         return result
 
 

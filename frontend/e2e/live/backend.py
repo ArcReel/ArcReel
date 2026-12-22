@@ -122,6 +122,8 @@ def _run_uvicorn_with_bound_socket(app: Any, port: int, port_file: str | None) -
 
 
 def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: str | None = None) -> None:
+    os.environ.setdefault("ARCREEL_OFFICIAL_SERVICE_URL", "")
+
     from fastapi import APIRouter, FastAPI
 
     from lib.config.env_keys import PROVIDER_SECRET_KEYS

@@ -20,6 +20,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   wrench: Wrench,
   "generate-video": Video,
   "skill-creator": Wrench,
+  "adapt-custom-endpoint": Wrench,
   "prepare-assets": Sparkles,
 };
 

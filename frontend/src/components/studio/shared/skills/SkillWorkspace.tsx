@@ -1,6 +1,6 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Download, FileText, Plus, RotateCcw, Share2, Trash2, Upload, Zap } from "lucide-react";
+import { AlertTriangle, Copy, Download, FileText, Plus, RotateCcw, Share2, Trash2, Upload, Zap } from "lucide-react";
 import { ApiRequestError } from "@/api/errors";
 import { skillsApi, type ManagedSkill, type SkillChange, type SkillPreview } from "@/api/skills";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -15,6 +15,7 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import { errMsg, voidCall } from "@/utils/async";
 import { AgentChoice } from "../../system-settings/agent/AgentChoice";
 import { MarketInstallBadges } from "../../system-settings/market/MarketInstallBadges";
+import { SkillFileExplorer } from "./SkillFileExplorer";
 import { SkillShareDialog } from "./SkillShareDialog";
 import { SkillsSkeleton } from "../StudioSkeleton";
 
@@ -23,20 +24,6 @@ type Write = (confirmed: boolean) => Promise<unknown>;
 type Confirmation = { message: string; write: Write };
 type Source = string | File;
 
-function SkillFiles({ skill }: { skill: SkillPreview }) {
-  const { t } = useTranslation("dashboard");
-  return <div className="space-y-2">
-    {skill.has_scripts && (
-      <p className="flex gap-2 text-xs text-warn">
-        <AlertTriangle aria-hidden className="size-4 shrink-0" />{t("skills_risk")}
-      </p>
-    )}
-    <div className="max-h-32 overflow-auto rounded-lg bg-muted/50 p-3 font-mono text-xs">
-      {skill.files?.map(path => <div key={path} className="break-all">{path}</div>)}
-    </div>
-  </div>;
-}
-
 function SkillImport({ busy, run, install, update }: {
   busy: boolean;
   run: (work: () => Promise<void>) => void;
@@ -44,6 +31,7 @@ function SkillImport({ busy, run, install, update }: {
   update?: ManagedSkill;
 }) {
   const { t } = useTranslation("dashboard");
+  const picker = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<{ name: string; source: string }[] | null>(null);
   const [source, setSource] = useState<Source>("");
@@ -54,10 +42,11 @@ function SkillImport({ busy, run, install, update }: {
     setItems([]);
     setMatches(null);
     setCurrent(false);
+    setSource(input);
+    if (typeof input !== "string" && !/\.(zip|skill)$/i.test(input.name)) throw new Error(t("skills_zip_invalid"));
     const { skills } = await skillsApi.preview(input);
     const choices = update ? skills.filter(item => item.name === update.name) : skills;
     if (!choices.length) throw new Error(t("skills_missing"));
-    setSource(input);
     setItems(choices);
     setCurrent(Boolean(update && choices[0].computed_hash === update.computed_hash));
     setSelection(choices.filter(item => item.name === preferred || choices.length === 1).map(item => item.name));
@@ -78,14 +67,22 @@ function SkillImport({ busy, run, install, update }: {
         })}>{t("skills_search")}</Button>
         <Button disabled={!query.trim() || busy} onClick={() => load(query)}>{t("skills_preview")}</Button>
       </div>
-      <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        {t("skills_zip")}
-        <Input type="file" accept=".zip" disabled={busy} className="min-w-0 flex-1" onChange={event => {
+      <input ref={picker} hidden className="sr-only" tabIndex={-1} aria-label={t("skills_zip")} type="file" accept=".zip,.skill"
+        disabled={busy} onChange={(event) => {
           const file = event.target.files?.[0];
           event.target.value = "";
           if (file) load(file);
         }} />
-      </label>
+      <Button type="button" variant="outline" className="h-auto w-full border-dashed py-5 whitespace-normal"
+        disabled={busy} onClick={() => picker.current?.click()}
+        onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
+          event.preventDefault();
+          const file = event.dataTransfer.files[0];
+          if (file && !busy) load(file);
+        }}>
+        <Upload aria-hidden />{t("skills_zip")}
+      </Button>
+      {typeof source !== "string" && <p className="break-all text-xs text-muted-foreground">{source.name}</p>}
       {matches && <div className="divide-y">
         {!matches.length && <p className="text-muted-foreground">{t("skills_empty")}</p>}
         {matches.map(hit => (
@@ -98,20 +95,15 @@ function SkillImport({ busy, run, install, update }: {
     </>}
     {current && <p role="status">{t("skills_current")}</p>}
     {items.length > 0 && !current && <>
-      <p className="break-all text-xs text-muted-foreground">{typeof source === "string" ? source : source.name}</p>
+      {typeof source === "string" && <p className="break-all text-xs text-muted-foreground">{source}</p>}
       {items.map(skill => (
         <div className="space-y-3 rounded-lg border p-3" key={skill.name}>
           <label className="flex cursor-pointer flex-wrap items-center gap-2 font-medium">
             <Checkbox checked={selection.includes(skill.name)} disabled={busy} onCheckedChange={checked =>
               setSelection(previous => checked ? [...previous, skill.name] : previous.filter(name => name !== skill.name))} />
             <span className="break-all">{skill.name}</span>
-            <Badge variant="outline">{t("skills_audit")} · {t(`skills_audit_${skill.audit ?? "unknown"}`)}</Badge>
           </label>
-          <SkillFiles skill={skill} />
-          <details open={items.length === 1}>
-            <summary className="cursor-pointer text-xs font-medium">SKILL.md</summary>
-            <pre className="mt-2 max-h-64 overflow-y-auto text-xs break-words whitespace-pre-wrap">{skill.content}</pre>
-          </details>
+          <SkillFileExplorer skill={skill} />
         </div>
       ))}
       <Button className="w-full" disabled={busy || !selected.length} onClick={() => install(source, selected)}>
@@ -127,7 +119,8 @@ export function SkillWorkspace({ project }: { project?: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [sharing, setSharing] = useState<string>();
+  const [sharing, setSharing] = useState<ManagedSkill>();
+  const [fork, setFork] = useState<{ name: string; title: string }>();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [content, setContent] = useState("");
   const [destination, setDestination] = useState(project);
@@ -147,6 +140,7 @@ export function SkillWorkspace({ project }: { project?: string }) {
 
   const open = (next: Panel) => {
     setError("");
+    setFork(undefined);
     setPanel(next);
     setDestination(project);
     setContent(next.kind === "details" ? next.skill.content ?? "" : "---\nname: my-skill\ndescription: \n---\n\n");
@@ -173,6 +167,11 @@ export function SkillWorkspace({ project }: { project?: string }) {
   const change = (command: SkillChange) => save(confirm => skillsApi.change(project, command, confirm));
   const alert = error && <p role="alert" className="text-sm text-destructive">{error}</p>;
   const isCreate = panel?.kind === "create";
+  const editor = <label htmlFor={editorId} className="flex flex-col gap-2 font-medium">SKILL.md
+    <Textarea id={editorId} className="h-64 font-mono text-xs font-normal" autoResize={false} value={content}
+      readOnly={!editable || busy || !!fork} onChange={event => setContent(event.target.value)} />
+  </label>;
+  const unsaved = detail && content !== detail.content;
   return <div className="flex min-w-0 flex-col gap-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="text-xl font-semibold tracking-tight">{t("settings_agent_skills")}</h2>
@@ -223,19 +222,26 @@ export function SkillWorkspace({ project }: { project?: string }) {
     <Dialog open={!!panel} onOpenChange={value => { if (!value && !busy) { setPanel(null); setError(""); } }}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle className="break-all">{detail?.name ?? t(isCreate ? "skills_create" : "skills_import")}</DialogTitle>
+          <DialogTitle className="break-all">{fork ? t("skills_fork") : detail?.name ?? t(isCreate ? "skills_create" : "skills_import")}</DialogTitle>
           <DialogDescription>{detail ? [t(`skills_scope_${detail.scope}`), detail.source, detail.ref].filter(Boolean).join(" · ") : t(isCreate ? "skills_format" : "skills_trust")}</DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
           {project && !detail && <AgentChoice inline label={t("skills_destination")} value={destination ? "project" : "global"}
             items={["project", "global"].map(value => ({ value, label: t(`skills_scope_${value}`) }))}
             disabled={busy} onChange={value => setDestination(value === "global" ? undefined : project)} />}
-          {detail && <SkillFiles skill={detail} />}
-          {(isCreate || detail) && <label htmlFor={editorId} className="flex flex-col gap-2 font-medium">SKILL.md
-            <Textarea id={editorId} className="h-64 font-mono text-xs font-normal" autoResize={false} value={content} readOnly={!editable || busy}
-              onChange={event => setContent(event.target.value)} />
-          </label>}
-          {(panel?.kind === "import" || (detail?.source_type === "github" && editable)) && (
+          {detail && !fork && <SkillFileExplorer skill={detail}>{editor}</SkillFileExplorer>}
+          {isCreate && editor}
+          {fork && <div className="grid gap-3 rounded-lg border p-3">
+            <label className="space-y-1 text-sm">{t("skills_slug")}
+              <Input value={fork.name} maxLength={64} disabled={busy}
+                onChange={(event) => setFork({ ...fork, name: event.target.value })} />
+            </label>
+            <label className="space-y-1 text-sm">{t("skills_title")}
+              <Input value={fork.title} maxLength={128} disabled={busy}
+                onChange={(event) => setFork({ ...fork, title: event.target.value })} />
+            </label>
+          </div>}
+          {!fork && (panel?.kind === "import" || (detail?.source_type === "github" && editable)) && (
             <SkillImport run={run} busy={busy} update={detail} install={(source, selected) =>
               save(confirm => skillsApi.install(destination, source, selected, confirm))} />
           )}
@@ -243,31 +249,47 @@ export function SkillWorkspace({ project }: { project?: string }) {
           {alert}
         </DialogBody>
         {panel?.kind !== "import" && <DialogFooter className="flex-wrap">
-          {detail && editable && <Button variant="ghost" className="text-destructive" disabled={busy} onClick={() =>
-            setConfirmation({ message: t("skills_remove_confirm", { name: detail.name }),
-              write: confirm => skillsApi.change(project, { action: "remove", name: detail.name, scope: detail.scope }, confirm) })}>
-            <Trash2 aria-hidden />{t("skills_remove")}
-          </Button>}
-          {detail?.projection_modified && <Button variant="outline" disabled={busy} onClick={() =>
-            change({ action: "reset", scope: detail.scope, name: detail.name })}>
-            <RotateCcw aria-hidden />{t("skills_reset")}
-          </Button>}
-          {detail && editable && detail.source_type === "local" && !detail.projection_modified && (
-            <Button variant="outline" disabled={busy || content !== detail.content}
-              title={content !== detail.content ? t("market_share_save_first") : undefined}
-              onClick={() => { setPanel(null); setSharing(detail.name); }}>
-              <Share2 aria-hidden />{t("market_skill_share")}
+          {detail && fork ? <>
+            <Button variant="outline" disabled={busy} onClick={() => setFork(undefined)}>{t("common:cancel")}</Button>
+            <Button disabled={busy || fork.name === detail.name || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(fork.name)}
+              onClick={() => change({ action: "fork", scope: detail.scope, name: detail.name, new_name: fork.name, title: fork.title })}>
+              {t("skills_fork")}
             </Button>
-          )}
-          {detail && detail.scope !== "builtin" && <Button variant="outline" disabled={busy}
-            onClick={() => run(() => skillsApi.download(project, detail))}><Download aria-hidden />{t("skills_export")}</Button>}
-          {editable && <Button disabled={busy || !content.trim() || content === detail?.content} onClick={() =>
-            save(confirm => skillsApi.change(destination, { action: detail ? "edit" : "install",
-              name: detail?.name, scope: destination ? "project" : "global", content }, confirm))}>{t("common:save")}</Button>}
+          </> : <>
+            {detail && editable && <Button variant="ghost" className="text-destructive" disabled={busy} onClick={() =>
+              setConfirmation({ message: t("skills_remove_confirm", { name: detail.name }),
+                write: confirm => skillsApi.change(project, { action: "remove", name: detail.name, scope: detail.scope }, confirm) })}>
+              <Trash2 aria-hidden />{t("skills_remove")}
+            </Button>}
+            {detail?.projection_modified && <Button variant="outline" disabled={busy} onClick={() =>
+              change({ action: "reset", scope: detail.scope, name: detail.name })}>
+              <RotateCcw aria-hidden />{t("skills_reset")}
+            </Button>}
+            {detail && editable && detail.source_type === "local" && !detail.projection_modified && (
+              <Button variant="outline" disabled={busy || content !== detail.content}
+                title={content !== detail.content ? t("market_share_save_first") : undefined}
+                onClick={() => { setPanel(null); setSharing(detail); }}>
+                <Share2 aria-hidden />{t("market_skill_share")}
+              </Button>
+            )}
+            {detail && <Button variant="outline" disabled={busy || unsaved}
+              onClick={() => setFork({ name: detail.name.slice(0, 59) + "-copy", title: "" })}>
+              <Copy aria-hidden />{t("skills_fork")}
+            </Button>}
+            {detail?.scope === "project" && <Button variant="outline" disabled={busy || unsaved}
+              onClick={() => change({ action: "promote", scope: detail.scope, name: detail.name })}>
+              {t("skills_promote")}
+            </Button>}
+            {detail && detail.scope !== "builtin" && <Button variant="outline" disabled={busy || unsaved}
+              onClick={() => run(() => skillsApi.download(project, detail))}><Download aria-hidden />{t("skills_export")}</Button>}
+            {editable && <Button disabled={busy || !content.trim() || content === detail?.content} onClick={() =>
+              save(confirm => skillsApi.change(destination, { action: detail ? "edit" : "install",
+                name: detail?.name, scope: destination ? "project" : "global", content }, confirm))}>{t("common:save")}</Button>}
+          </>}
         </DialogFooter>}
       </DialogContent>
     </Dialog>
-    {sharing && <SkillShareDialog project={project} name={sharing} onClose={() => setSharing(undefined)} />}
+    {sharing && <SkillShareDialog project={project} skill={sharing} onClose={() => setSharing(undefined)} />}
     <AlertDialog open={!!confirmation} onOpenChange={value => { if (!value) setConfirmation(null); }}>
       <AlertDialogContent>
         <AlertDialogHeader>

@@ -31,7 +31,7 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
-export const SETTINGS_PAGES = ["providers", "agent", "usage", "general", "storage", "about"] as const;
+export const SETTINGS_PAGES = ["providers", "agent", "market", "usage", "general", "storage", "about"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 
 const SETTINGS_SECTION_PAGE: Record<SettingsSection, SettingsPage> = {
@@ -45,7 +45,7 @@ const SETTINGS_SECTION_PAGE: Record<SettingsSection, SettingsPage> = {
   "default-models": "providers",
   "asset-library": "providers",
   endpoints: "providers",
-  market: "providers",
+  market: "market",
   "arcreel-agent": "agent",
   "agent-harness": "agent",
   "agent-tools-memory": "agent",
@@ -85,9 +85,10 @@ export function parseMarketMedia(value: string | null | undefined): MarketMediaT
   return MARKET_MEDIA_TYPES.find((media) => media === value) ?? null;
 }
 
-export function marketSettingsPath(tab: MarketTab = "browse", options: { media?: string | null } = {}): string {
+export function marketSettingsPath(tab: MarketTab = "browse", options: { type?: "endpoint" | "skill"; media?: string | null } = {}): string {
   const params: Record<string, string> = tab === "browse" ? {} : { tab };
   const media = parseMarketMedia(options.media);
+  if (options.type) params.type = options.type;
   if (media) params.media = media;
   return settingsSectionPath("market", params);
 }

@@ -16,7 +16,7 @@ from lib.market.sources import seed_official_source
 from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
 from server.routers.agent import skills
-from server.routers.providers import _market_installations, market, market_submissions
+from server.routers.providers import _market_installations, market, market_submissions, official_service
 from server.routers.system.system_config import get_app_version_reader
 from server.services.project.project_archive import ProjectArchiveService
 from tests.http_capture import capture_http, only_request, request_json
@@ -55,7 +55,13 @@ def instance(tmp_path, monkeypatch, bound_db_factory, published):
     monkeypatch.setattr(skills, "get_project_manager", lambda: pm)
     monkeypatch.setattr(_market_installations, "get_project_manager", lambda: pm)
     app = FastAPI()
-    for router in (market.router, market_submissions.router, skills.router, skills.project_router):
+    for router in (
+        market.router,
+        market_submissions.router,
+        official_service.router,
+        skills.router,
+        skills.project_router,
+    ):
         app.include_router(router)
     register_error_handlers(app)
     network = httpx2.AsyncClient()
@@ -88,7 +94,8 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         preview = client.get(ENTRY + "/skill").json()
         assert preview["content"] == TEXT
         assert preview["has_scripts"]
-        assert len(preview["files"]) == 2
+        assert preview["files"][1]["content"] == SCRIPT.decode()
+        assert not preview["installed_anywhere"]
         assert status() is None
         report = remote.post(OFFICIAL + "installs").respond(204)
         body = {"digest": preview["digest"], "project": "demo"}
@@ -103,10 +110,12 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         }
         assert status() == {"installed_version": "1.0.0", "state": "current", "modified": False}
         assert client.get(ENTRY).json()["entry"]["installation"] is None
-        rating = remote.put(OFFICIAL + "ratings").respond(204)
-        assert client.put(ENTRY + "/rating", json={"stars": 4}).status_code == 409
-        assert client.put(ENTRY + "/rating", json={"stars": 4, "project": "demo"}).is_success
-        assert request_json(only_request(rating))["type"] == "skill"
+        detail = client.get(ENTRY).json()["entry"]
+        assert detail["installed_project"]
+        assert detail["installed_anywhere"]
+        assert not detail["installed_global"]
+        assert detail["user_invocable"]
+        assert detail["has_scripts"]
         project = pm.get_project_path("demo")
         root = project / ".arcreel/skills"
         record = json.loads((root / "skills-lock.json").read_bytes())["skills"]["dialogue"]
@@ -138,22 +147,96 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         assert local.read_text() == updated
         assert any(file.read_text() == TEXT + " edited" for file in (project / ".arcreel/trash").rglob("SKILL.md"))
         assert status() == {"state": "current", "modified": False, "installed_version": "1.1.0"}
-        assert report.call_count == 2
+        assert report.call_count == 1
+        pm.create_project("second")
+        pm.create_project_metadata("second", "Second", "", "narration")
+        assert client.post(ENTRY + "/skill", json={**body, "project": "second"}).is_success
+        assert report.call_count == 1
+        assert client.post("/official-service/instance-id/reset").is_success
+        for project in ("demo", "second"):
+            assert client.post(
+                ENTRY + "/skill", json={**body, "project": project, "confirm_overwrite": True}
+            ).is_success
+        assert report.call_count == 1
         call(lambda: gateway.update(enabled=False, notice_seen=True))
         assert client.post(ENTRY + "/skill", json={"digest": body["digest"]}).is_success
-        assert report.call_count == 2
+        assert report.call_count == 1
         assert client.patch("/market/sources/1", json={"is_enabled": False}).is_success
         managed = client.get("/agent/skills").json()["skills"]
         assert next(s for s in managed if s["name"] == "dialogue")["market_state"] == "unavailable"
 
 
+def test_ratings_follow_official_service_instance(instance):
+    client, _, gateway, _ = instance
+    with capture_http(assert_all_called=True) as remote:
+        remote.get(SOURCE + "skills/dialogue/SKILL.md").respond(text=TEXT)
+        remote.get(SOURCE + "skills/dialogue/scripts/check.py").respond(content=SCRIPT)
+        report = remote.post(OFFICIAL + "installs").respond(204)
+        preview = client.get(ENTRY + "/skill").json()
+        assert client.post(ENTRY + "/skill", json={"digest": preview["digest"], "project": "demo"}).is_success
+        rating = remote.put(OFFICIAL + "ratings").respond(204)
+        assert client.put(ENTRY + "/rating", json={"stars": 5}).is_success
+        assert request_json(only_request(rating))["type"] == "skill"
+        assert client.put(ENTRY + "/rating", json={"stars": 4, "project": "demo"}).is_success
+        remote.post(OFFICIAL + "aggregates").respond(
+            json={
+                "items": [
+                    {
+                        "source": "url:" + SOURCE + "arcreel-market.json",
+                        "type": "skill",
+                        "slug": "dialogue",
+                        "installs": 10,
+                        "rating_count": 1,
+                        "rating_average": None,
+                    }
+                ]
+            }
+        )
+        [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
+        assert stats["my_rating"] == 4
+        assert client.post("/official-service/instance-id/reset").is_success
+        [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
+        assert stats["my_rating"] is None
+        assert stats["rating_count"] == 1
+
+        assert report.call_count == 1
+
+        rating.mock(
+            side_effect=[
+                httpx2.Response(409, json={"code": "rating_not_installed", "params": {}}),
+                httpx2.Response(204),
+            ]
+        )
+        assert client.put(ENTRY + "/rating", json={"stars": 3}).status_code == 204
+        first, install, retry = [call.request for call in remote.calls[-3:]]
+        assert [request.method for request in (first, install, retry)] == ["PUT", "POST", "PUT"]
+        assert report.call_count == 2
+        instance_id = install.headers["X-ArcReel-Instance"]
+        assert instance_id != report.calls[0].request.headers["X-ArcReel-Instance"]
+        assert first.headers["X-ArcReel-Instance"] == retry.headers["X-ArcReel-Instance"] == instance_id
+        assert request_json(first) == request_json(retry)
+        assert request_json(install) == request_json(report.calls[0].request)
+
+        async def reset_during_rating(request):
+            assert report.call_count == 2
+            assert report.calls.last.request.headers["X-ArcReel-Instance"] == request.headers["X-ArcReel-Instance"]
+            await gateway.reset_instance_id()
+            return httpx2.Response(204, request=request)
+
+        rating.mock(side_effect=reset_during_rating)
+        assert client.put(ENTRY + "/rating", json={"stars": 2}).is_success
+        [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
+        assert stats["my_rating"] is None
+
+
 @pytest.mark.parametrize("project", [None, "demo"])
-def test_local_preflight_export_and_submission(instance, project):
+@pytest.mark.parametrize("metadata", ["", "metadata: null\n"])
+def test_local_preflight_export_and_submission(instance, project, metadata):
     client, pm, _, _ = instance
     path = "/projects/demo/agent-skills" if project else "/agent/skills"
     root = pm.get_project_path("demo") / ".arcreel/skills" if project else pm.layout.global_skills_dir
-    draft = {"name": "dialogue", "project": project}
-    content = TEXT + "\nUse basic storytelling exercises.\napi_key = ${API_KEY}"
+    draft = {"name": "dialogue", "project": project, "title": "Writer", "description": "Coach", "author": "Alex"}
+    content = TEXT.replace("version: 1.0.0\n", metadata) + "\nUse basic storytelling exercises.\napi_key = ${API_KEY}"
     assert client.post(
         path, json={"action": "install", "content": content, "scope": "project" if project else "global"}
     ).is_success
@@ -162,7 +245,11 @@ def test_local_preflight_export_and_submission(instance, project):
     assert check["diagnostics"] == []
     checked = {**draft, "digest": check["digest"]}
     response = client.post(SHARE + "/export", json=checked)
-    assert zipfile.ZipFile(io.BytesIO(response.content)).read("skills/dialogue/SKILL.md") == content.encode()
+    normalized = zipfile.ZipFile(io.BytesIO(response.content)).read("skills/dialogue/SKILL.md")
+    assert all(
+        field in normalized for field in (b"title: Writer", b"description: Coach", b"version: 1.0.0", b"author: Alex")
+    )
+    assert file.read_text() == content
     with capture_http(assert_all_called=True) as remote:
         submission = remote.post(OFFICIAL + "submissions").respond(
             json={
@@ -176,7 +263,21 @@ def test_local_preflight_export_and_submission(instance, project):
         assert client.post(SHARE, json=checked).json()["pr_url"] == "https://example.org/pr"
         payload = request_json(only_request(submission))
         assert payload["type"] == "skill"
-        assert base64.b64decode(payload["files"]["SKILL.md"]) == content.encode()
+        assert base64.b64decode(payload["files"]["SKILL.md"]) == normalized
+        remote.get(OFFICIAL + "submissions/token").respond(
+            json={
+                "type": "skill",
+                "slug": "dialogue",
+                "token": "token",
+                "status": "merged",
+                "pr_url": "https://example.org/pr",
+            }
+        )
+        [row] = client.get("/market/submissions").json()["submissions"]
+        assert row["entry_type"] == "skill"
+        assert row["title"] == "Writer"
+        assert row["project_name"] == project
+        assert row["status"] == "merged"
         file.write_text(TEXT + " changed")
         assert client.post(SHARE, json=checked).status_code == 409
         for text, code in (

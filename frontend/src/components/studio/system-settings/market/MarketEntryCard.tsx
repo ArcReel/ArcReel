@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { AlertTriangle, BadgeCheck } from "lucide-react";
+import { AlertTriangle, BadgeCheck, FileCode2, WandSparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { reportNonAbortError } from "@/utils/async";
@@ -49,7 +49,7 @@ export function EntryIcon({ entry }: { entry: MarketEntry }) {
       aria-hidden
       className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-lg font-medium text-muted-foreground"
     >
-      {entry.name.trim().charAt(0).toUpperCase()}
+      {entry.type === "skill" ? (entry.has_scripts ? <FileCode2 /> : <WandSparkles />) : entry.name.trim().charAt(0).toUpperCase()}
     </div>
   );
 }
@@ -116,9 +116,13 @@ export function MarketEntryCard({
       {entry.description && <p className="line-clamp-2 text-sm text-subtle-foreground">{entry.description}</p>}
       {(skill || media || installation || unmet) && (
         <div className="flex flex-wrap items-center gap-1">
-          {skill && <Badge variant="secondary">{t("market_skills")}</Badge>}
+          {skill && entry.user_invocable && <Badge variant="secondary" className="font-mono">/{entry.slug}</Badge>}
+          {skill && entry.has_scripts && <Badge variant="outline" className="text-warn">
+            <AlertTriangle aria-hidden />{t("market_scripts")}
+          </Badge>}
           {media && <Badge variant="secondary">{t(media === "image" ? "media_type_image" : "media_type_video")}</Badge>}
-          {installation && <MarketInstallBadges state={installation.state} modified={installation.modified} />}
+          {(installation || entry.installed_anywhere) && <MarketInstallBadges state={installation?.state}
+            modified={!!installation?.modified} global={entry.installed_global} project={entry.installed_project} />}
           {unmet && (
             <Badge variant="outline">
               <AlertTriangle data-icon="inline-start" className="text-warn" aria-hidden />

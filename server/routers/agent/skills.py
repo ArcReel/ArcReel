@@ -6,7 +6,7 @@ import tarfile
 import zipfile
 import zlib
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Form, Query, Request, UploadFile
 from fastapi.responses import Response
@@ -14,14 +14,15 @@ from pydantic import BaseModel, Field
 
 from arcreel_market_core.market.address import source_identity
 from arcreel_market_core.market.fetch import MarketPayloadTooLargeError, MarketTransportError
+from arcreel_market_core.market.skill import contains_secret
 from lib.agent.profile_frontmatter import parse_skill_text
 from lib.agent.skill_files import MAX_BYTES, Scope, Skill
 from lib.agent.skill_manager import Action, SkillManager
-from lib.agent.skill_packages import GitHubSource, export_zip, preview, search, unpack
+from lib.agent.skill_packages import GitHubSource, export_zip, search, unpack
 from lib.config.repository import SystemSettingRepository
 from lib.db import async_session_factory
 from lib.db.repositories.market_source_repo import MarketSourceRepository
-from lib.infra.api_errors import BadGatewayError, BadRequestError, NotFoundError
+from lib.infra.api_errors import BadGatewayError, BadRequestError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.httpx_shared import get_http_client
 from lib.market.entries import merge_entries
@@ -64,16 +65,18 @@ async def search_skills(q: Annotated[str, Query(min_length=1, max_length=120)]):
     return {"skills": await search(get_http_client(), q)}
 
 
-async def _packages(source: str, file: UploadFile | None) -> tuple[list[Skill], GitHubSource | None]:
+async def _packages(source: str, file: UploadFile | None) -> list[Skill]:
     try:
         if file is not None:
+            if not (file.filename or "").lower().endswith((".zip", ".skill")):
+                raise ValueError("Unsupported archive")
             data = await file.read(MAX_BYTES + 1)
-            return await run_sync_transaction(unpack, data), None
+            return await run_sync_transaction(unpack, data)
         github = GitHubSource.parse(source)
         async with async_session_factory() as session:
             proxy = await SystemSettingRepository(session).get(PROXY_PREFIX_SETTING)
         data = await github.download(get_http_client(), proxy or "")
-        return await run_sync_transaction(unpack, data, github), github
+        return await run_sync_transaction(unpack, data, github)
     except MarketTransportError as exc:
         raise BadGatewayError("skill_download_failed") from exc
     except (
@@ -92,8 +95,8 @@ async def _packages(source: str, file: UploadFile | None) -> tuple[list[Skill], 
 
 @router.post("/preview")
 async def preview_skills(source: Annotated[str, Form(max_length=512)] = "", file: UploadFile | None = None):
-    packages, github = await _packages(source, file)
-    return {"skills": await preview(get_http_client() if github else None, packages, github)}
+    packages = await _packages(source, file)
+    return {"skills": await run_sync_transaction(lambda: [skill.describe(detail=True) for skill in packages])}
 
 
 @router.post("/install")
@@ -105,7 +108,7 @@ async def install_skills(
     file: UploadFile | None = None,
     confirm_overwrite: Annotated[bool, Form()] = False,
 ):
-    packages, _ = await _packages(source, file)
+    packages = await _packages(source, file)
 
     def install(manager: SkillManager) -> None:
         hashes = json.loads(selection)
@@ -127,7 +130,9 @@ async def install_skills(
 
 
 class Change(BaseModel):
-    action: Action
+    action: Action | Literal["promote", "fork"]
+    new_name: str = ""
+    title: str = Field(default="", max_length=128)
     scope: Scope
     name: str = ""
     content: str | None = Field(default=None, max_length=512 * 1024)
@@ -140,6 +145,15 @@ class Change(BaseModel):
 async def change_skill(request: Request, body: Change):
     def change(manager: SkillManager) -> None:
         name = body.name
+        if body.action in ("promote", "fork"):
+            manager.copy_skill(
+                body.scope,
+                name,
+                new_name=body.new_name if body.action == "fork" else None,
+                title=body.title,
+                confirm_overwrite=body.confirm_overwrite,
+            )
+            return
         packages = []
         if body.action in {"install", "edit"}:
             text = body.content or ""
@@ -161,10 +175,23 @@ async def change_skill(request: Request, body: Change):
     return {"success": True}
 
 
+@router.get("/{scope}/{name}")
+@project_router.get("/{scope}/{name}")
+async def get_skill(request: Request, scope: Scope, name: str):
+    return await _run(request, lambda manager: manager.get(scope, name, visible=True).describe(detail=True))
+
+
 @router.get("/{scope}/{name}/export")
 @project_router.get("/{scope}/{name}/export")
 async def download_skill(request: Request, scope: Scope, name: str):
-    content = await _run(request, lambda manager: export_zip(manager.get(scope, name)))
+    def export(manager: SkillManager) -> bytes:
+        skill = manager.get(scope, name)
+        for path, data in skill.files.items():
+            if contains_secret(data, path=path):
+                raise UnprocessableError("skill_export_secret", file=path).with_diagnostic({"file": path})
+        return export_zip(skill)
+
+    content = await _run(request, export)
     return Response(
         content, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'}
     )

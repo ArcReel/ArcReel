@@ -104,6 +104,16 @@ describe("SystemSettingsLayout", () => {
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
   });
 
+  it("技能市场深链选中独立的 AI 导航项", async () => {
+    vi.spyOn(API, "listMarketSources").mockResolvedValue({ sources: [] });
+    vi.spyOn(API, "refreshMarketSources").mockResolvedValue({ sources: [] });
+    vi.spyOn(API, "listMarketEntries").mockResolvedValue({ entries: [], app_version: null });
+    vi.spyOn(API, "getOfficialService").mockResolvedValue({ enabled: false, available: false, instance_id: null, notice_seen: true });
+    renderPage("/app/settings", "section=market");
+    expect(screen.getByRole("link", { name: "技能市场" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("button", { name: "创作技能" })).toBeVisible();
+  });
+
   it("旧外观链接打开通用页，在主题预览卡中切换主题", async () => {
     const user = userEvent.setup();
     renderPage("/app/settings", "section=appearance");

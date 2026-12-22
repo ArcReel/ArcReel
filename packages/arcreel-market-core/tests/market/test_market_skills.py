@@ -38,6 +38,7 @@ def test_mixed_index_and_legacy_endpoint(market):
     endpoint, skill = index["entries"]
     assert skill["type"] == "skill"
     assert skill["has_scripts"]
+    assert skill["user_invocable"] is True
     assert (skill["name"], skill["description"], skill["author"], skill["version"]) == (
         "dialogue",
         "Dialogue",
@@ -48,6 +49,9 @@ def test_mixed_index_and_legacy_endpoint(market):
         {"path": name, "sha256": hashlib.sha256((market / "skills/dialogue" / name).read_bytes()).hexdigest()}
         for name in ("SKILL.md", "scripts/check.py")
     ]
+    write_index(market, index)
+    assert not check_source(market)
+    skill.pop("user_invocable")
     write_index(market, index)
     assert not check_source(market)
     legacy = parse_index({**index, "schema_version": "1.0.0", "entries": [endpoint, {"type": "future"}]})
@@ -86,6 +90,16 @@ def test_unsafe_or_duplicate_manifest(market, rel):
         ("SKILL.md", b"---\nname: wrong\n---", "skill_frontmatter"),
         ("SKILL.md", b"x" * 524289, "skill_size"),
         ("scripts/check.py", b'API_KEY = "sensitive-value"', "skill_secret"),
+        ("scripts/check.py", b'token = "get_access_token()"', "skill_secret"),
+        ("scripts/check.py", b'token = config.get("token", "my-real-secret-1234")', "skill_secret"),
+        ("scripts/check.py", b'token = get("supersecretvalue1")', "skill_secret"),
+        ("scripts/check.py", b'token = get_access_token() or "my-real-secret-1234"', "skill_secret"),
+        ("scripts/check.py", b"password = hunter2abc(def", "skill_secret"),
+        ("scripts/check.py", b'secret = os.getenv("SECRET", "my-real-secret-1234")', "skill_secret"),
+        ("notes.md", b'secret = os.getenv("SECRET", "my-real-secret-1234")', "skill_secret"),
+        ("scripts/check.py", b'password = "my demo passphrase"', "skill_secret"),
+        (".env", b"API_KEY=my_real_secret_token_12345", "skill_secret"),
+        (".env", b"API_KEY=abc.def.ghi", "skill_secret"),
         ("notes.md", b'password = "my demo passphrase"', "skill_secret"),
         ("notes.md", b"passwd: 'a long secret'", "skill_secret"),
         ("notes.md", b'{"private_key": "my secret key"}', "skill_secret"),
@@ -128,11 +142,21 @@ def test_unlisted_and_missing_files_or_symlinks(market):
     "text",
     [
         '{"token": null}\npassword = <your password>\nsecret={{ secret }}',
+        "token = get_access_token()",
+        "api_key = client.get_key()",
+        "secret = settings.api_secret",
+        'token = config["access_token"]',
+        'token = config.get("access_token")',
+        "token = config.get('access_token'); // current token",
+        "token = config[key_var] # current token",
+        "token = config.get(key_var)",
         "Use basic storytelling exercises.",
         "Apply basic cinematography framing.",
         'Try "basic storytelling" or "Basic cinematography".',
         'api_key = os.environ["API_KEY"]\n# Authorization: Bearer ${API_KEY}',
         "token=process.env.TOKEN\nsecret=os.getenv('SECRET')",
+        'api_key = os.getenv("API_KEY", "")\nsecret = os.environ.get("SECRET", None)',
+        "token = os.getenv('TOKEN')" + (" " * 50000) + "!",
         """auth_token="$TOKEN"\npasswd='${PASS}'""",
         'Authorization: Basic $CREDENTIALS\n"Authorization": "Bearer {{ api_key }}"',
         'password = "<your password>"\napiKey=YOUR_API_KEY\nprivate_key=REPLACE_ME',
@@ -140,6 +164,35 @@ def test_unlisted_and_missing_files_or_symlinks(market):
     ],
 )
 def test_skill_can_document_prose_and_runtime_credentials(market, text):
+    if text.endswith("!"):
+        from arcreel_market_core.market.skill import contains_secret
+
+        assert contains_secret(text.encode(), path="SKILL.md") is True
+        return
     (market / "skills/dialogue/scripts/check.py").write_text(text)
+    if "get_access_token" not in text and "client." not in text and "settings." not in text and "config" not in text:
+        (market / "skills/dialogue/notes.md").write_text(text)
     write_index(market, build_index(market))
     assert check_source(market) == []
+
+
+@pytest.mark.parametrize("metadata", ["metadata:", "metadata: text"])
+def test_skill_without_metadata_mapping_uses_top_level_title(market, metadata):
+    (market / "skills/dialogue/SKILL.md").write_text(
+        f"---\nname: dialogue\ndescription: Dialogue\ntitle: Dialogue coach\n{metadata}\n---\nBody"
+    )
+    skill = build_index(market)["entries"][1]
+    assert skill["title"] == "Dialogue coach"
+    assert skill["author"] == "Anonymous"
+    assert skill["version"] == "1.0.0"
+
+
+def test_skill_card_uses_display_title_and_hides_non_invocable_commands(market):
+    path = market / "skills/dialogue/SKILL.md"
+    path.write_text(path.read_text().replace("metadata:", "user-invocable: false\nmetadata:\n  title: Dialogue coach"))
+    index = build_index(market)
+    skill = index["entries"][1]
+    assert skill["title"] == "Dialogue coach"
+    assert not skill["user_invocable"]
+    write_index(market, index)
+    assert not check_source(market)
