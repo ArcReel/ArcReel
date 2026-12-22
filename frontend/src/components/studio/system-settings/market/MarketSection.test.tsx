@@ -257,7 +257,8 @@ describe("MarketSection", () => {
   });
 
   it.each([undefined, "demo"])("筛选与预览技能，按选定范围安装到 %s", async (project) => {
-    const skill = makeEntry({ type: "skill", slug: "dialogue", name: "Dialogue", media_type: "",
+    const description = "技能简介".repeat(500);
+    const skill = makeEntry({ type: "skill", slug: "dialogue", name: "Dialogue", media_type: "", description,
       icon_name: "mic", has_scripts: true, user_invocable: true });
     vi.mocked(API.listMarketEntries).mockResolvedValue({ entries: [...ENTRIES, skill], app_version: "1.0.0" });
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [{
@@ -284,6 +285,7 @@ describe("MarketSection", () => {
     expect(screen.queryByText("Alpha Video")).not.toBeInTheDocument();
     await userEvent.click(screen.getByText("Dialogue"));
     const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(description).closest('[data-slot="dialog-body"]')).toBeInTheDocument();
     expect(await dialog.findByText("Use short sentences.")).toBeVisible();
     expect(dialog.getByRole("button", { name: "scripts/check.py" })).toBeVisible();
     expect(dialog.getByText(/含脚本/)).toBeVisible();

@@ -12,6 +12,7 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import ConflictError
 from server.agent_runtime.driver import DriverRegistry
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeEngineSessionHandle
+from server.routers.system.system_config import get_system_config
 from server.services import auxiliary_text as aux
 from server.services.model_candidates import enumerate_candidates
 
@@ -58,6 +59,26 @@ async def test_auto_ranks_whole_words_and_selected_agent_model_first(db_factory)
         targets = await aux.auxiliary_targets(db, candidates, names, None, f"agent:{agent}:gpt-6")
         assert isinstance(targets[0], aux.AgentTarget)
         assert targets[0].model == "gpt-6"
+
+
+async def test_saved_oauth_model_remains_available_without_changing_auto_priority(db_factory):
+    async with db_factory() as db:
+        agent = await AgentRepository(db).create(
+            display_name="Codex", engine_kind="codex", provider_id=None, models=None, model="gpt-6.3-astra"
+        )
+        selection = f"agent:{agent.id}:gpt-6"
+        svc = ConfigService(db)
+        await svc.set_setting("text_generation_model", selection)
+        await db.commit()
+        config = await get_system_config(svc, "zh-CN", db)
+        choices = config["options"]["auxiliary_text_models"]
+        assert [(t.value, t.model) for t in choices] == [
+            (f"agent:{agent.id}", "gpt-6-luna"),
+            (f"agent:{agent.id}:gpt-6.3-astra", "gpt-6.3-astra"),
+            (selection, "gpt-6"),
+        ]
+        targets = await aux.auxiliary_targets(db, [], {}, None, selection)
+        assert targets[0].value == selection
 
 
 @pytest.mark.parametrize(("model", "models"), [("gpt-6.3-astra", None), ("gpt-6", ["gpt-6", "gpt-6-luna"])])

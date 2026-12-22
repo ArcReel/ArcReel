@@ -51,6 +51,12 @@ def test_semantic_icon_is_independent_of_image_and_optional_in_legacy_index(mark
         parse_index(index)
 
 
+def test_null_metadata_icon_overrides_top_level_icon(market):
+    doc = market / "skills/dialogue/SKILL.md"
+    doc.write_text(doc.read_text().replace("metadata:", "icon: camera\nmetadata:\n  icon: null"))
+    assert "icon_name" not in build_index(market)["entries"][1]
+
+
 def test_mixed_index_and_legacy_endpoint(market):
     index = build_index(market)
     assert index["schema_version"] == "1.1.0"

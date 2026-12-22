@@ -5,6 +5,7 @@ import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import * as providerModels from "@/utils/providers/provider-models";
 import { useAppStore } from "@/stores/app-store";
+import { SettingsBody } from "./SettingsBody";
 import { MediaModelSection } from "./MediaModelSection";
 
 const CONFIG = {
@@ -102,14 +103,16 @@ describe("MediaModelSection", () => {
     vi.mocked(API.getSystemConfig).mockResolvedValue({
       ...CONFIG, settings: { ...CONFIG.settings, text_generation_model: "agent:99" },
     });
-    render(<MediaModelSection />);
+    render(<SettingsBody tier="constrained"><MediaModelSection /></SettingsBody>);
     const trigger = await screen.findByTestId("auxiliary-model-picker-trigger");
     await waitFor(() => expect(trigger).toHaveTextContent("agent:99不可用"));
+    const reveal = vi.spyOn(trigger, "scrollIntoView");
     await user.click(trigger);
     const menu = within(await screen.findByTestId("auxiliary-model-picker"));
     expect(menu.getByText(/agent:99/)).toBeVisible();
     await user.click(menu.getByText("自动（推荐）"));
     expect(trigger).toHaveTextContent("没有可用的供应商");
+    await waitFor(() => expect(reveal).toHaveBeenCalledWith({ block: "nearest" }));
   });
 
   it("preserves audio edits made while an applied recommendation refreshes", async () => {
