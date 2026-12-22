@@ -5,6 +5,7 @@ MESSAGES = {
     "skill_download_failed": "Không thể tải gói GitHub. Hãy kiểm tra kho, phiên bản và cài đặt proxy.",
     "skill_preview_changed": "Gói đã thay đổi. Hãy xem trước lại.",
     "agent_login_expired": "Phiên đăng nhập đã hết hạn. Hãy lấy liên kết ủy quyền mới.",
+    "agent_callback_forward_failed": "Không thể chuyển phản hồi đến tiến trình đăng nhập cục bộ ({detail}). Hãy lấy liên kết ủy quyền mới rồi thử lại.",
     "agent_callback_invalid": "Kiểm tra xem URL chuyển hướng hoặc mã có đầy đủ và thuộc phiên đăng nhập này không.",
     "cli_operation_failed": "Thao tác CLI thất bại. Hãy xem chi tiết chẩn đoán.",
     "cli_operation_timeout": "Thao tác CLI đã hết thời gian chờ. Hãy thử lại.",

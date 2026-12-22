@@ -1,6 +1,8 @@
 """Integration tests for Stage 3 carry-over CLI path safety (4824742904), ACP routes, and embedded-agent 403 guards."""
 
+import asyncio
 import os
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -185,3 +187,45 @@ async def test_acp_registry_controlled_install_and_embedded_agent_403_guards(
         for method, url, payload in checks:
             resp = await client.request(method, url, json=payload)
             assert resp.status_code == 403, f"{method} {url} returned {resp.status_code}"
+
+
+async def test_antigravity_slow_probe_is_unchecked_and_reaped(tmp_path, monkeypatch):
+    agy = _make_exec(
+        tmp_path / "agy",
+        f"""#!{sys.executable}
+import sys
+if "--version" in sys.argv:
+    print("agy-stub")
+else:
+    for line in sys.stdin:
+        pass
+""",
+    )
+    children = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def track(*args, **kwargs):
+        proc = await spawn(*args, **kwargs)
+        children.append(proc)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", track)
+    driver = AcpEngineDriver(default_cli_path=str(agy), antigravity_fast_probe_timeout_s=0.05)
+    async with asyncio.timeout(3):
+        probe = await driver.probe_auth()
+    assert probe.cli_installed
+    assert not probe.logged_in
+    assert probe.auth_status == "unchecked"
+    assert probe.auth_method == "oauth-personal"
+    assert probe.cli_version == "agy-stub"
+    assert len(children) == 2
+    assert all(p.returncode is not None for p in children)
+
+
+async def test_expired_antigravity_login(session_factory, tmp_path):
+    app = _build_app(session_factory, data_root=tmp_path)
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+        url = "/api/v1/agent/oauth/login/expired"
+        assert (await client.get(url, params={"engine_kind": "acp"})).status_code == 404
+        response = await client.post(url + "/callback", json={"engine_kind": "acp", "code": "test"})
+        assert response.status_code == 404

@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -83,6 +84,7 @@ from lib.db.repositories.agent_repo import AgentRepository
 from lib.infra.api_errors import BadRequestError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
+from lib.infra.logging_utils import redact_diagnostic_text
 from lib.video_runtime.model_test import classify_model_test_exception
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
@@ -98,6 +100,7 @@ from server.agent_runtime.driver import (
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.acp import AcpEngineDriver
+from server.agent_runtime.oauth_callback import OAuthCallbackForwardError
 from server.agent_runtime.session_models import build_process_env_overrides, content_text
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Locale, Translator
@@ -1039,10 +1042,21 @@ async def complete_oauth_callback(
             callback_url=body.callback_url,
             code=body.code,
         )
-    except KeyError as exc:
-        raise NotFoundError("agent_login_expired") from exc
-    except (EngineError, ValueError, httpx2.HTTPError, OSError) as exc:
-        raise UnprocessableError("agent_callback_invalid") from exc
+    except (KeyError, OAuthCallbackForwardError, httpx2.HTTPError, OSError, ValueError, EngineError) as exc:
+        detail = redact_diagnostic_text(exc)
+        # OAuth query parameters and pasted codes are outside the generic credential patterns.
+        for value in (body.callback_url, body.code):
+            if value and value.strip():
+                detail = detail.replace(value.strip(), "<redacted>")
+        detail = re.sub(r"(?i)([?&](?:code|state)=)[^&\s]+", r"\1<redacted>", detail)
+        logger.warning("OAuth callback failed for %s (%s): %s", body.engine_kind, type(exc).__name__, detail)
+        if isinstance(exc, KeyError):
+            raise NotFoundError("agent_login_expired") from exc
+        if isinstance(exc, (OAuthCallbackForwardError, httpx2.HTTPError, OSError)):
+            raise UnprocessableError("agent_callback_forward_failed", detail=detail) from exc
+        if isinstance(exc, ValueError):
+            raise UnprocessableError("agent_callback_invalid") from exc
+        raise HTTPException(status_code=422, detail=detail) from exc
 
 
 class ConnectionLimitsEntry(BaseModel):
@@ -1361,14 +1375,20 @@ class _MessageProbe:
         self.messages_url = auth.cli_path or ""
         if not auth.cli_installed:
             raise _ProbeFailure("cli_missing", "CLI executable not found")
+        if auth.auth_status == "unchecked":
+            logger.info("Agent login probe inconclusive for %s, verifying with live session", conn.engine_kind)
+            return conn.account_ref
         if not auth.logged_in:
             if conn.source_kind == "local_acp":
                 raise _ProbeFailure("acp_handshake_failed", "Local ACP session handshake failed")
             raise _ProbeFailure("oauth_not_logged_in", "CLI not logged in")
-        if conn.account_ref and conn.account_ref != auth.account_ref:
-            raise _ProbeFailure("oauth_not_logged_in", "CLI account differs from the configured account")
-
-        return auth.account_ref
+        if conn.account_ref and auth.account_ref and conn.account_ref != auth.account_ref:
+            logger.warning(
+                "Agent test subscription account changed (expected=%s actual=%s); continuing with current login",
+                conn.account_ref,
+                auth.account_ref,
+            )
+        return auth.account_ref or conn.account_ref
 
     async def send(self, target: _ProbeTarget) -> None:
         conn, source = target.connection, target.source

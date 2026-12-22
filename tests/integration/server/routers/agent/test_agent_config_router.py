@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import sys
 from contextlib import asynccontextmanager
 
@@ -15,9 +16,10 @@ from starlette.requests import ClientDisconnect
 from lib.agent.cli_lifecycle import CliPathInvalidError
 from lib.config.repository import SystemSettingRepository
 from lib.db import get_async_session
-from server.agent_runtime.driver import ApprovalRequest, DriverRegistry
+from server.agent_runtime.driver import ApprovalRequest, DriverRegistry, EngineAuthProbe, EngineConnectionError
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
 from server.agent_runtime.fake_driver import FakeEngineDriver
+from server.agent_runtime.oauth_callback import OAuthCallbackForwardError
 from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.agent import agent_config
@@ -745,10 +747,10 @@ def _assert_live_reply(response):
     assert done == {"overall": "ok", "reply": "Still here!", "diagnosis": None, "error": None}
 
 
-async def _direct_test_url(app, client, driver):
+async def _direct_test_url(app, client, driver, *, source=None):
     registry = DriverRegistry({driver.engine_kind: driver})
     app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
-    source = "local_acp" if driver.engine_kind == "acp" else "oauth"
+    source = source or ("local_acp" if driver.engine_kind == "acp" else "oauth")
     created = await client.post(
         "/api/v1/agent/agents",
         json={
@@ -952,3 +954,59 @@ async def test_invalid_web_callback_and_expired_login_are_actionable(agent_confi
     assert "Do not expose" not in invalid.text
     assert "invalid-code" not in invalid.text
     assert (await agent_config_client.get(base)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("engine", "status", "account"),
+    [
+        ("claude_code", "authenticated", "changed"),
+        ("claude_code", "authenticated", None),
+        ("acp", "unchecked", None),
+    ],
+)
+async def test_live_probe_uses_current_or_saved_account(
+    agent_config_app, agent_config_client, monkeypatch, caplog, engine, status, account
+):
+    driver = FakeEngineDriver(engine_kind=engine, turn_handler=_stream_reply)
+    url = await _direct_test_url(agent_config_app, agent_config_client, driver, source="oauth")
+
+    async def probe(**kwargs):
+        return EngineAuthProbe(
+            engine_kind=engine,
+            cli_installed=True,
+            logged_in=status == "authenticated",
+            auth_status=status,
+            account_ref=account,
+        )
+
+    monkeypatch.setattr(driver, "probe_auth", probe)
+    with caplog.at_level(logging.WARNING):
+        _assert_live_reply(await agent_config_client.post(url + "/stream"))
+    assert driver.opened_specs[0].verified_account_ref == (account or driver.current_account_ref)
+    assert ("subscription account changed" in caplog.text) == bool(account)
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (ValueError("invalid state"), "Check that the callback URL"),
+        (OSError("refused http://localhost/?code=secret&state=secret"), "Could not deliver the callback"),
+        (EngineConnectionError("CLI closed private-code Bearer secret"), "CLI closed"),
+        (OAuthCallbackForwardError("HTTP 500", status_code=500), "Could not deliver the callback"),
+    ],
+)
+async def test_callback_error_classification(agent_config_app, agent_config_client, caplog, failure, expected):
+    class CallbackDriver(FakeEngineDriver):
+        async def complete_oauth_callback(self, *args, **kwargs):
+            raise failure
+
+    registry = DriverRegistry({"claude_code": CallbackDriver(engine_kind="claude_code")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    response = await agent_config_client.post(
+        "/api/v1/agent/oauth/login/test/callback", json={"code": "private-code"}, headers={"Accept-Language": "en"}
+    )
+    assert response.status_code == 422
+    assert expected in response.json()["detail"]
+    assert "OAuth callback failed" in caplog.text
+    assert "secret" not in response.text + caplog.text
+    assert "private-code" not in response.text + caplog.text

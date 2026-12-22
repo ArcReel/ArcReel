@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from lib.db.models.api_call import ApiCall
-from server.agent_runtime.driver import ApprovalResolution, DriverRegistry, EngineConnectionError
+from server.agent_runtime.driver import ApprovalResolution, DriverRegistry, EngineConnectionError, EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
 from server.agent_runtime.event_log import EventLogService, EventLogStore
 from server.agent_runtime.models import LiveMessage
@@ -18,6 +18,7 @@ from server.agent_runtime.session_manager import SessionManager
 from server.agent_runtime.session_store import SessionMetaStore
 from tests.unit.server.agent_runtime.cli_process_support import (
     CliProcess,
+    oauth_cli_process,
     set_effective_uid,
     stub_cli_spawn,
 )
@@ -346,3 +347,84 @@ async def test_claude_skill_wire_and_history(cli_runtime):
         '精简第一集\n@episode/1\n\n[The user invoked the "compact" skill. '
         'Invoke the Skill tool for "compact" and follow its instructions.]'
     )
+
+
+@pytest.mark.parametrize(
+    ("redirect", "kind"),
+    [
+        ("http://localhost:1234/login", "paste_callback_url"),
+        ("https://example.com/login", "paste_code"),
+    ],
+)
+async def test_claude_remote_authorization_waits_for_cli(monkeypatch, http_mock, redirect, kind):
+    proc = CliProcess(())
+    proc.stdin.write.side_effect = None
+    url = f"https://example.com/authorize?redirect_uri={redirect}&state=x"
+    proc.stdout.feed_data(f"{url}\n".encode())
+
+    async def spawn(executable, *args, **kwargs):
+        return proc if args[:2] == ("auth", "login") else oauth_cli_process(args)
+
+    stub_cli_spawn(monkeypatch, spawn)
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable)
+    login = await driver.start_oauth_login(mode="remote_callback")
+    assert login.interaction
+    assert login.interaction.kind == kind
+    assert login.interaction.authorize_url == url
+    http_mock.get("http://127.0.0.1:1234/login?state=x&code=test").respond(302)
+    with monkeypatch.context() as patch:
+        wait_for = asyncio.wait_for
+        patch.setattr(asyncio, "wait_for", lambda fut, timeout: wait_for(fut, timeout=0))
+        submitted = await driver.complete_oauth_callback(
+            login.login_id,
+            callback_url=f"{redirect}?state=x&code=test" if kind == "paste_callback_url" else None,
+            code="test" if kind == "paste_code" else None,
+        )
+    assert submitted.status == "verifying"
+    assert submitted.status_message
+    if kind == "paste_code":
+        proc.stdin.write.assert_called_once_with(b"test\n")
+    proc.exit(0)
+    task = driver._oauth_logins[login.login_id].reader_task
+    assert task
+    await task
+    assert (await driver.poll_oauth_login(login.login_id)).status == "completed"
+
+
+@pytest.mark.parametrize("org", [{}, {"organizationUuid": "org-id"}, {"orgId": "org-id"}])
+async def test_claude_initialize_matches_probe_despite_organization_name(tmp_path, monkeypatch, org):
+    email = "test@example.com"
+
+    async def spawn(executable, *args, **kwargs):
+        if args == ("--version",):
+            return oauth_cli_process(args)
+        proc = CliProcess(args)
+        if args == ("auth", "status", "--json"):
+            proc.emit(loggedIn=True, email=email, orgId="org-id" if org else None)
+            proc.exit(0)
+        else:
+
+            def respond(raw):
+                frame = json.loads(raw)
+                proc.emit(
+                    type="control_response",
+                    response={
+                        "subtype": "success",
+                        "request_id": frame["request_id"],
+                        "response": {"account": {"email": email, "organization": "Display Name", **org}},
+                    },
+                )
+
+            proc.stdin.write.side_effect = respond
+        return proc
+
+    stub_cli_spawn(monkeypatch, spawn)
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable)
+    probe = await driver.probe_auth()
+    handle = await driver.open_session(EngineSessionSpec("test", "demo", tmp_path, tmp_path, "default", role="probe"))
+    try:
+        await handle.start()
+        assert probe.account_ref
+        assert handle.account_ref == probe.account_ref
+    finally:
+        await handle.close()

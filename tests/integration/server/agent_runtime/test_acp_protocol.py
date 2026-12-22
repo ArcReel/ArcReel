@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 import pytest
 
+from lib.agent import session_config
 from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID, ANTIGRAVITY_PRESET_ID
 from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError
 from lib.db.models.agent import Agent
@@ -833,8 +834,15 @@ async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_
     assert "OPENAI_API_KEY" not in leaked
 
 
+@pytest.mark.parametrize(
+    "submission",
+    [
+        {"code": "stub-code-123"},
+        {"callback_url": "https://antigravity.google/oauth-callback?code=stub-code-123"},
+    ],
+)
 async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_session(
-    session_factory: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    session_factory: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, submission: dict[str, str]
 ) -> None:
     from tests.fakes import bind_session_factory
 
@@ -859,9 +867,11 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
     driver = AcpEngineDriver(default_cli_path=str(agy_bin), cli_manager=cli_manager)
     isolated_state_dir = str(tmp_path / "isolated-ag-state")
 
+    monkeypatch.setattr(session_config, "_ACP_CACHED_MODELS", {})
     before = await driver.probe_auth(state_dir=isolated_state_dir)
     assert before.cli_installed is True
     assert before.logged_in is False
+    assert before.auth_status == "unauthenticated"
     assert before.cli_version == "1.5.16-stub"
 
     started = await driver.start_oauth_login(mode="remote_callback", state_dir=isolated_state_dir)
@@ -869,12 +879,24 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
     assert started.authorize_url is not None
     assert "accounts.google.com/o/oauth2/auth" in started.authorize_url
 
-    finished = await driver.complete_oauth_callback(
-        started.login_id,
-        callback_url="https://antigravity.google/oauth-callback?code=stub-code-123",
-    )
+    assert started.interaction
+    assert started.interaction.kind == "paste_code"
+    with monkeypatch.context() as patch:
+        wait_for = asyncio.wait_for
+        patch.setattr(asyncio, "wait_for", lambda fut, timeout: wait_for(fut, timeout=0))
+        submitted = await driver.complete_oauth_callback(started.login_id, **submission)
+    assert submitted.status == "verifying"
+    assert submitted.status_message
+    task = driver._oauth_logins[started.login_id].reader_task
+    assert task
+    await task
+    finished = await driver.poll_oauth_login(started.login_id)
+    assert session_config.get_cached_acp_models(ANTIGRAVITY_PRESET_ID) == ("gemini-3-pro",)
+    session_config.set_cached_acp_models(ANTIGRAVITY_PRESET_ID, [])
     assert finished.status == "completed"
     assert finished.account_label == "creator@gmail.com"
+    pasted = await asyncio.to_thread(Path(f"{state_file}.logged_in").read_text, encoding="utf-8")
+    assert pasted == next(iter(submission.values()))
     login_state = json.loads(await asyncio.to_thread(Path(f"{state_file}.login.json").read_text, encoding="utf-8"))
     assert "--gemini-dir" in login_state["login_argv"]
     assert isolated_state_dir in login_state["login_argv"]
@@ -908,6 +930,7 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
     handle = await driver.open_session(ag_spec)
     try:
         await handle.start()
+        assert session_config.get_cached_acp_models(ANTIGRAVITY_PRESET_ID) == ("gemini-3-pro",)
         assert "--process-per-session" in handle.spawned_argv
         assert "--gemini-dir" in handle.spawned_argv
         assert "--app-data-dir" in handle.spawned_argv
