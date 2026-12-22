@@ -17,7 +17,7 @@ from lib.artifacts.artifact_activation import active_artifact_currency_resolver
 from lib.artifacts.manifest_storage import ProjectArtifactManifestAdapter
 from lib.artifacts.version_manager import VersionManager
 from lib.infra.async_thread import run_sync_transaction
-from lib.project.asset_types import ASSET_SPECS
+from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch
 from lib.project.project_manager import ProjectManager
 from server.services.admission.asset_sheet_batch import (
@@ -58,6 +58,10 @@ class AssetSheetStatusRequest(BaseModel):
     episode_id: PositiveEpisode | SkipJsonSchema[None] = Field(
         default=None,
         description="可选集 ID；省略时查询全项目资产，给出时仅覆盖该集引用资产",
+    )
+    character_name: str | None = Field(default=None, min_length=1, description="只查指定角色本体及其造型。")
+    derivatives_only: bool = Field(
+        default=False, description="只列角色造型的描述、图片路径和状态，可搭配 character_name。"
     )
     only_pending: bool = Field(
         default=False,
@@ -101,21 +105,36 @@ async def get_asset_sheet_status(
             return ToolOutcome(problem=problem)
 
         value = request.value
+        if (value.character_name or value.derivatives_only) and value.type not in (None, "character"):
+            return tool_problem("character_name 和 derivatives_only 仅适用于角色")
+        asset_type = "character" if value.character_name or value.derivatives_only else value.type
         scoped_units, scoped_rows = await asyncio.to_thread(
             collect_asset_sheet_statuses,
             services.projects,
             scope.project_name,
-            asset_type=value.type,
+            asset_type=asset_type,
             episode_id=value.episode_id,
             include_derivative_references=value.include_derivative_references,
         )
+        if value.character_name is not None:
+            owner = asset_name_comparison_key(value.character_name)
+            scoped_rows = [row for row in scoped_rows if asset_name_comparison_key(row["name"]) == owner]
+            if not scoped_rows and value.episode_id is None:
+                return tool_problem("找不到该角色", code="asset_not_found", action="get_project_context")
+        if value.derivatives_only:
+            scoped_rows = [row for row in scoped_rows if row["derivative"]]
+        units = {unit.unit_id: unit for unit in scoped_units}
         generating = await active_asset_unit_ids(
             services.queue,
             project_name=scope.project_name,
-            units=scoped_units,
+            units=[units[row["unit_id"]] for row in scoped_rows],
             user_id=caller.user_id,
         )
         for row in scoped_rows:
+            if row["derivative"]:
+                unit = units[row["unit_id"]]
+                row["description"] = unit.description or ""
+                row["character_sheet"] = unit.candidate.artifact_path or ""
             row["generating"] = row["unit_id"] in generating
 
         summary = AssetSheetStatusSummary(
@@ -136,7 +155,7 @@ async def get_asset_sheet_status(
             value=AssetSheetStatusResult(
                 scope="episode" if value.episode_id is not None else "project",
                 episode_id=value.episode_id,
-                asset_type=value.type,
+                asset_type=asset_type,
                 only_pending=value.only_pending,
                 summary=summary,
                 assets=returned_rows,
@@ -144,7 +163,7 @@ async def get_asset_sheet_status(
         )
     except AssetBatchEpisodeNotFound as exc:
         return tool_problem(
-            f"{exc}；请先用 get_project_content 核对 episodes[].episode 集 ID",
+            f"{exc}；请先用 get_project_context 核对 episodes[].episode 集 ID",
             code="episode_not_found",
             action="check_episode_id",
             params={"episode_id": exc.episode_id},

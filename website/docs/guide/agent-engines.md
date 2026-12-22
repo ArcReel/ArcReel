@@ -103,7 +103,7 @@ ArcReel 的订阅登录严格委托各 Harness 官方未修改 CLI 流程，不�
 
 两个宿主对同一工具显示相同的风险信息。MCP 注解标明只读和删除覆盖，工具描述还会区分编辑和付费生成。批次按其中最高风险的操作归类。外部宿主自行决定是否放行。
 
-升级后请检查已保存的授权规则。查询视频报价用 `estimate_generation`，提交付费批次用 `submit_generation`。按脚本新建、复制、改名、恢复修订和删除时间线分别用 `create_timeline`、`copy_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
+升级后请检查已保存的授权规则。查询视频报价用 `estimate_generation`，提交付费批次用 `submit_generation`。用 `create_timeline` 按脚本新建或复制已有时间线，用 `export_timeline` 导出成片或剪映草稿。改名、恢复修订和删除时间线分别用 `rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。用 `manage_episode` 新建或调序，删集单独用 `delete_episode`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
 
 打开「设置 → Agent → MCP 服务」时，默认选中「整个实例（所有项目）」，在此范围内的修改会影响所有项目。只想修改某个项目时，先在「服务生效范围」中选中该项目，核对项目名后再添加服务或覆盖继承的开关。会话级覆盖仍只作用于对应会话。
 

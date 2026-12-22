@@ -5,7 +5,7 @@ description: 在剪辑时间线上审片挑版本、编排片段与转场、补�
 
 # 剪辑、旁白配音与出片
 
-一集的剪法记录在剪辑时间线上，预览、成片与剪映草稿共用服务端计算的统一时间安排，剪辑与出片全部经 `mcp__arcreel__*` 完成。开始前可用 `mcp__arcreel__get_pending_items` 核对本集待处理事项。
+一集的剪法记录在剪辑时间线上，预览、成片与剪映草稿共用服务端计算的统一时间安排，剪辑与出片全部经 `mcp__arcreel__*` 完成。开始前可用 `mcp__arcreel__get_project_context` 核对本集待处理事项。
 
 ## 按任务范围推进
 
@@ -14,7 +14,7 @@ description: 在剪辑时间线上审片挑版本、编排片段与转场、补�
 - **局部修改或直接出片**（只改字幕显示文字、调音量、配 BGM、改名、回滚修订或直接导出）：先用 `mcp__arcreel__get_timeline` 确定目标时间线并读取当前修订，直接提交本次改动或进入「出片」，无需补齐 TTS，也无需走全量审片。
 - **新建时间线或整集首剪**：调用 `mcp__arcreel__get_timeline`（`view="list"`，传目标集 ID）确认时间线；尚无时间线时调用 `mcp__arcreel__create_timeline` 完成首次装配（多条时间线未点名时取最近修改的一条，有歧义先确认）。TTS 旁白项目准备整集剪辑且 `issues` 含 `narration_missing` 时，可先按「旁白配音」补齐缺失旁白；按需挑版本、定切点。
 - **剪辑判断**：
-  - **结构**：取舍、重排或复用片段；大规模重构前用 `mcp__arcreel__copy_timeline` 留一份原版退路。
+  - **结构**：取舍、重排或复用片段；大规模重构前用 `mcp__arcreel__create_timeline` 传源 `timeline`、新名称和可选 `revision` 留一份原版退路。
   - **看画面与定切点**：需要判断画面时直接调 `mcp__arcreel__inspect_media` 看联系表（`BLACK` / `FREEZE` 需看图辨别生成失败或刻意设计，`CUT` 为镜头切换点）。入出点贴着 `CUT` 切点帧或前一帧定；截去片头或片尾坏段时，坏段 `end` 作候选入点、`start` 作候选出点。
   - **衔接与声音**：按节奏或 `segment_break` 设转场（优先硬切、叠化、闪黑、闪白）；按需调原声音量、配 BGM 或处理旁白越界。
   - **视频版本**：同一镜头在全集所有剪法中共享当前选中的视频版本。换版后各片段保留原入出点与占时，新视频过短会标出剪辑缺口。仅一条时间线时可用 `mcp__arcreel__restore_resource_version`（`resource_type="video"`）直接切换；若本集还有其他时间线引用该镜头，先核对并告知影响，获作者同意后再切换并重读核对缺口。遇 `video_unreadable` 先核对版本号与还原条件，经授权切回可读版本补测时长并重读，仍不可读则保留原件告知作者。
@@ -87,6 +87,6 @@ description: 在剪辑时间线上审片挑版本、编排片段与转场、补�
 ## 出片
 
 - **无视频交付**：未生成视频或仅交付分镜图的项目，不要求配置视频模型，可引导作者直接在 Web 导出**图片包**、**分镜表 PDF** 或**预演 MP4**（按分镜图时长配合旁白与字幕）。
-- **成片与剪映草稿**：成片用 `mcp__arcreel__render_final_cut`，剪映草稿用 `mcp__arcreel__export_jianying_draft`；仅说「出片」时出成片，剪映草稿只在明确要求时导出。
+- **成片与剪映草稿**：调用 `mcp__arcreel__export_timeline`，成片传 `format="final_cut"`，剪映草稿传 `format="jianying_draft"`；仅说「出片」时出成片，剪映草稿只在明确要求时导出。
 - **出片前核对**：以最近读取或提交的 `issues` 为准。有 blocking 问题先列出并暂停提交（`applies_to == "with_narration"` 仅挡带旁白版）；有 warning 问题告知后照常提交。时间线缺片时先用 `mcp__arcreel__estimate_generation` 核对缺口与估算金额，再经 `mcp__arcreel__submit_generation` 补齐。
-- **交付**：外部 MCP 宿主提交后按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true`。确认终态成功且产物可用后再交付：成片给出下载链接与验收结果（音视频时长与时间线明显不一致时指出）；剪映草稿告知已生成、请在 Web 端下载并填写本机剪映草稿目录。失败或取消时如实报告状态与恢复方式。
+- **交付**：外部 MCP 宿主提交后按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_status` 至 `done: true`。确认终态成功且产物可用后再交付：成片给出下载链接与验收结果（音视频时长与时间线明显不一致时指出）；剪映草稿告知已生成、请在 Web 端下载并填写本机剪映草稿目录。失败或取消时如实报告状态与恢复方式。

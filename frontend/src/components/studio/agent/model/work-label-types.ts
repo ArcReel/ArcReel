@@ -41,7 +41,20 @@ export const SUMMARY_ENUM_KEYS = {
     select: "tool_summary_end_frame_action_select",
     remove: "tool_summary_end_frame_action_remove",
   },
+  export_format: {
+    final_cut: "tool_summary_export_final_cut",
+    jianying_draft: "tool_summary_export_jianying_draft",
+  },
+  provider_link_action: {
+    recheck: "tool_summary_provider_link_recheck",
+    release: "tool_summary_provider_link_release",
+  },
   generation_action: {
+    storyboards: "tool_summary_generation_action_storyboard",
+    asset_sheets: "tool_summary_generation_action_asset",
+    videos: "tool_summary_generation_action_video",
+    reference_videos: "tool_summary_generation_action_video",
+    timeline_missing_videos: "tool_summary_generation_action_video",
     storyboard: "tool_summary_generation_action_storyboard",
     asset: "tool_summary_generation_action_asset",
     video: "tool_summary_generation_action_video",

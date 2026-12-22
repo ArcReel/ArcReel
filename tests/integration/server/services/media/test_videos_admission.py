@@ -137,12 +137,12 @@ async def test_submit_generation_waiting_for_duration_confirmation_is_not_an_err
             "estimate_generation", {**request, "confirmed_request_durations": {"E1U1": 8}}
         )
         assert confirmed.structured_content["targets"] == [{"unit_id": "E1U1", "kind": "new"}]
-        pending = await session.call_tool("submit_generation", request)
+        assert quote.structured_content["submit_arguments"] == request
+        pending = await session.call_tool("submit_generation", quote.structured_content["submit_arguments"])
         submitted = await session.call_tool(
             "submit_generation",
             {
-                **request,
-                "confirmed_request_durations": {"E1U1": 8},
+                **confirmed.structured_content["submit_arguments"],
                 "count": 2,
                 "resolution": "720p",
                 "generate_audio": False,

@@ -41,6 +41,7 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.i18n import DEFAULT_LOCALE
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager, get_project_manager
+from lib.project.project_migration_failure import load_migration_verdict
 from lib.script.source_loader import SourceLoader
 from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.delegation import (
@@ -65,7 +66,7 @@ from server.agent_toolset.toolset import (
     AGENT_TOOLSET,
     READ_ONLY_TOOL_IDS,
     SESSION_ALLOWED_TOOL_IDS,
-    SESSION_DENIED_UNSCOPED_TOOL_IDS,
+    SESSION_DENIED_TOOL_IDS,
     is_session_allowed,
     tool_risk,
 )
@@ -253,7 +254,7 @@ def _extract_bearer_token(headers: Headers) -> str | None:
 def _declaration_to_mcp_tool(declaration: AgentToolDeclaration) -> types.Tool:
     return types.Tool(
         name=declaration.name,
-        description=tool_description(declaration),
+        description=tool_description(declaration, host="session"),
         annotations=tool_annotations(declaration.risk),
         input_schema=declaration.input_schema,
         output_schema=(
@@ -357,6 +358,12 @@ def build_session_mcp_server(
     if orchestrator is not None:
         main_tools.append(_delegate_mcp_tool())
 
+    migration_tools = {name for name, d in session_allowed.items() if d.session_policy == "migration_failure"}
+
+    async def migration_failed(grant: SessionMCPTokenGrant) -> bool:
+        project = DataRootLayout(grant.data_root).projects_dir / grant.project_name
+        return await asyncio.to_thread(load_migration_verdict, project) is not None
+
     async def memory_tools(grant: SessionMCPTokenGrant) -> frozenset[str]:
         layout = DataRootLayout(grant.data_root)
         memory = SessionMemory(layout, grant.user_id, layout.projects_dir / grant.project_name)
@@ -372,6 +379,8 @@ def build_session_mcp_server(
             return types.ListToolsResult(tools=[])
         tools = main_tools if grant.allow_delegate else general_tools
         hidden = MEMORY_TOOL_NAMES - await memory_tools(grant)
+        if migration_tools and not await migration_failed(grant):
+            hidden = hidden.union(migration_tools)
         tools = [tool for tool in tools if tool.name not in hidden]
         return types.ListToolsResult(tools=tools)
 
@@ -382,7 +391,9 @@ def build_session_mcp_server(
         if grant is None:
             return _problem_call_result(ToolProblem("unauthorized", "缺少有效的会话级 MCP 令牌"))
 
-        if tool_name in MEMORY_TOOL_NAMES and tool_name not in await memory_tools(grant):
+        if (tool_name in MEMORY_TOOL_NAMES and tool_name not in await memory_tools(grant)) or (
+            tool_name in migration_tools and not await migration_failed(grant)
+        ):
             return _problem_call_result(ToolProblem("tool_not_found", "工具不存在"))
 
         tool_call_id = _engine_tool_use_id(ctx.meta) or f"call-{uuid.uuid4().hex[:16]}"
@@ -428,13 +439,11 @@ def build_session_mcp_server(
             )
             return _delegate_outcome_result(outcome)
 
-        if tool_name in SESSION_DENIED_UNSCOPED_TOOL_IDS or (
-            tool_name in declared and tool_name not in session_allowed
-        ):
+        if tool_name in SESSION_DENIED_TOOL_IDS or (tool_name in declared and tool_name not in session_allowed):
             return _problem_call_result(
                 ToolProblem(
                     "tool_not_allowed_in_session",
-                    f"工具 '{tool_name}' 属于跨项目无作用域入口，在已绑定项目的会话级 MCP 中不可调用",
+                    f"工具 '{tool_name}' 在已绑定项目的会话级 MCP 中不可调用",
                 )
             )
 
@@ -714,7 +723,7 @@ session_mcp_host = SessionMCPHost(registry=session_mcp_registry)
 __all__ = [
     "READ_ONLY_TOOL_IDS",
     "SESSION_ALLOWED_TOOL_IDS",
-    "SESSION_DENIED_UNSCOPED_TOOL_IDS",
+    "SESSION_DENIED_TOOL_IDS",
     "SESSION_MCP_PATH",
     "SESSION_MCP_RELAY_PREFIX",
     "SESSION_TOKEN_PREFIX",

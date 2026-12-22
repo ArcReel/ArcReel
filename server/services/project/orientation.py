@@ -148,7 +148,7 @@ async def _preview_script_item_prompts(
             problem=ToolProblem(
                 "item_not_found",
                 f"剧本 {value.script} 中不存在条目 {value.target_id}；请先调用 get_episode_script 核对条目 ID",
-                action="check_episode_script",
+                action="get_episode_script",
                 params={"script": value.script, "target_id": value.target_id},
             )
         )
@@ -156,8 +156,8 @@ async def _preview_script_item_prompts(
         return ToolOutcome(
             problem=ToolProblem(
                 "file_not_found",
-                f"{exc}；请先调用 list_project_files 确认 scripts/ 下的剧本文件名",
-                action="list_project_files",
+                f"{exc}；请先调用 get_project_context 核对分集的 script_file",
+                action="get_project_context",
                 params={"script": value.script},
             )
         )
@@ -232,7 +232,7 @@ async def _preview_asset_prompt(
             )
         )
     except KeyError, NotFoundError:
-        hint = "list_character_derivatives" if value.target_type == "character_derivative" else "get_project_content"
+        hint = "get_asset_sheet_status" if value.target_type == "character_derivative" else "get_project_context"
         return ToolOutcome(
             problem=ToolProblem(
                 "asset_not_found",

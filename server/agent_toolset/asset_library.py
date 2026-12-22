@@ -7,10 +7,9 @@ from server.services.assets.provider_assets import (
     SelectProviderLibraryAssetRequest,
     UploadToProviderAssetLibraryRequest,
     query_provider_assets,
-    recheck_provider_asset_link,
-    release_provider_asset_link,
     select_provider_library_asset,
     select_summary,
+    update_provider_asset_link,
     upload_summary,
     upload_to_provider_asset_library,
 )
@@ -28,14 +27,14 @@ QUERY_PROVIDER_ASSETS = ToolDeclaration(
     handler=query_provider_assets,
 )
 
-RECHECK_PROVIDER_ASSET_LINK = ToolDeclaration(
-    name="recheck_provider_asset_link",
+UPDATE_PROVIDER_ASSET_LINK = ToolDeclaration(
+    name="update_provider_asset_link",
     risk=ToolRisk.EDIT,
-    description="安排后台立即复查一条入库关联，已结束的任务保持原状。",
+    description="按 link_id 复查入库状态或解除关联，不删除两侧图片。",
     request_model=ProviderAssetLinkRequest,
-    migration=Exempt("只更新数据库中的复查时间，不写项目文件。"),
+    migration=Exempt("只更新数据库中的关联或复查时间，不写项目文件。"),
     domain_key="provider_asset_link",
-    handler=recheck_provider_asset_link,
+    handler=update_provider_asset_link,
 )
 
 UPLOAD_TO_PROVIDER_ASSET_LIBRARY = ToolDeclaration(
@@ -65,29 +64,17 @@ SELECT_PROVIDER_LIBRARY_ASSET = ToolDeclaration(
     summary=select_summary,
 )
 
-RELEASE_PROVIDER_ASSET_LINK = ToolDeclaration(
-    name="release_provider_asset_link",
-    risk=ToolRisk.EDIT,
-    description="解除一条供应商素材库关联（不删本地图片也不删供应商远端素材）。",
-    request_model=ProviderAssetLinkRequest,
-    migration=Exempt("只改数据库里的关联记录，不写项目文件；迁移失败时仍须能解除失效关联。"),
-    domain_key="provider_asset_link",
-    handler=release_provider_asset_link,
-)
-
 ASSET_LIBRARY_TOOLS = (
     QUERY_PROVIDER_ASSETS,
-    RECHECK_PROVIDER_ASSET_LINK,
+    UPDATE_PROVIDER_ASSET_LINK,
     UPLOAD_TO_PROVIDER_ASSET_LIBRARY,
     SELECT_PROVIDER_LIBRARY_ASSET,
-    RELEASE_PROVIDER_ASSET_LINK,
 )
 
 __all__ = [
     "ASSET_LIBRARY_TOOLS",
     "QUERY_PROVIDER_ASSETS",
-    "RECHECK_PROVIDER_ASSET_LINK",
-    "RELEASE_PROVIDER_ASSET_LINK",
     "SELECT_PROVIDER_LIBRARY_ASSET",
+    "UPDATE_PROVIDER_ASSET_LINK",
     "UPLOAD_TO_PROVIDER_ASSET_LIBRARY",
 ]

@@ -158,7 +158,7 @@ def remote_tool(
         fn=unused,
         name=declaration.name,
         title=None,
-        description=tool_description(declaration),
+        description=tool_description(declaration, host="remote"),
         parameters=remote_input_schema(declaration),
         fn_metadata=metadata.fn_metadata,
         is_async=True,

@@ -5,7 +5,7 @@ description: 为角色、场景、道具、商品及角色造型生成、审阅�
 
 # 资产设定图与角色声音
 
-为角色、场景、道具、商品及角色造型维护设定图与声音绑定，保证跨镜头视觉与听觉一致。先用 `mcp__arcreel__get_pending_items` 或 `mcp__arcreel__get_asset_sheet_status` 核对当前缺口；空资产分类是合法状态。
+为角色、场景、道具、商品及角色造型维护设定图与声音绑定，保证跨镜头视觉与听觉一致。先用 `mcp__arcreel__get_project_context` 或 `mcp__arcreel__get_asset_sheet_status` 核对当前缺口；空资产分类是合法状态。
 
 ## 编写描述与输出布局
 
@@ -20,7 +20,7 @@ description: 为角色、场景、道具、商品及角色造型生成、审阅�
 
 ## 商品保真（广告项目）
 
-- 用 `mcp__arcreel__patch_project`（`table="products"`）登记商品描述与卖点。缺少商品原图时，请作者在 Web「资产」中打开商品上传原图；没有商品时按简报直接创作。
+- 用 `mcp__arcreel__upsert_project_assets`（`table="products"`）登记商品描述与卖点。缺少商品原图时，请作者在 Web「资产」中打开商品上传原图；没有商品时按简报直接创作。
 - 生成分镜图或参考生视频前，若商品已有设定图，请作者在「资产」中对照原图确认一致；仅有商品原图时可直接继续。
 - 分镜图生视频按 `products_in_shot` 自动注入商品参考，提示词用 `@[商品名]` 指认即可；参考生视频按正文 `@[名称]` 首次出现顺序装配参考图（商品缺设定图时自动回退原图）。
 - 商品原图含清晰真人面孔可能触发供应商审核，画面优先安排商品特写、手部、背影或剪影；若审核拒绝源于自动注入的原图人脸，仅改提示词无效，请作者裁剪、更换原图或调整模型配置。
@@ -34,7 +34,7 @@ description: 为角色、场景、道具、商品及角色造型生成、审阅�
 ## 编辑 vs 重新生成
 
 - **局部微调**（改发色、去杂物、调光线，构图与整体设计满意）：调用 `mcp__arcreel__submit_generation`，传 `target="image_edits"`、`resource_type` 和 `edits=[{"id":"小林","instruction":"改为黑发"}]`。编辑不改写 `description`，后续按描述重画不会保留局部改动。
-- **推翻构图或修改设定**：先用 `mcp__arcreel__patch_project` 更新 `description`，再调 `mcp__arcreel__submit_generation` 点名重画。
+- **推翻构图或修改设定**：先用 `mcp__arcreel__upsert_project_assets` 更新 `description`，再调 `mcp__arcreel__submit_generation` 点名重画。
 
 ## 角色声音样例（两步确认）
 

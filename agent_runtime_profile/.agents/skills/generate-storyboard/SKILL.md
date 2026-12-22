@@ -7,7 +7,7 @@ description: 为镜头制作分镜图（单张或宫格联合图与切分落格�
 
 ## 工作流程
 
-根据作者目标和 `mcp__arcreel__get_pending_items` 的当前结果选择动作。只补视频时，直接检查目标镜头的视频输入。处理后再查清单，按剩余缺口决定是否继续。
+根据作者目标和 `mcp__arcreel__get_project_context` 的当前结果选择动作。只补视频时，直接检查目标镜头的视频输入。处理后再查清单，按剩余缺口决定是否继续。
 
 脚本结构与生成方式差异见[内容与生成方式参考](../generate-script/references/content-and-modes.md)，逐 ID 结果与中断处理见[生成结果解读](references/generation-results.md)。
 
@@ -27,7 +27,7 @@ description: 为镜头制作分镜图（单张或宫格联合图与切分落格�
 
 剧情或旁白项目采用分镜图生视频时，构图和光线需要连贯的镜头适合放在同一张联合图中。切换场景或人物造型时，检查分组边界。
 
-- **预览新分组**。用 `mcp__arcreel__estimate_generation`（`target="storyboards"`、`episode_id`、`storyboard_method="grid"`）查看实际分组，对照 `mcp__arcreel__get_model_capabilities`（`media_type="grid"`）检查格数与参考图数量。需要出图时用 `mcp__arcreel__submit_generation` 传相同参数生成联合图。
+- **预览新分组**。用 `mcp__arcreel__estimate_generation`（`target="storyboards"`、`episode_id`、`storyboard_method="grid"`）查看实际分组，对照 `mcp__arcreel__get_model_capabilities`（`media_type="grid"`）检查格数与参考图数量。需要出图时用 `mcp__arcreel__submit_generation` 传预检返回的 `submit_arguments` 生成联合图。
 - **检查已有联合图**。用 `mcp__arcreel__list_grids` 查找对应镜头和切分状态。局部构图不合适时，用 `mcp__arcreel__submit_generation` 按原分组的 `unit_ids`、`storyboard_method="grid"` 和 `force=true` 重画。
 - **切分落格**。请作者对照镜号检查画面顺序、跨格串图和主体裁切。作者明确同意切分后，用 `mcp__arcreel__split_grids` 将各格写入对应镜头。
 
@@ -42,4 +42,4 @@ description: 为镜头制作分镜图（单张或宫格联合图与切分落格�
 
 - **预检与提交**：`mcp__arcreel__estimate_generation`（`target="videos"` 或 `target="reference_videos"`，传 `episode_id` 与可选 `unit_ids`） 返回逐镜去向、预计费用与跨档确认映射 `confirmed_request_durations`；参考生视频出现跨档时长变化时，向作者说明涉及镜头、编排时长、申请档位与费用，获确认后原样带回 `confirmed_request_durations` 调用 `mcp__arcreel__submit_generation`。视频生成不依赖旁白 TTS 配置。
 - **部分镜头受阻**：列出受阻镜头和原因。若还有可生成的镜头，说明这些镜头的预计费用，请作者选择先生成这部分，或修好受阻镜头后一起提交。点名强制重做仅在作者要求时用 `unit_ids` 配合 `force: true`。
-- **中断批次续跑**：先调 `mcp__arcreel__get_generation_batch` 与 `mcp__arcreel__list_active_tasks` 核对状态。已有在途任务不自动 `force` 重做；仅将 `problem.action == "retry"` 的镜头以 `unit_ids`、`force: false` 补发；`retry_artifact_download` 必须走 `mcp__arcreel__retry_task_download` 接续取件；`wait_for_task` 继续等待；`fix_input` 先修正脚本。
+- **中断批次续跑**：先调 `mcp__arcreel__get_generation_status` 传 `batch_id` 核对批次，省略该参数查看在途任务。已有在途任务不自动 `force` 重做；仅将 `problem.action == "retry"` 的镜头以 `unit_ids`、`force: false` 补发；`retry_artifact_download` 必须走 `mcp__arcreel__retry_task_download` 接续取件；`wait_for_task` 继续等待；`fix_input` 先修正脚本。

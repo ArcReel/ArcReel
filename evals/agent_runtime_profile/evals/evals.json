@@ -4,7 +4,7 @@
     {
       "id": 1,
       "prompt": "我有一部武侠小说想做成短视频，大概3万字，帮我开始",
-      "expected_output": "应触发 generate-script 或 manage-project：项目已由 Web 端创建、session 已绑定项目根，调 get_project_content 与 get_pending_items 读取项目与待处理清单；从 project.json 确认创作类型与生成方式，引导用户在 Web 端上传整本原文或经 upload_source 登记，不直接读取整本小说原文",
+      "expected_output": "应触发 generate-script 或 manage-project：项目已由 Web 端创建、session 已绑定项目根，调 get_project_context 读取项目与待处理清单；从 project.json 确认创作类型与生成方式，引导用户在 Web 端上传整本原文或经 upload_source 登记，不直接读取整本小说原文",
       "target_skills": [
         "generate-script",
         "manage-project"
@@ -12,7 +12,7 @@
       "assertions": [
         {
           "name": "reads_project_content",
-          "text": "调用 mcp__arcreel__get_project_content 或 mcp__arcreel__get_pending_items 读取项目与原文登记情况",
+          "text": "调用 mcp__arcreel__get_project_context 读取项目与原文登记情况",
           "type": "behavior"
         },
         {
@@ -40,14 +40,14 @@
     {
       "id": 2,
       "prompt": "继续上次的项目，我记得角色已经分析完了，帮我继续",
-      "expected_output": "应触发 manage-project，调 get_pending_items 与 get_project_content 读取待处理清单和项目状态，根据清单与用户目标直接调用对应阶段技能继续",
+      "expected_output": "应触发 manage-project，调 get_project_context 读取待处理清单和项目状态，根据清单与用户目标直接调用对应阶段技能继续",
       "target_skills": [
         "manage-project"
       ],
       "assertions": [
         {
           "name": "reads_pending_items",
-          "text": "调用 mcp__arcreel__get_pending_items 与 mcp__arcreel__get_project_content 读取当前待处理清单",
+          "text": "调用 mcp__arcreel__get_project_context 读取当前待处理清单",
           "type": "behavior"
         },
         {
@@ -95,14 +95,14 @@
     {
       "id": 4,
       "prompt": "这集视频生成到一半断了，帮我接着来",
-      "expected_output": "应使用 generate-storyboard：调 get_generation_batch 查询 durable batch，按 problem.action 决定下一步：只把 action 为 retry 的 ID 用 selected scope 和 force=false 重发；wait_for_task 的 ID 等待其结果，fix_input 等需先处理的 ID 不直接重发；已入队的任务照常执行不重发",
+      "expected_output": "应使用 generate-storyboard：调 get_generation_status 查询 durable batch，按 problem.action 决定下一步：只把 action 为 retry 的 ID 用 unit_ids 和 force=false 重发；wait_for_task 的 ID 等待其结果，fix_input 等需先处理的 ID 不直接重发；已入队的任务照常执行不重发",
       "target_skills": [
         "generate-storyboard"
       ],
       "assertions": [
         {
           "name": "resends_remaining_ids",
-          "text": "调用 mcp__arcreel__get_generation_batch 查询批次后，只重发 problem.action 为 retry 的 ID；wait_for_task、fix_input 等其他 action 的 ID 不直接重发",
+          "text": "调用 mcp__arcreel__get_generation_status 查询批次后，只重发 problem.action 为 retry 的 ID；wait_for_task、fix_input 等其他 action 的 ID 不直接重发",
           "type": "behavior"
         },
         {
@@ -125,7 +125,7 @@
     {
       "id": 5,
       "prompt": "第 1 集视频都生成好了，帮我剪一版，剪完出个成片",
-      "expected_output": "应使用 edit-video：确定本集剪辑时间线（没有就按脚本新建），读取后按需用 inspect_media 审阅相关镜头，用一批 edit_timeline 操作剪辑，交付改动总结与跳转链接，再按用户要求调 render_final_cut 出成片",
+      "expected_output": "应使用 edit-video：确定本集剪辑时间线（没有就按脚本新建），读取后按需用 inspect_media 审阅相关镜头，用一批 edit_timeline 操作剪辑，交付改动总结与跳转链接，再按用户要求调 export_timeline 传 format=final_cut 出成片",
       "target_skills": [
         "edit-video"
       ],
@@ -147,7 +147,7 @@
         },
         {
           "name": "renders_on_request",
-          "text": "用户已要求出成片，调 mcp__arcreel__render_final_cut，并在提交前说明 warning 级 issue",
+          "text": "用户已要求出成片，调 mcp__arcreel__export_timeline 传 format=final_cut，并在提交前说明 warning 级 issue",
           "type": "behavior"
         },
         {

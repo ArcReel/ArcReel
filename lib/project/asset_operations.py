@@ -287,7 +287,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         project dict 做 payload 级结构校验，按**「不更坏」语义**裁决：仅当该 upsert 把原本
         合法的 project 改成非法时才 raise 且**不落盘**（mutation 抛错时 `update_project` 不执行
         atomic_write）；改前已非法（历史遗留脏数据，如空 `style`）则照常放行——否则带历史问题的
-        项目会整条 patch_project 路径不可用（旧 `add_assets.py` 报告校验错误也不阻断写入）。
+        项目会整条 upsert_project_assets 路径不可用（旧 `add_assets.py` 报告校验错误也不阻断写入）。
         与剧本写盘统一入口的 `_guard_no_worse` 同源。把「只能加」扩为「可改」。
 
         返回**诊断 dict**（不是 project 元数据）：``added``（新建条目名列表）、``merged``

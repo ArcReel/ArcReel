@@ -282,7 +282,7 @@ async def get_generation_batch(
     except GenerationBatchNotFound as exc:
         return ToolOutcome(problem=ToolProblem("generation_batch_not_found", str(exc)))
     except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"get_generation_batch 失败: {exc}"))
+        return ToolOutcome(problem=ToolProblem("internal_error", f"get_generation_status 失败: {exc}"))
     return ToolOutcome(value=result)
 
 
@@ -301,7 +301,7 @@ async def cancel_generation_batch(
     except GenerationBatchNotFound as exc:
         return ToolOutcome(problem=ToolProblem("generation_batch_not_found", str(exc)))
     except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"cancel_generation_batch 失败: {exc}"))
+        return ToolOutcome(problem=ToolProblem("internal_error", f"cancel_generation 失败: {exc}"))
     return ToolOutcome(value=result)
 
 

@@ -5,14 +5,14 @@ description: 从一句灵感起稿、管理本集原文与整本分集规划，�
 
 # 脚本创作与原文管理
 
-先用 `mcp__arcreel__get_pending_items` 与 `mcp__arcreel__get_project_content` 核对当前创作类型、生成方式与待处理镜头。写稿无需配置视频模型；不同创作类型与生成方式的脚本结构、发声归属与提示词写法见[内容与生成方式参考](references/content-and-modes.md)。
+先用 `mcp__arcreel__get_project_context` 核对当前创作类型、生成方式与待处理镜头。写稿无需配置视频模型；不同创作类型与生成方式的脚本结构、发声归属与提示词写法见[内容与生成方式参考](references/content-and-modes.md)。
 
 ## 一句灵感起稿
 
 由作者先发送灵感消息并掌控每一步确认，确认前不得写入本集原文：
 
 - **剧情与旁白（普通灵感）**：一次只问一个聚焦问题，帮作者收敛主角、冲突、节奏与结局；随后给出清晰的分段大纲请作者确认。大纲本身不作为原文保存。作者确认大纲后，将正文写成小说体，先调 `mcp__arcreel__get_episode_source` 读取目标集的 `revision`，再调 `mcp__arcreel__edit_source_text` 以 `source_kind="novel"` 写入本集原文，之后沿标准原文流程推进写稿。
-- **广告灵感**：项目只有唯一第 1 集。逐个提问明确目标受众、核心卖点与行动号召，再给出广告方案请作者确认。确认后只把广告简报写入第 1 集的本集原文（先调 `mcp__arcreel__get_episode_source` 取得 `revision`，再调 `mcp__arcreel__edit_source_text` 保留 `source_kind="novel"`），不得扩写为多集小说；涉及商品时用 `mcp__arcreel__patch_project` 登记商品资产并提示作者上传商品原图。
+- **广告灵感**：项目只有唯一第 1 集。逐个提问明确目标受众、核心卖点与行动号召，再给出广告方案请作者确认。确认后只把广告简报写入第 1 集的本集原文（先调 `mcp__arcreel__get_episode_source` 取得 `revision`，再调 `mcp__arcreel__edit_source_text` 保留 `source_kind="novel"`），不得扩写为多集小说；涉及商品时用 `mcp__arcreel__upsert_project_assets` 登记商品资产并提示作者上传商品原图。
 
 ## 原文导入、修改与分集规划
 

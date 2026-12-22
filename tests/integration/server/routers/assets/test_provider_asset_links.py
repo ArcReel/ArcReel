@@ -1346,7 +1346,7 @@ async def test_agent_upload_shares_the_web_links(api, sessions, bucket, agent_se
     t0 = utc_now()
     query = {"view": "links", "resource_type": "character", "resource_id": "Alice"}
     await _run(sessions, control, t0)
-    recheck = await _remote(agent_services, "recheck_provider_asset_link", {"link_id": job["id"]})
+    recheck = await _remote(agent_services, "update_provider_asset_link", {"action": "recheck", "link_id": job["id"]})
     assert not recheck.is_error
     _, processing = await _embedded(agent_services, "query_provider_assets", query)
     assert [link["state"] for link in processing["provider_assets"]["links"]] == ["processing"]
@@ -1362,7 +1362,7 @@ async def test_agent_upload_shares_the_web_links(api, sessions, bucket, agent_se
     assert (shown["id"], shown["state"], shown["usable"]) == (job["id"], "active", True)
     assert [a["id"] for a in panel["accounts"]] == [account_id]
 
-    released = await _remote(agent_services, "release_provider_asset_link", {"link_id": job["id"]})
+    released = await _remote(agent_services, "update_provider_asset_link", {"action": "release", "link_id": job["id"]})
     assert released.is_error is False
     assert released.structured_content is not None
     assert released.structured_content["provider_asset_link"]["selected"] is False

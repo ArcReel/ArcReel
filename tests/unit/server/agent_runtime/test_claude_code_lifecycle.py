@@ -258,7 +258,7 @@ async def test_permission_modes_follow_process_identity(monkeypatch, tmp_path, u
 
 _UNATTENDED_TOOL_CASES = [
     ("mcp__arcreel__inspect_media", True),
-    ("mcp__arcreel__get_project_content", True),
+    ("mcp__arcreel__get_project_context", True),
     ("mcp__arcreel__generate_assets", False),
     ("Bash", False),
     ("Write", False),

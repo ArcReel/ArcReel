@@ -1,6 +1,6 @@
 """把一个本地渲染任务作为单成员生成批次提交到 ``render`` 车道。
 
-Web 与 Agent 立即拿到批次句柄，用 ``get_generation_batch`` 轮询。
+外部 MCP 宿主用 ``get_generation_status`` 查询批次，内嵌会话由终态唤醒。
 成片与剪映草稿的工具共用这一入口。
 """
 

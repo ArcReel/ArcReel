@@ -2,7 +2,7 @@
 
 所有生成工具均返回按目标 ID 分账的结构化结果。始终依据结构化字段判断下一步，不从面向人的摘要文本推测是否需要重试。
 
-外部 MCP 宿主收到 `generation_batch` 时，保存 `batch_id`，按每次返回的 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true` 再读取终态 `generation_result`；内嵌 ArcReel Agent 由服务端自动唤醒交付终态。
+外部 MCP 宿主收到 `generation_batch` 时，保存 `batch_id`，按每次返回的 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_status` 至 `done: true` 再读取终态 `generation_result`；内嵌 ArcReel Agent 由服务端自动唤醒交付终态。
 
 ## 目标选择语义
 
@@ -24,7 +24,7 @@
 
 汇报进度或回答「做完了没有」时，分开陈述三条事实，不互相混为一谈：
 
-1. **任务状态**（`task_state` / `list_active_tasks`）
+1. **任务状态**（`task_state` / `get_generation_status`）
 2. **供应商提交检查点**（`provider_checkpoint.submitted`：为真说明上游已受理，中断态 `interrupted` 尚无终态裁决，盲目重发会重复计费）
 3. **产物时效**（`artifact_status`：`current` / `stale` / `missing` / `blocked`；任务成功不等于依据未变，产物缺失也不等于任务失败）
 

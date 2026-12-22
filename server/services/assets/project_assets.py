@@ -1,4 +1,4 @@
-"""项目资产与角色衍生管理服务（重命名、合并、删除、列举衍生与衍生重命名）。"""
+"""项目资产与角色衍生管理服务（重命名、合并、删除、衍生重命名）。"""
 
 import asyncio
 from collections.abc import Mapping
@@ -29,7 +29,6 @@ from lib.project.project_change_hints import project_change_source
 from server.services.project.asset_identity import (
     delete_character_derivative_service,
     delete_project_asset,
-    list_character_derivatives_async,
     merge_project_asset,
     rename_character_derivative_service,
     rename_project_asset,
@@ -56,18 +55,18 @@ ProjectAssetType = Literal["character", "scene", "prop", "product"]
 class RenameAssetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    table: str = Field(
-        description=f"资产表，取值 {list(ASSET_TABLES)} 之一", json_schema_extra={"enum": list(ASSET_TABLES)}
+    table: Literal["characters", "scenes", "props", "products"] | None = Field(
+        default=None, description="改基础资产名时指定资产表，与 character_name 二选一。"
     )
-    old_name: str = Field(description="现有资产名")
-    new_name: str = Field(description="新资产名；与同表既有资产冲突（按 NFC 归一判定）时整体拒绝")
+    character_name: str | None = Field(default=None, min_length=1, description="改造型名时指定所属角色本体名。")
+    old_name: str = Field(min_length=1, description="现有资产名或造型名，造型名不含角色名前缀。")
+    new_name: str = Field(min_length=1, description="新资产名或同一角色下唯一的新造型名。")
 
-    @field_validator("table")
-    @classmethod
-    def _validate_table(cls, value: str) -> str:
-        if value not in ASSET_TABLES:
-            raise ValueError(f"table 必须是 {list(ASSET_TABLES)} 之一")
-        return value
+    @model_validator(mode="after")
+    def validate_target(self) -> Self:
+        if (self.table is None) == (self.character_name is None):
+            raise ValueError("table 和 character_name 必须且只能提供一个")
+        return self
 
 
 class RenameAssetResult(ToolMessage):
@@ -164,40 +163,6 @@ class DeleteAssetResult(BaseModel):
     moved_to_trash: bool = False
     references: int | None = None
     episodes: list[DeleteAssetEpisodeRef] = Field(default_factory=list)
-
-
-class ListCharacterDerivativesRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    character_name: str | SkipJsonSchema[None] = Field(
-        default=None,
-        description="可选角色本体名；省略时列出全部拥有衍生的角色及其衍生列表与资产图状态",
-    )
-
-
-class CharacterDerivativeInfo(BaseModel):
-    name: str
-    description: str = ""
-    character_sheet: str = ""
-    stale: bool = False
-    artifact_status: str = "missing"
-
-
-class CharacterDerivativesGroup(BaseModel):
-    character_name: str
-    derivatives: list[CharacterDerivativeInfo]
-
-
-class ListCharacterDerivativesResult(BaseModel):
-    characters: list[CharacterDerivativesGroup]
-
-
-class RenameCharacterDerivativeRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    character_name: str = Field(min_length=1, description="角色本体名")
-    old_name: str = Field(min_length=1, description="现有衍生名")
-    new_name: str = Field(min_length=1, description="新衍生名（须在同一角色名下唯一且路径安全）")
 
 
 class RenameCharacterDerivativeResult(BaseModel):
@@ -305,8 +270,13 @@ async def rename_asset(
     scope: ProjectScope,
     _caller: CallerContext,
     services: Services,
-) -> ToolOutcome[RenameAssetResult]:
+) -> ToolOutcome[RenameAssetResult | RenameCharacterDerivativeResult]:
     value = request.value
+    if value.character_name is not None:
+        if problem := await migration_gate(scope, services):
+            return ToolOutcome(problem=problem)
+        return await _rename_derivative(value, scope, services)
+    assert value.table is not None
     try:
         report = await rename_project_asset(
             services.projects,
@@ -372,9 +342,9 @@ async def delete_asset(
                     )
                 except KeyError, NotFoundError:
                     return tool_problem(
-                        f"角色衍生「{value.name}/{value.derivative_name}」不存在；请先调用 list_character_derivatives 核对名称",
+                        f"角色衍生「{value.name}/{value.derivative_name}」不存在；请先调用 get_asset_sheet_status 核对名称",
                         code="asset_derivative_not_found",
-                        action="list_character_derivatives",
+                        action="get_asset_sheet_status",
                         params={"character_name": value.name, "derivative_name": value.derivative_name},
                     )
                 owner_key, derivative_key = preview.name.split("/", 1)
@@ -404,16 +374,16 @@ async def delete_asset(
                 )
             except KeyError:
                 return tool_problem(
-                    f"角色「{value.name}」不存在；请先调用 get_project_content 核对角色名",
+                    f"角色「{value.name}」不存在；请先调用 get_project_context 核对角色名",
                     code="asset_not_found",
-                    action="get_project_content",
+                    action="get_project_context",
                     params={"asset_type": "character", "name": value.name},
                 )
             except NotFoundError:
                 return tool_problem(
-                    f"角色衍生「{value.name}/{value.derivative_name}」不存在；请先调用 list_character_derivatives 核对衍生名",
+                    f"角色衍生「{value.name}/{value.derivative_name}」不存在；请先调用 get_asset_sheet_status 核对衍生名",
                     code="asset_derivative_not_found",
-                    action="list_character_derivatives",
+                    action="get_asset_sheet_status",
                     params={"character_name": value.name, "derivative_name": value.derivative_name},
                 )
             except AssetResourceBusy as exc:
@@ -438,9 +408,9 @@ async def delete_asset(
                 )
             except KeyError:
                 return tool_problem(
-                    f"{spec.label_zh}「{value.name}」不存在；请先调用 get_project_content 核对资产名",
+                    f"{spec.label_zh}「{value.name}」不存在；请先调用 get_project_context 核对资产名",
                     code="asset_not_found",
-                    action="get_project_content",
+                    action="get_project_context",
                     params={"asset_type": value.asset_type, "name": value.name},
                 )
             except ProjectAssetNameConflictError as exc:
@@ -466,9 +436,9 @@ async def delete_asset(
         canonical_name = await asyncio.to_thread(_canonical_name)
         if canonical_name is None:
             return tool_problem(
-                f"{spec.label_zh}「{value.name}」不存在；请先调用 get_project_content 核对资产名",
+                f"{spec.label_zh}「{value.name}」不存在；请先调用 get_project_context 核对资产名",
                 code="asset_not_found",
-                action="get_project_content",
+                action="get_project_context",
                 params={"asset_type": value.asset_type, "name": value.name},
             )
         try:
@@ -484,7 +454,7 @@ async def delete_asset(
             return tool_problem(
                 f"{spec.label_zh}「{value.name}」不存在",
                 code="asset_not_found",
-                action="get_project_content",
+                action="get_project_context",
                 params={"asset_type": value.asset_type, "name": value.name},
             )
         except ProjectAssetNameConflictError as exc:
@@ -505,58 +475,10 @@ async def delete_asset(
         return tool_error("delete_asset", exc)
 
 
-async def list_character_derivatives(
-    request: ToolRequest[ListCharacterDerivativesRequest],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[ListCharacterDerivativesResult]:
-    try:
-        if problem := await migration_gate(scope, services):
-            return ToolOutcome(problem=problem)
-        raw = await list_character_derivatives_async(
-            services.projects,
-            scope.project_name,
-            character_name=request.value.character_name,
-        )
-    except KeyError:
-        return tool_problem(
-            f"角色「{request.value.character_name}」不存在；请先调用 get_project_content 核对角色名",
-            code="asset_not_found",
-            action="get_project_content",
-            params={"character_name": request.value.character_name},
-        )
-    except FileNotFoundError as exc:
-        return tool_problem(f"项目未找到或缺 project.json: {exc}", code="project_not_found")
-    except Exception as exc:
-        return tool_error("list_character_derivatives", exc)
-
-    groups = [
-        CharacterDerivativesGroup(
-            character_name=owner,
-            derivatives=[
-                CharacterDerivativeInfo(
-                    name=name,
-                    description=str(item.get("description") or ""),
-                    character_sheet=str(item.get("character_sheet") or ""),
-                    stale=bool(item.get("stale")),
-                    artifact_status=str(item.get("artifact_status") or "missing"),
-                )
-                for name, item in derivatives.items()
-            ],
-        )
-        for owner, derivatives in raw.items()
-    ]
-    return ToolOutcome(value=ListCharacterDerivativesResult(characters=groups))
-
-
-async def rename_character_derivative(
-    request: ToolRequest[RenameCharacterDerivativeRequest],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
+async def _rename_derivative(
+    value: RenameAssetRequest, scope: ProjectScope, services: Services
 ) -> ToolOutcome[RenameCharacterDerivativeResult]:
-    value = request.value
+    assert value.character_name is not None
     try:
         character_name, old_name, new_name = await rename_character_derivative_service(
             services.projects,
@@ -569,16 +491,16 @@ async def rename_character_derivative(
         )
     except AssetRenameNotFoundError:
         return tool_problem(
-            f"角色衍生「{value.character_name}/{value.old_name}」不存在；请先调用 list_character_derivatives 核对衍生名",
+            f"角色衍生「{value.character_name}/{value.old_name}」不存在；请先调用 get_asset_sheet_status 核对衍生名",
             code="asset_derivative_not_found",
-            action="list_character_derivatives",
+            action="get_asset_sheet_status",
             params={"character_name": value.character_name, "old_name": value.old_name},
         )
     except KeyError:
         return tool_problem(
-            f"角色「{value.character_name}」不存在；请先调用 get_project_content 核对角色名",
+            f"角色「{value.character_name}」不存在；请先调用 get_project_context 核对角色名",
             code="asset_not_found",
-            action="get_project_content",
+            action="get_project_context",
             params={"character_name": value.character_name},
         )
     except AssetRenameConflictError as exc:
@@ -606,7 +528,7 @@ async def rename_character_derivative(
     except FileNotFoundError as exc:
         return tool_problem(f"项目未找到或缺 project.json: {exc}", code="project_not_found")
     except Exception as exc:
-        return tool_error("rename_character_derivative", exc)
+        return tool_error("rename_asset", exc)
 
     return ToolOutcome(
         value=RenameCharacterDerivativeResult(
@@ -625,33 +547,21 @@ def delete_asset_summary(value: DeleteAssetResult) -> str:
     return f"✅ 已将 {target} 移入项目回收站"
 
 
-def rename_character_derivative_summary(value: RenameCharacterDerivativeResult) -> str:
-    return f"✅ 已将角色「{value.character_name}」衍生「{value.old_name}」重命名为「{value.new_name}」"
-
-
 __all__ = [
     "ASSET_TABLES",
     "MERGEABLE_ASSET_TABLES",
-    "CharacterDerivativeInfo",
-    "CharacterDerivativesGroup",
     "DeleteAssetEpisodeRef",
     "DeleteAssetRequest",
     "DeleteAssetResult",
-    "ListCharacterDerivativesRequest",
-    "ListCharacterDerivativesResult",
     "MergeAssetEpisodeImpact",
     "MergeAssetRequest",
     "MergeAssetResult",
     "ProjectAssetType",
     "RenameAssetRequest",
     "RenameAssetResult",
-    "RenameCharacterDerivativeRequest",
     "RenameCharacterDerivativeResult",
     "delete_asset",
     "delete_asset_summary",
-    "list_character_derivatives",
     "merge_asset",
     "rename_asset",
-    "rename_character_derivative",
-    "rename_character_derivative_summary",
 ]

@@ -339,8 +339,8 @@ def _make_asset_adapter(asset_type: str) -> ResourceVersionAdapter:
                 asset_type,
                 resource_id,
                 label=spec.label_zh,
-                hint="请先调用 get_project_content 核对资产名称",
-                action="get_project_content",
+                hint="请先调用 get_project_context 核对资产名称",
+                action="get_project_context",
             )
         return ToolOutcome(
             value=ResourceVersionListResult(
@@ -369,8 +369,8 @@ def _make_asset_adapter(asset_type: str) -> ResourceVersionAdapter:
                 asset_type,
                 resource_id,
                 label=spec.label_zh,
-                hint="请先调用 get_project_content 核对资产名称",
-                action="get_project_content",
+                hint="请先调用 get_project_context 核对资产名称",
+                action="get_project_context",
             )
         try:
             restored = await restore_non_typed_media_resource(
@@ -437,8 +437,8 @@ async def _list_character_derivative_versions(
             "character_derivative",
             resource_id,
             label="角色衍生",
-            hint="请先调用 list_character_derivatives 核对角色与衍生名",
-            action="list_character_derivatives",
+            hint="请先调用 get_asset_sheet_status 核对角色与衍生名",
+            action="get_asset_sheet_status",
         )
     return ToolOutcome(
         value=ResourceVersionListResult(
@@ -481,8 +481,8 @@ async def _restore_character_derivative_version(
             "character_derivative",
             resource_id,
             label="角色衍生",
-            hint="请先调用 list_character_derivatives 核对角色与衍生名",
-            action="list_character_derivatives",
+            hint="请先调用 get_asset_sheet_status 核对角色与衍生名",
+            action="get_asset_sheet_status",
         )
     try:
         restored = await restore_non_typed_media_resource(
@@ -629,8 +629,8 @@ async def _list_grid_versions(
             "grid",
             resource_id,
             label="多宫格联合图",
-            hint="请先核对项目的 grid_id",
-            action="get_project_content",
+            hint="请先调用 list_grids 核对项目的 grid_id",
+            action="list_grids",
         )
     return ToolOutcome(
         value=ResourceVersionListResult(
@@ -665,8 +665,8 @@ async def _restore_grid_version(
             "grid",
             resource_id,
             label="多宫格联合图",
-            hint="请先核对项目的 grid_id",
-            action="get_project_content",
+            hint="请先调用 list_grids 核对项目的 grid_id",
+            action="list_grids",
         )
     try:
         restored = await restore_non_typed_media_resource(

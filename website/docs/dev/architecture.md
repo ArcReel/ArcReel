@@ -71,9 +71,9 @@ flowchart TB
 
 旧剪辑链接指定了时间线和片段时，若 `t` 落在该片段内，就保留精确时间，否则定位到片段起点。找不到时间线或片段时，仍使用有效的 `t`。没有有效时间的旧片段链接转换时会加上 `preview=clip`，以区别于 Studio 中仅表示选中的 `tl` 和 `clip`。
 
-工作台通过 `GET /api/v1/projects/{name}/pending-items` 读取待处理清单。内嵌 Agent 和外部 MCP 客户端通过 `get_pending_items` 读取同一份 `pending_items`。服务端按脚本、资产、分镜、剪辑排序。每项包含所属阶段、原因、建议动作和定位目标。镜号只供显示，缺稿等分集事项的镜号为 `null`。这些建议不影响保存。
+工作台通过 `GET /api/v1/projects/{name}/pending-items` 读取待处理清单。内嵌 Agent 和外部 MCP 客户端通过 `get_project_context` 读取项目概览、资产摘要和同一份 `pending_items`。服务端按脚本、资产、分镜、剪辑排序。每项包含所属阶段、原因、建议动作和定位目标。镜号只供显示，缺稿等分集事项的镜号为 `null`。这些建议不影响保存。
 
-内嵌与外部 MCP 宿主通过 `get_project_content` 读取项目账本，通过 `get_episode_script` 读取正式脚本与修订号。`patch_episode_script` 按该修订号原子提交操作。分集规划和剪辑新建分别检查自己的输入。
+内嵌会话用原生工具读取项目文件，只有外部宿主提供 `list_project_files`、`read_project_file`、`list_projects` 和 `create_project`。内嵌会话只在当前项目升级失败时提供 `retry_project_migration`。两种宿主都可用 `get_project_context(section="project", detail="full")` 读取完整项目账本，通过 `get_episode_script` 读取正式脚本与修订号。`patch_episode_script` 按该修订号原子提交操作。分集规划和剪辑新建分别检查自己的输入。
 
 `upload_source` 只登记原文。`read_source_window` 按文件内绝对 Unicode 码点偏移读取当前待切文件，翻页传回 `revision` 和 `next_cursor` 作为 `offset`。`cut_episodes` 使用同一 `revision` 和递增的 `cuts[].end`，从第一段未切原文起连续切出各集。终点为文件内绝对偏移，不含该字符。整批在项目锁内提交。
 

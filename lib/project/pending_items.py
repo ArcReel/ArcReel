@@ -31,7 +31,9 @@ class PendingItemsReader(ProjectSummaryService):
 
     def read(self, name: str) -> list[PendingItem]:
         assert_project_migration_ok(name, self.pm)
-        project = self.pm.load_project(name)
+        return self.for_project(name, self.pm.load_project(name))
+
+    def for_project(self, name: str, project: dict[str, Any]) -> list[PendingItem]:
         path = self.pm.get_project_path(name)
         resolver = RegisteredArtifactResolver(path, project)
         timelines = EditTimelineStore(self.pm, name)
@@ -73,7 +75,7 @@ class PendingItemsReader(ProjectSummaryService):
             if not isinstance(shots, list) or not all(isinstance(shot, dict) for shot in shots):
                 raise ValueError
         except ValueError:
-            yield PendingItem(stage="script", reason="script_unavailable", action="check_script", target=episode)
+            yield PendingItem(stage="script", reason="script_unavailable", action="get_episode_script", target=episode)
             return
         if not shots:
             yield PendingItem(stage="script", reason="empty_script", action="add_shot", target=episode)

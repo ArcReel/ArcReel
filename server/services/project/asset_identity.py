@@ -4,7 +4,6 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from lib.artifacts.artifact_activation import active_artifact_currency_resolver
 from lib.artifacts.artifact_currency import ArtifactComparer
 from lib.artifacts.artifact_manifest import ArtifactStatus
 from lib.db.engine import AsyncSessionFactory
@@ -122,42 +121,6 @@ def derivative_status_view(
     return derivatives
 
 
-def list_character_derivatives_sync(
-    manager: ProjectManager,
-    project_name: str,
-    *,
-    character_name: str | None = None,
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """Read character derivatives and their sheet currency status.
-
-    Returns ``{canonical_character_name: {derivative_name: {description, character_sheet, stale, artifact_status}}}``.
-    Raises ``KeyError`` if ``character_name`` is specified and does not exist.
-    """
-    spec = ASSET_SPECS["character"]
-    project = manager.load_project(project_name)
-    project_dir = manager.get_project_path(project_name)
-    bucket = project.get(spec.bucket_key)
-    if not isinstance(bucket, dict):
-        bucket = {}
-
-    if character_name is not None:
-        owner_key = resolve_asset_key(bucket, character_name)
-        entry = bucket.get(owner_key) if owner_key is not None else None
-        if owner_key is None or not isinstance(entry, dict):
-            raise KeyError(character_name)
-        owners = [(owner_key, entry)]
-    else:
-        owners = [(name, entry) for name, entry in bucket.items() if isinstance(entry, dict)]
-
-    resolver = active_artifact_currency_resolver(project_dir, project)
-    result: dict[str, dict[str, dict[str, Any]]] = {}
-    for owner_key, entry in owners:
-        derivatives = derivative_status_view(entry, owner_key=owner_key, spec=spec, resolver=resolver)
-        if character_name is not None or derivatives:
-            result[owner_key] = derivatives
-    return result
-
-
 async def rename_character_derivative_service(
     manager: ProjectManager,
     project_name: str,
@@ -238,17 +201,3 @@ async def delete_character_derivative_service(
     target = AssetTarget("character", character_name, "derivative_image", derivative_name)
     async with idle_asset_write(project_name, target, session_factory=session_factory):
         return await run_sync_transaction(_sync)
-
-
-async def list_character_derivatives_async(
-    manager: ProjectManager,
-    project_name: str,
-    *,
-    character_name: str | None = None,
-) -> dict[str, dict[str, dict[str, Any]]]:
-    return await asyncio.to_thread(
-        list_character_derivatives_sync,
-        manager,
-        project_name,
-        character_name=character_name,
-    )

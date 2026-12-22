@@ -470,3 +470,37 @@ async def test_web_agent_material_history_gap_and_rebind(
     )
     assert (await mp4.check("demo", timeline)).duration == read["duration"]
     assert (await draft.check("demo", timeline)).duration == read["duration"]
+
+
+async def test_mcp_creates_copies_and_queues_both_exports(timeline_client, timeline_project, tmp_path, file_db_factory):
+    from server.services.runtime import CallerContext
+    from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+
+    for unit_id in ("E1U1", "E1U2"):
+        _install(timeline_project, tmp_path, unit_id)
+    ctx = ToolHarness(
+        "demo",
+        timeline_project.data_root,
+        timeline_project,
+        queue=GenerationQueue(session_factory=file_db_factory, project_manager=timeline_project),
+        caller=CallerContext(user_id="default", source="session_mcp"),
+    )
+    original = await run_declared_tool("create_timeline", ctx, {"episode": 1, "name": "原版"})
+    copied = await run_declared_tool(
+        "create_timeline", ctx, {"timeline": original.value.timeline.id, "revision": 1, "name": "副本"}
+    )
+    assert copied.value.timeline.id != original.value.timeline.id
+    assert copied.value.clips == original.value.clips
+    for output, operation in (("final_cut", "render_final_cut"), ("jianying_draft", "export_jianying_draft")):
+        export = await run_declared_tool(
+            "export_timeline",
+            ctx,
+            {
+                "format": output,
+                "timeline": copied.value.timeline.id,
+                "narration": "without_narration",
+            },
+        )
+        assert export.problem is None
+        assert export.value.operation == operation
+        assert export.value.members[0].status == "queued"
