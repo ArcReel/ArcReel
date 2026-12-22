@@ -59,7 +59,7 @@ _EMPTY = rf"(?:,[ \t]*+{_EMPTY_LITERAL}[ \t]*+)?+"
 _SAFE_ARG = rf"""(?:{_CHAIN}|""|'')"""
 _SAFE_CALL = rf"(?>{_CHAIN}\([ \t]*+(?:{_SAFE_ARG}[ \t]*+(?:,[ \t]*+{_SAFE_ARG}[ \t]*+)*+)?+\))"
 _FALLBACK = rf"(?:[ \t]++(?:or|\|\||\?\?)[ \t]++{_EMPTY_LITERAL})?+"
-_LINE_END = rf"{_FALLBACK}[ \t]*+(?:[}}\])]++[ \t]*+)?+(?:,[ \t]*+|;[ \t]*+)?+(?:(?:\#|//)[^\n]*+|\r?)$"
+_LINE_END = rf"{_FALLBACK}[ \t]*+(?:[}}\])]++[ \t]*+)?+(?:,[ \t]*+|;[ \t]*+)?+(?:(?:\#|//)|\r?$)"
 _ENV_REFERENCE = re.compile(
     rf"""(?:
         (?:os\.|process\.)?env(?:iron)?(?:\.{_IDENTIFIER}|\[{_KEY}\]|\.get\({_KEY}{_EMPTY}\))
