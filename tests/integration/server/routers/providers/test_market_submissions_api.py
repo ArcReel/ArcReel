@@ -545,6 +545,34 @@ async def test_mixed_submissions_survive_endpoint_deletion(client_factory, sessi
         assert endpoint["title"] == "示例端点"
 
 
+async def test_second_endpoint_updating_open_pr_rebinds_submission_row(client_factory, session_factory):
+    from lib.db.models.custom_endpoint import CustomEndpoint
+
+    async with client_factory() as client:
+        first_id = await _create_endpoint(client)
+        second_id = await _create_endpoint(client)
+        third_id = await _create_endpoint(client)
+        with capture_http(assert_all_called=True) as remote:
+            remote.post(SUBMISSIONS_URL).respond(201, json=_status_body("open"))
+            assert (
+                await client.post("/market/submissions", json={"endpoint_id": first_id, "slug": "acme-video"})
+            ).is_success
+            remote.post(SUBMISSIONS_URL).respond(200, json=_status_body("open"))
+            assert (
+                await client.post("/market/submissions", json={"endpoint_id": second_id, "slug": "acme-video"})
+            ).is_success
+            async with session_factory() as session:
+                await session.delete(await session.get(CustomEndpoint, second_id))
+                await session.commit()
+            remote.post(SUBMISSIONS_URL).respond(200, json=_status_body("open"))
+            assert (
+                await client.post("/market/submissions", json={"endpoint_id": third_id, "slug": "acme-video"})
+            ).is_success
+            remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(json=_status_body("open"))
+            [row] = (await client.get("/market/submissions")).json()["submissions"]
+        assert row["endpoint_id"] == third_id
+
+
 async def test_concurrent_skill_submissions_share_one_open_pr_across_scopes(
     concurrent_client_factory, tmp_path, monkeypatch
 ):

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import Base, utc_now
@@ -12,6 +12,8 @@ class MarketSubmission(Base):
     """每个端点只记最近一次提交；再次提交以官方服务返回的令牌覆盖。"""
 
     __tablename__ = "market_submission"
+
+    __table_args__ = (UniqueConstraint("entry_type", "token", name="uq_market_submission_entry_type_token"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     entry_type: Mapped[str] = mapped_column(String, server_default="endpoint")

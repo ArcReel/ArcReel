@@ -27,6 +27,7 @@ from arcreel_market_core.market.fetch import MarketFetchError
 from arcreel_market_core.market.index import ENTRY_TYPES, MarketIndexEntry, SkillIndexEntry
 from arcreel_market_core.market.issues import MarketIssue, MarketIssueCode
 from lib.agent.skill_files import FilePreview, Skill, file_previews
+from lib.agent.skill_manager import SkillManager
 from lib.config.repository import SystemSettingRepository
 from lib.db import get_async_session
 from lib.db.models.config import SystemSetting
@@ -50,6 +51,7 @@ from lib.market.official_service import (
     INSTANCE_ID_SETTING,
     RATINGS_SETTING,
     EntryRef,
+    OfficialServiceError,
     OfficialServiceGateway,
     get_official_service_gateway,
 )
@@ -671,12 +673,18 @@ async def rate_entry(
         raise ConflictError("market_entry_rating_not_installed")
     client = await official.require()
     ref = EntryRef(type=entry.type, source=source.canonical_key, slug=entry.slug)
-    if app_version := _app_version(read_app_version):
+    try:
+        await client.rate(ref, body.stars)
+    except OfficialServiceError as exc:
+        if exc.status_code != 409 or exc.code not in {"rating_not_installed", "not_installed"}:
+            raise
         record = records.get((source.canonical_key, slug))
-        await official.ensure_install_reported(
-            client, ref, version=record.installed_version if record else entry.version, app_version=app_version
+        await client.report_install(
+            ref,
+            version=record.installed_version if record else entry.version,
+            app_version=_app_version(read_app_version) or "0.0.0",
         )
-    await client.rate(ref, body.stars)
+        await client.rate(ref, body.stars)
     settings = SystemSettingRepository(session)
     await settings.insert_if_absent(RATINGS_SETTING, "{}")
     await session.execute(select(SystemSetting.id).where(SystemSetting.key == RATINGS_SETTING).with_for_update())
@@ -769,13 +777,14 @@ async def install_market_skill(
     app_version = _app_version(read_app_version)
     if entry.min_app_version and not meets_min_app_version(entry.min_app_version, app_version or ""):
         raise UnprocessableError("market_entry_requires_newer_app", version=entry.min_app_version)
-    await run_skill_action(
-        body.project,
-        lambda manager: manager.change(
-            "install", skill.scope, [skill.name], packages=[skill], confirm_overwrite=body.confirm_overwrite
-        ),
-    )
-    if source.kind == OFFICIAL_KIND and app_version:
+
+    def install(manager: SkillManager) -> bool:
+        first_install = (source_identity(source.canonical_key), skill.name) not in installed_scopes(manager)
+        manager.change("install", skill.scope, [skill.name], packages=[skill], confirm_overwrite=body.confirm_overwrite)
+        return first_install
+
+    first_install = await run_skill_action(body.project, install)
+    if first_install and source.kind == OFFICIAL_KIND and app_version:
         background_tasks.add_task(
             official.report_install,
             EntryRef(type=entry.type, source=source.canonical_key, slug=slug),

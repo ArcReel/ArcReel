@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,11 +35,8 @@ from lib.market.submissions import (
     remote_diagnostics,
     submission_files,
 )
-from server.agent_runtime.keyed_locks import KeyedLocks
 from server.http.i18n import Translator
 from server.routers.providers._market_installations import run_skill_action
-
-_skill_submission_locks = KeyedLocks()
 
 router = APIRouter(prefix="/market/submissions", tags=["Market"])
 
@@ -141,17 +138,33 @@ def _fields(status: SubmissionStatus) -> dict[str, str]:
     }
 
 
-async def _record_submission(session: AsyncSession, endpoint: CustomEndpoint, status: SubmissionStatus) -> None:
-    """以本次提交覆盖该端点的记录；同一端点并发提交时后写者生效。"""
-    values = {**_fields(status), "title": endpoint.display_name, "submitted_at": utc_now()}
-    insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
-    stmt = insert(MarketSubmission).values(custom_endpoint_id=endpoint.id, **values)
+async def _record_submission(
+    session: AsyncSession, endpoint: CustomEndpoint, status: SubmissionStatus
+) -> MarketSubmissionResponse:
+    """以本次提交覆盖该端点的记录；同一开放 PR 令牌改由新端点或已删端点后续提交时原子接管。"""
     await session.execute(
-        stmt.on_conflict_do_update(
-            index_elements=[MarketSubmission.custom_endpoint_id],
-            set_={name: stmt.excluded[name] for name in values},
+        delete(MarketSubmission).where(
+            MarketSubmission.custom_endpoint_id == endpoint.id,
+            MarketSubmission.token != status.token,
         )
     )
+    values = {
+        **_fields(status),
+        "custom_endpoint_id": endpoint.id,
+        "title": endpoint.display_name,
+        "submitted_at": utc_now(),
+    }
+    insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+    stmt = insert(MarketSubmission).values(entry_type="endpoint", **values)
+    row = (
+        await session.scalars(
+            stmt.on_conflict_do_update(
+                index_elements=[MarketSubmission.entry_type, MarketSubmission.token],
+                set_={name: stmt.excluded[name] for name in values},
+            ).returning(MarketSubmission)
+        )
+    ).one()
+    return _response(row, endpoint)
 
 
 @router.post("/check", response_model=CheckSubmissionResponse)
@@ -178,12 +191,9 @@ async def create_submission(
             {"diagnostics": _diagnostics_payload(diagnostics, _t)}
         )
     status = await _submit(official, _t, SUBMISSION_TYPE, body.slug, files, body.github_username)
-    await _record_submission(session, endpoint, status)
+    response = await _record_submission(session, endpoint, status)
     await session.commit()
-    row = await session.scalar(select(MarketSubmission).where(MarketSubmission.custom_endpoint_id == endpoint.id))
-    if row is None:
-        raise NotFoundError("custom_endpoint_not_found")
-    return _response(row, endpoint)
+    return response
 
 
 async def _submit(
@@ -330,21 +340,20 @@ async def submit_skill(
 ):
     skill = await _checked_draft(body, _t)
     status = await _submit(official, _t, SKILL_ENTRY_TYPE, skill.name, skill.files, body.github_username)
-    async with _skill_submission_locks.lock_for(status.token):
-        row = await session.scalar(
-            select(MarketSubmission).where(
-                MarketSubmission.entry_type == SKILL_ENTRY_TYPE,
-                MarketSubmission.token == status.token,
-            )
+    values = {
+        **_fields(status),
+        "scope": skill.scope,
+        "project_name": body.project,
+        "title": skill.metadata().title or skill.name,
+        "submitted_at": utc_now(),
+    }
+    insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+    stmt = insert(MarketSubmission).values(entry_type=SKILL_ENTRY_TYPE, **values)
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[MarketSubmission.entry_type, MarketSubmission.token],
+            set_={name: stmt.excluded[name] for name in values},
         )
-        if row is None:
-            row = MarketSubmission(entry_type=SKILL_ENTRY_TYPE)
-            session.add(row)
-        row.scope = skill.scope
-        row.project_name = body.project
-        row.title = skill.metadata().title or skill.name
-        row.submitted_at = utc_now()
-        for field, value in _fields(status).items():
-            setattr(row, field, value)
-        await session.commit()
+    )
+    await session.commit()
     return {"type": status.type, "slug": status.slug, "pr_url": status.pr_url, "status": status.status}

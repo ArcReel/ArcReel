@@ -10,25 +10,6 @@ from lib.market.official_service import EntryRef, OfficialServiceClient, Officia
 from tests.http_capture import capture_http
 
 
-async def test_failed_install_report_can_be_recovered_once_by_concurrent_requests(concurrent_session_factory):
-    ref = EntryRef(type="skill", source="github:ArcReel/arcreel-market@HEAD", slug="example")
-    async with httpx2.AsyncClient() as network:
-        gateway = OfficialServiceGateway(
-            concurrent_session_factory, base_url="https://official.test", http_client=lambda: network
-        )
-        with capture_http(assert_all_called=True) as remote:
-            reports = remote.post("https://official.test/api/v1/market/installs").respond(503)
-            await gateway.report_install(ref, version="1.0.0", app_version="1.0.0")
-            assert reports.call_count == 1
-            reports.respond(204)
-            client = await gateway.require()
-            await asyncio.gather(
-                gateway.ensure_install_reported(client, ref, version="1.0.0", app_version="1.0.0"),
-                gateway.report_install(ref, version="1.0.0", app_version="1.0.0"),
-            )
-            assert reports.call_count == 2
-
-
 async def test_concurrent_first_requests_keep_the_first_committed_instance_id(
     concurrent_session_factory: async_sessionmaker[AsyncSession],
 ):

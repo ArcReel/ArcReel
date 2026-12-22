@@ -91,6 +91,12 @@ def test_unsafe_or_duplicate_manifest(market, rel):
         ("SKILL.md", b"x" * 524289, "skill_size"),
         ("scripts/check.py", b'API_KEY = "sensitive-value"', "skill_secret"),
         ("scripts/check.py", b'token = "get_access_token()"', "skill_secret"),
+        ("scripts/check.py", b'token = config.get("token", "my-real-secret-1234")', "skill_secret"),
+        ("scripts/check.py", b'token = get("supersecretvalue1")', "skill_secret"),
+        ("scripts/check.py", b'token = get_access_token() or "my-real-secret-1234"', "skill_secret"),
+        ("scripts/check.py", b"password = hunter2abc(def", "skill_secret"),
+        ("scripts/check.py", b'secret = os.getenv("SECRET", "my-real-secret-1234")', "skill_secret"),
+        ("notes.md", b'secret = os.getenv("SECRET", "my-real-secret-1234")', "skill_secret"),
         ("scripts/check.py", b'password = "my demo passphrase"', "skill_secret"),
         (".env", b"API_KEY=my_real_secret_token_12345", "skill_secret"),
         (".env", b"API_KEY=abc.def.ghi", "skill_secret"),
@@ -140,11 +146,17 @@ def test_unlisted_and_missing_files_or_symlinks(market):
         "api_key = client.get_key()",
         "secret = settings.api_secret",
         'token = config["access_token"]',
+        'token = config.get("access_token")',
+        "token = config.get('access_token'); // current token",
+        "token = config[key_var] # current token",
+        "token = config.get(key_var)",
         "Use basic storytelling exercises.",
         "Apply basic cinematography framing.",
         'Try "basic storytelling" or "Basic cinematography".',
         'api_key = os.environ["API_KEY"]\n# Authorization: Bearer ${API_KEY}',
         "token=process.env.TOKEN\nsecret=os.getenv('SECRET')",
+        'api_key = os.getenv("API_KEY", "")\nsecret = os.environ.get("SECRET", None)',
+        "token = os.getenv('TOKEN')" + (" " * 50000) + "!",
         """auth_token="$TOKEN"\npasswd='${PASS}'""",
         'Authorization: Basic $CREDENTIALS\n"Authorization": "Bearer {{ api_key }}"',
         'password = "<your password>"\napiKey=YOUR_API_KEY\nprivate_key=REPLACE_ME',
@@ -152,7 +164,14 @@ def test_unlisted_and_missing_files_or_symlinks(market):
     ],
 )
 def test_skill_can_document_prose_and_runtime_credentials(market, text):
+    if text.endswith("!"):
+        from arcreel_market_core.market.skill import contains_secret
+
+        assert contains_secret(text.encode(), path="SKILL.md") is True
+        return
     (market / "skills/dialogue/scripts/check.py").write_text(text)
+    if "get_access_token" not in text and "client." not in text and "settings." not in text and "config" not in text:
+        (market / "skills/dialogue/notes.md").write_text(text)
     write_index(market, build_index(market))
     assert check_source(market) == []
 

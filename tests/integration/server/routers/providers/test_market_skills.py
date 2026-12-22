@@ -157,14 +157,10 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
             assert client.post(
                 ENTRY + "/skill", json={**body, "project": project, "confirm_overwrite": True}
             ).is_success
-        assert report.call_count == 2
-        assert (
-            report.calls[0].request.headers["X-ArcReel-Instance"]
-            != report.calls[1].request.headers["X-ArcReel-Instance"]
-        )
+        assert report.call_count == 1
         call(lambda: gateway.update(enabled=False, notice_seen=True))
         assert client.post(ENTRY + "/skill", json={"digest": body["digest"]}).is_success
-        assert report.call_count == 2
+        assert report.call_count == 1
         assert client.patch("/market/sources/1", json={"is_enabled": False}).is_success
         managed = client.get("/agent/skills").json()["skills"]
         assert next(s for s in managed if s["name"] == "dialogue")["market_state"] == "unavailable"
@@ -205,6 +201,22 @@ def test_ratings_follow_official_service_instance(instance):
 
         assert report.call_count == 1
 
+        rating.mock(
+            side_effect=[
+                httpx2.Response(409, json={"code": "rating_not_installed", "params": {}}),
+                httpx2.Response(204),
+            ]
+        )
+        assert client.put(ENTRY + "/rating", json={"stars": 3}).status_code == 204
+        first, install, retry = [call.request for call in remote.calls[-3:]]
+        assert [request.method for request in (first, install, retry)] == ["PUT", "POST", "PUT"]
+        assert report.call_count == 2
+        instance_id = install.headers["X-ArcReel-Instance"]
+        assert instance_id != report.calls[0].request.headers["X-ArcReel-Instance"]
+        assert first.headers["X-ArcReel-Instance"] == retry.headers["X-ArcReel-Instance"] == instance_id
+        assert request_json(first) == request_json(retry)
+        assert request_json(install) == request_json(report.calls[0].request)
+
         async def reset_during_rating(request):
             assert report.call_count == 2
             assert report.calls.last.request.headers["X-ArcReel-Instance"] == request.headers["X-ArcReel-Instance"]
@@ -212,7 +224,7 @@ def test_ratings_follow_official_service_instance(instance):
             return httpx2.Response(204, request=request)
 
         rating.mock(side_effect=reset_during_rating)
-        assert client.put(ENTRY + "/rating", json={"stars": 3}).is_success
+        assert client.put(ENTRY + "/rating", json={"stars": 2}).is_success
         [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
         assert stats["my_rating"] is None
 

@@ -41,8 +41,7 @@ _ASSIGNMENT = re.compile(
 )
 _PLACEHOLDER = re.compile(
     rb"(?:(?:basic|bearer)[ \t]+)?"
-    rb"(?:\$\w+|\$\{[^}]+\}|\{\{.*\}\}|<[^>]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none"
-    rb"|(?:(?:os\.|process\.)?env(?:iron)?[.\[]|os\.getenv\().*)",
+    rb"(?:\$\w+|\$\{[^}]+\}|\{\{.*\}\}|<[^>]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none)",
     re.IGNORECASE,
 )
 # Outside assignments only recognize complete header values, never a phrase in prose.
@@ -52,7 +51,25 @@ _AUTH_VALUE = re.compile(
 )
 
 _SCRIPT_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rb", ".php", ".go", ".rs")
-_RUNTIME_REFERENCE = re.compile(rb"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*(?:\(|\[|\.[a-zA-Z_]\w*$)")
+_IDENTIFIER = r"[a-zA-Z_]\w*"
+_CHAIN = rf"{_IDENTIFIER}(?:\.{_IDENTIFIER})*"
+_KEY = rf"""[ \t]*(?:"[^"\\\r\n]+"|'[^'\\\r\n]+'|{_IDENTIFIER})[ \t]*"""
+_EMPTY = r"""(?:,[ \t]*(?:""|''|None|null|undefined)[ \t]*)?"""
+_LINE_END = r"[ \t]*(?:;[ \t]*)?(?:(?:\#|//)[^\r\n]*)?\r?$"
+_ENV_REFERENCE = re.compile(
+    rf"""(?:
+        (?:os\.|process\.)?env(?:iron)?(?:\.{_IDENTIFIER}|\[{_KEY}\]|\.get\({_KEY}{_EMPTY}\))
+        |os\.getenv\({_KEY}{_EMPTY}\)
+    ){_LINE_END}""".encode(),
+    re.IGNORECASE | re.MULTILINE | re.VERBOSE,
+)
+_RUNTIME_REFERENCE = re.compile(
+    rf"""(?:
+        {_CHAIN}(?:\.{_IDENTIFIER}|\([ \t]*\)|\[{_KEY}\])
+        |{_CHAIN}\.get\({_KEY}{_EMPTY}\)
+    ){_LINE_END}""".encode(),
+    re.MULTILINE | re.VERBOSE,
+)
 
 
 def contains_secret(content: bytes, *, path: str = "") -> bool:
@@ -60,7 +77,10 @@ def contains_secret(content: bytes, *, path: str = "") -> bool:
         return True
     script = path.lower().endswith(_SCRIPT_SUFFIXES)
     for match in _ASSIGNMENT.finditer(content):
-        if script and match[3] and _RUNTIME_REFERENCE.match(match[3]):
+        if match[3] and (
+            _ENV_REFERENCE.match(content, match.start(3))
+            or (script and _RUNTIME_REFERENCE.match(content, match.start(3)))
+        ):
             continue
         value = next(group for group in match.groups() if group is not None).strip()
         if len(value) >= 4 and not _PLACEHOLDER.fullmatch(value):

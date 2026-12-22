@@ -21,6 +21,7 @@ def _replace(*, upgrade: bool) -> None:
                 sa.Column("title", sa.String, nullable=False, server_default=""),
                 sa.Column("scope", sa.String),
                 sa.Column("project_name", sa.String),
+                sa.UniqueConstraint("entry_type", "token", name="uq_market_submission_entry_type_token"),
             ]
         )
     with preserve_sqlite_indexes("market_submission"):
@@ -48,7 +49,8 @@ def _replace(*, upgrade: bool) -> None:
             op.execute(
                 f"INSERT INTO {temporary} ({fields}, title) "
                 f"SELECT {fields}, COALESCE((SELECT display_name FROM custom_endpoint WHERE id = custom_endpoint_id), slug) "
-                "FROM market_submission"
+                "FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY token ORDER BY submitted_at DESC, "
+                "custom_endpoint_id DESC) AS position FROM market_submission) AS ranked WHERE position = 1"
             )
         else:
             # The previous schema can represent only submissions with a live endpoint.
