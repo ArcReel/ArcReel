@@ -19,7 +19,6 @@ def test_market_submission_round_trip(alembic_at, migration_revisions):
                    (43, 'demo', 'endpoint', 'abc', 'open', 'url', '2020-01-01')""")
     command.upgrade(cfg, revision)
     with engine.begin() as conn:
-        assert_strict_orm_parity(conn)
         assert conn.exec_driver_sql("SELECT entry_type, title, token FROM market_submission").one() == (
             "endpoint",
             "Example",
@@ -31,4 +30,7 @@ def test_market_submission_round_trip(alembic_at, migration_revisions):
     command.downgrade(cfg, parent)
     with engine.begin() as conn:
         assert conn.exec_driver_sql("SELECT custom_endpoint_id, token FROM market_submission").all() == [(42, "abc")]
+    command.upgrade(cfg, "head")
+    with engine.begin() as conn:
+        assert_strict_orm_parity(conn)
     engine.dispose()
