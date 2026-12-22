@@ -439,6 +439,7 @@ export const providersApi = {
       content: string;
       version: string;
       has_scripts: boolean;
+      icon?: string | null;
       files: import("./skills").SkillFile[];
       installed_anywhere?: boolean;
       digest: string;

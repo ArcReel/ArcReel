@@ -90,6 +90,8 @@ async def auxiliary_targets(
     names: dict[str, str],
     drivers: frozenset[str] | None,
     selection: str = "",
+    *,
+    prioritize_selection: bool = True,
 ) -> list[TextTarget]:
     targets: list[TextTarget] = []
     vision = {}
@@ -125,21 +127,18 @@ async def auxiliary_targets(
             model = preferred
         elif agent.engine_kind in ("pi", "acp"):
             model = next((m for m in models if _LIGHT.search(m)), model)
-        pinned = selection.startswith(value + ":")
-        if pinned:
-            requested = selection[len(value) + 1 :]
-            if requested in models or unrestricted:
-                model = requested
-                value = selection
         choices = [(value, model)]
         if (
             not agent.provider_id
-            and not pinned
             and agent.model
             and agent.model != model
             and (agent.models is None or agent.model in models)
         ):
             choices.append((f"{value}:{agent.model}", agent.model))
+        if selection.startswith(value + ":"):
+            requested = selection[len(value) + 1 :]
+            if (requested in models or unrestricted) and all(key != selection for key, _ in choices):
+                choices.append((selection, requested))
         for key, candidate in choices:
             supports = vision.get(
                 (agent.provider_id, candidate), agent.engine_kind in {"codex", "claude_code", "pi", "acp"}
@@ -150,7 +149,7 @@ async def auxiliary_targets(
                     key, label, agent.id, agent.engine_kind, candidate, supports, bool(_LIGHT.search(candidate or ""))
                 )
             )
-    if selection:
+    if selection and prioritize_selection:
         targets.sort(
             key=lambda t: t.value == selection or (isinstance(t, AgentTarget) and selection == f"agent:{t.agent_id}"),
             reverse=True,
@@ -189,10 +188,17 @@ class AuxiliaryTextService:
             svc = ConfigService(db)
             settings = await svc.get_all_settings()
             candidates, names = await enumerate_candidates(svc, db)
-            targets = await auxiliary_targets(
-                db, candidates, names, self.drivers.engine_kinds, settings.get("text_generation_model", "")
-            )
+            selection = settings.get("text_generation_model", "")
+            targets = await auxiliary_targets(db, candidates, names, self.drivers.engine_kinds, selection)
         for target in targets:
+            # A pinned model excludes other choices on the same agent, even after a failed probe.
+            if (
+                targets[0].value == selection
+                and isinstance(target, AgentTarget)
+                and selection.startswith(f"agent:{target.agent_id}:")
+                and target.value != selection
+            ):
+                continue
             if images and not target.supports_vision:
                 continue
             try:

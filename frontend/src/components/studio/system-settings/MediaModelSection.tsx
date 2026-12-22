@@ -17,7 +17,7 @@ import type {
   SystemConfigPatch,
 } from "@/types/system/system";
 import type { CustomProviderInfo } from "@/types/providers/custom-provider";
-import { AgentChoice } from "./agent/AgentChoice";
+import { AuxiliaryModelPicker } from "./AuxiliaryModelPicker";
 import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import {
   LayeredModelFields,
@@ -369,7 +369,6 @@ export function MediaModelSection() {
   );
 
   const auxiliaryChoices = options.auxiliary_text_models ?? [];
-  const auxiliaryValue = fields.text_generation_model || "auto";
   const candidatesSubFieldsError = candidatesError
     ? { onRetry: () => void reloadCandidates(), retrying: candidatesRetrying }
     : undefined;
@@ -566,17 +565,11 @@ export function MediaModelSection() {
         </div>
       </ChannelCard>
 
-      <section className="surface-raised flex flex-col gap-2 p-4 ring-1 ring-border/60">
-        <AgentChoice label={t("auxiliary_text_model")} value={auxiliaryValue}
-          items={[
-            { value: "auto", label: t("auxiliary_text_auto") },
-            ...auxiliaryChoices,
-            ...(auxiliaryValue !== "auto" && !auxiliaryChoices.some(item => item.value === auxiliaryValue)
-              ? [{ value: auxiliaryValue, label: auxiliaryValue }] : []),
-          ]}
-          onChange={value => setFields(prev => ({ ...prev, text_generation_model: value === "auto" ? "" : value }))} />
-        <FieldHint>{t("auxiliary_text_hint")}</FieldHint>
-      </section>
+      <ChannelCard title={t("auxiliary_text_model")} description={t("auxiliary_text_hint")}>
+        <AuxiliaryModelPicker choices={auxiliaryChoices} value={fields.text_generation_model ?? ""}
+          providerNames={allProviderNames} modelNames={allModelNames}
+          onChange={value => setFields(prev => ({ ...prev, text_generation_model: value }))} />
+      </ChannelCard>
 
       {(unit.dirty || unit.status === "saving" || unit.status === "error") && (
         <SettingsFooter>

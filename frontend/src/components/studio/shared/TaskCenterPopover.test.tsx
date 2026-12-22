@@ -69,7 +69,9 @@ it("按项目分组，只有排队项可取消，确认后移除", async () => {
   expect(panel).toHaveTextContent("进行中 1 · 排队 1");
   expect(panel).not.toHaveTextContent("outside");
   expect(panel).toHaveTextContent("超时");
-  expect(within(panel).getByRole("progressbar")).toBeVisible();
+  expect(within(panel).queryByRole("progressbar")).not.toBeInTheDocument();
+  expect(within(panel).getByTitle("取消任务")).toHaveClass("size-6");
+  expect(panel.querySelector("button button")).toBeNull();
   vi.spyOn(API, "cancelPreview").mockResolvedValue({ task: queued, cascaded: [] });
   const cancel = vi.spyOn(API, "cancelTask").mockResolvedValue({
     cancelled: [{ ...queued, status: "cancelled", updated_at: "2026-04-20T00:01:00Z" }], skipped_terminal: [],
@@ -133,9 +135,9 @@ it("大厅显示全局生成任务和下载重试，定位到素材库", async()
   render(<Router hook={router.hook}><TaskCenterPopover /></Router>);
   await user.click(screen.getByTestId("lobby-tasks"));
   const panel=within(await screen.findByTestId("lobby-tasks-popover"));
-  expect(panel.getByRole("progressbar")).toBeVisible();
+  expect(panel.getByText("下载失败")).toHaveAttribute("title", "下载失败");
   expect(panel.getByRole("button",{name:"取消任务"})).toBeEnabled();
-  await user.click(panel.getByRole("button",{name:"接续下载产物"}));
+  await user.click(panel.getByRole("button",{name:"重试下载"}));
   expect(retry).toHaveBeenCalledWith(task.task_id);
   expect(router.history.at(-1)).toBe("/app/studio");
   await user.click(panel.getByRole("button",{name:/全局素材库.*下载失败/}));
@@ -152,8 +154,11 @@ it.each(["queued", "running", "failed", "succeeded"] as const)("大厅 %s 任务
   render(<Router hook={router.hook}><TaskCenterPopover labels={new Map([["proj", "雾城"]])} /></Router>);
   await user.click(screen.getByTestId("lobby-tasks"));
   const row = await screen.findByRole("button", { name: /雾城.*E1S03 · 分镜图/ });
-  expect(row).not.toHaveTextContent(status === "failed" ? "雨夜的街角" : "请求超时");
-  await user.click(within(row).getByText(status === "failed" ? "请求超时" : "雨夜的街角"));
+  expect(screen.getByText("雾城")).toBeVisible();
+  expect(screen.getByText(status === "failed" ? "请求超时" : "雨夜的街角")).toBeVisible();
+  expect(screen.queryByText(status === "failed" ? "雨夜的街角" : "请求超时")).not.toBeInTheDocument();
+  expect(row).toHaveClass("after:inset-0");
+  await user.click(row);
   expect(router.history.at(-1)).toBe("/app/studio/proj/episodes/1/shots?shot=E1S03");
   expect(screen.getByTestId("lobby-tasks")).toHaveAttribute("aria-expanded", "false");
 });

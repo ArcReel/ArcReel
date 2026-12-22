@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { AlertTriangle, BadgeCheck, FileCode2, WandSparkles } from "lucide-react";
+import { AlertTriangle, BadgeCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { reportNonAbortError } from "@/utils/async";
@@ -7,17 +7,16 @@ import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { MarketEntry, MarketEntryAggregate, MarketSourceKind } from "@/types";
+import { SkillIconBadge } from "../../shared/skills/skill-icons";
 import { MarketEntryStats } from "./MarketEntryStats";
 import { MarketInstallBadges } from "./MarketInstallBadges";
-
-const ICON_SIZE = 40;
 
 function useEntryIconUrl(entry: MarketEntry): string | null {
   const [url, setUrl] = useState<string | null>(null);
   const { source_id: sourceId, slug, version, icon } = entry;
 
   useEffect(() => {
-    if (icon === null) return;
+    if (!icon) return;
     const controller = new AbortController();
     let objectUrl: string | null = null;
     API.getMarketEntryIcon(sourceId, slug, version, { signal: controller.signal })
@@ -42,16 +41,21 @@ function useEntryIconUrl(entry: MarketEntry): string | null {
 export function EntryIcon({ entry }: { entry: MarketEntry }) {
   const url = useEntryIconUrl(entry);
   if (url !== null) {
-    return <img src={url} alt="" width={ICON_SIZE} height={ICON_SIZE} className="size-10 shrink-0 rounded-md object-contain" />;
+    return <img src={url} alt="" width={44} height={44}
+      className="size-11 shrink-0 rounded-xl bg-muted/40 object-contain p-1 ring-1 ring-border/60 ring-inset" />;
   }
+  if (entry.type === "skill") return <SkillIconBadge name={entry.slug} icon={entry.icon_name} size="md" />;
   return (
-    <div
-      aria-hidden
-      className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-lg font-medium text-muted-foreground"
-    >
-      {entry.type === "skill" ? (entry.has_scripts ? <FileCode2 /> : <WandSparkles />) : entry.name.trim().charAt(0).toUpperCase()}
-    </div>
+    <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/8 text-lg font-semibold text-primary ring-1 ring-primary/15 ring-inset">
+      {entry.name.trim().charAt(0).toUpperCase()}
+    </span>
   );
+}
+
+export function SkillCommand({ entry }: { entry: MarketEntry }) {
+  return entry.type === "skill" && entry.user_invocable
+    ? <span className="max-w-full truncate rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">/{entry.slug}</span>
+    : null;
 }
 
 export function SourceChip({ name, kind }: { name: string; kind: MarketSourceKind | null }) {
@@ -97,15 +101,18 @@ export function MarketEntryCard({
       <div className="flex min-w-0 items-start gap-3">
         <EntryIcon entry={entry} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h3 id={titleId} className="text-sm font-medium">
-            <button
-              type="button"
-              onClick={onOpen}
-              className="line-clamp-2 text-left outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
-            >
-              {entry.name}
-            </button>
-          </h3>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h3 id={titleId} className="min-w-0 text-[15px] leading-snug font-semibold tracking-tight wrap-anywhere">
+              <button
+                type="button"
+                onClick={onOpen}
+                className="line-clamp-2 text-left outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+              >
+                {entry.title || entry.name}
+              </button>
+            </h3>
+            <SkillCommand entry={entry} />
+          </div>
           <TruncatedText
             text={t("market_entry_byline", { author: entry.author, version: entry.version })}
             className="text-xs text-muted-foreground"
@@ -113,13 +120,9 @@ export function MarketEntryCard({
           />
         </div>
       </div>
-      {entry.description && <p className="line-clamp-2 text-sm text-subtle-foreground">{entry.description}</p>}
-      {(skill || media || installation || unmet) && (
+      {entry.description && <p className="line-clamp-2 text-[13px] leading-relaxed wrap-anywhere text-muted-foreground">{entry.description}</p>}
+      {(entry.installed_anywhere || media || installation || unmet) && (
         <div className="flex flex-wrap items-center gap-1">
-          {skill && entry.user_invocable && <Badge variant="secondary" className="font-mono">/{entry.slug}</Badge>}
-          {skill && entry.has_scripts && <Badge variant="outline" className="text-warn">
-            <AlertTriangle aria-hidden />{t("market_scripts")}
-          </Badge>}
           {media && <Badge variant="secondary">{t(media === "image" ? "media_type_image" : "media_type_video")}</Badge>}
           {(installation || entry.installed_anywhere) && <MarketInstallBadges state={installation?.state}
             modified={!!installation?.modified} global={entry.installed_global} project={entry.installed_project} />}
@@ -131,7 +134,7 @@ export function MarketEntryCard({
           )}
         </div>
       )}
-      <div className="mt-auto flex min-w-0 items-center gap-3">
+      <div className="mt-auto flex min-w-0 items-center gap-3 border-t border-border/60 pt-3">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <SourceChip name={sourceName} kind={sourceKind} />
           {aggregate && <MarketEntryStats aggregate={aggregate} />}

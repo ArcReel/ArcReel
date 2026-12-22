@@ -1,5 +1,6 @@
 ---
 name: generate-storyboard
+icon: clapperboard
 description: 逐张或用宫格制作分镜图，选尾帧，生成分镜图生视频或参考生视频，审片、重做指定镜头或接续中断批次。
 ---
 

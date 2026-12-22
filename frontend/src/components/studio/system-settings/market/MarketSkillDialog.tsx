@@ -14,6 +14,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { MarketEntry } from "@/types";
 import { errMsg } from "@/utils/async";
+import { EntryIcon, SkillCommand } from "./MarketEntryCard";
 import { MarketEntryRating } from "./MarketEntryRating";
 import { MarketInstallBadges } from "./MarketInstallBadges";
 
@@ -76,16 +77,25 @@ export function MarketSkillDialog({
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle className="break-all">{entry.name}</DialogTitle>
-          <DialogDescription>{entry.source_display_name} · {t("market_entry_byline", {
-            author: entry.author, version: entry.version,
-          })}</DialogDescription>
+          <div className="flex items-start gap-3">
+            <EntryIcon entry={preview?.icon && !entry.icon_name ? { ...entry, icon_name: preview.icon } : entry} />
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <DialogTitle className="text-[15px] leading-snug font-semibold tracking-tight wrap-anywhere">{entry.title || entry.name}</DialogTitle>
+                <SkillCommand entry={entry} />
+              </div>
+              <DialogDescription className="text-xs">{entry.source_display_name} · {t("market_entry_byline", {
+                author: entry.author, version: entry.version,
+              })}</DialogDescription>
+            </div>
+          </div>
         </DialogHeader>
         <DialogBody className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
             {destination(busy)}
             {installed && <MarketInstallBadges state={installed.state} modified={installed.modified} />}
           </div>
+          {entry.description && <p className="text-[13px] leading-relaxed wrap-anywhere text-muted-foreground">{entry.description}</p>}
           {!preview && !error && <p role="status">{t("common:loading")}</p>}
           {preview && <SkillFileExplorer skill={preview} />}
           {official && <MarketEntryRating sourceId={sourceId} slug={slug} project={project}
@@ -106,7 +116,7 @@ export function MarketSkillDialog({
     <AlertDialog open={confirm} onOpenChange={setConfirm}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{entry.name}</AlertDialogTitle>
+          <AlertDialogTitle>{entry.title || entry.name}</AlertDialogTitle>
           <AlertDialogDescription>{t("market_skill_backup")}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

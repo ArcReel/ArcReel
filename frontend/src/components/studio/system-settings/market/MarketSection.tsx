@@ -259,7 +259,10 @@ export function MarketSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h2 className="text-xl font-semibold tracking-tight">{t("market_section_title")}</h2>
+      <header className="space-y-1">
+        <h2 className="text-xl font-semibold tracking-tight">{t("market_section_title")}</h2>
+        <p className="text-sm text-muted-foreground">{t("market_section_desc")}</p>
+      </header>
 
       {officialEnabled && official?.notice_seen === false && (
         <OfficialServiceNotice

@@ -143,7 +143,7 @@ The project Agent checks progress and edits project settings directly. The workb
 
 Manage global skills under **Settings → Agent → Skills**. Under **Project settings → Skills**, create a project skill or disable a version for that project. When names match, an enabled project skill takes priority, followed by the global and built-in versions. A project cannot enable a globally disabled version.
 
-Select **New skill**, fill in `name` and `description` at the top of `SKILL.md`, then write the instructions below. Describe when the agent should use this skill. After saving, type `/` in chat to see the skills you can invoke manually.
+Select **New skill**, fill in `name` and `description` at the top of `SKILL.md`, then write the instructions below. Describe when the agent should use this skill. Choose an icon above the editor or add `icon: camera` to the frontmatter. Clear the icon to let the workspace pick one based on the skill name. After saving, type `/` in chat to see the skills you can invoke manually.
 
 ### Install and update skills {#skill-installation}
 

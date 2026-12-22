@@ -1,5 +1,6 @@
 ---
 name: generate-script
+icon: file-text
 description: 从灵感、小说、剧本或广告简报起稿，切分整本原文，续写或修订分集脚本、镜头、台词与视觉提示词。
 ---
 

@@ -36,6 +36,8 @@ export interface MarketSourceListResponse {
 }
 
 export interface MarketEntry {
+  title?: string | null;
+  icon_name?: string | null;
   user_invocable?: boolean;
   has_scripts?: boolean;
   installed_anywhere?: boolean;

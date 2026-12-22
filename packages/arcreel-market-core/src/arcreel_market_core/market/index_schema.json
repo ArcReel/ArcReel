@@ -73,6 +73,7 @@
         "min_app_version": { "$ref": "#/$defs/semver" },
         "icon": { "$ref": "#/$defs/relativePath" },
         "has_scripts": { "type": "boolean" },
+        "icon_name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$", "maxLength": 32 },
         "user_invocable": { "type": "boolean" },
         "title": { "type": "string", "minLength": 1, "maxLength": 128 },
         "files": {

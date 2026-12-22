@@ -1,10 +1,11 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import * as providerModels from "@/utils/providers/provider-models";
 import { useAppStore } from "@/stores/app-store";
+import { SettingsBody } from "./SettingsBody";
 import { MediaModelSection } from "./MediaModelSection";
 
 const CONFIG = {
@@ -61,23 +62,57 @@ describe("MediaModelSection", () => {
     vi.spyOn(providerModels, "getCustomProviderModels").mockResolvedValue([]);
   });
 
-  it("saves the selected auxiliary Agent separately from media defaults", async () => {
+  it.each(["agent:8", "http:openai/lite"])("filters auxiliary sources and saves %s independently", async value => {
     const user = userEvent.setup();
-    const options = { ...CONFIG.options, auxiliary_text_models: [
-      { kind: "agent" as const, value: "agent:8", label: "Studio · Haiku", agent_id: 8, engine_kind: "claude_code",
+    const options = { ...CONFIG.options, provider_names: { openai: "OpenAI" }, model_names: { "openai/lite": "Mini" }, auxiliary_text_models: [
+      { kind: "http" as const, value: "http:openai/lite", label: "OpenAI · lite", provider_id: "openai",
+        model_id: "lite", supports_vision: false, is_lightweight: true },
+      { kind: "agent" as const, value: "agent:8", label: "Agent · Studio · Haiku", agent_id: 8, engine_kind: "claude_code",
         model: "claude-haiku-5-5", supports_vision: true, is_lightweight: true },
     ] };
     vi.mocked(API.getSystemConfig).mockResolvedValue({ ...CONFIG, options });
     const patch = vi.spyOn(API, "updateSystemConfig").mockResolvedValue({
-      options, settings: { ...CONFIG.settings, text_generation_model: "agent:8" },
+      options, settings: { ...CONFIG.settings, text_generation_model: value },
     });
     render(<MediaModelSection />);
-    const picker = await screen.findByRole("combobox", { name: "辅助文本模型" });
-    expect(picker).toHaveTextContent("自动（推荐）");
+    const picker = await screen.findByTestId("auxiliary-model-picker-trigger");
+    await waitFor(() => expect(picker).toHaveTextContent("自动（推荐） · 当前命中 OpenAI · Mini"));
     await user.click(picker);
-    await user.click(await screen.findByRole("option", { name: "Studio · Haiku" }));
+    const menu = within(await screen.findByTestId("auxiliary-model-picker"));
+    expect(menu.getByRole("tab", { name: "全部" })).toHaveAttribute("aria-selected", "true");
+    expect(menu.getByText("当前优先使用：OpenAI · Mini")).toBeVisible();
+    await user.click(menu.getByRole("tab", { name: "Studio" }));
+    expect(menu.queryByText("Mini")).not.toBeInTheDocument();
+    expect(menu.getByText("视觉")).toBeVisible();
+    await user.type(menu.getByRole("searchbox"), "lite");
+    expect(menu.queryByText("Haiku")).not.toBeInTheDocument();
+    expect(menu.getByText("Mini")).toBeVisible();
+    if (value === "agent:8") {
+      await user.clear(menu.getByRole("searchbox"));
+      await user.click(menu.getByText("Haiku"));
+    } else {
+      await user.click(menu.getByText("Mini"));
+    }
+    expect(picker).toHaveTextContent(value === "agent:8" ? "Studio · Haiku" : "OpenAI · Mini");
     await user.click(screen.getByRole("button", { name: "保存" }));
-    expect(patch).toHaveBeenCalledWith({ text_generation_model: "agent:8" });
+    expect(patch).toHaveBeenCalledWith({ text_generation_model: value });
+  });
+
+  it("keeps unavailable auxiliary selections visible until switched to auto", async () => {
+    const user = userEvent.setup();
+    vi.mocked(API.getSystemConfig).mockResolvedValue({
+      ...CONFIG, settings: { ...CONFIG.settings, text_generation_model: "agent:99" },
+    });
+    render(<SettingsBody tier="constrained"><MediaModelSection /></SettingsBody>);
+    const trigger = await screen.findByTestId("auxiliary-model-picker-trigger");
+    await waitFor(() => expect(trigger).toHaveTextContent("agent:99不可用"));
+    const reveal = vi.spyOn(trigger, "scrollIntoView");
+    await user.click(trigger);
+    const menu = within(await screen.findByTestId("auxiliary-model-picker"));
+    expect(menu.getByText(/agent:99/)).toBeVisible();
+    await user.click(menu.getByText("自动（推荐）"));
+    expect(trigger).toHaveTextContent("没有可用的供应商");
+    await waitFor(() => expect(reveal).toHaveBeenCalledWith({ block: "nearest" }));
   });
 
   it("preserves audio edits made while an applied recommendation refreshes", async () => {

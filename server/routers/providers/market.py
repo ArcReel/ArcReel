@@ -140,6 +140,7 @@ class MarketEntryResponse(BaseModel):
     description: str | None
     homepage: str | None
     icon: str | None
+    icon_name: str | None = None
     min_app_version: str | None
     min_app_version_satisfied: bool
     installation: EntryInstallationResponse | SkillInstallation | None = None
@@ -272,6 +273,7 @@ def _entry_response(
         description=entry.description,
         homepage=entry.homepage,
         icon=entry.icon,
+        icon_name=entry.icon_name if isinstance(entry, SkillIndexEntry) else None,
         min_app_version=entry.min_app_version,
         min_app_version_satisfied=satisfied,
     )
@@ -697,6 +699,7 @@ async def rate_entry(
 
 
 class SkillPreviewResponse(BaseModel):
+    icon: str | None = None
     content: str
     files: list[FilePreview]
     installed_anywhere: bool
@@ -750,6 +753,7 @@ async def preview_market_skill(
 ) -> SkillPreviewResponse:
     source, entry, skill = await _checked_skill(service, session, source_id, slug, None)
     return SkillPreviewResponse(
+        icon=(await asyncio.to_thread(skill.metadata)).icon,
         content=skill.files["SKILL.md"].decode("utf-8-sig"),
         files=await asyncio.to_thread(file_previews, skill.files),
         installed_anywhere=(source_identity(source.canonical_key), slug)

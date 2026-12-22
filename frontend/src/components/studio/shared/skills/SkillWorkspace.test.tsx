@@ -55,12 +55,34 @@ it("项目开关只写项目覆盖，已改写的技能须确认后才重置", a
   expect(change).toHaveBeenLastCalledWith("demo", expect.objectContaining({ action: "reset" }), true);
 });
 
+it("技能图标与编辑器双向同步，保存时保留说明和正文", async () => {
+  const content = skill.content.replace("name:", "icon: mic # voice\nname:") + "icon: example";
+  vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [{ ...skill, content, title: "对白", icon: "mic" }] });
+  const save = vi.spyOn(skillsApi, "change").mockResolvedValue({});
+  render(<SkillWorkspace />);
+  fireEvent.click(await screen.findByRole("button", { name: /对白.*\/dialogue/ }));
+  const editor = screen.getByRole("textbox", { name: "SKILL.md" });
+  fireEvent.click(screen.getByRole("button", { name: /技能图标.*mic/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "camera" }));
+  expect(editor).toHaveValue(content.replace("mic", "camera"));
+  const edited = content.replace("mic", "film");
+  fireEvent.change(editor, { target: { value: edited } });
+  expect(screen.getByRole("button", { name: /技能图标.*film/ })).toBeVisible();
+  fireEvent.click(screen.getByText("保存"));
+  expect(save).toHaveBeenCalledWith(undefined, expect.objectContaining({ action: "edit", content: edited }), false);
+});
+
 it("项目内新建技能默认保存在当前项目", async () => {
   vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [] });
   const save = vi.spyOn(skillsApi, "change").mockResolvedValue({});
   render(<SkillWorkspace project="demo" />);
   fireEvent.click(await screen.findByText("新建技能"));
   fireEvent.change(screen.getByLabelText("SKILL.md"), { target: { value: skill.content } });
+  fireEvent.click(screen.getByRole("button", { name: /技能图标/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "film" }));
+  expect(screen.getByLabelText("SKILL.md")).toHaveValue(skill.content.replace("\n---\n", "\nicon: film\n---\n"));
+  fireEvent.click(screen.getByRole("button", { name: /技能图标/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "自动分配" }));
   fireEvent.click(screen.getByText("保存"));
   expect(save).toHaveBeenCalledWith("demo", expect.objectContaining({ action: "install", scope: "project", content: skill.content }), false);
 });

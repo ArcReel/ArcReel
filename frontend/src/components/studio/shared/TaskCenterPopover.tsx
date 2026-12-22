@@ -4,7 +4,7 @@ import { errMsg } from "@/utils/async";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
-import { CircleCheck, CircleAlert, ListChecks, X } from "lucide-react";
+import { CircleCheck, CircleAlert, Clock, Loader2, ListChecks, X } from "lucide-react";
 import { cn } from "cn";
 import { TaskElapsedReadout } from "@/components/shared/task-status/TaskElapsedReadout";
 import { Button } from "@/components/ui/button";
@@ -126,7 +126,10 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
           return (
             <section key={status} className="mb-2 last:mb-0">
               <div className="flex min-h-9 items-center justify-between px-2">
-                <h3 className="sg-status" data-pill="" data-state={status}>{t(label)} · {group.length}</h3>
+                <h3 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                  <span className={cn("size-1.5 rounded-full bg-muted-foreground/50", status === "running" && "bg-primary", status === "failed" && "bg-destructive")} />
+                  {t(label)} <span className="tabular-nums">{group.length}</span>
+                </h3>
                 {status === "queued" && project && <Button variant="ghost" size="xs" disabled={cancel.cancelling}
                   onClick={() => void cancel.requestAll(project)}>{t("usage_cancel_all")}</Button>}
               </div>
@@ -144,28 +147,43 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
                 const detail = status === "failed" ? providerReasonOf(task) || task.error_message || task.error_detail || t("usage_status_failed") : prompt;
                 const clickable = !!target || globalAsset || !project;
                 const Content = clickable ? "button" : "div";
+                const identity = resource ? `${resource} · ${type}` : type;
                 return (
                   <div key={task.task_id} data-task={task.task_id} className={cn("relative flex items-start gap-2 rounded-xl p-2", clickable && "hover:bg-(--sg-hover)")}>
-                    <Content type={clickable ? "button" : undefined} className={cn("min-w-0 flex-1 text-left", clickable && "cursor-pointer outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring")}
-                      onClick={clickable ? () => locate(task, target) : undefined}>
-                      <span className="flex h-6 items-center gap-1.5 font-medium">
-                        {name && <span className="max-w-[45%] truncate rounded-md bg-muted px-1.5 text-xs font-semibold">{name}</span>}
-                        <span className="truncate">{resource && `${resource} · `}{type}</span>
-                      </span>
-                      {detail && <span title={status === "failed" ? detail : undefined}
-                        className={cn("text-xs", status === "failed" ? "line-clamp-2 wrap-anywhere text-destructive" : "block truncate text-muted-foreground")}>{detail}</span>}
-                    </Content>
-                    <TaskElapsedReadout task={task} className="shrink-0 text-xs leading-6 whitespace-nowrap text-muted-foreground tabular-nums" />
-                    {status === "running" && <progress className="sg-progress my-2.5 h-1 w-10" aria-label={prompt || task.resource_id} />}
-                    {status === "succeeded" && <CircleCheck aria-label={t(label)} className="my-1 size-4 text-muted-foreground" />}
-                    {status === "failed" && <CircleAlert aria-label={t(label)} className="my-1 size-4 text-destructive" />}
-                    {status === "queued" && <Button className="relative" variant="ghost" size="xs" disabled={cancel.cancelling}
-                      onClick={() => void cancel.requestSingle(task.task_id)}>{t("cancel_task")}</Button>}
-                    {status === "failed" && task.scope_kind === "global" && task.error_code === "artifact_download_failed" && task.provider_job_id && task.provider_id &&
-                      <Button className="relative" size="xs" variant="outline" onClick={() => void useTasksStore.getState().retryDownload(task.task_id)
-                        .catch((error: unknown) => useAppStore.getState().pushToast(errMsg(error), "error"))}>
-                        {t("tool_name_retry_task_download")}
-                      </Button>}
+                    <span className="mt-1 grid size-4 shrink-0 place-items-center text-muted-foreground">
+                      {status === "running" && <Loader2 aria-label={t(label)} className="size-3.5 animate-spin text-primary" />}
+                      {status === "queued" && <Clock aria-label={t(label)} className="size-3.5" />}
+                      {status === "failed" && <CircleAlert aria-label={t(label)} className="size-4 text-destructive" />}
+                      {status === "succeeded" && <CircleCheck aria-label={t(label)} className="size-4" />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-h-6 items-center justify-between gap-2">
+                        <Content type={clickable ? "button" : undefined}
+                          aria-label={clickable ? [name, identity, detail].filter(Boolean).join(" · ") : undefined}
+                          title={status === "failed" ? detail ?? undefined : undefined}
+                          className={cn("truncate text-left text-sm font-medium", clickable && "cursor-pointer outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring")}
+                          onClick={clickable ? () => locate(task, target) : undefined}>
+                          {identity}
+                        </Content>
+                        <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                          {name && <span className="max-w-28 truncate">{name}</span>}
+                          <TaskElapsedReadout task={task} className={cn("whitespace-nowrap tabular-nums", name && "before:mr-1.5 before:content-['·']")} />
+                          {status === "queued" && <Button className="relative z-10 size-6" variant="ghost" size="icon-xs"
+                            aria-label={t("cancel_task")} title={t("cancel_task")} disabled={cancel.cancelling}
+                            onClick={() => void cancel.requestSingle(task.task_id)}><X className="size-3.5" /></Button>}
+                        </div>
+                      </div>
+                      {status === "failed" && detail ? (
+                        <div className="mt-1 flex items-start justify-between gap-2 rounded-lg bg-destructive/8 px-2 py-1 text-xs text-destructive">
+                          <span title={detail} className="line-clamp-2 wrap-anywhere">{detail}</span>
+                          {globalAsset && task.error_code === "artifact_download_failed" && task.provider_job_id && task.provider_id &&
+                            <Button className="relative z-10 shrink-0" size="xs" variant="outline" onClick={() => void useTasksStore.getState().retryDownload(task.task_id)
+                              .catch((error: unknown) => useAppStore.getState().pushToast(errMsg(error), "error"))}>
+                              {t("task_retry_download")}
+                            </Button>}
+                        </div>
+                      ) : detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
+                    </div>
                   </div>
                 );
               })}
