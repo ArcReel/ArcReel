@@ -4,7 +4,7 @@ import {
   BookOpen, Camera, ChevronDown, Clapperboard, Code, Compass, FileText, Film, Images, Layers,
   Lightbulb, Mic, Music, Palette, Scissors, Sparkles, Terminal, Users, Video, Wand, Wrench, Zap,
 } from "lucide-react";
-import { type Document, isMap, isScalar, parseDocument, Scalar, visit } from "yaml";
+import { isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -63,28 +63,26 @@ export function SkillIconBadge({ name, icon, size = "md" }: {
 
 const iconPattern = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
-function resolvedFields(doc: Document) {
-  const parsed = doc.toJS({ maxAliasCount: 64 }) as Record<string, unknown>;
-  const metadata = parsed.metadata;
-  const metadataIcon = metadata !== null && typeof metadata === "object" &&
-    !Array.isArray(metadata) && "icon" in metadata;
-  const value = metadataIcon ? metadata.icon : parsed.icon;
-  const name = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return { metadataIcon, metadata, rootIcon: "icon" in parsed, icon: iconPattern.test(name) ? name : null };
+function hasReferences(node: unknown): boolean {
+  if (isAlias(node)) return true;
+  if (isScalar(node)) return !!node.anchor;
+  if (isSeq(node)) return !!node.anchor || node.items.some(hasReferences);
+  return isMap(node) && (!!node.anchor || node.has("<<") ||
+    node.items.some(({ key, value }) => hasReferences(key) || hasReferences(value)));
 }
 
 function frontmatter(markdown: string) {
   const match = /^(\uFEFF?---(\r?\n))([\s\S]*?\n)---(?=\r?\n|$)/.exec(markdown);
   if (!match) return null;
   const [, start, newline, source] = match;
-  const doc = parseDocument(source, { merge: true });
-  if (doc.errors.length || !isMap(doc.contents)) return null;
-  try {
-    return { start, newline, source, doc, root: doc.contents, ...resolvedFields(doc) };
-  } catch {
-    // Unresolved aliases and excessive expansion make the header unsafe to edit.
-    return null;
-  }
+  const doc = parseDocument(source);
+  const root = doc.contents;
+  if (doc.errors.length || !isMap(root) || hasReferences(root)) return null;
+  const metadata = root.get("metadata", true);
+  const map = isMap(metadata) && metadata.has("icon") ? metadata : root;
+  const value = map.get("icon");
+  const name = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return { start, newline, source, doc, root, map, icon: iconPattern.test(name) ? name : null };
 }
 
 export function readFrontmatterIcon(markdown: string): string | null {
@@ -94,24 +92,21 @@ export function readFrontmatterIcon(markdown: string): string | null {
 export function writeFrontmatterIcon(markdown: string, icon: string | null): string {
   const header = frontmatter(markdown);
   if (!header || (icon !== null && !iconPattern.test(icon))) return markdown;
-  const { start, newline, source, doc, root, metadataIcon, rootIcon } = header;
-  if (!icon && !metadataIcon && !rootIcon) return markdown;
-  const metadata = root.get("metadata", true);
-  const map = metadataIcon ? (isMap(metadata) ? metadata : null) : root;
-  const node = map?.get("icon", true);
+  const { start, newline, source, doc, root, map } = header;
+  if (!icon && !map.has("icon")) return markdown;
+  const node = map.get("icon", true);
   const body = markdown.slice(start.length + source.length);
 
-  // Keep hand formatting when a local edit round-trips without exposing an inherited icon.
   let patch: string | undefined;
-  if (!node && icon && !metadataIcon && !root.flow && !/^\.\.\.[ \t]*$/m.test(source)) {
+  if (!node && icon && !root.flow && !/^\.\.\.[ \t]*$/m.test(source)) {
     const offset = root.range[0];
     const indent = source.slice(source.lastIndexOf("\n", offset - 1) + 1, offset);
     if (/^[ \t]*$/.test(indent)) patch = source + indent + "icon: " + icon + newline;
-  } else if (isScalar(node) && !node.anchor && node.range && node.range[1] > node.range[0] &&
+  } else if (isScalar(node) && node.range && node.range[1] > node.range[0] &&
       !source.slice(node.range[0], node.range[1]).includes("\n")) {
     const [from, to] = node.range;
     if (icon) patch = source.slice(0, from) + icon + source.slice(to);
-    else if (!map?.flow && !(metadataIcon && rootIcon)) {
+    else if (!map.flow && !(map !== root && root.has("icon"))) {
       const line = source.lastIndexOf("\n", from - 1) + 1;
       const tail = source.slice(to);
       if (/^[ \t]*icon:[ \t]*$/.test(source.slice(line, from))) {
@@ -121,28 +116,13 @@ export function writeFrontmatterIcon(markdown: string, icon: string | null): str
   }
   if (patch !== undefined) {
     const candidate = start + patch + body;
-    const checked = frontmatter(candidate);
-    if (checked?.icon === icon && (icon || (!checked.metadataIcon && !checked.rootIcon))) return candidate;
+    if (readFrontmatterIcon(candidate) === icon) return candidate;
   }
 
-  // Materialize references before changing an anchor so unrelated fields keep their values.
-  const targets = icon ? [node] : [node, root.get("icon", true)];
-  for (const target of targets) {
-    if (!isScalar(target) || !target.anchor) continue;
-    visit(root, {
-      Alias(_, alias) {
-        if (alias.resolve(doc) === target) return new Scalar(target.value);
-      },
-    });
-  }
-  if (metadataIcon && !isMap(metadata)) doc.set("metadata", doc.createNode(header.metadata));
-  if (icon) doc.setIn(metadataIcon ? ["metadata", "icon"] : ["icon"], icon);
+  if (icon) doc.setIn(map === root ? ["icon"] : ["metadata", "icon"], icon);
   else {
-    if (metadataIcon) doc.deleteIn(["metadata", "icon"]);
-    root.delete("icon");
-    const inherited = resolvedFields(doc);
-    if (inherited.metadataIcon) doc.setIn(["metadata", "icon"], null);
-    else if (inherited.rootIcon) doc.set("icon", null);
+    if (map !== root) map.delete("icon");
+    doc.delete("icon");
   }
   return start + doc.toString({ lineWidth: 0 }).replace(/\n/g, newline) + body;
 }

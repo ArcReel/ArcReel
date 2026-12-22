@@ -1,4 +1,3 @@
-import { parse } from "yaml";
 import { expect, it } from "vitest";
 import { readFrontmatterIcon, resolveSkillIcon, writeFrontmatterIcon } from "./skill-icons";
 
@@ -39,25 +38,27 @@ it("inserts before the YAML end marker and preserves CRLF and the body", () => {
   expect(readFrontmatterIcon(changed)).toBe("camera");
 });
 
-it("overrides and clears merged metadata without changing the defaults", () => {
-  const text = "---\ndefaults: &d {icon: camera}\nicon: mic\nmetadata:\n  <<: *d\n---\nBody";
-  expect(readFrontmatterIcon(text)).toBe("camera");
+it("prefers metadata.icon and clears both icon fields", () => {
+  const text = "---\nicon: camera\nmetadata: {icon: mic, author: Jo}\n---\nBody";
+  expect(readFrontmatterIcon(text)).toBe("mic");
   const changed = writeFrontmatterIcon(text, "film");
-  expect(readFrontmatterIcon(changed)).toBe("film");
-  for (const input of [text, changed]) {
-    const cleared = writeFrontmatterIcon(input, null);
-    expect(readFrontmatterIcon(cleared)).toBeNull();
-    expect(parse(cleared.split("---")[1], { merge: true })).toEqual({
-      defaults: { icon: "camera" }, metadata: { icon: null },
-    });
-  }
+  expect(changed).toBe(text.replace("mic", "film"));
+  const cleared = writeFrontmatterIcon(changed, null);
+  expect(cleared).not.toContain("icon:");
+  expect(cleared).toContain("author: Jo");
 });
 
-it.each([null, "film"])("preserves references to an anchored icon when setting %s", icon => {
-  const text = "---\nname: demo\nicon: &choice camera\nextra: *choice\n---\nBody";
-  const changed = writeFrontmatterIcon(text, icon);
-  expect(parse(changed.split("---")[1]).extra).toBe("camera");
-  expect(readFrontmatterIcon(changed)).toBe(icon);
+it.each([
+  "defaults: &d {icon: camera}\nmetadata:\n  <<: *d",
+  "metadata: {<<: {icon: camera}}",
+  "icon: &choice camera\nextra: *choice",
+  "metadata: &fields {icon: mic}",
+  "metadata: *missing",
+  "- name: demo",
+])("leaves unsupported YAML unchanged: %s", source => {
+  const text = "---\n" + source + "\n---\nBody";
+  expect(writeFrontmatterIcon(text, "film")).toBe(text);
+  expect(writeFrontmatterIcon(text, null)).toBe(text);
 });
 
 it("respects explicit null and refuses to edit unresolved aliases", () => {
