@@ -233,13 +233,32 @@ describe("MarketSection", () => {
     expect(screen.getByRole("link", { name: "Archived" })).toHaveAttribute("href", "https://example.org/3");
   });
 
+  it("已安装筛选不改变来源总数，项目安装也计入", async () => {
+    const entries = [
+      makeEntry({ type: "skill", slug: "dialogue", name: "Dialogue", title: "对白", installed_anywhere: true }),
+      makeEntry({ type: "skill", slug: "music", name: "Music" }),
+    ];
+    vi.mocked(API.listMarketEntries).mockResolvedValue({ entries, app_version: null });
+    renderMarket();
+    expect(await screen.findByText("Music")).toBeVisible();
+    const toggle = screen.getByRole("button", { name: "已安装" });
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("对白")).toBeVisible();
+    expect(screen.queryByText("Music")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "创作技能" })).toHaveTextContent("· 2");
+    await userEvent.click(toggle);
+    expect(screen.getByText("Music")).toBeVisible();
+  });
+
   it("端点深链直接显示调用端点", async () => {
     renderMarket(undefined, "&type=endpoint");
     expect(await screen.findByText("Alpha Video")).toBeVisible();
   });
 
   it.each([undefined, "demo"])("筛选与预览技能，按选定范围安装到 %s", async (project) => {
-    const skill = makeEntry({ type: "skill", slug: "dialogue", name: "Dialogue", media_type: "" });
+    const skill = makeEntry({ type: "skill", slug: "dialogue", name: "Dialogue", media_type: "",
+      icon_name: "mic", has_scripts: true, user_invocable: true });
     vi.mocked(API.listMarketEntries).mockResolvedValue({ entries: [...ENTRIES, skill], app_version: "1.0.0" });
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [{
       name: "demo", title: "演示项目", style: "", thumbnail: null, status: {}, last_activity_at: null,
@@ -253,7 +272,13 @@ describe("MarketSection", () => {
     });
     renderMarket();
     expect(await screen.findByText("Dialogue")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "调用端点" }));
+    const card = screen.getByRole("article", { name: "Dialogue" });
+    expect(card.querySelector('[data-skill-icon="mic"]')).toBeInTheDocument();
+    expect(within(card).getByText("/dialogue")).toBeVisible();
+    expect(within(card).queryByText(/含脚本/)).not.toBeInTheDocument();
+    const endpoints = screen.getByRole("button", { name: "调用端点" });
+    expect(endpoints).toHaveTextContent("· 3");
+    await userEvent.click(endpoints);
     expect(screen.queryByText("Dialogue")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "创作技能" }));
     expect(screen.queryByText("Alpha Video")).not.toBeInTheDocument();

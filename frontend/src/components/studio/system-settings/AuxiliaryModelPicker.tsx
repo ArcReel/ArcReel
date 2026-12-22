@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Bot, Check, ChevronDown, Search, Settings, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { Link } from "wouter";
 import { settingsSectionPath } from "@/app-routes";
 import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
@@ -82,7 +83,7 @@ export function AuxiliaryModelPicker(props: Props) {
     <PopoverTrigger render={<Button variant="outline" className="w-full justify-between" />}
       data-testid="auxiliary-model-picker-trigger">
       <SourceIcon source={auto ? "" : selected?.source ?? value.split("/")[0].replace(/^http:/, "")} />
-      <span className="min-w-0 flex-1 truncate text-left">
+      <span className="min-w-0 flex-1 truncate text-left" title={auto ? autoHint : target}>
         {auto ? <>{t("auxiliary_text_auto")} <span className="font-normal text-muted-foreground">· {autoHint}</span></> : target}
       </span>
       {resolved ? <Capabilities choice={resolved.choice} /> : !auto && <span className="text-xs text-muted-foreground">{t("auxiliary_unavailable")}</span>}
@@ -90,7 +91,7 @@ export function AuxiliaryModelPicker(props: Props) {
     </PopoverTrigger>
     <PopoverContent align="start" data-testid="auxiliary-model-picker" aria-label={t("auxiliary_text_model")}
       className="sg-agent-picker w-[min(32rem,var(--available-width))] gap-0 overflow-hidden rounded-2xl p-0">
-      <div className="flex h-[min(20rem,var(--available-height))] divide-x divide-border/70">
+      <div className={cn("flex max-h-(--available-height) divide-x divide-border/70", items.length ? "h-80" : "h-44")}>
         <div className="flex w-[10rem] max-w-[40%] shrink-0 flex-col">
           <div role="tablist" aria-label={t("agent_picker_sources")} aria-orientation="vertical"
             className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5">

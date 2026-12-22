@@ -19,6 +19,7 @@ export interface SkillShareFields {
 }
 
 export interface SkillPreview {
+  icon?: string | null;
   name: string;
   content: string;
   files: SkillFile[];

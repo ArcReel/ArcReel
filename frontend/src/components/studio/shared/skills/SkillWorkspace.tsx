@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Copy, Download, FileText, Plus, RotateCcw, Share2, Trash2, Upload, Zap } from "lucide-react";
+import { AlertTriangle, Copy, Download, Plus, RotateCcw, Share2, Trash2, Upload } from "lucide-react";
 import { ApiRequestError } from "@/api/errors";
 import { skillsApi, type ManagedSkill, type SkillChange, type SkillPreview } from "@/api/skills";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -15,6 +15,7 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import { errMsg, voidCall } from "@/utils/async";
 import { AgentChoice } from "../../system-settings/agent/AgentChoice";
 import { MarketInstallBadges } from "../../system-settings/market/MarketInstallBadges";
+import { readFrontmatterIcon, SkillIconBadge, SkillIconPicker, writeFrontmatterIcon } from "./skill-icons";
 import { SkillFileExplorer } from "./SkillFileExplorer";
 import { SkillShareDialog } from "./SkillShareDialog";
 import { SkillsSkeleton } from "../StudioSkeleton";
@@ -167,10 +168,14 @@ export function SkillWorkspace({ project }: { project?: string }) {
   const change = (command: SkillChange) => save(confirm => skillsApi.change(project, command, confirm));
   const alert = error && <p role="alert" className="text-sm text-destructive">{error}</p>;
   const isCreate = panel?.kind === "create";
-  const editor = <label htmlFor={editorId} className="flex flex-col gap-2 font-medium">SKILL.md
-    <Textarea id={editorId} className="h-64 font-mono text-xs font-normal" autoResize={false} value={content}
-      readOnly={!editable || busy || !!fork} onChange={event => setContent(event.target.value)} />
-  </label>;
+  const editor = <>
+    {editable && !fork && <SkillIconPicker name={detail?.name ?? "my-skill"} value={readFrontmatterIcon(content)}
+      disabled={busy} onChange={icon => setContent(writeFrontmatterIcon(content, icon))} />}
+    <label htmlFor={editorId} className="flex flex-col gap-2 font-medium">SKILL.md
+      <Textarea id={editorId} className="h-64 font-mono text-xs font-normal" autoResize={false} value={content}
+        readOnly={!editable || busy || !!fork} onChange={event => setContent(event.target.value)} />
+    </label>
+  </>;
   const unsaved = detail && content !== detail.content;
   return <div className="flex min-w-0 flex-col gap-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -196,12 +201,11 @@ export function SkillWorkspace({ project }: { project?: string }) {
           {group.map(skill => (
             <div key={skill.name} className="flex min-h-20 items-center gap-3 px-4">
               <button type="button" className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md py-3 text-left hover:text-primary focus-visible:ring-2" onClick={() => open({ kind: "details", skill })}>
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
-                  {scope === "builtin" ? <Zap className="size-4" /> : <FileText className="size-4" />}
-                </span>
+                <SkillIconBadge name={skill.name} icon={skill.icon} size="sm" />
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                    <span className="truncate">{skill.name}</span>
+                    <span className="truncate">{skill.title || skill.name}</span>
+                    {skill.title && <span className="truncate font-mono text-xs font-normal text-muted-foreground">/{skill.name}</span>}
                     {skill.market_state && <MarketInstallBadges state={skill.market_state} modified={!!skill.modified} />}
                     {!skill.market_state && skill.modified && <Badge variant="outline">{t("skills_modified")}</Badge>}
                     {project && skill.global_disabled && <Badge variant="secondary">{t("skills_disabled")}</Badge>}

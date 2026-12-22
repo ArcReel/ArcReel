@@ -258,6 +258,9 @@ importers:
       wouter:
         specifier: ^3.13.0
         version: 3.13.0(react@19.3.1)
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
       zustand:
         specifier: ^5.1.0
         version: 5.1.0(@types/react@19.3.4)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))

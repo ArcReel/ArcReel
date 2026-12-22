@@ -67,7 +67,7 @@ Under **Providers & Models → Custom endpoints**, select **Add a community endp
 
 **Browse** opens on **Creative skills**. Switch to **Endpoints** to filter by image or video. Search by name, slug, author, or description. Select the hint to see matches in the other category. With the official service on, entries default to **Most popular** by install count. Choose **Highest rated** to see entries with at least three ratings first, or **Name** for alphabetical order. With the service off, entries appear alphabetically.
 
-Cards show whether a skill is installed globally or in a project. Open the skill and select files to review `SKILL.md`, references, and scripts. Once you trust the source, choose **Global** or a project under **Install skills in** in the dialog. Only project skills travel with project backups.
+Each category shows the total across enabled sources. Select **Installed** to see only installed entries. Cards show whether a skill is installed globally or in a project. Open the skill and select files to review `SKILL.md`, references, and scripts. Once you trust the source, choose **Global** or a project under **Install skills in** in the dialog. Only project skills travel with project backups.
 
 Check that the skill is enabled in the corresponding [skill list](./agent-engines.md#skill-scope). To try multiple cuts in a dialogue scene, install the skill in the current project and ask the Agent to apply it to a prompt preview only. The model must still support the required references and duration.
 
