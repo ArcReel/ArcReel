@@ -117,16 +117,21 @@ describe("ACP & Antigravity connection modal", () => {
     ] }));
     render(<CredentialsSection />);
     await user.click(await screen.findByRole("button", { name: "添加 Agent" }));
-    expect(screen.getByText("本机已就绪 1/3")).toBeVisible();
-    expect(screen.getByText("已就绪 1.2.3")).toBeVisible();
+    expect(screen.getByText("2 项程序未安装")).toBeVisible();
+    expect(screen.queryByText(/已就绪|1\.2\.3/)).not.toBeInTheDocument();
+    for (const [name, brand] of [["Claude Code", "Anthropic"], ["Codex", "ChatGPT"], ["Antigravity", "Google"]]) {
+      const card = within(screen.getByRole("article", { name }));
+      expect(card.getByTestId("lobehub-stub-icon")).toBeVisible();
+      expect(card.getByText(`${brand} 订阅账号`)).toBeVisible();
+    }
     const acp = within(screen.getByRole("article", { name: "Antigravity" }));
     expect(acp.getByRole("link", { name: /未安装/ })).toHaveAttribute("href", "/app/settings?section=agent-harness");
     await user.click(acp.getByRole("button", { name: "连接账号" }));
     expect(await screen.findByText(/creator@gmail.com/)).toBeVisible();
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "返回" }));
     await user.click(screen.getByRole("button", { name: "供应商模型" }));
     expect(screen.getByRole("link", { name: /去启用供应商/ })).toHaveAttribute("href", "/app/settings?section=providers&cap=text");
-    await user.click(screen.getByRole("button", { name: "本地 ACP 程序" }));
+    await user.click(screen.getByRole("button", { name: "本地程序" }));
     const registryCall = respondAt("GET", "/agent/acp/registry", () => ({
       entries: [...registryPayload.entries, ...Array.from({ length: 6 }, (_, i) => ({
         ...registryPayload.entries[1], entry_id: `other-${i}`, display_name: `Other ${i}`,
@@ -146,7 +151,7 @@ describe("ACP & Antigravity connection modal", () => {
     expect(dialog.getByDisplayValue("gemini")).toBeVisible();
     expect(dialog.getByDisplayValue("--experimental-acp")).toBeVisible();
     expect(dialog.getByDisplayValue("Gemini CLI (ACP)")).toBeVisible();
-    await user.click(dialog.getByRole("button", { name: "取消" }));
+    await user.click(dialog.getByRole("button", { name: "返回" }));
     expect(dialog.getByDisplayValue("gem")).toBeVisible();
     expect(dialog.getByRole("button", { name: "Gemini CLI (ACP)" })).toBeVisible();
     expect(dialog.queryByRole("button", { name: "Other 0" })).not.toBeInTheDocument();
@@ -157,15 +162,19 @@ describe("ACP & Antigravity connection modal", () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(<AddCredentialModal open initial={{ source_kind: "local_acp" }} onSubmit={onSubmit} onClose={vi.fn()} />);
 
+    expect(screen.queryByText(/默认模型|推理强度|自定义模型|可用模型/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByTestId("acp-command-input"), { target: { value: "/usr/local/bin/my-acp" } });
     fireEvent.click(screen.getByTestId("acp-add-arg"));
     fireEvent.change(screen.getByTestId("acp-arg-input-0"), { target: { value: "--stdio" } });
     fireEvent.click(screen.getByTestId("acp-add-arg"));
     fireEvent.change(screen.getByTestId("acp-arg-input-1"), { target: { value: "$(echo literal)" } });
-    fireEvent.change(screen.getByPlaceholderText("本地 ACP Agent"), { target: { value: "My Local ACP" } });
+    fireEvent.change(screen.getByLabelText("显示名"), { target: { value: "My Local ACP" } });
 
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("model");
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("reasoning_effort");
+    expect(onSubmit.mock.calls[0][0].models).toBeUndefined();
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
         source_kind: "local_acp",

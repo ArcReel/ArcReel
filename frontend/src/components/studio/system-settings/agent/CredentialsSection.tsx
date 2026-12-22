@@ -30,7 +30,7 @@ import { ALL_PERMISSION_MODES, type CliEngineStatus, type AgentSessionConfigPatc
 import type {
   AcpRegistryEntry, Agent, AgentProviderGroup, CreateAgentRequest, AgentTestResult,
 } from "@/types/agent/agent-connection";
-import { DEFAULT_AGENT_REASONING_EFFORTS, selectedEffort } from "@/types/agent/agent-connection";
+import { agentModelChoices, DEFAULT_AGENT_REASONING_EFFORTS, selectedEffort } from "@/types/agent/agent-connection";
 import { errMsg, voidCall } from "@/utils/async";
 import { createProviderLabel } from "@/utils/providers/provider-models";
 
@@ -39,6 +39,7 @@ import { AddCredentialModal } from "./AddCredentialModal";
 import { AgentChoice } from "./AgentChoice";
 
 interface Sources {
+  directModelLabels: Record<string, string>;
   agents: Agent[];
   groups: AgentProviderGroup[];
   defaults: AgentSessionDefaultsResponse;
@@ -46,9 +47,9 @@ interface Sources {
 
 type Source = "provider" | "oauth" | "local_acp";
 const oauthEngines = [
-  { kind: "claude_code", name: "Claude Code", Icon: Claude, plan: "Claude Pro / Max" },
-  { kind: "codex", name: "Codex", Icon: Codex, plan: "ChatGPT Plus / Pro" },
-  { kind: "acp", name: "Antigravity", Icon: Antigravity, plan: "Google Antigravity" },
+  { kind: "claude_code", name: "Claude Code", Icon: Claude, plan: "agent_oauth_claude_plan" },
+  { kind: "codex", name: "Codex", Icon: Codex, plan: "agent_oauth_codex_plan" },
+  { kind: "acp", name: "Antigravity", Icon: Antigravity, plan: "agent_oauth_antigravity_plan" },
 ];
 const harnesses = [...oauthEngines, { kind: "pi", name: "Pi", Icon: Pi }];
 const sourceGrid = "grid grid-cols-1 gap-3 @xl/page:grid-cols-3";
@@ -74,13 +75,13 @@ export function CredentialsSection() {
     const { signal } = controller;
     await Promise.all([
       API.getAgentModelOptions({ signal }), updated ?? API.getAgentSessionDefaults({ signal }),
-    ]).then(([{ agents, provider_groups }, defaults]) => {
+    ]).then(([{ agents, provider_groups, direct_model_labels }, defaults]) => {
       if (!signal.aborted) {
         const label = createProviderLabel(provider_groups.map((group) => group.provider_name));
         const groups = provider_groups.map((group) => ({
           ...group, provider_name: label(group.provider_id, group.provider_name),
         }));
-        setData({ agents, groups, defaults });
+        setData({ agents, groups, defaults, directModelLabels: direct_model_labels ?? {} });
         setError("");
       }
     }, (err: unknown) => {
@@ -130,7 +131,7 @@ export function CredentialsSection() {
     const edit = dialog?.edit;
     if (edit) {
       await API.updateAgent(edit.id, {
-        reasoning_effort: req.reasoning_effort, display_name: req.display_name, models: req.models, model: req.model ?? null,
+        display_name: req.display_name, models: req.models,
         cli_path: req.cli_path, cli_args: req.cli_args,
         account_ref: req.account_ref, account_label: req.account_label, plan_tier: req.plan_tier,
       });
@@ -280,16 +281,13 @@ function AgentSources({ selected, groups, statuses, onSelect, onConnect }: Sourc
   const options = oauthEngines.map((engine) => ({
     ...engine, status: statuses?.find((item) => item.engine_kind === engine.kind),
   }));
-  const ready = options.filter(({ status }) => status?.installed).length;
+  const missing = options.filter(({ status }) => status && !status.installed).length;
   const sources = [
     { id: "provider", icon: Bot, title: t("agent_provider_group"), description: t("agent_provider_hint"),
-      meta: groups.length ? t("agent_provider_totals", { providers: groups.length, models: groups.reduce((n, g) => n + g.models.length, 0) })
-        : t("agent_provider_empty") },
+      meta: groups.length ? null : t("agent_provider_empty") },
     { id: "oauth", icon: UserCheck, title: t("agent_auth_mode_subscription"), description: t("agent_oauth_hint"),
-      meta: !statuses ? t("common:loading") : !statuses.length ? t("common:load_failed")
-        : t("agent_harness_ready", { ready, total: options.length }) },
-    { id: "local_acp", icon: Terminal, title: t("agent_auth_mode_local_acp"), description: t("agent_acp_hint"),
-      meta: t("agent_acp_options") },
+      meta: missing ? t("agent_missing_cli_count", { count: missing }) : null },
+    { id: "local_acp", icon: Terminal, title: t("agent_auth_mode_local_acp"), description: t("agent_acp_hint"), meta: null },
   ] as const;
 
   return (
@@ -297,31 +295,31 @@ function AgentSources({ selected, groups, statuses, onSelect, onConnect }: Sourc
       <div role="group" aria-label={t("agent_auth_mode_label")} className={sourceGrid}>
         {sources.map(({ id, icon: Icon, title, description, meta }) => (
           <button type="button" key={id} aria-label={title} aria-pressed={selected === id}
-            aria-describedby={`${prefix}-${id}-desc ${prefix}-${id}-meta`}
+            aria-describedby={`${prefix}-${id}-desc`}
             onClick={() => { if (selected !== id) onSelect(id); }}
             className={cn("sg-card-interactive surface-raised flex min-w-0 flex-col gap-2 p-4 text-left text-xs text-muted-foreground",
               selected === id ? "ring-2 ring-primary bg-primary/[0.04]" : "ring-1 ring-border/60")}>
             <Icon aria-hidden className="size-5 text-primary" />
             <span className="text-sm font-semibold text-foreground">{title}</span>
-            <span id={`${prefix}-${id}-desc`} className="max-w-full truncate" title={description}>{description}</span>
-            <span id={`${prefix}-${id}-meta`} className="mt-auto text-subtle-foreground tabular-nums">{meta}</span>
+            <span id={`${prefix}-${id}-desc`} className="wrap-anywhere">
+              {description}
+              {meta && <span className="mt-1 block text-foreground">{meta}</span>}
+            </span>
           </button>
         ))}
       </div>
       {selected === "oauth" && (
         <div className={cn("sg-settings-enter", sourceGrid)}>
-          {options.map(({ kind, name, plan, status }) => (
+          {options.map(({ kind, name, Icon, plan, status }) => (
             <article key={kind} aria-label={name}
               className="sg-card-interactive surface-raised flex min-w-0 flex-col gap-2 p-4 text-sm ring-1 ring-border/60">
-              <h3 className="font-semibold">{name}</h3>
-              <span className="text-xs text-muted-foreground">{plan}</span>
-              {!statuses ? <span className="text-xs text-muted-foreground">{t("common:loading")}</span> : status?.installed
-                ? <span className="truncate text-xs text-good" title={status.version ?? undefined}>
-                    {t("agent_cli_installed")} {status.version?.match(/v?\d+(?:\.\d+)+/)?.[0] ?? status.version}
-                  </span>
-                : <Link className="text-xs text-primary hover:underline" href={settingsSectionPath("agent-harness")}>
-                    {status ? t("agent_cli_not_installed") : t("agent_cli_section_title")} →
-                  </Link>}
+              <h3 className="flex items-center gap-2 font-semibold"><Icon aria-hidden className="size-5 shrink-0" />{name}</h3>
+              <span className="text-xs text-muted-foreground">{t(plan)}</span>
+              {status && !status.installed && (
+                <Link className="text-xs text-primary hover:underline" href={settingsSectionPath("agent-harness")}>
+                  {t("agent_cli_not_installed")} · Agent → Harness
+                </Link>
+              )}
               <Button className="mt-auto" variant="outline" size="sm"
                 onClick={() => onConnect({ engine_kind: kind, source_kind: "oauth" })}>
                 {t("agent_connect_account")}
@@ -360,10 +358,6 @@ function repairPath({ health_status, provider_id }: Agent) {
   if (health_status === "provider_deleted" || !provider_id) return textProviders;
   const custom = /^custom-(\d+)$/.exec(provider_id);
   return providerSettingsPath(custom ? { custom: Number(custom[1]) } : { preset: provider_id });
-}
-
-function defaultModel(agent: Agent) {
-  return agent.model && agent.eligible_models.includes(agent.model) ? agent.model : agent.eligible_models[0];
 }
 
 function Wave({ className }: { className: string }) {
@@ -432,7 +426,7 @@ function AgentIcon({ agent, className }: { agent: Agent; className: string }) {
     : <Icon aria-hidden className={className} />;
 }
 
-function modelName(group: AgentProviderGroup | undefined, model: string | null) {
+function modelName(group: AgentProviderGroup | undefined, model: string) {
   return group?.models.find(m => m.model_id === model)?.display_name || model;
 }
 
@@ -519,21 +513,18 @@ function AgentCard({ agent, group, active, busy, onEdit, onPromote, onDelete }: 
   onDelete: () => void;
 }) {
   const { t } = useTranslation("dashboard");
-  const { health_status: health, reasoning_effort: effort } = agent;
+  const { health_status: health } = agent;
   const provider = agent.source_kind === "provider";
   const local = agent.source_kind === "local_acp";
   const engine = agentHarness(agent)?.name ?? "ACP";
+  const subtitle = provider
+    ? [group?.provider_name ?? agent.provider_display_name, engine, t("provider_model_count", { count: agent.eligible_models.length })]
+        .filter(Boolean).join(" · ")
+    : local ? [agent.cli_path, ...(agent.cli_args ?? [])].filter(Boolean).join(" ")
+    : [agent.account_label, agent.plan_tier].filter(Boolean).join(" · ") || engine;
   const source = provider
-    ? [group?.provider_name ?? agent.provider_display_name ?? t("providers"), engine,
-        t("provider_model_count", { count: agent.eligible_models.length })].join(" · ")
+    ? group?.plan_label || t(`agent_billing_mode_${agent.billing_mode}`)
     : local ? t("agent_local") : [engine, t("agent_subscription")].join(" · ");
-  const details = local ? [agent.cli_path, ...(agent.cli_args ?? [])].join(" ")
-    : [agent.account_label, agent.plan_tier].filter(Boolean).join(" · ");
-  const model = provider ? defaultModel(agent) ?? agent.model : agent.model;
-  const metadata = [
-    modelName(group, model) || (provider ? "—" : t("agent_cli_default")),
-    effort && `${t("agent_effort_short")} ${t(`pm_cap_reasoning_effort_${effort}`)}`,
-  ].filter(Boolean).join(" · ");
   const status = health !== "ready" && (
     <span className="inline-flex items-center gap-1 text-xs text-destructive">
       <CircleAlert aria-hidden className="size-3.5 shrink-0" />{t(`agent_health_${health}`)}
@@ -577,7 +568,7 @@ function AgentCard({ agent, group, active, busy, onEdit, onPromote, onDelete }: 
               <span className="size-1.5 rounded-full bg-primary" />{t("default_label")}
             </span>}
           </div>
-          <p className="truncate text-sm text-muted-foreground" title={[metadata, source, details].filter(Boolean).join("\n")}>{metadata}</p>
+          <p className="truncate text-sm text-muted-foreground" title={subtitle}>{subtitle}</p>
         </div>
       </div>
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
@@ -601,10 +592,8 @@ function ProviderTarget({ groups, agent, busy, save, error, cancel, children }: 
   const { t } = useTranslation("dashboard");
   const [provider, setProvider] = useState(agent?.provider_id);
   const [name, setName] = useState(agent?.display_name ?? "");
-  const [model, setModel] = useState(agent?.model ?? "");
   const [engine, setEngine] = useState(agent?.engine_kind);
   const [subset, setSubset] = useState(agent?.models ?? null);
-  const [preferred, setEffort] = useState(agent?.reasoning_effort ?? null);
   const group = provider ? groups.find(item => item.provider_id === provider) : groups[0];
   const providers = groups.map(item => ({ value: item.provider_id, label: item.provider_name }));
   if (agent?.provider_id && !groups.some(item => item.provider_id === agent.provider_id)) {
@@ -614,38 +603,30 @@ function ProviderTarget({ groups, agent, busy, save, error, cancel, children }: 
   const kind = engine && kinds.includes(engine) ? engine : group?.models[0].default_engine_kind;
   const models = group?.models.filter(m => m.engine_options.some(r => r.engine_kind === kind)) ?? [];
   const choices = models.filter(m => !subset || subset.includes(m.model_id));
-  const selected = choices.find(m => m.model_id === model)?.model_id;
   const providerChanged = provider !== agent?.provider_id;
   const subsetChanged = subset !== (agent?.models ?? null) &&
     (!subset || !agent?.models || subset.length !== agent.models.length || subset.some(id => !agent.models?.includes(id)));
-  const routeChanged = providerChanged || engine !== agent?.engine_kind || model !== (agent?.model ?? "") || subsetChanged;
+  const routeChanged = providerChanged || engine !== agent?.engine_kind || subsetChanged;
   const pin = agent?.wire_protocol;
   const supportsPin = (m: AgentProviderGroup["models"][number]) =>
     m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin);
   // A subset must be fully routable. In automatic mode the pin can filter the provider's models.
-  const compatible = subset ? choices.every(supportsPin)
-    : choices.some(m => (!selected || m.model_id === selected) && supportsPin(m));
-  const routed = !providerChanged && pin && compatible ? choices.filter(supportsPin) : choices;
-  const levels = (routed.find(m => m.model_id === selected) ?? routed[0])?.allowed_reasoning_efforts ?? DEFAULT_AGENT_REASONING_EFFORTS;
-  const effort = selectedEffort(levels, preferred);
+  const compatible = subset ? choices.every(supportsPin) : choices.some(supportsPin);
   const fields: CreateAgentRequest = {};
   if (!agent || name.trim() !== agent.display_name) fields.display_name = name.trim() || group?.provider_name;
-  const effortChanged = preferred !== (agent?.reasoning_effort ?? null);
-  if (!agent || ((routeChanged || effortChanged) && effort !== agent.reasoning_effort)) fields.reasoning_effort = effort;
   if (group && (!agent || routeChanged)) {
     if (!agent || providerChanged) fields.provider_id = group.provider_id;
     if (!agent || kind !== agent.engine_kind) fields.engine_kind = kind;
-    if (!agent || (selected ?? null) !== agent.model) fields.model = selected ?? null;
-    if (!agent || subsetChanged) fields.models = subset ? choices.map(m => m.model_id) : null;
+    if (agent && subsetChanged) fields.models = subset ? choices.map(m => m.model_id) : null;
     if (!agent || providerChanged || (pin && !compatible)) fields.wire_protocol = null;
   }
   const apply = () => save(fields);
-  const dirty = agent ? Object.keys(fields).length > 0 : !!name || routeChanged || !!preferred;
-  const renameOnly = agent && !routeChanged && !effortChanged;
+  const dirty = agent ? Object.keys(fields).length > 0 : !!name || routeChanged;
+  const renameOnly = agent && !routeChanged;
   const canSave = renameOnly ? dirty && !!name.trim() : choices.length > 0;
   useLeaveGuard({ scope: "agent-target", dirty, saving: busy, save: canSave ? apply : null });
   const link = !group ? textProviders : providerSettingsPath(group.credential_type === "custom"
-    ? { custom: group.credential_id, model: selected } : { preset: group.provider_id, model: selected });
+    ? { custom: group.credential_id } : { preset: group.provider_id });
 
   return (
     <>
@@ -655,41 +636,39 @@ function ProviderTarget({ groups, agent, busy, save, error, cancel, children }: 
           <label className="text-sm font-medium">{t("display_name")}
             <Input value={name} placeholder={group?.provider_name ?? agent?.display_name} onChange={e => setName(e.target.value)} />
           </label>
-          <AgentChoice label={t("providers")} value={provider ?? group?.provider_id ?? ""} disabled={busy || providers.length === 1}
+          {(!agent || providers.length > 1) && <AgentChoice label={t("providers")} value={provider ?? group?.provider_id ?? ""} disabled={busy || providers.length === 1}
             items={providers}
-            onChange={id => { setProvider(id); setModel(""); setEngine(undefined); setSubset(null); }} />
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            onChange={id => { setProvider(id); setEngine(undefined); setSubset(null); }} />}
+          {agent && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="text-muted-foreground wrap-anywhere">
               {group ? [group.plan_label, group.credential_label, t("agent_billing_mode_" + group.billing_mode)].filter(Boolean).join(" · ")
                 : agent && t(`agent_health_${agent.health_status}`)}
             </span>
             <Link className="text-primary underline underline-offset-4" href={link}>{t("agent_manage_provider")}</Link>
-          </div>
-          {group && kind && <>
+          </div>}
+          {group && kind && kinds.length > 1 && (
             <AgentChoice label={t("agent_engine_override_label")} value={kind} items={kinds.map(value => ({
               value, label: value === "acp" ? "Antigravity / ACP" : harnesses.find(h => h.kind === value)?.name ?? value,
             }))}
-              onChange={id => { setEngine(id); setSubset(null); setModel(""); }} />
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={subset ? "outline" : "secondary"} aria-pressed={!subset}
-                onClick={() => setSubset(null)}>{t("agent_all_models")}</Button>
-              {models.map(({ model_id: id, display_name }) => {
-                const included = !!subset?.includes(id);
-                return <Button key={id} size="sm" variant={included ? "secondary" : "outline"} aria-pressed={included}
-                  onClick={() => {
-                    const next = included ? subset?.filter(m => m !== id) : [...(subset ?? []), id];
-                    setSubset(next?.length ? next : null);
-                    if (!next?.includes(model)) setModel("");
-                  }}>{display_name || id}</Button>;
-              })}
-            </div>
-            <AgentChoice label={t("default_model")} value={selected ?? ""} disabled={busy}
-              items={[{ value: "", label: t("agent_first_model") }, ...choices.map(item => ({ value: item.model_id, label: item.display_name || item.model_id }))]}
-              onChange={setModel} />
-            {effort && <AgentChoice label={t("agent_reasoning_effort_label")} value={effort}
-              items={levels.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))}
-              onChange={id => setEffort(levels.find(value => value === id) ?? effort)} />}
-          </>}
+              onChange={id => { setEngine(id); setSubset(null); }} />
+          )}
+          {agent && group && kind && (
+            <details open={!!agent.models?.length}>
+              <summary className="cursor-pointer text-sm font-medium">{t("agent_limit_models")}</summary>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button size="sm" variant={subset ? "outline" : "secondary"} aria-pressed={!subset}
+                  onClick={() => setSubset(null)}>{t("agent_all_models")}</Button>
+                {models.map(({ model_id: id, display_name }) => {
+                  const included = !!subset?.includes(id);
+                  return <Button key={id} size="sm" variant={included ? "secondary" : "outline"} aria-pressed={included}
+                    onClick={() => {
+                      const next = included ? subset?.filter(m => m !== id) : [...(subset ?? []), id];
+                      setSubset(next?.length ? next : null);
+                    }}>{display_name || id}</Button>;
+                })}
+              </div>
+            </details>
+          )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
       </DialogBody>
@@ -702,14 +681,18 @@ function ProviderTarget({ groups, agent, busy, save, error, cancel, children }: 
   );
 }
 
-function DefaultModelPicker({ defaults, agents, groups, busy, save }: DefaultProps) {
+function DefaultModelPicker({ defaults, agents, groups, directModelLabels, busy, save }: DefaultProps) {
   const { t } = useTranslation("dashboard");
   const [open, setOpen] = useState(false);
   const ready = agents.filter(agent => agent.health_status === "ready");
   const selected = ready.find(agent => agent.id === defaults.agent_id);
-  const groupFor = (agent: Agent) => groups.find(group => group.provider_id === agent.provider_id);
+  const labelFor = (agent: Agent, model: string | null) => {
+    if (model === null) return t("agent_cli_default");
+    if (!agent.provider_id) return directModelLabels[model] ?? model;
+    return modelName(groups.find(group => group.provider_id === agent.provider_id), model);
+  };
   const modelLabel = selected
-    ? [selected.display_name, modelName(groupFor(selected), defaults.model) || t("agent_cli_default")].join(" · ")
+    ? [selected.display_name, labelFor(selected, defaults.model)].join(" · ")
     : t("select_model_placeholder");
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -720,9 +703,7 @@ function DefaultModelPicker({ defaults, agents, groups, busy, save }: DefaultPro
       </PopoverTrigger>
       <PopoverContent align="end" aria-label={t("default_model")}>
         {ready.map(agent => {
-          const choices = new Set<string | null>(agent.eligible_models);
-          if (!agent.provider_id) choices.add(agent.model);
-          const group = groupFor(agent);
+          const choices = agentModelChoices(agent);
           return (
             <div key={agent.id} role="group" aria-label={agent.display_name}>
               <div className="flex items-center gap-2 px-2 py-1 text-xs font-medium text-muted-foreground">
@@ -730,7 +711,7 @@ function DefaultModelPicker({ defaults, agents, groups, busy, save }: DefaultPro
                 <span className="truncate" title={agent.display_name}>{agent.display_name}</span>
               </div>
               {[...choices].map(model => {
-                const label = modelName(group, model) || t("agent_cli_default");
+                const label = labelFor(agent, model);
                 const active = agent.id === selected?.id && model === defaults.model;
                 return (
                   <Button key={model ?? ""} variant="ghost" className="w-full justify-between" title={model ?? label}

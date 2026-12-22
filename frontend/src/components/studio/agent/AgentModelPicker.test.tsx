@@ -16,13 +16,14 @@ function renderModels(source: "oauth" | "provider") {
   };
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(config);
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({
+    direct_model_labels: { sonnet: "Claude Sonnet 5.5" },
     direct_model_efforts: source === "oauth" ? { sonnet: ["low", "high", "max"] } : {},
     favorites: ["agent:7"],
     agents: [{
       id: 7, account_ref: null, state_dir: null, created_at: null, provider_id: source === "provider" ? "anthropic" : null, wire_protocol: null,
-      reasoning_effort: null, health_status: "ready", eligible_models: ["sonnet", "opus"], display_name: "Claude", source_kind: source, engine_kind: "claude_code",
+      health_status: "ready", eligible_models: ["sonnet", "opus"], display_name: "Claude", source_kind: source, engine_kind: "claude_code",
       billing_mode: "subscription", preset_id: null, account_label: null, plan_tier: null,
-      model: source === "provider" ? null : "sonnet", models: ["sonnet", "opus"], cli_path: null, is_default: true,
+      models: ["sonnet", "opus"], cli_path: null, is_default: true,
     }],
     provider_groups: source === "provider" ? [{
       vendor_id: "vendor", vendor_name: "vendor", provider_id: "anthropic", provider_name: "Anthropic",
@@ -49,14 +50,20 @@ function renderModels(source: "oauth" | "provider") {
 
 it.each(["oauth", "provider"] as const)("%s 的旧收藏指向默认模型，支持切换和收藏其他模型", async (source) => {
   const { star, openChange, onSwitchConfig } = renderModels(source);
-  const favorite = await screen.findByTestId("agent-option-agent:7:sonnet");
+  const key = source === "oauth" ? "agent:7" : "agent:7:sonnet";
+  const favorite = await screen.findByTestId(`agent-option-${key}`);
+  expect(favorite).toHaveTextContent(source === "oauth" ? "CLI 默认" : "Same namesonnet");
+  expect(favorite.closest("li")?.previousElementSibling).toBeNull();
+  expect(screen.getByTestId("agent-option-agent:7:sonnet")).toHaveTextContent(
+    source === "oauth" ? "Claude Sonnet 5.5" : "Same namesonnet",
+  );
   expect(within(favorite.closest("li")!).getByRole("button", { pressed: true })).toBeVisible();
   expect(screen.getByRole("tab", { name: "Claude" })).toHaveAttribute("aria-selected", "true");
   const opus = screen.getByTestId("agent-option-agent:7:opus");
   expect(opus).toHaveTextContent(source === "provider" ? "Same nameopus" : "opus");
   expect(opus).toHaveAttribute("aria-current", "true");
   fireEvent.click(within(opus.closest("li")!).getByRole("button", { pressed: false }));
-  expect(star).toHaveBeenCalledWith(["agent:7:sonnet", "agent:7:opus"]);
+  expect(star).toHaveBeenCalledWith([key, "agent:7:opus"]);
   const manage = screen.getByRole("link", { name: "管理 Agent" });
   expect(manage).toHaveAttribute("href", "/app/settings?section=arcreel-agent");
   fireEvent.click(manage);

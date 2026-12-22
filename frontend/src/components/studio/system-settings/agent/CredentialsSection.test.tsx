@@ -14,12 +14,12 @@ const defaults: AgentSessionDefaultsResponse = {
 };
 const first: Agent = {
   id: 11, display_name: "#37 Twin", source_kind: "provider", provider_id: "custom-37", engine_kind: "claude_code",
-  wire_protocol: null, billing_mode: "metered", model: null, models: null, eligible_models: ["model-x"],
-  health_status: "ready", reasoning_effort: null, preset_id: null, account_ref: null, account_label: null,
+  wire_protocol: null, billing_mode: "metered", models: null, eligible_models: ["model-x"],
+  health_status: "ready", preset_id: null, account_ref: null, account_label: null,
   plan_tier: null, cli_path: null, state_dir: null, created_at: null, is_default: true,
 };
-const second: Agent = { ...first, wire_protocol: "openai_chat", id: 12, display_name: "#8 Twin", provider_id: "custom-8", is_default: false, reasoning_effort: "high",
-  model: "model-y", engine_kind: "pi", models: ["model-y"], eligible_models: ["model-y"] };
+const second: Agent = { ...first, wire_protocol: "openai_chat", id: 12, display_name: "#8 Twin", provider_id: "custom-8", is_default: false,
+  engine_kind: "pi", models: ["model-y"], eligible_models: ["model-y"] };
 
 it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选中后按 ID 保存并显示默认来源", async () => {
   const user = userEvent.setup();
@@ -62,22 +62,22 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   expect(within(await screen.findByRole("article", { name: "#37 Twin" })).getByText("默认")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "添加 Agent" }));
   expect(screen.getByRole("dialog", { name: "添加 Agent" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "供应商模型", pressed: true })).toHaveTextContent("3 个供应商 · 4 个模型");
+  expect(screen.getByRole("button", { name: "供应商模型", pressed: true })).not.toHaveTextContent("3 个供应商");
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.queryByText(/默认模型|推理强度|限制可用模型|全部模型/)).not.toBeInTheDocument();
+  expect(dialog.queryByRole("combobox", { name: "Harness" })).not.toBeInTheDocument();
   const choice = screen.getByRole("combobox", { name: "供应商" });
   await user.click(choice);
   await user.click(await screen.findByRole("option", { name: "#8 Twin" }));
   expect(choice).toHaveTextContent("#8 Twin");
   await user.click(screen.getByRole("combobox", { name: "Harness" }));
   await user.click(await screen.findByRole("option", { name: "Pi" }));
-  await user.click(screen.getByRole("button", { name: "Model Y" }));
-  await user.click(screen.getByRole("combobox", { name: "默认模型" }));
-  await user.click(await screen.findByRole("option", { name: "Model Y" }));
   await user.click(screen.getByRole("button", { name: "添加" }));
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ provider_id: "custom-8", model: "model-y", engine_kind: "pi", models: ["model-y"], source_kind: "provider" }));
+  expect(save).toHaveBeenCalledWith({ provider_id: "custom-8", display_name: "#8 Twin", engine_kind: "pi", wire_protocol: null, source_kind: "provider" });
   expect(await screen.findByRole("heading", { name: "#8 Twin" })).toBeVisible();
   const selected = screen.getByRole("article", { name: "#8 Twin" });
   const firstRow = screen.getByRole("article", { name: "#37 Twin" });
-  expect(selected).toHaveTextContent("推理 高");
+  expect(selected).toHaveTextContent("#8 Twin · Pi · 1 个模型");
   expect(firstRow).not.toHaveTextContent("推理");
   expect(firstRow).toHaveTextContent("#37 Twin · Claude Code · 1 个模型");
   expect(within(firstRow).getByRole("button", { name: "发送测试消息" })).toBeVisible();
@@ -104,6 +104,9 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   expect(await screen.findByRole("menuitem", { name: "设为默认" })).toBeVisible();
   await user.click(screen.getByRole("menuitem", { name: "编辑" }));
   expect(screen.getByRole("dialog", { name: "编辑 Agent" })).toBeVisible();
+  expect(screen.getByText("限制可用模型")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Model Y", pressed: true })).toBeVisible();
+  expect(within(screen.getByRole("dialog")).queryByText(/默认模型|推理强度/)).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "管理接入方案" })).toHaveAttribute("href", expect.stringContaining("custom=8"));
   const update = vi.spyOn(API, "updateAgent").mockResolvedValue(second);
   await user.type(screen.getByLabelText("显示名"), " 2");
@@ -118,7 +121,7 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   await user.click(screen.getByRole("button", { name: "Model X" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
   expect(update).toHaveBeenLastCalledWith(12, {
-    engine_kind: "claude_code", wire_protocol: null, model: null, models: ["model-x"],
+    engine_kind: "claude_code", wire_protocol: null, models: ["model-x"],
   });
 });
 
@@ -133,7 +136,7 @@ const alternative: AgentProviderGroup = {
 
 it("原模型已停用时仍可仅改名，保留模型和协议", async () => {
   const user = userEvent.setup();
-  const agent: Agent = { ...first, provider_id: "anthropic", model: "paused", models: ["paused"],
+  const agent: Agent = { ...first, provider_id: "anthropic", models: ["paused"],
     eligible_models: [], wire_protocol: "anthropic", health_status: "no_eligible_models" };
   vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue();
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
@@ -152,8 +155,8 @@ it("缺少密钥时保留原供应商与协议，仅显式切换供应商才清�
   const user = userEvent.setup();
   const agent: Agent = {
     id: 23, display_name: "Review", source_kind: "provider", provider_id: "openai", provider_display_name: "OpenAI",
-    engine_kind: "codex", wire_protocol: "openai_responses", billing_mode: "metered", model: "gpt-5",
-    models: ["gpt-5"], eligible_models: [], health_status: "credential_missing", reasoning_effort: null,
+    engine_kind: "codex", wire_protocol: "openai_responses", billing_mode: "metered",
+    models: ["gpt-5"], eligible_models: [], health_status: "credential_missing",
     preset_id: null, account_ref: null, account_label: null, plan_tier: null, cli_path: null,
     state_dir: null, created_at: null, is_default: false,
   };
@@ -224,7 +227,7 @@ it("首次配置时可直达文本供应商或打开订阅登录，已有供应�
     expect(within(screen.getByRole("img", { name })).getByTestId("lobehub-stub-icon")).toBeVisible();
   }
   await user.click(screen.getByRole("button", { name: "直接接入" }));
-  expect(screen.getByRole("button", { name: "订阅账号（OAuth）", pressed: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "订阅账号", pressed: true })).toBeVisible();
   page.unmount();
   useConfigStatusStore.setState(previous);
 
@@ -238,7 +241,7 @@ it("直连 Agent 可在卡片测试连接，从新会话选择 CLI 默认模型"
   const user = userEvent.setup();
   const local: Agent = {
     id: 42, display_name: "Local", source_kind: "local_acp", engine_kind: "acp", preset_id: "antigravity",
-    model: null, eligible_models: [], reasoning_effort: null, cli_path: "agy", provider_id: null, wire_protocol: null,
+    eligible_models: [], cli_path: "agy", cli_args: ["acp", "--stdio"], provider_id: null, wire_protocol: null,
     billing_mode: "subscription", health_status: "ready", account_ref: null, account_label: null, plan_tier: null,
     state_dir: null, created_at: null, is_default: false,
   };
@@ -257,6 +260,7 @@ it("直连 Agent 可在卡片测试连接，从新会话选择 CLI 默认模型"
   });
   render(<CredentialsSection />);
   const card = within(await screen.findByRole("article", { name: "Local" }));
+  expect(card.getByText("agy acp --stdio")).toBeVisible();
   await user.click(card.getByRole("button", { name: "发送测试消息" }));
   expect(test).toHaveBeenCalledWith(42, expect.anything());
   expect(await card.findByRole("status")).toHaveTextContent("本地 ACP 会话握手失败");
@@ -267,7 +271,7 @@ it("直连 Agent 可在卡片测试连接，从新会话选择 CLI 默认模型"
   expect(await card.findByText("默认")).toBeVisible();
   expect(screen.queryByRole("button", { name: /推理强度/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /默认模型.*Local/ }));
-  await user.click(await screen.findByRole("button", { name: "使用 CLI 默认模型" }));
+  await user.click(await screen.findByRole("button", { name: "CLI 默认" }));
   expect(patch).toHaveBeenCalledWith({ agent_id: 42, model: null });
 });
 
@@ -283,9 +287,7 @@ it("新会话只保存改动项，切换模型后按新 Agent 的能力和默认
   vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue();
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
   vi.spyOn(API, "getAgentModelOptions")
-    .mockResolvedValueOnce({ agents: [first, other, broken], provider_groups: [] })
-    .mockResolvedValueOnce({ agents: [{ ...first, reasoning_effort: "high" }, other, broken], provider_groups: [] })
-    .mockResolvedValue({ agents: [first, { ...other, model: "opus" }, broken], provider_groups: [] });
+    .mockResolvedValue({ agents: [first, other, broken], provider_groups: [] });
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
   let finishPermission!: (value: AgentSessionDefaultsResponse) => void;
   const pendingPermission = new Promise<AgentSessionDefaultsResponse>(resolve => { finishPermission = resolve; });
@@ -297,7 +299,7 @@ it("新会话只保存改动项，切换模型后按新 Agent 的能力和默认
   await user.click(await screen.findByRole("menuitemradio", { name: "高" }));
   expect(patch).toHaveBeenLastCalledWith({ reasoning_effort: "high" });
   expect(await screen.findByRole("button", { name: /推理强度.*高/ })).toBeVisible();
-  expect(screen.getByRole("article", { name: "#37 Twin" })).toHaveTextContent("推理 高");
+  expect(screen.getByRole("article", { name: "#37 Twin" })).not.toHaveTextContent("推理");
   await user.click(screen.getByRole("button", { name: /默认模型.*#37 Twin · model-x/ }));
   const picker = within(await screen.findByRole("dialog", { name: "默认模型" }));
   expect(picker.queryByText("Offline")).not.toBeInTheDocument();
@@ -307,7 +309,7 @@ it("新会话只保存改动项，切换模型后按新 Agent 的能力和默认
   expect(await screen.findByRole("button", { name: /默认模型.*#8 Twin · opus/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: /推理强度/ })).not.toBeInTheDocument();
   expect(screen.getByRole("article", { name: "#8 Twin" })).toHaveTextContent("默认");
-  expect(screen.getByRole("article", { name: "#8 Twin" })).toHaveTextContent("opus");
+  expect(screen.getByRole("article", { name: "#8 Twin" })).not.toHaveTextContent("opus");
   expect(screen.getByRole("article", { name: "#37 Twin" })).not.toHaveTextContent("默认");
   const permissions = within(screen.getByRole("group", { name: "权限" }));
   await user.click(permissions.getByRole("button", { name: "每次审批" }));
@@ -328,7 +330,7 @@ it("订阅 Agent 停止后忽略迟到的回复，卸载卡片时取消重试", 
     .mockResolvedValueOnce({ agents: [oauth], provider_groups: [] })
     .mockResolvedValue({ agents: [{ ...oauth, health_status: "engine_unavailable" }, second], provider_groups: [] });
   vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue({
-    ...defaults, agent_id: second.id, model: second.model, permission_mode: "approval-required",
+    ...defaults, agent_id: second.id, model: second.eligible_models[0], permission_mode: "approval-required",
   });
   const send = vi.spyOn(API, "streamTestAgent").mockImplementation((_, { signal }) =>
     new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve())));
@@ -347,4 +349,40 @@ it("订阅 Agent 停止后忽略迟到的回复，卸载卡片时取消重试", 
   expect(within(screen.getByRole("article", { name: oauth.display_name })).getByRole("button", { name: "停止" })).toBeVisible();
   page.unmount();
   expect(current.aborted).toBe(true);
+});
+
+it("订阅账号显示身份，新会话按 CLI 默认、目录名称和自定义 ID 排列", async () => {
+  const user = userEvent.setup();
+  const agent: Agent = {
+    ...first, display_name: "Studio", source_kind: "oauth", provider_id: null, billing_mode: "subscription",
+    account_label: "artist@example.com", plan_tier: "Max", eligible_models: ["sonnet", "custom"],
+  };
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({
+    agents: [agent], provider_groups: [], direct_model_labels: { sonnet: "Claude Sonnet 5.5" },
+  });
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue({ ...defaults, provider_id: null, model: "sonnet" });
+  render(<CredentialsSection />);
+  const card = within(await screen.findByRole("article", { name: "Studio" }));
+  expect(card.getByText("artist@example.com · Max")).toBeVisible();
+  expect(card.getByText("Claude Code · 订阅账号")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /默认模型.*Studio · Claude Sonnet 5.5/ }));
+  const picker = within(await screen.findByRole("group", { name: "Studio" }));
+  expect(picker.getAllByRole("button").map(button => button.textContent)).toEqual(["CLI 默认", "Claude Sonnet 5.5", "custom"]);
+});
+
+it("未限制模型的供应商默认收起限制选项，只有一个供应商和 Harness 时隐藏选择器", async () => {
+  const user = userEvent.setup();
+  const agent = { ...first, provider_id: "anthropic", eligible_models: ["claude"] };
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [agent], provider_groups: [alternative] });
+  render(<CredentialsSection />);
+  await user.click(await screen.findByRole("button", { name: /更多操作/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.queryByRole("combobox")).not.toBeInTheDocument();
+  expect(dialog.getByText("全部模型")).not.toBeVisible();
+  await user.click(dialog.getByText("限制可用模型"));
+  expect(dialog.getByRole("button", { name: "全部模型", pressed: true })).toBeVisible();
 });

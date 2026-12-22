@@ -26,12 +26,17 @@ function requestErrorMessage(error: ErrorResponse, fallback: string): string {
     : messageFromDetail(error.detail, fallback);
 }
 
+function nonJsonError(response: Response, fallback: string) {
+  // HTTP/2 proxies may return HTML with no reason phrase.
+  return { detail: response.statusText || (response.status > 0 ? `${fallback} (${response.status})` : fallback) };
+}
+
 export async function throwIfNotOk(response: Response, fallbackMsg: string): Promise<void> {
   if (!response.ok) {
     handleUnauthorized(response);
     const error = await response
       .json()
-      .catch(() => ({ detail: response.statusText })) as ErrorResponse;
+      .catch(() => nonJsonError(response, fallbackMsg)) as ErrorResponse;
     const detail = error.detail;
     if (isReferenceProjectionAdmission(detail)) {
       throw new ReferenceProjectionError(detail);
@@ -126,7 +131,7 @@ export async function requestJson<T = unknown>(
     handleUnauthorized(response);
     const payload = await response
       .json()
-      .catch(() => ({ detail: response.statusText })) as unknown;
+      .catch(() => nonJsonError(response, i18n.t("errors:request_failed"))) as unknown;
     const error = payload as ErrorResponse;
     const detail = isScriptEditResult(payload) ? payload : error.detail;
     if (isScriptEditResult(detail) || isSpeechAdmission(detail)) {

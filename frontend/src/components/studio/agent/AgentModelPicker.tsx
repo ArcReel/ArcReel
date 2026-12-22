@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { selectedEffort, DEFAULT_AGENT_REASONING_EFFORTS, type AgentModelOptionsResponse } from "@/types/agent/agent-connection";
+import { agentModelChoices, selectedEffort, DEFAULT_AGENT_REASONING_EFFORTS, type AgentModelOptionsResponse } from "@/types/agent/agent-connection";
 import {
   ALL_PERMISSION_MODES,
   type AgentSessionConfig,
@@ -64,18 +64,6 @@ interface Source {
 
 const FAVORITES = "favorites";
 
-function engineLabel(engineKind: string, presetId: string | null | undefined, t: (key: string) => string): string {
-  if (engineKind === "claude_code") return t("dashboard:agent_engine_name_claude_code");
-  if (engineKind === "codex") return t("dashboard:agent_engine_name_codex");
-  if (engineKind === "pi") return t("dashboard:agent_engine_name_pi");
-  if (engineKind === "acp") {
-    return presetId === "antigravity"
-      ? t("dashboard:agent_engine_antigravity_option")
-      : t("dashboard:agent_engine_acp_local_option");
-  }
-  return engineKind;
-}
-
 function buildCatalog(options: AgentModelOptionsResponse, t: (key: string) => string) {
   const sources: Source[] = [];
   const candidates: Candidate[] = [];
@@ -85,16 +73,14 @@ function buildCatalog(options: AgentModelOptionsResponse, t: (key: string) => st
     const providerId = agent.provider_id;
     sources.push({ key: source, label: agent.display_name, providerId, icon: agent.source_kind === "local_acp" ? Terminal : UserCheck });
     const group = options.provider_groups.find((g) => g.provider_id === providerId);
-    const choices = new Set<string | null>(agent.eligible_models);
-    if (!providerId) choices.add(agent.model);
-    for (const model of choices) {
+    for (const model of agentModelChoices(agent)) {
       const modelOption = group?.models.find((m) => m.model_id === model);
       candidates.push({
-        key: model && agent.eligible_models.length ? `${source}:${model}` : source,
+        key: model ? `${source}:${model}` : source,
         source,
         sourceLabel: agent.display_name,
-        label: modelOption?.display_name || model ||
-          `${engineLabel(agent.engine_kind, agent.preset_id, t)} · ${t("dashboard:agent_switch_model_cli_default")}`,
+        label: model === null ? t("dashboard:agent_cli_default")
+          : (!providerId && options.direct_model_labels?.[model]) || modelOption?.display_name || model,
         engineKind: agent.engine_kind,
         patch: { agent_id: agent.id, model },
         providerId,
@@ -115,10 +101,10 @@ function buildCatalog(options: AgentModelOptionsResponse, t: (key: string) => st
 }
 
 function favoriteKeys(options: AgentModelOptionsResponse) {
-  // 为已有单模型连接添加候选时，将旧收藏指向该连接的默认模型。
+  // 供应商的旧收藏指向首个模型，直连的无后缀收藏始终指向 CLI 默认。
   const modelKeys = new Map(options.agents
-    .filter(agent => agent.eligible_models.length && (agent.model || agent.provider_id))
-    .map(agent => [`agent:${agent.id}`, `agent:${agent.id}:${agent.model ?? agent.eligible_models[0]}`]));
+    .filter(agent => agent.eligible_models.length && agent.provider_id)
+    .map(agent => [`agent:${agent.id}`, `agent:${agent.id}:${agent.eligible_models[0]}`]));
   return [...new Set((options.favorites ?? []).map((key) => modelKeys.get(key) ?? key))];
 }
 
