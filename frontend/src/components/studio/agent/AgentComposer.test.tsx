@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import userEvent from "@testing-library/user-event";
 import { useProjectsStore } from "@/stores/projects-store";
+import { stubImageCanvas } from "@/test/imageCanvas";
 import { makeNarrationSegment } from "@/test/factories";
 import { API } from "@/api";
 import { useAssistantStore, type DraftRef } from "@/stores/assistant-store";
@@ -33,6 +34,46 @@ describe("AgentComposer 草稿", () => {
   beforeEach(() => {
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
     vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [], favorites: [] });
+  });
+
+  it.each([undefined, "[instructions]"])("选择 /compact 后按回车只发送一次，参数提示为 %s", async (hint) => {
+    useAssistantStore.setState({ currentSessionId: "s", skills: [
+      { name: "compact", kind: "command", scope: "engine", description: "", path: "", argument_hint: hint },
+    ] });
+    const user = userEvent.setup();
+    const send = vi.fn().mockResolvedValue(true);
+    render(composer("demo:s", null, send));
+    const input = screen.getByRole("combobox", { name: "Agent 输入" });
+    await user.type(input, "/com");
+    expect(await screen.findByText("/compact")).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(input).toHaveValue("/compact ");
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    await user.keyboard("{Enter}");
+    expect(send).toHaveBeenCalledExactlyOnceWith("/compact", undefined);
+  });
+
+  it("附图时只显示技能，移除图片后恢复会话指令", async () => {
+    const canvas = stubImageCanvas();
+    try {
+      useAssistantStore.setState({ currentSessionId: "s", skills: [
+        { name: "compact", kind: "command", scope: "engine", description: "", path: "" },
+        { name: "inspect", kind: "skill", scope: "engine", description: "", path: "" },
+      ] });
+      renderComposer("demo:s");
+      const input = screen.getByRole("combobox", { name: "Agent 输入" });
+      const file = new File(["img"], "image.png", { type: "image/png" });
+      fireEvent.paste(input, { clipboardData: { items: [{ type: file.type, getAsFile: () => file }] } });
+      await act(() => canvas.decodes[0].finish({ width: 8, height: 8 }));
+      fireEvent.change(input, { target: { value: "/" } });
+      expect(await screen.findByText("/inspect")).toBeInTheDocument();
+      expect(screen.queryByText("/compact")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "移除图片附件 1" }));
+      fireEvent.change(input, { target: { value: "/com" } });
+      expect(await screen.findByText("/compact")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("切换画布不会附上引用，发送时保留原文", async () => {

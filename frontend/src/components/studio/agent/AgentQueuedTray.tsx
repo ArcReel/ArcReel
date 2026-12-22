@@ -91,6 +91,7 @@ function QueuedMessageItem({
   const pending = message.state === "queued";
   const text = turnPlainText({ type: "user", content: message.content }).trim();
   const imageCount = message.content.filter((block) => block.type === "image").length;
+  const mustWait = running && imageCount === 0 && /^\/compact(?:\s|$)/i.test(text);
   const confirmingDelete = pending && deleteTarget?.revision === message.revision;
   const deleteRef = useRef<HTMLButtonElement>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
@@ -177,7 +178,7 @@ function QueuedMessageItem({
                 <Button ref={deleteRef} variant="ghost" size="icon-xs" disabled={busy} onClick={() => setDeleteTarget(message)} aria-label={t("queued_message_delete")}>
                   <Trash2 aria-hidden />
                 </Button>
-                {!questionPending && (
+                {!questionPending && !mustWait && (
                   <Button variant="outline" size="xs" disabled={busy || interrupting} onClick={() => act("send")}>
                     {t(!running ? "queued_message_send_now" : supportsSteer ? "queued_message_steer" : "queued_message_next")}
                   </Button>

@@ -145,6 +145,8 @@ Manage global skills under **Settings → Agent → Skills**. Under **Project se
 
 Select **New skill**, fill in `name` and `description` at the top of `SKILL.md`, then write the instructions below. Describe when the agent should use this skill. Choose an icon above the editor or add `icon: camera` to the frontmatter. Clear the icon to let the workspace pick one based on the skill name. After saving, type `/` in chat to see the skills you can invoke manually.
 
+In an existing conversation, type `/` at the start of a message without images. The **Session commands** group lists commands available for the current engine. Choose **Compact context** and press Enter to send `/compact`. The engine summarizes the conversation to free up context space. In Claude Code and Pi, you can add instructions about what to keep. In Codex, send `/compact` on its own. ACP shows the command only if the engine advertises it. If a turn is running, the command waits in the queue until the turn ends.
+
 ### Install and update skills {#skill-installation}
 
 In **Import skills**, search skills.sh or enter a GitHub repository such as `owner/repo@v1` or a subdirectory URL. You can also choose or drop a `.zip` or `.skill` file. Select a file to read instructions, references, or scripts. Binary and large files show only their size and SHA-256. Skills with a `scripts/` directory can run code. Install only trusted skills. You can check GitHub skills for updates.

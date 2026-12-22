@@ -115,9 +115,7 @@ export function AgentComposer({
   const [slashActive, setSlashActive] = useState<string | undefined>();
   const [slashListId, setSlashListId] = useState<string | undefined>();
   const [slashActiveId, setSlashActiveId] = useState<string | undefined>();
-  const slashSkills = useSlashCommands(slash?.filter ?? null);
   const studio = useContext(StudioContext);
-  const slashOpen = slashSkills.length > 0;
   const closeSlash = useCallback(() => {
     setSlash(null);
     setSlashActive(undefined);
@@ -151,6 +149,12 @@ export function AgentComposer({
   }
   const hasQueuedMessages = useAssistantStore(hasActiveQueuedMessages);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
+  const slashSkills = useSlashCommands(slash?.filter ?? null, {
+    atStart: text.slice(0, slash?.pos).trim() === "",
+    hasAttachments: images.length > 0,
+    hasSession: Boolean(currentSessionId),
+  });
+  const slashOpen = slashSkills.length > 0;
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
 
   const switchingConfig = useAssistantStore((s) => s.switchingConfig);

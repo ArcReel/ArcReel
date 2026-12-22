@@ -24,6 +24,17 @@ it("另一窗口编辑后必须重新确认删除", async () => {
   expect(action).toHaveBeenCalledWith(changed, "delete");
 });
 
+it.each(["/compact", "  /COMPACT\nkeep notes "])("排队的 %s 不允许插话，带图消息仍可插话", (text) => {
+  const { message } = tray();
+  const content: QueuedMessage["content"] = [{ type: "text", text }];
+  act(() => useAssistantStore.getState().upsertQueuedMessage({ ...message, content }));
+  expect(screen.queryByRole("button", { name: "插话" })).not.toBeInTheDocument();
+  act(() => useAssistantStore.getState().upsertQueuedMessage({
+    ...message, content: [...content, { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }],
+  }));
+  expect(screen.getByRole("button", { name: "插话" })).toBeEnabled();
+});
+
 it("等待中断时不能插话", () => {
   tray();
   const steer = screen.getByRole("button", { name: "插话" });

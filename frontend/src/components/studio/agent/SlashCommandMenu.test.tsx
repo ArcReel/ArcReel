@@ -58,6 +58,42 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
     });
   });
 
+  it("lists session commands first and keeps skills available inside a prompt", async () => {
+    useAssistantStore.setState({ skills: [
+      ...SKILLS,
+      { ...skill("review", "Review changes", ""), scope: "engine", kind: "command" },
+      { ...skill("compact", "", ""), scope: "engine", kind: "command", argument_hint: "[instructions]" },
+    ] });
+    renderComposer();
+    const input = screen.getByPlaceholderText("输入消息");
+    fireEvent.change(input, { target: { value: "/" } });
+    expect(await screen.findByText("会话指令")).toBeInTheDocument();
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("/review");
+    expect(screen.queryByText("/compact")).not.toBeInTheDocument();
+    act(() => useAssistantStore.setState({ currentSessionId: "session" }));
+    fireEvent.change(input, { target: { value: "  /" } });
+    expect(await screen.findByText("压缩上下文")).toBeInTheDocument();
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("/compact");
+    expect(screen.getByText("[可选指示]")).toBeInTheDocument();
+    expect(screen.getByText("总结当前对话历史，释放上下文窗口")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "please /" } });
+    expect(screen.queryByText("会话指令")).not.toBeInTheDocument();
+    expect(screen.getByText("/edit-video")).toBeInTheDocument();
+  });
+
+  it("shows the selected skill icon but keeps the command icon for session commands", async () => {
+    useAssistantStore.getState().setSkills([
+      skill("shoot", "Plan a shoot", "clapperboard"),
+      { ...skill("review", "Review changes", "clapperboard"), scope: "engine", kind: "command" },
+    ]);
+    renderComposer();
+    fireEvent.change(screen.getByPlaceholderText("输入消息"), { target: { value: "/" } });
+    const command = await screen.findByRole("option", { name: /\/review/ });
+    expect(command.querySelector("svg")).toHaveClass("lucide-minimize-2");
+    const custom = screen.getByRole("option", { name: /\/shoot/ });
+    expect(custom.querySelector("svg")).toHaveClass("lucide-clapperboard");
+  });
+
   it("shows custom scope and description and hides skills that cannot be invoked", async () => {
     useAssistantStore.getState().setSkills([
       { ...skill("edit-video", "Custom editor", "zap"), scope: "global" },

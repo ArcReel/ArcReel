@@ -1,43 +1,28 @@
 import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import type { LucideIcon } from "lucide-react";
-import { FileText, Film, Images, Plus, Scissors, Sparkles, Users, Video, Wand, Wrench, Zap } from "lucide-react";
+import { Minimize2, Plus } from "lucide-react";
 import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { SkillInfo } from "@/types";
-
-const ICON_MAP: Record<string, LucideIcon> = {
-  "file-text": FileText,
-  users: Users,
-  images: Images,
-  scissors: Scissors,
-  video: Video,
-  film: Film,
-  wand: Wand,
-  sparkles: Sparkles,
-  wrench: Wrench,
-  "generate-video": Video,
-  "skill-creator": Wrench,
-  "adapt-custom-endpoint": Wrench,
-  "prepare-assets": Sparkles,
-};
+import { resolveSkillIcon } from "../shared/skills/skill-icons";
 
 export const MANAGE_SKILLS = "@manage";
 const WORKFLOW = [
   "generate-script", "prepare-assets", "generate-assets", "generate-storyboard",
   "generate-video", "edit-video", "skill-creator",
 ];
-const GROUPS = ["slash_builtin", "slash_custom", "slash_engine"] as const;
+const GROUPS = ["slash_commands", "slash_builtin", "slash_custom", "slash_engine"] as const;
 
 function scopeOf({ scope }: SkillInfo) {
   return scope === "unmanaged" || scope === "user" ? "engine" : scope;
 }
 
 function groupOf(skill: SkillInfo) {
+  if (skill.kind === "command") return 0;
   const scope = scopeOf(skill);
-  return scope === "builtin" ? 0 : scope === "engine" ? 2 : 1;
+  return scope === "builtin" ? 1 : scope === "engine" ? 3 : 2;
 }
 
 function rank(skill: SkillInfo) {
@@ -51,6 +36,7 @@ export function sortSlashSkills(skills: readonly SkillInfo[]): SkillInfo[] {
 }
 
 function skillLabel(t: TFunction, skill: SkillInfo): string {
+  if (skill.kind === "command" && skill.name === "compact") return t("dashboard:slash_cmd_compact_name");
   const title = skill.metadata?.title || skill.title;
   if (title) return title;
   if (skill.scope !== "builtin") return skill.name.replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase());
@@ -58,6 +44,7 @@ function skillLabel(t: TFunction, skill: SkillInfo): string {
 }
 
 function skillDescription(t: TFunction, skill: SkillInfo): string {
+  if (skill.kind === "command" && skill.name === "compact") return t("dashboard:slash_cmd_compact_desc");
   if (skill.scope !== "builtin") return skill.short_description || skill.description;
   return t(`dashboard:skill_desc_${skill.name.replace(/-/g, "_")}`, { defaultValue: skill.description });
 }
@@ -94,13 +81,23 @@ export function isCommittedSlashCommand(filter: string, skills: readonly SkillIn
   return firstSpace >= 0 && skills.some((skill) => skill.name === filter.slice(0, firstSpace));
 }
 
-export function useSlashCommands(filter: string | null): SkillInfo[] {
+interface SlashContext {
+  atStart: boolean;
+  hasAttachments: boolean;
+  hasSession: boolean;
+}
+
+export function useSlashCommands(filter: string | null, { atStart, hasAttachments, hasSession }: SlashContext): SkillInfo[] {
   const { t } = useTranslation("dashboard");
   const skills = useAssistantStore((s) => s.skills);
   return useMemo(() => {
     if (filter === null || isCommittedSlashCommand(filter, skills)) return [];
     const query = filter.trim().toLowerCase();
-    const visible = skills.filter(skill => skill.user_invocable !== false);
+    const visible = skills.filter(skill => {
+      if (skill.user_invocable === false) return false;
+      if (skill.kind !== "command") return true;
+      return atStart && !hasAttachments && (skill.name !== "compact" || hasSession);
+    });
     if (!query) return sortSlashSkills(visible);
     const words = query.split(/\s+/);
     return visible.map(skill => ({
@@ -111,7 +108,7 @@ export function useSlashCommands(filter: string | null): SkillInfo[] {
       .sort((a, b) => a.score - b.score || skillLabel(t, a.skill).localeCompare(skillLabel(t, b.skill))
         || a.skill.name.localeCompare(b.skill.name))
       .map(({ skill }) => skill);
-  }, [filter, skills, t]);
+  }, [filter, skills, t, atStart, hasAttachments, hasSession]);
 }
 
 interface SlashCommandMenuProps {
@@ -193,8 +190,7 @@ export function SlashCommandMenu({
             {groups.map((group, index) => group.length > 0 && (
               <CommandGroup key={GROUPS[index]} heading={searching ? undefined : t(GROUPS[index])} className="p-0">
                 {group.map(skill => {
-                  const icon = skill.icon && Object.hasOwn(ICON_MAP, skill.icon) ? skill.icon : skill.name;
-                  const Icon = Object.hasOwn(ICON_MAP, icon) ? ICON_MAP[icon] : Zap;
+                  const Icon = skill.kind === "command" ? Minimize2 : resolveSkillIcon(skill.name, skill.icon).Icon;
                   return (
                     <CommandItem
                       key={skill.name}
@@ -208,6 +204,11 @@ export function SlashCommandMenu({
                         <span className="flex items-center gap-1.5 leading-5">
                           <span className="truncate font-medium">{skillLabel(t, skill)}</span>
                           <span className="truncate font-mono text-xs text-muted-foreground">/{skill.name}</span>
+                          {skill.argument_hint && (
+                            <span className="truncate text-xs text-muted-foreground">
+                              {skill.argument_hint === "[instructions]" ? t("slash_cmd_instructions") : skill.argument_hint}
+                            </span>
+                          )}
                           {(searching || skill.scope !== "builtin") && (
                             <span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-[10px] leading-4 text-muted-foreground">
                               {t(`skills_scope_${scopeOf(skill)}`)}
