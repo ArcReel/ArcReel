@@ -88,7 +88,7 @@ def contains_secret(content: bytes, *, path: str = "") -> bool:
             (ref := _ENV_REFERENCE.match(content, match.start(3)))
             or (script and (ref := _RUNTIME_REFERENCE.match(content, match.start(3))))
         ):
-            pos = max(pos, ref.end())
+            pos = ref.end()
             continue
         value = next(group for group in match.groups() if group is not None).strip()
         if (len(value) >= 4 or (len(value) >= 2 and (b"(" in value or b"[" in value))) and not _PLACEHOLDER.fullmatch(
