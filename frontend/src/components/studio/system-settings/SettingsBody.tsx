@@ -34,8 +34,22 @@ export function SettingsBody({ tier, children }: { tier: ContainerTier; children
     let height = footerHeight(footerElement);
     const observer = new ResizeObserver(() => {
       const next = footerHeight(footerElement);
-      if (next > height && main.scrollTop > 0) main.scrollTop += next - height;
+      const delta = next - height;
       height = next;
+      if (delta <= 0) return;
+
+      // ResizeObserver runs after the scrollport has already shrunk by delta.
+      const distanceFromBottom = main.scrollHeight - main.clientHeight - main.scrollTop;
+      if (main.scrollTop > 0 && distanceFromBottom <= delta + 24) {
+        main.scrollTop += delta;
+        return;
+      }
+
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && main.contains(active)) {
+        const clip = active.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom;
+        if (clip > -8) main.scrollTop += Math.max(delta, clip + 16);
+      }
     });
     observer.observe(footerElement);
     return () => observer.disconnect();

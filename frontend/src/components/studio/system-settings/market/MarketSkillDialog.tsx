@@ -91,11 +91,11 @@ export function MarketSkillDialog({
           </div>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          {entry.description && <p className="text-[13px] leading-relaxed wrap-anywhere text-muted-foreground">{entry.description}</p>}
           <div className="flex flex-wrap items-center gap-3">
             {destination(busy)}
             {installed && <MarketInstallBadges state={installed.state} modified={installed.modified} />}
           </div>
+          {entry.description && <p className="text-[13px] leading-relaxed wrap-anywhere text-muted-foreground">{entry.description}</p>}
           {!preview && !error && <p role="status">{t("common:loading")}</p>}
           {preview && <SkillFileExplorer skill={preview} />}
           {official && <MarketEntryRating sourceId={sourceId} slug={slug} project={project}
