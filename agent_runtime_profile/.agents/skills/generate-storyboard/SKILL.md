@@ -1,45 +1,41 @@
 ---
 name: generate-storyboard
-description: 为镜头制作分镜图（单张或宫格联合图与切分落格）、配置尾帧、生成或重做分镜图生视频与参考生视频，以及处理中断批次。当用户要出分镜图、用宫格批量出图、选尾帧、生成或补齐视频、查看参考图上限或仅交付分镜图时使用。
+description: 逐张或用宫格制作分镜图，选尾帧，生成分镜图生视频或参考生视频，审片、重做指定镜头或接续中断批次。
 ---
 
-# 分镜画面与视频生成
+# 分镜与视频生成
 
-## 工作流程
+从 `mcp__arcreel__get_project_context` 定位目标集与缺口。按委托决定做到预览、出图还是视频。只要分镜图时无需视频模型。接续任务先查回执。
 
-根据作者目标和 `mcp__arcreel__get_project_context` 的当前结果选择动作。只补视频时，直接检查目标镜头的视频输入。处理后再查清单，按剩余缺口决定是否继续。
+## 先看这一镜怎么接
 
-脚本结构与生成方式差异见[内容与生成方式参考](../generate-script/references/content-and-modes.md)，逐 ID 结果与中断处理见[生成结果解读](references/generation-results.md)。
+用 `mcp__arcreel__get_episode_script` 连读前后镜。设定图负责不变的外貌，本镜要明确景别、机位、动作起止、视线与轴线。反打时两人应看向相反方向。核对道具在哪只手、伤痕和衣服状态、主光方向及换场时的光线变化。每镜要能独立生成，不假设模型看过上一镜。
 
-## 能力与参考图上限核对
+用 `mcp__arcreel__get_model_capabilities` 核对实际模型的时长档位和参考素材上限，用 `mcp__arcreel__get_prompt_preview` 查看最终提示词与引用。自然语速只给出时长下限，给动作、停顿和反应留足时间。超限先去掉不出镜的引用或按节拍拆镜。
 
-- **分镜图（`storyboard`）**：提交前调 `mcp__arcreel__get_model_capabilities`（`media_type="image"`）核对参考图上限，必要时用 `mcp__arcreel__get_prompt_preview` 查看逐字提示词与参考图计数。超限时减少出场资产、设置 `segment_break=true` 断开上一分镜图延续、拆镜或换用上限更高的图像模型。
-- **参考生视频（`reference_video`）**：没有分镜图步骤，直接核对正文 `@[名称]` 引用的设定图或原图是否齐备、单一发声归属是否合法，以及参考图数与时长档位是否符合 `mcp__arcreel__get_model_capabilities`（`media_type="video"`）。
-- **只出分镜图 / 未配置视频模型**：未配置视频模型不影响分镜图与预演交付；若作者请求生成视频而当前未配置视频模型，说明需在设置中配置视频模型，不阻断其他分镜工作。
+- **分镜图生视频**以本镜分镜图作首帧。核对出场字段和商品参考，再决定逐张出图还是宫格。尾帧用 `mcp__arcreel__manage_end_frame` 选择，添加后重新核对可选时长和运动方向。
+- **宫格**适合同场景、同光线的剧情或旁白。用 `mcp__arcreel__estimate_generation` 预览 `target="storyboards"`、`storyboard_method="grid"` 的实际分组，核对格数、参考图总量与换场边界。只要分组方案就返回预览。出图后用 `mcp__arcreel__list_grids` 核对待切联合图，逐格检查镜号、串图、裁切和人物方位。符合要求且委托包含落格时，用 `mcp__arcreel__split_grids` 切分，再检查各镜首帧。
+- **参考生视频**直接从正文取材，跳过分镜图与尾帧。核对画面中 `@[名称]` 或 `@[角色/造型]` 的实际参考图，单独检查 `@[角色]{台词}` 的音色和发声顺序。支持多切与多参考音画绑定时，可在一镜内按抢话、停顿、反应连续切换机位。检查切点前后口型、视线与声音归属。
 
-## 分镜图与尾帧
+## 提交与看样
 
-- **单张出图**：调用 `mcp__arcreel__submit_generation`，传 `target="storyboards"` 和 `episode_id`。省略 `unit_ids` 只补缺失，重画用镜头 ID 列表和 `force=true`。服务端按固定顺序自动装配商品参考、资产设定图与上一分镜图，并将 `@[名称]` 解析为对应参考图编号；参考图集合由出场引用字段决定。
-- **尾帧管理**：调用 `mcp__arcreel__manage_end_frame` 从项目内已有图片选择或移除尾帧（参考生视频不支持；从本机上传新尾帧留给 Web）。挂尾帧后核对 `end_frame_unit_durations.with_end_frame`，越界时调整镜头时长或移除尾帧。
-- **版本回滚**：调用 `mcp__arcreel__list_resource_versions` 与 `mcp__arcreel__restore_resource_version`（`resource_type="storyboard"` / `"grid"` / `"video"`）随时切回历史版本。
+用 `mcp__arcreel__estimate_generation` 核对可做、跳过和受阻的镜头、分组与费用。预检不扣费。用 `mcp__arcreel__submit_generation` 提交对应的 `submit_arguments`。跨档时长要核对编排秒数、实际申请档位和费用，获授权的映射按原值带回 `confirmed_request_durations`。已有 `stale` 产物仍可用。只有委托重做时才点名并用 `force=true`。
 
-## 宫格联合图与切分落格
+先审关键镜头再扩批。用 `mcp__arcreel__inspect_media` 对比分镜图与设定图，抽看生成视频的开头、切点与结尾。本地模型支持时直接看真实文件。用原图核对商品标识，用相邻帧判断变脸、跳轴或动作中断。局部修图用 `image_edits`，构图或动作错误先改稿。换版前核对其他剪辑时间线的引用。分开报告已核实的问题和缺少的证据。
 
-剧情或旁白项目采用分镜图生视频时，构图和光线需要连贯的镜头适合放在同一张联合图中。切换场景或人物造型时，检查分组边界。
+## 按回执恢复
 
-- **预览新分组**。用 `mcp__arcreel__estimate_generation`（`target="storyboards"`、`episode_id`、`storyboard_method="grid"`）查看实际分组，对照 `mcp__arcreel__get_model_capabilities`（`media_type="grid"`）检查格数与参考图数量。需要出图时用 `mcp__arcreel__submit_generation` 传预检返回的 `submit_arguments` 生成联合图。
-- **检查已有联合图**。用 `mcp__arcreel__list_grids` 查找对应镜头和切分状态。局部构图不合适时，用 `mcp__arcreel__submit_generation` 按原分组的 `unit_ids`、`storyboard_method="grid"` 和 `force=true` 重画。
-- **切分落格**。请作者对照镜号检查画面顺序、跨格串图和主体裁切。作者明确同意切分后，用 `mcp__arcreel__split_grids` 将各格写入对应镜头。
+保存 `generation_batch` 的 `batch_id`。内嵌会话由服务端唤醒，外部宿主按 `poll_after_seconds` 调 `mcp__arcreel__get_generation_status` 到 `done=true`。中断后先查该批次，未知批次可省略 ID 查在途任务。按 `generation_result` 逐项核对成功、跳过、受阻和失败，不能凭摘要重跑整批。
 
-## 按需检查与调整
+任务状态、供应商是否已受理、产物是否可用是三件事。`provider_checkpoint.submitted=true` 且终态不明时，重发可能重复扣费。即使本地缺片也要先查清原任务。按每项 `problem.action` 处理。
 
-作者需要确认画面时，可用 `mcp__arcreel__inspect_media` 参照[审图细则](../generate-assets/references/image-review.md)查看有关镜头。
+| action | 下一步 |
+| --- | --- |
+| `wait_for_task` | 等已有任务结束，保留原任务 ID。 |
+| `retry_artifact_download` | 用 `mcp__arcreel__retry_task_download` 接续原任务取件，禁止重新付费生成。 |
+| `retry` | 只补发允许重试的 ID，视频用 `unit_ids` 和 `force=false`。 |
+| `fix_input`、`generate_dependency`、`replan_unit` | 修输入、补依赖或重排该镜后重新预检。 |
+| `confirm_request_duration` | 核对档位与授权，带回预检映射。 |
+| 其他或未知 | 按错误说明处理配置、升级或产物状态，未查清前不重发。 |
 
-- **局部微调**（手部畸形、背景杂物、光线偏差，构图与角色一致满意）：调用 `mcp__arcreel__submit_generation`（`target="image_edits"`、`resource_type="storyboard"`、`episode_id` 和 `edits`）。编辑不改写 `image_prompt`，后续重画不会保留局部改动。
-- **推翻构图、修正角色关系或修改 `image_prompt`**：先调 `mcp__arcreel__patch_episode_script` 修改提示词，再调 `mcp__arcreel__submit_generation` 点名重画。
-
-## 视频生成与中断续跑
-
-- **预检与提交**：`mcp__arcreel__estimate_generation`（`target="videos"` 或 `target="reference_videos"`，传 `episode_id` 与可选 `unit_ids`） 返回逐镜去向、预计费用与跨档确认映射 `confirmed_request_durations`；参考生视频出现跨档时长变化时，向作者说明涉及镜头、编排时长、申请档位与费用，获确认后原样带回 `confirmed_request_durations` 调用 `mcp__arcreel__submit_generation`。视频生成不依赖旁白 TTS 配置。
-- **部分镜头受阻**：列出受阻镜头和原因。若还有可生成的镜头，说明这些镜头的预计费用，请作者选择先生成这部分，或修好受阻镜头后一起提交。点名强制重做仅在作者要求时用 `unit_ids` 配合 `force: true`。
-- **中断批次续跑**：先调 `mcp__arcreel__get_generation_status` 传 `batch_id` 核对批次，省略该参数查看在途任务。已有在途任务不自动 `force` 重做；仅将 `problem.action == "retry"` 的镜头以 `unit_ids`、`force: false` 补发；`retry_artifact_download` 必须走 `mcp__arcreel__retry_task_download` 接续取件；`wait_for_task` 继续等待；`fix_input` 先修正脚本。
+宫格按镜号核账，`grid_ids_awaiting_split` 中的联合图先审再切。只把需要创作者判断的差异、受阻原因和可能新增的费用交给创作者决定。

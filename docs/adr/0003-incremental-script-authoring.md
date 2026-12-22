@@ -16,4 +16,6 @@ status: accepted
 
 写入只接纳结构完整的镜头，即使模型接口接受了格式约束，也不能假定中间服务执行了这些约束。[内容上的疑点](0009-action-admission.md)仍可留给作者修改。
 
-续写时由 Agent 核对[本集原文](0002-episode-source-ownership.md)和已保存的镜头，分批补写。每批提交都检查脚本修订号。主动重做会覆盖创作，按[删除覆盖](0019-tool-risk-and-authorization.md)授权。多批写入仍可作为一次生成[一并撤销](0004-shot-identity-and-conflicts.md)。
+分集、写稿和局部修订由同一个项目 Agent 完成。可以从灵感直接建镜，也可以按[本集原文](0002-episode-source-ownership.md)改编。后者用原文摘录和选区保留出处。原文改动后，撤销与恢复以当前原文重新核对位置，避免把旧偏移套到新正文上。
+
+长集按完整戏剧动作分批追加，减少一次输出被截断的损失。每批校验最新修订号，同轮用 `generation_id` [一并撤销](0004-shot-identity-and-conflicts.md)。中断后先核对已保存的镜头再补缺。初稿完成后，Agent 通读整集，局部打磨开场、节奏与关键冲突。只有重做整集才替换全稿，按[删除覆盖](0019-tool-risk-and-authorization.md)授权。

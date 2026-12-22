@@ -126,23 +126,12 @@ ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`，数据库 Alemb
 
 ## 4. 项目技能与自定义 `.claude/skills/` 迁移 {#custom-skills-migration}
 
-1.0.0 将项目内置技能与创作指令的单一真相源迁至 Harness 无关的 `.agents/skills/` 与 `AGENTS.md`，并为 Claude Code 自动建立单技能相对软链（POSIX）/ NTFS 目录联接（Windows）及 `CLAUDE.md`（`@AGENTS.md`）桥接。
+所有创作类型共用项目根目录的 `AGENTS.md`。ArcReel 将当前启用的技能同步到 `.agents/skills/`，为 Claude Code 创建相对软链或 Windows 目录联接，并通过 `CLAUDE.md` 引入 `AGENTS.md`。
 
-升级打开存量老项目时：
+升级时，ArcReel 按上次分发的基线清理未修改的内置文件，保留手工新增或定制的文件。若旧版 `.claude/skills/<name>/` 里还有自己的技能，先在项目外备份整个技能目录，再按以下步骤迁移。
 
-- **未修改的内置 `.claude/` 文件**会按旧基线自动清理并切换至 `.agents/skills/` + `AGENTS.md`。
-- **你手工新增或定制在 `.claude/skills/<name>` 的自定义技能**会被完整保留，不会被自动删除或覆盖。
+1. 核对 `SKILL.md` 的名称、描述和附带脚本。把该目录打包为 ZIP。
+2. 打开「项目设置 → 技能 → 导入技能」，选择 ZIP。需要跨项目使用时改选全局。核对同名冲突和将被替换的文件后安装。
+3. 在技能列表核对生效版本，并在会话中输入 `/` 检查可手动调用的技能。若 Claude Code 仍读取旧实体目录，确认备份后将旧目录移出项目，重启服务并核对链接。
 
-如果你希望自己编写或手工修改过的技能同时被 **Codex、Pi、Antigravity 与其他 ACP Harness**读取，请手动将其迁移到 `.agents/skills/<name>`。**注意同名冲突**：如果你修改的是某个内置技能，升级后 `.agents/skills/<name>` 目录可能已经存在；此时直接执行 `cp -R .claude/skills/<name> .agents/skills/<name>` 会把旧目录嵌套到 `.agents/skills/<name>/<name>`，删除旧目录后生效的仍是未定制的内置 `SKILL.md`。请先检查目标目录是否存在，合并或替换顶层内容后再删除旧目录：
-
-```bash
-# 在目标项目目录下执行（将 <name> 替换为你的技能目录名）
-mkdir -p .agents/skills
-# 若 .agents/skills/<name> 尚不存在，直接复制整个目录：
-cp -R .claude/skills/<name> .agents/skills/<name>
-# 若 .agents/skills/<name> 已存在（例如手工修改过的内置技能），请先对比差异，
-# 再将 .claude/skills/<name> 下的文件覆盖复制到 .agents/skills/<name>/（注意末尾斜杠）：
-# cp -R .claude/skills/<name>/. .agents/skills/<name>/
-```
-
-删除旧目录前，先确认 `.agents/skills/<name>/SKILL.md` 已是你的目标版本（且没有产生 `.agents/skills/<name>/<name>` 嵌套目录）。确认无误后，再移除 `.claude/skills/<name>` 下的旧实体目录，然后**重启 ArcReel 服务**（触发启动时的 `sync_all_agent_profiles`），并检查 `.claude/skills/<name>` 已自动重建为指向 `.agents/skills/<name>` 的单技能投影链接，从而只维护一份技能源码。
+手工放在 `.agents/skills/` 的未托管文件不随项目备份迁移。要让技能随项目迁移，请使用[项目技能](./agent-engines.md#skill-scope)。

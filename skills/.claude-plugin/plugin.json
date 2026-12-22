@@ -1,0 +1,12 @@
+{
+  "name": "arcreel",
+  "description": "Connect to ArcReel and create scripts, assets, storyboards and finished videos.",
+  "skills": [
+    "./skills/setup-arcreel-skills",
+    "./skills/generate-script",
+    "./skills/generate-assets",
+    "./skills/generate-storyboard",
+    "./skills/edit-video",
+    "./skills/adapt-custom-endpoint"
+  ]
+}

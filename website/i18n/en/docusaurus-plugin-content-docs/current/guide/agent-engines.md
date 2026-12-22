@@ -30,7 +30,20 @@ ArcReel Agent supports two source categories:
 
 > Unified provider API keys are injected only into the isolated session subprocess environment or session-scoped temporary config. ArcReel never writes them into the global process environment and never modifies your host CLI configuration files.
 
-You can run multiple sessions bound to different provider credentials or direct Agent connections concurrently within the same project. While a session is idle, you can switch provider models or direct connections on the same Harness, reasoning effort, and the four-level permission mode (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, defaulting to `auto`) from the chat composer; to switch to a different underlying Harness, start a new session. Models you favorite in the model picker stay favorited across all sessions. If the current Harness does not support the selected permission mode, the session uses a safer mode the Harness supports, and the chat composer shows the mode in effect and why; if the Harness cannot enforce `approval-required`, the session refuses to start instead of downgrading.
+You can run several sessions in the same project. When a session is idle, use the composer to change its provider model or direct connection, reasoning effort and permission mode. Start a new session to switch Harnesses. Favorite models appear across sessions.
+
+### Session permissions {#session-permissions}
+
+Your instructions set the scope of work. The permission mode determines when the Agent needs approval. For example, "Estimate the cost without generating images" ends at the estimate even with Full access. If you request a complete episode, the Agent can continue through authorized steps.
+
+| Mode | Approval for project tools |
+| --- | --- |
+| Approval required `approval-required` | Reads run directly. Edits, generation, deletes and overwrites require approval. |
+| Auto-accept edits `auto-accept-edits` | Reads and edits run directly. Generation, deletes and overwrites require approval. |
+| Auto `auto` (default) | The Harness decides when to ask. Without native review, only deletes and overwrites require approval. |
+| Full access `full-access` | All operations run directly, including paid generation, deletes and overwrites. |
+
+The composer shows the effective mode. If your selection is unavailable, the session uses a stricter supported mode and explains why. A Harness that cannot enforce Approval required cannot start a session. Child sessions cannot exceed the parent's permissions. External `/mcp` hosts manage their own approvals.
 
 Click the model name in the composer to open the picker at the active Agent. Click a model on the right to switch. Models with the same name show their IDs. The menu between the model and permissions controls reasoning effort. The default is Medium when available, otherwise the first supported level. Models that explicitly lack reasoning support have no effort menu. Local ACP sessions use the levels reported by the program when available.
 
@@ -124,11 +137,19 @@ With memory on, the Agent checks existing notes with `memory_search`, adds or re
 
 ## 5. Creative skills {#creative-skills}
 
+The project Agent checks progress and edits project settings directly. The workbench includes `generate-script` for writing, `generate-assets` for asset sheets, `generate-storyboard` for storyboards and video, `edit-video` for editing and export, and `adapt-custom-endpoint` for custom endpoints. External hosts also get `setup-arcreel-skills` to configure the connection.
+
+### Choose a scope {#skill-scope}
+
 Manage global skills under **Settings → Agent → Skills**. Under **Project settings → Skills**, create a project skill or disable a version for that project. When names match, an enabled project skill takes priority, followed by the global and built-in versions. A project cannot enable a globally disabled version.
 
 Select **New skill**, fill in `name` and `description` at the top of `SKILL.md`, then write the instructions below. Describe when the agent should use this skill. After saving, type `/` in chat to see the skills you can invoke manually.
 
-Select **Import skills** to search skills.sh, enter a GitHub repository such as `owner/repo@v1` or a subdirectory URL, or upload a ZIP. Review the instructions and file list before selecting skills. Packages with a `scripts/` directory may run code. Only install trusted content. An unavailable audit gives no assurance of safety. Open an installed skill to export a ZIP or check for updates to a GitHub skill.
+### Install and update skills {#skill-installation}
+
+Select **Import skills** to search skills.sh, enter a GitHub repository such as `owner/repo@v1` or a subdirectory URL, or upload a ZIP. Review the instructions and file list before selecting skills. Packages with a `scripts/` directory may run code. Only install trusted content. An unavailable audit gives no assurance of safety. Open an installed external skill to export a ZIP or check for updates to a GitHub skill. You can also [install from the market](./market.md#browse-entries) or [share your own skill](./market.md#share-to-official-market).
+
+To use an adaptation technique for just one series, install it as a project skill with its own name. Type `/` in chat to check the name and scope, then give a specific instruction such as "Use the suspense adaptation skill to rewrite the opening. Edit the script only." A project skill with the same name replaces the other version while enabled. Check which version is active after disabling it.
 
 You can also run `npx skills` from the project root to install, update or remove project skills. When you open the skill list or export a backup, ArcReel syncs changes from `skills-lock.json` and `.agents/skills/`. The root lockfile lists only enabled project skills. ArcReel rebuilds it when you import a backup.
 

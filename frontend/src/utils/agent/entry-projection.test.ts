@@ -176,14 +176,14 @@ describe("projectEntriesToTurns", () => {
     const turns = projectEntriesToTurns([
       entry({
         type: "assistant",
-        content: [{ type: "tool_use", id: "tu-s", name: "Skill", input: { skill: "manage-project", args: "x" } }],
+        content: [{ type: "tool_use", id: "tu-s", name: "Skill", input: { skill: "generate-assets", args: "x" } }],
         uuid: "a-1",
       }),
       entry({ type: "system", subtype: "interrupt", uuid: "i-1" }),
       entry({
         type: "system",
         subtype: "skill_invocation",
-        skill_name: "manage-project",
+        skill_name: "generate-assets",
         skill_args: "x",
         tool_use_id: "tu-s",
         uuid: "s-1",

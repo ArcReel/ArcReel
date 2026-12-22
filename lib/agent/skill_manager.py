@@ -35,7 +35,6 @@ ICONS = {
     "generate-assets": "users",
     "generate-storyboard": "images",
     "edit-video": "scissors",
-    "manage-project": "sliders-horizontal",
 }
 type Action = Literal["install", "edit", "remove", "reset", "toggle"]
 

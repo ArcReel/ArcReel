@@ -1,31 +1,43 @@
 ---
 name: generate-script
-description: 从一句灵感起稿、管理本集原文与整本分集规划，以及按本集原文生成、续写、重做或局部修订正式脚本。当用户要从灵感构思故事或广告简报、导入或切分原文、生成或修改镜头脚本与视觉提示词时使用。
+description: 从灵感、小说、剧本或广告简报起稿，切分整本原文，续写或修订分集脚本、镜头、台词与视觉提示词。
 ---
 
-# 脚本创作与原文管理
+# 脚本创作
 
-先用 `mcp__arcreel__get_project_context` 核对当前创作类型、生成方式与待处理镜头。写稿无需配置视频模型；不同创作类型与生成方式的脚本结构、发声归属与提示词写法见[内容与生成方式参考](references/content-and-modes.md)。
+用 `mcp__arcreel__get_project_context` 核对创作类型、生成方式、播出顺序和已有进度。按委托决定交付大纲、本集原文、正式脚本还是局部修订。把已启用的改编、流派或模型专项技能用于相应段落，保留作者指定的情节、台词和手写提示词。写稿无需先配置视频模型。
 
-## 一句灵感起稿
+## 定好本集要拍什么
 
-由作者先发送灵感消息并掌控每一步确认，确认前不得写入本集原文：
+- 一句灵感也能直接写镜头。抓住主角此刻想做的事、阻力与结尾变化。没有目标集就用 `mcp__arcreel__manage_episode` 建集。没有原文时不虚构原文摘录或定位，也不强制先写小说。作者要正文时再写本集原文。广告固定第 1 集，以简报中的受众、商品卖点和行动号召安排 `target_duration`。
+- 原文可用 `mcp__arcreel__upload_source` 导入。整本用 `mcp__arcreel__read_source_window` 逐窗读到完整转折，用 `mcp__arcreel__cut_episodes` 提交分集切点，再读新窗口。单集用 `mcp__arcreel__get_episode_source` 读取，改原文用其修订号调用 `mcp__arcreel__edit_source_text`。改编留在脚本里。
+- 多集先用 `mcp__arcreel__get_project_context`（`section="project", detail="full"`）读取共享 `project.json` 的资产表。用 `mcp__arcreel__get_episode_script` 读上一集末尾两三镜，接住未完成的动作、造型、人物关系和悬念。并行写独立分集前，主会话先串行登记共享新资产，再用可用的 `delegate_task` 分派。依赖前集新结尾的部分等交接后写。
+- 落第一镜前按 [资产设定](../generate-assets/SKILL.md) 核对常驻角色、衍生造型、场景、道具和商品。用 `mcp__arcreel__upsert_project_assets` 补全基准视觉描述，沿用已有登记名。临时状态留在镜头里。登记不等于委托付费出图。
 
-- **剧情与旁白（普通灵感）**：一次只问一个聚焦问题，帮作者收敛主角、冲突、节奏与结局；随后给出清晰的分段大纲请作者确认。大纲本身不作为原文保存。作者确认大纲后，将正文写成小说体，先调 `mcp__arcreel__get_episode_source` 读取目标集的 `revision`，再调 `mcp__arcreel__edit_source_text` 以 `source_kind="novel"` 写入本集原文，之后沿标准原文流程推进写稿。
-- **广告灵感**：项目只有唯一第 1 集。逐个提问明确目标受众、核心卖点与行动号召，再给出广告方案请作者确认。确认后只把广告简报写入第 1 集的本集原文（先调 `mcp__arcreel__get_episode_source` 取得 `revision`，再调 `mcp__arcreel__edit_source_text` 保留 `source_kind="novel"`），不得扩写为多集小说；涉及商品时用 `mcp__arcreel__upsert_project_assets` 登记商品资产并提示作者上传商品原图。
+## 第一遍，按戏剧动作分批写入
 
-## 原文导入、修改与分集规划
+一镜承载一个完整动作或一组紧密相连的反应。按意图变化、信息揭示和视点转移切镜，不按原文标点逐句切。心理与抽象叙述只选一种表达。比如「她不再信他」可拍成她把备用钥匙收回口袋。若保留讲述者这句旁白，画面就给出另一条线索。严禁动作和旁白复述同一信息。
 
-- **导入与修改原文**：整本导入用 `mcp__arcreel__upload_source`（`role="whole_source"`），单集导入用 `role="episode"`；按原稿形式选择 `source_kind`（小说 `novel` 或剧本 `screenplay`），与创作类型无关。修改已有分集原文前先调 `mcp__arcreel__get_episode_source` 取得本集 `revision`，再调 `mcp__arcreel__edit_source_text` 整段改写或局部替换；遇到写入冲突先保留拟稿，重读核对差异后再提交。
-- **续切整本原文（剧情与旁白）**：调 `mcp__arcreel__read_source_window` 读取待切范围，按剧情和作者要求选取完整分集边界。用窗口的 `revision` 与文件内 Unicode 码点绝对终点调 `mcp__arcreel__cut_episodes`。每批成功后重读窗口，达到约定范围或没有剩余原文时停止。已切出的分集各自独立，调整单集时只改该集原文。
+镜头时长要装得下起势、动作、停顿与反应。按自然语速说完台词只是下限。用 `mcp__arcreel__get_model_capabilities` 核对当前模型、参考素材与可选时长，容不下就沿节拍拆镜。按项目语言写具体画面，逐镜交代景别、机位、轴线两侧的视线和光影衔接。上镜淋湿的衣服、换手的钥匙，在下镜继续写清。
 
-## 按本集原文生成、续写或重做脚本
+### 分镜图生视频
 
-- **生成与断点续写**：用 `mcp__arcreel__get_episode_source` 读本集原文，用 `mcp__arcreel__get_episode_script` 核对已有镜头和修订号。逐段创作镜头、台词与视觉提示词，用 `mcp__arcreel__patch_episode_script` 的 `append` 分批提交，目标集还没有正式稿时，传入该集的规范文件名（如 `episode_1.json`）和 `base_revision=0` 即可直接建稿。同一轮写稿的各批共用一个唯一的 `generation_id`，方便整轮撤销。每批用最新修订号作为 `base_revision`，续写只补缺失部分。原文变动时保留已有镜头并请作者核对。
-- **确认后重做整集**：先读本集原文与当前脚本，向作者说明替换范围与对已有媒体的影响。获确认后用 `mcp__arcreel__patch_episode_script` 单独提交 `replace` 和刚读到的 `base_revision`，发生冲突时重新核对。
+`image_prompt` 写可独立成图的首帧，`video_prompt` 写随后发生的动作和运镜。用出场字段绑定资产，不能只靠提示词中的名字。对白不重复写入视觉提示词。
 
-## 建空稿与局部返工
+- 剧情 `scenes[]` 按实际顺序将原话逐字写入 `utterances`。有角色归属的发声用 `kind="dialogue"` 和非空 `speaker`，叙述者旁白用 `kind="voiceover"`、`speaker=null`。发声角色不一定出镜。`source_text` 只供对照。
+- 旁白 `segments[]` 的 `novel_text` 整段朗读，`utterances` 留空。让画面补足讲述之外的信息。
+- 广告 `shots[]` 的口播写入 `voiceover_text`，按商品原图核对外形与包装。
 
-- 只有作者想先建空稿时，才调用 `mcp__arcreel__manage_episode`（`action="start_blank_script"`）建立空白正式脚本。
-- 局部改稿先调 `mcp__arcreel__get_episode_script` 取得当前脚本内容与 `revision`，再用一次 `mcp__arcreel__patch_episode_script` 传入 `base_revision` 与 `operations` 原子提交。保留作者未要求修改的台词、引用与手写视觉提示词。
-- 镜号在本集内保持稳定，移动不改号、插入取下一个镜号。台词超长、引用缺失或原文摘录尚未关联仅作编辑期提示，按作者意图拆镜、调整时长或补全资产；版本冲突时重读最新脚本并重算操作，不盲目覆盖。
+### 参考生视频
+
+在 `video_units[]` 的 `text` 里组织调度、切镜和原话。`@[角色]{台词}` 只绑定发声，出镜还要在动作里单独写 `@[角色]` 或 `@[角色/造型]`。裸 `{旁白}` 属于叙述者。旁白项目一镜只选角色发声、旁白或无声之一。
+
+启用多切技能，或模型支持单镜多切与多参考音画绑定时，把同场对手戏写成连贯的正反打。例如「中景，@[阿岚] 从画左伸手。@[阿岚]{钥匙呢？} 切近景，@[陈川] 望向画左，手指扣紧口袋。@[陈川]{丢了。}」核对声音绑定和参考素材上限。未启用多切技能且能力不明时按单一机位拆开，不假定支持多切。
+
+### 保存与续写
+
+用 `mcp__arcreel__get_episode_script` 核对已写镜头和修订号。长集每完成一个戏剧段落就调用一次 `mcp__arcreel__patch_episode_script`，在 `operations` 中用 `op="append"` 追加完整镜头，避免整集 JSON 在一次回复中截断。同集同轮各批共用唯一的 `generation_id`，下一批用刚返回的修订号。中断或冲突先重读，只补缺口。局部修订按稳定镜头 ID 更新，整集覆盖只在委托重做时单独提交 `replace`。
+
+## 第二遍，通读整集再改重头戏
+
+读回落盘的整集，连看开场、转折和结尾。第一镜是否给出值得追问的动作？连续同景别是否遮住了关键反应？冲突升级时谁先看见、谁还不知道？把重头戏中笼统的情绪改成表演、停顿、视线或切点，用 `update` 等局部操作写回。对照原文逐句核对发声顺序、说话人、遗漏和重复，再用 `mcp__arcreel__get_prompt_preview` 抽查关键镜头的最终提示词与参考图。交代改动的镜号和仍无法核实的内容。

@@ -27,7 +27,7 @@ class StoryboardInput(ShotInput):
     image_prompt: PromptText | None = Field(
         default=None, description="首帧画面。" + MENTIONS + "同时在对应的出场列表中列出名称。"
     )
-    video_prompt: PromptText | None = Field(default=None, description="动作与运镜。" + MENTIONS)
+    video_prompt: PromptText | None = Field(default=None, description="首帧之后的动作与运镜，用纯文本描述。")
     image_model: ShotModel | None = None
     image_resolution: str | None = None
     extra_reference_materials: list[str] | None = None

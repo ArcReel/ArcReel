@@ -220,13 +220,13 @@ def main() -> None:
         result = _request("POST", "/custom-endpoints/preview-request", _test_payload(args), _asset_files(args))
     elif args.command == "trial-run":
         if not args.confirm_cost:
-            parser.error("trial-run sends a billable provider request; ask the user, then pass --confirm-cost")
+            parser.error("trial-run sends a billable provider request; pass --confirm-cost only when authorized")
         result = _request("POST", "/custom-endpoints/trial-runs", _test_payload(args), _asset_files(args))
     elif args.command == "trial-status":
         result = _request("GET", f"/custom-endpoints/trial-runs/{args.run_id}")
     else:
         if args.endpoint_id is not None and not args.confirm_overwrite:
-            parser.error("overwriting an endpoint requires user approval and --confirm-overwrite")
+            parser.error("overwriting an endpoint requires authorization and --confirm-overwrite")
         path = f"/custom-endpoints/{args.endpoint_id}" if args.endpoint_id is not None else "/custom-endpoints"
         result = _request("PUT" if args.endpoint_id is not None else "POST", path, _json_file(args.definition))
     json.dump(result, sys.stdout, ensure_ascii=False, indent=2)

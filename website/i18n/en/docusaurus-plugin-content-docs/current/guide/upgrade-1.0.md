@@ -126,23 +126,12 @@ On first startup of 1.0.0, Alembic runs a one-time upgrade migration without kee
 
 ## 4. Project Skills and Custom `.claude/skills/` Migration {#custom-skills-migration}
 
-1.0.0 moves the single source of truth for project skills and instructions to Harness-agnostic `.agents/skills/` and `AGENTS.md`, projecting per-skill symlinks (POSIX) or NTFS junctions (Windows) plus a thin `CLAUDE.md` (`@AGENTS.md`) bridge for Claude Code.
+All content modes share the project’s `AGENTS.md`. ArcReel syncs active skills to `.agents/skills/`, creates relative symlinks or Windows junctions for Claude Code and includes `AGENTS.md` through `CLAUDE.md`.
 
-When opening an existing project after upgrading:
+During an upgrade, ArcReel compares files with the last distributed version, removes unchanged legacy files and preserves manual additions and edits. If you have custom skills in `.claude/skills/<name>/`, back up each directory outside the project before migrating it.
 
-- **Unmodified built-in `.claude/` files** are cleaned up against the legacy baseline and switched to `.agents/skills/` + `AGENTS.md`.
-- **Custom skills you manually created or modified under `.claude/skills/<name>`** are preserved untouched.
+1. Review the name and description in `SKILL.md` and any included scripts. Package the directory as a ZIP.
+2. Open **Project settings → Skills → Import skills** and select the ZIP. Choose **Global** to use the skill across projects. Check name conflicts and files that would be replaced before installing.
+3. Check the active version in the skill list. Type `/` in chat to see manually invocable skills. If Claude Code still reads the old physical directory, verify your backup, move the directory outside the project, restart the service and check the link.
 
-If you want your custom or customized skills to be shared across **Codex, Pi, Antigravity, and other ACP Harnesses**, manually migrate them to `.agents/skills/<name>`. **Watch out for directory name collisions**: if you customized a built-in skill, `.agents/skills/<name>` may already exist after upgrading. Running `cp -R .claude/skills/<name> .agents/skills/<name>` against an existing directory nests it as `.agents/skills/<name>/<name>`, so deleting the old directory afterward would leave the stock `SKILL.md` active. Check whether the target directory already exists and merge or overwrite its top-level files before removing the old directory:
-
-```bash
-# Run inside the target project directory (replace <name> with your skill directory)
-mkdir -p .agents/skills
-# If .agents/skills/<name> does not exist yet, copy the directory directly:
-cp -R .claude/skills/<name> .agents/skills/<name>
-# If .agents/skills/<name> already exists (for example, a customized built-in skill),
-# diff the files first, then copy the contents into .agents/skills/<name>/ (note the trailing slash):
-# cp -R .claude/skills/<name>/. .agents/skills/<name>/
-```
-
-Before deleting the old directory, verify that `.agents/skills/<name>/SKILL.md` contains your customized version (and that no nested `.agents/skills/<name>/<name>` directory was created). Once verified, remove the old physical directory at `.claude/skills/<name>`, **restart the ArcReel service** (so startup `sync_all_agent_profiles` recreates missing projections), and verify that `.claude/skills/<name>` is projected back to `.agents/skills/<name>` for Claude Code, keeping a single source of truth.
+Project backups exclude unmanaged files placed directly in `.agents/skills/`. Use a [project skill](./agent-engines.md#skill-scope) to include it in a backup.

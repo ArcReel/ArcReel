@@ -67,7 +67,9 @@ You can also enter the "Market" section by clicking "Get from market" in the "En
 
 In Browse, find entries by name, author, description, or market source, or filter to installed entries.
 
-Select Creative skills and choose the global scope or a project under Install skills in. Cards show the installation status for that destination. Open a skill and review its `SKILL.md` and file manifest. Skills with a `scripts/` directory show a warning. Install only from sources you trust. Project backups include project skills. An upstream version change can appear alongside local edits. When you confirm an update, ArcReel backs up the previous files in the trash before replacing them.
+Select **Creative skills** and choose **Global** or a project under **Install skills in**. Cards show the installation status for that destination. Select **View skill** and review `SKILL.md` and the file manifest. Skills with a `scripts/` directory show a warning. Check the source and contents before installing. Only project skills travel with a project backup.
+
+Check that the skill is enabled in the corresponding [skill list](./agent-engines.md#skill-scope). To try multiple cuts in a dialogue scene, install the skill in the current project and ask the Agent to apply it to a prompt preview only. The model must still support the required references and duration.
 
 Select Endpoints to filter by media type. Open a card to review the endpoint definition, version, and source. Install or Update opens the confirmation dialog. Use Open Endpoint for an installed entry that is up to date.
 
@@ -75,7 +77,7 @@ If the card requires a newer ArcReel version, you can still view the details. Up
 
 ### 3.2 Confirm Installation {#confirm-install}
 
-Click a card or "Install" to open the installation confirmation dialog. Check each part before installing:
+For a call endpoint, click its card or **Install** to open the confirmation dialog. Review the following details.
 
 1. **Header**: name, author, version, market source, and homepage. For entries from a third-party market source, the dialog shows "This source has not been reviewed by ArcReel".
 2. **Validation**: the definition's errors and warnings. "Confirm installation" is disabled, with the reason shown, when the index and definition do not match, validation reports errors, or the app version is lower than "Requires ArcReel ≥ x.y.z".
@@ -111,7 +113,9 @@ Only endpoints installed through the market count as "Installed". A definition i
 
 ## 4. Updates and Local Changes {#updates-and-local-changes}
 
-Installed endpoints carry two-axis status badges, shown on market cards, in the installation confirmation dialog, and in the endpoint detail header in the "Endpoints" section (for both declarative and ComfyUI endpoints):
+Market version and local edits are tracked independently. A skill can show both an available update and local changes. Export a ZIP from the skill list or compare your edits before updating. Select the same destination in the market, review the new files and confirm the replacement. ArcReel backs up the old files in the trash first.
+
+Endpoint status appears on market cards, in the installation dialog and in endpoint details.
 
 | Market status | Meaning |
 |---|---|
@@ -135,7 +139,9 @@ An update discards your local changes to the endpoint. To keep your own version 
 
 ## 5. Uninstall {#uninstall}
 
-Uninstalling means deleting the call endpoint. The following two entry points have the same effect:
+To uninstall a skill, open it in the corresponding global or project skill list, select **Uninstall** and confirm. ArcReel moves the old files to the trash. Another version with the same name may become active. Use the toggle to disable a skill temporarily.
+
+There are two ways to uninstall a call endpoint.
 
 - Click "Uninstall" in the footer of an installed entry's installation confirmation dialog, then click "Uninstall" again in the "Uninstall “name”?" confirmation.
 - Click "Delete" in the endpoint detail of the "Endpoints" section; it runs after confirmation.
@@ -172,7 +178,9 @@ For self-hosted deployments, set the environment variable `ARCREEL_OFFICIAL_SERV
 
 ### 6.4 Share to the Official Market {#share-to-official-market}
 
-Open a saved skill you created in global or project settings and choose Share to Market. Local checks cover files, frontmatter, icons, and suspected credentials. Review the files that will become public. Export a ZIP containing `skills/<slug>/` or, if the official service is enabled and accepts skills, submit a PR and open its link in the dialog. Review private information yourself before sharing. Automated checks can miss it.
+Open a skill you created in global or project settings, save it and select **Share to Market**. Local checks cover files, frontmatter, icons and suspected credentials. Inspect each file and remove private materials, credentials and internal URLs. Automated checks may miss them.
+
+Select **Export submission ZIP** to download a package containing `skills/<slug>/`. Follow the [contribution instructions](#contribute-and-host) to submit it yourself. If the official service is on and accepts skills, you can also select **Submit official market PR** and open the public PR link in the dialog. Exporting a ZIP does not submit the skill.
 
 When the official service is on, your own declarative and ComfyUI endpoints under "Endpoints" have a "Share to official market" button in the header. Save any unsaved changes first: the saved definition of the endpoint is what gets submitted.
 

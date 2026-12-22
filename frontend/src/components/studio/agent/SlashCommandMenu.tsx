@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { LucideIcon } from "lucide-react";
-import { FileText, Images, Scissors, SlidersHorizontal, Users, Zap } from "lucide-react";
+import { FileText, Images, Scissors, Users, Zap } from "lucide-react";
 import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { useAssistantStore } from "@/stores/assistant-store";
@@ -13,7 +13,6 @@ const ICON_MAP: Record<string, LucideIcon> = {
   users: Users,
   images: Images,
   scissors: Scissors,
-  "sliders-horizontal": SlidersHorizontal,
 };
 
 const CREATOR_SKILL_ORDER: readonly string[] = [
@@ -21,7 +20,6 @@ const CREATOR_SKILL_ORDER: readonly string[] = [
   "generate-assets",
   "generate-storyboard",
   "edit-video",
-  "manage-project",
 ];
 
 const DEVELOPER_LAST_SKILLS = new Set(["adapt-custom-endpoint"]);
