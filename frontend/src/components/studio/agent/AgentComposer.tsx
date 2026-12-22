@@ -31,7 +31,9 @@ import { Popover, PopoverContent } from "@/components/ui/popover";
 import { useMentions } from "./useMentions";
 import { AgentQueuedTray } from "./AgentQueuedTray";
 import { StudioContext } from "../studio-context";
-import { MANAGE_SKILLS, isCommittedSlashCommand, SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
+import {
+  MANAGE_SKILLS, isCommittedSlashCommand, slashKeyOf, slashTriggerOf, SlashCommandMenu, useSlashCommands,
+} from "./SlashCommandMenu";
 
 const AgentModelPicker = lazy(() => import("./AgentModelPicker"));
 
@@ -151,7 +153,7 @@ export function AgentComposer({
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
   const slashSkills = useSlashCommands(slash?.filter ?? null, {
     atStart: text.slice(0, slash?.pos).trim() === "",
-    hasAttachments: images.length > 0,
+    hasAttachments: images.length > 0 || !!mention.references?.length,
     hasSession: Boolean(currentSessionId),
   });
   const slashOpen = slashSkills.length > 0;
@@ -240,7 +242,7 @@ export function AgentComposer({
   };
 
   const moveSlashActive = (step: number) => {
-    const names = [...slashSkills.map((skill) => skill.name), MANAGE_SKILLS];
+    const names = [...slashSkills.map(slashKeyOf), MANAGE_SKILLS];
     const from = Math.max(0, names.indexOf(slashActive ?? ""));
     setSlashActive(names[(from + step + names.length) % names.length]);
   };
@@ -276,8 +278,8 @@ export function AgentComposer({
       if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault();
         if (slashActive === MANAGE_SKILLS) return manageSkills();
-        const skill = slashSkills.find((item) => item.name === slashActive) ?? slashSkills[0];
-        selectSlashCommand(`/${skill.name}`);
+        const skill = slashSkills.find((item) => slashKeyOf(item) === slashActive) ?? slashSkills[0];
+        selectSlashCommand(slashTriggerOf(skill));
         return;
       }
       if (event.key === "Escape") {

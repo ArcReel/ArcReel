@@ -65,6 +65,7 @@ logger = logging.getLogger(__name__)
 
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _RPC_TIMEOUT_S = 30.0
+_COMPACT_TIMEOUT_S = 600.0
 _STARTUP_VERIFY_TIMEOUT_S = 15.0
 _APPROVAL_PREFIX = "__ARCREEL_APPROVAL__:"
 _QUESTION_PREFIX = "__ARCREEL_QUESTION__:"
@@ -658,6 +659,10 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         *,
         deadline_seconds: float = _RPC_TIMEOUT_S,
     ) -> dict[str, Any]:
+        req_id = await self._start_rpc(command)
+        return await self._wait_rpc(req_id, command["type"], deadline_seconds)
+
+    async def _start_rpc(self, command: dict[str, Any]) -> str:
         self._rpc_counter += 1
         req_id = f"pi-req-{self._rpc_counter}-{uuid.uuid4().hex[:6]}"
         loop = asyncio.get_running_loop()
@@ -665,10 +670,16 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._pending_rpc[req_id] = fut
         try:
             await self._write_json_line({**command, "id": req_id})
-            async with asyncio.timeout(deadline_seconds):
-                resp = await fut
+        except BaseException:
+            self._pending_rpc.pop(req_id, None)
+            raise
+        return req_id
+
+    async def _wait_rpc(self, req_id: str, command_type: str, deadline_seconds: float) -> dict[str, Any]:
+        try:
+            resp = await asyncio.wait_for(self._pending_rpc[req_id], timeout=deadline_seconds)
             if resp.get("success") is False:
-                raise EngineConnectionError(str(resp.get("error") or f"Pi command {command.get('type')!r} failed"))
+                raise EngineConnectionError(str(resp.get("error") or f"Pi command {command_type!r} failed"))
             return resp
         finally:
             self._pending_rpc.pop(req_id, None)
@@ -980,7 +991,12 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         if self._compact_task is not None or (compact and self._is_streaming):
             raise EngineInputNotSentError("Pi session is busy")
         if compact:
-            self._compact_task = asyncio.create_task(self._run_compact_turn(message_uuid, content, instructions))
+            compact_cmd = {"type": "compact"}
+            if instructions:
+                compact_cmd["customInstructions"] = instructions
+            self._last_compaction_summary = None
+            req_id = await self._start_rpc(compact_cmd)
+            self._compact_task = asyncio.create_task(self._run_compact_turn(message_uuid, content, req_id))
             return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=False)
         text, images = _split_content_for_pi(content)
         cmd: dict[str, Any] = {"type": "prompt", "message": text}
@@ -1001,19 +1017,13 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             raise
         return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=queued)
 
-    async def _run_compact_turn(
-        self, message_uuid: str, content: str | list[dict[str, Any]], instructions: str | None
-    ) -> None:
-        self._last_compaction_summary = None
+    async def _run_compact_turn(self, message_uuid: str, content: str | list[dict[str, Any]], req_id: str) -> None:
         emit = self._event_queue.put_nowait
         emit({"type": "command_lifecycle", "command_uuid": message_uuid, "state": "started"})
         emit({"type": "user", "uuid": message_uuid, "content": content, "timestamp": utc_now_iso()})
         emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
-        cmd = {"type": "compact"}
-        if instructions:
-            cmd["customInstructions"] = instructions
         try:
-            response = await self._rpc_command(cmd, deadline_seconds=600.0)
+            response = await self._wait_rpc(req_id, "compact", _COMPACT_TIMEOUT_S)
             data = response.get("data")
             summary = data.get("summary") if isinstance(data, dict) else None
             emit(
@@ -1034,6 +1044,9 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 }
             )
         except (EngineError, OSError, TimeoutError, RuntimeError) as exc:
+            if isinstance(exc, TimeoutError) and self._process is not None and self._process.returncode is None:
+                await self._interrupt_best_effort()
+                await shutdown_subprocess(self._process, terminate_grace=2.0)
             emit({"type": "result", "subtype": "error", "is_error": True, "result": str(exc) or "Pi compact failed"})
         finally:
             self._compact_task = None

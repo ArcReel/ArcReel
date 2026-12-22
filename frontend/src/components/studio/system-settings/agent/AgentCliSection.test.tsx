@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
@@ -155,7 +155,7 @@ it("resumes polling after remount and refreshes the version after publication", 
   const onLoaded = vi.fn();
   render(<AgentCliSection onLoaded={onLoaded} />);
   expect(await screen.findByText("2.0", {}, { timeout: 3000 })).toBeVisible();
-  expect(onLoaded).toHaveBeenCalledWith(true);
+  await waitFor(() => expect(onLoaded).toHaveBeenCalledWith(true));
   expect(screen.getByRole("button", { name: "更新" })).toBeEnabled();
 });
 

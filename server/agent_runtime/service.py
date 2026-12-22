@@ -68,6 +68,7 @@ from server.agent_runtime.session_manager import (
 from server.agent_runtime.session_models import extract_title_from_content
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.skill_discovery import SkillDiscovery
+from server.agent_runtime.slash_commands import parse_compact_command
 from server.agent_runtime.wakeup_delivery import (
     WakeupBlockedError,
     WakeupDeliveryCoordinator,
@@ -527,6 +528,8 @@ class AssistantService:
         text = content.strip()
         if not text and not images:
             raise ValueError("消息内容不能为空")
+        if not images and parse_compact_command(text)[0]:
+            return text
         if references:
             mentions = []
             for ref in references:

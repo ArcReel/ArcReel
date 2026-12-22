@@ -377,6 +377,7 @@ export interface EntriesResponse {
 }
 
 export interface SkillInfo {
+  trigger?: string;
   kind?: "command" | "skill";
   argument_hint?: string;
   name: string;

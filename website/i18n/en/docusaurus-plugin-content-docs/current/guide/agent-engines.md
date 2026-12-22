@@ -145,7 +145,9 @@ Manage global skills under **Settings → Agent → Skills**. Under **Project se
 
 Select **New skill**, fill in `name` and `description` at the top of `SKILL.md`, then write the instructions below. Describe when the agent should use this skill. Choose an icon above the editor or add `icon: camera` to the frontmatter. Clear the icon to let the workspace pick one based on the skill name. After saving, type `/` in chat to see the skills you can invoke manually.
 
-In an existing conversation, type `/` at the start of a message without images. The **Session commands** group lists commands available for the current engine. Choose **Compact context** and press Enter to send `/compact`. The engine summarizes the conversation to free up context space. In Claude Code and Pi, you can add instructions about what to keep. In Codex, send `/compact` on its own. ACP shows the command only if the engine advertises it. If a turn is running, the command waits in the queue until the turn ends.
+In an existing conversation, type `/` at the start of a message without images or `@` references. The **Session commands** group lists commands available for the current engine. Choose **Compact context** and press Enter to send `/compact`. The engine summarizes the conversation to free up context space. In Claude Code and Pi, you can add instructions about what to keep. In Codex, send `/compact` on its own. ACP shows the command only if the engine advertises it. If a turn is running, the command waits in the queue until the turn ends.
+
+If a skill is also named `compact`, selecting it inserts `/skill:compact`. When you type and send `/compact` without images, the composer keeps any staged `@` references for your next message.
 
 ### Install and update skills {#skill-installation}
 

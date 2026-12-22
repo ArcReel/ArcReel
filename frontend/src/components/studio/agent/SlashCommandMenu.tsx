@@ -15,6 +15,14 @@ const WORKFLOW = [
 ];
 const GROUPS = ["slash_commands", "slash_builtin", "slash_custom", "slash_engine"] as const;
 
+export function slashTriggerOf(skill: SkillInfo): string {
+  return skill.trigger || `/${skill.name}`;
+}
+
+export function slashKeyOf(skill: SkillInfo): string {
+  return `${skill.kind ?? "skill"}:${skill.name}`;
+}
+
 function scopeOf({ scope }: SkillInfo) {
   return scope === "unmanaged" || scope === "user" ? "engine" : scope;
 }
@@ -68,6 +76,7 @@ function scoreField(raw: string | undefined, query: string, base: number, fuzzy?
 function scoreProviderSkill(t: TFunction, skill: SkillInfo, query: string) {
   return Math.min(
     scoreField(skill.name, query, 0, 100),
+    scoreField(slashTriggerOf(skill).slice(1), query, 0),
     scoreField(skillLabel(t, skill), query, 1, 110),
     scoreField(skill.short_description, query, 20),
     scoreField(skillDescription(t, skill), query, 30),
@@ -78,7 +87,9 @@ function scoreProviderSkill(t: TFunction, skill: SkillInfo, query: string) {
 
 export function isCommittedSlashCommand(filter: string, skills: readonly SkillInfo[]): boolean {
   const firstSpace = filter.search(/\s/);
-  return firstSpace >= 0 && skills.some((skill) => skill.name === filter.slice(0, firstSpace));
+  if (firstSpace < 0) return false;
+  const token = filter.slice(0, firstSpace);
+  return skills.some(skill => skill.name === token || slashTriggerOf(skill).slice(1) === token);
 }
 
 interface SlashContext {
@@ -137,10 +148,9 @@ export function SlashCommandMenu({
   const { t } = useTranslation("dashboard");
   const open = skills.length > 0;
   const groups = searching ? [skills] : GROUPS.map((_, index) => skills.filter(skill => groupOf(skill) === index));
-  const activeName = useMemo(
-    () => (active === MANAGE_SKILLS || skills.some((skill) => skill.name === active) ? active : skills[0]?.name),
-    [active, skills],
-  );
+  const activeKey = active === MANAGE_SKILLS || skills.some(skill => slashKeyOf(skill) === active)
+    ? active
+    : skills[0] && slashKeyOf(skills[0]);
 
   // cmdk 给列表与选项生成自己的 id，并在自己的提交里异步更新选中项；输入框要引用它们，只能等 DOM
   // 落定后读出来。弹层在打开后的下一次提交才挂上列表，所以列表元素记在 state 里，挂上后监听变化
@@ -180,7 +190,7 @@ export function SlashCommandMenu({
         <Command
           shouldFilter={false}
           loop
-          value={activeName ?? ""}
+          value={activeKey ?? ""}
           onValueChange={onActiveChange}
           label={t("slash_menu_label")}
           className="p-0"
@@ -193,9 +203,9 @@ export function SlashCommandMenu({
                   const Icon = skill.kind === "command" ? Minimize2 : resolveSkillIcon(skill.name, skill.icon).Icon;
                   return (
                     <CommandItem
-                      key={skill.name}
-                      value={skill.name}
-                      onSelect={() => onSelect(`/${skill.name}`)}
+                      key={slashKeyOf(skill)}
+                      value={slashKeyOf(skill)}
+                      onSelect={() => onSelect(slashTriggerOf(skill))}
                       onMouseDown={(event) => event.preventDefault()}
                       className="items-start gap-2 px-2 py-1 [&>svg:last-child]:hidden"
                     >
@@ -203,13 +213,13 @@ export function SlashCommandMenu({
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5 leading-5">
                           <span className="truncate font-medium">{skillLabel(t, skill)}</span>
-                          <span className="truncate font-mono text-xs text-muted-foreground">/{skill.name}</span>
+                          <span className="truncate font-mono text-xs text-muted-foreground">{slashTriggerOf(skill)}</span>
                           {skill.argument_hint && (
                             <span className="truncate text-xs text-muted-foreground">
                               {skill.argument_hint === "[instructions]" ? t("slash_cmd_instructions") : skill.argument_hint}
                             </span>
                           )}
-                          {(searching || skill.scope !== "builtin") && (
+                          {(searching || (skill.kind !== "command" && skill.scope !== "builtin")) && (
                             <span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-[10px] leading-4 text-muted-foreground">
                               {t(`skills_scope_${scopeOf(skill)}`)}
                             </span>

@@ -1255,29 +1255,28 @@ async def test_pi_compact_while_streaming_waits_for_idle(tmp_path, monkeypatch, 
     from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
 
     calls = asyncio.Queue()
-    release = asyncio.Event()
 
     async def start(handle):
         handle._engine_thread_id = "pi-test"
 
-        async def rpc(cmd, **kwargs):
+        async def write(payload):
+            cmd = payload.copy()
+            req_id = cmd.pop("id")
             if cmd["type"] == "prompt":
                 handle._handle_pi_event({"type": "agent_start"})
             if cmd["type"] in {"compact", "prompt"}:
-                calls.put_nowait((handle, cmd))
-            if cmd["type"] == "compact":
-                await release.wait()
-                handle._handle_pi_event({"type": "compaction_end", "result": {"summary": "kept notes"}})
-            return {"success": True}
+                calls.put_nowait((handle, cmd, req_id))
+            if cmd["type"] != "compact":
+                handle._pending_rpc[req_id].set_result({"success": True})
 
-        handle._rpc_command = rpc
+        handle._write_json_line = write
 
     monkeypatch.setattr(PiSessionHandle, "start", start)
     engine, _, service, _, _ = await _make_env(tmp_path, PiDriver(cli_manager=object()))
     try:
         async with asyncio.timeout(5):
             sid = (await service.send_or_create("demo", "first"))["session_id"]
-            handle, first = await calls.get()
+            handle, first, _ = await calls.get()
             assert first["type"] == "prompt"
             content = "/compact" + (f" {instructions}" if instructions else "")
             item = (await service.send_or_create("demo", content, session_id=sid))["queued_message"]
@@ -1285,14 +1284,15 @@ async def test_pi_compact_while_streaming_waits_for_idle(tmp_path, monkeypatch, 
                 await service.send_queued_message_now("demo", sid, item["id"])
             assert calls.empty()
             handle._handle_pi_event({"type": "agent_end"})
-            _, compact = await calls.get()
+            _, compact, req_id = await calls.get()
             assert compact == (
                 {"type": "compact", "customInstructions": instructions} if instructions else {"type": "compact"}
             )
             assert "queued_message" in await service.send_or_create("demo", "next", session_id=sid)
             assert calls.empty()
-            release.set()
-            _, prompt = await calls.get()
+            handle._handle_pi_event({"type": "compaction_end", "result": {"summary": "kept notes"}})
+            handle._pending_rpc[req_id].set_result({"success": True})
+            _, prompt, _ = await calls.get()
             assert prompt == {"type": "prompt", "message": "next"}
             entries = await service.event_log_store.list_after(sid)
             assert [e["content"][0]["text"] for e in entries if e.get("subtype") == "compact_summary"] == ["kept notes"]
@@ -1314,19 +1314,19 @@ async def test_pi_compact_closed_stdin_rejects_before_start(tmp_path):
     assert not handle._pending_rpc
 
 
-async def test_pi_compact_timeout_stops_process_before_idle(tmp_path):
+async def test_pi_compact_timeout_stops_process_before_idle(tmp_path, monkeypatch):
     from tests.unit.server.agent_runtime.cli_process_support import CliProcess
 
     spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default")
     handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
     handle._process = proc = CliProcess(())
 
+    monkeypatch.setattr("server.agent_runtime.drivers.pi._COMPACT_TIMEOUT_S", 0.01)
+
     def receive(raw):
         proc.receive(raw)
         frame = proc.written[-1]
-        if frame["type"] == "compact":
-            handle._pending_rpc[frame["id"]].set_exception(TimeoutError())
-        else:
+        if frame["type"] == "abort_compact":
             handle._pending_rpc[frame["id"]].set_result({"success": True})
 
     proc.stdin.write.side_effect = receive

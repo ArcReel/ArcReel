@@ -111,7 +111,10 @@ export function createAssistantSessionActions(deps: {
     let { sessionId } = operation;
     if (draftKey && draftKey !== composerDraftKey(projectName, sessionId)) return false;
     const draft = draftKey ? store.getState().composerDrafts[draftKey] : undefined;
-    const references = episodeId === undefined ? draft?.references ?? [] : [{ kind: "episode" as const, episode_id: episodeId }];
+    const compact = !images?.length && /^\/compact(?:\s|$)/i.test(content.trim());
+    const references = compact ? [] : episodeId === undefined
+      ? draft?.references ?? []
+      : [{ kind: "episode" as const, episode_id: episodeId }];
     store.getState().setSending(true);
     store.getState().setError(null);
     store.getState().setStartupFailure(null);
@@ -141,7 +144,7 @@ export function createAssistantSessionActions(deps: {
       // 首条消息先移交余稿再公布 ID，路由切换和补读消息都可能早于 sendMessage 返回。
       if (draftKey && draft) {
         const target = sessionId ? draftKey : composerDraftKey(projectName, returnedSessionId);
-        store.getState().acceptComposerDraft(draftKey, draft, target);
+        store.getState().acceptComposerDraft(draftKey, { ...draft, references }, target);
       }
       if (!sessionId) {
         const newSession = buildOptimisticNewSession(

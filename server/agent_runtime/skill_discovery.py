@@ -257,24 +257,34 @@ class SkillDiscovery:
             rows, hidden = (
                 await _native(agent, binding, project, self.pm.layout.root, cli_path, fresh) if agent else ([], set())
             )
-            merged = {
+            skills_by_name: dict[str, Row] = {
                 s["name"]: {**s, "kind": "skill"}
                 for s in managed
                 if s["effective"] and s["enabled"] and s["user_invocable"] and s["name"] not in hidden
             }
             hidden.update(s["name"] for s in managed if not s["enabled"] or not s["user_invocable"])
-            # Claude includes skills in slash_commands. Keep their richer metadata and scope.
-            candidates = [*rows, *(commands or [])]
+            commands_by_name: dict[str, Row] = {}
             if agent and agent.engine_kind in {"codex", "claude_code", "pi"}:
                 compact = _engine_row("compact", {"description": "Compact the conversation history."}, kind="command")
                 if agent.engine_kind != "codex":
                     compact["argument_hint"] = "[instructions]"
-                candidates.insert(0, compact)
-            for row in sorted(candidates, key=lambda item: item["kind"] == "command"):
+                commands_by_name["compact"] = compact
+
+            for row in sorted([*rows, *(commands or [])], key=lambda item: item["kind"] == "command"):
                 name = row["name"]
-                if name not in hidden and re.fullmatch(r"[\w.:-]+(?:/[\w.:-]+)*", name):
-                    merged.setdefault(name, row)
-            result = list(merged.values())
+                if not re.fullmatch(r"[\w.:-]+(?:/[\w.:-]+)*", name):
+                    continue
+                if row["kind"] == "skill":
+                    if name not in hidden:
+                        skills_by_name.setdefault(name, row.copy())
+                # Claude echoes skills as commands. The bare /compact trigger belongs to the engine.
+                elif name == "compact" or (name not in skills_by_name and name not in hidden):
+                    commands_by_name.setdefault(name, row)
+
+            for name, skill in skills_by_name.items():
+                if name == "compact" or name in commands_by_name:
+                    skill["trigger"] = f"/skill:{name}"
+            result = [*commands_by_name.values(), *skills_by_name.values()]
             self._cache[key] = (time.monotonic() + 25, revision, commands, result)
             if len(self._cache) > 128:
                 self._cache.pop(next(iter(self._cache)))
