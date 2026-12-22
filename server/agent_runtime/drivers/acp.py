@@ -67,7 +67,7 @@ from server.agent_runtime.drivers.base import (
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
 from server.agent_runtime.skill_discovery import record_commands
-from server.agent_runtime.slash_commands import expand_skill_prompt, is_non_steerable_command
+from server.agent_runtime.slash_commands import is_non_steerable_command, translate_skill_command
 
 logger = logging.getLogger(__name__)
 
@@ -1414,7 +1414,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             model_name = self._active_model or self._features.agent_name or "acp"
             try:
                 prefix = await self._resolve_system_prompt() if self._system_prompt_pending else ""
-                wire_content = await expand_skill_prompt(content, self._spec)
+                wire_content = translate_skill_command(content, engine_kind="acp")
                 if turn.cancelled_before_send:
                     self._event_queue.put_nowait(
                         {"type": "command_lifecycle", "command_uuid": message_uuid, "state": "cancelled"}

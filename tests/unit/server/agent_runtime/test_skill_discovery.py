@@ -44,29 +44,7 @@ async def test_project_compact_skill_has_distinct_trigger_even_before_session(wo
         assert rows[-1]["title"] == "精简脚本"
 
 
-async def test_disabled_global_skill_cannot_be_resolved_from_source_or_mirror(workspace):
-    from server.agent_runtime.slash_commands import parse_skill_invocation
-
-    discovery, project = workspace
-    pm = discovery.pm
-    source = pm.layout.global_skills_dir / "compact/SKILL.md"
-    source.parent.mkdir(parents=True)
-    source.write_text("---\nname: compact\ndescription: Shorten a script\n---\n")
-    manager = SkillManager(pm, "demo")
-    agent = Agent(engine_kind="claude_code")
-    spec = EngineSessionSpec("s", "demo", project, pm.layout.root, "default", connection=agent)
-    await asyncio.to_thread(manager.change, "toggle", "global", ["compact"], enabled=False)
-    assert source.is_file()
-    assert (await parse_skill_invocation("/skill:compact", spec)).path is None
-    write_skill(project / ".claude/skills", "compact")
-    assert (await parse_skill_invocation("/skill:compact", spec)).path is None
-    await asyncio.to_thread(manager.change, "toggle", "global", ["compact"], enabled=True)
-    assert (await parse_skill_invocation("/skill:compact", spec)).path == project / ".agents/skills/compact/SKILL.md"
-
-
 async def test_claude_plugins_settings_and_fresh(workspace, tmp_path):
-    from server.agent_runtime.slash_commands import resolve_skill_markdown_path
-
     discovery, project = workspace
     config = tmp_path / "instance"
     agent = Agent(id=1, engine_kind="claude_code", state_dir=str(config))
@@ -85,11 +63,6 @@ async def test_claude_plugins_settings_and_fresh(workspace, tmp_path):
     (project / ".claude/settings.local.json").write_text(json.dumps({"skillOverrides": {"flag-yes": "off"}}))
     rows = await discovery.snapshot("demo", agent)
     assert {r["name"] for r in rows if r["scope"] == "engine"} == {"flag-true", "tool:inspect", "compact"}
-    for name in ("flag-true", "flag-on", "flag-yes", "flag-false"):
-        path = resolve_skill_markdown_path(
-            name, project_cwd=project, engine_kind="claude_code", env_overrides={"CLAUDE_CONFIG_DIR": str(config)}
-        )
-        assert path == (config / f"skills/{name}/SKILL.md" if name == "flag-true" else None)
     write_skill(config / "skills", "new")
     assert await discovery.snapshot("demo", agent) == rows
     assert "new" in {s["name"] for s in await discovery.snapshot("demo", agent, fresh=True)}

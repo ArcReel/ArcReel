@@ -1069,41 +1069,6 @@ async def test_interrupt_during_deferred_digest_cancels_unsent_prompt(tmp_path: 
     assert "startup context" in json.dumps(prompt)
 
 
-async def test_interrupt_during_later_skill_expansion_skips_prompt(tmp_path, monkeypatch):
-    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
-    state = tmp_path / "state.json"
-    spec = _make_spec(tmp_path, stub, state_file=state, stub_mode="deferred")
-    spec.append_system_prompt = "startup context"
-    handle = await AcpEngineDriver().open_session(spec)
-    started = asyncio.Event()
-    release = asyncio.Event()
-
-    async def expand(content, spec):
-        started.set()
-        await release.wait()
-        return content
-
-    try:
-        await handle.start()
-        await handle.send_message("first", message_uuid="first")
-        await _collect_until_idle(handle)
-        monkeypatch.setattr("server.agent_runtime.drivers.acp.expand_skill_prompt", expand)
-        await handle.send_message("/skill:compact", message_uuid="second")
-        await asyncio.wait_for(started.wait(), timeout=5)
-        await handle.interrupt()
-        release.set()
-        frames = await _collect_until_idle(handle)
-    finally:
-        release.set()
-        await handle.close()
-    methods = json.loads(state.read_text())["methods"]
-    prompts = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
-    assert len(prompts) == 1
-    assert "first" in json.dumps(prompts[0])
-    assert [f["subtype"] for f in frames if f["type"] == "result"] == ["interrupted"]
-    assert [f["state"] for f in frames if f["type"] == "command_lifecycle"] == ["cancelled"]
-
-
 async def test_acp_native_compact_only_runs_as_a_prompt(tmp_path: Path) -> None:
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state_file = tmp_path / "state.json"
@@ -1129,9 +1094,6 @@ async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state = tmp_path / "state.json"
     spec = _make_spec(tmp_path, stub, state_file=state)
-    path = spec.project_cwd / ".arcreel/skills/compact/SKILL.md"
-    path.parent.mkdir(parents=True)
-    path.touch()
     driver = AcpEngineDriver()
     open_session = driver.open_session
 
@@ -1151,7 +1113,10 @@ async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
         assert blocks == [
             {
                 "type": "text",
-                "text": f'精简第一集\n@episode/1\n\n[The user invoked skill "compact". Follow the instructions at: {path}]',
+                "text": (
+                    '精简第一集\n@episode/1\n\n[The user invoked the "compact" skill. '
+                    'Invoke the Skill tool for "compact" and follow its instructions.]'
+                ),
             }
         ]
     finally:

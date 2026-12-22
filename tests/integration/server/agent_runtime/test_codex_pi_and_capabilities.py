@@ -1252,7 +1252,7 @@ async def test_codex_compaction_rpc_and_summary(tmp_path, summary):
     assert (entry["subtype"], entry["uuid"]) == ("compact_summary", "compact-item")
     await handle.send_message("/skill:compact", message_uuid="skill")
     assert calls[-1][0] == "turn/start"
-    assert calls[-1][1]["input"][-1] == {"type": "text", "text": "$compact"}
+    assert calls[-1][1]["input"] == [{"type": "text", "text": "$compact"}]
     assert _drain(handle)[-1]["content"] == "/skill:compact"
     await handle.send_message("/compact keep notes", message_uuid="m2")
     assert calls[-1][0] == "turn/start"
@@ -1485,10 +1485,7 @@ async def test_codex_skill_wire_and_history(codex_service):
     assert [e["content"] for e in entries if e["type"] == "user"] == [[{"type": "text", "text": prompt}]]
     calls = json.loads(capture.read_text())["rpc"]
     [inputs] = [c["params"]["input"] for c in calls if c.get("method") == "turn/start"]
-    assert inputs == [
-        {"type": "skill", "name": "compact", "path": str(path)},
-        {"type": "text", "text": "$compact 精简第一集\n@episode/1"},
-    ]
+    assert inputs == [{"type": "text", "text": "$compact 精简第一集\n@episode/1"}]
 
 
 async def test_pi_stuck_compact_interrupt_resumes_session_with_native_skill(tmp_path):

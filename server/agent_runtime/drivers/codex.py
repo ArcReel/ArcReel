@@ -58,7 +58,7 @@ from server.agent_runtime.drivers.base import (
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.process_env import build_agent_cli_env
-from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command, parse_skill_invocation
+from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command, translate_skill_command
 
 logger = logging.getLogger(__name__)
 
@@ -1343,14 +1343,8 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             raise EngineInputNotSentError("Codex /compact cannot steer into an active turn")
         if not self._engine_thread_id:
             raise EngineInputNotSentError("Codex thread is not initialized")
-        skill = await parse_skill_invocation(content, self._spec, engine_kind="codex")
-        wire_content = content
-        if skill:
-            mention = f"${skill.name}" + (f" {skill.rest}" if skill.rest else "")
-            wire_content = skill.replace_text(content, mention)
+        wire_content = translate_skill_command(content, engine_kind="codex")
         inputs = _content_to_codex_inputs(wire_content)
-        if skill and skill.path:
-            inputs.insert(0, {"type": "skill", "name": skill.name, "path": str(skill.path)})
         if priority == "now":
             active_turn = self._active_turn_id
             if active_turn is None:

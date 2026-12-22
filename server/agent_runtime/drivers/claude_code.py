@@ -58,7 +58,7 @@ from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.process_env import build_claude_cli_env
 from server.agent_runtime.skill_discovery import record_commands
-from server.agent_runtime.slash_commands import expand_skill_prompt, is_non_steerable_command
+from server.agent_runtime.slash_commands import is_non_steerable_command, translate_skill_command
 
 logger = logging.getLogger(__name__)
 
@@ -832,7 +832,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             "type": "user",
             "message": {
                 "role": "user",
-                "content": await expand_skill_prompt(content, self._spec, engine_kind="claude_code"),
+                "content": translate_skill_command(content, engine_kind="claude_code"),
             },
             "parent_tool_use_id": None,
             "uuid": message_uuid,
