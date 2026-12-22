@@ -31,11 +31,17 @@ class AgentProfileSync:
     PROJECT_FILE = PROJECT_FILENAME
     projects_dir: Path
 
+    def sync_session_profile(self, project_dir: Path) -> None:
+        """Only materialize profiles on a current project, as in startup sync."""
+        if inspect_project_schema(project_dir).state == "supported":
+            self.sync_agent_profile(project_dir)
+
     def sync_agent_profile(
         self,
         project_dir: Path,
         *,
         content_mode: ContentMode | None = None,
+        reset_skills: set[str] | None = None,
     ) -> dict:
         """物化 agent_runtime_profile 到项目目录的 .claude / CLAUDE.md。
 
@@ -55,13 +61,14 @@ class AgentProfileSync:
         if content_mode is None:
             content_mode = self._resolve_content_mode(project_dir)
         profile_dir = agent_profile_dir()
-        return sync_profile_to_project(profile_dir, project_dir, content_mode)
+        return sync_profile_to_project(profile_dir, project_dir, content_mode, reset_skills=reset_skills)
 
     def force_resync_profile(
         self,
         project_dir: Path,
         *,
         paths: list[str] | None = None,
+        confirm_overwrite: bool = False,
         content_mode: ContentMode | None = None,
     ) -> dict:
         """强制按 profile 覆盖项目内对应文件并刷新 manifest。
@@ -75,7 +82,9 @@ class AgentProfileSync:
         if content_mode is None:
             content_mode = self._resolve_content_mode(project_dir)
         profile_dir = agent_profile_dir()
-        return _force_resync_profile(profile_dir, project_dir, content_mode, paths=paths)
+        return _force_resync_profile(
+            profile_dir, project_dir, content_mode, paths=paths, confirm_overwrite=confirm_overwrite
+        )
 
     def get_agent_profile_status(self, project_dir: Path) -> dict[str, object]:
         """Describe project-local Agent Profile customizations for settings UI."""

@@ -54,6 +54,20 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
     });
   });
 
+  it("shows custom scope and description and hides skills that cannot be invoked", async () => {
+    useAssistantStore.getState().setSkills([
+      { ...skill("edit-video", "Custom editor", "zap"), scope: "global" },
+      { ...skill("mix", "Audio", "zap"), scope: "unmanaged" },
+      { ...skill("hidden", "Hidden", "zap"), user_invocable: false },
+    ]);
+    renderComposer();
+    fireEvent.change(screen.getByPlaceholderText("输入消息"), { target: { value: "/", selectionStart: 1 } });
+    expect(await screen.findByText("Custom editor")).toBeInTheDocument();
+    expect(screen.getByText("全局")).toBeInTheDocument();
+    expect(screen.getByText("未托管")).toBeInTheDocument();
+    expect(screen.queryByText("/hidden")).not.toBeInTheDocument();
+  });
+
   it("keeps a committed slash command closed and submits on Enter after skills load asynchronously", async () => {
     useAssistantStore.setState({ skills: [] });
     const { onSend } = renderComposer();

@@ -43,12 +43,15 @@ export function sortSlashSkills(skills: readonly SkillInfo[]): SkillInfo[] {
   });
 }
 
-function skillLabel(t: TFunction, skillName: string): string | undefined {
-  const value = t(`dashboard:skill_name_${skillName.replace(/-/g, "_")}`, { defaultValue: undefined });
+function skillLabel(t: TFunction, skill: SkillInfo): string | undefined {
+  if (skill.scope !== "builtin") return undefined;
+  const skillName = skill.name;
+  const value = t(`dashboard:skill_name_${skillName.replace(/-/g, "_")}`, { defaultValue: "" });
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
 function skillDescription(t: TFunction, skill: SkillInfo): string {
+  if (skill.scope !== "builtin") return skill.description;
   const value = t(`dashboard:skill_desc_${skill.name.replace(/-/g, "_")}`, { defaultValue: "" });
   return typeof value === "string" && value.length > 0 ? value : skill.description;
 }
@@ -64,11 +67,11 @@ export function useSlashCommands(filter: string | null): SkillInfo[] {
   return useMemo(() => {
     if (filter === null || isCommittedSlashCommand(filter, skills)) return [];
     const query = filter.trim().toLowerCase();
-    const ordered = sortSlashSkills(skills);
+    const ordered = sortSlashSkills(skills.filter(skill => skill.user_invocable !== false));
     if (!query) return ordered;
     const words = query.split(/\s+/);
     return ordered.filter((skill) => {
-      const searchable = [skill.name, skillLabel(t, skill.name), skillDescription(t, skill)].join(" ").toLowerCase();
+      const searchable = [skill.name, skillLabel(t, skill), skillDescription(t, skill)].join(" ").toLowerCase();
       return words.every((word) => searchable.includes(word));
     });
   }, [filter, skills, t]);
@@ -148,7 +151,7 @@ export function SlashCommandMenu({
             <CommandGroup>
               {skills.map((skill) => {
                 const Icon = (skill.icon && ICON_MAP[skill.icon]) || Zap;
-                const label = skillLabel(t, skill.name);
+                const label = skillLabel(t, skill);
                 const description = skillDescription(t, skill);
                 return (
                   <CommandItem
@@ -166,6 +169,9 @@ export function SlashCommandMenu({
                       </span>
                       <span className="truncate text-xs text-muted-foreground">{description}</span>
                     </span>
+                    {skill.scope !== "builtin" && skill.scope !== "user" && (
+                      <span className="shrink-0 text-xs text-muted-foreground">{t(`skills_scope_${skill.scope}`)}</span>
+                    )}
                   </CommandItem>
                 );
               })}

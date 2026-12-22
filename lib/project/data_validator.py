@@ -151,6 +151,7 @@ class DataValidator:
     EXTERNAL_URI_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
     ALLOWED_ROOT_ENTRIES: ClassVar[set[str]] = {
         "project.json",
+        "skills-lock.json",
         "style_reference.png",
         "style_reference.jpg",
         "style_reference.jpeg",

@@ -1,12 +1,12 @@
 """Cross-engine Agent profile projection and minimal managed baseline manifest.
 
-Canonical project source of truth lives in ``AGENTS.md`` and ``.agents/skills/<skill-name>/``
+The project runtime reads ``AGENTS.md`` and merged ``.agents/skills/<skill-name>/``
 (natively read by Codex, Antigravity, and Pi). For Claude Code compatibility, each canonical
 skill directory is projected to ``.claude/skills/<skill-name>`` via relative symlink (POSIX) or
 NTFS directory junction (Windows, with automatic copy fallback), paired with a thin ``CLAUDE.md``
 bridge containing ``@AGENTS.md``.
 
-The manifest at ``{project_dir}/.arcreel_profile_manifest.json`` tracks built-in file hashes and
+The manifest at ``{project_dir}/.arcreel_profile_manifest.json`` tracks skill ownership, folder hashes and
 user deletions (tombstones) so upgrades update unmodified built-in files while preserving user
 customizations and deletions. Legacy ``schema_version == 1`` projects undergo a one-time cleanup
 of unmodified ``.claude/`` built-in files while retaining user-modified and user-only files.
@@ -31,8 +31,24 @@ from typing import Literal, cast
 
 import portalocker
 
+from lib.agent.skill_files import (
+    LOCK,
+    SKILL_PREFIX,
+    Skill,
+    catalog,
+    checked_path,
+    own_hash,
+    project_skills_dir,
+    read_folder,
+    read_lock,
+    replace_folder,
+    save_lock,
+    valid_name,
+)
 from lib.artifacts.formal_write import project_metadata_lock
+from lib.infra.api_errors import ConflictError
 from lib.infra.content_digest import sha256_file
+from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.project import project_trash
 
@@ -95,11 +111,10 @@ def _dir_sha256(root: Path) -> str:
     digest = hashlib.sha256()
     if not root.is_dir():
         return digest.hexdigest()
-    files = sorted(_walk_files(root, root))
-    for rel in files:
+    for rel, content in sorted(read_folder(root).items()):
         digest.update(rel.encode("utf-8"))
         digest.update(b"\0")
-        digest.update(sha256_file(root / rel).encode("ascii"))
+        digest.update(hashlib.sha256(content).hexdigest().encode("ascii"))
         digest.update(b"\n")
     return digest.hexdigest()
 
@@ -297,6 +312,10 @@ def _create_posix_symlink(rel_target: str, link_path: Path) -> None:
     os.symlink(rel_target, link_path, target_is_directory=True)
 
 
+def _copy_clean_skill(source: Path, target: Path) -> None:
+    replace_folder(target, read_folder(source))
+
+
 @dataclasses.dataclass(frozen=True)
 class SkillProjectionAdapter:
     """Explicit platform seam for skill directory projection (symlink / NTFS junction / copy)."""
@@ -306,7 +325,7 @@ class SkillProjectionAdapter:
     remove_windows_junction: Callable[[Path], None] = _remove_windows_junction
     is_windows_junction: Callable[[Path], bool] = _is_windows_junction
     create_posix_symlink: Callable[[str, Path], None] = _create_posix_symlink
-    copy_tree: Callable[[Path, Path], object] = shutil.copytree
+    copy_tree: Callable[[Path, Path], object] = _copy_clean_skill
 
 
 DEFAULT_PROJECTION_ADAPTER = SkillProjectionAdapter()
@@ -491,6 +510,7 @@ class Manifest:
     entries: dict[str, dict]
     content_mode: ContentMode | None = None
     projections: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
+    skills: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
 
     @classmethod
     def empty(cls) -> Manifest:
@@ -510,6 +530,8 @@ class Manifest:
         }
         if self.content_mode is not None:
             data["content_mode"] = self.content_mode
+        if self.skills:
+            data["skills"] = self.skills
         if self.projections:
             data["projections"] = dict(sorted(self.projections.items()))
         return data
@@ -597,6 +619,15 @@ def _load_raw_manifest(project_dir: Path) -> tuple[Manifest, bytes] | None:
     projections = _parse_projections(data.get("projections"), path)
     if projections is None:
         return None
+    skills = data.get("skills", {})
+    if not isinstance(skills, dict) or any(
+        not valid_name(name)
+        or not isinstance(entry, dict)
+        or entry.get("scope") not in ("builtin", "global", "project")
+        or not isinstance(entry.get("hash"), str)
+        for name, entry in skills.items()
+    ):
+        return None
     raw_mode = data.get("content_mode")
     content_mode: ContentMode | None
     if raw_mode is None:
@@ -613,6 +644,7 @@ def _load_raw_manifest(project_dir: Path) -> tuple[Manifest, bytes] | None:
             entries=entries,
             content_mode=content_mode,
             projections=projections,
+            skills=skills,
         ),
         raw,
     )
@@ -831,7 +863,7 @@ def _trash_discarded_files(
             candidates.extend(Path(dirpath) / name for name in filenames)
     for path in candidates:
         rel = path.relative_to(project_dir).as_posix()
-        if path.is_symlink() or not path.is_file() or _is_skippable_dest(rel):
+        if rel.startswith(SKILL_PREFIX) or path.is_symlink() or not path.is_file() or _is_skippable_dest(rel):
             continue
         source = profile_dir / mapping[rel] if rel in mapping else None
         if source is None or not source.is_file() or sha256_file(source) != sha256_file(path):
@@ -864,48 +896,6 @@ def _remove_path_for_reset(path: Path) -> None:
                     _remove_windows_junction(child)
                     dirnames.remove(name)
         shutil.rmtree(path)
-
-
-def _full_reset_from_profile(
-    profile_dir: Path,
-    project_dir: Path,
-    mapping: dict[str, str],
-    *,
-    content_mode: ContentMode | None = None,
-    existing_projections: dict[str, dict[str, str]] | None = None,
-    projection_adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
-) -> dict:
-    """删除 dest，从 profile 全量物化 ``.agents/`` + ``AGENTS.md`` 及 Claude 投影，写 manifest baseline。"""
-    stats = _new_stats()
-
-    _trash_discarded_files(profile_dir, project_dir, mapping, existing_projections or {})
-    for target in (
-        project_dir / _PROFILE_TREE_ROOT,
-        project_dir / _PROFILE_TOP_FILE,
-        project_dir / _LEGACY_TREE_ROOT,
-        project_dir / _LEGACY_TOP_FILE,
-    ):
-        _remove_path_for_reset(target)
-
-    manifest = Manifest.empty()
-    for rel in sorted(mapping):
-        source_rel = mapping[rel]
-        source = profile_dir / source_rel
-        try:
-            _safe_copy(source, project_dir / rel)
-            sha = sha256_file(source)
-            size = source.stat().st_size
-            manifest.entries[rel] = _profile_active_entry(sha, size)
-            stats["migrated_total"] += 1
-            stats["created"] += 1
-        except OSError as e:
-            logger.warning("profile reset skip %s: %s", rel, e)
-            stats["errors"] += 1
-
-    manifest.content_mode = content_mode
-    _sync_claude_projection(project_dir, manifest, projection_adapter)
-    save_manifest(project_dir, manifest, original_bytes=None)
-    return stats
 
 
 def _apply_decision(
@@ -998,11 +988,183 @@ def _apply_decision(
             raise NotImplementedError(f"unreachable case: {p_exists=} {d_exists=} {m_kind=}")
 
 
+def _upgrade_skill_entries(project: Path, manifest: Manifest) -> None:
+    """Only prior file baselines establish ownership when upgrading an older profile."""
+    groups: dict[str, dict[str, dict]] = {}
+    for rel in list(manifest.entries):
+        if rel.startswith(SKILL_PREFIX):
+            name, _, child = rel.removeprefix(SKILL_PREFIX).partition("/")
+            if valid_name(name) and child:
+                groups.setdefault(name, {})[child] = manifest.entries.pop(rel)
+    for name, entries in groups.items():
+        if name in manifest.skills:
+            continue
+        path = checked_path(project, ".agents", "skills", name)
+        files = read_folder(path) if path.is_dir() else {}
+        tracked = {rel: entry["sha256"] for rel, entry in entries.items() if entry["source"] == "profile"}
+        if "SKILL.md" not in tracked and files:
+            continue
+        clean = {rel: hashlib.sha256(data).hexdigest() for rel, data in files.items()} == tracked
+        manifest.skills[name] = {"scope": "builtin", "hash": own_hash(files) if clean and files else "legacy"}
+
+
+_CLI_FIELDS = ("source", "sourceType", "computedHash")
+
+
+def _cli_entry(skill: Skill) -> dict[str, str]:
+    source = skill.entry.get("source", skill.name)
+    kind = skill.entry.get("sourceType", "local")
+    if kind in {"zip", "market"} or (kind == "local" and source == skill.name):
+        # Web-authored and uploaded skills have no external directory to restore from.
+        source = f"./.arcreel/skills/{skill.name}"
+        kind = "local"
+    return {"source": source, "sourceType": kind, "computedHash": skill.entry.get("computedHash") or skill.digest}
+
+
+def _reconcile_cli_skills(project: Path, manifest: Manifest) -> bool:
+    """Only changes to the last published CLI lock can claim or retire a projection."""
+    _upgrade_skill_entries(project, manifest)
+    if not checked_path(project, LOCK).is_file():
+        return False
+    external = read_lock(project)["skills"]
+    root = checked_path(project, ".agents", "skills")
+    portable = project_skills_dir(project)
+    lock = read_lock(portable)
+    changed = False
+    for name in sorted(external.keys() | manifest.skills.keys()):
+        if not valid_name(name):
+            continue
+        before = manifest.skills.get(name, {})
+        entry = external.get(name)
+        path = checked_path(root, name)
+        if entry is None:
+            # A missing runtime directory alone may be a local customization.
+            if before.get("scope") != "project" or "computedHash" not in before or path.exists():
+                continue
+            target = checked_path(portable, name)
+            if target.is_dir():
+                backup_project_skill(project, target)
+                replace_folder(target, {})
+            lock["skills"].pop(name, None)
+            del manifest.skills[name]
+            changed = True
+            continue
+        if not path.is_dir() or all(before.get(key) == entry.get(key) for key in _CLI_FIELDS):
+            continue
+        files = read_folder(path)
+        if "SKILL.md" not in files:
+            continue
+        digest = own_hash(files)
+        if (
+            before
+            and before.get("scope") != "project"
+            and (before["hash"] == digest or entry.get("computedHash") != digest)
+        ):
+            continue
+        target = checked_path(portable, name)
+        if not target.is_dir() or read_folder(target) != files:
+            backup_project_skill(project, target)
+            replace_folder(target, files)
+        lock["skills"][name] = entry
+        key = f"project:{name}"
+        if key in lock.get("disabled", []):
+            lock["disabled"].remove(key)
+        manifest.skills[name] = {
+            "scope": "project",
+            "hash": digest,
+            **{key: entry[key] for key in _CLI_FIELDS if key in entry},
+        }
+        changed = True
+    if changed:
+        save_lock(portable, lock)
+    return changed
+
+
+def reconcile_cli_skills_for_export(project: Path) -> None:
+    """Capture CLI changes without refreshing unrelated runtime files during export."""
+    if not checked_path(project, LOCK).is_file():
+        return
+    with _project_lock(project):
+        manifest, original = _load_raw_manifest(project) or (Manifest.empty(), None)
+        if _reconcile_cli_skills(project, manifest):
+            save_manifest(project, manifest, original)
+
+
+def _publish_cli_lock(project: Path, manifest: Manifest, desired: dict[str, Skill]) -> None:
+    entries = {}
+    for name, record in manifest.skills.items():
+        if record["scope"] != "project":
+            continue
+        skill = desired.get(name)
+        if not skill or skill.scope != "project" or not checked_path(project, ".agents", "skills", name).is_dir():
+            for key in _CLI_FIELDS:
+                record.pop(key, None)
+            continue
+        entries[name] = _cli_entry(skill)
+        record.update(entries[name])
+    path = checked_path(project, LOCK)
+    if not entries:
+        if path.exists():
+            path.unlink(missing_ok=True)
+        return
+    data = {"version": 2, "skills": entries}
+    if not path.exists() or read_lock(project) != data:
+        save_lock(project, data)
+
+
+def _sync_skills(
+    project: Path,
+    manifest: Manifest,
+    desired: dict[str, Skill],
+    stats: dict,
+    reset: set[str] | None = None,
+) -> None:
+    root = checked_path(project, ".agents", "skills")
+    for name in sorted(manifest.skills.keys() | desired.keys()):
+        path = checked_path(root, name)
+        before = manifest.skills.get(name)
+        skill = desired.get(name)
+        exists = path.exists()
+        if before is None and exists:
+            stats["user_only"] += 1
+            continue
+        current = read_folder(path) if exists else {}
+        digest = own_hash(current)
+        if before and before["hash"] != digest:
+            if not reset or name not in reset:
+                stats["user_modified"] += 1
+                continue
+            backup_project_skill(project, path)
+            exists = path.exists()
+        if skill is None:
+            if exists:
+                replace_folder(path, {})
+                stats["pruned"] += 1
+            del manifest.skills[name]
+            continue
+        if not exists or digest != skill.digest or (before and before["hash"] != digest):
+            replace_folder(path, skill.files)
+            stats["upgraded" if exists else "created"] += 1
+        manifest.skills[name] = {"scope": skill.scope, "hash": skill.digest}
+    _publish_cli_lock(project, manifest, desired)
+
+
+def backup_project_skill(project: Path, path: Path) -> None:
+    if not path.is_dir():
+        return
+    relative = path.relative_to(project).as_posix()
+    files = [f"{relative}/{rel}" for rel in read_folder(path)]
+    if files:
+        with project_metadata_lock(project):
+            project_trash.record_deletion(project, {"kind": "agent_profile", "path": relative}, files)
+
+
 def sync_profile_to_project(
     profile_dir: Path,
     project_dir: Path,
     content_mode: ContentMode,
     *,
+    reset_skills: set[str] | None = None,
     projection_adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
 ) -> dict:
     """profile → project_dir 物化主入口（.agents/skills/ + AGENTS.md + Claude 投影）。"""
@@ -1016,41 +1178,21 @@ def sync_profile_to_project(
 
     with _project_lock(project_dir):
         loaded = _load_raw_manifest(project_dir)
-        if loaded is None:
-            return _full_reset_from_profile(
-                profile_dir,
-                project_dir,
-                mapping,
-                content_mode=content_mode,
-                projection_adapter=projection_adapter,
-            )
-        manifest, original_bytes = loaded
-
+        manifest, original_bytes = loaded or (Manifest.empty(), None)
         stats = _new_stats()
-        if manifest.schema_version == _LEGACY_MANIFEST_SCHEMA_VERSION:
+        if original_bytes is not None and manifest.schema_version == _LEGACY_MANIFEST_SCHEMA_VERSION:
             manifest = _migrate_v1_to_v2(project_dir, manifest, original_bytes, stats)
             original_bytes = None
-            if manifest.content_mode is not None and manifest.content_mode != content_mode:
-                manifest.content_mode = content_mode
 
-        if manifest.content_mode is not None and manifest.content_mode != content_mode:
-            logger.info(
-                "manifest %s content_mode %r != requested %r, resetting",
-                project_dir / MANIFEST_FILENAME,
-                manifest.content_mode,
-                content_mode,
-            )
-            return _full_reset_from_profile(
-                profile_dir,
-                project_dir,
-                mapping,
-                content_mode=content_mode,
-                existing_projections=manifest.projections,
-                projection_adapter=projection_adapter,
-            )
-
+        _reconcile_cli_skills(project_dir, manifest)
+        sources = catalog(
+            profile_dir, mapping, DataRootLayout.for_project_dir(project_dir).global_skills_dir, project_dir
+        )
+        _sync_skills(project_dir, manifest, sources.effective(), stats, reset_skills)
         dest_files = enumerate_dest_files(project_dir)
-        all_keys = mapping.keys() | dest_files | manifest.entries.keys()
+        all_keys = {
+            rel for rel in mapping.keys() | dest_files | manifest.entries.keys() if not rel.startswith(SKILL_PREFIX)
+        }
 
         for rel in sorted(all_keys):
             p_exists = rel in mapping
@@ -1104,7 +1246,13 @@ def get_profile_status(
 
     manifest, _ = loaded
     customized = set(dest_symlinks) | _unmanaged_claude_files(project_dir, manifest.projections)
+    for name, baseline in manifest.skills.items():
+        path = checked_path(project_dir, ".agents", "skills", name)
+        if not path.is_dir() or own_hash(read_folder(path)) != baseline["hash"]:
+            customized.add(f"{SKILL_PREFIX}{name}/SKILL.md")
     for rel in dest_files:
+        if rel.startswith(SKILL_PREFIX) and rel.split("/")[2] in manifest.skills:
+            continue
         entry = manifest.entries.get(rel)
         if entry is None:
             customized.add(rel)
@@ -1120,7 +1268,7 @@ def get_profile_status(
             customized.add(rel)
 
     for rel in mapping:
-        if rel in dest_files:
+        if rel.startswith(SKILL_PREFIX) or rel in dest_files:
             continue
         customized.add(rel)
 
@@ -1134,6 +1282,7 @@ def force_resync_profile(
     content_mode: ContentMode,
     *,
     paths: Iterable[str] | None = None,
+    confirm_overwrite: bool = False,
     projection_adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
 ) -> dict:
     """强制按 P 覆盖 D 并更新 manifest 与投影，清除 tombstone。"""
@@ -1148,22 +1297,37 @@ def force_resync_profile(
     project_dir.mkdir(parents=True, exist_ok=True)
 
     with _project_lock(project_dir):
-        loaded = load_manifest(project_dir)
-        if paths is None:
-            return _full_reset_from_profile(
-                profile_dir,
-                project_dir,
-                mapping,
-                content_mode=content_mode,
-                existing_projections=loaded[0].projections if loaded is not None else None,
-            )
-        if loaded is None:
-            manifest, original_bytes = Manifest.empty(), None
-        else:
-            manifest, original_bytes = loaded
-
+        manifest, original_bytes = load_manifest(project_dir) or (Manifest.empty(), None)
         stats = _new_stats()
+        _reconcile_cli_skills(project_dir, manifest)
+        reset = (
+            set(manifest.skills)
+            if paths is None
+            else {rel.split("/")[2] for rel in target if rel.startswith(SKILL_PREFIX)}
+        )
+        if not confirm_overwrite:
+            for name in reset & manifest.skills.keys():
+                path = checked_path(project_dir, ".agents", "skills", name)
+                if not path.is_dir() or own_hash(read_folder(path)) != manifest.skills[name]["hash"]:
+                    raise ConflictError("skill_confirm_overwrite", name=name)
+        sources = catalog(
+            profile_dir, mapping, DataRootLayout.for_project_dir(project_dir).global_skills_dir, project_dir
+        )
+        _sync_skills(project_dir, manifest, sources.effective(), stats, reset)
+        if paths is None:
+            _trash_discarded_files(profile_dir, project_dir, mapping, manifest.projections)
+            for top in (_PROFILE_TOP_FILE, _LEGACY_TOP_FILE, _LEGACY_TREE_ROOT):
+                _remove_path_for_reset(project_dir / top)
+            tree = project_dir / _PROFILE_TREE_ROOT
+            if tree.is_dir():
+                for child in tree.iterdir():
+                    if child.name != _SKILLS_SUBDIR:
+                        _remove_path_for_reset(child)
+            manifest.entries.clear()
+            manifest.projections.clear()
         for rel in sorted(target):
+            if rel.startswith(SKILL_PREFIX):
+                continue
             source_rel = mapping.get(rel)
             p = profile_dir / source_rel if source_rel else None
             if p is None or not p.is_file():

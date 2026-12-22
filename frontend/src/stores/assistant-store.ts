@@ -83,6 +83,7 @@ interface AssistantState {
   respondingApprovalId: string | null;
 
   skills: SkillInfo[];
+  skillsRevision: number;
   isDraftSession: boolean;
 
   sessionResumeSignals: SessionResumeSignal[];
@@ -202,6 +203,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     pendingApprovals: [],
     respondingApprovalId: null,
     skills: [],
+    skillsRevision: 0,
     isDraftSession: false,
     sessionResumeSignals: [],
     sessionActivities: {},
@@ -388,7 +390,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     })),
     clearPendingApprovals: () => set({ pendingApprovals: [], respondingApprovalId: null }),
     setRespondingApprovalId: (respondingApprovalId) => set({ respondingApprovalId }),
-    setSkills: (skills) => set({ skills }),
+    setSkills: (skills) => set({ skills: skills.filter((skill) => skill.user_invocable !== false) }),
     setIsDraftSession: (draft) => set({ isDraftSession: draft }),
     notifySessionResumed: (projectName, sessionId) =>
       set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resumed", projectName, sessionId }] })),

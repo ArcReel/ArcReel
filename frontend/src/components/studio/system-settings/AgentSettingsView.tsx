@@ -8,6 +8,7 @@ import type { ProjectSummary } from "@/types";
 import { errMsg } from "@/utils/async";
 import { CredentialsSection } from "./agent/CredentialsSection";
 import type { SettingsSection } from "@/app-routes";
+import { SkillWorkspace } from "../shared/skills/SkillWorkspace";
 import { AgentMemorySection } from "@/components/studio/system-settings/AgentMemorySection";
 import { McpServersSection } from "@/components/studio/system-settings/agent/McpServersSection";
 import { AgentConfigTab } from "./agent/AgentConfigTab";
@@ -22,6 +23,7 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
     { section: "agent-harness", label: "Harness", tier: "constrained" },
     { section: "mcp-servers", label: t("settings_mcp_servers"), tier: "constrained" },
     { section: "agent-memory", label: t("settings_agent_memory"), tier: "constrained" },
+    { section: "agent-skills", label: t("settings_agent_skills"), tier: "constrained" },
     { section: "external-agent", label: t("settings_external_agent"), tier: "constrained" },
   ];
   return (
@@ -30,6 +32,7 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
       {active === "agent-harness" && <AgentConfigTab />}
       {active === "mcp-servers" && <McpSettings />}
       {active === "agent-memory" && <AgentMemorySection />}
+      {active === "agent-skills" && <SkillWorkspace />}
       {active === "external-agent" && <ExternalAgentSection focusTokens={section === "access-tokens"} />}
     </SubnavPage>
   );

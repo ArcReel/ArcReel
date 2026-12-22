@@ -291,7 +291,7 @@ async def get_agent_profile_status(name: str, _t: Translator):
 
 
 @router.post("/projects/{name}/agent-profile/reset", dependencies=[Depends(require_project_migration_ok)])
-async def reset_agent_profile(name: str, _t: Translator):
+async def reset_agent_profile(name: str, _t: Translator, confirm_overwrite: bool = False):
     """Destructively restore the project Agent Profile to current built-ins."""
 
     def _sync():
@@ -300,10 +300,10 @@ async def reset_agent_profile(name: str, _t: Translator):
             project_dir = manager.get_project_path(name)
         except ValueError as exc:
             raise BadRequestError("invalid_project_name", name=name) from exc
-        stats = manager.force_resync_profile(project_dir)
+        stats = manager.force_resync_profile(project_dir, confirm_overwrite=confirm_overwrite)
         if stats.get("errors"):
             raise RuntimeError(f"profile reset completed with {stats['errors']} file errors")
-        return {"customized": False, "customized_files": []}
+        return manager.get_agent_profile_status(project_dir)
 
     try:
         return await run_sync_transaction(_sync)

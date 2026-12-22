@@ -1,0 +1,274 @@
+import { useEffect, useId, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { AlertTriangle, Download, FileText, Plus, RotateCcw, Trash2, Upload, Zap } from "lucide-react";
+import { ApiRequestError } from "@/api/errors";
+import { skillsApi, type ManagedSkill, type SkillChange, type SkillPreview } from "@/api/skills";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { useAssistantStore } from "@/stores/assistant-store";
+import { errMsg, voidCall } from "@/utils/async";
+import { AgentChoice } from "../../system-settings/agent/AgentChoice";
+import { SkillsSkeleton } from "../StudioSkeleton";
+
+type Panel = { kind: "create" | "import" } | { kind: "details"; skill: ManagedSkill };
+type Write = (confirmed: boolean) => Promise<unknown>;
+type Confirmation = { message: string; write: Write };
+type Source = string | File;
+
+function SkillFiles({ skill }: { skill: SkillPreview }) {
+  const { t } = useTranslation("dashboard");
+  return <div className="space-y-2">
+    {skill.has_scripts && (
+      <p className="flex gap-2 text-xs text-warn">
+        <AlertTriangle aria-hidden className="size-4 shrink-0" />{t("skills_risk")}
+      </p>
+    )}
+    <div className="max-h-32 overflow-auto rounded-lg bg-muted/50 p-3 font-mono text-xs">
+      {skill.files?.map(path => <div key={path} className="break-all">{path}</div>)}
+    </div>
+  </div>;
+}
+
+function SkillImport({ busy, run, install, update }: {
+  busy: boolean;
+  run: (work: () => Promise<void>) => void;
+  install: (source: Source, selected: SkillPreview[]) => void;
+  update?: ManagedSkill;
+}) {
+  const { t } = useTranslation("dashboard");
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<{ name: string; source: string }[] | null>(null);
+  const [source, setSource] = useState<Source>("");
+  const [items, setItems] = useState<SkillPreview[]>([]);
+  const [selection, setSelection] = useState<string[]>([]);
+  const [current, setCurrent] = useState(false);
+  const load = (input: Source, preferred?: string) => run(async () => {
+    setItems([]);
+    setMatches(null);
+    setCurrent(false);
+    const { skills } = await skillsApi.preview(input);
+    const choices = update ? skills.filter(item => item.name === update.name) : skills;
+    if (!choices.length) throw new Error(t("skills_missing"));
+    setSource(input);
+    setItems(choices);
+    setCurrent(Boolean(update && choices[0].computed_hash === update.computed_hash));
+    setSelection(choices.filter(item => item.name === preferred || choices.length === 1).map(item => item.name));
+  });
+  const selected = items.filter(item => selection.includes(item.name));
+  return <>
+    {update ? (
+      <Button variant="outline" disabled={busy} onClick={() => load(`${update.source}@${update.ref || "HEAD"}`)}>
+        {t("skills_check")}
+      </Button>
+    ) : <>
+      <div className="flex flex-wrap gap-2">
+        <Input className="min-w-44 flex-1" value={query} disabled={busy} placeholder={t("skills_query")}
+          aria-label={t("skills_query")} onChange={event => setQuery(event.target.value)} />
+        <Button variant="outline" disabled={!query.trim() || busy} onClick={() => run(async () => {
+          setItems([]);
+          setMatches((await skillsApi.search(query)).skills);
+        })}>{t("skills_search")}</Button>
+        <Button disabled={!query.trim() || busy} onClick={() => load(query)}>{t("skills_preview")}</Button>
+      </div>
+      <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        {t("skills_zip")}
+        <Input type="file" accept=".zip" disabled={busy} className="min-w-0 flex-1" onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) load(file);
+        }} />
+      </label>
+      {matches && <div className="divide-y">
+        {!matches.length && <p className="text-muted-foreground">{t("skills_empty")}</p>}
+        {matches.map(hit => (
+          <Button className="w-full justify-between" variant="ghost" key={hit.source + hit.name} disabled={busy}
+            onClick={() => load(hit.source, hit.name)}>
+            <span className="truncate">{hit.name}</span><span className="truncate text-muted-foreground">{hit.source}</span>
+          </Button>
+        ))}
+      </div>}
+    </>}
+    {current && <p role="status">{t("skills_current")}</p>}
+    {items.length > 0 && !current && <>
+      <p className="break-all text-xs text-muted-foreground">{typeof source === "string" ? source : source.name}</p>
+      {items.map(skill => (
+        <div className="space-y-3 rounded-lg border p-3" key={skill.name}>
+          <label className="flex cursor-pointer flex-wrap items-center gap-2 font-medium">
+            <Checkbox checked={selection.includes(skill.name)} disabled={busy} onCheckedChange={checked =>
+              setSelection(previous => checked ? [...previous, skill.name] : previous.filter(name => name !== skill.name))} />
+            <span className="break-all">{skill.name}</span>
+            <Badge variant="outline">{t("skills_audit")} · {t(`skills_audit_${skill.audit ?? "unknown"}`)}</Badge>
+          </label>
+          <SkillFiles skill={skill} />
+          <details open={items.length === 1}>
+            <summary className="cursor-pointer text-xs font-medium">SKILL.md</summary>
+            <pre className="mt-2 max-h-64 overflow-y-auto text-xs break-words whitespace-pre-wrap">{skill.content}</pre>
+          </details>
+        </div>
+      ))}
+      <Button className="w-full" disabled={busy || !selected.length} onClick={() => install(source, selected)}>
+        {t("skills_install")} ({selected.length})
+      </Button>
+    </>}
+  </>;
+}
+
+export function SkillWorkspace({ project }: { project?: string }) {
+  const { t } = useTranslation(["dashboard", "common"]);
+  const [skills, setSkills] = useState<ManagedSkill[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [content, setContent] = useState("");
+  const [destination, setDestination] = useState(project);
+  const detail = panel?.kind === "details" ? panel.skill : undefined;
+  const editable = panel?.kind === "create" || detail?.scope === (project ? "project" : "global");
+
+  const editorId = useId();
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    skillsApi.list(project, controller.signal).then(
+      response => { if (!controller.signal.aborted) setSkills(response.skills); },
+      (err: unknown) => { if (!controller.signal.aborted) setError(errMsg(err)); },
+    );
+    return () => controller.abort();
+  }, [project, revision]);
+
+  const open = (next: Panel) => {
+    setError("");
+    setPanel(next);
+    setDestination(project);
+    setContent(next.kind === "details" ? next.skill.content ?? "" : "---\nname: my-skill\ndescription: \n---\n\n");
+  };
+  const run = (work: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    voidCall(work().catch((err: unknown) => setError(errMsg(err))).finally(() => setBusy(false)));
+  };
+  const save = (write: Write, confirmed = false) => run(async () => {
+    try {
+      await write(confirmed);
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 409 && !confirmed) {
+        setConfirmation({ message: err.message, write });
+        return;
+      }
+      throw err;
+    }
+    setPanel(null);
+    useAssistantStore.setState(state => ({ skillsRevision: state.skillsRevision + 1 }));
+    setRevision(value => value + 1);
+  });
+  const change = (command: SkillChange) => save(confirm => skillsApi.change(project, command, confirm));
+  const alert = error && <p role="alert" className="text-sm text-destructive">{error}</p>;
+  const isCreate = panel?.kind === "create";
+  return <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="text-xl font-semibold tracking-tight">{t("settings_agent_skills")}</h2>
+      <div className="flex items-center gap-2">
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => open({ kind: "import" })}>
+          <Upload aria-hidden />{t("skills_import")}
+        </Button>
+        <Button size="sm" disabled={busy} onClick={() => open({ kind: "create" })}>
+          <Plus aria-hidden />{t("skills_create")}
+        </Button>
+      </div>
+    </div>
+    <p className="text-sm text-muted-foreground">{t(project ? "skills_project_hint" : "skills_global_hint")}</p>
+    {!panel && alert}
+    {!skills && (error ? <Button variant="outline" onClick={() => { setError(""); setRevision(value => value + 1); }}>{t("common:retry")}</Button> : <SkillsSkeleton />)}
+    {(["project", "global", "unmanaged", "builtin"] as const).map(scope => {
+      const group = skills?.filter(skill => skill.scope === scope);
+      if (!group?.length) return null;
+      return <section className="space-y-3" key={scope}>
+        <h3 className="text-sm font-medium">{t(`skills_scope_${scope}`)} <span className="text-muted-foreground">{group.length}</span></h3>
+        <div className="surface-island divide-y">
+          {group.map(skill => (
+            <div key={skill.name} className="flex min-h-20 items-center gap-3 px-4">
+              <button type="button" className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md py-3 text-left hover:text-primary focus-visible:ring-2" onClick={() => open({ kind: "details", skill })}>
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
+                  {scope === "builtin" ? <Zap className="size-4" /> : <FileText className="size-4" />}
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-1">
+                  <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                    <span className="truncate">{skill.name}</span>
+                    {skill.modified && <Badge variant="outline">{t("skills_modified")}</Badge>}
+                    {project && skill.global_disabled && <Badge variant="secondary">{t("skills_disabled")}</Badge>}
+                    {!skill.effective && skill.enabled && <Badge variant="secondary">{t("skills_shadowed")}</Badge>}
+                    {skill.has_scripts && <AlertTriangle aria-label={t("skills_risk")} className="size-3.5 text-warn" />}
+                  </span>
+                  <span className="truncate text-xs text-muted-foreground">{skill.description}</span>
+                </span>
+              </button>
+              {scope !== "unmanaged" && <Switch aria-label={`${t(`skills_scope_${scope}`)} · ${skill.name}`} checked={skill.enabled}
+                disabled={busy || Boolean(project && skill.global_disabled)}
+                onCheckedChange={enabled => change({ action: "toggle", scope, name: skill.name, enabled })} />}
+            </div>
+          ))}
+        </div>
+      </section>;
+    })}
+    <Dialog open={!!panel} onOpenChange={value => { if (!value && !busy) { setPanel(null); setError(""); } }}>
+      <DialogContent size="lg">
+        <DialogHeader>
+          <DialogTitle className="break-all">{detail?.name ?? t(isCreate ? "skills_create" : "skills_import")}</DialogTitle>
+          <DialogDescription>{detail ? [t(`skills_scope_${detail.scope}`), detail.source, detail.ref].filter(Boolean).join(" · ") : t(isCreate ? "skills_format" : "skills_trust")}</DialogDescription>
+        </DialogHeader>
+        <DialogBody className="space-y-4">
+          {project && !detail && <AgentChoice inline label={t("skills_destination")} value={destination ? "project" : "global"}
+            items={["project", "global"].map(value => ({ value, label: t(`skills_scope_${value}`) }))}
+            disabled={busy} onChange={value => setDestination(value === "global" ? undefined : project)} />}
+          {detail && <SkillFiles skill={detail} />}
+          {(isCreate || detail) && <label htmlFor={editorId} className="flex flex-col gap-2 font-medium">SKILL.md
+            <Textarea id={editorId} className="h-64 font-mono text-xs font-normal" autoResize={false} value={content} readOnly={!editable || busy}
+              onChange={event => setContent(event.target.value)} />
+          </label>}
+          {(panel?.kind === "import" || (detail?.source_type === "github" && editable)) && (
+            <SkillImport run={run} busy={busy} update={detail} install={(source, selected) =>
+              save(confirm => skillsApi.install(destination, source, selected, confirm))} />
+          )}
+          {busy && <p role="status" className="text-xs text-muted-foreground">{t("common:loading")}</p>}
+          {alert}
+        </DialogBody>
+        {panel?.kind !== "import" && <DialogFooter className="flex-wrap">
+          {detail && editable && <Button variant="ghost" className="text-destructive" disabled={busy} onClick={() =>
+            setConfirmation({ message: t("skills_remove_confirm", { name: detail.name }),
+              write: confirm => skillsApi.change(project, { action: "remove", name: detail.name, scope: detail.scope }, confirm) })}>
+            <Trash2 aria-hidden />{t("skills_remove")}
+          </Button>}
+          {detail?.projection_modified && <Button variant="outline" disabled={busy} onClick={() =>
+            change({ action: "reset", scope: detail.scope, name: detail.name })}>
+            <RotateCcw aria-hidden />{t("skills_reset")}
+          </Button>}
+          {detail && detail.scope !== "builtin" && <Button variant="outline" disabled={busy}
+            onClick={() => run(() => skillsApi.download(project, detail))}><Download aria-hidden />{t("skills_export")}</Button>}
+          {editable && <Button disabled={busy || !content.trim() || content === detail?.content} onClick={() =>
+            save(confirm => skillsApi.change(destination, { action: detail ? "edit" : "install",
+              name: detail?.name, scope: destination ? "project" : "global", content }, confirm))}>{t("common:save")}</Button>}
+        </DialogFooter>}
+      </DialogContent>
+    </Dialog>
+    <AlertDialog open={!!confirmation} onOpenChange={value => { if (!value) setConfirmation(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t("settings_agent_skills")}</AlertDialogTitle>
+          <AlertDialogDescription>{confirmation?.message}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
+          <AlertDialogAction onClick={() => { if (confirmation) save(confirmation.write, true); setConfirmation(null); }}>
+            {t("skills_confirm")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </div>;
+}

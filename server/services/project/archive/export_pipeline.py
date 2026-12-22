@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from arcreel_market_core.validation_messages import ValidationMessage
+from lib.agent.profile_manifest import reconcile_cli_skills_for_export
+from lib.agent.skill_files import portable_skill_path
 from lib.artifacts.artifact_activation import (
     snapshot_preserved_artifact_manifest,
 )
@@ -229,6 +231,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
         scope: str,
     ) -> tuple[tempfile.TemporaryDirectory[str], Path, dict[str, Any], ArchiveDiagnostics]:
         source_dir = self.project_manager.get_project_path(project_name)
+        reconcile_cli_skills_for_export(source_dir)
         temp_dir = tempfile.TemporaryDirectory(prefix="arcreel-export-")
         try:
             snapshot_dir = Path(temp_dir.name) / project_name
@@ -364,7 +367,11 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
             dirnames[:] = [
                 name
                 for name in sorted(dirnames)
-                if not name.startswith(".")
+                if (
+                    not name.startswith(".")
+                    or (is_root and name == ".arcreel")
+                    or portable_skill_path(current_path.relative_to(snapshot_dir).parts)
+                )
                 and not (current_path / name).is_symlink()
                 and not (is_root and name in self._AGENT_RUNTIME_EXCLUDES)
             ]
@@ -382,7 +389,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
             visible_files = [
                 name
                 for name in sorted(filenames)
-                if not name.startswith(".")
+                if (not name.startswith(".") or portable_skill_path(relative_dir.parts))
                 and not (relative_dir.parts == ("versions",) and is_history_database_name(name))
                 and not (current_path / name).is_symlink()
                 and not (is_root and name in self._AGENT_RUNTIME_EXCLUDES)
@@ -553,6 +560,15 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
             is_root = current_path == root
 
             def _visible_entry(name: str, *, current_path: Path = current_path, is_root: bool = is_root) -> bool:
+                entry = current_path / name
+                parts = entry.relative_to(root).parts
+                if parts[0] == ".arcreel":
+                    if entry.is_symlink() or entry.is_junction():
+                        return False
+                    if is_root:
+                        skills = entry / "skills"
+                        return skills.is_dir() and not skills.is_symlink() and not skills.is_junction()
+                    return portable_skill_path(parts)
                 return (
                     not name.startswith(".")
                     and not (current_path / name).is_symlink()

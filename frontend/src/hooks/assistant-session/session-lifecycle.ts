@@ -273,18 +273,27 @@ export function createAssistantSessionLifecycle(deps: {
     deletedSessionIds.clear();
     store.setState({ sessionActivities: {} });
 
-    API.listAssistantSkills(projectName, { signal: currentProjectAbort.signal })
-      .then((res) => {
-        if (currentProjectAbort.signal.aborted) return;
-        store.getState().setSkills(res.skills ?? []);
-      })
-      .catch((err: unknown) => {
-        reportNonAbortError("assistant-session:list-skills", err, currentProjectAbort.signal);
-      });
-
+    let request = 0;
+    const refreshSkills = () => {
+      const id = ++request;
+      API.listAssistantSkills(projectName, { signal: currentProjectAbort.signal })
+        .then((res) => {
+          if (currentProjectAbort.signal.aborted || id !== request) return;
+          store.getState().setSkills(res.skills ?? []);
+        })
+        .catch((err: unknown) => {
+          reportNonAbortError("assistant-session:list-skills", err, currentProjectAbort.signal);
+        });
+    };
+    store.getState().setSkills([]);
+    refreshSkills();
+    const unsubscribe = store.subscribe((next, previous) => {
+      if (next.skillsRevision !== previous.skillsRevision) refreshSkills();
+    });
     voidCall(loadProjectSessions(projectName, currentProjectAbort, getT));
 
     return () => {
+      unsubscribe();
       currentProjectAbort.abort();
       if (projectAbort === currentProjectAbort) {
         projectAbort = null;

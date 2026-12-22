@@ -121,3 +121,15 @@ Both switches default to on. Turning off either switch keeps saved notes but rem
 In either list, search the text or reason, filter by kind and check the source and update time. You can add or edit entries manually. **Undo edit** restores the previous version. Undo an archive immediately or restore entries later from **Archived**. Legacy Markdown files are read-only. After the initial import, maintain entries in the memory list.
 
 With memory on, the Agent checks existing notes with `memory_search`, adds or revises entries by ID with `memory_save` and archives duplicate or outdated entries by ID with `memory_forget`. Delegated sessions can only search. The startup digest fits whole entries into a 1,800-character body. All remaining entries are searchable. External `/mcp` calls require a project even for global notes. Discovery checks the global switch and calls also check the target project.
+
+## 5. Creative skills {#creative-skills}
+
+Manage global skills under **Settings → Agent → Skills**. Under **Project settings → Skills**, create a project skill or disable a version for that project. When names match, an enabled project skill takes priority, followed by the global and built-in versions. A project cannot enable a globally disabled version.
+
+Select **New skill**, fill in `name` and `description` at the top of `SKILL.md`, then write the instructions below. Describe when the agent should use this skill. After saving, type `/` in chat to see the skills you can invoke manually.
+
+Select **Import skills** to search skills.sh, enter a GitHub repository such as `owner/repo@v1` or a subdirectory URL, or upload a ZIP. Review the instructions and file list before selecting skills. Packages with a `scripts/` directory may run code. Only install trusted content. An unavailable audit gives no assurance of safety. Open an installed skill to export a ZIP or check for updates to a GitHub skill.
+
+You can also run `npx skills` from the project root to install, update or remove project skills. When you open the skill list or export a backup, ArcReel syncs changes from `skills-lock.json` and `.agents/skills/`. The root lockfile lists only enabled project skills. ArcReel rebuilds it when you import a backup.
+
+Project backups include project skills, their source lock and project switches. They exclude global skills, runtime copies and unmanaged skills placed directly in `.agents/skills/`. Sync preserves locally edited runtime copies. Confirming a reset moves the old files to the project trash.

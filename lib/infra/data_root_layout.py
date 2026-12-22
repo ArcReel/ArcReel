@@ -71,6 +71,10 @@ class DataRootLayout:
         return self.root / GLOBAL_MATERIALS_DIRNAME
 
     @property
+    def global_skills_dir(self) -> Path:
+        return self.root / "global_skills"
+
+    @property
     def global_assets_dir(self) -> Path:
         """全局资产库；资产记录里的路径以数据根为基准，前缀即本目录名。"""
         return self.root / GLOBAL_ASSETS_DIRNAME
@@ -134,6 +138,7 @@ class DataRootLayout:
         return (
             self.deleted_projects_dir,
             self.global_assets_dir,
+            self.global_skills_dir,
             self.global_materials_dir,
             self.users_dir,
             self.log_dir,
