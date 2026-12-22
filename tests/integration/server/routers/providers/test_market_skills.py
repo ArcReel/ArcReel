@@ -25,7 +25,7 @@ SOURCE = "https://market.test/"
 OFFICIAL = "https://official.test/api/v1/market/"
 ENTRY = "/market/sources/1/entries/dialogue"
 SHARE = "/market/submissions/skills"
-TEXT = "---\nname: dialogue\ndescription: Dialogue coach\nversion: 1.0.0\n---\nWrite dialogue."
+TEXT = "---\nname: dialogue\ndescription: Dialogue coach\nicon: mic\nversion: 1.0.0\n---\nWrite dialogue."
 SCRIPT = b"print(42)"
 
 
@@ -92,6 +92,7 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         assert client.get(ENTRY + "/skill").status_code == 502
         script.respond(content=SCRIPT)
         preview = client.get(ENTRY + "/skill").json()
+        assert preview["icon"] == "mic"
         assert preview["content"] == TEXT
         assert preview["has_scripts"]
         assert preview["files"][1]["content"] == SCRIPT.decode()
@@ -115,6 +116,7 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         assert detail["installed_anywhere"]
         assert not detail["installed_global"]
         assert detail["user_invocable"]
+        assert detail["icon_name"] == "mic"
         assert detail["has_scripts"]
         project = pm.get_project_path("demo")
         root = project / ".arcreel/skills"

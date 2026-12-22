@@ -205,7 +205,14 @@ class Skill:
         return metadata
 
     def with_frontmatter(
-        self, *, name: str, title: str = "", description: str = "", author: str = "", fork: bool = False
+        self,
+        *,
+        name: str,
+        title: str = "",
+        description: str = "",
+        author: str = "",
+        icon: str | None = None,
+        fork: bool = False,
     ) -> Skill:
         if "SKILL.md" not in self.files:
             raise ValueError("Missing SKILL.md")
@@ -220,6 +227,12 @@ class Skill:
             header["metadata"] = {}
         metadata = header["metadata"]
         header["name"] = name
+        if icon is not None:
+            metadata.pop("icon", None)
+            if icon.strip():
+                header["icon"] = icon.strip()
+            else:
+                header.pop("icon", None)
         if title:
             metadata["title"] = title
         if fork:
@@ -249,6 +262,8 @@ class Skill:
             "has_scripts": any("scripts" in path.split("/")[:-1] for path in self.files),
             "computed_hash": self.digest,
         }
+        if meta.icon:
+            result["icon"] = meta.icon
         if meta.author:
             result["author"] = meta.author
         if meta.title:

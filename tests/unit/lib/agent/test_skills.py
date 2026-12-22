@@ -19,6 +19,22 @@ def _text(name: str, description: str = "example") -> bytes:
     return f"---\nname: {name}\ndescription: {description}\n---\nInstructions".encode()
 
 
+@pytest.mark.parametrize("raw", ["icon.svg", "foo/bar", "null", "123", "a" * 33, "-invalid"])
+def test_invalid_skill_icon_is_ignored(raw):
+    content = _text("guide").replace(b"name:", f"icon: {raw}\nname:".encode())
+    assert "icon" not in Skill("guide", {"SKILL.md": content}, "global", {}).describe()
+
+
+def test_skill_icon_survives_fork_and_can_be_changed_or_cleared():
+    content = _text("guide").replace(b"name:", b"metadata:\n  icon: ' File-Text '\nname:")
+    skill = Skill("guide", {"SKILL.md": content}, "global", {})
+    copy = skill.with_frontmatter(name="copy", fork=True)
+    assert copy.describe()["icon"] == "file-text"
+    changed = copy.with_frontmatter(name="copy", icon="camera")
+    assert changed.describe()["icon"] == "camera"
+    assert "icon" not in changed.with_frontmatter(name="copy", icon="").describe()
+
+
 def test_fork_requires_skill_markdown():
     with pytest.raises(ValueError, match=r"Missing SKILL\.md"):
         Skill("original", {}, "unmanaged", {}).with_frontmatter(name="copy", fork=True)

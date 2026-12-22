@@ -1,5 +1,6 @@
 """Safe parsing and validation for Agent Profile Markdown frontmatter."""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ class ProfileMetadata:
     title: str | None = None
     short_description: str | None = None
     author: str | None = None
+    icon: str | None = None
 
 
 def parse_profile_metadata(path: Path) -> ProfileMetadata:
@@ -63,7 +65,10 @@ def parse_skill_text(content: str) -> ProfileMetadata:
         raise FrontmatterError("user-invocable must be a boolean")
     metadata = loaded.get("metadata")
     fields = {**loaded, **metadata} if isinstance(metadata, dict) else loaded
+    raw_icon = fields.get("icon")
+    icon = raw_icon.strip().lower() if isinstance(raw_icon, str) else ""
     return ProfileMetadata(
+        icon=icon if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", icon) else None,
         name=name.strip(),
         description=description.strip(),
         user_invocable=user_invocable,

@@ -1,5 +1,6 @@
 ---
 name: generate-assets
+icon: users
 description: 登记角色、造型、场景、道具与商品，复用、生成、审阅或修正设定图，制作角色声音样例。
 ---
 

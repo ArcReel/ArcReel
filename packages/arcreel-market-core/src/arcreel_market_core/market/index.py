@@ -67,6 +67,7 @@ class SkillIndexEntry(MarketIndexEntry):
     has_scripts: bool
     user_invocable: bool | None = None
     title: str | None = None
+    icon_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -183,6 +184,7 @@ def _project_entry(entry: dict[str, Any]) -> MarketIndexEntry:
             has_scripts=entry["has_scripts"],
             user_invocable=entry.get("user_invocable"),
             title=entry.get("title"),
+            icon_name=entry.get("icon_name"),
         )
     return MarketIndexEntry(
         type=entry["type"],

@@ -1,5 +1,6 @@
 ---
 name: edit-video
+icon: scissors
 description: 审看素材、挑选版本、剪辑时间线，调整配音、配乐与字幕，补片或导出成片和剪映草稿。
 ---
 

@@ -15,7 +15,7 @@ from server.routers.agent import skills
 from server.services.project.project_archive import ProjectArchiveService
 
 BASE = "/projects/demo/agent-skills"
-CONTENT = "---\nname: dialogue\ndescription: Dialogue coach\n---\nUse short sentences."
+CONTENT = "---\nname: dialogue\ndescription: Dialogue coach\nicon: mic\n---\nUse short sentences."
 
 
 @pytest.fixture
@@ -45,6 +45,8 @@ def test_local_adoption_and_modified_builtin_protection(instance):
     assert not next(row for row in client.get(BASE).json()["skills"] if row["name"] == "edit-video")["modified"]
     edited.write_text(edited.read_text() + "\nLocal edit")
     entries = {s["name"]: s for s in SkillManager(pm, "demo").list(effective_only=True)}
+    assert entries["dialogue"]["icon"] == "mic"
+    assert entries["edit-video"]["icon"] == "scissors"
     assert entries["dialogue"]["scope"] == "project"
     assert entries["edit-video"]["modified"]
     body = {"action": "reset", "scope": "builtin", "name": "edit-video"}
@@ -87,6 +89,7 @@ def test_author_edit_package_and_project_archive_round_trip(instance):
     assert zipfile.ZipFile(io.BytesIO(package)).read("dialogue/SKILL.md") == (CONTENT + "!").encode()
     files = {"file": ("skill.zip", package)}
     [preview] = client.post("/agent/skills/preview", files=files).json()["skills"]
+    assert preview["icon"] == "mic"
     stale = {"selection": json.dumps({"dialogue": "different"})}
     assert client.post("/agent/skills/install", files=files, data=stale).status_code == 400
     assert not (pm.layout.global_skills_dir / "dialogue").exists()

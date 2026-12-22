@@ -31,14 +31,6 @@ from lib.infra.data_root_layout import list_project_dirs
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import inspect_project_schema
 
-ICONS = {
-    "generate-script": "file-text",
-    "generate-assets": "users",
-    "generate-storyboard": "images",
-    "adapt-custom-endpoint": "wrench",
-    "skill-creator": "wrench",
-    "edit-video": "scissors",
-}
 type Action = Literal["install", "edit", "remove", "reset", "toggle"]
 
 
@@ -120,7 +112,6 @@ class SkillManager:
                 modified=item["modified"] or source.modified,
                 projection_modified=bool(self.project and scope != "unmanaged" and effective and skill.modified),
                 path=f"{SKILL_PREFIX}{name}/SKILL.md",
-                icon=ICONS.get(name) if scope == "builtin" else None,
             )
             if source.entry.get("sourceType") == "market":
                 item.update(

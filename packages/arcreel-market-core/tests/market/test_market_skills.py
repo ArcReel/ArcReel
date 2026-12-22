@@ -32,6 +32,25 @@ def market(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def test_semantic_icon_is_independent_of_image_and_optional_in_legacy_index(market):
+    root = market / "skills/dialogue"
+    doc = root / "SKILL.md"
+    doc.write_text(doc.read_text().replace("metadata:", "metadata:\n  icon: ' Book-Open '"))
+    (root / "icon.svg").write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>')
+    index = build_index(market)
+    skill = index["entries"][1]
+    assert skill["icon"] == "skills/dialogue/icon.svg"
+    assert skill["icon_name"] == "book-open"
+    write_index(market, index)
+    assert not check_source(market)
+    skill.pop("icon_name")
+    write_index(market, index)
+    assert not check_source(market)
+    skill["icon_name"] = "../icon.svg"
+    with pytest.raises(InvalidIndexError):
+        parse_index(index)
+
+
 def test_mixed_index_and_legacy_endpoint(market):
     index = build_index(market)
     assert index["schema_version"] == "1.1.0"
