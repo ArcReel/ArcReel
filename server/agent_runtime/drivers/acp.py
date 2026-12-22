@@ -67,7 +67,7 @@ from server.agent_runtime.drivers.base import (
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
 from server.agent_runtime.skill_discovery import record_commands
-from server.agent_runtime.slash_commands import is_non_steerable_command
+from server.agent_runtime.slash_commands import expand_skill_prompt, is_non_steerable_command
 
 logger = logging.getLogger(__name__)
 
@@ -1413,6 +1413,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             model_name = self._active_model or self._features.agent_name or "acp"
             try:
                 prefix = await self._resolve_system_prompt() if self._system_prompt_pending else ""
+                wire_content = await expand_skill_prompt(content, self._spec)
                 if turn.cancelled_before_send:
                     # The first submitted prompt still needs a fresh digest.
                     self._event_queue.put_nowait(
@@ -1425,7 +1426,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                         "session/prompt",
                         {
                             "sessionId": self._engine_thread_id,
-                            "prompt": _content_to_acp_blocks(content, prefix=prefix),
+                            "prompt": _content_to_acp_blocks(wire_content, prefix=prefix),
                         },
                         timeout_s=None,
                     )

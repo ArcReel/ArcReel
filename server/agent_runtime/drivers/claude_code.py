@@ -58,7 +58,7 @@ from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.process_env import build_claude_cli_env
 from server.agent_runtime.skill_discovery import record_commands
-from server.agent_runtime.slash_commands import is_non_steerable_command
+from server.agent_runtime.slash_commands import expand_skill_prompt, is_non_steerable_command
 
 logger = logging.getLogger(__name__)
 
@@ -830,7 +830,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             raise EngineInputNotSentError("Claude Code /compact cannot steer into an active turn")
         frame: dict[str, Any] = {
             "type": "user",
-            "message": {"role": "user", "content": content},
+            "message": {"role": "user", "content": await expand_skill_prompt(content, self._spec)},
             "parent_tool_use_id": None,
             "uuid": message_uuid,
             "session_id": self._engine_thread_id or "default",

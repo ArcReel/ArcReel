@@ -11,6 +11,7 @@ import type {
   QueuedMessageAction,
 } from "@/types";
 import { errMsg, fallbackOnNonAbort } from "@/utils/async";
+import { isCompactCommand } from "@/utils/agent/slash-commands";
 import { uid } from "@/utils/id";
 import {
   buildDraftSessionConfigArg,
@@ -111,7 +112,8 @@ export function createAssistantSessionActions(deps: {
     let { sessionId } = operation;
     if (draftKey && draftKey !== composerDraftKey(projectName, sessionId)) return false;
     const draft = draftKey ? store.getState().composerDrafts[draftKey] : undefined;
-    const compact = !images?.length && /^\/compact(?:\s|$)/i.test(content.trim());
+    const engineKind = store.getState().sessionConfig?.engine_kind;
+    const compact = !images?.length && isCompactCommand(content, engineKind);
     const references = compact ? [] : episodeId === undefined
       ? draft?.references ?? []
       : [{ kind: "episode" as const, episode_id: episodeId }];

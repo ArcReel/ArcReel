@@ -524,11 +524,13 @@ class AssistantService:
         content: str,
         images: list[ImageAttachment] | None = None,
         references: list[EpisodeTarget | ShotTarget | AssetTarget] | None = None,
+        *,
+        engine_kind: str | None = None,
     ) -> str | list[dict[str, Any]]:
         text = content.strip()
         if not text and not images:
             raise ValueError("消息内容不能为空")
-        if not images and parse_compact_command(text)[0]:
+        if not images and parse_compact_command(text, engine_kind=engine_kind)[0]:
             return text
         if references:
             mentions = []
@@ -589,7 +591,7 @@ class AssistantService:
                     if existing_accepted is not None:
                         return self._accepted_response(session_id, existing_accepted)
                 meta = await self._ensure_session_config_initialized(meta)
-                prompt = self._prepare_content(content, images, references)
+                prompt = self._prepare_content(content, images, references, engine_kind=meta.engine_kind)
                 accepted = await self.session_manager.send_message(
                     session_id,
                     prompt,
@@ -759,7 +761,6 @@ class AssistantService:
         permission_mode_provided: bool = False,
         permission_mode: str | None = None,
     ) -> dict[str, Any]:
-        prompt = self._prepare_content(content, images, references)
         config = await self._resolve_new_session_config(
             agent_id_provided=agent_id_provided,
             agent_id=agent_id,
@@ -770,6 +771,7 @@ class AssistantService:
             permission_mode_provided=permission_mode_provided,
             permission_mode=permission_mode,
         )
+        prompt = self._prepare_content(content, images, references, engine_kind=config.engine_kind)
         new_session_id = await self.session_manager.send_new_session(
             project_name,
             prompt,

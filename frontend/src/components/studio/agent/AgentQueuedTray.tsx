@@ -8,6 +8,7 @@ import type { QueuedMessage, QueuedMessageAction } from "@/types";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import { MessageEditor } from "./MessageEditor";
 import { voidCall } from "@/utils/async";
+import { isCompactCommand } from "@/utils/agent/slash-commands";
 import { dismissOnEscape, dismissOnFocusLeave, keepFocusInside } from "@/utils/inline-confirm";
 import { turnImageAttachments, turnPlainText } from "./model/utils";
 
@@ -91,7 +92,8 @@ function QueuedMessageItem({
   const pending = message.state === "queued";
   const text = turnPlainText({ type: "user", content: message.content }).trim();
   const imageCount = message.content.filter((block) => block.type === "image").length;
-  const mustWait = running && imageCount === 0 && /^\/compact(?:\s|$)/i.test(text);
+  const engineKind = useAssistantStore((s) => s.sessionConfig?.engine_kind);
+  const mustWait = running && imageCount === 0 && isCompactCommand(text, engineKind);
   const confirmingDelete = pending && deleteTarget?.revision === message.revision;
   const deleteRef = useRef<HTMLButtonElement>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);

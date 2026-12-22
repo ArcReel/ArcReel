@@ -149,7 +149,9 @@ In an existing conversation, type `/` at the start of a message without images o
 
 When compaction finishes, the chat shows **Context compacted**. If the engine returns a summary, click the label to read it.
 
-If a skill is also named `compact`, selecting it inserts `/skill:compact`. When you type and send `/compact` without images, the composer keeps any staged `@` references for your next message.
+If a skill is also named `compact`, selecting it inserts `/skill:compact`. The conversation shows the original command. When you send a compaction command without images, the composer keeps staged `@` references for your next message. Codex treats `/compact keep the storyboard` as a regular message. It includes staged references and can steer a running turn.
+
+In Pi, you can continue the conversation after you stop compaction. If Pi ignores the stop request, ArcReel ends the process and resumes the session when you send your next message.
 
 ### Install and update skills {#skill-installation}
 

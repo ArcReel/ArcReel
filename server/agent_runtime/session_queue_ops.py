@@ -378,7 +378,9 @@ class SessionQueueOps:
             raise QueuedMessageNotFoundError(mid)
         managed = await self._host._lifecycle.ensure_resident(sid, meta=meta, locale=locale)
         async with managed.send_lock:
-            if managed.status == "running" and is_non_steerable_command(row.entry["content"]):
+            if managed.status == "running" and is_non_steerable_command(
+                row.entry["content"], engine_kind=managed.engine_kind
+            ):
                 raise ConflictError("compact_must_wait")
             if (
                 managed.attention()

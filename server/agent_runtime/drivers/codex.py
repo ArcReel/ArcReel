@@ -58,7 +58,7 @@ from server.agent_runtime.drivers.base import (
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.process_env import build_agent_cli_env
-from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command
+from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command, parse_skill_invocation
 
 logger = logging.getLogger(__name__)
 
@@ -1339,11 +1339,18 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         message_uuid: str,
         priority: Literal["now"] | None = None,
     ) -> InputReceipt:
-        if priority == "now" and is_non_steerable_command(content):
+        if priority == "now" and is_non_steerable_command(content, engine_kind="codex"):
             raise EngineInputNotSentError("Codex /compact cannot steer into an active turn")
         if not self._engine_thread_id:
             raise EngineInputNotSentError("Codex thread is not initialized")
-        inputs = _content_to_codex_inputs(content)
+        skill = await parse_skill_invocation(content, self._spec)
+        wire_content = content
+        if skill:
+            mention = f"${skill.name}" + (f" {skill.rest}" if skill.rest else "")
+            wire_content = skill.replace_text(content, mention)
+        inputs = _content_to_codex_inputs(wire_content)
+        if skill and skill.path:
+            inputs.insert(0, {"type": "skill", "name": skill.name, "path": str(skill.path)})
         if priority == "now":
             active_turn = self._active_turn_id
             if active_turn is None:
@@ -1358,7 +1365,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             )
             return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True)
 
-        compact, _ = parse_compact_command(content, allow_instructions=False)
+        compact, _ = parse_compact_command(content, engine_kind="codex")
         if compact:
             resp = await self._rpc_call("thread/compact/start", {"threadId": self._engine_thread_id})
         else:
