@@ -1,6 +1,6 @@
-"""安装记录的响应投影，供市场与端点 API 共用。"""
+"""市场安装记录投影与技能目录访问。"""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC
 from typing import Literal
 
@@ -10,12 +10,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.market.address import source_identity
 from arcreel_market_core.market.index import MarketIndexEntry
+from lib.agent.skill_manager import SkillManager
 from lib.custom_provider import make_endpoint_key
 from lib.db.models.custom_endpoint import CustomEndpoint
 from lib.db.models.market_installation import MarketInstallation
 from lib.db.models.market_source import MarketSource
+from lib.infra.api_errors import BadRequestError, NotFoundError
+from lib.infra.async_thread import run_sync_transaction
 from lib.market.entries import SourcedEntry
 from lib.market.installations import InstallationState, InstallationStatus, available_entries, installation_status
+from lib.project.project_manager import get_project_manager
+
+
+async def run_skill_action[T](project: str | None, action: Callable[[SkillManager], T]) -> T:
+    try:
+        return await run_sync_transaction(lambda: action(SkillManager(get_project_manager(), project)))
+    except FileNotFoundError as exc:
+        raise NotFoundError("project_not_found", name=project) from exc
+    except (ValueError, RecursionError) as exc:
+        raise BadRequestError("skill_invalid") from exc
 
 
 class EntryInstallationResponse(BaseModel):

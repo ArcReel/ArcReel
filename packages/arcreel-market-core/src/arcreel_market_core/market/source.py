@@ -1,17 +1,16 @@
-"""按目录校验一个市场源（全部六条规则）。
-
-校验以索引为准逐条展开，目录约定只体现在「slug 等于定义所在目录名」这一条上；结构不成立（规则 ①
-不过）时不再跑逐文件规则。
-"""
+"""校验索引、端点定义、技能清单及其引用的文件。"""
 
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from arcreel_market_core import MAX_INDEX_BYTES
+
 from .entry import check_entry_definition
 from .fetch import MarketPayloadNotJsonError, decode_json_payload
 from .icon import inspect_icon
-from .index import ENDPOINT_ENTRY_TYPE, InvalidIndexError, UnsupportedIndexSchemaError, parse_index
+from .index import ENTRY_TYPES, InvalidIndexError, SkillIndexEntry, UnsupportedIndexSchemaError, parse_index
 from .issues import INDEX_FILENAME, ROOT_PATH, MarketIssue, MarketIssueCode, join_path
+from .skill import SKILLS_DIR, read_skill_directory, verify_skill_entry
 
 
 def read_json_file(path: Path) -> Any:
@@ -30,11 +29,21 @@ def read_index_document(root: Path) -> Any:
     return read_json_file(path)
 
 
+def index_size_issue(size: int) -> MarketIssue | None:
+    if size <= MAX_INDEX_BYTES:
+        return None
+    return MarketIssue(
+        INDEX_FILENAME, ROOT_PATH, MarketIssueCode.INDEX_TOO_LARGE, {"size": size, "limit": MAX_INDEX_BYTES}
+    )
+
+
 def check_source(root: Path) -> list[MarketIssue]:
     """校验 ``root`` 下的市场源，返回全部诊断；空列表即合规。"""
     try:
+        if issue := index_size_issue((root / INDEX_FILENAME).lstat().st_size):
+            return [issue]
         document = read_index_document(root)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         return [MarketIssue(INDEX_FILENAME, ROOT_PATH, MarketIssueCode.INDEX_UNREADABLE, {"detail": str(exc)})]
     return check_source_document(root, document)
 
@@ -57,7 +66,7 @@ def check_source_document(root: Path, document: object) -> list[MarketIssue]:
 
     document = cast(dict[str, Any], document)
     root_resolved = root.resolve()
-    positions = [i for i, raw in enumerate(document["entries"]) if raw["type"] == ENDPOINT_ENTRY_TYPE]
+    positions = [i for i, raw in enumerate(document["entries"]) if raw["type"] in ENTRY_TYPES]
     issues: list[MarketIssue] = []
     seen_slugs: set[str] = set()
     for position, entry in zip(positions, index.entries, strict=True):
@@ -66,6 +75,15 @@ def check_source_document(root: Path, document: object) -> list[MarketIssue]:
         if entry.slug in seen_slugs:
             issues.append(_index_issue(slug_path, MarketIssueCode.SLUG_DUPLICATE, slug=entry.slug))
         seen_slugs.add(entry.slug)
+        if isinstance(entry, SkillIndexEntry):
+            if link := _find_symlink(root, entry.path):
+                issues.append(_index_issue(entry_path, MarketIssueCode.SYMLINK_NOT_ALLOWED, value=link))
+                continue
+            try:
+                verify_skill_entry(entry, read_skill_directory(root / entry.path))
+            except InvalidIndexError as exc:
+                issues.extend(exc.issues)
+            continue
         directory = PurePosixPath(entry.path).parent.name
         if directory != entry.slug:
             issues.append(
@@ -88,6 +106,16 @@ def check_source_document(root: Path, document: object) -> list[MarketIssue]:
             )
             continue
         issues.extend(check_entry_definition(entry, definition, definition_file=entry.path, entry_path=entry_path))
+    skills = root / SKILLS_DIR
+    if skills.is_symlink() or skills.is_junction():
+        issues.append(_index_issue(SKILLS_DIR, MarketIssueCode.SYMLINK_NOT_ALLOWED, value=SKILLS_DIR))
+    elif skills.is_dir():
+        listed = {entry.slug for entry in index.entries if isinstance(entry, SkillIndexEntry)}
+        issues.extend(
+            _index_issue(f"skills/{folder.name}", MarketIssueCode.SKILL_MANIFEST)
+            for folder in skills.iterdir()
+            if (folder.is_symlink() or folder.is_dir()) and folder.name not in listed
+        )
     return issues
 
 
@@ -100,7 +128,7 @@ def _find_symlink(root: Path, relative: str) -> str | None:
     current = root
     for part in PurePosixPath(relative).parts:
         current = current / part
-        if current.is_symlink():
+        if current.is_symlink() or current.is_junction():
             return current.relative_to(root).as_posix()
     return None
 

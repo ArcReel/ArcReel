@@ -35,6 +35,7 @@ import type {
   MarketEntryListResponse,
   MarketEntryDetail,
   MarketEntryInstallation,
+  MarketSkillInstallation,
   OfficialServiceState,
   MarketSourceInfo,
   MarketSourceListResponse,
@@ -412,9 +413,10 @@ export const providersApi = {
   },
 
   async listMarketEntries(
-    options: { type?: string; signal?: AbortSignal } = {},
+    options: { type?: string; project?: string; signal?: AbortSignal } = {},
   ): Promise<MarketEntryListResponse> {
     const query = new URLSearchParams({ type: options.type ?? "endpoint" });
+    if (options.project) query.set("project", options.project);
     return apiTransport.request(`/market/entries?${query}`, { signal: options.signal });
   },
 
@@ -429,6 +431,22 @@ export const providersApi = {
   async installMarketEntry(sourceId: number, slug: string, definitionDigest: string, overwriteEndpointId?: number): Promise<{ endpoint: CustomEndpointInfo; installation: MarketEntryInstallation }> {
     return apiTransport.request(`/market/sources/${sourceId}/entries/${encodeURIComponent(slug)}/install`, {
       method: "POST", body: JSON.stringify({ definition_digest: definitionDigest, overwrite_endpoint_id: overwriteEndpointId }),
+    });
+  },
+
+  previewMarketSkill(sourceId: number, slug: string, signal: AbortSignal) {
+    return apiTransport.request<{
+      content: string;
+      version: string;
+      has_scripts: boolean;
+      files: { path: string; sha256: string }[];
+      digest: string;
+    }>(`/market/sources/${sourceId}/entries/${encodeURIComponent(slug)}/skill`, { signal });
+  },
+
+  installMarketSkill(sourceId: number, slug: string, digest: string, project: string | undefined, confirm: boolean) {
+    return apiTransport.request<MarketSkillInstallation>(`/market/sources/${sourceId}/entries/${encodeURIComponent(slug)}/skill`, {
+      method: "POST", body: JSON.stringify({ digest, project, confirm_overwrite: confirm }),
     });
   },
 
@@ -460,15 +478,15 @@ export const providersApi = {
   },
 
   async listMarketEntryAggregates(
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; type?: "all" | "endpoint" | "skill" } = {},
   ): Promise<{ items: MarketEntryAggregate[] }> {
-    return apiTransport.request("/market/entries/aggregates?type=endpoint", { signal: options.signal });
+    return apiTransport.request(`/market/entries/aggregates?type=${options.type ?? "endpoint"}`, { signal: options.signal });
   },
 
-  async rateMarketEntry(sourceId: number, slug: string, stars: number): Promise<void> {
+  async rateMarketEntry(sourceId: number, slug: string, stars: number, project?: string): Promise<void> {
     return apiTransport.request(`/market/sources/${sourceId}/entries/${encodeURIComponent(slug)}/rating`, {
       method: "PUT",
-      body: JSON.stringify({ stars }),
+      body: JSON.stringify({ stars, project }),
     });
   },
 

@@ -1,8 +1,4 @@
-"""索引生成器：按目录约定 ``endpoints/<slug>/definition.json`` + 可选 ``icon.<png|webp|svg>`` 投影索引。
-
-条目元数据的唯一手写来源是定义 ``meta``；目录名即 slug。生成器只负责投影与发现，合规与否由
-:func:`arcreel_market_core.market.check_source` 判定——产物必须能过它。
-"""
+"""从端点定义与技能目录生成索引，并按市场源校验规则验证产物。"""
 
 import json
 from pathlib import Path
@@ -12,9 +8,10 @@ from arcreel_market_core.validation_messages import ValidationMessage
 
 from .entry import project_meta
 from .icon import ICON_FORMATS
-from .index import ENDPOINT_ENTRY_TYPE, INDEX_SCHEMA_VERSION
+from .index import ENDPOINT_ENTRY_TYPE, INDEX_SCHEMA_VERSION, InvalidIndexError
 from .issues import INDEX_FILENAME, ROOT_PATH, MarketIssue, MarketIssueCode
-from .source import check_source_document, read_index_document, read_json_file
+from .skill import SKILLS_DIR, build_skill_entry, read_skill_directory
+from .source import check_source_document, index_size_issue, read_index_document, read_json_file
 
 ENDPOINTS_DIR = "endpoints"
 DEFINITION_FILENAME = "definition.json"
@@ -62,12 +59,23 @@ def build_index(
             entry = _entry_of(directory, issues)
             if entry is not None:
                 entries.append(entry)
+    skills = root / SKILLS_DIR
+    if skills.is_symlink() or skills.is_junction():
+        issues.append(_symlink_issue(SKILLS_DIR))
+    elif skills.is_dir():
+        for directory in sorted(skills.iterdir()):
+            if directory.is_symlink() or directory.is_dir():
+                try:
+                    entries.append(build_skill_entry(directory.name, read_skill_directory(directory)))
+                except InvalidIndexError as exc:
+                    issues.extend(exc.issues)
     if issues:
         raise GenerateError(issues)
 
     index: dict[str, Any] = {"schema_version": INDEX_SCHEMA_VERSION}
     index.update({field: header[field] for field in _HEADER_FIELDS if field in header})
     index["entries"] = entries
+    _index_bytes(index)
     if issues := check_source_document(root, index):
         raise GenerateError(issues)
     return index
@@ -77,11 +85,19 @@ def render_index(index: dict[str, Any]) -> str:
     return json.dumps(index, ensure_ascii=False, indent=2) + "\n"
 
 
+def _index_bytes(index: dict[str, Any]) -> bytes:
+    content = render_index(index).encode("utf-8")
+    if issue := index_size_issue(len(content)):
+        raise GenerateError([issue])
+    return content
+
+
 def write_index(root: Path, index: dict[str, Any]) -> Path:
+    content = _index_bytes(index)
     path = root / INDEX_FILENAME
     if path.is_symlink():
         path.unlink()
-    path.write_text(render_index(index), encoding="utf-8")
+    path.write_bytes(content)
     return path
 
 

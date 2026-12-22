@@ -10,9 +10,9 @@ from typing import Any
 import httpx2
 import pytest
 
+from arcreel_market_core import MAX_INDEX_BYTES
 from arcreel_market_core.market.fetch import (
     FETCH_TIMEOUT_SECONDS,
-    INDEX_MAX_BYTES,
     MAX_ETAG_LENGTH,
     MAX_JSON_DEPTH,
     MAX_REDIRECTS,
@@ -191,7 +191,7 @@ async def test_body_that_keeps_trickling_past_the_deadline_is_a_transport_error(
     http.get(INDEX_URL, httpx2.Response(200, content=trickle()))
 
     with pytest.raises(MarketTransportError) as excinfo:
-        await fetch_bytes(raw_client, INDEX_URL, max_bytes=INDEX_MAX_BYTES, deadline_seconds=0)
+        await fetch_bytes(raw_client, INDEX_URL, max_bytes=MAX_INDEX_BYTES, deadline_seconds=0)
 
     assert first_chunk_sent.is_set()
     assert str(excinfo.value) == "request timed out after 0s"
@@ -230,20 +230,20 @@ async def test_http_error_status_is_unreachable(raw_client: httpx2.AsyncClient, 
 
 
 async def test_oversized_response_is_invalid_index(raw_client: httpx2.AsyncClient, http: _MarketTransport) -> None:
-    padding = "x" * INDEX_MAX_BYTES
+    padding = "x" * MAX_INDEX_BYTES
     http.get(INDEX_URL, httpx2.Response(200, json=_index(description=padding)))
 
     error = await _fetch_error(raw_client)
 
     assert error.status is SourceStatus.INVALID_INDEX
-    assert str(INDEX_MAX_BYTES) in error.detail
+    assert str(MAX_INDEX_BYTES) in error.detail
 
 
 async def test_oversized_streamed_response_without_length_is_invalid_index(
     raw_client: httpx2.AsyncClient, http: _MarketTransport
 ) -> None:
     async def chunks() -> AsyncGenerator[bytes]:
-        for _ in range(INDEX_MAX_BYTES // 4096 + 2):
+        for _ in range(MAX_INDEX_BYTES // 4096 + 2):
             yield b" " * 4096
 
     http.get(INDEX_URL, httpx2.Response(200, content=chunks()))

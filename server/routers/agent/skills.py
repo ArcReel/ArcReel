@@ -12,6 +12,7 @@ from fastapi import APIRouter, Form, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from arcreel_market_core.market.address import source_identity
 from arcreel_market_core.market.fetch import MarketPayloadTooLargeError, MarketTransportError
 from lib.agent.profile_frontmatter import parse_skill_text
 from lib.agent.skill_files import MAX_BYTES, Scope, Skill
@@ -19,9 +20,13 @@ from lib.agent.skill_manager import Action, SkillManager
 from lib.agent.skill_packages import GitHubSource, export_zip, preview, search, unpack
 from lib.config.repository import SystemSettingRepository
 from lib.db import async_session_factory
+from lib.db.repositories.market_source_repo import MarketSourceRepository
 from lib.infra.api_errors import BadGatewayError, BadRequestError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.httpx_shared import get_http_client
+from lib.market.entries import merge_entries
+from lib.market.installations import version_state
+from lib.market.skills import skill_entries
 from lib.market.sources import PROXY_PREFIX_SETTING
 from lib.project.project_manager import get_project_manager
 
@@ -42,7 +47,16 @@ async def _run[T](request: Request, action: Callable[[SkillManager], T]) -> T:
 @router.get("")
 @project_router.get("")
 async def list_skills(request: Request):
-    return {"skills": await _run(request, lambda manager: manager.list(detail=True))}
+    skills = await _run(request, lambda manager: manager.list(detail=True))
+    installed = [skill for skill in skills if skill["source_type"] == "market" and "installed_version" in skill]
+    if installed:
+        async with async_session_factory() as session:
+            sources = await MarketSourceRepository(session).list_ordered()
+        available = skill_entries(merge_entries(sources, entry_type="skill"))
+        for skill in installed:
+            identity = (source_identity(skill["source"] or ""), skill["slug"])
+            skill["market_state"] = version_state(skill["installed_version"], available.get(identity))
+    return {"skills": skills}
 
 
 @router.get("/search")

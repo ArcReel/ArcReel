@@ -4,3 +4,5 @@
 端点定义（``endpoint_definition`` 及其依赖）：结构与语义两层校验。诊断一律是 ``code + params``，
 本包不携带翻译目录，渲染由调用方传入 translator。
 """
+
+MAX_INDEX_BYTES = 1024 * 1024

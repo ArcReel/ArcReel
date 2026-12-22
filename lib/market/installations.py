@@ -14,7 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.market.address import source_identity
-from arcreel_market_core.market.index import MarketIndexEntry
+from arcreel_market_core.market.index import ENDPOINT_ENTRY_TYPE, MarketIndexEntry
 from lib.custom_provider import make_endpoint_key
 from lib.custom_provider.endpoint_resolution import derive_mirror_columns, endpoint_spec_from_row
 from lib.db.base import utc_now
@@ -50,20 +50,21 @@ def available_entries(source: MarketSource | None) -> dict[str, MarketIndexEntry
     """按 slug 索引安装记录在市场中仍可用的条目：来源须存在、已启用，且快照里仍列出该 slug。"""
     if source is None or not source.is_enabled:
         return {}
-    return {entry.slug: entry for entry in snapshot_entries(source)}
+    return {entry.slug: entry for entry in snapshot_entries(source) if entry.type == ENDPOINT_ENTRY_TYPE}
 
 
 def installation_status(
     *, installed_version: str, installed_digest: str, definition: Mapping[str, Any], entry: MarketIndexEntry | None
 ) -> InstallationStatus:
     """``entry`` 为 None 表示条目在市场中不可用；索引版本更旧同样算可更新。"""
-    if entry is None:
-        state = InstallationState.UNAVAILABLE
-    elif entry.version != installed_version:
-        state = InstallationState.UPDATE_AVAILABLE
-    else:
-        state = InstallationState.CURRENT
+    state = version_state(installed_version, entry)
     return InstallationStatus(state=state, modified=definition_digest(definition) != installed_digest)
+
+
+def version_state(installed_version: str, entry: MarketIndexEntry | None) -> InstallationState:
+    if entry is None:
+        return InstallationState.UNAVAILABLE
+    return InstallationState.CURRENT if entry.version == installed_version else InstallationState.UPDATE_AVAILABLE
 
 
 def _author_and_name(definition: Mapping[str, Any]) -> tuple[object, object]:

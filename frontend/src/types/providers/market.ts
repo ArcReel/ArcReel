@@ -50,7 +50,7 @@ export interface MarketEntry {
   icon: string | null;
   min_app_version: string | null;
   min_app_version_satisfied: boolean;
-  installation: MarketEntryInstallation | null;
+  installation: MarketEntryInstallation | MarketSkillInstallation | null;
 }
 
 export interface MarketEntryListResponse {
@@ -59,6 +59,13 @@ export interface MarketEntryListResponse {
 }
 
 export type MarketInstallationState = "current" | "update_available" | "unavailable";
+
+export interface MarketSkillInstallation {
+  installed_version: string;
+  state: MarketInstallationState;
+  modified: boolean;
+  endpoint_id?: never;
+}
 
 export interface MarketEntryInstallation {
   endpoint_id: number;

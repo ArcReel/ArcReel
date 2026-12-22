@@ -1,5 +1,5 @@
 import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AlertTriangle, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { MarketMediaType } from "@/app-routes";
@@ -29,6 +29,7 @@ function matchesQuery(entry: MarketEntry, query: string): boolean {
 }
 
 export function MarketBrowseTab({
+  destination,
   initialMedia,
   sources,
   entries,
@@ -38,6 +39,7 @@ export function MarketBrowseTab({
   onOpen,
   onOpenEndpoint,
 }: {
+  destination: ReactNode;
   initialMedia: MarketMediaType | null;
   sources: MarketSourceInfo[];
   entries: MarketEntry[] | null;
@@ -51,6 +53,7 @@ export function MarketBrowseTab({
   const [query, setQuery] = useState("");
   const [hiddenSourceIds, setHiddenSourceIds] = useState<ReadonlySet<number>>(new Set());
   const [onlyInstalled, setOnlyInstalled] = useState(false);
+  const [kind, setKind] = useState<"all" | "skill" | "endpoint">(initialMedia ? "endpoint" : "all");
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>(initialMedia ?? "all");
 
   const enabled = sources.filter((source) => source.is_enabled);
@@ -62,7 +65,8 @@ export function MarketBrowseTab({
     (entry) =>
       !hiddenSourceIds.has(entry.source_id) &&
       matchesQuery(entry, trimmedQuery) &&
-      (mediaFilter === "all" || entry.media_type === mediaFilter) &&
+      (kind === "all" || kind === entry.type) &&
+      (kind !== "endpoint" || mediaFilter === "all" || entry.media_type === mediaFilter) &&
       (!onlyInstalled || !!entry.installation),
   );
 
@@ -104,11 +108,22 @@ export function MarketBrowseTab({
           />
         </InputGroup>
         <SegmentedControl
+          label={t("market_type")}
+          value={kind}
+          options={[
+            { value: "all", label: t("market_media_all") },
+            { value: "skill", label: t("market_skills") },
+            { value: "endpoint", label: t("market_endpoints") },
+          ]}
+          onChange={setKind}
+        />
+        {kind !== "endpoint" && destination}
+        {kind === "endpoint" && <SegmentedControl
           label={t("market_media_filter_label")}
           options={MEDIA_FILTERS.map(({ id, labelKey }) => ({ value: id, label: t(labelKey) }))}
           value={mediaFilter}
           onChange={setMediaFilter}
-        />
+        />}
         {enabled.length > 1 && (
           <ToggleGroup
             aria-label={t("market_source_filter_label")}
@@ -166,7 +181,7 @@ export function MarketBrowseTab({
                     aggregate={aggregates.get(aggregateKey(entry.source_id, entry.slug)) ?? null}
                     onOpen={() => onOpen(entry)}
                     onInstalledOpen={() => {
-                      if (entry.installation) onOpenEndpoint(entry.installation.endpoint_key);
+                      if (entry.installation?.endpoint_id) onOpenEndpoint(entry.installation.endpoint_key);
                     }}
                   />
                 );

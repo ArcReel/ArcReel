@@ -1,10 +1,7 @@
-"""市场条目的浏览：合并启用源的条目，按需抓取定义原文与 icon。
+"""合并启用源的缓存快照，经静态相对地址按需获取端点、技能和图标。"""
 
-浏览只读各源缓存的索引快照，不发请求；定义与 icon 在用到时才经抓取边界取回。条目的 ``path`` /
-``icon`` 相对 ``index_url`` 所在目录解析，抓取同样走代理前缀。icon 回传前按扩展名与 64 KB 二次
-把关，合规结果进程内 LRU 缓存。跨源同 slug 的条目并列，不归并。
-"""
-
+import asyncio
+import hashlib
 import logging
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
@@ -16,8 +13,8 @@ from urllib.parse import quote
 
 import httpx2
 
+from arcreel_market_core import MAX_INDEX_BYTES
 from arcreel_market_core.market.fetch import (
-    INDEX_MAX_BYTES,
     MarketPayloadNotJsonError,
     MarketPayloadTooLargeError,
     MarketTransportError,
@@ -25,7 +22,14 @@ from arcreel_market_core.market.fetch import (
     fetch_bytes,
 )
 from arcreel_market_core.market.icon import ICON_FORMATS, ICON_MAX_BYTES, inspect_icon
-from arcreel_market_core.market.index import ENDPOINT_ENTRY_TYPE, MarketIndexEntry, MarketIndexError, parse_index
+from arcreel_market_core.market.index import (
+    ENDPOINT_ENTRY_TYPE,
+    MarketIndexEntry,
+    MarketIndexError,
+    SkillIndexEntry,
+    parse_index,
+)
+from arcreel_market_core.market.skill import MAX_MARKDOWN_BYTES, MAX_SKILL_BYTES, verify_skill_entry
 from lib.config.repository import SystemSettingRepository
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.market_source import MarketSource
@@ -113,7 +117,7 @@ def merge_entries(sources: Iterable[MarketSource], *, entry_type: str = ENDPOINT
     for source in sources:
         if not source.is_enabled:
             continue
-        entries = [entry for entry in snapshot_entries(source) if entry.type == entry_type]
+        entries = [entry for entry in snapshot_entries(source) if entry_type == "all" or entry.type == entry_type]
         entries.sort(key=lambda entry: (entry.name.casefold(), entry.name, entry.slug))
         merged.extend(SourcedEntry(source=source, entry=entry) for entry in entries)
     return merged
@@ -156,12 +160,37 @@ class MarketEntryService:
             MarketAssetInvalidError: 取回的内容不是 JSON。
         """
         index_url, entry, proxy_prefix = await self._locate(source_id, slug)
-        content = await self._fetch(entry_asset_url(index_url, entry.path), INDEX_MAX_BYTES, proxy_prefix)
+        if entry.type != ENDPOINT_ENTRY_TYPE:
+            raise MarketEntryNotFoundError(MissingTarget.ENTRY)
+        content = await self._fetch(entry_asset_url(index_url, entry.path), MAX_INDEX_BYTES, proxy_prefix)
         try:
             definition = decode_json_payload(content)
         except MarketPayloadNotJsonError as exc:
             raise MarketAssetInvalidError(f"definition {exc}") from exc
         return FetchedDefinition(definition=definition, index_url=index_url, entry=entry)
+
+    async def fetch_skill(self, source_id: int, slug: str) -> tuple[str, SkillIndexEntry, dict[str, bytes]]:
+        index_url, entry, proxy = await self._locate(source_id, slug)
+        if not isinstance(entry, SkillIndexEntry):
+            raise MarketEntryNotFoundError(MissingTarget.ENTRY)
+        files = {}
+        remaining = MAX_SKILL_BYTES
+        try:
+            async with asyncio.timeout(60):
+                for file in entry.files:
+                    url = entry_asset_url(index_url, f"{entry.path}/{file.path}")
+                    limit = min(remaining, MAX_MARKDOWN_BYTES) if file.path == "SKILL.md" else remaining
+                    content = await self._fetch(url, limit, proxy)
+                    if hashlib.sha256(content).hexdigest() != file.sha256:
+                        raise MarketAssetInvalidError(f"SHA-256 mismatch: {file.path}")
+                    remaining -= len(content)
+                    files[file.path] = content
+            await asyncio.to_thread(verify_skill_entry, entry, files)
+        except TimeoutError as exc:
+            raise MarketAssetFetchError("skill download timed out") from exc
+        except MarketIndexError as exc:
+            raise MarketAssetInvalidError(str(exc)) from exc
+        return index_url, entry, files
 
     async def fetch_icon(self, source_id: int, slug: str) -> MarketIcon:
         """取条目 icon：先查进程内缓存，未命中再抓取并二次把关扩展名、体积与格式。
@@ -177,7 +206,10 @@ class MarketEntryService:
         index_url, entry, proxy_prefix = await self._locate(source_id, slug)
         if entry.icon is None:
             raise MarketEntryNotFoundError(MissingTarget.ICON)
-        key = (index_url, entry.icon, entry.version)
+        digest = None
+        if isinstance(entry, SkillIndexEntry):
+            digest = next(file.sha256 for file in entry.files if f"{entry.path}/{file.path}" == entry.icon)
+        key = (index_url, entry.icon, digest or entry.version)
         cached = self._icons.get(key)
         if cached is not None:
             self._icons.move_to_end(key)
@@ -188,6 +220,8 @@ class MarketEntryService:
             raise MarketAssetInvalidError(f"icon extension is not one of {', '.join(ICON_FORMATS)}")
         _raster_format, media_type = icon_format
         content = await self._fetch(entry_asset_url(index_url, entry.icon), ICON_MAX_BYTES, proxy_prefix)
+        if digest and hashlib.sha256(content).hexdigest() != digest:
+            raise MarketAssetInvalidError(f"SHA-256 mismatch: {entry.icon}")
         issues = inspect_icon(entry.icon, content)
         if issues:
             raise MarketAssetInvalidError(f"icon rejected: {issues[0].code.value}")

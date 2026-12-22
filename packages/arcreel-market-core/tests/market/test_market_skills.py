@@ -1,0 +1,145 @@
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+from definition_factories import custom_endpoint_definition
+
+from arcreel_market_core.market import (
+    GenerateError,
+    InvalidIndexError,
+    MarketIssueCode,
+    build_index,
+    check_source,
+    parse_index,
+    write_index,
+)
+
+
+@pytest.fixture
+def market(tmp_path: Path) -> Path:
+    endpoint = tmp_path / "endpoints/video"
+    endpoint.mkdir(parents=True)
+    definition = custom_endpoint_definition()
+    definition["meta"] = {"name": "Video", "version": "1.0.0", "author": "Director"}
+    (endpoint / "definition.json").write_text(json.dumps(definition))
+    skill = tmp_path / "skills/dialogue"
+    (skill / "scripts").mkdir(parents=True)
+    (skill / "scripts/check.py").write_bytes(b"pass")
+    (skill / "SKILL.md").write_text(
+        "---\nname: dialogue\ndescription: |\n  Dialogue\nmetadata:\n  author: Writer\n  version: 1.2.0\n---\nBody"
+    )
+    return tmp_path
+
+
+def test_mixed_index_and_legacy_endpoint(market):
+    index = build_index(market)
+    assert index["schema_version"] == "1.1.0"
+    endpoint, skill = index["entries"]
+    assert skill["type"] == "skill"
+    assert skill["has_scripts"]
+    assert (skill["name"], skill["description"], skill["author"], skill["version"]) == (
+        "dialogue",
+        "Dialogue",
+        "Writer",
+        "1.2.0",
+    )
+    assert skill["files"] == [
+        {"path": name, "sha256": hashlib.sha256((market / "skills/dialogue" / name).read_bytes()).hexdigest()}
+        for name in ("SKILL.md", "scripts/check.py")
+    ]
+    write_index(market, index)
+    assert not check_source(market)
+    legacy = parse_index({**index, "schema_version": "1.0.0", "entries": [endpoint, {"type": "future"}]})
+    assert parse_index(index).entries[:1] == legacy.entries
+    (market / "skills/dialogue/scripts/check.py").write_bytes(b"changed")
+    assert check_source(market)[0].code == MarketIssueCode.SKILL_MANIFEST
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "../x",
+        "a/../x",
+        "/x",
+        "C:/x",
+        "a\\b",
+        "a//b",
+        "SKILL.md",
+        "skill.md",
+        "con",
+        "__pycache__/file",
+        "a.pyc",
+        ".project.tmp",
+    ],
+)
+def test_unsafe_or_duplicate_manifest(market, rel):
+    index = build_index(market)
+    index["entries"][1]["files"][1]["path"] = rel
+    with pytest.raises(InvalidIndexError):
+        parse_index(index)
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "code"),
+    [
+        ("SKILL.md", b"---\nname: wrong\n---", "skill_frontmatter"),
+        ("SKILL.md", b"x" * 524289, "skill_size"),
+        ("scripts/check.py", b'API_KEY = "sensitive-value"', "skill_secret"),
+        ("notes.md", b'password = "my demo passphrase"', "skill_secret"),
+        ("notes.md", b"passwd: 'a long secret'", "skill_secret"),
+        ("notes.md", b'{"private_key": "my secret key"}', "skill_secret"),
+        ("notes.md", b'password = "env is a word"', "skill_secret"),
+        ("notes.md", b"access_token=literal-value", "skill_secret"),
+        ("notes.md", b"Authorization: Basic dXNlcjpwYXNzd29yZA==", "skill_secret"),
+        ("notes.md", b"Authorization: Bearer eyJhbGciOi...", "skill_secret"),
+        ("notes.md", b'"Basic dXNlcjpwYXNzd29yZA=="', "skill_secret"),
+        ("notes.md", b"'Bearer eyJhbGciOi...'", "skill_secret"),
+        ("vault.txt", b"https://user:literal-value@example.org", "skill_secret"),
+        ("notes.md", b"Bearer 1234567890abcdef", "skill_secret"),
+        ("icon.png", b"bad image", "icon_format_invalid"),
+        ("icon.jpg", b"wrong format", "icon_format_invalid"),
+    ],
+)
+def test_unsafe_content_is_blocked_without_echo(market, name, data, code):
+    write_index(market, build_index(market))
+    (market / "skills/dialogue" / name).write_bytes(data)
+    assert check_source(market)[0].code.value == code
+    with pytest.raises(GenerateError) as error:
+        build_index(market)
+    assert error.value.issues[0].code.value == code
+    assert "sensitive-value" not in str(error.value.issues)
+
+
+def test_unlisted_and_missing_files_or_symlinks(market):
+    write_index(market, build_index(market))
+    extra = market / "skills/dialogue/new"
+    extra.write_bytes(b"extra")
+    assert check_source(market)
+    extra.unlink()
+    script = market / "skills/dialogue/scripts/check.py"
+    script.unlink()
+    assert check_source(market)
+    script.symlink_to(market / "arcreel-market.json")
+    assert check_source(market)[0].code == MarketIssueCode.SYMLINK_NOT_ALLOWED
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"token": null}\npassword = <your password>\nsecret={{ secret }}',
+        "Use basic storytelling exercises.",
+        "Apply basic cinematography framing.",
+        'Try "basic storytelling" or "Basic cinematography".',
+        'api_key = os.environ["API_KEY"]\n# Authorization: Bearer ${API_KEY}',
+        "token=process.env.TOKEN\nsecret=os.getenv('SECRET')",
+        """auth_token="$TOKEN"\npasswd='${PASS}'""",
+        'Authorization: Basic $CREDENTIALS\n"Authorization": "Bearer {{ api_key }}"',
+        'password = "<your password>"\napiKey=YOUR_API_KEY\nprivate_key=REPLACE_ME',
+        'secret: example\npassword=""\ntoken: null\ncredential=true\npasswd=False',
+    ],
+)
+def test_skill_can_document_prose_and_runtime_credentials(market, text):
+    (market / "skills/dialogue/scripts/check.py").write_text(text)
+    write_index(market, build_index(market))
+    assert check_source(market) == []

@@ -6,6 +6,7 @@
 或内容不可用时返回 502。
 """
 
+import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,10 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.endpoint_definition import meets_min_app_version, validate_definition
 from arcreel_market_core.market import ENDPOINT_ENTRY_TYPE, check_entry_definition
-from arcreel_market_core.market.address import SourceAddressError
+from arcreel_market_core.market.address import SourceAddressError, source_identity
 from arcreel_market_core.market.fetch import MarketFetchError
-from arcreel_market_core.market.index import MarketIndexEntry
+from arcreel_market_core.market.index import ENTRY_TYPES, MarketIndexEntry, SkillFile, SkillIndexEntry
 from arcreel_market_core.market.issues import MarketIssue, MarketIssueCode
+from lib.agent.skill_files import Skill
 from lib.db import get_async_session
 from lib.db.models.market_source import MarketSource
 from lib.db.repositories.market_source_repo import OFFICIAL_KIND, MarketSourceRepository
@@ -39,8 +41,9 @@ from lib.market.entries import (
     get_market_entry_service,
     merge_entries,
 )
-from lib.market.installations import definition_digest, write_installation
+from lib.market.installations import InstallationState, definition_digest, write_installation
 from lib.market.official_service import EntryRef, OfficialServiceGateway, get_official_service_gateway
+from lib.market.skills import SkillInstallation, skill_installations
 from lib.market.sources import DuplicateSourceError, MarketSourceService, get_market_source_service
 from server.http.i18n import Translator
 from server.routers.providers._market_installations import (
@@ -48,6 +51,7 @@ from server.routers.providers._market_installations import (
     endpoint_installation,
     entry_installation,
     entry_installations,
+    run_skill_action,
 )
 from server.routers.providers._reorder import full_permutation_error
 from server.routers.providers.custom_endpoints import CustomEndpointResponse, endpoint_response
@@ -121,7 +125,7 @@ class MarketEntryResponse(BaseModel):
     icon: str | None
     min_app_version: str | None
     min_app_version_satisfied: bool
-    installation: EntryInstallationResponse | None = None
+    installation: EntryInstallationResponse | SkillInstallation | None = None
 
 
 class MarketEntryListResponse(BaseModel):
@@ -153,6 +157,7 @@ class MarketEntryAggregateListResponse(BaseModel):
 
 
 class RateMarketEntryRequest(BaseModel):
+    project: str | None = None
     stars: int = Field(ge=1, le=5, strict=True)
 
 
@@ -189,7 +194,7 @@ def _to_response(source: MarketSource) -> MarketSourceResponse:
     if isinstance(document, dict):
         entries = document.get("entries")
         if isinstance(entries, list):
-            entry_count = sum(1 for e in entries if isinstance(e, dict) and e.get("type") == ENDPOINT_ENTRY_TYPE)
+            entry_count = sum(1 for e in entries if isinstance(e, dict) and e.get("type") in ENTRY_TYPES)
     return MarketSourceResponse(
         id=source.id,
         kind=source.kind,
@@ -219,7 +224,9 @@ def _index_summary(source: MarketSource) -> MarketIndexSummary | None:
 
 
 def _entry_response(
-    sourced: SourcedEntry, app_version: str | None, installation: EntryInstallationResponse | None = None
+    sourced: SourcedEntry,
+    app_version: str | None,
+    installation: EntryInstallationResponse | SkillInstallation | None = None,
 ) -> MarketEntryResponse:
     entry: MarketIndexEntry = sourced.entry
     satisfied = (
@@ -363,17 +370,32 @@ async def refresh_sources(
     return MarketSourceListResponse(sources=[_to_response(s) for s in sources])
 
 
+async def _installations(session: AsyncSession, entries: list[SourcedEntry], project: str | None):
+    endpoints = [item for item in entries if item.entry.type == ENDPOINT_ENTRY_TYPE]
+    records: dict[tuple[str, str], EntryInstallationResponse | SkillInstallation] = {}
+    records.update(await entry_installations(session, endpoints))
+    skills = [item for item in entries if isinstance(item.entry, SkillIndexEntry)]
+    if skills:
+        installed = await run_skill_action(project, lambda manager: skill_installations(manager, skills))
+        for item in skills:
+            key = item.source.canonical_key
+            if record := installed.get((source_identity(key), item.entry.slug)):
+                records[key, item.entry.slug] = record
+    return records
+
+
 @router.get("/entries", response_model=MarketEntryListResponse)
 async def list_entries(
     read_app_version: AppVersionReader,
+    project: str | None = None,
     session: AsyncSession = Depends(get_async_session),
-    entry_type: Annotated[str, Query(alias="type", description="条目类型；首期只有 endpoint")] = ENDPOINT_ENTRY_TYPE,
+    entry_type: Annotated[str, Query(alias="type", description="endpoint / skill / all")] = ENDPOINT_ENTRY_TYPE,
 ) -> MarketEntryListResponse:
     """所有启用源缓存快照里的条目：按源顺序、源内按名称排列，不分页、不发请求。"""
     sources = await MarketSourceRepository(session).list_ordered()
     app_version = _app_version(read_app_version)
     merged = merge_entries(sources, entry_type=entry_type)
-    installations = await entry_installations(session, merged)
+    installations = await _installations(session, merged, project)
     return MarketEntryListResponse(
         entries=[
             _entry_response(item, app_version, installations.get((item.source.canonical_key, item.entry.slug)))
@@ -387,7 +409,7 @@ async def list_entries(
 async def list_entry_aggregates(
     official: OfficialService,
     session: AsyncSession = Depends(get_async_session),
-    entry_type: Annotated[str, Query(alias="type", description="条目类型；首期只有 endpoint")] = ENDPOINT_ENTRY_TYPE,
+    entry_type: Annotated[str, Query(alias="type", description="endpoint / skill / all")] = ENDPOINT_ENTRY_TYPE,
 ) -> MarketEntryAggregateListResponse:
     """启用的官方市场源里各条目在官方服务的安装量与评分；第三方源的条目不发给官方服务。官方服务关闭时 409。"""
     client = await official.require()
@@ -417,6 +439,7 @@ async def get_entry(
     source_id: int,
     slug: str,
     read_app_version: AppVersionReader,
+    project: str | None = None,
     session: AsyncSession = Depends(get_async_session),
 ) -> MarketEntryDetailResponse:
     """索引条目与源摘要，只读缓存快照、不抓定义；禁用源的条目同样可查。"""
@@ -426,8 +449,9 @@ async def get_entry(
         raise NotFoundError("market_entry_not_found")
     app_version = _app_version(read_app_version)
     sourced = SourcedEntry(source=source, entry=entry)
+    records = await _installations(session, [sourced], project)
     return MarketEntryDetailResponse(
-        entry=_entry_response(sourced, app_version, await entry_installation(session, sourced)),
+        entry=_entry_response(sourced, app_version, records.get((source.canonical_key, slug))),
         source=MarketEntrySourceSummary(
             id=source.id,
             kind=source.kind,
@@ -597,8 +621,109 @@ async def rate_entry(
         raise NotFoundError("market_entry_not_found")
     if source.kind != OFFICIAL_KIND:
         raise ConflictError("market_entry_rating_unofficial")
-    if await entry_installation(session, SourcedEntry(source=source, entry=entry)) is None:
+    if isinstance(entry, SkillIndexEntry) and not source.is_enabled:
+        raise ConflictError("market_source_disabled")
+    records = await _installations(session, [SourcedEntry(source, entry)], body.project)
+    if (source.canonical_key, slug) not in records:
         raise ConflictError("market_entry_rating_not_installed")
     client = await official.require()
     await client.rate(EntryRef(type=entry.type, source=source.canonical_key, slug=entry.slug), body.stars)
     return Response(status_code=204)
+
+
+class SkillPreviewResponse(BaseModel):
+    content: str
+    files: tuple[SkillFile, ...]
+    has_scripts: bool
+    digest: str
+    version: str
+
+
+class InstallMarketSkillRequest(BaseModel):
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    project: str | None = None
+    confirm_overwrite: bool = False
+
+
+async def _checked_skill(
+    service: MarketEntryService,
+    session: AsyncSession,
+    source_id: int,
+    slug: str,
+    project: str | None,
+) -> tuple[MarketSource, SkillIndexEntry, Skill]:
+    try:
+        index_url, entry, files = await service.fetch_skill(source_id, slug)
+    except (MarketEntryNotFoundError, MarketSourceDisabledError, MarketAssetFetchError, MarketAssetInvalidError) as exc:
+        raise _entry_api_error(exc) from exc
+    source = await _require_source(MarketSourceRepository(session), source_id)
+    if not source.is_enabled:
+        raise ConflictError("market_source_disabled")
+    if source.index_url != index_url or find_entry(source, slug) != entry:
+        raise ConflictError("market_entry_changed_during_fetch")
+    skill = Skill(
+        slug,
+        files,
+        "project" if project is not None else "global",
+        {
+            "sourceType": "market",
+            "source": source.canonical_key,
+            "slug": slug,
+            "skillVersion": entry.version,
+        },
+    )
+    return source, entry, skill
+
+
+@router.get("/sources/{source_id}/entries/{slug}/skill")
+async def preview_market_skill(
+    source_id: int,
+    slug: str,
+    service: EntryService,
+    session: AsyncSession = Depends(get_async_session),
+) -> SkillPreviewResponse:
+    _, entry, skill = await _checked_skill(service, session, source_id, slug, None)
+    return SkillPreviewResponse(
+        content=skill.files["SKILL.md"].decode("utf-8-sig"),
+        files=entry.files,
+        has_scripts=entry.has_scripts,
+        digest=await asyncio.to_thread(lambda: skill.digest),
+        version=entry.version,
+    )
+
+
+@router.post("/sources/{source_id}/entries/{slug}/skill")
+async def install_market_skill(
+    source_id: int,
+    slug: str,
+    body: InstallMarketSkillRequest,
+    service: EntryService,
+    official: OfficialService,
+    background_tasks: BackgroundTasks,
+    read_app_version: AppVersionReader,
+    session: AsyncSession = Depends(get_async_session),
+) -> SkillInstallation:
+    source, entry, skill = await _checked_skill(service, session, source_id, slug, body.project)
+    if await asyncio.to_thread(lambda: skill.digest) != body.digest:
+        raise ConflictError("skill_preview_changed")
+    app_version = _app_version(read_app_version)
+    if entry.min_app_version and not meets_min_app_version(entry.min_app_version, app_version or ""):
+        raise UnprocessableError("market_entry_requires_newer_app", version=entry.min_app_version)
+    await run_skill_action(
+        body.project,
+        lambda manager: manager.change(
+            "install",
+            skill.scope,
+            [slug],
+            packages=[skill],
+            confirm_overwrite=body.confirm_overwrite,
+        ),
+    )
+    if source.kind == OFFICIAL_KIND and app_version:
+        background_tasks.add_task(
+            official.report_install,
+            EntryRef(type=entry.type, source=source.canonical_key, slug=slug),
+            version=entry.version,
+            app_version=app_version,
+        )
+    return SkillInstallation(entry.version, InstallationState.CURRENT, False)

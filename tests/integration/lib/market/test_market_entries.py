@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from arcreel_market_core.market import build_skill_entry
 from lib.db.models.market_source import MarketSource
 from lib.db.repositories.market_source_repo import MarketSourceRepository
 from lib.market.entries import (
@@ -111,6 +112,18 @@ def test_merge_skips_snapshot_that_no_longer_parses() -> None:
     broken.cached_index = {"schema_version": "1.0.0", "name": "坏快照", "entries": [{"type": "endpoint"}]}
 
     assert merge_entries([broken, _source(2, _entry("ok"))])[0].source.id == 2
+
+
+async def test_skill_icon_must_match_the_manifest_before_caching(entry_service, market_sessions):
+    icon = b'<svg viewBox="0 0 8 8"></svg>'
+    entry = build_skill_entry("demo", {"SKILL.md": b"---\nname: demo\ndescription: Demo\n---", "icon.svg": icon})
+    await _store(market_sessions, _source(1, entry))
+    with capture_http() as http:
+        route = http.get(f"{TEAM_DIR}skills/demo/icon.svg").respond(content=icon + b" ")
+        with pytest.raises(MarketAssetInvalidError, match="SHA-256"):
+            await entry_service.fetch_icon(1, "demo")
+        route.respond(content=icon)
+        assert (await entry_service.fetch_icon(1, "demo")).content == icon
 
 
 async def test_icon_is_served_with_media_type_and_cached_per_version(

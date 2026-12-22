@@ -8,6 +8,7 @@ import { errMsg } from "@/utils/async";
 const STARS = [1, 2, 3, 4, 5] as const;
 
 export function MarketEntryRating({
+  project,
   sourceId,
   slug,
   installed,
@@ -15,6 +16,7 @@ export function MarketEntryRating({
   onBusyChange,
   onRated,
 }: {
+  project?: string;
   sourceId: number;
   slug: string;
   installed: boolean;
@@ -34,7 +36,7 @@ export function MarketEntryRating({
     onBusyChange(true);
     setResult(null);
     try {
-      await API.rateMarketEntry(sourceId, slug, value);
+      await API.rateMarketEntry(sourceId, slug, value, project);
       setStars(value);
       setResult({ ok: true, text: t("market_rate_saved") });
       onRated?.();

@@ -1,3 +1,4 @@
+import { providersApi } from "@/api/providers";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -60,4 +61,41 @@ it("项目内新建技能默认保存在当前项目", async () => {
   fireEvent.change(screen.getByLabelText("SKILL.md"), { target: { value: skill.content } });
   fireEvent.click(screen.getByText("保存"));
   expect(save).toHaveBeenCalledWith("demo", expect.objectContaining({ action: "install", scope: "project", content: skill.content }), false);
+});
+
+it.each([undefined, "demo"])("自建技能通过预检后可离线导出投稿包 %s", async (project) => {
+  vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [
+    { ...skill, scope: project ? "project" : "global", source_type: "local" },
+  ] });
+  vi.spyOn(providersApi, "getOfficialService").mockResolvedValue({
+    available: true, enabled: false, notice_seen: true, instance_id: null,
+  });
+  const check = vi.spyOn(skillsApi, "checkShare").mockResolvedValue({
+    diagnostics: [], digest: "checked", files: ["SKILL.md"],
+  });
+  const download = vi.spyOn(skillsApi, "exportShare").mockResolvedValue();
+  render(<SkillWorkspace project={project} />);
+  fireEvent.click(await screen.findByText("dialogue"));
+  fireEvent.click(screen.getByText("分享到市场"));
+  expect(await screen.findByText("skills/dialogue/SKILL.md")).toBeVisible();
+  expect(check).toHaveBeenCalledWith(project, "dialogue", expect.any(AbortSignal));
+  expect(screen.queryByText("提交官方市场 PR")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("导出投稿包"));
+  expect(download).toHaveBeenCalledWith(project, "dialogue", "checked");
+});
+
+it("预检显示凭证所在文件并阻止投稿与导出", async () => {
+  vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [{ ...skill, source_type: "local" }] });
+  vi.spyOn(providersApi, "getOfficialService").mockResolvedValue({
+    available: true, enabled: true, notice_seen: true, instance_id: null,
+  });
+  vi.spyOn(skillsApi, "checkShare").mockResolvedValue({
+    diagnostics: [{ file: "scripts/run.py", path: "$", code: "val_market_skill_secret", message: "明文凭证" }],
+  });
+  render(<SkillWorkspace />);
+  fireEvent.click(await screen.findByText("dialogue"));
+  fireEvent.click(screen.getByText("分享到市场"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/scripts\/run.py.*明文凭证/);
+  expect(screen.getByText("提交官方市场 PR")).toBeDisabled();
+  expect(screen.getByText("导出投稿包")).toBeDisabled();
 });

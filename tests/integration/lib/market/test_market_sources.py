@@ -1,6 +1,7 @@
 """市场源登记与刷新：官方源 seed、添加即抓取、五态转换与失败保留快照、ETag 与绕缓存、并发去重。"""
 
 import asyncio
+import json
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -9,7 +10,8 @@ import httpx2
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from arcreel_market_core.market.fetch import SourceStatus
+from arcreel_market_core import MAX_INDEX_BYTES
+from arcreel_market_core.market.fetch import MarketFetchError, SourceStatus
 from lib.config.repository import SystemSettingRepository
 from lib.db.models.market_source import MarketSource
 from lib.db.repositories.market_source_repo import MarketSourceRepository
@@ -185,6 +187,19 @@ async def test_add_fetches_once_and_stores_ok_snapshot(
     assert added.cached_index == _index("团队市场", "demo-video")
     assert added.etag == '"v1"'
     assert [source.id for source in await _sources(factory)] == [added.id]
+
+
+async def test_add_enforces_index_limit_before_registering_source(service: MarketSourceService) -> None:
+    payload = json.dumps(_index()).encode().ljust(MAX_INDEX_BYTES)
+    with capture_http() as http:
+        http.get(url__startswith=TEAM_URL).respond(content=payload + b" ")
+        with pytest.raises(MarketFetchError) as exc:
+            await service.add_source("someone/market")
+        assert exc.value.status == SourceStatus.INVALID_INDEX
+        assert str(MAX_INDEX_BYTES) in exc.value.detail
+    with capture_http() as http:
+        http.get(url__startswith=TEAM_URL).respond(content=payload)
+        assert (await service.add_source("someone/market")).status == SourceStatus.OK
 
 
 async def test_add_compares_github_repository_case_insensitively_but_ref_case_sensitively(

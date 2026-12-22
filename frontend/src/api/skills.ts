@@ -1,4 +1,4 @@
-import type { SkillInfo } from "@/types";
+import type { SkillInfo, MarketInstallationState, MarketSubmissionDiagnostic } from "@/types";
 import { downloadBlob } from "@/utils/download";
 import { API_BASE, apiTransport, throwIfNotOk, withAuth } from "./transport";
 import i18n from "@/i18n";
@@ -21,6 +21,7 @@ export type ManagedSkill = SkillInfo & SkillPreview & {
   effective: boolean;
   global_disabled: boolean;
   projection_modified: boolean;
+  market_state?: MarketInstallationState;
 };
 
 export type SkillChange = {
@@ -64,6 +65,23 @@ export const skillsApi = {
     body.append("selection", JSON.stringify(Object.fromEntries(selected.map(item => [item.name, item.computed_hash]))));
     body.append("confirm_overwrite", String(confirm));
     return apiTransport.request(`${base(project)}/install`, { method: "POST", headers: {}, body });
+  },
+  checkShare(project: string | undefined, name: string, signal: AbortSignal) {
+    return apiTransport.request<{ diagnostics: MarketSubmissionDiagnostic[]; digest?: string; files?: string[] }>(
+      "/market/submissions/skills/check", { method: "POST", body: JSON.stringify({ project, name }), signal },
+    );
+  },
+  submitShare(project: string | undefined, name: string, digest: string) {
+    return apiTransport.request<{ pr_url: string }>("/market/submissions/skills", {
+      method: "POST", body: JSON.stringify({ project, name, digest }),
+    });
+  },
+  async exportShare(project: string | undefined, name: string, digest: string) {
+    const response = await fetch(`${API_BASE}/market/submissions/skills/export`, withAuth({
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project, name, digest }),
+    }));
+    await throwIfNotOk(response, i18n.t("errors:request_failed"));
+    downloadBlob(await response.blob(), `${name}-market.zip`);
   },
   async download(project: string | undefined, skill: ManagedSkill) {
     const response = await fetch(`${API_BASE}${base(project)}/${skill.scope}/${encodeURIComponent(skill.name)}/export`, withAuth());

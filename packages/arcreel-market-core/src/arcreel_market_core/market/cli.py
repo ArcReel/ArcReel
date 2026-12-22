@@ -22,7 +22,9 @@ def main(argv: Sequence[str] | None = None, *, translate: Translator = code_tran
     check = commands.add_parser("check", help="validate a market source directory against all rules")
     check.add_argument("directory", type=Path)
 
-    generate = commands.add_parser("generate", help="regenerate arcreel-market.json from endpoints/<slug>/")
+    generate = commands.add_parser(
+        "generate", help="regenerate arcreel-market.json from endpoints/<slug>/ and skills/<slug>/"
+    )
     generate.add_argument("directory", type=Path)
     generate.add_argument("--dry-run", action="store_true", help="print the index instead of writing it")
     generate.add_argument("--name")

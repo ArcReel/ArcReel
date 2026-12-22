@@ -399,6 +399,11 @@ MESSAGES = {
         "{path_expression} uses a wildcard: an object wildcard takes the first member only, "
         "and key order may differ between the preview and the backend"
     ),
+    "val_market_skill_manifest": "Skill files, hashes or metadata do not match the skill directory.",
+    "val_market_skill_frontmatter": "Check the YAML header in SKILL.md. Set name to {slug}, provide a description and use x.y.z for version.",
+    "val_market_skill_size": "Limit the skill to 256 files and 32 MiB in total. SKILL.md must be at most 512 KiB.",
+    "val_market_skill_secret": "Possible embedded credentials. Remove keys, passwords or tokens before sharing.",
+    "val_market_index_too_large": "The index is {size} bytes, over the {limit}-byte limit",
     "val_market_index_unreadable": "Cannot read the index file: {detail}",
     "val_market_unsupported_schema_version": "Index schema_version {version} is newer than the supported {supported}",
     "val_market_missing_field": "Missing required field: {field}",

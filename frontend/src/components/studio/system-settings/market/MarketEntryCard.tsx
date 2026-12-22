@@ -85,6 +85,7 @@ export function MarketEntryCard({
   const titleId = useId();
   const unmet = !entry.min_app_version_satisfied && entry.min_app_version !== null;
   const { installation } = entry;
+  const skill = entry.type === "skill";
   const current = installation?.state === "current";
   const media = entry.media_type === "image" || entry.media_type === "video" ? entry.media_type : null;
 
@@ -113,8 +114,9 @@ export function MarketEntryCard({
         </div>
       </div>
       {entry.description && <p className="line-clamp-2 text-sm text-subtle-foreground">{entry.description}</p>}
-      {(media || installation || unmet) && (
+      {(skill || media || installation || unmet) && (
         <div className="flex flex-wrap items-center gap-1">
+          {skill && <Badge variant="secondary">{t("market_skills")}</Badge>}
           {media && <Badge variant="secondary">{t(media === "image" ? "media_type_image" : "media_type_video")}</Badge>}
           {installation && <MarketInstallBadges state={installation.state} modified={installation.modified} />}
           {unmet && (
@@ -134,10 +136,10 @@ export function MarketEntryCard({
           variant={current ? "ghost" : "outline"}
           size="sm"
           disabled={unmet && !current}
-          onClick={current ? onInstalledOpen : onOpen}
+          onClick={current && !skill ? onInstalledOpen : onOpen}
           className="relative shrink-0"
         >
-          {t(current ? "market_open_endpoint" : installation ? "market_update" : "market_install")}
+          {t(current ? (skill ? "market_skill_preview" : "market_open_endpoint") : installation ? "market_update" : "market_install")}
         </Button>
       </div>
     </article>

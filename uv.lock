@@ -375,6 +375,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "packaging" },
     { name = "pillow" },
+    { name = "pyyaml" },
 ]
 
 [package.dev-dependencies]
@@ -390,6 +391,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "packaging", specifier = ">=25.0" },
     { name = "pillow", specifier = ">=12.1.1" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
 ]
 
 [package.metadata.requires-dev]
