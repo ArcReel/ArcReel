@@ -1030,7 +1030,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 {
                     "type": "user",
                     "is_compact_summary": True,
-                    "content": str(summary or self._last_compaction_summary or "Context compacted."),
+                    "content": str(summary or self._last_compaction_summary or "").strip(),
                     "timestamp": utc_now_iso(),
                 }
             )
@@ -1044,10 +1044,14 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 }
             )
         except (EngineError, OSError, TimeoutError, RuntimeError) as exc:
-            if isinstance(exc, TimeoutError) and self._process is not None and self._process.returncode is None:
+            timed_out = isinstance(exc, TimeoutError)
+            stop_process = timed_out and self._process is not None and self._process.returncode is None
+            if stop_process:
                 await self._interrupt_best_effort()
+            message = "Pi compact timed out" if timed_out else str(exc) or "Pi compact failed"
+            emit({"type": "result", "subtype": "error", "is_error": True, "result": message})
+            if stop_process:
                 await shutdown_subprocess(self._process, terminate_grace=2.0)
-            emit({"type": "result", "subtype": "error", "is_error": True, "result": str(exc) or "Pi compact failed"})
         finally:
             self._compact_task = None
             emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
@@ -1079,8 +1083,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             task.cancel()
         if pending_ui:
             await asyncio.gather(*pending_ui, return_exceptions=True)
-        command = "abort_compact" if self._compact_task is not None else "abort"
-        await self._rpc_command({"type": command}, deadline_seconds=10.0)
+        await self._rpc_command({"type": "abort"}, deadline_seconds=10.0)
 
     async def set_model(self, model: str | None) -> None:
         cleaned = (model or "").strip()

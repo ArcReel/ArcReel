@@ -147,6 +147,8 @@ Select **New skill**, fill in `name` and `description` at the top of `SKILL.md`,
 
 In an existing conversation, type `/` at the start of a message without images or `@` references. The **Session commands** group lists commands available for the current engine. Choose **Compact context** and press Enter to send `/compact`. The engine summarizes the conversation to free up context space. In Claude Code and Pi, you can add instructions about what to keep. In Codex, send `/compact` on its own. ACP shows the command only if the engine advertises it. If a turn is running, the command waits in the queue until the turn ends.
 
+When compaction finishes, the chat shows **Context compacted**. If the engine returns a summary, click the label to read it.
+
 If a skill is also named `compact`, selecting it inserts `/skill:compact`. When you type and send `/compact` without images, the composer keeps any staged `@` references for your next message.
 
 ### Install and update skills {#skill-installation}

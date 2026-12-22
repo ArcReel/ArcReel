@@ -1083,7 +1083,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 {
                     "type": "user",
                     "is_compact_summary": True,
-                    "content": summary or "Context compacted.",
+                    "content": summary,
                     "uuid": f"compact-{item_id}",
                     "timestamp": utc_now_iso(),
                 }
