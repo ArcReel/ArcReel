@@ -1,7 +1,9 @@
 import asyncio
 import contextlib
 import json
+import os
 import re
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -80,6 +82,22 @@ def configure_storyboard_image_model(monkeypatch):
         yield configure
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=".mirror.", suffix=".tmp", delete=False
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(text)
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+
+
 class FakePM:
     def __init__(self, project_name: str, project_dir: Path):
         self._project_name = project_name
@@ -129,15 +147,17 @@ class FakePM:
         可用」逐条拒收。
         """
 
-        (self._project_dir / "project.json").write_text(
-            json.dumps(self.project_payload, ensure_ascii=False), encoding="utf-8"
+        _atomic_write_text(
+            self._project_dir / "project.json",
+            json.dumps(self.project_payload, ensure_ascii=False),
         )
         filename = script_filename or self._canonical_script_filename()
         if filename is not None:
             scripts_dir = self._project_dir / "scripts"
             scripts_dir.mkdir(exist_ok=True)
-            (scripts_dir / Path(filename).name).write_text(
-                json.dumps(self.script_payload, ensure_ascii=False), encoding="utf-8"
+            _atomic_write_text(
+                scripts_dir / Path(filename).name,
+                json.dumps(self.script_payload, ensure_ascii=False),
             )
         from lib.artifacts.artifact_activation import activate_artifact_target_state
 

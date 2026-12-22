@@ -35,18 +35,18 @@ _SECRET = re.compile(
 _ASSIGNMENT = re.compile(
     rb"(?:api[_-]?key|access[_-]?key|private[_-]?key|token|secret|password|passwd|authorization|credential|cookie)"
     rb"""["']?[ \t]*[:=][ \t]*"""
-    rb"""(?:"([^"\\\r\n]*(?:\\.[^"\\\r\n]*)*)"|'([^'\\\r\n]*(?:\\.[^'\\\r\n]*)*)'"""
+    rb"""(?:(?:[fbur]{1,2})?"([^"\\\r\n]*(?:\\.[^"\\\r\n]*)*)"|(?:[fbur]{1,2})?'([^'\\\r\n]*(?:\\.[^'\\\r\n]*)*)'"""
     rb"""|((?:(?:basic|bearer)[ \t]+)?(?:<[^>\r\n]*>|\{\{[^\r\n}]*\}\}|\$\{\w+\}|[^\s"',;)}\]]+)))""",
     re.IGNORECASE,
 )
 _PLACEHOLDER = re.compile(
     rb"(?:(?:basic|bearer)[ \t]+)?"
-    rb"(?:\$\w+|\$\{[^}]+\}|\{\{.*\}\}|<[^>]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none)",
+    rb"(?:\$\w+|\$\{[^}]+\}|\{\{.*\}\}|\{[a-z_]\w*(?:\.[a-z_]\w*)*\}|<[^>]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none)",
     re.IGNORECASE,
 )
 # Outside assignments only recognize complete header values, never a phrase in prose.
 _AUTH_VALUE = re.compile(
-    rb"""(?:^|(['"]))(basic|bearer)[ \t]+([a-z0-9_~+./-]+={0,2})(?(1)\1|[ \t]*\r?$)""",
+    rb"""(?:^|(?:[fbur]{1,2})?(['"]))(basic|bearer)[ \t]+([a-z0-9_~+./-]+={0,2})(?(1)\1|[ \t]*\r?$)""",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -54,12 +54,12 @@ _SCRIPT_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rb", 
 _IDENTIFIER = r"[a-zA-Z_]\w*"
 _CHAIN = rf"{_IDENTIFIER}(?:\.{_IDENTIFIER})*"
 _EMPTY_LITERAL = r"""(?:""|''|None|null|undefined)"""
-_KEY = rf"""[ \t]*(?:"[^"\\\r\n]+"|'[^'\\\r\n]+'|{_IDENTIFIER})[ \t]*"""
-_EMPTY = rf"(?:,[ \t]*{_EMPTY_LITERAL}[ \t]*)?"
+_KEY = rf"""[ \t]*+(?:"[^"\\\r\n]++"|'[^'\\\r\n]++'|{_IDENTIFIER})[ \t]*+"""
+_EMPTY = rf"(?:,[ \t]*+{_EMPTY_LITERAL}[ \t]*+)?+"
 _SAFE_ARG = rf"""(?:{_CHAIN}|""|'')"""
 _SAFE_CALL = rf"(?>{_CHAIN}\([ \t]*+(?:{_SAFE_ARG}[ \t]*+(?:,[ \t]*+{_SAFE_ARG}[ \t]*+)*+)?+\))"
-_FALLBACK = rf"(?:[ \t]+(?:or|\|\||\?\?)[ \t]+{_EMPTY_LITERAL})?"
-_LINE_END = rf"{_FALLBACK}[ \t]*+(?:[}}\])]++[ \t]*+)?+(?:,[ \t]*+|;[ \t]*+)?+(?:(?:\#|//)[^\r\n]*+)?+\r?$"
+_FALLBACK = rf"(?:[ \t]++(?:or|\|\||\?\?)[ \t]++{_EMPTY_LITERAL})?+"
+_LINE_END = rf"{_FALLBACK}[ \t]*+(?:[}}\])]++[ \t]*+)?+(?:,[ \t]*+|;[ \t]*+)?+(?:(?:\#|//)[^\n]*+|\r?)$"
 _ENV_REFERENCE = re.compile(
     rf"""(?:
         (?:os\.|process\.)?env(?:iron)?(?:\.{_IDENTIFIER}|\[{_KEY}\]|\.get\({_KEY}{_EMPTY}\))
@@ -81,14 +81,19 @@ def contains_secret(content: bytes, *, path: str = "") -> bool:
     if _SECRET.search(content):
         return True
     script = path.lower().endswith(_SCRIPT_SUFFIXES)
-    for match in _ASSIGNMENT.finditer(content):
+    pos = 0
+    while match := _ASSIGNMENT.search(content, pos):
+        pos = match.end()
         if match[3] and (
-            _ENV_REFERENCE.match(content, match.start(3))
-            or (script and _RUNTIME_REFERENCE.match(content, match.start(3)))
+            (ref := _ENV_REFERENCE.match(content, match.start(3)))
+            or (script and (ref := _RUNTIME_REFERENCE.match(content, match.start(3))))
         ):
+            pos = max(pos, ref.end())
             continue
         value = next(group for group in match.groups() if group is not None).strip()
-        if len(value) >= 4 and not _PLACEHOLDER.fullmatch(value):
+        if (len(value) >= 4 or (len(value) >= 2 and (b"(" in value or b"[" in value))) and not _PLACEHOLDER.fullmatch(
+            value
+        ):
             return True
     for match in _AUTH_VALUE.finditer(content):
         scheme, token = match.group(2, 3)
