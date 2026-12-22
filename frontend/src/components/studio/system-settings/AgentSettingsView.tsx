@@ -32,9 +32,15 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
       {active === "arcreel-agent" && <CredentialsSection />}
       {active === "agent-harness" && <>
         <AgentConfigTab />
-        <Link className="text-sm underline" href={settingsSectionPath("default-models")}>
-          {t("settings_default_models")} · {t("auxiliary_text_model")}
-        </Link>
+        <section className="surface-raised flex flex-wrap items-center gap-3 p-4 ring-1 ring-border/60">
+          <div className="min-w-48 flex-1 space-y-1">
+            <h3 className="text-sm font-medium">{t("auxiliary_text_model")}</h3>
+            <p className="text-xs text-muted-foreground">{t("auxiliary_text_hint")}</p>
+          </div>
+          <Link className="shrink-0 text-sm font-medium text-primary hover:underline" href={settingsSectionPath("default-models")}>
+            {t("settings_default_models")} →
+          </Link>
+        </section>
       </>}
       {active === "mcp-servers" && <McpSettings />}
       {active === "agent-memory" && <AgentMemorySection />}
