@@ -7,7 +7,7 @@ interface OnboardingState {
   active: boolean;
   loadStatus: (options?: { signal?: AbortSignal }) => Promise<void>;
   start: () => void;
-  exit: () => void;
+  exit: (action?: "completed" | "skipped") => void;
 }
 
 export const useOnboardingStore = create<OnboardingState>((set, get) => ({
@@ -33,11 +33,11 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
     set({ active: true });
   },
 
-  exit: () => {
+  exit: (action = "skipped") => {
     const { seenConfirmed } = get();
     set({ active: false, seen: true });
     if (seenConfirmed) return;
-    void API.markOnboardingSeen()
+    void API.markOnboardingSeen(action)
       .then(() => set({ seenConfirmed: true }))
       .catch((err) => {
         console.warn("[onboarding] failed to mark tour as seen", err);

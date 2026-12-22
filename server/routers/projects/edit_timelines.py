@@ -42,6 +42,7 @@ from lib.jianying_draft.errors import JianyingDraftError
 from lib.jianying_draft.results import JianyingDraftStatus
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
+from lib.telemetry.client import telemetry
 from server.http.auth import DOWNLOAD_TOKEN_EXPIRY_SECONDS, CurrentUser, verify_download_token
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import Locale, Translator
@@ -367,13 +368,15 @@ async def restore_edit_timeline_revision(
     """回滚：以旧修订的内容追加一个新修订，历史不改写。"""
     try:
         with project_change_source("webui"):
-            return await service.restore(
+            result = await service.restore(
                 project_name,
                 timeline_id,
                 base_revision=body.base_revision,
                 revision=body.revision,
                 author=RevisionAuthor(kind="creator", user_id=user.id),
             )
+        telemetry.rework("timeline_restore", project_name, timeline_id)
+        return result
     except EditTimelineError as exc:
         raise edit_timeline_api_error(exc) from exc
 
@@ -510,6 +513,10 @@ async def download_final_cut(
     if result is None:
         raise HTTPException(status_code=404)
     path, filename = result
+    telemetry.record(
+        "delivery_completed",
+        {"project_hash": telemetry.anon_ref(project_name), "kind": "final_cut", "step": "downloaded", "ok": True},
+    )
     return FileResponse(path, media_type="video/mp4", filename=filename, headers={"Cache-Control": "no-store"})
 
 
@@ -635,6 +642,10 @@ async def download_jianying_draft(
         raise edit_timeline_api_error(exc) from exc
     except JianyingDraftError as exc:
         raise jianying_draft_api_error(exc) from exc
+    telemetry.record(
+        "delivery_completed",
+        {"project_hash": telemetry.anon_ref(project_name), "kind": "jianying_draft", "step": "downloaded", "ok": True},
+    )
     return FileResponse(
         package, media_type="application/zip", filename=f"{name}.zip", headers={"Cache-Control": "no-store"}
     )
@@ -720,4 +731,8 @@ async def download_storyboards(
     path = await run_sync_transaction(export.snapshot, directory, version=version, revision=revision)
     if path is None:
         raise HTTPException(status_code=404)
+    telemetry.record(
+        "delivery_completed",
+        {"project_hash": telemetry.anon_ref(project_name), "kind": kind, "step": "downloaded", "ok": True},
+    )
     return await asyncio.to_thread(FileResponse, path, filename=path.name, headers={"Cache-Control": "no-store"})

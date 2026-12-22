@@ -1,0 +1,207 @@
+import hashlib
+import hmac
+import ipaddress
+import re
+import socket
+from urllib.parse import urlsplit
+
+from lib.catalog import query
+from lib.config.registry import PROVIDER_REGISTRY
+
+_LOCAL = tuple(
+    "." + name
+    for name in [
+        "local",
+        "internal",
+        "lan",
+        "corp",
+        "home",
+        "intranet",
+        "arpa",
+        "onion",
+        "ts.net",
+        "localhost",
+        "test",
+        "example",
+        "invalid",
+    ]
+)
+_PAAS = [
+    "workers.dev",
+    "pages.dev",
+    "vercel.app",
+    "netlify.app",
+    "onrender.com",
+    "hf.space",
+    "fly.dev",
+    "railway.app",
+    "zeabur.app",
+    "run.app",
+    "trycloudflare.com",
+    "ngrok-free.app",
+    "ngrok.io",
+    "duckdns.org",
+    "ddns.net",
+    "synology.me",
+    "nip.io",
+    "sslip.io",
+    "openai.azure.com",
+    "cognitiveservices.azure.com",
+    "amazonaws.com",
+]
+_TWO_PART = {
+    "com.cn",
+    "net.cn",
+    "org.cn",
+    "gov.cn",
+    "ac.cn",
+    "co.uk",
+    "org.uk",
+    "ac.uk",
+    "co.jp",
+    "ne.jp",
+    "or.jp",
+    "com.hk",
+    "org.hk",
+    "com.tw",
+    "org.tw",
+    "com.sg",
+    "com.au",
+    "net.au",
+    "org.au",
+    "co.kr",
+    "or.kr",
+    "co.in",
+    "com.br",
+    "com.mx",
+    "co.nz",
+    "co.za",
+    "com.tr",
+    "com.ua",
+    "com.ru",
+    "org.ru",
+    "net.ru",
+    "com.vn",
+    "com.my",
+    "co.id",
+    "com.ph",
+}
+_SECRET = re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b|\barc-[0-9a-f]{32}\b")
+_IDENTIFIER = re.compile(r"[0-9a-fA-F]{12,}|\d{11,}")
+_PART = re.compile(r"[a-z0-9][a-z0-9._:+-]*")
+
+
+def _official_hosts() -> dict[str, str]:
+    hosts = {}
+    for provider, meta in PROVIDER_REGISTRY.items():
+        urls = [meta.default_base_url, *meta.protocol_base_urls.values()]
+        for preset in meta.site_presets:
+            urls.extend([preset.base_url, *preset.protocol_base_urls.values()])
+        for url in urls:
+            if url and (host := urlsplit(url).hostname):
+                hosts[host] = f"official:{meta.vendor_id or provider}"
+    for vendor, names in {
+        "google": "generativelanguage.googleapis.com aiplatform.googleapis.com",
+        "openai": "api.openai.com",
+        "anthropic": "api.anthropic.com",
+        "dashscope": "dashscope.aliyuncs.com dashscope-intl.aliyuncs.com",
+        "ark": "ark.cn-beijing.volces.com",
+        "grok": "api.x.ai",
+        "deepseek": "api.deepseek.com",
+        "vidu": "api.vidu.cn api.vidu.com",
+        "minimax": "api.minimax.chat api.minimaxi.com api.minimax.io",
+        "kling": "api.klingai.com",
+        "zhipu": "open.bigmodel.cn api.z.ai",
+        "moonshot": "api.moonshot.cn api.moonshot.ai api.kimi.com api.kimi.ai",
+        "xiaomi": "api.xiaomimimo.com",
+        "modelgo": "api.modelgo.ai",
+    }.items():
+        for host in names.split():
+            hosts[host] = f"official:{vendor}"
+    return hosts
+
+
+_OFFICIAL = _official_hosts()
+
+
+def normalize_provider_host(base_url: str | None, *, builtin_provider_id: str | None = None) -> str:
+    url = (base_url or "").strip()
+    if not url:
+        if builtin_provider_id and (meta := PROVIDER_REGISTRY.get(builtin_provider_id)):
+            return f"official:{meta.vendor_id or builtin_provider_id}"
+        return "unset"
+    if "://" not in url:
+        return "invalid"
+    try:
+        host = (urlsplit(url).hostname or "").strip(".").encode("idna").decode("ascii").lower()
+        if not host:
+            return "invalid"
+    except ValueError:
+        return "invalid"
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            ip = ipaddress.IPv4Address(socket.inet_aton(host))
+        except OSError, ValueError:
+            ip = None
+    if ip:
+        if ip.is_loopback:
+            return "loopback"
+        if ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            return "private_ip"
+        return "public_ip"
+    if not re.fullmatch(r"[a-z0-9._-]+", host) or _SECRET.search(host):
+        return "invalid"
+    if "." not in host or host.endswith(_LOCAL):
+        return "local_or_intranet"
+    if host == "arc-reel.com" or host.endswith(".arc-reel.com"):
+        return "api.arc-reel.com"
+    if host in _OFFICIAL:
+        return _OFFICIAL[host]
+    if host.endswith(".xiaomimimo.com"):
+        return "official:xiaomi"
+    if host.startswith("ark.") and host.endswith(".volces.com"):
+        return "official:ark"
+    if host.endswith(".googleapis.com") and host.removesuffix(".googleapis.com").endswith("-aiplatform"):
+        return "official:google"
+    for suffix in _PAAS:
+        if host == suffix or host.endswith("." + suffix):
+            return f"paas:{suffix}"
+    labels = host.split(".")
+    root = ".".join(labels[-2:])
+    if root in _TWO_PART:
+        return ".".join(labels[-3:]) if len(labels) >= 3 else "invalid"
+    return root
+
+
+def normalize_model_id(raw_model_id: str | None, *, entry_binding: str | None = None) -> tuple[str, bool]:
+    if entry_binding and any(
+        (bound := query.find_bound_entry(entry_binding, media)) is not None
+        and query.entry_source(bound.key) != "user_created"
+        for media in ("text", "image", "video", "audio")
+    ):
+        return entry_binding, True
+    raw = re.sub(r"\[1m\]$", "", (raw_model_id or "").strip(), flags=re.IGNORECASE)
+    if not raw:
+        return "unknown", False
+    if (entry := query.find_entry(raw)) is not None and query.entry_source(entry.key) != "user_created":
+        return query.entry_ref(entry), True
+    lower = raw.lower()
+    basename = lower.rsplit("/", 1)[-1]
+    if (
+        len(raw) > 64
+        or not raw.isascii()
+        or lower.startswith(("/", "~", "ft:", "arn:", "ep-"))
+        or basename.startswith(("ft:", "arn:", "ep-"))
+        or raw.count("/") > 1
+        or _SECRET.search(raw)
+        or _IDENTIFIER.search(raw)
+        or not all(_PART.fullmatch(part) for part in lower.split("/"))
+    ):
+        return "custom_redacted", False
+    return basename, False
+
+
+def anon_ref(instance_id: str, value: str) -> str:
+    return hmac.new(instance_id.encode(), value.encode(), hashlib.sha256).hexdigest()[:12]

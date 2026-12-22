@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { LOCAL_APP_ORIGIN } from "../shared/desktop-bridge";
 
 const macKeys =
@@ -7,11 +9,58 @@ const windowsKeys =
     " ",
   );
 
+const telemetryKeys = [
+  "DO_NOT_TRACK",
+  "ARCREEL_TELEMETRY_ENABLED",
+  "ARCREEL_TELEMETRY_FORCE",
+  "ARCREEL_OFFICIAL_SERVICE_URL",
+];
+
+export function readDesktopEnvFile(dataDir: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  let contents: string;
+  try {
+    contents = readFileSync(join(dataDir, "desktop.env"), "utf8");
+  } catch {
+    return result;
+  }
+  for (const line of contents.split(/\r?\n/)) {
+    const match = line.match(
+      /^\s*(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^#]*?))\s*(?:#.*)?$/,
+    );
+    if (match && telemetryKeys.includes(match[1]))
+      result[match[1]] = match[2] ?? match[3] ?? match[4];
+  }
+  return result;
+}
+
+export function resolveEffectiveTelemetryEnv(
+  source: NodeJS.ProcessEnv,
+  dataDir: string,
+  platform: string = process.platform,
+) {
+  const effective: NodeJS.ProcessEnv = {
+    ...readDesktopEnvFile(dataDir),
+    ...source,
+  };
+  if (platform === "win32") {
+    const keys = new Set([...telemetryKeys, "CI", "GITHUB_ACTIONS"]);
+    for (const [key, value] of Object.entries(source)) {
+      const upper = key.toUpperCase();
+      if (upper !== key && keys.has(upper) && value !== undefined)
+        effective[upper] = value;
+    }
+  }
+  return effective;
+}
+
 export function buildSidecarEnv(
   platform: string,
   source: NodeJS.ProcessEnv,
   dataDir: string,
   piExe?: string,
+  instanceIdSeed?: string,
+  packaged = true,
 ) {
   const env: NodeJS.ProcessEnv = {};
   const windows = platform === "win32";
@@ -21,8 +70,21 @@ export function buildSidecarEnv(
       : key;
     if (actual && source[actual] !== undefined) env[key] = source[actual];
   }
+  const effective = resolveEffectiveTelemetryEnv(source, dataDir, platform);
+  for (const key of [...telemetryKeys, "CI", "GITHUB_ACTIONS"]) {
+    if (effective[key] !== undefined) env[key] = effective[key];
+  }
+  if (
+    !packaged &&
+    effective.ARCREEL_TELEMETRY_FORCE !== "1" &&
+    env.ARCREEL_TELEMETRY_ENABLED === undefined
+  ) {
+    env.ARCREEL_TELEMETRY_ENABLED = "false";
+  }
   return {
     ...env,
+    ARCREEL_DESKTOP_RUNTIME: "1",
+    ...(instanceIdSeed ? { ARCREEL_INSTANCE_ID_SEED: instanceIdSeed } : {}),
     PYTHON_DOTENV_DISABLED: "1",
     AUTH_ENABLED: "false",
     CORS_ORIGINS: LOCAL_APP_ORIGIN,

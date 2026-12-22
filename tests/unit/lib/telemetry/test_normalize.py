@@ -1,0 +1,102 @@
+import pytest
+
+from lib.telemetry.normalize import normalize_model_id, normalize_provider_host
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://user:pass@us-api.relay-hub.ai:8443/v1?k=secret#frag", "relay-hub.ai"),
+        ("https://A.公司.com.cn./", "xn--55qx5d.com.cn"),
+        ("https://a.proxy.co.uk", "proxy.co.uk"),
+        ("https://co.uk", "invalid"),
+        ("https://com.cn", "invalid"),
+        ("https://127.0.0.1", "loopback"),
+        ("http://[::1]:123", "loopback"),
+        ("http://2130706433", "loopback"),
+        ("http://0x7f000001", "loopback"),
+        ("http://0177.0.0.1", "loopback"),
+        ("https://192.168.2.1", "private_ip"),
+        ("http://[fe80::1]", "private_ip"),
+        ("https://8.8.8.8", "public_ip"),
+        ("https://localhost", "local_or_intranet"),
+        ("http://host.docker.internal", "local_or_intranet"),
+        ("https://printer.lan", "local_or_intranet"),
+        ("https://person.tail.ts.net", "local_or_intranet"),
+        ("https://corp.openai.azure.com", "paas:openai.azure.com"),
+        ("https://alice.workers.dev", "paas:workers.dev"),
+        ("https://dashscope.aliyuncs.com", "official:dashscope"),
+        ("https://ark.cn-beijing.volces.com", "official:ark"),
+        ("https://us-east1-aiplatform.googleapis.com", "official:google"),
+        ("https://api.arc-reel.com", "api.arc-reel.com"),
+        ("https://fake-arc-reel.com", "fake-arc-reel.com"),
+        ("https://api.openai.com.example.org", "example.org"),
+        ("http://[bad", "invalid"),
+        ("missing.scheme", "invalid"),
+        (None, "unset"),
+    ],
+)
+def test_host_reduces_to_provider_or_network_class(url, expected):
+    assert normalize_provider_host(url) == expected
+
+
+def test_catalog_binding_takes_priority_over_deployment_id():
+    from dataclasses import replace
+
+    from lib.catalog import query
+
+    ref = "google/gemini-2.5-flash"
+    assert normalize_model_id("gemini-2.5-flash") == (ref, True)
+    assert normalize_model_id("claude-opus-4-6[1m]") == ("anthropic/claude-opus-4-6", True)
+    assert normalize_model_id("ep-20250101", entry_binding=ref) == (ref, True)
+    assert normalize_provider_host(None, builtin_provider_id="openai") == "official:openai"
+
+    base = query.find_entry("gemini-2.5-flash")
+    assert base is not None
+    user_entry = replace(base, maker="private-org", name="ft:personal", aliases=())
+    query.install_user_entries([user_entry], created=[user_entry.key])
+    try:
+        assert normalize_model_id("ft:personal", entry_binding="private-org/ft:personal") == ("custom_redacted", False)
+        assert normalize_model_id("private-org/ft:personal") == ("custom_redacted", False)
+    finally:
+        query.install_user_entries(())
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("sora-2-vip-15s", "sora-2-vip-15s"),
+        ("mask-rcnn", "mask-rcnn"),
+        ("task-helper", "task-helper"),
+        ("MyOrg/Model:v2", "model:v2"),
+        ("alice/my-finetune", "my-finetune"),
+    ],
+)
+def test_compact_model_names_survive_without_org_prefix(model, expected):
+    assert normalize_model_id(model) == (expected, False)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "ep-20250101",
+        "org/ep-20250101",
+        "FT:personal",
+        "alice/ft:personal",
+        "sk-" + "x" * 20,
+        "arc-" + "a" * 32,
+        "foo/sk-" + "b" * 17,
+        "org/user/model",
+        "/models/checkpoint",
+        "~/.model",
+        "http://private",
+        "a@b",
+        "a b",
+        "abc12345678901",
+        "路径",
+    ],
+)
+def test_redacts_private_model_names(model):
+    assert normalize_model_id(model) == ("custom_redacted", False)

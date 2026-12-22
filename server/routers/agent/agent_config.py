@@ -86,6 +86,7 @@ from lib.infra.api_errors import BadRequestError, NotFoundError, UnprocessableEr
 from lib.infra.async_thread import settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.telemetry.client import telemetry
 from lib.video_runtime.model_test import classify_model_test_exception
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
@@ -800,6 +801,7 @@ async def create_agent(
         await clear_agent_session_model_defaults(session)
     result = await _response(session, registry, conn.id)
     await session.commit()
+    telemetry.configuration_changed()
     return result
 
 
@@ -829,6 +831,7 @@ async def update_agent(
         await repo.update(agent_id, **fields)
         result = await _response(session, registry, agent_id)
         await session.commit()
+        telemetry.configuration_changed()
         return result
     if body.provider_id is not None or body.wire_protocol:
         raise UnprocessableError("request_invalid")
@@ -857,6 +860,7 @@ async def update_agent(
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
     result = await _response(session, registry, agent_id)
     await session.commit()
+    telemetry.configuration_changed()
     return result
 
 
@@ -893,6 +897,7 @@ async def clone_agent(
     copy = await repo.create(display_name=f"{original.display_name} ({i})", **fields)
     result = await _response(session, registry, copy.id)
     await session.commit()
+    telemetry.configuration_changed()
     return result
 
 
@@ -919,6 +924,7 @@ async def delete_agent(
                 await repo.set_default(option.agent.id)
                 break
     await session.commit()
+    telemetry.configuration_changed()
 
 
 class SetDefaultResponse(BaseModel):
@@ -1497,13 +1503,26 @@ class _MessageProbe:
         )
 
 
-async def _probe_events(target: _ProbeTarget | _ProbeFailure, _t: Translator) -> AsyncGenerator[_ProbeEvent]:
+async def _probe_events(
+    target: _ProbeTarget | _ProbeFailure, _t: Translator, conn: Agent
+) -> AsyncGenerator[_ProbeEvent]:
     yield "status", {"phase": "probing"}
     probe = _MessageProbe()
     task = asyncio.create_task(probe.run(target, _t))
     task.add_done_callback(lambda _: probe.queue.put_nowait(None))
     try:
         while (event := await probe.queue.get()) is not None:
+            if isinstance(event, _ProbeDone):
+                binding = target.source.api_binding if isinstance(target, _ProbeTarget) else None
+                telemetry.provider_tested(
+                    "test_msg",
+                    event.overall == "ok",
+                    event.diagnosis,
+                    event.latency_ms,
+                    provider=conn.provider_id,
+                    engine=conn.engine_kind,
+                    url=binding.base_url if binding else None,
+                )
             yield event
         task.result()
     finally:
@@ -1525,8 +1544,9 @@ async def _agent_probe(
             target = await _resolve_probe(session, registry, conn)
         except Exception as exc:
             target = _ProbeFailure("unknown", safe_error_summary(exc))
+
     # A disconnect can also occur during ASGI send, while the generator is suspended at yield.
-    async with aclosing(_probe_events(target, _t)) as events:
+    async with aclosing(_probe_events(target, _t, conn)) as events:
         yield events
 
 

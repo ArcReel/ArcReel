@@ -160,10 +160,13 @@ describe("MarketSection", () => {
 
 
   it("官方源连接失败时从浏览页直接定位到 GitHub 代理前缀", async () => {
-    vi.mocked(API.listMarketSources).mockResolvedValue({ sources: [
-      makeSource({ status: "unreachable", last_error: "request failed: ConnectError", fetched_at: null }),
-      TEAM,
-    ] });
+    vi.mocked(API.listMarketSources).mockResolvedValue({
+      official_service_available: false,
+      sources: [
+        makeSource({ status: "unreachable", last_error: "request failed: ConnectError", fetched_at: null }),
+        TEAM,
+      ],
+    });
     const location = renderMarket();
     const jump = await screen.findByRole("button", { name: "设置 GitHub 代理" });
     expect(screen.getByText(/官方市场源托管在 GitHub/)).toBeVisible();
@@ -175,10 +178,13 @@ describe("MarketSection", () => {
   });
 
   it("自定义源连接失败或官方源索引无效时保留原始提示", async () => {
-    vi.mocked(API.listMarketSources).mockResolvedValue({ sources: [
-      makeSource({ status: "invalid_index", last_error: "invalid JSON" }),
-      { ...TEAM, last_error: "request failed: ConnectError" },
-    ] });
+    vi.mocked(API.listMarketSources).mockResolvedValue({
+      official_service_available: false,
+      sources: [
+        makeSource({ status: "invalid_index", last_error: "invalid JSON" }),
+        { ...TEAM, last_error: "request failed: ConnectError" },
+      ],
+    });
     renderMarket();
     expect(await screen.findByText(/团队市场.*ConnectError/)).toBeVisible();
     expect(screen.getByText(/ArcReel Market.*invalid JSON/)).toBeVisible();

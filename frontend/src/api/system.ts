@@ -96,8 +96,11 @@ export const systemApi = {
     return apiTransport.request("/onboarding/status", { signal: options.signal });
   },
 
-  async markOnboardingSeen(): Promise<OnboardingStatus> {
-    return apiTransport.request("/onboarding/seen", { method: "POST" });
+  async markOnboardingSeen(action?: "completed" | "skipped"): Promise<OnboardingStatus> {
+    return apiTransport.request("/onboarding/seen", {
+      method: "POST",
+      body: action ? JSON.stringify({ action }) : undefined,
+    });
   },
 
   /** 是否启用登录（公开接口，无需令牌）。 */

@@ -41,6 +41,7 @@ def _install_body(definition: dict[str, Any], overwrite_endpoint_id: int | None 
 async def install_client(
     session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[httpx2.AsyncClient]:
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
     bind_session_factory(monkeypatch, session_factory)
     definition = custom_endpoint_definition()
     async with session_factory() as session:

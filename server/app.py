@@ -75,10 +75,12 @@ from lib.infra.logging_config import (
 )
 from lib.infra.loop_stall_probe import start_loop_stall_probe, stop_loop_stall_probe
 from lib.infra.path_safety import try_safe_join
+from lib.market.official_service import get_official_service_gateway
 from lib.material.maintenance import start_material_maintenance
 from lib.project.project_migrations import cleanup_stale_backups, run_project_migrations
 from lib.project.project_schema import project_dir_has_supported_schema
 from lib.script.source_loader.migration import migrate_project_source_encoding, migrate_project_source_encoding_once
+from lib.telemetry.client import telemetry
 from server.http.auth import ensure_auth_password, ensure_token_secret, get_current_user, warn_if_auth_disabled
 from server.http.cors_config import resolve_cors_policy
 from server.http.dependencies import (
@@ -145,6 +147,7 @@ from server.services.project.project_events import ProjectEventService
 from server.services.tasks.generation_context import invalidate_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
+from server.telemetry_snapshot import instance_snapshot
 
 
 def assert_no_provider_secrets_in_environ() -> None:
@@ -321,6 +324,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     if report is not None:
         report("starting_workers")
     await startup_http_client()
+    await telemetry.start(instance_snapshot, lambda: get_official_service_gateway().get_or_create_instance_id())
 
     session_manager = assistant.assistant_service.session_manager
     from server.agent_runtime.process_registry import sweep_orphans
@@ -392,6 +396,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         from lib.custom_provider.endpoint_test import shutdown_trial_runs
 
         await shutdown_trial_runs()
+        await telemetry.stop()
         await shutdown_http_client()
         await close_db()
 

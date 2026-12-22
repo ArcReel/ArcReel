@@ -38,6 +38,7 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.display_names import provider_display_names
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.i18n import DEFAULT_LOCALE
+from lib.telemetry.client import telemetry
 
 if TYPE_CHECKING:
     from lib.agent.pricing import AgentPricing
@@ -139,6 +140,17 @@ class _SettledCall:
 
 def _parse_billing_snapshot(raw: object) -> dict[str, Any] | None:
     return raw if isinstance(raw, dict) else None
+
+
+def _snapshot_telemetry(row: ApiCall) -> tuple[str | None, float]:
+    snapshot = _parse_billing_snapshot(row.billing_snapshot_json) or {}
+    binding = snapshot.get("entry_binding")
+    entry_binding = binding if isinstance(binding, str) else None
+    p_mult = snapshot.get("provider_multiplier")
+    m_mult = snapshot.get("model_multiplier")
+    provider_mult = float(p_mult) if isinstance(p_mult, int | float) else 1.0
+    model_mult = float(m_mult) if isinstance(m_mult, int | float) else 1.0
+    return entry_binding, provider_mult * model_mult
 
 
 @dataclass(frozen=True, slots=True)
@@ -486,12 +498,37 @@ class UsageRepository(BaseRepository):
             values["error_code"] = error_code
             values["error_params"] = error_params
 
+        entry_binding, multiplier = _snapshot_telemetry(row)
+        usage_kwargs: dict[str, Any] = {
+            "provider": row.provider,
+            "model": row.model,
+            "call_type": row.call_type,
+            "billing_mode": row.billing_mode or "metered",
+            "status": str(status),
+            "entry_binding": entry_binding,
+            "multiplier": multiplier,
+            "currency": settled.currency,
+            "error_code": error_code if (error_message is not None or error_code is not None) else row.error_code,
+            "unpriced_reason": settled.unpriced_reason,
+            "purpose": str(row.purpose) if row.purpose else None,
+            "resolution": row.resolution,
+            "generate_audio": settled.effective_generate_audio,
+            "duration_seconds": settled.effective_duration_seconds if status == CallStatus.SUCCESS else None,
+            "input_tokens": settled.input_tokens if settled.input_tokens is not None else row.input_tokens,
+            "output_tokens": settled.output_tokens if settled.output_tokens is not None else row.output_tokens,
+            "cache_read_tokens": (
+                settlement.cache_read_tokens if settlement.cache_read_tokens is not None else row.cache_read_tokens
+            ),
+            "cost_amount": settled.cost_amount,
+            "api_equivalent_cost": settled.api_equivalent_cost,
+        }
         result = await self.session.execute(
             update(ApiCall).where(ApiCall.id == call_id, ApiCall.status == CallStatus.PENDING).values(**values)
         )
         affected = rowcount(result)
         if affected > 0:
             await self.session.commit()
+            telemetry.record_usage(**usage_kwargs)
         return affected
 
     async def get_call_project_name(self, call_id: int) -> str | None:
@@ -531,6 +568,7 @@ class UsageRepository(BaseRepository):
             task_statuses = {task_id: status for task_id, status in rows.all()}  # noqa: C416 -- Row 元组不是二元序列，dict() 无法直接消费
 
         settled: list[InterruptedCallSettlement] = []
+        settled_usages: list[dict[str, Any]] = []
         for row in pending_rows:
             if not row.task_id and (
                 taskless_started_before is None or as_utc(row.started_at) >= taskless_started_before
@@ -560,14 +598,39 @@ class UsageRepository(BaseRepository):
             if error_code is not None:
                 values["error_code"] = error_code
                 values["error_params"] = {}
+            entry_binding, multiplier = _snapshot_telemetry(row)
+            usage_kwargs = {
+                "provider": row.provider,
+                "model": row.model,
+                "call_type": row.call_type,
+                "billing_mode": row.billing_mode or "metered",
+                "status": str(status),
+                "entry_binding": entry_binding,
+                "multiplier": multiplier,
+                "currency": effective.currency,
+                "error_code": error_code if error_code is not None else row.error_code,
+                "unpriced_reason": effective.unpriced_reason,
+                "purpose": str(row.purpose) if row.purpose else None,
+                "resolution": row.resolution,
+                "generate_audio": effective.effective_generate_audio,
+                "duration_seconds": None,
+                "input_tokens": row.input_tokens,
+                "output_tokens": row.output_tokens,
+                "cache_read_tokens": row.cache_read_tokens,
+                "cost_amount": effective.cost_amount,
+                "api_equivalent_cost": effective.api_equivalent_cost,
+            }
             result = await self.session.execute(
                 update(ApiCall).where(ApiCall.id == row.id, ApiCall.status == CallStatus.PENDING).values(**values)
             )
             if rowcount(result) > 0:
+                settled_usages.append(usage_kwargs)
                 settled.append(InterruptedCallSettlement(call_id=row.id, project_name=row.project_name, status=status))
 
         if settled:
             await self.session.commit()
+        for usage_kwargs in settled_usages:
+            telemetry.record_usage(**usage_kwargs)
         return settled
 
     async def record_agent_turn(
@@ -592,6 +655,7 @@ class UsageRepository(BaseRepository):
         now = utc_now()
         is_subscription = billing_mode == "subscription"
         rows: list[ApiCall] = []
+        turn_usages: list[dict[str, Any]] = []
         for call in calls:
             if pricing.source_kind == "builtin" and is_builtin_provider(provider):
                 matches_primary = pricing.matches_model(call.model)
@@ -632,20 +696,43 @@ class UsageRepository(BaseRepository):
                     multiplier=1.0 if is_subscription else pricing.multiplier,
                 )
             if is_subscription:
-                cost_amount = null()
-                api_equivalent_cost = cost.amount if isinstance(cost, Priced) else null()
+                raw_cost: float | None = None
+                raw_equiv: float | None = cost.amount if isinstance(cost, Priced) else None
                 currency = cost.currency if isinstance(cost, Priced) else "USD"
                 unpriced_reason = None
             elif isinstance(cost, Priced):
-                cost_amount, api_equivalent_cost, currency, unpriced_reason = cost.amount, null(), cost.currency, None
+                raw_cost, raw_equiv, currency, unpriced_reason = cost.amount, None, cost.currency, None
             else:
-                cost_amount, api_equivalent_cost, currency, unpriced_reason = null(), null(), "USD", str(cost.reason)
+                raw_cost, raw_equiv, currency, unpriced_reason = None, None, "USD", str(cost.reason)
                 logger.warning(
                     "Agent 模型对应不到可计价的条目，费用记为未定价 provider=%s model=%s reason=%s",
                     provider,
                     call.model,
                     cost.reason,
                 )
+            billing_label = "subscription" if is_subscription else "metered"
+            turn_usages.append(
+                {
+                    "provider": provider,
+                    "model": call.model,
+                    "call_type": CALL_TYPE_TEXT,
+                    "billing_mode": billing_label,
+                    "status": str(status),
+                    "entry_binding": pricing.entry_binding_for(call.model),
+                    "multiplier": pricing.multiplier * pricing.model_multiplier_for(call.model),
+                    "currency": currency,
+                    "unpriced_reason": unpriced_reason,
+                    "purpose": str(purpose) if purpose else None,
+                    "resolution": None,
+                    "generate_audio": None,
+                    "duration_seconds": None,
+                    "input_tokens": call.input_tokens,
+                    "output_tokens": call.output_tokens,
+                    "cache_read_tokens": call.cache_read_tokens,
+                    "cost_amount": raw_cost,
+                    "api_equivalent_cost": raw_equiv,
+                }
+            )
             rows.append(
                 ApiCall(
                     project_name=project_name,
@@ -660,9 +747,9 @@ class UsageRepository(BaseRepository):
                     user_id=user_id,
                     purpose=purpose,
                     session_id=session_id,
-                    billing_mode="subscription" if is_subscription else "metered",
-                    cost_amount=cost_amount,
-                    api_equivalent_cost=api_equivalent_cost,
+                    billing_mode=billing_label,
+                    cost_amount=null() if raw_cost is None else raw_cost,
+                    api_equivalent_cost=null() if raw_equiv is None else raw_equiv,
                     currency=currency,
                     unpriced_reason=unpriced_reason,
                     usage_tokens=call.input_tokens + call.output_tokens,
@@ -674,8 +761,12 @@ class UsageRepository(BaseRepository):
                 )
             )
         self.session.add_all(rows)
+        await self.session.flush()
+        row_ids = [row.id for row in rows]
         await self.session.commit()
-        return [row.id for row in rows]
+        for item in turn_usages:
+            telemetry.record_usage(**item)
+        return row_ids
 
     async def finish_call(
         self,
@@ -704,6 +795,28 @@ class UsageRepository(BaseRepository):
             base_currency=row.currency or "USD",
         )
 
+        entry_binding, multiplier = _snapshot_telemetry(row)
+        usage_kwargs = {
+            "provider": row.provider,
+            "model": row.model,
+            "call_type": row.call_type,
+            "billing_mode": row.billing_mode or "metered",
+            "status": str(status),
+            "entry_binding": entry_binding,
+            "multiplier": multiplier,
+            "currency": settled.currency,
+            "error_code": error_code,
+            "unpriced_reason": settled.unpriced_reason,
+            "purpose": str(row.purpose) if row.purpose else None,
+            "resolution": row.resolution,
+            "generate_audio": settled.effective_generate_audio,
+            "duration_seconds": settled.effective_duration_seconds if status == CallStatus.SUCCESS else None,
+            "input_tokens": settled.input_tokens,
+            "output_tokens": settled.output_tokens,
+            "cache_read_tokens": settlement.cache_read_tokens,
+            "cost_amount": settled.cost_amount,
+            "api_equivalent_cost": settled.api_equivalent_cost,
+        }
         error_truncated = error_message[:500] if error_message else None
 
         await self.session.execute(
@@ -736,6 +849,7 @@ class UsageRepository(BaseRepository):
             )
         )
         await self.session.commit()
+        telemetry.record_usage(**usage_kwargs)
 
     async def list_records(
         self,

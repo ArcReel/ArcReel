@@ -37,6 +37,7 @@ from lib.speech.narration_config import (
     NarrationConfigError,
 )
 from lib.speech.speech_rate import SPEECH_RATE_FIELD
+from lib.telemetry.client import telemetry
 from server.http.auth import CurrentUser, reject_embedded_agent
 from server.http.dependencies import ProjectReads, require_project_migration_ok
 from server.http.i18n import Translator
@@ -274,7 +275,18 @@ async def create_project(
                 raise HTTPException(status_code=400, detail=_t("project_exists", name=project_name)) from exc
             return {"success": True, "name": project_name, "project": project}
 
-        return await run_sync_transaction(_sync)
+        result = await run_sync_transaction(_sync)
+        telemetry.record(
+            "project_created",
+            {
+                "project_hash": telemetry.anon_ref(result["name"]),
+                "content_type": req.content_mode or "narration",
+                "generation_method": req.generation_mode,
+                "narration_delivery": req.narration_delivery,
+                "source_type": "idea" if req.from_idea else "brief" if req.brief else "manual",
+            },
+        )
+        return result
     except ModelNotInCatalogError:
         raise
     except ValueError as e:

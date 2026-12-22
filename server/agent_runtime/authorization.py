@@ -39,6 +39,7 @@ class SessionPermissions:
     closed: bool = False
     ready: bool = True
     active_input_command: str | None = None
+    approvals_denied: int = 0
 
     def activate(self, requested: PermissionMode, caps: EngineCapabilities) -> None:
         self.mode = caps.resolve_permission_mode(requested)
@@ -87,6 +88,8 @@ class SessionPermissions:
             resolution.decision == "allow_session" and request.category not in SESSION_ALLOWABLE_CATEGORIES
         ):
             return ApprovalResolution(decision="deny")
+        if resolution.decision == "deny":
+            self.approvals_denied += 1
         return resolution
 
     async def engine_approval(self, request: ApprovalRequest) -> ApprovalResolution:

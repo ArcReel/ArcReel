@@ -48,6 +48,7 @@ async def published(bound_db_factory):
 
 @pytest.fixture
 def instance(tmp_path, monkeypatch, bound_db_factory, published):
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
     monkeypatch.delenv("ARCREEL_PROFILE_DIR")
     pm = ProjectManager(tmp_path)
     pm.create_project("demo")

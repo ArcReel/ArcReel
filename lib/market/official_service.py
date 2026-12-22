@@ -22,26 +22,20 @@ from lib.db.models.config import SystemSetting
 from lib.i18n import DEFAULT_LOCALE, MESSAGES
 from lib.infra.api_errors import ApiError, BadGatewayError, ConflictError
 from lib.infra.httpx_shared import get_http_client
+from lib.telemetry.config import DEFAULT_OFFICIAL_SERVICE_URL as DEFAULT_OFFICIAL_SERVICE_URL
+from lib.telemetry.config import INSTANCE_HEADER, INSTANCE_ID_SEED_ENV, is_telemetry_enabled, official_service_url
+from lib.telemetry.config import OFFICIAL_SERVICE_URL_ENV as OFFICIAL_SERVICE_URL_ENV
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_OFFICIAL_SERVICE_URL = "https://arc-reel.com"
-OFFICIAL_SERVICE_URL_ENV = "ARCREEL_OFFICIAL_SERVICE_URL"
 INSTANCE_ID_SETTING = "official_service_instance_id"
 RATINGS_SETTING = "market_user_ratings"
-INSTANCE_HEADER = "X-ArcReel-Instance"
 REQUEST_TIMEOUT_SECONDS = 3.0
 SUBMISSION_TIMEOUT_SECONDS = 30.0
 AGGREGATES_BATCH_SIZE = 100
 
 _ERROR_KEY_PREFIX = "official_service_error_"
 _UNKNOWN_ERROR_KEY = "official_service_error_unknown"
-
-
-def official_service_url() -> str:
-    """环境变量存在（含空串）即以它为准；为空表示关闭。"""
-    raw = os.environ.get(OFFICIAL_SERVICE_URL_ENV)
-    return (DEFAULT_OFFICIAL_SERVICE_URL if raw is None else raw).strip().rstrip("/")
 
 
 class OfficialServiceError(ApiError):
@@ -146,9 +140,7 @@ class OfficialServiceClient:
         timeout: float | None = None,  # noqa: ASYNC109 -- 转交 httpx2 的 I/O 超时配置
     ) -> httpx2.Response:
         """``path`` 相对 ``/api/v1``；2xx 原样返回，其余抛 :class:`OfficialServiceError` 或 502。"""
-        response = await self._send(
-            method, path, json=json, io_timeout=timeout, include_instance=include_instance
-        )
+        response = await self._send(method, path, json=json, io_timeout=timeout, include_instance=include_instance)
         if response.is_success:
             return response
         try:
@@ -318,6 +310,8 @@ class OfficialServiceGateway:
 
     async def report_install(self, ref: EntryRef, *, version: str, app_version: str) -> None:
         """安装事务提交后的旁路上报：关闭时不出站；任何失败只记日志，不重试。"""
+        if not is_telemetry_enabled():
+            return
         try:
             client = await self.open()
             if client is not None:
@@ -327,7 +321,12 @@ class OfficialServiceGateway:
 
     async def _create_instance_id(self) -> str:
         """并发首次生成时以先落库者为准。"""
-        candidate = str(uuid.uuid4())
+        seed = os.environ.get(INSTANCE_ID_SEED_ENV, "").strip().lower()
+        try:
+            parsed = uuid.UUID(seed)
+        except ValueError:
+            parsed = None
+        candidate = seed if parsed and parsed.version == 4 and str(parsed) == seed else str(uuid.uuid4())
         async with self._session_factory() as session:
             try:
                 session.add(SystemSetting(key=INSTANCE_ID_SETTING, value=candidate))

@@ -16,6 +16,10 @@ from starlette.requests import ClientDisconnect
 from lib.agent.cli_lifecycle import CliPathInvalidError
 from lib.config.repository import SystemSettingRepository
 from lib.db import get_async_session
+from lib.i18n.display_names import agent_provider_id
+from lib.market.official_service import OfficialServiceGateway
+from lib.telemetry import client as telemetry_client
+from lib.telemetry.client import telemetry
 from server.agent_runtime.driver import ApprovalRequest, DriverRegistry, EngineAuthProbe, EngineConnectionError
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
 from server.agent_runtime.fake_driver import FakeEngineDriver
@@ -23,8 +27,10 @@ from server.agent_runtime.oauth_callback import OAuthCallbackForwardError
 from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.agent import agent_config
+from server.telemetry_snapshot import instance_snapshot
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory
+from tests.http_capture import capture_http
 from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_process, stub_cli_spawn
 
 
@@ -223,6 +229,64 @@ async def test_local_acp_connection_test_fails_when_session_handshake_fails(
     assert payload["overall"] == "fail"
     assert payload["diagnosis"] == "acp_handshake_failed"
     assert payload["messages_probe"]["success"] is False
+
+
+@pytest.mark.parametrize(("source", "engine"), [("oauth", "claude_code"), ("local_acp", "acp")])
+async def test_direct_agent_changes_refresh_telemetry_hosts(
+    agent_config_app, agent_config_client, db_factory, monkeypatch, source, engine
+) -> None:
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test")
+    registry = DriverRegistry({engine: FakeEngineDriver()})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    refreshes: asyncio.Queue[dict[str, str]] = asyncio.Queue()
+
+    async def snapshot():
+        facts = await instance_snapshot()
+        refreshes.put_nowait(dict(telemetry.hosts))
+        return facts
+
+    async def refreshed_hosts():
+        return await asyncio.wait_for(refreshes.get(), 3)
+
+    async with AsyncClient() as network:
+        monkeypatch.setattr(telemetry_client, "get_http_client", lambda: network)
+        with capture_http() as remote:
+            remote.post("https://official.test/api/v1/telemetry/batch").respond(202)
+            await telemetry.start(snapshot, OfficialServiceGateway(db_factory).get_or_create_instance_id)
+            try:
+                assert await refreshed_hosts() == {}
+                url = "/api/v1/agent/agents"
+                created = await agent_config_client.post(
+                    url,
+                    json={
+                        "source_kind": source,
+                        "engine_kind": engine,
+                        "cli_path": sys.executable,
+                        "account_ref": "fixture",
+                        "account_label": "Studio",
+                    },
+                )
+                assert created.status_code == 201, created.text
+                original = agent_provider_id(created.json()["id"])
+                assert await refreshed_hosts() == {original: f"agent:{engine}"}
+
+                updated = await agent_config_client.patch(
+                    f"{url}/{created.json()['id']}", json={"display_name": "Renamed"}
+                )
+                assert updated.status_code == 200
+                assert await refreshed_hosts() == {original: f"agent:{engine}"}
+
+                cloned = await agent_config_client.post(f"{url}/{created.json()['id']}/clone")
+                assert cloned.is_success
+                copy = agent_provider_id(cloned.json()["id"])
+                assert await refreshed_hosts() == {original: f"agent:{engine}", copy: f"agent:{engine}"}
+
+                deleted = await agent_config_client.delete(f"{url}/{created.json()['id']}")
+                assert deleted.status_code == 204
+                assert await refreshed_hosts() == {copy: f"agent:{engine}"}
+            finally:
+                await telemetry.stop()
 
 
 async def test_model_favorites_persist_in_order_without_duplicates(agent_config_client) -> None:

@@ -401,7 +401,10 @@ class RestartRecovery:
                         return
                     self._slots.promote(provider_id, "video", task_id)
                     logger.info("已派发 resume video orphan: task_id=%s provider=%s", task_id, provider_id)
-                    await self._resume.run(t)
+                    from lib.generation.usage_events import resuming_task
+
+                    with resuming_task.set(task_id):
+                        await self._resume.run(t)
                 except asyncio.CancelledError:
                     try:
                         await run_noninterruptible_async(self._queue.mark_task_interrupted(task_id))

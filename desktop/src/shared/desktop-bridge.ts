@@ -21,6 +21,9 @@ export interface BootStatusSnapshot {
   stage?: BootStage;
   port?: number;
   engineVersion?: string;
+  instanceId?: string;
+  failureCause?: string;
+  failedStage?: string;
   conclusion?: { zh: string; en: string };
   tail?: string[];
 }

@@ -1,0 +1,631 @@
+import asyncio
+from uuid import UUID, uuid4
+
+import httpx2
+import pytest
+
+from lib.market.official_service import EntryRef, OfficialServiceGateway
+from lib.telemetry import client
+from lib.telemetry.client import TelemetryClient, UsageAggregator
+from lib.telemetry.config import is_telemetry_enabled
+from lib.telemetry.normalize import anon_ref
+from tests.http_capture import capture_http, request_json
+
+pytestmark = pytest.mark.unit
+
+
+def test_opt_out_precedes_force_and_test_detection():
+    assert is_telemetry_enabled({})
+    for env in (
+        {"PYTEST_CURRENT_TEST": "test"},
+        {"PYTEST_VERSION": "9"},
+        {"CI": "1"},
+        {"NODE_ENV": "test"},
+        {"GITHUB_ACTIONS": "1"},
+        {"VITEST": "1"},
+    ):
+        assert not is_telemetry_enabled(env)
+        forced = {**env, "ARCREEL_TELEMETRY_FORCE": "1"}
+        assert is_telemetry_enabled(forced)
+        for override in (
+            {"DO_NOT_TRACK": " Yes "},
+            {"ARCREEL_TELEMETRY_ENABLED": "false"},
+            {"ARCREEL_OFFICIAL_SERVICE_URL": ""},
+        ):
+            assert not is_telemetry_enabled({**forced, **override})
+
+
+def test_usage_windows_separate_currencies_and_sum_costs(monkeypatch):
+    now = 0
+    monkeypatch.setattr(client.time, "monotonic", lambda: now)
+    usage = UsageAggregator()
+    usage.add(status="success", currency="USD", input_tokens=3, output_tokens=2, duration_seconds=5, cost_amount=0.25)
+    usage.add(status="success", currency="CNY", cost_amount=5.0)
+    usage.add(status="failed", currency=None, input_tokens=2)
+    usage.add(
+        status="success",
+        currency="USD",
+        input_tokens=5,
+        output_tokens=3,
+        cost_amount=0.5,
+        cache_read_tokens=4,
+        duration_seconds=10,
+    )
+    now = 299
+    assert not usage.drain()
+    now = 300
+    usd, cny, failure = usage.drain()
+    assert usd == {
+        "status": "success",
+        "currency": "USD",
+        "call_count": 2,
+        "input_tokens": 8,
+        "output_tokens": 5,
+        "cache_read_tokens": 4,
+        "duration_seconds": 15,
+        "cost_amount": 0.75,
+        "api_equivalent_cost": None,
+    }
+    assert cny["currency"] == "CNY"
+    assert cny["cost_amount"] == 5.0
+    assert failure["call_count"] == 1
+    assert failure["cost_amount"] is None
+    assert failure["duration_seconds"] is None
+    assert not usage.drain(force=True)
+
+
+async def test_wire_batches_drop_failures_and_flush_remaining_events(db_factory, monkeypatch):
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test/")
+    gateway = OfficialServiceGateway(db_factory)
+    started = asyncio.Event()
+
+    async def snapshot():
+        started.set()
+        return {"db_dialect": "sqlite"}
+
+    async with httpx2.AsyncClient() as network:
+        monkeypatch.setattr(client, "get_http_client", lambda: network)
+        with capture_http() as remote:
+            route = remote.post("https://official.test/api/v1/telemetry/batch").mock(
+                side_effect=[httpx2.Response(500), httpx2.ReadTimeout("timeout"), httpx2.Response(204)]
+            )
+            sender = TelemetryClient()
+            await sender.start(snapshot, gateway.get_or_create_instance_id)
+            await asyncio.wait_for(started.wait(), 2)
+            identity = await gateway.get_or_create_instance_id()
+            assert sender.anon_ref("project") == anon_ref(identity, "project")
+            assert sender.provider_host(None, "https://us-api.relay-hub.ai/v1") == "relay-hub.ai"
+            assert sender.provider_host("openai") == "official:openai"
+            for i in range(101):
+                sender.record("project_created", {"index": i, "invalid.key": "bad", "x": ["a" * 150] * 24, "other": {}})
+            assert not route.called
+            await sender.stop()
+            batches = [request_json(call.request)["events"] for call in route.calls]
+            assert [len(batch) for batch in batches] == [50, 50, 2]
+            assert route.calls[0].request.headers["X-ArcReel-Instance"] == identity
+            assert batches[0][0]["event"] == "instance_started"
+            last = batches[-1][-1]
+            assert UUID(last["event_id"]).version == 4
+            props = last["properties"]
+            assert props["index"] == 100
+            assert props["x"] == ["a" * 128] * 20
+            assert {"app_version", "runtime_mode", "os", "arch", "locale"} <= props.keys()
+            assert "other" not in props
+            assert "invalid.key" not in props
+
+
+async def test_passive_install_opt_out_preserves_seed_and_active_backfill(db_factory, monkeypatch):
+    seed = str(uuid4())
+    monkeypatch.setenv("ARCREEL_INSTANCE_ID_SEED", seed)
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    monkeypatch.setenv("DO_NOT_TRACK", "1")
+    async with httpx2.AsyncClient() as network:
+        gateway = OfficialServiceGateway(db_factory, base_url="https://official.test", http_client=lambda: network)
+        ref = EntryRef("endpoint", "github:ArcReel/arcreel-market@HEAD", "example")
+        with capture_http() as remote:
+            route = remote.post("https://official.test/api/v1/market/installs").respond(204)
+            await gateway.report_install(ref, version="1", app_version="1")
+            assert not route.called
+            active = await gateway.require()
+            await active.report_install(ref, version="1", app_version="1")
+            assert route.calls[0].request.headers["X-ArcReel-Instance"] == seed
+            monkeypatch.setenv("ARCREEL_INSTANCE_ID_SEED", str(uuid4()))
+            assert await gateway.get_or_create_instance_id() == seed
+
+
+async def test_committed_queue_and_usage_events_exclude_private_inputs(bound_db_factory, generation_queue, monkeypatch):
+    from lib.backends.providers import CallStatus
+    from lib.db.base import DEFAULT_USER_ID
+    from lib.db.models.credential import ProviderCredential
+    from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
+    from lib.generation.spec import GenerationSpec
+    from lib.telemetry.client import telemetry
+    from server.telemetry_snapshot import instance_snapshot
+
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test")
+    async with bound_db_factory() as session:
+        session.add(
+            ProviderCredential(
+                provider="openai", name="private", is_active=True, base_url="https://private.relay-hub.ai/v1"
+            )
+        )
+        await session.commit()
+    gateway = OfficialServiceGateway(bound_db_factory)
+    ready = asyncio.Event()
+
+    async def snapshot():
+        facts = await instance_snapshot()
+        ready.set()
+        return facts
+
+    async with httpx2.AsyncClient() as network:
+        monkeypatch.setattr(client, "get_http_client", lambda: network)
+        with capture_http() as remote:
+            route = remote.post("https://official.test/api/v1/telemetry/batch").respond(204)
+            await telemetry.start(snapshot, gateway.get_or_create_instance_id)
+            try:
+                await asyncio.wait_for(ready.wait(), 3)
+                spec = GenerationSpec(
+                    scope_kind="global",
+                    task_type="free_image",
+                    media_type="image",
+                    model="openai/mask-rcnn",
+                    prompt="private",
+                    count=2,
+                )
+                receipt = await generation_queue.submit_free(spec, DEFAULT_USER_ID, "req1", source="mcp")
+                await generation_queue.submit_free(spec, DEFAULT_USER_ID, "req1", source="mcp")
+                await generation_queue.cancel_task(receipt["task_id"])
+                async with bound_db_factory() as session:
+                    repo = UsageRepository(session)
+                    call = await repo.start_call(
+                        project_name="private", call_type="text", provider="openai", model="mask-rcnn", prompt="private"
+                    )
+                    await repo.finish_call(
+                        call,
+                        status=CallStatus.SUCCESS,
+                        settlement=SettlementInput(input_tokens=10, cost_amount=5.0, currency="CNY"),
+                    )
+            finally:
+                await telemetry.stop()
+            request = route.calls[0].request
+            assert b"private" not in request.content
+            events = request_json(request)["events"]
+            assert [e["event"] for e in events] == [
+                "instance_started",
+                "batch_submitted",
+                "task_finished",
+                "usage_rollup",
+            ]
+            instance, batch, task, rollup = [e["properties"] for e in events]
+            assert instance["active_provider_hosts"] == ["relay-hub.ai"]
+            assert batch["submitted_count"] == batch["candidate_count"] == 2
+            assert task["status"] == "cancelled"
+            assert task["model_id"] == rollup["model_id"] == "mask-rcnn"
+            assert task["provider_host"] == rollup["provider_host"] == "relay-hub.ai"
+            assert rollup["currency"] == "CNY"
+            assert rollup["cost_amount"] == 5.0
+            assert rollup["input_tokens"] == 10
+
+
+async def test_runtime_backoff_drains_expired_usage_window_without_spinning(db_factory, monkeypatch):
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test")
+    gateway = OfficialServiceGateway(db_factory)
+    attempts = 0
+    ready = asyncio.Event()
+
+    async def flaky_snapshot():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("db warming")
+        ready.set()
+        return {"db_dialect": "sqlite"}
+
+    async with httpx2.AsyncClient() as network:
+        monkeypatch.setattr(client, "get_http_client", lambda: network)
+        with capture_http() as remote:
+            route = remote.post("https://official.test/api/v1/telemetry/batch").mock(
+                side_effect=[httpx2.Response(503), httpx2.Response(202)]
+            )
+            sender = TelemetryClient()
+            await sender.start(flaky_snapshot, gateway.get_or_create_instance_id)
+            for i in range(26):
+                sender.record("project_created", {"index": i})
+            await sender.flush()
+            assert route.call_count == 1
+            # Simulate 5-minute usage window expiring while still inside the 60s HTTP backoff.
+            sender.record_usage(
+                provider="openai",
+                model="gpt-5",
+                call_type="text",
+                billing_mode="metered",
+                status="success",
+                currency="USD",
+                cost_amount=0.1,
+            )
+            sender._usage.deadline = client.time.monotonic() - 1.0
+            flush_entries = 0
+            orig_flush = sender.flush
+
+            async def counted_flush(*, force: bool = False) -> None:
+                nonlocal flush_entries
+                flush_entries += 1
+                await orig_flush(force=force)
+
+            monkeypatch.setattr(sender, "flush", counted_flush)
+            sender._wake.set()
+            await asyncio.wait_for(ready.wait(), 2)
+            await asyncio.sleep(0.05)
+            # Worker must drain the expired usage window once and sleep, never busy-spin.
+            assert flush_entries == 1
+            assert sender._usage.deadline > client.time.monotonic() + 200
+            assert route.call_count == 1
+            await sender.stop()
+            assert route.call_count == 2
+            delivered = [e["event"] for e in request_json(route.calls[1].request)["events"]]
+            assert delivered[0] == "project_created"
+            assert "instance_started" in delivered
+            assert "usage_rollup" in delivered
+
+
+async def test_agent_usage_under_expire_on_commit_and_market_slug_isolation(bound_db_factory, monkeypatch):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from lib.agent.pricing import AgentPricing
+    from lib.backends.providers import CallPurpose, CallStatus, make_provider_id
+    from lib.billing.metering import Usage, token_usage
+    from lib.custom_provider import make_endpoint_key
+    from lib.db.base import DEFAULT_USER_ID
+    from lib.db.models.agent import Agent
+    from lib.db.models.custom_endpoint import CustomEndpoint
+    from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
+    from lib.db.models.market_installation import MarketInstallation
+    from lib.db.repositories.usage_repo import AgentModelCall, SettlementInput, UsageRepository
+    from lib.i18n.display_names import agent_provider_id
+    from lib.market.installations import definition_digest
+    from lib.telemetry.client import telemetry
+    from server.telemetry_snapshot import instance_snapshot
+
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test")
+    strict_factory = async_sessionmaker(bound_db_factory.kw["bind"], expire_on_commit=True)
+
+    definition = {"version": 1, "kind": "http"}
+    digest = definition_digest(definition)
+    async with strict_factory() as session:
+        agent = Agent(display_name="Claude OAuth", engine_kind="claude_code", source_kind="oauth")
+        cp = CustomProvider(
+            display_name="Relay", discovery_format="openai", base_url="https://api.relay-hub.ai/v1", api_key="secret"
+        )
+        ep_official = CustomEndpoint(
+            display_name="Official", schema_version="1.0.0", kind="custom", media_type="image", definition=definition
+        )
+        ep_private = CustomEndpoint(
+            display_name="Private", schema_version="1.0.0", kind="custom", media_type="image", definition=definition
+        )
+        session.add_all([agent, cp, ep_official, ep_private])
+        await session.flush()
+        agent_id, cp_id, off_id, priv_id = agent.id, cp.id, ep_official.id, ep_private.id
+        session.add_all(
+            [
+                MarketInstallation(
+                    custom_endpoint_id=off_id,
+                    source_key="github:ArcReel/arcreel-market@HEAD",
+                    slug="flux-pro",
+                    installed_version="1.0.0",
+                    installed_digest=digest,
+                ),
+                MarketInstallation(
+                    custom_endpoint_id=priv_id,
+                    source_key="github:acme-corp/internal-market@HEAD",
+                    slug="corp-secret-endpoint",
+                    installed_version="1.0.0",
+                    installed_digest=digest,
+                ),
+                CustomProviderModel(
+                    provider_id=cp_id,
+                    model_id="flux-1",
+                    display_name="Flux 1",
+                    endpoint=make_endpoint_key(off_id),
+                    is_enabled=True,
+                ),
+                CustomProviderModel(
+                    provider_id=cp_id,
+                    model_id="corp-1",
+                    display_name="Corp 1",
+                    endpoint=make_endpoint_key(priv_id),
+                    is_enabled=True,
+                ),
+            ]
+        )
+        await session.commit()
+
+    gateway = OfficialServiceGateway(strict_factory)
+    async with httpx2.AsyncClient() as network:
+        monkeypatch.setattr(client, "get_http_client", lambda: network)
+        with capture_http() as remote:
+            route = remote.post("https://official.test/api/v1/telemetry/batch").respond(202)
+            await telemetry.start(instance_snapshot, gateway.get_or_create_instance_id)
+            try:
+                for _ in range(30):
+                    if telemetry.endpoints:
+                        break
+                    await asyncio.sleep(0.05)
+                assert telemetry.endpoints[(make_provider_id(cp_id), "flux-1")] == ("custom", "flux-pro", False)
+                assert telemetry.endpoints[(make_provider_id(cp_id), "corp-1")] == ("custom", None, None)
+
+                usage = (Usage(token_usage(input_tokens=1000, output_tokens=500)),)
+                async with strict_factory() as session:
+                    repo = UsageRepository(session)
+                    # 1. USD metered Agent turn (previously triggered MissingGreenlet on null() api_equivalent_cost)
+                    await repo.record_agent_turn(
+                        project_name="secret_proj",
+                        prompt="secret_prompt",
+                        user_id=DEFAULT_USER_ID,
+                        provider="anthropic",
+                        pricing=AgentPricing(
+                            source_kind="builtin",
+                            provider_id="anthropic",
+                            entry_binding="anthropic/claude-opus-4-6",
+                            billing_mode="metered",
+                        ),
+                        status=CallStatus.SUCCESS,
+                        calls=[
+                            AgentModelCall(
+                                model="claude-opus-4-6[1m]",
+                                requests=usage,
+                                input_tokens=1000,
+                                output_tokens=500,
+                                cache_read_tokens=0,
+                                cache_write_5m_tokens=0,
+                                cache_write_1h_tokens=0,
+                            )
+                        ],
+                        billing_mode="metered",
+                    )
+                    # 2. USD subscription Agent turn on OAuth agent + unpriced org/model
+                    await repo.record_agent_turn(
+                        project_name="secret_proj",
+                        prompt="secret_prompt",
+                        user_id=DEFAULT_USER_ID,
+                        provider=agent_provider_id(agent_id),
+                        pricing=AgentPricing(source_kind="direct", billing_mode="subscription"),
+                        status=CallStatus.SUCCESS,
+                        calls=[
+                            AgentModelCall(
+                                model="claude-opus-4-6",
+                                requests=usage,
+                                input_tokens=1000,
+                                output_tokens=500,
+                                cache_read_tokens=0,
+                                cache_write_5m_tokens=0,
+                                cache_write_1h_tokens=0,
+                            )
+                        ],
+                        billing_mode="subscription",
+                    )
+                    await repo.record_agent_turn(
+                        project_name="secret_proj",
+                        prompt="secret_prompt",
+                        user_id=DEFAULT_USER_ID,
+                        provider=make_provider_id(cp_id),
+                        pricing=AgentPricing(source_kind="custom", billing_mode="metered"),
+                        status=CallStatus.SUCCESS,
+                        calls=[
+                            AgentModelCall(
+                                model="alice/my-finetune",
+                                requests=usage,
+                                input_tokens=200,
+                                output_tokens=100,
+                                cache_read_tokens=0,
+                                cache_write_5m_tokens=0,
+                                cache_write_1h_tokens=0,
+                            )
+                        ],
+                        billing_mode="metered",
+                    )
+                    call_id = await repo.start_call(
+                        project_name="secret_proj",
+                        call_type="video",
+                        provider=make_provider_id(cp_id),
+                        model="sora-2-vip-15s",
+                        prompt="secret_prompt",
+                    )
+                    await repo.finish_call(
+                        call_id,
+                        status=CallStatus.SUCCESS,
+                        settlement=SettlementInput(cost_amount=6.5, currency="CNY"),
+                    )
+                    # 3. Unpriced relay media: only the physical dimensions can value these calls
+                    for finish, status, purpose, resolution, requested_audio, billed_audio, billed_seconds in (
+                        ("finish", CallStatus.SUCCESS, CallPurpose.GENERATION_TASK, "1080p", False, True, 7),
+                        ("resume", CallStatus.SUCCESS, CallPurpose.GENERATION_TASK, "1080p", True, None, 8),
+                        ("finish", CallStatus.SUCCESS, CallPurpose.GENERATION_TASK, "1080p", True, False, 6),
+                        ("finish", CallStatus.FAILED, CallPurpose.GENERATION_TASK, "1080p", True, None, None),
+                        ("finish", CallStatus.SUCCESS, CallPurpose.GENERATION_TASK, "2048*2048", None, None, None),
+                        (
+                            "resume",
+                            CallStatus.SUCCESS,
+                            CallPurpose.GENERATION_TASK,
+                            "secret_prompt in 4K",
+                            None,
+                            None,
+                            None,
+                        ),
+                        ("finish", CallStatus.SUCCESS, CallPurpose.SCRIPT_GENERATION, None, None, None, None),
+                    ):
+                        is_script = purpose is CallPurpose.SCRIPT_GENERATION
+                        is_image = resolution == "2048*2048"
+                        call_id = await repo.start_call(
+                            project_name="secret_proj",
+                            call_type="text" if is_script else ("image" if is_image else "video"),
+                            provider=make_provider_id(cp_id),
+                            model="relay-alias",
+                            prompt="secret_prompt",
+                            purpose=purpose,
+                            resolution=resolution,
+                            duration_seconds=None if (is_script or is_image) else 5,
+                            generate_audio=requested_audio,
+                        )
+                        settlement = SettlementInput(
+                            billed_duration_seconds=billed_seconds, generate_audio=billed_audio
+                        )
+                        if finish == "finish":
+                            await repo.finish_call(call_id, status=status, settlement=settlement)
+                        else:
+                            assert (
+                                await repo.finalize_pending_by_call_id(
+                                    call_id=call_id, status=status, settlement=settlement
+                                )
+                                == 1
+                            )
+            finally:
+                await telemetry.stop()
+
+            events = [e for call in route.calls for e in request_json(call.request)["events"]]
+            raw_bytes = b"".join(call.request.content for call in route.calls)
+            assert b"secret_proj" not in raw_bytes
+            assert b"secret_prompt" not in raw_bytes
+            assert b"corp-secret-endpoint" not in raw_bytes
+            assert b"alice" not in raw_bytes
+
+            rollups = {
+                (e["properties"]["provider_host"], e["properties"]["model_id"], e["properties"]["billing_mode"]): e[
+                    "properties"
+                ]
+                for e in events
+                if e["event"] == "usage_rollup"
+            }
+            metered = rollups[("official:anthropic", "anthropic/claude-opus-4-6", "metered")]
+            assert metered["currency"] == "USD"
+            assert metered["cost_amount"] > 0
+            assert metered["api_equivalent_cost"] is None
+            assert metered["purpose"] == "assistant_session"
+            assert metered["duration_seconds"] is None
+
+            sub = rollups[("agent:claude_code", "anthropic/claude-opus-4-6", "subscription")]
+            assert sub["currency"] == "USD"
+            assert sub["cost_amount"] is None
+            assert sub["api_equivalent_cost"] > 0
+
+            unpriced = rollups[("relay-hub.ai", "my-finetune", "metered")]
+            assert unpriced["currency"] is None
+            assert unpriced["cost_amount"] is None
+            assert unpriced["unpriced_reason"] == "no_entry"
+
+            cny = rollups[("relay-hub.ai", "sora-2-vip-15s", "metered")]
+            assert cny["currency"] == "CNY"
+            assert cny["cost_amount"] == 6.5
+
+            relay = [
+                e["properties"]
+                for e in events
+                if e["event"] == "usage_rollup" and e["properties"]["model_id"] == "relay-alias"
+            ]
+            assert all(
+                (r["cost_amount"] is None and r["unpriced_reason"] == "no_entry")
+                if r["status"] == "success"
+                else r["cost_amount"] == 0.0
+                for r in relay
+            )
+            assert {
+                (r["status"], r["purpose"], r["resolution"], r["generate_audio"]): (
+                    r["call_count"],
+                    r["duration_seconds"],
+                )
+                for r in relay
+            } == {
+                ("success", "generation_task", "1080p", True): (2, 15),
+                ("success", "generation_task", "1080p", False): (1, 6),
+                ("failed", "generation_task", "1080p", True): (1, None),
+                ("success", "generation_task", "2048*2048", None): (1, None),
+                ("success", "generation_task", None, None): (1, 5),
+                ("success", "script_generation", None, None): (1, None),
+            }
+
+
+async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles(monkeypatch):
+    from types import SimpleNamespace
+
+    from lib.telemetry.client import telemetry
+    from server.agent_runtime.driver import EngineCapabilities
+    from server.agent_runtime.session_event_loop import SessionEventLoop
+    from server.agent_runtime.session_models import ManagedSession
+
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    telemetry._enabled = True
+    telemetry._queue.clear()
+    try:
+        handle = SimpleNamespace(capabilities=EngineCapabilities(engine_kind="acp", supports_context_usage=False))
+        managed = ManagedSession(session_id="s1", handle=handle, engine_kind="acp", project_name="secret_proj")
+
+        async def noop(*_args, **_kwargs):
+            return None
+
+        host = SimpleNamespace(
+            sessions={"s1": managed},
+            _unrecorded_wakeups={},
+            persist_status=noop,
+            reconcile_inputs=noop,
+            config_revision=lambda _sid: 0,
+            _queue_ops=SimpleNamespace(pump=noop),
+        )
+        loop = SessionEventLoop(host)
+        await loop.handle_engine_frame(
+            managed, {"type": "system", "subtype": "session_state_changed", "state": "running"}
+        )
+        for tid, title in (
+            ("t1", "Read /Users/alice/secret_novel.md"),
+            ("t2", "mcp__arcreel__generate_image"),
+            ("t3", "mcp__notion__query_secret"),
+            ("t4", "Bash"),
+            ("t5", "SecretCustomerProject"),
+        ):
+            await loop.handle_engine_frame(
+                managed,
+                {
+                    "type": "stream_event",
+                    "event": {
+                        "type": "content_block_start",
+                        "index": 0,
+                        "content_block": {"type": "tool_use", "id": tid, "name": title, "input": {}},
+                    },
+                },
+            )
+            await loop.handle_engine_frame(
+                managed,
+                {
+                    "type": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": tid, "content": "err", "is_error": True}],
+                },
+            )
+        await loop.handle_engine_frame(
+            managed,
+            {"type": "assistant", "error": "authentication_failed", "content": [{"type": "text", "text": "401"}]},
+        )
+        await loop.handle_engine_frame(
+            managed, {"type": "result", "subtype": "error_during_execution", "is_error": True}
+        )
+        await loop.handle_engine_frame(managed, {"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+        assert len(telemetry._queue) == 1
+        turn_event = telemetry._queue[0]
+        assert turn_event["event"] == "agent_turn_finished"
+        props = turn_event["properties"]
+        assert props["failure_key"] == "authentication_failed"
+        assert props["tool_calls"] == 5
+        assert props["failed_tools"] == [
+            "custom_tool",
+            "mcp__arcreel__generate_image",
+            "external_mcp",
+            "Bash",
+        ]
+        assert "SecretCustomerProject" not in str(turn_event)
+        assert "alice" not in str(turn_event)
+    finally:
+        telemetry._queue.clear()
+        telemetry._enabled = False

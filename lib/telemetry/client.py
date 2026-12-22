@@ -1,0 +1,327 @@
+"""Bounded, best-effort product usage and diagnostics reporting."""
+
+import asyncio
+import locale
+import math
+import platform
+import re
+import sys
+import time
+from collections import deque
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
+from datetime import UTC, datetime
+from typing import Any, Literal
+from uuid import uuid4
+
+from lib.app_version import app_version
+from lib.catalog import query
+from lib.infra.httpx_shared import get_http_client
+from lib.telemetry.config import INSTANCE_HEADER, detect_runtime_mode, is_telemetry_enabled, official_service_url
+
+type EventName = Literal[
+    "instance_started",
+    "onboarding_closed",
+    "provider_tested",
+    "project_created",
+    "batch_submitted",
+    "task_finished",
+    "usage_rollup",
+    "agent_turn_finished",
+    "rework_performed",
+    "delivery_completed",
+]
+type Snapshot = Callable[[], Awaitable[dict[str, object]]]
+_KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_RESOLUTION = re.compile(r"[A-Za-z0-9._*-]{1,24}")
+_TOTALS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "duration_seconds",
+    "cost_amount",
+    "api_equivalent_cost",
+)
+
+
+def _properties(values: Mapping[str, object]) -> dict[str, object]:
+    result = {}
+    for key, value in values.items():
+        if not _KEY.fullmatch(key):
+            continue
+        if isinstance(value, str):
+            result[key] = value[:128]
+        elif isinstance(value, list):
+            result[key] = [item[:128] for item in value[:20] if isinstance(item, str)]
+        elif value is None or isinstance(value, int) or (isinstance(value, float) and math.isfinite(value)):
+            result[key] = value
+    return result
+
+
+def _base_properties() -> dict[str, object]:
+    query.catalog_data()
+    return {
+        "app_version": app_version(),
+        "runtime_mode": detect_runtime_mode(),
+        "os": sys.platform,
+        "arch": platform.machine().lower(),
+        "locale": locale.getlocale()[0] or "unknown",
+    }
+
+
+class UsageAggregator:
+    def __init__(self) -> None:
+        self._groups: dict[tuple, dict[str, Any]] = {}
+        self.deadline = time.monotonic() + 300
+
+    def add(self, **usage: Any) -> None:
+        dimensions = {k: v for k, v in usage.items() if k not in _TOTALS}
+        key = tuple(sorted(dimensions.items()))
+        if key not in self._groups and len(self._groups) == 500:
+            return
+        group = self._groups.setdefault(key, dict(dimensions, call_count=0))
+        group["call_count"] += 1
+        for field in _TOTALS:
+            if (amount := usage.get(field)) is not None:
+                group[field] = (group.get(field) or 0) + amount
+            else:
+                group.setdefault(field, None)
+
+    def drain(self, *, force: bool = False) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        if not force and now < self.deadline:
+            return []
+        self.deadline = now + 300
+        groups, self._groups = self._groups, {}
+        return list(groups.values())
+
+
+class TelemetryClient:
+    def __init__(self) -> None:
+        self._enabled = is_telemetry_enabled()
+        self._instance_id = str(uuid4())
+        self._base: dict[str, object] = {}
+        self._queue: deque[dict[str, Any]] = deque(maxlen=500)
+        self._usage = UsageAggregator()
+        self._refresh = False
+        self._stopping = False
+        self._backoff_until = 0.0
+        self._flush_lock = asyncio.Lock()
+        self._wake = asyncio.Event()
+        self._worker: asyncio.Task[None] | None = None
+        self.hosts: dict[str, str] = {}
+        self.endpoints: dict[tuple[str, str], tuple[str, str | None, bool | None]] = {}
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    def anon_ref(self, value: str | None) -> str | None:
+        from lib.telemetry.normalize import anon_ref
+
+        return anon_ref(self._instance_id, value) if value else None
+
+    def provider_host(self, provider: str | None, url: str | None = None) -> str:
+        from lib.telemetry.normalize import normalize_provider_host
+
+        if not url and provider and provider in self.hosts:
+            return self.hosts[provider]
+        return normalize_provider_host(url, builtin_provider_id=provider)
+
+    def record(self, event: EventName, properties: Mapping[str, object] | None = None) -> None:
+        if not self._enabled:
+            return
+        with suppress(Exception):
+            self._queue.append(
+                {
+                    "event": event,
+                    "event_id": str(uuid4()),
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "properties": _properties(properties or {}),
+                }
+            )
+            if len(self._queue) >= 25 and self._worker and time.monotonic() >= self._backoff_until:
+                self._worker.get_loop().call_soon_threadsafe(self._wake.set)
+
+    def record_usage(
+        self,
+        *,
+        provider: str | None,
+        model: str | None,
+        call_type: str,
+        billing_mode: str | None,
+        status: str,
+        entry_binding: str | None = None,
+        multiplier: float = 1.0,
+        currency: str | None = None,
+        error_code: str | None = None,
+        unpriced_reason: str | None = None,
+        purpose: str | None = None,
+        resolution: str | None = None,
+        generate_audio: bool | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        cache_read_tokens: int | None = None,
+        duration_seconds: int | None = None,
+        cost_amount: float | None = None,
+        api_equivalent_cost: float | None = None,
+    ) -> None:
+        if not self._enabled:
+            return
+        with suppress(Exception):
+            from lib.telemetry.normalize import normalize_model_id
+
+            model_id, known = normalize_model_id(model, entry_binding=entry_binding)
+            safe_resolution = resolution if isinstance(resolution, str) and _RESOLUTION.fullmatch(resolution) else None
+            priced_currency = currency if (cost_amount is not None or api_equivalent_cost is not None) else None
+            for group in self._usage.drain():
+                self.record("usage_rollup", group)
+            self._usage.add(
+                provider_host=self.provider_host(provider),
+                model_id=model_id,
+                model_known=known,
+                call_type=call_type,
+                billing_mode=billing_mode or "metered",
+                multiplier=multiplier,
+                currency=priced_currency,
+                status=status,
+                error_code=error_code,
+                unpriced_reason=unpriced_reason,
+                purpose=purpose,
+                resolution=safe_resolution,
+                generate_audio=generate_audio,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cache_read_tokens=cache_read_tokens,
+                duration_seconds=duration_seconds,
+                cost_amount=cost_amount,
+                api_equivalent_cost=api_equivalent_cost,
+            )
+
+    def rework(self, action: str, project: str, target: str, *, resource_type: str | None = None) -> None:
+        self.record(
+            "rework_performed",
+            {
+                "action": action,
+                "project_hash": self.anon_ref(project),
+                "target_hash": self.anon_ref(target),
+                "resource_type": resource_type,
+            },
+        )
+
+    def provider_tested(
+        self,
+        kind: str,
+        ok: bool,
+        error_code: str | None,
+        duration_ms: int | None,
+        *,
+        provider: str | None = None,
+        url: str | None = None,
+        engine: str | None = None,
+    ) -> None:
+        if not self._enabled:
+            return
+        self.record(
+            "provider_tested",
+            {
+                "check_kind": kind,
+                "provider_host": self.provider_host(provider, url),
+                "engine_kind": engine,
+                "ok": ok,
+                "error_code": error_code,
+                "duration_ms": duration_ms or 0,
+            },
+        )
+
+    async def start(self, snapshot: Snapshot, instance_id: Callable[[], Awaitable[str]]) -> None:
+        self._enabled = is_telemetry_enabled()
+        if not self._enabled or self._worker:
+            return
+        self._stopping = False
+        self._backoff_until = 0.0
+        self._flush_lock = asyncio.Lock()
+        self._wake = asyncio.Event()
+        with suppress(Exception):
+            self._instance_id = await instance_id()
+            self._base = _properties(await asyncio.to_thread(_base_properties))
+            self._worker = asyncio.create_task(self._run(snapshot))
+        if not self._worker:
+            self._enabled = False
+
+    def configuration_changed(self) -> None:
+        if self._worker:
+            self._refresh = True
+            self._worker.get_loop().call_soon_threadsafe(self._wake.set)
+
+    async def _run(self, snapshot: Snapshot) -> None:
+        heartbeat = 0.0
+        while not self._stopping:
+            due = time.monotonic() >= heartbeat
+            if due or self._refresh:
+                self._refresh = False
+                with suppress(Exception):
+                    facts = await snapshot()
+                    if due:
+                        self.record("instance_started", facts)
+                        heartbeat = time.monotonic() + 86400
+            with suppress(TimeoutError):
+                timeout = max(0.0, min(30.0, self._usage.deadline - time.monotonic()))
+                await asyncio.wait_for(self._wake.wait(), timeout=timeout)
+            self._wake.clear()
+            if self._stopping:
+                break
+            await self.flush()
+
+    async def flush(self, *, force: bool = False) -> None:
+        if not self._enabled:
+            return
+        async with self._flush_lock:
+            for group in self._usage.drain(force=force):
+                self.record("usage_rollup", group)
+            if not force and time.monotonic() < self._backoff_until:
+                return
+            if self._queue and not self._base:
+                self._base = _properties(await asyncio.to_thread(_base_properties))
+            maxlen = self._queue.maxlen or 500
+            while self._queue:
+                events = [self._queue.popleft() for _ in range(min(50, len(self._queue)))]
+                for event in events:
+                    event["properties"].update(self._base)
+                retryable = False
+                try:
+                    response = await get_http_client().post(
+                        f"{official_service_url()}/api/v1/telemetry/batch",
+                        headers={INSTANCE_HEADER: self._instance_id},
+                        json={"sent_at": datetime.now(UTC).isoformat(), "events": events},
+                        timeout=3.0,
+                    )
+                    retryable = response.status_code == 429 or response.status_code >= 500
+                except Exception:
+                    retryable = True
+                if retryable and not force:
+                    for event in reversed(events):
+                        if len(self._queue) < maxlen:
+                            self._queue.appendleft(event)
+                    self._backoff_until = time.monotonic() + 60.0
+                    break
+
+    async def stop(self) -> None:
+        if self._worker is None:
+            return
+        worker, self._worker = self._worker, None
+        self._stopping = True
+        self._wake.set()
+        flush = asyncio.create_task(self.flush(force=True))
+        _, pending = await asyncio.wait((worker, flush), timeout=1.5)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._queue.clear()
+        self.hosts.clear()
+        self.endpoints.clear()
+        self._enabled = False
+
+
+telemetry = TelemetryClient()

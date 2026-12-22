@@ -73,3 +73,31 @@ async def test_onboarding_status_mark_seen_idempotent_and_isolated_persistence(o
 async def test_onboarding_routes_reject_unauthenticated(unauth_client) -> None:
     assert (await unauth_client.get("/api/v1/onboarding/status")).status_code == 401
     assert (await unauth_client.post("/api/v1/onboarding/seen")).status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kwargs", "expected_action"),
+    [
+        ({"headers": {"Content-Type": "application/json"}}, "closed"),
+        ({"json": {"action": "completed"}}, "completed"),
+        ({"json": {"action": "skipped"}}, "skipped"),
+    ],
+)
+async def test_onboarding_seen_records_exit_action_once(onboarding_client, kwargs, expected_action) -> None:
+    from lib.telemetry.client import telemetry
+
+    telemetry._enabled = True
+    telemetry._queue.clear()
+    try:
+        resp = await onboarding_client.post("/api/v1/onboarding/seen", **kwargs)
+        assert resp.status_code == 200
+        assert (
+            await onboarding_client.post("/api/v1/onboarding/seen", json={"action": "completed"})
+        ).status_code == 200
+        assert [e["properties"]["exit_action"] for e in telemetry._queue if e["event"] == "onboarding_closed"] == [
+            expected_action
+        ]
+    finally:
+        telemetry._queue.clear()
+        telemetry._enabled = False

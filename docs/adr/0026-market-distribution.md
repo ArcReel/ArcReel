@@ -14,7 +14,7 @@ status: accepted
 
 ## Consequences
 
-官方服务默认开启。部署时将 `ARCREEL_OFFICIAL_SERVICE_URL` 设为空，ArcReel 就不会向官方服务发送请求。市场界面不显示首次访问提示，也不提供服务开关或实例标识重置入口。
+官方服务默认开启。部署时将 `ARCREEL_OFFICIAL_SERVICE_URL` 设为空，ArcReel 就不会向官方服务发送请求。
 
 只有官方源的条目会上报安装。安装上报、评分和投稿请求携带实例标识，查询安装量和评分时不携带。关闭服务或上报失败不影响本地安装。分享端点或创作技能不会改写本地安装来源。
 
