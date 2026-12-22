@@ -1346,6 +1346,24 @@ def _pi_compact_process(*, cancel_on_abort=False):
     return proc
 
 
+async def test_pi_clean_exit_before_compact_reply_reports_error_before_eof(tmp_path):
+    spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default")
+    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle._process = proc = _pi_compact_process()
+    try:
+        async with asyncio.timeout(3):
+            await handle.send_message("/compact", message_uuid="m")
+            assert proc.written[0]["type"] == "compact"
+            proc.exit(0)
+            await handle._read_stdout()
+            frames = [frame async for frame in handle.events()]
+        assert [f["is_error"] for f in frames if f["type"] == "result"] == [True]
+        assert frames[-2]["subtype"] == "error"
+        assert frames[-1]["state"] == "idle"
+    finally:
+        await handle.close()
+
+
 @pytest.mark.parametrize("delayed_exit", [False, True])
 async def test_pi_compact_timeout_reaches_consumer_before_stdout_closes(tmp_path, monkeypatch, delayed_exit):
     spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default")

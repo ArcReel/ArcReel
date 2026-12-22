@@ -44,6 +44,26 @@ async def test_project_compact_skill_has_distinct_trigger_even_before_session(wo
         assert rows[-1]["title"] == "精简脚本"
 
 
+async def test_disabled_global_skill_cannot_be_resolved_from_source_or_mirror(workspace):
+    from server.agent_runtime.slash_commands import parse_skill_invocation
+
+    discovery, project = workspace
+    pm = discovery.pm
+    source = pm.layout.global_skills_dir / "compact/SKILL.md"
+    source.parent.mkdir(parents=True)
+    source.write_text("---\nname: compact\ndescription: Shorten a script\n---\n")
+    manager = SkillManager(pm, "demo")
+    agent = Agent(engine_kind="claude_code")
+    spec = EngineSessionSpec("s", "demo", project, pm.layout.root, "default", connection=agent)
+    await asyncio.to_thread(manager.change, "toggle", "global", ["compact"], enabled=False)
+    assert source.is_file()
+    assert (await parse_skill_invocation("/skill:compact", spec)).path is None
+    write_skill(project / ".claude/skills", "compact")
+    assert (await parse_skill_invocation("/skill:compact", spec)).path is None
+    await asyncio.to_thread(manager.change, "toggle", "global", ["compact"], enabled=True)
+    assert (await parse_skill_invocation("/skill:compact", spec)).path == project / ".agents/skills/compact/SKILL.md"
+
+
 async def test_claude_plugins_settings_and_fresh(workspace, tmp_path):
     discovery, project = workspace
     config = tmp_path / "instance"

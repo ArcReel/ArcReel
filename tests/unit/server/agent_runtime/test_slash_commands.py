@@ -27,26 +27,39 @@ def test_codex_compact_only_accepts_bare_command():
     assert parse_compact_command("/compact notes", engine_kind="codex", allow_instructions=True) == (True, "notes")
 
 
-def test_skill_lookup_precedence_and_invalid_names(tmp_path, monkeypatch):
-    from server.agent_runtime.slash_commands import resolve_skill_markdown_path
+@pytest.mark.parametrize(
+    ("engine", "state", "roots"),
+    [
+        ("claude_code", None, ["project/.claude", "project/.agents", ".claude"]),
+        ("codex", "~/state", ["project/.agents", "state", ".agents"]),
+        ("acp", "~/state", ["state", ".gemini/config", ".agents", "project/.agents"]),
+        ("pi", None, [".pi/agent", ".agents", "project/.pi", "project/.agents"]),
+    ],
+)
+async def test_skill_engine_roots(tmp_path, monkeypatch, engine, state, roots):
+    from lib.db.models.agent import Agent
+    from server.agent_runtime.driver import EngineSessionSpec
+    from server.agent_runtime.slash_commands import expand_skill_prompt
 
     monkeypatch.setenv("HOME", str(tmp_path))
-    project = tmp_path / "project"
-    roots = [
-        *(project / folder / "skills" for folder in (".arcreel", ".agents", ".claude", ".pi")),
-        tmp_path / "global_skills",
-        tmp_path / "state/skills",
-        *(tmp_path / folder / "skills" for folder in (".codex", ".claude", ".gemini/config", ".agents")),
-    ]
+    agent = Agent(engine_kind=engine, state_dir=state)
+    spec = EngineSessionSpec("s", "demo", tmp_path / "project", tmp_path, "default", connection=agent)
+    foreign = tmp_path / ".codex/skills/compact/SKILL.md"
+    foreign.parent.mkdir(parents=True)
+    foreign.touch()
     for root in reversed(roots):
-        path = root / "compact/SKILL.md"
+        path = tmp_path / root / "skills/compact/SKILL.md"
         path.parent.mkdir(parents=True)
         path.touch()
-        assert (
-            resolve_skill_markdown_path("compact", project_cwd=project, data_root=tmp_path, state_dir="~/state") == path
-        )
+        assert str(path) in await expand_skill_prompt("/skill:compact", spec)
+
+
+def test_skill_lookup_invalid_names(tmp_path):
+    from server.agent_runtime.slash_commands import resolve_skill_markdown_path
+
+    project = tmp_path / "project"
     for name in ("../compact", "a..b", "nested/name", "nested\\name", "bad name", "."):
-        path = roots[0] / name / "SKILL.md"
+        path = project / ".arcreel/skills" / name / "SKILL.md"
         path.parent.mkdir(exist_ok=True, parents=True)
         path.touch()
         assert resolve_skill_markdown_path(name, project_cwd=project) is None
