@@ -19,17 +19,17 @@ def _book(tmp_path, mode="narration"):
     def read():
         return pm.load_script("book", "episode_1.json")
 
-    def edit(*, generation_id=None, **op):
+    def edit(**op):
         command = ScriptBatchEditCommand.model_validate(
             {"episode": 1, "expected_revision": script_revision(read()), "operations": [op]}
         )
-        result = ScriptBatchEditor(pm).execute("book", command, generation_id=generation_id)
+        result = ScriptBatchEditor(pm).execute("book", command)
         assert result.success, result.problems
 
     return pm, read, edit
 
 
-@pytest.mark.parametrize("action", ["undo", "undo_generation", "restore"])
+@pytest.mark.parametrize("action", ["undo", "restore"])
 @pytest.mark.parametrize("mode", ["drama", "narration"])
 def test_history_reanchors_after_source_prepend(tmp_path, action, mode):
     pm, read, edit = _book(tmp_path, mode)
@@ -46,7 +46,7 @@ def test_history_reanchors_after_source_prepend(tmp_path, action, mode):
     before = read()
     row = before[kind][0]
     assert row["source_anchor"] == {"start": 3, "end": 6}
-    edit(op="update", id=row[key], fields={"note": "temporary"}, generation_id="draft")
+    edit(op="update", id=row[key], fields={"note": "temporary"})
     target = script_revision(before if action == "restore" else read())
     source = set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="天黑。" + source.text))
     assert read()[kind][0]["source_anchor"] == {"start": 6, "end": 9}

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { useAssistantStore } from "@/stores/assistant-store";
 import { episodesApi } from "@/api/episodes";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
@@ -9,6 +10,7 @@ import ProjectSourceWorkspace from "./StudioProjectSource";
 const agent = { sendMessage: vi.fn().mockResolvedValue(true), createNewSession: vi.fn() } as unknown as AssistantSessionApi;
 
 afterEach(() => {
+  useAssistantStore.setState(useAssistantStore.getInitialState(), true);
   vi.clearAllMocks();
   vi.restoreAllMocks();
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
@@ -48,18 +50,23 @@ function renderStory(imported = true) {
   </StudioAgentContext.Provider></StudioContext.Provider>);
 }
 
-it("生成故事设定直接发送到项目会话，仍可手动填写", () => {
+it("生成故事设定时不打开会话，仍可手动填写", () => {
+  const generate = vi.spyOn(episodesApi, "generateOverview").mockResolvedValue({ overview: { synopsis: "秋风" } });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   renderStory();
   fireEvent.click(screen.getByRole("button", { name: "生成故事设定" }));
-  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("故事梗概"), undefined);
+  expect(generate).toHaveBeenCalledWith("demo");
+  expect(agent.sendMessage).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "手动填写" }));
   expect(screen.getByRole("button", { name: "保存" })).toBeVisible();
 });
 
 it("辅助切分把剩余原文交给 Agent，手动切分仍由用户选点", async () => {
   renderStory();
+  useAssistantStore.setState({ currentSessionId: "other", sending: true, sessionStatus: "running" });
   fireEvent.click(await screen.findByRole("button", { name: "辅助切分" }));
-  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("剩余整本原文"), undefined);
+  expect(agent.createNewSession).toHaveBeenCalledOnce();
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("剩余整本原文"), undefined, undefined, undefined);
   expect(screen.getByRole("button", { name: "手动在此切出一集" })).toBeDisabled();
 });
 

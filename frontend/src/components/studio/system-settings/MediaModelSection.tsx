@@ -17,6 +17,7 @@ import type {
   SystemConfigPatch,
 } from "@/types/system/system";
 import type { CustomProviderInfo } from "@/types/providers/custom-provider";
+import { AgentChoice } from "./agent/AgentChoice";
 import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import {
   LayeredModelFields,
@@ -50,6 +51,7 @@ import {
 import type { ProviderInfo, VideoRoute } from "@/types/providers/provider";
 
 const MEDIA_MODEL_KEYS = [
+  "text_generation_model",
   "default_video_backend",
   "default_video_backend_i2v",
   "default_video_backend_r2v",
@@ -366,6 +368,8 @@ export function MediaModelSection() {
     />
   );
 
+  const auxiliaryChoices = options.auxiliary_text_models ?? [];
+  const auxiliaryValue = fields.text_generation_model || "auto";
   const candidatesSubFieldsError = candidatesError
     ? { onRetry: () => void reloadCandidates(), retrying: candidatesRetrying }
     : undefined;
@@ -561,6 +565,18 @@ export function MediaModelSection() {
           <FieldHint id="narration-speed-hint">{t(capabilities?.supportsSpeed === false ? "project_narration_speed_unsupported" : "narration_speed_hint")}</FieldHint>
         </div>
       </ChannelCard>
+
+      <section className="surface-raised flex flex-col gap-2 p-4 ring-1 ring-border/60">
+        <AgentChoice label={t("auxiliary_text_model")} value={auxiliaryValue}
+          items={[
+            { value: "auto", label: t("auxiliary_text_auto") },
+            ...auxiliaryChoices,
+            ...(auxiliaryValue !== "auto" && !auxiliaryChoices.some(item => item.value === auxiliaryValue)
+              ? [{ value: auxiliaryValue, label: auxiliaryValue }] : []),
+          ]}
+          onChange={value => setFields(prev => ({ ...prev, text_generation_model: value === "auto" ? "" : value }))} />
+        <FieldHint>{t("auxiliary_text_hint")}</FieldHint>
+      </section>
 
       {(unit.dirty || unit.status === "saving" || unit.status === "error") && (
         <SettingsFooter>

@@ -53,6 +53,7 @@ class SessionRepository(BaseRepository):
         title: str = "",
         user_id: str = DEFAULT_USER_ID,
         *,
+        episode_id: int | None = None,
         fork_parent_session_id: str | None = None,
         fork_anchor_uuid: str | None = None,
         source_kind: str = "direct",
@@ -77,6 +78,7 @@ class SessionRepository(BaseRepository):
             project_name=project_name,
             title=title,
             status="idle",
+            handoff_metadata_json={"episode_id": episode_id} if episode_id is not None else None,
             fork_parent_session_id=fork_parent_session_id,
             fork_anchor_uuid=fork_anchor_uuid,
             source_kind=source_kind,
@@ -137,12 +139,11 @@ class SessionRepository(BaseRepository):
         await self.session.commit()
         return rowcount(result) > 0
 
-    async def update_title(self, session_id: str, title: str) -> bool:
-        result = await self.session.execute(
-            update(AgentSession)
-            .where(AgentSession.sdk_session_id == session_id)
-            .values(title=title, updated_at=AgentSession.updated_at)
-        )
+    async def update_title(self, session_id: str, title: str, *, expected: str | None = None) -> bool:
+        stmt = update(AgentSession).where(AgentSession.sdk_session_id == session_id)
+        if expected is not None:
+            stmt = stmt.where(AgentSession.title == expected)
+        result = await self.session.execute(stmt.values(title=title, updated_at=AgentSession.updated_at))
         await self.session.commit()
         return rowcount(result) > 0
 

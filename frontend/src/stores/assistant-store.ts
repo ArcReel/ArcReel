@@ -89,6 +89,8 @@ interface AssistantState {
   sessionResumeSignals: SessionResumeSignal[];
   /** 读列表时用对象身份识别请求发出后到达的活动。 */
   sessionActivities: Record<string, AssistantSessionActivityPayload>;
+  sessionTitles: Record<string, { title: string }>;
+  applySessionTitle: (id: string, title: string) => void;
 
   setSessions: (sessions: SessionMeta[]) => void;
   setCurrentSessionId: (id: string | null) => void;
@@ -207,6 +209,11 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     isDraftSession: false,
     sessionResumeSignals: [],
     sessionActivities: {},
+    sessionTitles: {},
+    applySessionTitle: (id, title) => set(({ sessions, sessionTitles }) => ({
+      sessionTitles: { ...sessionTitles, [id]: { title } },
+      sessions: sessions.map(s => s.id === id ? { ...s, title } : s),
+    })),
 
     setSessions: (sessions) => set({ sessions }),
     setCurrentSessionId: (id) => set({ currentSessionId: id }),
@@ -398,11 +405,12 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resync", projectName, refreshList }] })),
     applySessionActivity: (activity) => {
       const { project_name: projectName, session_id: id, resumed, ...runtime } = activity;
-      const { sessions, sessionResumeSignals, sessionActivities } = get();
+      const { sessions, sessionResumeSignals, sessionActivities, sessionTitles } = get();
       const signals: SessionResumeSignal[] = resumed ? [{ kind: "resumed", projectName, sessionId: id }] : [];
       if (!sessions.some((s) => s.id === id)) signals.push({ kind: "list", projectName });
       set({
         sessionActivities: { ...sessionActivities, [id]: activity },
+        ...(activity.title !== undefined && { sessionTitles: { ...sessionTitles, [id]: { title: activity.title } } }),
         sessions: sessions.map((s) => (s.id === id ? { ...s, ...runtime } : s)),
         ...(signals.length > 0 ? { sessionResumeSignals: [...sessionResumeSignals, ...signals] } : {}),
       });

@@ -163,26 +163,36 @@ class SessionManager:
         )
 
     def notify_activity(
-        self, session_id: str, *, status: SessionStatus | None = None, resumed: bool = False, detached: bool = False
+        self,
+        session_id: str,
+        *,
+        status: SessionStatus | None = None,
+        resumed: bool = False,
+        detached: bool = False,
+        title: str | None = None,
+        fallback: SessionMeta | None = None,
     ) -> None:
         """广播会话的当前状态和待确认事项。resumed 表示引擎自行开始了新一轮（例如唤醒投递）。"""
         listener = self._activity_listener
         managed = self.sessions.get(session_id)
-        if listener is None or managed is None or not managed.project_name:
+        session = managed or fallback
+        if listener is None or session is None or not session.project_name:
             return
-        state = managed.state(status)
+        status = status or session.status
+        state = self.session_state(session_id, status)
         if detached:
             state.process_status = "detached"
             state.activity = "idle"
         payload = {
             "session_id": session_id,
-            "status": status or managed.status,
-            "attention": managed.attention(),
+            "status": status,
+            "attention": managed.attention() if managed else None,
             **state.model_dump(),
             "resumed": resumed,
+            **({"title": title} if title is not None else {}),
         }
         try:
-            listener(managed.project_name, payload)
+            listener(session.project_name, payload)
         except RuntimeError, ValueError, OSError, LookupError:
             logger.warning("会话活动广播失败 session_id=%s", session_id, exc_info=True)
 
@@ -229,6 +239,13 @@ class SessionManager:
             channel = make_session_channel()
             self._pending_channels[session_id] = channel
         return channel
+
+    def broadcast_title(self, meta: SessionMeta, title: str) -> None:
+        self.notify_activity(meta.id, title=title, fallback=meta)
+        managed = self.sessions.get(meta.id)
+        channel = managed.channel if managed else self._pending_channels.get(meta.id)
+        if channel is not None:
+            channel.broadcast({"type": "session_title", "session_id": meta.id, "title": title})
 
     def broadcast_external_entry(self, session_id: str, entry: dict[str, Any]) -> None:
         """Broadcast an externally appended event-log entry (wakeup presentation or sub-timeline)."""

@@ -96,6 +96,8 @@ class ActiveSession(SessionState):
 class SessionMeta(SessionState):
     """Session metadata persisted by ArcReel."""
 
+    episode_id: int | None = None
+
     id: str
     project_name: str
     user_id: str = Field(default=DEFAULT_USER_ID, exclude=True)

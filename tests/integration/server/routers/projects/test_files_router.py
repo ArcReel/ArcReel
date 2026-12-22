@@ -1,7 +1,9 @@
+import asyncio
 import dataclasses
 import os
 import shutil
 import sys
+from contextlib import asynccontextmanager
 from io import BytesIO
 from pathlib import Path
 
@@ -29,13 +31,13 @@ from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.project_summary import ProjectSummaryService
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
-from server.routers.projects import files
+from server.routers.projects import files, source_overview_routes
+from server.services import auxiliary_text
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import wav_bytes
 from tests.fakes import (
     fail_project_json_write,
     use_project_manager,
-    use_text_generator,
     use_upload_claim_registration,
 )
 
@@ -49,6 +51,11 @@ def _img_bytes(fmt="JPEG", color=(255, 0, 0)):
     return buf.getvalue()
 
 
+async def _finish_extractions():
+    async with asyncio.timeout(10):
+        await asyncio.gather(*(t for t in auxiliary_text._tasks if t.get_loop() is asyncio.get_running_loop()))
+
+
 def _client(monkeypatch, tmp_path):
     pm = project_manager_module.ProjectManager(tmp_path)
     pm.create_project("demo")
@@ -59,9 +66,15 @@ def _client(monkeypatch, tmp_path):
 
     use_project_manager(monkeypatch, pm)
 
-    app = FastAPI()
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        await _finish_extractions()
+
+    app = FastAPI(lifespan=lifespan)
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
+    app.include_router(source_overview_routes.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(files.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(files.public_router, prefix="/api/v1")
     return TestClient(app, raise_server_exceptions=False), pm
@@ -463,10 +476,6 @@ class TestFilesRouter:
     def test_style_image_endpoints(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
 
-        async def offline(*args, **kwargs):
-            pytest.fail("上传风格图不能调用文本模型")
-
-        use_text_generator(monkeypatch, offline)
         project = pm.load_project("demo")
         project["style_template_id"] = "live_premium_drama"
         project["style"] = "画风：真人电视剧风格，精品短剧画风，大师级构图"
@@ -921,10 +930,6 @@ class TestSourceMultiFormatUpload:
     def test_whole_source_and_episode_upload_offline(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
 
-        async def offline(*args, **kwargs):
-            pytest.fail("导入原文不能调用文本模型")
-
-        use_text_generator(monkeypatch, offline)
         novel = "春夏秋冬。" * 10000
         with client:
             upload = _upload_source(client, "demo", "novel.txt", novel.encode())
@@ -951,3 +956,53 @@ class TestSourceMultiFormatUpload:
         assert (project_dir / "source/extra.txt").read_text(encoding="utf-8") == "旧内容"
         assert (project_dir / "source/raw/extra.docx").read_bytes() == b"docx"
         assert project_trash.list_records(project_dir) == []
+
+
+@pytest.mark.parametrize("background", [True, False])
+def test_story_and_style_generate_in_place(tmp_path, monkeypatch, background):
+    client, pm = _client(monkeypatch, tmp_path)
+    base = "/api/v1/projects/demo"
+
+    async def generate(self, name, prompt, purpose, *, images=()):
+        if images:
+            assert await asyncio.to_thread(images[0].read_bytes)
+            return "水彩"
+        assert "秋雨" in prompt
+        return '{"synopsis":"夜归","genre":"剧情","theme":"离别","world_setting":"小镇"}'
+
+    with client:
+        if background:
+            monkeypatch.setattr(auxiliary_text.AuxiliaryTextService, "generate", generate)
+        assert client.post(base + "/upload/source", files={"file": ("novel.txt", "秋雨", "text/plain")}).is_success
+        assert client.post(base + "/style-image", files={"file": ("style.jpg", _img_bytes(), "image/jpeg")}).is_success
+        if not background:
+            client.portal.call(_finish_extractions)
+            response = client.post(base + "/overview/generate")
+            assert response.status_code == 409
+            assert response.json()["code"] == "auxiliary_text_unavailable"
+            monkeypatch.setattr(auxiliary_text.AuxiliaryTextService, "generate", generate)
+            assert client.post(base + "/overview/generate").json()["overview"]["synopsis"] == "夜归"
+            assert client.post(base + "/style-image/describe").json() == {"style_description": "水彩"}
+    saved = pm.load_project("demo")
+    assert saved["overview"] == {"synopsis": "夜归", "genre": "剧情", "theme": "离别", "world_setting": "小镇"}
+    assert saved["style_description"] == "水彩"
+
+
+def test_background_extraction_preserves_concurrent_edits(tmp_path, monkeypatch):
+    client, pm = _client(monkeypatch, tmp_path)
+
+    async def generate(self, name, prompt, purpose, *, images=()):
+        if images:
+            await asyncio.to_thread(pm.update_project, name, lambda p: p.update(style_description="手写画风"))
+            return "水彩"
+        await asyncio.to_thread(pm.update_project, name, lambda p: p.update(overview={"theme": "手写主题"}))
+        return '{"synopsis":"夜归","theme":"离别"}'
+
+    monkeypatch.setattr(auxiliary_text.AuxiliaryTextService, "generate", generate)
+
+    with client:
+        assert client.post("/api/v1/projects/demo/upload/source", files={"file": ("a.txt", "秋雨")}).is_success
+        assert client.post("/api/v1/projects/demo/style-image", files={"file": ("style.jpg", _img_bytes())}).is_success
+    project = pm.load_project("demo")
+    assert project["overview"] == {"synopsis": "夜归", "theme": "手写主题"}
+    assert project["style_description"] == "手写画风"

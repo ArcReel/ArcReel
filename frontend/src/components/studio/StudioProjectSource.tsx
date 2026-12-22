@@ -34,7 +34,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const { project } = location;
-  const author = useAuthoringRequest();
+  const author = useAuthoringRequest({ mode: "new" });
   const [incoming, setIncoming] = useState<File>();
   const [readError, setReadError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -235,8 +235,17 @@ function useStoryEditor(saved: ProjectData["overview"]) {
   const [edit, setEdit] = useState<{ base: typeof overview; draft: typeof overview }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const author = useAuthoringRequest();
-  const generate = () => author.send(t("overview_request"));
+  const [generating, setGenerating] = useState(false);
+  async function generate() {
+    setGenerating(true);
+    setError("");
+    try {
+      await episodesApi.generateOverview(project);
+      await refreshAfterWrite(project, t);
+    } catch (e) {
+      useAppStore.getState().pushToast(errMsg(e), "error");
+    } finally { setGenerating(false); }
+  }
   const changed = STORY_FIELDS.filter(field => edit && edit.draft[field].trim() !== edit.base[field]);
   function discard() { setEdit(undefined); setError(""); }
   async function save() {
@@ -258,7 +267,7 @@ function useStoryEditor(saved: ProjectData["overview"]) {
     setError("");
     setEdit({ base: overview, draft: overview });
   }
-  return { overview, edit, setEdit, busy, pending: author.pending, error, changed, discard, save, generate, start };
+  return { overview, edit, setEdit, busy, pending: generating, error, changed, discard, save, generate, start };
 }
 
 function StoryOverview({ overview, edit, setEdit, busy, pending, error, changed, discard, save, generate, start, welcome }:
@@ -293,7 +302,7 @@ function StoryOverview({ overview, edit, setEdit, busy, pending, error, changed,
         {t("source_empty_story")}
       </p>
       {!welcome && <Button disabled={busy || pending} aria-busy={pending} className="h-auto min-h-8 w-full rounded-xl py-1.5 text-center text-xs whitespace-normal"
-        onClick={generate}>
+        onClick={() => void generate()}>
         {pending ? <LoaderCircle aria-hidden className="motion-safe:animate-spin" /> : <Sparkles aria-hidden />}
         {t("source_generate_story")}
       </Button>}

@@ -87,7 +87,8 @@ function parseSessionActivity(
   if (project_name !== projectName || typeof session_id !== "string" || !session_id.trim()) return null;
   if (!isSessionStatus(status) || !isSessionAttention(attention)) return null;
   if (typeof resumed !== "boolean") return null;
-  return { project_name, session_id, status, attention, resumed, ...readSessionRuntime(payload) };
+  return { project_name, session_id, status, attention, resumed, ...readSessionRuntime(payload),
+    ...(typeof payload.title === "string" && { title: payload.title }) };
 }
 
 function versionsResourcePath(projectName: string, resourceType: string, resourceId: string): string {
@@ -729,6 +730,10 @@ export const projectsApi = {
         method: "POST",
       }
     );
+  },
+
+  async describeStyleImage(projectName: string): Promise<{ style_description: string }> {
+    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/style-image/describe`, { method: "POST" });
   },
 
   async uploadStyleImage(

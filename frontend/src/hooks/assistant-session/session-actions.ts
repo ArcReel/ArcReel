@@ -33,6 +33,7 @@ export interface AssistantSessionActions {
     t: TFunction<"dashboard">,
     images?: AttachedImage[],
     draftKey?: string,
+    episodeId?: number,
   ) => Promise<boolean>;
   rewriteMessage: (
     projectName: string | null,
@@ -99,6 +100,7 @@ export function createAssistantSessionActions(deps: {
     t: TFunction<"dashboard">,
     images?: AttachedImage[],
     draftKey?: string,
+    episodeId?: number,
   ): Promise<boolean> => {
     if ((!content.trim() && (!images || images.length === 0)) || store.getState().sending) {
       return false;
@@ -109,7 +111,7 @@ export function createAssistantSessionActions(deps: {
     let { sessionId } = operation;
     if (draftKey && draftKey !== composerDraftKey(projectName, sessionId)) return false;
     const draft = draftKey ? store.getState().composerDrafts[draftKey] : undefined;
-    const references = draft?.references ?? [];
+    const references = episodeId === undefined ? draft?.references ?? [] : [{ kind: "episode" as const, episode_id: episodeId }];
     store.getState().setSending(true);
     store.getState().setError(null);
     store.getState().setStartupFailure(null);
@@ -149,12 +151,14 @@ export function createAssistantSessionActions(deps: {
           draftConfig,
           t("image_message_session_title"),
         );
+        newSession.episode_id = episodeId ?? null;
         store.getState().setCurrentSessionId(returnedSessionId);
         // 首轮活动可能早于发送回执，侧栏已读到的会话和待确认状态优先。
         const { sessions, sessionActivities } = store.getState();
         if (!sessions.some((session) => session.id === returnedSessionId)) {
           const activity = sessionActivities[returnedSessionId];
           if (activity) {
+            if (activity.title) newSession.title = activity.title;
             newSession.status = activity.status;
             newSession.attention = activity.attention;
             newSession.activity = activity.activity;

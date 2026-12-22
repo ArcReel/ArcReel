@@ -273,11 +273,9 @@ class ScriptBatchEditor:
         self,
         project_name: str,
         command: ScriptBatchEditCommand,
-        *,
-        generation_id: str | None = None,
     ) -> ScriptBatchEditResult:
         """所有入口在同一临界区内判断镜号、参照位置、分配新号并一次提交。"""
-        change = ScriptChange(generation_id=generation_id)
+        change = ScriptChange()
         create_episode = None
         if command.expected_revision == 0:
             create_episode = command.episode or self._pm.canonical_script_episode(command.script or "")
@@ -414,9 +412,6 @@ class ScriptBatchEditor:
                     later = changes_since(history, base_revision, before_revision)
                     if create_episode is not None:
                         change.writing_base = 0
-                    if generation_id:
-                        first = next((row for row in history if row.generation_id == generation_id), None)
-                        change.writing_base = first.number - 1 if first else before_revision
                     for index, requested in enumerate(command.operations):
                         if isinstance(requested, HistoryOperation):
                             apply_history(

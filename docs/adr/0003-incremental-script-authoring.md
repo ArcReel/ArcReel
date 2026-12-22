@@ -18,4 +18,4 @@ status: accepted
 
 分集、写稿和局部修订由同一个项目 Agent 完成。可以从灵感直接建镜，也可以按[本集原文](0002-episode-source-ownership.md)改编。后者用原文摘录和选区保留出处。原文改动后，撤销与恢复以当前原文重新核对位置，避免把旧偏移套到新正文上。
 
-长集按完整戏剧动作分批追加，减少一次输出被截断的损失。每批校验最新修订号，同轮用 `generation_id` [一并撤销](0004-shot-identity-and-conflicts.md)。中断后先核对已保存的镜头再补缺。初稿完成后，Agent 通读整集，局部打磨开场、节奏与关键冲突。只有重做整集才替换全稿，按[删除覆盖](0019-tool-risk-and-authorization.md)授权。
+长集按完整戏剧动作分批追加，减少一次输出被截断的损失。每批校验最新修订号，可按修订号[撤销单批改动](0004-shot-identity-and-conflicts.md)。中断后先核对已保存的镜头再补缺。初稿完成后，Agent 通读整集，局部打磨开场、节奏与关键冲突。只有重做整集才替换全稿，按[删除覆盖](0019-tool-risk-and-authorization.md)授权。

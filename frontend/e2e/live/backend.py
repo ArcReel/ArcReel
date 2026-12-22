@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import FrameType
 from typing import Any, Literal, Never
+from unittest.mock import patch
 
 import httpx2
 import uvicorn
@@ -147,6 +148,7 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
     from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
     from server.agent_runtime.message_serialization import utc_now_iso
     from server.routers.agent.agent_config import get_driver_registry
+    from server.services import auxiliary_text
     from server.services.tasks.generation_tasks import voice_sample_resource_id
 
     releases: dict[str, asyncio.Future[str]] = {}
@@ -346,6 +348,14 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
         model_name = ctx.handle.active_model or "claude-sonnet-4-6"
         reply_text = f"Agent reply: {prompt}"
 
+        if ctx.spec.role == "probe":
+            if isinstance(ctx.content, list) and any(block["type"] == "image" for block in ctx.content):
+                reply_text = "蓝灰色水彩"
+            elif prompt.startswith("Summarize the following story"):
+                reply_text = json.dumps({"synopsis": "雨夜古城停电。"})
+            else:
+                reply_text = prompt.rsplit("\n", 1)[-1]
+
         if prompt.startswith("MCP_WRITE_MEMORY:") and ctx.spec.mcp_url:
             spec_body = prompt.removeprefix("MCP_WRITE_MEMORY:")
             filename, _, content = spec_body.partition("|")
@@ -435,7 +445,11 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
     backend.app.router.lifespan_context = fixture_lifespan
     backend.app.include_router(control)
     backend.create_generation_worker = lambda: GenerationWorker(executor=execute, resume_executor=resume)
-    uvicorn.run(backend.app, host="127.0.0.1", port=port)
+    with (
+        patch.object(auxiliary_text, "enumerate_candidates", return_value=([], {})),
+        patch.object(auxiliary_text, "default_driver_registry", get_driver_registry),
+    ):
+        uvicorn.run(backend.app, host="127.0.0.1", port=port)
 
 
 if __name__ == "__main__":

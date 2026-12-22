@@ -236,7 +236,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await expect(stage.locator(".paper")).toContainText("星光。");
 });
 
-test("故事设定、辅助切分和风格提炼沿用已打开的项目会话", async ({ page, request }) => {
+test("故事设定和风格提炼独立生成，只有辅助切分向项目会话发送消息", async ({ page, request }) => {
   const name = "live-agent-authoring";
   const project = `/api/v1/projects/${name}`;
   await expect(await request.post("/api/v1/onboarding/seen", { data: {} })).toBeOK();
@@ -245,33 +245,39 @@ test("故事设定、辅助切分和风格提炼沿用已打开的项目会话",
     account_ref: "acct-story", account_label: "story@example.com", is_default: true,
   } })).toBeOK();
   await expect(await request.post("/api/v1/projects", { data: { name, title: name, content_mode: "narration", generation_mode: "storyboard" } })).toBeOK();
+  const sent: unknown[] = [];
+  page.on("request", req => {
+    if (req.url().endsWith(`${project}/assistant/sessions/send`)) sent.push(req.postDataJSON());
+  });
   await page.goto(`/app/studio/${name}/source`);
   const stage = page.getByTestId("studio-stage");
   await stage.getByRole("textbox", { name: "导入", exact: true }).fill("山雨欲来。\n\n古城灯灭。");
   await stage.getByRole("button", { name: "导入", exact: true }).click();
 
-  async function ask(label: string, expected: string) {
-    const sent = page.waitForResponse(res => res.url().endsWith(`${project}/assistant/sessions/send`));
-    await page.getByRole("button", { name: label, exact: true }).click();
-    const result = await sent;
-    expect(result.ok()).toBe(true);
-    const payload = result.request().postDataJSON() as { content: string; session_id?: string; images: unknown[] };
-    expect(payload.content).toContain(expected);
-    await expect(page.locator("[data-agent-composer]")).toBeFocused();
-    await page.getByRole("button", { name: "关闭 Agent 面板" }).click();
-    return { payload, session: (await result.json() as { session_id: string }).session_id };
-  }
+  const inspector = page.getByTestId("studio-inspector");
+  const synopsis = inspector.getByText("雨夜古城停电。");
+  await expect(synopsis).toBeVisible();
+  await inspector.getByRole("button", { name: "编辑", exact: true }).click();
+  await inspector.getByRole("textbox", { name: "故事梗概" }).fill("");
+  await inspector.getByRole("button", { name: "保存" }).click();
+  await inspector.getByRole("button", { name: "生成故事设定" }).click();
+  await expect(synopsis).toBeVisible();
+  await expect(page.getByTestId("studio-sidebar").getByText("还没有会话")).toBeVisible();
 
-  const { session } = await ask("生成故事设定", "故事梗概");
-  expect(session).toBeTruthy();
-  expect((await ask("辅助切分", "剩余整本原文")).payload.session_id).toBe(session);
+  await stage.getByRole("button", { name: "辅助切分" }).click();
+  await expect(page.getByTestId("studio-agent").getByText(/Agent reply: .*剩余整本原文/)).toBeVisible();
+  await expect(page.locator("[data-agent-composer]")).toBeFocused();
+  await page.getByRole("button", { name: "关闭 Agent 面板" }).click();
 
   await page.getByRole("button", { name: "项目设置" }).click();
   await page.getByRole("button", { name: "风格", exact: true }).click();
   await page.getByRole("button", { name: "自定义参考图" }).click();
   await page.locator('input[type="file"]').setInputFiles("public/android-chrome-192x192.png");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  const { payload } = await ask("让 Agent 提炼风格描述", "settings.style_description");
-  expect(payload.session_id).toBe(session);
-  expect(payload.images).toMatchObject([{ media_type: "image/jpeg" }]);
+  await expect(page.getByText("蓝灰色水彩", { exact: true })).toBeVisible();
+  const described = page.waitForResponse(res => res.url().endsWith(`${project}/style-image/describe`));
+  await page.getByRole("button", { name: "提炼风格描述", exact: true }).click();
+  expect(await (await described).json()).toMatchObject({ style_description: "蓝灰色水彩" });
+  await expect(page.locator("[data-agent-composer]")).not.toBeVisible();
+  expect(sent).toMatchObject([{ content: expect.stringContaining("剩余整本原文") }]);
 });

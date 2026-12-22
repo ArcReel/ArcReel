@@ -526,7 +526,7 @@ async def test_offline_novel_to_grouped_script_batches(tmp_path, monkeypatch):
         wrong = await patch({"op": "append", "items": [{"text": "错误模式"}]}, base_revision=0)
         assert not wrong["success"]
         assert not (root / "scripts" / script).exists()
-        first_batch = await patch(append, generation_id="draft")
+        first_batch = await patch(append)
         assert first_batch["before_revision"] == 0
         assert first_batch["affected_ids"] == ["E1S01", "E1S02"]
         for args in ({}, {"base_revision": 0}):
@@ -535,15 +535,17 @@ async def test_offline_novel_to_grouped_script_batches(tmp_path, monkeypatch):
         bad = await call("patch_episode_script", script=script, operations=[append], base_revision="a" * 64)
         assert "get_episode_script" in str(bad)
         assert "整数" in str(bad)
-        second_batch = await patch(append, generation_id="draft", base_revision=first_batch["revision"])
+        second_batch = await patch(append, base_revision=first_batch["revision"])
         assert second_batch["affected_ids"] == ["E1S03", "E1S04"]
         stale = await patch(append, base_revision=first_batch["revision"])
         assert stale["problems"][0]["code"] == "revision_conflict"
         assert "get_episode_script" in stale["problems"][0]["action"]
         saved = (await call("get_episode_script", script=script, history=True))["episode_script"]
-        assert [r["generation_id"] for r in saved["history"]] == ["draft", "draft"]
         assert pm.load_script("demo", script)["scenes"][0]["source_anchor"] == {"start": 0, "end": 7}
-        undone = await patch({"op": "undo_generation", "revision": 1}, base_revision=saved["revision"])
+        second = await patch({"op": "undo", "revision": 2}, base_revision=saved["revision"])
+        assert second["success"]
+        assert len(pm.load_script("demo", script)["scenes"]) == 2
+        undone = await patch({"op": "undo", "revision": 1}, base_revision=second["revision"])
         assert undone["success"]
         assert pm.load_script("demo", script)["scenes"] == []
         assert pm.load_project("demo")["episodes"][0]["item_id_high_water"] == 4

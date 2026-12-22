@@ -684,7 +684,7 @@ def test_later_operations_in_the_batch_address_the_issued_id(
 )
 @example(writes=["E1S01"], contested="E1S01", revert=False)
 @example(writes=[], contested="E1S03", revert=True)
-def test_undo_generation_keeps_interleaved_edits_and_rejects_partial_undo(writes, contested, revert):
+def test_undo_keeps_interleaved_edits_and_rejects_conflicts(writes, contested, revert):
     with TemporaryDirectory() as directory:
         pm, service, path = _make_editor(Path(directory))
         store = RevisionStore(path, "script", "1")
@@ -692,39 +692,39 @@ def test_undo_generation_keeps_interleaved_edits_and_rejects_partial_undo(writes
         def update(item, text):
             return {"op": "update", "id": item, "fields": {"novel_text": text}}
 
-        def edit(item, text, group=None):
-            result = service.execute("demo", _command(pm, [update(item, text)]), generation_id=group)
+        def edit(item, text):
+            result = service.execute("demo", _command(pm, [update(item, text)]))
             assert result.success
             return result.revision
 
         manual = "手改"
         pending = _command(pm, [update("E1S02", manual)])
-        first = edit("E1S01", "初稿", "run")
+        first = edit("E1S01", "初稿")
         assert service.execute("demo", pending).success
         for i, item in enumerate(writes):
             if item == "E1S02":
                 manual = f"手改 {i}"
                 edit(item, manual)
             else:
-                edit(item, f"续写 {i}", "run")
-        last = edit("E1S03", "结尾", "run")
+                edit(item, f"续写 {i}")
+        before = pm.load_script("demo", "episode_1.json")["segments"]
+        last = edit("E1S03", "结尾")
         store.pin(first, "render")
-        undone = service.execute("demo", _command(pm, [{"op": "undo_generation", "revision": last}]))
+        undone = service.execute("demo", _command(pm, [{"op": "undo", "revision": last}]))
         assert undone.success
         assert undone.revision > last
         saved = pm.load_script("demo", "episode_1.json")
-        assert [s["novel_text"] for s in saved["segments"]] == ["风吹过旷野。", manual, "风吹过旷野。"]
+        assert [s["novel_text"] for s in saved["segments"]] == [s["novel_text"] for s in before]
         assert store.read(first).task_ids == {"render"}
         store.release(first, "render")
 
-        edit("E1S01", "开始", "retry")
-        latest = edit("E1S03", "结束", "retry")
+        latest = edit(contested, "重试")
         stale = _command(pm, [update("E1S02", "不可落盘"), update(contested, "过期")])
         current = edit(contested, "已改")
         if revert:
             current = edit(contested, "开始" if contested == "E1S01" else "结束")
         before = pm.load_script("demo", "episode_1.json")
-        undo = _command(pm, [{"op": "undo_generation", "revision": latest}])
+        undo = _command(pm, [{"op": "undo", "revision": latest}])
         for command in (stale, undo):
             rejected = service.execute("demo", command)
             assert rejected.problems[0].code == "revision_conflict"
@@ -732,7 +732,7 @@ def test_undo_generation_keeps_interleaved_edits_and_rejects_partial_undo(writes
             assert pm.load_script("demo", "episode_1.json") == before
 
 
-@pytest.mark.parametrize("op", ["undo", "restore", "undo_generation"])
+@pytest.mark.parametrize("op", ["undo", "restore"])
 def test_revision_brings_back_deleted_shot_media(tmp_path: Path, op: str) -> None:
     pm, service, path = _make_editor(tmp_path, media=True)
     versions = VersionManager(path)
@@ -745,7 +745,7 @@ def test_revision_brings_back_deleted_shot_media(tmp_path: Path, op: str) -> Non
     with pm.locked_script("demo", "episode_1.json") as script:
         script["segments"][1]["end_frame_image"] = end_frame
     image = path / "storyboards/scene_E1S02.png"
-    removed = service.execute("demo", _command(pm, [{"op": "remove", "id": "E1S02"}]), generation_id="run")
+    removed = service.execute("demo", _command(pm, [{"op": "remove", "id": "E1S02"}]))
     assert removed.success
     assert not image.exists()
     assert get_unversioned_media_locator(path, end_frame) is None
@@ -844,3 +844,17 @@ def test_restored_revision_recovers_media_after_the_deleting_revision_expires(tm
     assert edit(restore) == 9
     assert image.read_bytes() == b"new"
     assert not project_trash.list_records(path)
+
+
+def test_legacy_revision_extras_do_not_change_undo_or_survive_next_write(editor):
+    pm, service, root = editor
+    edited = service.execute("demo", _command(pm, [{"op": "update", "id": "E1S01", "fields": {"note": "later"}}]))
+    assert edited.success
+    index = root / "revisions/script/1/index.json"
+    rows = json.loads(index.read_text())
+    rows[-1]["legacy_group"] = "draft"
+    index.write_text(json.dumps(rows))
+    undone = service.execute("demo", _command(pm, [{"op": "undo", "revision": edited.revision}]))
+    assert undone.success
+    assert pm.load_script("demo", "episode_1.json")["segments"][0].get("note") != "later"
+    assert "legacy_group" not in index.read_text()

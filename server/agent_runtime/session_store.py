@@ -57,6 +57,7 @@ def _dict_to_session(d: dict[str, Any]) -> SessionMeta:
         project_name=d["project_name"],
         user_id=d.get("user_id") or DEFAULT_USER_ID,
         title=d.get("title") or "",
+        episode_id=(d.get("handoff_metadata_json") or {}).get("episode_id"),
         status=d["status"],
         last_outcome=turn_outcome(d["status"]),
         superseded_by=d.get("superseded_by"),
@@ -103,6 +104,7 @@ class SessionMetaStore:
         *,
         user_id: str = DEFAULT_USER_ID,
         title: str = "",
+        episode_id: int | None = None,
         fork_parent_session_id: str | None = None,
         fork_anchor_uuid: str | None = None,
         source_kind: AgentSourceKind = "direct",
@@ -126,6 +128,7 @@ class SessionMetaStore:
                 project_name=project_name,
                 session_id=session_id,
                 title=title,
+                episode_id=episode_id,
                 user_id=user_id,
                 fork_parent_session_id=fork_parent_session_id,
                 fork_anchor_uuid=fork_anchor_uuid,
@@ -195,10 +198,10 @@ class SessionMetaStore:
             repo = SessionRepository(session)
             return await repo.update_status(session_id, status)
 
-    async def update_title(self, session_id: str, title: str) -> bool:
+    async def update_title(self, session_id: str, title: str, *, expected: str | None = None) -> bool:
         async with self._session_factory() as session:
             repo = SessionRepository(session)
-            return await repo.update_title(session_id, title)
+            return await repo.update_title(session_id, title, expected=expected)
 
     async def update_engine_binding(
         self,

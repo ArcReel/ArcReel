@@ -47,9 +47,6 @@ class PatchEpisodeScriptRequest(BaseModel):
     base_revision: int = Field(
         default=0, ge=0, strict=True, description=REVISION_HINT + "仅无正式稿的首次 append 可以省略或传 0。"
     )
-    generation_id: str | None = Field(
-        default=None, pattern=r"\S", description="同一集一次写稿的各批共用一个唯一标识，undo_generation 可整组撤销。"
-    )
     operations: list[AuthoringOperation] = Field(
         min_length=1, description="按顺序原子执行。新增镜头须符合项目模式，先登记资产和造型。"
     )
@@ -72,8 +69,6 @@ class PatchEpisodeScriptRequest(BaseModel):
     def command_is_valid(self):
         if self.base_revision == 0 and self.operations[0].op != "append":
             raise ValueError(REVISION_HINT)
-        if any(isinstance(op, HistoryOperation) for op in self.operations) and self.generation_id is not None:
-            raise ValueError("撤销或恢复时不要传 generation_id")
         if len(self.operations) > 1 and any(
             isinstance(op, (HistoryOperation, PatchReplaceOperation)) for op in self.operations
         ):
@@ -141,7 +136,6 @@ async def patch_episode_script(
             ScriptBatchEditor(services.projects).execute,
             scope.project_name,
             command,
-            generation_id=request.value.generation_id,
         )
     except FileNotFoundError:
         return ToolOutcome(problem=ToolProblem("script_not_found", f"剧本不存在: {request.value.script}"))

@@ -69,9 +69,10 @@ export type ScriptEditOperation =
   | { op: "move_after"; id: string; after_id: string | null }
   | { op: "remove"; id: string }
   | { op: "split"; id: string; parts: Record<string, unknown>[] }
-  | { op: "undo" | "restore" | "undo_generation"; revision: number };
+  | { op: "undo" | "restore"; revision: number };
 
 export interface ScriptRevision {
+  writing_base?: number | null;
   number: number;
   author: { kind: "creator" | "arcreel_agent" | "external_agent" };
   summary: string;
@@ -79,7 +80,6 @@ export interface ScriptRevision {
   anchors: (string | null)[];
   moved_ids: string[];
   created_at: string;
-  generation_id: string | null;
 }
 
 export interface ScriptEditCommand {

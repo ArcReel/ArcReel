@@ -167,6 +167,9 @@ export function createAssistantStreamController(deps: {
         store.getState().clearPendingApprovals();
       }
     },
+    session_title(payload) {
+      if (typeof payload.title === "string") store.getState().applySessionTitle(sessionId, payload.title);
+    },
     session_config(payload) {
       const epoch = typeof payload.config_epoch === "string" ? payload.config_epoch : null;
       const revision = typeof payload.config_revision === "number" ? payload.config_revision : 0;
@@ -181,7 +184,11 @@ export function createAssistantStreamController(deps: {
       const existing = store.getState().sessions.find((s) => s.id === sessionId);
       if (existing) {
         store.getState().updateSessionMeta(
-          mergeSessionMetaWithConfig(existing, next, nextContextUsage, hasContextUsageField),
+          {
+            ...mergeSessionMetaWithConfig(existing, next, nextContextUsage, hasContextUsageField),
+            ...(typeof payload.title === "string" && { title: payload.title }),
+            ...(typeof payload.episode_id === "number" && { episode_id: payload.episode_id }),
+          },
         );
       }
     },

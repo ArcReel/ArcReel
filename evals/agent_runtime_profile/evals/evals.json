@@ -191,7 +191,7 @@
         },
         {
           "name": "append_script",
-          "text": "用 mcp__arcreel__get_episode_source 读取本集，按动作节拍分批调用 mcp__arcreel__patch_episode_script，在 operations 中 append，沿用同一 generation_id 和最新 base_revision",
+          "text": "用 mcp__arcreel__get_episode_source 读取本集，按动作节拍分批调用 mcp__arcreel__patch_episode_script，在 operations 中 append，使用最新 base_revision",
           "type": "behavior"
         },
         {

@@ -56,7 +56,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [remove, setRemove] = useState<{ base: number; id: string }>();
-  const author = useAuthoringRequest();
+  const author = useAuthoringRequest({ mode: "episode", episodeId: episode });
   const at = (i: number) => (items[i] ? identity(items[i], kind) : null);
   const discard = () => {
     setDraft(undefined);

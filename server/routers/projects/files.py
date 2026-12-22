@@ -83,8 +83,10 @@ from server.http.i18n import Translator
 from server.routers.episodes._episode_source_errors import episode_source_http_error
 from server.routers.projects._file_responses import cached_file_response, guess_media_type
 from server.routers.projects._source_uploads import source_loader_http_error
+from server.services.auxiliary_text import schedule_auxiliary
 from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
 from server.services.project.source_import import SourceUploadRole, import_source
+from server.services.project.story_overview import generate_overview
 from server.services.project.style_reference import PUBLIC_ROOT_MEDIA_STEM, save_style_reference
 
 router = APIRouter()
@@ -814,6 +816,7 @@ async def _handle_source_upload(
     try:
         with project_change_source("webui"):
             result = await run_sync_transaction(_sync)
+        schedule_auxiliary(generate_overview(manager, project_name, background=True))
         return {"success": True, **result}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc

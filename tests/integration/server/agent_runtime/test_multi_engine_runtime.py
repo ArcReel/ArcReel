@@ -696,3 +696,60 @@ async def test_queued_run_blocks_reconfiguration_between_results(queued_run) -> 
     sid, _second, _handle, _factory, service = queued_run
     with pytest.raises(SessionBusyError):
         await service.update_session_config("demo", sid, reasoning_effort_provided=True, reasoning_effort="high")
+
+
+@pytest.mark.parametrize(("rename", "detach"), [(False, False), (True, False), (False, True)])
+async def test_first_turn_title_and_episode_survive_reload(tmp_path, monkeypatch, rename, detach):
+    from server.services.auxiliary_text import AuxiliaryTextService
+
+    waiting = asyncio.Event()
+    release = asyncio.Event()
+    tasks = []
+
+    async def title(*args, **kwargs):
+        tasks.append(asyncio.current_task())
+        waiting.set()
+        await release.wait()
+        return "“雨夜追逐。”"
+
+    monkeypatch.setattr(AuxiliaryTextService, "generate", title)
+    updates = []
+    engine, factory, service, _, _ = await _make_env(tmp_path, FakeEngineDriver())
+    try:
+        async with factory() as db:
+            agent = await AgentRepository(db).create(display_name="Primary", engine_kind="claude_code")
+            await db.commit()
+        service.session_manager.set_activity_listener(lambda project, payload: updates.append(payload))
+        async with asyncio.timeout(5):
+            result = await service.send_or_create(
+                "demo", "写一段雨夜追逐戏", episode_id=2, agent_id_provided=True, agent_id=agent.id
+            )
+            sid = result["session_id"]
+            await waiting.wait()
+            store = SessionMetaStore(session_factory=factory)
+            meta = await store.get(sid)
+            assert meta.episode_id == 2
+            assert meta.title == "写一段雨夜追逐戏"
+            if rename:
+                await store.update_title(sid, "我的标题")
+            await _wait_idle(service, sid)
+            async with service.session_manager.stream_messages(sid) as stream:
+                if detach:
+                    await service.session_manager.close_session(sid)
+                release.set()
+                await asyncio.gather(*tasks)
+                if not rename:
+                    async for item in stream:
+                        if isinstance(item, LiveMessage) and item.message.get("type") == "session_title":
+                            assert item.message["title"] == "雨夜追逐"
+                            break
+                    else:
+                        pytest.fail("Missing title event")
+            assert (await store.get(sid)).title == ("我的标题" if rename else "雨夜追逐")
+            assert (await store.list("demo"))[0].episode_id == 2
+            assert [event["title"] for event in updates if "title" in event] == ([] if rename else ["雨夜追逐"])
+            await _wait_idle(service, sid)
+    finally:
+        release.set()
+        await service.shutdown()
+        await engine.dispose()

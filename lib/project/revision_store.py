@@ -36,9 +36,9 @@ class RevisionSummary(BaseModel, frozen=True):
     changed_ids: tuple[str | int, ...]
     anchors: tuple[str | None, ...] = ()
     moved_ids: tuple[str, ...] = ()
-    generation_id: str | None = None
     restored_from: int | None = Field(default=None, ge=1, strict=True)
     was_restored: bool = False
+    writing_base: int | None = None
     migrated: bool = False
     created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
 
@@ -52,8 +52,6 @@ class RevisionInfo(RevisionSummary, frozen=True):
         validation_alias=AliasChoices("guarded_enqueues", "failed_enqueues"),
         exclude_if=lambda value: not value,
     )
-    generation_start: int | None = None
-    writing_base: int | None = None
 
 
 class Revision(RevisionInfo, frozen=True):
@@ -125,14 +123,7 @@ class RevisionStore:
     @staticmethod
     def _expired(entries: Sequence[RevisionInfo], *, reserve: int = 0) -> list[RevisionInfo]:
         cutoff = max(0, len(entries) + reserve - RECENT_LIMIT)
-        # 窗口内的增量写稿还需要组首的前一版和其后的冲突证据。最后一批离开窗口时一起释放。
-        keep_from = min((e.writing_base for e in entries[cutoff:] if e.writing_base is not None), default=None)
-        return [
-            item
-            for item in entries[:cutoff]
-            if not (item.was_restored or item.migrated or item.task_ids)
-            and (keep_from is None or item.number < keep_from)
-        ]
+        return [item for item in entries[:cutoff] if not (item.was_restored or item.migrated or item.task_ids)]
 
     def _publish(self, entries: list[RevisionInfo]) -> None:
         expired = self._expired(entries)
@@ -168,7 +159,6 @@ class RevisionStore:
         changed_ids: Sequence[str | int],
         anchors: Sequence[str | None] = (),
         moved_ids: Sequence[str] = (),
-        generation_id: str | None = None,
         writing_base: int | None = None,
         restored_from: int | None = None,
         clip_count: int | None = None,
@@ -179,20 +169,14 @@ class RevisionStore:
                 index = self._find(entries, restored_from)
                 entries[index] = entries[index].model_copy(update={"was_restored": True})
             number = entries[-1].number + 1 if entries else 1
-            start = None
-            if generation_id:
-                prior = next((e for e in reversed(entries) if e.generation_id == generation_id), None)
-                start = (prior.generation_start or prior.number) if prior else number
             info = RevisionInfo(
                 number=number,
-                generation_start=start,
                 writing_base=writing_base,
                 author=author,
                 summary=summary,
                 changed_ids=tuple(changed_ids),
                 anchors=tuple(anchors),
                 moved_ids=tuple(moved_ids),
-                generation_id=generation_id,
                 restored_from=restored_from,
                 clip_count=clip_count,
                 created_at=created_at or datetime.now(UTC).isoformat(),

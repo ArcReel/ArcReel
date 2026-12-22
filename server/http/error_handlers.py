@@ -96,7 +96,7 @@ def register_error_handlers(
         _t = get_translator(request)
         names = await request_display_names(request)
         content: dict[str, object] = {"detail": render_generation_input_error(exc.key, exc.params, _t, names)}
-        if isinstance(exc, AssetResourceBusy):
+        if isinstance(exc, AssetResourceBusy) or exc.key.startswith("auxiliary_"):
             content["code"] = exc.key
         if exc.diagnostic is not None:
             content["diagnostic"] = exc.diagnostic

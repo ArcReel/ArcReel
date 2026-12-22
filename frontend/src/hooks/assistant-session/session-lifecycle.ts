@@ -115,13 +115,15 @@ export function createAssistantSessionLifecycle(deps: {
   // 初次加载、重试和后台刷新共用读取顺序。保留请求期间的活动，同时接入列表里新发现的会话。
   const beginListRead = () => {
     const request = ++listRequest;
-    const before = store.getState().sessionActivities;
+    const { sessionActivities: before, sessionTitles: titles } = store.getState();
     return (sessions: SessionMeta[]) => {
       const state = store.getState();
       if (request < appliedListRequest) return state.sessions;
       appliedListRequest = request;
-      if (state.sessionActivities === before) return sessions;
+      if (state.sessionActivities === before && state.sessionTitles === titles) return sessions;
       return sessions.map((session) => {
+        const title = state.sessionTitles[session.id];
+        if (title && title !== titles[session.id]) session = { ...session, ...title };
         const activity = state.sessionActivities[session.id];
         return activity && activity !== before[session.id]
           ? { ...session, status: activity.status, attention: activity.attention, activity: activity.activity,
@@ -271,7 +273,7 @@ export function createAssistantSessionLifecycle(deps: {
     projectAbortOwner = projectName;
     loadedSessionId = null;
     deletedSessionIds.clear();
-    store.setState({ sessionActivities: {} });
+    store.setState({ sessionActivities: {}, sessionTitles: {} });
 
     let request = 0;
     const refreshSkills = () => {
