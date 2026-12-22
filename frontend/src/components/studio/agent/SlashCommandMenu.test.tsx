@@ -23,6 +23,11 @@ const SKILLS: SkillInfo[] = [
   skill("generate-storyboard", "LLM storyboard trigger", "images"),
 ];
 
+const COMPACT_SKILLS: SkillInfo[] = [
+  { ...skill("compact", "", ""), scope: "engine", kind: "command" },
+  { ...skill("compact", "", ""), title: "精简脚本", trigger: "/skill:compact" },
+];
+
 function renderComposer(onSend = vi.fn().mockResolvedValue(true)) {
   const go = vi.fn();
   const studio = { go, location: { project: "demo" } } as unknown as StudioContextValue;
@@ -82,10 +87,7 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
   });
 
   it("keeps compact skills distinct from native compaction in drafts and sessions", async () => {
-    useAssistantStore.getState().setSkills([
-      { ...skill("compact", "", ""), scope: "engine", kind: "command" },
-      { ...skill("compact", "", ""), title: "精简脚本", trigger: "/skill:compact" },
-    ]);
+    useAssistantStore.getState().setSkills(COMPACT_SKILLS);
     const { onSend } = renderComposer();
     const input = screen.getByPlaceholderText("输入消息");
     fireEvent.change(input, { target: { value: "/skill:comp" } });
@@ -103,6 +105,42 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSend).toHaveBeenCalledExactlyOnceWith("/skill:compact script", undefined);
+  });
+
+  it.each(["/comp", "/compact"])("prefers the session command for %s and labels only the skill", async value => {
+    useAssistantStore.setState({ currentSessionId: "session", skills: COMPACT_SKILLS });
+    renderComposer();
+    const input = screen.getByPlaceholderText("输入消息");
+    fireEvent.change(input, { target: { value } });
+    const [command, project] = await screen.findAllByRole("option");
+    expect(command).toHaveTextContent("/compact");
+    expect(project).toHaveTextContent("/skill:compact");
+    expect(project).toHaveTextContent("项目");
+    expect(screen.queryByText("本机")).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("/compact ");
+  });
+
+  it("completes the qualified skill trigger in an active session", async () => {
+    useAssistantStore.setState({ currentSessionId: "session", skills: COMPACT_SKILLS });
+    renderComposer();
+    const input = screen.getByPlaceholderText("输入消息");
+    fireEvent.change(input, { target: { value: "/skill:comp" } });
+    expect((await screen.findAllByRole("option"))[0]).toHaveTextContent("/skill:compact");
+    expect(screen.queryByText("/compact")).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("/skill:compact ");
+  });
+
+  it("matches only machine skills by engine scope in an active session", async () => {
+    useAssistantStore.setState({ currentSessionId: "session", skills: [
+      ...COMPACT_SKILLS,
+      { ...skill("local", "", ""), scope: "engine" },
+    ] });
+    renderComposer();
+    fireEvent.change(screen.getByPlaceholderText("输入消息"), { target: { value: "/engine" } });
+    expect(await screen.findByText("/local")).toBeInTheDocument();
+    expect(screen.queryByText("/compact")).not.toBeInTheDocument();
   });
 
   it("shows the selected skill icon but keeps the command icon for session commands", async () => {
