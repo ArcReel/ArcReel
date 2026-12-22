@@ -285,6 +285,7 @@ describe("MarketSection", () => {
     expect(screen.queryByText("Alpha Video")).not.toBeInTheDocument();
     await userEvent.click(screen.getByText("Dialogue"));
     const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("combobox")).toAppearBefore(dialog.getByText(description));
     expect(dialog.getByText(description).closest('[data-slot="dialog-body"]')).toBeInTheDocument();
     expect(await dialog.findByText("Use short sentences.")).toBeVisible();
     expect(dialog.getByRole("button", { name: "scripts/check.py" })).toBeVisible();
