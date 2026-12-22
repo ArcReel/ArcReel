@@ -1,22 +1,136 @@
 """正式脚本的增量编辑操作。"""
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from lib.script.script_models import CharacterLine, PromptText, ShotModel, SourceAnchor, Utterance
 
-class PatchUpdateOperation(BaseModel):
+Duration = Annotated[int, Field(strict=True, gt=0)]
+MENTIONS = "用 @[资产名] 或 @[角色名/造型名] 提及已登记资产。"
+
+
+class ShotInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    duration_seconds: Duration | None = Field(default=None, description="按动作和发声时长估算的正整数秒，可暂缺")
+    source_anchor: SourceAnchor | None = Field(
+        default=None, description="本集原文的 Unicode 码点区间 [start,end)，可覆盖改写或浓缩的情节"
+    )
+    video_model: ShotModel | None = Field(default=None, description="供应商/模型，null 继承项目设置")
+    video_resolution: str | None = None
+    note: str | None = None
+
+
+class StoryboardInput(ShotInput):
+    scenes: list[str] = Field(default_factory=list, description="出场场景登记名")
+    props: list[str] = Field(default_factory=list, description="出场道具登记名")
+    image_prompt: PromptText | None = Field(
+        default=None, description="首帧画面。" + MENTIONS + "同时在对应的出场列表中列出名称。"
+    )
+    video_prompt: PromptText | None = Field(default=None, description="动作与运镜。" + MENTIONS)
+    image_model: ShotModel | None = None
+    image_resolution: str | None = None
+    extra_reference_materials: list[str] | None = None
+
+
+class NarrationSegmentInput(StoryboardInput):
+    """旁白分镜。镜号由系统分配。"""
+
+    segment_id: str | None = Field(default=None, description="可选批内临时编号")
+    novel_text: str = Field(description="用于旁白配音的小说原文")
+    characters_in_segment: list[str] = Field(description="出场角色登记名或角色名/造型名")
+    utterances: list[CharacterLine] = Field(
+        default_factory=list, description="按发声顺序排列的角色台词，旁白写在 novel_text"
+    )
+
+
+class DramaSceneInput(StoryboardInput):
+    """剧情分镜。镜号由系统分配。"""
+
+    scene_id: str | None = Field(default=None, description="可选批内临时编号")
+    characters_in_scene: list[str] = Field(description="出场角色登记名或角色名/造型名")
+    utterances: list[Utterance] = Field(default_factory=list, description="按实际发声顺序排列的对白和旁白，无发声填 []")
+    source_text: str = Field(default="", description="原文摘录或浓缩情节，只用于追溯，可配合 source_anchor 定位")
+    scene_description: str = Field(default="", description="视觉改编描述")
+
+
+class AdShotInput(StoryboardInput):
+    """广告分镜。"""
+
+    shot_id: str | None = None
+    section: str = Field(description="广告段落名，如 hook 或 demo")
+    voiceover_text: str = Field(description="完整口播文案，无口播填空字符串")
+    source_text: str = Field(default="", description="简报摘录")
+    characters_in_shot: list[str] = Field(default_factory=list)
+    products_in_shot: list[str] = Field(default_factory=list)
+    utterances: list[CharacterLine] = Field(default_factory=list, description="按发声顺序排列的角色台词")
+
+
+class ReferenceVideoUnitInput(ShotInput):
+    """参考生视频单元。参考图与发声从正文解析。"""
+
+    unit_id: str | None = Field(default=None, description="可选批内临时编号")
+    text: PromptText = Field(description="完整画面、动作和对白正文。" + MENTIONS)
+    source_text: str = Field(default="", description="原文摘录或浓缩情节，只用于追溯")
+
+
+AuthoringShot = NarrationSegmentInput | DramaSceneInput | AdShotInput | ReferenceVideoUnitInput
+
+
+class ShotFields(TypedDict, total=False):
+    """只提供要修改的字段，按目标镜头的模式校验。"""
+
+    duration_seconds: Duration | None
+    source_anchor: SourceAnchor | None
+    source_text: str
+    novel_text: str
+    scene_description: str
+    text: str
+    utterances: list[Utterance]
+    characters_in_scene: list[str]
+    characters_in_segment: list[str]
+    characters_in_shot: list[str]
+    scenes: list[str]
+    props: list[str]
+    products_in_shot: list[str]
+    section: str
+    voiceover_text: str
+    image_prompt: PromptText | None
+    video_prompt: PromptText | None
+    image_model: ShotModel | None
+    video_model: ShotModel | None
+    image_resolution: str | None
+    video_resolution: str | None
+    extra_reference_materials: list[str] | None
+    note: str | None
+
+
+class PatchAppendOperation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    op: Literal["append"]
+    items: list[AuthoringShot] = Field(min_length=1, description="同一模式下按播放顺序追加的完整分镜。无稿时自动建稿。")
+
+
+class PatchReplaceOperation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    op: Literal["replace"]
+    items: list[AuthoringShot] = Field(description="覆盖整集分镜，空数组清空。须单独提交，所有镜头分配新号。")
+
+
+class PatchUpdateOperation[Fields = dict[str, Any]](BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     op: Literal["update"]
     id: str = Field(min_length=1, description="要修改的条目 id（segment_id / scene_id / shot_id / unit_id）")
-    fields: dict[str, Any] = Field(
+    fields: Fields = Field(
         min_length=1,
         description="字段名到新值的映射。image_model、video_model 填供应商/模型，null 恢复继承。参考生视频仅支持 video_model",
     )
 
 
-class PatchInsertOperation(BaseModel):
+class PatchInsertOperation[Shot = dict[str, Any]](BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     op: Literal["insert", "insert_after"]
@@ -25,7 +139,7 @@ class PatchInsertOperation(BaseModel):
         min_length=1,
         description="新条目插在这个 id 之后；省略或为 null 时插到最前（空脚本的第一条即如此）",
     )
-    item: dict[str, Any] = Field(
+    item: Shot = Field(
         description="新条目的完整内容；id 由系统分配，取本集用过的最大序号之后的号，已删除条目的编号不会再发出"
     )
 
@@ -49,12 +163,12 @@ class PatchMoveOperation(BaseModel):
     )
 
 
-class PatchSplitOperation(BaseModel):
+class PatchSplitOperation[Shot = dict[str, Any]](BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     op: Literal["split"]
     id: str = Field(min_length=1, description="要拆分的条目 id；第一段沿用该 id，其余段按新增条目的规则分配新 id")
-    parts: list[dict[str, Any]] = Field(min_length=2, description="拆分后的各段完整内容，按顺序排列，至少两段")
+    parts: list[Shot] = Field(min_length=2, description="拆分后的各段完整内容，按顺序排列，至少两段")
 
 
 class HistoryOperation(BaseModel):

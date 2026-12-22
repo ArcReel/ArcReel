@@ -25,11 +25,12 @@ from lib.project.project_manager import EpisodeScriptReboundError, get_project_m
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.routers.episodes._episode_source_errors import episode_source_http_error
-from server.routers.projects._source_uploads import extract_uploaded_source_text, initial_overview
+from server.routers.projects._source_uploads import extract_uploaded_source_text
 from server.routers.projects.schemas import (
     UpdateEpisodeRequest,
     UpdateOverviewRequest,
 )
+from server.services.project.source_import import generate_initial_overview
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -105,13 +106,11 @@ async def get_episode_source(name: str, episode: int, _t: Translator):
 
 
 @router.put("/projects/{name}/episodes/{episode}/source", dependencies=[Depends(require_project_migration_ok)])
-async def update_episode_source(name: str, episode: int, req: SourceEdit, _t: Translator, names: DisplayNamesCatalog):
+async def update_episode_source(name: str, episode: int, req: SourceEdit, _t: Translator):
     try:
         with project_change_source("webui"):
             manager = get_project_manager()
-            result = await run_sync_transaction(set_episode_source_text, manager, name, episode, req, importing=True)
-            extra = await initial_overview(manager, name, _t, names) if result.first_import else {}
-            return {**result.model_dump(), **extra}
+            return await run_sync_transaction(set_episode_source_text, manager, name, episode, req)
     except EpisodeSourceError as exc:
         raise episode_source_http_error(exc, _t, episode=episode) from exc
     except FileNotFoundError as exc:
@@ -157,7 +156,8 @@ async def generate_overview(name: str, _t: Translator, names: DisplayNamesCatalo
     manager = get_project_manager()
     if not await asyncio.to_thread(manager.project_exists, name):
         raise NotFoundError("project_not_found", name=name)
-    return await initial_overview(manager, name, _t, names, include_updated_at=True)
+    with project_change_source("webui"):
+        return await generate_initial_overview(manager, name, _t, names)
 
 
 @router.patch("/projects/{name}/overview", dependencies=[Depends(require_project_migration_ok)])

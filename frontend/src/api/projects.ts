@@ -572,7 +572,6 @@ export const projectsApi = {
     filename?: string;
     episode?: number;
     normalized?: boolean;
-    overview_error?: string;
     original_kept?: boolean;
     original_filename?: string;
     used_encoding?: string | null;
@@ -626,8 +625,7 @@ export const projectsApi = {
       url: string;
       filename?: string;
       normalized?: boolean;
-      overview_error?: string;
-    original_kept?: boolean;
+      original_kept?: boolean;
       original_filename?: string;
       used_encoding?: string | null;
       chapter_count?: number;

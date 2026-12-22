@@ -612,6 +612,29 @@ async def test_remote_mcp_redacts_unexpected_tool_exception(remote_server, monke
     assert "token=••••" in formatted_logs
 
 
+async def test_remote_script_hash_error_points_to_integer_revision(remote_server):
+    app = _mounted(remote_server)
+    async with (
+        remote_server.session_manager.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), headers={"Authorization": "Bearer arc-valid"}
+        ) as http,
+        Client(streamable_http_client("http://127.0.0.1/mcp", http_client=http)) as remote,
+    ):
+        result = await remote.call_tool(
+            "patch_episode_script",
+            {
+                "project": "demo",
+                "script": "episode_1.json",
+                "base_revision": "f" * 64,
+                "operations": [{"op": "append", "items": [{"characters_in_scene": []}]}],
+            },
+        )
+    assert result.is_error
+    assert "get_episode_script" in str(result.content)
+    assert "整数 revision" in str(result.content)
+
+
 def test_batch_risk_includes_deletions_regardless_of_position() -> None:
 
     timeline = {"timeline": "tl-1", "summary": "调整片段", "base_revision": 1}

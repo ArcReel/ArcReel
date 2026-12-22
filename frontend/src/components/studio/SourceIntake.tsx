@@ -1,6 +1,6 @@
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, ChevronRight, Clapperboard, Maximize2, Minimize2, Sparkles, Upload } from "lucide-react";
+import { ArrowRight, ChevronRight, Clapperboard, Maximize2, Minimize2, Upload } from "lucide-react";
 import { cn } from "cn";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -58,7 +58,7 @@ function Welcome({ children, story }: { children: ReactNode; story: ReactNode })
 
 export function SourceIntake({ adding, welcome, draft, setDraft, kind, setKind, dragging, receive }: {
   adding: boolean;
-  welcome: { story: ReactNode; storyPrice: string | null; onImport: () => void } | null;
+  welcome: { story: ReactNode; onImport: () => void } | null;
   draft: string;
   setDraft: (text: string) => void;
   kind: SourceKind;
@@ -130,9 +130,6 @@ export function SourceIntake({ adding, welcome, draft, setDraft, kind, setKind, 
   if (welcome) return <Welcome story={welcome.story}>
     {controls}
     <footer className="flex flex-wrap items-center justify-between gap-3 pt-1">
-      {welcome.storyPrice !== null && <p className="flex flex-1 items-center gap-2 text-xs leading-relaxed text-muted-foreground">
-        <Sparkles aria-hidden className="size-4 shrink-0 text-primary" />{t("source_story")}{welcome.storyPrice}
-      </p>}
       <Button size="lg" className="ml-auto px-6" disabled={!draft.trim()} onClick={welcome.onImport}>{t("source_import")}</Button>
     </footer>
   </Welcome>;

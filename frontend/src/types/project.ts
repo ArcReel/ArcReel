@@ -176,7 +176,6 @@ export interface ProjectData {
   episode_target_duration?: number | null;
   target_duration?: number;
   schema_version?: number;
-  story_initialized?: boolean;
   split_position?: { source_file: string; offset: number };
   whole_source_files?: { source_file: string; source_kind?: "novel" | "screenplay" }[];
   episodes: EpisodeMeta[];

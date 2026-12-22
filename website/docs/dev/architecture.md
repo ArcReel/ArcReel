@@ -75,6 +75,10 @@ flowchart TB
 
 内嵌与外部 MCP 宿主通过 `get_project_content` 读取项目账本，通过 `get_episode_script` 读取正式脚本与修订号。`patch_episode_script` 按该修订号原子提交操作。分集规划和剪辑新建分别检查自己的输入。
 
+`upload_source` 只登记原文。`read_source_window` 按文件内绝对 Unicode 码点偏移读取当前待切文件，翻页传回 `revision` 和 `next_cursor` 作为 `offset`。`cut_episodes` 使用同一 `revision` 和递增的 `cuts[].end`，从第一段未切原文起连续切出各集。终点为文件内绝对偏移，不含该字符。整批在项目锁内提交。
+
+`patch_episode_script` 的 `append` 按数组顺序追加镜头。仅无稿首批允许省略 `base_revision` 或传 0。后续传 `get_episode_script` 返回的整数 `revision`。各批共用 `generation_id` 后，可传任一批的修订号执行 `undo_generation`。先登记引用的资产和造型，缺失时整批拒绝。整集覆盖用单独的 `replace` 操作，按删除覆盖风险授权。
+
 本集原文由 `GET /episodes/{episode}/source` 或 `get_episode_source` 返回。`PUT` 同一路径或调用 `edit_source_text` 时，整段 `text`、局部 `replacements` 与类型 `source_kind` 都要携带实际读取的 `revision`。服务端在项目锁内核对，过期时 Web 返回 409。原文只存当前稿，和正式脚本各用自己的修订标识。`GET /whole-source` 没有整本原文时返回 `null`。还有余段时返回 `exhausted: false`、下一份余段和切分基线。全部切完后只返回 `exhausted: true` 和只读全文 `text`，多个文件按导入顺序用空行分隔。手动 `POST /whole-source/cut` 在 `revision` 对应的余段上按 Unicode 码点指定不含终点的 `end`。模型续切也在同一锁内核对进度并追加新集。
 
 单集脚本的修订号是递增的正整数。项目接口以 `/api/v1/projects/{name}` 为前缀。`GET /scripts/{file}` 返回正文和 `revision`。`POST /script-edits` 将实际读到的编号作为 `expected_revision`，单镜接口和 MCP 使用 `base_revision`。写锁内核对镜号和插入位置，省略 `after_id` 或传 `null` 都插在开头。不同镜头的修改可以并发提交。修改后又改回原文也算改动。冲突时 HTTP 返回 409，整批不写入，响应中的 `revision` 和 `changes` 用于核对变更。

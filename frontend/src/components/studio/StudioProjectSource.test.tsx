@@ -66,7 +66,7 @@ it("生成成功后刷新项目", async () => {
   await waitFor(() => expect(refresh).toHaveBeenCalledWith("demo", undefined));
 });
 
-it("首次导入前只提示自动分析并提供手动入口", async () => {
+it("导入前可手动填写故事设定", async () => {
   renderStory(false);
   expect(await screen.findByRole("button", { name: "手动填写" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "AI 生成故事设定" })).not.toBeInTheDocument();

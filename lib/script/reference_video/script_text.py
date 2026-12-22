@@ -1,26 +1,6 @@
-"""脚本编辑与归档修复所需的原文摘录和说话人识别。"""
-
-import re
-import unicodedata
+"""归档修复所需的说话人识别。"""
 
 from lib.script.reference_video.text_parser import line_speech_marks
-
-
-def _normalize_for_anchor(text: str) -> str:
-    """Unicode NFC 归一后把连续空白折叠为单个空格，只消除编码与空白差异，不删除空白本身。
-
-    模型复制原文时换行与
-    缩进的还原不可靠，但删字改字必须被抓住。NFC 与 ``lib.episode.source_text.normalize_source_text``
-    定义的源文坐标系一致——带组合附加符的语种（如 vi）源文可能以 NFD 落盘、模型回写 NFC，
-    纯编码形式差异不该被判成改写。
-    """
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text)).strip()
-
-
-def is_verbatim_source_anchor(source_text: str, novel_text: str) -> bool:
-    """``source_text`` 在空白归一后是否为源文的逐字子串（空锚不算命中）。"""
-    anchor = _normalize_for_anchor(source_text)
-    return bool(anchor) and anchor in _normalize_for_anchor(novel_text)
 
 
 def dialogue_speakers(text: str) -> list[str]:

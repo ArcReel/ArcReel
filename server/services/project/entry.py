@@ -16,7 +16,10 @@ from lib.episode.episode_source_commands import (
     EpisodeSource,
     EpisodeSourceError,
     SourceEdit,
+    SourceWindow,
+    cut_episodes,
     read_episode_source,
+    read_source_window,
     set_episode_source_text,
 )
 from lib.episode.source_kinds import SourceKind
@@ -34,7 +37,6 @@ from lib.speech.narration_config import POST_PRODUCTION, NarrationConfigError, N
 from server.services.project.narration_settings import NarrationSettingsInput, new_project_narration_fields
 from server.services.project.source_import import (
     SourceUploadRole,
-    generate_initial_overview,
     import_source,
     validate_source_filename,
 )
@@ -122,6 +124,29 @@ class UploadSourceRequest(BaseModel):
         ),
     )
     source_kind: SourceKind | None = None
+
+
+class ReadSourceWindowRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    offset: int | None = Field(
+        default=None, ge=0, strict=True, description="当前文件的绝对字符偏移。省略从未切分处开始，翻页传 next_cursor"
+    )
+    limit: int = Field(default=5000, ge=1, le=50000, strict=True, description="本次最多读取的 Unicode 码点数")
+    revision: str | None = Field(default=None, min_length=1, description="翻页时传上次读到的 revision，防止串页")
+
+
+class EpisodeCut(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    end: int = Field(gt=0, strict=True, description="当前文件内不含终点的绝对 Unicode 码点偏移，须严格递增")
+    title: str = Field(default="", max_length=200)
+
+
+class CutEpisodesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    revision: str = Field(min_length=1, description="read_source_window 返回的当前余段 revision")
+    cuts: list[EpisodeCut] = Field(
+        min_length=1, description="从 remaining_ranges[0].start 起连续切分，每集从上一集 end 开始"
+    )
 
 
 class GetEpisodeSourceRequest(BaseModel):
@@ -258,13 +283,9 @@ async def upload_source(
             )
 
     try:
-        result, first = await run_sync_transaction(_import)
+        result = await run_sync_transaction(_import)
         if value.role == "episode":
             result["episode_id"] = result.pop("episode")
-        if first:
-            overview = await generate_initial_overview(services.projects, scope.project_name, _zh)
-            if "overview_error" in overview:
-                result["overview_error"] = overview["overview_error"]
         return ToolOutcome(value=result)
     except EpisodeSourceError as exc:
         return ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
@@ -280,6 +301,38 @@ async def upload_source(
         return ToolOutcome(problem=ToolProblem("source_conflict", str(exc)))
     except Exception as exc:
         return ToolOutcome(problem=unexpected_problem("upload_source", exc))
+
+
+async def read_whole_source_window(
+    request: ToolRequest[ReadSourceWindowRequest], scope: ProjectScope, caller: CallerContext, services: Services
+) -> ToolOutcome[SourceWindow]:
+    value = request.value
+    try:
+        return ToolOutcome(
+            value=await asyncio.to_thread(
+                read_source_window, services.projects, scope.project_name, value.offset, value.limit, value.revision
+            )
+        )
+    except EpisodeSourceError as exc:
+        return ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
+
+
+async def cut_source_episodes(
+    request: ToolRequest[CutEpisodesRequest], scope: ProjectScope, caller: CallerContext, services: Services
+) -> ToolOutcome[dict[str, Any]]:
+    value = request.value
+    try:
+        ids, cursor, exhausted, _ = await run_sync_transaction(
+            cut_episodes,
+            services.projects,
+            scope.project_name,
+            value.revision,
+            [(cut.end, {"title": cut.title.strip()}) for cut in value.cuts],
+            absolute=True,
+        )
+        return ToolOutcome(value={"episode_ids": ids, "cursor": cursor, "source_exhausted": exhausted})
+    except EpisodeSourceError as exc:
+        return ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
 
 
 async def get_episode_source(

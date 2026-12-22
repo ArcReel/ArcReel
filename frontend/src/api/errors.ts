@@ -336,11 +336,13 @@ function formatScriptEditResult(result: ScriptEditResult): string {
       problems,
     });
   }
+  if (first.code === "references_invalid") {
+    return i18n.t("dashboard:script_edit_references_invalid", { names: first.reason });
+  }
   const key = {
     revision_conflict: "script_edit_revision_conflict",
     operation_invalid: "script_edit_operation_invalid",
     schema_invalid: "script_edit_schema_invalid",
-    references_invalid: "script_edit_references_invalid",
     manifest_invalid: "script_edit_manifest_invalid",
     commit_failed: "script_edit_commit_failed",
   }[first.code] ?? "script_edit_rejected";

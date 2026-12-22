@@ -4,27 +4,14 @@ import { episodesApi } from "@/api/episodes";
 import { ApiRequestError } from "@/api/errors";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
-import type { ProjectData } from "@/types";
 import type { EpisodeSource, SourceKind } from "@/types/projects/episodes-view";
 import { errMsg } from "@/utils/async";
-import { useStudio, useStudioProject } from "../studio-context";
+import { useStudio } from "../studio-context";
 import { useScript } from "./useScriptManuscript";
 
 interface Replacement {
   old_text: string;
   new_text: string;
-}
-
-// 与服务端 claim_story 一致，手写原文的集也会占用首次导入机会。
-export function willGenerateStory(project: ProjectData | null) {
-  return (
-    !!project &&
-    project.content_mode !== "ad" &&
-    !project.story_initialized &&
-    !Object.keys(project.overview ?? {}).length &&
-    !project.whole_source_files?.length &&
-    !project.episodes.some((episode) => episode.source_origin === "own")
-  );
 }
 
 export function useSourceFeedback(project: string) {
@@ -33,10 +20,10 @@ export function useSourceFeedback(project: string) {
   const [stale, setStale] = useState(false);
 
   // 有回执就清掉已提交的草稿。刷新失败时只提示重新加载，避免按旧进度重复写入。
-  async function finish(success: string, warning?: string) {
+  async function finish(success: string) {
     const refreshed = (await refreshAfterWrite(project, t)) === "success";
     setStale(!refreshed);
-    setMessage([refreshed ? success : t("common:write_refresh_failed"), warning].filter(Boolean).join(" · "));
+    setMessage(refreshed ? success : t("common:write_refresh_failed"));
     return refreshed;
   }
 
@@ -49,7 +36,6 @@ export function useEpisodeSource() {
   const {
     location: { project },
   } = useStudio();
-  const metadata = useStudioProject();
   const [base, setBase] = useState<EpisodeSource>();
   const [latest, setLatest] = useState<EpisodeSource>();
   const [text, setText] = useState("");
@@ -66,8 +52,6 @@ export function useEpisodeSource() {
   const kindChanged = !!base && sourceKind !== base.source_kind;
   const editingText = textChanged || !!patch;
   const dirty = editingText || kindChanged;
-  // null 表示不生成故事设定，空串表示尚无报价。
-  const storyPrice: string | null = !base?.text && willGenerateStory(metadata) ? "" : null;
 
   function load(source: EpisodeSource) {
     setBase(source);
@@ -111,7 +95,7 @@ export function useEpisodeSource() {
         replacements: patch ? [patch] : undefined,
       });
       load(saved);
-      return await finish(t("source_saved"), saved.overview_error);
+      return await finish(t("source_saved"));
     } catch (error) {
       setMessage(errMsg(error));
       if (error instanceof ApiRequestError && error.status === 409) {
@@ -127,7 +111,7 @@ export function useEpisodeSource() {
     dirty,
     saving: busy,
     save,
-    saveLabel: t("common:save_and_leave") + (storyPrice ?? ""),
+    saveLabel: t("common:save_and_leave"),
     allowNavigation,
     discard: () => base && load(base),
   });
@@ -155,5 +139,5 @@ export function useEpisodeSource() {
 
   return { base, latest, setBase, setLatest, text, setText, sourceKind, setKind, selection, selectionEnd, select,
     patch, setPatch, busy, message, setMessage, stale, dirty, textChanged, kindChanged, editingText,
-    conflictingText, storyPrice, save, load, preview };
+    conflictingText, save, load, preview };
 }

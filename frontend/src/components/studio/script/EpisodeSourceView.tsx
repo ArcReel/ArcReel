@@ -24,7 +24,7 @@ export default function EpisodeSourceView() {
   const { meta, episode, items, at, begin, askAgent, canEdit, draft, paragraphs, focusShot, passage } = useScript();
   const { base, latest, setBase, setLatest, text, setText, sourceKind, setKind, selection, selectionEnd, select,
     patch, setPatch, busy, message, setMessage, stale, dirty, textChanged, kindChanged, editingText,
-    conflictingText, storyPrice, save, load, preview } = useEpisodeSource();
+    conflictingText, save, load, preview } = useEpisodeSource();
   const [editing, setEditing] = useState(false);
   const [incoming, setIncoming] = useState<File>();
   const file = useRef<HTMLInputElement>(null);
@@ -37,7 +37,7 @@ export default function EpisodeSourceView() {
   return (
     <fieldset disabled={busy || stale || !!draft} className="@container min-h-full min-w-0 space-y-2 p-2"
       onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); receive(e.dataTransfer.files[0]); }}>
-      {incoming && <Suspense><SourceImportDialog file={incoming} episode={episode} price={storyPrice}
+      {incoming && <Suspense><SourceImportDialog file={incoming} episode={episode}
         confirm={() => void preview(incoming)} close={() => setIncoming(undefined)} /></Suspense>}
       {message && (
         <p role="status" className="text-sm wrap-anywhere">
@@ -98,7 +98,6 @@ export default function EpisodeSourceView() {
               {t("common:save")}
             </Button>
           </div>}
-          {storyPrice !== null && <p className="text-sm text-muted-foreground">{t("source_story")}{storyPrice}</p>}
           {edit ? <Textarea className="min-h-64 leading-relaxed" aria-label={t("source_episode")} readOnly={!!patch}
             value={text} placeholder={t("source_drop") + " · " + SOURCE_FILE_FORMATS_LABEL}
             onChange={event => { setText(event.target.value); select(""); setMessage(""); }}

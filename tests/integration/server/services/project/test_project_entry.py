@@ -8,9 +8,6 @@ from typing import Any
 
 import pytest
 
-from lib.backends.http_status_errors import TextWaitTimeout
-from lib.config.resolver import NoAvailableProviderError
-from lib.i18n.zh import errors as zh_errors
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import record_migration_failure
 from server.services.project import entry as entry_module
@@ -177,21 +174,13 @@ def _uploadable_project(tmp_path: Path) -> tuple[Services, ProjectScope]:
     return services, ProjectScope(project_name="demo", data_root=services.projects.data_root)
 
 
-@pytest.mark.parametrize(
-    ("error", "key"),
-    [
-        (NoAvailableProviderError("/secret/config", media_type="text"), "text_default_model_not_set"),
-        (TextWaitTimeout(), "text_wait_timeout"),
-        (RuntimeError("/secret/config"), "overview_generation_failed"),
-    ],
-)
-async def test_upload_source_keeps_text_and_reports_overview_failure(tmp_path, monkeypatch, error, key):
+async def test_first_source_upload_skips_models(tmp_path, monkeypatch):
     services, scope = _uploadable_project(tmp_path)
 
-    async def fail(*args, **kwargs):
-        raise error
+    async def offline(*args, **kwargs):
+        pytest.fail("上传不应创建文本模型")
 
-    use_text_generator(monkeypatch, fail)
+    use_text_generator(monkeypatch, offline)
     outcome = await upload_source(
         ToolRequest(UploadSourceRequest(filename="novel.txt", content="正文")),
         scope,
@@ -200,7 +189,7 @@ async def test_upload_source_keeps_text_and_reports_overview_failure(tmp_path, m
     )
     assert outcome.value, outcome.problem
     assert (services.projects.get_project_path("demo") / outcome.value["path"]).read_text(encoding="utf-8") == "正文"
-    assert outcome.value["overview_error"] == zh_errors.MESSAGES[key]
+    assert "overview_error" not in outcome.value
 
 
 async def test_upload_source_cleans_temporary_file_when_write_fails(tmp_path: Path, monkeypatch) -> None:

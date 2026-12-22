@@ -18,7 +18,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -54,7 +53,6 @@ from tests.fakes import (
     bind_session_factory,
     use_object_storage_sdk,
     use_project_manager,
-    use_text_generator,
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.routers.projects.test_remote_material_storage import MemoryBucket
@@ -575,17 +573,6 @@ def _encoded_image(fmt: str, color: tuple[int, int, int], size: tuple[int, int] 
     return buf.getvalue()
 
 
-def _install_fake_style_analyzer(monkeypatch: pytest.MonkeyPatch, description: str = "ink wash style") -> None:
-    async def generate(request: Any, *, project_name: str):
-        assert await asyncio.to_thread(request.images[0].path.is_file)
-        return SimpleNamespace(text=description)
-
-    async def create(*args: Any, **kwargs: Any):
-        return SimpleNamespace(generate=generate)
-
-    use_text_generator(monkeypatch, create)
-
-
 def _seed_unversioned_episode_script(pm: ProjectManager, project_name: str = "demo") -> None:
     pm.save_script(
         project_name,
@@ -639,7 +626,6 @@ async def test_mixed_unversioned_archive_export_and_cross_instance_import(
 ):
     """混合本地与远端的 4 类无版本图片（尾帧、角色原图、多格式商品原图、风格图）支持 full/current 导出、摘要校验、定位剥离与跨实例重新提交。"""
     bucket = _memory_tos(monkeypatch)
-    _install_fake_style_analyzer(monkeypatch)
 
     end_frame_bytes = _encoded_image("PNG", (220, 30, 30))
     trashed_end_frame_bytes = _encoded_image("PNG", (180, 90, 20))
@@ -842,7 +828,6 @@ async def test_overwrite_import_failure_preserves_existing_project_unversioned_m
 ):
     """覆盖导入远端保存失败时旧项目的无版本图片与回收站引用保持完好；成功覆盖后旧项目转墓碑并保留引用。"""
     bucket = _memory_tos(monkeypatch)
-    _install_fake_style_analyzer(monkeypatch)
 
     new_ef = _encoded_image("PNG", (10, 10, 240))
     new_char_ref = _encoded_image("PNG", (240, 10, 240))

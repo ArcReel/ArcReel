@@ -252,16 +252,25 @@ async def test_body_shape_drives_the_reference_images_of_the_real_request(
     assert [problem.code for problem in projection.problems if problem.blocking] == []
 
 
-async def test_unresolved_mention_warns_in_the_editor_but_blocks_the_generation(
+async def test_unresolved_mention_warns_in_preview_and_blocks_save_and_generation(
     acceptance: _Acceptance,
 ) -> None:
-    """未登记的 ``@[名称]`` 在编辑器仍只警告，到生成入口阻断并列出名称。"""
     body = "@[无名氏] 从巷口走过，@[阿离] 回头"
-    acceptance.patch_body_over_rest(body)
+    before = acceptance.script_on_disk()
+    rejected = acceptance.client.patch(
+        f"/api/v1/projects/demo/reference-videos/episodes/1/units/{_UNIT_ID}",
+        json={"base_revision": script_revision(before), "prompt": body},
+    )
+    assert rejected.status_code == 400
+    assert "无名氏" in rejected.json()["detail"]["problems"][0]["action"]
+    assert acceptance.script_on_disk() == before
 
     warnings = acceptance.preview_warnings(body)
     assert [w["key"] for w in warnings] == [WARN_UNREGISTERED_MENTION]
 
+    # 旧稿中的未登记引用仍须在生成入口拦截。
+    before["video_units"][0]["text"] = body
+    _write_json(acceptance.project_dir / "scripts" / _SCRIPT_FILE, before)
     projection = await acceptance.project_request()
     blockers = [problem for problem in projection.problems if problem.blocking]
     assert [problem.code for problem in blockers] == ["reference_asset_unregistered"]
