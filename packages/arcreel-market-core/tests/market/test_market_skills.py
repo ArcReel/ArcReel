@@ -241,7 +241,9 @@ def test_secret_scan_scales_linearly_on_dense_single_line_comments():
 
     start = time.perf_counter()
     assert contains_secret(b"token=a.b #" * 16000, path="scripts/check.py") is False
+    assert contains_secret(b"token=a.b//" * 16000, path="scripts/check.py") is False
     assert contains_secret(b"token=env.X #" * 16000, path="SKILL.md") is False
+    assert contains_secret(b"token=env.X#" * 16000, path="SKILL.md") is False
     assert contains_secret(b"token=a.b #" * 16000 + b"\rx", path="scripts/check.py") is False
     assert time.perf_counter() - start < 0.5
 
