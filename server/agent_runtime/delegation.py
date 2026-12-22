@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from lib.db import safe_session_factory
 from lib.db.base import dt_to_iso, utc_now
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
+from lib.i18n import DEFAULT_LOCALE
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.authorization import DELEGATE_TASK_RISK as DELEGATE_TASK_RISK
 from server.agent_runtime.authorization import DELEGATE_TASK_TOOL_NAME as DELEGATE_TASK_TOOL_NAME
@@ -110,6 +111,7 @@ class DelegatedSessionSpec:
     mcp_bearer_token: str
     emit_event: Callable[[dict[str, Any]], Awaitable[None]]
     permissions: SessionPermissions | None = None
+    locale: str = DEFAULT_LOCALE
 
 
 def _runner_failure_outcome(exc: Exception) -> DelegatedExecutionOutcome:
@@ -137,6 +139,7 @@ class SessionTokenIssuer(Protocol):
         project_name: str,
         data_root: Path,
         user_id: str,
+        locale: str = DEFAULT_LOCALE,
         role: Literal["main", "general"],
         parent_session_id: str | None = None,
         parent_tool_call_id: str | None = None,
@@ -199,6 +202,7 @@ class DelegatedTaskOrchestrator:
         scope: ProjectScope,
         caller: CallerContext,
         parent_permissions: SessionPermissions | None = None,
+        locale: str = DEFAULT_LOCALE,
     ) -> ToolOutcome[DelegateTaskResult]:
         if caller.parent_session_id is not None or caller.role != "main":
             return ToolOutcome(
@@ -241,6 +245,7 @@ class DelegatedTaskOrchestrator:
             data_root=scope.data_root,
             user_id=caller.user_id,
             role=request.role,
+            locale=locale,
             parent_session_id=parent_session_id,
             parent_tool_call_id=parent_tool_call_id,
         )
@@ -262,6 +267,7 @@ class DelegatedTaskOrchestrator:
             mcp_url=self._mcp_url_provider(),
             mcp_bearer_token=issued.token,
             emit_event=_emit_sub_event,
+            locale=locale,
             permissions=permissions,
         )
 

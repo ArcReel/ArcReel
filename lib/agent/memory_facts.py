@@ -293,7 +293,5 @@ class SessionMemory:
         if digest.body:
             lines.append(digest.body)
         if digest.overflow_count:
-            lines.append(
-                f"Additional memories via memory_search: {digest.overflow_count}. Consolidate duplicates or outdated entries."
-            )
+            lines.append(f"Additional memories via memory_search: {digest.overflow_count}.")
         return "\n".join(lines)

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
@@ -10,6 +10,7 @@ import { seedTaskState } from "@/test/task-state";
 import { TaskCenterPopover } from "./TaskCenterPopover";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   useTasksStore.setState(useTasksStore.getInitialState(), true);
 });
@@ -31,6 +32,37 @@ async function open() {
   const panel = await screen.findByTestId("studio-tasks-popover");
   return { user, panel, openFocus, queued };
 }
+
+it("每秒只更新等待和运行读数，终态耗时固定，任务列表不重绘", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(new Date("2026-04-20T00:00:30Z"));
+  const started_at = "2026-04-20T00:00:10Z";
+  seedTaskState({
+    connected: true,
+    tasks: [
+      makeTask({ task_id: "q", status: "queued", queued_at: "2026-04-20T00:00:00Z" }),
+      makeTask({ task_id: "r", status: "running", started_at }),
+      makeTask({ task_id: "f", status: "failed", started_at, finished_at: "2026-04-20T00:00:13Z" }),
+      makeTask({ task_id: "s", status: "succeeded", started_at, finished_at: "2026-04-20T00:00:17Z" }),
+    ],
+  });
+  const labels = new Map([["proj", "项目"]]);
+  const lookup = vi.spyOn(labels, "get");
+  render(<TaskCenterPopover labels={labels} />);
+  await userEvent.setup().click(screen.getByTestId("lobby-tasks"));
+  const panel = within(await screen.findByTestId("lobby-tasks-popover"));
+  expect(panel.getByLabelText("已等待 30秒")).toHaveTextContent("30秒");
+  expect(panel.getByLabelText("已运行 20秒")).toHaveTextContent("20秒");
+  expect(lookup).toHaveBeenCalled();
+  lookup.mockClear();
+
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(panel.getByLabelText("已等待 31秒")).toHaveTextContent("31秒");
+  expect(panel.getByLabelText("已运行 21秒")).toHaveTextContent("21秒");
+  expect(panel.getByLabelText("耗时 3秒")).toHaveTextContent("3秒");
+  expect(panel.getByLabelText("耗时 7秒")).toHaveTextContent("7秒");
+  expect(lookup).not.toHaveBeenCalled();
+});
 
 it("按项目分组，只有排队项可取消，确认后移除", async () => {
   const { panel, user, queued } = await open();

@@ -436,6 +436,7 @@ class SessionConfigSwitcher:
                 reasoning_effort=target_reasoning_effort,
                 permission_mode=effective_permission,
                 locale=locale,
+                user_id=meta.user_id,
                 resume_thread_id=resume_thread,
                 expected_account_ref=target_account,
                 existing_channel=managed.channel,

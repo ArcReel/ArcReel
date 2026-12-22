@@ -12,6 +12,7 @@ from lib.agent.permissions import DEFAULT_PERMISSION_MODE, PermissionMode, norma
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.agent.session_config import AgentSessionConfig, save_agent_session_defaults
 from lib.db import safe_session_factory
+from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.session import AgentSession
 from lib.db.repositories.session_repo import SessionRepository
 from server.agent_runtime.models import ContextUsageSnapshot, SessionMeta, SessionStatus, turn_outcome
@@ -54,6 +55,7 @@ def _dict_to_session(d: dict[str, Any]) -> SessionMeta:
     return SessionMeta(
         id=d["sdk_session_id"],
         project_name=d["project_name"],
+        user_id=d.get("user_id") or DEFAULT_USER_ID,
         title=d.get("title") or "",
         status=d["status"],
         last_outcome=turn_outcome(d["status"]),
@@ -99,6 +101,7 @@ class SessionMetaStore:
         project_name: str,
         session_id: str,
         *,
+        user_id: str = DEFAULT_USER_ID,
         title: str = "",
         fork_parent_session_id: str | None = None,
         fork_anchor_uuid: str | None = None,
@@ -123,6 +126,7 @@ class SessionMetaStore:
                 project_name=project_name,
                 session_id=session_id,
                 title=title,
+                user_id=user_id,
                 fork_parent_session_id=fork_parent_session_id,
                 fork_anchor_uuid=fork_anchor_uuid,
                 source_kind=source_kind,
