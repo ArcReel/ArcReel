@@ -39,12 +39,12 @@ _KEY_ASSIGN = re.compile(
 )
 _VALUE = re.compile(
     rb"""(?:[fbur]{1,2})?"([^"\\\r\n]*(?:\\.[^"\\\r\n]*)*)"|(?:[fbur]{1,2})?'([^'\\\r\n]*(?:\\.[^'\\\r\n]*)*)'"""
-    rb"""|((?:(?:basic|bearer)[ \t]+)?(?:<[^<>:=\r\n]*>|\{\{[^{}:=\r\n]*\}\}|\$\{[^{}:=\r\n]+\}|[^\s"',;)}\]]+))""",
+    rb"""|((?:(?:basic|bearer)[ \t]+)?(?:<[^>\r\n]*>|\{\{[^\r\n}]*\}\}|\$\{\w+(?::?-)?\}|[^\s"',;)}\]]+))""",
     re.IGNORECASE,
 )
 _PLACEHOLDER = re.compile(
     rb"(?:(?:basic|bearer)[ \t]+)?"
-    rb"(?:\$\w+|\$\{[^{}:=\r\n]+\}|\{\{[^{}:=\r\n]*\}\}|\{[a-z_]\w*(?:\.[a-z_]\w*)*\}|<[^<>:=\r\n]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none)",
+    rb"""(?:\$\w+|\$\{\w+(?::?-)?\}|\{\{[^"'\r\n}]*\}\}|\{[a-z_]\w*(?:\.[a-z_]\w*)*\}|<[^"'\r\n>]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none)""",
     re.IGNORECASE,
 )
 # Outside assignments only recognize complete header values, never a phrase in prose.
@@ -84,9 +84,15 @@ def contains_secret(content: bytes, *, path: str = "") -> bool:
     if _SECRET.search(content):
         return True
     script = path.lower().endswith(_SCRIPT_SUFFIXES)
+    skip_until = 0
     for key_match in _KEY_ASSIGN.finditer(content):
+        if key_match.start() < skip_until:
+            continue
         start = key_match.end()
-        if _ENV_REFERENCE.match(content, start) or (script and _RUNTIME_REFERENCE.match(content, start)):
+        if (ref := _ENV_REFERENCE.match(content, start)) or (
+            script and (ref := _RUNTIME_REFERENCE.match(content, start))
+        ):
+            skip_until = ref.end()
             continue
         val_match = _VALUE.match(content, start)
         if val_match is None:
@@ -96,6 +102,7 @@ def contains_secret(content: bytes, *, path: str = "") -> bool:
             value
         ):
             return True
+        skip_until = val_match.end()
     for match in _AUTH_VALUE.finditer(content):
         scheme, token = match.group(2, 3)
         if _PLACEHOLDER.fullmatch(token):

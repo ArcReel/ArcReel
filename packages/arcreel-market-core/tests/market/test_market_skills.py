@@ -132,6 +132,8 @@ def test_unsafe_or_duplicate_manifest(market, rel):
         ("scripts/check.py", b'token=settings.token//password="my-real-secret-1234"', "skill_secret"),
         ("notes.md", b'token = os.getenv("TOKEN") # password = "my-real-secret-1234"', "skill_secret"),
         ("notes.md", b'token=env.X#password="my-real-secret-1234"', "skill_secret"),
+        ("notes.md", b"password=${PASSWORD-mysecret1234}", "skill_secret"),
+        ("notes.md", b'password="${PASSWORD:-mysecret1234}"', "skill_secret"),
         ("scripts/check.py", b'token = os.getenv("TOKEN"), "my-real-secret-1234"', "skill_secret"),
         ("scripts/check.py", b"password = hunter2abc(def", "skill_secret"),
         ("scripts/check.py", b'secret = os.getenv("SECRET", "my-real-secret-1234")', "skill_secret"),
@@ -185,6 +187,7 @@ def test_unlisted_and_missing_files_or_symlinks(market):
         "api_key = client.get_key()",
         "secret = settings.api_secret",
         'token = config["access_token"]',
+        'token = config["password:primary"]\napi_key = os.environ["PASSWORD:primary"]',
         'token = config.get("access_token")',
         "token = config.get('access_token'); // current token",
         "token = config[key_var] # current token",
@@ -201,7 +204,7 @@ def test_unlisted_and_missing_files_or_symlinks(market):
         'headers = {"Authorization": f"Bearer {token}"}\napi_key = f"{settings.api_key}"',
         ("token=a.b #" * 16000),
         "token = os.getenv('TOKEN')" + (" " * 50000) + "!",
-        """auth_token="$TOKEN"\npasswd='${PASS}'""",
+        """auth_token="$TOKEN"\npasswd='${PASS}'\npassword="${PASSWORD:-}"\nsecret=${SECRET-}""",
         'Authorization: Basic $CREDENTIALS\n"Authorization": "Bearer {{ api_key }}"',
         'password = "<your password>"\napiKey=YOUR_API_KEY\nprivate_key=REPLACE_ME',
         'secret: example\npassword=""\ntoken: null\ncredential=true\npasswd=False',
@@ -245,6 +248,7 @@ def test_secret_scan_scales_linearly_on_dense_single_line_comments():
     assert contains_secret(b"token=env.X #" * 16000, path="SKILL.md") is False
     assert contains_secret(b"token=env.X#" * 16000, path="SKILL.md") is False
     assert contains_secret(b"token=a.b #" * 16000 + b"\rx", path="scripts/check.py") is False
+    assert contains_secret(b"token={{" * 16000 + b"}}", path="SKILL.md") is False
     assert time.perf_counter() - start < 0.5
 
 
