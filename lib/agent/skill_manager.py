@@ -48,6 +48,32 @@ class SkillManager:
         self.global_root = pm.layout.global_skills_dir
         self.root = project_skills_dir(self.project) if self.project else self.global_root
 
+    @staticmethod
+    def resolve_invocable_path(
+        name: str, project: Path | None, global_root: Path | None, native_roots: list[Path]
+    ) -> Path | None:
+        """Read the current projection and locks without synchronizing files during a turn."""
+        portable = project_skills_dir(project) if project else None
+        disabled = {key for root in (portable, global_root) if root for key in read_lock(root).get("disabled", [])}
+        if project and (loaded := load_manifest(project)):
+            record = loaded[0].skills.get(name)
+            if record and f"{record['scope']}:{name}" not in disabled:
+                path = project / SKILL_PREFIX / name / "SKILL.md"
+                if path.is_file():
+                    return path
+        for scope, root in (("project", portable), ("global", global_root)):
+            if root and f"{scope}:{name}" not in disabled:
+                path = root / name / "SKILL.md"
+                if path.is_file():
+                    return path
+        if any(key.endswith(f":{name}") for key in disabled):
+            return None
+        for root in native_roots:
+            path = root / name / "SKILL.md"
+            if path.is_file():
+                return path
+        return None
+
     def _catalog(self) -> Catalog:
         if self.project:
             self.pm.sync_agent_profile(self.project)

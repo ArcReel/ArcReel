@@ -830,7 +830,10 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             raise EngineInputNotSentError("Claude Code /compact cannot steer into an active turn")
         frame: dict[str, Any] = {
             "type": "user",
-            "message": {"role": "user", "content": await expand_skill_prompt(content, self._spec)},
+            "message": {
+                "role": "user",
+                "content": await expand_skill_prompt(content, self._spec, engine_kind="claude_code"),
+            },
             "parent_tool_use_id": None,
             "uuid": message_uuid,
             "session_id": self._engine_thread_id or "default",

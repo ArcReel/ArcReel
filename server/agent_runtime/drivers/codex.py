@@ -1343,7 +1343,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             raise EngineInputNotSentError("Codex /compact cannot steer into an active turn")
         if not self._engine_thread_id:
             raise EngineInputNotSentError("Codex thread is not initialized")
-        skill = await parse_skill_invocation(content, self._spec)
+        skill = await parse_skill_invocation(content, self._spec, engine_kind="codex")
         wire_content = content
         if skill:
             mention = f"${skill.name}" + (f" {skill.rest}" if skill.rest else "")

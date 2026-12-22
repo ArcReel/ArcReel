@@ -6,53 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from server.agent_runtime.skill_discovery import resolve_skill_markdown_path as resolve_skill_markdown_path
+
 if TYPE_CHECKING:
     from server.agent_runtime.driver import EngineSessionSpec
 
 type Content = str | list[dict[str, Any]]
-
-# Interactive TUI actions and settings controlled by ArcReel.
-UNSAFE_ENGINE_COMMANDS = frozenset(
-    [
-        "clear",
-        "reset",
-        "new",
-        "fork",
-        "resume",
-        "login",
-        "logout",
-        "exit",
-        "quit",
-        "q",
-        "vim",
-        "terminal-setup",
-        "ide",
-        "config",
-        "settings",
-        "model",
-        "permissions",
-        "theme",
-        "help",
-        "bug",
-        "feedback",
-        "doctor",
-        "mcp",
-        "reload-skills",
-        "reload-plugins",
-        "install-github-app",
-        "pr-comments",
-        "release-notes",
-        "upgrade",
-        "statusline",
-        "hooks",
-        "agents",
-        "plugin",
-        "plugins",
-        "skills",
-        "arcreel-set-permission",
-        "arcreel-verify-mcp",
-    ]
-)
 
 
 def parse_compact_command(
@@ -76,27 +35,6 @@ def is_non_steerable_command(content: Content, *, engine_kind: str | None = None
     return parse_compact_command(content, engine_kind=engine_kind)[0]
 
 
-def resolve_skill_markdown_path(
-    name: str, *, project_cwd: Path | None, data_root: Path | None = None, state_dir: str | Path | None = None
-) -> Path | None:
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or ".." in name or name == ".":
-        return None
-    roots = []
-    if project_cwd:
-        roots.extend(project_cwd / folder / "skills" for folder in (".arcreel", ".agents", ".claude", ".pi"))
-    if data_root:
-        roots.append(data_root / "global_skills")
-    if state_dir:
-        roots.append(Path(state_dir).expanduser() / "skills")
-    home = Path.home()
-    roots.extend(home / folder / "skills" for folder in (".codex", ".claude", ".gemini/config", ".agents"))
-    for root in roots:
-        path = root / name / "SKILL.md"
-        if path.is_file():
-            return path
-    return None
-
-
 @dataclass(frozen=True)
 class SkillInvocation:
     name: str
@@ -112,7 +50,9 @@ class SkillInvocation:
         return blocks
 
 
-async def parse_skill_invocation(content: Content, spec: EngineSessionSpec) -> SkillInvocation | None:
+async def parse_skill_invocation(
+    content: Content, spec: EngineSessionSpec, *, engine_kind: str | None = None
+) -> SkillInvocation | None:
     index = 0
     if isinstance(content, str):
         text = content
@@ -125,19 +65,34 @@ async def parse_skill_invocation(content: Content, spec: EngineSessionSpec) -> S
     if not match:
         return None
     name, rest = match.groups()
-    path = await asyncio.to_thread(
-        resolve_skill_markdown_path,
-        name,
-        project_cwd=spec.project_cwd,
-        data_root=spec.data_root,
-        state_dir=spec.connection.state_dir if spec.connection else None,
-    )
+    kind = engine_kind or (spec.connection.engine_kind if spec.connection else None)
+
+    def resolve() -> Path | None:
+        state: Path | str | None = spec.connection.state_dir if spec.connection else None
+        if spec.api_binding and kind == "claude_code":
+            from server.agent_runtime.drivers.claude_code import _session_config_dir
+
+            state = _session_config_dir(spec.connection, spec.api_binding, spec.data_root)
+        elif spec.api_binding and kind == "codex":
+            from server.agent_runtime.drivers.codex import _session_codex_home
+
+            state = _session_codex_home(spec.connection, spec.api_binding, spec.data_root)
+        return resolve_skill_markdown_path(
+            name,
+            project_cwd=spec.project_cwd,
+            data_root=spec.data_root,
+            state_dir=state,
+            engine_kind=kind,
+            env_overrides=spec.env_overrides,
+        )
+
+    path = await asyncio.to_thread(resolve)
     return SkillInvocation(name, rest or "", path, index)
 
 
-async def expand_skill_prompt(content: Content, spec: EngineSessionSpec) -> Content:
+async def expand_skill_prompt(content: Content, spec: EngineSessionSpec, *, engine_kind: str | None = None) -> Content:
     """Give engines without a native /skill: trigger an explicit instruction."""
-    skill = await parse_skill_invocation(content, spec)
+    skill = await parse_skill_invocation(content, spec, engine_kind=engine_kind)
     if not skill:
         return content
     instruction = (

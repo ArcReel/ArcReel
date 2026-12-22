@@ -730,9 +730,14 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait(exc)
         finally:
             rc = await proc.wait()
-            if self._compact_interrupted and (compact_task := self._compact_task) is not None:
-                # Deliver the interrupted result and idle before EOF detaches the resident.
-                self._fail_pending_rpc(EngineConnectionError("Pi compaction interrupted"))
+            if (compact_task := self._compact_task) is not None and not self._closed:
+                # Deliver the result and idle before EOF detaches the resident.
+                if self._compact_interrupted:
+                    self._fail_pending_rpc(EngineConnectionError("Pi compaction interrupted"))
+                else:
+                    self._fail_pending_rpc(
+                        EngineProcessError(f"Pi CLI exited with code {rc} during compaction", exit_code=rc)
+                    )
                 await asyncio.wait([compact_task], timeout=2.0)
             elif rc not in (0, None) and not self._closed:
                 err = EngineProcessError(f"Pi CLI exited with code {rc}", exit_code=rc)

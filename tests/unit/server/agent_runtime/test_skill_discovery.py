@@ -65,6 +65,8 @@ async def test_disabled_global_skill_cannot_be_resolved_from_source_or_mirror(wo
 
 
 async def test_claude_plugins_settings_and_fresh(workspace, tmp_path):
+    from server.agent_runtime.slash_commands import resolve_skill_markdown_path
+
     discovery, project = workspace
     config = tmp_path / "instance"
     agent = Agent(id=1, engine_kind="claude_code", state_dir=str(config))
@@ -83,6 +85,11 @@ async def test_claude_plugins_settings_and_fresh(workspace, tmp_path):
     (project / ".claude/settings.local.json").write_text(json.dumps({"skillOverrides": {"flag-yes": "off"}}))
     rows = await discovery.snapshot("demo", agent)
     assert {r["name"] for r in rows if r["scope"] == "engine"} == {"flag-true", "tool:inspect", "compact"}
+    for name in ("flag-true", "flag-on", "flag-yes", "flag-false"):
+        path = resolve_skill_markdown_path(
+            name, project_cwd=project, engine_kind="claude_code", env_overrides={"CLAUDE_CONFIG_DIR": str(config)}
+        )
+        assert path == (config / f"skills/{name}/SKILL.md" if name == "flag-true" else None)
     write_skill(config / "skills", "new")
     assert await discovery.snapshot("demo", agent) == rows
     assert "new" in {s["name"] for s in await discovery.snapshot("demo", agent, fresh=True)}

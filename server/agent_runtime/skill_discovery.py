@@ -14,14 +14,58 @@ from lib.agent.pricing import UpstreamApiBinding
 from lib.agent.skill_manager import SkillManager
 from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from server.agent_runtime.driver import EngineError, EngineSessionSpec
 from server.agent_runtime.keyed_locks import KeyedLocks
-from server.agent_runtime.slash_commands import UNSAFE_ENGINE_COMMANDS
 
 type Row = dict[str, Any]
 type Key = tuple[int | None, str]
 _commands: dict[Key, list[Row]] = {}
+
+
+# Interactive TUI actions and settings controlled by ArcReel.
+UNSAFE_ENGINE_COMMANDS = frozenset(
+    [
+        "clear",
+        "reset",
+        "new",
+        "fork",
+        "resume",
+        "login",
+        "logout",
+        "exit",
+        "quit",
+        "q",
+        "vim",
+        "terminal-setup",
+        "ide",
+        "config",
+        "settings",
+        "model",
+        "permissions",
+        "theme",
+        "help",
+        "bug",
+        "feedback",
+        "doctor",
+        "mcp",
+        "reload-skills",
+        "reload-plugins",
+        "install-github-app",
+        "pr-comments",
+        "release-notes",
+        "upgrade",
+        "statusline",
+        "hooks",
+        "agents",
+        "plugin",
+        "plugins",
+        "skills",
+        "arcreel-set-permission",
+        "arcreel-verify-mcp",
+    ]
+)
 
 
 def _text(value: Any) -> str:
@@ -88,11 +132,12 @@ def _settings(path: Path) -> Row:
     return {}
 
 
-def _claude_roots(config: Path, project: Path) -> tuple[list[tuple[Path, str]], set[str]]:
-    roots = [(project / ".claude/skills", ""), (project / ".agents/skills", ""), (config / "skills", "")]
+def _claude_roots(config: Path, project: Path | None) -> tuple[list[tuple[Path, str]], set[str]]:
+    roots = [(project / ".claude/skills", ""), (project / ".agents/skills", "")] if project else []
+    roots.append((config / "skills", ""))
     overrides: Row = {}
     plugins: Row = {}
-    for directory in (config, project / ".claude"):
+    for directory in (config, project / ".claude") if project else (config,):
         for filename in ("settings.json", "settings.local.json"):
             settings = _settings(directory / filename)
             rules = settings.get("skillOverrides")
@@ -131,6 +176,11 @@ def _frontmatter(text: str) -> Row:
     return data if isinstance(data, dict) else {}
 
 
+def _user_invocable(meta: Row) -> bool:
+    flag = meta.get("user-invocable", True)
+    return flag is not False and _text(flag).lower() not in {"no", "off", "false"}
+
+
 def _scan(roots: list[tuple[Path, str]], *, claude: bool = False) -> list[Row]:
     seen: set[Path] = set()
     rows = []
@@ -152,8 +202,7 @@ def _scan(roots: list[tuple[Path, str]], *, claude: bool = False) -> list[Row]:
                 raw = path.read_bytes()
                 budget -= len(raw)
                 meta = _frontmatter(raw.decode("utf-8-sig"))
-                flag = meta.get("user-invocable", True)
-                if flag is False or _text(flag).lower() in {"no", "off", "false"}:
+                if not _user_invocable(meta):
                     return
                 name = directory.name if claude else _text(meta.get("name")) or directory.name
                 rows.append(_engine_row(prefix + name, meta))
@@ -173,6 +222,51 @@ def _scan(roots: list[tuple[Path, str]], *, claude: bool = False) -> list[Row]:
     return rows
 
 
+def _engine_skill_roots(kind: str | None, project: Path | None, state: Path | None) -> list[Path]:
+    home = Path.home()
+    shared = home / ".agents/skills"
+    local = [project / ".agents/skills"] if project else []
+    if kind == "codex":
+        return [*local, (state or home / ".codex") / "skills", shared]
+    if kind == "acp":
+        return ([state / "skills"] if state else []) + [home / ".gemini/config/skills", shared, *local]
+    if kind == "pi":
+        return [home / ".pi/agent/skills", shared] + ([project / ".pi/skills"] if project else []) + local
+    return []
+
+
+def resolve_skill_markdown_path(
+    name: str,
+    *,
+    project_cwd: Path | None,
+    data_root: Path | None = None,
+    state_dir: str | Path | None = None,
+    engine_kind: str | None = None,
+    env_overrides: dict[str, str] | None = None,
+) -> Path | None:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or ".." in name or name == ".":
+        return None
+    if engine_kind == "claude_code" and not state_dir and env_overrides:
+        state_dir = env_overrides.get("CLAUDE_CONFIG_DIR")
+    state = Path(state_dir).expanduser() if state_dir else None
+    if engine_kind == "claude_code":
+        candidates, hidden = _claude_roots(state or Path.home() / ".claude", project_cwd)
+        if name in hidden:
+            return None
+        roots = [root for root, prefix in candidates if not prefix]
+    else:
+        roots = _engine_skill_roots(engine_kind, project_cwd, state)
+    global_root = DataRootLayout(data_root).global_skills_dir if data_root else None
+    path = SkillManager.resolve_invocable_path(name, project_cwd, global_root, roots)
+    try:
+        if path is None or path.stat().st_size > 1_000_000:
+            return None
+        meta = _frontmatter(path.read_text(encoding="utf-8-sig"))
+    except OSError, ValueError, RecursionError, yaml.YAMLError:
+        return None
+    return path if _user_invocable(meta) else None
+
+
 async def _native(
     agent: Agent, binding: UpstreamApiBinding | None, project: Path, data_root: Path, cli_path: str | None, fresh: bool
 ) -> tuple[list[Row], set[str]]:
@@ -180,7 +274,6 @@ async def _native(
 
     home = Path.home()
     kind = agent.engine_kind
-    shared = home / ".agents/skills"
     if kind == "claude_code":
         config = await asyncio.to_thread(claude_code._session_config_dir, agent, binding, data_root)
         roots, disabled = await asyncio.to_thread(_claude_roots, config or home / ".claude", project)
@@ -207,15 +300,11 @@ async def _native(
                 ], set()
         except EngineError, OSError, ValueError, TimeoutError:
             pass
-        paths = [(state or home / ".codex") / "skills", shared]
-    elif kind == "acp":
-        paths = [home / ".gemini/config/skills", shared, project / ".agents/skills"]
-        if agent.state_dir:
-            paths.insert(0, (await asyncio.to_thread(Path(agent.state_dir).expanduser)) / "skills")
-    elif kind == "pi":
-        paths = [home / ".pi/agent/skills", shared, project / ".pi/skills", project / ".agents/skills"]
+    elif kind == "acp" and agent.state_dir:
+        state = await asyncio.to_thread(Path(agent.state_dir).expanduser)
     else:
-        return [], set()
+        state = None
+    paths = _engine_skill_roots(kind, project, state)
     return await asyncio.to_thread(_scan, [(p, "") for p in paths]), set()
 
 
