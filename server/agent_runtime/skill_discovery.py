@@ -270,7 +270,8 @@ class SkillDiscovery:
                     compact["argument_hint"] = "[instructions]"
                 commands_by_name["compact"] = compact
 
-            for row in sorted([*rows, *(commands or [])], key=lambda item: item["kind"] == "command"):
+            candidates: list[Row] = [*rows, *(commands or [])]
+            for row in sorted(candidates, key=lambda item: item["kind"] == "command"):
                 name = row["name"]
                 if not re.fullmatch(r"[\w.:-]+(?:/[\w.:-]+)*", name):
                     continue
