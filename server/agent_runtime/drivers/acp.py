@@ -778,7 +778,6 @@ class _TurnAccumulator:
     message_uuid: str
     message_id: str
     accepted: bool = False
-    prompt_submitted: bool = False
     cancelled_before_send: bool = False
     started_stream: bool = False
     blocks: list[dict[str, Any]] = field(default_factory=list)
@@ -1422,7 +1421,6 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                     resp = {"stopReason": "cancelled"}
                 else:
                     self._system_prompt_pending = False
-                    turn.prompt_submitted = True
                     resp = await self._send_rpc(
                         "session/prompt",
                         {
@@ -1509,7 +1507,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
     async def interrupt(self) -> None:
-        if self._active_turn is not None and not self._active_turn.prompt_submitted:
+        if self._active_turn is not None and self._system_prompt_pending:
             self._active_turn.cancelled_before_send = True
             return
         if self._engine_thread_id and self._process is not None and self._process.returncode is None:
