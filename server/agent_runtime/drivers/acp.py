@@ -67,6 +67,7 @@ from server.agent_runtime.drivers.base import (
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
 from server.agent_runtime.skill_discovery import record_commands
+from server.agent_runtime.slash_commands import is_non_steerable_command
 
 logger = logging.getLogger(__name__)
 
@@ -1221,7 +1222,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         kind = str(update.get("sessionUpdate") or update.get("type") or "")
 
         if kind == "available_commands_update":
-            record_commands(self._spec, update.get("availableCommands"))
+            record_commands(self._spec, update.get("availableCommands"), engine="acp")
             return
         if self._suppressing_replay:
             return
@@ -1384,7 +1385,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         message_uuid: str,
         priority: Literal["now"] | None = None,
     ) -> InputReceipt:
-        del priority
+        if priority == "now" and is_non_steerable_command(content):
+            raise EngineInputNotSentError("ACP /compact cannot steer into an active turn")
         if self._closed or self._process is None or self._process.returncode is not None:
             raise EngineInputNotSentError("ACP session is closed")
         if not self._engine_thread_id:

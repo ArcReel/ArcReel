@@ -6,7 +6,7 @@ import re
 import time
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -17,6 +17,7 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager
 from server.agent_runtime.driver import EngineError, EngineSessionSpec
 from server.agent_runtime.keyed_locks import KeyedLocks
+from server.agent_runtime.slash_commands import UNSAFE_ENGINE_COMMANDS
 
 type Row = dict[str, Any]
 type Key = tuple[int | None, str]
@@ -27,12 +28,14 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _engine_row(name: str, data: Row) -> Row:
+def _engine_row(name: str, data: Row, *, kind: Literal["skill", "command"] = "skill") -> Row:
     interface = data.get("interface") or data.get("metadata")
     fields = interface if isinstance(interface, dict) else {}
     return {
         "name": name,
         "scope": "engine",
+        "kind": kind,
+        "user_invocable": True,
         "path": "",
         "description": _text(data.get("description")),
         "title": _text(fields.get("displayName") or fields.get("title") or data.get("title")),
@@ -45,16 +48,30 @@ def _engine_row(name: str, data: Row) -> Row:
     }
 
 
-def record_commands(spec: EngineSessionSpec, commands: Any, *, pi: bool = False) -> None:
+def record_commands(spec: EngineSessionSpec, commands: Any, *, engine: Literal["pi", "acp", "claude_code"]) -> None:
     if spec.role == "probe" or not isinstance(commands, list):
         return
     agent_id = spec.agent_id or (spec.connection.id if spec.connection else None)
     rows = []
     for item in commands:
-        if not isinstance(item, dict) or (pi and item.get("source") != "skill"):
+        if isinstance(item, str):
+            item = {"name": item}
+        if not isinstance(item, dict):
             continue
         name = _text(item.get("name")).lstrip("/")
-        rows.append(_engine_row(name.removeprefix("skill:") if pi else name, item))
+        if engine == "pi" and item.get("source") == "skill":
+            rows.append(_engine_row(name.removeprefix("skill:"), item))
+            continue
+        if name.lower() in UNSAFE_ENGINE_COMMANDS:
+            continue
+        row = _engine_row(name, item, kind="command")
+        inputs = item.get("input")
+        hint = _text(item.get("argumentHint") or item.get("argument_hint"))
+        if not hint and isinstance(inputs, dict):
+            hint = _text(inputs.get("hint"))
+        if hint:
+            row["argument_hint"] = hint
+        rows.append(row)
     _commands[agent_id, str(spec.project_cwd)] = rows
     if len(_commands) > 128:
         _commands.pop(next(iter(_commands)))
@@ -241,12 +258,19 @@ class SkillDiscovery:
                 await _native(agent, binding, project, self.pm.layout.root, cli_path, fresh) if agent else ([], set())
             )
             merged = {
-                s["name"]: s
+                s["name"]: {**s, "kind": "skill"}
                 for s in managed
                 if s["effective"] and s["enabled"] and s["user_invocable"] and s["name"] not in hidden
             }
             hidden.update(s["name"] for s in managed if not s["enabled"] or not s["user_invocable"])
-            for row in [*(commands or []), *rows]:
+            # Claude includes skills in slash_commands. Keep their richer metadata and scope.
+            candidates = [*rows, *(commands or [])]
+            if agent and agent.engine_kind in {"codex", "claude_code", "pi"}:
+                compact = _engine_row("compact", {"description": "Compact the conversation history."}, kind="command")
+                if agent.engine_kind != "codex":
+                    compact["argument_hint"] = "[instructions]"
+                candidates.insert(0, compact)
+            for row in sorted(candidates, key=lambda item: item["kind"] == "command"):
                 name = row["name"]
                 if name not in hidden and re.fullmatch(r"[\w.:-]+(?:/[\w.:-]+)*", name):
                     merged.setdefault(name, row)

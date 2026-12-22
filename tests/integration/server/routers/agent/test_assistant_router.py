@@ -234,10 +234,16 @@ class TestAssistantRouter:
                 monkeypatch.setattr(assistant, "get_assistant_service", lambda: service)
                 url = PREFIX + "/skills"
                 default = client.get(url).json()["skills"]
-                assert [row["name"] for row in default if row["scope"] == "engine"] == ["first"]
+                assert {(row["name"], row["kind"]) for row in default if row["scope"] == "engine"} == {
+                    ("first", "skill"),
+                    ("compact", "command"),
+                }
                 selected = url + f"?agent_id={agent.id}"
                 rows = client.get(selected).json()["skills"]
-                assert [row["name"] for row in rows if row["scope"] == "engine"] == ["second"]
+                assert {(row["name"], row["kind"]) for row in rows if row["scope"] == "engine"} == {
+                    ("second", "skill"),
+                    ("compact", "command"),
+                }
                 skill = project / ".agents/skills/created/SKILL.md"
                 skill.parent.mkdir()
                 skill.write_text("---\nname: created\ndescription: Created\nmetadata:\n  title: Custom\n---")

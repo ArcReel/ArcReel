@@ -20,6 +20,7 @@ from server.agent_runtime.driver import (
     ApprovalResolution,
     CapabilityUnsupportedError,
     EngineConnectionError,
+    EngineInputNotSentError,
     EngineSessionSpec,
 )
 from server.agent_runtime.drivers.acp import AcpEngineDriver
@@ -1066,3 +1067,22 @@ async def test_interrupt_during_deferred_digest_cancels_unsent_prompt(tmp_path: 
     [prompt] = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
     assert "retry" in json.dumps(prompt)
     assert "startup context" in json.dumps(prompt)
+
+
+async def test_acp_native_compact_only_runs_as_a_prompt(tmp_path: Path) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, stub, state_file=state_file, stub_mode="full")
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        with pytest.raises(EngineInputNotSentError):
+            await handle.send_message("/compact", message_uuid="bad", priority="now")
+        await handle.send_message("/compact", message_uuid="good")
+        await _collect_until_idle(handle)
+    finally:
+        await handle.close()
+    methods = json.loads(state_file.read_text())["methods"]
+    assert [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"] == [
+        [{"type": "text", "text": "/compact"}]
+    ]

@@ -20,6 +20,7 @@ from server.agent_runtime.driver import (
     CapabilityUnsupportedError,
     DriverRegistry,
     EngineConnectionError,
+    EngineInputNotSentError,
     EngineSessionSpec,
 )
 from server.agent_runtime.drivers.codex import (
@@ -34,7 +35,7 @@ from server.agent_runtime.drivers.pi import (
     detect_local_arcreel_mcp_shadows,
     verify_arcreel_mcp_binding,
 )
-from server.agent_runtime.event_log import EventLogStore
+from server.agent_runtime.event_log import EventLogStore, normalize_sdk_message_to_entries
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.usage_extraction import TurnUsageMeter
@@ -1207,3 +1208,145 @@ async def test_codex_retries_only_rejected_effort_before_acceptance(tmp_path):
     receipt = await handle.send_message("hello", message_uuid="one")
     assert receipt.accepted_by_engine
     assert attempts == ["high", None]
+
+
+@pytest.mark.parametrize("summary", ["kept notes", ""])
+async def test_codex_compaction_rpc_and_summary(tmp_path, summary):
+    calls = []
+
+    async def rpc(method, params, **kwargs):
+        calls.append((method, params))
+        return {"turn": {"id": "compact-turn"}}
+
+    handle = _codex_handle_with_rpc(tmp_path, rpc)
+    receipt = await handle.send_message("/compact", message_uuid="m")
+    assert receipt.accepted_by_engine
+    assert not receipt.queued
+    with pytest.raises(EngineInputNotSentError):
+        await handle.send_message("/compact", message_uuid="bad", priority="now")
+    await handle.interrupt()
+    assert calls == [
+        ("thread/compact/start", {"threadId": "thread-1"}),
+        ("turn/interrupt", {"threadId": "thread-1", "turnId": "compact-turn"}),
+    ]
+    handle._handle_notification(
+        {
+            "method": "item/completed",
+            "params": {"item": {"type": "contextCompaction", "id": "item", "summary": summary}},
+        }
+    )
+    started, user, frame = _drain(handle)
+    assert started == {"type": "command_lifecycle", "command_uuid": "m", "state": "started"}
+    assert user["uuid"] == "m"
+    assert user["content"] == "/compact"
+    assert frame["is_compact_summary"]
+    assert frame["content"] == (summary or "Context compacted.")
+    (entry,) = normalize_sdk_message_to_entries(frame)
+    assert (entry["subtype"], entry["uuid"]) == ("compact_summary", "compact-item")
+    await handle.send_message("/compact keep notes", message_uuid="m2")
+    assert calls[-1][0] == "turn/start"
+
+
+@pytest.mark.parametrize("instructions", [None, "keep shot table"])
+async def test_pi_compact_while_streaming_waits_for_idle(tmp_path, monkeypatch, instructions):
+    from lib.infra.api_errors import ConflictError
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
+
+    calls = asyncio.Queue()
+    release = asyncio.Event()
+
+    async def start(handle):
+        handle._engine_thread_id = "pi-test"
+
+        async def rpc(cmd, **kwargs):
+            if cmd["type"] == "prompt":
+                handle._handle_pi_event({"type": "agent_start"})
+            if cmd["type"] in {"compact", "prompt"}:
+                calls.put_nowait((handle, cmd))
+            if cmd["type"] == "compact":
+                await release.wait()
+                handle._handle_pi_event({"type": "compaction_end", "result": {"summary": "kept notes"}})
+            return {"success": True}
+
+        handle._rpc_command = rpc
+
+    monkeypatch.setattr(PiSessionHandle, "start", start)
+    engine, _, service, _, _ = await _make_env(tmp_path, PiDriver(cli_manager=object()))
+    try:
+        async with asyncio.timeout(5):
+            sid = (await service.send_or_create("demo", "first"))["session_id"]
+            handle, first = await calls.get()
+            assert first["type"] == "prompt"
+            content = "/compact" + (f" {instructions}" if instructions else "")
+            item = (await service.send_or_create("demo", content, session_id=sid))["queued_message"]
+            with pytest.raises(ConflictError):
+                await service.send_queued_message_now("demo", sid, item["id"])
+            assert calls.empty()
+            handle._handle_pi_event({"type": "agent_end"})
+            _, compact = await calls.get()
+            assert compact == (
+                {"type": "compact", "customInstructions": instructions} if instructions else {"type": "compact"}
+            )
+            assert "queued_message" in await service.send_or_create("demo", "next", session_id=sid)
+            assert calls.empty()
+            release.set()
+            _, prompt = await calls.get()
+            assert prompt == {"type": "prompt", "message": "next"}
+            entries = await service.event_log_store.list_after(sid)
+            assert [e["content"][0]["text"] for e in entries if e.get("subtype") == "compact_summary"] == ["kept notes"]
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("abort", [True, False])
+async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort):
+    from tests.unit.server.agent_runtime.cli_process_support import CliProcess
+
+    spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default", resume_thread_id="pi-session")
+    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    proc = CliProcess(())
+    handle._process = proc
+    calls = asyncio.Queue()
+
+    def receive(raw):
+        frame = json.loads(raw)
+        calls.put_nowait(frame)
+        if frame["type"] == "abort_compact":
+            proc.emit(type="response", id=frame["id"], success=True)
+
+    proc.stdin.write.side_effect = receive
+    reader = asyncio.create_task(handle._read_stdout())
+    try:
+        async with asyncio.timeout(3):
+            with pytest.raises(EngineInputNotSentError):
+                await handle.send_message("/compact keep shot table", message_uuid="bad", priority="now")
+            receipt = await handle.send_message("/compact", message_uuid="m")
+            assert receipt.accepted_by_engine
+            assert not receipt.queued
+            cmd = await calls.get()
+            assert cmd["type"] == "compact"
+            assert "customInstructions" not in cmd
+            if abort:
+                await handle.interrupt()
+                assert (await calls.get())["type"] == "abort_compact"
+                proc.emit(type="response", id=cmd["id"], success=False, error="stopped")
+            else:
+                proc.emit(type="response", id=cmd["id"], success=True, data={"summary": "done"})
+            events = handle.events()
+            frames = [await anext(events) for _ in range(5 if abort else 6)]
+            assert frames[0]["command_uuid"] == frames[1]["uuid"] == "m"
+            assert frames[2]["state"] == "running"
+            assert frames[-1]["state"] == "idle"
+            result = frames[-2]
+            assert result["type"] == "result"
+            assert result["is_error"] is abort
+            if abort:
+                assert result["result"] == "stopped"
+            else:
+                assert frames[3]["is_compact_summary"]
+                assert frames[3]["content"] == "done"
+                assert result["subtype"] == "success"
+    finally:
+        proc.exit(0)
+        await reader
