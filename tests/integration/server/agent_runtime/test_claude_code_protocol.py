@@ -325,3 +325,30 @@ async def test_default_permission_tracks_identity_across_cold_resume(cli_runtime
     assert "bypassPermissions" not in resumed
     assert (await manager.meta_store.get(sid)).permission_mode == "auto"
     assert manager.sessions[sid].permissions.fallback_reason == "root_prohibits_full_access"
+
+
+@pytest.mark.parametrize("installed", [True, False])
+async def test_claude_skill_wire_and_history(cli_runtime, tmp_path, installed):
+    manager, processes = cli_runtime
+    name = "compact" if installed else "remote-test-skill"
+    path = tmp_path / "projects/demo/.claude/skills" / name / "SKILL.md"
+    if installed:
+        await asyncio.to_thread(path.parent.mkdir, parents=True)
+        await asyncio.to_thread(path.touch)
+    prompt = f"/skill:{name} 精简第一集\n@episode/1"
+    sid = await manager.send_new_session("demo", prompt)
+    proc = processes[0]
+    frame = proc.written[-1]
+    async with manager.stream_messages(sid) as stream, asyncio.timeout(3):
+        proc.emit(type="system", subtype="session_state_changed", state="running")
+        proc.emit(type="user", uuid=frame["uuid"], message=frame["message"])
+        proc.emit(type="system", subtype="session_state_changed", state="idle")
+        async for event in stream:
+            if isinstance(event, LiveMessage) and event.message.get("status") == "completed":
+                break
+    entries = await manager.event_log_store.list_after(sid)
+    assert [e["content"] for e in entries if e["type"] == "user"] == [[{"type": "text", "text": prompt}]]
+    instruction = (
+        f"Follow the instructions at: {path}" if installed else f'Use the "{name}" skill to handle this request.'
+    )
+    assert frame["message"]["content"] == f'精简第一集\n@episode/1\n\n[The user invoked skill "{name}". {instruction}]'

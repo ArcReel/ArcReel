@@ -56,3 +56,14 @@ it("取消改写保留原消息，保存时提交当前排队版本", async () =
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "保存" })); });
   expect(action).toHaveBeenCalledWith(message, { text: "换个角度", images: [] });
 });
+
+it("Codex 带参数的 /compact 可插话", () => {
+  const { message } = tray();
+  const state = useAssistantStore.getState();
+  act(() => {
+    state.setSessionConfig({ ...state.sessionConfig!, engine_kind: "codex" });
+    state.upsertQueuedMessage({ ...message, content: [{ type: "text", text: "/compact 保留分镜表" }] });
+  });
+  expect(screen.getByRole("button", { name: "插话" })).toBeEnabled();
+  act(() => state.setSessionConfig(state.sessionConfig));
+});

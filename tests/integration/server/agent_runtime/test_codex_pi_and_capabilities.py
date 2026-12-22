@@ -58,6 +58,7 @@ def _make_codex_stub(
     *,
     login_frames: list[dict] | None = None,
     config_read_fails: bool = False,
+    hold_turn: bool = False,
 ) -> Path:
     script = f"""#!{sys.executable}
 import json, os, sys
@@ -118,6 +119,8 @@ for line in sys.stdin:
     elif method == "turn/start":
         send({{"id": req_id, "result": {{"turn": {{"id": "turn-1"}}}}}})
         send({{"method": "turn/started", "params": {{"turn": {{"id": "turn-1"}}}}}})
+        if {hold_turn!r}:
+            continue
         send({{"id": 9000, "method": "mcpServer/elicitation/request", "params": {{"serverName": "arcreel", "message": "Allow arcreel tool?", "_meta": {{"codex_approval_kind": "mcp_tool_call", "tool_name": "write_project_memory"}}}}}})
         tool_approval_resp = json.loads(sys.stdin.readline())
         record["rpc"].append(tool_approval_resp)
@@ -131,7 +134,7 @@ for line in sys.stdin:
         send({{"method": "thread/tokenUsage/updated", "params": {{"threadId": "codex-thread-1", "tokenUsage": {{"last": {{"inputTokens": 120, "cachedInputTokens": 20, "cacheWriteInputTokens": 0, "outputTokens": 40, "reasoningOutputTokens": 0, "totalTokens": 160}}, "total": {{"inputTokens": 120, "cachedInputTokens": 20, "cacheWriteInputTokens": 0, "outputTokens": 40, "reasoningOutputTokens": 0, "totalTokens": 160}}, "modelContextWindow": 200000}}}}}})
         send({{"method": "item/completed", "params": {{"item": {{"id": "msg-1", "type": "agentMessage", "text": "Codex reply ok"}}}}}})
         send({{"method": "turn/completed", "params": {{"turn": {{"id": "turn-1", "status": "completed"}}}}}})
-    elif method == "turn/interrupt":
+    elif method in ("turn/interrupt", "turn/steer"):
         send({{"id": req_id, "result": {{}}}})
 """
     return _write_executable(tmp_path / "fake-codex", script)
@@ -201,13 +204,19 @@ for line in sys.stdin:
         json.dump(record, fh)
     ctype = cmd.get("type")
     req_id = cmd.get("id")
-    if ctype == "get_state":
+    if ctype == "set_thinking_level":
+        send({{"type": "response", "id": req_id, "command": ctype, "success": True}})
+    elif ctype == "get_state":
         send({{"type": "response", "id": req_id, "command": "get_state", "success": True, "data": {{"sessionFile": "/tmp/pi-sess-1.jsonl", "sessionId": "pi-sess-1", "model": {{"id": "gpt-4o-mini"}}}}}})
     elif ctype == "get_session_stats":
         send({{"type": "response", "id": req_id, "command": "get_session_stats", "success": True, "data": {{"contextUsage": {{"tokens": 500, "contextWindow": 128000, "percent": 0.39}}}}}})
     elif ctype == "prompt":
         send({{"type": "response", "id": req_id, "command": "prompt", "success": True}})
         msg_text = cmd.get("message", "")
+        if msg_text.startswith("/skill:"):
+            send({{"type": "agent_start"}})
+            send({{"type": "agent_end", "messages": []}})
+            continue
         if msg_text.startswith("/arcreel-"):
             continue
         send({{"type": "agent_start"}})
@@ -1243,6 +1252,8 @@ async def test_codex_compaction_rpc_and_summary(tmp_path, summary):
     assert (entry["subtype"], entry["uuid"]) == ("compact_summary", "compact-item")
     await handle.send_message("/skill:compact", message_uuid="skill")
     assert calls[-1][0] == "turn/start"
+    assert calls[-1][1]["input"][-1] == {"type": "text", "text": "$compact"}
+    assert _drain(handle)[-1]["content"] == "/skill:compact"
     await handle.send_message("/compact keep notes", message_uuid="m2")
     assert calls[-1][0] == "turn/start"
 
@@ -1312,7 +1323,7 @@ async def test_pi_compact_closed_stdin_rejects_before_start(tmp_path):
     assert not handle._pending_rpc
 
 
-def _pi_compact_process():
+def _pi_compact_process(*, cancel_on_abort=False):
     from tests.unit.server.agent_runtime.cli_process_support import CliProcess
 
     proc = CliProcess(())
@@ -1323,6 +1334,9 @@ def _pi_compact_process():
         command = frame["type"]
         if command == "abort":
             proc.emit(type="response", id=frame["id"], command=command, success=True)
+            if cancel_on_abort:
+                proc.emit(type="compaction_end", aborted=True)
+                proc.emit(type="response", id=proc.written[0]["id"], success=False, error="Compaction cancelled")
         elif command == "abort_compact":
             proc.emit(
                 type="response", id=frame["id"], command=command, success=False, error="Unknown command: abort_compact"
@@ -1364,7 +1378,7 @@ async def test_pi_compact_timeout_reaches_consumer_before_stdout_closes(tmp_path
 async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort, summary):
     spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default", resume_thread_id="pi-session")
     handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
-    handle._process = proc = _pi_compact_process()
+    handle._process = proc = _pi_compact_process(cancel_on_abort=True)
     reader = asyncio.create_task(handle._read_stdout())
     try:
         async with asyncio.timeout(3):
@@ -1379,7 +1393,7 @@ async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort, summary):
             if abort:
                 await handle.interrupt()
                 assert proc.written[-1]["type"] == "abort"
-                proc.emit(type="response", id=cmd["id"], success=False, error="stopped")
+                assert proc.returncode is None
             else:
                 proc.emit(type="response", id=cmd["id"], success=True, data={"summary": summary})
             events = handle.events()
@@ -1389,9 +1403,10 @@ async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort, summary):
             assert frames[-1]["state"] == "idle"
             result = frames[-2]
             assert result["type"] == "result"
-            assert result["is_error"] is abort
+            assert not result["is_error"]
             if abort:
-                assert result["result"] == "stopped"
+                assert result["subtype"] == "interrupted"
+                assert result["stop_reason"] == "aborted"
             else:
                 assert frames[3]["is_compact_summary"]
                 assert frames[3]["content"] == ("done" if summary else "")
@@ -1399,3 +1414,90 @@ async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort, summary):
     finally:
         proc.exit(0)
         await reader
+
+
+@pytest.fixture
+async def codex_service(tmp_path):
+    from lib.db.repositories.agent_repo import AgentRepository
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
+
+    capture = tmp_path / "codex.json"
+    stub = _make_codex_stub(tmp_path, capture, hold_turn=True)
+    driver = CodexDriver(default_cli_path=str(stub))
+    engine, factory, service, _, root = await _make_env(tmp_path, driver)
+    service.session_manager.drivers.register(driver)
+    try:
+        async with factory() as db:
+            repo = AgentRepository(db)
+            agent = await repo.create(
+                display_name="Codex", engine_kind="codex", source_kind="oauth", cli_path=str(stub)
+            )
+            await repo.set_default(agent.id)
+            await db.commit()
+        yield service, capture, root / "projects/demo"
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_codex_compact_instructions_send_references_and_steer(codex_service):
+    from lib.project.focus import EpisodeTarget
+
+    service, capture, _ = codex_service
+    prompt = "/compact 保留分镜表"
+    refs = [EpisodeTarget(episode_id=1)]
+    sid = (await service.send_or_create("demo", prompt, references=refs))["session_id"]
+    item = (await service.send_or_create("demo", prompt, session_id=sid, references=refs))["queued_message"]
+    await service.send_queued_message_now("demo", sid, item["id"])
+    calls = json.loads(capture.read_text())["rpc"]
+    assert [(c["method"], c["params"]["input"]) for c in calls if c.get("method", "").startswith("turn/")] == [
+        (method, [{"type": "text", "text": "/compact 保留分镜表\n@episode/1"}])
+        for method in ("turn/start", "turn/steer")
+    ]
+
+
+async def test_codex_skill_wire_and_history(codex_service):
+    service, capture, cwd = codex_service
+    path = cwd / ".agents/skills/compact/SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.touch()
+    prompt = "/skill:compact 精简第一集\n@episode/1"
+    sid = (await service.send_or_create("demo", prompt))["session_id"]
+    entries = await service.event_log_store.list_after(sid)
+    assert [e["content"] for e in entries if e["type"] == "user"] == [[{"type": "text", "text": prompt}]]
+    calls = json.loads(capture.read_text())["rpc"]
+    [inputs] = [c["params"]["input"] for c in calls if c.get("method") == "turn/start"]
+    assert inputs == [
+        {"type": "skill", "name": "compact", "path": str(path)},
+        {"type": "text", "text": "$compact 精简第一集\n@episode/1"},
+    ]
+
+
+async def test_pi_stuck_compact_interrupt_resumes_session_with_native_skill(tmp_path):
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
+
+    capture = tmp_path / "pi.json"
+    driver = PiDriver(default_cli_path=str(_make_pi_stub(tmp_path, capture)))
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+    manager.drivers.register(driver)
+    try:
+        sid = await manager.send_new_session("demo", "/compact", engine_kind="pi")
+        consumer = manager.sessions[sid]._event_task
+        async with asyncio.timeout(3.5):
+            await manager.interrupt_session(sid)
+            await asyncio.shield(consumer)
+        assert sid not in manager.sessions
+        meta = await manager.meta_store.get(sid)
+        assert meta.status == "interrupted"
+        assert meta.engine_thread_id == "/tmp/pi-sess-1.jsonl"
+        prompt = "/skill:compact 精简第一集\n@episode/1"
+        await manager.send_message(sid, prompt, meta=meta)
+        await _wait_idle(service, sid)
+        record = json.loads(capture.read_text())
+        assert record["args"][record["args"].index("--session") + 1] == meta.engine_thread_id
+        assert any(c.get("message") == prompt for c in record["commands"])
+        assert await manager.get_status(sid) == "completed"
+    finally:
+        await service.shutdown()
+        await engine.dispose()

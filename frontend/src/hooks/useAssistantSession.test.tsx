@@ -359,7 +359,13 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toBeUndefined();
     });
 
-    it("keeps staged references for the next prompt after a typed /compact", async () => {
+    it.each([
+      ["codex", "/compact", true],
+      ["codex", "/compact 保留分镜表", false],
+      ["claude_code", "/compact 保留分镜表", true],
+      ["pi", "/compact 保留分镜表", true],
+      ["acp", "/compact 保留分镜表", true],
+    ] as const)("%s routes references for %s", async (engine_kind, prompt, keep) => {
       mockIdleSession();
       const send = vi.spyOn(API, "sendAssistantMessage").mockResolvedValue({
         session_id: "session-1", status: "accepted", entry: null, queued_message: null,
@@ -369,10 +375,12 @@ describe("useAssistantSession", () => {
       const ref = { kind: "episode", episode_id: 1 } as const;
       await act(async () => {
         useAssistantStore.getState().setComposerReference(key, ref);
-        await result.current.sendMessage("/compact keep notes", undefined, key);
+        const state = useAssistantStore.getState();
+        state.setSessionConfig({ ...state.sessionConfig!, engine_kind });
+        await result.current.sendMessage(prompt, undefined, key);
       });
-      expect(send.mock.calls[0][6]).toEqual([]);
-      expect(useAssistantStore.getState().composerDrafts[key]?.references).toEqual([ref]);
+      expect(send.mock.calls[0][6]).toEqual(keep ? [] : [ref]);
+      expect(useAssistantStore.getState().composerDrafts[key]?.references ?? []).toEqual(keep ? [ref] : []);
     });
 
     it("reuses idempotency key on retry after failure, mints fresh key for different content, and separates startup failures", async () => {

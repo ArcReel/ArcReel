@@ -1086,3 +1086,39 @@ async def test_acp_native_compact_only_runs_as_a_prompt(tmp_path: Path) -> None:
     assert [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"] == [
         [{"type": "text", "text": "/compact"}]
     ]
+
+
+async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
+
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, stub, state_file=state)
+    path = spec.project_cwd / ".arcreel/skills/compact/SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.touch()
+    driver = AcpEngineDriver()
+    open_session = driver.open_session
+
+    async def open_stub(_spec):
+        return await open_session(spec)
+
+    monkeypatch.setattr(driver, "open_session", open_stub)
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    try:
+        prompt = "/skill:compact 精简第一集\n@episode/1"
+        sid = await service.session_manager.send_new_session("demo", prompt)
+        await _wait_idle(service, sid)
+        entries = await service.event_log_store.list_after(sid)
+        assert [e["content"] for e in entries if e["type"] == "user"] == [[{"type": "text", "text": prompt}]]
+        methods = json.loads(state.read_text())["methods"]
+        [blocks] = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
+        assert blocks == [
+            {
+                "type": "text",
+                "text": f'精简第一集\n@episode/1\n\n[The user invoked skill "compact". Follow the instructions at: {path}]',
+            }
+        ]
+    finally:
+        await service.shutdown()
+        await engine.dispose()
