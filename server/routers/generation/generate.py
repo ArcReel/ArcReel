@@ -64,10 +64,8 @@ from server.http.auth import CurrentUser
 from server.http.i18n import Translator
 from server.routers._validators import require_audio_switch_supported, require_video_bucket_capability
 from server.services.admission.image_references import (
-    active_storyboard_ids,
     check_asset_image_limit,
     check_storyboard_image_limit,
-    planned_previous_storyboard_id,
     reference_image_limit,
     require_i2i_external_image_supply_if_needed,
 )
@@ -172,43 +170,28 @@ async def generate_storyboard(
         if resolved[0].get("image_prompt") is None:
             raise ConflictError("script_prompt_pending", segment_id=segment_id)
         require_admitted_storyboard_references(project, [resolved[0]])
-        previous_id = planned_previous_storyboard_id(items, id_field, resolved[1])
 
         return (
             resolve_target_settings(project, resolved[0]),
             script,
             episode,
             pm_local.get_project_path(project_name),
-            previous_id,
         )
 
-    project, script, episode, path, previous_id = await run_sync_transaction(_sync)
+    project, script, episode, path = await run_sync_transaction(_sync)
     queue = get_generation_queue()
     maximum, model = await reference_image_limit(project_name, project, path)
-    planned_ids = await active_storyboard_ids(
-        queue,
-        project_name=project_name,
-        resource_ids=[previous_id] if previous_id is not None else [],
-        script_file=req.script_file,
-        user_id=user.id,
-    )
 
-    def check_limit() -> int:
-        current_script = (
-            get_project_manager().load_script(project_name, req.script_file) if previous_id is not None else script
-        )
-        return check_storyboard_image_limit(
+    try:
+        ref_count = await run_sync_transaction(
+            check_storyboard_image_limit,
             project,
-            current_script,
+            script,
             path,
             episode=episode,
             resource_id=segment_id,
             limit=(maximum, model),
-            planned_ids=planned_ids,
         )
-
-    try:
-        ref_count = await run_sync_transaction(check_limit)
     except ImageCapabilityError as exc:
         raise BadRequestError(exc.code, **exc.params).with_diagnostic({"code": exc.code, "params": exc.params}) from exc
     await require_i2i_external_image_supply_if_needed(project, has_references=ref_count > 0)

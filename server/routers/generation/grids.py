@@ -37,15 +37,16 @@ from lib.project.project_manager import get_project_manager
 from lib.script.grid.grid_access import ensure_grid_writable
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.grid_resolution import resolve_large_grid_allowed
-from lib.script.grid.layout import grid_aspect_ratio_for, max_cell_count, plan_grid_chunks, video_aspect_ratio_of
+from lib.script.grid.layout import grid_aspect_ratio_for, max_cell_count, video_aspect_ratio_of
 from lib.script.grid.models import GridGeneration, build_grid_task_payload
 from lib.script.grid.prompt_builder import pending_grid_prompt_ids
 from lib.script.shot_models import resolve_grid_spec
-from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
+from lib.script.storyboard_sequence import get_storyboard_items, group_shots_by_scene
 from server.http.auth import CurrentUser
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.services.admission.image_references import (
     check_grid_image_limit,
+    plan_auto_grid_chunks,
     reference_image_limit,
     require_i2i_external_image_supply_if_needed,
 )
@@ -176,7 +177,7 @@ async def generate_grid(
     task_ids_by_grid = {member.unit_id: member.task_id for member in members if member.task_id}
     grid_ids = list(task_ids_by_grid)
     task_ids = [member.task_id for member in members if member.task_id]
-    unsplit_grid_ids = [chunk.grid.id for chunk in plan.unsplit if chunk.grid is not None]
+    unsplit_grid_ids = plan.unsplit_grid_ids
     blocked = [
         {
             "scene_id": item.scene_id,
@@ -272,8 +273,10 @@ async def get_grid_capability(
             script = _load_admitted_grid_script(project_name, project, script_file, episode)
             items, field, *_ = get_storyboard_items(script)
             inputs = []
-            for group in group_scenes_by_segment_break(items, field):
-                for chunk, _layout in plan_grid_chunks(group, video_aspect_ratio_of(project), allow_large_grid=allowed):
+            for group in group_shots_by_scene(items):
+                for chunk, _layout in plan_auto_grid_chunks(
+                    project, script, path, group, maximum=limit[0], large_t2i=allowed, large_i2i=allowed
+                ):
                     ids = [str(item[field]) for item in chunk]
                     try:
                         count = check_grid_image_limit(project, script, path, ids, limit)

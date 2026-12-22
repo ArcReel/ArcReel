@@ -49,6 +49,7 @@ from lib.project.asset_types import (
 from lib.project.project_manager import VALID_GENERATION_MODES as _VALID_GENERATION_MODES
 from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
+from lib.script.reference_video.script_preview import derive_utterances
 from lib.script.script_models import (
     AD_TARGET_DURATION_DRIFT_THRESHOLD,
     ad_script_total_duration,
@@ -1224,6 +1225,8 @@ class DataValidator:
         errors: list[ValidationMessage],
         warnings: list[ValidationMessage],
         *,
+        language: str | None,
+        speech_rate_override: float | None,
         project_dir: Path | None = None,
     ) -> None:
         """验证 video_units（参考生视频）"""
@@ -1265,6 +1268,11 @@ class DataValidator:
                 type(duration) is not int or (duration <= 0 and not (duration == 0 and blank_shell))
             ):
                 errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
+            elif duration and isinstance(text, str) and "{" in text:
+                utterances, _ = derive_utterances(text)
+                spoken = sum(estimate_spoken_seconds(line.text, language, speech_rate_override) for line in utterances)
+                if spoken > duration:
+                    warnings.append(_m("val_unit_speech_overflow", prefix=prefix, spoken=spoken, duration=duration))
 
             if project_dir is not None:
                 self._validate_generated_assets(
@@ -1332,6 +1340,8 @@ class DataValidator:
                 episode.get("video_units", []),
                 errors,
                 warnings,
+                language=scene_language,
+                speech_rate_override=scene_speech_rate,
                 project_dir=artifact_root,
             )
         else:

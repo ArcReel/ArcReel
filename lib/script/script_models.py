@@ -139,7 +139,7 @@ class NarrationSegment(BaseModel):
 
     model_config = _STRICT_CONFIG
 
-    LEGACY_DROPPED_FIELDS: ClassVar[frozenset[str]] = frozenset({"clues_in_segment"})
+    LEGACY_DROPPED_FIELDS: ClassVar[frozenset[str]] = frozenset({"clues_in_segment", "segment_break"})
 
     @model_validator(mode="before")
     @classmethod
@@ -151,7 +151,6 @@ class NarrationSegment(BaseModel):
 
     segment_id: str = Field(description="分镜 ID，格式 E{集}S{序号} 或 E{集}S{序号}_{子序号}")
     duration_seconds: int | None = Field(default=None, strict=True, gt=0, description="按语速和动作估算的秒数，可暂缺")
-    segment_break: bool = Field(default=False, description="是否为场景切换点")
     utterances: list[CharacterLine] = Field(default_factory=list, description="按顺序出现的角色台词")
     source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
     novel_text: str = Field(description="小说原文（必须原样保留，用于后期配音）")
@@ -215,7 +214,7 @@ class DramaScene(BaseModel):
 
     model_config = _STRICT_CONFIG
 
-    LEGACY_DROPPED_FIELDS: ClassVar[frozenset[str]] = frozenset({"scene_type", "clues_in_scene"})
+    LEGACY_DROPPED_FIELDS: ClassVar[frozenset[str]] = frozenset({"scene_type", "clues_in_scene", "segment_break"})
 
     @model_validator(mode="before")
     @classmethod
@@ -226,7 +225,6 @@ class DramaScene(BaseModel):
 
     scene_id: str = Field(min_length=1, description="分镜 ID，格式 E{集}S{序号} 或 E{集}S{序号}_{子序号}")
     duration_seconds: int | None = Field(default=None, strict=True, gt=0, description="按语速和动作估算的秒数，可暂缺")
-    segment_break: bool = Field(default=False, description="是否为场景切换点")
     characters_in_scene: list[str] = Field(description="出场角色名称列表")
     scenes: list[str] = Field(default_factory=list, description="出场场景名称列表")
     props: list[str] = Field(default_factory=list, description="出场道具名称列表")

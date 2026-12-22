@@ -145,7 +145,8 @@ it("shows resolved project default models and effective project params in the me
       aspect_ratio: "16:9",
       episodes: [],
       characters: {},
-      default_image_backend: "volcengine/seedream-4.0",
+      image_provider_t2i: "volcengine/seedream-4.0",
+      image_provider_i2i: "openai/gpt-image-2",
       video_backend: "google/veo-3.1",
       video_generate_audio: true,
       model_settings: {
@@ -187,7 +188,7 @@ it("shows resolved project default models and effective project params in the me
   vi.mocked(API.estimateGeneration).mockResolvedValue({
     targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
   });
-  inspector();
+  inspector({ ...read, shots: [{ ...read.shots[1], image: "previous.png" }, read.shots[0]] });
   expect(await screen.findByText(/跟随项目.*Seedream 4.0/)).toBeVisible();
   expect(await screen.findByText(/跟随项目.*Veo 3.1/)).toBeVisible();
   expect(screen.getByText("16:9")).toBeVisible();

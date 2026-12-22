@@ -622,11 +622,11 @@ def _named_image_bases(tmp_path: Path, name: str, *, asset_names: bool = False, 
     image.write_bytes(sheet)
     composite = tmp_path / "grid.png"
     composite.write_bytes(b"composite")
-    previous = tmp_path / "previous.png"
-    previous.write_bytes(b"previous")
+    extra = tmp_path / "extra.png"
+    extra.write_bytes(b"extra")
     references = (
         VisualReference(path=image, role="asset_sheet", logical_type="character", logical_id=name, kind="sheet"),
-        VisualReference(path=previous, role="previous_storyboard", logical_type="storyboard", logical_id="E1S00"),
+        VisualReference(path=extra, role="source", logical_type="material", logical_id="photo"),
     )
     members = [
         GridStoryboardVisual("E1S1", f"@[{name}]推门，@[路人]回头", "走"),
@@ -679,4 +679,4 @@ def test_storyboard_and_grid_bases_do_not_depend_on_asset_names(tmp_path: Path) 
         assert "Alice" not in basis.normalized_bytes().decode("utf-8"), kind
     inputs = json.loads(alice["storyboard"].normalized_bytes())["inputs"]
     assert inputs["image_prompt"] == "图1推门，@[路人]回头"
-    assert inputs["references"][1]["logical_identity"] == {"type": "storyboard", "id": "E1S00"}
+    assert inputs["references"][1]["logical_identity"] == {"type": "material", "id": "photo"}

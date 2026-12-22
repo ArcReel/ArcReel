@@ -81,6 +81,7 @@ MESSAGES = {
     "val_utterance_speaker_type": "{prefix}: speaker должен быть строкой или null",
     "val_utterance_dialogue_speaker": "{prefix}: у dialogue должен быть непустой speaker",
     "val_utterance_voiceover_speaker": "{prefix}: у voiceover не должно быть speaker",
+    "val_unit_speech_overflow": "Речь в {prefix} займёт около {spoken:.1f} с, что превышает длительность кадра {duration} с.",
     "val_scene_speech_overflow": (
         "{prefix}: расчётная длительность речи {spoken:.1f} с превышает длительность сцены {duration} с более чем на "
         "{tolerance:.0%} (предел допуска {budget:.1f} с); длинный диалог может не уместиться или звучать слишком быстро "

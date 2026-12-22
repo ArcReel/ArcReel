@@ -54,7 +54,7 @@ async function fixture(request) {
       for (let i = segments.length + 1; i <= count; i++) {
         const segment_id = `E1S${String(i).padStart(2, "0")}`;
         operations.push({ op: "insert_after", after_id, item: {
-          segment_id, novel_text: `Rain over the city · ${i}`, duration_seconds: 4, segment_break: false,
+          segment_id, novel_text: `Rain over the city · ${i}`, duration_seconds: 4,
           characters_in_segment: [], scenes: [], props: [], image_prompt: "Rain", video_prompt: "Push in",
         } });
         after_id = segment_id;

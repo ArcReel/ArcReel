@@ -74,7 +74,7 @@ class TestGenerationTasks:
         assert entry.artifact_path == "storyboards/scene_E1S01.png"
 
     async def test_schema8_storyboard_refuses_unclaimed_asset_sheets_before_provider(self, tmp_path, monkeypatch):
-        """资产图文件在但清单未登记即不可用：生成在解析供应商之前被拒，一次报全；未登记的上一分镜图只是略去。"""
+        """资产图文件在但清单未登记即不可用：生成在解析供应商之前被拒，一次报全。"""
         pm, project_path = seed_real_task_project(tmp_path)
         mutate_script_json(
             project_path,
@@ -333,12 +333,6 @@ class TestGenerationTasks:
                     logical_id="Alice",
                     kind="sheet",
                 ),
-                VisualReference(
-                    path=previous_path,
-                    role="previous_storyboard",
-                    logical_type="storyboard",
-                    logical_id="E1S01",
-                ),
             ),
         )
         captured_basis: list[ArtifactBasis] = []
@@ -375,7 +369,7 @@ class TestGenerationTasks:
             {"script_file": "episode_1.json", "prompt": "direct prompt"},
         )
 
-        assert fake_generator.reference_bytes == [b"selected-character", b"selected-previous"]
+        assert fake_generator.reference_bytes == [b"selected-character"]
         assert captured_basis == [expected_basis]
 
     async def test_formal_image_commit_requires_the_exact_selected_version_record(self, tmp_path, monkeypatch):

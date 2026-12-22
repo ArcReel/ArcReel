@@ -239,7 +239,6 @@ class UpdateSegmentRequest(BaseModel):
     script_file: str
     base_revision: int = Field(ge=1, strict=True)
     duration_seconds: int | None = None
-    segment_break: bool | None = None
     novel_text: str | None = None
     utterances: list[dict] | None = None
     image_model: str | None = None

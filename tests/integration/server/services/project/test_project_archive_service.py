@@ -107,7 +107,6 @@ def _build_episode_payload(*, video_uri: str | None = None) -> dict:
             {
                 "segment_id": "E1S01",
                 "duration_seconds": 4,
-                "segment_break": False,
                 "novel_text": "原文",
                 "characters_in_segment": ["Hero"],
                 "scenes": [],

@@ -225,7 +225,6 @@ async def test_formal_candidates(tmp_path, monkeypatch, bound_db_factory):
             {
                 "segment_id": key,
                 "duration_seconds": 4,
-                "segment_break": True,
                 "characters_in_segment": [],
                 "scenes": [],
                 "props": [],

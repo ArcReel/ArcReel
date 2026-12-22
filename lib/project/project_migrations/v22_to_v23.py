@@ -20,6 +20,7 @@ from lib.infra.project_write_journal import track_write
 from lib.project.project_migration_report import MigrationAdjustment, MigrationSkippedArtifact
 from lib.project.project_migrations.backups import ensure_versioned_backup, set_aside_as_kept_copy
 from lib.project.project_migrations.v22_sources import prepare_episode_sources
+from lib.project.project_schema import STORYBOARD_BASIS_VERSION
 from lib.script.item_ids import max_item_number, raise_item_id_high_water, stored_item_id_high_water
 
 type Apply = Callable[[], None]
@@ -36,13 +37,16 @@ class Upgrade:
     skipped: list[MigrationSkippedArtifact] = field(default_factory=list)
 
 
-def prepare_plain_text_prompts(upgrade: Upgrade) -> Apply | None:
+def prepare_formal_scripts(upgrade: Upgrade) -> Apply | None:
     """Read all formal scripts before any domain starts writing."""
     from lib.project.project_migrations.v22_prompts import convert_item
+    from lib.project.project_migrations.v22_storyboards import current_storyboards, reanchor_storyboards
     from lib.script.formal_script import ForeignFormalScriptError, formal_script_filename
     from lib.script.script_skeleton import resolve_kind_items
 
+    version = upgrade.original["schema_version"]
     changes = {}
+    current = {}
     scripts = upgrade.root / "scripts"
     if scripts.is_symlink():
         raise ValueError("unexpected scripts symlink")
@@ -76,18 +80,21 @@ def prepare_plain_text_prompts(upgrade: Upgrade) -> Apply | None:
         items, _, kind = resolve_kind_items(script)
         if kind == "video_units" or not isinstance(items, list):
             continue
+        current.update(current_storyboards(upgrade.root, upgrade.original, number, script))
         changed = keep = False
         for item in items:
             if isinstance(item, dict):
                 before = dict(item)
-                keep |= convert_item(item, kind)
+                item.pop("segment_break", None)
+                if version == 22:
+                    keep |= convert_item(item, kind)
                 changed |= item != before
         if changed:
             changes[path] = (script, number, keep)
 
     def apply() -> None:
         for path, (script, number, keep) in changes.items():
-            ensure_versioned_backup(path, 22)
+            ensure_versioned_backup(path, version)
             if keep:
                 backup = set_aside_as_kept_copy(path, 22, copy=True)
                 upgrade.adjusted.append(
@@ -99,8 +106,9 @@ def prepare_plain_text_prompts(upgrade: Upgrade) -> Apply | None:
                     )
                 )
             atomic_write_json(path, script)
+        reanchor_storyboards(upgrade.root, current, version)
 
-    return apply if changes else None
+    return apply if changes or current else None
 
 
 def prepare_ads(upgrade: Upgrade) -> Apply | None:
@@ -454,7 +462,7 @@ def migrate(project_dir: Path) -> Upgrade:
 
     items = prepare_legacy_bgm(project_dir, original)
     operations = (
-        prepare_plain_text_prompts(upgrade),
+        prepare_formal_scripts(upgrade),
         prepare_episode_sources(upgrade),
         prepare_ads(upgrade),
         prepare_grids(upgrade),
@@ -465,4 +473,5 @@ def migrate(project_dir: Path) -> Upgrade:
     for apply in operations:
         if apply is not None:
             apply()
+    upgrade.project["storyboard_basis_version"] = STORYBOARD_BASIS_VERSION
     return upgrade

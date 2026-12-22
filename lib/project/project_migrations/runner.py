@@ -19,7 +19,7 @@ from lib.artifacts.formal_write import project_metadata_lock
 from lib.episode.episode_paths import episode_drafts_dir
 from lib.episode.source_text import parse_positive_episode_num
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
-from lib.infra.json_io import atomic_write_json
+from lib.infra.json_io import atomic_write_json, load_json
 from lib.infra.path_safety import try_safe_join
 from lib.infra.project_write_journal import history_recovery_required
 from lib.project.history_activation import (
@@ -51,7 +51,9 @@ from lib.project.project_migrations.staged_swap import cleanup_completed_swap_di
 from lib.project.project_schema import (
     CURRENT_PROJECT_SCHEMA_VERSION,
     SQLITE_HISTORY_SCHEMA_VERSION,
+    STORYBOARD_BASIS_VERSION,
     inspect_project_schema,
+    needs_storyboard_upgrade,
     parse_project_schema_version,
 )
 
@@ -150,7 +152,7 @@ def migrate_project_dir(
     - 非项目目录（缺少 ``project.json``）返回 ``False``；
     - 低于 ``MIN_SUPPORTED_PROJECT_SCHEMA_VERSION``（``v22`` / ``v0.40.0``）、高于当前版本或
       ``schema_version`` 损坏的项目在写入任何文件前直接抛 :class:`UnsupportedProjectSchemaError`；
-    - 已是当前版本时，按需将逻辑 ``versions/versions.json`` 激活进 SQLite 历史并收尾未完成的迁移报告。
+    - 已是当前版本时，按需平移早期 v23 的分镜图登记，将逻辑 ``versions/versions.json`` 激活进 SQLite 历史并收尾未完成的迁移报告。
     """
     status = inspect_project_schema(project_dir, current_version=CURRENT_SCHEMA_VERSION)
     if status.state == "missing":
@@ -167,6 +169,9 @@ def migrate_project_dir(
         changed = False
         if not restoring_snapshot and current_history_needs_activation(project_dir):
             changed = activate_current_history(project_dir)
+        if status.legacy_storyboards:
+            with project_metadata_lock(project_dir):
+                changed |= _upgrade_development_storyboards(project_dir)
         _finish_unfinished_report(project_dir)
         return changed
 
@@ -180,7 +185,7 @@ def migrate_project_dir(
             version = _load_schema_version(project_dir)
             if version == CURRENT_SCHEMA_VERSION:
                 _finish_unfinished_report(project_dir)
-                return False
+                return _upgrade_development_storyboards(project_dir)
             migrator = MIGRATORS.get(version)
             if migrator is None:
                 raise RuntimeError(f"no migrator from v{version}")
@@ -202,6 +207,21 @@ def migrate_project_dir(
             atomic_write_json(project_file, upgrade.project)
             report.complete = True
             write_migration_report(project_dir, report)
+    return True
+
+
+def _upgrade_development_storyboards(root: Path) -> bool:
+    """只检查一次，避免后续编辑使过期登记碰巧匹配旧口径。"""
+    path = root / "project.json"
+    project = load_json(path)
+    if not needs_storyboard_upgrade(project):
+        return False
+    apply = v22_to_v23.prepare_formal_scripts(v22_to_v23.Upgrade(root, project, dict(project)))
+    ensure_versioned_backup(path, 23)
+    if apply is not None:
+        apply()
+    project["storyboard_basis_version"] = STORYBOARD_BASIS_VERSION
+    atomic_write_json(path, project)
     return True
 
 
@@ -280,7 +300,7 @@ def run_project_migrations(projects_dir: Path) -> MigrationSummary:
             assert status.version is not None
             version = status.version
             if version == CURRENT_SCHEMA_VERSION and not (
-                history_recovery_required(child) or current_history_needs_activation(child)
+                history_recovery_required(child) or current_history_needs_activation(child) or status.legacy_storyboards
             ):
                 clear_migration_failure(child)
                 _finish_unfinished_report(child)
@@ -312,16 +332,17 @@ def cleanup_stale_backups(projects_dir: Path, max_age_days: int = 7) -> None:
         project_backup_versions = tuple(
             version for version in range(CURRENT_SCHEMA_VERSION) if version < schema_version
         )
+        storyboard_versions = project_backup_versions if status.legacy_storyboards else (*project_backup_versions, 23)
         sources = (
-            (project_dir / "project.json", project_backup_versions),
+            (project_dir / "project.json", storyboard_versions),
             (
                 project_dir / "versions" / "versions.json",
                 (*project_backup_versions, SQLITE_HISTORY_SCHEMA_VERSION)
                 if schema_version >= SQLITE_HISTORY_SCHEMA_VERSION
                 else project_backup_versions,
             ),
-            (project_dir / ".arcreel_artifacts.json", project_backup_versions),
-            *((source, project_backup_versions) for source in _bound_script_sources(project_dir)),
+            (project_dir / ".arcreel_artifacts.json", storyboard_versions),
+            *((source, storyboard_versions) for source in _bound_script_sources(project_dir)),
             *((source, project_backup_versions) for source in _timeline_backup_sources(project_dir)),
             *(
                 (backup.with_name(backup.name.rsplit(".bak.v22-", 1)[0]), (22,))

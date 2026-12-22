@@ -33,7 +33,6 @@ def _narration_script(resource_id: str) -> dict:
             {
                 "segment_id": resource_id,
                 "duration_seconds": 4,
-                "segment_break": False,
                 "novel_text": "text",
                 "characters_in_segment": [],
                 "scenes": [],

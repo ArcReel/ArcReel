@@ -130,7 +130,6 @@ def grid_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Proje
                     {
                         "segment_id": f"E1S0{i}",
                         "episode": 1,
-                        "segment_break": i == 3,
                         "duration_seconds": 4,
                         "novel_text": "text",
                         "characters_in_segment": [],

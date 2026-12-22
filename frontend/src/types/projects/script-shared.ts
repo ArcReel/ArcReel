@@ -15,7 +15,6 @@ export interface RenderedPromptPreview {
   gaps?: PromptPreviewGap[];
   reference_count?: number;
   max_reference_images?: number | null;
-  previous_storyboard?: string | null;
   text: string | null;
   unavailable: string | null;
   warnings: string[];

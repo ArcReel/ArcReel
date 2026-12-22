@@ -238,7 +238,6 @@ async def preview_script_item_prompts(
                 {
                     "reference_count": rendered.reference_count,
                     "max_reference_images": rendered.max_reference_images,
-                    "previous_storyboard": rendered.previous_storyboard,
                 }
                 if rendered.reference_count is not None
                 else {}
@@ -383,7 +382,6 @@ async def update_scene(
         "characters_in_scene",
         "scenes",
         "props",
-        "segment_break",
         "utterances",
         "note",
         "source_text",

@@ -94,7 +94,7 @@ def _script(**target_fields: Any) -> dict[str, Any]:
         "shots": [
             _shot("E1S01", generated_assets={"storyboard_image": "storyboards/scene_E1S01.png"}),
             _shot(TARGET, **target),
-            _shot("E1S03", segment_break=True),
+            _shot("E1S03"),
         ],
     }
 
@@ -165,7 +165,7 @@ def _identity_binder(
 
 
 class TestAssemblyOrder:
-    def test_products_then_sheets_by_field_then_previous_storyboard(self, tmp_path):
+    def test_products_then_sheets_by_field_only(self, tmp_path):
         fixture = _Fixture(tmp_path)
         fixture.target()["products_in_shot"] = ["保温杯", "杯刷", "杯垫"]
 
@@ -178,7 +178,6 @@ class TestAssemblyOrder:
             ("asset_sheet", "character", "张三/劲装", "sheet"),
             ("asset_sheet", "scene", "祠堂", "sheet"),
             ("asset_sheet", "prop", "玉佩", "sheet"),
-            ("previous_storyboard", "storyboard", "E1S01", None),
         ]
 
     def test_references_are_deduplicated_by_path_keeping_the_first_occurrence(self, tmp_path):
@@ -198,7 +197,6 @@ class TestAssemblyOrder:
             ("张三", "characters/张三.png"),
             ("祠堂", "scenes/祠堂.png"),
             ("玉佩", "props/玉佩.png"),
-            ("E1S01", "storyboards/scene_E1S01.png"),
         ]
 
 
@@ -323,22 +321,21 @@ class TestFreeze:
             if ref.claim is not None
         }
 
-    def test_preview_and_execution_reject_excess_including_previous_storyboard(self, tmp_path):
+    def test_preview_and_execution_reject_excess_explicit_inputs(self, tmp_path):
         from lib.backends.image_errors import ImageCapabilityError
 
         generation_input = _admitted(_Fixture(tmp_path))
         with pytest.raises(ImageCapabilityError) as preview:
-            generation_input.render(max_reference_images=5, model="m")
+            generation_input.render(max_reference_images=4, model="m")
         with pytest.raises(ImageCapabilityError) as execution:
-            generation_input.freeze(max_reference_images=5, model="m", bind_claims=_identity_binder)
+            generation_input.freeze(max_reference_images=4, model="m", bind_claims=_identity_binder)
         assert preview.value.code == execution.value.code == "image_reference_images_exceeded"
         assert preview.value.params == execution.value.params
         assert preview.value.params == {
             "model": "m",
-            "count": 6,
-            "limit": 5,
-            "names": "E1S01",
-            "previous_storyboard": "E1S01",
+            "count": 5,
+            "limit": 4,
+            "names": "玉佩",
         }
 
 

@@ -171,7 +171,7 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
     body = response.json()
     assert body["targets"] == [{"unit_id": "E1S01", "kind": "new"}, {"unit_id": "E1S02", "kind": "new"}]
     assert body["skipped"] == [{"unit_id": "E1S03", "reason": "script_prompt_pending"}]
-    assert body["estimated_cost"] == {"CNY": pytest.approx(0.2 + 0.2 * 2)}
+    assert body["estimated_cost"] == {"CNY": pytest.approx(0.2 * 2)}
     assert body["unpriced_count"] == 0
     tasks = await board_queue.get_active_tasks_for_resources(
         project_name=PROJECT,
@@ -207,7 +207,7 @@ async def _storyboard_example(example_database):
 @given(first_blocked=st.booleans(), explicit_t2i=st.booleans(), segment_break=st.booleans())
 @example(first_blocked=True, explicit_t2i=False, segment_break=False)
 @example(first_blocked=True, explicit_t2i=True, segment_break=False)
-async def test_only_an_admitted_predecessor_in_the_same_segment_supplies_a_storyboard_reference(
+async def test_storyboard_tasks_are_independent_of_predecessor_admission(
     example_database, first_blocked, explicit_t2i, segment_break
 ):
     from lib.config.resolver import ConfigResolver
@@ -236,15 +236,11 @@ async def test_only_an_admitted_predecessor_in_the_same_segment_supplies_a_story
         tasks = await queue.get_active_tasks_for_resources(
             project_name=PROJECT, task_type="storyboard", resource_ids=["E1S05", "E1S06"], script_file="episode_1.json"
         )
-    linked = not first_blocked and not segment_break
     if first_blocked:
         expected = {"E1S06": 0.2}
         skipped = [{"unit_id": "E1S05", "reason": "image_capability_missing_t2i"}]
-    elif linked and explicit_t2i:
-        expected = {"E1S05": 0.2}
-        skipped = [{"unit_id": "E1S06", "reason": "image_reference_images_exceeded"}]
     else:
-        expected = {"E1S05": 0.2, "E1S06": 0.4 if linked else 0.2}
+        expected = {"E1S05": 0.2, "E1S06": 0.2}
         skipped = []
     assert quote["skipped"] == skipped
     assert quote["targets"] == [{"unit_id": key, "kind": "new"} for key in expected]
@@ -253,14 +249,13 @@ async def test_only_an_admitted_predecessor_in_the_same_segment_supplies_a_story
         key: "submitted" if key in expected else "blocked" for key in ("E1S05", "E1S06")
     }
     assert sorted(task["resource_id"] for task in tasks) == sorted(expected)
-    if "E1S06" in expected:
-        queued = {task["resource_id"]: task for task in tasks}
-        assert queued["E1S06"]["dependency_task_id"] == (queued["E1S05"]["task_id"] if linked else None)
+    assert all(task["dependency_task_id"] is None for task in tasks)
 
 
 @pytest.mark.parametrize("explicit", [True, False])
 async def test_grid_approval_quotes_admitted_groups(board_client, board_projects, board_queue, explicit):
-    _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02", segment_break=True, image_prompt=None)])
+    model = board_projects.load_project(PROJECT)["image_provider_t2i"]
+    _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02", image_model=model, image_prompt=None)])
     ids = ["E1S01", "E1S02"]
     args = {
         "target": "storyboards",
@@ -284,7 +279,7 @@ async def test_grid_approval_quotes_admitted_groups(board_client, board_projects
     assert quote["estimated_cost"] == {"CNY": pytest.approx(0.2)}
     assert quote["blocked"] == [{"unit_id": "E1S02", "reason": "script_prompt_pending"}]
 
-    _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02", segment_break=True)])
+    _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02", image_model=model)])
     retry = (await board_client.post(f"{BASE}/estimate", json=request)).json()
     assert retry["calls"] == [{"unit_ids": ["E1S01"]}, {"unit_ids": ["E1S02"]}]
     assert retry["estimated_cost"] == {"CNY": pytest.approx(0.4)}

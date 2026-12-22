@@ -734,14 +734,12 @@ class ScriptBatchEditor:
 
 _BLANK_ITEM_FIELDS: dict[str, dict[str, Any]] = {
     "segments": {
-        "segment_break": False,
         "novel_text": "",
         "characters_in_segment": [],
         "scenes": [],
         "props": [],
     },
     "scenes": {
-        "segment_break": False,
         "characters_in_scene": [],
         "scenes": [],
         "props": [],

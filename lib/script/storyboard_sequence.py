@@ -1,27 +1,17 @@
-"""
-Helpers for storyboard sequence ordering and dependency planning.
-"""
+"""分镜序列、宫格分组与视频输入。"""
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
 from lib.infra.path_safety import safe_join, try_safe_join
 from lib.material.work_files import material_file_present
+from lib.project.asset_types import asset_name_comparison_key
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_relative_path
 from lib.script.script_editor import resolve_items
 from lib.script.script_models import get_generated_assets
 from lib.script.script_skeleton import SKELETONS
-
-
-@dataclass(frozen=True)
-class StoryboardTaskPlan:
-    resource_id: str
-    script_file: str | None
-    dependency_resource_id: str | None
-    dependency_group: str
-    dependency_index: int
 
 
 class StoryboardImageUnavailable(ValueError):
@@ -167,101 +157,14 @@ def resolve_end_frame_snapshot(*, project_path: Path, resource_id: str, item: di
     return end_frame_file
 
 
-def resolve_previous_storyboard_path(
-    project_path: Path,
-    items: Sequence[Any],
-    id_field: str,
-    resource_id: str,
-) -> Path | None:
-    resolved = find_storyboard_item(items, id_field, resource_id)
-    if resolved is None:
-        raise KeyError(f"scene/segment not found: {resource_id}")
+def group_shots_by_scene(items: Sequence[dict]) -> list[list[dict]]:
+    """按相邻镜头的场景引用分组，连续未指定场景的镜头同组。"""
 
-    target_item, index = resolved
-    if index == 0 or bool(target_item.get("segment_break")):
-        return None
-
-    previous_item = items[index - 1]
-    if not isinstance(previous_item, dict):
-        return None
-    previous_id = str(previous_item.get(id_field) or "").strip()
-    if not previous_id:
-        return None
-
-    previous_rel = get_generated_assets(previous_item).get("storyboard_image")
-    if previous_rel in (None, ""):
-        return None
-    previous_path = resolve_storyboard_image_ref(project_path, previous_rel)
-    return previous_path if previous_path is not None and previous_path.is_file() else None
-
-
-def group_scenes_by_segment_break(items: list[dict], id_field: str) -> list[list[dict]]:
-    """Groups consecutive scene dicts, breaking at segment_break=True.
-
-    Args:
-        items: List of scene/segment dicts.
-        id_field: Key in each dict for the item ID (unused but kept for API consistency).
-
-    Returns:
-        List of groups, each a list of consecutive scene dicts.
-    """
-    groups: list[list[dict]] = []
-    current: list[dict] = []
-    for item in items:
-        if item.get("segment_break", False) and current:
-            groups.append(current)
-            current = []
-        current.append(item)
-    if current:
-        groups.append(current)
-    return groups
-
-
-def build_storyboard_dependency_plan(
-    items: Sequence[dict],
-    id_field: str,
-    selected_ids: Iterable[str],
-    script_file: str | None,
-) -> list[StoryboardTaskPlan]:
-    selected_set = {str(item_id) for item_id in selected_ids}
-    if not selected_set:
-        return []
-
-    plans: list[StoryboardTaskPlan] = []
-    group_counter = 0
-    current_group = ""
-    current_group_index = 0
-
-    for index, item in enumerate(items):
-        resource_id = str(item.get(id_field) or "").strip()
-        if not resource_id or resource_id not in selected_set:
-            continue
-
-        previous_resource_id: str | None = None
-        if index > 0:
-            previous_resource_id = str(items[index - 1].get(id_field) or "").strip() or None
-
-        starts_new_group = (
-            bool(item.get("segment_break")) or not previous_resource_id or previous_resource_id not in selected_set
+    def scenes(item: dict) -> tuple[str, ...]:
+        return tuple(
+            asset_name_comparison_key(name)
+            for name in item.get("scenes") or ()
+            if isinstance(name, str) and name.strip()
         )
 
-        if starts_new_group:
-            group_counter += 1
-            current_group = f"{script_file or 'storyboard'}:group:{group_counter}"
-            current_group_index = 0
-            dependency_resource_id = None
-        else:
-            current_group_index += 1
-            dependency_resource_id = previous_resource_id
-
-        plans.append(
-            StoryboardTaskPlan(
-                resource_id=resource_id,
-                script_file=script_file,
-                dependency_resource_id=dependency_resource_id,
-                dependency_group=current_group,
-                dependency_index=current_group_index,
-            )
-        )
-
-    return plans
+    return [list(group) for _, group in groupby(items, key=scenes)]

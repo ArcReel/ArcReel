@@ -27,7 +27,6 @@ from lib.backends.image_errors import ImageCapabilityError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager, get_project_manager, is_reference_video_project
 from lib.prompts.prompt_utils import render_storyboard_video_prompt
-from lib.prompts.reference_image_numbering import PREVIOUS_STORYBOARD_ROLE
 from lib.script.reference_video.request_projection import project_reference_unit_request
 from lib.script.script_editor import resolve_items
 from lib.script.script_models import resolve_content_mode
@@ -62,7 +61,6 @@ class RenderedPrompt:
     warnings: tuple[dict[str, Any], ...] = ()
     reference_count: int | None = None
     max_reference_images: int | None = None
-    previous_storyboard: str | None = None
 
 
 @dataclass(frozen=True)
@@ -221,14 +219,6 @@ async def preview_item_prompts(
                 storyboard_image,
                 reference_count=len(generation_input.references),
                 max_reference_images=limit[0],
-                previous_storyboard=next(
-                    (
-                        ref.visual.logical_id
-                        for ref in generation_input.references
-                        if ref.visual.role == PREVIOUS_STORYBOARD_ROLE
-                    ),
-                    None,
-                ),
             )
         video = _render(
             item.get("video_prompt"),

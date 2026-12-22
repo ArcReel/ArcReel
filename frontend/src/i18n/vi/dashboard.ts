@@ -2741,7 +2741,6 @@ export default {
   'access_token_copy': 'Sao chép token truy cập',
 
   'episode_header_more_actions': 'Thêm thao tác',
-  'segment_break_badge': 'Điểm ngắt chương',
   'text_progress_waiting': 'Đang chờ {{model}} phản hồi',
   'text_progress_receiving_phase': 'Đang nhận nội dung',
   'text_progress_receiving': 'Đang nhận nội dung · Đã nhận khoảng {{characters}} ký tự',
@@ -2798,8 +2797,6 @@ export default {
   'detail_source_text_readonly_hint': 'Chỉ đọc, dùng để đối chiếu nguồn',
   'detail_source_text_empty': '(Không có văn bản gốc tương ứng)',
   'shot_drag_hint': 'Kéo để sắp xếp lại thứ tự',
-  'segment_break_toggle': 'Đặt làm điểm ngắt chương',
-  'segment_break_hint': 'Không tham chiếu ảnh phân cảnh trước đó nữa; ở chế độ lưới, một nhóm mới bắt đầu từ đây',
   'episode_card_progress_label': 'Tiến độ',
   'episode_collapsed_button_label': '{{position}} · {{title}}',
   'episode_header_episode_chip': 'EP · {{number}}',

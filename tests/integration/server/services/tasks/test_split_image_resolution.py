@@ -86,7 +86,6 @@ async def _seed_split_image_project(
             {
                 **base,
                 "segment_id": "E1S01",
-                "segment_break": False,
                 "characters_in_segment": [],
                 "scenes": [],
                 "props": [],
@@ -95,7 +94,6 @@ async def _seed_split_image_project(
             {
                 **base,
                 "segment_id": "E1S02",
-                "segment_break": True,
                 "characters_in_segment": ["Alice"],
                 "scenes": [],
                 "props": [],

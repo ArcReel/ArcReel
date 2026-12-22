@@ -165,12 +165,11 @@ def _commit_submission(
     log: list[str] = []
     for state in plan.skipped:
         builder.skip(state)
-    unsplit_ids: list[str] = []
+    unsplit_ids = plan.unsplit_grid_ids
     for chunk in plan.unsplit:
         grid = chunk.grid
         if grid is None:
             continue
-        unsplit_ids.append(grid.id)
         key = grid_artifact_key(episode, grid.id)
         path = grid_artifact_path(grid.id)
         status, _blocker = observe_artifact_status(resolver=resolver, key=key, artifact_path=path)
