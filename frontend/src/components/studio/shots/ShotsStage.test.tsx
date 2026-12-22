@@ -74,7 +74,7 @@ it("selects the first visible shot on entry and shows the visual prompt inside t
       <ShotReadContext.Provider value={read}><ShotsStage /></ShotReadContext.Provider>
     </StudioContext.Provider>;
   }
-  const { rerender } = render(stage());
+  const { rerender, asFragment } = render(stage());
   const selected = expect.objectContaining({ selection: { kind: "shot", shot_id: "B" } });
   expect(go).toHaveBeenCalledWith(selected, { replace: true });
   go.mockClear();
@@ -85,6 +85,7 @@ it("selects the first visible shot on entry and shows the visual prompt inside t
   expect(go).not.toHaveBeenCalled();
   rerender(stage("B"));
   expect(screen.getByText("镜头追随人物")).toBeVisible();
+  expect(asFragment().querySelector('span[aria-hidden][class*="border-foreground/35"]')).toBeNull();
 
   const narration = shotFacts(
     { segment_id: "E1S01", novel_text: "旁白", utterances: [{ kind: "dialogue", speaker: "角色", text: "你好世界" }] },

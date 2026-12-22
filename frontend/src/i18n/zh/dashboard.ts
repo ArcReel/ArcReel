@@ -2876,6 +2876,7 @@ export default {
   'tool_name_get_prompt_preview': '预览最终提示词',
   'tool_name_get_generation_status': '查看生成状态',
   'tool_name_cancel_generation': '取消生成',
+  task_retry_download: "重试下载",
   'tool_name_retry_task_download': '接续下载产物',
   'tool_name_get_project_cost': '查看项目费用',
   'tool_name_estimate_generation': '估算生成费用',

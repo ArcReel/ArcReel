@@ -56,9 +56,6 @@ export function ShotViewfinder({ shot, file, video, disabled }: {
       event.preventDefault();
     }}
     onDrop={event => void drop(event)} aria-busy={uploading}>
-    {["top-3 left-3 border-t border-l rounded-tl", "top-3 right-3 border-t border-r rounded-tr",
-      "bottom-3 left-3 border-b border-l rounded-bl", "bottom-3 right-3 border-b border-r rounded-br"].map(corner =>
-      <span key={corner} aria-hidden className={`pointer-events-none absolute size-4 border-foreground/35 ${corner}`} />)}
     <div className="flex size-full flex-col overflow-y-auto p-5 text-center">
       <div className="mx-auto my-auto w-full max-w-sm space-y-3">
         <div className="space-y-1.5">

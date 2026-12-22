@@ -2985,6 +2985,7 @@ export default {
   'tool_name_get_prompt_preview': 'Xem lời nhắc cuối cùng',
   'tool_name_get_generation_status': 'Xem trạng thái tạo',
   'tool_name_cancel_generation': 'Hủy tạo',
+  task_retry_download: "Tải lại",
   'tool_name_retry_task_download': 'Tiếp tục tải tệp kết quả',
   'tool_name_get_project_cost': 'Xem chi phí dự án',
   'tool_name_estimate_generation': 'Ước tính chi phí tạo',

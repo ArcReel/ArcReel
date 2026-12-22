@@ -2918,6 +2918,7 @@ export default {
   'tool_name_get_prompt_preview': 'Предпросмотр итоговых промптов',
   'tool_name_get_generation_status': 'Проверить статус генерации',
   'tool_name_cancel_generation': 'Отменить генерацию',
+  task_retry_download: "Повторить загрузку",
   'tool_name_retry_task_download': 'Повторить загрузку результата',
   'tool_name_get_project_cost': 'Затраты проекта',
   'tool_name_estimate_generation': 'Оценить стоимость генерации',

@@ -2876,6 +2876,7 @@ export default {
   'tool_name_get_prompt_preview': 'Preview final prompts',
   'tool_name_get_generation_status': 'Check generation status',
   'tool_name_cancel_generation': 'Cancel generation',
+  task_retry_download: "Retry download",
   'tool_name_retry_task_download': 'Retry task download',
   'tool_name_get_project_cost': 'Get project cost',
   'tool_name_estimate_generation': 'Estimate generation cost',
