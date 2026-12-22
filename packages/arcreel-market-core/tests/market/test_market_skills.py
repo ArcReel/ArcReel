@@ -120,8 +120,12 @@ def test_unsafe_or_duplicate_manifest(market, rel):
         ("scripts/check.py", b'token = get("supersecretvalue1")', "skill_secret"),
         ("scripts/check.py", b'api_key = _validated_token("my-real-secret-1234", "source")', "skill_secret"),
         ("scripts/check.py", b'token = decode(f"my-real-secret-1234{x}")', "skill_secret"),
+        ("scripts/check.py", b'token = f"my-real-secret-1234{x}"', "skill_secret"),
+        ("scripts/check.py", b'token = b"my-real-secret-1234"', "skill_secret"),
+        ("scripts/check.py", b'token = f("my-real-secret-1234")', "skill_secret"),
         ("scripts/check.py", b'{"Authorization": build(f"Bearer my-real-secret-1234{x}")}', "skill_secret"),
-        ("scripts/check.py", ("token = func(" + ", ".join(['f"{a}{b}"'] * 24) + ") x").encode(), "skill_secret"),
+        ("scripts/check.py", b'{"Authorization": f"Bearer my-real-secret-1234{x}"}', "skill_secret"),
+        ("scripts/check.py", ("token = f(" + ", ".join(['f"{a}{b}"'] * 24) + ") x").encode(), "skill_secret"),
         ("scripts/check.py", b'token = get_access_token() or "my-real-secret-1234"', "skill_secret"),
         ("scripts/check.py", b'token = os.getenv("TOKEN"), "my-real-secret-1234"', "skill_secret"),
         ("scripts/check.py", b"password = hunter2abc(def", "skill_secret"),
@@ -189,6 +193,8 @@ def test_unlisted_and_missing_files_or_symlinks(market):
         'api_key = os.getenv("API_KEY", "")\nsecret = os.environ.get("SECRET", None)',
         'token = os.getenv("TOKEN") or ""\napi_key = process.env.API_KEY ?? ""',
         'options = {"token": os.getenv("TOKEN")}',
+        'headers = {"Authorization": f"Bearer {token}"}\napi_key = f"{settings.api_key}"',
+        ("token=a.b #" * 16000),
         "token = os.getenv('TOKEN')" + (" " * 50000) + "!",
         """auth_token="$TOKEN"\npasswd='${PASS}'""",
         'Authorization: Basic $CREDENTIALS\n"Authorization": "Bearer {{ api_key }}"',
@@ -203,7 +209,10 @@ def test_skill_can_document_prose_and_runtime_credentials(market, text):
         assert contains_secret(text.encode(), path="SKILL.md") is True
         return
     (market / "skills/dialogue/scripts/check.py").write_text(text)
-    if not any(marker in text for marker in ("get_access_token", "client.", "settings.", "config", "_validated_token")):
+    if not any(
+        marker in text
+        for marker in ("get_access_token", "client.", "settings.", "config", "_validated_token", "token=a.b")
+    ):
         (market / "skills/dialogue/notes.md").write_text(text)
     write_index(market, build_index(market))
     assert check_source(market) == []
@@ -218,6 +227,18 @@ def test_skill_without_metadata_mapping_uses_top_level_title(market, metadata):
     assert skill["title"] == "Dialogue coach"
     assert skill["author"] == "Anonymous"
     assert skill["version"] == "1.0.0"
+
+
+def test_secret_scan_scales_linearly_on_dense_single_line_comments():
+    import time
+
+    from arcreel_market_core.market.skill import contains_secret
+
+    start = time.perf_counter()
+    assert contains_secret(b"token=a.b #" * 16000, path="scripts/check.py") is False
+    assert contains_secret(b"token=env.X #" * 16000, path="SKILL.md") is False
+    assert contains_secret(b"token=a.b #" * 16000 + b"\rx", path="scripts/check.py") is False
+    assert time.perf_counter() - start < 0.5
 
 
 def test_skill_card_uses_display_title_and_hides_non_invocable_commands(market):
