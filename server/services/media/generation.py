@@ -16,6 +16,7 @@ from lib.edit_timeline.service import EditTimelineService
 from lib.edit_timeline.sources import selected_snapshot
 from lib.edit_timeline.store import EditTimelineStore
 from lib.final_cut.basis import video_resource_type_for
+from lib.generation.asset_admission import ASSET_RESOURCE_BUSY_CODE, AssetResourceBusy
 from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE
 from lib.generation.generation_queue_client import TargetNoLongerMissing
 from lib.generation.generation_result import (
@@ -385,6 +386,15 @@ async def _images(
                 force=args.force,
             ),
         )
+        # Agent 全部目标都因占用无法入队时，沿用原有的工具错误；混合批次保留逐项回执。
+        if (
+            not preview
+            and caller.source != "webui"
+            and not plan.targets
+            and plan.preflight.items
+            and all(item.problem and item.problem.code == ASSET_RESOURCE_BUSY_CODE for item in plan.preflight.items)
+        ):
+            raise AssetResourceBusy()
         lanes = {key: "i2i" if plan.units[key].image_to_image else "t2i" for key in plan.target_ids}
         if args.references:
             lanes = dict.fromkeys(plan.target_ids, "i2i")

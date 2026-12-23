@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
+from lib.generation.asset_admission import ASSET_RESOURCE_BUSY_CODE
 from lib.generation.generation_queue import get_generation_queue
 from lib.infra.api_errors import ApiError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
@@ -77,6 +78,8 @@ def _unit_view(plan: AssetSheetBatchPlan, unit_id: str) -> dict[str, Any]:
 
 
 def _skip_reason(code: str) -> str:
+    if code == ASSET_RESOURCE_BUSY_CODE:
+        return code
     if code in DESCRIPTION_REQUIRED_CODES:
         return "missing_description"
     if code == DERIVATIVE_OWNER_SHEET_MISSING:

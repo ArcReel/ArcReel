@@ -37,6 +37,7 @@ export function quotedCostText(item: GenerationEstimate["targets"][number]) {
 /** 估算跳过原因里已有四语文案的问题码（设定图批量、资产页、默认模型设置共用的说法）。 */
 const SKIP_REASON_KEYS: Record<string, string> = {
   external_image_supply_unavailable: "errors:external_image_supply_unavailable",
+  asset_resource_busy: "errors:asset_resource_busy",
   generating: "dashboard:storyboard_batch_skip.generating",
   unsplit: "dashboard:storyboard_batch_skip.unsplit",
   unsaved: "dashboard:storyboard_batch_skip.unsaved",

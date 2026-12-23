@@ -633,3 +633,55 @@ async def test_named_asset_estimate_resolves_unicode_equivalent_names_once(board
     assert [(row["unit_id"], row["reason"]) for row in quote["skipped"]] == [
         ("character/Nobody", "generation_unit_not_found")
     ]
+
+
+@pytest.mark.parametrize(("kind", "resource"), [("character", "Alice"), ("character_derivative", "Alice/Rain")])
+async def test_asset_batch_excludes_edit_occupancy_and_rechecks_before_submit(
+    board_client, board_projects, board_queue, kind, resource
+):
+    board_projects.update_project(
+        PROJECT,
+        lambda p: p.update(
+            characters={
+                "Alice": {"description": "hero", "derivatives": {"Rain": {"description": "raincoat"}}},
+                "Bob": {"description": "traveller"},
+                "Eve": {"description": "pilot"},
+            }
+        ),
+    )
+    board_projects.add_prop(PROJECT, "Lamp", "铜灯")
+
+    async def edit(target_type, name):
+        await board_queue.enqueue_task(
+            project_name=PROJECT,
+            task_type="image_edit",
+            media_type="image",
+            resource_type=target_type,
+            resource_id=name,
+            provider_id="test",
+        )
+
+    await edit(kind, resource)
+    args = {"scope": "batch", "action": "asset"}
+    existing = await board_client.post(f"{BASE}/submit", json={**args, "unit_ids": ["character/Eve"]})
+    existing_id = existing.json()["generation_batch"]["members"][0]["task_id"]
+    quote = (await board_client.post(f"{BASE}/estimate", json=args)).json()
+    assert [row["unit_id"] for row in quote["targets"]] == ["character/Bob", "prop/Lamp"]
+    assert quote["estimated_cost"] == {"CNY": pytest.approx(0.4)}
+    assert {row["unit_id"]: row["reason"] for row in quote["skipped"]} == {
+        "character/Alice": "asset_resource_busy",
+        "character/Alice/Rain": "asset_resource_busy",
+        "character/Eve": "generating",
+    }
+
+    await edit("character", "Bob")
+    batch = (await board_client.post(f"{BASE}/submit", json=args)).json()["generation_batch"]
+    members = {member["unit_id"]: member for member in batch["members"]}
+    for key in ("character/Alice", "character/Alice/Rain", "character/Bob"):
+        assert members[key]["receipt"] == "blocked"
+        assert members[key]["task_id"] is None
+        assert members[key]["problem"]["code"] == "asset_resource_busy"
+    assert members["character/Eve"]["receipt"] == "existing"
+    assert members["character/Eve"]["task_id"] == existing_id
+    assert members["prop/Lamp"]["receipt"] == "submitted"
+    assert (await board_queue.list_tasks(project_name=PROJECT))["total"] == 4

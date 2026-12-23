@@ -25,6 +25,7 @@ from typing import Any, TypedDict
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
 from lib.backends.image_errors import ImageCapabilityError
+from lib.generation.asset_admission import ASSET_RESOURCE_BUSY_CODE, active_image_edits, asset_task_target
 from lib.generation.generation_batch import GenerationBatchReadModel, build_generation_batch_admission
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_queue_client import EnqueuedTask, TaskSpec, submit_generation_batch
@@ -40,6 +41,7 @@ from lib.generation.generation_result import (
     observe_artifact_status,
     select_generation_targets,
 )
+from lib.i18n import _ as translate_default
 from lib.project.asset_derivatives import (
     DERIVATIVE_TASK_TYPE,
     derivative_artifact_id,
@@ -300,6 +302,7 @@ def plan_asset_sheet_batch(
     project_path: Path | None = None,
     image_limit: tuple[int | None, str] = (None, ""),
     target_limits: Mapping[str, tuple[int | None, str]] | None = None,
+    editing: frozenset[str] = frozenset(),
 ) -> AssetSheetBatchPlan:
     """按范围选出这一批的目标并逐项判准入；集范围由调用方传入本集引用的资产。"""
 
@@ -338,6 +341,19 @@ def plan_asset_sheet_batch(
             builder.skip(state)
             continue
         unit = by_id[state.unit_id]
+        if unit.unit_id in editing:
+            builder.block(
+                unit.unit_id,
+                problem=_problem(
+                    ASSET_RESOURCE_BUSY_CODE,
+                    translate_default(ASSET_RESOURCE_BUSY_CODE),
+                    GenerationAction.WAIT_FOR_TASK,
+                ),
+                artifact_key=state.artifact_key,
+                artifact_path=state.artifact_path,
+                artifact_status=state.status,
+            )
+            continue
         label = ASSET_SPECS[unit.asset_type].label_zh
         if unit.description is None:
             builder.block(
@@ -454,7 +470,7 @@ async def active_asset_unit_ids(
     units: Sequence[AssetSheetUnit],
     user_id: str,
 ) -> frozenset[str]:
-    """这些单元里已有活动任务（排队或执行中）的那些。"""
+    """仅查同类生成任务的去重键。互斥的编辑任务在规划时单独阻断。"""
 
     by_task_type: dict[str, dict[str, str]] = {}
     for unit in units:
@@ -499,8 +515,16 @@ async def load_asset_sheet_batch_plan(
     limit = await reference_image_limit(project_name, project, project_path)
     from lib.generation.spec import asset_settings
 
+    async with queue.session_factory() as session:
+        edits = await active_image_edits(session, project_name)
+    editing = set()
     target_limits = {}
     for unit in project_asset_sheet_units(project, scope.asset_type):
+        kind = DERIVATIVE_TASK_TYPE if unit.is_derivative else unit.asset_type
+        target = asset_task_target(kind, None, unit.name)
+        if target and any(target.overlaps(edit) for edit in edits.get(target.owner, ())):
+            editing.add(unit.unit_id)
+            continue
         if unit.image_to_image:
             effective = asset_settings(
                 project, "character_derivative" if unit.is_derivative else unit.asset_type, unit.name
@@ -516,6 +540,7 @@ async def load_asset_sheet_batch_plan(
         project_path=project_path,
         image_limit=limit,
         target_limits=target_limits,
+        editing=frozenset(editing),
     )
     active = await active_asset_unit_ids(
         queue,

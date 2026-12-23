@@ -4,6 +4,8 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
+import { isResourceBusy, useTasksStore } from "@/stores/tasks-store";
+import { makeTask } from "@/test/factories";
 import { createDeferred } from "@/test/deferred";
 import type { GenerationSubmission } from "@/types";
 import { useStudioStore } from "../studio-store";
@@ -49,4 +51,35 @@ it("切换项目后补图回执不在新项目解析同名角色，点击才返�
   expect(toast?.action).toBeDefined();
   note.action?.onClick();
   expect(decodeURIComponent(router.history.at(-1)!)).toBe("/app/studio/proj/assets?asset=character:小林");
+});
+
+it("只提交预估可用的资产，逐项显示新增、复用和确认前被占用的回执", async () => {
+  const router = memoryLocation({ path: "/app/studio/proj/assets" });
+  const existing = makeTask({ task_id: "existing", task_type: "character", resource_id: "小林", status: "running" });
+  const done = makeTask({ task_id: "new", task_type: "prop", resource_id: "灯", status: "succeeded" });
+  const ids = ["character/小林", "character/小陈", "prop/灯"];
+  const estimate = {
+    targets: ids.map((unit_id) => ({ unit_id })),
+    skipped: [{ unit_id: "character/小白/雨衣", reason: "asset_resource_busy" }],
+    estimated_cost: null, unpriced_count: 3,
+  };
+  vi.spyOn(useTasksStore.getState(), "refreshTasks").mockResolvedValue(undefined);
+  const submit = vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
+    project: "proj", batch_id: "batch", done: false, skipped: [], members: [
+      { ...existing, unit_id: ids[0], task: existing, receipt: "existing", deduped: true },
+      { unit_id: ids[1], task_id: null, task_type: null, task: null, status: "blocked", receipt: "blocked",
+        deduped: false, problem: { code: "asset_resource_busy", action: "wait_for_task", params: {}, detail: "" } },
+      { ...done, unit_id: ids[2], task: done, receipt: "submitted", deduped: false },
+    ],
+  } });
+  render(<Router hook={router.hook}><EpisodeSheets project="proj" episode={null} label="全部" estimate={estimate} onClose={vi.fn()} /></Router>);
+  expect(await screen.findByText(/小白.*雨衣.*任务结束后再试/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /生成 3 张/ }));
+  expect(await screen.findByText("已有任务")).toBeVisible();
+  expect(screen.getByText(/资产有生成任务正在排队或执行/)).toBeVisible();
+  expect(screen.getByText("已提交任务")).toBeVisible();
+  expect(submit).toHaveBeenCalledWith("proj", expect.objectContaining({ unit_ids: ids }));
+  expect(isResourceBusy("character", "proj", "小林")).toBe(true);
+  expect(isResourceBusy("character", "proj", "小陈")).toBe(false);
+  expect(isResourceBusy("prop", "proj", "灯")).toBe(false);
 });

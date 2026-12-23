@@ -507,7 +507,7 @@ async def test_remote_asset_batch_keeps_busy_reason_through_terminal_read(remote
             "character/After",
         }
         busy = members["character/Busy"]
-        assert busy["status"] == "failed"
+        assert busy["status"] == "blocked"
         assert busy["problem"]["code"] == "asset_resource_busy"
         assert busy["problem"]["detail"] == "资产有生成任务正在排队或执行，当前无法操作，任务结束后再试。"
         assert busy["problem"]["action"] == "wait_for_task"
