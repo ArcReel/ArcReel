@@ -55,6 +55,8 @@ When you open the "Skill Market" section, enabled market sources last refreshed 
 
 ### 2.3 GitHub Access Proxy {#github-proxy-prefix}
 
+If the official market source fails to connect, select **Set up GitHub proxy** in the **Browse** banner to jump to the **Proxy prefix** field. Save your changes and refresh the source.
+
 If your deployment cannot reach `raw.githubusercontent.com` directly, find "GitHub access proxy" on the "Settings" tab in the "Skill Market" section of global settings and enter a proxy prefix. When set, ArcReel prepends the prefix to every `raw.githubusercontent.com` address, covering index, definition, skill file, and icon fetches as well as the model catalog's official sync. Leave it empty to connect directly.
 
 This is a single global setting, empty by default, and ArcReel does not preconfigure any proxy address. Once set, failed requests do not fall back to a direct connection. The proxy can see the requests passing through it, so only use a proxy you trust.

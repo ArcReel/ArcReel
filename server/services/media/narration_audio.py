@@ -43,6 +43,7 @@ from lib.speech.narration_delivery import canonical_narration_text
 from lib.speech.speech_composition import SpeechAdmission, SpeechMode, admit_script_unit
 from server.services.media.batch_submission import (
     GenerationToolValue,
+    estimate_skip,
     generation_batch_submission_outcome,
     generation_result_outcome,
     submit_media_generation,
@@ -246,11 +247,7 @@ async def generate_narration_audio(
             return ToolOutcome(
                 value={
                     "targets": [{"unit_id": spec.unit_id or spec.resource_id} for spec in specs],
-                    "skipped": [
-                        {"unit_id": item.unit_id, "reason": item.problem.code}
-                        for item in preflight.items
-                        if item.problem
-                    ]
+                    "skipped": [estimate_skip(item.unit_id, item.problem) for item in preflight.items if item.problem]
                     + [{"unit_id": item.unit_id, "reason": "reuse"} for item in preflight.skipped],
                     "estimated_cost": None,
                     "unpriced_count": len(specs),

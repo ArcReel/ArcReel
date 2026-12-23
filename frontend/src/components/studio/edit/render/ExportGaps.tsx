@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImageOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { estimateTotalText, quotedCostText, memberReceiptText, skipReasonText } from "@/components/shared/generation/generation-text";
+import { type SkipReason, estimateTotalText, quotedCostText, memberReceiptText, skipReasonText } from "@/components/shared/generation/generation-text";
 import { isResourceBusy, useActiveResourceIds, useTasksStore } from "@/stores/tasks-store";
 import type { FocusTarget, GenerationEstimate, GenerationSubmission } from "@/types";
 import type { EditTimelineReadout } from "@/types/edit-timeline";
@@ -46,9 +46,9 @@ export function ExportGaps({ view, close, disabled, checkSelection }: {
   const estimate = receipt?.estimate ?? (state?.status === "ready" ? state.estimate : null);
   const targets = new Set(estimate?.targets.map((row) => row.unit_id));
   const gaps = new Map(estimate?.gaps?.map((row) => [row.clip_id, row]));
-  const reasons = new Map(estimate?.skipped.map((row) => [row.unit_id, row.reason]));
+  const reasons = new Map<string, SkipReason>(estimate?.skipped.map((row) => [row.unit_id, row]));
   const batch = receipt?.result.generation_batch;
-  for (const row of batch?.skipped ?? []) reasons.set(row.unit_id, row.reason ?? "reuse");
+  for (const row of batch?.skipped ?? []) reasons.set(row.unit_id, { reason: row.reason ?? "reuse" });
   const members = new Map(batch?.members.map((row) => [row.unit_id, row]));
   const tasks = useTasksStore((s) => s.rowsById);
   const active = useActiveResourceIds(resource, project);
@@ -84,7 +84,7 @@ export function ExportGaps({ view, close, disabled, checkSelection }: {
     void submit({ ...request, unit_ids, confirmed_request_durations: confirmed }, (result) => ({ result, estimate }), ({ result: { generation_batch } }) => ({
       text: [
         ...generation_batch.members.map((m) => m.unit_id + " · " + memberReceiptText(m)),
-        ...generation_batch.skipped.map((row) => row.unit_id + " · " + skipReasonText(row.reason ?? "reuse")),
+        ...generation_batch.skipped.map((row) => row.unit_id + " · " + skipReasonText({ reason: row.reason ?? "reuse" })),
       ].join("\n"),
       target: { kind: "shot", episode_id: episode, shot_id: unit_ids[0] },
     }));
@@ -93,10 +93,10 @@ export function ExportGaps({ view, close, disabled, checkSelection }: {
   for (const item of estimate?.skipped ?? []) {
     if (item.request_duration_seconds) quotes.set(item.unit_id, item);
   }
-  const needsModel = !receipt && [...reasons.values()].some((reason) => NEEDS_VIDEO_MODEL.has(reason));
+  const needsModel = !receipt && [...reasons.values()].some(({ reason }) => NEEDS_VIDEO_MODEL.has(reason));
   const missingBoards = new Set(shots.filter((shot) => !shot.reference && !shot.image).map((shot) => shot.id));
   const board = rows.find((clip) => clip.status === "video_missing" && missingBoards.has(clip.unit_id) && !unsaved.has(clip.unit_id));
-  const prompt = rows.find((clip) => reasons.get(clip.unit_id) === "script_prompt_pending");
+  const prompt = rows.find((clip) => reasons.get(clip.unit_id)?.reason === "script_prompt_pending");
   const fix = board ?? prompt;
   const configure = () => {
     close();
@@ -134,7 +134,8 @@ export function ExportGaps({ view, close, disabled, checkSelection }: {
           const member = gaps.get(clip.id)?.reason === "video_missing" ? members.get(unit) : undefined;
           const task = member?.task_id ? tasks.get(member.task_id) : null;
           const seconds = gaps.get(clip.id)?.request_duration_seconds;
-          const reason = unsaved.has(unit) ? "unsaved" : reasons.get(unit);
+          const skipped = unsaved.has(unit) ? { reason: "unsaved" } : reasons.get(unit);
+          const reason = skipped?.reason;
           const detail = task?.status === "failed" ? task.error_message || t("edit_render_task_failed_unknown")
             : task?.status === "cancelled" ? t("edit_render_task_cancelled")
             : task?.status === "succeeded" ? t("tool_task_status_completed")
@@ -143,7 +144,7 @@ export function ExportGaps({ view, close, disabled, checkSelection }: {
               ? clip.status === "video_short" ? t("edit_clip_missing", { seconds: clip.missing }) : t(`edit_clip_status_${clip.status}`)
             : reason && NEEDS_VIDEO_MODEL.has(reason) ? t("shots_needs_video_model")
             : missingBoards.has(unit) && (reason === "generation_unit_input_unusable" || reason === "script_prompt_pending") ? t("export_no_board")
-            : reason ? skipReasonText(reason) : batch ? t("assets:sheet_not_submitted")
+            : skipped ? skipReasonText(skipped) : batch ? t("assets:sheet_not_submitted")
             : targets.has(unit) ? t("edit_clip_status_video_missing") : missingBoards.has(unit) ? t("export_no_board") : t("edit_view_video_missing_note");
           return <li key={clip.id} className="flex items-center gap-3 py-2">
             {thumbnail ? <img src={thumbnail} alt="" className="aspect-video w-16 shrink-0 rounded-md object-cover" /> :

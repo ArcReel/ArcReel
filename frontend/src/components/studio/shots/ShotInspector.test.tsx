@@ -94,6 +94,22 @@ function catalogWithoutDefaults(image_backends: string[] = [], video_backends: s
 
 const withPreview = { ...read, shots: [{ ...read.shots[0], image: "a.png", video: "a.mp4" }] };
 
+it("explains the reference limit next to the disabled video button and in its title", async () => {
+  useProjectsStore.setState({ currentProjectName: target.project });
+  vi.mocked(API.estimateGeneration).mockImplementation(async (_, request) => ({
+    targets: [], estimated_cost: null, unpriced_count: 0,
+    skipped: request.action === "video" ? [{
+      unit_id: target.id, reason: "video_reference_images_exceeded",
+      params: { model: "Veo", limit: 3, count: 5, names: "小王, 酒馆" },
+    }] : [],
+  }));
+  inspector(withPreview);
+  const hint = await screen.findByText(/模型 Veo 最多接受 3 张参考图，本次共 5 张。超出的参考图：小王, 酒馆/);
+  const button = screen.getByRole("button", { name: /重新生成视频/ });
+  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute("title", hint.textContent);
+});
+
 it("keeps disabled actions during loading and links missing providers to global settings", async () => {
   catalogWithoutDefaults();
   const capabilities = vi.spyOn(API, "getVideoCapabilities");

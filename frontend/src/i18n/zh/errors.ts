@@ -74,6 +74,8 @@ export default {
   "video_reference_audio_slots_insufficient": "模型 {{model}} 的参考音频需逐段挂在参考素材上，当前只有 {{slots}} 个参考素材却收到 {{count}} 段音频；请为这些角色补齐参考图，或减少带参考音频的角色数量",
   "video_reference_audio_unreadable": "模型 {{model}} 有参考音频缺失或无法读取，已中止生成：{{names}}；请检查参考音频路径",
   "video_reference_audio_unsupported": "{{provider}}/{{model}} 不支持参考音频，已中止生成；请移除角色的参考音频，或改用支持音色参考的模型",
+  "external_image_supply_unavailable": "未配置外部图片 URL 供给来源。请在设置的「媒体存储」中配置对象存储连接，或在公网部署时填写实例公网访问地址",
+  "model_not_selected": "项目设置里有一项模型只选了供应商 {{provider}}，没有选定具体模型；请在项目设置中重新选择模型",
   "video_reference_images_exceeded": "模型 {{model}} 最多接受 {{limit}} 张参考图，本次共 {{count}} 张。超出的参考图：{{names}}。请减少出场资产或 @ 引用、拆分镜头，或换用上限更高的模型。",
   "video_reference_images_required": "模型 {{model}} 需要至少一张参考图；请提供参考图",
   "video_reference_images_unreadable": "模型 {{model}} 有参考图缺失或无法读取，已中止生成：{{names}}；请检查参考图路径",

@@ -1,5 +1,5 @@
 import i18n from "@/i18n";
-import { SKIP_REASON_KEYS, type EstimateState } from "@/hooks/useGenerationEstimate";
+import type { EstimateState } from "@/hooks/useGenerationEstimate";
 import type { GenerationEstimate, GenerationMember } from "@/types";
 import { formatCost } from "@/utils/providers/cost-format";
 
@@ -34,24 +34,51 @@ export function quotedCostText(item: GenerationEstimate["targets"][number]) {
     : i18n.t("dashboard:agent_approval_estimate_unknown");
 }
 
-/** 跳过原因：有现成文案的直接复用，其余走工作流问题文案，真正未知才落兜底。 */
-export function skipReasonText(reason: string, fallback = "workflow:problem_fallback_unknown"): string {
-  const key = SKIP_REASON_KEYS[reason];
-  return key
-    ? i18n.t(key)
-    : i18n.t(`workflow:problem_${reason}`, { defaultValue: i18n.t(fallback) });
+/** 估算跳过原因里已有四语文案的问题码（设定图批量、资产页、默认模型设置共用的说法）。 */
+const SKIP_REASON_KEYS: Record<string, string> = {
+  external_image_supply_unavailable: "errors:external_image_supply_unavailable",
+  asset_resource_busy: "errors:asset_resource_busy",
+  generating: "dashboard:storyboard_batch_skip.generating",
+  unsplit: "dashboard:storyboard_batch_skip.unsplit",
+  unsaved: "dashboard:storyboard_batch_skip.unsaved",
+  video_duration_not_supported: "dashboard:storyboard_batch_skip.video_duration_not_supported",
+  image_reference_images_exceeded: "dashboard:storyboard_batch_skip.image_reference_images_exceeded",
+  reuse: "dashboard:agent_approval_target_reuse",
+  no_longer_missing: "dashboard:export_skip_resolved",
+  asset_description_required: "assets:sheet_description_required",
+  derivative_description_required: "assets:sheet_description_required",
+  derivative_owner_sheet_missing: "assets:derivative_owner_sheet_required",
+  image_default_model_not_set: "dashboard:image_default_model_not_set",
+};
+
+export type SkipReason = Pick<GenerationEstimate["skipped"][number], "reason" | "params">;
+
+// 旧版估算或回执可能只有问题码，缺少插值字段时显示同一问题的简短提示。
+const DETAIL_FIELDS: Record<string, string[]> = {
+  video_reference_images_exceeded: ["model", "limit", "count", "names"],
+  video_reference_images_unreadable: ["model", "names"],
+  model_not_selected: ["provider"],
+};
+
+export function skipReasonText({ reason, params }: SkipReason, fallback = "workflow:problem_fallback_unknown"): string {
+  const fields = DETAIL_FIELDS[reason];
+  if (fields && params && fields.every((field) => params[field] != null)) {
+    return i18n.t(`errors:${reason}`, { replace: params });
+  }
+  const key = SKIP_REASON_KEYS[reason] ?? `workflow:problem_${reason}`;
+  return i18n.t(key, { defaultValue: i18n.t(fallback) });
 }
 
 /** 视频也使用待填写码。只有分镜图请求能确认缺的是图像提示词，联合图还可能被同组其他镜头阻塞。 */
-export function shotSkipReasonText(reason: string, action: "storyboard" | "video", grid = false): string {
-  if (action === "storyboard" && reason === "script_prompt_pending") {
+export function shotSkipReasonText(item: SkipReason, action: "storyboard" | "video", grid = false): string {
+  if (action === "storyboard" && item.reason === "script_prompt_pending") {
     return i18n.t(grid ? "dashboard:storyboard_batch_skip.grid_missing_prompt" : "dashboard:storyboard_batch_skip.missing_prompt");
   }
-  return skipReasonText(reason);
+  return skipReasonText(item);
 }
 
 /** 逐目标回执：只有带真实任务号的 submitted / existing 才算任务，冲突与无任务号的项不算本次新建。 */
-export function memberReceiptText(member: GenerationMember, reason: (code: string) => string = skipReasonText): string {
+export function memberReceiptText(member: GenerationMember, reason: (item: SkipReason) => string = skipReasonText): string {
   if (member.receipt === "conflict") return i18n.t("dashboard:candidate_conflict");
   if (member.receipt === "existing" && member.task_id) return i18n.t("assets:sheet_existing");
   if (member.receipt === "submitted" && member.task_id) return i18n.t("assets:sheet_queued");
@@ -59,5 +86,5 @@ export function memberReceiptText(member: GenerationMember, reason: (code: strin
   if (status === "video_short" || status === "video_unreadable" || status === "range_unknown" || status === "unit_deleted" || status === "outside_timeline") {
     return i18n.t("assets:sheet_not_submitted") + " · " + i18n.t(`dashboard:edit_clip_status_${status}`);
   }
-  return member.problem ? reason(member.problem.code) : i18n.t("assets:sheet_not_submitted");
+  return member.problem ? reason({ reason: member.problem.code, params: member.problem.params }) : i18n.t("assets:sheet_not_submitted");
 }

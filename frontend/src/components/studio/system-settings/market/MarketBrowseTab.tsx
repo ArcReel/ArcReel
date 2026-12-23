@@ -39,6 +39,7 @@ export function MarketBrowseTab({
   refreshingIds,
   onOpen,
   onOpenEndpoint,
+  onConfigureProxy,
 }: {
   officialEnabled: boolean;
   initialKind: "skill" | "endpoint";
@@ -50,6 +51,7 @@ export function MarketBrowseTab({
   refreshingIds: ReadonlySet<number>;
   onOpen: (entry: MarketEntry) => void;
   onOpenEndpoint: (endpointKey: string) => void;
+  onConfigureProxy: () => void;
 }) {
   const { t, i18n } = useTranslation("dashboard");
   const [query, setQuery] = useState("");
@@ -62,6 +64,10 @@ export function MarketBrowseTab({
 
   const enabled = sources.filter((source) => source.is_enabled);
   const failing = enabled.filter((source) => source.status !== "ok" && source.status !== "never_fetched");
+  const showProxyHelp = failing.some((source) =>
+    source.kind === "official" && source.status === "unreachable" &&
+    (!source.last_error || /request failed|timed out|ConnectError/i.test(source.last_error)),
+  );
   const sourcesById = new Map(sources.map((source) => [source.id, source]));
   const available = (entries ?? []).filter((entry) => sourcesById.get(entry.source_id)?.is_enabled === true);
   const trimmedQuery = query.trim();
@@ -100,11 +106,19 @@ export function MarketBrowseTab({
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           <div className="flex min-w-0 flex-col gap-0.5">
             <p className="font-medium">{t("market_failing_title")}</p>
+            {showProxyHelp && (
+              <div className="my-1 flex flex-wrap items-center gap-2">
+                <p>{t("market_proxy_guidance")}</p>
+                <Button size="sm" variant="outline" onClick={onConfigureProxy}>
+                  {t("market_configure_proxy")}
+                </Button>
+              </div>
+            )}
             {failing.map((source) => {
               const snapshotTime = formatRelativeTime(source.fetched_at, i18n.language);
               const status = t(`market_status_${source.status}`);
               return (
-                <p key={source.id} className="break-words">
+                <p key={source.id} className={showProxyHelp ? "wrap-anywhere text-xs text-muted-foreground" : "wrap-anywhere"}>
                   {source.display_name}
                   {source.last_error
                     ? t("market_banner_detail", { status, error: source.last_error })

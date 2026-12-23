@@ -503,6 +503,9 @@ async def test_web_asset_batch_reports_busy_target_and_enqueues_idle_assets(
     app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
 
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
+        preview = await http.post("/api/v1/projects/demo/asset-sheets/batch/preview", json={"asset_type": "character"})
+        (busy,) = preview.json()["skipped"]
+        assert (busy["unit_id"], busy["reason"]) == ("character/Héro", "asset_resource_busy")
         response = await http.post("/api/v1/projects/demo/asset-sheets/batch", json={"asset_type": "character"})
 
     assert response.status_code == 200, response.text
@@ -511,7 +514,7 @@ async def test_web_asset_batch_reports_busy_target_and_enqueues_idle_assets(
         "character/Before",
         "character/After",
     }
-    assert members["character/Héro"]["status"] == "failed"
+    assert members["character/Héro"]["status"] == "blocked"
     assert members["character/Héro"]["problem_code"] == "asset_resource_busy"
 
 

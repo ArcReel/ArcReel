@@ -82,20 +82,15 @@ async def asset_admission_locks(project_name: str, *targets: AssetTarget) -> Asy
         yield
 
 
-async def require_asset_idle(
+async def _active_asset_tasks(
     session: AsyncSession,
     project_name: str,
-    target: AssetTarget,
+    kinds: list[str],
     *,
     new_task_id: str | None = None,
-    restoring_group: str | None = None,
-    parent_task_id: str | None = None,
-    batch_id: str | None = None,
-) -> None:
+) -> AsyncGenerator[tuple[str, str, AssetTarget, str | None]]:
+    """Read project-wide occupancy, including legacy edits without a resource_type column."""
     project_name = ProjectManager.normalize_project_name(project_name)
-    kinds = [target.asset_type, "image_edit"]
-    if target.asset_type == "character":
-        kinds.extend([DERIVATIVE_TASK_TYPE, "voice_sample"])
     legacy_edit_payload = case(((Task.task_type == "image_edit") & Task.resource_type.is_(None), Task.payload_json))
     matching_project_names = Task.project_name.contains(project_name, autoescape=True)
     query = select(
@@ -119,7 +114,35 @@ async def require_asset_idle(
         if isinstance(legacy_payload, dict):
             resource_type = legacy_payload.get("resource_type")
         active = asset_task_target(kind, resource_type, resource_id)
-        if active is None or not target.overlaps(active):
+        if active is not None:
+            yield task_id, kind, active, group
+
+
+async def active_image_edits(session: AsyncSession, project_name: str) -> dict[tuple[str, str], list[AssetTarget]]:
+    """Index exclusive image edits by owner for a whole batch, across all users."""
+    edits: dict[tuple[str, str], list[AssetTarget]] = {}
+    async for _, _, target, _ in _active_asset_tasks(session, project_name, ["image_edit"]):
+        edits.setdefault(target.owner, []).append(target)
+    return edits
+
+
+async def require_asset_idle(
+    session: AsyncSession,
+    project_name: str,
+    target: AssetTarget,
+    *,
+    new_task_id: str | None = None,
+    restoring_group: str | None = None,
+    parent_task_id: str | None = None,
+    batch_id: str | None = None,
+) -> None:
+    kinds = [target.asset_type, "image_edit"]
+    if target.asset_type == "character":
+        kinds.extend([DERIVATIVE_TASK_TYPE, "voice_sample"])
+    async for task_id, kind, active, group in _active_asset_tasks(
+        session, project_name, kinds, new_task_id=new_task_id
+    ):
+        if not target.overlaps(active):
             continue
         if restoring_group and group == restoring_group and target == active:
             # Only siblings of the selected paid result can still be running.
