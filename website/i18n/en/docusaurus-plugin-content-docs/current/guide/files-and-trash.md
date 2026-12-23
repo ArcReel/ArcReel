@@ -12,6 +12,8 @@ This page explains how to browse project files in the project settings, where de
 
 In the project sidebar, open **Project Settings → Files & backup**. Click **Export backup** to download a project ZIP. Download the original final cut or Jianying draft separately in the Edit stage.
 
+If a registered asset sheet was deleted from disk and has no version history to restore it from, the export warning lists the missing file path. The backup skips that image and leaves the original project unchanged. After importing the backup, you can upload or generate the image again.
+
 Browse the directory tree under **Project files**. Expand **System files** at the bottom to find hidden files and folders in the project root and `AGENTS.md`. Each file and directory shows its size, and large directories expand on demand. Infrastructure files such as lock files, migration backups, and internal metadata are not shown.
 
 Select a file to preview images, video, audio, and text (including JSON). Large files are not previewed in the page. Any file can be downloaded.

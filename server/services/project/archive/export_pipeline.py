@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import AbstractContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from arcreel_market_core.validation_messages import ValidationMessage
 from lib.agent.profile_manifest import reconcile_cli_skills_for_export
@@ -21,6 +21,7 @@ from lib.artifacts.artifact_activation import (
 )
 from lib.artifacts.artifact_manifest import (
     ArtifactKey,
+    ArtifactKind,
     ArtifactManifestEntry,
     ArtifactManifestError,
     ProjectArtifactManifestAdapter,
@@ -51,12 +52,15 @@ from lib.material.work_files import (
     held_work_files,
     locked_remote_work_files,
 )
+from lib.project.asset_derivatives import derivative_table, is_derivative_artifact_id, split_derivative_artifact_id
+from lib.project.asset_types import ASSET_SPECS, resolve_asset_key
 from lib.project.project_migrations.backups import is_migration_copy_name
 from lib.project.project_schema import (
     SQLITE_HISTORY_SCHEMA_VERSION,
     parse_project_schema_version,
     project_schema_is_current,
 )
+from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path, version_snapshot_dir
 
 FormalCommit = Callable[[str], AbstractContextManager[ObjectContentStorage | None]]
 
@@ -224,6 +228,78 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                 ValidationMessage("arch_provider_asset_links_not_restored", {"count": len(links)}),
             )
 
+    def _omit_missing_asset_sheets(
+        self,
+        source_dir: Path,
+        snapshot_dir: Path,
+        project: dict[str, Any],
+        entries: dict[ArtifactKey, ArtifactManifestEntry],
+        diagnostics: ArchiveDiagnostics,
+    ) -> None:
+        """只在导出副本中撤掉确已消失的资产图及同路径引用。先让归档修复从版本恢复能找回的图。
+
+        快照不复制符号链接等不安全文件，故还要向源项目确认缺失。版本有登记却没恢复出图时，
+        留给正式声明校验拒绝，不能把损坏的版本证据当作删图。
+        """
+        source = ProjectArtifactManifestAdapter(source_dir)
+        snapshot = ProjectArtifactManifestAdapter(snapshot_dir)
+        history = SQLiteHistory(snapshot_dir)
+        changed = False
+        for key, claim in list(entries.items()):
+            if key.kind is not ArtifactKind.ASSET_SHEET:
+                continue
+            path = claim.artifact_path
+            observed = snapshot.inspect_artifact(path)
+            if observed.present or observed.blocker is not None:
+                continue
+            original = source.inspect_artifact(path)
+            if original.present or original.blocker is not None:
+                continue
+            asset_type, asset_id = cast(tuple[str, str], key.components)
+            spec = ASSET_SPECS[asset_type]
+            resource_type = spec.bucket_key
+            bucket = project.get(spec.bucket_key, {})
+            if not isinstance(bucket, dict):
+                continue
+            name = asset_id
+            if spec.supports_derivatives and is_derivative_artifact_id(asset_id):
+                owner, name = split_derivative_artifact_id(asset_id)
+                owner_key = resolve_asset_key(bucket, owner)
+                bucket = derivative_table(bucket[owner_key]) if owner_key is not None else {}
+                resource_type = CHARACTER_DERIVATIVE_RESOURCE_TYPE
+            if path != resource_relative_path(resource_type, asset_id):
+                continue
+            entry_key = resolve_asset_key(bucket, name)
+            entry = bucket[entry_key] if entry_key is not None else {}
+            if not isinstance(entry, dict) or entry.get(spec.sheet_field) not in (None, "", path):
+                continue
+            if any(history.equivalent_keys(resource_type, asset_id)):
+                continue
+            # 老项目还可能只有版本文件、没有记录。字段已清空时归档修复不会查找这些文件。
+            versions = (snapshot_dir / version_snapshot_dir(resource_type) / asset_id).parent
+            if versions.is_dir() and any(
+                file.name.startswith(f"{name}_v") and file.suffix == ".png" for file in versions.iterdir()
+            ):
+                continue
+
+            del entries[key]
+            for field in (spec.sheet_field, *spec.original_image_fields):
+                value = entry.get(field)
+                if value == path:
+                    entry[field] = ""
+                    changed = True
+                elif isinstance(value, list) and path in value:
+                    entry[field] = [item for item in value if item != path]
+                    changed = True
+            diagnostics.add(
+                "warnings",
+                "missing_asset_sheet_omitted",
+                ValidationMessage("arch_missing_asset_sheet_omitted", {"path": path}),
+                location=path,
+            )
+        if changed:
+            self._write_json_file(snapshot_dir / self.project_manager.PROJECT_FILE, project)
+
     def _prepare_export_snapshot(
         self,
         project_name: str,
@@ -250,6 +326,11 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
 
             diagnostics = self._repair_project_tree(snapshot_dir)
             self._repair_unit_mentions_tree(snapshot_dir, diagnostics)
+            snapshot_project = self._load_json_file(snapshot_dir / self.project_manager.PROJECT_FILE)
+            if isinstance(snapshot_project, dict) and source_manifest_entries:
+                self._omit_missing_asset_sheets(
+                    source_dir, snapshot_dir, snapshot_project, source_manifest_entries, diagnostics
+                )
             diagnostics.extend_validation(self.validator.validate_project_tree(snapshot_dir))
 
             excluded_entries = self._collect_pass_through_entries(source_dir)
@@ -261,7 +342,6 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                     location=entry,
                 )
 
-            snapshot_project = self._load_json_file(snapshot_dir / self.project_manager.PROJECT_FILE)
             artifact_manifest = None
             if isinstance(snapshot_project, dict) and project_schema_is_current(snapshot_project):
                 if source_manifest_entries is None:

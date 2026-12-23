@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import os
 import re
@@ -14,6 +15,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from lib.artifacts.artifact_activation import register_current_artifact
+from lib.artifacts.artifact_manifest import MANIFEST_FILENAME, ArtifactKey, ArtifactManifestError
+from lib.artifacts.version_manager import VersionManager
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, create_download_token, get_current_user
 from server.routers.projects import projects
@@ -135,6 +139,100 @@ class TestProjectArchiveRoutes:
         with zipfile.ZipFile(archive_path) as archive:
             assert "demo/project.json" in archive.namelist()
             assert "demo/arcreel-export.json" in archive.namelist()
+
+    @pytest.mark.parametrize(("scope", "cleared"), [("full", False), ("current", True)])
+    def test_missing_sheet_round_trips_without_changing_source(self, tmp_path, monkeypatch, scope, cleared):
+        pm = ProjectManager(tmp_path)
+        _create_demo_project(pm)
+        root = pm.get_project_path("demo")
+        hero = ArtifactKey.asset_sheet("character", "Hero")
+        prop = ArtifactKey.asset_sheet("prop", "Key")
+        register_current_artifact(root, hero)
+        register_current_artifact(root, prop)
+        # 道具图也被删了，但有可恢复的版本，仍应保留在包里。
+        prop_path = root / "props/Key.png"
+        VersionManager(root).add_version("props", "Key", "generated", source_file=prop_path)
+        prop_path.unlink()
+        path = "characters/Hero.png"
+        (root / path).unlink()
+        project = pm.load_project("demo")
+        project["characters"]["Hero"].update(character_sheet="" if cleared else path, reference_image=path)
+        _write_json(root / "project.json", project)
+        original = (root / MANIFEST_FILENAME).read_bytes()
+        monkeypatch.setenv("AUTH_TOKEN_SECRET", "test-secret-key-that-is-at-least-32-bytes")
+
+        with _client(monkeypatch, pm) as client:
+            token = client.post("/api/v1/projects/demo/export/token", params={"scope": scope})
+            assert token.status_code == 200, token.text
+            diagnostics = token.json()["diagnostics"]
+            assert not diagnostics["blocking"]
+            assert any(
+                item["code"] == "missing_asset_sheet_omitted" and item["location"] == path
+                for item in diagnostics["warnings"]
+            )
+            response = client.get(
+                "/api/v1/projects/demo/export",
+                params={"download_token": token.json()["download_token"], "scope": scope},
+            )
+            assert response.status_code == 200
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                envelope = json.loads(archive.read("demo/arcreel-export.json"))
+                claims = envelope["artifact_manifest"]["entries"]
+                assert hero.encode() not in claims
+                assert prop.encode() in claims
+                assert archive.read("demo/props/Key.png") == b"png"
+            imported = client.post(
+                "/api/v1/projects/import",
+                data={"conflict_policy": "rename"},
+                files={"file": ("demo.zip", response.content, "application/zip")},
+            )
+            assert imported.status_code == 200, imported.text
+        restored = imported.json()["project"]["characters"]["Hero"]
+        assert not restored.get("character_sheet")
+        assert not restored.get("reference_image")
+        assert (root / MANIFEST_FILENAME).read_bytes() == original
+        assert pm.load_project("demo")["characters"] == project["characters"]
+
+    @pytest.mark.parametrize(
+        "damage", ["present", "symlink", "missing_version", "untracked_snapshot", "invalid_digest", "storyboard"]
+    )
+    def test_unprovable_claims_still_block_both_export_routes(self, tmp_path, monkeypatch, damage):
+        pm = ProjectManager(tmp_path)
+        _create_demo_project(pm)
+        root = pm.get_project_path("demo")
+        key = ArtifactKey.asset_sheet("character", "Hero")
+        register_current_artifact(root, key)
+        sheet = root / "characters/Hero.png"
+        if damage in {"present", "untracked_snapshot"}:
+            pm.update_project("demo", lambda project: project["characters"]["Hero"].update(character_sheet=""))
+        if damage == "missing_version":
+            versions = VersionManager(root)
+            versions.add_version("characters", "Hero", "generated", source_file=sheet)
+            record = versions.get_versions("characters", "Hero")["versions"][0]
+            (root / record["file"]).unlink()
+        sheet.unlink()
+        if damage == "present":
+            sheet.write_bytes(b"tampered")
+        elif damage == "untracked_snapshot":
+            _write_bytes(root / "versions/characters/Hero_v1_old.png", b"original")
+        elif damage == "symlink":
+            sheet.symlink_to(root / "props/Key.png")
+        elif damage == "invalid_digest":
+            manifest = json.loads((root / MANIFEST_FILENAME).read_bytes())
+            manifest["entries"][key.encode()]["basis_digest"] = "bad"
+            _write_json(root / MANIFEST_FILENAME, manifest)
+        elif damage == "storyboard":
+            key = ArtifactKey.episode_storyboard(1, "E1S01")
+            register_current_artifact(root, key)
+            (root / "storyboards/scene_E1S01.png").unlink()
+
+        monkeypatch.setenv("AUTH_TOKEN_SECRET", "test-secret-key-that-is-at-least-32-bytes")
+        with _client(monkeypatch, pm) as client:
+            token = create_download_token("testuser", "demo")
+            for method, route in (("POST", "export/token"), ("GET", "export")):
+                with pytest.raises((ValueError, ArtifactManifestError)) as exc:
+                    client.request(method, f"/api/v1/projects/demo/{route}", params={"download_token": token})
+                assert key.encode() in str(exc.value)
 
     def test_import_route_returns_structured_validation_errors(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
