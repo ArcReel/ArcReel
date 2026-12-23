@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import signal
+import subprocess
 import sys
 
 import psutil
@@ -44,6 +45,13 @@ async def test_shutdown_kills_stubborn_descendant_after_leader_exits(tmp_path):
         if proc.returncode is None:
             os.killpg(proc.pid, signal.SIGKILL)
             await proc.wait()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX group signals")
+def test_terminate_group_before_reaping_leader():
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True) as proc:
+        process_registry.terminate_group(proc.pid, 1.0)
+        assert proc.wait(timeout=2) == -signal.SIGTERM
 
 
 @pytest.mark.parametrize(
