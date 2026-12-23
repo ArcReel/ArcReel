@@ -53,18 +53,36 @@ jobs:
           # 该写权限执行，故不启用缓存
           enable-cache: false
 
-      # 一次锁定应用版本和出厂目录，校验成功后才让下一步提交锁文件。
+      # 一次锁定应用版本和出厂目录，仅按数据校验锁定的上游提交（不导入或执行上游代码），校验通过后才提交锁文件。
       - name: Upgrade catalog data package
         if: ${{ steps.release.outputs.pr }}
         run: |
           uv lock --upgrade-package arcreel-catalog-data
-          uv run --locked --no-dev python - <<'PY'
-          import arcreel_catalog_data
+          rev=$(uv run --no-project python -P - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          lock = tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))
+          pkg = next(p for p in lock["package"] if p["name"] == "arcreel-catalog-data")
+          print(pkg["source"]["git"].rsplit("#", 1)[1])
+          PY
+          )
+          fetched="$(mktemp -d)"
+          trap 'rm -rf "$fetched"' EXIT
+          base="https://raw.githubusercontent.com/ArcReel/arcreel-catalog/${rev}"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-filesize 65536 --max-time 30 --retry 2 -o "$fetched/manifest.json" "$base/manifest.json"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-filesize 8388608 --max-time 30 --retry 2 -o "$fetched/catalog.json" "$base/catalog.json"
+          PYTHONPATH=".:packages/arcreel-catalog-core/src" uv run --no-project python -P - "$fetched" <<'PY'
+          import sys
+          from pathlib import Path
           from arcreel_catalog_core import check_catalog_files, load_catalog
           from lib.config.registry import PROVIDER_REGISTRY
 
-          manifest = arcreel_catalog_data.read_manifest_bytes()
-          data = arcreel_catalog_data.read_catalog_bytes()
+          root = Path(sys.argv[1])
+          manifest = (root / "manifest.json").read_bytes()
+          data = (root / "catalog.json").read_bytes()
           issues = check_catalog_files(manifest, data)
           if issues:
               raise SystemExit("\n".join(map(str, issues)))

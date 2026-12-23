@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import arcreel_catalog_data
+import httpx2
 import pytest
 
 from arcreel_catalog_core import (
@@ -24,15 +25,18 @@ from arcreel_catalog_core import (
 )
 from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.specs import builtin_model_spec, get_provider_spec
+from lib.catalog import official_sync
 from lib.catalog import query as catalog
 from lib.catalog.composition import merge_official
 from lib.catalog.query import factory_snapshot
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.resolver import ConfigResolver
 from lib.config.service import ConfigService
+from lib.db.models.catalog_official_sync import CatalogOfficialSync
 from lib.video_runtime.builtin import build_builtin_backend
 from tests.catalog_support import set_catalog_today
 from tests.fakes import captured_vertex_credentials
+from tests.http_capture import capture_http
 
 
 @pytest.fixture(autouse=True)
@@ -67,6 +71,33 @@ def test_newer_sync_replaces_provider_listings_but_retains_entries():
 
     assert merged.builtin_providers == {}
     assert merged.entries == snapshot.entries
+
+
+async def test_official_sync_and_startup_reject_dataset_missing_registered_provider(db_factory):
+    raw_catalog = json.loads(arcreel_catalog_data.read_catalog_bytes())
+    raw_catalog["dataset_version"] = "2099-01-01T00:00:00Z"
+    raw_catalog["builtin_providers"].pop("modelgo")
+    incomplete = json.dumps(raw_catalog, ensure_ascii=False).encode()
+    manifest = json.dumps(make_manifest(incomplete)).encode()
+
+    with capture_http() as http:
+        http.get(official_sync.MANIFEST_URL).respond(200, content=manifest)
+        http.get(official_sync.CATALOG_URL).respond(200, content=incomplete)
+        with catalog.bind_catalog_runtime(), official_sync.bind_official_sync_state():
+            async with httpx2.AsyncClient() as client:
+                await official_sync.sync_once(db_factory, http_client=lambda: client)
+            assert catalog.synced_data() is None
+            assert "modelgo" in catalog.official_data().builtin_providers
+            assert "modelgo" in (official_sync.sync_status().last_error or "")
+
+    async with db_factory() as session:
+        await session.merge(CatalogOfficialSync(id=1, dataset_version="2099-01-01T00:00:00Z", catalog=incomplete))
+        await session.commit()
+    with catalog.bind_catalog_runtime(), official_sync.bind_official_sync_state():
+        async with db_factory() as session:
+            await official_sync.load_synced_data(session)
+        assert catalog.synced_data() is None
+        assert "modelgo" in catalog.official_data().builtin_providers
 
 
 def test_snapshot_lists_exactly_the_registry_providers():

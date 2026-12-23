@@ -136,12 +136,22 @@ async def load_synced_data(session: AsyncSession) -> None:
     except ValueError:
         logger.warning("已存的官方同步数据无法读入，暂用出厂快照", exc_info=True)
         return
+    factory = await asyncio.to_thread(catalog.factory_snapshot)
+    missing = factory.builtin_providers.keys() - data.builtin_providers.keys()
+    if missing:
+        logger.warning("已存的官方同步数据缺少内置供应商 %s，暂用出厂快照", sorted(missing))
+        return
     catalog.install_synced_data(data)
 
 
-def _with_retained(manifest: bytes, content: bytes, current: CatalogData) -> tuple[CatalogData, bytes]:
-    """读入新数据集（核对哈希与版本），补上本地官方数据里有、新数据集没有的条目，返回装入用的数据与存库的内容。"""
+def _with_retained(
+    manifest: bytes, content: bytes, current: CatalogData, required_providers: frozenset[str]
+) -> tuple[CatalogData, bytes]:
+    """读入新数据集（核对哈希、版本与内置供应商完整性），补上本地独有条目，返回装入用的数据与存库的内容。"""
     data = load_catalog(manifest, content)
+    missing = required_providers - data.builtin_providers.keys()
+    if missing:
+        raise ValueError(f"同步数据缺少内置供应商：{sorted(missing)}")
     merged = retain_entries(data, current)
     if merged is data:
         return data, content
@@ -188,12 +198,13 @@ async def sync_once(
     try:
         manifest = await _fetch(http_client(), MANIFEST_URL, _MANIFEST_MAX_BYTES, proxy_prefix)
         version = parse_manifest(manifest).dataset_version
-        current = catalog.official_data()
+        current = await asyncio.to_thread(catalog.official_data)
         if parse_dataset_version(version) <= parse_dataset_version(current.dataset_version):
             await _record(session_factory, error=None)
             return
+        required_providers = frozenset((await asyncio.to_thread(catalog.factory_snapshot)).builtin_providers)
         content = await _fetch(http_client(), CATALOG_URL, _CATALOG_MAX_BYTES, proxy_prefix)
-        data, stored = await asyncio.to_thread(_with_retained, manifest, content, current)
+        data, stored = await asyncio.to_thread(_with_retained, manifest, content, current, required_providers)
     except (MarketTransportError, MarketPayloadTooLargeError, ValueError) as exc:
         logger.info("官方同步检查失败，等下一轮：%s", exc)
         await _record(session_factory, error=str(exc)[:_ERROR_MAX_CHARS] or type(exc).__name__)
