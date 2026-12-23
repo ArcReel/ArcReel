@@ -3698,6 +3698,8 @@ export default {
   'market_add_fetching': 'Đang tải…',
   'market_third_party_body': 'Nguồn chợ này do bên thứ ba duy trì, nội dung chưa được [[brand]] kiểm duyệt. Hãy xác nhận nguồn đáng tin cậy trước khi cài đặt.',
   'market_action_failed': 'Thao tác thất bại: {{message}}',
+  'market_proxy_guidance': 'Nguồn chợ chính thức được lưu trữ trên GitHub. Nếu bạn không thể kết nối trực tiếp từ Trung Quốc đại lục hoặc mạng bị hạn chế, hãy nhập tiền tố proxy GitHub đáng tin cậy trong cài đặt chợ rồi làm mới nguồn.',
+  'market_configure_proxy': 'Thiết lập proxy GitHub',
   'market_proxy_label': 'Proxy truy cập GitHub',
   'market_proxy_hint': 'Nếu nguồn chợ trên GitHub tải chậm, hãy nhập tiền tố proxy. Tiền tố được ghép trước mọi địa chỉ raw.githubusercontent.com. Để trống để truy cập trực tiếp.',
   'market_search_label': 'Tìm mục trong chợ',

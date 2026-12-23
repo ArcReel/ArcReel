@@ -3696,6 +3696,8 @@ export default {
   'market_add_fetching': 'Fetching…',
   'market_third_party_body': 'This market source is maintained by a third party and its content has not been reviewed by [[brand]]. Make sure you trust the source before installing anything from it.',
   'market_action_failed': 'Action failed: {{message}}',
+  'market_proxy_guidance': 'The official market source is hosted on GitHub. If you can’t reach it from mainland China or another restricted network, enter a trusted GitHub proxy prefix in Market Settings, then refresh the source.',
+  'market_configure_proxy': 'Set up GitHub proxy',
   'market_proxy_label': 'GitHub access proxy',
   'market_proxy_hint': 'If market sources on GitHub load slowly, enter a proxy prefix. It is prepended to every raw.githubusercontent.com address. Leave empty to connect directly.',
   'market_search_label': 'Search market entries',

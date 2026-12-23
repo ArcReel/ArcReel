@@ -3696,6 +3696,8 @@ export default {
   'market_add_fetching': '抓取中…',
   'market_third_party_body': '该市场源由第三方维护，其中的内容未经 [[brand]] 审核。安装前请先确认来源可信。',
   'market_action_failed': '操作失败：{{message}}',
+  'market_proxy_guidance': '官方市场源托管在 GitHub。在中国大陆或其他访问受限的网络中，如果无法直连，请在市场设置中填写可信的 GitHub 代理前缀，然后刷新市场源。',
+  'market_configure_proxy': '设置 GitHub 代理',
   'market_proxy_label': 'GitHub 访问代理',
   'market_proxy_hint': '访问 GitHub 上的市场源较慢时，填写代理前缀：它会拼接在所有 raw.githubusercontent.com 地址前。留空则直接访问。',
   'market_search_label': '搜索市场条目',
