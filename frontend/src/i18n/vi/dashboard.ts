@@ -642,6 +642,7 @@ export default {
   market_global_installed: "Đã cài toàn cục",
   market_project_installed: "Đã cài trong dự án",
   market_scripts: "Có tập lệnh",
+  market_skill_direct_limit: "Bạn có thể gửi trực tiếp tối đa {{files}} tệp với tổng dung lượng không quá {{size}}. Hãy tải ZIP để tạo PR thủ công.",
   market_skill_fallback: "Dịch vụ chính thức chưa chấp nhận kỹ năng này. Hãy tải ZIP để tạo PR thủ công.",
   skills_zip_invalid: "Chọn tệp .zip hoặc .skill.",
   skills_no_preview: "Tệp nhị phân hoặc quá lớn để xem trước",

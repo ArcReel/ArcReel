@@ -646,6 +646,7 @@ export default {
   market_global_installed: "Установлено глобально",
   market_project_installed: "Установлено в проекте",
   market_scripts: "Есть скрипты",
+  market_skill_direct_limit: "Для прямой отправки допускается до {{files}} файлов общим размером до {{size}}. Скачайте ZIP и создайте PR вручную.",
   market_skill_fallback: "Официальный сервис не принял навык. Скачайте ZIP и создайте PR вручную.",
   skills_zip_invalid: "Выберите файл .zip или .skill.",
   skills_no_preview: "Двоичный или слишком большой файл",

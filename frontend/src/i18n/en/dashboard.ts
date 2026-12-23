@@ -641,6 +641,7 @@ export default {
   market_global_installed: "Installed globally",
   market_project_installed: "Installed in a project",
   market_scripts: "Contains scripts",
+  market_skill_direct_limit: "Direct submissions allow up to {{files}} files and {{size}} in total. Download the submission ZIP to open a PR manually.",
   market_skill_fallback: "The official service did not accept this skill. Download the submission ZIP to open a PR manually.",
   skills_zip_invalid: "Choose a .zip or .skill file.",
   skills_no_preview: "Binary or too large to preview",

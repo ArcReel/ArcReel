@@ -642,6 +642,7 @@ export default {
   market_global_installed: "全局已装",
   market_project_installed: "项目已装",
   market_scripts: "含脚本",
+  market_skill_direct_limit: "直接投稿最多可包含 {{files}} 个文件，总大小不能超过 {{size}}。请下载投稿 ZIP 包，手动提交 PR。",
   market_skill_fallback: "官方服务暂未接受此技能投稿。可下载投稿 ZIP 包，手动提交 PR。",
   skills_zip_invalid: "请选择 .zip 或 .skill 文件。",
   skills_no_preview: "二进制文件或文件过大，无法预览",
