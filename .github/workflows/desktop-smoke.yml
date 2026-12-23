@@ -8,7 +8,8 @@ on:
       - server/desktop_entry.py
       - pyproject.toml
       - uv.lock
-      - packages/**
+      - packages/*/src/**
+      - packages/*/pyproject.toml
       - frontend/package.json
       - frontend/pnpm-lock.yaml
       - frontend/src/desktop/**

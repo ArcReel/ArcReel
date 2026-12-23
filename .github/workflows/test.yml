@@ -271,6 +271,11 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
+      - name: Typecheck
+        if: needs.changes.outputs.frontend == 'true'
+        working-directory: frontend
+        run: pnpm typecheck
+
       - name: Lint
         if: needs.changes.outputs.frontend == 'true'
         working-directory: frontend
@@ -289,7 +294,7 @@ jobs:
       - name: Build
         working-directory: frontend
         run: |
-          pnpm build
+          pnpm exec vite build
           node e2e/build-artifact.ts pack "$RUNNER_TEMP/browser-build"
 
       - name: Upload shared browser build

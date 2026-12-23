@@ -23,15 +23,11 @@ def _enabled_domains(domains: dict[str, str]) -> set[str]:
     return {domain for domain, value in domains.items() if value == "true"}
 
 
-def product_paths_only(paths: list[str]) -> bool:
-    return bool(paths) and all(
-        path.startswith(("lib/", "server/", "frontend/src/", "website/docs/"))
-        and path.endswith((".py", ".ts", ".tsx", ".css", ".md"))
-        and not path.startswith(("frontend/src/test/", "frontend/src/__mocks__/"))
-        and Path(path).name != "conftest.py"
-        and not any(part.startswith(".") for part in Path(path).parts)
-        for path in paths
-    )
+def reusable_paths(paths: list[str], domains: dict[str, str]) -> bool:
+    if not paths or "" in paths or "workflow" in _enabled_domains(domains):
+        return False
+    gates = {"scripts/ci_reuse.py", "scripts/ci_required.py", ".gitignore"}
+    return not any(path.startswith(".github/") or path in gates for path in paths)
 
 
 def required_job_ids(domains: dict[str, str], *, full: bool = False) -> set[str]:
@@ -70,7 +66,7 @@ def optional_steps_for_job(job_name: str, domains: dict[str, str]) -> set[str]:
     if job_name.startswith("Backend tests (") and job_name != "Backend tests (integration)":
         optional.add("Install system dependencies")
     if job_name == "frontend-static" and "frontend" not in enabled:
-        optional.update({"Lint", "Knip", "Dependency boundaries (dependency-cruiser)"})
+        optional.update({"Typecheck", "Lint", "Knip", "Dependency boundaries (dependency-cruiser)"})
     return optional
 
 
@@ -133,7 +129,7 @@ def verified_run(
     if run_git("rev-parse", f"{sha}^1") != before:
         return None
     paths = run_git("diff", "--no-renames", "--name-only", "-z", before, sha).rstrip("\0").split("\0")
-    if not product_paths_only(paths):
+    if not reusable_paths(paths, domains):
         return None
     pulls = [
         pr
