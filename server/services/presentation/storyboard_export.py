@@ -59,11 +59,6 @@ class StoryboardExport:
         # 旧登记只有摘要，不能把所查修订当作文件来源。
         if record and record.revision != self.media.revision:
             status = ArtifactStatus.STALE
-        missing = (
-            tuple(dict.fromkeys((*self.media.missing, *self.media.missing_audio)))
-            if self.key.components[2] == StoryboardFormat.ANIMATIC.value
-            else self.media.missing
-        )
         return {
             "revision": record.revision if record else None,
             "episode": self.key.components[0],
@@ -72,7 +67,7 @@ class StoryboardExport:
             "status": status if record else ArtifactStatus.MISSING,
             "version": record.version if record else None,
             "rendered_at": record.rendered_at if record else None,
-            "missing": missing,
+            "missing": self.media.missing,
         }
 
     def snapshot(self, directory: Path, *, version: int, revision: int | None) -> Path | None:

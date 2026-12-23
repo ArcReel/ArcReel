@@ -1161,6 +1161,7 @@ export default {
   "edit_render_kind_pdf_hint": "Номера кадров, начало и длительность",
   "edit_render_kind_animatic": "Аниматик MP4",
   "edit_render_kind_animatic_hint": "Кадры с имеющейся озвучкой, субтитрами и музыкой",
+  "export_issues_title": "Проверьте перед экспортом ({{count}})",
   "export_missing_images": "Добавьте кадры и проверьте границы фрагментов ({{units}}).",
   "export_reference": "В проекте по референсам нет раскадровки. Экспортируйте видео или черновик Jianying.",
   "export_file_unavailable": "Не удалось получить выбранную версию файла. Снова откройте экспорт и проверьте версию файла.",

@@ -1,7 +1,9 @@
+import { useId } from "react";
 import { cn } from "cn";
 import { useTranslation } from "react-i18next";
-import type { EditTimelineIssue, EditTimelineIssueCode } from "@/types/edit-timeline";
+import type { EditTimelineIssue, EditTimelineIssueCode, EditTimelineReadout } from "@/types/edit-timeline";
 import { formatNameList } from "@/utils/list-format";
+import { clipLabel } from "./timeline-format";
 
 /** 剪辑时间线的问题清单：服务端按修订算出，点击带片段的问题选中该片段。 */
 const ISSUE_DOT: Record<EditTimelineIssueCode, string> = {
@@ -19,29 +21,38 @@ const ISSUE_DOT: Record<EditTimelineIssueCode, string> = {
   material_missing: "bg-destructive",
 };
 
-export const ISSUE_LIST_HEADING_ID = "edit-view-issues-title";
+/** 问题清单里片段与音频的显示名。 */
+export function issueLabels(readout: EditTimelineReadout, audioName: string): ReadonlyMap<string, string> {
+  return new Map([
+    ...readout.clips.map((clip, index) => [clip.id, clipLabel(clip, index)] as const),
+    ...readout.audio_clips.map((sound) => [sound.id, sound.name || audioName] as const),
+  ]);
+}
 
 interface IssueListProps {
+  title?: string;
+  listClassName?: string;
   issues: readonly EditTimelineIssue[];
   labels: ReadonlyMap<string, string>;
   onSelectClip: (clipId: string) => void;
 }
 
-export function IssueList({ issues, labels, onSelectClip }: IssueListProps) {
+export function IssueList({ title, listClassName, issues, labels, onSelectClip }: IssueListProps) {
   const { t, i18n } = useTranslation("dashboard");
+  const headingId = useId();
   return (
-    <section aria-labelledby={ISSUE_LIST_HEADING_ID}>
+    <section aria-labelledby={headingId}>
       <h3
-        id={ISSUE_LIST_HEADING_ID}
+        id={headingId}
         tabIndex={-1}
         className="mb-2 rounded-sm text-sm font-medium text-foreground focus-ring"
       >
-        {t("edit_view_issues_title", { count: issues.length })}
+        {title ?? t("edit_view_issues_title", { count: issues.length })}
       </h3>
       {issues.length === 0 ? (
         <p className="text-xs text-muted-foreground">{t("edit_view_issues_none")}</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className={cn("space-y-2", listClassName)}>
           {issues.map((issue) => {
             const clipId = issue.clip_ids.find((id) => labels.has(id));
             const params = {

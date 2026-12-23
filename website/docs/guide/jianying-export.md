@@ -64,6 +64,7 @@ com.lveditor.draft/
 └── {两位播出位置}_{集标题}_{剪辑时间线名称}/   ← 解压出来的文件夹
     ├── draft_info.json        (剪映 6+) 或 draft_content.json (5.x)
     ├── draft_meta_info.json
+    ├── draft_cover.jpg        (剪映首页封面)
     └── assets/
         └── ...                 (视频、音频与定格静帧)
 ```

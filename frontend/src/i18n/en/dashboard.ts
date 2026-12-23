@@ -1138,6 +1138,7 @@ export default {
   "edit_render_kind_pdf_hint": "Shots, start times and durations",
   "edit_render_kind_animatic": "Preview MP4",
   "edit_render_kind_animatic_hint": "Boards with available narration, captions and music",
+  "export_issues_title": "Check before exporting ({{count}})",
   "export_missing_images": "Add missing boards and check clip ranges ({{units}}).",
   "export_reference": "Reference video projects have no storyboards. Export a final cut or Jianying draft.",
   "export_file_unavailable": "The selected file version is unavailable. Reopen Export and check the file version.",

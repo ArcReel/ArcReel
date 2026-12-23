@@ -302,6 +302,17 @@ async def test_storyboard_status_and_download_pin_the_actual_revision(
     assert "content-disposition" not in replay.headers
 
 
+async def test_animatic_status_lists_only_missing_boards(
+    timeline_project: ProjectManager, final_cut_client: AsyncClient
+) -> None:
+    timeline = await _timeline(timeline_project)
+    _add_bgm(timeline_project, timeline)
+
+    status = await final_cut_client.get(f"/api/v1/projects/demo/edit-timelines/{timeline}/storyboards/animatic")
+
+    assert status.json()["missing"] == ["E1U1", "E1U2"]
+
+
 async def test_storyboard_download_expires_before_first_use(
     timeline_project: ProjectManager, final_cut_client: AsyncClient
 ) -> None:

@@ -1140,6 +1140,7 @@ export default {
   "edit_render_kind_pdf_hint": "Số cảnh, thời điểm bắt đầu và thời lượng",
   "edit_render_kind_animatic": "Phim nháp MP4",
   "edit_render_kind_animatic_hint": "Hình phân cảnh kèm lời kể, phụ đề và nhạc có sẵn",
+  "export_issues_title": "Kiểm tra trước khi xuất ({{count}})",
   "export_missing_images": "Bổ sung hình phân cảnh và kiểm tra khoảng cắt ({{units}}).",
   "export_reference": "Dự án video tham chiếu không có hình phân cảnh. Hãy xuất phim hoặc bản nháp Jianying.",
   "export_file_unavailable": "Không thể tải phiên bản tệp đã chọn. Hãy mở lại mục xuất và kiểm tra phiên bản tệp.",
