@@ -70,6 +70,7 @@ from lib.agent.session_config import (
     eligible_models,
     evaluate_agent_model_capability,
     list_agent_model_options,
+    preferred_engine_for_provider_group,
     resolve_agent_session_defaults,
     resolve_switch_target,
     save_agent_session_defaults,
@@ -673,7 +674,7 @@ async def _provider_fields(
     group = next((g for g in options.provider_groups if g.provider_id == pid), None)
     if not group:
         raise UnprocessableError("request_invalid")
-    engine = value("engine_kind") or group.models[0].default_engine_kind
+    engine = value("engine_kind") or preferred_engine_for_provider_group(group)
     candidate = Agent(engine_kind=engine, wire_protocol=value("wire_protocol"), models=value("models"))
     choices = eligible_models(candidate, group)
     if not choices or set(candidate.models or ()) - set(choices):

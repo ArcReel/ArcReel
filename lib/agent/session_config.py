@@ -1,5 +1,6 @@
 """ArcReel Agent unified model catalog, typed source resolution, capability evaluation, and defaults."""
 
+from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
@@ -554,6 +555,18 @@ def eligible_models(agent: Agent, group: AgentProviderGroup | None) -> tuple[str
     )
 
 
+def preferred_engine_for_provider_group(group: AgentProviderGroup) -> EngineKind:
+    """Keep the first model's default when it can serve the entire provider."""
+    coverage: Counter[EngineKind] = Counter()
+    for model in group.models:
+        # Multiple protocols on one model still count as a single compatible model.
+        coverage.update({route.engine_kind for route in model.all_routes})
+    default = group.models[0].default_engine_kind
+    if coverage[default] == len(group.models):
+        return default
+    return max(coverage, key=lambda kind: (coverage[kind], kind == "pi", kind == "claude_code", kind == "codex"))
+
+
 async def seed_starter_agent(session: AsyncSession, provider_id: str) -> None:
     repo = AgentRepository(session)
     if await repo.list_for_user():
@@ -566,7 +579,7 @@ async def seed_starter_agent(session: AsyncSession, provider_id: str) -> None:
             provider_id=provider_id,
             source_kind="provider",
             billing_mode=group.billing_mode,
-            engine_kind=group.models[0].default_engine_kind,
+            engine_kind=preferred_engine_for_provider_group(group),
         )
         await repo.set_default(agent.id)
         await clear_agent_session_model_defaults(session)

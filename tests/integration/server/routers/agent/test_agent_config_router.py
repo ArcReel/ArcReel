@@ -458,6 +458,39 @@ async def test_permission_only_does_not_promote_fallback_agent(agent_config_app,
     assert (await agent_config_client.get(url)).json()["model"] is None
 
 
+@pytest.mark.parametrize(("mixed", "expected"), [(False, "claude_code"), (True, "pi")])
+async def test_provider_default_harness_keeps_all_models(agent_config_app, agent_config_client, mixed, expected):
+    from server.routers.providers import custom_providers
+
+    agent_config_app.include_router(custom_providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    registry = DriverRegistry({kind: FakeEngineDriver(engine_kind=kind) for kind in ("claude_code", "pi")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    models = [{"model_id": "a", "display_name": "A", "endpoint": "anthropic-messages"}]
+    if mixed:
+        models.append({"model_id": "b", "display_name": "B", "endpoint": "openai-chat"})
+    provider = await agent_config_client.post(
+        "/api/v1/custom-providers",
+        json={
+            "display_name": "Relay",
+            "base_url": "https://example.invalid",
+            "discovery_format": "openai",
+            "api_key": "fixture",
+            "models": models,
+        },
+    )
+    url = "/api/v1/agent/agents"
+    (starter,) = (await agent_config_client.get(url)).json()["agents"]
+    fields = {"source_kind": "provider", "provider_id": f"custom-{provider.json()['id']}"}
+    created = await agent_config_client.post(url, json=fields)
+    assert created.status_code == 201, created.text
+    for agent in (starter, created.json()):
+        assert agent["engine_kind"] == expected
+        assert agent["eligible_models"] == [model["model_id"] for model in models]
+    if mixed:
+        override = await agent_config_client.post(url, json={**fields, "engine_kind": "claude_code"})
+        assert override.json()["eligible_models"] == ["a"]
+
+
 @pytest.mark.parametrize("pin", ["anthropic", None])
 async def test_model_only_switch_respects_protocol_pin(agent_config_app, agent_config_client, db_factory, pin):
     from lib.agent.session_config import (
