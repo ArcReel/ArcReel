@@ -4,7 +4,7 @@ import type { PreflightResult } from "./preflight";
 
 export type BootEvent =
   | { stage: Exclude<BootStage, "error" | "ready"> }
-  | { stage: "ready"; port: number; engineVersion: string }
+  | { stage: "ready"; port: number; engineVersion: string; instanceId?: string }
   | { stage: "error"; message: string };
 export interface RunningSidecar {
   stop(): Promise<void>;
@@ -64,6 +64,7 @@ export class BootStateMachine {
     this.cancelTimer?.();
     this.queue = this.queue.then(async () => {
       if (generation !== this.generation) return;
+      const failedStage = this.snapshot.stage ?? this.snapshot.state;
       const tail = this.current?.tail ?? [];
       if (this.current) {
         this.publish(action === "retry" ? "retrying" : "stopping");
@@ -74,10 +75,13 @@ export class BootStateMachine {
       if (action === "stop") return this.publish("stopped");
       if (action === "maintenance") {
         this.wanted = false;
+        const failure = classifyFailure(reason);
         return this.publish("maintenance", {
+          failureCause: failure.cause,
+          failedStage,
           stage: "error",
           tail: [...tail, reason].slice(-200),
-          conclusion: classifyFailure(reason).conclusion,
+          conclusion: failure.conclusion,
         });
       }
       const fail = (message: string) => {
@@ -110,6 +114,7 @@ export class BootStateMachine {
               stage: "ready",
               port: event.port,
               engineVersion: event.engineVersion,
+              instanceId: event.instanceId,
             });
           } else if (event.stage !== this.snapshot.stage) {
             arm();

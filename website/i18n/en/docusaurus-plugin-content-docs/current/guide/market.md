@@ -10,7 +10,7 @@ Browse creative skills and endpoints from one or more market sources, install th
 
 ## 1. What Are the Market and Market Sources {#what-is-market}
 
-- **Market**: the "Skill Market" section of global settings, with three tabs: "Browse", "My submissions", and "Settings". Browsing and installing run only on your local ArcReel and the market source repositories. They do not depend on any central service, and no account is required. Install counts and ratings come from an official service you can turn off; see [Install Counts, Ratings, and the Official Service](#official-service).
+- **Market**: the "Skill Market" section of global settings, with three tabs: "Browse", "My submissions", and "Settings". Browsing and installing run only on your local ArcReel and the market source repositories. They do not depend on any central service, and no account is required. Install counts and ratings come from the official service. See [Install Counts, Ratings, and the Official Service](#official-service).
 - **Market source**: a GitHub repository (or an equivalent `https://` direct link) whose root index file `arcreel-market.json` lists its market entries. The ArcReel backend fetches the index, endpoint definitions, and skill files on your behalf and only accesses raw file URLs.
 - **Official market source**: [`ArcReel/arcreel-market`](https://github.com/ArcReel/arcreel-market) ships preconfigured. It can be disabled, renamed, and reordered, but not deleted. Every other source you add yourself is a third-party market source.
 - **Market entry**: an installable item in an index, which can be a creative skill, a declarative endpoint, or a ComfyUI endpoint. An entry is uniquely identified by its slug within its market source. The same slug in different market sources does not mean the same definition; such entries are displayed side by side.
@@ -165,18 +165,11 @@ The official service is an overlay run by the ArcReel team that records install 
 
 On the first installation of an official skill or endpoint, the local server reports the source, entry type, slug, entry version, and app version. The request header includes the instance ID. After a successful report, updates and installations in other projects send no further reports for that instance. Failed reports do not affect installation. Uninstalls and third-party installations send no reports.
 
-The instance ID is a randomly generated UUID, created the first time it is needed and stored locally. It is not tied to your machine or any account, and the official service stores only its hash.
+The local server generates a random UUIDv4 the first time it needs an instance ID and stores it locally. The ID has no link to your machine or account. The official service stores only its hash. Install reports, ratings, and submissions include the instance ID. When the server fetches install counts and ratings, it omits the ID and reads your own rating from local storage.
 
-The first time you open the "Skill Market" section with the official service on, a notice at the top explains what is reported. Click "Got it", or click "Turn off official service" right away.
+### 6.3 Turn Off the Official Service at Deployment {#turn-off-official-service}
 
-### 6.3 Turn Off the Official Service and Reset the Instance ID {#turn-off-official-service}
-
-On the "Settings" tab of the "Skill Market" section, the "Official service" block provides:
-
-- **Use the official service**: when turned off, the market page no longer shows install counts, ratings, or the notice, and the local server sends nothing to the official service.
-- **Reset instance ID**: deletes the current instance ID; a new one is created the next time the official service is contacted. The official service then treats this ArcReel as a new instance, and earlier install reports and ratings are no longer linked to it. You can rate previously installed entries without reinstalling them.
-
-For self-hosted deployments, set the environment variable `ARCREEL_OFFICIAL_SERVICE_URL` to empty to turn off the official service entirely; see [Deployment](../ops/deployment.md).
+For self-hosted deployments, set `ARCREEL_OFFICIAL_SERVICE_URL` to an empty string and restart ArcReel. See [Deployment](../ops/deployment.md). The local server stops sending requests to the official service. You can still browse market sources, install entries, and export skill submission packages.
 
 ### 6.4 Share to the Official Market {#share-to-official-market}
 

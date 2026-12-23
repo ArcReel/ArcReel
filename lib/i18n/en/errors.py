@@ -726,7 +726,7 @@ MESSAGES = {
     "official_service_error_rate_limited": "Too many requests; please try again later",
     "official_service_error_internal_error": "The official service ran into an internal error; please try again later",
     "official_service_error_instance_id_missing": "The request is missing the instance ID",
-    "official_service_error_instance_id_invalid": "The instance ID is invalid; reset it in Settings and try again",
+    "official_service_error_instance_id_invalid": "The instance ID is invalid",
     "official_service_error_instance_hash_unconfigured": "The official service is temporarily unavailable; please try again later",
     "official_service_error_source_not_official": "The official service only accepts entries from the official market source",
     "official_service_error_not_installed": "The official service has no record of this instance installing the entry, so it cannot be rated",

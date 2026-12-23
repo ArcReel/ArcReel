@@ -20,7 +20,7 @@ from lib.db import get_async_session
 from lib.market.official_service import OfficialServiceGateway, get_official_service_gateway
 from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
-from server.routers.providers import _market_installations, custom_endpoints, market_submissions
+from server.routers.providers import _market_installations, custom_endpoints, market, market_submissions
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition
 from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http
@@ -49,6 +49,7 @@ def _client_factory(session_factory: async_sessionmaker[AsyncSession]) -> Client
             app.dependency_overrides[get_official_service_gateway] = lambda: OfficialServiceGateway(
                 session_factory, base_url=base_url, http_client=lambda: network
             )
+            app.include_router(market.router)
             app.include_router(market_submissions.router)
             app.include_router(custom_endpoints.router)
             register_error_handlers(app)
@@ -184,6 +185,20 @@ async def test_icon_that_is_not_base64_is_rejected_locally(client_factory: Clien
     assert response.json()["detail"] == "图标文件内容无效"
 
 
+@pytest.mark.parametrize(("base_url", "available"), [(OFFICIAL_SERVICE, True), ("", False)])
+async def test_source_lists_report_official_service_availability(
+    client_factory: ClientFactory, base_url: str, available: bool
+):
+    async with client_factory(base_url=base_url) as client:
+        for response in (
+            await client.get("/market/sources"),
+            await client.put("/market/sources/order", json={"ids": []}),
+            await client.post("/market/refresh"),
+        ):
+            assert response.status_code == 200, response.text
+            assert response.json()["official_service_available"] is available
+
+
 async def test_disabled_official_service_makes_no_outbound(client_factory: ClientFactory):
     async with client_factory(base_url="") as client:
         endpoint_id = await _create_endpoint(client)
@@ -198,6 +213,7 @@ async def test_disabled_official_service_makes_no_outbound(client_factory: Clien
 @pytest.mark.parametrize(
     ("status", "code", "params", "detail"),
     [
+        (400, "instance_id_invalid", {}, "实例标识无效"),
         (409, "submission_in_progress", {}, "上一次提交仍在处理中，请稍后重试"),
         (429, "submission_open_limit", {"limit": 2}, "审核中的提交已达上限（2 个），请等待审核结果后再提交"),
         (413, "payload_too_large", {"max_bytes": 2097152}, "提交内容过大（上限 2097152 字节）"),

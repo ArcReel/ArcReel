@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +12,7 @@ from lib.backends.providers import PROVIDER_ANTHROPIC, CallStatus
 from lib.db.base import DEFAULT_USER_ID
 from lib.i18n.display_names import agent_provider_id
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.telemetry.client import telemetry
 from server.agent_runtime.context_usage import (
     snapshot_from_sdk_context_usage,
     snapshot_same_metrics,
@@ -20,6 +22,7 @@ from server.agent_runtime.event_log import (
     REPLAYED_USER_ECHO_ENTRY_UUID_KEY,
     REPLAYED_USER_ECHO_KEY,
 )
+from server.agent_runtime.failure_observation import turn_failure_key
 from server.agent_runtime.models import ContextUsageSnapshot, InFlightInput, SessionStatus
 from server.agent_runtime.result_status import resolve_result_status
 from server.agent_runtime.session_models import ManagedSession, agent_model_call, content_text
@@ -28,6 +31,98 @@ if TYPE_CHECKING:
     from server.agent_runtime.session_manager import SessionManager
 
 logger = logging.getLogger(__name__)
+
+_ARCREEL_MCP_TOOL = re.compile(r"mcp__arcreel__[a-z0-9_]{1,48}")
+_BUILTIN_TOOLS = frozenset(
+    {
+        "agent",
+        "apply_patch",
+        "askuserquestion",
+        "bash",
+        "edit",
+        "edit_file",
+        "enterplanmode",
+        "exitplanmode",
+        "find",
+        "glob",
+        "grep",
+        "ls",
+        "multiedit",
+        "notebookedit",
+        "read",
+        "read_file",
+        "skill",
+        "task",
+        "taskoutput",
+        "taskstop",
+        "todoread",
+        "todowrite",
+        "toolsearch",
+        "web_search",
+        "webfetch",
+        "websearch",
+        "write",
+        "write_file",
+    }
+)
+
+
+def _bucket_tool_name(raw: str) -> str:
+    if raw.startswith("mcp__"):
+        return raw if _ARCREEL_MCP_TOOL.fullmatch(raw) else "external_mcp"
+    return raw if raw.lower() in _BUILTIN_TOOLS else "custom_tool"
+
+
+def _record_turn(managed: ManagedSession, status: SessionStatus, result: dict[str, Any] | None) -> None:
+    if not telemetry.enabled:
+        return
+    result = result or {}
+    telemetry.record(
+        "agent_turn_finished",
+        {
+            "project_hash": telemetry.anon_ref(managed.project_name),
+            "engine_kind": managed.engine_kind,
+            "wire_protocol": managed.wire_protocol,
+            "source_kind": managed.source_kind,
+            "permission_mode": managed.permission_mode,
+            "is_subagent": managed.permissions.parent is not None,
+            "status": status,
+            "failure_key": turn_failure_key(
+                managed.turn_assistant_error or result.get("error"),
+                result.get("subtype"),
+                result.get("api_error_status"),
+            )
+            if status == "error"
+            else None,
+            "duration_ms": round((time.monotonic() - managed.turn_started_at) * 1000),
+            "steered": managed.steered,
+            "approvals_denied": managed.permissions.approvals_denied,
+            "tool_calls": len(managed.tool_names),
+            "failed_tools": managed.failed_tools,
+        },
+    )
+
+
+def _observe_tools(managed: ManagedSession, frame: dict[str, Any]) -> None:
+    if frame.get("type") == "stream_event":
+        event = frame.get("event")
+        if isinstance(event, dict) and event.get("type") == "content_block_start":
+            block = event.get("content_block")
+            if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("id"), str):
+                managed.tool_names[block["id"]] = _bucket_tool_name(str(block.get("name") or ""))
+        return
+    content = frame.get("content")
+    if not isinstance(content, list):
+        return
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "tool_use" and isinstance(block.get("id"), str):
+            managed.tool_names[block["id"]] = _bucket_tool_name(str(block.get("name") or ""))
+        elif block.get("type") == "tool_result" and block.get("is_error") and isinstance(block.get("tool_use_id"), str):
+            name = managed.tool_names.get(block.get("tool_use_id", ""))
+            if name and name not in managed.failed_tools and len(managed.failed_tools) < 10:
+                managed.failed_tools.append(name)
 
 
 class SessionEventLoop:
@@ -59,6 +154,8 @@ class SessionEventLoop:
                     await self.record_turn_usage(managed, "error")
                     await self._host.persist_status(managed.session_id, "error")
                 finally:
+                    if managed.status == "running":
+                        _record_turn(managed, "error", managed.turn_result)
                     managed.settle("error")
                     self._host._lifecycle.detach_resident(managed)
                     managed.channel.broadcast(
@@ -87,6 +184,7 @@ class SessionEventLoop:
             if managed.turn_result is not None
             else ("interrupted" if managed.interrupt_requested else "idle")
         )
+        _record_turn(managed, "error" if final_status == "idle" else final_status, managed.turn_result)
         managed.settle(final_status)
         try:
             await self._host.persist_status(managed.session_id, final_status)
@@ -99,6 +197,10 @@ class SessionEventLoop:
     async def handle_engine_frame(self, managed: ManagedSession, frame: dict[str, Any]) -> None:
         managed.last_activity = time.monotonic()
         msg_type = frame.get("type")
+        if msg_type == "assistant" and isinstance(frame.get("error"), str) and frame["error"]:
+            managed.turn_assistant_error = frame["error"]
+        if telemetry.enabled and msg_type in ("assistant", "user", "stream_event"):
+            _observe_tools(managed, frame)
 
         if msg_type == "system" and frame.get("subtype") == "session_state_changed":
             state = str(frame.get("state") or "").strip().lower()
@@ -260,6 +362,7 @@ class SessionEventLoop:
                 else ("interrupted" if managed.interrupt_requested else "completed")
             )
             managed.interrupt_requested = False
+            _record_turn(managed, final_status, result_frame)
             managed.settle(final_status)
             await self._host.persist_status(managed.session_id, final_status)
             epoch = managed._running_epoch

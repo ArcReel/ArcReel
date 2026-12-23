@@ -8,14 +8,18 @@
 替换下面的读写后端即可，端点契约不变。
 """
 
-from typing import Annotated
+from contextlib import suppress
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.config.service import ConfigService
 from lib.db import get_async_session
+from lib.db.models import Agent, CustomProvider, ProviderCredential
+from lib.telemetry.client import telemetry
 from server.http.dependencies import get_config_service
 
 router = APIRouter()
@@ -25,6 +29,10 @@ ONBOARDING_SEEN_KEY = "onboarding_seen"
 
 class OnboardingStatusResponse(BaseModel):
     seen: bool
+
+
+class MarkOnboardingSeenRequest(BaseModel):
+    action: Literal["completed", "skipped", "closed"] = "closed"
 
 
 async def _read_seen(svc: ConfigService) -> bool:
@@ -43,8 +51,25 @@ async def get_onboarding_status(
 async def mark_onboarding_seen(
     svc: Annotated[ConfigService, Depends(get_config_service)],
     session: AsyncSession = Depends(get_async_session),
+    body: Annotated[MarkOnboardingSeenRequest | None, Body()] = None,
 ) -> OnboardingStatusResponse:
     """标记引导已看过。幂等 —— 跳过/看完/关闭三条退出路径都打到这里。"""
+    was_seen = await _read_seen(svc)
     await svc.set_setting(ONBOARDING_SEEN_KEY, "true")
     await session.commit()
+    if not was_seen and telemetry.enabled:
+        with suppress(Exception):
+            providers = await session.scalar(
+                select(func.count(ProviderCredential.id)).where(ProviderCredential.is_active)
+            )
+            custom = await session.scalar(select(func.count(CustomProvider.id)))
+            agents = await session.scalar(select(func.count(Agent.id)))
+            telemetry.record(
+                "onboarding_closed",
+                {
+                    "exit_action": body.action if body is not None else "closed",
+                    "configured_providers_count": (providers or 0) + (custom or 0),
+                    "configured_agents_count": agents,
+                },
+            )
     return OnboardingStatusResponse(seen=True)

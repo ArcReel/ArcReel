@@ -1,59 +1,16 @@
 import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Loader2, RotateCcw } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import { SettingsFooter } from "@/components/studio/system-settings/SettingsBody";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogBody,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { useAppStore } from "@/stores/app-store";
-import type { MarketSourceInfo, OfficialServiceState } from "@/types";
+import type { MarketSourceInfo } from "@/types";
 import { errMsg } from "@/utils/async";
 import { MarketSourceList } from "./MarketSourceList";
-
-function SettingsBlock({
-  title,
-  description,
-  descriptionId,
-  children,
-}: {
-  title: string;
-  description?: string;
-  descriptionId?: string;
-  children: ReactNode;
-}) {
-  const titleId = useId();
-  return (
-    <section aria-labelledby={titleId} className="flex flex-col gap-4 surface-raised ring-1 ring-border/60 p-4">
-      <div className="flex flex-col gap-1">
-        <h3 id={titleId} className="text-sm font-medium">
-          {title}
-        </h3>
-        {description && (
-          <p id={descriptionId} className="text-sm text-muted-foreground">
-            {description}
-          </p>
-        )}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 export function MarketSettingsTab({
   active,
@@ -64,12 +21,6 @@ export function MarketSettingsTab({
   refreshingAll,
   onRefresh,
   onRefreshAll,
-  official,
-  officialLoadError,
-  onOfficialRetry,
-  officialBusy,
-  onOfficialChange,
-  onOfficialUpdate,
 }: {
   active: boolean;
   focusProxyRef: RefObject<boolean>;
@@ -79,12 +30,6 @@ export function MarketSettingsTab({
   refreshingAll: boolean;
   onRefresh: (id: number) => void;
   onRefreshAll: () => void;
-  official: OfficialServiceState | null;
-  officialLoadError: string | null;
-  onOfficialRetry: () => void;
-  officialBusy: boolean;
-  onOfficialChange: (state: OfficialServiceState) => void;
-  onOfficialUpdate: (patch: { enabled?: boolean }) => void;
 }) {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
@@ -97,26 +42,7 @@ export function MarketSettingsTab({
         onRefreshAll={onRefreshAll}
       />
       <GithubProxySettings active={active} focusProxyRef={focusProxyRef} />
-      {official ? (
-        <OfficialServiceSettings
-          state={official}
-          busy={officialBusy}
-          onChange={onOfficialChange}
-          onUpdate={onOfficialUpdate}
-        />
-      ) : (
-        officialLoadError && <OfficialServiceLoadError message={officialLoadError} onRetry={onOfficialRetry} />
-      )}
     </div>
-  );
-}
-
-function OfficialServiceLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
-  const { t } = useTranslation(["dashboard", "common"]);
-  return (
-    <SettingsBlock title={t("official_service_title")}>
-      <LoadErrorRow message={message} onRetry={onRetry} />
-    </SettingsBlock>
   );
 }
 
@@ -138,6 +64,7 @@ interface ProxyFields {
 
 function GithubProxySettings({ active, focusProxyRef }: { active: boolean; focusProxyRef: RefObject<boolean> }) {
   const { t } = useTranslation(["dashboard", "common"]);
+  const titleId = useId();
   const inputId = useId();
   const hintId = useId();
   const [saved, setSaved] = useState<string | null>(null);
@@ -184,7 +111,10 @@ function GithubProxySettings({ active, focusProxyRef }: { active: boolean; focus
   const unit = useEditUnit({ source, save });
 
   return (
-    <SettingsBlock title={t("market_proxy_label")}>
+    <section aria-labelledby={titleId} className="flex flex-col gap-4 surface-raised ring-1 ring-border/60 p-4">
+      <h3 id={titleId} className="text-sm font-medium">
+        {t("market_proxy_label")}
+      </h3>
       {loadError ? (
         <LoadErrorRow message={loadError} onRetry={() => void load()} />
       ) : saved === null ? (
@@ -213,90 +143,6 @@ function GithubProxySettings({ active, focusProxyRef }: { active: boolean; focus
           )}
         </>
       )}
-    </SettingsBlock>
-  );
-}
-
-function OfficialServiceSettings({
-  state,
-  busy,
-  onChange,
-  onUpdate,
-}: {
-  state: OfficialServiceState;
-  busy: boolean;
-  onChange: (state: OfficialServiceState) => void;
-  onUpdate: (patch: { enabled?: boolean }) => void;
-}) {
-  const { t } = useTranslation(["dashboard", "common"]);
-  const pushToast = useAppStore((s) => s.pushToast);
-  const descId = useId();
-  const [confirmingReset, setConfirmingReset] = useState(false);
-  const [resetting, setResetting] = useState(false);
-
-  const reset = async () => {
-    setResetting(true);
-    try {
-      onChange(await API.resetOfficialInstanceId());
-      setConfirmingReset(false);
-    } catch (err) {
-      pushToast(t("official_service_update_failed", { message: errMsg(err) }), "error");
-    } finally {
-      setResetting(false);
-    }
-  };
-
-  return (
-    <SettingsBlock
-      title={t("official_service_title")}
-      description={state.available ? t("official_service_desc") : t("official_service_not_configured")}
-      descriptionId={descId}
-    >
-      {state.available && (
-        <>
-          <Label>
-            <Switch
-              checked={state.enabled}
-              disabled={busy}
-              aria-describedby={descId}
-              onCheckedChange={(enabled) => onUpdate({ enabled })}
-            />
-            {t("official_service_toggle")}
-          </Label>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-            <span className="text-muted-foreground">{t("official_service_instance_id")}</span>
-            <span className="min-w-0 font-mono break-all text-subtle-foreground">
-              {state.instance_id ?? t("official_service_instance_id_none")}
-            </span>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmingReset(true)}>
-              <RotateCcw data-icon="inline-start" aria-hidden />
-              {t("official_service_reset")}
-            </Button>
-          </div>
-        </>
-      )}
-      <AlertDialog
-        open={confirmingReset}
-        onOpenChange={(next) => {
-          if (!next && !resetting) setConfirmingReset(false);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("official_service_reset_title")}</AlertDialogTitle>
-          </AlertDialogHeader>
-          <AlertDialogBody tabIndex={0} role="region" aria-label={t("official_service_reset_title")}>
-            <AlertDialogDescription>{t("official_service_reset_desc")}</AlertDialogDescription>
-          </AlertDialogBody>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={resetting}>{t("common:cancel")}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={resetting} onClick={() => void reset()}>
-              {resetting && <Loader2 data-icon="inline-start" className="animate-spin" aria-hidden />}
-              {t("official_service_reset_confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </SettingsBlock>
+    </section>
   );
 }

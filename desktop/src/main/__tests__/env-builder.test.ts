@@ -19,6 +19,7 @@ it.each(["darwin", "win32"])(
       ...(platform === "darwin" ? { HOME: "home" } : { SYSTEMROOT: "root" }),
       PATH: "paths",
       PYTHON_DOTENV_DISABLED: "1",
+      ARCREEL_DESKTOP_RUNTIME: "1",
       AUTH_ENABLED: "false",
       CORS_ORIGINS: "arcreel-app://local",
       ARCREEL_DATA_DIR: "中文 目录",

@@ -219,6 +219,7 @@ async def _serve(sock: socket.socket, host: str, port: int, watchdog: StdinShutd
 
     from lib.app_version import app_version
     from lib.config.env_keys import PROVIDER_SECRET_KEYS
+    from lib.market.official_service import get_official_service_gateway
 
     for key in PROVIDER_SECRET_KEYS:
         os.environ.pop(key, None)
@@ -250,7 +251,10 @@ async def _serve(sock: socket.socket, host: str, port: int, watchdog: StdinShutd
                     raise startup_error from None
                 raise
             if not self.should_exit:
-                emit_boot_event("ready", host=host, port=port, engineVersion=engine_version)
+                instance_id = None
+                with suppress(Exception):
+                    instance_id = await get_official_service_gateway().get_or_create_instance_id()
+                emit_boot_event("ready", host=host, port=port, engineVersion=engine_version, instanceId=instance_id)
 
     def request_shutdown() -> None:
         if controller := getattr(app.state, "shutdown_controller", None):
@@ -274,6 +278,7 @@ def main() -> int:
         args = parser.parse_args()
         if args.own_process_group:
             enter_process_group()
+        os.environ["ARCREEL_DESKTOP_RUNTIME"] = "1"
         os.environ["PYTHON_DOTENV_DISABLED"] = "1"
         sock, port = bind_loopback_socket(args.host, args.preferred_port)
         with sock:

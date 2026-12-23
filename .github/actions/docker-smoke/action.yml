@@ -37,6 +37,7 @@ runs:
         docker run -d --name "$CONTAINER" \
           --network none \
           -v "$DATA_DIR:/app/projects" \
+          -e ARCREEL_TELEMETRY_ENABLED=false \
           -e AUTH_USERNAME=ci \
           -e AUTH_PASSWORD=ci-password \
           -e AUTH_TOKEN_SECRET=ci-token-secret-0123456789abcdef \

@@ -26,7 +26,13 @@ export function parseBootLine(line: string): BootEvent | undefined {
           event.port <= 65535 &&
           typeof event.engineVersion === "string"
         )
-          return event;
+          return {
+            ...event,
+            instanceId:
+              typeof event.instanceId === "string"
+                ? event.instanceId
+                : undefined,
+          };
         break;
       case "error":
         return { stage: "error", message: event.code + ": " + event.message };
@@ -41,6 +47,8 @@ export function spawnSidecar(
   dataDir: string,
   logsDir: string,
   report: (event: BootEvent) => void,
+  instanceIdSeed?: string,
+  packaged = true,
 ): RunningSidecar {
   const preferred = Number(
     process.env.ARCREEL_DESKTOP_PREFERRED_PORT ?? DEFAULT_LOCAL_PORT,
@@ -71,6 +79,8 @@ export function spawnSidecar(
         process.env,
         dataDir,
         runtime.piExe,
+        instanceIdSeed,
+        packaged,
       ),
       detached: !windows,
       windowsHide: true,

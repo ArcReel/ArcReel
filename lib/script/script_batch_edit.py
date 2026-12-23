@@ -78,6 +78,7 @@ from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABE
 from lib.script.script_structure_validator import validate_script_structure
 from lib.script.storyboard_mentions import storyboard_mention_warnings
 from lib.speech.speech_composition import SpeechAdmission, admit_script_unit, refresh_video_unit_replan_state
+from lib.telemetry.client import telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -650,6 +651,8 @@ class ScriptBatchEditor:
             )
 
         revision = script_revision(candidate)
+        if revision != before_revision and change.restored_from is not None:
+            telemetry.rework("script_restore", project_name, resolved_script)
         regeneration: tuple[str, ...] = ()
         preview = None
         if episode_number and episode_number > 0 and revision != before_revision:

@@ -115,16 +115,12 @@ export function EndpointsSection() {
   useEffect(() => {
     const controller = new AbortController();
     voidCall(
-      (async () => {
-        const official = await API.getOfficialService({ signal: controller.signal });
-        if (!official.enabled) return;
-        const { submissions: listed } = await API.listMarketSubmissions({ signal: controller.signal });
+      API.listMarketSubmissions({ signal: controller.signal }).then(({ submissions: listed }) => {
         if (!controller.signal.aborted) {
           setSubmissions(new Map(listed.flatMap((item) => item.endpoint_id === null ? [] : [[item.endpoint_id, item] as const])));
         }
-      })(),
-      () => {
-      },
+      }),
+      () => {},
     );
     return () => controller.abort();
   }, []);

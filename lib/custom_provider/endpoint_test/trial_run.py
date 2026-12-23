@@ -73,6 +73,7 @@ from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_noninterruptible_async, run_noninterruptible_sync, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text, redact_url_credentials, sanitize_diagnostic_payload
+from lib.telemetry.client import telemetry
 
 from .check import STAGES, check_response, stage_report_payload
 from .inputs import EndpointTestCredentials, EndpointTestParameters
@@ -726,6 +727,13 @@ class TrialRunManager:
         run.finished_at = finished_at
         run.extractions = extractions
         self._release(run.id)
+        telemetry.provider_tested(
+            "trial_gen",
+            status == TrialRunStatus.SUCCEEDED,
+            run.diagnostic_error_code,
+            round((finished_at - run.created_at) * 1000),
+            provider=run.provider,
+        )
 
     async def shutdown(self) -> None:
         """进程关停：停掉所有在跑的 run 并按取消结算。

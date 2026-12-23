@@ -24,6 +24,7 @@ from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.grid.grid_access import ensure_grid_writable
+from lib.telemetry.client import telemetry
 from server.services.currency.artifact_version_restore import (
     is_typed_media_restore_resource,
     is_typed_media_version_restorable,
@@ -230,17 +231,24 @@ async def restore_resource_version(
     version: int,
 ) -> dict[str, Any]:
     """版本还原的实现。资源 id 带层级（角色衍生）的路由不能走单段路径参数，共用此函数。"""
+
+    def restored(response: dict[str, Any]) -> dict[str, Any]:
+        telemetry.rework("version_rollback", project_name, resource_id, resource_type=resource_type)
+        return response
+
     try:
         if is_typed_media_restore_resource(resource_type):
             vm = await asyncio.to_thread(get_version_manager, project_name)
             with project_change_source("webui"):
-                return await restore_typed_media_resource(
-                    project_manager=get_project_manager(),
-                    versions=vm,
-                    project_name=project_name,
-                    resource_type=resource_type,
-                    resource_id=resource_id,
-                    version=version,
+                return restored(
+                    await restore_typed_media_resource(
+                        project_manager=get_project_manager(),
+                        versions=vm,
+                        project_name=project_name,
+                        resource_type=resource_type,
+                        resource_id=resource_id,
+                        version=version,
+                    )
                 )
 
         def _sync():
@@ -286,7 +294,7 @@ async def restore_resource_version(
             if targets:
                 await check_asset_write(project_name, *targets, restoring_group=group)
             async with local_work_files(project_path, [file] if file is not None else []):
-                return await run_sync_transaction(_sync)
+                return restored(await run_sync_transaction(_sync))
 
     except ValueError as e:
         logger.warning("版本还原请求非法: %s", e)

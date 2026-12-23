@@ -42,6 +42,7 @@ from lib.script.grid.models import GridGeneration, build_grid_task_payload
 from lib.script.grid.prompt_builder import pending_grid_prompt_ids
 from lib.script.shot_models import resolve_grid_spec
 from lib.script.storyboard_sequence import get_storyboard_items, group_shots_by_scene
+from lib.telemetry.client import telemetry
 from server.http.auth import CurrentUser
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.services.admission.image_references import (
@@ -506,6 +507,7 @@ async def split_grid(project_name: str, grid_id: str, user: CurrentUser, body: G
         except GridReviewConflictError as exc:
             raise ConflictError("grid_review_conflict") from exc
 
+    telemetry.rework("grid_split", project_name, grid_id)
     return {
         "success": True,
         "split_at": grid.split_at,

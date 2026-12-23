@@ -120,6 +120,7 @@ class MarketSourceResponse(BaseModel):
 
 class MarketSourceListResponse(BaseModel):
     sources: list[MarketSourceResponse]
+    official_service_available: bool = True
 
 
 class MarketEntryResponse(BaseModel):
@@ -313,9 +314,13 @@ async def _require_source(repo: MarketSourceRepository, source_id: int) -> Marke
 
 
 @router.get("/sources", response_model=MarketSourceListResponse)
-async def list_sources(session: AsyncSession = Depends(get_async_session)) -> MarketSourceListResponse:
+async def list_sources(
+    official: OfficialService, session: AsyncSession = Depends(get_async_session)
+) -> MarketSourceListResponse:
     sources = await MarketSourceRepository(session).list_ordered()
-    return MarketSourceListResponse(sources=[_to_response(s) for s in sources])
+    return MarketSourceListResponse(
+        official_service_available=official.available, sources=[_to_response(s) for s in sources]
+    )
 
 
 @router.post("/sources", status_code=201, response_model=MarketSourceResponse)
@@ -335,7 +340,7 @@ async def add_source(body: AddMarketSourceRequest, service: Service, _t: Transla
 
 @router.put("/sources/order", response_model=MarketSourceListResponse)
 async def reorder_sources(
-    body: ReorderMarketSourcesRequest, session: AsyncSession = Depends(get_async_session)
+    body: ReorderMarketSourcesRequest, official: OfficialService, session: AsyncSession = Depends(get_async_session)
 ) -> MarketSourceListResponse:
     repo = MarketSourceRepository(session)
     existing_ids = [source.id for source in await repo.list_ordered()]
@@ -344,7 +349,9 @@ async def reorder_sources(
         raise BadRequestError(_ORDER_ERROR_KEYS[error_kind])
     await repo.apply_order(body.ids)
     await session.commit()
-    return MarketSourceListResponse(sources=[_to_response(s) for s in await repo.list_ordered()])
+    return MarketSourceListResponse(
+        official_service_available=official.available, sources=[_to_response(s) for s in await repo.list_ordered()]
+    )
 
 
 @router.patch("/sources/{source_id}", response_model=MarketSourceResponse)
@@ -387,13 +394,16 @@ async def refresh_source(source_id: int, service: Service) -> MarketSourceRespon
 @router.post("/refresh", response_model=MarketSourceListResponse)
 async def refresh_sources(
     service: Service,
+    official: OfficialService,
     stale_only: Annotated[
         bool, Query(description="只刷新距上次成功刷新超过 1 小时的启用源（打开市场页时的自动刷新）")
     ] = False,
 ) -> MarketSourceListResponse:
     """刷新全部启用源，逐源返回刷新后的行；禁用源不刷新、不出现在结果里。"""
     sources = await service.refresh_all(stale_only=stale_only)
-    return MarketSourceListResponse(sources=[_to_response(s) for s in sources])
+    return MarketSourceListResponse(
+        official_service_available=official.available, sources=[_to_response(s) for s in sources]
+    )
 
 
 async def _installations(session: AsyncSession, entries: list[SourcedEntry], project: str | None):
@@ -678,7 +688,7 @@ async def rate_entry(
     try:
         await client.rate(ref, body.stars)
     except OfficialServiceError as exc:
-        if exc.status_code != 409 or exc.code not in {"rating_not_installed", "not_installed"}:
+        if exc.status_code != 409 or exc.code != "not_installed":
             raise
         record = records.get((source.canonical_key, slug))
         await client.report_install(

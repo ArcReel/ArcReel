@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { TargetStore, normalizeRemoteUrl } from "./target-store";
 import { probeRemote } from "./remote-probe";
 import { installMenu } from "./menu";
+import { sendTelemetry } from "./telemetry";
 import { ConfigStore } from "./config-store";
 import { ActivityMonitor, type Notice } from "./activity-monitor";
 import { DesktopUpdater } from "./updater";
@@ -287,6 +288,7 @@ async function launch() {
   if (app.isPackaged)
     setInterval(() => void updater.check(), 6 * 60 * 60 * 1000).unref();
   let runtime: Runtime;
+  let bootStarted: number | undefined;
   machine = new BootStateMachine({
     preflight() {
       runtime = locateRuntime(
@@ -300,9 +302,37 @@ async function launch() {
         if (message) appendFileSync(join(logs, "desktop.log"), message + "\n");
       return result;
     },
-    spawn: (report) => spawnSidecar(runtime, dataDir, logs, report),
+    spawn: (report) =>
+      spawnSidecar(
+        runtime,
+        dataDir,
+        logs,
+        report,
+        config.ensureInstanceId(),
+        app.isPackaged,
+      ),
     publish(snapshot) {
+      if (snapshot.state === "stopped") bootStarted = undefined;
       if (quitting || remote || win.isDestroyed()) return;
+      if (snapshot.state === "preflighting") bootStarted ??= performance.now();
+      if (snapshot.instanceId) config.setInstanceId(snapshot.instanceId);
+      if (
+        bootStarted !== undefined &&
+        (snapshot.state === "ready" || snapshot.state === "maintenance")
+      ) {
+        recordDesktop("desktop_boot", {
+          ...(snapshot.state === "ready"
+            ? { outcome: "ready" }
+            : {
+                outcome: "failed",
+                stage: snapshot.failedStage,
+                failure_cause: snapshot.failureCause,
+              }),
+          duration_ms: Math.round(performance.now() - bootStarted),
+          is_onedrive_path: isOneDrivePath(dataDir, env),
+        });
+        bootStarted = undefined;
+      }
       const contents = win.webContents;
       if (snapshot.state === "ready") activity.start(loopback());
       else activity.stop();
@@ -320,6 +350,21 @@ async function launch() {
   });
   registerIPC();
   await openTarget();
+}
+
+function recordDesktop(
+  event: "desktop_boot" | "delivery_completed",
+  properties: Record<string, unknown>,
+) {
+  void sendTelemetry(
+    config,
+    env,
+    dataDir,
+    app.isPackaged,
+    app.getVersion(),
+    event,
+    properties,
+  );
 }
 
 function rememberWindow(window: BrowserWindow) {
@@ -654,7 +699,22 @@ function registerIPC() {
         approvals.add(root);
       }
     }
-    return installJianyingDraft({ ...params, draftRootDir: root }, origin);
+    let ok = false;
+    try {
+      const result = await installJianyingDraft(
+        { ...params, draftRootDir: root },
+        origin,
+      );
+      ok = true;
+      return result;
+    } finally {
+      if (targetKey === "local")
+        recordDesktop("delivery_completed", {
+          kind: "jianying_draft",
+          step: "jianying_installed",
+          ok,
+        });
+    }
   });
   handle("exportBundle", async () => {
     try {

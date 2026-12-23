@@ -456,7 +456,9 @@ class SessionQueueOps:
                 raise
             logger.warning("无法确认引擎是否接纳消息 session_id=%s", sid)
             return "unknown"
-        if not steer:
+        if steer:
+            managed.steered = True
+        else:
             managed.last_user_prompt = content_text(content)
             managed.enter_running()
         # A synchronous receipt may be the only proof of acceptance. Record it before any status write.

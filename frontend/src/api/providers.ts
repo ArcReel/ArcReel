@@ -36,7 +36,6 @@ import type {
   MarketEntryDetail,
   MarketEntryInstallation,
   MarketSkillInstallation,
-  OfficialServiceState,
   MarketSourceInfo,
   MarketSourceListResponse,
   EndpointDefinition,
@@ -472,21 +471,6 @@ export const providersApi = {
     const response = await fetch(`${API_BASE}${url}`, withAuth({ signal: options.signal }));
     await throwIfNotOk(response, i18n.t("errors:market_icon_load_failed"));
     return response.blob();
-  },
-
-  async getOfficialService(options: { signal?: AbortSignal } = {}): Promise<OfficialServiceState> {
-    return apiTransport.request("/official-service", { signal: options.signal });
-  },
-
-  async updateOfficialService(patch: {
-    enabled?: boolean;
-    notice_seen?: boolean;
-  }): Promise<OfficialServiceState> {
-    return apiTransport.request("/official-service", { method: "PATCH", body: JSON.stringify(patch) });
-  },
-
-  async resetOfficialInstanceId(): Promise<OfficialServiceState> {
-    return apiTransport.request("/official-service/instance-id/reset", { method: "POST" });
   },
 
   async listMarketEntryAggregates(
