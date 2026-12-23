@@ -163,9 +163,11 @@ The title format is `type(scope): 摘要`; scope is optional. With squash mergin
 
 ## Release Process {#release-process}
 
-`main` is the development branch for 1.0. Submit urgent 0.x fixes to `release/0.40`, which was created from `v0.40.0`, and publish subsequent 0.x patch releases from that branch. Before publishing a 0.x patch release, backport the public skill sync workflow update to the maintenance branch so the release tag includes the workflow.
+`main` is the development branch for 1.0. Submit urgent 0.x fixes to `release/0.40`, which was created from `v0.40.0`, and publish subsequent 0.x patch releases from that branch. Before publishing a 0.x patch release, backport the Docker release and public skill sync workflows and their shared `.github/scripts/is-latest-stable.sh` script to the maintenance branch so the release tag includes the version check.
 
-When a GitHub Release is published, the public skill mirror syncs the skills from the release tag. To run the sync manually, replace `<tag>` with a published tag in the following command.
+Only the highest stable version tag in the repository can update the Docker `latest` tag. For example, once `v1.0.0` exists, publishing `v0.40.1` updates only `0.40.1`, `0.40`, and `0`.
+
+The public skill mirror syncs automatically only when that highest stable version is published as a non-prerelease GitHub Release. Manual syncs bypass the version check. Confirm that you intend to overwrite the mirror with the skills from the selected tag, then replace `<tag>` with the published tag in the following command.
 
 ```bash
 gh workflow run sync-public-skills.yml --ref <tag>

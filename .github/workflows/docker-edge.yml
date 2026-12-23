@@ -86,12 +86,15 @@ jobs:
 
       # 逐平台扫描本次构建的 digest（分支标签可变，digest 才与推送内容严格一致）；
       # 不指定平台时多架构 manifest 只会解析 amd64 变体，arm64 独有漏洞不可见
+      # Trivy 默认启用 vuln,secret，anthropic SDK 文档字符串里的 {"type": "service_account"}
+      # 会误报 CRITICAL gcp-service-account。密钥扫描留给源码和 PR，避免扫描第三方 site-packages。
       - name: Trivy vulnerability scan amd64 (report only)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
           TRIVY_PLATFORM: linux/amd64
         with:
+          scanners: vuln
           image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}@${{ steps.build.outputs.digest }}
           format: sarif
           output: trivy-amd64.sarif
@@ -107,6 +110,7 @@ jobs:
           TRIVY_PLATFORM: linux/arm64
         with:
           skip-setup-trivy: true
+          scanners: vuln
           image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}@${{ steps.build.outputs.digest }}
           format: sarif
           output: trivy-arm64.sarif
