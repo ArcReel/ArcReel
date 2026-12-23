@@ -2,11 +2,13 @@ import contextlib
 import hashlib
 import sqlite3
 import subprocess
+from array import array
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
 import yaml
+from testmon.db import DATA_VERSION, DEPS_ARRAY_TYPE, SCHEMA  # deptry: ignore[DEP004]
 
 from scripts import gate
 from scripts.gate import DOMAINS, TRIGGERS, select_domains
@@ -183,7 +185,9 @@ def test_cli_depth_for_changed_test(args, full, monkeypatch, commands):
     monkeypatch.setattr(gate, "changed_paths", lambda base: [path])
     assert gate.main(args) == 0
     assert (gate.BACKEND_SUITE.argv in commands) == full
-    assert any(path in argv for argv in commands) != full
+    assert any(path in argv and "pytest" in argv for argv in commands) != full
+    pyright = (*gate.UV, "basedpyright", "--warnings")
+    assert (pyright if full else (*pyright, path)) in commands
     assert gate.DOMAINS["backend"][0].argv in commands
 
 
@@ -208,7 +212,13 @@ def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp
 def test_frontend_source_and_changed_test_both_run_at_limited_concurrency(commands):
     paths = ["frontend/src/theme.ts", "frontend/src/api.test.ts"]
     assert gate.run_domains(["frontend"], paths, set()) == 0
-    assert ("pnpm", "check:static") in commands
+    assert commands[:4] == [
+        ("pnpm", "typecheck"),
+        ("pnpm", "exec", "eslint", "src/theme.ts", "src/api.test.ts"),
+        ("pnpm", "knip"),
+        ("pnpm", "lint:deps"),
+    ]
+    assert ("pnpm", "check:static") not in commands
     assert any(
         argv[:7] == ("pnpm", "exec", "vitest", "related", "--run", "--maxWorkers=1", "src/theme.ts")
         for argv in commands
@@ -232,19 +242,21 @@ def test_cold_warm_and_deleted_python_source(tmp_path):
     assert gate.select_tests("backend", paths, tmp_path) == [gate.BACKEND_SUITE]
 
 
-def _write_testmondata(db_path: Path, entries: list[tuple[str, str, int]]) -> None:
+def test_testmon_schema_version() -> None:
+    assert DATA_VERSION == 17
+    assert DEPS_ARRAY_TYPE == "I"
+
+
+def _write_testmondata(db_path: Path, fsha: str, mutation: str = "") -> None:
     with contextlib.closing(sqlite3.connect(db_path)) as con:
-        con.executescript(
-            """
-            CREATE TABLE test_execution (id INTEGER PRIMARY KEY, failed INTEGER);
-            CREATE TABLE file_fp (id INTEGER PRIMARY KEY, filename TEXT, fsha TEXT);
-            CREATE TABLE test_execution_file_fp (test_execution_id INTEGER, fingerprint_id INTEGER);
-            """
-        )
-        for idx, (filename, fsha, failed) in enumerate(entries, start=1):
-            con.execute("INSERT INTO test_execution VALUES (?, ?)", (idx, failed))
-            con.execute("INSERT INTO file_fp VALUES (?, ?, ?)", (idx, filename, fsha))
-            con.execute("INSERT INTO test_execution_file_fp VALUES (?, ?)", (idx, idx))
+        con.executescript(SCHEMA)
+        con.execute(f"PRAGMA user_version = {DATA_VERSION}")
+        con.execute("INSERT INTO environment (id) VALUES (1)")
+        con.execute("INSERT INTO file VALUES (1, 1, 'server/ordinary.py', ?)", (fsha,))
+        con.execute("INSERT INTO fp VALUES (42, 1, X'', 0)")
+        deps = array(DEPS_ARRAY_TYPE, [42]).tobytes()
+        con.execute("INSERT INTO test VALUES (1, 1, '::test_ok', 0, 0, 0, ?)", (deps,))
+        con.execute(mutation)
         con.commit()
 
 
@@ -255,7 +267,7 @@ def test_repeat_testmon_zero_hits_with_verified_source_stays_quick_and_unlocked(
     source.write_text(content, encoding="utf-8")
     raw = source.read_bytes()
     git_blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
-    _write_testmondata(tmp_path / ".testmondata", [("server/ordinary.py", git_blob, 0)])
+    _write_testmondata(tmp_path / ".testmondata", git_blob)
 
     calls = []
 
@@ -276,21 +288,25 @@ def test_repeat_testmon_zero_hits_with_verified_source_stays_quick_and_unlocked(
 
 
 @pytest.mark.parametrize(
-    "recorded_entries",
+    "mutation",
     [
-        [],
-        [("server/ordinary.py", "stale-sha", 0)],
-        [("server/ordinary.py", "current", 1)],
+        "PRAGMA user_version = 16",
+        "DELETE FROM test",
+        "UPDATE file SET fsha = 'stale-sha'",
+        "UPDATE fp SET stale = 1",
+        "UPDATE test SET deps = X'01000000'",
+        "UPDATE test SET deps = X'01'",
+        "INSERT INTO test VALUES (1, 1, '::test_failed', 0, 1, 0, X'')",
+        "INSERT INTO test VALUES (1, 1, '::test_unknown', 0, 0, 0, NULL)",
     ],
 )
-def test_testmon_zero_hits_with_unverified_source_upgrades_and_locks(tmp_path, monkeypatch, recorded_entries):
+def test_testmon_zero_hits_with_unverified_source_upgrades_and_locks(tmp_path, monkeypatch, mutation):
     source = tmp_path / "server" / "ordinary.py"
     source.parent.mkdir()
     source.write_text("VALUE = 1\n", encoding="utf-8")
     raw = source.read_bytes()
     current_sha = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
-    entries = [(name, current_sha if sha == "current" else sha, failed) for name, sha, failed in recorded_entries]
-    _write_testmondata(tmp_path / ".testmondata", entries)
+    _write_testmondata(tmp_path / ".testmondata", current_sha, mutation)
 
     calls = []
 
@@ -326,3 +342,86 @@ def test_live_gate_builds_once_then_uses_current_dist(domains, commands):
     live = ("env", "E2E_PREBUILT=1", "pnpm", "e2e:live")
     assert commands.count(build) == commands.count(live) == 1
     assert commands.index(build) < commands.index(live)
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected_specs"),
+    [
+        ("lib/foo.py", ["e2e/live/a.spec.ts", "e2e/live/b.spec.ts"]),
+        ("frontend/e2e/live/backend.py", []),
+        ("frontend/playwright.config.ts", []),
+        ("frontend/e2e/live/deleted.spec.ts", []),
+        ("unknown/input", []),
+    ],
+)
+def test_quick_live_filters_only_existing_specs_and_locks(extra, expected_specs, tmp_path, commands):
+    specs = ["frontend/e2e/live/a.spec.ts", "frontend/e2e/live/b.spec.ts"]
+    (tmp_path / "frontend/e2e/live").mkdir(parents=True)
+    for path in specs:
+        (tmp_path / path).touch()
+
+    assert gate.run_domains(["e2e-live"], [*specs, extra], set(), root=tmp_path) == 0
+    assert commands == [
+        ("pnpm", "exec", "vite", "build"),
+        ("env", "E2E_PREBUILT=1", "pnpm", "e2e:live", *expected_specs),
+    ]
+    assert (tmp_path / "machine.lock").is_file()
+
+
+def test_quick_live_skips_ordinary_edits_but_full_runs_all(monkeypatch, commands):
+    monkeypatch.setattr(
+        gate, "changed_paths", lambda base: ["tests/unit/scripts/test_gate.py", "frontend/src/theme.ts"]
+    )
+    assert gate.main(["--changed"]) == 0
+    assert not any("vite" in argv or "e2e:live" in argv for argv in commands)
+    assert gate.main(["--changed", "--full"]) == 0
+    assert ("env", "E2E_PREBUILT=1", "pnpm", "e2e:live") in commands
+
+
+@pytest.mark.parametrize(
+    ("domain", "test"),
+    [
+        ("market-core", "packages/arcreel-market-core/tests/market/test_entry.py"),
+        ("catalog-core", "packages/arcreel-catalog-core/tests/test_cli.py"),
+    ],
+)
+def test_package_test_runs_in_its_own_suite_only_in_quick_mode(domain, test, tmp_path, commands):
+    (tmp_path / test).parent.mkdir(parents=True)
+    (tmp_path / test).touch()
+    domains = gate.select_domains([test])
+    assert gate.run_domains(domains, [test], set(), tmp_path) == 0
+    assert domain in domains
+    assert (*gate.UV, "basedpyright", "--warnings", test) in commands
+    assert [argv for argv in commands if "pytest" in argv] == [gate.PYTEST]
+    assert gate.run_domains(domains, [test], set(domains), tmp_path) == 0
+    assert gate.BACKEND_SUITE.argv in commands
+
+
+def test_package_source_uses_testmon_but_shared_files_run_full_suite(tmp_path):
+    source = "packages/arcreel-market-core/src/arcreel_market_core/market/example.py"
+    shared = "packages/arcreel-market-core/src/arcreel_market_core/__init__.py"
+    for path in (source, shared):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).touch()
+    (tmp_path / ".testmondata").touch()
+    (warm,) = gate.select_tests("backend", [source], tmp_path)
+    assert warm.argv == (*gate.PYTEST, "--testmon")
+    assert warm.testmon_sources == (source,)
+    assert gate.select_tests("backend", [source, shared], tmp_path) == [gate.BACKEND_SUITE]
+
+
+@pytest.mark.parametrize("extra", ["lib/infra/content_digest.py", "tests/unit/deleted/test_gone.py", "unknown/file"])
+def test_backend_mixed_or_deleted_files_keep_full_typecheck(extra, commands):
+    assert gate.run_domains(["backend"], ["tests/unit/scripts/test_gate.py", extra], set()) == 0
+    assert (*gate.UV, "basedpyright", "--warnings") in commands
+
+
+@pytest.mark.parametrize("extra", ["frontend/package.json", "frontend/src/deleted.ts", "unknown/file"])
+def test_frontend_config_or_deleted_files_keep_static_checks(extra, commands):
+    assert gate.run_domains(["frontend"], ["frontend/src/theme.ts", extra], set()) == 0
+    assert ("pnpm", "check:static") in commands
+
+
+def test_frontend_complete_keeps_static_checks(commands):
+    assert gate.run_domains(["frontend"], ["frontend/src/theme.ts"], {"frontend"}) == 0
+    assert commands == [("pnpm", "check:static"), ("pnpm", "test")]

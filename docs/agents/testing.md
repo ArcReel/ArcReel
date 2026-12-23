@@ -1,6 +1,6 @@
 # 运行测试
 
-开发期间运行 `uv run python scripts/gate.py --changed [BASE]` 按相对共同祖先的改动选域快检；push 前运行 `uv run python scripts/gate.py --changed --full`。各域的触发路径与执行步骤通过 `uv run python scripts/gate.py --list` 查看。仅全量后端与前端测试跨 worktree 争夺机器锁，静态检查与定向测试以单 worker 并行运行。
+开发期间运行 `uv run python scripts/gate.py --changed [BASE]` 按相对共同祖先的改动选域快检；push 前运行 `uv run python scripts/gate.py --changed --full`。各域的触发路径与执行步骤通过 `uv run python scripts/gate.py --list` 查看。全量后端测试、全量前端测试和 `e2e-live` 的 Playwright 步骤共用跨 worktree 的机器锁。`--full` 命中前后端任一域或显式点名 `e2e-live` 时运行全部实机用例。快检仅在改动 `frontend/e2e/`、`frontend/playwright.config.ts` 或未知路径时运行实机用例，若触发文件都是现有的 live spec，则只跑这些文件。
 
 ## 判断是否需要补测
 

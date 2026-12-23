@@ -1,9 +1,11 @@
 import contextlib
 import sqlite3
 import subprocess
+from array import array
 from pathlib import Path
 
 import pytest
+from testmon.db import DATA_VERSION, DEPS_ARRAY_TYPE, SCHEMA  # deptry: ignore[DEP004]
 
 from scripts.gate import changed_paths, resolve_merge_base, run_domains
 
@@ -32,20 +34,16 @@ def _write_wal_testmondata(db_path: Path, marker: str, *, hold_open: bool = Fals
     try:
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA wal_autocheckpoint=0")
-        con.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS test_execution (id INTEGER PRIMARY KEY, failed INTEGER);
-            CREATE TABLE IF NOT EXISTS file_fp (id INTEGER PRIMARY KEY, filename TEXT, fsha TEXT);
-            CREATE TABLE IF NOT EXISTS test_execution_file_fp (test_execution_id INTEGER, fingerprint_id INTEGER);
-            """
-        )
-        con.execute("INSERT OR REPLACE INTO test_execution VALUES (1, 0)")
-        con.execute("INSERT OR REPLACE INTO file_fp VALUES (1, 'server/ordinary.py', 'base-checkpointed')")
-        con.execute("INSERT OR REPLACE INTO test_execution_file_fp VALUES (1, 1)")
+        con.executescript(SCHEMA)
+        con.execute(f"PRAGMA user_version = {DATA_VERSION}")
+        con.execute("INSERT INTO environment (id) VALUES (1)")
+        con.execute("INSERT INTO file VALUES (1, 1, 'server/ordinary.py', 'base-checkpointed')")
+        con.execute("INSERT INTO fp VALUES (1, 1, X'', 0)")
+        deps = array(DEPS_ARRAY_TYPE, [1]).tobytes()
+        con.execute("INSERT INTO test VALUES (1, 1, '::test_ok', 0, 0, 0, ?)", (deps,))
         con.commit()
         con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        con.execute("INSERT OR REPLACE INTO file_fp VALUES (2, 'server/ordinary.py', ?)", (marker,))
-        con.execute("INSERT OR REPLACE INTO test_execution_file_fp VALUES (1, 2)")
+        con.execute("UPDATE file SET fsha = ? WHERE id = 1", (marker,))
         con.commit()
     except BaseException:
         con.close()
@@ -59,7 +57,7 @@ def _write_wal_testmondata(db_path: Path, marker: str, *, hold_open: bool = Fals
 def _read_markers(db_path: Path) -> list[tuple[str, str]]:
     with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as con:
         assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        return list(con.execute("SELECT filename, fsha FROM file_fp ORDER BY id").fetchall())
+        return list(con.execute("SELECT path, fsha FROM file ORDER BY id").fetchall())
 
 
 def test_new_worktree_inherits_matching_merge_base_seed_and_skips_cold_start(
@@ -132,7 +130,6 @@ def test_new_worktree_inherits_matching_merge_base_seed_and_skips_cold_start(
     assert all(cwd == wt2 for _, cwd in calls)
     assert not lock2.exists()
     assert _read_markers(wt2 / ".testmondata") == [
-        ("server/ordinary.py", "base-checkpointed"),
         ("server/ordinary.py", "seed-from-wt1"),
     ]
 
