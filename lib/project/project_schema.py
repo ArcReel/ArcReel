@@ -15,15 +15,15 @@ CURRENT_PROJECT_SCHEMA_VERSION = 23
 MIN_SUPPORTED_PROJECT_SCHEMA_VERSION = 22
 MIN_SUPPORTED_APP_VERSION = "v0.40.0"
 SQLITE_HISTORY_SCHEMA_VERSION = 21
-STORYBOARD_BASIS_VERSION = 2
+STORYBOARD_BASIS_VERSION = 3
 
 
 def needs_storyboard_upgrade(project: Mapping[str, object]) -> bool:
-    """早期 v23 与 v22 使用相同的前镜参考规则。"""
+    """早期 v23 仍引用前镜，版本 2 已平移生成依据，但未规整正式文件和快照。"""
     return (
         project.get("schema_version") == 23
         and project.get("generation_mode") == "storyboard"
-        and project.get("storyboard_basis_version") is None
+        and project.get("storyboard_basis_version") in (None, 2)
         and bool(project.get("episodes"))
     )
 

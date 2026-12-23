@@ -16,7 +16,7 @@
 
 写入函数修改 `upgrade.project`，将调整和跳过条目分别追加到 `upgrade.adjusted` 和 `upgrade.skipped`。领域文件用 `atomic_write_json` 或 `atomic_write_bytes` 写入，移动或删除前用 `track_write` 登记涉及的路径。runner 在项目写入日志保护下合并报告并提交版本。不要在领域代码里改写 `project.json`、提交报告或增加注册项。新增样本见[单跳升级样本](../../tests/fixtures/released_archives/README.md#单跳升级样本)。
 
-早期开发版 v23 也可能登记了含前镜的分镜图依据。启动和导入时，缺少 `storyboard_basis_version` 的分镜项目复用正式脚本迁移，按旧输入复算成功后才更新登记。新项目和升级后的项目写入 `storyboard_basis_version = 2`，避免后续编辑触发重复迁移。
+早期开发版 v23 也可能登记了含前镜的分镜图依据。启动和导入时，缺少 `storyboard_basis_version` 的分镜项目复用正式脚本迁移，按旧输入复算成功后才更新登记。已有 `storyboard_basis_version = 2` 的项目只补齐分镜图的正式文件和选中快照，不重新计算前镜依据。只复制能核实集号、镜号和图片内容的旧图，保留原件并同步脚本和已有登记的路径。新项目和升级后的项目写入 `storyboard_basis_version = 3`，避免后续编辑触发重复迁移。
 
 ## 新增发行版迁移步
 

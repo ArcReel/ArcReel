@@ -1,8 +1,12 @@
-"""只平移能用旧输入复算的分镜图登记。"""
+"""规整分镜图文件与选中快照，只有能用旧输入复算的登记才平移生成依据。"""
 
+import shutil
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+
+from PIL import Image
 
 from lib.artifacts.artifact_manifest import (
     MANIFEST_FILENAME,
@@ -18,8 +22,14 @@ from lib.artifacts.generation_input import (
     project_input_observation,
     storyboard_image_input,
 )
+from lib.artifacts.sqlite_history import SQLiteHistory
+from lib.artifacts.version_manager import InstalledVersionCommit, VersionManager
 from lib.artifacts.visual_artifact_provenance import VisualReference
+from lib.infra.content_digest import sha256_file
+from lib.infra.json_io import atomic_write_bytes
 from lib.project.project_migrations.backups import ensure_versioned_backup
+from lib.project.resource_paths import resource_relative_path
+from lib.script.item_ids import ITEM_ID_RE
 from lib.script.script_models import get_generated_assets
 from lib.script.storyboard_sequence import get_storyboard_items
 
@@ -138,3 +148,119 @@ def reanchor_storyboards(root: Path, current: dict[ArtifactKey, ArtifactManifest
         expected=current, replacements=replacements
     ):
         raise ValueError("storyboard claims changed during upgrade")
+
+
+class StoryboardFiles:
+    """在旧正式稿上核对镜号和字节，只为可证明归属的分镜图补齐剪辑所需的文件。"""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.history = SQLiteHistory(root)
+        self.manifest = ProjectArtifactManifestAdapter(root)
+        self.entries = self.manifest.snapshot_entries()
+        self.owners = {entry.artifact_path: key for key, entry in self.entries.items()}
+        self.copies: dict[Path, Path] = {}
+        self.commits: list[InstalledVersionCommit] = []
+        self.moved: dict[ArtifactKey, ArtifactManifestEntry] = {}
+
+    def prepare(self, episode: int, script: dict[str, Any]) -> bool:
+        # 回收站结构快照不携带活动历史库，不能为它另造一份历史。
+        if not self.history.is_enabled():
+            return False
+        for directory in (self.root / "versions", self.root / "versions/storyboards"):
+            if directory.is_symlink() or directory.is_junction():
+                raise ValueError("unexpected storyboard history link")
+        items, field, *_ = get_storyboard_items(script)
+        ids = Counter(item[field] for item in items if isinstance(item, dict) and isinstance(item.get(field), str))
+        selected = self.history.selected_resources(("storyboards", sid) for sid in ids).get("storyboards", {})
+        changed = False
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(sid := item.get(field), str):
+                continue
+            identity = ITEM_ID_RE.fullmatch(sid)
+            if ids[sid] != 1 or not identity or not sid.startswith(f"E{episode}S") or not int(identity[3]):
+                continue
+            assets = get_generated_assets(item)
+            original = assets.get("storyboard_image")
+            formal = resource_relative_path("storyboards", sid)
+            if original not in (formal, f"storyboards/{sid}.png", f"storyboards/scene_{sid}_first.png"):
+                continue
+            history = selected.get(sid, {})
+            record = next(iter(history.get("versions", [])), None)
+            snapshot = None
+            if record:
+                snapshot = VersionManager.resolve_snapshot_path(self.root, "storyboards", record.get("file"))
+                if original == formal and snapshot.is_file():
+                    continue
+            source = self.root / original
+            target = self.root / formal
+            if not self._readable(source):
+                continue
+            key = ArtifactKey.episode_storyboard(episode, sid)
+            entry = self.entries.get(key)
+            if (entry and entry.artifact_path != original) or any(
+                self.owners.get(path, key) != key for path in (original, formal)
+            ):
+                raise ValueError(f"conflicting storyboard claim: {sid}")
+            if target.is_symlink() or (
+                source != target and target.exists() and sha256_file(target) != sha256_file(source)
+            ):
+                raise ValueError(f"conflicting storyboard file: {sid}")
+            if record and snapshot:
+                self._check_snapshot(sid, source, snapshot, record)
+            elif history.get("current_version"):
+                raise ValueError(f"missing selected storyboard record: {sid}")
+            else:
+                self.commits.append(InstalledVersionCommit("storyboards", sid, "", target, {}))
+            if source != target:
+                if not target.exists():
+                    self.copies[target] = source
+                assets["storyboard_image"] = formal
+                changed = True
+                if entry:
+                    self.moved[key] = replace(entry, artifact_path=formal)
+        return changed
+
+    def _check_snapshot(self, sid: str, source: Path, snapshot: Path, record: dict[str, Any]) -> None:
+        digest = sha256_file(source)
+        if (
+            not snapshot.name.startswith(f"{sid}_v")
+            or snapshot.is_symlink()
+            or self.history.lookup(file=record["file"]) != [("storyboards", sid)]
+            or record.get("content_digest", digest) != digest
+        ):
+            raise ValueError(f"conflicting storyboard snapshot: {sid}")
+        if snapshot.is_file():
+            if sha256_file(snapshot) != digest:
+                raise ValueError(f"conflicting storyboard snapshot: {sid}")
+        elif record.get("content_digest") == digest:
+            # 只有记录的摘要能证明缺失快照的字节，不能用当前文件猜测历史内容。
+            self.copies[snapshot] = source
+        else:
+            raise ValueError(f"missing storyboard snapshot: {sid}")
+
+    @staticmethod
+    def _readable(source: Path) -> bool:
+        if source.is_symlink() or source.parent.is_symlink() or source.parent.is_junction() or not source.is_file():
+            return False
+        try:
+            with Image.open(source, formats=["PNG"]) as image:
+                image.load()
+        except OSError, ValueError, Image.DecompressionBombError:
+            return False
+        return True
+
+    def apply(self, version: int, current: dict[ArtifactKey, ArtifactManifestEntry]) -> None:
+        for target, source in self.copies.items():
+            target.parent.mkdir(exist_ok=True)
+            atomic_write_bytes(target, source.read_bytes())
+            shutil.copystat(source, target)
+        VersionManager(self.root).commit_installed_versions(self.commits, record_activity=False)
+        if self.moved:
+            ensure_versioned_backup(self.root / MANIFEST_FILENAME, version)
+            if not self.manifest.replace_entries_if_matches_atomically(
+                expected={key: self.entries[key] for key in self.moved}, replacements=self.moved
+            ):
+                raise ValueError("storyboard claims changed during upgrade")
+            for key in current.keys() & self.moved.keys():
+                current[key] = self.moved[key]

@@ -779,6 +779,7 @@ class VersionManager:
         self,
         commits: Sequence[InstalledVersionCommit],
         *,
+        record_activity: bool = True,
         on_commit: Callable[[], None] | None = None,
     ) -> dict[tuple[str, str], int]:
         """Record formal files the caller already installed as new selected versions, all or none.
@@ -826,7 +827,8 @@ class VersionManager:
                 self._save_versions(data)
                 if on_commit is not None:
                     on_commit()
-                record_project_activity(self.project_path)
+                if record_activity:
+                    record_project_activity(self.project_path)
                 return result
             except BaseException as failure:
                 rollback_errors: list[OSError] = []
