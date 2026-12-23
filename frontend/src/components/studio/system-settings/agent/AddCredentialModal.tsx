@@ -1,7 +1,10 @@
-import { CheckCircle, Copy, ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import { CheckCircle, Copy, Download, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Link, useLocation } from "wouter";
+import { settingsSectionPath } from "@/app-routes";
+import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import { API, ApiRequestError } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,6 +27,7 @@ import type {
 import { copyText } from "@/utils/clipboard";
 import { errMsg } from "@/utils/async";
 
+import { isHarnessJobRunning, useHarnessJob } from "./useHarnessJob";
 import { StableButtonLabel } from "./StableButtonLabel";
 import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEditor";
 
@@ -432,7 +436,7 @@ function DirectAgentForm({
                     </Button>
                   </div>
                 ) : oauthProbe && !oauthProbe.cli_installed ? (
-                  <p className="text-sm text-muted-foreground">{t("agent_oauth_install_first")}</p>
+                  <OAuthInstall kind={activeOAuthEngine} name={engineName} open={open} onClose={onClose} onInstalled={runOAuthProbe} />
                 ) : (
                   <>
                     <p className="text-sm text-muted-foreground">
@@ -482,6 +486,65 @@ function DirectAgentForm({
         </Button>
       </DialogFooter>
     </>
+  );
+}
+
+function OAuthInstall({ kind, name, open, onClose, onInstalled }: {
+  kind: string;
+  name: string;
+  open: boolean;
+  onClose: () => void;
+  onInstalled: () => Promise<void>;
+}) {
+  const { t } = useTranslation("dashboard");
+  const confirmLeave = useConfirmLeave();
+  const [, navigate] = useLocation();
+  const status = useHarnessStatusStore(s => s.engines.find(item => item.engine_kind === kind));
+  useEffect(() => {
+    const store = useHarnessStatusStore.getState();
+    if (open && !status && !store.loading) void store.loadStatus();
+  }, [open, status]);
+  const installable = !!status && (isHarnessJobRunning(status.job) || (status.can_install && !status.installed));
+  const job = useHarnessJob(open && installable ? status : undefined, onInstalled);
+  const harnessPath = settingsSectionPath("agent-harness");
+  return (
+    <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+      <p>{t("agent_oauth_install_first", { name })}</p>
+      <div className="flex flex-wrap items-center gap-3">
+        {installable && <HarnessInstall name={name} job={job} />}
+        <Link
+          href={harnessPath}
+          onClick={(event) => {
+            event.preventDefault();
+            confirmLeave(() => {
+              onClose();
+              navigate(harnessPath);
+            }, { scope: "direct-agent" });
+          }}
+          className="text-xs text-primary hover:underline"
+        >
+          {t("agent_harness_manual")} →
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+export function HarnessInstall({ name, job }: { name: string; job: ReturnType<typeof useHarnessJob> }) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {job.phase && (
+        <span role="status" className="inline-flex items-center gap-1 text-xs text-primary">
+          <Loader2 aria-hidden className="size-3.5 motion-safe:animate-spin" />{job.phase}
+        </span>
+      )}
+      <Button type="button" variant={job.active ? "outline" : "default"} size="sm" disabled={job.disabled} onClick={job.act}>
+        {job.pending ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> : !job.active && <Download aria-hidden />}
+        {job.active ? t("common:cancel") : t("agent_harness_install", { name })}
+      </Button>
+      {job.error && <p role="alert" className="text-xs text-destructive">{job.error}</p>}
+    </div>
   );
 }
 

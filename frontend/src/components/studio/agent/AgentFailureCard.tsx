@@ -1,11 +1,13 @@
 import { useEffect, useId, useState } from "react";
-import { Check, ChevronRight, Copy, RotateCcw, Settings, TriangleAlert, Unplug } from "lucide-react";
+import { ArrowUpCircle, Check, ChevronRight, Copy, RotateCcw, Settings, TriangleAlert, Unplug } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 
 import { settingsSectionPath } from "@/app-routes";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { useAssistantStore } from "@/stores/assistant-store";
+import { useHarnessStatusStore, useHarnessUpdateForEngine } from "@/stores/harness-status-store";
 import type { FailureObservation } from "@/types";
 import { copyText } from "@/utils/clipboard";
 
@@ -47,17 +49,24 @@ const COPY_LABEL = {
 
 interface AgentFailureCardProps {
   failure: FailureObservation;
+  engineKind?: string | null;
   announce?: boolean;
   onRetry?: () => void;
 }
 
-export function AgentFailureCard({ failure, announce = false, onRetry }: Readonly<AgentFailureCardProps>) {
+export function AgentFailureCard({ failure, engineKind, announce = false, onRetry }: Readonly<AgentFailureCardProps>) {
   const { t } = useTranslation("dashboard");
   const [open, setOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<keyof typeof COPY_LABEL>("idle");
   const titleId = useId();
   const startup = failure.phase === "startup";
   const key = failureConclusionKey(failure);
+  const sessionKind = useAssistantStore(s => s.sessionConfig?.engine_kind);
+  const relevantKind = startup || key === "process_failed" || key === "turn_failed" ? engineKind ?? sessionKind : undefined;
+  const availableUpdate = useHarnessUpdateForEngine(relevantKind);
+  useEffect(() => {
+    if (relevantKind) void useHarnessStatusStore.getState().checkUpdates({ force: false });
+  }, [relevantKind]);
   const reason = t(`agent_failure_conclusion_${key}`);
   const status = failure.summary.status;
   const raw = JSON.stringify(failure, null, 2);
@@ -105,6 +114,17 @@ export function AgentFailureCard({ failure, announce = false, onRetry }: Readonl
             <Settings data-icon="inline-start" aria-hidden />
             {t("agent_failure_open_settings")}
           </Link>
+          {availableUpdate && (
+            <Link
+              href={`~${settingsSectionPath("agent-harness")}`}
+              className={buttonVariants({ variant: "ghost", size: "xs" })}
+            >
+              <ArrowUpCircle data-icon="inline-start" aria-hidden />
+              {availableUpdate.latest_version
+                ? t("agent_failure_update_harness", { name: availableUpdate.display_name, version: availableUpdate.latest_version })
+                : t("agent_failure_update_harness_no_version", { name: availableUpdate.display_name })}
+            </Link>
+          )}
           <CollapsibleTrigger render={<Button variant="ghost" size="xs" className="ml-auto" />}>
             {t("agent_failure_details_label")}
             <ChevronRight

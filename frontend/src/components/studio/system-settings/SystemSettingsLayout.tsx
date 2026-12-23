@@ -20,6 +20,7 @@ import { parseSettingsSection, SETTINGS_PAGES, settingsPageOf, settingsSectionPa
 import { SettingsBody } from "@/components/studio/system-settings/SettingsBody";
 import { readSettingsReturnSource } from "@/components/studio/shared/return-to";
 import { buttonVariants } from "@/components/ui/button";
+import { useHarnessStatusStore, useInUseHarnessUpdates } from "@/stores/harness-status-store";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
 import { isAbortError } from "@/utils/async";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
@@ -68,10 +69,12 @@ export function SystemSettingsLayout() {
   const section = parseSettingsSection(search);
   const page = settingsPageOf(section);
 
+  const inUseUpdates = useInUseHarnessUpdates();
   const configIssues = useSectionConfigIssues();
   const fetchConfigStatus = useConfigStatusStore((s) => s.fetch);
   useEffect(() => {
     void fetchConfigStatus();
+    void useHarnessStatusStore.getState().checkUpdates({ force: false });
   }, [fetchConfigStatus]);
   const issuePages = useMemo(() => new Set(configIssues.map((issue) => settingsPageOf(issue.section))), [configIssues]);
 
@@ -117,7 +120,7 @@ export function SystemSettingsLayout() {
                   <span className="sr-only min-[1180px]:not-sr-only min-[1180px]:min-w-0 min-[1180px]:flex-1 min-[1180px]:wrap-anywhere">
                     {label}
                   </span>
-                  {issuePages.has(id) && (
+                  {issuePages.has(id) ? (
                     <span
                       role="img"
                       aria-label={t("dashboard:config_incomplete")}
@@ -125,6 +128,12 @@ export function SystemSettingsLayout() {
                     >
                       <AlertTriangle aria-hidden className="size-3.5" />
                     </span>
+                  ) : id === "agent" && inUseUpdates.length > 0 && (
+                    <span
+                      role="img"
+                      aria-label={t("dashboard:agent_cli_updates_available", { count: inUseUpdates.length })}
+                      className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary min-[1180px]:static"
+                    />
                   )}
                 </Link>
               </li>

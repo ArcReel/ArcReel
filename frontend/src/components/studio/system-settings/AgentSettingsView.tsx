@@ -14,14 +14,17 @@ import { AgentMemorySection } from "@/components/studio/system-settings/AgentMem
 import { McpServersSection } from "@/components/studio/system-settings/agent/McpServersSection";
 import { AgentConfigTab } from "./agent/AgentConfigTab";
 import { ExternalAgentSection } from "./agent-access/ExternalAgentSection";
+import { SettingCard, SettingRow } from "./SettingRows";
+import { useInUseHarnessUpdates } from "@/stores/harness-status-store";
 import { SubnavPage, type SubnavItem } from "./SettingsSubnav";
 
 export function AgentSettingsView({ section }: { section: SettingsSection }) {
   const { t } = useTranslation("dashboard");
+  const inUseUpdates = useInUseHarnessUpdates();
   const active = section === "access-tokens" ? "external-agent" : section;
   const items: SubnavItem[] = [
     { section: "arcreel-agent", label: t("settings_arcreel_agent"), tier: "full" },
-    { section: "agent-harness", label: "Harness", tier: "constrained" },
+    { section: "agent-harness", label: "Harness", tier: "constrained", infoBadgeCount: inUseUpdates.length },
     { section: "mcp-servers", label: t("settings_mcp_servers"), tier: "constrained" },
     { section: "agent-memory", label: t("settings_agent_memory"), tier: "constrained" },
     { section: "agent-skills", label: t("settings_agent_skills"), tier: "constrained" },
@@ -30,18 +33,18 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
   return (
     <SubnavPage label={t("settings_nav_agent")} items={items} active={active}>
       {active === "arcreel-agent" && <CredentialsSection />}
-      {active === "agent-harness" && <>
-        <AgentConfigTab />
-        <section className="surface-raised flex flex-wrap items-center gap-3 p-4 ring-1 ring-border/60">
-          <div className="min-w-48 flex-1 space-y-1">
-            <h3 className="text-sm font-medium">{t("auxiliary_text_model")}</h3>
-            <p className="text-xs text-muted-foreground">{t("auxiliary_text_hint")}</p>
-          </div>
-          <Link className="shrink-0 text-sm font-medium text-primary hover:underline" href={settingsSectionPath("default-models")}>
-            {t("settings_default_models")} →
-          </Link>
-        </section>
-      </>}
+      {active === "agent-harness" && (
+        <div className="flex flex-col gap-6">
+          <AgentConfigTab />
+          <SettingCard title={t("auxiliary_text_section_title")}>
+            <SettingRow label={<span className="text-sm text-muted-foreground">{t("auxiliary_text_hint")}</span>}>
+              <Link className="text-sm font-medium text-primary hover:underline" href={settingsSectionPath("default-models")}>
+                {t("settings_default_models")} →
+              </Link>
+            </SettingRow>
+          </SettingCard>
+        </div>
+      )}
       {active === "mcp-servers" && <McpSettings />}
       {active === "agent-memory" && <AgentMemorySection />}
       {active === "agent-skills" && <SkillWorkspace />}

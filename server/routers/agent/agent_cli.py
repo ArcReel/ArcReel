@@ -1,9 +1,9 @@
-"""Agent CLI resolution REST API (status and explicit executable path)."""
+"""Agent CLI status, version checks, executable paths and managed installations."""
 
 import asyncio
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +14,7 @@ from lib.agent.cli_lifecycle import (
 )
 from lib.config.repository import SystemSettingRepository
 from lib.db import get_async_session
+from lib.db.repositories.agent_repo import AgentRepository
 from lib.infra.api_errors import ConflictError, NotFoundError, UnprocessableError
 from server.agent_runtime.cli_installer import CliJob, supports_install
 from server.agent_runtime.cli_manager import (
@@ -22,6 +23,7 @@ from server.agent_runtime.cli_manager import (
     get_cli_lifecycle_manager,
     get_explicit_cli_paths_from_settings,
 )
+from server.agent_runtime.cli_updates import CliUpdateStatus
 from server.http.auth import reject_embedded_agent
 
 router = APIRouter(prefix="/agent/cli", tags=["Agent CLI 生命周期"])
@@ -49,10 +51,18 @@ class CliEngineStatusResponse(BaseModel):
     node_available: bool | None = None
     can_install: bool
     job: CliJob | None = None
+    latest_version: str | None = None
+    update_status: CliUpdateStatus = "unknown"
+    checked_at: str | None = None
+    in_use: bool = False
 
 
 class CliStatusListResponse(BaseModel):
     engines: list[CliEngineStatusResponse]
+
+
+class CheckCliUpdatesRequest(BaseModel):
+    force: bool = True
 
 
 class SetExplicitCliPathRequest(BaseModel):
@@ -60,20 +70,16 @@ class SetExplicitCliPathRequest(BaseModel):
 
 
 def _status_to_response(item: CliEngineStatus) -> CliEngineStatusResponse:
-    return CliEngineStatusResponse(
-        engine_kind=item.engine_kind,
-        display_name=item.display_name,
-        installed=item.installed,
-        resolved_path=item.resolved_path,
-        real_path=item.real_path,
-        resolved_source=item.resolved_source,
-        explicit_path=item.explicit_path,
-        version=item.version,
-        manual_install_hint=item.manual_install_hint,
-        node_available=item.node_available,
-        can_install=item.can_install,
-        job=item.job,
-    )
+    return CliEngineStatusResponse.model_validate(item, from_attributes=True)
+
+
+async def _in_use_engine_kinds(db: AsyncSession) -> set[str]:
+    agents = await AgentRepository(db).list_for_user()
+    return {
+        agent.engine_kind
+        for agent in agents
+        if not (agent.engine_kind == "acp" and agent.source_kind == "local_acp" and agent.preset_id != "antigravity")
+    }
 
 
 def _require_engine_spec(engine_kind: str):
@@ -86,8 +92,25 @@ def _require_engine_spec(engine_kind: str):
 @router.get("/status", response_model=CliStatusListResponse, dependencies=[Depends(reject_embedded_agent)])
 async def list_cli_statuses(db: DbDep, manager: CliManagerDep) -> CliStatusListResponse:
     settings = await SystemSettingRepository(db).get_all()
-    explicit_paths = get_explicit_cli_paths_from_settings(settings)
-    statuses = await manager.get_all_statuses(explicit_paths=explicit_paths)
+    statuses = await manager.get_all_statuses(
+        explicit_paths=get_explicit_cli_paths_from_settings(settings),
+        in_use_engines=await _in_use_engine_kinds(db),
+    )
+    return CliStatusListResponse(engines=[_status_to_response(s) for s in statuses])
+
+
+@router.post("/check-updates", response_model=CliStatusListResponse, dependencies=[Depends(reject_embedded_agent)])
+async def check_cli_updates(
+    db: DbDep,
+    manager: CliManagerDep,
+    req: CheckCliUpdatesRequest = Body(default_factory=CheckCliUpdatesRequest),
+) -> CliStatusListResponse:
+    settings = await SystemSettingRepository(db).get_all()
+    statuses = await manager.check_updates(
+        explicit_paths=get_explicit_cli_paths_from_settings(settings),
+        in_use_engines=await _in_use_engine_kinds(db),
+        force=req.force,
+    )
     return CliStatusListResponse(engines=[_status_to_response(s) for s in statuses])
 
 
@@ -109,7 +132,9 @@ async def set_explicit_cli_path(
             raise UnprocessableError("cli_path_missing", path=exc.path or cleaned) from exc
         raise UnprocessableError("cli_path_absolute") from exc
 
-    refreshed = await manager.get_engine_status(engine_kind, explicit_path=cleaned or None)
+    refreshed = await manager.get_engine_status(
+        engine_kind, explicit_path=cleaned or None, in_use=engine_kind in await _in_use_engine_kinds(db)
+    )
     return _status_to_response(refreshed)
 
 

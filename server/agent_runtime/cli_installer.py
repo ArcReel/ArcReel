@@ -2,11 +2,14 @@
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import os
+import platform
 import shutil
 import signal
 import sys
+import tarfile
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -22,15 +25,34 @@ from lib.telemetry.client import telemetry
 
 logger = logging.getLogger(__name__)
 INSTALL_TIMEOUT = 300
-_INSTALLERS = {
-    "claude_code": "https://claude.ai/install.sh",
-    "codex": "https://chatgpt.com/codex/install.sh",
-    "acp": "https://antigravity.google/cli/install.sh",
+
+
+@dataclass(frozen=True, slots=True)
+class _Installer:
+    strategy: Literal["shell", "pi_tarball"]
+    url: str
+
+
+_INSTALLERS: dict[str, _Installer] = {
+    "claude_code": _Installer("shell", "https://claude.ai/install.sh"),
+    "codex": _Installer("shell", "https://chatgpt.com/codex/install.sh"),
+    "acp": _Installer("shell", "https://antigravity.google/cli/install.sh"),
+    "pi": _Installer("pi_tarball", "https://github.com/earendil-works/pi/releases/latest/download"),
 }
 
 
+def _pi_asset_name() -> str | None:
+    arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(platform.machine().lower())
+    if sys.platform not in {"darwin", "linux"} or not arch:
+        return None
+    return f"pi-{sys.platform}-{arch}.tar.gz"
+
+
 def supports_install(engine: str) -> bool:
-    return engine in _INSTALLERS and sys.platform in {"darwin", "linux"}
+    installer = _INSTALLERS.get(engine)
+    if not installer or sys.platform not in {"darwin", "linux"}:
+        return False
+    return installer.strategy == "shell" or _pi_asset_name() is not None
 
 
 @dataclass
@@ -119,6 +141,65 @@ async def _run(home: Path, *argv: str, capture: bool = False) -> bool:
     return not capture or bool(out and out.strip())
 
 
+def _verify_pi_archive(archive: Path) -> bool:
+    for line in archive.with_name("SHA256SUMS").read_text(encoding="utf-8").splitlines():
+        digest, _, filename = line.partition(" ")
+        if filename in (f" {archive.name}", f"*{archive.name}"):
+            with archive.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest() == digest.lower()
+    return False
+
+
+def _extract_pi(archive: Path) -> None:
+    home = archive.parent
+    pkg = home / "pkg"
+    with tarfile.open(archive, "r:gz") as tar:
+        tar.extractall(pkg, filter="data")
+    archive.unlink()
+    target = pkg / "pi"
+    if target.is_dir():
+        target /= "pi"
+    if not target.is_file() or not target.resolve().is_relative_to(pkg.resolve()):
+        raise ValueError("missing Pi executable")
+    target.chmod(0o755)
+    entry = home / ".local" / "bin" / "pi"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.symlink_to(os.path.relpath(target, entry.parent))
+
+
+async def _download(home: Path, filename: str, url: str) -> bool:
+    return await _run(home, "curl", "--proto", "=https", "-fsSL", "-o", filename, url)
+
+
+async def _stage(home: Path, installer: _Installer, job: CliJob) -> None:
+    if installer.strategy == "shell":
+        if not await _download(home, "install.sh", installer.url):
+            job.error = "download"
+            return
+        job.phase = "install"
+        if not await _run(home, "/bin/bash", "install.sh"):
+            job.error = "install"
+        return
+
+    asset = _pi_asset_name()
+    if not asset:
+        job.error = "tools"
+        return
+    for filename in (asset, "SHA256SUMS"):
+        if not await _download(home, filename, f"{installer.url}/{filename}"):
+            job.error = "download"
+            return
+    archive = home / asset
+    if not await asyncio.to_thread(_verify_pi_archive, archive):
+        job.error = "verify"
+        return
+    job.phase = "install"
+    try:
+        await run_sync_transaction(_extract_pi, archive)
+    except tarfile.TarError:
+        job.error = "install"
+
+
 async def install_cli(layout: DataRootLayout, engine: str, job: CliJob) -> None:
     started = time.monotonic()
     name = get_engine_cli_spec(engine).binary_names[0]
@@ -131,21 +212,8 @@ async def install_cli(layout: DataRootLayout, engine: str, job: CliJob) -> None:
             raise asyncio.CancelledError
         await run_sync_transaction(_prepare_home, home)
         async with asyncio.timeout(INSTALL_TIMEOUT):
-            if not await _run(
-                home,
-                "curl",
-                "--proto",
-                "=https",
-                "-fsSL",
-                "-o",
-                "install.sh",
-                _INSTALLERS[engine],
-            ):
-                job.error = "download"
-                return
-            job.phase = "install"
-            if not await _run(home, "/bin/bash", "install.sh"):
-                job.error = "install"
+            await _stage(home, _INSTALLERS[engine], job)
+            if job.error:
                 return
             job.phase = "verify"
             target = await asyncio.to_thread(_candidate, home, name)

@@ -137,7 +137,7 @@ describe("ACP & Antigravity connection modal", () => {
         ...registryPayload.entries[1], entry_id: `other-${i}`, display_name: `Other ${i}`,
       }))],
     }));
-    await user.click(await screen.findByRole("button", { name: "刷新探测" }));
+    await user.click(await screen.findByRole("button", { name: "刷新" }));
     await waitFor(() => expect(registryCall).toHaveBeenCalledTimes(1));
     expect(new URL(registryCall.mock.calls[0][0].url).searchParams.get("refresh")).toBe("true");
     await user.type(await screen.findByTestId("acp-registry-filter"), "gem");

@@ -4,7 +4,8 @@ import asyncio
 import logging
 import shutil
 from collections.abc import Awaitable, Mapping
-from dataclasses import dataclass
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -23,6 +24,7 @@ from lib.agent.cli_lifecycle import (
 from lib.config.repository import SystemSettingRepository
 from lib.infra.data_root_layout import DataRootLayout
 from server.agent_runtime.cli_installer import CliJob, install_cli, supports_install
+from server.agent_runtime.cli_updates import CliUpdateChecker, CliUpdateInfo, CliUpdateStatus, compute_update_status
 from server.agent_runtime.process_env import build_agent_cli_env, build_claude_cli_env
 
 logger = logging.getLogger(__name__)
@@ -42,6 +44,22 @@ class CliEngineStatus:
     node_available: bool | None = None
     can_install: bool = False
     job: CliJob | None = None
+    latest_version: str | None = None
+    update_status: CliUpdateStatus = "unknown"
+    checked_at: str | None = None
+    in_use: bool = False
+
+    def with_update_info(self, info: CliUpdateInfo | None) -> CliEngineStatus:
+        if not self.installed:
+            return self
+        return replace(
+            self,
+            latest_version=info.latest_version if info else None,
+            checked_at=info.checked_at if info else None,
+            update_status=compute_update_status(
+                installed=self.installed, current_version=self.version, update_info=info
+            ),
+        )
 
 
 async def _probe_cli_version(
@@ -75,9 +93,11 @@ class CliLifecycleManager:
         *,
         data_root: Path | None = None,
         version_probe: _VersionProbe = _probe_cli_version,
+        update_checker: CliUpdateChecker | None = None,
     ) -> None:
         self._data_root = data_root
         self._version_probe = version_probe
+        self._update_checker = update_checker or CliUpdateChecker()
         self.jobs: dict[str, CliJob] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -110,6 +130,7 @@ class CliLifecycleManager:
         engine_kind: str,
         *,
         explicit_path: str | None = None,
+        in_use: bool = False,
     ) -> CliEngineStatus:
         spec = get_engine_cli_spec(engine_kind)
         resolved = await asyncio.to_thread(
@@ -121,7 +142,7 @@ class CliLifecycleManager:
         version: str | None = None
         if resolved.executable_path:
             version = await self._version_probe(resolved.executable_path, spec.version_args, engine_kind=engine_kind)
-        return CliEngineStatus(
+        status = CliEngineStatus(
             engine_kind=engine_kind,
             display_name=spec.display_name,
             installed=resolved.executable_path is not None,
@@ -133,20 +154,41 @@ class CliLifecycleManager:
             manual_install_hint=spec.manual_install_hint,
             can_install=supports_install(engine_kind) and resolved.source != "explicit",
             job=self.jobs.get(engine_kind),
+            in_use=in_use,
             node_available=await asyncio.to_thread(
                 lambda: shutil.which("node", path=build_agent_cli_env().get("PATH")) is not None
             )
-            if engine_kind == "pi"
+            if engine_kind == "pi" and resolved.source != "managed"
             else None,
         )
+        return status.with_update_info(self._update_checker.get_cached(engine_kind))
 
-    async def get_all_statuses(self, *, explicit_paths: Mapping[str, str] | None = None) -> list[CliEngineStatus]:
+    async def get_all_statuses(
+        self,
+        *,
+        explicit_paths: Mapping[str, str] | None = None,
+        in_use_engines: AbstractSet[str] | None = None,
+    ) -> list[CliEngineStatus]:
         overrides = explicit_paths or {}
         tasks = [
-            self.get_engine_status(engine_kind, explicit_path=overrides.get(engine_kind))
+            self.get_engine_status(
+                engine_kind, explicit_path=overrides.get(engine_kind), in_use=engine_kind in (in_use_engines or ())
+            )
             for engine_kind in MANAGED_ENGINE_KINDS
         ]
         return list(await asyncio.gather(*tasks))
+
+    async def check_updates(
+        self,
+        *,
+        explicit_paths: Mapping[str, str] | None = None,
+        in_use_engines: AbstractSet[str] | None = None,
+        force: bool = True,
+    ) -> list[CliEngineStatus]:
+        statuses = await self.get_all_statuses(explicit_paths=explicit_paths, in_use_engines=in_use_engines)
+        installed = [status.engine_kind for status in statuses if status.installed]
+        updates = await self._update_checker.check_engines(installed, force=force)
+        return [status.with_update_info(updates.get(status.engine_kind)) for status in statuses]
 
     def start_job(self, engine: str, action: Literal["install", "update"]) -> CliJob | None:
         # No await between checking and registering on the application event loop.

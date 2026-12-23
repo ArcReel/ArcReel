@@ -20,6 +20,7 @@ from lib.db.repositories.mcp_server_repo import McpServerRepository
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from server.agent_runtime.cli_manager import CliLifecycleManager
+from server.agent_runtime.cli_updates import CliUpdateChecker
 from server.agent_runtime.delegation import DelegatedSessionSpec
 from server.agent_runtime.driver import DriverRegistry
 from server.agent_runtime.event_log import EventLogStore
@@ -420,6 +421,58 @@ async def test_cli_mutations_require_creator_identity(session_factory, tmp_path,
             response = await client.put("/api/v1/agent/cli/claude_code/path", json={}, headers=headers)
             assert response.status_code == expected
             assert (await client.get("/api/v1/agent/cli/status", headers=headers)).status_code == expected
+            if subject == EMBEDDED_AGENT_SUB:
+                assert (await client.post("/api/v1/agent/cli/check-updates", headers=headers)).status_code == 403
+
+
+async def test_cli_updates_cache_and_configured_agent_usage(session_factory, tmp_path):
+    calls = []
+
+    async def fetch(kind):
+        calls.append(kind)
+        return "0.180.0"
+
+    async def probe(*args, **kwargs):
+        return "codex-cli 0.179.0"
+
+    manager = CliLifecycleManager(
+        data_root=tmp_path, version_probe=probe, update_checker=CliUpdateChecker(fetcher=fetch)
+    )
+    app = _build_test_app(session_factory, cli_manager=manager)
+    async with session_factory() as db:
+        db.add(Agent(display_name="Codex", engine_kind="codex"))
+        db.add(Agent(display_name="Custom", engine_kind="acp", source_kind="local_acp", cli_path="/custom"))
+        await db.commit()
+
+    base = "/api/v1/agent/cli"
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+        saved = await client.put(f"{base}/codex/path", json={"cli_path": sys.executable})
+        assert saved.json()["in_use"] is True
+        initial = (await client.get(f"{base}/status")).json()["engines"]
+        assert {s["engine_kind"] for s in initial if s["in_use"]} == {"codex"}
+        assert all(s["update_status"] == "unknown" for s in initial)
+        assert not calls
+
+        async with session_factory() as db:
+            db.add(Agent(display_name="Agy", engine_kind="acp", source_kind="local_acp", preset_id="antigravity"))
+            await db.commit()
+        checked = await client.post(f"{base}/check-updates")
+        assert checked.status_code == 200, checked.text
+        engines = {s["engine_kind"]: s for s in checked.json()["engines"]}
+        assert engines["acp"]["display_name"] == "Antigravity"
+        assert engines["acp"]["in_use"] is True
+        codex = engines["codex"]
+        assert codex["explicit_path"] == sys.executable
+        assert codex["in_use"] is True
+        assert codex["update_status"] == "update_available"
+        assert codex["latest_version"] == "0.180.0"
+        assert codex["checked_at"]
+        assert (await client.get(f"{base}/status")).json() == checked.json()
+        cached = await client.post(f"{base}/check-updates", json={"force": False})
+        assert cached.json() == checked.json()
+        assert calls.count("codex") == 1
+        assert (await client.post(f"{base}/check-updates")).status_code == 200
+        assert calls.count("codex") == 2
 
 
 async def test_purge_removes_only_tombstone_secrets(session_factory):
@@ -592,11 +645,20 @@ async def test_cli_jobs_start_poll_cancel_and_conflict(session_factory, tmp_path
 
     monkeypatch.setattr("server.agent_runtime.cli_installer._run", stall)
     monkeypatch.delenv("ARCREEL_CODEX_CLI_PATH", raising=False)
+    monkeypatch.delenv("ARCREEL_PI_CLI_PATH", raising=False)
+    monkeypatch.setattr("server.agent_runtime.cli_installer.platform.machine", lambda: "arm64")
     manager = CliLifecycleManager(data_root=tmp_path)
     app = _build_test_app(session_factory, cli_manager=manager)
     base = "/api/v1/agent/cli"
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
-        assert (await client.post(f"{base}/pi/jobs/install")).status_code == 422
+        pi = await client.post(f"{base}/pi/jobs/install")
+        assert pi.status_code == 202
+        assert (await client.delete(f"{base}/pi/jobs/{pi.json()['id']}")).json()["phase"] == "cancelled"
+        saved = await client.put(f"{base}/pi/path", json={"cli_path": sys.executable})
+        assert saved.json()["can_install"] is False
+        manual = await client.post(f"{base}/pi/jobs/update")
+        assert manual.status_code == 422
+        assert "手动安装" in manual.json()["detail"]
         assert (await client.post(f"{base}/unknown/jobs/install")).status_code == 404
         response = await client.post(f"{base}/codex/jobs/install")
         assert response.status_code == 202

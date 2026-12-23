@@ -16,6 +16,7 @@ export interface SubnavItem {
   tier: ContainerTier;
   /** 归入「高级」分组，排在常用分区之后。 */
   advanced?: boolean;
+  infoBadgeCount?: number;
 }
 
 /**
@@ -64,10 +65,13 @@ export function SubnavPage({
                   )}
                 >
                   {item.label}
-                  {flagged.has(item.section) && (
+                  {flagged.has(item.section) ? (
                     <span role="img" aria-label={t("config_incomplete")} className="text-warn">
                       <AlertTriangle aria-hidden className="size-3.5" />
                     </span>
+                  ) : (item.infoBadgeCount ?? 0) > 0 && (
+                    <span role="img" aria-label={t("agent_cli_updates_available", { count: item.infoBadgeCount })}
+                      className="size-2 rounded-full bg-primary" />
                   )}
                 </Link>
               </Fragment>

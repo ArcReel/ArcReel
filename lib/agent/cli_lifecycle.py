@@ -73,7 +73,7 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
     ),
     "acp": CliEngineSpec(
         engine_kind="acp",
-        display_name="Antigravity / ACP",
+        display_name="Antigravity",
         binary_names=("agy", "antigravity"),
         env_path_var="ARCREEL_ACP_CLI_PATH",
         setting_path_key="agent_cli_path_acp",

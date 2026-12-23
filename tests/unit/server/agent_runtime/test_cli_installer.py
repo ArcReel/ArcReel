@@ -1,5 +1,8 @@
 import asyncio
+import hashlib
+import io
 import os
+import tarfile
 
 import pytest
 
@@ -26,7 +29,7 @@ async def test_install_update_and_failed_verification_keep_last_good_release(tmp
     async def download(home, *argv, **kwargs):
         if argv[0] != "curl":
             return await original(home, *argv, **kwargs)
-        assert argv[-1] == cli_installer._INSTALLERS[engine]
+        assert argv[-1] == cli_installer._INSTALLERS[engine].url
         await asyncio.to_thread(
             (home / "install.sh").write_text,
             f"""set -eu
@@ -54,6 +57,75 @@ ln -s "$HOME/tool" "$HOME/.local/bin/{name}"
     resolved = await asyncio.to_thread(resolve_cli_executable, engine, data_root=moved, env={})
     assert resolved.executable_path == str(DataRootLayout(moved).cli_bin_dir / name)
     assert (await asyncio.to_thread(validate_literal_argv, [name], data_root=moved))[0] == resolved.executable_path
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "asset"),
+    [
+        ("darwin", "arm64", "pi-darwin-arm64.tar.gz"),
+        ("linux", "aarch64", "pi-linux-arm64.tar.gz"),
+        ("darwin", "x86_64", "pi-darwin-x64.tar.gz"),
+        ("linux", "amd64", "pi-linux-x64.tar.gz"),
+        ("linux", "riscv64", None),
+        ("win32", "amd64", None),
+    ],
+)
+def test_pi_platform_support(monkeypatch, system, machine, asset):
+    monkeypatch.setattr(cli_installer.sys, "platform", system)
+    monkeypatch.setattr(cli_installer.platform, "machine", lambda: machine)
+    assert cli_installer._pi_asset_name() == asset
+    assert cli_installer.supports_install("pi") is (asset is not None)
+
+
+async def test_pi_install_update_and_rejected_archives_keep_last_good_release(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARCREEL_PI_CLI_PATH", raising=False)
+    monkeypatch.setattr(cli_installer.platform, "machine", lambda: "arm64")
+    layout = DataRootLayout(tmp_path)
+    manager = CliLifecycleManager(data_root=tmp_path)
+    original = cli_installer._run
+    asset = f"pi-{cli_installer.sys.platform}-arm64.tar.gz"
+
+    def write_download(home, filename):
+        if filename == asset:
+            with tarfile.open(home / asset, "w:gz") as tar:
+                script = f"#!/bin/sh\necho {version}\n".encode()
+                member = tarfile.TarInfo("pi/pi" if version == "1.0" else "pi")
+                member.size = len(script)
+                tar.addfile(member, io.BytesIO(script))
+                if case == "traversal":
+                    tar.addfile(tarfile.TarInfo("../outside"))
+        else:
+            digest = hashlib.sha256((home / asset).read_bytes()).hexdigest()
+            name = "other.tar.gz" if case == "missing" else asset
+            if case == "mismatch":
+                digest = "0" * 64
+            marker = "*" if version == "2.0" else " "
+            (home / filename).write_text(f"{digest} {marker}{name}\n")
+
+    async def download(home, *argv, **kwargs):
+        if argv[0] != "curl":
+            return await original(home, *argv, **kwargs)
+        filename = argv[-2]
+        assert filename in (asset, "SHA256SUMS")
+        assert argv[-1] == f"https://github.com/earendil-works/pi/releases/latest/download/{filename}"
+        await asyncio.to_thread(write_download, home, filename)
+        return True
+
+    monkeypatch.setattr(cli_installer, "_run", download)
+    for case, version, error in [
+        ("install", "1.0", None),
+        ("update", "2.0", None),
+        ("missing", "3.0", "verify"),
+        ("mismatch", "3.0", "verify"),
+        ("traversal", "3.0", "install"),
+    ]:
+        job = cli_installer.CliJob("install" if case == "install" else "update")
+        await cli_installer.install_cli(layout, "pi", job)
+        assert job.error == error
+        assert job.phase == ("failed" if error else "completed")
+        status = await manager.get_engine_status("pi")
+        assert status.resolved_source == "managed"
+        assert status.version == ("2.0" if error else version)
 
 
 async def test_timeout_and_download_error(tmp_path, monkeypatch):
@@ -100,8 +172,8 @@ async def test_engine_mutex_cross_worker_cancellation_and_shutdown(tmp_path, mon
     assert replacement
     await manager.shutdown()
     assert replacement.phase == parallel.phase == "cancelled"
-    with pytest.raises(ValueError, match="pi"):
-        manager.start_job("pi", "install")
+    with pytest.raises(ValueError, match="unknown_engine"):
+        manager.start_job("unknown_engine", "install")
 
 
 @pytest.mark.parametrize(

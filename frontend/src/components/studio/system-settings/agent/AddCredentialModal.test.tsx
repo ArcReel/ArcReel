@@ -1,9 +1,10 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import { createDeferred } from "@/test/deferred";
 import type { EngineAuthProbe } from "@/types/agent/agent-connection";
 
@@ -13,7 +14,55 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
+afterEach(() => useHarnessStatusStore.getState().reset());
+
+const missingProbe: EngineAuthProbe = {
+  engine_kind: "claude_code", cli_installed: false, logged_in: false, cli_path: null, cli_version: null,
+  auth_method: null, state_dir: null, limits: [], available_models: [], account_ref: null, account_label: null, plan_tier: null,
+};
+const missing = {
+  engine_kind: "claude_code", display_name: "Claude Code", installed: false, can_install: true,
+  resolved_source: "none", resolved_path: null, real_path: null, explicit_path: null, version: null, manual_install_hint: "",
+} as const;
+
 describe("AddCredentialModal", () => {
+  it("订阅登录可在原弹窗安装，完成后自动重新检测已有账号", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "probeAgentOAuth").mockResolvedValueOnce(missingProbe).mockResolvedValue({
+      ...missingProbe, cli_installed: true, logged_in: true, account_label: "Creator",
+    });
+    vi.spyOn(API, "listAgentCliStatuses").mockResolvedValueOnce({ engines: [missing] })
+      .mockResolvedValue({ engines: [{ ...missing, installed: true }] });
+    const job = { id: "one", action: "install", phase: "download", error: null } as const;
+    const start = vi.spyOn(API, "startAgentCliJob").mockResolvedValue(job);
+    vi.spyOn(API, "getAgentCliJob").mockResolvedValue({ ...job, phase: "completed" });
+    const close = vi.fn();
+    render(<AddCredentialModal open onSubmit={vi.fn()} onClose={close} />);
+
+    await user.click(await screen.findByRole("button", { name: "安装 Claude Code" }));
+    expect(start).toHaveBeenCalledWith("claude_code", "install");
+    expect(await screen.findByText("正在下载")).toBeVisible();
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
+    expect(await screen.findByText(/Creator/, {}, { timeout: 3000 })).toBeVisible();
+    expect(screen.getByRole("button", { name: "添加" })).toBeEnabled();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("不支持自动安装时可关闭弹窗前往 Harness 手动安装或配置路径", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "probeAgentOAuth").mockResolvedValue(missingProbe);
+    vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [{ ...missing, can_install: false }] });
+    const close = vi.fn();
+    render(<AddCredentialModal open onSubmit={vi.fn()} onClose={close} />);
+
+    const link = await screen.findByRole("link", { name: /手动安装或配置路径/ });
+    expect(link).toHaveAttribute("href", "/app/settings?section=agent-harness");
+    expect(screen.queryByRole("button", { name: "安装 Claude Code" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("CLI");
+    await user.click(link);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it("编辑显示名不会写入会话默认值", async () => {
     const user = userEvent.setup();
     const submit = vi.fn().mockResolvedValue(undefined);
