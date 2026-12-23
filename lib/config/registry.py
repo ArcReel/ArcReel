@@ -16,8 +16,6 @@ VALID_BILLING_MODES: frozenset[str] = frozenset({"metered", "subscription"})
 _VALID_LANES = frozenset({"image", "video", "audio"})
 _VALID_AGENT_PROTOCOLS = frozenset(AGENT_WIRE_PROTOCOLS)
 
-MODELGO_ROOT = "https://api.modelgo.ai"
-MODELGO_OPENAI_BASE_URL = f"{MODELGO_ROOT}/v1"
 DASHSCOPE_INTL_BASE_URL = "https://dashscope-intl.aliyuncs.com"
 ARK_AGENT_PLAN_OPENAI_BASE_URL = "https://ark.cn-beijing.volces.com/api/plan/v3"
 ARK_AGENT_PLAN_ANTHROPIC_BASE_URL = "https://ark.cn-beijing.volces.com/api/plan"
@@ -90,17 +88,8 @@ VENDOR_REGISTRY: dict[str, VendorMeta] = {
     "moonshot": VendorMeta(id="moonshot", display_name="Moonshot / Kimi", icon_key="kimi"),
     "xiaomi": VendorMeta(id="xiaomi", display_name="小米 MiMo", icon_key="xiaomi"),
     "kling": VendorMeta(id="kling", display_name="可灵 Kling", icon_key="kling"),
-    "modelgo": VendorMeta(id="modelgo", display_name="ModelGo", icon_key="modelgo"),
     "agnes": VendorMeta(id="agnes", display_name="Agnes", icon_key="agnes"),
 }
-
-
-@dataclass(frozen=True)
-class SponsorMeta:
-    url: str
-    order: int = 0
-    tagline_key: str | None = None
-    benefit_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,7 +107,6 @@ class ProviderMeta:
     credential_groups: list[list[str]] = field(default_factory=list)
     default_concurrency: dict[str, int] = field(default_factory=dict)
     vendor_id: str = ""
-    sponsor: SponsorMeta | None = None
     plan_label_key: str | None = None
     default_billing_mode: BillingMode = "metered"
     site_presets: tuple[SitePreset, ...] = ()
@@ -628,29 +616,6 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
         secret_keys=["api_key", "access_key", "secret_key"],
         credential_groups=[["api_key"], ["access_key", "secret_key"]],
         default_base_url="https://api-beijing.klingai.com/v1",
-    ),
-    "modelgo": ProviderMeta(
-        display_name="ModelGo",
-        vendor_id="modelgo",
-        sponsor=SponsorMeta(
-            url=(
-                "https://modelgo.ai/?utm_source=arcreel&utm_medium=sponsorship"
-                "&utm_content=app&campaign_id=arcreel&ad_group_id=app"
-            ),
-            tagline_key="provider_sponsor_modelgo_tagline",
-            benefit_key="provider_sponsor_modelgo_benefit",
-        ),
-        required_keys=["api_key"],
-        secret_keys=["api_key"],
-        optional_keys=["image_max_workers", "video_max_workers"],
-        default_base_url=MODELGO_OPENAI_BASE_URL,
-        agent_protocols=("openai_chat", "openai_responses", "anthropic"),
-        default_agent_protocol="openai_chat",
-        protocol_base_urls={
-            "openai_chat": MODELGO_OPENAI_BASE_URL,
-            "openai_responses": MODELGO_OPENAI_BASE_URL,
-            "anthropic": MODELGO_ROOT,
-        },
     ),
     "agnes": ProviderMeta(
         display_name="Agnes",

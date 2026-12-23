@@ -66,7 +66,6 @@ BUILTIN_DISCOVERY_FORMS: Mapping[str, DiscoveryForm] = {
     "zhipu-coding-plan": "openai",
     "moonshot": "openai",
     "kimi-code": "anthropic",
-    "modelgo": "openai",
     "agnes": "openai",
 }
 

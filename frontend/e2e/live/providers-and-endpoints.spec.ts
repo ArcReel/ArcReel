@@ -228,9 +228,16 @@ test("manually added video model keeps its duration range through reload and re-
   await expect(page.getByRole("textbox", { name: "720p的可选时长" })).toHaveValue("2-45");
 });
 
-test("ModelGo 的首充说明在供应商卡片内完整显示", async ({ page }) => {
+test("ModelGo 赞助商卡片完整显示首充说明，并以预设新建自定义供应商", async ({ page }) => {
   await page.goto("/app/settings?section=providers");
   const description = page.getByText(/新用户首充最高赠 25 美元/);
   await expect(description).toBeVisible();
   expect(await description.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+
+  await page.getByRole("link", { name: "ModelGo", exact: true }).click();
+  await expect(page).toHaveURL(/custom=new&sponsor=modelgo/);
+  await expect(page.getByRole("textbox", { name: "名称" })).toHaveValue("ModelGo");
+  await expect(page.getByRole("textbox", { name: "接口地址" })).toHaveValue("https://api.modelgo.ai");
+  await expect(page.getByRole("region", { name: "赞助商" }).getByRole("link", { name: /获取 API Key/ }))
+    .toHaveAttribute("href", /^https:\/\/modelgo\.ai\//);
 });

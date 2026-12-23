@@ -68,7 +68,7 @@ Under Settings → Providers & Models → Providers, filter by capability or sea
 
 To change a built-in provider’s multiplier or concurrency settings, expand **Advanced Configuration** below the model list. It starts collapsed when all settings use their defaults. After making a change, choose **Save** or **Discard changes** at the bottom.
 
-To use ModelGo, select it from the built-in providers and add one API key. ArcReel uses that key for text, image, video and speech generation and chooses the endpoint for each model automatically.
+Sponsor ModelGo appears under **Sponsors**. Its card opens a new [custom provider](#custom-providers) with the name, base URL and model discovery protocol filled in. Enter your ModelGo API key, sync models and save. Text, image, video and speech generation share that key. When you sync models or add one by ID, ArcReel chooses each model's call endpoint and fills in the request paths ModelGo needs. After you save, it appears as a sponsor card under **Enabled**.
 
 Subscription plans such as Ark Agent Plan default to **Plan / Subscription** (`subscription`) billing mode: their calls show as "Included in subscription", are excluded from estimated costs, and are never converted into an amount. If you enable over-quota postpaid billing for a supported model in the Ark console, Ark bills calls beyond that allowance separately. Check your Ark bill and the [over-quota postpaid billing documentation](https://docs.volcengine.com/docs/ark/agent-plan-personal-over-quota-postpaid-management?lang=zh). Usage restrictions follow the Volcengine Ark [service terms](https://docs.volcengine.com/docs/ark/subscription-package-service-terms-conditions?lang=zh): the plan is limited to interactive end-user calls (not non-interactive uses such as application backends, batch processing, automation, or scheduled jobs unless explicitly supported or authorized), text models are limited to approved AI tools, API keys are restricted to single-seat personal use, personal plans include data authorization, and video generation requires a Large or higher plan.
 
@@ -164,7 +164,7 @@ Do not change the call endpoint of a built-in provider's video model while video
 
 Confirm **Sync models** to add and enable new models and fill in missing display names. Existing enablement, custom settings, and models omitted by the provider are preserved. Review the counts and any skipped IDs, then check inferred endpoints in model settings. Save the form if you are creating a provider.
 
-Among built-in providers, AI Studio, Vertex AI, OpenAI, Grok, DashScope, MiniMax, Agnes, and ModelGo support fetching models, which requires adding a key first. Vertex AI queries both `global` and `us-central1` under a single total timeout; if one region fails or times out while the other succeeds, ArcReel syncs models from the successful region and reports the partial failure. A model appearing in a region's listing does not guarantee your account or runtime default region can call it directly; likewise, officially listed models that are not returned stay in the list as usual.
+Among built-in providers, AI Studio, Vertex AI, OpenAI, Grok, DashScope, MiniMax, and Agnes support fetching models, which requires adding a key first. Vertex AI queries both `global` and `us-central1` under a single total timeout; if one region fails or times out while the other succeeds, ArcReel syncs models from the successful region and reports the partial failure. A model appearing in a region's listing does not guarantee your account or runtime default region can call it directly; likewise, officially listed models that are not returned stay in the list as usual.
 
 ## 4. Choose a Model and Validate a Sample {#six-selection-dimensions}
 
@@ -289,7 +289,7 @@ Check the effective capabilities under Parameters this provider supports. To des
 
 If a gateway uses the official protocol with different paths, edit those requests under Model settings → Request URL. The edited path is appended directly to the base URL. Use only placeholders already available in that request, such as `{{ model }}` or `{{ task_id }}`. A query string replaces the original query parameters, so include any required parameters you need to keep.
 
-Trial Run and generation use the edited paths. Sync models and Test Connection (free read-only probe) keep using the provider's base URL. Switching endpoints resets path changes. If a video request's path changes after submission, resuming after a restart can fail. ArcReel does not submit it a second time.
+Trial Run and generation use the edited paths. Sync models and Test Connection (free read-only probe) keep using the provider's base URL. Switching endpoints resets path changes. When you create a sponsor provider, switching a synced model's endpoint before saving applies that endpoint's preset paths instead. If a video request's path changes after submission, resuming after a restart can fail. ArcReel does not submit it a second time.
 
 ### 9.1 Three Endpoint Test Modes {#custom-endpoint-tests}
 

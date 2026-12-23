@@ -223,6 +223,8 @@ class DiscoveredModelItem(BaseModel):
     - ``matched_entry``：对应到的条目摘要。
     - ``endpoint`` 与 ``endpoint_by_media_type``：自定义供应商的默认调用端点，以及改为对应其他媒体类型的条目时
       各媒体类型下的默认端点；内置供应商为 ``null``。
+    - ``path_overrides`` 与 ``path_overrides_by_endpoint``：接口地址对应赞助商预设时，所选端点的路径覆盖与预设给出的
+      全部端点覆盖，添加模型时随模型保存；其余供应商为 ``null`` 与空对象。
     """
 
     model_id: str
@@ -236,6 +238,8 @@ class DiscoveredModelItem(BaseModel):
     is_default: bool = False
     is_enabled: bool = True
     max_output_tokens: int | None = None
+    path_overrides: dict[str, str] | None = None
+    path_overrides_by_endpoint: dict[str, dict[str, str]] = Field(default_factory=dict)
 
 
 class DiscoveryWarning(BaseModel):
@@ -924,7 +928,14 @@ async def sync_provider_models(
                 await builtin_models.add_builtin_model(session, provider_id, mid, media_type=model.media_type)
             else:
                 row = await add_custom_model(
-                    session, db_id, mid, endpoint=model.endpoint, media_type=model.media_type, entry_binding=None, _t=_t
+                    session,
+                    db_id,
+                    mid,
+                    endpoint=model.endpoint,
+                    media_type=model.media_type,
+                    entry_binding=None,
+                    path_overrides=model.path_overrides,
+                    _t=_t,
                 )
                 row.display_name = label or mid
         except builtin_models.BuiltinModelError:

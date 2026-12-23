@@ -33,6 +33,19 @@ function normalizedBase(raw: string, request: EndpointRequest) {
   return { base: raw, autoV1: false };
 }
 
+function versionSuffix(raw: string): string | null {
+  return raw.match(VERSION_SUFFIX)?.[0] ?? null;
+}
+
+function hasVersionPrefixConflict(raw: string, request: EndpointRequest, override: string | undefined): boolean {
+  const suffix = versionSuffix(raw);
+  if (!suffix) return false;
+  if (override !== undefined) return true;
+  if (request.base_url_rule === "ensure_api_v3" || request.base_url_rule === "ensure_ent_v2") return true;
+  const { base } = normalizedBase(raw, request);
+  return base.endsWith(suffix) && /^\/v\d+(?:\.\d+)?[a-zA-Z]*(?:\/|$)/.test(request.default_path);
+}
+
 interface RequestAddressesProps {
   requests: EndpointRequest[];
   baseUrl: string;
@@ -44,7 +57,12 @@ interface RequestAddressesProps {
 export function RequestAddresses({ requests, baseUrl, modelId, overrides, onChange }: RequestAddressesProps) {
   const { t } = useTranslation("dashboard");
   const raw = rawBaseUrl(baseUrl);
+  const trailingVersion = versionSuffix(raw);
+  const [editingRequest, setEditingRequest] = useState<string | null>(null);
   const showPath = (path: string) => (modelId ? path.replace(MODEL_PLACEHOLDER, modelId) : path);
+  const showVersionHint =
+    trailingVersion !== null &&
+    (editingRequest !== null || requests.some((request) => hasVersionPrefixConflict(raw, request, overrides?.[request.name])));
 
   const commit = (request: EndpointRequest, draft: string) => {
     const trimmed = draft.trim();
@@ -68,6 +86,7 @@ export function RequestAddresses({ requests, baseUrl, modelId, overrides, onChan
               rawBase={raw}
               override={override}
               display={showPath(override ?? request.default_path)}
+              onEditingChange={(active) => setEditingRequest((current) => (active ? request.name : current === request.name ? null : current))}
               onCommit={(draft) => commit(request, draft)}
             />
             {override !== undefined && (
@@ -83,6 +102,9 @@ export function RequestAddresses({ requests, baseUrl, modelId, overrides, onChan
           </div>
         );
       })}
+      {showVersionHint && (
+        <p className="text-xs text-warn">{t("cp_request_version_prefix_hint", { prefix: trailingVersion })}</p>
+      )}
     </div>
   );
 }
@@ -92,10 +114,11 @@ interface AddressBarProps {
   rawBase: string;
   override: string | undefined;
   display: string;
+  onEditingChange: (editing: boolean) => void;
   onCommit: (draft: string) => void;
 }
 
-function AddressBar({ request, rawBase, override, display, onCommit }: AddressBarProps) {
+function AddressBar({ request, rawBase, override, display, onEditingChange, onCommit }: AddressBarProps) {
   const { t } = useTranslation("dashboard");
   const [draft, setDraft] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -112,6 +135,7 @@ function AddressBar({ request, rawBase, override, display, onCommit }: AddressBa
   const finish = (save: boolean) => {
     if (draft === null) return;
     setDraft(null);
+    onEditingChange(false);
     if (save) onCommit(draft);
   };
 
@@ -174,7 +198,10 @@ function AddressBar({ request, rawBase, override, display, onCommit }: AddressBa
         type="button"
         aria-label={`${label} ${display}`}
         className="min-w-0 flex-1 truncate rounded-sm text-left text-foreground hover:bg-accent focus-ring"
-        onClick={() => setDraft(override ?? request.default_path)}
+        onClick={() => {
+          setDraft(override ?? request.default_path);
+          onEditingChange(true);
+        }}
       >
         {display}
       </button>

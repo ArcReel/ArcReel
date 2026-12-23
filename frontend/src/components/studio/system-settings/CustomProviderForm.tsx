@@ -18,7 +18,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -30,11 +30,13 @@ import type {
   CustomProviderInfo,
   EndpointKey,
   ProviderMultiplierInfo,
+  SponsorPreset,
 } from "@/types";
 import { errMsg, reportNonAbortError, voidCall } from "@/utils/async";
 import { DurationParseError } from "@/utils/duration_format";
 import { formatNameList } from "@/utils/list-format";
 import { parseMultiplier } from "@/utils/providers/multiplier";
+import { matchSponsorPreset } from "@/utils/providers/sponsors";
 import { ConnectivityDiagnosticCard } from "./ConnectivityDiagnosticCard";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { ModelTable } from "./CustomProviderModelTable";
@@ -77,11 +79,39 @@ const DISCOVERY_FORMAT_OPTIONS: { value: DiscoveryFormat; labelKey: string }[] =
   { value: "comfyui", labelKey: "discovery_format_comfyui" },
 ];
 
+function SponsorBanner({ sponsor }: { sponsor: SponsorPreset }) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <section
+      aria-label={t("provider_sponsors")}
+      className="surface-raised flex flex-wrap items-center gap-3 p-4 ring-1 ring-primary/30"
+    >
+      <ProviderIcon providerId={sponsor.icon_key} className="size-7 shrink-0" />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <p className="text-sm font-medium wrap-anywhere">{sponsor.tagline}</p>
+        {sponsor.benefit && <p className="text-sm text-subtle-foreground wrap-anywhere">{sponsor.benefit}</p>}
+      </div>
+      <a
+        href={sponsor.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={buttonVariants({ variant: "outline", size: "sm" })}
+      >
+        {t("provider_get_key")} ↗
+      </a>
+    </section>
+  );
+}
+
 interface CustomProviderFormProps {
   existing?: CustomProviderInfo | null;
   providerMultiplier?: ProviderMultiplierInfo;
   initialBaseUrl?: string;
   initialEndpoint?: EndpointKey;
+  /** 新建时预填的赞助商预设。 */
+  sponsor?: SponsorPreset;
+  /** 在架的赞助商预设；接口地址的主机名对应其一时显示赞助商介绍与获取 API Key 的链接。 */
+  sponsors?: SponsorPreset[];
   comfyui?: boolean;
   focusModelId?: string;
   autoVerify?: boolean;
@@ -95,6 +125,8 @@ export function CustomProviderForm({
   providerMultiplier,
   initialBaseUrl,
   initialEndpoint,
+  sponsor,
+  sponsors,
   comfyui = false,
   focusModelId,
   autoVerify = false,
@@ -113,7 +145,10 @@ export function CustomProviderForm({
     void fetchEndpointCatalog();
   }, [fetchEndpointCatalog]);
 
-  const [newForm] = useState(() => newProviderForm(initialBaseUrl, initialEndpoint));
+  const [newForm] = useState(() => {
+    const form = newProviderForm(initialBaseUrl ?? sponsor?.base_url, initialEndpoint);
+    return sponsor ? { ...form, displayName: sponsor.display_name, pickedFormat: sponsor.discovery_format } : form;
+  });
   const [savedMultiplier, setSavedMultiplier] = useState(providerMultiplier ?? DEFAULT_PROVIDER_MULTIPLIER);
   const source = useMemo(
     () => (existing ? formFromProvider(existing, savedMultiplier) : newForm),
@@ -260,6 +295,7 @@ export function CustomProviderForm({
   const discoveryFormat = formatOf(value);
   const isComfyui = isComfyuiProtocol(discoveryFormat);
   const models = useMemo(() => deriveModels(value), [deriveModels, value]);
+  const matchedSponsor = isComfyui ? undefined : matchSponsorPreset(value.baseUrl, sponsors ?? (sponsor ? [sponsor] : []));
 
   const setField = useCallback(
     <K extends keyof CustomProviderFormValue>(key: K, next: CustomProviderFormValue[K]) =>
@@ -426,6 +462,8 @@ export function CustomProviderForm({
       endpoint: model.endpoint,
       is_default: model.is_default,
       matched_entry: model.matched_entry,
+      path_overrides: model.path_overrides ?? null,
+      path_overrides_by_endpoint: model.path_overrides_by_endpoint ?? null,
     }));
     if (rows.length || updated > 0) {
       updateModels(() => (rows.length
@@ -539,6 +577,8 @@ export function CustomProviderForm({
     <div className="mx-auto flex w-full max-w-4xl flex-wrap items-start gap-3">
       {comfyui || existing?.discovery_format === "comfyui" ? (
         <ProviderIcon providerId="comfyui" className="size-8 shrink-0" />
+      ) : matchedSponsor ? (
+        <ProviderIcon providerId={matchedSponsor.icon_key} className="size-8 shrink-0" />
       ) : (
         <span
           aria-hidden
@@ -590,6 +630,7 @@ export function CustomProviderForm({
   return (
     <DetailPane header={header} footer={<SaveBar unit={{ ...unit, save: saveHere }} />}>
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 pt-3 pb-6 sm:px-6 xl:px-8">
+        {matchedSponsor && <SponsorBanner sponsor={matchedSponsor} />}
         <section aria-labelledby={connectionHeadingId} className="surface-raised flex flex-col gap-4 p-4 ring-1 ring-border/60">
           <h3 id={connectionHeadingId} className="text-base font-medium">
             {t("cp_connection_heading")}
@@ -637,6 +678,8 @@ export function CustomProviderForm({
                   {t("preview_url")}
                   <span className="font-mono break-all">{urlPreview}</span>
                 </FieldHint>
+              ) : discoveryFormat === "openai" ? (
+                <FieldHint>{t("cp_base_url_root_hint")}</FieldHint>
               ) : undefined
             }
           >

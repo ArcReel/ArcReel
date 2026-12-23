@@ -439,7 +439,6 @@ BUILTIN_CONNECTIVITY_PROBES: dict[str, BuiltinProbeSpec] = {
     "moonshot": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("moonshot")),
     "kimi-code": BuiltinProbeSpec("list_models", _make_builtin_anthropic_probe("kimi-code")),
     "kling": BuiltinProbeSpec("account_costs", _probe_kling),
-    "modelgo": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("modelgo")),
     "agnes": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("agnes")),
 }
 

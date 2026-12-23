@@ -1,8 +1,9 @@
 import { providerSettingsPath, settingsSectionPath } from "@/app-routes";
-import type { CustomProviderInfo, ProviderInfo } from "@/types";
+import type { CustomProviderInfo, ProviderInfo, SponsorPreset } from "@/types";
 import { createProviderLabel } from "@/utils/providers/provider-models";
+import { matchSponsorPreset } from "@/utils/providers/sponsors";
 
-interface Plan {
+export interface Plan {
   id: string;
   label: string;
   href: string;
@@ -11,7 +12,7 @@ interface Plan {
   models: number;
   displayName?: string;
   description?: string;
-  sponsor?: ProviderInfo["sponsor"];
+  sponsor?: SponsorPreset;
 }
 
 export interface Vendor {
@@ -23,11 +24,13 @@ export interface Vendor {
 }
 
 // 厂商只用于导航。方案、模型与凭证始终按服务端的供应商 ID 读写。
+// 接口地址对应赞助商预设的自定义供应商带上该预设，卡片按赞助商展示。
 export function providerGroups(
   providers: ProviderInfo[],
   custom: CustomProviderInfo[],
   newPlanLabel: string,
   endpointMedia: Record<string, string>,
+  sponsors: readonly SponsorPreset[] = [],
 ) {
   const builtin = new Map<string, Vendor>();
   for (const provider of providers) {
@@ -50,7 +53,6 @@ export function providerGroups(
       models: Object.keys(provider.models).length,
       displayName: provider.display_name,
       description: provider.description,
-      sponsor: provider.sponsor,
       configured: provider.status === "ready",
     });
   }
@@ -60,16 +62,19 @@ export function providerGroups(
   const label = createProviderLabel([...providers, ...custom].map((provider) => provider.display_name));
   for (const provider of custom) {
     const id = `custom-${provider.id}`;
-    const plan = {
+    const comfyui = provider.discovery_format === "comfyui";
+    const sponsor = comfyui ? undefined : matchSponsorPreset(provider.base_url, sponsors);
+    const plan: Plan = {
       id,
       label: label(id, provider.display_name),
       href: providerSettingsPath({ custom: provider.id }),
       configured: true,
       media: provider.models.map((model) => endpointMedia[model.endpoint]),
       models: provider.models.length,
+      sponsor,
     };
-    if (provider.discovery_format === "comfyui") comfy.plans.push(plan);
-    else connections.push({ id, label: plan.label, initial: Array.from(provider.display_name)[0], plans: [plan] });
+    if (comfyui) comfy.plans.push(plan);
+    else connections.push({ id, label: plan.label, icon: sponsor?.icon_key, initial: Array.from(provider.display_name)[0], plans: [plan] });
   }
   comfy.plans.push({
     id: "comfyui-new",
@@ -80,4 +85,14 @@ export function providerGroups(
     models: 0,
   });
   return [...builtin.values(), ...connections];
+}
+
+// 还没有对应自定义供应商的赞助商预设，按展示顺序；点击后以预设新建自定义供应商。
+export function sponsorsToOffer(custom: CustomProviderInfo[], sponsors: readonly SponsorPreset[]): SponsorPreset[] {
+  const taken = new Set(
+    custom
+      .filter((provider) => provider.discovery_format !== "comfyui")
+      .map((provider) => matchSponsorPreset(provider.base_url, sponsors)?.id),
+  );
+  return sponsors.filter((sponsor) => !taken.has(sponsor.id)).sort((a, b) => a.order - b.order);
 }

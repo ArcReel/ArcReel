@@ -4,13 +4,14 @@ import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { DetailPane } from "@/components/studio/shared/DetailPane";
 import { Button } from "@/components/ui/button";
-import type { CustomProviderInfo, ProviderMultiplierInfo } from "@/types";
+import type { CustomProviderInfo, ProviderMultiplierInfo, SponsorPreset } from "@/types";
 import { errMsg, voidCall } from "@/utils/async";
 import { CustomProviderForm } from "./CustomProviderForm";
 
 interface CustomProviderDetailProps {
   providerId: number;
   initialModelId?: string;
+  sponsors?: SponsorPreset[];
   autoVerify?: boolean;
   onAutoVerifyConsumed?: () => void;
   onDeleted: () => void;
@@ -20,6 +21,7 @@ interface CustomProviderDetailProps {
 export function CustomProviderDetail({
   providerId,
   initialModelId,
+  sponsors,
   autoVerify = false,
   onAutoVerifyConsumed,
   onDeleted,
@@ -94,6 +96,7 @@ export function CustomProviderDetail({
       existing={provider}
       providerMultiplier={multiplier}
       focusModelId={initialModelId}
+      sponsors={sponsors}
       autoVerify={autoVerify}
       onAutoVerifyConsumed={onAutoVerifyConsumed}
       onSaved={handleSaved}

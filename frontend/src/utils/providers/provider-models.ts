@@ -5,6 +5,7 @@ import type {
   EndpointConstraints,
   MediaType,
   ProviderInfo,
+  SponsorPreset,
   VideoAudioControl,
   VideoRoute,
   VoiceConsistencyTier,
@@ -23,9 +24,18 @@ export function createProviderLabel(names: string[]) {
   };
 }
 
-export async function getProviderModels(options: { signal?: AbortSignal } = {}): Promise<ProviderInfo[]> {
+export interface ProviderList {
+  providers: ProviderInfo[];
+  sponsors: SponsorPreset[];
+}
+
+export async function getProviderList(options: { signal?: AbortSignal } = {}): Promise<ProviderList> {
   const res = await API.getProviders(options);
-  return res.providers;
+  return { providers: res.providers, sponsors: res.sponsors ?? [] };
+}
+
+export async function getProviderModels(options: { signal?: AbortSignal } = {}): Promise<ProviderInfo[]> {
+  return (await getProviderList(options)).providers;
 }
 
 export async function getCustomProviderModels(options: { signal?: AbortSignal } = {}): Promise<CustomProviderInfo[]> {

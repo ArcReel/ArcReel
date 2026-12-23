@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readCustomProviders, readProviders } from "@/utils/providers/catalog-requests";
+import { readCustomProviders, readProviderList } from "@/utils/providers/catalog-requests";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import type { CustomProviderInfo, ProviderInfo } from "@/types";
+import type { CustomProviderInfo, ProviderInfo, SponsorPreset } from "@/types";
 import { errMsg, voidCall } from "@/utils/async";
 
 export type CatalogRefreshResult =
@@ -12,7 +12,9 @@ export type CatalogRefreshResult =
 export interface ProviderCatalog {
   providers: ProviderInfo[];
   customProviders: CustomProviderInfo[];
+  sponsors: SponsorPreset[];
   loading: boolean;
+  settled: boolean;
   error: string | null;
   reload: () => void;
   refresh: () => Promise<CatalogRefreshResult>;
@@ -21,7 +23,9 @@ export interface ProviderCatalog {
 export function useProviderCatalog(language: string): ProviderCatalog {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [customProviders, setCustomProviders] = useState<CustomProviderInfo[]>([]);
+  const [sponsors, setSponsors] = useState<SponsorPreset[]>([]);
   const [loadingToken, setLoadingToken] = useState<number | null>(0);
+  const [settled, setSettled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -41,13 +45,14 @@ export function useProviderCatalog(language: string): ProviderCatalog {
       setLoadingToken((current) => (current !== null ? token : null));
     }
     try {
-      const [presetRes, customRes] = await Promise.all([
-        readProviders(language, fresh),
+      const [{ providers: presetRes, sponsors: sponsorRes }, customRes] = await Promise.all([
+        readProviderList(language, fresh),
         readCustomProviders(language, fresh),
       ]);
       if (controller.signal.aborted) return { status: "aborted" };
       setProviders(presetRes);
       setCustomProviders(customRes);
+      setSponsors(sponsorRes);
       hasLoadedRef.current = true;
       setError(null);
       void useConfigStatusStore.getState().refresh({ providers: presetRes, customProviders: customRes });
@@ -58,6 +63,7 @@ export function useProviderCatalog(language: string): ProviderCatalog {
       return { status: "failed" };
     } finally {
       if (tokenRef.current === token) {
+        if (!controller.signal.aborted) setSettled(true);
         setLoadingToken((current) => (current === token || current === 0 ? null : current));
       }
     }
@@ -74,5 +80,5 @@ export function useProviderCatalog(language: string): ProviderCatalog {
     return () => abortRef.current?.abort();
   }, [reloadKey, language, load]);
 
-  return { providers, customProviders, loading: loadingToken !== null, error, reload, refresh };
+  return { providers, customProviders, sponsors, loading: loadingToken !== null, settled, error, reload, refresh };
 }

@@ -76,7 +76,7 @@ def test_newer_sync_replaces_provider_listings_but_retains_entries():
 async def test_official_sync_and_startup_reject_dataset_missing_registered_provider(db_factory):
     raw_catalog = json.loads(arcreel_catalog_data.read_catalog_bytes())
     raw_catalog["dataset_version"] = "2099-01-01T00:00:00Z"
-    raw_catalog["builtin_providers"].pop("modelgo")
+    raw_catalog["builtin_providers"].pop("agnes")
     incomplete = json.dumps(raw_catalog, ensure_ascii=False).encode()
     manifest = json.dumps(make_manifest(incomplete)).encode()
 
@@ -87,8 +87,8 @@ async def test_official_sync_and_startup_reject_dataset_missing_registered_provi
             async with httpx2.AsyncClient() as client:
                 await official_sync.sync_once(db_factory, http_client=lambda: client)
             assert catalog.synced_data() is None
-            assert "modelgo" in catalog.official_data().builtin_providers
-            assert "modelgo" in (official_sync.sync_status().last_error or "")
+            assert "agnes" in catalog.official_data().builtin_providers
+            assert "agnes" in (official_sync.sync_status().last_error or "")
 
     async with db_factory() as session:
         await session.merge(CatalogOfficialSync(id=1, dataset_version="2099-01-01T00:00:00Z", catalog=incomplete))
@@ -97,7 +97,7 @@ async def test_official_sync_and_startup_reject_dataset_missing_registered_provi
         async with db_factory() as session:
             await official_sync.load_synced_data(session)
         assert catalog.synced_data() is None
-        assert "modelgo" in catalog.official_data().builtin_providers
+        assert "agnes" in catalog.official_data().builtin_providers
 
 
 def test_snapshot_lists_exactly_the_registry_providers():

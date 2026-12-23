@@ -93,7 +93,6 @@ function ProviderDetailHeader({ providerId, detail }: { providerId: string; deta
   const { t } = useTranslation("dashboard");
   const mediaTypes = [...(detail.media_types ?? [])].sort((a, b) => mediaTypeRank(a) - mediaTypeRank(b));
   const policyNotice = PROVIDER_POLICY_NOTICES[providerId];
-  const description = detail.sponsor?.tagline || detail.description;
   return (
     <div className="flex items-start gap-3">
       <div className="surface-well grid size-12 shrink-0 place-items-center rounded-xl">
@@ -114,10 +113,9 @@ function ProviderDetailHeader({ providerId, detail }: { providerId: string; deta
             ))}
           </span>
         </div>
-        {description && (
-          <p className="truncate text-sm text-muted-foreground" title={description}>{description}</p>
+        {detail.description && (
+          <p className="truncate text-sm text-muted-foreground" title={detail.description}>{detail.description}</p>
         )}
-        {detail.sponsor?.benefit && <p className="text-sm text-subtle-foreground">{detail.sponsor.benefit}</p>}
         {policyNotice && <ProviderPolicyNotice notice={policyNotice} className="text-xs text-muted-foreground" />}
       </div>
     </div>
@@ -309,7 +307,6 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
         <ProviderDetailHeader providerId={providerId} detail={detail} />
         <CredentialList
           takeInitial={takeCredentials}
-          getKeyUrl={detail.sponsor?.url}
           providerId={providerId}
           supportsBaseUrl={detail.supports_base_url}
           defaultBaseUrl={detail.default_base_url}

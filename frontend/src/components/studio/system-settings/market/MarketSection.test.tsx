@@ -169,7 +169,7 @@ describe("MarketSection", () => {
     });
     const location = renderMarket();
     const jump = await screen.findByRole("button", { name: "设置 GitHub 代理" });
-    expect(screen.getByText(/官方市场源托管在 GitHub/)).toBeVisible();
+    expect(screen.getByText(/无法连接官方市场源/)).toBeVisible();
     expect(screen.getByText(/ArcReel Market.*ConnectError/)).toBeVisible();
     expect(screen.getByText(/团队市场.*HTTP 404/)).toBeVisible();
     await userEvent.click(jump);
