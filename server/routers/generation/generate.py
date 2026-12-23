@@ -286,7 +286,7 @@ async def generate_video(
         if item.get("end_frame_image"):
             raise UnprocessableError(facts.code, **facts.parameters())
     else:
-        duration = item.get("duration_seconds")
+        duration = req.duration_seconds if req.duration_seconds is not None else item.get("duration_seconds")
         if duration is None:
             duration = project.get("default_duration")
         if (failure := storyboard_duration_failure(facts, duration)) is not None:
@@ -302,6 +302,8 @@ async def generate_video(
         "seed": req.seed,
         "duration_seconds": req.duration_seconds,
     }
+    if req.duration_seconds is not None:
+        extra_payload["generation_options"] = {"media_type": "video", "duration_seconds": req.duration_seconds}
     spec = TaskSpec.from_request(
         task_type="video",
         media_type="video",
