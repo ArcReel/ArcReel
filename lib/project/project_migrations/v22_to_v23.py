@@ -40,13 +40,19 @@ class Upgrade:
 def prepare_formal_scripts(upgrade: Upgrade) -> Apply | None:
     """Read all formal scripts before any domain starts writing."""
     from lib.project.project_migrations.v22_prompts import convert_item
-    from lib.project.project_migrations.v22_storyboards import current_storyboards, reanchor_storyboards
+    from lib.project.project_migrations.v22_storyboards import (
+        StoryboardFiles,
+        current_storyboards,
+        reanchor_storyboards,
+    )
     from lib.script.formal_script import ForeignFormalScriptError, formal_script_filename
     from lib.script.script_skeleton import resolve_kind_items
 
     version = upgrade.original["schema_version"]
     changes = {}
     current = {}
+    files = StoryboardFiles(upgrade.root)
+    legacy_basis = version == 22 or upgrade.original.get("storyboard_basis_version") is None
     scripts = upgrade.root / "scripts"
     if scripts.is_symlink():
         raise ValueError("unexpected scripts symlink")
@@ -80,12 +86,16 @@ def prepare_formal_scripts(upgrade: Upgrade) -> Apply | None:
         items, _, kind = resolve_kind_items(script)
         if kind == "video_units" or not isinstance(items, list):
             continue
-        current.update(current_storyboards(upgrade.root, upgrade.original, number, script))
+        if legacy_basis:
+            current.update(current_storyboards(upgrade.root, upgrade.original, number, script))
         changed = keep = False
+        if upgrade.original.get("generation_mode") == "storyboard" and script.get("episode") == number:
+            changed = files.prepare(number, script)
         for item in items:
             if isinstance(item, dict):
                 before = dict(item)
-                item.pop("segment_break", None)
+                if legacy_basis:
+                    item.pop("segment_break", None)
                 if version == 22:
                     keep |= convert_item(item, kind)
                 changed |= item != before
@@ -93,6 +103,7 @@ def prepare_formal_scripts(upgrade: Upgrade) -> Apply | None:
             changes[path] = (script, number, keep)
 
     def apply() -> None:
+        files.apply(version, current)
         for path, (script, number, keep) in changes.items():
             ensure_versioned_backup(path, version)
             if keep:
@@ -108,7 +119,7 @@ def prepare_formal_scripts(upgrade: Upgrade) -> Apply | None:
             atomic_write_json(path, script)
         reanchor_storyboards(upgrade.root, current, version)
 
-    return apply if changes or current else None
+    return apply if changes or current or files.commits or files.copies else None
 
 
 def prepare_ads(upgrade: Upgrade) -> Apply | None:
