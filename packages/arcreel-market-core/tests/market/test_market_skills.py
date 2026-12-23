@@ -1,6 +1,8 @@
 import hashlib
 import json
 from pathlib import Path
+from statistics import median
+from time import thread_time
 
 import pytest
 from definition_factories import custom_endpoint_definition
@@ -14,6 +16,7 @@ from arcreel_market_core.market import (
     parse_index,
     write_index,
 )
+from arcreel_market_core.market.skill import contains_secret
 
 
 @pytest.fixture
@@ -121,6 +124,22 @@ def test_unsafe_or_duplicate_manifest(market, rel):
         ("scripts/check.py", b'api_key = _validated_token("my-real-secret-1234", "source")', "skill_secret"),
         ("scripts/check.py", b'token = decode(f"my-real-secret-1234{x}")', "skill_secret"),
         ("scripts/check.py", b'token = f"my-real-secret-1234{x}"', "skill_secret"),
+        ("scripts/check.py", b"password = f\"{''}mysecret1234\"", "skill_secret"),
+        ("scripts/check.py", b"password = f\"{'my-real-secret-1234'}\"", "skill_secret"),
+        ("scripts/check.py", b"token = f\"{os.getenv('TOKEN', 'my-real-secret-1234')}\"", "skill_secret"),
+        ("scripts/check.py", b'token = f"{x}my-real-secret-1234"', "skill_secret"),
+        ("scripts/check.py", b'token = f"{get_token()}" + "my-real-secret-1234"', "skill_secret"),
+        ("scripts/check.py", b'token = f"{get_token()}", "my-real-secret-1234"', "skill_secret"),
+        ("scripts/check.py", b'token = f"{a}" if a else "my-real-secret-1234"', "skill_secret"),
+        ("scripts/check.py", b'{"Authorization": f"Key {key}", "password": "my-real-secret-1234"}', "skill_secret"),
+        ("notes.md", b'{{"credential": {{"value": "my-real-secret-1234", "scope": {{"a": 1}}}}}}', "skill_secret"),
+        ("notes.md", b'<C credential={{ value: "my-real-secret-1234", meta: {a: 1}}} />', "skill_secret"),
+        ("notes.md", b'password=<"my-real-secret-1234" <x>', "skill_secret"),
+        ("notes.md", b'password = f"my demo passphrase {x}"', "skill_secret"),
+        ("notes.md", b'token = f"{{my-real-secret-1234}}"', "skill_secret"),
+        ("notes.md", b"token = f\"{x:{'my-real-secret-1234'}}\"", "skill_secret"),
+        ("notes.md", b'token = f"{x}:{y"', "skill_secret"),
+        ("notes.md", b"token={{ token={{ password=my-real-secret-1234", "skill_secret"),
         ("scripts/check.py", b'token = b"my-real-secret-1234"', "skill_secret"),
         ("scripts/check.py", b'token = f("my-real-secret-1234")', "skill_secret"),
         ("scripts/check.py", b'{"Authorization": build(f"Bearer my-real-secret-1234{x}")}', "skill_secret"),
@@ -202,6 +221,17 @@ def test_unlisted_and_missing_files_or_symlinks(market):
         'token = os.getenv("TOKEN") or ""\napi_key = process.env.API_KEY ?? ""',
         'options = {"token": os.getenv("TOKEN")}',
         'headers = {"Authorization": f"Bearer {token}"}\napi_key = f"{settings.api_key}"',
+        '{"Authorization": f"Key {key}"}',
+        '{"Authorization": f"Bearer {get_token()}"}',
+        """{"Authorization": f"Bearer {os.environ['API_KEY']}"}""",
+        'password = f"{user}:{pw}"',
+        "token = Fr'Token {api_token}'",
+        "token = f\"{os.getenv('TOKEN', '')}:{config.get('k:v', None)}\"",
+        'token = f"{{{client.get_key(arg)!s:>10}}}"',
+        '{"Authorization": f"Key {key}", "Accept": "application/json"}',
+        '{"Authorization": f"Bearer {token}" if token else ""}',
+        "api_key = f'{settings.api_key}' if settings.api_key else None",
+        'Use `api_key = f"{settings.api_key}"` in your script.\n| `token = f"{token}"` | desc |\napi_key: {{{api_key}}}',
         ("token=a.b #" * 16000),
         "token = os.getenv('TOKEN')" + (" " * 50000) + "!",
         """auth_token="$TOKEN"\npasswd='${PASS}'\npassword="${PASSWORD:-}"\nsecret=${SECRET-}""",
@@ -212,16 +242,24 @@ def test_unlisted_and_missing_files_or_symlinks(market):
 )
 def test_skill_can_document_prose_and_runtime_credentials(market, text):
     if text.endswith("!"):
-        from arcreel_market_core.market.skill import contains_secret
-
         assert contains_secret(text.encode(), path="SKILL.md") is True
         return
     (market / "skills/dialogue/scripts/check.py").write_text(text)
-    if not any(
-        marker in text
-        for marker in ("get_access_token", "client.", "settings.", "config", "_validated_token", "token=a.b")
+    if (
+        'f"' in text
+        or "f'" in text
+        or not any(
+            marker in text
+            for marker in ("get_access_token", "client.", "settings.", "config", "_validated_token", "token=a.b")
+        )
     ):
         (market / "skills/dialogue/notes.md").write_text(text)
+        if "`" not in text:
+            doc = market / "skills/dialogue/SKILL.md"
+            doc.write_text(doc.read_text() + "\n```python\n" + text + "\n```\n")
+        else:
+            doc = market / "skills/dialogue/SKILL.md"
+            doc.write_text(doc.read_text() + "\n" + text + "\n")
     write_index(market, build_index(market))
     assert check_source(market) == []
 
@@ -238,18 +276,43 @@ def test_skill_without_metadata_mapping_uses_top_level_title(market, metadata):
 
 
 def test_secret_scan_scales_linearly_on_dense_single_line_comments():
-    import time
-
-    from arcreel_market_core.market.skill import contains_secret
-
-    start = time.perf_counter()
+    start = thread_time()
     assert contains_secret(b"token=a.b #" * 16000, path="scripts/check.py") is False
     assert contains_secret(b"token=a.b//" * 16000, path="scripts/check.py") is False
     assert contains_secret(b"token=env.X #" * 16000, path="SKILL.md") is False
-    assert contains_secret(b"token=env.X#" * 16000, path="SKILL.md") is False
     assert contains_secret(b"token=a.b #" * 16000 + b"\rx", path="scripts/check.py") is False
-    assert contains_secret(b"token={{" * 16000 + b"}}", path="SKILL.md") is False
-    assert time.perf_counter() - start < 0.5
+    assert thread_time() - start < 0.5
+
+
+@pytest.mark.parametrize(
+    ("prefix", "unit", "count", "suffix", "expected"),
+    [
+        (b"", b"token=< ", 16384, b"", False),
+        (b"", b"token={{ ", 14563, b"", False),
+        (b"", b"token={{", 16000, b"}}", False),
+        (b"", b"token=env.X#", 16000, b"", False),
+        (b"", b"token=env.X#", 131072 // 12, b"", False),
+        (b'token = f"', b"{a}", 16000, b'"', False),
+        (b'token = f"', b"{a}", 131072 // 3, b'"', False),
+        (b'token = f"', b"{a}{b}", 10000, b'"', False),
+        (b'token = f"', b"{", 10000, b'"', True),
+    ],
+)
+def test_secret_scan_linear_budget(prefix, unit, count, suffix, expected):
+    def elapsed(n):
+        content = prefix + unit * n + suffix
+        start = thread_time()
+        result = contains_secret(content, path="SKILL.md")
+        duration = thread_time() - start
+        assert result is expected
+        return duration
+
+    # Catch quadratic scans on a small sample before running the full input.
+    for n in (1024, count):
+        pairs = [(elapsed(n // 2), elapsed(n)) for _ in range(3)]
+        small, large = map(median, zip(*pairs, strict=True))
+        assert large < 0.15
+        assert large < 3 * small
 
 
 def test_skill_card_uses_display_title_and_hides_non_invocable_commands(market):

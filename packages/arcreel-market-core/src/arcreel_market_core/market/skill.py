@@ -38,8 +38,8 @@ _KEY_ASSIGN = re.compile(
     re.IGNORECASE,
 )
 _VALUE = re.compile(
-    rb"""(?:[fbur]{1,2})?"([^"\\\r\n]*(?:\\.[^"\\\r\n]*)*)"|(?:[fbur]{1,2})?'([^'\\\r\n]*(?:\\.[^'\\\r\n]*)*)'"""
-    rb"""|((?:(?:basic|bearer)[ \t]+)?(?:<[^>\r\n]*>|\{\{[^\r\n}]*\}\}|\$\{\w+(?::?-)?\}|[^\s"',;)}\]]+))""",
+    rb"""([fbur]{1,2})?"([^"\\\r\n]*+(?:\\.[^"\\\r\n]*+)*+)"|([fbur]{1,2})?'([^'\\\r\n]*+(?:\\.[^'\\\r\n]*+)*+)'"""
+    rb"""|((?:(?:basic|bearer)[ \t]+)?(?:<[^>\r\n]{0,256}>|\{\{[^}\r\n]{0,256}\}\}|\$\{\w+(?::?-)?\}|[^\s"',;)}\]]+))""",
     re.IGNORECASE,
 )
 _PLACEHOLDER = re.compile(
@@ -54,13 +54,14 @@ _AUTH_VALUE = re.compile(
 )
 
 _SCRIPT_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rb", ".php", ".go", ".rs")
-_IDENTIFIER = r"[a-zA-Z_]\w*"
+_IDENTIFIER = r"[a-zA-Z_]\w*+"
 _CHAIN = rf"{_IDENTIFIER}(?:\.{_IDENTIFIER})*"
 _EMPTY_LITERAL = r"""(?:""|''|None|null|undefined)"""
 _KEY = rf"""[ \t]*+(?:"[^"\\\r\n]++"|'[^'\\\r\n]++'|{_IDENTIFIER})[ \t]*+"""
 _EMPTY = rf"(?:,[ \t]*+{_EMPTY_LITERAL}[ \t]*+)?+"
-_SAFE_ARG = rf"""(?:{_CHAIN}|""|'')"""
-_SAFE_CALL = rf"(?>{_CHAIN}\([ \t]*+(?:{_SAFE_ARG}[ \t]*+(?:,[ \t]*+{_SAFE_ARG}[ \t]*+)*+)?+\))"
+_SAFE_ARG = rf"""(?:(?>{_CHAIN})|""|'')"""
+_SAFE_ARGS = rf"\([ \t]*+(?:{_SAFE_ARG}[ \t]*+(?:,[ \t]*+{_SAFE_ARG}[ \t]*+)*+)?+\)"
+_SAFE_CALL = rf"(?>{_CHAIN}{_SAFE_ARGS})"
 _FALLBACK = rf"(?:[ \t]++(?:or|\|\||\?\?)[ \t]++{_EMPTY_LITERAL})?+"
 _LINE_END = rf"{_FALLBACK}[ \t]*+(?:[}}\])]++[ \t]*+)?+(?:,[ \t]*+|;[ \t]*+)?+(?:(?:\#|//)|\r?$)"
 _ENV_REFERENCE = re.compile(
@@ -78,6 +79,45 @@ _RUNTIME_REFERENCE = re.compile(
     ){_LINE_END}""".encode(),
     re.MULTILINE | re.VERBOSE,
 )
+_FSTRING_SCHEME = re.compile(rb"(?:basic|bearer|key|token|api[_-]?key)[ \t]++(?=\{(?!\{))", re.IGNORECASE)
+# Match one complete field at the cursor. A quoted lookup key can itself contain ':' or '}'.
+_FSTRING_FIELD = re.compile(
+    rf"""
+    \{{[ \t]*+
+    (?>
+        os\.getenv\({_KEY}{_EMPTY}\)
+        |(?>{_CHAIN})(?:\[{_KEY}\]|(?<=\.get)\({_KEY}{_EMPTY}\)|{_SAFE_ARGS})?+
+    )
+    [ \t]*+(?:![rsa])?+(?::[<>=^]?+\d*+(?:\.\d++)?+[a-zA-Z%]?+)?+\}}
+    """.encode(),
+    re.VERBOSE,
+)
+_FSTRING_TERNARY = rf"(?:[ \t]++if\b[^\r\n#`'\"\\]*?\belse[ \t]++{_EMPTY_LITERAL})"
+_FSTRING_NEXT_KEY = r""",[ \t]*+(?:"[\w-]++"|'[\w-]++')[ \t]*+:"""
+_FSTRING_END = re.compile(
+    rf"(?:{_FSTRING_TERNARY})?+(?:`|[ \t]*+(?:{_FSTRING_NEXT_KEY}|(?>(?:[}}\])]++[ \t]*+)+)?+(?:,[ \t]*+|;[ \t]*+)?+(?:(?:\#|//)|\r?$)))".encode(),
+    re.MULTILINE,
+)
+
+
+def _is_safe_fstring(value: bytes) -> bool:
+    scheme = _FSTRING_SCHEME.match(value)
+    pos = literal_start = scheme.end() if scheme else 0
+    has_field = False
+    while pos < len(value):
+        if value.startswith((b"{{", b"}}"), pos):
+            pos += 2
+        elif value[pos] in b" \t:/-_.,;@":
+            pos += 1
+        else:
+            if len(value[literal_start:pos].strip()) >= 4:
+                return False
+            field = _FSTRING_FIELD.match(value, pos)
+            if field is None:
+                return False
+            has_field = True
+            pos = literal_start = field.end()
+    return has_field and len(value[literal_start:].strip()) < 4
 
 
 def contains_secret(content: bytes, *, path: str = "") -> bool:
@@ -89,6 +129,11 @@ def contains_secret(content: bytes, *, path: str = "") -> bool:
         if key_match.start() < skip_until:
             continue
         start = key_match.end()
+        # In token={{token={{... the bare-value fallback would swallow the next assignment.
+        if content.startswith(b"{{", start):
+            inner = _KEY_ASSIGN.match(content, start + 2)
+            if inner and content.startswith(b"{{", inner.end()):
+                continue
         if (ref := _ENV_REFERENCE.match(content, start)) or (
             script and (ref := _RUNTIME_REFERENCE.match(content, start))
         ):
@@ -97,12 +142,18 @@ def contains_secret(content: bytes, *, path: str = "") -> bool:
         val_match = _VALUE.match(content, start)
         if val_match is None:
             continue
-        value = next(group for group in val_match.groups() if group is not None).strip()
+        double_prefix, double, single_prefix, single, bare = val_match.groups(b"")
+        value = double or single or bare
+        skip_until = val_match.end()
+        if b"f" in (double_prefix or single_prefix).lower() and (b"{" in value or b"}" in value):
+            if not _is_safe_fstring(value) or not _FSTRING_END.match(content, skip_until):
+                return True
+            continue
+        value = value.strip()
         if (len(value) >= 4 or (len(value) >= 2 and (b"(" in value or b"[" in value))) and not _PLACEHOLDER.fullmatch(
             value
         ):
             return True
-        skip_until = val_match.end()
     for match in _AUTH_VALUE.finditer(content):
         scheme, token = match.group(2, 3)
         if _PLACEHOLDER.fullmatch(token):
