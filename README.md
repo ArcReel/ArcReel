@@ -11,9 +11,9 @@
 </h1>
 
 <p align="center">
-  <strong>开源、自托管的 AI 视频生产工作台</strong>
+  <strong>Agent 驱动的开源 AI 视频创作工作台</strong>
   <br>
-  将小说、成品剧本或商品素材转化为角色一致、过程可控、成本可追踪且可继续编辑的短视频。
+  将小说、剧本、商品素材或一句灵感转化为角色一致、过程可控、成本可追踪且可继续编辑的短视频。
 </p>
 
 <p align="center">
@@ -104,12 +104,12 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/screenshots/video-units.webp" alt="视频单元"></td>
-    <td width="50%"><img src="docs/assets/screenshots/props.webp" alt="道具库"></td>
+    <td width="50%"><img src="docs/assets/screenshots/script.webp" alt="分集脚本与镜头节奏"></td>
+    <td width="50%"><img src="docs/assets/screenshots/assets.webp" alt="项目资产与造型检查器"></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/assets/screenshots/scenes.webp" alt="场景库"></td>
-    <td width="50%"><img src="docs/assets/screenshots/ad-mode.webp" alt="广告/带货模式"></td>
+    <td width="50%"><img src="docs/assets/screenshots/edit.webp" alt="多轨剪辑工作台"></td>
+    <td width="50%"><img src="docs/assets/screenshots/ad-mode.webp" alt="广告创作工作台"></td>
   </tr>
 </table>
 
@@ -135,15 +135,16 @@
 
 ## ArcReel 是什么
 
-ArcReel 支持旁白/解说、剧情演绎和广告/短片。创作者可以让 Agent 编排制作，也可以在工作台审核、修改或重新生成各阶段的内容。
+ArcReel 支持旁白、剧情和广告三类创作。创作者可以让 Agent 编排脚本、资产、分镜与剪辑全流程，也可以随时在工作台审核、修改或单独重做任一阶段的结果。
 
-- 跨镜头复用角色、场景和道具的参考素材，保留生成历史以便对比与回滚。
-- 按项目配置文本、图像、视频和配音能力，查看生成前的费用预估与调用后的实际用量。
-- 合成可播放的视频，或导出草稿交给中国大陆版剪映继续编辑。CapCut 兼容性尚未验证。
+- 跨镜头复用角色、造型、场景、道具和商品素材，支持多候选对比与版本回滚。
+- 自由接入内嵌 Agent、外部 `/mcp` 工具与创作技能，内嵌会话支持按权限档位控制审批（外部 `/mcp` 由宿主决定授权）。
+- 统一管理文本、图像、视频和配音供应商，生成前查看费用预估，调用后追踪实际用量。
+- 在工作台内完成多轨剪辑并导出 MP4 成片，或导出中国大陆版剪映草稿继续精修。CapCut 兼容性尚未验证。
 
 ## 从输入到成片
 
-可以导入小说或剧本，也可以从一句灵感或空白项目开始。先登记角色、场景等资产，再按集编写正式脚本。广告/短片项目只有一集。分镜图生视频用分镜图作起始画面。参考生视频用视频单元和参考素材生成镜头。视频和音频剪辑后，可以输出成片或剪映草稿。创作类型、生成模式和内容确认见[创作流程与模式](https://docs.arc-reel.com/guide/workflows)。
+可以导入小说、剧本或商品素材，也可以从一句灵感或空白项目开始。编写各集正式脚本（广告项目只有一集），在资产页准备并核对角色、场景、道具等参考图，再通过分镜图生视频或参考生视频生成镜头与配音。最后在剪辑页整理时间线，输出成片或剪映草稿。创作类型、生成方式和审核流程见[创作流程与模式](https://docs.arc-reel.com/guide/workflows)。
 
 ## 快速开始
 
@@ -191,7 +192,7 @@ docker compose up -d
 扫码加入飞书交流群，获取使用帮助、版本动态和创作经验：
 
 <p align="center">
-  <img src="docs/assets/feishu-qr.png" alt="ArcReel 飞书交流群二维码" width="280">
+  <img src="docs/assets/feishu-qr.png" alt="ArcReel 飞书交流群二维码" width="220">
 </p>
 
 遇到可复现的 Bug 或明确的功能需求，也可以直接提交 [GitHub Issue](https://github.com/ArcReel/ArcReel/issues)。

@@ -3,7 +3,7 @@ import type { Config } from "@docusaurus/types";
 
 const config: Config = {
   title: "ArcReel 文档中心",
-  tagline: "开源、自托管的 AI 视频创作平台",
+  tagline: "Agent 驱动的开源 AI 视频创作工作台",
   favicon: "img/favicon.ico",
 
   url: "https://docs.arc-reel.com",
@@ -63,6 +63,7 @@ const config: Config = {
   ],
 
   themeConfig: {
+    image: "img/social-card.png",
     colorMode: {
       respectPrefersColorScheme: true,
     },
