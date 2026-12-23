@@ -54,3 +54,16 @@ def test_desktop_uploads_depend_only_on_the_builds() -> None:
     assert len(uploads) == 2
     for name in uploads:
         assert set(jobs[name]["needs"]) == {"build-macos", "build-windows"}
+
+
+def test_release_please_catalog_check_uses_zero_dep_provider_set() -> None:
+    from arcreel_catalog_core.endpoints import BUILTIN_PROVIDER_ENDPOINTS
+    from lib.config.registry import PROVIDER_REGISTRY
+
+    assert set(BUILTIN_PROVIDER_ENDPOINTS) == set(PROVIDER_REGISTRY)
+
+    jobs = yaml.safe_load((_GITHUB / "workflows/release-please.yml").read_text())["jobs"]
+    step = next(s for s in jobs["release-please"]["steps"] if s.get("name") == "Upgrade catalog data package")
+    script = step["run"]
+    assert "from arcreel_catalog_core.endpoints import BUILTIN_PROVIDER_ENDPOINTS" in script
+    assert "from lib." not in script

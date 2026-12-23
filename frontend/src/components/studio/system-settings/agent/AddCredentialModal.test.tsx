@@ -14,19 +14,24 @@ beforeEach(() => {
 });
 
 describe("AddCredentialModal", () => {
-  it("仅修改显示名时保留未指定的推理强度", async () => {
+  it("编辑显示名不会写入会话默认值", async () => {
     const user = userEvent.setup();
     const submit = vi.fn().mockResolvedValue(undefined);
-    render(<AddCredentialModal open mode="edit" initial={{ engine_kind: "codex", reasoning_effort: null }}
+    render(<AddCredentialModal open mode="edit" initial={{ engine_kind: "codex" }}
       onSubmit={submit} onClose={vi.fn()} />);
     const save = screen.getByRole("button", { name: "保存" });
     expect(save).toBeDisabled();
+    expect(screen.getByRole("button", { name: "取消" })).toBeVisible();
+    expect(screen.queryByText("默认模型")).not.toBeInTheDocument();
+    expect(screen.queryByText("推理强度")).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("显示名"), "Office");
     await user.click(save);
-    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Office", reasoning_effort: null }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Office" }));
+    expect(submit.mock.calls[0][0]).not.toHaveProperty("model");
+    expect(submit.mock.calls[0][0]).not.toHaveProperty("reasoning_effort");
   });
 
-  it("ACP 预设保存并离开时只关闭弹窗，普通取消才返回选择器", async () => {
+  it("ACP 预设保存并离开时只关闭弹窗，返回按钮才回到选择器", async () => {
     const user = userEvent.setup();
     const back = vi.fn();
     const close = vi.fn();
@@ -37,13 +42,13 @@ describe("AddCredentialModal", () => {
           onSubmit={submit} onClose={close} onCancel={back} />
       </LeaveGuardProvider>,
     );
-    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("button", { name: "返回" }));
     expect(back).toHaveBeenCalledTimes(1);
     back.mockClear();
     await user.type(screen.getByLabelText("显示名"), "Draft");
-    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("button", { name: "返回" }));
     await user.click(await screen.findByRole("button", { name: "保存并离开" }));
-    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ reasoning_effort: "medium" }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Draft", cli_path: "example" }));
     expect(close).toHaveBeenCalledTimes(1);
     expect(back).not.toHaveBeenCalled();
   });
@@ -75,6 +80,7 @@ describe("AddCredentialModal", () => {
     });
     render(<AddCredentialModal open onSubmit={vi.fn()} onClose={vi.fn()} />);
 
+    expect(screen.queryByText(/默认模型|推理强度|自定义模型|可用模型/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "获取授权链接" }));
     expect(await screen.findByRole("link", { name: /打开官方授权页/ })).toBeVisible();
     await act(async () => probe.resolve({
@@ -84,7 +90,7 @@ describe("AddCredentialModal", () => {
     }));
 
     expect(screen.getByRole("link", { name: /打开官方授权页/ })).toBeVisible();
-    expect(screen.getByPlaceholderText("粘贴回调 URL 或授权码…")).toBeEnabled();
+    expect(screen.getByPlaceholderText("粘贴授权码或回调网址")).toBeEnabled();
     expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
   });
 

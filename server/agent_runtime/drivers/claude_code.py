@@ -43,6 +43,7 @@ from server.agent_runtime.driver import (
     EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
+    OAuthInteraction,
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.base import (
@@ -55,7 +56,7 @@ from server.agent_runtime.drivers.base import (
     terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
-from server.agent_runtime.oauth_callback import forward_callback
+from server.agent_runtime.oauth_callback import forward_callback, has_loopback_callback
 from server.agent_runtime.process_env import build_claude_cli_env
 from server.agent_runtime.skill_discovery import record_commands
 from server.agent_runtime.slash_commands import is_non_steerable_command, translate_skill_command
@@ -359,7 +360,9 @@ class _OAuthLoginProcess:
     cli_path: str
     state_dir: str | None
     process: asyncio.subprocess.Process | None = None
-    status: Literal["pending", "completed", "failed"] = "pending"
+    status: Literal["pending", "verifying", "completed", "failed"] = "pending"
+    interaction_kind: Literal["paste_code", "paste_callback_url", "browser_only"] | None = None
+    status_message: str | None = None
     authorize_url: str | None = None
     error: str | None = None
     account_ref: str | None = None
@@ -632,7 +635,11 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
 
         account = init_resp.get("account")
         if isinstance(account, dict):
-            org_id = init_resp.get("stored_login_organization_uuid") or account.get("organization")
+            org_id = (
+                init_resp.get("stored_login_organization_uuid")
+                or account.get("organizationUuid")
+                or account.get("orgId")
+            )
             email = account.get("email")
             ref = _account_ref_from_auth(
                 org_id=str(org_id) if org_id else None,
@@ -1086,6 +1093,12 @@ class ClaudeCodeDriver:
                             match = _URL_RE.search(text)
                             if match and state.authorize_url is None:
                                 state.authorize_url = match.group(0).rstrip(").,]")
+                                if mode == "browser":
+                                    state.interaction_kind = "browser_only"
+                                elif has_loopback_callback(state.authorize_url):
+                                    state.interaction_kind = "paste_callback_url"
+                                else:
+                                    state.interaction_kind = "paste_code"
                                 url_ready.set()
                     rc = await proc.wait()
                     probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
@@ -1134,19 +1147,23 @@ class ClaudeCodeDriver:
         if state is None:
             raise KeyError(f"oauth login session not found: {login_id}")
 
-        if state.status != "pending":
+        if state.status not in ("pending", "verifying"):
             return self._to_oauth_response(state)
 
         if callback_url and callback_url.strip():
             await forward_callback(state.authorize_url, callback_url)
         elif code and code.strip():
             proc = state.process
-            if proc is not None and proc.stdin is not None and not proc.stdin.is_closing():
-                proc.stdin.write((code.strip() + "\n").encode("utf-8"))
-                await proc.stdin.drain()
+            if proc is None or proc.stdin is None or proc.stdin.is_closing():
+                raise EngineConnectionError("Claude login process is no longer accepting input")
+            proc.stdin.write((code.strip() + "\n").encode("utf-8"))
+            await proc.stdin.drain()
         else:
             raise ValueError("either callback_url or code is required")
 
+        if state.status == "pending":
+            state.status = "verifying"
+            state.status_message = "Verification submitted; waiting for Claude confirmation."
         if state.reader_task is not None:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(asyncio.shield(state.reader_task), timeout=10.0)
@@ -1175,6 +1192,10 @@ class ClaudeCodeDriver:
             engine_kind="claude_code",
             mode=state.mode,
             status=state.status,
+            status_message=state.status_message if state.status in ("pending", "verifying") else None,
+            interaction=OAuthInteraction(kind=state.interaction_kind, authorize_url=state.authorize_url)
+            if state.interaction_kind is not None
+            else None,
             authorize_url=state.authorize_url,
             account_ref=state.account_ref,
             account_label=state.account_label,

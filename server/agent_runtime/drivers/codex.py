@@ -42,6 +42,7 @@ from server.agent_runtime.driver import (
     EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
+    OAuthInteraction,
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.base import (
@@ -65,6 +66,11 @@ logger = logging.getLogger(__name__)
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _RPC_TIMEOUT_S = 60.0
 _PROBE_TIMEOUT_S = 15.0
+_DEVICE_CODE_UNAVAILABLE = re.compile(
+    r"device code login is not enabled|device code request failed with status 40[34]\b|"
+    r"unknown variant.*chatgptDeviceCode|unsupported.*device",
+    re.IGNORECASE,
+)
 _TOML_BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 CODEX_CAPABILITIES = EngineCapabilities(
@@ -512,7 +518,9 @@ class _CodexOAuthLoginProcess:
     cli_path: str
     state_dir: str | None
     process: asyncio.subprocess.Process | None = None
-    status: Literal["pending", "completed", "failed"] = "pending"
+    status: Literal["pending", "verifying", "completed", "failed"] = "pending"
+    interaction_kind: Literal["device_code", "paste_callback_url", "browser_only"] | None = None
+    status_message: str | None = None
     authorize_url: str | None = None
     user_code: str | None = None
     error: str | None = None
@@ -1703,7 +1711,7 @@ class CodexDriver:
             stdin=asyncio.subprocess.PIPE,
             engine="codex",
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
             env=env,
             limit=_CLI_STDOUT_BUFFER_LIMIT,
         )
@@ -1724,6 +1732,16 @@ class CodexDriver:
             proc.stdin.write((json.dumps(obj) + "\n").encode("utf-8"))
             await proc.stdin.drain()
 
+        async def _request_login(request_id: int, login_type: str) -> None:
+            await _send_rpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": "account/login/start",
+                    "params": {"type": login_type},
+                }
+            )
+
         async def _monitor() -> None:
             try:
                 async with asyncio.timeout(self._oauth_timeout):
@@ -1739,7 +1757,8 @@ class CodexDriver:
                             },
                         }
                     )
-                    login_requested = False
+                    login_request_id: int | None = None
+                    device_login = mode == "remote_callback"
                     while True:
                         raw = await proc.stdout.readline()
                         if not raw:
@@ -1754,40 +1773,52 @@ class CodexDriver:
                         if not isinstance(frame, dict):
                             continue
 
-                        if frame.get("id") == 1 and not login_requested:
-                            login_requested = True
+                        if frame.get("id") == 1 and login_request_id is None:
+                            login_request_id = 2
                             await _send_rpc({"jsonrpc": "2.0", "method": "initialized", "params": {}})
-                            await _send_rpc(
-                                {
-                                    "jsonrpc": "2.0",
-                                    "id": 2,
-                                    "method": "account/login/start",
-                                    "params": {"type": "chatgpt"},
-                                }
-                            )
+                            await _request_login(login_request_id, "chatgptDeviceCode" if device_login else "chatgpt")
                             continue
 
-                        if frame.get("id") == 2:
-                            if frame.get("error"):
-                                err = frame["error"]
-                                state.status = "failed"
-                                state.error = redact_diagnostic_text(
+                        if login_request_id is not None and frame.get("id") == login_request_id:
+                            if err := frame.get("error"):
+                                message = redact_diagnostic_text(
                                     err.get("message") if isinstance(err, Mapping) else err
                                 )
+                                if device_login and _DEVICE_CODE_UNAVAILABLE.search(message):
+                                    device_login = False
+                                    login_request_id = 3
+                                    state.status_message = f"Device login unavailable ({message}). Use browser sign-in."
+                                    await _request_login(login_request_id, "chatgpt")
+                                    continue
+                                state.status = "failed"
+                                state.error = message
                                 ready.set()
                                 return
                             res = frame.get("result")
-                            if isinstance(res, Mapping):
-                                state.codex_login_id = str(res.get("loginId") or "") or None
+                            if not isinstance(res, Mapping):
+                                raise EngineConnectionError("Invalid Codex login response")
+                            state.codex_login_id = str(res.get("loginId") or "") or None
+                            if device_login:
+                                user_code = res.get("userCode") or res.get("user_code")
+                                if not isinstance(user_code, str) or not user_code.strip():
+                                    raise EngineConnectionError("Codex device login response missing user code")
+                                state.user_code = user_code.strip()
+                                auth_url = (
+                                    res.get("verificationUrl")
+                                    or res.get("verificationUri")
+                                    or res.get("authUrl")
+                                    or "https://auth.openai.com/codex/device"
+                                )
+                                state.interaction_kind = "device_code"
+                            else:
                                 auth_url = res.get("authUrl") or res.get("verificationUrl")
-                                if isinstance(auth_url, str) and auth_url.strip():
-                                    state.authorize_url = auth_url.strip()
-                                user_code = res.get("userCode")
-                                if isinstance(user_code, str) and user_code.strip():
-                                    state.user_code = user_code.strip()
-                                if mode == "browser" and state.authorize_url:
-                                    with contextlib.suppress(OSError, webbrowser.Error):
-                                        await asyncio.to_thread(webbrowser.open, state.authorize_url)
+                                state.interaction_kind = "browser_only" if mode == "browser" else "paste_callback_url"
+                            if not isinstance(auth_url, str) or not auth_url.strip():
+                                raise EngineConnectionError("Codex login response missing authorization URL")
+                            state.authorize_url = auth_url.strip()
+                            if mode == "browser":
+                                with contextlib.suppress(OSError, webbrowser.Error):
+                                    await asyncio.to_thread(webbrowser.open, state.authorize_url)
                             ready.set()
                             continue
 
@@ -1809,7 +1840,7 @@ class CodexDriver:
                                 state.error = redact_diagnostic_text(err_text or "Codex OAuth login failed")
                             return
 
-                    if state.status == "pending":
+                    if state.status in ("pending", "verifying"):
                         probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
                         if probe.logged_in:
                             state.status = "completed"
@@ -1854,7 +1885,7 @@ class CodexDriver:
         state = self._oauth_logins.get(login_id)
         if state is None:
             raise KeyError(f"oauth login session not found: {login_id}")
-        if state.status != "pending":
+        if state.status not in ("pending", "verifying"):
             return self._to_oauth_response(state)
 
         if callback_url and callback_url.strip():
@@ -1864,6 +1895,9 @@ class CodexDriver:
         else:
             raise ValueError("callback_url is required")
 
+        if state.status == "pending":
+            state.status = "verifying"
+            state.status_message = "Callback received; waiting for OpenAI confirmation."
         if state.reader_task is not None:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(asyncio.shield(state.reader_task), timeout=10.0)
@@ -1893,6 +1927,12 @@ class CodexDriver:
             engine_kind="codex",
             mode=state.mode,
             status=state.status,
+            status_message=state.status_message if state.status in ("pending", "verifying") else None,
+            interaction=OAuthInteraction(
+                kind=state.interaction_kind, authorize_url=state.authorize_url, user_code=state.user_code
+            )
+            if state.interaction_kind is not None
+            else None,
             authorize_url=state.authorize_url,
             user_code=state.user_code,
             account_ref=state.account_ref,

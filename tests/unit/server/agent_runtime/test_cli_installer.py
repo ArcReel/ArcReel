@@ -7,7 +7,7 @@ from lib.agent.cli_lifecycle import resolve_cli_executable, validate_literal_arg
 from lib.infra.data_root_layout import DataRootLayout
 from server.agent_runtime import cli_installer
 from server.agent_runtime.cli_manager import CliLifecycleManager
-from server.agent_runtime.oauth_callback import forward_callback
+from server.agent_runtime.oauth_callback import OAuthCallbackForwardError, forward_callback
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX native installers")
 
@@ -136,3 +136,13 @@ async def test_cancelling_running_installer_reaps_its_process_group(tmp_path, mo
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, 3)
     assert processes[0].returncode == -9
+
+
+@pytest.mark.parametrize("status", [400, 500])
+async def test_loopback_rejection_keeps_status_without_callback_secrets(http_mock, status):
+    callback = "http://127.0.0.1:1234/login?state=x&code=secret"
+    http_mock.get(callback).respond(status, text="secret")
+    with pytest.raises(OAuthCallbackForwardError, match=f"HTTP {status}") as caught:
+        await forward_callback("https://auth.example/login?redirect_uri=http://localhost:1234/login&state=x", callback)
+    assert caught.value.status_code == status
+    assert "secret" not in caught.value.reason

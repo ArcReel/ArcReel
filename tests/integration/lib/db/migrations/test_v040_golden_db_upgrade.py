@@ -279,6 +279,8 @@ async def _assert_post_upgrade_contracts(
             "subagent_model",
             "multiplier",
             "tier_bindings",
+            "model",
+            "reasoning_effort",
         }.isdisjoint(conn_columns)
         assert {
             "id",
@@ -288,7 +290,7 @@ async def _assert_post_upgrade_contracts(
             "billing_mode",
             "preset_id",
             "display_name",
-            "model",
+            "models",
             "is_default",
             "cli_path",
             "cli_args",
@@ -454,14 +456,14 @@ async def _assert_post_upgrade_contracts(
         assert int(primary_cred["id"]) == 1
         assert "agent_default_provider_id" not in settings
         default = (
-            await conn.execute(text("SELECT provider_id,wire_protocol,engine_kind,model FROM agents WHERE is_default"))
+            await conn.execute(text("SELECT provider_id,wire_protocol,engine_kind FROM agents WHERE is_default"))
         ).one()
         assert tuple(default) == (
             f"custom-{migrated_cp_id_by_cred_id[1]}",
             "anthropic",
             "claude_code",
-            primary_cred["model"],
         )
+        assert settings["agent_default_model"] == primary_cred["model"]
         assert "agent_default_credential_id" not in settings
         assert "agent_default_connection_id" not in settings
         assert {

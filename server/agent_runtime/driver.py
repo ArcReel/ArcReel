@@ -3,9 +3,9 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.permissions import (
@@ -187,6 +187,7 @@ class EngineAuthProbe(BaseModel):
     cli_path: str | None = None
     cli_version: str | None = None
     logged_in: bool = False
+    auth_status: Literal["authenticated", "unauthenticated", "unchecked"] | None = None
     auth_method: str | None = None
     account_ref: str | None = None
     account_label: str | None = None
@@ -195,6 +196,18 @@ class EngineAuthProbe(BaseModel):
     limits: list[AccountLimitWindow] = Field(default_factory=list)
     available_models: list[dict[str, Any]] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def default_auth_status(self) -> Self:
+        if self.auth_status is None:
+            self.auth_status = "authenticated" if self.logged_in else "unauthenticated"
+        return self
+
+
+class OAuthInteraction(BaseModel):
+    kind: Literal["device_code", "paste_code", "paste_callback_url", "browser_only"]
+    authorize_url: str | None = None
+    user_code: str | None = None
+
 
 class OAuthLoginStart(BaseModel):
     """State snapshot of an official CLI OAuth subscription login flow."""
@@ -202,7 +215,9 @@ class OAuthLoginStart(BaseModel):
     login_id: str
     engine_kind: str
     mode: Literal["browser", "remote_callback"]
-    status: Literal["pending", "completed", "failed"]
+    status: Literal["pending", "verifying", "completed", "failed"]
+    interaction: OAuthInteraction | None = None
+    status_message: str | None = None
     authorize_url: str | None = None
     user_code: str | None = None
     account_ref: str | None = None
@@ -390,5 +405,6 @@ __all__ = [
     "EngineSessionHandle",
     "EngineSessionSpec",
     "InputReceipt",
+    "OAuthInteraction",
     "OAuthLoginStart",
 ]

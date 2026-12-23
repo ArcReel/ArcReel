@@ -117,27 +117,18 @@ async def auxiliary_targets(
             continue
         agent = option.agent
         models = option.eligible_models
-        model = agent.model
-        if agent.provider_id and model not in models:
-            model = models[0]
+        model = models[0] if agent.provider_id else None
         value = f"agent:{agent.id}"
         preferred = {"codex": "gpt-6-luna", "claude_code": "claude-haiku-5-5"}.get(agent.engine_kind)
         unrestricted = not agent.provider_id and agent.models is None
-        if preferred and (preferred in models or unrestricted):
+        if not agent.provider_id and preferred and (preferred in models or unrestricted):
             model = preferred
         elif agent.engine_kind in ("pi", "acp"):
             model = next((m for m in models if _LIGHT.search(m)), model)
         choices = [(value, model)]
-        if (
-            not agent.provider_id
-            and agent.model
-            and agent.model != model
-            and (agent.models is None or agent.model in models)
-        ):
-            choices.append((f"{value}:{agent.model}", agent.model))
         if selection.startswith(value + ":"):
             requested = selection[len(value) + 1 :]
-            if (requested in models or unrestricted) and all(key != selection for key, _ in choices):
+            if requested and (requested in models or unrestricted):
                 choices.append((selection, requested))
         for key, candidate in choices:
             supports = vision.get(

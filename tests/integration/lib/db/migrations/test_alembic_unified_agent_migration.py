@@ -324,7 +324,7 @@ def test_migration_preserves_saved_default_model_dangling_default_and_builtin_mu
             is None
         )
         assert conn.scalar(sa.text("SELECT provider_id FROM agents WHERE is_default")) == f"custom-{cp_id}"
-        assert conn.scalar(sa.text("SELECT model FROM agents WHERE is_default")) == "relay-b"
+        assert conn.scalar(sa.text("SELECT value FROM system_setting WHERE key='agent_default_model'")) == "relay-b"
     engine.dispose()
 
 
@@ -518,3 +518,39 @@ async def test_formal_holders_upgrade_and_downgrade(alembic_at, migration_revisi
                 await conn.scalars(sa.text("SELECT project_name FROM object_storage_formal_object_ref ORDER BY id"))
             ) == list(expected)
             assert not await conn.run_sync(lambda sync: sa.inspect(sync).has_table("global_materials"))
+
+
+async def test_agent_session_defaults_round_trip(alembic_at, migration_revisions):
+    revision, parent = migration_revisions("*_decouple_agent_session_defaults.py")
+    preferences = sa.text(
+        "SELECT key, value FROM system_setting WHERE key IN ('agent_default_model', 'agent_default_reasoning_effort')"
+    )
+    async with _database_at(parent, alembic_at) as (cfg, engine):
+        async with engine.begin() as conn:
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO agents(user_id,display_name,is_default,model,reasoning_effort,created_at,updated_at) "
+                    "VALUES ('default','Other',false,'unused','low',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),"
+                    "('default','Login',true,' custom ','high',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),"
+                    "('another','Login',true,'private','max',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                )
+            )
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO system_setting(key,value,updated_at) VALUES ('agent_default_model','stale',CURRENT_TIMESTAMP)"
+                )
+            )
+        await asyncio.to_thread(command.upgrade, cfg, revision)
+        async with engine.begin() as conn:
+            columns = await conn.run_sync(lambda sync: sa.inspect(sync).get_columns("agents"))
+            assert {"model", "reasoning_effort"}.isdisjoint(c["name"] for c in columns)
+            assert dict((await conn.execute(preferences)).all()) == {
+                "agent_default_model": "custom",
+                "agent_default_reasoning_effort": "high",
+            }
+            await conn.execute(sa.text("UPDATE system_setting SET value='new' WHERE key='agent_default_model'"))
+        await asyncio.to_thread(command.downgrade, cfg, parent)
+        async with engine.begin() as conn:
+            assert not (await conn.execute(preferences)).all()
+            rows = await conn.execute(sa.text("SELECT model, reasoning_effort FROM agents ORDER BY id"))
+            assert rows.all() == [(None, None), ("new", "high"), (None, None)]

@@ -430,7 +430,6 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         return self._verified_mcp_binding
 
     def _prepare_runtime_files_and_env(self) -> tuple[list[str], dict[str, str]]:
-        conn = self._spec.connection
         api_binding = self._spec.api_binding
         state_root = _pi_state_root(api_binding, self._spec.data_root)
         sessions_dir = state_root / "sessions"
@@ -542,7 +541,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
 
         if api_binding is not None:
             cli_args.extend(["--provider", _PI_CUSTOM_PROVIDER_ID])
-        effective_model = self._current_model or (conn.model.strip() if conn and conn.model else None)
+        effective_model = self._current_model
         if effective_model:
             cli_args.extend(["--model", effective_model])
 

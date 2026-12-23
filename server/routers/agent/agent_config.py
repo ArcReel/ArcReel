@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -20,7 +21,7 @@ import httpx2
 from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import ReasoningEffort
@@ -65,9 +66,11 @@ from lib.agent.session_config import (
     MissingAgentError,
     ResolvedAgentSwitch,
     UnsupportedAgentReasoningEffortError,
+    clear_agent_session_model_defaults,
     eligible_models,
     evaluate_agent_model_capability,
     list_agent_model_options,
+    preferred_engine_for_provider_group,
     resolve_agent_session_defaults,
     resolve_switch_target,
     save_agent_session_defaults,
@@ -82,6 +85,7 @@ from lib.db.repositories.agent_repo import AgentRepository
 from lib.infra.api_errors import BadRequestError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
+from lib.infra.logging_utils import redact_diagnostic_text
 from lib.video_runtime.model_test import classify_model_test_exception
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
@@ -97,6 +101,7 @@ from server.agent_runtime.driver import (
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.acp import AcpEngineDriver
+from server.agent_runtime.oauth_callback import OAuthCallbackForwardError
 from server.agent_runtime.session_models import build_process_env_overrides, content_text
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Locale, Translator
@@ -193,7 +198,6 @@ class AgentResponse(BaseModel):
     provider_id: str | None
     provider_display_name: str | None
     wire_protocol: str | None
-    reasoning_effort: str | None
     health_status: str
     eligible_models: list[str]
     billing_mode: BillingMode
@@ -206,7 +210,6 @@ class AgentResponse(BaseModel):
     cli_path: str | None
     cli_args: list[str] | None = None
     state_dir: str | None
-    model: str | None
     models: list[str] | None
     is_default: bool
     created_at: str | None
@@ -219,6 +222,7 @@ class AgentListResponse(BaseModel):
 class AgentModelOptionsResponse(BaseModel):
     agents: list[AgentResponse]
     direct_model_efforts: dict[str, list[ReasoningEffort]]
+    direct_model_labels: dict[str, str] = Field(default_factory=dict)
     provider_groups: list[AgentProviderGroupResponse]
     favorites: list[str] = Field(default_factory=list)
 
@@ -255,16 +259,14 @@ async def get_agent_model_options(
         locale=locale,
     )
     direct_models = {
-        model
-        for item in options.agents
-        if not item.agent.provider_id
-        for model in (*item.eligible_models, item.agent.model)
-        if model
+        model for item in options.agents if not item.agent.provider_id for model in item.eligible_models if model
     }
+    capabilities = {model: evaluate_agent_model_capability(model=model) for model in sorted(direct_models)}
     return AgentModelOptionsResponse(
-        direct_model_efforts={
-            model: list(evaluate_agent_model_capability(model=model).allowed_reasoning_efforts)
-            for model in sorted(direct_models)
+        direct_model_efforts={model: list(cap.allowed_reasoning_efforts) for model, cap in capabilities.items()},
+        direct_model_labels={
+            model: options.direct_model_labels.get(model) or cap.entry_display_name or model
+            for model, cap in capabilities.items()
         },
         agents=[_agent_response(item) for item in options.agents],
         provider_groups=[
@@ -469,15 +471,13 @@ _LEGACY_API_KEY_CONNECTION_FIELDS: frozenset[str] = frozenset(
 
 
 class AgentModels(BaseModel):
-    """Direct CLI defaults can be independent of the optional picker choices."""
+    """Agent routing and optional model picker choices."""
 
     model_config = ConfigDict(extra="forbid")
 
     provider_id: str | None = None
     wire_protocol: WireProtocol | None = None
-    reasoning_effort: ReasoningEffort | None = None
     engine_kind: str | None = None
-    model: str | None = None
     models: list[Annotated[str, Field(max_length=128)]] | None = None
 
     @field_validator("models")
@@ -487,8 +487,6 @@ class AgentModels(BaseModel):
 
 
 class CreateAgentRequest(AgentModels):
-    model_config = ConfigDict(extra="allow")
-
     display_name: str | None = None
     source_kind: Literal["provider", "oauth", "local_acp"] = "oauth"
     billing_mode: BillingMode | None = None
@@ -500,6 +498,17 @@ class CreateAgentRequest(AgentModels):
     cli_args: list[str] | None = None
     state_dir: str | None = None
     is_default: bool | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_legacy_credentials(cls, data: object) -> object:
+        # Reject before extra-field validation, which would echo the API key in the error response.
+        if isinstance(data, dict) and _LEGACY_API_KEY_CONNECTION_FIELDS.intersection(data):
+            raise HTTPException(
+                status_code=422,
+                detail="Legacy API-key connection fields are no longer supported on /agent/agents. Configure unified API providers instead.",
+            )
+        return data
 
 
 class UpdateAgentRequest(AgentModels):
@@ -545,7 +554,6 @@ def _agent_response(option: AgentOption) -> AgentResponse:
         provider_id=conn.provider_id,
         provider_display_name=option.provider_display_name,
         wire_protocol=conn.wire_protocol,
-        reasoning_effort=conn.reasoning_effort,
         health_status=option.health_status,
         eligible_models=list(option.eligible_models),
         billing_mode=normalize_billing_mode(conn.billing_mode),
@@ -558,7 +566,6 @@ def _agent_response(option: AgentOption) -> AgentResponse:
         cli_path=conn.cli_path,
         cli_args=list(conn.cli_args) if conn.cli_args is not None else None,
         state_dir=conn.state_dir,
-        model=conn.model,
         models=conn.models,
         is_default=conn.is_default,
         created_at=dt_to_iso(conn.created_at),
@@ -667,21 +674,18 @@ async def _provider_fields(
     group = next((g for g in options.provider_groups if g.provider_id == pid), None)
     if not group:
         raise UnprocessableError("request_invalid")
-    engine = value("engine_kind") or group.models[0].default_engine_kind
+    engine = value("engine_kind") or preferred_engine_for_provider_group(group)
     candidate = Agent(engine_kind=engine, wire_protocol=value("wire_protocol"), models=value("models"))
     choices = eligible_models(candidate, group)
-    model = (value("model") or "").strip() or None
-    if not choices or (model and model not in choices) or set(candidate.models or ()) - set(choices):
+    if not choices or set(candidate.models or ()) - set(choices):
         raise UnprocessableError("request_invalid")
     return {
         "provider_id": pid,
         "display_name": (value("display_name") or "").strip() or group.provider_name,
         "engine_kind": engine,
         "billing_mode": group.billing_mode,
-        "model": model,
         "models": candidate.models,
         "wire_protocol": candidate.wire_protocol,
-        "reasoning_effort": value("reasoning_effort"),
     }
 
 
@@ -698,17 +702,6 @@ async def create_agent(
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
 ) -> AgentResponse:
-    legacy_fields = sorted(set((body.model_extra or {}).keys()) & _LEGACY_API_KEY_CONNECTION_FIELDS)
-    if legacy_fields:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Legacy API-key connection fields are no longer supported on /agent/agents "
-                f"({', '.join(legacy_fields)}); configure unified API providers instead."
-            ),
-        )
-    if body.model_extra:
-        raise UnprocessableError("request_invalid")
     repo = AgentRepository(session)
     if body.source_kind == "provider":
         fields = await _provider_fields(session, registry, body)
@@ -791,7 +784,6 @@ async def create_agent(
         conn = await repo.create(
             display_name=display_name,
             source_kind=auth_mode,
-            reasoning_effort=body.reasoning_effort,
             billing_mode=billing_mode,
             engine_kind=engine_kind,
             preset_id=preset_id,
@@ -801,11 +793,11 @@ async def create_agent(
             cli_path=cli_path,
             cli_args=cli_args,
             state_dir=state_dir,
-            model=(body.model or "").strip() or None,
             models=body.models,
         )
     if body.is_default is True or (body.is_default is None and await repo.get_default() is None):
         await repo.set_default(conn.id)
+        await clear_agent_session_model_defaults(session)
     result = await _response(session, registry, conn.id)
     await session.commit()
     return result
@@ -859,8 +851,6 @@ async def update_agent(
     for required in ("display_name", "billing_mode"):
         if fields.get(required) is None:
             fields.pop(required, None)
-    if "model" in fields:
-        fields["model"] = (body.model or "").strip() or None
 
     conn = await repo.update(agent_id, **fields)
     if conn is None:
@@ -888,9 +878,7 @@ async def clone_agent(
             "source_kind",
             "provider_id",
             "wire_protocol",
-            "model",
             "models",
-            "reasoning_effort",
             "engine_kind",
             "billing_mode",
             "preset_id",
@@ -925,6 +913,7 @@ async def delete_agent(
             MODEL_FAVORITES_SETTING_KEY, AgentModelFavorites(favorites=kept).model_dump_json()
         )
     if was_default:
+        await clear_agent_session_model_defaults(session)
         for option in await _options(session, registry):
             if option.health_status == "ready":
                 await repo.set_default(option.agent.id)
@@ -966,7 +955,9 @@ async def set_default_agent(
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
     if (await _response(session, registry, agent_id)).health_status != "ready":
         raise UnprocessableError("request_invalid")
-    await repo.set_default(agent_id)
+    if not conn.is_default:
+        await repo.set_default(agent_id)
+        await clear_agent_session_model_defaults(session)
     await session.commit()
     return SetDefaultResponse(agent_id=agent_id)
 
@@ -1052,10 +1043,21 @@ async def complete_oauth_callback(
             callback_url=body.callback_url,
             code=body.code,
         )
-    except KeyError as exc:
-        raise NotFoundError("agent_login_expired") from exc
-    except (EngineError, ValueError, httpx2.HTTPError, OSError) as exc:
-        raise UnprocessableError("agent_callback_invalid") from exc
+    except (KeyError, OAuthCallbackForwardError, httpx2.HTTPError, OSError, ValueError, EngineError) as exc:
+        detail = redact_diagnostic_text(exc)
+        # OAuth query parameters and pasted codes are outside the generic credential patterns.
+        for value in (body.callback_url, body.code):
+            if value and value.strip():
+                detail = detail.replace(value.strip(), "<redacted>")
+        detail = re.sub(r"(?i)([?&](?:code|state)=)[^&\s]+", r"\1<redacted>", detail)
+        logger.warning("OAuth callback failed for %s (%s): %s", body.engine_kind, type(exc).__name__, detail)
+        if isinstance(exc, KeyError):
+            raise NotFoundError("agent_login_expired") from exc
+        if isinstance(exc, (OAuthCallbackForwardError, httpx2.HTTPError, OSError)):
+            raise UnprocessableError("agent_callback_forward_failed", detail=detail) from exc
+        if isinstance(exc, ValueError):
+            raise UnprocessableError("agent_callback_invalid") from exc
+        raise HTTPException(status_code=422, detail=detail) from exc
 
 
 class ConnectionLimitsEntry(BaseModel):
@@ -1242,6 +1244,7 @@ async def update_agent_session_defaults(
         resolved.config,
         save_agent=bool(body.model_fields_set & {"agent_id", "model", "reasoning_effort"}),
         save_model="model" in body.model_fields_set,
+        save_reasoning_effort="reasoning_effort" in body.model_fields_set or resolved.reasoning_effort_reset,
     )
     await session.commit()
     engine_kind = resolved.config.engine_kind or (
@@ -1324,14 +1327,14 @@ class _ProbeTarget:
 
 
 async def _resolve_probe(session: AsyncSession, registry: DriverRegistry, conn: Agent) -> _ProbeTarget | _ProbeFailure:
-    model = conn.model
+    model = None
     if conn.source_kind == "provider":
         agent = await _response(session, registry, conn.id)
         if agent.health_status != "ready":
             return _ProbeFailure(agent.health_status, agent.health_status)
         if not agent.provider_id or not agent.eligible_models:
             return _ProbeFailure("no_eligible_models", "No eligible text model")
-        model = agent.model if agent.model in agent.eligible_models else agent.eligible_models[0]
+        model = agent.eligible_models[0]
 
     # Select the Agent as Studio does for a new session, including its active credential and protocol.
     source = await resolve_switch_target(
@@ -1373,14 +1376,20 @@ class _MessageProbe:
         self.messages_url = auth.cli_path or ""
         if not auth.cli_installed:
             raise _ProbeFailure("cli_missing", "CLI executable not found")
+        if auth.auth_status == "unchecked":
+            logger.info("Agent login probe inconclusive for %s, verifying with live session", conn.engine_kind)
+            return conn.account_ref
         if not auth.logged_in:
             if conn.source_kind == "local_acp":
                 raise _ProbeFailure("acp_handshake_failed", "Local ACP session handshake failed")
             raise _ProbeFailure("oauth_not_logged_in", "CLI not logged in")
-        if conn.account_ref and conn.account_ref != auth.account_ref:
-            raise _ProbeFailure("oauth_not_logged_in", "CLI account differs from the configured account")
-
-        return auth.account_ref
+        if conn.account_ref and auth.account_ref and conn.account_ref != auth.account_ref:
+            logger.warning(
+                "Agent test subscription account changed (expected=%s actual=%s); continuing with current login",
+                conn.account_ref,
+                auth.account_ref,
+            )
+        return auth.account_ref or conn.account_ref
 
     async def send(self, target: _ProbeTarget) -> None:
         conn, source = target.connection, target.source

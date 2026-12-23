@@ -240,7 +240,7 @@ test("Agent composer keeps explicit episode references out of titles and preserv
   await post(request, `${API}/projects/${project}/episodes`, { title: "雨夜", source_text: "雨停了。" });
   await post(request, `${API}/agent/agents`, {
     display_name: "Mention test", source_kind: "oauth", engine_kind: "claude_code", is_default: true,
-    models: ["first", "second"], model: "second",
+    models: ["first", "second"],
   });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.setViewportSize({ width: 1920, height: 1080 });
