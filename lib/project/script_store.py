@@ -1191,6 +1191,8 @@ class ProjectScriptStore(ProjectStore):
         scene_id: str,
         asset_type: str,
         asset_path: str,
+        *,
+        extra_assets: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Mutate one loaded script; the caller owns its canonical script lock."""
 
@@ -1209,6 +1211,11 @@ class ProjectScriptStore(ProjectStore):
                 if key not in assets:
                     assets[key] = default_value
             assets[asset_type] = asset_path
+            if asset_type == "storyboard_image":
+                assets["grid_id"] = None
+                assets["grid_cell_index"] = None
+            if extra_assets is not None:
+                assets.update(extra_assets)
             self.update_scene_status(item)
             return item
         raise KeyError(f"分镜 '{scene_id}' 不存在")
@@ -1221,6 +1228,7 @@ class ProjectScriptStore(ProjectStore):
         asset_type: str,
         asset_path: str,
         *,
+        extra_assets: Mapping[str, Any] | None = None,
         on_commit: Callable[[], None] | None = None,
         on_miss: Callable[[], None] | None = None,
     ) -> tuple[str, ...]:
@@ -1257,7 +1265,9 @@ class ProjectScriptStore(ProjectStore):
                     try:
                         script, _migrated = self._read_script_unlocked(project_name, name)
                         before = copy.deepcopy(script)
-                        self._set_scene_asset_in_script(script, scene_id, asset_type, asset_path)
+                        self._set_scene_asset_in_script(
+                            script, scene_id, asset_type, asset_path, extra_assets=extra_assets
+                        )
                     except KeyError:
                         continue
                     except ScriptEditError as exc:

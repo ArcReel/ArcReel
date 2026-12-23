@@ -13,6 +13,7 @@ from lib.artifacts.artifact_manifest import (
 from lib.artifacts.artifact_provenance import (
     build_episode_script_basis,
 )
+from lib.artifacts.artifact_version_provenance import parse_image_version_basis
 from lib.artifacts.generation_input import (
     ImageGenerationInput,
     asset_sheet_input,
@@ -29,6 +30,7 @@ from lib.artifacts.planner_context import (
     normalize_script_binding,
     refusal_reason,
     same_present_file,
+    selected_media_record,
 )
 from lib.artifacts.version_manager import selected_manual_upload_snapshot
 from lib.artifacts.visual_artifact_provenance import (
@@ -63,6 +65,20 @@ from lib.references.reference_catalog import build_reference_catalog
 from lib.script.grid.layout import grid_aspect_ratio_for
 from lib.script.grid.models import GridGeneration
 from lib.script.storyboard_sequence import get_storyboard_items
+
+
+def _uses_grid_member_basis(assets: Mapping[str, Any], history: object, resource_id: str, artifact_path: str) -> bool:
+    if assets.get("grid_id") is None and assets.get("grid_cell_index") is None:
+        return False
+    if not isinstance(history, Mapping) or artifact_path != resource_relative_path("storyboards", resource_id):
+        return True
+    record = selected_media_record(history)
+    if record is None:
+        return True
+    try:
+        return parse_image_version_basis("storyboards", resource_id, record).kind != "artifact-visual/storyboard-image"
+    except TypeError, ValueError:
+        return True
 
 
 class AssetAndGridPlannerMixin(PlannerBase):
@@ -333,13 +349,12 @@ class AssetAndGridPlannerMixin(PlannerBase):
                 if not isinstance(artifact_path, str) or not artifact_path:
                     continue
                 key = ArtifactKey.episode_storyboard(episode.episode, resource_id)
-                uploaded = self._selected_upload_digest(
-                    storyboard_histories.get(resource_id), "storyboards", artifact_path
-                )
+                history = storyboard_histories.get(resource_id)
+                uploaded = self._selected_upload_digest(history, "storyboards", artifact_path)
                 if uploaded is not None:
                     self._add_if_present(key, artifact_path, build_uploaded_storyboard_basis(content_digest=uploaded))
                     continue
-                if assets.get("grid_id") is not None or assets.get("grid_cell_index") is not None:
+                if _uses_grid_member_basis(assets, history, resource_id, artifact_path):
                     if target is not None and isinstance(grid_id := assets.get("grid_id"), str):
                         grid_members = self._grid_members_by_resource(episode.episode, grid_id)
                     grid_target = grid_members.get(resource_id)
