@@ -14,6 +14,7 @@ export interface ProviderCatalog {
   customProviders: CustomProviderInfo[];
   sponsors: SponsorPreset[];
   loading: boolean;
+  settled: boolean;
   error: string | null;
   reload: () => void;
   refresh: () => Promise<CatalogRefreshResult>;
@@ -24,6 +25,7 @@ export function useProviderCatalog(language: string): ProviderCatalog {
   const [customProviders, setCustomProviders] = useState<CustomProviderInfo[]>([]);
   const [sponsors, setSponsors] = useState<SponsorPreset[]>([]);
   const [loadingToken, setLoadingToken] = useState<number | null>(0);
+  const [settled, setSettled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -61,6 +63,7 @@ export function useProviderCatalog(language: string): ProviderCatalog {
       return { status: "failed" };
     } finally {
       if (tokenRef.current === token) {
+        if (!controller.signal.aborted) setSettled(true);
         setLoadingToken((current) => (current === token || current === 0 ? null : current));
       }
     }
@@ -77,5 +80,5 @@ export function useProviderCatalog(language: string): ProviderCatalog {
     return () => abortRef.current?.abort();
   }, [reloadKey, language, load]);
 
-  return { providers, customProviders, sponsors, loading: loadingToken !== null, error, reload, refresh };
+  return { providers, customProviders, sponsors, loading: loadingToken !== null, settled, error, reload, refresh };
 }

@@ -2410,7 +2410,7 @@ export default {
   'cp_request_model_catalog': 'Поиск параметров модели',
   'cp_request_path_label': 'Путь запроса',
   'cp_request_auto_v1': '/v1 добавляется автоматически. После изменения пути он больше не добавляется.',
-  'cp_request_version_prefix_hint': 'Адрес заканчивается на {{prefix}}. Если нужный путь не находится внутри него, сначала уберите {{prefix}} выше.',
+  'cp_request_version_prefix_hint': 'Адрес заканчивается на {{prefix}}. Если нужный путь не находится внутри него, сначала уберите {{prefix}} из адреса поставщика.',
   'cp_base_url_root_hint': 'Укажите корневой адрес сайта, например https://api.example.com',
   'cp_request_default': 'По умолчанию: {{path}}',
   'cp_request_reset': 'Вернуть по умолчанию',

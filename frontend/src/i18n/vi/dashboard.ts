@@ -2370,7 +2370,7 @@ export default {
   'cp_request_model_catalog': 'Tra cứu tham số mô hình',
   'cp_request_path_label': 'Đường dẫn yêu cầu',
   'cp_request_auto_v1': '/v1 được tự động thêm vào. Sau khi bạn sửa đường dẫn, /v1 sẽ không được thêm nữa.',
-  'cp_request_version_prefix_hint': 'Địa chỉ kết thúc bằng {{prefix}}. Nếu đường dẫn đích không nằm dưới tiền tố này, hãy xóa {{prefix}} ở trên trước.',
+  'cp_request_version_prefix_hint': 'Địa chỉ kết thúc bằng {{prefix}}. Nếu đường dẫn đích không nằm dưới tiền tố này, hãy xóa {{prefix}} trong địa chỉ nhà cung cấp trước.',
   'cp_base_url_root_hint': 'Nhập địa chỉ gốc của trang, ví dụ https://api.example.com',
   'cp_request_default': 'Mặc định: {{path}}',
   'cp_request_reset': 'Khôi phục mặc định',

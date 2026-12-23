@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.cli_lifecycle import CliPathInvalidError, resolve_cli_executable
@@ -261,13 +261,17 @@ def _codex_env(codex_home: Path | None, overrides: Mapping[str, str] | None = No
 
 
 def _normalize_openai_responses_base_url(raw: str) -> str:
-    """Codex 的 Responses 根地址：去掉末尾的 ``/responses``，只填了主机的地址补 ``/v1``，与 Pi 和 OpenAI SDK 一致。"""
-    cleaned = raw.strip().rstrip("/")
-    if cleaned.endswith("/responses"):
-        cleaned = cleaned[: -len("/responses")].rstrip("/")
-    if not urlsplit(cleaned).path:
-        return f"{cleaned}/v1"
-    return cleaned
+    """Codex 的 Responses 根地址：去掉路径末尾的 ``/responses``，空路径补 ``/v1``，保留查询串与显式路径。"""
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    parsed = urlsplit(cleaned)
+    path = parsed.path.rstrip("/")
+    if path.endswith("/responses"):
+        path = path[: -len("/responses")].rstrip("/")
+    if not path:
+        path = "/v1"
+    return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, parsed.fragment))
 
 
 def _toml_key(segment: str) -> str:

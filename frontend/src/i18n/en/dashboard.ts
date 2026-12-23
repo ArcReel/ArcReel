@@ -2379,7 +2379,7 @@ export default {
   'cp_request_model_catalog': 'Model parameter lookup',
   'cp_request_path_label': 'Request path',
   'cp_request_auto_v1': '/v1 is added automatically. Once you change the path, it is no longer added.',
-  'cp_request_version_prefix_hint': 'The base URL ends with {{prefix}}. If the target endpoint is not under that path, remove {{prefix}} above first.',
+  'cp_request_version_prefix_hint': 'The base URL ends with {{prefix}}. If the target endpoint is not under that path, remove {{prefix}} from the provider base URL first.',
   'cp_base_url_root_hint': 'Enter the site root URL, e.g. https://api.example.com',
   'cp_request_default': 'Default: {{path}}',
   'cp_request_reset': 'Restore default',

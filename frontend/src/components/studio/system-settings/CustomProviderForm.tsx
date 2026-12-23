@@ -678,7 +678,7 @@ export function CustomProviderForm({
                   {t("preview_url")}
                   <span className="font-mono break-all">{urlPreview}</span>
                 </FieldHint>
-              ) : !comfyui ? (
+              ) : discoveryFormat === "openai" ? (
                 <FieldHint>{t("cp_base_url_root_hint")}</FieldHint>
               ) : undefined
             }

@@ -2379,7 +2379,7 @@ export default {
   'cp_request_model_catalog': '查询模型参数',
   'cp_request_path_label': '请求路径',
   'cp_request_auto_v1': '自动补上的 /v1。修改路径后不再自动补。',
-  'cp_request_version_prefix_hint': '接口地址末尾带有 {{prefix}}，如果目标接口不在该路径下，请先在上方去掉 {{prefix}}。',
+  'cp_request_version_prefix_hint': '接口地址末尾带有 {{prefix}}，如果目标接口不在该路径下，请先在供应商接口地址中去掉 {{prefix}}。',
   'cp_base_url_root_hint': '填写站点根地址即可，例如 https://api.example.com',
   'cp_request_default': '默认：{{path}}',
   'cp_request_reset': '恢复默认',

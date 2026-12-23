@@ -39,7 +39,7 @@ describe("RequestAddresses", () => {
         onChange={vi.fn()}
       />,
     );
-    expect(screen.queryByText(/\/v1.*请先在上方去掉|remove \/v1 above/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/v1.*供应商接口地址中去掉|remove \/v1 from the provider base URL/i)).not.toBeInTheDocument();
 
     rerender(
       <RequestAddresses
@@ -50,7 +50,7 @@ describe("RequestAddresses", () => {
         onChange={vi.fn()}
       />,
     );
-    expect(screen.queryByText(/\/v1.*请先在上方去掉|remove \/v1 above/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/v1.*供应商接口地址中去掉|remove \/v1 from the provider base URL/i)).not.toBeInTheDocument();
   });
 
   it("shows a version-prefix hint when /v1 collides with another path or when editing a path override", () => {
@@ -63,7 +63,7 @@ describe("RequestAddresses", () => {
         onChange={vi.fn()}
       />,
     );
-    expect(screen.getByText(/\/v1.*请先在上方去掉|remove \/v1 above/i)).toBeInTheDocument();
+    expect(screen.getByText(/\/v1.*供应商接口地址中去掉|remove \/v1 from the provider base URL/i)).toBeInTheDocument();
 
     rerender(
       <RequestAddresses
@@ -74,7 +74,7 @@ describe("RequestAddresses", () => {
         onChange={vi.fn()}
       />,
     );
-    expect(screen.getByText(/\/v1.*请先在上方去掉|remove \/v1 above/i)).toBeInTheDocument();
+    expect(screen.getByText(/\/v1.*供应商接口地址中去掉|remove \/v1 from the provider base URL/i)).toBeInTheDocument();
 
     rerender(
       <RequestAddresses
@@ -85,8 +85,8 @@ describe("RequestAddresses", () => {
         onChange={vi.fn()}
       />,
     );
-    expect(screen.queryByText(/\/v1.*请先在上方去掉|remove \/v1 above/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/v1.*供应商接口地址中去掉|remove \/v1 from the provider base URL/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /\/chat\/completions/ }));
-    expect(screen.getByText(/\/v1.*请先在上方去掉|remove \/v1 above/i)).toBeInTheDocument();
+    expect(screen.getByText(/\/v1.*供应商接口地址中去掉|remove \/v1 from the provider base URL/i)).toBeInTheDocument();
   });
 });

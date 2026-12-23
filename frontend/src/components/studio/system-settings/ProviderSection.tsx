@@ -19,7 +19,7 @@ import { DetailPane } from "@/components/studio/shared/DetailPane";
 
 export function ProviderSection() {
   const { t, i18n } = useTranslation(["dashboard", "common"]);
-  const { providers, customProviders, sponsors, loading, error, reload, refresh } = useProviderCatalog(i18n.language);
+  const { providers, customProviders, sponsors, loading, settled, error, reload, refresh } = useProviderCatalog(i18n.language);
   const [autoVerifyCustomId, setAutoVerifyCustomId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [, navigate] = useLocation();
@@ -81,8 +81,8 @@ export function ProviderSection() {
   }
   const choices = vendors.map((v) => ({ label: v.label, value: (v.plans.find((p) => p.configured) ?? v.plans[0]).href }));
   const showPlans = vendor && vendor.plans.length > 1;
-  // 赞助商预设随供应商目录读取；直接打开带预设的新建地址时等目录读完再预填。
-  const detail = creating && sponsorId && !sponsor && loading ? (
+  // 赞助商预设随供应商目录读取；首次直接打开带预设的新建地址时等目录读完再预填，重试时保留已挂载表单。
+  const detail = creating && sponsorId && !sponsor && loading && !settled ? (
     <DetailPane><ProviderDetailSkeleton /></DetailPane>
   ) : creating ? (
     <CustomProviderForm

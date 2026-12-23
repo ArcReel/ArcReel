@@ -14,6 +14,8 @@ from server.agent_runtime.drivers.codex import _normalize_openai_responses_base_
         ("https://api.openai.com/v1", "https://api.openai.com/v1"),
         ("https://api.openai.com/v1/responses/", "https://api.openai.com/v1"),
         ("https://proxy.example.com/custom", "https://proxy.example.com/custom"),
+        ("https://proxy.example.com?tenant=a", "https://proxy.example.com/v1?tenant=a"),
+        ("https://proxy.example.com/responses?tenant=a", "https://proxy.example.com/v1?tenant=a"),
         ("http://127.0.0.1:9911", "http://127.0.0.1:9911/v1"),
     ],
 )
