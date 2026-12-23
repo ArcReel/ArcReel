@@ -6,7 +6,7 @@
     uv run python scripts/gate.py backend frontend     # 点名的域总是完整运行
     uv run python scripts/gate.py --list               # 触发路径与完整步骤
 
-全量 pytest / Vitest 步骤跨 worktree 排队。ARCREEL_GATE_LOCK 可覆盖机器锁路径，
+全量 pytest / Vitest 和 e2e-live 测试跨 worktree 排队。ARCREEL_GATE_LOCK 可覆盖机器锁路径，
 ARCREEL_TESTMON_SEED_DIR 可覆盖增量测试种子缓存目录。
 """
 
@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from array import array
 from collections.abc import Generator, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -57,6 +58,7 @@ class Step:
 UV = ("uv", "run")
 PYTEST = (*UV, "python", "-m", "pytest")
 BACKEND_SUITE = Step((*PYTEST, "-n", "4", "--dist", "loadfile", "--max-worker-restart=0"), heavy=True)
+BACKEND_TYPECHECK = Step((*UV, "basedpyright", "--warnings"))
 FRONT = ROOT / "frontend"
 FRONTEND_SUITE = Step(("pnpm", "test"), FRONT, heavy=True)
 FULL_SUITES: dict[str, Step] = {
@@ -68,7 +70,7 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
     "backend": (
         Step((*UV, "ruff", "check", ".")),
         Step((*UV, "ruff", "format", "--check", ".")),
-        Step((*UV, "basedpyright", "--warnings")),
+        BACKEND_TYPECHECK,
         Step((*UV, "lint-imports")),
         Step((*UV, "deptry", "lib", "server", "alembic", "scripts", "tests")),
         BACKEND_SUITE,
@@ -90,7 +92,7 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
     "website": (Step(("pnpm", "check"), ROOT / "website"),),
     "e2e-live": (
         Step(("pnpm", "exec", "vite", "build"), FRONT),
-        Step(("env", "E2E_PREBUILT=1", "pnpm", "e2e:live"), FRONT),
+        Step(("env", "E2E_PREBUILT=1", "pnpm", "e2e:live"), FRONT, heavy=True),
     ),
 }
 
@@ -253,6 +255,9 @@ def _execute(step: Step, root: Path = ROOT, *, lock_path: Path | None = None) ->
         lock.release()
 
 
+PACKAGE_TESTS = ("packages/*/tests/test_*.py", "packages/*/tests/*/test_*.py")
+BACKEND_TESTS = ("tests/*/test_*.py", *PACKAGE_TESTS)
+BACKEND_SOURCES = ("server/*.py", "lib/*.py", "packages/*/src/*.py")
 BACKEND_SHARED = (
     "*/__init__.py",
     "*/__main__.py",
@@ -267,6 +272,8 @@ BACKEND_SHARED = (
     "server/http/i18n.py",
     "server/mcp/remote_mcp.py",
 )
+FRONTEND_SOURCES = ("frontend/src/*.ts", "frontend/src/*.tsx")
+FRONTEND_LINT = (*FRONTEND_SOURCES, "frontend/e2e/*.ts", "frontend/e2e/*.mjs")
 FRONTEND_SHARED = (
     "frontend/src/i18n/*",
     "frontend/src/branding.*",
@@ -282,6 +289,7 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
     suite = FULL_SUITES[name]
     sources = []
     tests = []
+    has_package_tests = False
     all_backend_eligible = True
     for path in paths:
         if _unknown(path):
@@ -293,13 +301,15 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
         if not (root / path).is_file():
             return [suite]
         if name == "backend":
-            if _matches(path, ("tests/*/test_*.py",)):
+            if _matches(path, PACKAGE_TESTS):
+                has_package_tests = True  # 子包域已单独运行 pytest。
+            elif _matches(path, BACKEND_TESTS):
                 tests.append(path)
-            elif _matches(path, ("server/*.py", "lib/*.py")) and not _matches(path, BACKEND_SHARED):
+            elif _matches(path, BACKEND_SOURCES) and not _matches(path, BACKEND_SHARED):
                 sources.append(path)
             else:
                 return [suite]
-        elif not _matches(path, ("frontend/src/*.ts", "frontend/src/*.tsx")) or _matches(path, FRONTEND_SHARED):
+        elif not _matches(path, FRONTEND_SOURCES) or _matches(path, FRONTEND_SHARED):
             return [suite]
         elif _matches(path, ("*.test.ts", "*.test.tsx")):
             tests.append(path.removeprefix("frontend/"))
@@ -325,7 +335,7 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
             steps.append(Step((*vitest, "related", "--run", "--maxWorkers=1", *sources), FRONT, junit_runner="vitest"))
         if tests:
             steps.append(Step((*vitest, "run", "--maxWorkers=1", *tests), FRONT, junit_runner="vitest"))
-    return steps or [suite]
+    return steps if steps or has_package_tests else [suite]
 
 
 def _source_fshas(path: Path) -> set[str]:
@@ -340,36 +350,33 @@ def _source_fshas(path: Path) -> set[str]:
 
 def _testmon_covers_current_sources(sources: Iterable[str], root: Path = ROOT) -> bool:
     """确认改动源码均已在 .testmondata 中以当前内容通过覆盖且库中无失败用例。"""
-    source_list = list(sources)
+    pending = set(sources)
     db_path = root / ".testmondata"
-    if not source_list or not db_path.is_file():
+    if not pending or not db_path.is_file():
         return False
     try:
         with contextlib.closing(sqlite3.connect(db_path)) as con:
-            if con.execute("SELECT 1 FROM test_execution WHERE failed != 0 LIMIT 1").fetchone():
+            # pytest-testmon 2.4.2 将每条测试覆盖的 fp.id 存为无符号整数数组。
+            if con.execute("PRAGMA user_version").fetchone() != (17,):
                 return False
+            passing_fps: set[int] = set()
+            for failed, deps in con.execute("SELECT failed, deps FROM test"):
+                if failed != 0 or not isinstance(deps, bytes):
+                    return False
+                passing_fps.update(array("I", deps))
             rows = con.execute(
                 """
-                SELECT DISTINCT f.filename, f.fsha
-                FROM file_fp f
-                JOIN test_execution_file_fp tef ON tef.fingerprint_id = f.id
-                JOIN test_execution te ON te.id = tef.test_execution_id
-                WHERE te.failed = 0 AND f.fsha IS NOT NULL
+                SELECT f.path, f.fsha, fp.id, fp.stale
+                FROM file f JOIN fp ON fp.file_id = f.id
+                WHERE f.fsha IS NOT NULL
                 """
-            ).fetchall()
-    except sqlite3.Error:
+            )
+            for path, fsha, fp_id, stale in rows:
+                if path in pending and stale == 0 and fp_id in passing_fps and fsha in _source_fshas(root / path):
+                    pending.remove(path)
+    except sqlite3.Error, OSError, ValueError:
         return False
-    recorded: dict[str, set[str]] = {}
-    for filename, fsha in rows:
-        recorded.setdefault(Path(filename).as_posix(), set()).add(fsha)
-    for source in source_list:
-        try:
-            expected = _source_fshas(root / source)
-        except OSError:
-            return False
-        if not (recorded.get(source, set()) & expected):
-            return False
-    return True
+    return not pending
 
 
 def _is_hex_sha(value: str) -> bool:
@@ -523,6 +530,35 @@ def _run_quick_tests(
     return 0
 
 
+def _quick_static_steps(name: str, paths: list[str], root: Path) -> tuple[Step, ...]:
+    steps = tuple(step for step in DOMAINS[name] if not step.heavy)
+    changed = [p for p in paths if name in select_domains([p])]
+    patterns = BACKEND_TESTS if name == "backend" else FRONTEND_LINT
+    if not changed or not all(_matches(p, patterns) and (root / p).is_file() for p in changed):
+        return steps
+    if name == "backend":
+        scoped = Step((*BACKEND_TYPECHECK.argv, *changed))
+        return tuple(scoped if step == BACKEND_TYPECHECK else step for step in steps)
+    files = (p.removeprefix("frontend/") for p in changed)
+    return (
+        Step(("pnpm", "typecheck"), FRONT),
+        Step(("pnpm", "exec", "eslint", *files), FRONT),
+        Step(("pnpm", "knip"), FRONT),
+        Step(("pnpm", "lint:deps"), FRONT),
+    )
+
+
+def _quick_live_steps(paths: list[str], root: Path) -> tuple[Step, ...]:
+    build, live = DOMAINS["e2e-live"]
+    triggers = [p for p in paths if _matches(p, ("frontend/e2e/*", "frontend/playwright.config.ts")) or _unknown(p)]
+    if not triggers:
+        return ()
+    if all(fnmatch.fnmatchcase(p, "frontend/e2e/live/*.spec.ts") and (root / p).is_file() for p in triggers):
+        specs = (p.removeprefix("frontend/") for p in triggers)
+        live = replace(live, argv=(*live.argv, *specs))
+    return build, live
+
+
 def run_domains(
     domains: list[str],
     paths: list[str],
@@ -534,17 +570,26 @@ def run_domains(
     lock_path: Path | None = None,
 ) -> int:
     started = time.monotonic()
+    ran = []
     for name in domains:
         steps = DOMAINS[name]
+        if name == "e2e-live" and name not in complete:
+            steps = _quick_live_steps(paths, root)
+            if not steps:
+                print("[gate] 快检跳过 e2e-live", flush=True)
+                continue
+        ran.append(name)
         quick = name in FULL_SUITES and name not in complete
-        for step in (step for step in steps if not (quick and step.heavy)):
+        if quick:
+            steps = _quick_static_steps(name, paths, root)
+        for step in steps:
             if code := _execute(step, root, lock_path=lock_path):
                 return code
         if quick and (
             code := _run_quick_tests(name, paths, root, merge_base=merge_base, seed_dir=seed_dir, lock_path=lock_path)
         ):
             return code
-    print(f"[gate] {' '.join(domains)} 全部通过，用时 {time.monotonic() - started:.0f}s", flush=True)
+    print(f"[gate] {' '.join(ran)} 全部通过，用时 {time.monotonic() - started:.0f}s", flush=True)
     return 0
 
 
