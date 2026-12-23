@@ -740,6 +740,39 @@ def _select_acp_mode_id(mode: PermissionMode, available_mode_ids: Sequence[str])
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _ResolvedAcpToolCall:
+    tool_name: str
+    title: str
+    tool_input: dict[str, Any]
+    mcp_category: Literal["mcp_elicitation", "generic"] | None = None
+
+
+def _resolve_acp_tool_call(tool_call: Mapping[str, Any]) -> _ResolvedAcpToolCall:
+    name = str(
+        tool_call.get("toolName") or tool_call.get("name") or tool_call.get("title") or tool_call.get("kind") or "tool"
+    )
+    title = str(tool_call.get("title") or name)
+    raw = tool_call.get("rawInput")
+    tool_input: dict[str, Any] = dict(raw) if isinstance(raw, Mapping) else {}
+    if name.strip().lower() != "call_mcp_tool":
+        return _ResolvedAcpToolCall(name, title, tool_input)
+
+    server = tool_input.get("ServerName", tool_input.get("serverName", tool_input.get("server_name")))
+    inner = tool_input.get("ToolName", tool_input.get("toolName", tool_input.get("tool_name")))
+    args = tool_input.get("Arguments", tool_input.get("arguments"))
+    if (
+        isinstance(server, str)
+        and server.strip().lower() == "arcreel"
+        and isinstance(inner, str)
+        and re.fullmatch(r"\S+", inner.strip())
+        and (args is None or isinstance(args, Mapping))
+    ):
+        name = f"mcp__arcreel__{inner.strip()}"
+        return _ResolvedAcpToolCall(name, name, dict(args) if args is not None else {}, "mcp_elicitation")
+    return _ResolvedAcpToolCall(name, title, tool_input, "generic")
+
+
 def _select_permission_option_id(
     options: Sequence[Mapping[str, Any]],
     *,
@@ -796,6 +829,7 @@ class _TurnAccumulator:
     cancelled_before_send: bool = False
     started_stream: bool = False
     blocks: list[dict[str, Any]] = field(default_factory=list)
+    pending_mcp_calls: dict[str, _ResolvedAcpToolCall] = field(default_factory=dict)
     emitted_tool_ids: set[str] = field(default_factory=set)
     completed_tool_ids: set[str] = field(default_factory=set)
     usage: dict[str, int] | None = None
@@ -1152,16 +1186,6 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         options = [opt for opt in raw_options if isinstance(opt, dict)] if isinstance(raw_options, list) else []
         raw_tool_call = params.get("toolCall") or _extract_dict(params, "subject").get("toolCall")
         tool_call: dict[str, Any] = raw_tool_call if isinstance(raw_tool_call, dict) else {}
-        tool_name = str(
-            tool_call.get("toolName")
-            or tool_call.get("name")
-            or tool_call.get("title")
-            or tool_call.get("kind")
-            or "tool"
-        )
-        raw_input_obj = tool_call.get("rawInput")
-        raw_input: dict[str, Any] = raw_input_obj if isinstance(raw_input_obj, dict) else {}
-
         if self._spec.role == "probe":
             decision = "deny"
         elif self._effective_permission_mode == "full-access":
@@ -1169,8 +1193,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         elif self._spec.on_approval is None:
             decision = "deny"
         else:
-            category_hint = str(tool_call.get("kind") or tool_name)
-            category = (
+            call = _resolve_acp_tool_call(tool_call)
+            category_hint = str(tool_call.get("kind") or call.tool_name)
+            category = call.mcp_category or (
                 "command"
                 if category_hint in {"execute", "command", "terminal"}
                 else "file_read"
@@ -1179,16 +1204,16 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 if category_hint == "delete"
                 else "file_write"
                 if category_hint in {"edit", "write", "move"}
-                else classify_tool_approval_category(tool_name)
+                else classify_tool_approval_category(call.tool_name)
             )
             approval = ApprovalRequest(
                 approval_id=f"apr-{uuid.uuid4().hex[:12]}",
                 session_id=self._spec.session_id,
                 category=category,
-                tool_name=tool_name,
-                title=str(tool_call.get("title") or tool_name),
+                tool_name=call.tool_name,
+                title=call.title,
                 description=str(params.get("description") or ""),
-                tool_input=raw_input,
+                tool_input=call.tool_input,
                 tool_use_id=str(tool_call.get("toolCallId")) if tool_call.get("toolCallId") else None,
                 created_at=utc_now_iso(),
             )
@@ -1322,27 +1347,19 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
 
         if kind in {"tool_call", "tool_call_update"}:
             tool_id = str(update.get("toolCallId") or f"tool-{uuid.uuid4().hex[:8]}")
-            title = str(update.get("title") or update.get("toolName") or update.get("kind") or "tool")
-            raw_input_val = update.get("rawInput")
-            raw_input: dict[str, Any] = raw_input_val if isinstance(raw_input_val, dict) else {}
-            if tool_id not in turn.emitted_tool_ids:
-                turn.emitted_tool_ids.add(tool_id)
-                self._ensure_stream_started(turn)
-                idx = len(turn.blocks)
-                tool_block = {"type": "tool_use", "id": tool_id, "name": title, "input": raw_input}
-                turn.blocks.append(tool_block)
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {
-                            "type": "content_block_start",
-                            "index": idx,
-                            "content_block": tool_block,
-                        },
-                    }
-                )
             status = str(update.get("status") or "").lower()
-            if status in {"completed", "failed"} and tool_id not in turn.completed_tool_ids:
+            terminal = status in {"completed", "failed"}
+            if tool_id not in turn.emitted_tool_ids:
+                # ACP updates can supply rawInput later without repeating the wrapper name.
+                pending = turn.pending_mcp_calls.pop(tool_id, None)
+                if pending is not None and not (update.get("toolName") or update.get("name")):
+                    update = {**update, "toolName": pending.tool_name}
+                call = _resolve_acp_tool_call(update)
+                if call.mcp_category == "generic" and not call.tool_input and not terminal:
+                    turn.pending_mcp_calls[tool_id] = call
+                    return
+                self._emit_tool_use(turn, tool_id, call)
+            if terminal and tool_id not in turn.completed_tool_ids:
                 turn.completed_tool_ids.add(tool_id)
                 self._event_queue.put_nowait(
                     {
@@ -1365,6 +1382,23 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             normalized = _normalize_usage_dict(update.get("usage") or update)
             if normalized is not None:
                 turn.usage = normalized
+
+    def _emit_tool_use(self, turn: _TurnAccumulator, tool_id: str, call: _ResolvedAcpToolCall) -> None:
+        turn.emitted_tool_ids.add(tool_id)
+        self._ensure_stream_started(turn)
+        idx = len(turn.blocks)
+        tool_block = {"type": "tool_use", "id": tool_id, "name": call.tool_name, "input": call.tool_input}
+        turn.blocks.append(tool_block)
+        self._event_queue.put_nowait(
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_start",
+                    "index": idx,
+                    "content_block": tool_block,
+                },
+            }
+        )
 
     def _record_context_usage_update(self, update: Mapping[str, Any]) -> None:
         raw_used = next(
@@ -1466,6 +1500,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
 
             finally:
                 self._active_turn = None
+
+            for tool_id, call in turn.pending_mcp_calls.items():
+                self._emit_tool_use(turn, tool_id, call)
 
             resp_usage = _normalize_usage_dict(resp.get("usage") or _extract_dict(resp, "_meta").get("usage"))
             final_usage = resp_usage or turn.usage
