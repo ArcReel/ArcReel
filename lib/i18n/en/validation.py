@@ -141,6 +141,7 @@ MESSAGES = {
         "The project was imported, but {count} asset library links could not be saved; generation sends these "
         "images as image content. Upload them again or select them from the asset library if needed"
     ),
+    "arch_missing_asset_sheet_omitted": "Asset sheet {path} is missing. The backup omits this image and its registration. The original project is unchanged.",
     "arch_non_standard_entry_excluded": "Non-standard top-level directory/file '{entry}' was excluded from the export",
     "arch_invalid_project_json": "Cannot parse {file}: {path}",
     "arch_version_history_malformed": "{location}: the version history is not in the expected format",

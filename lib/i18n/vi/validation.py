@@ -141,6 +141,7 @@ MESSAGES = {
         "Đã nhập dự án nhưng không lưu được {count} liên kết thư viện tư liệu; khi tạo, các ảnh này được "
         "gửi dưới dạng nội dung ảnh. Nếu cần, hãy tải lên lại hoặc chọn từ thư viện tư liệu"
     ),
+    "arch_missing_asset_sheet_omitted": "Không tìm thấy ảnh tài sản {path}. Bản sao lưu bỏ qua ảnh và mục đăng ký tương ứng. Dự án gốc không thay đổi.",
     "arch_non_standard_entry_excluded": "Thư mục/tệp cấp cao không chuẩn '{entry}' không được đưa vào bản xuất",
     "arch_invalid_project_json": "Không phân tích được {file}: {path}",
     "arch_version_history_malformed": "{location}: cấu trúc lịch sử phiên bản không đúng định dạng mong đợi",

@@ -120,6 +120,14 @@ def _retire_removed_originals(project_dir: Path, removed: Sequence[str]) -> Gene
         yield
 
 
+def _reconcile_sheet_claim(project_dir: Path, asset_type: str, name: str) -> None:
+    """在项目元数据写回后、新图登记前，撤掉已失去目标的旧登记。"""
+    from lib.artifacts.artifact_activation import reconcile_artifact_target_claims
+    from lib.artifacts.artifact_manifest import ArtifactKey
+
+    reconcile_artifact_target_claims(project_dir, (ArtifactKey.asset_sheet(asset_type, name),))
+
+
 class ProjectAssetOperations(ProjectScriptStore):
     """项目级资产条目、衍生设定图、引用扫描、级联重命名与合并。"""
 
@@ -145,19 +153,15 @@ class ProjectAssetOperations(ProjectScriptStore):
         and its image) can retire their claims without a second transaction.
         """
 
-        from lib.artifacts.artifact_activation import reconcile_artifact_target_claims
-        from lib.artifacts.artifact_manifest import ArtifactKey
-
         spec = ASSET_SPECS[asset_type]
         project_dir = self.get_project_path(project_name)
-        canonical_name: str | None = None
-        sheet_path_changed = False
+        changed_sheet: str | None = None
         removed_originals: list[str] = []
         result: dict[str, Any] = {}
         changes: list[dict[str, Any]] = []
 
         def _mutate(project: dict) -> None:
-            nonlocal canonical_name, sheet_path_changed
+            nonlocal changed_sheet
             bucket = project.get(spec.bucket_key)
             key = resolve_asset_key(bucket, name)
             if not isinstance(bucket, dict) or key is None:
@@ -169,11 +173,9 @@ class ProjectAssetOperations(ProjectScriptStore):
             before_snapshot = copy.deepcopy(entry)
             mutate_fn(entry)
             bind_original_image_paths(project_dir, spec, key, entry)
-            canonical_name = key
-            sheet_path_changed = entry.get(spec.sheet_field) != previous_sheet_path
-            removed_originals[:] = removed_owned_original_images(
-                project_dir, spec, canonical_name, before_snapshot, entry
-            )
+            if entry.get(spec.sheet_field) != previous_sheet_path:
+                changed_sheet = key
+            removed_originals[:] = removed_owned_original_images(project_dir, spec, key, before_snapshot, entry)
             result.update(entry)
             changes.extend(
                 diff_asset_entries({key: asset_body(before_snapshot)}, {key: asset_body(entry)}, asset_type=asset_type)
@@ -188,19 +190,10 @@ class ProjectAssetOperations(ProjectScriptStore):
                     )
                 )
 
-        def _reconcile_claim(_project_file: Path) -> None:
-            if not sheet_path_changed:
-                return
-            if canonical_name is None:  # pragma: no cover - mutation contract
-                raise RuntimeError("asset update did not resolve a canonical identity")
-            reconcile_artifact_target_claims(
-                project_dir,
-                (ArtifactKey.asset_sheet(asset_type, canonical_name),),
-            )
-
         def _commit(project_file: Path) -> None:
             with _retire_removed_originals(project_dir, removed_originals):
-                _reconcile_claim(project_file)
+                if changed_sheet is not None:
+                    _reconcile_sheet_claim(project_dir, asset_type, changed_sheet)
                 if on_commit is not None:
                     on_commit(project_file)
 
@@ -1129,7 +1122,12 @@ class ProjectAssetOperations(ProjectScriptStore):
                 raise KeyError(f"{spec.label_zh} '{name}' 不存在")
             bucket[key][spec.sheet_field] = sheet_path
 
-        return self.update_project(project_name, _mutate, on_commit=on_commit)
+        def _commit(project_file: Path) -> None:
+            _reconcile_sheet_claim(project_file.parent, asset_type, name)
+            if on_commit is not None:
+                on_commit(project_file)
+
+        return self.update_project(project_name, _mutate, on_commit=_commit)
 
     def install_asset_sheet_bytes(
         self,
@@ -1183,6 +1181,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                 atomic_write_json(project_file, project)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write_bytes(target, content)
+                _reconcile_sheet_claim(project_dir, asset_type, key)
                 if on_commit is not None:
                     on_commit(target)
 
