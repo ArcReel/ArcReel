@@ -143,6 +143,7 @@ def test_unsafe_or_duplicate_manifest(market, rel):
         ("scripts/check.py", b'token = (f"{get_token()}" +\n"my-real-secret-1234")', "skill_secret"),
         ("scripts/check.py", b'token = f"{get_token()}", "my-real-secret-1234"', "skill_secret"),
         ("scripts/check.py", b'token = f"{a}" if a else "my-real-secret-1234"', "skill_secret"),
+        ("notes.md", b'Use `api_key = f"{k}" if k else "my-real-secret-1234"` here', "skill_secret"),
         ("scripts/check.py", b'token = f"{a}" or "my-real-secret-1234"', "skill_secret"),
         ("notes.md", b'token=Bearer {{password: {{"my-real-secret-1234"', "skill_secret"),
         ("scripts/check.py", b'{"Authorization": f"Key {key}", "password": "my-real-secret-1234"}', "skill_secret"),
@@ -257,6 +258,8 @@ def test_unlisted_and_missing_files_or_symlinks(market):
         '{"Authorization": f"Bearer {token}" if token else ""}',
         "api_key = f'{settings.api_key}' if settings.api_key else None",
         'Use `api_key = f"{settings.api_key}"` in your script.\n| `token = f"{token}"` | desc |\napi_key: {{{api_key}}}',
+        'Use `api_key = f"{k}" if k else None` and `Client(api_key=f"{key}")` here.',
+        'headers = {"Authorization": f"Bearer {token}",}',
         'token=<">\nsecret=<a\rb>',
         ("token=a.b #" * 16000),
         "token = os.getenv('TOKEN')" + (" " * 50000) + "!",
@@ -325,6 +328,8 @@ def test_secret_scan_scales_linearly_on_dense_single_line_comments():
         (b"", b'token=f"{a}" if ', 8192, b"", True),
         (b"", b'token=f"{a}" if a else None; ', 4500, b"", False),
         (b"{", b'"token": f"{a}", ', 6000, b'"x": 1}', False),
+        (b"", b"token=<a>\n", 52428, b"", False),
+        (b"", b"token=<a>\r", 52428, b"", False),
     ],
 )
 def test_secret_scan_linear_budget(prefix, unit, count, suffix, expected):
