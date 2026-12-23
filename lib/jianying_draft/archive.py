@@ -8,6 +8,9 @@
 
 下载时才代入本机草稿目录、草稿名与剪映版本（5.x 用 ``draft_content.json``，6+ 用 ``draft_info.json``），
 并把项目里的素材一起打进下载包。
+
+剪映首页在草稿第一次打开前不读草稿内容：卡片时长取 ``draft_meta_info.json`` 的 ``tm_duration``，封面取草稿目录里的
+``draft_cover.jpg``。时长在下载时写入，封面随产物保存。
 """
 
 import json
@@ -48,6 +51,8 @@ INDEX_NAME = "arcreel_jianying_draft.json"
 DRAFT_DIR = "draft"
 ASSETS_DIR = "assets"
 CONTENT_NAME = "draft_content.json"
+META_NAME = "draft_meta_info.json"
+COVER_NAME = "draft_cover.jpg"
 INDEX_FORMAT = 1
 
 SUBTITLE_TRACK = "字幕"
@@ -172,10 +177,11 @@ def write_jianying_draft(
     height: int,
     hold_frames: Mapping[str, Path],
     with_narration_track: bool,
+    cover: Path | None,
     output: Path,
     workspace: Path,
 ) -> None:
-    """把摆好的片段写成剪映草稿产物；``hold_frames`` 按剪辑片段 ID 给出定格用的出点帧静帧。
+    """把摆好的片段写成剪映草稿产物；``hold_frames`` 按剪辑片段 ID 给出定格用的出点帧静帧，``cover`` 是首页封面。
 
     始终至少有一条字幕轨，带旁白版本至少有一条旁白轨；旁白或字幕互相重叠时按需增轨，每条轨内不重叠。
     重叠音频分轨，音量与淡入淡出写进片段的音量与淡入淡出字段。
@@ -283,6 +289,8 @@ def write_jianying_draft(
         lambda text: text.replace(staged_prefix, f"{ASSETS_PLACEHOLDER}/"),
     )
     content_path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+    if cover is not None:
+        shutil.copy2(cover, draft_dir / COVER_NAME)
 
     index = {"format": INDEX_FORMAT, "duration_us": placement.duration_us, "assets": staging.index}
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -296,14 +304,14 @@ def write_jianying_draft(
                 archive.write(staging.directory / name, f"{ASSETS_DIR}/{name}", zipfile.ZIP_STORED)
 
 
-def _read_index(archive: zipfile.ZipFile) -> dict[str, dict[str, object]]:
+def _read_index(archive: zipfile.ZipFile) -> dict[str, Any]:
     try:
         index = json.loads(archive.read(INDEX_NAME).decode("utf-8"))
     except (KeyError, UnicodeDecodeError, ValueError) as exc:
         raise JianyingDraftArchiveError("剪映草稿产物缺少可读的素材索引") from exc
     if not isinstance(index, dict) or index.get("format") != INDEX_FORMAT or not isinstance(index.get("assets"), dict):
         raise JianyingDraftArchiveError("剪映草稿产物的素材索引格式不受支持")
-    return index["assets"]
+    return index
 
 
 def _read_content(archive: zipfile.ZipFile) -> dict[str, Any]:
@@ -342,7 +350,7 @@ def _resolve_project_asset(project_dir: Path, source: Mapping[str, object]) -> P
 def verify_jianying_draft(path: Path, *, project_dir: Path, expected_duration_us: int) -> None:
     """验收剪映草稿产物：素材路径全是占位符且都能找到来源，主视频轨总长等于剪辑时间线时长。"""
     with zipfile.ZipFile(path) as archive:
-        assets = _read_index(archive)
+        assets = _read_index(archive)["assets"]
         content = _read_content(archive)
         names = set(archive.namelist())
     for material_path in _material_paths(content):
@@ -381,7 +389,8 @@ def package_jianying_draft(
     assets_dir = f"{draft_root.rstrip('/\\')}/{draft_name}/{ASSETS_DIR}"
     content_name = "draft_info.json" if jianying_version == "6" else CONTENT_NAME
     with zipfile.ZipFile(path) as archive, zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as packed:
-        assets = _read_index(archive)
+        index = _read_index(archive)
+        assets = index["assets"]
         content = _map_strings(
             _read_content(archive), lambda text: text.replace(f"{ASSETS_PLACEHOLDER}/", f"{assets_dir}/")
         )
@@ -390,8 +399,12 @@ def package_jianying_draft(
             if info.is_dir() or not info.filename.startswith(f"{DRAFT_DIR}/"):
                 continue
             relative = info.filename.removeprefix(f"{DRAFT_DIR}/")
-            if relative != CONTENT_NAME:
-                packed.writestr(f"{draft_name}/{relative}", archive.read(info))
+            if relative == CONTENT_NAME:
+                continue
+            data = archive.read(info)
+            if relative == META_NAME:
+                data = json.dumps(json.loads(data) | {"tm_duration": index["duration_us"]}, ensure_ascii=False)
+            packed.writestr(f"{draft_name}/{relative}", data)
         for name, source in assets.items():
             target = f"{draft_name}/{ASSETS_DIR}/{name}"
             compression = zipfile.ZIP_STORED if Path(name).suffix.lower() in _STORED_SUFFIXES else zipfile.ZIP_DEFLATED

@@ -30,7 +30,7 @@ from lib.episode.episode_ids import episode_file_label
 from lib.i18n import _ as translate_default
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.path_safety import safe_join
-from lib.infra.thumbnail import extract_video_frame_before
+from lib.infra.thumbnail import extract_video_frame_before, extract_video_thumbnail
 from lib.jianying_draft.archive import (
     JianyingDraftArchiveError,
     JianyingVersion,
@@ -57,6 +57,9 @@ from server.services.presentation.presentation_read_model import (
     PresentationReadModelService,
 )
 from server.services.presentation.timeline_units import TimelineUnitMaterials, load_episode_items
+
+_COVER_WINDOW_US = 100_000
+"""封面取入点后这段时间内的最后一帧，足够覆盖低帧率素材的一帧。"""
 
 _WINDOWS_UNSAFE_NAME_CHARACTERS = str.maketrans(dict.fromkeys('<>:"/\\|?*', "_"))
 
@@ -133,8 +136,20 @@ class JianyingDraftJob:
             height=height,
             hold_frames=hold_frames,
             with_narration_track=self.narration == WITH_NARRATION,
+            cover=await self._cover(workspace),
             output=output,
             workspace=workspace,
+        )
+
+    async def _cover(self, workspace: Path) -> Path | None:
+        """首个片段的开场画面；取不出时草稿照常导出，剪映首页显示黑色封面。"""
+        first = self.placement.clips[0]
+        source = await asyncio.to_thread(safe_join, self.project_dir, first.video_path, require_file=True)
+        output = workspace / "cover.jpg"
+        if first.is_image:
+            return await extract_video_thumbnail(source, output)
+        return await extract_video_frame_before(
+            source, output, microseconds_to_seconds(first.source_in_us + _COVER_WINDOW_US)
         )
 
     async def accept(self, output: Path) -> None:
