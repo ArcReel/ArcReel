@@ -45,6 +45,15 @@ ArcReel Agent 支持两类来源：
 
 对话栏显示生效档位。所选档位不可用时，会话改用支持的更严档位并显示原因。Harness 无法执行每次审批时，会话拒绝启动。子会话不能超过父会话的权限。外部 `/mcp` 由宿主自行授权。
 
+审批卡仅对**项目编辑（`edit`）和 Harness 文件写入（`file_write`）**提供「本会话都允许」，两类分别授权，授权后当前会话内同类操作不再弹窗；收紧权限档位后需要重新授权。付费生成（`generate`，含批量生成）、删除覆盖、命令执行以及第三方 MCP 工具的交互式授权（`mcp_elicitation`）均不提供「本会话都允许」，当前档位未自动放行时每次仍需单独确认。
+
+**Docker 与 `root` 环境下的权限限制及处理**：
+
+官方 Docker 镜像在启动入口修正挂载目录属主后会切换到非 root 用户（`arcreel`，默认 UID 1000，会按 `PUID`/`PGID` 或 `/app/projects` 的非 root 宿主机属主自动调整）运行，Claude Code 可完整使用含「完全访问」在内的全部四档权限。若在自定义环境或旧版镜像中以 `root` 身份运行服务（`euid == 0`），Claude Code 会禁用「完全访问」并保留「每次审批」「自动接受编辑」「智能放行」，选择「完全访问」时自动降级为「智能放行」并在界面提示原因；此外，若所用的 Claude Code CLI 或账号不支持原生「智能放行」，会话初始化时会回退到「自动接受编辑」，此时付费生成每次仍会弹窗审批。详见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。如需恢复完整四档或减少弹窗，可选用以下方式：
+
+- **使用新版官方 Docker 镜像或非 root 用户运行**：避免以 `root` 身份启动服务，即可在 Claude Code 中启用「完全访问」。
+- **改用不受 `root` 限制的 Harness**：Codex 与 Pi 在 `root` 环境下仍支持全部四档权限。官方 Docker 镜像已预置独立 Pi（`/opt/pi`）与 Node.js；使用统一供应商的 Anthropic Messages 或 OpenAI Responses 文本模型时，可在「我的 Agent」编辑对应 Agent 将 Harness 切换为 **Pi**，或直接选用由 Pi 承载的 OpenAI Chat Completions / Gemini 文本模型。
+
 点击对话栏的模型名称，左侧会定位到当前 Agent。点击右侧模型即可切换。同名模型下方显示模型 ID。模型和权限之间的菜单用于选择推理强度。未指定档位时优先使用「中」，没有「中」时使用第一个可用档位。模型明确不支持推理时隐藏菜单。本地 ACP 会话优先显示程序报告的档位。
 
 在输入框键入 `@` 或点击 **+ → 引用项目内容**，可搜索分集、已加载的镜头、角色、场景、道具和商品。当前视图排在首位。用上下方向键选择，按回车添加，按 Esc 关闭。可以添加多条引用，点击每条旁的 × 单独移除。切换画布不会添加或替换引用，会话标题只取消息正文。
@@ -77,15 +86,6 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
 
 同一供应商可以供多个 Agent 使用。点击「添加 Agent」，选择同一供应商，再分别设置名称、模型范围和推理强度。对话栏按 Agent 列出可用模型，每个 Agent 的收藏独立保存。新会话中选择的 Agent、模型和推理强度会同步到设置。删除默认 Agent 时，系统按创建顺序选择下一个可用的 Agent。删除 Agent 不会删除聊天记录。
 
-要连接外部 Agent，请打开「设置 → Agent → 外部接入」。访问 `/mcp` 需要以 `arc-` 开头的访问令牌。创建后请立即保存完整令牌。令牌列表只显示前缀。
-
-- 选择「自动配置」后，准备好令牌，将提示词复制给外部 Agent。它会安装 `ArcReel/skills`、配置 `/mcp`、提示你提供令牌，并调用 `list_projects` 验证连接。
-- 选择「手动配置」后，先确认令牌有效，或点击「创建访问令牌」。页面会显示当前实例的 `/mcp` 端点。选择客户端，复制命令或配置。在本页刚创建的令牌会自动填入，请勿分享含令牌的内容或将它提交到代码仓库。点击「隐藏令牌」、吊销该令牌、离开或刷新页面都会清除临时填入的令牌。看到 `<YOUR_ARC_TOKEN>` 时，请手动替换为完整令牌。
-  - **Claude Code** 在终端运行复制的命令。
-  - **Codex** 将配置写入 `~/.codex/config.toml`。如果配置中使用了 `bearer_token_env_var`，启动前在同一终端运行 `export ARCREEL_API_KEY=<YOUR_ARC_TOKEN>`。
-  - **Cursor** 将配置写入 `.cursor/mcp.json`。
-  - **通用 JSON** 适用于支持 Streamable HTTP 的其他 MCP 客户端。
-
 Docker 镜像预装了独立 [Pi 发行包](https://github.com/earendil-works/pi/releases)（`/opt/pi`）和 Node.js。源码部署可用 `npm install -g @earendil-works/pi-coding-agent` 安装 Pi。其他本地 ACP 程序可通过官方 ACP Registry 发现和配置。
 
 在 Linux 或 macOS 上，打开「设置 → Agent → Harness」，点击 Claude Code、Codex 或 Antigravity 旁的「安装」或「更新」。ArcReel 在服务器上运行官方安装程序，验证版本后才切换。安装过程中可以取消。Docker 重建时请保留数据卷，其中的 `runtime/cli-bin` 和 `runtime/managed-cli` 分别存放命令入口和安装文件。
@@ -110,13 +110,30 @@ ArcReel 的订阅登录严格委托各 Harness 官方未修改 CLI 流程，不�
 
 > **团队共享自托管实例建议使用允许团队使用的商业/按量统一供应商 API 密钥**，不要在多人共享的实例中共用单一个人订阅 OAuth 账号或限个人单席位的 API 订阅套餐（例如火山方舟 Agent Plan 等个人套餐条款同样限制密钥仅限本人单席位使用）。具体席位与共享权限以各模型厂商的服务条款为准；按量统一供应商密钥也便于在「设置 → 用量与费用」中查看按量调用的估算费用。
 
-## 3. 统一 MCP 服务登记 {#mcp-registry}
+## 3. 统一 MCP 服务与外部 Agent 接入 {#mcp-registry}
 
 内嵌会话启动时自动挂载内置 `arcreel` 回环 Streamable HTTP MCP 服务（仅监听 `127.0.0.1`，使用可吊销 `Authorization: Bearer` 请求头鉴权），与外部 `/mcp` 共享同一套单源 Agent 工具集及统一的异步批次句柄契约。
 
 两个宿主对同一工具显示相同的风险信息。MCP 注解标明只读和删除覆盖，工具描述还会区分编辑和付费生成。批次按其中最高风险的操作归类。外部宿主自行决定是否放行。
 
 升级后请检查已保存的授权规则。查询视频报价用 `estimate_generation`，提交付费批次用 `submit_generation`。用 `create_timeline` 按脚本新建或复制已有时间线，用 `export_timeline` 导出成片或剪映草稿。改名、恢复修订和删除时间线分别用 `rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。用 `manage_episode` 新建或调序，删集单独用 `delete_episode`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
+
+### 3.1 外部 Agent 接入 ArcReel（远程 MCP） {#external-agent-mcp}
+
+日常创作可以直接使用工作台内置的 ArcReel Agent，无需额外安装外部客户端；如果你习惯在 Claude Code、Codex、Cursor 或其他支持 Streamable HTTP 的 MCP 客户端中操作项目，可通过外部接入连接本实例的 `/mcp` 端点。
+
+打开「设置 → Agent → 外部接入」。访问 `/mcp` 需要以 `arc-` 开头的访问令牌。创建后请立即保存完整令牌。令牌列表只显示前缀。
+
+- 选择「自动配置」后，准备好令牌，将提示词复制给外部 Agent。它会安装 `ArcReel/skills`、配置 `/mcp`、提示你提供令牌，并调用 `list_projects` 验证连接。
+- 选择「手动配置」后，先确认令牌有效，或点击「创建访问令牌」。页面会显示当前实例的 `/mcp` 端点。选择客户端，复制命令或配置。在本页刚创建的令牌会自动填入，请勿分享含令牌的内容或将它提交到代码仓库。点击「隐藏令牌」、吊销该令牌、离开或刷新页面都会清除临时填入的令牌。看到 `<YOUR_ARC_TOKEN>` 时，请手动替换为完整令牌。
+  - **Claude Code** 在终端运行复制的命令。
+  - **Codex** 将配置写入 `~/.codex/config.toml`。如果配置中使用了 `bearer_token_env_var`，启动前在同一终端运行 `export ARCREEL_API_KEY=<YOUR_ARC_TOKEN>`。
+  - **Cursor** 将配置写入 `.cursor/mcp.json`。
+  - **通用 JSON** 适用于支持 Streamable HTTP 的其他 MCP 客户端。
+
+远程访问与反向代理要求（HTTPS、SSE 长连接、`CORS_ORIGINS` 白名单以及即使 `AUTH_ENABLED=false` 也必须携带 `arc-` 令牌）见[环境变量](../ops/deployment.md#environment-variables)。
+
+### 3.2 为内嵌 Agent 登记第三方 MCP 服务 {#third-party-mcp}
 
 打开「设置 → Agent → MCP 服务」时，默认选中「整个实例（所有项目）」，在此范围内的修改会影响所有项目。只想修改某个项目时，先在「服务生效范围」中选中该项目，核对项目名后再添加服务或覆盖继承的开关。会话级覆盖仍只作用于对应会话。
 
