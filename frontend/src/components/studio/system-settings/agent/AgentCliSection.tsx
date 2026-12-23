@@ -146,10 +146,7 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
 
   const load = useCallback(async () => {
     if (!await loadStatus()) return;
-    const { engines } = useHarnessStatusStore.getState();
-    if (engines.some(engine => engine.installed) && !engines.some(engine => engine.checked_at)) {
-      void checkUpdates({ force: false });
-    }
+    void checkUpdates({ force: false });
   }, [loadStatus, checkUpdates]);
 
   useEffect(() => {

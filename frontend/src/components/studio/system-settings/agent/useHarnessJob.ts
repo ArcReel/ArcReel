@@ -7,9 +7,11 @@ import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import type { CliEngineStatus, CliJob } from "@/types";
 import { errMsg } from "@/utils/async";
 
-function running(job?: CliJob | null) {
+export function isHarnessJobRunning(job?: CliJob | null) {
   return !!job && !["completed", "cancelled", "failed"].includes(job.phase);
 }
+
+const running = isHarnessJobRunning;
 
 const idle = { pending: false, error: "" };
 type OnCompleted = () => Promise<void>;

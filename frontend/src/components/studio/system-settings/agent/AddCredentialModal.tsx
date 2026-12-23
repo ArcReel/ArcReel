@@ -2,7 +2,7 @@ import { CheckCircle, Copy, Download, ExternalLink, Loader2, RefreshCw } from "l
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { settingsSectionPath } from "@/app-routes";
 import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import { API, ApiRequestError } from "@/api";
@@ -27,7 +27,7 @@ import type {
 import { copyText } from "@/utils/clipboard";
 import { errMsg } from "@/utils/async";
 
-import { useHarnessJob } from "./useHarnessJob";
+import { isHarnessJobRunning, useHarnessJob } from "./useHarnessJob";
 import { StableButtonLabel } from "./StableButtonLabel";
 import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEditor";
 
@@ -497,18 +497,32 @@ function OAuthInstall({ kind, name, open, onClose, onInstalled }: {
   onInstalled: () => Promise<void>;
 }) {
   const { t } = useTranslation("dashboard");
+  const confirmLeave = useConfirmLeave();
+  const [, navigate] = useLocation();
   const status = useHarnessStatusStore(s => s.engines.find(item => item.engine_kind === kind));
   useEffect(() => {
     const store = useHarnessStatusStore.getState();
     if (open && !status && !store.loading) void store.loadStatus();
   }, [open, status]);
-  const job = useHarnessJob(open && status?.can_install && !status.installed ? status : undefined, onInstalled);
+  const installable = !!status && (isHarnessJobRunning(status.job) || (status.can_install && !status.installed));
+  const job = useHarnessJob(open && installable ? status : undefined, onInstalled);
+  const harnessPath = settingsSectionPath("agent-harness");
   return (
     <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
       <p>{t("agent_oauth_install_first", { name })}</p>
       <div className="flex flex-wrap items-center gap-3">
-        {status?.can_install && !status.installed && <HarnessInstall name={name} job={job} />}
-        <Link href={settingsSectionPath("agent-harness")} onClick={onClose} className="text-xs text-primary hover:underline">
+        {installable && <HarnessInstall name={name} job={job} />}
+        <Link
+          href={harnessPath}
+          onClick={(event) => {
+            event.preventDefault();
+            confirmLeave(() => {
+              onClose();
+              navigate(harnessPath);
+            }, { scope: "direct-agent" });
+          }}
+          className="text-xs text-primary hover:underline"
+        >
           {t("agent_harness_manual")} →
         </Link>
       </div>

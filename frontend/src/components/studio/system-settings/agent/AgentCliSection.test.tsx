@@ -43,7 +43,7 @@ it("keeps paths in the dialog and offers manual install instructions on the card
         real_path: "/usr/local/bin/claude",
         resolved_source: "path",
         version: "2.1.0",
-        checked_at: "2026-04-21T09:00:00Z",
+        checked_at: new Date().toISOString(),
       }),
       engine("codex", {
         display_name: "Codex",
@@ -120,7 +120,7 @@ it("starts a managed install and cancels only the displayed job", async () => {
   list.mockReturnValueOnce(refresh.promise);
   render(<AgentCliSection />);
   expect(screen.getByRole("article", { name: "codex" })).not.toHaveTextContent("操作已取消");
-  await act(async () => refresh.resolve({ engines: [{ ...cancelled, installed: true, version: "2.0", checked_at: "2026-04-21T09:00:00Z" }] }));
+  await act(async () => refresh.resolve({ engines: [{ ...cancelled, installed: true, version: "2.0", checked_at: new Date().toISOString() }] }));
   expect(screen.getByText("2.0")).toBeVisible();
   expect(screen.queryByText("操作已取消")).not.toBeInTheDocument();
 });
@@ -155,7 +155,7 @@ it("finishes the remount probe without rolling back a faster job poll", async ()
 
 it("resumes polling after remount and refreshes the version after publication", async () => {
   const job = { action: "update", id: "two", phase: "verify", error: null } as const;
-  const current = engine("codex", { can_install: true, installed: true, job, version: "1.0", checked_at: "2026-04-21T09:00:00Z" });
+  const current = engine("codex", { can_install: true, installed: true, job, version: "1.0", checked_at: new Date().toISOString() });
   const completed = { ...job, phase: "completed" } as const;
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValueOnce({ engines: [current] })
     .mockReturnValueOnce(new Promise(() => {}))
@@ -197,7 +197,7 @@ it("shows Harness configuration without fetching or rendering obsolete runtime l
 it("checks upstream on demand and only offers an update when a newer version exists", async () => {
   const current = engine("codex", {
     installed: true, can_install: true, resolved_source: "managed", version: "1.0",
-    checked_at: "2026-04-21T09:00:00Z", update_status: "up_to_date",
+    checked_at: new Date().toISOString(), update_status: "up_to_date",
   });
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [current] });
   const pending = createDeferred<{ engines: CliEngineStatus[] }>();
@@ -273,21 +273,50 @@ it("checks again when the server no longer has a cached version and explains man
     installed: true, resolved_source: "explicit", version: "1.0",
     explicit_path: "/opt/pi", resolved_path: "/opt/pi",
   });
+  const nowIso = new Date().toISOString();
   vi.spyOn(API, "listAgentCliStatuses")
-    .mockResolvedValueOnce({ engines: [{ ...local, checked_at: "2026-04-21T09:00:00Z", update_status: "up_to_date" }] })
+    .mockResolvedValueOnce({ engines: [{ ...local, checked_at: nowIso, update_status: "up_to_date" }] })
     .mockResolvedValue({ engines: [local] });
   const check = vi.spyOn(API, "checkAgentCliUpdates").mockResolvedValue({ engines: [{
-    ...local, latest_version: "2.0", update_status: "update_available", checked_at: "2026-04-22T09:00:00Z",
+    ...local, latest_version: "2.0", update_status: "update_available", checked_at: nowIso,
   }] });
   const first = render(<AgentCliSection />);
   expect(await screen.findByText("全部已是最新")).toBeVisible();
   first.unmount();
   render(<AgentCliSection />);
   expect(await screen.findByText("当前使用自定义路径，请手动更新该程序")).toBeVisible();
-  expect(check).toHaveBeenCalledExactlyOnceWith({ force: false });
+  expect(check).toHaveBeenCalledExactlyOnceWith({ force: false, signal: undefined });
   expect(screen.queryByRole("button", { name: "更新" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "配置路径" }));
   expect(await screen.findByRole("textbox")).toHaveValue("/opt/pi");
   fireEvent.click(screen.getByRole("button", { name: "恢复自动检测" }));
   expect(screen.getByRole("textbox")).toHaveValue("");
+});
+
+it("rechecks expired failed cache entries and preserves newer in_use when an older check finishes", async () => {
+  const expired = new Date(Date.now() - 120_000).toISOString();
+  const stale = engine("pi", {
+    installed: true, version: "1.0", in_use: false, update_status: "check_failed", checked_at: expired,
+  });
+  vi.spyOn(API, "listAgentCliStatuses")
+    .mockResolvedValueOnce({ engines: [stale] })
+    .mockResolvedValueOnce({ engines: [{ ...stale, in_use: true }] });
+  const slowCheck = createDeferred<{ engines: CliEngineStatus[] }>();
+  const check = vi.spyOn(API, "checkAgentCliUpdates").mockReturnValueOnce(slowCheck.promise);
+
+  await useHarnessStatusStore.getState().loadStatus();
+  const pending = useHarnessStatusStore.getState().checkUpdates({ force: false });
+  expect(check).toHaveBeenCalledOnce();
+  await useHarnessStatusStore.getState().loadStatus();
+  expect(useHarnessStatusStore.getState().engines[0]?.in_use).toBe(true);
+
+  slowCheck.resolve({ engines: [{
+    ...stale, in_use: false, latest_version: "2.0", update_status: "update_available", checked_at: new Date().toISOString(),
+  }] });
+  await pending;
+  expect(useHarnessStatusStore.getState().engines[0]).toMatchObject({
+    in_use: true,
+    latest_version: "2.0",
+    update_status: "update_available",
+  });
 });

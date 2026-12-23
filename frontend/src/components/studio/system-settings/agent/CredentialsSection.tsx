@@ -33,7 +33,7 @@ import { errMsg, voidCall } from "@/utils/async";
 import { createProviderLabel } from "@/utils/providers/provider-models";
 
 import { ACP_CUSTOM_PRESET_ID, AcpPresetPicker } from "./AcpLocalCommandEditor";
-import { useHarnessJob } from "./useHarnessJob";
+import { isHarnessJobRunning, useHarnessJob } from "./useHarnessJob";
 import { AddCredentialModal, HarnessInstall } from "./AddCredentialModal";
 import { AgentChoice } from "./AgentChoice";
 
@@ -540,7 +540,8 @@ function AgentCard({ agent, group, active, busy, statuses, onRepaired, onEdit, o
   const local = agent.source_kind === "local_acp";
   const harness = !local && health === "engine_unavailable"
     ? statuses?.find(item => item.engine_kind === agent.engine_kind) : undefined;
-  const missing = harness?.can_install && !harness.installed ? harness : undefined;
+  const missing = harness && (isHarnessJobRunning(harness.job) || (harness.can_install && !harness.installed))
+    ? harness : undefined;
   const job = useHarnessJob(missing, onRepaired);
   const engine = agentHarness(agent)?.name ?? "ACP";
   const subtitle = provider
@@ -726,8 +727,9 @@ function ProviderTarget({ groups, agent, statuses, busy, save, error, cancel, ch
   const options = group ? providerHarnesses(group, statuses) : [];
   const selected = options.find(option => option.kind === engine) ?? options[0];
   const kind = selected?.kind;
-  const missing = selected?.status && !selected.status.installed ? selected.status : undefined;
-  const job = useHarnessJob(missing?.can_install ? missing : undefined);
+  const missing = selected?.status && (isHarnessJobRunning(selected.status.job) || !selected.status.installed)
+    ? selected.status : undefined;
+  const job = useHarnessJob(missing && (isHarnessJobRunning(missing.job) || missing.can_install) ? missing : undefined);
   const models = selected?.models ?? [];
   const choices = models.filter(m => !subset || subset.includes(m.model_id));
   const providerChanged = provider !== agent?.provider_id;
@@ -782,7 +784,7 @@ function ProviderTarget({ groups, agent, statuses, busy, save, error, cancel, ch
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-warn/8 px-3 py-2.5 text-sm ring-1 ring-warn/25">
               <span>{t("agent_harness_required", { name: missing.display_name })}</span>
               {missing.can_install ? <HarnessInstall name={missing.display_name} job={job} /> : (
-                <Link href={settingsSectionPath("agent-harness")} onClick={cancel} className="text-xs text-primary hover:underline">
+                <Link href={settingsSectionPath("agent-harness")} className="text-xs text-primary hover:underline">
                   {t("agent_harness_manual")} →
                 </Link>
               )}

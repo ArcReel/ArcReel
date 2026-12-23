@@ -32,17 +32,38 @@ function initialState() {
   };
 }
 
+const SUCCESS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const FAILED_CACHE_TTL_MS = 60 * 1000;
+
+function isCheckFresh(engine: CliEngineStatus, now: number): boolean {
+  if (!engine.checked_at) return false;
+  const checkedAt = Date.parse(engine.checked_at);
+  if (Number.isNaN(checkedAt)) return false;
+  const ttl = engine.update_status === "check_failed" ? FAILED_CACHE_TTL_MS : SUCCESS_CACHE_TTL_MS;
+  return now - checkedAt < ttl;
+}
+
 export const useHarnessStatusStore = create<HarnessStatusState>((set, get) => {
   let loadId = 0;
   let checkId = 0;
+  let statusWriteSeq = 0;
   let pendingCheck: Promise<boolean> | null = null;
 
-  function merge(engines: CliEngineStatus[], snapshot: HarnessStatusState) {
+  function merge(
+    engines: CliEngineStatus[],
+    snapshot: HarnessStatusState,
+    source: "status" | "check",
+    snapshotStatusSeq: number,
+  ) {
     const current = get();
+    const preserveInUse = source === "check" && statusWriteSeq !== snapshotStatusSeq;
     const merged = engines.map((engine) => {
       const kind = engine.engine_kind;
       const local = current.engines.find(item => item.engine_kind === kind);
       if (!local) return engine;
+      if (preserveInUse && local.in_use !== engine.in_use) {
+        engine = { ...engine, in_use: local.in_use };
+      }
       // Polls and path edits can finish while a list or update check is in flight.
       if (current.jobEpochs[kind] !== snapshot.jobEpochs[kind]) {
         if (local.explicit_path !== engine.explicit_path || local.job?.phase === "completed") return local;
@@ -56,17 +77,19 @@ export const useHarnessStatusStore = create<HarnessStatusState>((set, get) => {
       }
       return engine;
     });
+    if (source === "status") statusWriteSeq += 1;
     set({ engines: merged, initialized: true, error: null });
   }
 
   async function check(force: boolean, signal?: AbortSignal) {
     const id = ++checkId;
     const snapshot = get();
+    const snapshotStatusSeq = statusWriteSeq;
     set({ checkingUpdates: true });
     try {
       const { engines } = await API.checkAgentCliUpdates({ force, signal });
       if (id !== checkId || signal?.aborted) return false;
-      merge(engines, snapshot);
+      merge(engines, snapshot, "check", snapshotStatusSeq);
       return true;
     } catch {
       // Offline checks leave the last known local installation usable.
@@ -84,11 +107,12 @@ export const useHarnessStatusStore = create<HarnessStatusState>((set, get) => {
     async loadStatus({ signal } = {}) {
       const id = ++loadId;
       const snapshot = get();
+      const snapshotStatusSeq = statusWriteSeq;
       set({ loading: true, error: null });
       try {
         const { engines } = await API.listAgentCliStatuses({ signal });
         if (id !== loadId || signal?.aborted) return false;
-        merge(engines, snapshot);
+        merge(engines, snapshot, "status", snapshotStatusSeq);
         return true;
       } catch (error) {
         if (id === loadId && !signal?.aborted) set({ error: errMsg(error) });
@@ -100,7 +124,11 @@ export const useHarnessStatusStore = create<HarnessStatusState>((set, get) => {
     checkUpdates({ force = false, signal } = {}) {
       const { initialized, engines } = get();
       if (!force) {
-        if (initialized && engines.some(engine => engine.checked_at)) return Promise.resolve(true);
+        const now = Date.now();
+        const installed = engines.filter(engine => engine.installed);
+        if (initialized && (installed.length === 0 || installed.every(engine => isCheckFresh(engine, now)))) {
+          return Promise.resolve(true);
+        }
         if (get().checkingUpdates && pendingCheck) return pendingCheck;
       }
       pendingCheck = check(force, signal);
@@ -120,6 +148,7 @@ export const useHarnessStatusStore = create<HarnessStatusState>((set, get) => {
     reset() {
       ++loadId;
       ++checkId;
+      statusWriteSeq = 0;
       pendingCheck = null;
       set(initialState());
     },

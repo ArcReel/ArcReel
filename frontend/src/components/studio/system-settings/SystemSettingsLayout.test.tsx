@@ -110,14 +110,14 @@ describe("SystemSettingsLayout", () => {
   it.each([true, false])("仅使用中的 Harness 在两级导航显示更新提示 (in_use=%s)", async (in_use) => {
     const status = { engines: [{
       engine_kind: "pi", display_name: "Pi", installed: true, version: "1.0", latest_version: "2.0",
-      in_use, update_status: "update_available" as const, checked_at: "2026-04-21T09:00:00Z",
+      in_use, update_status: "update_available" as const, checked_at: new Date().toISOString(),
       resolved_path: null, real_path: null, resolved_source: "managed" as const, explicit_path: null, manual_install_hint: "",
     }] };
     vi.mocked(API.checkAgentCliUpdates).mockResolvedValue(status);
     vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue(status);
     renderPage("/app/settings", "section=agent-harness");
     expect(await screen.findByText("有新版本")).toBeVisible();
-    expect(API.checkAgentCliUpdates).toHaveBeenCalledExactlyOnceWith({ force: false });
+    expect(API.checkAgentCliUpdates).toHaveBeenCalledExactlyOnceWith({ force: false, signal: undefined });
     for (const name of [/^Agent/, /^Harness/]) {
       const link = within(screen.getByRole("link", { name }));
       const dot = link.queryByRole("img", { name: "可更新 1 项" });
