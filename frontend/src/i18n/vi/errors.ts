@@ -74,7 +74,7 @@ export default {
   "video_reference_audio_slots_insufficient": "Mô hình {{model}} gắn mỗi đoạn âm thanh tham chiếu vào một tư liệu tham chiếu, nhưng chỉ có {{slots}} tư liệu cho {{count}} đoạn; hãy bổ sung ảnh tham chiếu cho các nhân vật đó, hoặc giảm số nhân vật có âm thanh tham chiếu",
   "video_reference_audio_unreadable": "Mô hình {{model}} có âm thanh tham chiếu bị thiếu hoặc không đọc được; đã hủy tạo: {{names}}; hãy kiểm tra đường dẫn âm thanh tham chiếu",
   "video_reference_audio_unsupported": "{{provider}}/{{model}} không hỗ trợ âm thanh tham chiếu; đã hủy tạo. Hãy bỏ âm thanh tham chiếu của nhân vật, hoặc chuyển sang mô hình có hỗ trợ tham chiếu giọng nói",
-  "external_image_supply_unavailable": "Chưa cấu hình nguồn cấp URL ảnh bên ngoài. Hãy cấu hình kết nối lưu trữ đối tượng hoặc nhập địa chỉ công khai của instance trong mục Lưu trữ phương tiện của Cài đặt",
+  "external_image_supply_unavailable": "Cần có URL ảnh có thể truy cập từ bên ngoài. Hãy cấu hình lưu trữ đối tượng hoặc nhập địa chỉ công khai của instance trong mục Lưu trữ phương tiện của Cài đặt.",
   "model_not_selected": "Một thiết lập mô hình trong dự án chỉ chọn nhà cung cấp {{provider}} mà chưa chọn mô hình; hãy chọn lại mô hình trong Cài đặt dự án",
   "video_reference_images_exceeded": "Mô hình {{model}} nhận tối đa {{limit}} ảnh tham chiếu. Yêu cầu có {{count}} ảnh. Ảnh vượt giới hạn: {{names}}. Hãy giảm số tài sản hoặc lượt nhắc, chia cảnh hoặc chọn mô hình có giới hạn cao hơn.",
   "video_reference_images_required": "Mô hình {{model}} cần ít nhất một ảnh tham chiếu; hãy cung cấp ảnh tham chiếu",

@@ -822,7 +822,7 @@ MESSAGES = {
     "provider_asset_import_too_large": "素材图片超过 {max_mb} MB，没有导入",
     "provider_asset_import_invalid_image": "素材内容不是可用的 PNG、JPEG 或 WebP 图片，没有导入",
     "provider_asset_upload_needs_object_storage": "上传到素材库需要提供外部可拉取的图片地址。请在设置的「媒体存储」中配置对象存储或实例公网访问地址后重试",
-    "external_image_supply_unavailable": "未配置外部图片 URL 供给来源。请在设置的「媒体存储」中配置对象存储连接，或在公网部署时填写实例公网访问地址",
+    "external_image_supply_unavailable": "需要先提供外部可访问的图片地址。请在设置的「媒体存储」中配置对象存储，或填写实例公网访问地址。",
     "external_image_content_digest_mismatch": "冻结图片的内容摘要与记录不一致，未能签发外部取图地址",
     "public_base_url_invalid": "实例公网访问地址格式不正确。请填写完整的 http:// 或 https:// 地址，且不要包含用户名、密码、查询参数、锚点或路径点段",
     "public_base_url_required_for_test": "请先填写实例公网访问地址，再执行可达性测试",

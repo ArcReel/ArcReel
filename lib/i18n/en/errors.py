@@ -871,7 +871,7 @@ MESSAGES = {
     "provider_asset_import_too_large": "The asset image is larger than {max_mb} MB and was not imported",
     "provider_asset_import_invalid_image": "The asset is not a usable PNG, JPEG, or WebP image and was not imported",
     "provider_asset_upload_needs_object_storage": "Uploading to an asset library requires an externally fetchable image URL. Configure object storage or an instance public URL under Media storage in Settings, then try again",
-    "external_image_supply_unavailable": "No external image URL source is configured. Configure an object storage connection or, for public deployments, set an instance public URL under Media storage in Settings",
+    "external_image_supply_unavailable": "A publicly reachable image URL is required. Configure object storage or a public instance URL under Media storage in Settings.",
     "external_image_content_digest_mismatch": "The frozen image digest did not match the recorded digest, so an external fetch URL could not be issued",
     "public_base_url_invalid": "The instance public URL is invalid. Enter a full http:// or https:// URL without credentials, query strings, fragments, or dot path segments",
     "public_base_url_required_for_test": "Enter an instance public URL before running the reachability test",

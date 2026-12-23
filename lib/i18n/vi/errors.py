@@ -873,7 +873,7 @@ MESSAGES = {
     "provider_asset_import_too_large": "Ảnh tư liệu lớn hơn {max_mb} MB nên chưa được nhập",
     "provider_asset_import_invalid_image": "Nội dung tư liệu không phải ảnh PNG, JPEG hoặc WebP hợp lệ nên chưa được nhập",
     "provider_asset_upload_needs_object_storage": "Tải lên thư viện tư liệu cần một URL ảnh có thể truy xuất từ bên ngoài. Hãy cấu hình lưu trữ đối tượng hoặc địa chỉ công khai của instance trong mục Lưu trữ phương tiện của Cài đặt rồi thử lại",
-    "external_image_supply_unavailable": "Chưa cấu hình nguồn cấp URL ảnh bên ngoài. Hãy cấu hình kết nối lưu trữ đối tượng hoặc nhập địa chỉ công khai của instance trong mục Lưu trữ phương tiện của Cài đặt",
+    "external_image_supply_unavailable": "Cần có URL ảnh có thể truy cập từ bên ngoài. Hãy cấu hình lưu trữ đối tượng hoặc nhập địa chỉ công khai của instance trong mục Lưu trữ phương tiện của Cài đặt.",
     "external_image_content_digest_mismatch": "Mã băm của ảnh đã đóng băng không khớp với bản ghi nên không thể cấp URL tải bên ngoài",
     "public_base_url_invalid": "Địa chỉ công khai của instance không hợp lệ. Hãy nhập đầy đủ http:// hoặc https:// và không chứa thông tin đăng nhập, chuỗi truy vấn, phân đoạn (#) hay đoạn đường dẫn . / ..",
     "public_base_url_required_for_test": "Hãy nhập địa chỉ công khai của instance trước khi kiểm tra khả năng truy cập",
