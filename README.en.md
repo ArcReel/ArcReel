@@ -138,7 +138,7 @@
 ArcReel supports narration, drama, and ad creation. Creators can let an Agent orchestrate scripting, assets, storyboarding, and editing, while reviewing, editing, or regenerating any stage in the workspace.
 
 - Reuse character, look, scene, prop, and product references across shots, compare multiple candidates, and restore earlier versions.
-- Connect embedded Agents, external `/mcp` clients, and reusable creative skills with risk-based approvals for critical actions.
+- Connect embedded Agents, external `/mcp` clients, and reusable creative skills, with configurable approval tiers for embedded sessions (external `/mcp` hosts control their own approvals).
 - Configure text, image, video, and voice providers in one place, check cost estimates before generation, and track actual usage after calls.
 - Edit multi-track timelines inside the studio and export playable MP4 videos or editable drafts for the mainland-China edition of Jianying. CapCut compatibility has yet to be verified.
 
