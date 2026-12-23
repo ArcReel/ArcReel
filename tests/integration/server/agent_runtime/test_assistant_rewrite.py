@@ -47,7 +47,6 @@ async def test_rewrite_branches_and_dispatches_and_is_idempotent(tmp_path: Path,
                 source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
-                model="claude-sonnet-4-6",
             )
             await AgentRepository(db).set_default(conn.id)
             await db.commit()

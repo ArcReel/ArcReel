@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDeferred } from "@/test/deferred";
@@ -36,9 +36,9 @@ const pending: OAuthLoginStart = {
 };
 const completed: OAuthLoginStart = { ...pending, ...account, status: "completed" };
 
-function openSubscription() {
+function openSubscription(engine_kind = "claude_code") {
   const props = { onSubmit: vi.fn(), onClose: vi.fn() };
-  const modal = render(<AddCredentialModal open {...props} />);
+  const modal = render(<AddCredentialModal open initial={{ engine_kind }} {...props} />);
   return { ...modal, props };
 }
 
@@ -86,7 +86,7 @@ describe("subscription login", () => {
     expect(link).toHaveAttribute("target", "_blank");
     await user.click(screen.getByRole("button", { name: "复制链接" }));
     expect(await navigator.clipboard.readText()).toBe(pending.authorize_url);
-    await user.type(screen.getByPlaceholderText("粘贴回调 URL 或授权码…"), "abc123");
+    await user.type(screen.getByPlaceholderText("粘贴授权码或回调网址"), "abc123");
     await user.click(screen.getByRole("button", { name: "完成登录" }));
     expect(await callback.mock.calls[0][0].json()).toMatchObject({ code: "abc123" });
   });
@@ -97,49 +97,98 @@ describe("subscription login", () => {
     const poll = respondAt("GET", "/agent/oauth/login/login-1", pending);
     openSubscription();
     await act(async () => browserLogin());
-    const input = screen.getByPlaceholderText("粘贴回调 URL 或授权码…");
+    const input = screen.getByPlaceholderText("粘贴授权码或回调网址");
     fireEvent.change(input, { target: { value: "http://localhost:1455/auth/callback?code=wrong" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "完成登录" })));
-    expect(screen.getByRole("alert")).toHaveTextContent("Invalid callback");
+    expect(within(screen.getByRole("group", { name: /Claude/ })).getByRole("alert")).toHaveTextContent("Invalid callback");
     await act(async () => vi.advanceTimersByTimeAsync(4100));
     expect(poll).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("alert")).toHaveTextContent("Invalid callback");
+    expect(within(screen.getByRole("group", { name: /Claude/ })).getByRole("alert")).toHaveTextContent("Invalid callback");
     expect(input).toHaveAccessibleDescription("Invalid callback");
     fireEvent.change(input, { target: { value: "new code" } });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(input).not.toBeInvalid();
   });
 
-  it("requires a complete loopback URL for Codex", async () => {
-    start.mockResolvedValue({ ...pending, engine_kind: "codex" });
+  it("follows the requested callback interaction independently of the engine", async () => {
+    start.mockResolvedValue({ ...pending, interaction: {
+      kind: "paste_callback_url", authorize_url: pending.authorize_url, user_code: null,
+    } });
     const callback = respondAt("POST", "/agent/oauth/login/login-1/callback", completed);
-    render(<AddCredentialModal open initial={{ engine_kind: "codex", source_kind: "oauth" }} onSubmit={vi.fn()} onClose={vi.fn()} />);
+    openSubscription();
     await act(async () => browserLogin());
-    const input = screen.getByPlaceholderText("粘贴完整的 localhost 回调网址");
+    const input = screen.getByPlaceholderText("粘贴完整回调网址");
     const submit = screen.getByRole("button", { name: "完成登录" });
     fireEvent.change(input, { target: { value: "abc" } });
     expect(submit).toBeDisabled();
-    const url = "http://localhost:1455/auth/callback?code=abc&state=state";
+    const url = "https://example.com/return?code=abc&state=state";
     fireEvent.change(input, { target: { value: url } });
     await act(async () => fireEvent.click(submit));
     expect(await callback.mock.calls[0][0].json()).toMatchObject({ callback_url: url });
   });
 
-  it("combines probed and custom candidates with an independent new-session default", async () => {
+  it("offers probed and custom model IDs only when editing", async () => {
     probe.mockResolvedValue({ ...loggedIn, available_models: [{ id: "fast" }, { modelId: "large" }] });
-    const { props } = openSubscription();
-    fireEvent.click(await screen.findByRole("button", { name: "fast" }));
-    fireEvent.change(screen.getByLabelText("可用模型"), { target: { value: " custom " } });
+    const onSubmit = vi.fn();
+    render(<AddCredentialModal open mode="edit" initial={{ models: ["old"] }} onSubmit={onSubmit} onClose={vi.fn()} />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "重新检测" })));
+    expect(screen.queryByText("默认模型")).not.toBeInTheDocument();
+    expect(screen.queryByText("推理强度")).not.toBeInTheDocument();
+    expect(screen.getByText("old")).not.toBeVisible();
+    fireEvent.click(screen.getByText("自定义模型"));
+    fireEvent.click(screen.getByRole("button", { name: "old" }));
+    fireEvent.click(screen.getByRole("button", { name: "fast" }));
+    fireEvent.change(screen.getByPlaceholderText("Model ID"), { target: { value: " custom " } });
     fireEvent.click(screen.getByRole("button", { name: "添加模型" }));
-    const user = userEvent.setup();
-    const choice = screen.getByRole("combobox", { name: "默认模型" });
-    await user.click(choice);
-    await user.click(await screen.findByRole("option", { name: "custom" }));
-    expect(choice).toHaveTextContent("custom");
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
-    await waitFor(() => expect(props.onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      model: "custom", models: ["fast", "custom"],
-    })));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ models: ["fast", "custom"] })));
+  });
+
+  it("switches accounts using a Codex device code and polls through verification", async () => {
+    userEvent.setup();
+    vi.useFakeTimers();
+    const device = { ...pending, engine_kind: "codex", authorize_url: null, interaction: {
+      kind: "device_code", authorize_url: pending.authorize_url, user_code: "ABCD-1234",
+    } };
+    probe.mockResolvedValueOnce({ ...loggedIn, account_label: "Creator A" }).mockResolvedValue(loggedIn);
+    start.mockResolvedValue(device);
+    const poll = respondAt("GET", "/agent/oauth/login/login-1", { ...completed, engine_kind: "codex" })
+      .mockResolvedValueOnce({ ...device, status: "verifying", status_message: "Confirming with OpenAI" });
+    const { props } = openSubscription("codex");
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText(/Creator A/)).toBeVisible();
+    expect(screen.queryByText(/在浏览器中授权/)).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "切换账号" })));
+    expect(screen.getByText("ABCD-1234")).toBeVisible();
+    expect(screen.getByRole("link")).toHaveAttribute("href", pending.authorize_url);
+    expect(screen.queryByPlaceholderText(/粘贴/)).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "复制设备码" })));
+    expect(await navigator.clipboard.readText()).toBe("ABCD-1234");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole("status")).toHaveTextContent("正在确认登录");
+    expect(screen.getByText("Confirming with OpenAI")).toBeVisible();
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByText(/Creator B/)).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(poll).toHaveBeenCalledTimes(2);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "添加" })));
+    expect(props.onSubmit).toHaveBeenCalledWith(expect.objectContaining(account));
+  });
+
+  it("allows browser-only authorization after an unchecked Antigravity probe", async () => {
+    probe.mockResolvedValue({ ...loggedOut, engine_kind: "acp", auth_status: "unchecked" });
+    start.mockResolvedValue({ ...pending, engine_kind: "acp", interaction: {
+      kind: "browser_only", authorize_url: pending.authorize_url, user_code: null,
+    } });
+    openSubscription("acp");
+    expect(await screen.findByText(/尚未确认登录状态/)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重新检测" })).toBeEnabled();
+    await act(async () => browserLogin());
+    expect(screen.getByRole("link")).toHaveAttribute("href", pending.authorize_url);
+    expect(screen.getByRole("status")).toHaveTextContent("等待授权");
+    expect(screen.queryByPlaceholderText(/粘贴/)).not.toBeInTheDocument();
   });
 
   it("cancels pending polls on login replacement and dialog close", async () => {
@@ -175,8 +224,8 @@ describe("subscription login", () => {
       if (outcome === "success") obsolete.resolve(pending);
       else obsolete.reject(new Error("Old error"));
     });
-    expect(screen.getByRole("alert")).toHaveTextContent("Current error");
-    expect(screen.queryByPlaceholderText("粘贴回调 URL 或授权码…")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: /Claude/ })).getByRole("alert")).toHaveTextContent("Current error");
+    expect(screen.queryByPlaceholderText("粘贴授权码或回调网址")).not.toBeInTheDocument();
   });
 
   it.each(["pending", "failed"])("saves the new login identity while the follow-up probe is %s", async (state) => {
@@ -212,7 +261,7 @@ describe("subscription login", () => {
 
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "重新检测" })));
     expect(screen.queryByText(/Creator B/)).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("probe failed");
+    expect(within(screen.getByRole("group", { name: /Claude/ })).getByRole("alert")).toHaveTextContent("probe failed");
     expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
     expect(props.onSubmit).not.toHaveBeenCalled();
   });

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import sys
 from contextlib import asynccontextmanager
 
@@ -15,9 +16,10 @@ from starlette.requests import ClientDisconnect
 from lib.agent.cli_lifecycle import CliPathInvalidError
 from lib.config.repository import SystemSettingRepository
 from lib.db import get_async_session
-from server.agent_runtime.driver import ApprovalRequest, DriverRegistry
+from server.agent_runtime.driver import ApprovalRequest, DriverRegistry, EngineAuthProbe, EngineConnectionError
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
 from server.agent_runtime.fake_driver import FakeEngineDriver
+from server.agent_runtime.oauth_callback import OAuthCallbackForwardError
 from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.agent import agent_config
@@ -234,42 +236,124 @@ async def test_model_favorites_persist_in_order_without_duplicates(agent_config_
     assert options.json()["favorites"] == ["agent:1:gpt-5", "agent:3"]
 
 
-@pytest.mark.parametrize("engine_kind", ["claude_code", "codex", "acp"])
-async def test_direct_model_choices_round_trip_and_switch(agent_config_client, agent_config_app, engine_kind):
+@pytest.mark.parametrize("field", ["model", "reasoning_effort"])
+async def test_agent_crud_rejects_session_defaults(agent_config_client, agent_config_app, field):
+    registry = DriverRegistry({"claude_code": FakeEngineDriver()})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    url = "/api/v1/agent/agents"
+    client = agent_config_client
+    assert (await client.post(url, json={field: "high"})).status_code == 422
+    created = (await client.post(url, json={})).json()
+    assert field not in created
+    assert (await client.patch(f"{url}/{created['id']}", json={field: None})).status_code == 422
+
+
+@pytest.mark.parametrize("change", ["create", "set_default", "delete", "session_defaults"])
+async def test_default_change_clears_saved_model_and_effort(agent_config_client, agent_config_app, db_factory, change):
+    registry = DriverRegistry({"claude_code": FakeEngineDriver()})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    client = agent_config_client
+    url = "/api/v1/agent/agents"
+    defaults = "/api/v1/agent/session-defaults"
+    first = (await client.post(url, json={})).json()["id"]
+    saved = await client.put(defaults, json={"model": "custom:typed", "reasoning_effort": "high"})
+    assert saved.status_code == 200
+    assert (await client.post(f"{url}/{first}/default")).status_code == 200
+    assert (await client.put(defaults, json={"permission_mode": "auto"})).status_code == 200
+    async with db_factory() as db:
+        settings = SystemSettingRepository(db)
+        assert await settings.get("agent_default_model") == "custom:typed"
+        assert await settings.get("agent_default_reasoning_effort") == "high"
+    second = (await client.post(url, json={"is_default": change == "create"})).json()["id"]
+    if change == "delete":
+        assert (await client.delete(f"{url}/{first}")).status_code == 204
+    elif change == "set_default":
+        assert (await client.post(f"{url}/{second}/default")).status_code == 200
+    elif change == "session_defaults":
+        assert (await client.put(defaults, json={"agent_id": second})).status_code == 200
+    current = (await client.get(defaults)).json()
+    assert (current["agent_id"], current["model"], current["reasoning_effort"]) == (second, None, "medium")
+    async with db_factory() as db:
+        settings = SystemSettingRepository(db)
+        assert not await settings.get("agent_default_model")
+        assert not await settings.get("agent_default_reasoning_effort")
+
+
+@pytest.mark.parametrize(
+    ("engine_kind", "builtin", "label"),
+    [
+        ("claude_code", "claude-sonnet-5-5", "Claude Sonnet 5.5"),
+        ("codex", "gpt-6-luna", "GPT-6 Luna"),
+        ("acp", "gemini-3.8-flash", "Gemini 3.8 Flash"),
+    ],
+)
+async def test_direct_model_choices_round_trip_and_switch(
+    agent_config_client, agent_config_app, engine_kind, builtin, label
+):
     client = agent_config_client
     registry = DriverRegistry({engine_kind: FakeEngineDriver(engine_kind=engine_kind)})
     agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
     base = "/api/v1/agent"
     created = await client.post(
         f"{base}/agents",
-        json={
-            "engine_kind": engine_kind,
-            "account_ref": "account",
-            "account_label": "account",
-            "model": "first",
-            "models": ["first", " second ", "second", ""],
-        },
+        json={"engine_kind": engine_kind, "models": [builtin, " second ", "second", "", "kimi-k3-256k"]},
     )
     assert created.status_code == 201, created.text
     conn = created.json()
-    assert conn["models"] == ["first", "second"]
-    assert (await client.get(f"{base}/session-defaults")).json()["model"] == "first"
+    assert conn["models"] == [builtin, "second", "kimi-k3-256k"]
+    defaults = f"{base}/session-defaults"
+    assert (await client.get(defaults)).json()["model"] is None
     options = (await client.get(f"{base}/model-options")).json()
-    assert len(options["agents"]) == 1
-    assert options["agents"][0]["models"] == ["first", "second"]
+    (agent,) = options["agents"]
+    models = agent["eligible_models"]
+    assert models.count(builtin) == 1
+    assert len(models) > 3
+    assert models[-2:] == ["second", "kimi-k3-256k"]
+    assert not any(m.startswith(("gemma-", "gpt-image-")) or "-healthcare" in m for m in models)
+    assert options["direct_model_labels"][builtin] == label
+    assert options["direct_model_labels"]["second"] == "second"
+    assert set(models) == options["direct_model_labels"].keys() == options["direct_model_efforts"].keys()
     assert options["direct_model_efforts"]["second"] == ["low", "medium", "high"]
-    switched = await client.put(f"{base}/session-defaults", json={"agent_id": conn["id"], "model": "second"})
+    assert options["direct_model_efforts"]["kimi-k3-256k"] == ["low", "high", "max"]
+    switched = await client.put(defaults, json={"agent_id": conn["id"], "model": "second"})
     assert switched.status_code == 200, switched.text
     assert switched.json()["model"] == "second"
     url = f"{base}/agents/{conn['id']}"
     updated = (await client.patch(url, json={"models": ["third"]})).json()
-    assert (updated["model"], updated["models"]) == ("second", ["third"])
-    updated = (await client.patch(url, json={"model": None})).json()
-    assert (updated["model"], updated["models"]) == (None, ["third"])
-    assert (await client.patch(url, json={"models": None, "model": "kimi-k3-256k"})).json()["models"] is None
-    options = (await client.get(f"{base}/model-options")).json()
-    assert options["direct_model_efforts"]["kimi-k3-256k"] == ["low", "high", "max"]
+    assert updated["models"] == ["third"]
+    assert (await client.get(defaults)).json()["model"] == "second"
+    assert (await client.put(defaults, json={"model": None})).json()["model"] is None
+    assert (await client.patch(url, json={"models": None})).json()["models"] is None
     assert (await client.get(f"{base}/agents")).json()["agents"][0]["models"] is None
+
+
+async def test_acp_discovery_overrides_oauth_catalog_only(agent_config_client, agent_config_app):
+    from lib.agent.session_config import set_cached_acp_models
+
+    client = agent_config_client
+    registry = DriverRegistry({"acp": FakeEngineDriver(engine_kind="acp")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    url = "/api/v1/agent"
+    set_cached_acp_models("antigravity", ["gemini-3.8-flash", "discovered"])
+    try:
+        await client.post(f"{url}/agents", json={"engine_kind": "acp", "models": ["extra"]})
+        await client.post(
+            f"{url}/agents",
+            json={"source_kind": "local_acp", "engine_kind": "acp", "cli_path": sys.executable, "models": ["local"]},
+        )
+        options = (await client.get(f"{url}/model-options")).json()
+        oauth, local = options["agents"]
+        assert oauth["eligible_models"] == ["gemini-3.8-flash", "discovered", "extra"]
+        assert local["eligible_models"] == ["local"]
+        assert options["direct_model_labels"] == {
+            "gemini-3.8-flash": "Gemini 3.8 Flash",
+            "discovered": "discovered",
+            "extra": "extra",
+            "local": "local",
+        }
+        assert options["direct_model_efforts"]["local"] == ["low", "medium", "high"]
+    finally:
+        set_cached_acp_models("antigravity", [])
 
 
 @pytest.mark.parametrize(("source", "engine"), [("oauth", "claude_code"), ("local_acp", "acp")])
@@ -328,19 +412,23 @@ async def test_direct_agent_keeps_harness_and_resumes_bound_session(
 
 
 @pytest.mark.parametrize("patch", [{"permission_mode": "auto"}, {"reasoning_effort": "high"}])
-async def test_partial_defaults_keep_starter_model_automatic(agent_config_app, agent_config_client, patch):
+async def test_partial_defaults_keep_starter_model_automatic(agent_config_app, agent_config_client, db_factory, patch):
     from server.routers.providers import providers
 
     agent_config_app.include_router(providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     registry = DriverRegistry({"claude_code": FakeEngineDriver()})
     agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
     client = agent_config_client
+    async with db_factory() as db:
+        await SystemSettingRepository(db).set("agent_default_model", "stale")
+        await db.commit()
     await client.post("/api/v1/providers/anthropic/credentials", json={"name": "Primary", "api_key": "fixture"})
     saved = await client.put("/api/v1/agent/session-defaults", json=patch)
     assert saved.status_code == 200, saved.text
     (starter,) = (await client.get("/api/v1/agent/agents")).json()["agents"]
     assert saved.json()["model"] == starter["eligible_models"][0]
-    assert starter["model"] is None
+    async with db_factory() as db:
+        assert not await SystemSettingRepository(db).get("agent_default_model")
 
 
 async def test_permission_only_does_not_promote_fallback_agent(agent_config_app, agent_config_client, db_factory):
@@ -353,13 +441,54 @@ async def test_permission_only_does_not_promote_fallback_agent(agent_config_app,
         original = await repo.create(display_name="API", source_kind="provider", provider_id="anthropic")
         await repo.set_default(original.id)
         fallback = await repo.create(display_name="Login")
+        await SystemSettingRepository(db).set("agent_default_model", "unavailable-model")
+        await SystemSettingRepository(db).set("agent_default_reasoning_effort", "high")
         await db.commit()
     url = "/api/v1/agent/session-defaults"
     result = await agent_config_client.put(url, json={"permission_mode": "approval-required"})
     assert result.json()["agent_id"] == fallback.id
+    assert result.json()["model"] is None
+    assert result.json()["reasoning_effort"] == "medium"
     assert (await agent_config_client.get(url)).json()["permission_mode"] == "approval-required"
     async with db_factory() as db:
         assert (await AgentRepository(db).get_default()).id == original.id
+        assert await SystemSettingRepository(db).get("agent_default_model") == "unavailable-model"
+    promoted = await agent_config_client.put(url, json={"agent_id": fallback.id})
+    assert promoted.status_code == 200
+    assert (await agent_config_client.get(url)).json()["model"] is None
+
+
+@pytest.mark.parametrize(("mixed", "expected"), [(False, "claude_code"), (True, "pi")])
+async def test_provider_default_harness_keeps_all_models(agent_config_app, agent_config_client, mixed, expected):
+    from server.routers.providers import custom_providers
+
+    agent_config_app.include_router(custom_providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    registry = DriverRegistry({kind: FakeEngineDriver(engine_kind=kind) for kind in ("claude_code", "pi")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    models = [{"model_id": "a", "display_name": "A", "endpoint": "anthropic-messages"}]
+    if mixed:
+        models.append({"model_id": "b", "display_name": "B", "endpoint": "openai-chat"})
+    provider = await agent_config_client.post(
+        "/api/v1/custom-providers",
+        json={
+            "display_name": "Relay",
+            "base_url": "https://example.invalid",
+            "discovery_format": "openai",
+            "api_key": "fixture",
+            "models": models,
+        },
+    )
+    url = "/api/v1/agent/agents"
+    (starter,) = (await agent_config_client.get(url)).json()["agents"]
+    fields = {"source_kind": "provider", "provider_id": f"custom-{provider.json()['id']}"}
+    created = await agent_config_client.post(url, json=fields)
+    assert created.status_code == 201, created.text
+    for agent in (starter, created.json()):
+        assert agent["engine_kind"] == expected
+        assert agent["eligible_models"] == [model["model_id"] for model in models]
+    if mixed:
+        override = await agent_config_client.post(url, json={**fields, "engine_kind": "claude_code"})
+        assert override.json()["eligible_models"] == ["a"]
 
 
 @pytest.mark.parametrize("pin", ["anthropic", None])
@@ -392,7 +521,6 @@ async def test_model_only_switch_respects_protocol_pin(agent_config_app, agent_c
             source_kind="provider",
             provider_id=provider.provider_id,
             wire_protocol=pin,
-            model="a",
         )
         await repo.set_default(agent.id)
         await db.commit()
@@ -409,7 +537,7 @@ async def test_model_only_switch_respects_protocol_pin(agent_config_app, agent_c
     assert saved["model"] == ("a" if pin else "b")
 
 
-async def test_starter_and_cloned_agents_keep_independent_defaults_and_survive_key_deletion(
+async def test_starter_and_cloned_agents_keep_independent_choices_and_survive_key_deletion(
     agent_config_app, agent_config_client
 ):
     from server.routers.providers import providers
@@ -437,14 +565,13 @@ async def test_starter_and_cloned_agents_keep_independent_defaults_and_survive_k
     assert (await client.put(defaults, json={"agent_id": copy["id"], "model": first})).status_code == 400
     automatic = await client.put(defaults, json={"agent_id": copy["id"]})
     assert automatic.json()["model"] == second
-    assert (await client.get(url)).json()["agents"][1]["model"] is None
+    assert (await client.get(defaults)).json()["model"] == second
     selected = (await client.put(defaults, json={"agent_id": copy["id"], "model": second})).json()
     assert selected["agent_id"] == copy["id"]
     old, new = (await client.get(url)).json()["agents"]
     assert not old["is_default"]
-    assert old["model"] is None
     assert new["is_default"]
-    assert new["model"] == second
+    assert (await client.get(defaults)).json()["model"] == second
     for agent, expected in [(old, first), (new, second)]:
         assert (await client.post(f"{url}/{agent['id']}/test")).json()["overall"] == "ok"
         spec = driver.opened_specs[-1]
@@ -465,7 +592,10 @@ async def test_starter_and_cloned_agents_keep_independent_defaults_and_survive_k
     assert (await client.get(defaults)).json()["agent_id"] is None
 
 
-async def test_provider_probe_drops_unsupported_reasoning_effort(agent_config_app, agent_config_client, monkeypatch):
+@pytest.mark.parametrize("effort", ["max", "invalid"])
+async def test_invalid_saved_preferences_fall_back_for_defaults_and_probe(
+    agent_config_app, agent_config_client, db_factory, monkeypatch, effort
+):
     from lib.agent import session_config
     from server.routers.providers import providers
 
@@ -477,8 +607,10 @@ async def test_provider_probe_drops_unsupported_reasoning_effort(agent_config_ap
     await client.post("/api/v1/providers/anthropic/credentials", json={"name": "Primary", "api_key": "fixture"})
     (starter,) = (await client.get("/api/v1/agent/agents")).json()["agents"]
     url = f"/api/v1/agent/agents/{starter['id']}"
-    patched = await client.patch(url, json={"reasoning_effort": "max"})
-    assert patched.json()["reasoning_effort"] == "max"
+    async with db_factory() as db:
+        await SystemSettingRepository(db).set("agent_default_model", "missing-model")
+        await SystemSettingRepository(db).set("agent_default_reasoning_effort", effort)
+        await db.commit()
 
     def capability(*, model, **kwargs):
         return session_config.AgentModelCapability(
@@ -489,6 +621,9 @@ async def test_provider_probe_drops_unsupported_reasoning_effort(agent_config_ap
         )
 
     monkeypatch.setattr(session_config, "evaluate_agent_model_capability", capability)
+    defaults = (await client.get("/api/v1/agent/session-defaults")).json()
+    assert defaults["model"] == starter["eligible_models"][0]
+    assert defaults["reasoning_effort"] == "high"
     assert (await client.post(f"{url}/test")).json()["overall"] == "ok"
     (spec,) = driver.opened_specs
     assert spec.reasoning_effort == "high"
@@ -536,7 +671,7 @@ async def test_provider_health_and_deleted_agent_usage_label(
     async with db_factory() as session:
         await SystemSettingRepository(session).set("agent_cli_path_pi", sys.executable)
         await session.commit()
-    patched = await client.patch(f"{url}/{starter['id']}", json={"reasoning_effort": "high"})
+    patched = await client.put("/api/v1/agent/session-defaults", json={"reasoning_effort": "high"})
     assert patched.status_code == 200
     sessions = []
 
@@ -645,22 +780,24 @@ def _assert_live_reply(response):
     assert done == {"overall": "ok", "reply": "Still here!", "diagnosis": None, "error": None}
 
 
-async def _direct_test_url(app, client, driver):
+async def _direct_test_url(app, client, driver, *, source=None):
     registry = DriverRegistry({driver.engine_kind: driver})
     app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
-    source = "local_acp" if driver.engine_kind == "acp" else "oauth"
+    source = source or ("local_acp" if driver.engine_kind == "acp" else "oauth")
     created = await client.post(
         "/api/v1/agent/agents",
         json={
             "source_kind": source,
             "engine_kind": driver.engine_kind,
             "display_name": "Direct",
-            "model": "configured-model",
-            "reasoning_effort": "high",
             "cli_path": sys.executable,
         },
     )
     assert created.status_code == 201
+    saved = await client.put(
+        "/api/v1/agent/session-defaults", json={"model": "configured-model", "reasoning_effort": "high"}
+    )
+    assert saved.status_code == 200
     return f"/api/v1/agent/agents/{created.json()['id']}/test"
 
 
@@ -678,7 +815,7 @@ async def _assert_probe_spec(spec, source, model):
     else:
         assert spec.connection.source_kind == source
     assert spec.model == model
-    assert spec.reasoning_effort == "high"
+    assert spec.reasoning_effort == "medium"
     assert spec.explicit_cli_path == sys.executable
     assert spec.role == "probe"
     assert spec.permission_mode == "approval-required"
@@ -714,7 +851,7 @@ async def test_direct_stream_only_emits_assistant_body_once(agent_config_app, ag
     url = await _direct_test_url(agent_config_app, agent_config_client, driver)
     _assert_live_reply(await agent_config_client.post(url + "/stream"))
     (spec,) = driver.opened_specs
-    await _assert_probe_spec(spec, source, "configured-model")
+    await _assert_probe_spec(spec, source, None)
     assert spec.api_binding is None
     assert spec.env_overrides["ARCREEL_UPSTREAM_API_KEY"] == ""
     driver.turn_handler = None
@@ -850,3 +987,59 @@ async def test_invalid_web_callback_and_expired_login_are_actionable(agent_confi
     assert "Do not expose" not in invalid.text
     assert "invalid-code" not in invalid.text
     assert (await agent_config_client.get(base)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("engine", "status", "account"),
+    [
+        ("claude_code", "authenticated", "changed"),
+        ("claude_code", "authenticated", None),
+        ("acp", "unchecked", None),
+    ],
+)
+async def test_live_probe_uses_current_or_saved_account(
+    agent_config_app, agent_config_client, monkeypatch, caplog, engine, status, account
+):
+    driver = FakeEngineDriver(engine_kind=engine, turn_handler=_stream_reply)
+    url = await _direct_test_url(agent_config_app, agent_config_client, driver, source="oauth")
+
+    async def probe(**kwargs):
+        return EngineAuthProbe(
+            engine_kind=engine,
+            cli_installed=True,
+            logged_in=status == "authenticated",
+            auth_status=status,
+            account_ref=account,
+        )
+
+    monkeypatch.setattr(driver, "probe_auth", probe)
+    with caplog.at_level(logging.WARNING):
+        _assert_live_reply(await agent_config_client.post(url + "/stream"))
+    assert driver.opened_specs[0].verified_account_ref == (account or driver.current_account_ref)
+    assert ("subscription account changed" in caplog.text) == bool(account)
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (ValueError("invalid state"), "Check that the callback URL"),
+        (OSError("refused http://localhost/?code=secret&state=secret"), "Could not deliver the callback"),
+        (EngineConnectionError("CLI closed private-code Bearer secret"), "CLI closed"),
+        (OAuthCallbackForwardError("HTTP 500", status_code=500), "Could not deliver the callback"),
+    ],
+)
+async def test_callback_error_classification(agent_config_app, agent_config_client, caplog, failure, expected):
+    class CallbackDriver(FakeEngineDriver):
+        async def complete_oauth_callback(self, *args, **kwargs):
+            raise failure
+
+    registry = DriverRegistry({"claude_code": CallbackDriver(engine_kind="claude_code")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    response = await agent_config_client.post(
+        "/api/v1/agent/oauth/login/test/callback", json={"code": "private-code"}, headers={"Accept-Language": "en"}
+    )
+    assert response.status_code == 422
+    assert expected in response.json()["detail"]
+    assert "OAuth callback failed" in caplog.text
+    assert "secret" not in response.text + caplog.text
+    assert "private-code" not in response.text + caplog.text

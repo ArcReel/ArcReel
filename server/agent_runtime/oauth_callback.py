@@ -35,6 +35,18 @@ def _extract_oauth_callback_expectation(authorize_url: str) -> tuple[int | None,
     return port, path, oauth_state
 
 
+def has_loopback_callback(authorize_url: str | None) -> bool:
+    port, path, _ = _extract_oauth_callback_expectation(authorize_url or "")
+    return port is not None and path is not None
+
+
+class OAuthCallbackForwardError(RuntimeError):
+    def __init__(self, reason: str, *, status_code: int | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.status_code = status_code
+
+
 async def forward_callback(authorize_url: str | None, callback_url: str) -> None:
     expected_port, expected_path, expected_state = _extract_oauth_callback_expectation(authorize_url or "")
     if expected_port is None or expected_path is None:
@@ -59,4 +71,11 @@ async def forward_callback(authorize_url: str | None, callback_url: str) -> None
         trust_env=False,
         verify=default_ssl_context(trust_env=False),
     ) as client:
-        await client.get(local_url)
+        try:
+            response = await client.get(local_url)
+        except (httpx2.HTTPError, OSError) as exc:
+            raise OAuthCallbackForwardError(f"local OAuth callback failed ({type(exc).__name__})") from exc
+        if response.status_code >= 400:
+            raise OAuthCallbackForwardError(
+                f"local OAuth callback returned HTTP {response.status_code}", status_code=response.status_code
+            )

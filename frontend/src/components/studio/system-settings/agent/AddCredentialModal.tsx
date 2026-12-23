@@ -24,9 +24,7 @@ import type {
 import { copyText } from "@/utils/clipboard";
 import { errMsg } from "@/utils/async";
 
-import { ALL_REASONING_EFFORTS } from "@/types/system/system";
 import { StableButtonLabel } from "./StableButtonLabel";
-import { AgentChoice } from "./AgentChoice";
 import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEditor";
 
 const ANTIGRAVITY_PRESET_ID = "antigravity";
@@ -65,7 +63,7 @@ export function AddCredentialModal(props: Props | PickerProps) {
   return (
     <Dialog open={props.open} onOpenChange={next => { if (!next) cancel(); }}
       onOpenChangeComplete={next => { if (!next) props.onClosed?.(); }}>
-      <DialogContent size="lg" className={props.mode === "edit" ? undefined : "@container/page h-[46rem]"}>
+      <DialogContent size="lg" className="@container/page">
         <DialogHeader>
           <DialogTitle>{t(props.mode === "edit" ? "edit_credential_title" : "add_credential")}</DialogTitle>
         </DialogHeader>
@@ -94,7 +92,7 @@ function DirectAgentForm({
   setSubmitting,
 }: Props & { onSaved: () => void; cancel: () => void; submitting: boolean; setSubmitting: (value: boolean) => void }) {
   const { t } = useTranslation("dashboard");
-  const form = useCredentialForm(initial, mode);
+  const form = useCredentialForm(initial);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [oauthProbe, setOauthProbe] = useState<EngineAuthProbe | null>(null);
@@ -102,6 +100,7 @@ function DirectAgentForm({
   const [probingOAuth, setProbingOAuth] = useState(false);
   const [oauthLogin, setOauthLogin] = useState<OAuthLoginStart | null>(null);
   const [oauthCallbackInput, setOauthCallbackInput] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [callbackError, setCallbackError] = useState<string | null>(null);
   const [busyLoginOperation, setBusyLoginOperation] = useState<number | null>(null);
   const oauthBusy = busyLoginOperation !== null;
@@ -111,7 +110,10 @@ function DirectAgentForm({
 
   const isLocalAcp = form.authMode === "local_acp";
   const isAntigravity = !isLocalAcp && form.engineKind === "acp";
-  const isCodexOAuth = !isLocalAcp && form.engineKind === "codex";
+  const isCodex = form.engineKind === "codex";
+  const engineName = isCodex ? "Codex" : isAntigravity ? "Antigravity" : "Claude Code";
+  const title = t(isCodex ? "agent_oauth_codex_title" : isAntigravity ? "agent_oauth_antigravity_title" : "agent_oauth_claude_title");
+  const description = t(isCodex ? "agent_oauth_codex_desc" : isAntigravity ? "agent_oauth_antigravity_desc" : "agent_oauth_claude_desc");
   const activeOAuthEngine = form.engineKind;
 
   const oauthScope = useMemo(
@@ -171,9 +173,9 @@ function DirectAgentForm({
 
   const applyLoginResult = (result: OAuthLoginStart) => {
     setOauthLogin(result);
-    setSubmitError(result.status === "failed" ? result.error || t("auth:login_failed") : null);
+    setLoginError(null);
+    if (result.status !== "pending") setCallbackError(null);
     if (result.status === "completed") {
-      setCallbackError(null);
       setOauthCallbackInput("");
       setOauthProbe(null);
       setOauthProbeError(null);
@@ -182,10 +184,11 @@ function DirectAgentForm({
   };
   const applyPolledLogin = useEffectEvent(applyLoginResult);
 
-  const pendingLoginId = oauthLogin?.status === "pending" ? oauthLogin.login_id : null;
+  const verifying = oauthLogin?.status === "verifying";
+  const activeLoginId = oauthLogin?.status === "pending" || verifying ? oauthLogin.login_id : null;
   const loginEngine = oauthLogin?.engine_kind;
   useEffect(() => {
-    if (!open || isLocalAcp || oauthBusy || !pendingLoginId || !loginEngine) return;
+    if (!open || isLocalAcp || oauthBusy || !activeLoginId || !loginEngine) return;
     const controller = new AbortController();
     const operation = loginOperation.current;
     let inFlight = false;
@@ -193,13 +196,16 @@ function DirectAgentForm({
       if (inFlight) return;
       inFlight = true;
       try {
-        const result = await API.pollAgentOAuthLogin(pendingLoginId, loginEngine, { signal: controller.signal });
+        const result = await API.pollAgentOAuthLogin(activeLoginId, loginEngine, { signal: controller.signal });
         if (controller.signal.aborted || operation !== loginOperation.current) return;
         applyPolledLogin(result);
       } catch (err) {
         if (controller.signal.aborted || operation !== loginOperation.current) return;
-        setSubmitError(errMsg(err));
-        if (err instanceof ApiRequestError && err.status === 404) setOauthLogin(null);
+        setLoginError(errMsg(err));
+        if (err instanceof ApiRequestError && err.status === 404) {
+          setOauthLogin(null);
+          setCallbackError(null);
+        }
       } finally {
         inFlight = false;
       }
@@ -209,15 +215,16 @@ function DirectAgentForm({
       clearInterval(timer);
       controller.abort();
     };
-  }, [open, isLocalAcp, oauthBusy, pendingLoginId, loginEngine]);
+  }, [open, isLocalAcp, oauthBusy, activeLoginId, loginEngine]);
 
   const submitLoginAction = async (
     request: () => Promise<OAuthLoginStart>,
-    reportError = setSubmitError,
+    reportError = setLoginError,
   ) => {
     const operation = ++loginOperation.current;
     setBusyLoginOperation(operation);
     setCallbackError(null);
+    setLoginError(null);
     setSubmitError(null);
     setOauthProbeError(null);
     try {
@@ -230,39 +237,38 @@ function DirectAgentForm({
     }
   };
 
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "manual">("idle");
-  useEffect(() => {
-    if (copyState !== "copied") return;
-    const timer = setTimeout(() => setCopyState("idle"), 2000);
-    return () => clearTimeout(timer);
-  }, [copyState]);
-
   const handleStartOAuth = () => {
-    setCopyState("idle");
+    probeController.current?.abort();
+    setProbingOAuth(false);
     setOauthLogin(null);
     setOauthCallbackInput("");
-    return submitLoginAction(() => API.startAgentOAuthLogin({ ...oauthScope, mode: "remote_callback" }));
+    void submitLoginAction(() => API.startAgentOAuthLogin({ ...oauthScope, mode: "remote_callback" }));
   };
 
+  const input = oauthCallbackInput.trim();
+  const callbackUrl = /^https?:\/\//i.test(input) && URL.canParse(input);
   const handleCompleteOAuthCallback = () => {
-    const input = oauthCallbackInput.trim();
     if (!oauthLogin || !input) return;
-    return submitLoginAction(
+    void submitLoginAction(
       () => API.completeAgentOAuthCallback(oauthLogin.login_id, {
         engine_kind: oauthLogin.engine_kind,
-        ...(/^https?:\/\//i.test(input) ? { callback_url: input } : { code: input }),
+        ...(callbackUrl ? { callback_url: input } : { code: input }),
       }),
       setCallbackError,
     );
   };
 
-  const link = pendingLoginId ? oauthLogin?.authorize_url : null;
+  const interaction = oauthLogin?.interaction;
+  const link = interaction?.authorize_url ?? oauthLogin?.authorize_url;
   const authorization = link && URL.canParse(link) && new URL(link).protocol === "https:" ? new URL(link) : null;
-  const callbackReady = isCodexOAuth
-    ? /^https?:\/\/(localhost|127\.0\.0\.1):\d+\/[^?#]*\?.+/i.test(oauthCallbackInput.trim())
-    : !!oauthCallbackInput.trim();
+  const code = interaction?.user_code ?? oauthLogin?.user_code;
+  const kind = interaction?.kind ?? (code ? "device_code" : "paste_code");
+  const urlOnly = kind === "paste_callback_url";
+  const paste = urlOnly || kind === "paste_code";
+  const callbackReady = urlOnly ? callbackUrl : !!input;
   const completedLogin = oauthLogin?.status === "completed" ? oauthLogin : null;
-  const detectedAccount = oauthProbe ? (oauthProbe.logged_in ? oauthProbe : null) : completedLogin;
+  const detectedAccount = oauthProbe?.logged_in ? oauthProbe
+    : !oauthProbe || oauthProbe.auth_status === "unchecked" ? completedLogin : null;
   const account = completedLogin ? detectedAccount : detectedAccount ?? initial;
   const accountChanged = (["account_ref", "account_label", "plan_tier"] as const).some(
     (key) => (account?.[key] ?? null) !== (initial?.[key] ?? null),
@@ -312,7 +318,7 @@ function DirectAgentForm({
     (isLocalAcp
       ? !form.cliPath.trim()
       : oauthBusy ||
-        Boolean(pendingLoginId) ||
+        Boolean(activeLoginId) ||
         Boolean(oauthProbeError && !detectedAccount) ||
         Boolean(completedLogin && !account?.account_ref && !account?.account_label) ||
         (mode === "create" && (probingOAuth || !detectedAccount)));
@@ -327,198 +333,178 @@ function DirectAgentForm({
 
   return (
     <>
-        <DialogBody>
-          <div className="flex flex-col gap-5">
-            <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/30 p-4">
-              {isLocalAcp ? (
-                <AcpLocalCommandEditor
-                  selectedEntry={preset}
-                  cliPath={form.cliPath}
-                  cliArgs={form.cliArgs}
-                  onChangeCliPath={form.setCliPath}
-                  onChangeCliArgs={form.setCliArgs}
-                />
-              ) : (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-sm font-medium">
-                        {t(
-                          isCodexOAuth
-                            ? "agent_oauth_codex_title"
-                            : isAntigravity
-                              ? "agent_oauth_antigravity_title"
-                              : "agent_oauth_claude_title",
-                        )}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {t(
-                          isCodexOAuth
-                            ? "agent_oauth_codex_desc"
-                            : isAntigravity
-                              ? "agent_oauth_antigravity_desc"
-                              : "agent_oauth_claude_desc",
-                        )}
-                      </span>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      disabled={probingOAuth}
-                      onClick={() => void runOAuthProbe()}
-                    >
-                      {probingOAuth ? (
-                        <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
-                      ) : (
-                        <RefreshCw aria-hidden data-icon="inline-start" />
-                      )}
+      <DialogBody>
+        <div className="flex flex-col gap-5">
+          <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/30 p-4">
+            {isLocalAcp ? (
+              <AcpLocalCommandEditor
+                selectedEntry={preset}
+                cliPath={form.cliPath}
+                cliArgs={form.cliArgs}
+                onChangeCliPath={form.setCliPath}
+                onChangeCliArgs={form.setCliArgs}
+              />
+            ) : (
+              <div role="group" aria-label={title} className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-medium">
+                    {mode === "edit" ? `${t("agent_engine_override_label")} · ${engineName}` : title}
+                  </span>
+                  {!activeLoginId && (
+                    <Button variant="outline" size="xs" disabled={probingOAuth || oauthBusy}
+                      onClick={() => void runOAuthProbe()}>
+                      {probingOAuth ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> : <RefreshCw aria-hidden />}
                       {t("agent_oauth_recheck")}
                     </Button>
-                  </div>
-
-                  {detectedAccount && !pendingLoginId ? (
-                    <div className="flex items-center gap-2 rounded-md border border-good/40 bg-good/10 px-3 py-2 text-xs text-good">
+                  )}
+                </div>
+                {activeLoginId && oauthLogin ? (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span role="status" className="inline-flex items-center gap-2 text-sm font-medium">
+                        <Loader2 aria-hidden className="size-4 text-primary motion-safe:animate-spin" />
+                        {t(verifying ? "agent_oauth_verifying" : "agent_oauth_waiting")}
+                      </span>
+                      <Button variant="ghost" size="sm" disabled={oauthBusy} onClick={handleStartOAuth}>
+                        {t("agent_oauth_restart")}
+                      </Button>
+                    </div>
+                    {oauthLogin.status_message && (
+                      <p className="text-xs text-muted-foreground wrap-anywhere">{oauthLogin.status_message}</p>
+                    )}
+                    {authorization ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a href={authorization.href} target="_blank" rel="noopener noreferrer"
+                          className="inline-flex min-w-0 flex-1 basis-48 items-center gap-2 rounded-lg text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                          <ExternalLink aria-hidden className="size-4 shrink-0" />
+                          <span>{t("agent_oauth_open_url_hint")}</span>
+                          <span className="truncate text-xs text-muted-foreground" translate="no">{authorization.host}</span>
+                        </a>
+                        {paste && <CopyValue key={authorization.href} value={authorization.href} label={t("agent_oauth_copy")} />}
+                      </div>
+                    ) : !verifying && (
+                      <div aria-hidden className="h-7 rounded-lg bg-muted motion-safe:animate-pulse" />
+                    )}
+                    {kind === "device_code" && code && (
+                      <div className="flex flex-col gap-2">
+                        <p className="text-xs text-muted-foreground">{t("agent_oauth_device_code_hint")}</p>
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
+                          <code translate="no" className="select-all font-mono text-xl font-semibold tracking-wider wrap-anywhere">{code}</code>
+                          <CopyValue key={code} value={code} label={t("agent_oauth_copy_code")} />
+                        </div>
+                      </div>
+                    )}
+                    {paste && authorization && (
+                      <div className="flex flex-col gap-2 border-t border-border/70 pt-3">
+                        <label htmlFor="oauth-callback" className="text-sm/6 text-muted-foreground">
+                          {t(urlOnly ? "agent_oauth_callback_help" : "agent_oauth_code_help")}
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Input id="oauth-callback" autoComplete="off" spellCheck={false}
+                            aria-invalid={!!callbackError} aria-describedby={callbackError ? "oauth-callback-error" : undefined}
+                            value={oauthCallbackInput} onChange={(event) => {
+                              setOauthCallbackInput(event.target.value);
+                              setCallbackError(null);
+                            }}
+                            placeholder={t(urlOnly ? "agent_oauth_url_placeholder" : "agent_oauth_code_placeholder")}
+                            disabled={oauthBusy || verifying} className="min-w-0 flex-1 basis-48" />
+                          <Button disabled={oauthBusy || verifying || !callbackReady} onClick={handleCompleteOAuthCallback}>
+                            {oauthBusy && <Loader2 aria-hidden className="motion-safe:animate-spin" />}
+                            {t("agent_oauth_submit_callback")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : detectedAccount ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex min-w-0 items-center gap-2 rounded-md border border-good/40 bg-good/10 px-3 py-2 text-xs text-good">
                       <CheckCircle aria-hidden className="size-4 shrink-0" />
-                      <span>
+                      <span className="wrap-anywhere">
                         {t("agent_oauth_detected_account", {
-                          account:
-                            detectedAccount.account_label ||
-                            detectedAccount.account_ref ||
-                            (isCodexOAuth ? "Codex" : isAntigravity ? "Antigravity" : "Claude"),
+                          account: detectedAccount.account_label || detectedAccount.account_ref || engineName,
                         })}
                         {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
                       </span>
                     </div>
-                  ) : !pendingLoginId && !oauthProbeError && oauthProbe && !oauthProbe.cli_installed ? (
-                    <p className="text-sm text-muted-foreground">{t("agent_oauth_install_first")}</p>
-                  ) : (
-                    <div className="flex flex-col gap-4 rounded-xl bg-card/75 p-4 ring-1 ring-border/70">
-                      {oauthProbeError && <p role="alert" className="text-xs text-destructive">{oauthProbeError}</p>}
-                      <div className="flex min-h-18 flex-col justify-center gap-4">
-                        {pendingLoginId ? (
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span role="status" className="inline-flex items-center gap-2 text-sm font-medium">
-                              <Loader2 aria-hidden className="size-4 text-primary motion-safe:animate-spin" />
-                              {t("agent_oauth_waiting")}
-                            </span>
-                            <Button variant="ghost" size="sm" disabled={oauthBusy} onClick={() => void handleStartOAuth()}>
-                              {t("agent_oauth_restart")}
-                            </Button>
-                          </div>
-                        ) : (
-                          <Button className="self-center" disabled={oauthBusy} onClick={() => void handleStartOAuth()}>
-                            {oauthBusy && <Loader2 aria-hidden className="motion-safe:animate-spin" />}
-                            {t("agent_oauth_login_remote")}
-                          </Button>
-                        )}
-                        {authorization && link ? (
-                          <div className="flex flex-wrap items-center gap-2 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200">
-                            <a href={link} target="_blank" rel="noopener noreferrer"
-                              className="inline-flex min-w-0 flex-1 basis-48 items-center gap-2 rounded-lg text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
-                              <ExternalLink aria-hidden className="size-4 shrink-0" />
-                              <span>{t("agent_oauth_open_url_hint")}</span>
-                              <span className="truncate text-xs text-muted-foreground" translate="no">{authorization.host}</span>
-                            </a>
-                            <Button variant="outline" size="sm" onClick={() => void copyText(link).then(
-                              () => setCopyState("copied"), () => setCopyState("manual"),
-                            )}>
-                              {copyState === "copied" ? <CheckCircle aria-hidden className="text-good" /> : <Copy aria-hidden />}
-                              <StableButtonLabel active={copyState === "copied"} label={t("agent_oauth_copy")} alternate={t("common:copied")} />
-                            </Button>
-                            {copyState === "manual" && (
-                              <Input readOnly aria-label={t("agent_oauth_copy")} value={link} onFocus={(event) => event.target.select()} />
-                            )}
-                          </div>
-                        ) : pendingLoginId && (
-                          <div aria-hidden className="h-7 rounded-lg bg-muted motion-safe:animate-pulse" />
-                        )}
-                      </div>
-                      {oauthLogin?.user_code ? (
-                        <p className="text-sm">{t("agent_oauth_device_code_hint", { code: oauthLogin.user_code })}</p>
-                      ) : oauthLogin?.status !== "failed" && (
-                        <div className="flex flex-col gap-2 border-t border-border/70 pt-3">
-                          <label htmlFor="oauth-callback" className="text-sm/6 text-muted-foreground">
-                            {t("agent_oauth_callback_help")}
-                          </label>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Input id="oauth-callback" autoComplete="off" spellCheck={false}
-                              aria-invalid={!!callbackError} aria-describedby={callbackError ? "oauth-callback-error" : undefined}
-                              value={oauthCallbackInput} onChange={(e) => {
-                                setOauthCallbackInput(e.target.value);
-                                setCallbackError(null);
-                              }}
-                              placeholder={t(isCodexOAuth ? "agent_oauth_url_placeholder" : "agent_oauth_callback_placeholder")}
-                              disabled={!authorization || oauthBusy} className="min-w-0 flex-1 basis-48" />
-                            <Button disabled={!authorization || oauthBusy || !callbackReady} onClick={() => void handleCompleteOAuthCallback()}>
-                              {oauthBusy && <Loader2 aria-hidden className="motion-safe:animate-spin" />}
-                              {t("agent_oauth_submit_callback")}
-                            </Button>
-                          </div>
-                          <div className="min-h-4">
-                            {callbackError && <p id="oauth-callback-error" role="alert" className="text-xs text-destructive">{callbackError}</p>}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-
-              {mode === "edit" && (
-                <p className="text-sm text-muted-foreground">
-                  {t("agent_engine_override_label")} · {isLocalAcp ? "ACP" : isAntigravity ? "Antigravity" : isCodexOAuth ? "Codex" : "Claude Code"}
-                </p>
-              )}
-              <AgentChoice label={t("agent_reasoning_effort_label")} value={form.effort ?? ""}
-                items={[
-                  ...(mode === "edit" ? [{ value: "", label: t("default_label") }] : []),
-                  ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) })),
-                ]}
-                onChange={id => form.setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
-              <Field label={t("display_name")} htmlFor="cred-name">
-                <Input
-                  id="cred-name"
-                  value={form.displayName}
-                  onChange={(e) => form.setDisplayName(e.target.value)}
-                  placeholder={
-                    isLocalAcp
-                      ? t("acp_local_name_placeholder")
-                      : isCodexOAuth
-                        ? detectedAccount?.account_label
-                          ? `Codex (${detectedAccount.account_label})`
-                          : t("agent_oauth_codex_name_placeholder")
-                        : isAntigravity
-                          ? detectedAccount?.account_label
-                            ? `Antigravity (${detectedAccount.account_label})`
-                            : t("agent_oauth_antigravity_name_placeholder")
-                          : detectedAccount?.account_label
-                            ? `Claude (${detectedAccount.account_label})`
-                            : t("agent_oauth_name_placeholder")
-                  }
-                />
-              </Field>
-
-              <ModelChoices form={form} probe={oauthProbe} />
-
-            </div>
-
-            {submitError && (
-              <p role="alert" className="text-sm text-destructive">
-                {submitError}
-              </p>
+                    <Button variant="outline" size="sm" disabled={oauthBusy} onClick={handleStartOAuth}>
+                      {t("agent_oauth_switch_account")}
+                    </Button>
+                  </div>
+                ) : oauthProbe && !oauthProbe.cli_installed ? (
+                  <p className="text-sm text-muted-foreground">{t("agent_oauth_install_first")}</p>
+                ) : (
+                  <>
+                    <p className="text-sm text-muted-foreground">
+                      {oauthProbe?.auth_status === "unchecked" ? t("agent_oauth_unchecked_hint") : description}
+                    </p>
+                    <Button className="self-start" disabled={oauthBusy} onClick={handleStartOAuth}>
+                      {oauthBusy && <Loader2 aria-hidden className="motion-safe:animate-spin" />}
+                      {t("agent_oauth_login_remote")}
+                    </Button>
+                  </>
+                )}
+                {oauthProbeError && <p role="alert" className="text-xs text-destructive wrap-anywhere">{oauthProbeError}</p>}
+                {loginError && <p role="alert" className="text-xs text-destructive wrap-anywhere">{loginError}</p>}
+                {oauthLogin?.status === "failed" && (
+                  <p role="alert" className="text-xs text-destructive wrap-anywhere">{oauthLogin.error || t("auth:login_failed")}</p>
+                )}
+                {callbackError && <p id="oauth-callback-error" role="alert" className="text-xs text-destructive wrap-anywhere">{callbackError}</p>}
+              </div>
             )}
           </div>
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="outline" onClick={cancel} disabled={submitting}>
-            {t("common:cancel")}
-          </Button>
-          <Button onClick={() => void handleSubmit()} disabled={submitDisabled}>
-            {submitting && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
-            {mode === "edit" ? t("common:save") : t("common:add")}
-          </Button>
-        </DialogFooter>
+          <Field label={t("display_name")} htmlFor="cred-name">
+            <Input
+              id="cred-name"
+              value={form.displayName}
+              onChange={(e) => form.setDisplayName(e.target.value)}
+              placeholder={isLocalAcp ? t("acp_local_name_placeholder")
+                : detectedAccount?.account_label ? `${engineName} (${detectedAccount.account_label})`
+                : t(isCodex ? "agent_oauth_codex_name_placeholder" : isAntigravity ? "agent_oauth_antigravity_name_placeholder" : "agent_oauth_name_placeholder")}
+            />
+          </Field>
+          {mode === "edit" && (
+            <details>
+              <summary className="cursor-pointer text-sm font-medium">{t("agent_custom_models")}</summary>
+              <ModelChoices form={form} probe={oauthProbe} />
+            </details>
+          )}
+        </div>
+      </DialogBody>
+      <DialogFooter>
+        {submitError && <p role="alert" className="mr-auto min-w-0 text-sm text-destructive wrap-anywhere">{submitError}</p>}
+        <Button variant="outline" onClick={cancel} disabled={submitting}>
+          {t(onCancel ? "common:back" : "common:cancel")}
+        </Button>
+        <Button onClick={() => void handleSubmit()} disabled={submitDisabled}>
+          {submitting && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
+          {mode === "edit" ? t("common:save") : t("common:add")}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+function CopyValue({ value, label }: { value: string; label: string }) {
+  const { t } = useTranslation("common");
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "manual">("idle");
+  useEffect(() => {
+    if (copyState !== "copied") return;
+    const timer = setTimeout(() => setCopyState("idle"), 2000);
+    return () => clearTimeout(timer);
+  }, [copyState]);
+
+  return (
+    <>
+      <Button variant="outline" size="sm" onClick={() => void copyText(value).then(
+        () => setCopyState("copied"), () => setCopyState("manual"),
+      )}>
+        {copyState === "copied" ? <CheckCircle aria-hidden className="text-good" /> : <Copy aria-hidden />}
+        <StableButtonLabel active={copyState === "copied"} label={label} alternate={t("copied")} />
+      </Button>
+      {copyState === "manual" && (
+        <Input readOnly aria-label={label} value={value} onFocus={(event) => event.target.select()} />
+      )}
     </>
   );
 }
@@ -553,7 +539,6 @@ function ModelChoices({ form, probe }: {
     return typeof id === "string" && id.trim() ? [id.trim()] : [];
   });
   const choices = [...new Set([...form.models, ...suggested])];
-  const defaults = [...new Set(["", form.model, ...form.models])];
   const add = () => {
     const id = draft.trim();
     if (!id) return;
@@ -561,7 +546,7 @@ function ModelChoices({ form, probe }: {
     setDraft("");
   };
   return (
-    <>
+    <div className="mt-3">
       <Field label={t("agent_candidates")} htmlFor="candidate-id">
         <div className="flex items-center gap-2">
           <Input id="candidate-id" mono placeholder="Model ID" maxLength={128} value={draft}
@@ -578,7 +563,6 @@ function ModelChoices({ form, probe }: {
               <Button key={id} size="sm" variant={selected ? "secondary" : "outline"} aria-pressed={selected}
                 onClick={() => {
                   form.setModels(selected ? form.models.filter((item) => item !== id) : [...form.models, id]);
-                  if (selected && form.model === id) form.setModel("");
                 }}>
                 {selected && <CheckCircle aria-hidden />}<span className="truncate">{id}</span>
               </Button>
@@ -586,8 +570,6 @@ function ModelChoices({ form, probe }: {
           })}
         </div>
       </Field>
-      <AgentChoice label={t("default_model")} value={form.model} onChange={form.setModel}
-        items={defaults.map((value) => ({ value, label: value || t("agent_cli_default") }))} />
-    </>
+    </div>
   );
 }

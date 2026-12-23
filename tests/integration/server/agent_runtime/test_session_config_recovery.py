@@ -63,14 +63,25 @@ async def test_new_session_uses_global_permission_when_omitted(runtime, file_db_
     assert (await service.meta_store.get(result["session_id"])).permission_mode == "approval-required"
 
 
-async def test_first_send_retains_session_permission_when_inheriting_new_connection(runtime, file_db_factory):
+@pytest.mark.parametrize(("model", "effort"), [(None, None), ("custom:typed", "high")])
+async def test_first_send_retains_session_permission_when_inheriting_new_connection(
+    runtime, file_db_factory, model, effort
+):
     service, driver = runtime
     meta = await service.meta_store.create("demo", "existing", permission_mode="approval-required")
     async with file_db_factory() as db:
         repo = AgentRepository(db)
         conn = await repo.create(display_name="New connection", source_kind="oauth", engine_kind="claude_code")
-        await repo.set_default(conn.id)
-        await save_agent_session_defaults(db, AgentSessionConfig(permission_mode="full-access"))
+        await save_agent_session_defaults(
+            db,
+            AgentSessionConfig(
+                agent_id=conn.id,
+                engine_kind=conn.engine_kind,
+                model=model,
+                reasoning_effort=effort,
+                permission_mode="full-access",
+            ),
+        )
         await db.commit()
 
     result = await service.send_or_create("demo", "Continue", session_id=meta.id)
@@ -78,7 +89,8 @@ async def test_first_send_retains_session_permission_when_inheriting_new_connect
     assert driver.opened_specs[-1].permission_mode == "approval-required"
     persisted = await service.meta_store.get(meta.id)
     assert persisted.agent_id == conn.id
-    assert persisted.reasoning_effort == "medium"
+    assert persisted.model == driver.opened_specs[-1].model == model
+    assert persisted.reasoning_effort == (effort or "medium")
     assert persisted.permission_mode == "approval-required"
 
 

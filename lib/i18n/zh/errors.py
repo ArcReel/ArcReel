@@ -5,6 +5,7 @@ MESSAGES = {
     "skill_download_failed": "无法下载 GitHub 技能包，请检查仓库地址、版本和代理设置。",
     "skill_preview_changed": "技能包已变更，请重新预览。",
     "agent_login_expired": "登录已过期，请重新获取授权链接",
+    "agent_callback_forward_failed": "无法将回调转交给本机登录进程（{detail}），请重新获取授权链接重试。",
     "agent_callback_invalid": "无法完成登录。请检查回调地址或授权码，确认来自本次登录。",
     "cli_operation_failed": "CLI 操作失败，请查看诊断详情",
     "cli_operation_timeout": "CLI 操作超时，请重试",

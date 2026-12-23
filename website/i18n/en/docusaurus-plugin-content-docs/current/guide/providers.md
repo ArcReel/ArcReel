@@ -25,7 +25,9 @@ Create and manage Agents under Settings → Agent → My Agents. Provider Agents
 - **Official subscription OAuth sign-in**: reuse your Claude Code, Codex, or Antigravity subscription account with isolated state directories and account quota windows.
 - **Custom local ACP**: connect a local command-line ACP agent.
 
-When creating an Agent at `/api/v1/agent/agents`, set `source_kind` to `provider`, `oauth` or `local_acp`. Use `model` for the default and `models` for a list of model IDs. Provider Agents require `provider_id` and use all compatible enabled text models when `models` is null. Sessions select an Agent by `agent_id`.
+When creating an Agent with `POST /api/v1/agent/agents`, set `source_kind` to `provider`, `oauth` or `local_acp`. Use `models` to list candidate model IDs. Provider Agents require `provider_id` and use all compatible enabled text models when `models` is null. OAuth Agents append custom models to the built-in list. Local ACP Agents list only custom models.
+
+Use `PUT /api/v1/agent/session-defaults` to set the default Agent (`agent_id`), model (`model`) and reasoning effort (`reasoning_effort`) for new sessions. Sending `model` or `reasoning_effort` when creating or editing an Agent returns HTTP 422.
 
 See [Harnesses, MCP, and Memory](./agent-engines.md) for Harness selection, OAuth sign-in, MCP registry, and memory setup.
 

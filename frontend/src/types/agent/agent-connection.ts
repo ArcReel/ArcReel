@@ -54,6 +54,7 @@ export interface AgentProviderGroup {
 export interface AgentModelOptionsResponse {
   agents: Agent[];
   provider_groups: AgentProviderGroup[];
+  direct_model_labels?: Record<string, string>;
   direct_model_efforts?: Record<string, ReasoningEffort[]>;
   /** 收藏键：agent:<ID>[:<模型>]。 */
   favorites?: string[];
@@ -66,7 +67,6 @@ export interface Agent {
   provider_id: string | null;
   provider_display_name?: string | null;
   wire_protocol: AgentWireProtocol | null;
-  reasoning_effort: ReasoningEffort | null;
   health_status: "ready" | "provider_deleted" | "credential_missing" | "no_eligible_models" | "engine_unavailable";
   eligible_models: string[];
   billing_mode: AgentBillingMode;
@@ -78,10 +78,13 @@ export interface Agent {
   cli_path: string | null;
   cli_args?: string[] | null;
   state_dir: string | null;
-  model: string | null;
   models?: string[] | null;
   is_default: boolean;
   created_at: string | null;
+}
+
+export function agentModelChoices(agent: Agent) {
+  return new Set<string | null>(agent.provider_id ? agent.eligible_models : [null, ...agent.eligible_models]);
 }
 
 export interface CreateAgentRequest {
@@ -89,7 +92,6 @@ export interface CreateAgentRequest {
   source_kind?: AgentAuthMode | "provider";
   provider_id?: string | null;
   wire_protocol?: AgentWireProtocol | null;
-  reasoning_effort?: ReasoningEffort | null;
   billing_mode?: AgentBillingMode | null;
   engine_kind?: string | null;
   preset_id?: string | null;
@@ -99,7 +101,6 @@ export interface CreateAgentRequest {
   cli_path?: string | null;
   cli_args?: string[] | null;
   state_dir?: string | null;
-  model?: string | null;
   models?: string[] | null;
   is_default?: boolean | null;
 }
@@ -122,6 +123,7 @@ export interface EngineAuthProbe {
   cli_path: string | null;
   cli_version: string | null;
   logged_in: boolean;
+  auth_status?: "authenticated" | "unauthenticated" | "unchecked";
   auth_method: string | null;
   account_ref: string | null;
   account_label: string | null;
@@ -131,11 +133,19 @@ export interface EngineAuthProbe {
   available_models: Record<string, unknown>[];
 }
 
+export interface OAuthInteraction {
+  kind: "device_code" | "paste_code" | "paste_callback_url" | "browser_only";
+  authorize_url: string | null;
+  user_code: string | null;
+}
+
 export interface OAuthLoginStart {
   login_id: string;
   engine_kind: string;
   mode: "browser" | "remote_callback";
-  status: "pending" | "completed" | "failed";
+  status: "pending" | "verifying" | "completed" | "failed";
+  interaction?: OAuthInteraction | null;
+  status_message?: string | null;
   authorize_url: string | null;
   user_code: string | null;
   account_ref: string | null;

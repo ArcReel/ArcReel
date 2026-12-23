@@ -57,6 +57,7 @@ def _make_codex_stub(
     capture_path: Path,
     *,
     login_frames: list[dict] | None = None,
+    hold_login: bool = False,
     config_read_fails: bool = False,
     hold_turn: bool = False,
 ) -> Path:
@@ -95,9 +96,15 @@ for line in sys.stdin:
     if method == "initialize":
         send({{"id": req_id, "result": {{"userAgent": "codex-stub", "codexHome": os.environ.get("CODEX_HOME", "")}}}})
     elif method == "account/login/start":
-        for frame in {login_frames or []!r}:
-            send(frame)
-        break
+        frames = {login_frames or []!r}
+        last_id = max((f.get("id", 0) for f in frames), default=req_id)
+        for frame in frames:
+            if frame.get("id", last_id) == req_id:
+                send(frame)
+        if req_id == last_id:
+            if {hold_login!r}:
+                sys.stdin.read()
+            break
     elif method == "account/read":
         send({{"id": req_id, "result": {{"account": {{"type": "chatgpt", "email": "creator@example.com", "planType": "plus"}}}}}})
     elif method == "account/rateLimits/read":
@@ -511,8 +518,9 @@ async def test_codex_oauth_poll_redacts_upstream_error(tmp_path: Path, failure_s
         frames = [{"id": 2, "error": {"code": -32000, "message": error}}]
     else:
         frames = [
+            {"id": 2, "error": {"message": "Device code login is not enabled"}},
             {
-                "id": 2,
+                "id": 3,
                 "result": {
                     "loginId": "login-1",
                     "authUrl": (
@@ -887,12 +895,43 @@ async def test_pi_queued_input_settles_when_pi_dequeues_it(tmp_path: Path) -> No
     ]
 
 
-@pytest.mark.asyncio
-async def test_codex_oauth_callback_forwarding_bypasses_env_proxies(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("payload", "url"),
+    [
+        ({"verificationUri": "https://example.com/device", "userCode": "AB-CD"}, "https://example.com/device"),
+        ({"user_code": "AB-CD"}, "https://auth.openai.com/codex/device"),
+    ],
+)
+async def test_codex_remote_device_code(tmp_path, payload, url):
+    capture = tmp_path / "rpc.json"
+    cli = _make_codex_stub(tmp_path, capture, login_frames=[{"id": 2, "result": payload}])
+    driver = CodexDriver(default_cli_path=str(cli))
+    login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "home"))
+    try:
+        assert login.interaction
+        assert login.interaction.kind == "device_code"
+        assert login.interaction.user_code == login.user_code == "AB-CD"
+        assert login.interaction.authorize_url == login.authorize_url == url
+    finally:
+        task = driver._oauth_logins[login.login_id].reader_task
+        assert task
+        await task
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Device code login is not enabled",
+        "Device code request failed with status 403",
+        "Device code request failed with status 404",
+    ],
+)
+async def test_codex_oauth_callback_forwarding_bypasses_env_proxies(tmp_path: Path, monkeypatch, reason) -> None:
     """回调 URL 核对登录流程绑定的端口、路径与 state，转发时不使用环境变量代理。"""
     frames = [
+        {"id": 2, "error": {"message": reason}},
         {
-            "id": 2,
+            "id": 3,
             "result": {
                 "loginId": "login-1",
                 "authUrl": (
@@ -900,11 +939,18 @@ async def test_codex_oauth_callback_forwarding_bypasses_env_proxies(tmp_path: Pa
                     "redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=expected-state"
                 ),
             },
-        }
+        },
     ]
-    cli = _make_codex_stub(tmp_path, tmp_path / "codex-rpc.json", login_frames=frames)
+    cli = _make_codex_stub(tmp_path, tmp_path / "codex-rpc.json", login_frames=frames, hold_login=True)
     driver = CodexDriver(default_cli_path=str(cli))
     login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "codex-home"))
+    assert login.interaction
+    assert login.interaction.kind == "paste_callback_url"
+    assert login.status_message
+    assert reason in login.status_message
+    record = json.loads(await asyncio.to_thread((tmp_path / "codex-rpc.json").read_text))
+    requests = [m["params"]["type"] for m in record["rpc"] if m["method"] == "account/login/start"]
+    assert requests == ["chatgptDeviceCode", "chatgpt"]
     seen: list[tuple[str, bool]] = []
     real_client = httpx2.AsyncClient
 
@@ -935,10 +981,23 @@ async def test_codex_oauth_callback_forwarding_bypasses_env_proxies(tmp_path: Pa
         )
     assert seen == []
 
-    await driver.complete_oauth_callback(
-        login.login_id,
-        callback_url="http://localhost:1455/auth/callback?code=secret-code&state=expected-state",
-    )
+    with monkeypatch.context() as patch:
+        wait_for = asyncio.wait_for
+        patch.setattr(asyncio, "wait_for", lambda fut, timeout: wait_for(fut, timeout=0))
+        submitted = await driver.complete_oauth_callback(
+            login.login_id,
+            callback_url="http://localhost:1455/auth/callback?code=secret-code&state=expected-state",
+        )
+    assert submitted.status == "verifying"
+    assert submitted.status_message
+    # EOF without a completion notification must still trigger account/read while verifying.
+    state = driver._oauth_logins[login.login_id]
+    assert state.process
+    assert state.process.stdin
+    assert state.reader_task
+    state.process.stdin.close()
+    await asyncio.wait_for(state.reader_task, timeout=5)
+    assert (await driver.poll_oauth_login(login.login_id)).status == "completed"
     assert seen == [("http://127.0.0.1:1455/auth/callback?code=secret-code&state=expected-state", False)]
 
 

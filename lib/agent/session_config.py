@@ -1,5 +1,6 @@
 """ArcReel Agent unified model catalog, typed source resolution, capability evaluation, and defaults."""
 
+from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
@@ -7,6 +8,7 @@ from typing import Literal, cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort, TextFacts
+from lib.agent.acp_registry import ANTIGRAVITY_PRESET_ID
 from lib.agent.permissions import (
     DEFAULT_PERMISSION_MODE,
     PermissionMode,
@@ -47,6 +49,8 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.i18n import DEFAULT_LOCALE, translate_or
 
 DEFAULT_PERMISSION_MODE_SETTING_KEY = "agent_default_permission_mode"
+DEFAULT_MODEL_SETTING_KEY = "agent_default_model"
+DEFAULT_REASONING_EFFORT_SETTING_KEY = "agent_default_reasoning_effort"
 
 AgentEffortArg = Literal["low", "medium", "high", "xhigh", "max"]
 
@@ -158,6 +162,7 @@ class AgentOption:
 class AgentModelOptions:
     agents: tuple[AgentOption, ...]
     provider_groups: tuple[AgentProviderGroup, ...]
+    direct_model_labels: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -428,6 +433,43 @@ def custom_model_options_for_provider(
     )
 
 
+_ACP_CACHED_MODELS: dict[str, tuple[str, ...]] = {}
+
+
+def set_cached_acp_models(preset_id: str, models: Sequence[str]) -> None:
+    """Replace the models advertised by a preset, or clear them to resume catalog fallback."""
+    if models:
+        _ACP_CACHED_MODELS[preset_id] = tuple(dict.fromkeys(models))
+    else:
+        _ACP_CACHED_MODELS.pop(preset_id, None)
+
+
+def get_cached_acp_models(preset_id: str) -> tuple[str, ...]:
+    return _ACP_CACHED_MODELS.get(preset_id, ())
+
+
+def direct_builtin_models(
+    engine_kind: str, preset_id: str | None = None, *, source_kind: str = "oauth"
+) -> tuple[tuple[str, str], ...]:
+    if source_kind != "oauth":
+        return ()
+    provider = {"claude_code": "anthropic", "codex": "openai", "acp": "gemini-aistudio"}.get(engine_kind)
+    if not provider:
+        return ()
+    if engine_kind == "acp" and (discovered := get_cached_acp_models(preset_id or ANTIGRAVITY_PRESET_ID)):
+        return tuple(
+            (model, evaluate_agent_model_capability(model=model).entry_display_name or model) for model in discovered
+        )
+    return tuple(
+        (view.model_id, view.model.display_name)
+        for view in catalog.provider_models(provider)
+        if view.model.media_type == "text"
+        and not view.lifecycle.discontinued
+        and not (engine_kind == "codex" and "-healthcare" in view.model_id)
+        and not (engine_kind == "acp" and view.model_id.startswith("gemma-"))
+    )
+
+
 async def list_agent_model_options(
     session: AsyncSession,
     *,
@@ -465,22 +507,28 @@ async def list_agent_model_options(
     known = {p.provider_id: p for p, _ in custom}
     by_provider = {g.provider_id: g for g in groups}
     options: list[AgentOption] = []
+    direct_labels: dict[str, str] = {}
     for agent in await AgentRepository(session).list_for_user(user_id):
         pid = agent.provider_id
-        if pid and pid not in PROVIDER_REGISTRY and pid not in known:
+        unavailable = enabled_drivers is not None and agent.engine_kind not in enabled_drivers
+        if not pid:
+            models = tuple(agent.models or ())
+            if agent.source_kind == "oauth":
+                builtins = dict(direct_builtin_models(agent.engine_kind, agent.preset_id))
+                direct_labels.update(builtins)
+                models = tuple(dict.fromkeys((*builtins, *models)))
+            option = AgentOption(agent, "engine_unavailable" if unavailable else "ready", models)
+        elif pid not in PROVIDER_REGISTRY and pid not in known:
             option = AgentOption(agent, "provider_deleted")
-        elif pid and (
-            (pid in known and not known[pid].api_key.strip())
-            or (pid not in known and (pid not in active_creds or not _builtin_credential_api_key(active_creds[pid])))
+        elif (pid in known and not known[pid].api_key.strip()) or (
+            pid not in known and (pid not in active_creds or not _builtin_credential_api_key(active_creds[pid]))
         ):
             option = AgentOption(agent, "credential_missing")
-        elif enabled_drivers is not None and agent.engine_kind not in enabled_drivers:
+        elif unavailable:
             option = AgentOption(agent, "engine_unavailable")
-        elif pid:
+        else:
             models = eligible_models(agent, by_provider.get(pid))
             option = AgentOption(agent, "ready" if models else "no_eligible_models", models)
-        else:
-            option = AgentOption(agent, "ready", tuple(agent.models or ()))
         if pid:
             if pid in known:
                 name = known[pid].display_name
@@ -490,7 +538,7 @@ async def list_agent_model_options(
                 name = translate_or("deleted_provider_display_name", "Deleted provider", locale)
             option = replace(option, provider_display_name=name)
         options.append(option)
-    return AgentModelOptions(tuple(options), tuple(groups))
+    return AgentModelOptions(tuple(options), tuple(groups), direct_labels)
 
 
 def eligible_models(agent: Agent, group: AgentProviderGroup | None) -> tuple[str, ...]:
@@ -507,6 +555,18 @@ def eligible_models(agent: Agent, group: AgentProviderGroup | None) -> tuple[str
     )
 
 
+def preferred_engine_for_provider_group(group: AgentProviderGroup) -> EngineKind:
+    """Keep the first model's default when it can serve the entire provider."""
+    coverage: Counter[EngineKind] = Counter()
+    for model in group.models:
+        # Multiple protocols on one model still count as a single compatible model.
+        coverage.update({route.engine_kind for route in model.all_routes})
+    default = group.models[0].default_engine_kind
+    if coverage[default] == len(group.models):
+        return default
+    return max(coverage, key=lambda kind: (coverage[kind], kind == "pi", kind == "claude_code", kind == "codex"))
+
+
 async def seed_starter_agent(session: AsyncSession, provider_id: str) -> None:
     repo = AgentRepository(session)
     if await repo.list_for_user():
@@ -519,9 +579,10 @@ async def seed_starter_agent(session: AsyncSession, provider_id: str) -> None:
             provider_id=provider_id,
             source_kind="provider",
             billing_mode=group.billing_mode,
-            engine_kind=group.models[0].default_engine_kind,
+            engine_kind=preferred_engine_for_provider_group(group),
         )
         await repo.set_default(agent.id)
+        await clear_agent_session_model_defaults(session)
 
 
 async def has_any_agent_source(
@@ -969,16 +1030,17 @@ async def resolve_agent_session_defaults(
     *,
     enabled_drivers: Collection[str] | None = None,
 ) -> tuple[AgentSessionConfig, AgentModelCapability, Agent | None]:
-    permission = _safe_permission_mode(
-        await SystemSettingRepository(session).get(DEFAULT_PERMISSION_MODE_SETTING_KEY) or ""
-    )
+    settings = await SystemSettingRepository(session).get_prefixed("agent_default_")
+    permission = _safe_permission_mode(settings.get(DEFAULT_PERMISSION_MODE_SETTING_KEY, ""))
+    saved_model = settings.get(DEFAULT_MODEL_SETTING_KEY, "").strip() or None
+    saved_effort = settings.get(DEFAULT_REASONING_EFFORT_SETTING_KEY, "").strip()
     empty = AgentSessionConfig(permission_mode=permission)
     options = await list_agent_model_options(session, enabled_drivers=enabled_drivers)
     for option in sorted(options.agents, key=lambda o: not o.agent.is_default):
         if option.health_status != "ready":
             continue
         agent = option.agent
-        model = agent.model
+        model = saved_model if agent.is_default else None
         if agent.provider_id and model not in option.eligible_models:
             model = option.eligible_models[0]
         resolved = await resolve_switch_target(
@@ -989,25 +1051,44 @@ async def resolve_agent_session_defaults(
             agent_id=agent.id,
             model_provided=True,
             model=model,
+            reasoning_effort_provided=True,
+            reasoning_effort=saved_effort if agent.is_default and saved_effort in REASONING_EFFORTS else None,
         )
         return resolved.config, resolved.capability, agent
     return empty, evaluate_agent_model_capability(model=None), None
 
 
+async def clear_agent_session_model_defaults(session: AsyncSession) -> None:
+    settings = SystemSettingRepository(session)
+    await settings.delete(DEFAULT_MODEL_SETTING_KEY)
+    await settings.delete(DEFAULT_REASONING_EFFORT_SETTING_KEY)
+
+
 async def save_agent_session_defaults(
-    session: AsyncSession, config: AgentSessionConfig, *, save_agent: bool = True, save_model: bool = True
+    session: AsyncSession,
+    config: AgentSessionConfig,
+    *,
+    save_agent: bool = True,
+    save_model: bool = True,
+    save_reasoning_effort: bool = True,
 ) -> None:
+    settings = SystemSettingRepository(session)
+    await settings.upsert(DEFAULT_PERMISSION_MODE_SETTING_KEY, config.permission_mode)
+    agent_changed = False
     if save_agent and config.agent_id is not None:
         repo = AgentRepository(session)
         agent = await repo.get(config.agent_id)
         if not agent or config.provider_id != agent.provider_id or agent.engine_kind != config.engine_kind:
             return
+        # The resolved Agent can be a healthy fallback, distinct from the stored default.
+        agent_changed = not agent.is_default
         await repo.set_default(config.agent_id)
-        # A resolved first available model is not an explicit model preference.
-        if save_model:
-            agent.model = config.model
-        agent.reasoning_effort = config.reasoning_effort
-    await SystemSettingRepository(session).upsert(DEFAULT_PERMISSION_MODE_SETTING_KEY, config.permission_mode)
+    if save_model or agent_changed:
+        await settings.upsert(DEFAULT_MODEL_SETTING_KEY, (config.model or "") if save_model else "")
+    if save_reasoning_effort or agent_changed:
+        await settings.upsert(
+            DEFAULT_REASONING_EFFORT_SETTING_KEY, (config.reasoning_effort or "") if save_reasoning_effort else ""
+        )
 
 
 async def resolve_switch_target(
@@ -1045,20 +1126,18 @@ async def resolve_switch_target(
     if selecting and enabled_drivers is not None and selecting.engine_kind not in enabled_drivers:
         raise InvalidAgentSelectionError("engine unavailable")
     requested = (model or "").strip() or None
-    target_model = requested if model_provided else current.model
-    if changed or (model_provided and not requested):
-        target_model = requested or (agent.model if agent else None)
+    target_model = requested if changed or model_provided else current.model
     provider_id = selecting.provider_id if selecting else current.provider_id
     binding = None
     if provider_id:
         if agent and agent.provider_id == provider_id and (agent_id_provided or model_provided):
-            if not requested:
+            if not target_model:
                 options = await list_agent_model_options(session, enabled_drivers=enabled_drivers)
                 choices = next(o.eligible_models for o in options.agents if o.agent.id == agent.id)
                 if not choices:
                     raise InvalidAgentSelectionError("no eligible models")
-                target_model = agent.model if agent.model in choices else choices[0]
-            elif agent.models is not None and requested not in agent.models:
+                target_model = choices[0]
+            elif agent.models is not None and target_model not in agent.models:
                 raise InvalidAgentSelectionError("model outside selected Agent")
         same = not changed and current.provider_id == provider_id
         cfg, binding, pricing, cap = await _resolve_provider_target_for_channel(
@@ -1097,8 +1176,8 @@ async def resolve_switch_target(
     effort = current.reasoning_effort
     if reasoning_effort_provided:
         effort = normalize_agent_reasoning_effort(reasoning_effort)
-    elif changed and agent:
-        effort = normalize_agent_reasoning_effort(agent.reasoning_effort)
+    elif changed:
+        effort = None
     touching_effort = from_defaults or agent_id_provided or model_provided or reasoning_effort_provided
     reset_from = None
     if (
