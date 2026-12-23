@@ -109,7 +109,7 @@ async def _run(home: Path, *argv: str, capture: bool = False) -> bool:
     try:
         out, _ = await proc.communicate()
     except asyncio.CancelledError:
-        with contextlib.suppress(ProcessLookupError):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGKILL)
         await proc.wait()
         raise

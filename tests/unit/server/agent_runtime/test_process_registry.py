@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+from contextlib import suppress
 
 import psutil
 import pytest
@@ -43,7 +44,8 @@ async def test_shutdown_kills_stubborn_descendant_after_leader_exits(tmp_path):
             assert not await asyncio.to_thread(descendant.is_running)
     finally:
         if proc.returncode is None:
-            os.killpg(proc.pid, signal.SIGKILL)
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
             await proc.wait()
 
 

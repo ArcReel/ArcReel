@@ -70,14 +70,14 @@ def monitor_tree(proc: subprocess.Popen[str]) -> Generator[Callable[[], bool]]:
         def alive() -> bool:
             try:
                 os.killpg(proc.pid, 0)
-            except ProcessLookupError:
+            except ProcessLookupError, PermissionError:
                 return False
             return True
 
         try:
             yield alive
         finally:
-            with suppress(ProcessLookupError):
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(proc.pid, signal.SIGKILL)
         return
 
