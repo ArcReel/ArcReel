@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from lib.artifacts.artifact_activation import register_current_artifact
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
 from lib.project.project_manager import ProjectManager
 from lib.script.script_structure_validator import ScriptStructureValidationError
@@ -50,6 +51,27 @@ def _seed_episode_resource_claims(project_dir: Path, resource_id: str):
 
 
 class TestProjectManager:
+    @pytest.mark.parametrize("operation", ["clear", "replace", "install"])
+    def test_sheet_setters_retire_the_previous_path_claim(self, tmp_path, operation):
+        pm = ProjectManager(tmp_path)
+        root = pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+        pm.add_character("demo", "Hero", "Lead")
+        pm.install_asset_sheet_bytes("character", "demo", "Hero", "characters/Hero.png", b"original")
+        key = ArtifactKey.asset_sheet("character", "Hero")
+        register_current_artifact(root, key)
+        adapter = ProjectArtifactManifestAdapter(root)
+        assert adapter.get_entry(key) is not None
+
+        path = "" if operation == "clear" else "characters/replacement.png"
+        if operation == "install":
+            result = pm.install_asset_sheet_bytes("character", "demo", "Hero", path, b"replacement")
+        else:
+            result = pm.update_project_character_sheet("demo", "Hero", path)
+
+        assert result["characters"]["Hero"]["character_sheet"] == path
+        assert adapter.get_entry(key) is None
+
     @pytest.mark.parametrize("write_mode", ["fresh", "save", "locked"])
     def test_script_structure_guard_rejects_invalid_writes_unless_validation_is_disabled(self, tmp_path, write_mode):
         pm = ProjectManager(tmp_path)

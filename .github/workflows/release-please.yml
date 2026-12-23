@@ -53,7 +53,51 @@ jobs:
           # 该写权限执行，故不启用缓存
           enable-cache: false
 
-      - name: Sync uv.lock
+      # 一次锁定应用版本和出厂目录，仅按数据校验锁定的上游提交（不导入或执行上游代码），校验通过后才提交锁文件。
+      - name: Upgrade catalog data package
+        if: ${{ steps.release.outputs.pr }}
+        run: |
+          uv lock --upgrade-package arcreel-catalog-data
+          rev=$(uv run --no-project python -P - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          lock = tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))
+          pkg = next(p for p in lock["package"] if p["name"] == "arcreel-catalog-data")
+          print(pkg["source"]["git"].rsplit("#", 1)[1])
+          PY
+          )
+          fetched="$(mktemp -d)"
+          trap 'rm -rf "$fetched"' EXIT
+          base="https://raw.githubusercontent.com/ArcReel/arcreel-catalog/${rev}"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-filesize 65536 --max-time 30 --retry 2 -o "$fetched/manifest.json" "$base/manifest.json"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-filesize 8388608 --max-time 30 --retry 2 -o "$fetched/catalog.json" "$base/catalog.json"
+          PYTHONPATH=".:packages/arcreel-catalog-core/src" uv run --no-project python -P - "$fetched" <<'PY'
+          import sys
+          from pathlib import Path
+          from arcreel_catalog_core import check_catalog_files, load_catalog
+          from lib.config.registry import PROVIDER_REGISTRY
+
+          root = Path(sys.argv[1])
+          manifest = (root / "manifest.json").read_bytes()
+          data = (root / "catalog.json").read_bytes()
+          issues = check_catalog_files(manifest, data)
+          if issues:
+              raise SystemExit("\n".join(map(str, issues)))
+
+          catalog = load_catalog(manifest, data)
+          actual = set(catalog.builtin_providers)
+          expected = set(PROVIDER_REGISTRY)
+          if actual != expected:
+              raise SystemExit(
+                  f"Catalog providers differ from PROVIDER_REGISTRY: "
+                  f"missing={sorted(expected - actual)}, unexpected={sorted(actual - expected)}"
+              )
+          PY
+
+      - name: Commit validated uv.lock
         if: ${{ steps.release.outputs.pr }}
         env:
           PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -61,46 +105,10 @@ jobs:
           # 直接 fromJson 会解析空串失败并让整个 job 红；短路后 fromJson 只在有值时调用
           PR_BRANCH: ${{ steps.release.outputs.pr && fromJson(steps.release.outputs.pr).headBranchName }}
         run: |
-          uv lock
           if ! git diff --quiet uv.lock; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add uv.lock
-            git commit -m "chore: sync uv.lock with pyproject.toml version"
+            git commit -m "chore: sync release version and catalog data in uv.lock"
             git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${PR_BRANCH}"
           fi
-
-      # 发版 PR 带上目录数据仓库的最新数据作为出厂快照。这一步只当数据读：不执行抓取来的
-      # 任何内容，校验器用的是本 release 分支上已有的代码。抓取失败或数据未通过校验时只给
-      # 出提示、不改快照，也不让发版 PR 流程失败；内容与现有快照一致时不提交。
-      - name: Refresh catalog snapshot
-        if: ${{ steps.release.outputs.pr }}
-        env:
-          PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_BRANCH: ${{ steps.release.outputs.pr && fromJson(steps.release.outputs.pr).headBranchName }}
-          CATALOG_BASE_URL: https://raw.githubusercontent.com/ArcReel/arcreel-catalog/main
-        run: |
-          snapshot=lib/catalog/snapshot
-          fetched="$(mktemp -d)"
-          fetch() {
-            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-              --max-filesize "$2" --max-time 30 --retry 2 -o "$fetched/$1" "$CATALOG_BASE_URL/$1"
-          }
-          if ! fetch manifest.json 65536 || ! fetch catalog.json 8388608; then
-            echo "::warning title=目录快照未更新::抓取目录数据失败，出厂快照保持不变"
-            exit 0
-          fi
-          if ! PYTHONPATH=packages/arcreel-catalog-core/src uv run --no-project python -P -m arcreel_catalog_core check "$fetched"; then
-            echo "::warning title=目录快照未更新::目录数据未通过校验器，出厂快照保持不变"
-            exit 0
-          fi
-          if cmp -s "$fetched/manifest.json" "$snapshot/manifest.json" && cmp -s "$fetched/catalog.json" "$snapshot/catalog.json"; then
-            echo "::notice title=目录快照::出厂快照已是最新"
-            exit 0
-          fi
-          cp "$fetched/manifest.json" "$fetched/catalog.json" "$snapshot/"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$snapshot"
-          git commit -m "chore(catalog): 更新出厂快照"
-          git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${PR_BRANCH}"

@@ -165,6 +165,32 @@ describe("MarketSection", () => {
   });
 
 
+  it("官方源连接失败时从浏览页直接定位到 GitHub 代理前缀", async () => {
+    vi.mocked(API.listMarketSources).mockResolvedValue({ sources: [
+      makeSource({ status: "unreachable", last_error: "request failed: ConnectError", fetched_at: null }),
+      TEAM,
+    ] });
+    const location = renderMarket();
+    const jump = await screen.findByRole("button", { name: "设置 GitHub 代理" });
+    expect(screen.getByText(/官方市场源托管在 GitHub/)).toBeVisible();
+    expect(screen.getByText(/ArcReel Market.*ConnectError/)).toBeVisible();
+    expect(screen.getByText(/团队市场.*HTTP 404/)).toBeVisible();
+    await userEvent.click(jump);
+    expect(location.history.at(-1)).toContain("tab=settings");
+    expect(await screen.findByRole("textbox", { name: "代理前缀" })).toHaveFocus();
+  });
+
+  it("自定义源连接失败或官方源索引无效时保留原始提示", async () => {
+    vi.mocked(API.listMarketSources).mockResolvedValue({ sources: [
+      makeSource({ status: "invalid_index", last_error: "invalid JSON" }),
+      { ...TEAM, last_error: "request failed: ConnectError" },
+    ] });
+    renderMarket();
+    expect(await screen.findByText(/团队市场.*ConnectError/)).toBeVisible();
+    expect(screen.getByText(/ArcReel Market.*invalid JSON/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "设置 GitHub 代理" })).not.toBeInTheDocument();
+  });
+
   it("官方服务启用时按安装量排序，评分排序将不足三票的条目置后", async () => {
     vi.mocked(API.getOfficialService).mockResolvedValue({ ...OFFICIAL_SERVICE_OFF, available: true, enabled: true });
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });

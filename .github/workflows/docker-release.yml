@@ -25,6 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       # Docker Hub 命名空间与 GitHub 组织同名，两个 registry 共用这一份小写仓库名；
@@ -95,11 +96,14 @@ jobs:
           cache-from: type=gha,scope=release-arm64
           cache-to: type=gha,scope=release-arm64,mode=max,ignore-error=true
 
+      # Trivy 默认启用 vuln,secret，anthropic SDK 文档字符串里的 {"type": "service_account"}
+      # 会误报 CRITICAL gcp-service-account。密钥扫描留给源码和 PR，避免扫描第三方 site-packages。
       - name: Trivy release gate amd64 (CRITICAL with fix available blocks release)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
+          scanners: vuln
           image-ref: ${{ env.SCAN_IMAGE_AMD64 }}
           format: table
           severity: CRITICAL
@@ -112,6 +116,7 @@ jobs:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
           skip-setup-trivy: true
+          scanners: vuln
           image-ref: ${{ env.SCAN_IMAGE_ARM64 }}
           format: table
           severity: CRITICAL
@@ -124,6 +129,7 @@ jobs:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
           skip-setup-trivy: true
+          scanners: vuln
           image-ref: ${{ env.SCAN_IMAGE_AMD64 }}
           format: table
           severity: HIGH
@@ -136,15 +142,21 @@ jobs:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
           skip-setup-trivy: true
+          scanners: vuln
           image-ref: ${{ env.SCAN_IMAGE_ARM64 }}
           format: table
           severity: HIGH
           ignore-unfixed: true
           exit-code: "0"
 
+      # 维护分支仍发布各级版本标签，只有最高稳定版能更新 latest。
+      - id: version_guard
+        run: bash .github/scripts/is-latest-stable.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
+          flavor: latest=${{ steps.version_guard.outputs.is_latest }}
           images: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}
             docker.io/${{ env.IMAGE_NAME_LC }}

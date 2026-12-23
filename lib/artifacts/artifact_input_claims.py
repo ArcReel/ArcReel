@@ -14,34 +14,60 @@ from lib.artifacts.artifact_currency import (
     ArtifactCurrencyResolver,
     active_artifact_currency_resolver,
     artifact_is_usable,
-    decode_script_content_snapshot,
-    read_artifact_content_snapshot,
     resolve_artifact_episode,
 )
 from lib.artifacts.artifact_manifest import (
     ArtifactInputClaim,
     ArtifactKey,
+    ArtifactKind,
     ArtifactManifestEntry,
     ArtifactManifestError,
     ArtifactStatus,
-    ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.artifact_planner import normalize_script_binding
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.visual_artifact_provenance import (
     VisualReference,
 )
-from lib.script.storyboard_sequence import StoryboardImageUnavailable, resolve_storyboard_video_inputs
+from lib.infra.content_digest import canonical_json_digest
+from lib.script.script_models import get_generated_assets
+from lib.script.script_skeleton import resolve_kind_items
+from lib.script.storyboard_sequence import (
+    StoryboardImageUnavailable,
+    find_storyboard_item,
+    resolve_storyboard_image_ref,
+    resolve_storyboard_video_inputs,
+)
 
 
-def _assert_input_claim_content_unchanged(
-    claim: ArtifactInputClaim,
-    current_digest: str,
-) -> None:
-    if claim.content_digest is None:
-        return
-    if current_digest != claim.content_digest:
-        raise ValueError(f"formal artifact input changed since it was selected: {claim.artifact_path}")
+def _script_input_digest(script: dict[str, Any]) -> str:
+    """任务只认领创作内容。清单存储和归档校验仍按原始文件字节取证。"""
+
+    authored = script.copy()
+    items, _, kind = resolve_kind_items(script)
+    if isinstance(items, list):
+        authored[kind] = [
+            {k: v for k, v in item.items() if k != "generated_assets"} if isinstance(item, dict) else item
+            for item in items
+        ]
+    # 资产回写也会更新修订号、时间戳，并为旧剧本补齐默认状态。
+    metadata = script.get("metadata", {})
+    if isinstance(metadata, dict):
+        metadata = {k: v for k, v in metadata.items() if k not in {"revision", "created_at", "updated_at"}}
+        metadata.setdefault("status", "draft")
+        authored["metadata"] = metadata
+    return canonical_json_digest(authored)
+
+
+def _read_input(
+    resolver: ArtifactCurrencyResolver, key: ArtifactKey, artifact_path: str
+) -> tuple[str, dict[str, Any] | None]:
+    """复检首帧绑定时复用计算摘要的同一份剧本快照。"""
+
+    if key.kind is ArtifactKind.EPISODE_SCRIPT:
+        script = resolver.read_script_input(artifact_path)
+        return _script_input_digest(script), script
+    return resolver.artifact_content_digest(artifact_path), None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,17 +99,11 @@ def resolve_usable_episode_script_input(
         script_filename=script_filename,
     )
     artifact_path = normalize_script_binding(ProjectManager.normalize_script_filename(script_filename))
-    content_bytes, content_digest = read_artifact_content_snapshot(
-        ProjectArtifactManifestAdapter(project_path),
-        artifact_path,
-    )
-    if decode_script_content_snapshot(content_bytes, artifact_path) != script:
-        raise ValueError(f"formal artifact input changed while it was selected: {artifact_path}")
-    claim = snapshot_usable_artifact_input_claim(
+    claim = resolve_usable_artifact_input_claim(
         resolver=active_artifact_currency_resolver(project_path, project),
         key=ArtifactKey.episode_script(episode),
         artifact_path=artifact_path,
-        content_digest=content_digest,
+        content_digest=_script_input_digest(script),
     )
     if claim is None:
         raise ValueError(f"episode script is not registered: {artifact_path}")
@@ -127,7 +147,7 @@ def resolve_usable_artifact_input_claim(
     entry = resolver.resolve_usable_entry(key, artifact_path=artifact_path)
     if entry is None:
         return None
-    observed_digest = resolver.artifact_content_digest(entry.artifact_path)
+    observed_digest, _ = _read_input(resolver, key, entry.artifact_path)
     if content_digest is not None and observed_digest != content_digest:
         raise ValueError(f"formal artifact input changed while it was selected: {entry.artifact_path}")
     comparison = resolver.compare_frozen_entry(key, entry)
@@ -148,10 +168,10 @@ def snapshot_usable_artifact_input_claim(
     artifact_path: str,
     content_digest: str | None = None,
 ) -> ArtifactInputClaim | None:
-    """Select one formal input and freeze its byte identity."""
+    """Select one formal input and freeze its provider-input identity."""
 
     if content_digest is None:
-        content_digest = resolver.artifact_content_digest(artifact_path)
+        content_digest, _ = _read_input(resolver, key, artifact_path)
     return resolve_usable_artifact_input_claim(
         resolver=resolver,
         key=key,
@@ -247,11 +267,28 @@ def assert_artifact_input_claims_usable(
                 raise ValueError(f"formal artifact input changed since it was selected: {claim.artifact_path}")
             if comparison.status is not ArtifactStatus.CURRENT:
                 raise ValueError(f"formal artifact input is no longer registered: {claim.artifact_path}")
-        if claim.content_digest is not None:
-            _assert_input_claim_content_unchanged(
-                claim,
-                resolver.artifact_content_digest(claim.artifact_path),
-            )
+        if claim.content_digest is None:
+            continue
+        current_digest, script = _read_input(resolver, claim.key, claim.artifact_path)
+        if current_digest != claim.content_digest:
+            raise ValueError(f"formal artifact input changed since it was selected: {claim.artifact_path}")
+        if script is not None:
+            _assert_storyboard_bindings(project_path, script, claim.key, claims)
+
+
+def _assert_storyboard_bindings(
+    project_path: Path, script: dict[str, Any], script_key: ArtifactKey, claims: Sequence[ArtifactInputClaim]
+) -> None:
+    """分镜生视频还依赖所选首帧的绑定。单改指针时旧图及其清单条目可能仍在。"""
+
+    for claim in claims:
+        if claim.key.kind is not ArtifactKind.EPISODE_STORYBOARD or claim.key.components[0] != script_key.components[0]:
+            continue
+        items, id_field, _ = resolve_kind_items(script)
+        found = find_storyboard_item(items, id_field, str(claim.key.components[1])) if isinstance(items, list) else None
+        pointer = get_generated_assets(found[0]).get("storyboard_image") if found else None
+        if resolve_storyboard_image_ref(project_path, pointer) != project_path / claim.artifact_path:
+            raise ValueError(f"formal artifact input changed since it was selected: {claim.artifact_path}")
 
 
 def assert_current_artifact_input_claims_usable(

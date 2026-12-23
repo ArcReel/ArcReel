@@ -1,5 +1,5 @@
 import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Loader2, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
@@ -57,6 +57,7 @@ function SettingsBlock({
 
 export function MarketSettingsTab({
   active,
+  focusProxyRef,
   sources,
   onSourcesChange,
   refreshingIds,
@@ -71,6 +72,7 @@ export function MarketSettingsTab({
   onOfficialUpdate,
 }: {
   active: boolean;
+  focusProxyRef: RefObject<boolean>;
   sources: MarketSourceInfo[];
   onSourcesChange: (update: (current: MarketSourceInfo[]) => MarketSourceInfo[]) => void;
   refreshingIds: ReadonlySet<number>;
@@ -94,7 +96,7 @@ export function MarketSettingsTab({
         onRefresh={onRefresh}
         onRefreshAll={onRefreshAll}
       />
-      <GithubProxySettings active={active} />
+      <GithubProxySettings active={active} focusProxyRef={focusProxyRef} />
       {official ? (
         <OfficialServiceSettings
           state={official}
@@ -134,7 +136,7 @@ interface ProxyFields {
   market_github_proxy_prefix: string;
 }
 
-function GithubProxySettings({ active }: { active: boolean }) {
+function GithubProxySettings({ active, focusProxyRef }: { active: boolean; focusProxyRef: RefObject<boolean> }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const inputId = useId();
   const hintId = useId();
@@ -163,6 +165,15 @@ function GithubProxySettings({ active }: { active: boolean }) {
     return () => loadController.current?.abort();
   }, [load]);
 
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // 设置页保持挂载，等切换到可见页且配置已加载后再聚焦。
+    if (active && focusProxyRef.current && input.current) {
+      input.current.focus();
+      focusProxyRef.current = false;
+    }
+  }, [active, focusProxyRef, saved]);
+
   const source = useMemo<ProxyFields>(() => ({ market_github_proxy_prefix: saved ?? "" }), [saved]);
   const save = useCallback(async (value: ProxyFields) => {
     const { settings } = await API.updateSystemConfig({ market_github_proxy_prefix: value.market_github_proxy_prefix });
@@ -183,6 +194,7 @@ function GithubProxySettings({ active }: { active: boolean }) {
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={inputId}>{t("market_proxy_field_label")}</Label>
             <Input
+              ref={input}
               id={inputId}
               type="url"
               aria-describedby={hintId}

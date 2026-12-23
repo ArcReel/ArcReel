@@ -294,7 +294,7 @@ export function AssetDetailInspector({
                 <KeepSheet project={projectName} row={sheetStatus} disabled={imageBusy || unit.dirty || !imageUrl || sheetStatus.description !== value.description.trim()} />
               )}
               {describable && sheet.skipped && !sheet.needsDescription && !generating && (
-                <p className="text-xs text-muted-foreground">{sheetReason(sheet.skipped.reason)}</p>
+                <p className="text-xs text-muted-foreground">{sheetReason(sheet.skipped)}</p>
               )}
               {describable ? null : (
                 <p className="text-xs text-muted-foreground">{t("assets:sheet_description_required")}</p>

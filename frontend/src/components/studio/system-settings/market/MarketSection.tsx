@@ -55,6 +55,7 @@ export function MarketSection() {
   const [, navigate] = useLocation();
   const search = useSearch();
   const params = new URLSearchParams(search);
+  const focusProxyRef = useRef(false);
   const tabParam = params.get("tab");
   const tab = TABS.find((item) => item === tabParam) ?? "browse";
   const mediaParam = parseMarketMedia(params.get("media"));
@@ -298,6 +299,10 @@ export function MarketSection() {
             refreshingIds={refreshingIds}
             onOpen={setSelected}
             onOpenEndpoint={openEndpoint}
+            onConfigureProxy={() => {
+              focusProxyRef.current = true;
+              navigate(marketSettingsPath("settings"), { replace: true });
+            }}
           />
         </TabsContent>
         <TabsContent value="shared" className="mt-2">
@@ -310,6 +315,7 @@ export function MarketSection() {
         <TabsContent value="settings" keepMounted className="mt-2">
           <MarketSettingsTab
             active={tab === "settings"}
+            focusProxyRef={focusProxyRef}
             sources={sources}
             onSourcesChange={setSources}
             refreshingIds={refreshingIds}

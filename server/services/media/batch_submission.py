@@ -21,6 +21,7 @@ from lib.generation.generation_queue_client import (
 )
 from lib.generation.generation_result import (
     GenerationBatchResult,
+    GenerationProblem,
     GenerationResultBuilder,
     GenerationSelectionMode,
     GenerationTargetState,
@@ -58,6 +59,16 @@ def generation_result_outcome(
 
 def generation_batch_submission_outcome(result: GenerationBatchReadModel) -> ToolOutcome[GenerationBatchReadModel]:
     return ToolOutcome(value=result)
+
+
+def estimate_skip(unit_id: str, reason: GenerationProblem | str) -> dict[str, Any]:
+    """估算保留问题参数，供各宿主按自己的语言显示跳过原因。"""
+    if isinstance(reason, str):
+        return {"unit_id": unit_id, "reason": reason}
+    row: dict[str, Any] = {"unit_id": unit_id, "reason": reason.code}
+    if reason.params:
+        row["params"] = reason.params
+    return row
 
 
 def generation_structured(value: GenerationToolValue) -> dict[str, Any]:
@@ -310,6 +321,7 @@ __all__ = [
     "GenerationToolValue",
     "MediaGenerationSubmission",
     "cancel_generation_batch",
+    "estimate_skip",
     "generation_batch_submission_outcome",
     "generation_is_error",
     "generation_result_outcome",

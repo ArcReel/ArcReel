@@ -163,9 +163,11 @@ The title format is `type(scope): 摘要`; scope is optional. With squash mergin
 
 ## Release Process {#release-process}
 
-`main` is the development branch for 1.0. Submit urgent 0.x fixes to `release/0.40`, which was created from `v0.40.0`, and publish subsequent 0.x patch releases from that branch. Before publishing a 0.x patch release, backport the public skill sync workflow update to the maintenance branch so the release tag includes the workflow.
+`main` is the development branch for 1.0. Submit urgent 0.x fixes to `release/0.40`, which was created from `v0.40.0`, and publish subsequent 0.x patch releases from that branch. Before publishing a 0.x patch release, backport the Docker release and public skill sync workflows and their shared `.github/scripts/is-latest-stable.sh` script to the maintenance branch so the release tag includes the version check.
 
-When a GitHub Release is published, the public skill mirror syncs the skills from the release tag. To run the sync manually, replace `<tag>` with a published tag in the following command.
+Only the highest stable version tag in the repository can update the Docker `latest` tag. For example, once `v1.0.0` exists, publishing `v0.40.1` updates only `0.40.1`, `0.40`, and `0`.
+
+The public skill mirror syncs automatically only when that highest stable version is published as a non-prerelease GitHub Release. Manual syncs bypass the version check. Confirm that you intend to overwrite the mirror with the skills from the selected tag, then replace `<tag>` with the published tag in the following command.
 
 ```bash
 gh workflow run sync-public-skills.yml --ref <tag>
@@ -190,7 +192,7 @@ Version numbers and the changelog are maintained automatically by [release-pleas
 
 `perf`, `refactor`, `docs`, and `revert` also appear in the changelog.
 
-The `version` fields in `pyproject.toml` and `frontend/package.json` are maintained automatically by release-please (see the `# managed by release-please` comment in `pyproject.toml`) and are **read-only for developers**. `uv.lock` is likewise synchronized automatically by `uv lock` in the release-please workflow on the Release PR branch. The factory model-catalog snapshot (`lib/catalog/snapshot/`) is refreshed on the Release PR branch the same way: the workflow fetches the latest data from the catalog data repository and commits it once it passes the validator; if the fetch fails or validation fails, the snapshot is left unchanged and the workflow shows a notice. The actual version state is defined by the git tag and `.release-please-manifest.json`.
+The `version` fields in `pyproject.toml` and `frontend/package.json` are maintained automatically by release-please (see the `# managed by release-please` comment in `pyproject.toml`) and are **read-only for developers**. On the Release PR branch, the workflow runs `uv lock --upgrade-package arcreel-catalog-data` to sync the application version and pin the factory catalog to the latest commit on the official catalog repository’s `main` branch. It validates the catalog files and checks that the built-in providers exactly match `PROVIDER_REGISTRY`. The workflow fails if the upgrade or validation fails and commits changes to `uv.lock` only after validation succeeds. The actual version state is defined by the git tag and `.release-please-manifest.json`.
 
 This repository is configured for the standard SemVer (`1.0.0`) release track (both `bump-minor-pre-major` and `bump-patch-for-minor-pre-major` are set to `false` in `.release-please-config.json`). When cutting the `v1.0.0` release, do not add a persistent `release-as` key to `.release-please-config.json` (which would pin every subsequent release to `1.0.0`); instead, add a one-shot `Release-As: 1.0.0` commit footer to the actual `1.0.0` cutover commit.
 

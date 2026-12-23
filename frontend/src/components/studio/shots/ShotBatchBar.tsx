@@ -14,7 +14,7 @@ import { ShotEstimateFacts, useShotEstimate, ShotDurationConfirmation, ShotEstim
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { GenerationEstimate, GenerationEstimateRequest, GenerationSubmission } from "@/types";
-import { estimateTotalText, memberReceiptText, shotSkipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
+import { type SkipReason, estimateTotalText, memberReceiptText, shotSkipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { useBatchReceipt } from "../useBatchReceipt";
 import { NEW_SESSION } from "../agent/useStudioSessionRoute";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -144,7 +144,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
                   {estimate.skipped.map((row) => (
                     <li key={row.unit_id} className="wrap-anywhere"><span className="font-mono">{row.unit_id}</span> · {row.request_duration_seconds
                       ? t("agent_approval_confirm_duration", { seconds: row.request_duration_seconds, cost: quotedCostText(row) })
-                      : shotSkipReasonText(row.reason, action, grid)}</li>
+                      : shotSkipReasonText(row, action, grid)}</li>
                   ))}
                 </ul>
               </details>
@@ -175,13 +175,13 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
 
 type ShotReceipt = ReturnType<typeof shotReceipt>;
 
-function shotReceipt(result: GenerationSubmission, chosen: string[], preview: GenerationEstimate["skipped"], t: TFunction<"dashboard">, reasonText: (code: string) => string) {
+function shotReceipt(result: GenerationSubmission, chosen: string[], preview: GenerationEstimate["skipped"], t: TFunction<"dashboard">, reasonText: (item: SkipReason) => string) {
   const { members, skipped } = result.generation_batch;
   // 一张联合图对应多镜：按真实任务号去重计数，复用的已有任务不算本次新建。
   const created = new Set(members.filter((m) => m.receipt === "submitted" && m.task_id).map((m) => m.task_id));
   const blocked = result.batch_admission && result.batch_admission.decision !== "admitted" ? result.batch_admission : null;
-  const reasons = new Map(preview.map((row) => [row.unit_id, row.reason]));
-  for (const row of skipped) reasons.set(row.unit_id, "reuse");
+  const reasons = new Map<string, SkipReason>(preview.map((row) => [row.unit_id, row]));
+  for (const row of skipped) reasons.set(row.unit_id, { reason: "reuse" });
   const submitted = new Map(members.map((member) => [member.unit_id, memberReceiptText(member, reasonText)]));
   const rows = chosen.map((id) => {
     const reason = reasons.get(id);
@@ -219,7 +219,7 @@ function handoffText(
   ];
   if (estimate.skipped.length) {
     lines.push(t("shots_handoff_skipped"));
-    for (const row of estimate.skipped) lines.push(t("shots_handoff_skip_item", { id: row.unit_id, reason: shotSkipReasonText(row.reason, scope.action, scope.grid) }));
+    for (const row of estimate.skipped) lines.push(t("shots_handoff_skip_item", { id: row.unit_id, reason: shotSkipReasonText(row, scope.action, scope.grid) }));
     lines.push(t("shots_handoff_diagnose"));
   }
   return lines.join("\n");

@@ -39,9 +39,10 @@ _KEY_ASSIGN = re.compile(
 )
 _VALUE = re.compile(
     rb"""([fbur]{1,2})?"([^"\\\r\n]*+(?:\\.[^"\\\r\n]*+)*+)"|([fbur]{1,2})?'([^'\\\r\n]*+(?:\\.[^'\\\r\n]*+)*+)'"""
-    rb"""|((?:(?:basic|bearer)[ \t]+)?(?:<[^>\r\n]{0,256}>|\{\{[^}\r\n]{0,256}\}\}|\$\{\w+(?::?-)?\}|[^\s"',;)}\]]+))""",
+    rb"""|((?:(?:basic|bearer)[ \t]+)?(?:\$\{\w+(?::?-)?\}|[^\s"',;)}\]]+))""",
     re.IGNORECASE,
 )
+_SCHEME_PREFIX = re.compile(rb"(?:basic|bearer)[ \t]+", re.IGNORECASE)
 _PLACEHOLDER = re.compile(
     rb"(?:(?:basic|bearer)[ \t]+)?"
     rb"""(?:\$\w+|\$\{\w+(?::?-)?\}|\{\{[^"'\r\n}]*\}\}|\{[a-z_]\w*(?:\.[a-z_]\w*)*\}|<[^"'\r\n>]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none)""",
@@ -92,12 +93,15 @@ _FSTRING_FIELD = re.compile(
     """.encode(),
     re.VERBOSE,
 )
-_FSTRING_TERNARY = rf"(?:[ \t]++if\b[^\r\n#`'\"\\]*?\belse[ \t]++{_EMPTY_LITERAL})"
-_FSTRING_NEXT_KEY = r""",[ \t]*+(?:"[\w-]++"|'[\w-]++')[ \t]*+:"""
+_FSTRING_TERNARY = rf"""(?:[ \t]++if\b[^\r\n#`'"\\]*?\belse[ \t]++(?:{_EMPTY_LITERAL}|\{{[ \t]*+\}}|(?>{_CHAIN})))"""
+_FSTRING_NEXT_ENTRY = (
+    rf""",[ \t]*+(?:(?:"[^"\\\r\n]*+"|'[^'\\\r\n]*+')[ \t]*+:|{_IDENTIFIER}[ \t]*+(?:=(?!=)|:)|\*\*{_IDENTIFIER})"""
+)
 _FSTRING_END = re.compile(
-    rf"(?:{_FSTRING_TERNARY})?+(?:`|[ \t]*+(?:{_FSTRING_NEXT_KEY}|(?>(?:[}}\])]++[ \t]*+)+)?+(?:,[ \t]*+|;[ \t]*+)?+(?:(?:\#|//)|\r?$)))".encode(),
+    rf"(?:{_FSTRING_TERNARY})?+(?>(?:[ \t]*+(?:,[ \t]*+)?+[}}\])])++)?+(?:{_FSTRING_TERNARY})?+(?:`|[ \t]*+(?:{_FSTRING_NEXT_ENTRY}|;|(?:,[ \t]*+)?+(?:(?:\#|//)|\r?$)))".encode(),
     re.MULTILINE,
 )
+_NEWLINE = re.compile(rb"[\r\n]")
 
 
 def _is_safe_fstring(value: bytes) -> bool:
@@ -107,7 +111,7 @@ def _is_safe_fstring(value: bytes) -> bool:
     while pos < len(value):
         if value.startswith((b"{{", b"}}"), pos):
             pos += 2
-        elif value[pos] in b" \t:/-_.,;@":
+        elif value[pos] in b" \t:/-_.,;@$":
             pos += 1
         else:
             if len(value[literal_start:pos].strip()) >= 4:
@@ -120,24 +124,54 @@ def _is_safe_fstring(value: bytes) -> bool:
     return has_field and len(value[literal_start:].strip()) < 4
 
 
+def _line_limit(content: bytes, pos: int) -> int:
+    return match.start() if (match := _NEWLINE.search(content, pos)) else len(content)
+
+
 def contains_secret(content: bytes, *, path: str = "") -> bool:
     if _SECRET.search(content):
         return True
     script = path.lower().endswith(_SCRIPT_SUFFIXES)
-    skip_until = 0
+    skip_until = no_angle_until = no_mustache_until = line_end = 0
     for key_match in _KEY_ASSIGN.finditer(content):
         if key_match.start() < skip_until:
             continue
         start = key_match.end()
-        # In token={{token={{... the bare-value fallback would swallow the next assignment.
-        if content.startswith(b"{{", start):
-            inner = _KEY_ASSIGN.match(content, start + 2)
-            if inner and content.startswith(b"{{", inner.end()):
-                continue
         if (ref := _ENV_REFERENCE.match(content, start)) or (
             script and (ref := _RUNTIME_REFERENCE.match(content, start))
         ):
             skip_until = ref.end()
+            continue
+        scheme = _SCHEME_PREFIX.match(content, start)
+        probe = scheme.end() if scheme else start
+        bracket_end = -1
+        if probe < len(content) and content[probe] == 60 and probe >= no_angle_until:
+            if probe >= line_end:
+                line_end = _line_limit(content, probe)
+            gt = content.find(b">", probe + 1, line_end)
+            if gt == -1:
+                no_angle_until = line_end
+            else:
+                bracket_end = gt + 1
+        elif content.startswith(b"{{", probe) and probe >= no_mustache_until:
+            if probe == start:
+                inner = _KEY_ASSIGN.match(content, probe + 2)
+                if inner and content.startswith(b"{{", inner.end()):
+                    continue
+            if probe >= line_end:
+                line_end = _line_limit(content, probe)
+            rb = content.find(b"}", probe + 2, line_end)
+            if rb == -1:
+                no_mustache_until = line_end
+            elif not content.startswith(b"}}", rb):
+                no_mustache_until = rb
+            else:
+                bracket_end = rb + 2
+        if bracket_end != -1:
+            value = content[start:bracket_end].strip()
+            skip_until = bracket_end
+            if len(value) >= 4 and not _PLACEHOLDER.fullmatch(value):
+                return True
             continue
         val_match = _VALUE.match(content, start)
         if val_match is None:

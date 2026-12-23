@@ -91,9 +91,7 @@ it.each([undefined, "demo"])("自建技能通过预检后可离线下载投稿 Z
   vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [
     { ...skill, scope: project ? "project" : "global", source_type: "local" },
   ] });
-  vi.spyOn(providersApi, "getOfficialService").mockResolvedValue({
-    available: true, enabled: false, notice_seen: true, instance_id: null,
-  });
+  vi.spyOn(providersApi, "getSubmissionCapabilities").mockResolvedValue({ supported_types: [], limits: {} });
   const check = vi.spyOn(skillsApi, "checkShare").mockResolvedValue({
     diagnostics: [], digest: "checked", files: ["SKILL.md"],
   });
@@ -110,8 +108,8 @@ it.each([undefined, "demo"])("自建技能通过预检后可离线下载投稿 Z
 
 it("预检显示凭证所在文件并阻止投稿与导出", async () => {
   vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [{ ...skill, source_type: "local" }] });
-  vi.spyOn(providersApi, "getOfficialService").mockResolvedValue({
-    available: true, enabled: true, notice_seen: true, instance_id: null,
+  vi.spyOn(providersApi, "getSubmissionCapabilities").mockResolvedValue({
+    supported_types: ["skill"], limits: { skill: { max_files: 64, max_total_bytes: 3145728 } },
   });
   vi.spyOn(skillsApi, "checkShare").mockResolvedValue({
     diagnostics: [{ file: "scripts/run.py", path: "$", code: "val_market_skill_secret", message: "明文凭证" }],
@@ -169,11 +167,13 @@ it("内置技能可复制为当前工作区的新技能", async () => {
 
 it("官方服务不接受技能时仍能下载同一份预检后的投稿包", async () => {
   vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [{ ...skill, source_type: "local", author: "Alex" }] });
-  vi.spyOn(providersApi, "getOfficialService").mockResolvedValue({
-    available: true, enabled: true, notice_seen: true, instance_id: null,
+  vi.spyOn(providersApi, "getSubmissionCapabilities").mockResolvedValue({
+    supported_types: ["skill"], limits: { skill: { max_files: 64, max_total_bytes: 3145728 } },
   });
   vi.spyOn(skillsApi, "checkShare").mockResolvedValue({ diagnostics: [], digest: "checked" });
-  const submit = vi.spyOn(skillsApi, "submitShare").mockRejectedValue(new ApiRequestError("unsupported", {}, 422));
+  const submit = vi.spyOn(skillsApi, "submitShare").mockRejectedValue(new ApiRequestError(
+    "unsupported", { official_service: { code: "submission_type_unsupported" } }, 422,
+  ));
   render(<SkillWorkspace />);
   fireEvent.click(await screen.findByText("dialogue"));
   fireEvent.click(screen.getByText("分享到市场"));

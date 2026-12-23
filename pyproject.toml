@@ -42,6 +42,7 @@ dependencies = [
     "numpy>=2.5.2",
     "arcreel-market-core",
     "arcreel-catalog-core",
+    "arcreel-catalog-data",
     "imageio-ffmpeg>=0.8.0",
     "anthropic>=2.0.0",
     "boto3>=1.44.13",
@@ -76,6 +77,7 @@ members = ["packages/arcreel-market-core", "packages/arcreel-catalog-core"]
 [tool.uv.sources]
 arcreel-market-core = { workspace = true }
 arcreel-catalog-core = { workspace = true }
+arcreel-catalog-data = { git = "https://github.com/ArcReel/arcreel-catalog", branch = "main" }
 
 [build-system]
 requires = ["hatchling"]

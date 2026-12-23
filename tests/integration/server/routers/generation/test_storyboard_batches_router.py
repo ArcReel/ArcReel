@@ -170,7 +170,9 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
     assert response.status_code == 200
     body = response.json()
     assert body["targets"] == [{"unit_id": "E1S01", "kind": "new"}, {"unit_id": "E1S02", "kind": "new"}]
-    assert body["skipped"] == [{"unit_id": "E1S03", "reason": "script_prompt_pending"}]
+    assert body["skipped"] == [
+        {"unit_id": "E1S03", "reason": "script_prompt_pending", "params": {"segment_id": "E1S03"}}
+    ]
     assert body["estimated_cost"] == {"CNY": pytest.approx(0.2 * 2)}
     assert body["unpriced_count"] == 0
     tasks = await board_queue.get_active_tasks_for_resources(
@@ -238,7 +240,14 @@ async def test_storyboard_tasks_are_independent_of_predecessor_admission(
         )
     if first_blocked:
         expected = {"E1S06": 0.2}
-        skipped = [{"unit_id": "E1S05", "reason": "image_capability_missing_t2i"}]
+        provider, model = project["image_provider_i2i"].split("/", 1)
+        skipped = [
+            {
+                "unit_id": "E1S05",
+                "reason": "image_capability_missing_t2i",
+                "params": {"provider": provider, "model": model},
+            }
+        ]
     else:
         expected = {"E1S05": 0.2, "E1S06": 0.2}
         skipped = []
@@ -277,7 +286,13 @@ async def test_grid_approval_quotes_admitted_groups(board_client, board_projects
     quote = (await board_client.post(f"{BASE}/estimate", json=request)).json()
     assert quote["calls"] == [{"unit_ids": ["E1S01"]}]
     assert quote["estimated_cost"] == {"CNY": pytest.approx(0.2)}
-    assert quote["blocked"] == [{"unit_id": "E1S02", "reason": "script_prompt_pending"}]
+    assert quote["blocked"] == [
+        {
+            "unit_id": "E1S02",
+            "reason": "script_prompt_pending",
+            "params": {"pending_ids": ["E1S02"], "segment_id": "E1S02"},
+        }
+    ]
 
     _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02", image_model=model)])
     retry = (await board_client.post(f"{BASE}/estimate", json=request)).json()
@@ -618,3 +633,108 @@ async def test_named_asset_estimate_resolves_unicode_equivalent_names_once(board
     assert [(row["unit_id"], row["reason"]) for row in quote["skipped"]] == [
         ("character/Nobody", "generation_unit_not_found")
     ]
+
+
+@pytest.mark.parametrize(("kind", "resource"), [("character", "Alice"), ("character_derivative", "Alice/Rain")])
+async def test_asset_batch_excludes_edit_occupancy_and_rechecks_before_submit(
+    board_client, board_projects, board_queue, kind, resource
+):
+    board_projects.update_project(
+        PROJECT,
+        lambda p: p.update(
+            characters={
+                "Alice": {"description": "hero", "derivatives": {"Rain": {"description": "raincoat"}}},
+                "Bob": {"description": "traveller"},
+                "Eve": {"description": "pilot"},
+            }
+        ),
+    )
+    board_projects.add_prop(PROJECT, "Lamp", "铜灯")
+
+    async def edit(target_type, name):
+        await board_queue.enqueue_task(
+            project_name=PROJECT,
+            task_type="image_edit",
+            media_type="image",
+            resource_type=target_type,
+            resource_id=name,
+            provider_id="test",
+        )
+
+    await edit(kind, resource)
+    args = {"scope": "batch", "action": "asset"}
+    existing = await board_client.post(f"{BASE}/submit", json={**args, "unit_ids": ["character/Eve"]})
+    existing_id = existing.json()["generation_batch"]["members"][0]["task_id"]
+    quote = (await board_client.post(f"{BASE}/estimate", json=args)).json()
+    assert [row["unit_id"] for row in quote["targets"]] == ["character/Bob", "prop/Lamp"]
+    assert quote["estimated_cost"] == {"CNY": pytest.approx(0.4)}
+    assert {row["unit_id"]: row["reason"] for row in quote["skipped"]} == {
+        "character/Alice": "asset_resource_busy",
+        "character/Alice/Rain": "asset_resource_busy",
+        "character/Eve": "generating",
+    }
+
+    await edit("character", "Bob")
+    batch = (await board_client.post(f"{BASE}/submit", json=args)).json()["generation_batch"]
+    members = {member["unit_id"]: member for member in batch["members"]}
+    for key in ("character/Alice", "character/Alice/Rain", "character/Bob"):
+        assert members[key]["receipt"] == "blocked"
+        assert members[key]["task_id"] is None
+        assert members[key]["problem"]["code"] == "asset_resource_busy"
+    assert members["character/Eve"]["receipt"] == "existing"
+    assert members["character/Eve"]["task_id"] == existing_id
+    assert members["prop/Lamp"]["receipt"] == "submitted"
+    assert (await board_queue.list_tasks(project_name=PROJECT))["total"] == 4
+
+
+async def test_blocked_owner_edit_occupancy_also_blocks_same_batch_derivative_regeneration(
+    board_client, board_projects, board_queue
+):
+    board_projects.update_project(
+        PROJECT,
+        lambda p: p.update(
+            characters={
+                "Alice": {
+                    "description": "hero",
+                    "character_sheet": "characters/Alice.png",
+                    "derivatives": {
+                        "Rain": {"description": "raincoat"},
+                        "Night": {"description": "cloak"},
+                    },
+                }
+            }
+        ),
+    )
+    root = board_projects.get_project_path(PROJECT)
+    base_sheet = root / "characters/Alice.png"
+    base_sheet.parent.mkdir(exist_ok=True)
+    base_sheet.write_bytes(image_bytes(50))
+    assert register_current_resource_artifact(root, resource_type="characters", resource_id="Alice")
+    await board_queue.enqueue_task(
+        project_name=PROJECT,
+        task_type="image_edit",
+        media_type="image",
+        resource_type="character_derivative",
+        resource_id="Alice/Rain",
+        provider_id="test",
+    )
+
+    # 同批明确要求重生成本体与衍生 Night 时，本体因 Rain 编辑被阻断，Night 也不得绕过本体改用旧底图。
+    joint = {
+        "scope": "batch",
+        "action": "asset",
+        "unit_ids": ["character/Alice", "character/Alice/Night"],
+        "force": True,
+    }
+    joint_quote = (await board_client.post(f"{BASE}/estimate", json=joint)).json()
+    assert joint_quote["targets"] == []
+    assert {row["unit_id"]: row["reason"] for row in joint_quote["skipped"]} == {
+        "character/Alice": "asset_resource_busy",
+        "character/Alice/Night": "asset_resource_busy",
+    }
+
+    # 仅点名衍生 Night 时，不涉及重生成本体，可直接使用已有底图且与 Rain 编辑互不冲突。
+    solo = {"scope": "batch", "action": "asset", "unit_ids": ["character/Alice/Night"]}
+    solo_quote = (await board_client.post(f"{BASE}/estimate", json=solo)).json()
+    assert [row["unit_id"] for row in solo_quote["targets"]] == ["character/Alice/Night"]
+    assert solo_quote["skipped"] == []

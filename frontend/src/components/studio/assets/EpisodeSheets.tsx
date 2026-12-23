@@ -46,7 +46,7 @@ export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
         grouped.set(row.unit_id, list);
       }
       const receipts = new Map(Array.from(grouped, ([unitId, members]) => [unitId, summarizeReceipts(members)]));
-      for (const row of batch.skipped) if (!receipts.has(row.unit_id)) receipts.set(row.unit_id, sheetReason("reuse"));
+      for (const row of batch.skipped) if (!receipts.has(row.unit_id)) receipts.set(row.unit_id, sheetReason({ reason: "reuse" }));
       return receipts;
     }, (receipts) => {
       const [type, ...parts] = unit_ids[0].split("/");
@@ -100,7 +100,7 @@ export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
             <details open={!targets.length} className="mt-3 text-xs text-muted-foreground">
               <summary className="cursor-pointer">{t("sheet_batch_skipped", { count: skipped.length })}</summary>
               {skipped.map((row) => <p key={row.unit_id} className="mt-2 wrap-anywhere">
-                {name(row.unit_id)} · {row.shots?.join(" · ")} · {sheetReason(row.reason)}
+                {name(row.unit_id)} · {row.shots?.join(" · ")} · {sheetReason(row)}
               </p>)}
             </details>
           )}

@@ -794,7 +794,7 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
       if (batch.members.some(m => m.receipt === "submitted" && m.task_id)) setCount(1);
       const member = batch.members[0];
       const submitted = member?.receipt === "submitted" && !!member.task_id;
-      pushToast(`${shot.id} · ${member ? memberReceiptText(member, (reason) => shotSkipReasonText(reason, action)) : skipReasonText("reuse")}`, submitted ? "success" : "info");
+      pushToast(`${shot.id} · ${member ? memberReceiptText(member, (reason) => shotSkipReasonText(reason, action)) : skipReasonText({ reason: "reuse" })}`, submitted ? "success" : "info");
     } catch (error) {
       pushToast(errMsg(error), "error");
     } finally {
@@ -803,15 +803,16 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
   };
   const blocked = !!setupHint || needsFreshImage || disabled || dirty || running || busy || !estimate?.targets.length;
   const estimateFailure = !running && state?.status === "failed" && <ShotEstimateFailure failure={state} />;
+  const skipHint = skipped && !(setupHint && needsModel) && !running && !skipped.request_duration_seconds
+    ? shotSkipReasonText(skipped, action) : undefined;
+  const title = needsFreshImage ? t("shots_video_needs_fresh_image") : skipHint;
   const hints = <>
     {setupHint && <p className="text-xs text-muted-foreground">{setupHint}</p>}
     {count > 1 && !running && <ShotEstimateFacts state={state} count={count} />}
     {needsFreshImage && !setupHint && <p className="text-xs text-muted-foreground">{t("shots_video_needs_fresh_image")}</p>}
     {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
     {estimateFailure}
-    {skipped && !(setupHint && needsModel) && !running && !skipped.request_duration_seconds ? (
-      <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>
-    ) : null}
+    {skipHint && <p className="text-xs text-muted-foreground wrap-anywhere">{skipHint}</p>}
   </>;
   const actionButton = (
     <div className={footer ? "mt-auto flex w-full flex-col gap-2.5" : "min-w-28 flex-1 space-y-1"}>
@@ -822,7 +823,7 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
           variant={setupHint || secondary || (!estimate && !running) ? "outline" : "default"}
           className={cn("h-auto min-h-9 min-w-0 flex-1 flex-wrap justify-center px-2 whitespace-normal", footer && "py-2 disabled:opacity-90")}
           disabled={blocked}
-          title={needsFreshImage ? t("shots_video_needs_fresh_image") : undefined}
+          title={title}
           onClick={() => void submit()}
         >
           <span>{running ? t("shots_generating") : label}</span>
@@ -838,7 +839,7 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
     {actionButton}
     {preview && createPortal(
       <div className="flex min-w-0 flex-col items-center gap-1">
-        <Button size="sm" className="rounded-full px-4" disabled={blocked} onClick={() => void submit()}>
+        <Button size="sm" className="rounded-full px-4" disabled={blocked} title={title} onClick={() => void submit()}>
           {label}{count > 1 && ` × ${count}`}
         </Button>
         {estimateFailure}

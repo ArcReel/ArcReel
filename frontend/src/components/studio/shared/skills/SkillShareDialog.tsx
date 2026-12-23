@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download, ExternalLink } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { providersApi } from "@/api/providers";
+import { providersApi, type SubmissionLimits } from "@/api/providers";
 import { ApiRequestError } from "@/api/errors";
 import { Input } from "@/components/ui/input";
 import { skillsApi, type ManagedSkill } from "@/api/skills";
@@ -10,6 +10,12 @@ import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { errMsg } from "@/utils/async";
+import { formatFileSize } from "@/utils/file-size";
+
+function formatLimit(bytes: number) {
+  const mib = bytes / (1024 * 1024);
+  return Number.isInteger(mib) ? `${mib} MiB` : formatFileSize(bytes);
+}
 
 export function SkillShareDialog({ skill, project, onClose }: {
   skill: ManagedSkill;
@@ -22,7 +28,10 @@ export function SkillShareDialog({ skill, project, onClose }: {
     title: skill.title || name, description: skill.description, author: skill.author || "", github_username: "",
   });
   const [check, setCheck] = useState<Awaited<ReturnType<typeof skillsApi.checkShare>>>();
-  const [official, setOfficial] = useState(false);
+  const [limits, setLimits] = useState<SubmissionLimits>();
+  const overLimit = limits && (
+    (check?.files?.length ?? 0) > limits.max_files || (check?.total_bytes ?? 0) > limits.max_total_bytes
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState("");
@@ -39,9 +48,11 @@ export function SkillShareDialog({ skill, project, onClose }: {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    providersApi.getOfficialService({ signal }).then(
-      (state) => { if (!signal.aborted) setOfficial(state.available && state.enabled); },
-      () => { if (!signal.aborted) setOfficial(false); },
+    providersApi.getSubmissionCapabilities({ signal }).then(
+      (state) => {
+        if (!signal.aborted && state.supported_types.includes("skill")) setLimits(state.limits.skill);
+      },
+      () => { /* ZIP export remains available offline. */ },
     );
     return () => controller.abort();
   }, []);
@@ -54,8 +65,14 @@ export function SkillShareDialog({ skill, project, onClose }: {
       if (action === "export") await skillsApi.exportShare(project, name, check.digest, fields);
       else setLink((await skillsApi.submitShare(project, name, check.digest, fields)).pr_url);
     } catch (err) {
-      setError(action === "submit" && err instanceof ApiRequestError && (err.status === 400 || err.status === 422)
-        ? t("market_skill_fallback") : errMsg(err));
+      const diagnostic = err instanceof ApiRequestError
+        ? err.diagnostic as { official_service?: { code?: string } } | undefined : undefined;
+      if (action === "submit" && diagnostic?.official_service?.code === "submission_type_unsupported") {
+        setLimits(undefined);
+        setError(t("market_skill_fallback"));
+      } else {
+        setError(errMsg(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -90,6 +107,9 @@ export function SkillShareDialog({ skill, project, onClose }: {
             {check.files?.map((file) => <li className="break-all" key={file}>skills/{name}/{file}</li>)}
           </ul>
         </>}
+        {overLimit && <p role="status" className="text-sm text-muted-foreground">
+          {t("market_skill_direct_limit", { files: limits.max_files, size: formatLimit(limits.max_total_bytes) })}
+        </p>}
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {link && <a className="inline-flex items-center gap-1 text-primary" href={link} target="_blank" rel="noreferrer">
           {t("market_submission_pr_link")}<ExternalLink className="size-4" aria-hidden />
@@ -99,7 +119,7 @@ export function SkillShareDialog({ skill, project, onClose }: {
         <Button disabled={!check?.digest || busy} variant="outline" onClick={() => void share("export")}>
           <Download aria-hidden />{t("market_skill_export")}
         </Button>
-        {official && <Button disabled={!check?.digest || busy || !!link} onClick={() => void share("submit")}>
+        {limits && <Button disabled={!check?.digest || busy || !!link || overLimit} onClick={() => void share("submit")}>
           {t("market_skill_submit")}
         </Button>}
       </DialogFooter>

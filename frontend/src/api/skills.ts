@@ -84,7 +84,7 @@ export const skillsApi = {
     return apiTransport.request(`${base(project)}/install`, { method: "POST", headers: {}, body });
   },
   checkShare(project: string | undefined, name: string, fields: SkillShareFields, signal: AbortSignal) {
-    return apiTransport.request<{ diagnostics: MarketSubmissionDiagnostic[]; digest?: string; files?: string[] }>(
+    return apiTransport.request<{ diagnostics: MarketSubmissionDiagnostic[]; digest?: string; files?: string[]; total_bytes?: number }>(
       "/market/submissions/skills/check", { method: "POST", body: JSON.stringify({ project, name, ...fields }), signal },
     );
   },

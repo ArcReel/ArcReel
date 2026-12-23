@@ -218,6 +218,7 @@ dependencies = [
     { name = "alembic" },
     { name = "anthropic" },
     { name = "arcreel-catalog-core" },
+    { name = "arcreel-catalog-data" },
     { name = "arcreel-market-core" },
     { name = "asyncpg" },
     { name = "beautifulsoup4" },
@@ -284,6 +285,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.18.4" },
     { name = "anthropic", specifier = ">=2.0.0" },
     { name = "arcreel-catalog-core", editable = "packages/arcreel-catalog-core" },
+    { name = "arcreel-catalog-data", git = "https://github.com/ArcReel/arcreel-catalog?branch=main" },
     { name = "arcreel-market-core", editable = "packages/arcreel-market-core" },
     { name = "asyncpg", specifier = ">=0.31.0" },
     { name = "beautifulsoup4", specifier = ">=4.14.3" },
@@ -364,8 +366,13 @@ dev = [
 ]
 
 [[package]]
-name = "arcreel-market-core"
+name = "arcreel-catalog-data"
 version = "0.1.0"
+source = { git = "https://github.com/ArcReel/arcreel-catalog?branch=main#42594ae9bdb196be9518207e66888508292db3bd" }
+
+[[package]]
+name = "arcreel-market-core"
+version = "0.2.0"
 source = { editable = "packages/arcreel-market-core" }
 dependencies = [
     { name = "httpx2" },

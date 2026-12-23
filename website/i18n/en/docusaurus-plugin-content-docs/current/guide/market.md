@@ -55,6 +55,8 @@ When you open the "Skill Market" section, enabled market sources last refreshed 
 
 ### 2.3 GitHub Access Proxy {#github-proxy-prefix}
 
+If the official market source fails to connect, select **Set up GitHub proxy** in the **Browse** banner to jump to the **Proxy prefix** field. Save your changes and refresh the source.
+
 If your deployment cannot reach `raw.githubusercontent.com` directly, find "GitHub access proxy" on the "Settings" tab in the "Skill Market" section of global settings and enter a proxy prefix. When set, ArcReel prepends the prefix to every `raw.githubusercontent.com` address, covering index, definition, skill file, and icon fetches as well as the model catalog's official sync. Leave it empty to connect directly.
 
 This is a single global setting, empty by default, and ArcReel does not preconfigure any proxy address. Once set, failed requests do not fall back to a direct connection. The proxy can see the requests passing through it, so only use a proxy you trust.
@@ -181,6 +183,8 @@ For self-hosted deployments, set the environment variable `ARCREEL_OFFICIAL_SERV
 Open a skill you created in global or project settings, save it and select **Share to Market**. Local checks cover files, frontmatter, icons and suspected credentials. Inspect each file and remove private materials, credentials and internal URLs. Automated checks may miss them. Confirm the display name, short description, and author credit. Optionally enter a GitHub username for a PR mention. The submission package uses `1.0.0` if the version is missing. Your local skill stays unchanged.
 
 Select **Download submission ZIP** to download a package containing `skills/<slug>/`. Follow the [contribution instructions](#contribute-and-host) to submit it yourself. If the official service is on and accepts skills, you can also select **Submit official market PR** and open the public PR link in the dialog. Exporting a ZIP does not submit the skill.
+
+Direct submissions allow up to 64 files and 3 MiB of uncompressed data in total. If the official service sets lower limits, the dialog shows those limits. For larger skills, download the submission ZIP and open a PR manually. The ZIP can contain up to 256 files and 32 MiB of uncompressed data in total.
 
 When the official service is on, your own declarative and ComfyUI endpoints under "Endpoints" have a "Share to official market" button in the header. Save any unsaved changes first: the saved definition of the endpoint is what gets submitted.
 

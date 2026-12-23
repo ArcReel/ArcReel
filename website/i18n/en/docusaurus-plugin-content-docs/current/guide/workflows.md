@@ -264,6 +264,8 @@ Reference to Video skips storyboard images. Select a shot in **Storyboard** and 
 2. Set the planned duration, keep the project default or select a video model for this shot, then save. You can keep typing during a save. Save again to include those edits. If another writer edited the same shot, review the latest script and decide whether to discard your draft or keep your changes on top of it.
 3. Check the price estimate. If the script calls for 5 seconds and the model requires 8, you can accept 8 seconds for generation and billing while keeping 5 seconds in the script. You can also change the script to 8 seconds and save. Select **Generate video** to submit. Check the duration again after changing the model or script.
 
+If the shot uses too many reference images, the message next to **Generate video** shows the model limit, the total image count and the names of the assets over the limit. Remove some `@[Name]` references, split the shot or choose a model with a higher limit.
+
 If someone changes the script during generation, the new video may appear only in the version history. With no current video, click **View versions**. With a current video, click **Open viewer** to compare two versions side by side or open **Versions** to switch clips.
 
 #### Advantages {#reference-video-pros}
@@ -370,7 +372,7 @@ On desktop, the inspector shows the first card by default. Select another card t
 
 Select an episode and choose **Fill missing sheets for this episode** to see missing sheets referenced by its script. Each row lists the shot IDs and an estimate when available. To include missing sheets across the project, select **All episodes** and choose **Fill missing project sheets**.
 
-Sheets with an image or a generation in progress are skipped. Clear any rows you want to leave out. Clearing a missing base sheet also clears the looks that depend on it. Check the selection and price, then submit. The receipt shows which tasks started and which sheets were already available or in progress.
+The estimate excludes sheets that already have an image or have a generation or image edit in progress. If an edit starts while you review the estimate, submission skips the affected sheets and proceeds with the rest. Clear any rows you want to leave out. Clearing a missing base sheet also clears the looks that depend on it. Check the selection and price, then submit. The receipt shows which tasks started and which sheets were already available or in progress.
 
 If a generated sheet says **Description changed**, you can still use it for video. To keep it, save the description, select **Keep existing sheet**, and check the image and text together. Confirming costs nothing and leaves the image and version intact. When you switch back to that version, the workbench remembers the description you accepted for it. Other versions keep their own records. Changes to the project style or reference images can still make the sheet stale. Older versions without a record of the original inputs may lack this option.
 
