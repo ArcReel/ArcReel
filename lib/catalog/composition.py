@@ -1,7 +1,7 @@
 """目录合成：官方数据与用户修改合成运行时读到的模型目录（ADR 0013）。
 
-- 官方数据：出厂快照与官方同步中，数据集版本较新的一份（:func:`newest_official`）；另一份里有、它没有的条目
-  保留下来（:func:`merge_official`），同步不删除模型条目（ADR 0013）。
+- 官方数据：``arcreel-catalog-data`` 出厂快照与官方同步中，供应商清单取数据集版本较新的一份
+  （:func:`newest_official`），保留另一份独有的模型条目（:func:`merge_official`）。
 - 用户修改：整个条目的副本。有副本的条目停止跟随官方，只用副本；丢弃副本即恢复跟随官方。用户新建的条目（官方
   数据里没有它时手动填写的）从一开始就不跟随官方；日后官方数据收录了同一身份的条目，它仍是用户新建的，同时能看到
   官方的值，用户可以改用官方数据。
@@ -37,11 +37,7 @@ def retain_entries(newest: CatalogData, older: CatalogData) -> CatalogData:
 def merge_official(snapshot: CatalogData, synced: CatalogData) -> CatalogData:
     """出厂快照与官方同步合成的官方数据：取数据集版本较新的一份（相同时取快照），保留另一份独有的条目。"""
     newest = newest_official((snapshot, synced))
-    merged = retain_entries(newest, synced if newest is snapshot else snapshot)
-    # 应用新增内置通道时，同步目录可能尚未收录。只补整家缺失的清单，不恢复已从某家清单移除的模型。
-    if newest is synced and snapshot.builtin_providers.keys() - synced.builtin_providers.keys():
-        return replace(merged, builtin_providers={**snapshot.builtin_providers, **synced.builtin_providers})
-    return merged
+    return retain_entries(newest, synced if newest is snapshot else snapshot)
 
 
 @dataclass(frozen=True)

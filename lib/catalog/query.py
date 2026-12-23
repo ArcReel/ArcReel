@@ -5,7 +5,7 @@
 默认地址、并发默认），不含模型。
 
 模型清单、条目事实与默认模型取自合成后的目录（``lib.catalog.composition``）：官方数据是随代码打包的出厂快照
-（``lib/catalog/snapshot/``，加载时过 ``arcreel_catalog_core`` 的实例侧校验）与官方同步取回的数据
+（``arcreel-catalog-data``，加载时过 ``arcreel_catalog_core`` 的实例侧校验）与官方同步取回的数据
 （``lib.catalog.official_sync``）中较新的一份，用户修改的条目副本整条替换官方条目。
 价格是条目的价目表，见 :func:`provider_model_price`。
 生命周期（可用、即将下线、已下线）按当天日期计算（:func:`lib.catalog.lifecycle.entry_lifecycle`），排序缓存按 UTC 日期更新：已下线的模型仍在
@@ -25,6 +25,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal, assert_never, cast
 
+import arcreel_catalog_data
 from packaging.version import InvalidVersion, Version
 
 from arcreel_catalog_core import (
@@ -52,8 +53,6 @@ from lib.catalog.lifecycle import AVAILABLE, Lifecycle, entry_lifecycle
 from lib.catalog.reload_order import LatestReadWins
 
 logger = logging.getLogger(__name__)
-
-SNAPSHOT_DIR = Path(__file__).parent / "snapshot"
 
 ModelCapability = Literal[
     "text_generation",
@@ -107,7 +106,7 @@ class CatalogRuntime:
     def __init__(self, *, snapshot_dir: Path | None = None) -> None:
         self._lock = threading.RLock()
         self._snapshot_dir = snapshot_dir
-        self._snapshot_cache: tuple[Path, CatalogData] | None = None
+        self._snapshot_cache: CatalogData | None = None
         self._synced: CatalogData | None = None
         self._official_cache: tuple[CatalogData, CatalogData, CatalogData] | None = None
         self._user_added: tuple[UserAddedModel, ...] = ()
@@ -119,17 +118,17 @@ class CatalogRuntime:
         self._ranked_day: date | None = None
         self._index_cache: tuple[CatalogData, str, dict[str, _ProviderIndex]] | None = None
 
-    def factory_snapshot(self, default_snapshot_dir: Path) -> CatalogData:
-        target_dir = self._snapshot_dir if self._snapshot_dir is not None else default_snapshot_dir
+    def factory_snapshot(self) -> CatalogData:
         with self._lock:
-            if self._snapshot_cache is not None and self._snapshot_cache[0] == target_dir:
-                return self._snapshot_cache[1]
-            loaded = load_catalog(
-                (target_dir / MANIFEST_FILENAME).read_bytes(),
-                (target_dir / CATALOG_FILENAME).read_bytes(),
-            )
-            self._snapshot_cache = (target_dir, loaded)
-            return loaded
+            if self._snapshot_cache is None:
+                if self._snapshot_dir is None:
+                    manifest = arcreel_catalog_data.read_manifest_bytes()
+                    data = arcreel_catalog_data.read_catalog_bytes()
+                else:
+                    manifest = (self._snapshot_dir / MANIFEST_FILENAME).read_bytes()
+                    data = (self._snapshot_dir / CATALOG_FILENAME).read_bytes()
+                self._snapshot_cache = load_catalog(manifest, data)
+            return self._snapshot_cache
 
     def install_synced_data(self, data: CatalogData | None) -> None:
         with self._lock:
@@ -239,7 +238,7 @@ def bind_catalog_runtime(runtime: CatalogRuntime | None = None) -> Generator[Cat
 
 def factory_snapshot() -> CatalogData:
     """随代码打包的出厂快照，按当前生命周期容器只读一次。快照无法通过校验时抛 ``CatalogFormatError``。"""
-    return get_catalog_runtime().factory_snapshot(SNAPSHOT_DIR)
+    return get_catalog_runtime().factory_snapshot()
 
 
 def install_synced_data(data: CatalogData | None) -> None:

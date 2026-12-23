@@ -183,7 +183,7 @@ gh workflow run sync-public-skills.yml --ref <tag>
 
 `perf`、`refactor`、`docs` 和 `revert` 也会列入 changelog。
 
-`pyproject.toml` 和 `frontend/package.json` 中的 `version` 字段由 release-please 自动维护（见 `pyproject.toml` 中的 `# managed by release-please` 注释），**开发者应将其视为只读**。`uv.lock` 同样由 release-please workflow 在 Release PR 分支上自动运行 `uv lock` 同步。出厂模型目录快照（`lib/catalog/snapshot/`）也会在 Release PR 分支上自动更新：workflow 会拉取目录数据仓库的最新数据，通过校验后自动提交；若拉取失败或校验未通过，快照保持不变，同时 workflow 会给出提示。实际版本状态以 git tag 和 `.release-please-manifest.json` 为准。
+`pyproject.toml` 和 `frontend/package.json` 中的 `version` 字段由 release-please 自动维护（见 `pyproject.toml` 中的 `# managed by release-please` 注释），**开发者应将其视为只读**。Release PR 上的工作流运行 `uv lock --upgrade-package arcreel-catalog-data`，同步应用版本并把出厂模型目录锁定到官方目录仓库 `main` 的最新提交。工作流检查目录文件，并核对内置供应商集合与 `PROVIDER_REGISTRY` 完全一致。升级或校验失败时工作流报错，只有校验通过后才提交 `uv.lock` 的变更。实际版本状态以 git tag 和 `.release-please-manifest.json` 为准。
 
 本仓库已按标准 SemVer（`1.0.0` 发布轨道）配置（`.release-please-config.json` 中 `bump-minor-pre-major` 与 `bump-patch-for-minor-pre-major` 均为 `false`）。切入 `v1.0.0` 正式版时，不在 `.release-please-config.json` 中常驻 `release-as` 字段（否则后续每次发版都会被锁死在 `1.0.0`），而是在实际切版提交的 commit footer 中一次性写入 `Release-As: 1.0.0`。
 
