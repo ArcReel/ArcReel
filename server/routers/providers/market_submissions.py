@@ -24,6 +24,7 @@ from lib.infra.api_errors import BadGatewayError, BadRequestError, ConflictError
 from lib.market.official_service import (
     OfficialServiceError,
     OfficialServiceGateway,
+    SubmissionLimits,
     SubmissionStatus,
     get_official_service_gateway,
 )
@@ -41,6 +42,30 @@ from server.routers.providers._market_installations import run_skill_action
 router = APIRouter(prefix="/market/submissions", tags=["Market"])
 
 OfficialService = Annotated[OfficialServiceGateway, Depends(get_official_service_gateway)]
+SKILL_SUBMISSION_LIMITS = SubmissionLimits(max_files=64, max_total_bytes=3 * 1024 * 1024)
+
+
+class SubmissionCapabilitiesResponse(BaseModel):
+    supported_types: list[str]
+    limits: dict[str, SubmissionLimits]
+
+
+@router.get("/capabilities")
+async def submission_capabilities(official: OfficialService) -> SubmissionCapabilitiesResponse:
+    """仅在分享时探测。服务关闭或未配置时不出站，技能代交取服务端和本地上限的较小值。"""
+    client = await official.open()
+    if client is None:
+        return SubmissionCapabilitiesResponse(supported_types=[], limits={})
+    capabilities = await client.submission_capabilities()
+    limits = capabilities.limits.copy()
+    if SKILL_ENTRY_TYPE in capabilities.supported_types:
+        local = SKILL_SUBMISSION_LIMITS
+        remote = limits.get(SKILL_ENTRY_TYPE, local)
+        limits[SKILL_ENTRY_TYPE] = SubmissionLimits(
+            max_files=min(local.max_files, remote.max_files),
+            max_total_bytes=min(local.max_total_bytes, remote.max_total_bytes),
+        )
+    return SubmissionCapabilitiesResponse(supported_types=sorted(capabilities.supported_types), limits=limits)
 
 
 class SubmissionIcon(BaseModel):
@@ -320,7 +345,12 @@ async def check_skill(body: SkillDraft, _t: Translator):
     skill, issues = await run_skill_action(body.project, lambda manager: _skill_draft(manager, body))
     if issues:
         return {"diagnostics": _diagnostics_payload(issues, _t)}
-    return {"diagnostics": [], "digest": await asyncio.to_thread(lambda: skill.digest), "files": sorted(skill.files)}
+    return {
+        "diagnostics": [],
+        "digest": await asyncio.to_thread(lambda: skill.digest),
+        "files": sorted(skill.files),
+        "total_bytes": sum(map(len, skill.files.values())),
+    }
 
 
 @router.post("/skills/export")
@@ -341,6 +371,11 @@ async def submit_skill(
     session: AsyncSession = Depends(get_async_session),
 ):
     skill = await _checked_draft(body, _t)
+    limits = SKILL_SUBMISSION_LIMITS
+    if len(skill.files) > limits.max_files:
+        raise UnprocessableError("official_service_error_submission_too_many_files", limit=limits.max_files)
+    if sum(map(len, skill.files.values())) > limits.max_total_bytes:
+        raise UnprocessableError("official_service_error_submission_too_large", limit_bytes=limits.max_total_bytes)
     status = await _submit(official, _t, SKILL_ENTRY_TYPE, skill.name, skill.files, body.github_username)
     values = {
         **_fields(status),

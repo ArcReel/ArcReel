@@ -328,3 +328,49 @@ def test_forked_builtin_endpoint_skill_exports_and_oversized_install_does_not_br
     assert entries.is_success
     [item] = entries.json()["entries"]
     assert item["installation"]["modified"] is True
+
+
+def test_submission_capabilities_respect_switch_and_local_maxima(instance):
+    client, _, gateway, call = instance
+    path = "/market/submissions/capabilities"
+    with capture_http(assert_all_called=True) as remote:
+        probe = remote.get(OFFICIAL + "submissions/capabilities").respond(
+            json={"supported_types": ["skill"], "limits": {"skill": {"max_files": 12, "max_total_bytes": 9999999}}}
+        )
+        assert client.get(path).json() == {
+            "supported_types": ["skill"],
+            "limits": {"skill": {"max_files": 12, "max_total_bytes": 3145728}},
+        }
+        for limits in ({}, {"skill": {"max_files": True, "max_total_bytes": -1}}):
+            probe.respond(json={"supported_types": ["skill"], "limits": limits})
+            assert client.get(path).json()["limits"]["skill"] == {"max_files": 64, "max_total_bytes": 3145728}
+        probe.respond(404)
+        assert client.get(path).json() == {"supported_types": ["endpoint"], "limits": {}}
+        call(lambda: gateway.update(enabled=False))
+        assert client.get(path).json() == {"supported_types": [], "limits": {}}
+        assert probe.call_count == 4
+
+
+@pytest.mark.parametrize("many_files", [True, False])
+def test_direct_skill_limits_do_not_restrict_zip(instance, many_files):
+    client, pm, _, _ = instance
+    assert client.post("/agent/skills", json={"action": "install", "content": TEXT, "scope": "global"}).is_success
+    root = pm.layout.global_skills_dir / "dialogue"
+    if many_files:
+        for i in range(64):
+            (root / f"{i}.txt").write_bytes(b"x")
+        expected = "提交的文件过多（最多 64 个）"
+    else:
+        (root / "example.bin").write_bytes(bytes(3 * 1024 * 1024))
+        expected = "提交的文件总大小超出上限（3145728 字节）"
+    draft = {"name": "dialogue", "description": "Coach", "author": "Alex"}
+    with capture_http() as remote:
+        check = client.post(SHARE + "/check", json=draft).json()
+        checked = {**draft, "digest": check["digest"]}
+        response = client.post(SHARE, json=checked)
+        assert response.status_code == 422
+        assert response.json()["detail"] == expected
+        exported = client.post(SHARE + "/export", json=checked)
+        with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+            assert check["total_bytes"] == sum(item.file_size for item in archive.infolist())
+        assert not remote.calls

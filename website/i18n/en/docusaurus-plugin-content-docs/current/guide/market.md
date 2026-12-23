@@ -182,6 +182,8 @@ Open a skill you created in global or project settings, save it and select **Sha
 
 Select **Download submission ZIP** to download a package containing `skills/<slug>/`. Follow the [contribution instructions](#contribute-and-host) to submit it yourself. If the official service is on and accepts skills, you can also select **Submit official market PR** and open the public PR link in the dialog. Exporting a ZIP does not submit the skill.
 
+Direct submissions allow up to 64 files and 3 MiB of uncompressed data in total. If the official service sets lower limits, the dialog shows those limits. For larger skills, download the submission ZIP and open a PR manually. The ZIP can contain up to 256 files and 32 MiB of uncompressed data in total.
+
 When the official service is on, your own declarative and ComfyUI endpoints under "Endpoints" have a "Share to official market" button in the header. Save any unsaved changes first: the saved definition of the endpoint is what gets submitted.
 
 1. The dialog first shows the local validation result, which follows the same rules as the official market's pre-check and CI. Any issues are listed one by one, and you cannot submit until all of them are fixed.

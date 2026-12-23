@@ -106,3 +106,56 @@ async def test_first_request_regenerates_when_the_winning_instance_id_is_reset_m
             header = route.calls.last.request.headers["X-ArcReel-Instance"]
         assert header
         assert header == (await gateway.state()).instance_id
+
+
+async def test_submission_capabilities_and_upload_timeouts(bound_db_factory):
+    base = "https://official.test"
+    url = base + "/api/v1/market/submissions"
+    async with httpx2.AsyncClient() as network:
+        client = await OfficialServiceGateway(bound_db_factory, base_url=base, http_client=lambda: network).require()
+        with capture_http(assert_all_called=True) as remote:
+            probe = remote.get(url + "/capabilities").respond(
+                json={
+                    "supported_types": ["endpoint", "skill"],
+                    "limits": {
+                        "endpoint": {"max_files": 8, "max_total_bytes": 1048576},
+                        "skill": {"max_files": 64, "max_total_bytes": 3145728},
+                    },
+                }
+            )
+            capabilities = await client.submission_capabilities()
+            assert capabilities.supported_types == frozenset({"endpoint", "skill"})
+            assert capabilities.limits["endpoint"].max_files == 8
+            assert capabilities.limits["skill"].max_files == 64
+            assert capabilities.limits["skill"].max_total_bytes == 3145728
+            assert probe.calls.last.request.extensions["timeout"]["read"] == 3
+
+            upload = remote.post(url).respond(
+                json={"type": "skill", "slug": "demo", "token": "token", "status": "open", "pr_url": "https://test/pr"}
+            )
+            await client.create_submission(type="skill", slug="demo", files={"SKILL.md": b"demo"}, github_username=None)
+            assert upload.calls.last.request.extensions["timeout"]["read"] == 30
+            assert upload.calls.last.request.extensions["timeout"]["write"] == 30
+
+
+async def test_legacy_and_unavailable_submission_capabilities(bound_db_factory):
+    async with httpx2.AsyncClient() as network:
+        gateway = OfficialServiceGateway(
+            bound_db_factory, base_url="https://official.test", http_client=lambda: network
+        )
+        client = await gateway.require()
+        with capture_http(assert_all_called=True) as remote:
+            probe = remote.get("https://official.test/api/v1/market/submissions/capabilities").respond(404)
+            legacy = await client.submission_capabilities()
+            assert legacy.supported_types == frozenset({"endpoint"})
+            assert legacy.limits == {}
+            for failure in (
+                httpx2.ConnectError("offline"),
+                httpx2.Response(503, json={"code": "unavailable", "params": {}}),
+                httpx2.Response(200, text="invalid"),
+                httpx2.Response(200, json={"supported_types": "skill"}),
+            ):
+                probe.mock(side_effect=failure)
+                result = await client.submission_capabilities()
+                assert not result.supported_types
+                assert not result.limits

@@ -4,7 +4,7 @@
 ``ARCREEL_OFFICIAL_SERVICE_URL`` 覆盖，覆盖为空即关闭；用户可见的总开关、首次告知标记与实例标识存系统设置。
 地址为空或开关关闭时 :meth:`OfficialServiceGateway.open` 返回 None，调用方据此对官方服务零出站。
 
-出站复用共享 httpx2 客户端，单请求使用独立短超时、不重试。官方服务的非 2xx 响应体 ``{code, params}`` 转为
+出站复用共享 httpx2 客户端，投稿使用较长超时，所有请求均不重试。官方服务的非 2xx 响应体 ``{code, params}`` 转为
 :class:`OfficialServiceError`：状态码原样，文案键为 ``official_service_error_<code>``（目录未登记的 code
 落到通用键），``code`` 与 ``params`` 原样挂在诊断上；取不回或响应不可用时为 502 ``official_service_unavailable``。
 """
@@ -37,6 +37,7 @@ INSTANCE_ID_SETTING = "official_service_instance_id"
 RATINGS_SETTING = "market_user_ratings"
 INSTANCE_HEADER = "X-ArcReel-Instance"
 REQUEST_TIMEOUT_SECONDS = 3.0
+SUBMISSION_TIMEOUT_SECONDS = 30.0
 AGGREGATES_BATCH_SIZE = 100
 
 _ERROR_KEY_PREFIX = "official_service_error_"
@@ -87,6 +88,18 @@ class EntryAggregate:
 
 
 @dataclass(frozen=True)
+class SubmissionLimits:
+    max_files: int
+    max_total_bytes: int
+
+
+@dataclass(frozen=True)
+class SubmissionCapabilities:
+    supported_types: frozenset[str]
+    limits: dict[str, SubmissionLimits]
+
+
+@dataclass(frozen=True)
 class SubmissionStatus:
     """官方服务上一次分享提交的状态；``status`` 为 ``open`` / ``merged`` / ``closed``。"""
 
@@ -117,18 +130,30 @@ class OfficialServiceClient:
         self._http_client = http_client
         self._timeout = timeout
 
-    async def request(self, method: str, path: str, *, json: object | None = None) -> httpx2.Response:
-        """``path`` 相对 ``/api/v1``；2xx 原样返回，其余抛 :class:`OfficialServiceError` 或 502。"""
+    async def _send(
+        self, method: str, path: str, *, json: object | None = None, io_timeout: float | None = None
+    ) -> httpx2.Response:
         try:
-            response = await self._http_client.request(
+            return await self._http_client.request(
                 method,
                 f"{self._base_url}/api/v1{path}",
                 json=json,
                 headers={INSTANCE_HEADER: self.instance_id},
-                timeout=self._timeout,
+                timeout=self._timeout if io_timeout is None else io_timeout,
             )
         except httpx2.HTTPError as exc:
             raise _unavailable(type(exc).__name__) from exc
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: object | None = None,
+        timeout: float | None = None,  # noqa: ASYNC109 -- 转交 httpx2 的 I/O 超时配置
+    ) -> httpx2.Response:
+        """``path`` 相对 ``/api/v1``；2xx 原样返回，其余抛 :class:`OfficialServiceError` 或 502。"""
+        response = await self._send(method, path, json=json, io_timeout=timeout)
         if response.is_success:
             return response
         try:
@@ -160,6 +185,33 @@ class OfficialServiceClient:
             aggregates.extend(_parse_aggregates(response, batch))
         return aggregates
 
+    async def submission_capabilities(self) -> SubmissionCapabilities:
+        """旧服务的 404 可能没有错误体。探测失败时不宣告支持任何投稿类型。"""
+        try:
+            response = await self._send("GET", "/market/submissions/capabilities")
+            if response.status_code == 404:
+                return SubmissionCapabilities(frozenset({"endpoint"}), {})
+            if not response.is_success:
+                raise ValueError(f"HTTP {response.status_code}")
+            body = response.json()
+            types = body.get("supported_types") if isinstance(body, dict) else None
+            if not isinstance(types, list) or not all(isinstance(t, str) and t for t in types):
+                raise ValueError("invalid supported_types")
+        except (BadGatewayError, ValueError) as exc:
+            logger.debug("Official submission capabilities unavailable: %s", exc)
+            return SubmissionCapabilities(frozenset(), {})
+
+        limits = {}
+        raw = body.get("limits")
+        for entry_type in types:
+            item = raw.get(entry_type) if isinstance(raw, dict) else None
+            if not isinstance(item, dict):
+                continue
+            count, size = item.get("max_files"), item.get("max_total_bytes")
+            if type(count) is int and count > 0 and type(size) is int and size > 0:
+                limits[entry_type] = SubmissionLimits(count, size)
+        return SubmissionCapabilities(frozenset(types), limits)
+
     async def create_submission(
         self, *, type: str, slug: str, files: Mapping[str, bytes], github_username: str | None
     ) -> SubmissionStatus:
@@ -168,6 +220,7 @@ class OfficialServiceClient:
         response = await self.request(
             "POST",
             "/market/submissions",
+            timeout=SUBMISSION_TIMEOUT_SECONDS,
             json={
                 "type": type,
                 "slug": slug,
