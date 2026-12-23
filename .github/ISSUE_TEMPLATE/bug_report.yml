@@ -8,7 +8,7 @@ body:
     attributes:
       label: ArcReel 版本
       description: 打开「设置 → 关于」即可看到版本号。
-      placeholder: 例如：0.22.0
+      placeholder: 例如：1.0.0
     validations:
       required: true
 
@@ -17,6 +17,8 @@ body:
     attributes:
       label: 部署方式
       options:
+        - 桌面版 - macOS
+        - 桌面版 - Windows
         - Docker
         - 源码运行 - macOS
         - 源码运行 - Linux
@@ -61,8 +63,8 @@ body:
     attributes:
       label: 错误信息、日志与截图
       description: |
-        请至少提供报错原文或报错截图。**强烈建议附上诊断日志包**：打开「设置 → 关于 → 下载诊断日志」，将得到的 ZIP 文件直接拖拽到此输入框上传（日志已自动脱敏，不含 API Key 等敏感信息）。供应商返回的具体拒绝原因通常只在日志里，附上它能省去多轮追问。
-      placeholder: 把报错原文贴在这里，截图和诊断日志 ZIP 直接拖拽进来。
+        请至少提供报错原文或报错截图。**建议附上诊断包**：打开「设置 → 关于 → 下载诊断包」，确认无敏感信息后将 ZIP 文件拖拽到此输入框上传。注意：诊断包会遮蔽系统摘要中的已知凭据，但不会对历史日志全文脱敏，**分享前请务必人工检查并移除 API Key、Token、密码、完整 `.env` 与私人项目内容**。
+      placeholder: 把报错原文贴在这里，截图和已检查脱敏的诊断包 ZIP 直接拖拽进来。
     validations:
       required: true
 

@@ -366,7 +366,7 @@
     "description": "The documentation site title used in browser tabs and social cards"
   },
   "site.tagline": {
-    "message": "Open-source, self-hosted AI video creation platform",
+    "message": "Agent-driven, open-source AI video creation workspace",
     "description": "The documentation site description used in social cards"
   },
   "sponsors.label": {

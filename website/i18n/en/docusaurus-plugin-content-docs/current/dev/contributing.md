@@ -163,7 +163,7 @@ The title format is `type(scope): 摘要`; scope is optional. With squash mergin
 
 ## Release Process {#release-process}
 
-`main` is the development branch for 1.0. Submit urgent 0.x fixes to `release/0.40`, which was created from `v0.40.0`, and publish subsequent 0.x patch releases from that branch. Before publishing a 0.x patch release, backport the Docker release and public skill sync workflows and their shared `.github/scripts/is-latest-stable.sh` script to the maintenance branch so the release tag includes the version check.
+`main` is the development branch for 1.x. Submit urgent 0.x fixes to `release/0.40`, which was created from `v0.40.0`, and publish subsequent 0.x patch releases from that branch. Before publishing a 0.x patch release, backport the Docker release and public skill sync workflows and their shared `.github/scripts/is-latest-stable.sh` script to the maintenance branch so the release tag includes the version check.
 
 Only the highest stable version tag in the repository can update the Docker `latest` tag. For example, once `v1.0.0` exists, publishing `v0.40.1` updates only `0.40.1`, `0.40`, and `0`.
 

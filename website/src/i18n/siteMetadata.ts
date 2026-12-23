@@ -11,7 +11,7 @@ export function getSiteTitle(): string {
 export function getSiteTagline(): string {
   return translate({
     id: "site.tagline",
-    message: "开源、自托管的 AI 视频创作平台",
+    message: "Agent 驱动的开源 AI 视频创作工作台",
     description: "The documentation site description used in social cards",
   });
 }
