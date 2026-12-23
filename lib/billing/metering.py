@@ -8,7 +8,8 @@
 形状、媒体类型或供应商分派。查不到单价时返回 :class:`Unpriced` 并带原因，不回落到别的模型或别的档。
 
 上报了用量、价目表却没有这个计量项时，按计量项的类别处理（``arcreel_catalog_core.MeterKind``）：token 类是同一份
-token 总量拆出的一部分，缺单价就算查不到单价，不按 0 计；计数类（秒数、张数、调用次数等）各是一条独立的计费轴，
+token 总量拆出的一部分，缺单价就算查不到单价，不按 0 计（价目表只按字符数计价时除外：同一段文本已按字符计费，
+token 只是另一种度量）；计数类（秒数、张数、调用次数等）各是一条独立的计费轴，
 价目表没有它表示厂商不按它收费。调用通道因此可以如实上报实际发生的全部计数类用量，不必知道条目按哪一项计价。
 
 一次调用可能含多次供应商请求（降级链上被丢弃的请求也已计费）：:func:`price_requests` 让每次请求按自己的输入
@@ -159,8 +160,11 @@ def _unpriced_meter(table: PriceTable, usage: Usage) -> bool:
     """是否上报了价目表没有的 token 类计量项：这部分 token 查不到单价，不能按 0 计。
 
     计数类计量项不在价目表里表示厂商不按它收费，不算查不到单价。不认识的计量项按 token 类处理。
+    只按字符数计价的配音模型可能同时回报 token（如 qwen-audio-3.1-tts-plus），这些 token 不另收费。
     """
     priced = {meter.meter for meter in table.meters}
+    if priced == {CJK_DOUBLE_METER}:
+        return False
     return any(
         quantity > 0 and meter not in priced and _is_token_meter(meter) for meter, quantity in usage.quantities.items()
     )
