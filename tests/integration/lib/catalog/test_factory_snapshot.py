@@ -1,29 +1,42 @@
 """出厂快照：随代码打包、过校验器，且与注册表登记的供应商一级代码事实对得上。
 
-出厂快照由发版 PR 刷新成目录数据仓库的最新数据，这里只核对与具体模型和取值无关的约定：快照能通过校验、
+发版 PR 更新出厂快照依赖 ``arcreel-catalog-data``，这里只核对与具体模型和取值无关的约定：快照能通过校验、
 能被目录查询完整读出，快照里的内置供应商就是注册表登记的那些，供应商在某个媒体类型下有模型时，代码里登记了
 这一媒体类型的调用通道，各推荐模型均未下线且能完成装配。模型级内容（有哪些模型、取什么值）由目录数据仓库按
 ``arcreel_catalog_core`` 的构建侧校验把关，这里不断言。
 """
 
+import json
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+import arcreel_catalog_data
+import httpx2
 import pytest
 
-from arcreel_catalog_core import CATALOG_FILENAME, MANIFEST_FILENAME, check_catalog_files, dump_entry, parse_entry
+from arcreel_catalog_core import (
+    CATALOG_FILENAME,
+    MANIFEST_FILENAME,
+    check_catalog_files,
+    dump_entry,
+    make_manifest,
+    parse_entry,
+)
 from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.specs import builtin_model_spec, get_provider_spec
+from lib.catalog import official_sync
 from lib.catalog import query as catalog
 from lib.catalog.composition import merge_official
-from lib.catalog.query import SNAPSHOT_DIR, factory_snapshot
+from lib.catalog.query import factory_snapshot
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.resolver import ConfigResolver
 from lib.config.service import ConfigService
+from lib.db.models.catalog_official_sync import CatalogOfficialSync
 from lib.video_runtime.builtin import build_builtin_backend
 from tests.catalog_support import set_catalog_today
 from tests.fakes import captured_vertex_credentials
+from tests.http_capture import capture_http
 
 
 @pytest.fixture(autouse=True)
@@ -34,22 +47,57 @@ def read_factory_snapshot(monkeypatch):
 
 
 def test_snapshot_passes_build_side_check():
-    manifest = (SNAPSHOT_DIR / MANIFEST_FILENAME).read_bytes()
-    data = (SNAPSHOT_DIR / CATALOG_FILENAME).read_bytes()
+    manifest = arcreel_catalog_data.read_manifest_bytes()
+    data = arcreel_catalog_data.read_catalog_bytes()
 
     assert check_catalog_files(manifest, data) == []
-    assert catalog.factory_snapshot().dataset_version
+    assert catalog.factory_snapshot().dataset_version == json.loads(manifest)["dataset_version"]
 
 
-def test_newer_sync_without_a_new_builtin_keeps_its_starter_models():
+def test_explicit_snapshot_directory_overrides_package(tmp_path: Path):
+    data = b'{"dataset_version":"2099-01-01T00:00:00Z","entries":[],"builtin_providers":{}}'
+    (tmp_path / CATALOG_FILENAME).write_bytes(data)
+    (tmp_path / MANIFEST_FILENAME).write_text(json.dumps(make_manifest(data)), encoding="utf-8")
+
+    with catalog.bind_catalog_runtime(catalog.CatalogRuntime(snapshot_dir=tmp_path)):
+        assert catalog.factory_snapshot().dataset_version == "2099-01-01T00:00:00Z"
+
+
+def test_newer_sync_replaces_provider_listings_but_retains_entries():
     snapshot = factory_snapshot()
-    providers = dict(snapshot.builtin_providers)
-    starter = providers.pop("modelgo")
-    providers["openai"] = replace(providers["openai"], models=())
-    synced = replace(snapshot, dataset_version="2099-01-01T00:00:00Z", builtin_providers=providers)
+    synced = replace(snapshot, dataset_version="2099-01-01T00:00:00Z", builtin_providers={}, entries=())
+
     merged = merge_official(snapshot, synced)
-    assert merged.builtin_providers["modelgo"] == starter
-    assert merged.builtin_providers["openai"].models == ()
+
+    assert merged.builtin_providers == {}
+    assert merged.entries == snapshot.entries
+
+
+async def test_official_sync_and_startup_reject_dataset_missing_registered_provider(db_factory):
+    raw_catalog = json.loads(arcreel_catalog_data.read_catalog_bytes())
+    raw_catalog["dataset_version"] = "2099-01-01T00:00:00Z"
+    raw_catalog["builtin_providers"].pop("modelgo")
+    incomplete = json.dumps(raw_catalog, ensure_ascii=False).encode()
+    manifest = json.dumps(make_manifest(incomplete)).encode()
+
+    with capture_http() as http:
+        http.get(official_sync.MANIFEST_URL).respond(200, content=manifest)
+        http.get(official_sync.CATALOG_URL).respond(200, content=incomplete)
+        with catalog.bind_catalog_runtime(), official_sync.bind_official_sync_state():
+            async with httpx2.AsyncClient() as client:
+                await official_sync.sync_once(db_factory, http_client=lambda: client)
+            assert catalog.synced_data() is None
+            assert "modelgo" in catalog.official_data().builtin_providers
+            assert "modelgo" in (official_sync.sync_status().last_error or "")
+
+    async with db_factory() as session:
+        await session.merge(CatalogOfficialSync(id=1, dataset_version="2099-01-01T00:00:00Z", catalog=incomplete))
+        await session.commit()
+    with catalog.bind_catalog_runtime(), official_sync.bind_official_sync_state():
+        async with db_factory() as session:
+            await official_sync.load_synced_data(session)
+        assert catalog.synced_data() is None
+        assert "modelgo" in catalog.official_data().builtin_providers
 
 
 def test_snapshot_lists_exactly_the_registry_providers():
