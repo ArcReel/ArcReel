@@ -155,20 +155,21 @@ ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`，数据库 Alemb
 
 ### 5.1 复制数据根 {#migrate-data-root}
 
-默认 Docker 部署的数据根是 `deploy/projects/`。源码部署默认使用仓库下的 `projects/`，设置过 `ARCREEL_DATA_DIR` 时以该目录为准。如果 `DATABASE_URL` 指向数据根以外的数据库，请改用[项目备份](#migrate-project-zip)。
+默认 Docker 部署的数据根是 `deploy/projects/`。源码部署默认使用仓库下的 `projects/`，设置过 `ARCREEL_DATA_DIR` 时以该目录为准。如果 `DATABASE_URL` 指向数据根以外的数据库，或者指向数据根内非 `arcreel.db` 的自定义 SQLite 文件名，请改用[项目备份](#migrate-project-zip)（桌面版不读取 `DATABASE_URL`，始终使用数据目录下的 `arcreel.db`）。
 
 1. 先在原部署中升级到 1.0.0 并启动一次，核对项目、升级报告和旧会话。旧会话回填需要读取原部署的 Claude 状态目录，桌面版读不到容器的 `claude_data/`。
 2. 安装桌面版，确认版本不低于原部署。ArcReel 不支持用旧版本打开新版本的数据。
-3. 等待生成任务结束，然后停止原部署。Docker 部署在 Compose 目录执行 `docker compose stop arcreel`，源码部署则停止后端进程。
-4. 在数据根的上一级目录打包。Docker 部署为 `deploy/`：
+3. 等待运行中的生成任务结束，并取消仍在排队的任务，然后停止原部署。Docker 部署在 Compose 目录执行 `docker compose stop arcreel`，源码部署则停止后端进程。
+4. 用实际数据根路径打包，并在打包时收紧归档权限（默认 Docker 部署的数据根是 `deploy/projects`）：
 
    ```bash
-   tar -C projects --exclude "./runtime/cli-bin" --exclude "./runtime/managed-cli" -czf arcreel-data.tar.gz .
+   data_dir="/path/to/your/data-root"   # 例如 deploy/projects 或 ARCREEL_DATA_DIR
+   (umask 077 && tar -C "$data_dir" --exclude "./runtime/cli-bin" --exclude "./runtime/managed-cli" -czf arcreel-data.tar.gz .)
    ```
 
    被排除的两个目录存放原系统的 CLI 程序，复制到其他系统后无法运行。目标是 Windows 时，再加上 `--exclude "*/.claude/skills"`。该目录中的技能链接会在桌面版启动时重建。自行放在里面的旧技能请先[导入为项目技能](#custom-skills-migration)。在 Linux 上提示 `Permission denied` 时，请使用 `sudo` 重新打包。
-5. 退出桌面版。如果启动过桌面版，先将默认数据目录改名留存。两份数据不能合并。
-6. 将归档复制到安装桌面版的电脑，解压到新建的数据目录。
+5. 如果此前已用过桌面版，先打开「设置 → 存储与回收站 → 本地数据目录」确认当前实际使用的目录，再退出桌面版并将该目录改名留存。两份数据不能合并。
+6. 将归档复制到安装桌面版的电脑，解压到目标数据目录（下面以默认目录为例；若你在桌面版中自定义过目录，请解压到已设置的目录，或在解压后到「本地数据目录」切换过去）。
 
    macOS：
 
@@ -196,7 +197,7 @@ ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`，数据库 Alemb
 - **CLI 与路径**：macOS 上可在「设置 → Agent → Harness」安装 CLI。Windows 上请先自行安装，再在该页核对探测结果或填写路径。清除或更新原来填写的容器内路径，包括自定义 `state_dir`。Pi CLI 已随桌面版提供。
 - **环境变量**：桌面版不读取 `.env`。如果曾用 `ARCREEL_SECRET_ENCRYPTION_KEY` 指定加密密钥，需要重新填写第三方 MCP 的密钥，否则对应服务会被跳过。
 
-归档中包含供应商密钥等敏感数据。确认迁移成功后，请删除归档。原数据目录保留到核对完成。需要回退时，退出桌面版，再启动原部署。迁移后在桌面版新增的内容不会同步回原部署。
+归档中包含供应商密钥等敏感数据。传输后并确认迁移成功，请及时删除各处归档副本。原数据目录保留到核对完成。如果原部署启用了远端对象存储（S3 / OSS / COS），桌面版会沿用同一个存储桶；为保证可安全回退，请在迁移前开启存储桶版本控制或备份桶对象，迁移核对期间不要在桌面版彻底删除项目或回收素材。需要回退时，退出桌面版，再启动原部署（如已在桶中删除对象，先从桶备份恢复）。迁移后在桌面版新增的内容不会同步回原部署。
 
 源码部署与桌面版在同一台电脑上时，也可以不复制数据：停止源码服务，在桌面版的「本地数据目录」点击「更改目录」，选择原数据根。不要让两个程序同时使用同一个数据目录。
 

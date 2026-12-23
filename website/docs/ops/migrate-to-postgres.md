@@ -107,6 +107,10 @@ POSTGRES_PASSWORD=请设置只含字母和数字的数据库密码
 ```bash
 for target_name in projects pgdata claude_data codex_data gemini_data pi_data; do
   target_dir="deploy/production/${target_name}"
+  if [ -L "${target_dir}" ]; then
+    echo "错误：${target_dir} 是符号链接；停止迁移" >&2
+    exit 1
+  fi
   if [ -e "${target_dir}" ] && [ ! -d "${target_dir}" ]; then
     echo "错误：${target_dir} 已存在且不是目录；停止迁移" >&2
     exit 1

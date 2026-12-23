@@ -30,8 +30,8 @@ ArcReel 当前按自部署单用户（单一可信操作员）设计，不支持
 | macOS，仅 Apple Silicon（`arm64`） | `ArcReel-<版本>-arm64.dmg` | 应用已签名并公证 | `~/Library/Application Support/ArcReel/data` |
 | Windows（x64） | `ArcReel-<版本>-x64-setup.exe` | 未签名，首次运行时 SmartScreen 可能弹出警告 | `%LOCALAPPDATA%\ArcReel\data` |
 
-- **数据目录**：布局与[持久化目录](#sqlite-volumes)中的数据根相同。在「设置 → 存储与回收站 → 本地数据目录」可以打开或更改目录。更改目录不会搬迁已有项目，请先退出桌面版并复制整个目录，再切换到新位置。不要使用 OneDrive 等同步目录。
-- **备份**：退出桌面版后，复制整个数据目录。
+- **数据目录**：布局与[持久化目录](#sqlite-volumes)中的数据根相同。在「设置 → 存储与回收站 → 本地数据目录」可以打开或更改目录。更改目录不会搬迁已有项目，请先等待运行中的任务结束并取消排队中的任务，再退出桌面版并复制整个目录，最后切换到新位置。不要使用 OneDrive 等同步目录。
+- **备份**：先等待运行中的任务结束并取消排队中的任务，退出桌面版后复制整个数据目录。
 - **更新**：桌面版会自动检查并下载更新。下载完成后，在「设置 → 关于」点击「重启并更新」。更新前先备份数据目录。
 - **登录**：本机模式无需登录，不读取 `.env`。
 - **远程实例**：在「设置 → 通用 → 工作区连接」可以连接已部署的 ArcReel 实例，数据仍保存在远程实例上。
@@ -385,7 +385,7 @@ Compose 默认配置 60 秒容器停机总宽限期（`stop_grace_period: 60s`�
 
 以下步骤适用于已运行 `v0.40.0` 或更高版本的实例。更早的实例必须先升级到 `v0.40.0`，其中数据根仍为旧布局的，按[数据根布局迁移](#data-root-layout-migration)操作。
 
-在 `deploy/` 中：
+在 `deploy/` 中（如果此前按 5.4 节把镜像固定为 `0.40.0`，先在 Compose 文件里把 `image` 改回目标 1.0 标签如 `arcreel/arcreel:1.0.0` 或 `arcreel/arcreel:latest`）：
 
 ```bash
 # 先备份，见后文
@@ -401,7 +401,7 @@ curl -f http://localhost:1241/health
 
 同样要求实例已运行 `v0.40.0` 或更高版本。更早的实例先升级到 `v0.40.0`，见[数据根布局迁移](#data-root-layout-migration)。
 
-在 `deploy/production/` 中：
+在 `deploy/production/` 中（如果此前按 5.4 节把镜像固定为 `0.40.0`，先在 Compose 文件里把 `image` 改回目标 1.0 标签如 `arcreel/arcreel:1.0.0` 或 `arcreel/arcreel:latest`）：
 
 ```bash
 # 先备份数据库和数据根 projects/

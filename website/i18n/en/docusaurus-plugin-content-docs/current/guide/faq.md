@@ -296,7 +296,7 @@ For disaster recovery, use the full-instance backup approach described above and
 
 ### What if the final cut render path is too long on Windows? {#final-cut-path-too-long}
 
-In the desktop app, quit first and copy the entire data folder to a shorter path such as `C:\ArcData`. Reopen the app, go to **Settings → Storage & Trash → Local data folder**, click **Change folder**, and select the new location. Then render the final cut again.
+In the desktop app, wait for running tasks to finish and cancel any queued tasks, then quit and copy the entire data folder to a shorter path such as `C:\ArcData`. Reopen the app, go to **Settings → Storage & Trash → Local data folder**, click **Change folder**, and select the new location. Then render the final cut again.
 
 If you run ArcReel from source, stop the backend, move the entire data directory to a shorter path such as `C:\ArcData`, and set `ARCREEL_DATA_DIR` to its new absolute path. If `DATABASE_URL` is explicitly set to a SQLite file inside the old data directory, update `DATABASE_URL` to point to the moved database file; databases located outside the data directory remain unchanged. Restart the backend and render the final cut again.
 

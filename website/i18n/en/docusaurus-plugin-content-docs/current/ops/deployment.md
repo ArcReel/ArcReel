@@ -30,8 +30,8 @@ For installation steps, see [Getting Started](../guide/getting-started.md#instal
 | macOS, Apple Silicon only (`arm64`) | `ArcReel-<version>-arm64.dmg` | App signed and notarized | `~/Library/Application Support/ArcReel/data` |
 | Windows (x64) | `ArcReel-<version>-x64-setup.exe` | Unsigned; SmartScreen may show a warning on first run | `%LOCALAPPDATA%\ArcReel\data` |
 
-- **Data folder**: the layout matches the data root in [Persistent Directories](#sqlite-volumes). Open or change the folder under **Settings → Storage & Trash → Local data folder**. Changing the folder does not move existing projects. Quit the desktop app and copy the entire folder before switching to the new location. Do not use a synced folder such as OneDrive.
-- **Backup**: quit the desktop app, then copy the entire data folder.
+- **Data folder**: the layout matches the data root in [Persistent Directories](#sqlite-volumes). Open or change the folder under **Settings → Storage & Trash → Local data folder**. Changing the folder does not move existing projects. Wait for running tasks to finish and cancel any queued tasks, then quit the desktop app, copy the entire folder, and switch to the new location. Do not use a synced folder such as OneDrive.
+- **Backup**: wait for running tasks to finish and cancel any queued tasks, quit the desktop app, then copy the entire data folder.
 - **Updates**: the desktop app checks for and downloads updates automatically. When the download finishes, click **Restart and update** under **Settings → About**. Back up the data folder before updating.
 - **Sign-in**: the local workspace does not require sign-in and does not read `.env`.
 - **Remote instances**: connect to a deployed ArcReel instance under **Settings → General → Workspace connections**. Its data stays on the remote instance.
@@ -385,7 +385,7 @@ The bundled Compose files set a default 60-second total container stop grace per
 
 These steps apply to instances that already run `v0.40.0` or later. Upgrade older instances to `v0.40.0` first. If the data root still uses the old layout, follow [Data Root Layout Migration](#data-root-layout-migration).
 
-From `deploy/`:
+From `deploy/` (if you pinned the image to `0.40.0` in Section 5.4, first change `image` in the Compose file back to your target 1.0 tag such as `arcreel/arcreel:1.0.0` or `arcreel/arcreel:latest`):
 
 ```bash
 # Back up first; see below
@@ -401,7 +401,7 @@ curl -f http://localhost:1241/health
 
 The instance must likewise already run `v0.40.0` or later. Upgrade older instances to `v0.40.0` first; see [Data Root Layout Migration](#data-root-layout-migration).
 
-From `deploy/production/`:
+From `deploy/production/` (if you pinned the image to `0.40.0` in Section 5.4, first change `image` in the Compose file back to your target 1.0 tag such as `arcreel/arcreel:1.0.0` or `arcreel/arcreel:latest`):
 
 ```bash
 # Back up the database and the data root projects/ first

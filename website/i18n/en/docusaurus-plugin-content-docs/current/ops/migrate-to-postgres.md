@@ -107,6 +107,10 @@ Run the directory guard. It produces no output when the target directories are a
 ```bash
 for target_name in projects pgdata claude_data codex_data gemini_data pi_data; do
   target_dir="deploy/production/${target_name}"
+  if [ -L "${target_dir}" ]; then
+    echo "Error: ${target_dir} is a symlink; stopping migration" >&2
+    exit 1
+  fi
   if [ -e "${target_dir}" ] && [ ! -d "${target_dir}" ]; then
     echo "Error: ${target_dir} exists and is not a directory; stopping migration" >&2
     exit 1

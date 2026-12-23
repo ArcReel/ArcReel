@@ -155,20 +155,21 @@ The default desktop data folders are:
 
 ### 5.1 Copy the Data Root {#migrate-data-root}
 
-The data root of the default Docker deployment is `deploy/projects/`. Source deployments use `projects/` in the repository by default, or the directory set in `ARCREEL_DATA_DIR`. If `DATABASE_URL` points to a database outside the data root, use [project backups](#migrate-project-zip) instead.
+The data root of the default Docker deployment is `deploy/projects/`. Source deployments use `projects/` in the repository by default, or the directory set in `ARCREEL_DATA_DIR`. If `DATABASE_URL` points to a database outside the data root, or to a custom SQLite file name other than `arcreel.db` inside the data root, use [project backups](#migrate-project-zip) instead (the desktop app does not read `DATABASE_URL` and always uses `arcreel.db` in its data folder).
 
 1. Upgrade the existing deployment to 1.0.0 and start it once. Check your projects, upgrade reports, and legacy sessions. The legacy session backfill reads the Claude state directory of the existing deployment, and the desktop app cannot read `claude_data/` from the container.
 2. Install the desktop app. Its version must not be older than the existing deployment. ArcReel does not support opening newer data with an older version.
-3. Wait for generation tasks to finish, then stop the existing deployment. For Docker, run `docker compose stop arcreel` in the Compose directory. For a source deployment, stop the backend process.
-4. Create an archive from the parent directory of the data root. For Docker, this is `deploy/`:
+3. Wait for running generation tasks to finish and cancel any queued tasks, then stop the existing deployment. For Docker, run `docker compose stop arcreel` in the Compose directory. For a source deployment, stop the backend process.
+4. Archive the actual data root directory with restrictive file permissions (`deploy/projects` for the default Docker deployment):
 
    ```bash
-   tar -C projects --exclude "./runtime/cli-bin" --exclude "./runtime/managed-cli" -czf arcreel-data.tar.gz .
+   data_dir="/path/to/your/data-root"   # e.g. deploy/projects or ARCREEL_DATA_DIR
+   (umask 077 && tar -C "$data_dir" --exclude "./runtime/cli-bin" --exclude "./runtime/managed-cli" -czf arcreel-data.tar.gz .)
    ```
 
    The two excluded directories contain CLI programs for the original system, which do not run on a different system. If you are moving to Windows, also add `--exclude "*/.claude/skills"`. The desktop app recreates the skill links in that directory at startup. [Import any custom legacy skills as project skills](#custom-skills-migration) first. If Linux reports `Permission denied`, create the archive again with `sudo`.
-5. Quit the desktop app. If you have already started it, rename its default data folder to keep a copy. The two sets of data cannot be merged.
-6. Copy the archive to the computer that has the desktop app, then extract it into a new data folder.
+5. If you have already used the desktop app, check the active folder under **Settings → Storage & Trash → Local data folder** first, then quit the desktop app and rename that folder to keep a copy. The two sets of data cannot be merged.
+6. Copy the archive to the computer that has the desktop app, then extract it into the target data folder (the examples below use the default folder; if you previously chose a custom folder in the desktop app, extract there instead or switch to the extracted folder under **Local data folder**).
 
    macOS:
 
@@ -196,7 +197,7 @@ Provider settings, projects, usage records, session history, and user memory mov
 - **CLIs and paths**: on macOS, install CLIs under **Settings → Agent → Harness**. On Windows, install them yourself first, then check the detected CLIs or enter their paths on that page. Clear or update container paths you entered earlier, including any custom `state_dir`. The desktop app includes the Pi CLI.
 - **Environment variables**: the desktop app does not read `.env`. If you set an encryption key with `ARCREEL_SECRET_ENCRYPTION_KEY`, enter the secrets for third-party MCP servers again. Otherwise, ArcReel skips those servers.
 
-The archive contains provider keys and other sensitive data. Delete it after you confirm that the move succeeded. Keep the original data directory until you finish checking. To go back, quit the desktop app and start the original deployment. Content you add in the desktop app after the move does not sync back.
+The archive contains provider keys and other sensitive data. Delete every copy of the archive once you confirm that the move succeeded. Keep the original data directory until you finish checking. If the original deployment uses remote object storage (S3 / OSS / COS), the desktop app shares the same bucket; to keep rollback safe, enable bucket versioning or back up bucket objects before switching, and do not permanently delete projects or purge media in the desktop app until verification is complete. To go back, quit the desktop app and start the original deployment (restore deleted bucket objects from backup first if needed). Content you add in the desktop app after the move does not sync back.
 
 If your source deployment and the desktop app are on the same computer, you can skip the copy. Stop the source service, click **Change folder** under **Local data folder** in the desktop app, and select the original data root. Do not let both programs use the same data folder at the same time.
 
