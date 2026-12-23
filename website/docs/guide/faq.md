@@ -13,14 +13,24 @@ sidebar_position: 11
 - 媒体生成依赖第三方模型服务，生成速度、可用性、内容策略和成本受供应商影响。
 - 长篇内容仍需要人工审核分集、角色资产和关键剧情节点，ArcReel 的目标是增强创作者，而不是完全取消审核。
 - 不同视频模型对参考图数量、视频时长、首尾帧、音频和地区可用性的支持不同。
-- ArcReel 支持在 Linux、macOS 与 Windows 运行；生产部署优先推荐 Linux、WSL2 或 Docker。
+- 单机使用可安装 macOS（Apple Silicon）或 Windows（x64）桌面版。服务器部署优先推荐 Linux 或 WSL2 上的 Docker。
 - 生产环境应使用 PostgreSQL、HTTPS、强密码和定期备份，不建议直接把未加保护的 `1241` 端口暴露到公网。
 
 ## 安装、部署与更新 {#install-deploy-update}
 
 ### 推荐怎样安装？Windows 可以直接运行吗？ {#how-to-install}
 
-首次使用建议按[入门教程的 Docker 步骤](./getting-started.md#deploy-arcreel)部署。Windows 用户可直接运行或使用 WSL2 / Docker Desktop，运行与权限边界见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。
+可以。按使用场景选择：
+
+- **在自己的电脑上使用**：[安装桌面版](./getting-started.md#install-desktop)。支持 Windows（x64）和 macOS（仅 Apple Silicon）。Windows 安装包暂未签名，首次运行时 SmartScreen 可能弹出警告。
+- **在服务器上长期运行，或使用 Intel Mac、Linux**：按[入门教程的 Docker 步骤](./getting-started.md#clone-repository)部署。Windows 上可使用 WSL2 或 Docker Desktop。
+- **从源码运行**：适合开发和调试。Windows 原生环境可以直接运行 Python 后端，但需自行准备依赖，并避开 [`--reload` 的限制](#windows-reload-agent)。日常使用请选择桌面版或 Docker。
+
+Docker 的运行与权限边界见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。
+
+### Docker 镜像拉取失败怎么办？ {#docker-pull-fails}
+
+将 Compose 中的镜像改为 `ghcr.io/arcreel/arcreel:latest`，或为 Docker 配置代理，也可以从源码构建。见[镜像拉取失败时的替代方案](../ops/deployment.md#image-pull-alternatives)。
 
 ### Docker 启动后打不开，或者容器反复重启怎么办？ {#docker-wont-start}
 
@@ -28,7 +38,7 @@ sidebar_position: 11
 
 ### 默认登录账号是什么？忘记密码怎么办？ {#default-login}
 
-默认用户名是 `admin`，可通过 `.env` 中的 `AUTH_USERNAME` 修改。`AUTH_PASSWORD` 留空时，首次启动会生成密码并回写到当前部署目录的 `.env`，不会把明文密码打印到日志。
+桌面版的本机模式无需登录。Docker 和源码部署的默认用户名是 `admin`，可通过 `.env` 中的 `AUTH_USERNAME` 修改。`AUTH_PASSWORD` 留空时，首次启动会生成密码并回写到当前部署目录的 `.env`，不会把明文密码打印到日志。
 
 忘记密码时，修改 `.env` 中的 `AUTH_PASSWORD`。Docker 部署需要重建容器以重新载入环境变量：
 
@@ -47,6 +57,8 @@ docker compose up -d --force-recreate
 先备份，再按[升级步骤](../ops/deployment.md#upgrade)拉取镜像并启动。启动时会迁移数据库和项目结构。需要回到旧版本时，请恢复升级前的备份。设置页「关于」可以检查更新并打开发布页。
 
 ### 项目和配置存在哪里？怎样备份或迁移？ {#where-is-data}
+
+桌面版的数据目录默认为 macOS 的 `~/Library/Application Support/ArcReel/data` 或 Windows 的 `%LOCALAPPDATA%\ArcReel\data`，可在「设置 → 存储与回收站 → 本地数据目录」查看。备份时先退出桌面版，再复制整个目录。从 Docker 或源码部署迁移见[迁移到桌面版](./upgrade-1.0.md#migrate-to-desktop)。
 
 默认 Docker 部署的数据根为 Compose 目录下的 `projects/`，同目录下还有 `.env` 与各 Harness 状态目录（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。使用 PostgreSQL 部署时还需备份数据库，启用图片对象存储后还需保留存储桶中的对象。参见[持久化目录](../ops/deployment.md#sqlite-volumes)和[备份与恢复](../ops/deployment.md#backup-and-restore)。
 
@@ -80,7 +92,7 @@ docker compose up -d --force-recreate
 
 这些提示表示底层智能体 CLI 进程没有正常启动或未能及时完成初始化，不等同于剧本内容错误。依次检查：
 
-1. 确认供应商凭证和文本模型已启用，或订阅账号已登录、本地 ACP 命令可用。核对模型 ID 与服务端提供的 ID 是否一致。可在「设置 → Agent → Harness」查看本机 CLI 探测状态并[配置路径](./agent-engines.md#cli-lifecycle)（Docker 镜像已内置 Pi CLI）。
+1. 确认供应商凭证和文本模型已启用，或订阅账号已登录、本地 ACP 命令可用。核对模型 ID 与服务端提供的 ID 是否一致。可在「设置 → Agent → Harness」查看本机 CLI 探测状态并[配置路径](./agent-engines.md#cli-lifecycle)（桌面版和 Docker 镜像已内置 Pi CLI）。
 2. Docker 容器或服务器能否访问目标上游 API 或 OAuth 授权地址，代理、DNS 和 TLS 是否正常。
 3. OAuth 接入在容器重建后是否挂载了对应 Harness 的状态卷（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。
 4. 在「设置 → 关于 → 诊断包」下载诊断包，查看报错时间点附近的具体上游状态码。
@@ -284,6 +296,8 @@ uv run uvicorn server.app:app --port 1241
 
 ### Windows 本地渲染成片时提示路径过长怎么办？ {#final-cut-path-too-long}
 
+使用桌面版时，先退出应用，将整个数据目录复制到较短的路径（例如 `C:\ArcData`）。重新打开后，在「设置 → 存储与回收站 → 本地数据目录」点击「更改目录」，选择新位置，再重新渲染成片。
+
 从源码运行时，停止后端，将整个数据目录移到较短的路径（例如 `C:\ArcData`），再把 `ARCREEL_DATA_DIR` 设为新目录的绝对路径。如果显式配置了指向旧数据目录内 SQLite 文件的 `DATABASE_URL`，同步更新 `DATABASE_URL` 指向迁移后的数据库文件；位于数据目录之外的数据库保持不变。启动后端后重新渲染成片。
 
 ### 剪映草稿为什么看不到，或者缺少片段？ {#jianying-draft-issues}
@@ -292,9 +306,16 @@ uv run uvicorn server.app:app --port 1241
 
 ### 有手机 App 吗？支持哪些平台？ {#mobile-app-support}
 
-ArcReel 是自托管 Web 应用，目前没有独立的 iOS 或 Android 原生 App。手机可以尝试通过浏览器访问，但不承诺完整的移动端编辑体验。
+ArcReel 提供桌面版和自托管 Web 应用，目前没有 iOS 或 Android 原生 App。手机可以尝试通过浏览器访问，但不承诺完整的移动端编辑体验。
 
-服务器推荐 Linux、macOS、WSL2 或 Docker。Windows 原生环境只保证项目创建与基础流程，正式部署建议 WSL2 或 Docker Desktop。
+| 平台 | 使用方式 |
+|---|---|
+| macOS（Apple Silicon） | 桌面版或 Docker |
+| macOS（Intel） | Docker |
+| Windows（x64） | 桌面版，或使用 WSL2 / Docker Desktop 部署 |
+| Linux | Docker |
+
+桌面版自带运行时，不需要在 Windows 上另行安装 Python 环境。直接在 Windows 上运行 Python 源码适合开发和调试，正式的服务器部署请使用 Docker。
 
 ### 可以商用或二次开发吗？ {#commercial-use}
 
@@ -319,7 +340,7 @@ docker compose logs arcreel
 提交 [GitHub Issue](https://github.com/ArcReel/ArcReel/issues) 或寻求社区帮助时，请提供：
 
 - ArcReel 版本
-- 操作系统以及 Docker、WSL 或源码部署方式
+- 操作系统，以及桌面版、Docker、WSL 或源码等运行方式
 - 失败的具体步骤和可重复操作
 - 实际选择的供应商、模型与任务类型
 - 错误发生时间、短错误关键词、上游状态码和任务 ID

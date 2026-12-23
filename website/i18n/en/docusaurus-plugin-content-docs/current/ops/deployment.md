@@ -6,19 +6,37 @@ sidebar_position: 1
 
 # Deployment and Operations {#deployment}
 
-This document covers ArcReel's default deployment, PostgreSQL production deployment, environment variables, data persistence, upgrades, backups, restoration, reverse proxies, and troubleshooting. See the [Security Policy](https://github.com/ArcReel/ArcReel/blob/main/SECURITY.md) for the official support boundaries and the [Security Threat Model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md) for the complete trust boundaries.
+This document covers the ArcReel desktop app, default deployment, PostgreSQL production deployment, environment variables, data persistence, upgrades, backups, restoration, reverse proxies, and troubleshooting. See the [Security Policy](https://github.com/ArcReel/ArcReel/blob/main/SECURITY.md) for the official support boundaries and the [Security Threat Model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md) for the complete trust boundaries.
 
 ## Choosing a Deployment Mode {#choose-deployment-mode}
 
 | Scenario | Recommended Method | Database | Notes |
 |---|---|---|---|
-| First-time evaluation or light personal use | `deploy/` | SQLite | Minimal configuration and the fastest startup |
+| Use on your own computer | [Desktop app](#desktop-app) | SQLite | Supports macOS (Apple Silicon) and Windows (x64); Docker is not required |
+| Self-hosted evaluation or light personal use | `deploy/` | SQLite | Minimal configuration with browser access |
 | Long-running, concurrent, or production service | `deploy/production/` | PostgreSQL | Better suited to concurrency, backups, and operations, but provides no user isolation |
 | Local development | Run from source | SQLite or PostgreSQL | See the [Contributing Guide](../dev/contributing.md) |
 
 Regardless of the method you choose, project images, videos, and other generated assets must be stored persistently.
 
 ArcReel is currently designed as a self-hosted single-user system for a single trusted operator and does not support sharing an instance among mutually untrusted users. A PostgreSQL production deployment does not add tenant isolation, role-based permissions, or per-user project authorization.
+
+### Desktop App {#desktop-app}
+
+For installation steps, see [Getting Started](../guide/getting-started.md#install-desktop). The desktop app is in beta. It runs the backend on your computer, listens only on the loopback address, and always uses the SQLite database in its data folder.
+
+| Platform | Installer | Signing | Default Data Folder |
+|---|---|---|---|
+| macOS, Apple Silicon only (`arm64`) | `ArcReel-<version>-arm64.dmg` | App signed and notarized | `~/Library/Application Support/ArcReel/data` |
+| Windows (x64) | `ArcReel-<version>-x64-setup.exe` | Unsigned; SmartScreen may show a warning on first run | `%LOCALAPPDATA%\ArcReel\data` |
+
+- **Data folder**: the layout matches the data root in [Persistent Directories](#sqlite-volumes). Open or change the folder under **Settings → Storage & Trash → Local data folder**. Changing the folder does not move existing projects. Quit the desktop app and copy the entire folder before switching to the new location. Do not use a synced folder such as OneDrive.
+- **Backup**: quit the desktop app, then copy the entire data folder.
+- **Updates**: the desktop app checks for and downloads updates automatically. When the download finishes, click **Restart and update** under **Settings → About**. Back up the data folder before updating.
+- **Sign-in**: the local workspace does not require sign-in and does not read `.env`.
+- **Remote instances**: connect to a deployed ArcReel instance under **Settings → General → Workspace connections**. Its data stays on the remote instance.
+
+If you already run ArcReel with Docker or from source, see [Move to the Desktop App](../guide/upgrade-1.0.md#migrate-to-desktop). The rest of this document covers Docker and source deployments.
 
 ### Single-Process Runtime and Project Scale {#scale-and-runtime}
 
@@ -104,6 +122,91 @@ Only directories under `projects/` whose names contain letters, digits, or hyphe
 The project trash is stored in `projects/<project-name>/.arcreel/trash/`. A full data-root backup keeps its deletion records; a project ZIP export does not include it. Deletion records are kept for 30 days from deletion and are cleared at application startup and periodically while it runs. Restoring a backup does not reset a record's retention period.
 
 A deleted project moves as a whole, together with its project trash, to `deleted_projects/<project-name>#deleted-<deletion-time>/`. It is also kept for 30 days and cleared the same way. You can restore or permanently delete it from Deleted projects in Settings → Storage & Trash → Trash. If the original name is already taken, the project is restored under a new name with a suffix.
+
+### 1.3 Alternatives When Image Pulls Fail {#image-pull-alternatives}
+
+Compose pulls `arcreel/arcreel:latest` from Docker Hub by default. Pulls may time out on networks in mainland China. If Docker uses a third-party registry mirror, you may also see `this image is not in the allowlist`, which means that the mirror refuses to proxy the ArcReel image. Try these options in order.
+
+#### Use GitHub Container Registry {#pull-from-ghcr}
+
+Each stable release is published to both Docker Hub and `ghcr.io` with the same tags. Change the image of the `arcreel` service in your Compose file to:
+
+```yaml
+image: ghcr.io/arcreel/arcreel:latest
+```
+
+Then run these commands in the Compose directory:
+
+```bash
+docker compose pull arcreel
+docker compose up -d
+```
+
+Docker uses `registry-mirrors` only for Docker Hub images, so pulls from `ghcr.io` bypass that mirror. Whether you can reach `ghcr.io` directly depends on your network. The `postgres:18-alpine` image in the production deployment still comes from Docker Hub and needs a working mirror or proxy.
+
+#### Configure a Proxy for Docker {#docker-proxy}
+
+The Docker daemon pulls images, so setting `HTTP_PROXY` only in your terminal has no effect.
+
+- **Docker Desktop**: open **Settings → Resources → Proxies**, choose **Manual configuration**, and enter the proxy address. If **Containers proxy** is listed separately, that setting controls image pulls. Docker Desktop ignores `proxies` in `daemon.json`.
+- **Docker Engine 23.0 or later on Linux**: merge the following fields into `/etc/docker/daemon.json`. Replace the example address with your proxy and keep the other settings in the file.
+
+  ```json
+  {
+    "proxies": {
+      "http-proxy": "http://127.0.0.1:7890",
+      "https-proxy": "http://127.0.0.1:7890",
+      "no-proxy": "localhost,127.0.0.0/8"
+    }
+  }
+  ```
+
+  Restart Docker to apply the change. The restart may interrupt running containers:
+
+  ```bash
+  sudo systemctl restart docker
+  docker compose pull
+  ```
+
+For older Docker versions, use systemd environment variables as described in the [Docker daemon proxy documentation](https://docs.docker.com/engine/daemon/proxy/). The daemon proxy applies only to image pulls. It does not change how the ArcReel container connects to model providers.
+
+#### Build from Source {#build-image-locally}
+
+The build still needs access to Docker Hub (Node.js and Python base images), `ghcr.io` (uv), GitHub Releases (Pi CLI), and the Debian, npm, and PyPI package repositories. If you cannot reach them, configure the proxy above first.
+
+1. Check out the version you want to build so that you do not build development code from `main`. Replace `vX.Y.Z` with a [release](https://github.com/ArcReel/ArcReel/releases) tag:
+
+   ```bash
+   git fetch --tags
+   git checkout vX.Y.Z
+   ```
+
+2. Edit `deploy/docker-compose.yml`. Comment out the `image` line and enable the `build` line:
+
+   ```yaml
+   services:
+     arcreel:
+       # image: arcreel/arcreel:latest
+       build: ../
+   ```
+
+   For the production deployment, add `build: ../../` to `deploy/production/docker-compose.yml` yourself.
+3. Build and start the service in the Compose directory:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+The daemon proxy covers only base image pulls. If downloads inside the build steps also need a proxy, pass build arguments and then start the service:
+
+```bash
+docker compose build \
+  --build-arg HTTP_PROXY=http://<proxy-host>:<port> \
+  --build-arg HTTPS_PROXY=http://<proxy-host>:<port>
+docker compose up -d
+```
+
+The build container must be able to reach `<proxy-host>`, so do not use `127.0.0.1`. For later upgrades, check out the new release tag and run the build command again. `docker compose pull` does not update a locally built image.
 
 ## 2. Production Deployment: PostgreSQL {#postgresql-deployment}
 
@@ -212,11 +315,13 @@ Browser MCP clients need no configuration either while `CORS_ORIGINS` stays at i
 
 Remote MCP offers no OAuth authorization and publishes no OAuth protected-resource metadata (RFC 9728). Clients that only support OAuth discovery and cannot be given a Bearer credential cannot connect.
 
-ArcReel's sandbox requires provider secrets to be absent from the parent process environment. If any of the following credential environment variables has a non-empty value, the service refuses to start and prompts you to move the credential to the Web UI Settings page:
+Manage provider secrets in the Web UI. Do not put them in the service process environment or `.env`. If any of the following credential environment variables has a non-empty value, the service refuses to start and prompts you to move the credential to the Web UI Settings page:
 
 - `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`
-- `ARK_API_KEY` / `XAI_API_KEY` / `GEMINI_API_KEY` / `VIDU_API_KEY`
-- `DASHSCOPE_API_KEY` / `MINIMAX_API_KEY` / `AGNES_API_KEY` / `OPENAI_API_KEY`
+- `OPENAI_API_KEY` / `GEMINI_API_KEY` / `GOOGLE_API_KEY` / `XAI_API_KEY` / `DEEPSEEK_API_KEY`
+- `ARK_API_KEY` / `VOLCENGINE_API_KEY` / `DASHSCOPE_API_KEY` / `MINIMAX_API_KEY` / `XIAOMI_API_KEY`
+- `ZHIPU_API_KEY` / `ZHIPUAI_API_KEY` / `MOONSHOT_API_KEY` / `KIMI_API_KEY` / `AGNES_API_KEY`
+- `VIDU_API_KEY` / `PIXVERSE_API_KEY` / `KLING_API_KEY` / `KLING_ACCESS_KEY` / `KLING_SECRET_KEY`
 - `GOOGLE_APPLICATION_CREDENTIALS` (upload Vertex credentials on the Settings page; they are stored in `vertex_keys/` under the data root)
 
 Non-secret configuration such as `ANTHROPIC_BASE_URL` and model names does not independently cause startup to be rejected, but it is still best managed in the Web UI together with the corresponding credentials.
@@ -278,7 +383,7 @@ The bundled Compose files set a default 60-second total container stop grace per
 
 ### 5.2 Upgrade the Default Deployment {#upgrade-sqlite-deployment}
 
-When upgrading from a version released before the data root layout change, run the commands below with your existing Compose file first, then switch to the single-volume Compose file as described in [Data Root Layout Migration](#data-root-layout-migration).
+These steps apply to instances that already run `v0.40.0` or later. Upgrade older instances to `v0.40.0` first. If the data root still uses the old layout, follow [Data Root Layout Migration](#data-root-layout-migration).
 
 From `deploy/`:
 
@@ -294,7 +399,7 @@ curl -f http://localhost:1241/health
 
 ### 5.3 Upgrade the Production Deployment {#upgrade-postgresql-deployment}
 
-When upgrading from a version released before the data root layout change, likewise keep your existing Compose file first, then switch to the single-volume Compose file as described in [Data Root Layout Migration](#data-root-layout-migration).
+The instance must likewise already run `v0.40.0` or later. Upgrade older instances to `v0.40.0` first; see [Data Root Layout Migration](#data-root-layout-migration).
 
 From `deploy/production/`:
 
@@ -313,6 +418,12 @@ The application runs database migrations when it starts. Do not skip multiple ve
 
 ### 5.4 Data Root Layout Migration {#data-root-layout-migration}
 
+:::info Only when upgrading to v0.40.0
+
+ArcReel 1.0 supports upgrades only from `v0.40.0`. If the instance has already started successfully on `v0.40.0`, its layout migration is complete and you can skip this section when upgrading to 1.0. For older instances, follow this section to upgrade to `v0.40.0`, then use the [1.0.0 Upgrade and Migration Guide](../guide/upgrade-1.0.md#compatibility-baseline) to upgrade to 1.0.
+
+:::
+
 When you upgrade from an older version in which projects, the database, and other data sat side by side at the top of the data root, the first startup automatically reorganizes the data root into the layout shown in [Persistent Directories](#sqlite-volumes). The data root stays the same directory you already configured and mounted, so no environment variables need to change:
 
 - Project directories move into `projects/` under the data root. Directories with valid names but no `project.json` move there unchanged as well, but are not shown as projects; directories named after system directories such as `logs`, `users`, and `runtime` are the exception and stay where they are. A project named `projects` keeps its name after the move.
@@ -329,14 +440,14 @@ Two more items are not governed by the completion marker and are checked on ever
 
 **Back up the entire data root before upgrading**, together with the old log and credential directories outside it (the `./logs` and `./vertex_keys` volumes in Docker; otherwise `logs/` under the code directory and `vertex_keys/` one level above the data root). Back up an external database separately. The migration moves files from those two directories into the data root. Older versions treat `projects/` as a project and do not recognize the new database file name; downgrading requires restoring that backup.
 
-The new Compose files mount a single data volume, `./projects`, plus `.env` and `claude_data/`; they no longer mount `./logs` or `./vertex_keys`. Files in the old volumes are merged into the data root only while those volumes are still mounted at startup, and Vertex credentials are moved only once, during the layout migration; after the completion marker is written they are no longer processed. A Docker deployment therefore upgrades from an older version in two phases (the examples use `deploy/`; for the production deployment use `deploy/production/`):
+The `v0.40.0` Compose files mount a single data volume, `./projects`, plus `.env` and `claude_data/`; they no longer mount `./logs` or `./vertex_keys`. The 1.0 Compose files also mount `codex_data/`, `gemini_data/`, and `pi_data/` to store the state of each Harness. Files in the old volumes are merged into the data root only while those volumes are still mounted at startup, and Vertex credentials are moved only once, during the layout migration; after the completion marker is written they are no longer processed. A Docker deployment therefore upgrades from an older version to `v0.40.0` in two phases (the examples use `deploy/`; for the production deployment use `deploy/production/`):
 
-1. **Start the new version with the old volume mounts in place.** If you pinned the ArcReel image tag, change it to the target version first. Keep the existing volume mounts and run `docker compose pull` and `docker compose up -d` as described in [Upgrade the Default Deployment](#upgrade-sqlite-deployment) or [Upgrade the Production Deployment](#upgrade-postgresql-deployment). Both old volumes are still mounted, so the first startup merges their files into the data root. Confirm that the startup log contains the data root layout migration completion message (「数据根布局迁移完成」), and that the original log and credential files now appear under `deploy/projects/logs/` and `deploy/projects/vertex_keys/` (credential files may have been renamed to `vertex_cred_<credential-id>.json`).
-2. **Then switch to the single-volume Compose file.** Remove the `./logs` and `./vertex_keys` volume lines from the Compose file (or switch to the new Compose file), then run `docker compose up -d` again. You can then delete `deploy/logs/` and `deploy/vertex_keys/`; if files remain in them (for example because a file with the same name already existed in the data root, or because the old volume was mounted read-only), first confirm that you no longer need them.
+1. **Start `v0.40.0` with the old volume mounts in place.** Pin the ArcReel image to `arcreel/arcreel:0.40.0`. Do not use `latest`, which may pull 1.0 and be rejected by the startup pre-flight check. Keep the existing volume mounts and run `docker compose pull` and `docker compose up -d`. Both old volumes are still mounted, so the first startup merges their files into the data root. Confirm that the startup log contains the data root layout migration completion message (「数据根布局迁移完成」), and that the original log and credential files now appear under `deploy/projects/logs/` and `deploy/projects/vertex_keys/` (credential files may have been renamed to `vertex_cred_<credential-id>.json`).
+2. **Then switch to the single-volume Compose file.** Remove the `./logs` and `./vertex_keys` volume lines from the Compose file (or switch to the `v0.40.0` Compose file and keep the image tag at `0.40.0`), then run `docker compose up -d` again. You can then delete `deploy/logs/` and `deploy/vertex_keys/`; if files remain in them (for example because a file with the same name already existed in the data root, or because the old volume was mounted read-only), first confirm that you no longer need them.
 
-If you already switched to the new Compose file but have not started the new version yet, temporarily add the two volume lines back before the first startup, then follow the two phases above.
+If you already switched to the single-volume Compose file but have not started `v0.40.0` yet, temporarily add the two volume lines back before the first startup, then follow the two phases above.
 
-If you already switched to the new Compose file and started the new version, files in the old volumes are no longer merged automatically and must be copied by hand. The container wrote the old files as root, so prefix the commands with `sudo` if needed:
+If you already switched to the single-volume Compose file and started `v0.40.0`, files in the old volumes are no longer merged automatically and must be copied by hand. The container wrote the old files as root, so prefix the commands with `sudo` if needed:
 
 ```bash
 # Run in deploy/
@@ -698,7 +809,7 @@ Check:
 
 - Whether `.env` exists;
 - Whether port `1241` is already in use;
-- Whether the image was pulled successfully;
+- Whether the image was pulled successfully; if not, see [Alternatives When Image Pulls Fail](#image-pull-alternatives);
 - Whether the mounted directories are writable;
 - Whether `POSTGRES_PASSWORD` is set for production deployments.
 

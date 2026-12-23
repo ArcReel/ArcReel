@@ -8,13 +8,13 @@ sidebar_position: 2
 
 This guide is for ArcReel deployments currently using the default Docker + SQLite configuration that need to switch to the PostgreSQL deployment under `deploy/production/`. Run every command below from the root of the ArcReel repository.
 
-Before migrating, distinguish the three types of data involved:
+Before migrating, distinguish the following data:
 
 | Path | Purpose | Migration Action |
 |---|---|---|
 | `deploy/projects/arcreel.db` | SQLite database used by the default deployment | Import into PostgreSQL with pgloader |
 | Other files under `deploy/projects/` | Project metadata, media assets, logs, Vertex credentials, and so on | Copy to `deploy/production/projects/` |
-| `deploy/claude_data/` (if present) | Local Agent sessions and configuration | Copy to `deploy/production/claude_data/` |
+| `deploy/claude_data/`, `deploy/codex_data/`, `deploy/gemini_data/`, `deploy/pi_data/` (if present) | Sign-in and runtime state for each Harness | Copy to the directories with the same names under `deploy/production/` |
 | `deploy/production/pgdata/` | PostgreSQL cluster data | Initialize with PostgreSQL; never place project or SQLite files here |
 
 The commands below consistently use the shell variable `source_projects` for the source data root on the host. The default deployment sets it to the absolute path of `deploy/projects/`. If you changed the container data directory with `ARCREEL_DATA_DIR` and a custom mount, set `source_projects` in step 1 to the corresponding absolute host path. The container and host paths may differ, so this guide does not derive that value directly from `.env`. Keep this variable in the same shell throughout the migration.
@@ -24,7 +24,7 @@ The commands below consistently use the shell variable `source_projects` for the
 - Docker and Docker Compose are installed
 - The `sqlite3` command-line tool is installed; run `sqlite3 --version` to confirm
 - ArcReel currently uses the default SQLite deployment, with the database at `deploy/projects/arcreel.db`. If the file there still has the old name `.arcreel.db`, the new version has not been started yet; complete the upgrade first as described in [Data Root Layout Migration](./deployment.md#data-root-layout-migration)
-- `deploy/production/pgdata/`, `deploy/production/projects/`, and `deploy/production/claude_data/` are absent or empty.
+- `pgdata/`, `projects/`, `claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/` under `deploy/production/` are absent or empty.
 
 ## Migration Steps {#migration-steps}
 
@@ -105,7 +105,8 @@ Production Compose assembles `DATABASE_URL` automatically. The migration command
 Run the directory guard. It produces no output when the target directories are absent or empty. If it finds any entry, including a hidden file, it prints an error and stops the current shell:
 
 ```bash
-for target_dir in deploy/production/projects deploy/production/pgdata deploy/production/claude_data; do
+for target_name in projects pgdata claude_data codex_data gemini_data pi_data; do
+  target_dir="deploy/production/${target_name}"
   if [ -e "${target_dir}" ] && [ ! -d "${target_dir}" ]; then
     echo "Error: ${target_dir} exists and is not a directory; stopping migration" >&2
     exit 1
@@ -121,7 +122,7 @@ for target_dir in deploy/production/projects deploy/production/pgdata deploy/pro
 done
 ```
 
-Copy the data root (projects, media assets, and the remaining runtime data) to the production directory, then delete the SQLite database files that came along (only `arcreel.db` and its `-wal` / `-shm` at the top level of the data root; files in projects with the same prefix are unaffected):
+Copy the data root (projects, media assets, and the remaining runtime data) and any existing Harness state directories to the production directory, and delete the SQLite database files that came along (only `arcreel.db` and its `-wal` / `-shm` at the top level of the data root; files in projects with the same prefix are unaffected):
 
 ```bash
 set -euo pipefail
@@ -133,11 +134,13 @@ rm -f deploy/production/projects/arcreel.db \
   deploy/production/projects/arcreel.db-wal \
   deploy/production/projects/arcreel.db-shm
 
-if [ -d deploy/claude_data ]; then
-  mkdir -p deploy/production/claude_data
-  tar -C deploy/claude_data -cf - . | \
-    tar -C deploy/production/claude_data -xf -
-fi
+for state_dir in claude_data codex_data gemini_data pi_data; do
+  if [ -d "deploy/${state_dir}" ]; then
+    mkdir -p "deploy/production/${state_dir}"
+    tar -C "deploy/${state_dir}" -cf - . | \
+      tar -C "deploy/production/${state_dir}" -xf -
+  fi
+done
 ```
 
 Strict mode stops immediately if directory creation or either side of the pipeline fails, preventing the migration from using an incomplete asset copy.

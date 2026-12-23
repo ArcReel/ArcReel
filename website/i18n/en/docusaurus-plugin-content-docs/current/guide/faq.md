@@ -13,14 +13,24 @@ This page covers the most common installation, configuration, production, and tr
 - Media generation depends on third-party model services. Generation speed, availability, content policies, and costs are controlled by providers.
 - Long-form content still requires human review of episode boundaries, character assets, and key plot decisions. ArcReel is designed to empower creators, not eliminate review entirely.
 - Video models differ in their support for reference-image counts, video duration, start and end frames, audio, and regional availability.
-- ArcReel runs on Linux, macOS, and Windows; for production deployments, prefer Linux, WSL2, or Docker.
+- For use on one computer, install the desktop app for macOS (Apple Silicon) or Windows (x64). For server deployments, prefer Docker on Linux or WSL2.
 - Production environments should use PostgreSQL, HTTPS, strong passwords, and regular backups. Do not expose an unprotected port `1241` directly to the public Internet.
 
 ## Installation, deployment, and updates {#install-deploy-update}
 
 ### What is the recommended installation method? Can ArcReel run directly on Windows? {#how-to-install}
 
-For a first installation, follow the [Docker steps in Getting Started](./getting-started.md#deploy-arcreel). On Windows, you can run natively or use WSL2 / Docker Desktop; see [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox).
+Yes. Choose a method for your use case:
+
+- **On your own computer**: [install the desktop app](./getting-started.md#install-desktop). It supports Windows (x64) and macOS (Apple Silicon only). The Windows installer is currently unsigned, so SmartScreen may show a warning on first run.
+- **On a long-running server, an Intel Mac, or Linux**: follow the [Docker steps in Getting Started](./getting-started.md#clone-repository). On Windows, you can use WSL2 or Docker Desktop.
+- **From source**: suited to development and debugging. You can run the Python backend directly on Windows, but you must prepare the dependencies yourself and avoid the [`--reload` limitation](#windows-reload-agent). For regular use, choose the desktop app or Docker.
+
+For Docker permissions and runtime boundaries, see [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox).
+
+### What should I do if the Docker image pull fails? {#docker-pull-fails}
+
+Change the image in your Compose file to `ghcr.io/arcreel/arcreel:latest`, configure a proxy for Docker, or build from source. See [Alternatives When Image Pulls Fail](../ops/deployment.md#image-pull-alternatives).
 
 ### What should I do if ArcReel does not open after Docker starts, or the container keeps restarting? {#docker-wont-start}
 
@@ -28,7 +38,7 @@ From the active Compose directory, check `docker compose ps` and `docker compose
 
 ### What are the default login credentials? What should I do if I forget the password? {#default-login}
 
-The default username is `admin`; you can change it in `.env` with `AUTH_USERNAME`. If `AUTH_PASSWORD` is empty, ArcReel generates a password on first startup and writes it back to `.env` in the current deployment directory. The plaintext password is not printed to the logs.
+The local workspace in the desktop app does not require sign-in. For Docker and source deployments, the default username is `admin`; you can change it in `.env` with `AUTH_USERNAME`. If `AUTH_PASSWORD` is empty, ArcReel generates a password on first startup and writes it back to `.env` in the current deployment directory. The plaintext password is not printed to the logs.
 
 If you forget the password, update `.env` by setting `AUTH_PASSWORD`. Docker deployments must recreate the container to reload environment variables:
 
@@ -47,6 +57,8 @@ After changing `.env` in the Compose directory, run `docker compose up -d` to re
 Back up first, then follow [Upgrades](../ops/deployment.md#upgrade) to pull the image and start the service. ArcReel migrates the database and project data at startup. To return to the earlier version, restore the pre-upgrade backup. About in Settings can check for updates and open the release page.
 
 ### Where are projects and configuration stored? How do I back them up or migrate them? {#where-is-data}
+
+The desktop app stores its data in `~/Library/Application Support/ArcReel/data` on macOS or `%LOCALAPPDATA%\ArcReel\data` on Windows by default. Check the folder under **Settings → Storage & Trash → Local data folder**. To back it up, quit the desktop app and copy the entire folder. To move from Docker or source, see [Move to the Desktop App](./upgrade-1.0.md#migrate-to-desktop).
 
 The default Docker data root is `projects/` under the Compose directory. The same directory contains `.env` and per-Harness state directories (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`). If you use PostgreSQL, also back up the database. If you store images in object storage, keep the objects in the bucket. See [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore).
 
@@ -80,7 +92,7 @@ A model-discovery warning does not necessarily block message calls, but you shou
 
 These messages mean that the underlying agent CLI process did not start normally or could not initialize in time. They do not indicate an error in the screenplay content. Check the following in order:
 
-1. Confirm that the provider credential and text model are enabled, the subscription is signed in, or the local ACP command works. Check that the model ID matches one available on the server. Open **Settings → Agent → Harness** to inspect detected local CLIs or [configure an executable path](./agent-engines.md#cli-lifecycle) (the Docker image pre-bundles the Pi CLI).
+1. Confirm that the provider credential and text model are enabled, the subscription is signed in, or the local ACP command works. Check that the model ID matches one available on the server. Open **Settings → Agent → Harness** to inspect detected local CLIs or [configure an executable path](./agent-engines.md#cli-lifecycle) (the desktop app and the Docker image pre-bundle the Pi CLI).
 2. Confirm that the Docker container or server can reach the target upstream API or OAuth endpoint and that proxy, DNS, and TLS settings work.
 3. For OAuth connections in Docker, confirm that the Harness state volumes (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`) are mounted across container rebuilds.
 4. Download the diagnostic bundle from Settings → About → Diagnostics and inspect the specific upstream status code near the time of the error.
@@ -284,6 +296,8 @@ For disaster recovery, use the full-instance backup approach described above and
 
 ### What if the final cut render path is too long on Windows? {#final-cut-path-too-long}
 
+In the desktop app, quit first and copy the entire data folder to a shorter path such as `C:\ArcData`. Reopen the app, go to **Settings → Storage & Trash → Local data folder**, click **Change folder**, and select the new location. Then render the final cut again.
+
 If you run ArcReel from source, stop the backend, move the entire data directory to a shorter path such as `C:\ArcData`, and set `ARCREEL_DATA_DIR` to its new absolute path. If `DATABASE_URL` is explicitly set to a SQLite file inside the old data directory, update `DATABASE_URL` to point to the moved database file; databases located outside the data directory remain unchanged. Restart the backend and render the final cut again.
 
 ### Why is my Jianying draft missing or missing clips? {#jianying-draft-issues}
@@ -292,9 +306,16 @@ Check the selected edit timeline and Jianying version. After extraction, the tim
 
 ### Is there a mobile app? Which platforms are supported? {#mobile-app-support}
 
-ArcReel is a self-hosted web application and does not currently have a standalone native iOS or Android app. You can try accessing it from a mobile browser, but a complete mobile editing experience is not guaranteed.
+ArcReel is available as a desktop app and a self-hosted web application. It does not currently have a native iOS or Android app. You can try accessing it from a mobile browser, but a complete mobile editing experience is not guaranteed.
 
-Linux, macOS, WSL2, or Docker is recommended for the server. Native Windows guarantees only project creation and basic workflows; use WSL2 or Docker Desktop for a production deployment.
+| Platform | How to run ArcReel |
+|---|---|
+| macOS (Apple Silicon) | Desktop app or Docker |
+| macOS (Intel) | Docker |
+| Windows (x64) | Desktop app, or deploy with WSL2 / Docker Desktop |
+| Linux | Docker |
+
+The desktop app includes its own runtime, so you do not need to install Python on Windows. Running the Python source directly on Windows is suited to development and debugging. Use Docker for production server deployments.
 
 ### Can I use ArcReel commercially or build derivative software? {#commercial-use}
 
@@ -319,7 +340,7 @@ You can also download the diagnostic bundle from Settings → About → Diagnost
 When filing a [GitHub Issue](https://github.com/ArcReel/ArcReel/issues) or asking the community for help, include:
 
 - The ArcReel version
-- The operating system and whether you deployed with Docker, WSL, or from source
+- The operating system and whether you use the desktop app, Docker, WSL, or a source deployment
 - The exact failing steps and reproducible actions
 - The selected provider, model, and task type
 - The error time, a short error keyword, upstream status code, and task ID

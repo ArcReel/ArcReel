@@ -11,6 +11,8 @@ ArcReel 1.0.0 支持从 **`v0.40.0`** 一次升级，项目结构从 `v22` 升�
 
 **升级会丢弃未确认的脚本规划草稿，并将结构化提示词转为纯文本。** 如需保留规划中的内容，请先在旧版生成并核对正式脚本，或另存所需文字。已有手改稿时，请先保存副本，避免重新生成时覆盖手改内容。升级前请[备份数据根和数据库](../ops/deployment.md#backup-and-restore)，升级后请[查看升级报告](#project-upgrade)。
 
+想从 Docker 或源码部署改用 1.0 桌面版时，先完成升级，再按[迁移到桌面版](#migrate-to-desktop)操作。
+
 ## 1. 兼容基线与升级前准备 {#before-upgrade}
 
 ### 1.1 最低兼容基线：`v0.40.0`（项目结构 `v22` 与数据库基线 `e9a1c3f4d812`） {#compatibility-baseline}
@@ -135,3 +137,81 @@ ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`，数据库 Alemb
 3. 在技能列表核对生效版本，并在会话中输入 `/` 检查可手动调用的技能。若 Claude Code 仍读取旧实体目录，确认备份后将旧目录移出项目，重启服务并核对链接。
 
 手工放在 `.agents/skills/` 的未托管文件不随项目备份迁移。要让技能随项目迁移，请使用[项目技能](./agent-engines.md#skill-scope)。
+
+## 5. 从 Docker 或源码部署迁移到桌面版 {#migrate-to-desktop}
+
+桌面版的本机模式使用独立的数据目录和 SQLite 数据库，不读取原部署的 `.env`、`DATABASE_URL` 或 Harness 状态目录。按现有部署选择做法：
+
+| 现有部署 | 做法 |
+|---|---|
+| 默认 SQLite 部署，要迁移整个实例 | [复制数据根](#migrate-data-root) |
+| PostgreSQL 部署，或只迁移部分项目 | [用项目备份迁移](#migrate-project-zip) |
+| 实例继续留在服务器上 | [从桌面版连接远程实例](#connect-remote-instance)，无需迁移数据 |
+
+桌面版的默认数据目录是：
+
+- macOS：`~/Library/Application Support/ArcReel/data`
+- Windows：`%LOCALAPPDATA%\ArcReel\data`
+
+### 5.1 复制数据根 {#migrate-data-root}
+
+默认 Docker 部署的数据根是 `deploy/projects/`。源码部署默认使用仓库下的 `projects/`，设置过 `ARCREEL_DATA_DIR` 时以该目录为准。如果 `DATABASE_URL` 指向数据根以外的数据库，请改用[项目备份](#migrate-project-zip)。
+
+1. 先在原部署中升级到 1.0.0 并启动一次，核对项目、升级报告和旧会话。旧会话回填需要读取原部署的 Claude 状态目录，桌面版读不到容器的 `claude_data/`。
+2. 安装桌面版，确认版本不低于原部署。ArcReel 不支持用旧版本打开新版本的数据。
+3. 等待生成任务结束，然后停止原部署。Docker 部署在 Compose 目录执行 `docker compose stop arcreel`，源码部署则停止后端进程。
+4. 在数据根的上一级目录打包。Docker 部署为 `deploy/`：
+
+   ```bash
+   tar -C projects --exclude "./runtime/cli-bin" --exclude "./runtime/managed-cli" -czf arcreel-data.tar.gz .
+   ```
+
+   被排除的两个目录存放原系统的 CLI 程序，复制到其他系统后无法运行。目标是 Windows 时，再加上 `--exclude "*/.claude/skills"`。该目录中的技能链接会在桌面版启动时重建。自行放在里面的旧技能请先[导入为项目技能](#custom-skills-migration)。在 Linux 上提示 `Permission denied` 时，请使用 `sudo` 重新打包。
+5. 退出桌面版。如果启动过桌面版，先将默认数据目录改名留存。两份数据不能合并。
+6. 将归档复制到安装桌面版的电脑，解压到新建的数据目录。
+
+   macOS：
+
+   ```bash
+   desktop_data="$HOME/Library/Application Support/ArcReel/data"
+   mkdir -p "$desktop_data"
+   tar -C "$desktop_data" -xzf arcreel-data.tar.gz
+   ```
+
+   Windows PowerShell：
+
+   ```powershell
+   $desktopData = "$env:LOCALAPPDATA\ArcReel\data"
+   New-Item -ItemType Directory -Force $desktopData | Out-Null
+   tar -C $desktopData -xzf arcreel-data.tar.gz
+   ```
+
+   解压后，`arcreel.db` 应直接位于数据目录下，项目位于 `data/projects/<项目名>/`。
+7. 启动桌面版。在「设置 → 存储与回收站 → 本地数据目录」核对路径，再打开项目检查图片、视频和版本历史。
+
+供应商配置、项目、用量记录、会话历史和用户记忆会随数据根迁移。以下内容需要在桌面版重新处理：
+
+- **订阅登录**：在「设置 → Agent → 我的 Agent」重新登录。不要用 `claude_data/`、`codex_data/`、`gemini_data/` 或 `pi_data/` 覆盖本机的 `~/.claude`、`~/.codex`、`~/.gemini` 或 `~/.pi`，否则会破坏本机 CLI 已有的登录和配置。
+- **旧会话**：对话历史可以回看。保存在 `claude_data/` 等目录中的原生会话状态不随归档迁移，继续创作时请新建会话。
+- **CLI 与路径**：macOS 上可在「设置 → Agent → Harness」安装 CLI。Windows 上请先自行安装，再在该页核对探测结果或填写路径。清除或更新原来填写的容器内路径，包括自定义 `state_dir`。Pi CLI 已随桌面版提供。
+- **环境变量**：桌面版不读取 `.env`。如果曾用 `ARCREEL_SECRET_ENCRYPTION_KEY` 指定加密密钥，需要重新填写第三方 MCP 的密钥，否则对应服务会被跳过。
+
+归档中包含供应商密钥等敏感数据。确认迁移成功后，请删除归档。原数据目录保留到核对完成。需要回退时，退出桌面版，再启动原部署。迁移后在桌面版新增的内容不会同步回原部署。
+
+源码部署与桌面版在同一台电脑上时，也可以不复制数据：停止源码服务，在桌面版的「本地数据目录」点击「更改目录」，选择原数据根。不要让两个程序同时使用同一个数据目录。
+
+### 5.2 用项目备份迁移 {#migrate-project-zip}
+
+1. 在原部署中打开「项目设置 → 文件与备份」，点击「导出备份」。需要保留素材的版本记录时，选择「全部数据」。
+2. 在桌面版新建项目，选择「从备份导入」，再选择导出的 ZIP。
+3. 逐个导入其他项目，再重新配置供应商与 Agent。
+
+项目备份不包含供应商设置、任务与费用记录、Agent 会话或成片等交付文件，范围见[项目 ZIP 与全站备份的区别](./faq.md#project-zip-vs-full-backup)。
+
+### 5.3 从桌面版连接远程实例 {#connect-remote-instance}
+
+1. 在桌面版打开「设置 → 通用 → 工作区连接」。
+2. 填写「远程实例地址」，点击「测试连接」。
+3. 点击「连接并切换」。实例启用认证时，用原账号登录。
+
+项目与数据仍保存在远程实例上。点击「切回本机」可返回本机模式。跨网络访问前，请先为实例配置 [HTTPS、VPN 或安全隧道](../ops/deployment.md#reverse-proxy-and-https)。

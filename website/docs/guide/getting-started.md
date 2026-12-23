@@ -6,11 +6,11 @@ sidebar_position: 1
 
 # 完整入门教程 {#getting-started}
 
-本教程带你从零开始部署 ArcReel，并完成第一条可预览、可回滚、可导出的 AI 视频。
+本教程带你从零开始安装或部署 ArcReel，并完成第一条可预览、可回滚、可导出的 AI 视频。
 
 ## 你将完成什么 {#what-you-will-build}
 
-你将创建一个短项目、制作一小段视频，并在剪辑视图中渲染成片或导出剪映草稿。如果你已经部署好 ArcReel，可以直接从[首次配置](#first-time-setup)开始。
+你将创建一个短项目、制作一小段视频，并在剪辑视图中渲染成片或导出剪映草稿。如果 ArcReel 已经可以打开，可以直接从[首次配置](#first-time-setup)开始。
 
 ## 预计时间与费用 {#time-and-cost}
 
@@ -20,18 +20,15 @@ sidebar_position: 1
 
 ### 1.1 系统要求 {#system-requirements}
 
-推荐运行环境：
+按安装方式准备环境：
 
-- Linux
-- macOS
-- Windows + WSL2
-- Docker Desktop
+| 安装方式 | 系统 | 需要准备 |
+|---|---|---|
+| 桌面版 | macOS（仅 Apple Silicon，`arm64`）或 Windows（x64） | 安装包自带运行时，无需 Docker |
+| Docker 自托管 | Linux、macOS，或 Windows 上的 WSL2 / Docker Desktop | Docker 与 Docker Compose，建议从 2 GB 可用内存起步 |
 
-建议准备：
+两种方式都需要：
 
-- Docker
-- Docker Compose
-- 建议从 2 GB 可用内存起步
 - 可访问所选模型供应商的网络环境
 - 足够的磁盘空间保存图片、视频、项目归档和日志
 
@@ -53,16 +50,45 @@ ArcReel 1.0.0 使用**统一供应商**管理全部 HTTP API 密钥，同时为�
 
 若希望直接使用 Claude Code、Codex、Antigravity 的官方订阅 OAuth 账号，或接入自定义本地 ACP 命令驱动 ArcReel Agent，可在「设置 → Agent」单独配置直连，无需填写 API 密钥。详细说明见[Harness、MCP 与记忆](./agent-engines.md)。
 
-## 2. 部署 ArcReel {#deploy-arcreel}
+## 2. 安装或部署 ArcReel {#deploy-arcreel}
 
-### 2.1 克隆项目 {#clone-repository}
+在自己的电脑上单机使用时，安装[桌面版](#install-desktop)。需要在服务器上长期运行、供多台设备访问，或使用 Intel Mac、Linux 时，从[克隆项目](#clone-repository)开始用 Docker 部署。
+
+### 2.1 安装桌面版 {#install-desktop}
+
+桌面版目前处于 Beta 阶段。从 [GitHub Releases](https://github.com/ArcReel/ArcReel/releases/latest) 或[官网](https://arc-reel.com)下载对应系统的安装包。
+
+**macOS（Apple Silicon）**
+
+1. 下载 `ArcReel-<版本>-arm64.dmg`。安装包不支持 Intel Mac。
+2. 打开 DMG，将 ArcReel 拖入「应用程序」。
+3. 从「应用程序」启动 ArcReel。应用已签名并经过 Apple 公证。
+
+**Windows（x64）**
+
+1. 下载 `ArcReel-<版本>-x64-setup.exe`。
+2. 安装包暂未签名，首次运行时 Windows SmartScreen 可能弹出警告。先确认文件来自上述下载地址，再选择「更多信息 → 仍要运行」。
+3. 按安装向导选择安装位置，完成后启动 ArcReel。
+
+需要核对安装包是否完整时，将文件的 SHA-256 与同一 Release 中的 `SHA256SUMS.txt` 比对。macOS 使用 `shasum -a 256 <文件>`，Windows PowerShell 使用 `Get-FileHash <文件>`。
+
+桌面版的本机模式无需登录，启动后直接进入项目大厅。项目、数据库和生成文件默认保存在：
+
+- macOS：`~/Library/Application Support/ArcReel/data`
+- Windows：`%LOCALAPPDATA%\ArcReel\data`
+
+安装完成后直接进入[首次配置](#first-time-setup)。更换数据目录、更新和连接远程实例见[桌面版说明](../ops/deployment.md#desktop-app)。已有 Docker 或源码部署时，先看[迁移到桌面版](./upgrade-1.0.md#migrate-to-desktop)。
+
+### 2.2 克隆项目 {#clone-repository}
+
+以下步骤使用 Docker 部署。
 
 ```bash
 git clone https://github.com/ArcReel/ArcReel.git
 cd ArcReel
 ```
 
-### 2.2 使用 SQLite 默认部署 {#deploy-with-sqlite}
+### 2.3 使用 SQLite 默认部署 {#deploy-with-sqlite}
 
 默认部署方案适合首次体验、个人创作和轻量级使用。
 
@@ -91,6 +117,14 @@ openssl rand -hex 32
 docker compose up -d
 ```
 
+国内网络拉取 `arcreel/arcreel:latest` 失败，或镜像加速站提示镜像不在白名单时，将 `docker-compose.yml` 中的 `image` 改为 GitHub 容器镜像仓库的同一镜像，再重新启动：
+
+```yaml
+image: ghcr.io/arcreel/arcreel:latest
+```
+
+`ghcr.io` 也无法访问时，为 Docker 配置代理，或将 `image` 行换成 `build: ../` 从源码构建。完整步骤见[镜像拉取失败时的替代方案](../ops/deployment.md#image-pull-alternatives)。
+
 检查状态：
 
 ```bash
@@ -107,7 +141,7 @@ http://localhost:1241
 
 > `AUTH_PASSWORD` 留空时，首次启动会自动生成密码并回写到 `.env`。正式使用时仍建议主动设置强密码并妥善保存。
 
-### 2.3 使用 PostgreSQL 生产部署 {#deploy-with-postgresql}
+### 2.4 使用 PostgreSQL 生产部署 {#deploy-with-postgresql}
 
 如需长期运行或正式部署，建议改用 PostgreSQL。请先按[生产部署步骤](../ops/deployment.md#postgresql-deployment)完成启动，再回到本页进行首次配置。ArcReel 实例面向相互信任的使用者。
 
@@ -119,7 +153,7 @@ http://localhost:1241
 
 ### 3.1 配置统一供应商与默认模型 {#configure-media-providers}
 
-在「设置 → 供应商与模型」添加所需厂商的密钥（同一厂商的不同方案如按量付费与套餐 / 订阅可各自独立配置并声明计费模式），确认启用需要的文本、图片、视频或配音模型，再在「设置 → 供应商与模型 → 默认模型」选择图片、视频和配音的默认模型。文字创作使用项目会话选中的 Agent。请先确认所选视频模型支持你要使用的[生成方式](./workflows.md#video-production-routes)，再创建项目。采用受支持 API 协议且有对应驱动承载的已启用文本模型会自动可供 ArcReel Agent 选用（例如使用服务账号认证的 Vertex AI 不暴露给 Agent）；全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。默认 Docker 镜像已预装 Pi CLI，仅配置统一供应商 API 密钥即可开箱即用；若需使用 Claude Code、Codex 或 Antigravity，请在「设置 → Agent → Harness」安装或配置对应 CLI。
+在「设置 → 供应商与模型」添加所需厂商的密钥（同一厂商的不同方案如按量付费与套餐 / 订阅可各自独立配置并声明计费模式），确认启用需要的文本、图片、视频或配音模型，再在「设置 → 供应商与模型 → 默认模型」选择图片、视频和配音的默认模型。文字创作使用项目会话选中的 Agent。请先确认所选视频模型支持你要使用的[生成方式](./workflows.md#video-production-routes)，再创建项目。采用受支持 API 协议且有对应驱动承载的已启用文本模型会自动可供 ArcReel Agent 选用（例如使用服务账号认证的 Vertex AI 不暴露给 Agent）；全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。桌面版与默认 Docker 镜像已预装 Pi CLI，仅配置统一供应商 API 密钥即可开箱即用；若需使用 Claude Code、Codex 或 Antigravity，请在「设置 → Agent → Harness」安装或配置对应 CLI。
 
 ### 3.2 确认智能体 CLI 就绪与可选直连设置 {#configure-assistant}
 

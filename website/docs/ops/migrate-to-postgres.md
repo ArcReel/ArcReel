@@ -8,13 +8,13 @@ sidebar_position: 2
 
 本文档适用于已使用默认 Docker + SQLite 部署 ArcReel、希望切换到 `deploy/production/` PostgreSQL 部署的场景。以下命令均在 ArcReel 仓库根目录执行。
 
-迁移前先区分三类数据：
+迁移前先区分以下数据：
 
 | 路径 | 用途 | 迁移处理 |
 |---|---|---|
 | `deploy/projects/arcreel.db` | 默认部署的 SQLite 数据库 | 由 pgloader 导入 PostgreSQL |
 | `deploy/projects/` 中的其他文件 | 项目元数据、媒体资产、日志、Vertex 凭据等 | 复制到 `deploy/production/projects/` |
-| `deploy/claude_data/`（如有） | Agent 本地会话与配置 | 复制到 `deploy/production/claude_data/` |
+| `deploy/claude_data/`、`deploy/codex_data/`、`deploy/gemini_data/`、`deploy/pi_data/`（如有） | 各 Harness 的登录态与运行态数据 | 复制到 `deploy/production/` 下的同名目录 |
 | `deploy/production/pgdata/` | PostgreSQL 集群数据 | 由 PostgreSQL 初始化，不放项目文件或 SQLite 文件 |
 
 以下命令统一使用 shell 变量 `source_projects` 指向宿主机上的源数据根目录。默认部署会将其设为 `deploy/projects/` 的绝对路径；如果通过 `ARCREEL_DATA_DIR` 和自定义挂载修改了容器内的数据目录，请在第 1 步将 `source_projects` 改为对应的宿主机绝对路径。由于容器内路径与宿主机路径可能不同，本文不会直接从 `.env` 推导该值。整个迁移过程中请保持在同一个 shell 中操作，以便复用此变量。
@@ -24,7 +24,7 @@ sidebar_position: 2
 - 已安装 Docker 和 Docker Compose
 - 已安装 `sqlite3` 命令行工具（先运行 `sqlite3 --version` 确认）
 - ArcReel 当前使用默认 SQLite 部署，数据库位于 `deploy/projects/arcreel.db`。如果该目录下仍是旧文件名 `.arcreel.db`，说明尚未用新版本启动过，请先按[数据根布局迁移](./deployment.md#data-root-layout-migration)完成升级
-- `deploy/production/pgdata/`、`deploy/production/projects/` 与 `deploy/production/claude_data/` 均不存在或为空。
+- `deploy/production/` 下的 `pgdata/`、`projects/`、`claude_data/`、`codex_data/`、`gemini_data/` 与 `pi_data/` 均不存在或为空。
 
 ## 迁移步骤 {#migration-steps}
 
@@ -105,7 +105,8 @@ POSTGRES_PASSWORD=请设置只含字母和数字的数据库密码
 运行目标目录检查。若目标目录不存在或为空，不会有任何输出；一旦发现任何文件（包括隐藏文件），则会报错并退出当前 shell：
 
 ```bash
-for target_dir in deploy/production/projects deploy/production/pgdata deploy/production/claude_data; do
+for target_name in projects pgdata claude_data codex_data gemini_data pi_data; do
+  target_dir="deploy/production/${target_name}"
   if [ -e "${target_dir}" ] && [ ! -d "${target_dir}" ]; then
     echo "错误：${target_dir} 已存在且不是目录；停止迁移" >&2
     exit 1
@@ -121,7 +122,7 @@ for target_dir in deploy/production/projects deploy/production/pgdata deploy/pro
 done
 ```
 
-将数据根目录中的内容（项目、媒体资产及其他运行数据）复制到生产目录，然后删掉一并复制过去的 SQLite 数据库文件（仅删除数据根顶层的 `arcreel.db` 及其 `-wal` / `-shm`，不会影响项目子目录中的同名前缀文件）：
+将数据根目录中的内容（项目、媒体资产及其他运行数据）和已有的 Harness 状态目录复制到生产目录，并删掉一并复制过去的 SQLite 数据库文件（仅删除数据根顶层的 `arcreel.db` 及其 `-wal` / `-shm`，不会影响项目子目录中的同名前缀文件）：
 
 ```bash
 set -euo pipefail
@@ -133,11 +134,13 @@ rm -f deploy/production/projects/arcreel.db \
   deploy/production/projects/arcreel.db-wal \
   deploy/production/projects/arcreel.db-shm
 
-if [ -d deploy/claude_data ]; then
-  mkdir -p deploy/production/claude_data
-  tar -C deploy/claude_data -cf - . | \
-    tar -C deploy/production/claude_data -xf -
-fi
+for state_dir in claude_data codex_data gemini_data pi_data; do
+  if [ -d "deploy/${state_dir}" ]; then
+    mkdir -p "deploy/production/${state_dir}"
+    tar -C "deploy/${state_dir}" -cf - . | \
+      tar -C "deploy/production/${state_dir}" -xf -
+  fi
+done
 ```
 
 严格模式会在目录创建或管道任一端失败时立即停止，禁止继续使用不完整的资产副本。

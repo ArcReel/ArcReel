@@ -6,11 +6,11 @@ sidebar_position: 1
 
 # Complete Getting Started Guide {#getting-started}
 
-This guide walks you through deploying ArcReel from scratch and creating your first AI video that you can preview, roll back, and export.
+This guide walks you through installing or deploying ArcReel from scratch and creating your first AI video that you can preview, roll back, and export.
 
 ## What You Will Build {#what-you-will-build}
 
-You’ll create a short project, make a short video, and render the final cut or export a Jianying draft from the editing view. If ArcReel is already running, you can go straight to [Initial Setup](#first-time-setup).
+You’ll create a short project, make a short video, and render the final cut or export a Jianying draft from the editing view. If you can already open ArcReel, you can go straight to [Initial Setup](#first-time-setup).
 
 ## Estimated Time and Cost {#time-and-cost}
 
@@ -20,18 +20,15 @@ For your first run, use a short chapter or script excerpt to try generating a fe
 
 ### 1.1 System Requirements {#system-requirements}
 
-Recommended environments:
+Prepare your environment for the installation method you choose:
 
-- Linux
-- macOS
-- Windows + WSL2
-- Docker Desktop
+| Method | System | Requirements |
+|---|---|---|
+| Desktop app | macOS (Apple Silicon only, `arm64`) or Windows (x64) | The installer includes its own runtime. Docker is not required |
+| Self-hosting with Docker | Linux, macOS, or WSL2 / Docker Desktop on Windows | Docker and Docker Compose. Start with at least 2 GB of available memory |
 
-Recommended prerequisites:
+Both methods require:
 
-- Docker
-- Docker Compose
-- Start with at least 2 GB of available memory
 - A network environment that can access your selected model providers
 - Enough disk space for images, videos, project archives, and logs
 
@@ -53,16 +50,45 @@ Configure built-in or custom provider keys under Settings → Providers & Models
 
 If you prefer to drive ArcReel Agent with an official Claude Code, Codex, or Antigravity subscription OAuth account or a custom local ACP command, configure a direct connection under Settings → Agent without entering an API key. See [Harnesses, MCP, and Memory](./agent-engines.md).
 
-## 2. Deploy ArcReel {#deploy-arcreel}
+## 2. Install or Deploy ArcReel {#deploy-arcreel}
 
-### 2.1 Clone the Repository {#clone-repository}
+To use ArcReel on your own computer, install the [desktop app](#install-desktop). To run it on a server, open it from several devices, or use an Intel Mac or Linux, deploy with Docker starting from [Clone the Repository](#clone-repository).
+
+### 2.1 Install the Desktop App {#install-desktop}
+
+The desktop app is in beta. Download the installer for your system from [GitHub Releases](https://github.com/ArcReel/ArcReel/releases/latest) or the [ArcReel website](https://arc-reel.com).
+
+**macOS (Apple Silicon)**
+
+1. Download `ArcReel-<version>-arm64.dmg`. The installer does not support Intel Macs.
+2. Open the DMG and drag ArcReel to **Applications**.
+3. Start ArcReel from **Applications**. The app is signed and notarized by Apple.
+
+**Windows (x64)**
+
+1. Download `ArcReel-<version>-x64-setup.exe`.
+2. The installer is currently unsigned, so Windows SmartScreen may show a warning on first run. Check that the file came from one of the download pages above, then choose **More info → Run anyway**.
+3. Choose an installation folder in the setup wizard, finish the installation, and start ArcReel.
+
+To check that the installer is intact, compare its SHA-256 with `SHA256SUMS.txt` in the same release. Use `shasum -a 256 <file>` on macOS or `Get-FileHash <file>` in Windows PowerShell.
+
+The local workspace in the desktop app does not require sign-in and opens the project lobby at startup. Projects, the database, and generated files are stored in these folders by default:
+
+- macOS: `~/Library/Application Support/ArcReel/data`
+- Windows: `%LOCALAPPDATA%\ArcReel\data`
+
+After installation, go straight to [Initial Setup](#first-time-setup). To change the data folder, update the app, or connect to a remote instance, see [Desktop App](../ops/deployment.md#desktop-app). If you already run ArcReel with Docker or from source, read [Move to the Desktop App](./upgrade-1.0.md#migrate-to-desktop) first.
+
+### 2.2 Clone the Repository {#clone-repository}
+
+The following steps deploy ArcReel with Docker.
 
 ```bash
 git clone https://github.com/ArcReel/ArcReel.git
 cd ArcReel
 ```
 
-### 2.2 Use the Default SQLite Deployment {#deploy-with-sqlite}
+### 2.3 Use the Default SQLite Deployment {#deploy-with-sqlite}
 
 The default deployment is suitable for initial evaluation, personal creation, and light use.
 
@@ -91,6 +117,14 @@ Start the service:
 docker compose up -d
 ```
 
+If your network cannot pull `arcreel/arcreel:latest`, or a registry mirror reports that the image is not in its allowlist, change `image` in `docker-compose.yml` to the same image on GitHub Container Registry and start the service again:
+
+```yaml
+image: ghcr.io/arcreel/arcreel:latest
+```
+
+If `ghcr.io` is also unreachable, configure a proxy for Docker, or replace the `image` line with `build: ../` to build from source. For the full steps, see [Alternatives When Image Pulls Fail](../ops/deployment.md#image-pull-alternatives).
+
 Check its status:
 
 ```bash
@@ -107,7 +141,7 @@ http://localhost:1241
 
 > When `AUTH_PASSWORD` is empty, ArcReel automatically generates a password on first startup and writes it back to `.env`. For regular use, you should still set and securely store a strong password yourself.
 
-### 2.3 Use the PostgreSQL Production Deployment {#deploy-with-postgresql}
+### 2.4 Use the PostgreSQL Production Deployment {#deploy-with-postgresql}
 
 For a long-running or production instance, we recommend PostgreSQL. Follow the [production deployment instructions](../ops/deployment.md#postgresql-deployment), then return here for initial setup. Share the ArcReel instance only with users you trust.
 
@@ -119,7 +153,7 @@ Then open **Settings**.
 
 ### 3.1 Configure Unified Providers and Default Models {#configure-media-providers}
 
-Add keys under Settings → Providers & Models (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose image, video and narration defaults under Settings → Providers & Models → Default models. Text authoring uses the Agent selected in the project conversation. Before creating the project, check that the video model supports your [generation method](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available Harness driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence. The default Docker image pre-bundles the Pi CLI so unified provider API-key users work out of the box; if you want to use Claude Code, Codex, or Antigravity, install or configure the matching CLI under Settings → Agent → Harness.
+Add keys under Settings → Providers & Models (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose image, video and narration defaults under Settings → Providers & Models → Default models. Text authoring uses the Agent selected in the project conversation. Before creating the project, check that the video model supports your [generation method](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available Harness driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence. The desktop app and the default Docker image pre-bundle the Pi CLI so unified provider API-key users work out of the box; if you want to use Claude Code, Codex, or Antigravity, install or configure the matching CLI under Settings → Agent → Harness.
 
 ### 3.2 Confirm Agent CLI Readiness and Optional Direct Connections {#configure-assistant}
 

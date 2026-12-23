@@ -11,6 +11,8 @@ ArcReel 1.0.0 supports a direct upgrade from **`v0.40.0`**, moving projects from
 
 **The upgrade discards unconfirmed script plans and converts structured prompts to plain text.** To keep material from a plan, generate and check the formal script in the old version or save the text separately. If you edited the script by hand, save a copy before regenerating it. [Back up the data root and database](../ops/deployment.md#backup-and-restore) first, then [review the upgrade report](#project-upgrade) after upgrading.
 
+To switch from Docker or source to the 1.0 desktop app, finish the upgrade first, then follow [Move to the Desktop App](#migrate-to-desktop).
+
 ## 1. Compatibility Baseline and Preparation {#before-upgrade}
 
 ### 1.1 Minimum Compatibility Baseline: `v0.40.0` (Project Schema `v22` & DB Baseline `e9a1c3f4d812`) {#compatibility-baseline}
@@ -135,3 +137,81 @@ During an upgrade, ArcReel compares files with the last distributed version, rem
 3. Check the active version in the skill list. Type `/` in chat to see manually invocable skills. If Claude Code still reads the old physical directory, verify your backup, move the directory outside the project, restart the service and check the link.
 
 Project backups exclude unmanaged files placed directly in `.agents/skills/`. Use a [project skill](./agent-engines.md#skill-scope) to include it in a backup.
+
+## 5. Move from Docker or Source to the Desktop App {#migrate-to-desktop}
+
+The local workspace in the desktop app uses its own data folder and SQLite database. It does not read `.env`, `DATABASE_URL`, or the Harness state directories from your existing deployment. Choose a method for your current deployment:
+
+| Current deployment | What to do |
+|---|---|
+| Default SQLite deployment, moving the entire instance | [Copy the data root](#migrate-data-root) |
+| PostgreSQL deployment, or moving only some projects | [Move projects with backups](#migrate-project-zip) |
+| Instance stays on the server | [Connect to it from the desktop app](#connect-remote-instance) without moving data |
+
+The default desktop data folders are:
+
+- macOS: `~/Library/Application Support/ArcReel/data`
+- Windows: `%LOCALAPPDATA%\ArcReel\data`
+
+### 5.1 Copy the Data Root {#migrate-data-root}
+
+The data root of the default Docker deployment is `deploy/projects/`. Source deployments use `projects/` in the repository by default, or the directory set in `ARCREEL_DATA_DIR`. If `DATABASE_URL` points to a database outside the data root, use [project backups](#migrate-project-zip) instead.
+
+1. Upgrade the existing deployment to 1.0.0 and start it once. Check your projects, upgrade reports, and legacy sessions. The legacy session backfill reads the Claude state directory of the existing deployment, and the desktop app cannot read `claude_data/` from the container.
+2. Install the desktop app. Its version must not be older than the existing deployment. ArcReel does not support opening newer data with an older version.
+3. Wait for generation tasks to finish, then stop the existing deployment. For Docker, run `docker compose stop arcreel` in the Compose directory. For a source deployment, stop the backend process.
+4. Create an archive from the parent directory of the data root. For Docker, this is `deploy/`:
+
+   ```bash
+   tar -C projects --exclude "./runtime/cli-bin" --exclude "./runtime/managed-cli" -czf arcreel-data.tar.gz .
+   ```
+
+   The two excluded directories contain CLI programs for the original system, which do not run on a different system. If you are moving to Windows, also add `--exclude "*/.claude/skills"`. The desktop app recreates the skill links in that directory at startup. [Import any custom legacy skills as project skills](#custom-skills-migration) first. If Linux reports `Permission denied`, create the archive again with `sudo`.
+5. Quit the desktop app. If you have already started it, rename its default data folder to keep a copy. The two sets of data cannot be merged.
+6. Copy the archive to the computer that has the desktop app, then extract it into a new data folder.
+
+   macOS:
+
+   ```bash
+   desktop_data="$HOME/Library/Application Support/ArcReel/data"
+   mkdir -p "$desktop_data"
+   tar -C "$desktop_data" -xzf arcreel-data.tar.gz
+   ```
+
+   Windows PowerShell:
+
+   ```powershell
+   $desktopData = "$env:LOCALAPPDATA\ArcReel\data"
+   New-Item -ItemType Directory -Force $desktopData | Out-Null
+   tar -C $desktopData -xzf arcreel-data.tar.gz
+   ```
+
+   After extraction, `arcreel.db` must be directly inside the data folder, and projects must be under `data/projects/<project-name>/`.
+7. Start the desktop app. Check the path under **Settings → Storage & Trash → Local data folder**, then open your projects and check images, videos, and version history.
+
+Provider settings, projects, usage records, session history, and user memory move with the data root. Take care of the following in the desktop app:
+
+- **Subscription sign-in**: sign in again under **Settings → Agent → My Agents**. Do not overwrite `~/.claude`, `~/.codex`, `~/.gemini`, or `~/.pi` on your computer with `claude_data/`, `codex_data/`, `gemini_data/`, or `pi_data/`. Doing so would damage the existing sign-ins and settings of your local CLIs.
+- **Existing sessions**: you can still read the conversation history. Native session state stored in `claude_data/` and the other state directories does not move with the archive, so start a new session to continue creating.
+- **CLIs and paths**: on macOS, install CLIs under **Settings → Agent → Harness**. On Windows, install them yourself first, then check the detected CLIs or enter their paths on that page. Clear or update container paths you entered earlier, including any custom `state_dir`. The desktop app includes the Pi CLI.
+- **Environment variables**: the desktop app does not read `.env`. If you set an encryption key with `ARCREEL_SECRET_ENCRYPTION_KEY`, enter the secrets for third-party MCP servers again. Otherwise, ArcReel skips those servers.
+
+The archive contains provider keys and other sensitive data. Delete it after you confirm that the move succeeded. Keep the original data directory until you finish checking. To go back, quit the desktop app and start the original deployment. Content you add in the desktop app after the move does not sync back.
+
+If your source deployment and the desktop app are on the same computer, you can skip the copy. Stop the source service, click **Change folder** under **Local data folder** in the desktop app, and select the original data root. Do not let both programs use the same data folder at the same time.
+
+### 5.2 Move Projects with Backups {#migrate-project-zip}
+
+1. In the existing deployment, open **Project Settings → Files & backup** and click **Export backup**. To keep version records for media, choose **All Data**.
+2. In the desktop app, create a project, choose **Import from backup**, and select the exported ZIP.
+3. Import any other projects one at a time, then configure providers and Agents again.
+
+Project backups exclude provider settings, task and cost records, Agent sessions, and deliverables such as final cuts. For the full scope, see [Project ZIP and full-instance backups](./faq.md#project-zip-vs-full-backup).
+
+### 5.3 Connect to a Remote Instance from the Desktop App {#connect-remote-instance}
+
+1. In the desktop app, open **Settings → General → Workspace connections**.
+2. Enter the **Remote instance URL** and click **Test connection**.
+3. Click **Connect and switch**. If authentication is enabled on the instance, sign in with your existing account.
+
+Projects and data stay on the remote instance. Click **Switch to local** to return to the local workspace. Before connecting across networks, set up [HTTPS, a VPN, or a secure tunnel](../ops/deployment.md#reverse-proxy-and-https) for the instance.
