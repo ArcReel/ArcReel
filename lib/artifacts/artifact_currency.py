@@ -331,6 +331,12 @@ class ArtifactCurrencyResolver:
 
         return read_artifact_content_digest(self._adapter, artifact_path)
 
+    def read_script_input(self, artifact_path: str) -> dict[str, Any]:
+        """Read fresh, safely admitted script content, independent of the planner's cached snapshot."""
+
+        content, _ = read_artifact_content_snapshot(self._adapter, artifact_path)
+        return decode_script_content_snapshot(content, artifact_path)
+
 
 def active_artifact_currency_resolver(
     project_dir: Path,

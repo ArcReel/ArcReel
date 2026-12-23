@@ -31,6 +31,44 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class TestGenerationTasks:
+    @pytest.mark.parametrize("edit_prompt", [False, True], ids=["sibling-writeback", "authored-edit"])
+    async def test_storyboard_waiting_for_submission_during_sibling_commit(self, tmp_path, monkeypatch, edit_prompt):
+        pm, project_path = seed_real_task_project(tmp_path, register_sheets=True)
+        payload = {"script_file": "episode_1.json", "prompt": "queued prompt"}
+
+        class _BatchGenerator(FakeGenerator):
+            async def generate_image_async(self, **kwargs):
+                # Task 2 has frozen its inputs. Finish task 1 before its final admission check.
+                if kwargs["resource_id"] == "E1S02":
+                    await generation_tasks.execute_storyboard_task("demo", "E1S01", payload)
+                    if edit_prompt:
+                        await asyncio.to_thread(
+                            mutate_script_json,
+                            project_path,
+                            lambda s: s["segments"][1].update(image_prompt="新镜头"),
+                        )
+                await kwargs["before_submit"]()
+                return await super().generate_image_async(**kwargs)
+
+        generator = _BatchGenerator(project_path)
+        use_project_manager(monkeypatch, pm)
+        use_generation_context(monkeypatch, fake_resolve_ctx(generator))
+        manifest = ProjectArtifactManifestAdapter(project_path)
+        second = generation_tasks.execute_storyboard_task("demo", "E1S02", payload)
+        if edit_prompt:
+            with pytest.raises(ValueError, match="formal artifact input changed since it was selected: scripts/"):
+                await second
+            assert [call["resource_id"] for call in generator.image_calls] == ["E1S01"]
+            assert manifest.get_entry(ArtifactKey.episode_storyboard(1, "E1S02")) is None
+        else:
+            await second
+            script = pm.load_script("demo", "episode_1.json")
+            for item in script["segments"][:2]:
+                resource_id = item["segment_id"]
+                entry = manifest.get_entry(ArtifactKey.episode_storyboard(1, resource_id))
+                assert entry is not None
+                assert item["generated_assets"]["storyboard_image"] == entry.artifact_path
+
     async def test_storyboard_skips_manifest_registration_when_version_lookup_fails(self, tmp_path, monkeypatch):
         pm, project_path = seed_real_task_project(tmp_path)
         registered: list[tuple[tuple[object, ...], dict[str, object]]] = []

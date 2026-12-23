@@ -316,11 +316,13 @@ class TestGenerationTasks:
         assert persisted is None
         assert not (project_path / ".arcreel" / "tasks" / "task-storyboard-claim-race" / "provider_media").exists()
 
+    @pytest.mark.parametrize("replacement", ["bytes", "binding"])
     async def test_video_rejects_storyboard_replaced_right_before_submit(
         self,
         monkeypatch,
         tmp_path,
         bound_db_factory,
+        replacement,
     ):
         from lib.artifacts.artifact_activation import activate_artifact_target_state
 
@@ -337,6 +339,13 @@ class TestGenerationTasks:
         provider_submissions: list[str] = []
 
         def _replace_and_reactivate() -> None:
+            if replacement == "binding":
+                # The old file and Manifest entry can both survive a script-only rebind.
+                mutate_script_json(
+                    project_path,
+                    lambda s: s["shots"][0]["generated_assets"].update(storyboard_image="storyboards/other.png"),
+                )
+                return
             (project_path / "storyboards" / "scene_E1S01.png").write_bytes(b"replacement")
             register_stale_visual_claim(
                 project_path,

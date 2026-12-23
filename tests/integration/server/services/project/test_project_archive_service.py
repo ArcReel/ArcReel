@@ -477,7 +477,8 @@ class TestProjectArchiveService:
         assert revisions.read(1).content == original
         assert imported_manifest == startup_manifest
 
-    def test_import_rejects_official_manifest_claim_when_formal_bytes_were_replaced(self, tmp_path):
+    @pytest.mark.parametrize("artifact", ["characters/Hero.png", "scripts/episode_1.json"])
+    def test_import_rejects_official_manifest_claim_when_formal_bytes_were_replaced(self, tmp_path, artifact):
         pm = ProjectManager(tmp_path / "projects")
         project_dir = _create_project(pm)
         project = pm.load_project("demo")
@@ -488,19 +489,18 @@ class TestProjectArchiveService:
         service = ProjectArchiveService(pm)
         archive_path, _ = service.export_project("demo")
         tampered_path = tmp_path / "tampered.zip"
-        with (
-            zipfile.ZipFile(archive_path) as source,
-            zipfile.ZipFile(
-                tampered_path,
-                "w",
-                compression=zipfile.ZIP_DEFLATED,
-            ) as target,
-        ):
-            for member in source.infolist():
-                content = source.read(member)
-                if member.filename == "demo/characters/Hero.png":
-                    content = b"replaced-formal-bytes"
-                target.writestr(member, content)
+
+        def _tamper(name: str, content: bytes) -> bytes:
+            if name != f"demo/{artifact}":
+                return content
+            if not artifact.endswith(".json"):
+                return b"replaced-formal-bytes"
+            # Even an output-only change must invalidate an archived script's byte digest.
+            script = json.loads(content)
+            script["segments"][0]["generated_assets"]["status"] = "pending"
+            return json.dumps(script).encode()
+
+        self._rewrite_archive(archive_path, tampered_path, rewrite=_tamper)
         shutil.rmtree(project_dir)
 
         with pytest.raises(ProjectArchiveValidationError) as exc_info:
