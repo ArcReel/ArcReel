@@ -177,7 +177,7 @@ def write_jianying_draft(
     height: int,
     hold_frames: Mapping[str, Path],
     with_narration_track: bool,
-    cover: Path | None,
+    cover: Path | None = None,
     output: Path,
     workspace: Path,
 ) -> None:
