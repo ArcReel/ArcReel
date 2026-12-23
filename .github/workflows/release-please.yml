@@ -74,11 +74,11 @@ jobs:
             --max-filesize 65536 --max-time 30 --retry 2 -o "$fetched/manifest.json" "$base/manifest.json"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --max-filesize 8388608 --max-time 30 --retry 2 -o "$fetched/catalog.json" "$base/catalog.json"
-          PYTHONPATH=".:packages/arcreel-catalog-core/src" uv run --no-project python -P - "$fetched" <<'PY'
+          PYTHONPATH="packages/arcreel-catalog-core/src" uv run --no-project python -P - "$fetched" <<'PY'
           import sys
           from pathlib import Path
           from arcreel_catalog_core import check_catalog_files, load_catalog
-          from lib.config.registry import PROVIDER_REGISTRY
+          from arcreel_catalog_core.endpoints import BUILTIN_PROVIDER_ENDPOINTS
 
           root = Path(sys.argv[1])
           manifest = (root / "manifest.json").read_bytes()
@@ -89,10 +89,10 @@ jobs:
 
           catalog = load_catalog(manifest, data)
           actual = set(catalog.builtin_providers)
-          expected = set(PROVIDER_REGISTRY)
+          expected = set(BUILTIN_PROVIDER_ENDPOINTS)
           if actual != expected:
               raise SystemExit(
-                  f"Catalog providers differ from PROVIDER_REGISTRY: "
+                  f"Catalog providers differ from BUILTIN_PROVIDER_ENDPOINTS: "
                   f"missing={sorted(expected - actual)}, unexpected={sorted(actual - expected)}"
               )
           PY
