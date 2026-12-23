@@ -1,7 +1,20 @@
 """成片字幕的换行规则：中文按「可用宽度 ÷ 字号」显式换行，英文与越南语交给 libass。"""
 
+import pytest
+
 from lib.final_cut.render_plan import output_profile_for_aspect_ratio
 from lib.final_cut.subtitles import BurnedSubtitle, ass_document, subtitle_layout, subtitle_lines, wrap_chinese
+from lib.subtitle_style.baseline import subtitle_style_baseline
+
+
+@pytest.mark.parametrize(("aspect", "preview_em"), [("9:16", 60), ("16:9", 40), ("1:1", 40), ("4:3", 40)])
+def test_jianying_character_width_matches_ass_and_preview(aspect: str, preview_em: int) -> None:
+    profile = output_profile_for_aspect_ratio(aspect)
+    baseline = subtitle_style_baseline(profile.width, profile.height)
+    # 剪映专业版 6.x 实测：画布宽 1080 时每单位字号约 6.2 像素，随画布宽度缩放。
+    jianying_em = baseline.size * 6.2 * profile.width / 1080
+    assert subtitle_layout(profile).em == preview_em
+    assert jianying_em == pytest.approx(preview_em, abs=2)
 
 
 def test_chinese_lines_hold_usable_width_divided_by_the_font_size() -> None:
