@@ -1,7 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
+import { API } from "@/api";
+import { useAssistantStore } from "@/stores/assistant-store";
+import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import type { FailureObservation } from "@/types";
 import { AgentFailureCard } from "./AgentFailureCard";
 
@@ -45,4 +48,35 @@ it.each([
   expect(screen.getByRole("heading")).toHaveTextContent(reason);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
+});
+
+afterEach(() => {
+  useAssistantStore.setState({ sessionConfig: null });
+  useHarnessStatusStore.getState().reset();
+  vi.restoreAllMocks();
+});
+
+it("启动失败时检查当前会话的 Harness，更新后移除直达链接", async () => {
+  useAssistantStore.setState({ sessionConfig: {
+    engine_kind: "claude_code", agent_id: 1, model: null, reasoning_effort: null, permission_mode: "auto",
+    connection_missing: false, account_changed: false, archived_readonly: false, capabilities: null,
+    reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: true,
+  } });
+  const engine = {
+    engine_kind: "claude_code", display_name: "Claude Code", in_use: true,
+    installed: true, version: "2.1.0", latest_version: "2.1.357", update_status: "update_available" as const,
+    resolved_path: null, real_path: null, resolved_source: "managed" as const, explicit_path: null, manual_install_hint: "",
+  };
+  const check = vi.spyOn(API, "checkAgentCliUpdates").mockResolvedValue({ engines: [engine] });
+  const view = render(<AgentFailureCard failure={failure} />);
+  expect(await screen.findByRole("link", { name: "更新 Claude Code (2.1.357)" }))
+    .toHaveAttribute("href", "/app/settings?section=agent-harness");
+  expect(check).toHaveBeenCalledExactlyOnceWith({ force: false });
+  view.rerender(<AgentFailureCard failure={failure} engineKind="pi" />);
+  expect(screen.queryByRole("link", { name: /更新/ })).not.toBeInTheDocument();
+  view.unmount();
+  useHarnessStatusStore.getState().updateEngine({ ...engine, update_status: "up_to_date" });
+  render(<AgentFailureCard failure={failure} />);
+  expect(screen.queryByRole("link", { name: /更新/ })).not.toBeInTheDocument();
+  expect(check).toHaveBeenCalledOnce();
 });

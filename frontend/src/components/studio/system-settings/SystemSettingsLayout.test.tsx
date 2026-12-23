@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
+import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { SystemSettingsLayout } from "@/components/studio/system-settings/SystemSettingsLayout";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
@@ -82,10 +83,12 @@ function renderPage(path = "/app/settings", searchPath?: string, onRender?: () =
 
 describe("SystemSettingsLayout", () => {
   beforeEach(() => {
+    useHarnessStatusStore.getState().reset();
     useConfigStatusStore.setState(useConfigStatusStore.getInitialState(), true);
     sessionStorage.clear();
     vi.restoreAllMocks();
 
+    vi.spyOn(API, "checkAgentCliUpdates").mockResolvedValue({ engines: [] });
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(makeConfigResponse());
     vi.spyOn(API, "getProviders").mockResolvedValue(makeProviders());
     vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
@@ -102,6 +105,24 @@ describe("SystemSettingsLayout", () => {
       supports_base_url: false,
     } as never);
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
+  });
+
+  it.each([true, false])("仅使用中的 Harness 在两级导航显示更新提示 (in_use=%s)", async (in_use) => {
+    const status = { engines: [{
+      engine_kind: "pi", display_name: "Pi", installed: true, version: "1.0", latest_version: "2.0",
+      in_use, update_status: "update_available" as const, checked_at: "2026-04-21T09:00:00Z",
+      resolved_path: null, real_path: null, resolved_source: "managed" as const, explicit_path: null, manual_install_hint: "",
+    }] };
+    vi.mocked(API.checkAgentCliUpdates).mockResolvedValue(status);
+    vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue(status);
+    renderPage("/app/settings", "section=agent-harness");
+    expect(await screen.findByText("有新版本")).toBeVisible();
+    expect(API.checkAgentCliUpdates).toHaveBeenCalledExactlyOnceWith({ force: false });
+    for (const name of [/^Agent/, /^Harness/]) {
+      const link = within(screen.getByRole("link", { name }));
+      const dot = link.queryByRole("img", { name: "可更新 1 项" });
+      expect(dot?.classList.contains("bg-primary") ?? false).toBe(in_use);
+    }
   });
 
   it("技能市场深链选中独立的 AI 导航项", async () => {

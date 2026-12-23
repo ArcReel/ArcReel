@@ -1,12 +1,15 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { ProviderSection } from "@/components/studio/system-settings/ProviderSection";
+import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import type { AgentSessionDefaultsResponse } from "@/types";
 import type { Agent, AgentProviderGroup } from "@/types/agent/agent-connection";
 import { CredentialsSection } from "./CredentialsSection";
+
+afterEach(() => useHarnessStatusStore.getState().reset());
 
 const defaults: AgentSessionDefaultsResponse = {
   agent_id: 11, provider_id: "custom-37", model: "model-x", engine_kind: "claude_code", wire_protocol: "anthropic",
@@ -133,6 +136,76 @@ const alternative: AgentProviderGroup = {
     engine_options: [{ engine_kind: "claude_code", wire_protocol: "anthropic" }],
   }],
 };
+
+const missing = {
+  engine_kind: "claude_code", display_name: "Claude Code", installed: false, can_install: true,
+  resolved_source: "none", resolved_path: null, real_path: null, explicit_path: null, version: null, manual_install_hint: "",
+} as const;
+const install = { id: "install-1", action: "install", phase: "download", error: null } as const;
+
+it("首次配置没有已安装的 Harness 时提示可提前准备，订阅入口可安装并连接", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [missing] });
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [] });
+  render(<CredentialsSection />);
+
+  expect(await screen.findByText(/尚未安装任何 Harness/)).toHaveTextContent(/接入时可一键安装/);
+  expect(screen.getByRole("link", { name: /前往准备/ })).toHaveAttribute("href", "/app/settings?section=agent-harness");
+  expect(screen.getByRole("img", { name: "Claude Code" })).toHaveAccessibleDescription("未安装");
+  await user.click(screen.getByRole("button", { name: "直接接入" }));
+  const card = within(screen.getByRole("article", { name: "Claude Code" }));
+  expect(card.getByRole("button", { name: "安装并连接" })).toBeEnabled();
+  expect(card.getByRole("link", { name: /未安装/ })).toHaveAttribute("href", "/app/settings?section=agent-harness");
+});
+
+it("供应商接入可安装未就绪的 Harness，仅在安装中禁用添加，完成后清除提示", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValueOnce({ engines: [missing] })
+    .mockResolvedValue({ engines: [{ ...missing, installed: true }] });
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [alternative] });
+  const start = vi.spyOn(API, "startAgentCliJob").mockResolvedValue(install);
+  vi.spyOn(API, "getAgentCliJob").mockResolvedValue({ ...install, phase: "completed" });
+  render(<CredentialsSection />);
+
+  await user.click(await screen.findByRole("button", { name: "添加供应商 Agent" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("未安装")).toBeVisible();
+  const add = dialog.getByRole("button", { name: "添加" });
+  expect(add).toBeEnabled();
+  await user.click(dialog.getByRole("button", { name: "安装 Claude Code" }));
+  expect(start).toHaveBeenCalledWith("claude_code", "install");
+  expect(await dialog.findByText("正在下载")).toBeVisible();
+  expect(add).toBeDisabled();
+  await waitFor(() => expect(dialog.queryByText("未安装")).not.toBeInTheDocument(), { timeout: 3000 });
+  expect(add).toBeEnabled();
+});
+
+it("同一 Harness 的故障卡片共用安装进度，完成后就地恢复测试按钮", async () => {
+  const user = userEvent.setup();
+  const other = { ...second, engine_kind: "claude_code" };
+  const agents = [first, other];
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValueOnce({ engines: [missing] })
+    .mockResolvedValue({ engines: [{ ...missing, installed: true }] });
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValueOnce({
+    agents: agents.map(agent => ({ ...agent, health_status: "engine_unavailable" })), provider_groups: [],
+  }).mockResolvedValue({ agents, provider_groups: [] });
+  vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue();
+  vi.spyOn(API, "startAgentCliJob").mockResolvedValue(install);
+  const poll = vi.spyOn(API, "getAgentCliJob").mockResolvedValue({ ...install, phase: "completed" });
+  render(<CredentialsSection />);
+
+  const card = within(await screen.findByRole("article", { name: first.display_name }));
+  const shared = within(screen.getByRole("article", { name: other.display_name }));
+  await user.click(card.getByRole("button", { name: "安装 Claude Code" }));
+  expect(await shared.findByText("正在下载")).toBeVisible();
+  expect(shared.getByRole("button", { name: "取消" })).toBeEnabled();
+  expect(await card.findByRole("button", { name: "发送测试消息" }, { timeout: 3000 })).toBeVisible();
+  expect(shared.getByRole("button", { name: "发送测试消息" })).toBeVisible();
+  expect(poll).toHaveBeenCalledOnce();
+});
 
 it("混合接口优先覆盖全部模型的 Pi，切换 Harness 时说明可用范围，编辑时区分模型接口", async () => {
   const user = userEvent.setup();
@@ -488,4 +561,20 @@ it("默认模型重载晚于收藏保存返回时保留新收藏", async () => {
   const reopened = within(await screen.findByRole("dialog", { name: "默认模型" }));
   await user.click(reopened.getByRole("tab", { name: "收藏" }));
   expect(reopened.getAllByRole("listitem")).toHaveLength(1);
+});
+
+it("只提示已使用的 Harness 更新并链接到维护页", async () => {
+  const status = {
+    installed: true, version: "1.0", latest_version: "2.0", update_status: "update_available" as const,
+    resolved_path: null, real_path: null, resolved_source: "managed" as const, explicit_path: null, manual_install_hint: "",
+  };
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [
+    { ...status, engine_kind: "claude_code", display_name: "Claude Code", in_use: true },
+    { ...status, engine_kind: "pi", display_name: "Pi", in_use: false },
+  ] });
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [first], provider_groups: [] });
+  render(<CredentialsSection />);
+  expect(await screen.findByText("Claude Code 有新版本可用")).toBeVisible();
+  expect(screen.getByRole("link", { name: "前往更新 →" })).toHaveAttribute("href", "/app/settings?section=agent-harness");
 });

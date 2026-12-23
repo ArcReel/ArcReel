@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Bot, CircleAlert, Ellipsis, KeyRound, Pencil, Play, Plus, Star, Terminal, Trash2, UserCheck, X } from "lucide-react";
+import { Bot, CheckCircle2, CircleAlert, Ellipsis, KeyRound, Pencil, Play, Plus, Star, Terminal, Trash2, UserCheck, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { AgentActivitySkeleton, AgentSettingsSkeleton } from "@/components/studio/shared/StudioSkeleton";
@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useHarnessStatusStore, useInUseHarnessUpdates } from "@/stores/harness-status-store";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
 import { ALL_PERMISSION_MODES, type CliEngineStatus, type AgentSessionConfigPatch, type AgentSessionDefaultsResponse } from "@/types";
 import type {
@@ -32,7 +33,8 @@ import { errMsg, voidCall } from "@/utils/async";
 import { createProviderLabel } from "@/utils/providers/provider-models";
 
 import { ACP_CUSTOM_PRESET_ID, AcpPresetPicker } from "./AcpLocalCommandEditor";
-import { AddCredentialModal } from "./AddCredentialModal";
+import { useHarnessJob } from "./useHarnessJob";
+import { AddCredentialModal, HarnessInstall } from "./AddCredentialModal";
 import { AgentChoice } from "./AgentChoice";
 
 interface Sources {
@@ -49,7 +51,9 @@ export function CredentialsSection() {
   const [data, setData] = useState<Sources | null>(null);
   const [open, setOpen] = useState(false);
   const [editor, setEditor] = useState<Source | Agent | null>(null);
-  const [statuses, setStatuses] = useState<CliEngineStatus[] | null>(null);
+  const statuses = useHarnessStatusStore(s => s.initialized ? s.engines : null);
+  const inUseUpdates = useInUseHarnessUpdates();
+  const loadStatus = useHarnessStatusStore(s => s.loadStatus);
   const [dialog, setDialog] = useState<{ edit?: Agent; preset?: AcpRegistryEntry; initial: CreateAgentRequest } | null>(null);
   const [remove, setRemove] = useState<Agent | null>(null);
   const [busy, setBusy] = useState(false);
@@ -95,12 +99,8 @@ export function CredentialsSection() {
   }, [load]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    API.listAgentCliStatuses({ signal: controller.signal }).then(({ engines }) => {
-      if (!controller.signal.aborted) setStatuses(engines);
-    }, () => { if (!controller.signal.aborted) setStatuses([]); });
-    return () => controller.abort();
-  }, []);
+    void loadStatus();
+  }, [loadStatus]);
 
   async function run(action: () => Promise<void>, permissionOnly = false) {
     if (!permissionOnly) setBusy(true);
@@ -119,9 +119,14 @@ export function CredentialsSection() {
     }
   }
 
-  async function afterChange() {
+  const refreshAgents = useCallback(async () => {
     await load();
     voidCall(useConfigStatusStore.getState().refresh());
+  }, [load]);
+
+  async function afterChange() {
+    await refreshAgents();
+    void loadStatus();
   }
 
   async function saveDirect(req: CreateAgentRequest) {
@@ -169,6 +174,7 @@ export function CredentialsSection() {
     const provider = agent.source_kind === "provider";
     return (
       <AgentCard key={agent.id} agent={agent} active={agent.id === defaults.agent_id}
+        statuses={statuses} onRepaired={refreshAgents}
         group={groups.find(g => g.provider_id === agent.provider_id)} busy={busy}
         onEdit={() => {
           if (provider) changeEditor(agent);
@@ -184,7 +190,7 @@ export function CredentialsSection() {
 
   const cancel = () => changeEditor(null);
   const sources = typeof editor === "string" && (
-    <AgentSources selected={editor} groups={groups} statuses={statuses} onSelect={changeEditor}
+    <AgentSources selected={editor} groups={groups} statuses={statuses} onSelect={changeEditor} onClose={cancel}
       onConnect={(initial, preset) => setDialog({ initial, preset })} />
   );
 
@@ -204,6 +210,14 @@ export function CredentialsSection() {
   return (
     <section className="mx-auto flex w-full max-w-5xl flex-col gap-5">
       {agents.length > 0 && <ConfigIssueNotice issues={issues} />}
+      {inUseUpdates.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-primary/[0.05] px-4 py-3 text-sm ring-1 ring-primary/20">
+          <span>{t("agent_cli_banner_updates", { names: inUseUpdates.map(engine => engine.display_name).join(", ") })}</span>
+          <Link className="font-medium text-primary hover:underline" href={settingsSectionPath("agent-harness")}>
+            {t("agent_cli_banner_go_update")} →
+          </Link>
+        </div>
+      )}
       {error && !editor && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {agents.length > 0 && (
         <SessionDefaults {...data} savingPermission={permissionSave !== null} busy={busy} save={save}
@@ -221,14 +235,14 @@ export function CredentialsSection() {
           onClick={() => changeEditor(groups.length ? "provider" : "oauth")}><Plus aria-hidden />{t("add_credential")}</Button>
       </div>
       {agents.length === 0 ? (
-        <AgentWelcome hasProviders={groups.length > 0} onSelect={changeEditor} />
+        <AgentWelcome statuses={statuses} hasProviders={groups.length > 0} onSelect={changeEditor} />
       ) : (
         <div className="grid grid-cols-1 items-start gap-4 @2xl/page:grid-cols-2">{agents.map(renderCard)}</div>
       )}
       {(dialog || editor) && (
         <AddCredentialModal open={open} mode={editing || dialog?.edit ? "edit" : "create"} onClosed={resetEditor} {...modalProps}>
           {editor && (editing || (editor === "provider" && groups.length > 0) ? (
-            <ProviderTarget groups={groups} agent={editing} busy={busy} error={error} cancel={cancel}
+            <ProviderTarget statuses={statuses} groups={groups} agent={editing} busy={busy} error={error} cancel={cancel}
               save={req => run(async () => {
                 if (editing) await API.updateAgent(editing.id, req);
                 else await API.createAgent({ ...req, source_kind: "provider" });
@@ -275,11 +289,12 @@ interface SourceProps {
   selected: Source;
   groups: AgentProviderGroup[];
   statuses: CliEngineStatus[] | null;
+  onClose: () => void;
   onSelect: (source: Source) => void;
   onConnect: (initial: CreateAgentRequest, preset?: AcpRegistryEntry) => void;
 }
 
-function AgentSources({ selected, groups, statuses, onSelect, onConnect }: SourceProps) {
+function AgentSources({ selected, groups, statuses, onSelect, onConnect, onClose }: SourceProps) {
   const { t } = useTranslation("dashboard");
   const prefix = useId();
   const options = oauthEngines.map((engine) => ({
@@ -320,13 +335,13 @@ function AgentSources({ selected, groups, statuses, onSelect, onConnect }: Sourc
               <h3 className="flex items-center gap-2 font-semibold"><Icon aria-hidden className="size-5 shrink-0" />{name}</h3>
               <span className="text-xs text-muted-foreground">{t(plan)}</span>
               {status && !status.installed && (
-                <Link className="text-xs text-primary hover:underline" href={settingsSectionPath("agent-harness")}>
+                <Link className="text-xs text-primary hover:underline" href={settingsSectionPath("agent-harness")} onClick={onClose}>
                   {t("agent_cli_not_installed")} · Agent → Harness
                 </Link>
               )}
               <Button className="mt-auto" variant="outline" size="sm"
                 onClick={() => onConnect({ engine_kind: kind, source_kind: "oauth" })}>
-                {t("agent_connect_account")}
+                {t(status?.can_install && !status.installed ? "agent_install_and_connect" : "agent_connect_account")}
               </Button>
             </article>
           ))}
@@ -376,7 +391,7 @@ function Wave({ className }: { className: string }) {
   );
 }
 
-function AgentWelcome({ hasProviders, onSelect }: { hasProviders: boolean; onSelect: SourceProps["onSelect"] }) {
+function AgentWelcome({ hasProviders, onSelect, statuses }: Pick<SourceProps, "onSelect" | "statuses"> & { hasProviders: boolean }) {
   const { t } = useTranslation("dashboard");
   const path = "surface-raised flex min-w-0 flex-col items-start gap-3 p-5 ring-1 ring-border/60";
   const cta = "h-auto min-h-8 max-w-full whitespace-normal";
@@ -391,12 +406,27 @@ function AgentWelcome({ hasProviders, onSelect }: { hasProviders: boolean; onSel
         <h3 className="text-2xl font-semibold tracking-tight">{t("agent_welcome")}</h3>
         <p className="text-sm text-muted-foreground">{t("agent_welcome_hint")}</p>
         <div className="mt-2 flex flex-wrap justify-center gap-2">
-          {harnesses.map(({ name, Icon }) => (
-            <span key={name} role="img" aria-label={name} className="inline-flex items-center gap-2 rounded-full bg-muted px-3 py-1.5 text-sm">
-              <Icon aria-hidden className="size-5" />{name}
-            </span>
-          ))}
+          {harnesses.map(({ kind, name, Icon }) => {
+            const status = statuses?.find(item => item.engine_kind === kind);
+            const label = status && t(status.installed ? "agent_cli_installed" : "agent_cli_not_installed");
+            return (
+              <span key={kind} role="img" aria-label={name} title={label}
+                className={cn("inline-flex items-center gap-2 rounded-full bg-muted px-3 py-1.5 text-sm",
+                  status && !status.installed && "text-muted-foreground")}>
+                <Icon aria-hidden className="size-5" />{name}
+                {status?.installed && <CheckCircle2 aria-hidden className="size-3.5 text-good" />}
+              </span>
+            );
+          })}
         </div>
+        {statuses && !statuses.some(status => status.installed) && (
+          <p className="text-xs text-muted-foreground">
+            {t("agent_welcome_no_harness")}{" "}
+            <Link className="text-primary hover:underline" href={settingsSectionPath("agent-harness")}>
+              {t("agent_welcome_prepare")} →
+            </Link>
+          </p>
+        )}
       </div>
       <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-4 @xl/page:grid-cols-2">
         <div className={path}>
@@ -493,7 +523,9 @@ function TestReply({ tray, dismiss }: { tray: TestTray; dismiss: () => void }) {
   );
 }
 
-function AgentCard({ agent, group, active, busy, onEdit, onPromote, onDelete }: {
+function AgentCard({ agent, group, active, busy, statuses, onRepaired, onEdit, onPromote, onDelete }: {
+  statuses: SourceProps["statuses"];
+  onRepaired: () => Promise<void>;
   agent: Agent;
   group?: AgentProviderGroup;
   active: boolean;
@@ -506,6 +538,10 @@ function AgentCard({ agent, group, active, busy, onEdit, onPromote, onDelete }: 
   const { health_status: health } = agent;
   const provider = agent.source_kind === "provider";
   const local = agent.source_kind === "local_acp";
+  const harness = !local && health === "engine_unavailable"
+    ? statuses?.find(item => item.engine_kind === agent.engine_kind) : undefined;
+  const missing = harness?.can_install && !harness.installed ? harness : undefined;
+  const job = useHarnessJob(missing, onRepaired);
   const engine = agentHarness(agent)?.name ?? "ACP";
   const subtitle = provider
     ? [group?.provider_name ?? agent.provider_display_name, engine, t("provider_model_count", { count: agent.eligible_models.length })]
@@ -523,7 +559,9 @@ function AgentCard({ agent, group, active, busy, onEdit, onPromote, onDelete }: 
   const { tray, send, dismiss, running } = useAgentTest(agent.id);
   const actions = (
     <div className="ml-auto flex flex-wrap items-center gap-1.5">
-      {!running && health !== "ready" ? (
+      {!running && missing ? (
+        <HarnessInstall name={missing.display_name} job={job} />
+      ) : !running && health !== "ready" ? (
         <Link className={buttonVariants({ variant: "destructive", size: "sm" })} href={repairPath(agent)}>
           {t(`agent_repair_${health}`)}
         </Link>
@@ -577,7 +615,7 @@ const protocolLabels: Record<AgentWireProtocol, string> = {
   gemini: "Gemini",
 };
 
-function providerHarnesses(group: AgentProviderGroup) {
+function providerHarnesses(group: AgentProviderGroup, statuses: SourceProps["statuses"]) {
   const kinds = new Set(group.models.flatMap(model => model.engine_options.map(route => route.engine_kind)));
   const options = [...kinds].map(kind => {
     const harness = harnesses.find(h => h.kind === kind);
@@ -587,6 +625,7 @@ function providerHarnesses(group: AgentProviderGroup) {
       return protocols.length ? [{ ...model, protocols }] : [];
     });
     return {
+      status: statuses?.find(item => item.engine_kind === kind),
       kind, name: harness?.name ?? kind, Icon: harness?.Icon ?? Bot, models,
       protocols: [...new Set(models.flatMap(model => model.protocols))],
       coversAll: models.length === group.models.length,
@@ -614,12 +653,16 @@ function HarnessCoverage({ options, selected, total, disabled, onChange }: {
 }) {
   const { t } = useTranslation("dashboard");
   const hintId = useId();
+  const missingTag = ({ status }: ProviderHarness) => status && !status.installed && (
+    <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">{t("agent_cli_not_installed")}</span>
+  );
   const coverage = (option: ProviderHarness) => option.coversAll
     ? t("agent_harness_all_models", { total })
     : t("agent_harness_some_models", { available: option.models.length, total });
   if (options.length === 1) {
     return (
       <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        {missingTag(selected)}
         <selected.Icon aria-hidden className="size-4 shrink-0" />
         <span>{selected.name} · {coverage(selected)} · {t("agent_harness_api", { protocols: selected.protocols.join(" · ") })}</span>
       </p>
@@ -639,7 +682,7 @@ function HarnessCoverage({ options, selected, total, disabled, onChange }: {
           )}>
             <RadioGroupItem value={option.kind} />
             <option.Icon aria-hidden className="size-5 shrink-0" />
-            <span className="text-sm font-medium">{option.name}</span>
+            <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium">{option.name}{missingTag(option)}</span>
             <span className={cn("justify-self-start rounded-md px-1.5 py-0.5 text-xs tabular-nums",
               option.coversAll ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}>
               {coverage(option)}
@@ -660,7 +703,8 @@ function HarnessCoverage({ options, selected, total, disabled, onChange }: {
   );
 }
 
-function ProviderTarget({ groups, agent, busy, save, error, cancel, children }: {
+function ProviderTarget({ groups, agent, statuses, busy, save, error, cancel, children }: {
+  statuses: SourceProps["statuses"];
   children: ReactNode;
   cancel: () => void;
   error: string;
@@ -679,9 +723,11 @@ function ProviderTarget({ groups, agent, busy, save, error, cancel, children }: 
   if (agent?.provider_id && !groups.some(item => item.provider_id === agent.provider_id)) {
     providers.unshift({ value: agent.provider_id, label: agent.provider_display_name ?? t("providers") });
   }
-  const options = group ? providerHarnesses(group) : [];
+  const options = group ? providerHarnesses(group, statuses) : [];
   const selected = options.find(option => option.kind === engine) ?? options[0];
   const kind = selected?.kind;
+  const missing = selected?.status && !selected.status.installed ? selected.status : undefined;
+  const job = useHarnessJob(missing?.can_install ? missing : undefined);
   const models = selected?.models ?? [];
   const choices = models.filter(m => !subset || subset.includes(m.model_id));
   const providerChanged = provider !== agent?.provider_id;
@@ -704,7 +750,7 @@ function ProviderTarget({ groups, agent, busy, save, error, cancel, children }: 
   const apply = () => save(fields);
   const dirty = agent ? Object.keys(fields).length > 0 : !!name || routeChanged;
   const renameOnly = agent && !routeChanged;
-  const canSave = renameOnly ? dirty && !!name.trim() : choices.length > 0;
+  const canSave = !job.active && !job.pending && (renameOnly ? dirty && !!name.trim() : choices.length > 0);
   useLeaveGuard({ scope: "agent-target", dirty, saving: busy, save: canSave ? apply : null });
   const link = !group ? textProviders : providerSettingsPath(group.credential_type === "custom"
     ? { custom: group.credential_id } : { preset: group.provider_id });
@@ -731,6 +777,16 @@ function ProviderTarget({ groups, agent, busy, save, error, cancel, children }: 
           {group && selected && (
             <HarnessCoverage options={options} selected={selected} total={group.models.length} disabled={busy}
               onChange={id => { setEngine(id); setSubset(null); }} />
+          )}
+          {missing && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-warn/8 px-3 py-2.5 text-sm ring-1 ring-warn/25">
+              <span>{t("agent_harness_required", { name: missing.display_name })}</span>
+              {missing.can_install ? <HarnessInstall name={missing.display_name} job={job} /> : (
+                <Link href={settingsSectionPath("agent-harness")} onClick={cancel} className="text-xs text-primary hover:underline">
+                  {t("agent_harness_manual")} →
+                </Link>
+              )}
+            </div>
           )}
           <label className="text-sm font-medium">{t("display_name")}
             <Input value={name} placeholder={group?.provider_name ?? agent?.display_name} onChange={e => setName(e.target.value)} />

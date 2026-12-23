@@ -532,6 +532,14 @@ export const agentApi = {
     return apiTransport.request("/agent/cli/status", { signal: options.signal });
   },
 
+  async checkAgentCliUpdates(options: { force?: boolean; signal?: AbortSignal } = {}): Promise<CliStatusListResponse> {
+    return apiTransport.request("/agent/cli/check-updates", {
+      method: "POST",
+      body: JSON.stringify({ force: options.force ?? true }),
+      signal: options.signal,
+    });
+  },
+
   async startAgentCliJob(engine: string, action: CliJob["action"]): Promise<CliJob> {
     return apiTransport.request(`/agent/cli/${encodeURIComponent(engine)}/jobs/${action}`, { method: "POST" });
   },

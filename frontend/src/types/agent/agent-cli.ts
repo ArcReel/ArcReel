@@ -1,4 +1,5 @@
 export type CliResolutionSource = "explicit" | "managed" | "path" | "none";
+export type CliUpdateStatus = "unknown" | "up_to_date" | "update_available" | "check_failed";
 
 export interface CliJob {
   id: string;
@@ -18,6 +19,10 @@ export interface CliEngineStatus {
   resolved_source: CliResolutionSource;
   explicit_path: string | null;
   version: string | null;
+  latest_version?: string | null;
+  update_status?: CliUpdateStatus;
+  checked_at?: string | null;
+  in_use?: boolean;
   manual_install_hint: string;
   node_available?: boolean | null;
 }
