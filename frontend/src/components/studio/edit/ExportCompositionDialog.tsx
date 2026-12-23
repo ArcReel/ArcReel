@@ -149,7 +149,7 @@ export function ExportCompositionDialog({
           blockedReason={blockedReason}
           issueList={listed.length > 0 && (
             <IssueList title={t("export_issues_title", { count: listed.length })} listClassName="max-h-44 overflow-y-auto"
-              issues={listed} labels={labels} onSelectClip={onSelectClip} />
+              issues={listed} labels={labels} onSelectClip={(clipId) => { if (!busy) onSelectClip(clipId); }} />
           )}
           onBusyChange={setBusy}
         />

@@ -374,6 +374,21 @@ describe("Studio 导出", () => {
     );
   });
 
+  it("准备下载时点击问题不关闭弹窗，下载照常进行", async () => {
+    vi.mocked(API.getEditTimeline).mockResolvedValue({
+      ...readout, clips: [{ id: "c1", status: "ready", unit_id: "E1S01", start: 0 }], issues: [MISSING_GLYPHS],
+    } as unknown as EditTimelineReadout);
+    vi.mocked(API.getFinalCutStatus).mockResolvedValue(finalCut({ status: "current", version: 1 }));
+    const token = createDeferred<Awaited<ReturnType<typeof API.requestRenderToken>>>();
+    vi.spyOn(API, "requestRenderToken").mockReturnValue(token.promise);
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "下载" }));
+    await userEvent.click(screen.getByRole("button", { name: /字幕字体缺少/ }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    token.resolve({ download_token: "fake", expires_in: 30 });
+    await waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+  });
+
   it("409 保留整批操作，读到最新修订后才允许重做，放弃前禁止导出", async () => {
     const session = await open();
     const edit = vi.spyOn(API, "editTimeline").mockRejectedValue(new ApiRequestError("conflict", {
