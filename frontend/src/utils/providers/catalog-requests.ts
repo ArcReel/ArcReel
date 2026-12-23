@@ -1,4 +1,4 @@
-import { getCustomProviderModels, getProviderModels } from "./provider-models";
+import { getCustomProviderModels, getProviderList } from "./provider-models";
 
 // Share concurrent reads only. After writes a forced read supersedes even a pending request.
 function sharedRead<T>(request: () => Promise<T>) {
@@ -14,5 +14,7 @@ function sharedRead<T>(request: () => Promise<T>) {
   };
 }
 
-export const readProviders = sharedRead(getProviderModels);
+export const readProviderList = sharedRead(getProviderList);
+export const readProviders = async (language: string, fresh = false) =>
+  (await readProviderList(language, fresh)).providers;
 export const readCustomProviders = sharedRead(getCustomProviderModels);

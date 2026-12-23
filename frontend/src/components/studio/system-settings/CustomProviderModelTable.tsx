@@ -318,7 +318,7 @@ function ModelFields({ row, protocol, baseUrl, onUpdate, onRemove }: ModelFields
               endpoint: next,
               is_default: false,
               capability_overrides: null,
-              path_overrides: null,
+              path_overrides: row.path_overrides_by_endpoint?.[next] ?? null,
             })
           }
         />

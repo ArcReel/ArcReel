@@ -1,6 +1,6 @@
 import type {
   BillingMode,
-  ProviderInfo,
+  ProvidersListResponse,
   CatalogEntryHit,
   CatalogSearchResponse,
   NewCatalogEntry,
@@ -112,7 +112,7 @@ export const providersApi = {
 
   async getProviders(
     options: { signal?: AbortSignal } = {}
-  ): Promise<{ providers: ProviderInfo[] }> {
+  ): Promise<ProvidersListResponse> {
     return apiTransport.request("/providers", { signal: options.signal });
   },
 

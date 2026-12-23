@@ -35,15 +35,25 @@ export interface ModelInfoResponse {
   voice_consistency: VoiceConsistencyTier;
 }
 
-interface SponsorInfo {
+/** 赞助商预设：新建自定义供应商时预填的名称、接口地址与模型发现协议；按 base_url 的主机名认出已保存的供应商。 */
+export interface SponsorPreset {
+  id: string;
+  display_name: string;
+  icon_key: string;
   url: string;
+  base_url: string;
+  discovery_format: "openai" | "google" | "anthropic";
+  tagline: string;
+  benefit: string;
   order: number;
-  tagline: string | null;
-  benefit: string | null;
+}
+
+export interface ProvidersListResponse {
+  providers: ProviderInfo[];
+  sponsors?: SponsorPreset[];
 }
 
 export interface ProviderInfo {
-  sponsor?: SponsorInfo | null;
   id: string;
   display_name: string;
   description: string;
@@ -81,7 +91,6 @@ export interface CredentialSecretField {
 }
 
 export interface ProviderConfigDetail {
-  sponsor?: SponsorInfo | null;
   id: string;
   display_name: string;
   description: string;
@@ -208,6 +217,8 @@ export interface FetchedProviderModel {
   endpoint: string | null;
   endpoint_by_media_type: Partial<Record<ProviderModelItem["media_type"], string>> | null;
   is_default: boolean;
+  path_overrides?: PathOverrides | null;
+  path_overrides_by_endpoint?: Partial<Record<string, PathOverrides>>;
 }
 
 export interface DiscoveryWarning {

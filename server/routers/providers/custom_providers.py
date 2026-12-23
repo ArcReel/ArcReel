@@ -30,6 +30,7 @@ from lib.catalog.query import binding_key, find_bound_entry
 from lib.config.registry import BillingMode, endpoint_to_wire_protocol
 from lib.config.repository import mask_secret
 from lib.config.resolver import VoiceConsistency, derive_voice_consistency
+from lib.config.sponsors import match_sponsor_preset_by_base_url
 from lib.config.tts import TTS_KEYS
 from lib.custom_provider import is_custom_endpoint, make_provider_id
 from lib.custom_provider.capabilities import (
@@ -1121,12 +1122,14 @@ async def add_custom_model(
     endpoint: str | None,
     media_type: str | None,
     entry_binding: str | None,
+    path_overrides: dict[str, str] | None = None,
     _t: Callable[..., str],
 ) -> CustomProviderModel:
     """向自定义供应商添加一个模型，不提交事务；返回新的模型行。
 
     没给调用端点时按媒体类型推断：有条目绑定或名字对应上条目的，在条目的媒体类型内选（两栖模型按
     ``media_type`` 取条目）；都没有时，``media_type`` 给了就在这个媒体类型内选，否则按名字一并推断。ComfyUI 供应商取已导入的 ComfyUI 端点。
+    接口地址对应赞助商预设时，推断出的端点再按预设改写；没给路径覆盖时取预设为该端点给出的覆盖，与模型发现一致。
     这个媒体类型还没有默认模型时，新模型成为默认。校验规则与整表保存相同。
     """
     from lib.custom_provider.discovery import match_discovered_model
@@ -1145,6 +1148,7 @@ async def add_custom_model(
         raise HTTPException(status_code=422, detail=_t("builtin_model_duplicate", model=model_id))
 
     bound = find_bound_entry(entry_binding, media_type) if entry_binding and media_type else None
+    preset = match_sponsor_preset_by_base_url(provider.base_url)
     if endpoint is None:
         if is_comfyui_protocol(provider.discovery_format):
             endpoint = await _comfyui_default_endpoint(session, bound.media_type if bound else media_type)
@@ -1159,15 +1163,25 @@ async def add_custom_model(
                 if entry is None and media_type is not None
                 else by_name
             )
+        if preset is not None:
+            endpoint = preset.discovered_endpoint(model_id, endpoint)
+    if path_overrides is None and preset is not None:
+        path_overrides = preset.path_overrides_for(endpoint)
     try:
         target = ModelInput(
-            model_id=model_id, display_name=model_id, endpoint=endpoint, is_enabled=True, entry_binding=entry_binding
+            model_id=model_id,
+            display_name=model_id,
+            endpoint=endpoint,
+            is_enabled=True,
+            entry_binding=entry_binding,
+            path_overrides=path_overrides,
         )
     except ValidationError as exc:
         raise _model_input_rejected(exc, endpoint, entry_binding, _t) from exc
 
     specs = await _resolve_model_endpoint_specs(session, [target], _t)
     _check_protocol_constraints([target], provider.discovery_format, specs, _t)
+    _check_model_path_overrides([target], specs, _t)
     if entry_binding and find_bound_entry(entry_binding, specs[target.endpoint].media_type) is None:
         raise HTTPException(status_code=422, detail=_t("provider_model_binding_not_found", binding=entry_binding))
     default_rows = [r for r in rows if r.is_default]

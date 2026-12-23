@@ -21,7 +21,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogBody,
@@ -75,7 +75,6 @@ const LABEL_CLS = "text-sm font-medium text-foreground";
 
 interface Props {
   takeInitial?: () => ReturnType<typeof API.listCredentials> | null;
-  getKeyUrl?: string;
   providerId: string;
   supportsBaseUrl: boolean;
   defaultBaseUrl?: string | null;
@@ -101,7 +100,6 @@ type DialogDoneEvent =
 
 export function CredentialList({
   takeInitial,
-  getKeyUrl,
   providerId,
   supportsBaseUrl,
   defaultBaseUrl,
@@ -276,16 +274,6 @@ export function CredentialList({
           <p className="text-xs text-muted-foreground">{t("provider_shared_credential")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {getKeyUrl && (
-            <a
-              href={getKeyUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-            >
-              {t("provider_get_key")} ↗
-            </a>
-          )}
           <Button variant={credentials.length === 0 ? "default" : "outline"} size="sm" onClick={() => setDialog({ mode: "add" })}>
             <Plus aria-hidden data-icon="inline-start" />
             {t("add_key")}

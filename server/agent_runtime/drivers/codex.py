@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.cli_lifecycle import CliPathInvalidError, resolve_cli_executable
@@ -260,9 +261,12 @@ def _codex_env(codex_home: Path | None, overrides: Mapping[str, str] | None = No
 
 
 def _normalize_openai_responses_base_url(raw: str) -> str:
+    """Codex 的 Responses 根地址：去掉末尾的 ``/responses``，只填了主机的地址补 ``/v1``，与 Pi 和 OpenAI SDK 一致。"""
     cleaned = raw.strip().rstrip("/")
     if cleaned.endswith("/responses"):
         cleaned = cleaned[: -len("/responses")].rstrip("/")
+    if not urlsplit(cleaned).path:
+        return f"{cleaned}/v1"
     return cleaned
 
 

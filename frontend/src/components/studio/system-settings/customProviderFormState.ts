@@ -29,6 +29,8 @@ export interface ModelRow {
   matched_entry: MatchedCatalogEntry | null | undefined;
   capability_overrides: CapabilityOverrides | null;
   path_overrides: PathOverrides | null;
+  /** 获取模型时给出的各端点路径覆盖（赞助商预设）；改选端点时换上对应覆盖，不随模型保存。 */
+  path_overrides_by_endpoint: Partial<Record<EndpointKey, PathOverrides>> | null;
   original_model_id: string;
   original_endpoint: EndpointKey;
 }
@@ -66,6 +68,7 @@ export function newModelRow(partial?: Partial<ModelRow>): ModelRow {
     matched_entry: undefined,
     capability_overrides: null,
     path_overrides: null,
+    path_overrides_by_endpoint: null,
     ...partial,
   };
   return { ...base, original_model_id: base.model_id, original_endpoint: base.endpoint };

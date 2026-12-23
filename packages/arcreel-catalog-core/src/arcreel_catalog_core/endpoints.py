@@ -220,12 +220,6 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
             "audio": _single("minimax-tts"),
         },
         "minimax-coding-plan": {"text": _single("openai-chat")},
-        "modelgo": {
-            "text": ProviderEndpointOptions(("openai-chat", "openai-responses", "anthropic-messages"), "openai-chat"),
-            "image": ProviderEndpointOptions(("openai-images", "ark-seedream-4", "gemini-image"), "openai-images"),
-            "video": ProviderEndpointOptions(("ark-seedance-2", "ark-seedance-2-5", "minimax-h3"), "ark-seedance-2"),
-            "audio": _single("minimax-tts"),
-        },
         "moonshot": {"text": _single("openai-chat")},
         "openai": {
             "text": _single("openai-responses"),

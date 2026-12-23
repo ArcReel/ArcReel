@@ -15,6 +15,7 @@ from lib.backends.probe_clients import (
     openai_probe_extra_headers,
 )
 from lib.catalog import query as catalog
+from lib.config.sponsors import match_sponsor_preset_by_base_url
 from lib.config.url_utils import anthropic_auth_headers, anthropic_endpoint_url, validate_anthropic_base_url
 from lib.custom_provider.endpoints import endpoint_to_media_type, infer_endpoint, infer_media_type
 from lib.custom_provider.model_facts import matched_entry_summary
@@ -36,18 +37,47 @@ async def discover_models(
 ) -> list[dict]:
     """查询供应商可用模型列表，每项标注 endpoint。
 
+    接口地址对应赞助商预设时，按预设改写调用端点并附上路径覆盖（见 :func:`_apply_sponsor_preset`）。
+
     Returns:
-        list of dict: model_id, display_name, endpoint, is_default, is_enabled
+        list of dict: model_id, display_name, endpoint, is_default, is_enabled, path_overrides,
+        path_overrides_by_endpoint 等
     """
     if discovery_format == "openai":
-        return await _discover_openai(base_url, api_key)
-    if discovery_format == "google":
-        return await _discover_google(base_url, api_key)
-    if discovery_format == "anthropic":
-        return await _discover_anthropic(base_url, api_key)
-    raise UnsupportedDiscoveryFormatError(
-        f"不支持的 discovery_format: {discovery_format!r}，支持: 'openai', 'google', 'anthropic'"
-    )
+        models = await _discover_openai(base_url, api_key)
+    elif discovery_format == "google":
+        models = await _discover_google(base_url, api_key)
+    elif discovery_format == "anthropic":
+        models = await _discover_anthropic(base_url, api_key)
+    else:
+        raise UnsupportedDiscoveryFormatError(
+            f"不支持的 discovery_format: {discovery_format!r}，支持: 'openai', 'google', 'anthropic'"
+        )
+    return _apply_sponsor_preset(models, base_url)
+
+
+def _apply_sponsor_preset(models: list[dict], base_url: str | None) -> list[dict]:
+    """接口地址对应赞助商预设时，按预设改写每项的 ``endpoint`` 与 ``endpoint_by_media_type``。
+
+    ``path_overrides`` 是所选端点的路径覆盖，``path_overrides_by_endpoint`` 是预设给出的全部端点覆盖，供界面在
+    用户改选端点时换上对应覆盖或清空。没有对应预设时两项分别为 ``None`` 与空字典。预设规则只在同一媒体类型内
+    改写端点，模型的媒体类型不变。
+    """
+    preset = match_sponsor_preset_by_base_url(base_url)
+    for item in models:
+        if preset is None:
+            item["path_overrides"] = None
+            item["path_overrides_by_endpoint"] = {}
+            continue
+        model_id = item["model_id"]
+        item["endpoint"] = preset.discovered_endpoint(model_id, item["endpoint"])
+        item["endpoint_by_media_type"] = {
+            media: preset.discovered_endpoint(model_id, endpoint)
+            for media, endpoint in item["endpoint_by_media_type"].items()
+        }
+        item["path_overrides"] = preset.path_overrides_for(item["endpoint"])
+        item["path_overrides_by_endpoint"] = preset.path_overrides_by_endpoint()
+    return models
 
 
 async def _discover_openai(base_url: str | None, api_key: str) -> list[dict]:

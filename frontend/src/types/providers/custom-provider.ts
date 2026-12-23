@@ -159,6 +159,9 @@ export interface DiscoveredModel {
   media_type?: MediaType;
   recognized?: boolean;
   endpoint_by_media_type?: Record<MediaType, EndpointKey> | null;
+  /** 接口地址对应赞助商预设时所选端点的路径覆盖；改选端点时从 ``path_overrides_by_endpoint`` 取。 */
+  path_overrides?: PathOverrides | null;
+  path_overrides_by_endpoint?: Partial<Record<EndpointKey, PathOverrides>>;
 }
 
 export interface CustomProviderCreateRequest {

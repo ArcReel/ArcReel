@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -11,6 +12,7 @@ import type {
   CustomProviderInfo,
   CustomProviderModelInfo,
   EndpointDescriptor,
+  SponsorPreset,
 } from "@/types";
 import { ProviderSection } from "./ProviderSection";
 import { CustomProviderForm } from "./CustomProviderForm";
@@ -152,6 +154,61 @@ describe("CustomProviderForm", () => {
     expect(await dialog.findByText("新增 1 · 更新 1 · 移除 0")).toBeVisible();
     fireEvent.click(dialog.getByRole("button", { name: "关闭" }));
     expect(screen.getByText("new-model")).toHaveTextContent(/^new-model$/, { normalizeWhitespace: false });
+  });
+
+  it("prefills a sponsor preset and keeps discovered path overrides for the endpoint each model saves with", async () => {
+    const user = userEvent.setup();
+    const sponsor: SponsorPreset = {
+      id: "modelgo", display_name: "ModelGo", icon_key: "modelgo", url: "https://example.org/key",
+      base_url: "https://api.modelgo.ai", discovery_format: "openai", tagline: "一个 API Key 调用多款 AI 模型",
+      benefit: "新用户首充最高赠 25 美元", order: 0,
+    };
+    const seedreamPaths = { generate: "/v1/images/generations" };
+    const seedream: EndpointDescriptor = {
+      ...IMAGE_ENDPOINT,
+      key: "ark-seedream-4",
+      display_name: "Seedream",
+      requests: [{ name: "generate", display_name_key: "cp_request_generate", default_path: "/images/generations", placeholders: ["model"], base_url_rule: "ensure_api_v3" }],
+    };
+    vi.mocked(API.listEndpointCatalog).mockResolvedValue({ endpoints: [CHAT_ENDPOINT, IMAGE_ENDPOINT, seedream] });
+    vi.spyOn(API, "discoverModels").mockResolvedValue({
+      not_applicable: false, reason: null,
+      models: [{
+        ...model(1, "doubao-seedream-5.0-flash", "ark-seedream-4"),
+        is_default: true,
+        path_overrides: seedreamPaths,
+        path_overrides_by_endpoint: { "ark-seedream-4": seedreamPaths },
+      }],
+    });
+    renderForm({ sponsor, sponsors: [sponsor] });
+    await waitFor(() => expect(useEndpointCatalogStore.getState().initialized).toBe(true));
+    expect(screen.getByLabelText("名称")).toHaveValue("ModelGo");
+    expect(screen.getByLabelText("接口地址")).toHaveValue("https://api.modelgo.ai");
+    expect(within(screen.getByRole("region", { name: "赞助商" })).getByRole("link", { name: /获取 API Key/ }))
+      .toHaveAttribute("href", sponsor.url);
+    fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-live" } });
+    fireEvent.click(screen.getByRole("button", { name: "同步模型" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "同步模型" }));
+    expect(await dialog.findByText("新增 1 · 更新 0 · 移除 0")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "关闭" }));
+
+    const savedPaths = async () => {
+      vi.mocked(API.createCustomProvider).mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+      await screen.findByRole("alert");
+      const [request] = vi.mocked(API.createCustomProvider).mock.calls[0];
+      expect(request).toMatchObject({ display_name: "ModelGo", base_url: "https://api.modelgo.ai", discovery_format: "openai" });
+      return request.models.map((m) => [m.endpoint, m.path_overrides]);
+    };
+    expect(await savedPaths()).toEqual([["ark-seedream-4", seedreamPaths]]);
+    await user.click(screen.getByRole("button", { name: /编辑 doubao-seedream-5.0-flash/ }));
+    await user.click(screen.getByRole("combobox", { name: "调用端点" }));
+    await user.click(await screen.findByRole("option", { name: /图片生成/ }));
+    expect(await savedPaths()).toEqual([["openai-images", null]]);
+    await user.click(screen.getByRole("combobox", { name: "调用端点" }));
+    await user.click(await screen.findByRole("option", { name: /Seedream/ }));
+    expect(await savedPaths()).toEqual([["ark-seedream-4", seedreamPaths]]);
   });
 
   it("blocks the save and names the missing field in the save bar when the provider name is empty", async () => {

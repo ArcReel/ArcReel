@@ -1,4 +1,4 @@
-import { ProviderGallerySkeleton } from "../shared/StudioSkeleton";
+import { ProviderDetailSkeleton, ProviderGallerySkeleton } from "../shared/StudioSkeleton";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { ArrowLeft } from "lucide-react";
@@ -14,11 +14,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProviderDetail } from "./ProviderDetail";
 import { CustomProviderDetail } from "./CustomProviderDetail";
 import { CustomProviderForm } from "./CustomProviderForm";
-import { providerGroups } from "./providerGroups";
+import { providerGroups, sponsorsToOffer } from "./providerGroups";
+import { DetailPane } from "@/components/studio/shared/DetailPane";
 
 export function ProviderSection() {
   const { t, i18n } = useTranslation(["dashboard", "common"]);
-  const { providers, customProviders, loading, error, reload, refresh } = useProviderCatalog(i18n.language);
+  const { providers, customProviders, sponsors, loading, error, reload, refresh } = useProviderCatalog(i18n.language);
   const [autoVerifyCustomId, setAutoVerifyCustomId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [, navigate] = useLocation();
@@ -32,14 +33,16 @@ export function ProviderSection() {
   const model = params.get("model") ?? undefined;
   const endpoint = params.get("endpoint") ?? undefined;
   const baseUrl = params.get("base_url") ?? undefined;
+  const sponsorId = creating && !comfy ? params.get("sponsor") : null;
+  const sponsor = sponsors.find((s) => s.id === sponsorId);
   const endpointMedia = useEndpointCatalogStore((s) => s.endpointToMediaType);
   const fetchCatalog = useEndpointCatalogStore((s) => s.fetch);
   useEffect(() => {
     if (customProviders.length) void fetchCatalog();
   }, [customProviders.length, fetchCatalog]);
   const vendors = useMemo(
-    () => providerGroups(providers, customProviders, t("provider_new_plan"), endpointMedia),
-    [providers, customProviders, t, endpointMedia],
+    () => providerGroups(providers, customProviders, t("provider_new_plan"), endpointMedia, sponsors),
+    [providers, customProviders, t, endpointMedia, sponsors],
   );
   const vendor = vendors.find((v) => v.plans.some((p) => p.id === active));
   const cap = params.get("cap");
@@ -70,14 +73,24 @@ export function ProviderSection() {
   }
   if (loading && !active) return <ProviderGallerySkeleton />;
 
-  if (!active) return <ProviderGallery vendors={vendors} cap={cap} query={query} setQuery={setQuery} />;
+  if (!active) {
+    return (
+      <ProviderGallery vendors={vendors} sponsors={sponsorsToOffer(customProviders, sponsors)}
+        cap={cap} query={query} setQuery={setQuery} />
+    );
+  }
   const choices = vendors.map((v) => ({ label: v.label, value: (v.plans.find((p) => p.configured) ?? v.plans[0]).href }));
   const showPlans = vendor && vendor.plans.length > 1;
-  const detail = creating ? (
+  // 赞助商预设随供应商目录读取；直接打开带预设的新建地址时等目录读完再预填。
+  const detail = creating && sponsorId && !sponsor && loading ? (
+    <DetailPane><ProviderDetailSkeleton /></DetailPane>
+  ) : creating ? (
     <CustomProviderForm
-      key={JSON.stringify([active, endpoint, baseUrl])}
+      key={JSON.stringify([active, endpoint, baseUrl, sponsor?.id])}
       initialBaseUrl={baseUrl}
       initialEndpoint={endpoint}
+      sponsor={sponsor}
+      sponsors={sponsors}
       comfyui={comfy}
       onSaved={(created) => {
         if (created && currentSearch.current === search) {
@@ -93,6 +106,7 @@ export function ProviderSection() {
       key={JSON.stringify([active, model])}
       providerId={Number(custom)}
       initialModelId={model}
+      sponsors={sponsors}
       autoVerify={autoVerifyCustomId === Number(custom)}
       onAutoVerifyConsumed={() => setAutoVerifyCustomId(null)}
       onDeleted={() => {

@@ -170,16 +170,6 @@ for _provider, _endpoints in (
         _specs.append(_video_spec(_provider, _endpoint))
 _specs += [_video_spec("minimax", endpoint, "declarative") for endpoint in _MINIMAX_VIDEO_ENDPOINTS]
 _specs += [
-    _text_spec("modelgo", "openai-chat", "openai"),
-    _text_spec("modelgo", "openai-responses", "openai-responses"),
-    _text_spec("modelgo", "anthropic-messages", "anthropic"),
-    _image_spec("modelgo", "openai-images", "openai"),
-    _image_spec("modelgo", "ark-seedream-4"),
-    _image_spec("modelgo", "gemini-image", "gemini"),
-    _video_spec("modelgo", "ark-seedance-2"),
-    _video_spec("modelgo", "ark-seedance-2-5"),
-    _video_spec("modelgo", "minimax-h3", "declarative"),
-    _audio_spec("modelgo", "minimax-tts", "minimax"),
     _text_spec("ark", "ark-chat", "openai"),
     _text_spec("ark-agent-plan", "ark-chat", "openai"),
     _text_spec("ark-coding-plan", "ark-chat", "openai"),

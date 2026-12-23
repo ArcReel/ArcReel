@@ -8,9 +8,10 @@ import { useSegmentThumb } from "@/components/ui/segmented-control";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSectionConfigIssues } from "@/stores/config-status-store";
+import type { SponsorPreset } from "@/types";
 import { ConfigIssueNotice } from "./ConfigIssueNotice";
 import { capabilities } from "./providerModelDisplay";
-import type { Vendor } from "./providerGroups";
+import type { Plan, Vendor } from "./providerGroups";
 
 function Capabilities({ media }: { media: string[] }) {
   const { t } = useTranslation("dashboard");
@@ -28,11 +29,26 @@ const filters = [["", "all", ""], ...capabilities];
 
 interface Card {
   vendor: Vendor;
-  plan: Vendor["plans"][number];
+  plan: Plan;
 }
 
-export function ProviderGallery({ vendors, cap, query, setQuery }: {
+// 赞助商预设没有模型清单，能力筛选不隐藏它；接入后按实际模型参与筛选。
+function sponsorCard(sponsor: SponsorPreset): Card {
+  const plan: Plan = {
+    id: `sponsor-${sponsor.id}`,
+    label: sponsor.display_name,
+    href: settingsSectionPath("providers", { custom: "new", sponsor: sponsor.id }),
+    configured: false,
+    media: [],
+    models: 0,
+    sponsor,
+  };
+  return { vendor: { id: plan.id, label: sponsor.display_name, icon: sponsor.icon_key, plans: [plan] }, plan };
+}
+
+export function ProviderGallery({ vendors, sponsors: offered = [], cap, query, setQuery }: {
   vendors: Vendor[];
+  sponsors?: SponsorPreset[];
   cap: string | null;
   query: string;
   setQuery: (value: string) => void;
@@ -45,18 +61,16 @@ export function ProviderGallery({ vendors, cap, query, setQuery }: {
   const enabled: Card[] = [];
   const sponsors: Card[] = [];
   const available: Card[] = [];
+  const named = (...names: (string | undefined)[]) => names.some((name) => name?.toLowerCase().includes(needle));
   for (const vendor of vendors) {
     const matches = vendor.plans.filter((plan) =>
-      (!filter || plan.media.includes(filter)) &&
-      [vendor.label, plan.label, plan.id, plan.displayName].some((name) => name?.toLowerCase().includes(needle)));
-    for (const plan of matches) {
-      if (plan.sponsor) (plan.configured ? enabled : sponsors).push({ vendor, plan });
-    }
-    if (matches.some((plan) => plan.configured && plan.sponsor)) continue;
-    const plan = matches.find((p) => p.configured) ?? matches.find((p) => !p.sponsor);
+      (!filter || plan.media.includes(filter)) && named(vendor.label, plan.label, plan.id, plan.displayName, plan.sponsor?.display_name));
+    const plan = matches.find((p) => p.configured) ?? matches[0];
     if (plan) (plan.configured ? enabled : available).push({ vendor, plan });
   }
-  sponsors.sort((a, b) => a.plan.sponsor!.order - b.plan.sponsor!.order);
+  for (const sponsor of offered) {
+    if (named(sponsor.display_name, sponsor.id)) sponsors.push(sponsorCard(sponsor));
+  }
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col items-center gap-6 overflow-y-auto p-4 *:w-full *:max-w-[82rem] sm:p-6 xl:p-8">
@@ -107,10 +121,10 @@ export function ProviderGallery({ vendors, cap, query, setQuery }: {
 function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
   const { t } = useTranslation("dashboard");
   const { configured, sponsor } = plan;
-  const label = sponsor ? plan.displayName ?? plan.label : vendor.label;
-  const icon = sponsor ? plan.id : vendor.icon;
+  const label = sponsor ? plan.label : vendor.label;
+  const icon = sponsor ? sponsor.icon_key : vendor.icon;
   const detail = sponsor
-    ? sponsor.benefit || plan.description || sponsor.tagline
+    ? sponsor.benefit || sponsor.tagline
     : vendor.plans.length > 1
       ? configured ? plan.label : t("provider_plan_count", { count: vendor.plans.length })
       : configured && t("provider_model_count", { count: plan.models });

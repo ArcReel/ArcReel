@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from lib.config import sponsors
 from lib.db import get_async_session
 from server.routers.providers import custom_providers, providers
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
@@ -39,29 +40,24 @@ def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custo
         assert resp.status_code == 200
         by_id = {p["id"]: p for p in resp.json()["providers"]}
 
-        assert len({p["vendor_id"] for p in by_id.values()}) == 15
-        assert len(by_id) == 22
-        modelgo = by_id["modelgo"]
-        assert modelgo["vendor_id"] == modelgo["vendor_icon"] == "modelgo"
-        assert set(modelgo["media_types"]) == {"text", "image", "video", "audio"}
-        assert "首充最高赠 $25" in modelgo["description"]
-        for locale, bonus in (("en", "Up to $25"), ("vi", "Tặng tới $25"), ("ru", "Бонус до $25")):
+        assert len({p["vendor_id"] for p in by_id.values()}) == 14
+        assert len(by_id) == 21
+        assert resp.json()["sponsors"] == [
+            {
+                "id": "modelgo",
+                "display_name": "ModelGo",
+                "icon_key": "modelgo",
+                "url": "https://modelgo.ai/?utm_source=arcreel&utm_medium=sponsorship&utm_content=app&campaign_id=arcreel&ad_group_id=app",
+                "base_url": "https://api.modelgo.ai",
+                "discovery_format": "openai",
+                "tagline": "一个 API Key 调用多款 AI 模型",
+                "benefit": "新用户首充最高赠 25 美元",
+                "order": 0,
+            }
+        ]
+        for locale, benefit in (("en", "Up to $25"), ("vi", "Tặng tối đa 25 USD"), ("ru", "До 25 долларов")):
             listing = client.get("/api/v1/providers", headers={"accept-language": locale}).json()
-            assert bonus in next(p["description"] for p in listing["providers"] if p["id"] == "modelgo")
-        sponsor = modelgo["sponsor"]
-        assert sponsor == {
-            "url": "https://modelgo.ai/?utm_source=arcreel&utm_medium=sponsorship&utm_content=app&campaign_id=arcreel&ad_group_id=app",
-            "order": 0,
-            "tagline": "一个 API Key 调用多款 AI 模型",
-            "benefit": "新用户首充最高赠 25 美元",
-        }
-        assert by_id["openai"]["sponsor"] is None
-        detail = client.get("/api/v1/providers/modelgo/config", headers={"accept-language": "zh"}).json()
-        assert detail["sponsor"] == sponsor
-        assert detail["default_base_url"] == "https://api.modelgo.ai/v1"
-        assert detail["secret_field_groups"] == [["api_key"]]
-        english = client.get("/api/v1/providers/modelgo/config", headers={"accept-language": "en"}).json()
-        assert english["sponsor"]["tagline"] == "One API key for multiple AI models"
+            assert listing["sponsors"][0]["benefit"].startswith(benefit)
         openai_models = by_id["openai"]["models"]
         for model_id in ("o3-pro", "gpt-5.3-codex", "gpt-5.4-pro", "gpt-5.5-pro"):
             assert openai_models[model_id]["agent_protocols"] == ["openai_responses"]
@@ -283,7 +279,9 @@ def test_provider_projection_follows_locale_credentials_and_catalog(custom_provi
         assert cold > 0
         assert read() == first
         assert caps.call_count == cold
-        assert read("en")["modelgo"]["sponsor"] != first["modelgo"]["sponsor"]
+        assert read("en")["dashscope"]["vendor_name"] != first["dashscope"]["vendor_name"]
+        monkeypatch.setattr(sponsors, "SPONSOR_PRESETS", {})
+        assert client.get("/api/v1/providers").json()["sponsors"] == []
         assert client.post("/api/v1/providers/openai/credentials", json={"name": "key", "api_key": "test"}).is_success
         assert read()["openai"]["credential_count"] == 1
         try:
