@@ -685,3 +685,56 @@ async def test_asset_batch_excludes_edit_occupancy_and_rechecks_before_submit(
     assert members["character/Eve"]["task_id"] == existing_id
     assert members["prop/Lamp"]["receipt"] == "submitted"
     assert (await board_queue.list_tasks(project_name=PROJECT))["total"] == 4
+
+
+async def test_blocked_owner_edit_occupancy_also_blocks_same_batch_derivative_regeneration(
+    board_client, board_projects, board_queue
+):
+    board_projects.update_project(
+        PROJECT,
+        lambda p: p.update(
+            characters={
+                "Alice": {
+                    "description": "hero",
+                    "character_sheet": "characters/Alice.png",
+                    "derivatives": {
+                        "Rain": {"description": "raincoat"},
+                        "Night": {"description": "cloak"},
+                    },
+                }
+            }
+        ),
+    )
+    root = board_projects.get_project_path(PROJECT)
+    base_sheet = root / "characters/Alice.png"
+    base_sheet.parent.mkdir(exist_ok=True)
+    base_sheet.write_bytes(image_bytes(50))
+    assert register_current_resource_artifact(root, resource_type="characters", resource_id="Alice")
+    await board_queue.enqueue_task(
+        project_name=PROJECT,
+        task_type="image_edit",
+        media_type="image",
+        resource_type="character_derivative",
+        resource_id="Alice/Rain",
+        provider_id="test",
+    )
+
+    # 同批明确要求重生成本体与衍生 Night 时，本体因 Rain 编辑被阻断，Night 也不得绕过本体改用旧底图。
+    joint = {
+        "scope": "batch",
+        "action": "asset",
+        "unit_ids": ["character/Alice", "character/Alice/Night"],
+        "force": True,
+    }
+    joint_quote = (await board_client.post(f"{BASE}/estimate", json=joint)).json()
+    assert joint_quote["targets"] == []
+    assert {row["unit_id"]: row["reason"] for row in joint_quote["skipped"]} == {
+        "character/Alice": "asset_resource_busy",
+        "character/Alice/Night": "asset_resource_busy",
+    }
+
+    # 仅点名衍生 Night 时，不涉及重生成本体，可直接使用已有底图且与 Rain 编辑互不冲突。
+    solo = {"scope": "batch", "action": "asset", "unit_ids": ["character/Alice/Night"]}
+    solo_quote = (await board_client.post(f"{BASE}/estimate", json=solo)).json()
+    assert [row["unit_id"] for row in solo_quote["targets"]] == ["character/Alice/Night"]
+    assert solo_quote["skipped"] == []

@@ -334,6 +334,7 @@ def plan_asset_sheet_batch(
 
     accepted: list[GenerationTargetState] = []
     accepted_ids: set[str] = set()
+    blocked_owner_ids: set[str] = set()
     dependencies: dict[str, str] = {}
     # 不依赖点名顺序，保证衍生始终能看到同批的本体任务。
     for state in sorted(selection.targets, key=lambda state: by_id[state.unit_id].is_derivative):
@@ -341,7 +342,9 @@ def plan_asset_sheet_batch(
             builder.skip(state)
             continue
         unit = by_id[state.unit_id]
-        if unit.unit_id in editing:
+        if unit.unit_id in editing or (unit.owner_unit_id is not None and unit.owner_unit_id in blocked_owner_ids):
+            if not unit.is_derivative:
+                blocked_owner_ids.add(unit.unit_id)
             builder.block(
                 unit.unit_id,
                 problem=_problem(
