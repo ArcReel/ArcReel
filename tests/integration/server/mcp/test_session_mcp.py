@@ -67,6 +67,7 @@ from server.mcp.session_mcp_stdio_bridge import (
 from server.services.runtime import Services
 from tests.factories import register_project_sources
 from tests.fakes import FakeConfigResolver, bind_session_factory
+from tests.integration.server.agent_runtime.test_acp_protocol import _antigravity_mcp
 from tests.integration.server.agent_runtime.test_multi_engine_runtime import _wait_idle
 from tests.integration.server.agent_runtime.test_session_delivery_consistency import wait_message
 
@@ -799,6 +800,60 @@ async def test_engine_permission_matrix(authorized_host, engine):
                     assert (await call).structured_content["problem"]["code"] == "recorded"
                     assert len(effects) == 1
         await manager.close_session(sid)
+
+
+@pytest.mark.parametrize(
+    ("mode", "calls", "expected_prompts"),
+    [
+        ("auto-accept-edits", [("get_project_context", {}), ("edit_timeline", _EDIT)], []),
+        (
+            "auto-accept-edits",
+            [("submit_generation", _GENERATE)],
+            [("mcp__arcreel__submit_generation", "generate", _GENERATE)],
+        ),
+        (
+            "approval-required",
+            [("edit_timeline", _EDIT), ("rename_timeline", {"timeline": "tl-1", "name": "new"})],
+            [("mcp__arcreel__edit_timeline", "edit", _EDIT)],
+        ),
+    ],
+    ids=["read-and-edit", "generate-once", "session-edit-grant"],
+)
+async def test_antigravity_mcp_prompts_once_per_required_approval(
+    tmp_path, authorized_host, mode, calls, expected_prompts
+):
+    service, driver, host, _ = authorized_host
+    manager = service.session_manager
+    sid = await manager.send_new_session("work", "first", permission_mode=mode)
+    await _wait_idle(service, sid)
+    spec = driver.opened_specs[-1]
+    prompts = []
+
+    async def approve(stream):
+        while True:
+            prompt = (await wait_message(stream, "approval"))["approval"]
+            prompts.append((prompt["tool_name"], prompt["category"], prompt["tool_input"]))
+            decision = "allow_session" if prompt["category"] == "edit" else "allow_once"
+            await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
+
+    async with (
+        asyncio.timeout(10),
+        host.run(),
+        _tools(host, spec) as session,
+        _antigravity_mcp(tmp_path, mode, spec.on_approval) as request,
+        manager.stream_messages(sid) as stream,
+        asyncio.TaskGroup() as tasks,
+    ):
+        responder = tasks.create_task(approve(stream))
+        for index, (name, args) in enumerate(calls):
+            call_id = f"tc-{index}"
+            outcome, _ = await request(call_id, {"ServerName": "arcreel", "ToolName": name, "Arguments": args})
+            assert outcome == {"outcome": "selected", "optionId": "opt-allow_once"}
+            result = await session.call_tool(name, args, meta={"callId": call_id})
+            assert result.structured_content["problem"]["code"] == "recorded"
+        responder.cancel()
+
+    assert prompts == expected_prompts
 
 
 async def test_session_grants_follow_request_risk_and_expire_on_tightening(authorized_host):

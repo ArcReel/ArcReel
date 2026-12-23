@@ -5,6 +5,7 @@ import json
 import sys
 import textwrap
 import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,6 +16,7 @@ from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID, ANTIGRAVITY_PRESET_ID
 from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError
 from lib.db.models.agent import Agent
 from lib.mcp_registry.models import ResolvedMcpServer
+from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import (
     ApprovalRequest,
@@ -180,10 +182,18 @@ def _write_acp_stub(path: Path) -> Path:
                 prompt_text = " ".join(
                     b.get("text", "") for b in (params.get("prompt") or []) if isinstance(b, dict)
                 )
-                if "TRIGGER_APPROVAL" in prompt_text:
+                if "TRIGGER_APPROVAL" in prompt_text or "TRIGGER_MCP " in prompt_text:
                     tool_call = {"toolCallId": "tc-1", "title": "run_command", "kind": "execute", "rawInput": {"cmd": "ls"}}
                     option_kinds = ["allow_once", "allow_always", "reject_once"]
                     cases = json.loads(os.environ.get("ACP_STUB_PERMISSION_CASES", "null")) or [[tool_call, option_kinds]]
+                    if "TRIGGER_MCP " in prompt_text:
+                        call = json.loads(prompt_text.split("TRIGGER_MCP ", 1)[1])
+                        send({
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", **call}},
+                        })
+                        cases = [[call, option_kinds]]
                     replies = []
                     for call, kinds in cases:
                         send({
@@ -398,6 +408,91 @@ async def _collect_until_idle(handle: Any) -> list[dict[str, Any]]:
             ):
                 break
     return frames
+
+
+@asynccontextmanager
+async def _antigravity_mcp(tmp_path, mode, on_approval):
+    state = tmp_path / "state.json"
+    spec = _make_spec(
+        tmp_path,
+        _write_acp_stub(tmp_path / "acp_stub.py"),
+        state_file=state,
+        permission_mode=mode,
+        on_approval=on_approval,
+    )
+    assert spec.connection is not None
+    spec.connection.preset_id = ANTIGRAVITY_PRESET_ID
+    spec.env_overrides["ACP_STUB_MODES"] = json.dumps(["manual", "acceptEdits"])
+    handle = await AcpEngineDriver().open_session(spec)
+
+    async def request(call_id, raw_input):
+        call = {"toolCallId": call_id, "title": "call_mcp_tool", "kind": "other", "rawInput": raw_input}
+        await handle.send_message("TRIGGER_MCP " + json.dumps(call), message_uuid=call_id)
+        frames = await _collect_until_idle(handle)
+        [outcome] = json.loads(state.read_text())["permission_outcomes"]
+        [block] = [
+            frame["event"]["content_block"]
+            for frame in frames
+            if frame.get("event", {}).get("content_block", {}).get("id") == call_id
+        ]
+        return outcome, block
+
+    try:
+        await handle.start()
+        yield request
+    finally:
+        await handle.close()
+
+
+async def test_antigravity_mcp_approval_and_stream_identify_the_inner_tool(tmp_path):
+    approvals = []
+
+    async def approve(request):
+        approvals.append(request)
+        return ApprovalResolution(decision="allow_once")
+
+    arguments = {"timeline": "tl-1", "name": "Cut"}
+    async with _antigravity_mcp(tmp_path, "approval-required", approve) as request:
+        _, block = await request(
+            "tc-1", {"ServerName": "arcreel", "ToolName": "rename_timeline", "Arguments": arguments}
+        )
+
+    [approval] = approvals
+    expected = ("mcp__arcreel__rename_timeline", arguments)
+    assert {
+        "approval": (approval.tool_name, approval.tool_input),
+        "stream": (block["name"], block["input"]),
+    } == {"approval": expected, "stream": expected}
+    assert approval.title
+    assert approval.title != "call_mcp_tool"
+    assert approval.tool_use_id == "tc-1"
+    assert block["type"] == "tool_use"
+
+
+@pytest.mark.parametrize(
+    "raw_input",
+    [
+        {"ServerName": "github", "ToolName": "create_issue", "Arguments": {"title": "Issue"}},
+        {"ServerName": "arcreel", "ToolName": "get_project_context", "Arguments": "invalid"},
+    ],
+    ids=["third-party", "malformed"],
+)
+async def test_antigravity_untrusted_mcp_calls_require_approval(tmp_path, raw_input):
+    prompts = []
+
+    async def deny(request):
+        prompts.append(request)
+        return ApprovalResolution(decision="deny")
+
+    permissions = SessionPermissions(mode="auto-accept-edits", prompt=deny)
+    async with _antigravity_mcp(tmp_path, permissions.mode, permissions.engine_approval) as request:
+        outcome, block = await request("tc-1", raw_input)
+
+    [prompt] = prompts
+    assert not prompt.tool_name.startswith("mcp__arcreel__")
+    assert not block["name"].startswith("mcp__arcreel__")
+    assert prompt.category != "file_write"
+    assert outcome == {"outcome": "selected", "optionId": "opt-reject_once"}
 
 
 async def test_acp_full_lifecycle_streaming_approval_question_interrupt_and_resume(tmp_path: Path) -> None:
