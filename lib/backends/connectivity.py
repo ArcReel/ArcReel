@@ -65,6 +65,7 @@ logger = logging.getLogger(__name__)
 ConnectivityErrorCode = Literal[
     "auth_failed",
     "permission_denied",
+    "insufficient_balance",
     "rate_limited",
     "invalid_config",
     "invalid_endpoint",
@@ -288,6 +289,8 @@ def classify_probe_exception(
     status = _extract_status_code(exc)
     if status == 401:
         return "auth_failed", _t("connectivity_error_auth_failed")
+    if status == 402:
+        return "insufficient_balance", _t("connectivity_error_insufficient_balance")
     if status == 403:
         return "permission_denied", _t("connectivity_error_permission_denied", operation=op_label)
     if status == 429:

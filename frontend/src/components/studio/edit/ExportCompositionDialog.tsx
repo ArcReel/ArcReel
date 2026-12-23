@@ -15,7 +15,6 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { errMsg } from "@/utils/async";
 import { formatRelativeTime, isJustNow } from "@/utils/date-format";
 import type {
-  EditTimelineIssueRef,
   JianyingVersion,
   RenderArtifactStatus,
   RenderDownload,
@@ -23,7 +22,7 @@ import type {
   SubtitleMode,
   TaskItem,
 } from "@/types";
-import type { TimelineNarration } from "@/types/edit-timeline";
+import type { EditTimelineIssue, TimelineNarration } from "@/types/edit-timeline";
 import { useBlockedReason } from "./render/useBlockedReason";
 import { useRenderArtifact, type RenderArtifactView } from "./render/useRenderArtifact";
 
@@ -31,7 +30,8 @@ import { useProjectsStore } from "@/stores/projects-store";
 import type { EditTimelineReadout } from "@/types/edit-timeline";
 import { useEditSession } from "./edit-session";
 import { useStudioProject } from "../studio-context";
-import { composition } from "./render/edit-render-model";
+import { IssueList, issueLabels } from "./EditIssues";
+import { composition, exportIssues } from "./render/edit-render-model";
 import { ExportGaps } from "./render/ExportGaps";
 
 const DRAFT_PATH_STORAGE_KEY = "arcreel_jianying_draft_path";
@@ -64,6 +64,8 @@ interface ExportOptions {
   reference?: boolean;
 }
 
+const isBoards = (kind: RenderKind) => kind !== "final_cut" && kind !== "jianying_draft";
+
 interface ExportCompositionDialogProps extends ExportOptions {
   open: boolean;
   onClose: () => void;
@@ -71,7 +73,9 @@ interface ExportCompositionDialogProps extends ExportOptions {
   projectName: string;
   timelineId: string;
   timelineName: string;
-  issues: readonly EditTimelineIssueRef[];
+  issues: readonly EditTimelineIssue[];
+  labels: ReadonlyMap<string, string>;
+  onSelectClip: (clipId: string) => void;
   narrationAvailable: boolean;
 }
 
@@ -83,6 +87,8 @@ export function ExportCompositionDialog({
   timelineId,
   timelineName,
   issues,
+  labels,
+  onSelectClip,
   narrationAvailable,
   ...options
 }: ExportCompositionDialogProps) {
@@ -106,7 +112,8 @@ export function ExportCompositionDialog({
   const [busy, setBusy] = useState(false);
   const narration: TimelineNarration = narrationAvailable ? chosenNarration : "without_narration";
   const subtitles: SubtitleMode = burnSubtitles ? "burned_subtitles" : "no_subtitles";
-  const { reason: blockedReason } = useBlockedReason(issues, narration);
+  const listed = exportIssues(issues, { kind, narration, narrationAvailable, subtitles });
+  const { reason: blockedReason } = useBlockedReason(isBoards(kind) ? listed : issues, narration);
 
   return (
     <Dialog
@@ -140,6 +147,10 @@ export function ExportCompositionDialog({
           jianyingVersion={jianyingVersion}
           onJianyingVersionChange={setJianyingVersion}
           blockedReason={blockedReason}
+          issueList={listed.length > 0 && (
+            <IssueList title={t("export_issues_title", { count: listed.length })} listClassName="max-h-44 overflow-y-auto"
+              issues={listed} labels={labels} onSelectClip={(clipId) => { if (!busy) onSelectClip(clipId); }} />
+          )}
           onBusyChange={setBusy}
         />
       </DialogContent>
@@ -180,7 +191,8 @@ function RenderPanel({
   onDraftPathChange,
   jianyingVersion,
   onJianyingVersionChange,
-  blockedReason: videoBlock,
+  blockedReason: issueBlock,
+  issueList,
   onBusyChange,
   gaps, counts, revision, reference, onlyGaps, verificationError, verificationPending, checkSelection, refresh,
 }: ExportOptions & {
@@ -197,6 +209,7 @@ function RenderPanel({
   jianyingVersion: JianyingVersion;
   onJianyingVersionChange: (version: JianyingVersion) => void;
   blockedReason: string | null;
+  issueList: ReactNode;
   onBusyChange: (busy: boolean) => void;
 }) {
   const { t, i18n } = useTranslation("dashboard");
@@ -226,10 +239,10 @@ function RenderPanel({
   const desktop = useDesktopHost();
   const direct = isDraft && desktop?.capabilities.jianyingDirectExport;
   const [installed, setInstalled] = useState<string | null>(null);
-  const boards = kind !== "final_cut" && kind !== "jianying_draft";
+  const boards = isBoards(kind);
   const missing = artifact && "missing" in artifact ? artifact.missing : [];
-  const blockedReason = !boards ? videoBlock : reference ? t("export_reference")
-    : missing.length ? t("export_missing_images", { units: missing.join(", ") }) : null;
+  const blockedReason = boards && reference ? t("export_reference")
+    : missing.length ? t("export_missing_images", { units: missing.join(", ") }) : issueBlock;
   const hasFile = artifact !== null && artifact.version !== null;
   const draftReady = draftPath.trim().length > 0;
   const available = !verificationError && !verificationPending && !submitting && !state.loading && !state.loadError;
@@ -378,6 +391,7 @@ function RenderPanel({
             </Label>
           )}
 
+          {issueList}
           {verificationError ? <ErrorLine text={verificationError} /> : <ArtifactStatusRow
             revision={revision}
             artifact={artifact}
@@ -618,7 +632,7 @@ export default function ExportSelection({ open = true, project, episode, id, rev
 }) {
   const { t } = useTranslation("dashboard");
   const settings = useStudioProject();
-  const { exportRevision, timeline, view, error: sessionError } = useEditSession();
+  const { exportRevision, timeline, view, error: sessionError, select } = useEditSession();
   const snapshot = useProjectsStore((s) => s.projectSnapshotRevisions[project] ?? 0);
   const [verified, setVerified] = useState<{ read: EditTimelineReadout; snapshot: number }>();
   const [error, setError] = useState<string>();
@@ -676,6 +690,11 @@ export default function ExportSelection({ open = true, project, episode, id, rev
     counts={composition(read.clips, view?.media.schedule?.clips ?? [])}
     revision={read.revision} narrationAvailable={settings.narration_delivery === "use_tts"}
     reference={settings.generation_mode === "reference_video"} issues={read.issues}
+    labels={issueLabels(read, t("edit_audio"))}
+    onSelectClip={(clipId) => {
+      close();
+      select({ kind: read.audio_clips.some((sound) => sound.id === clipId) ? "audio" : "clip", id: clipId });
+    }}
     refresh={snapshot} verificationError={problem ?? null} verificationPending={!ready && !problem} checkSelection={checkSelection}
     onlyGaps={onlyGaps} gaps={<ExportGaps view={read} close={close} disabled={!ready} checkSelection={checkSelection} />} />;
 }

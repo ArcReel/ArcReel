@@ -4,9 +4,10 @@ import json
 import shutil
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
+from PIL import Image
 from pyJianYingDraft import TransitionType as JianyingTransition
 
 from lib.artifacts.artifact_manifest import (
@@ -443,3 +444,28 @@ async def test_bgm_track_maps_placement_trim_gain_volume_and_fades_and_cuts_at_t
         )
         for segment in segments
     ] == [(300_000, 200_000), (500_000, 1_000_000)]
+
+
+@pytest.mark.parametrize("jianying_version", ["5", "6"])
+async def test_downloaded_draft_carries_home_card_duration_and_opening_frame(
+    tmp_path: Path, jianying_version: Literal["5", "6"]
+) -> None:
+    """剪映首页在草稿打开前只读 ``tm_duration`` 与同目录的 ``draft_cover.jpg``。"""
+    pm, _ = setup_project(tmp_path)
+    timeline_id = await edited_timeline(pm)
+    service = TimelineJianyingDraftService(pm)
+    await service.render("demo", timeline_id, narration="with_narration")
+
+    package, name = await service.package_download(
+        "demo",
+        timeline_id,
+        directory=tmp_path,
+        narration="with_narration",
+        draft_root="/drafts",
+        jianying_version=jianying_version,
+    )
+
+    with zipfile.ZipFile(package) as archive:
+        assert json.loads(archive.read(f"{name}/draft_meta_info.json"))["tm_duration"] == 3_000_000
+        with archive.open(f"{name}/draft_cover.jpg") as file, Image.open(file) as cover:
+            assert cover.format == "JPEG"

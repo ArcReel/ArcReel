@@ -1312,6 +1312,14 @@ class _ProbeFailure(Exception):
         self.diagnosis = diagnosis
 
 
+class _ProbeTurnError(EngineError):
+    """测试消息这一轮失败；``status_code`` 是引擎报告的上游 HTTP 状态，供诊断归类。"""
+
+    def __init__(self, message: str, status_code: object):
+        super().__init__(message)
+        self.status_code = status_code
+
+
 class _ProbeDone(BaseModel):
     overall: Literal["ok", "fail"]
     reply: str
@@ -1447,7 +1455,9 @@ class _MessageProbe:
                         case {"type": "result"}:
                             finished = True
                             if frame.get("is_error") or frame.get("subtype", "success") != "success":
-                                raise EngineError(frame.get("result") or "Test message failed")
+                                raise _ProbeTurnError(
+                                    frame.get("result") or "Test message failed", frame.get("api_error_status")
+                                )
                             if not self.reply and isinstance(frame.get("result"), str):
                                 await self.delta(frame["result"])
                             return

@@ -304,6 +304,7 @@ class TestTextModelConnectionTest:
         )
         cases = [
             (401, "auth_failed"),
+            (402, "insufficient_balance"),
             (403, "permission_denied"),
             (429, "rate_limited"),
             (404, "invalid_endpoint"),

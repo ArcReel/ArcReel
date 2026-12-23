@@ -787,6 +787,20 @@ async def test_provider_health_and_deleted_agent_usage_label(
     assert "private" not in failed.text
     assert _events(failed)[-1][1]["diagnosis"] == "empty_reply"
 
+    async def out_of_balance(ctx):
+        ctx.emit(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": True,
+                "api_error_status": 402,
+                "result": "API Error: 402 insufficient balance (1008)",
+            }
+        )
+
+    driver.turn_handler = out_of_balance
+    assert _events(await client.post(test_url + "/stream"))[-1][1]["diagnosis"] == "insufficient_balance"
+
     driver.fail_next_send = RuntimeError("engine stopped: Authorization: Bearer secret-value")
     failed = await client.post(test_url + "/stream")
     assert "secret-value" not in failed.text

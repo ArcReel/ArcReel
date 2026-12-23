@@ -64,6 +64,7 @@ com.lveditor.draft/
 └── {two-digit airing position}_{episode title}_{edit timeline name}/   ← the extracted folder
     ├── draft_info.json        (Jianying 6+) or draft_content.json (5.x)
     ├── draft_meta_info.json
+    ├── draft_cover.jpg        (cover on the Jianying home page)
     └── assets/
         └── ...                 (video, audio, and hold frames)
 ```

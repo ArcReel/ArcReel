@@ -7,12 +7,12 @@ import { StudioExport } from "@/components/studio/StudioExport";
 import { StudioContext, type StudioContextValue } from "@/components/studio/studio-context";
 import { useStudioStore } from "@/components/studio/studio-store";
 import { EditSessionProvider, useEditSession } from "@/components/studio/edit/edit-session";
-import type { EditTimelinePreviewMedia, EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
+import type { EditTimelineIssue, EditTimelinePreviewMedia, EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
 import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
 import { createDeferred } from "@/test/deferred";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import type { EditTimelineIssueRef, EpisodeScript, FinalCutStatus, JianyingDraftStatus, TaskItem } from "@/types";
+import type { EpisodeScript, FinalCutStatus, JianyingDraftStatus, TaskItem } from "@/types";
 import { ExportCompositionDialog } from "./ExportCompositionDialog";
 
 function finalCut(overrides: Partial<FinalCutStatus> = {}): FinalCutStatus {
@@ -47,11 +47,31 @@ function task(status: TaskItem["status"], overrides: Partial<TaskItem> = {}): Ta
   return { task_id: "task-1", task_type: "render_final_cut", status, error_message: null, payload: { revision: 1 }, ...overrides } as TaskItem;
 }
 
-const NARRATION_MISSING: EditTimelineIssueRef = {
+const NARRATION_MISSING: EditTimelineIssue = {
   code: "narration_missing",
   severity: "blocking",
   applies_to: "with_narration",
+  clip_ids: ["c4"],
   unit_id: "E1S04",
+  params: {},
+};
+
+const NARRATION_OVERRUN: EditTimelineIssue = {
+  code: "narration_overrun",
+  severity: "warning",
+  applies_to: "with_narration",
+  clip_ids: ["c1"],
+  unit_id: "E1S01",
+  params: { cause: "timeline_end", overflow: 1.5 },
+};
+
+const MISSING_GLYPHS: EditTimelineIssue = {
+  code: "subtitle_missing_glyphs",
+  severity: "warning",
+  applies_to: "all",
+  clip_ids: ["c1"],
+  unit_id: "E1S01",
+  params: { characters: "𰻞" },
 };
 
 function seedEpisodeScript() {
@@ -69,7 +89,7 @@ function renderDialog({
   issues = [],
   narrationAvailable = false,
   onClose = vi.fn(),
-}: { issues?: EditTimelineIssueRef[]; narrationAvailable?: boolean; onClose?: () => void } = {}) {
+}: { issues?: EditTimelineIssue[]; narrationAvailable?: boolean; onClose?: () => void } = {}) {
   return render(
     <ExportCompositionDialog
       open
@@ -78,6 +98,8 @@ function renderDialog({
       timelineId="tl-1"
       timelineName="初剪" revision={1} counts={{ video: 1, image: 0, placeholder: 0 }}
       issues={issues}
+      labels={new Map([["c1", "开场"], ["c4", "转折"]])}
+      onSelectClip={vi.fn()}
       narrationAvailable={narrationAvailable}
     />,
   );
@@ -179,8 +201,40 @@ describe("ExportCompositionDialog", () => {
 
   it("素材缺失在不带旁白时也会阻断成片", async () => {
     vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
-    renderDialog({ issues: [{ code: "material_missing", severity: "blocking", applies_to: "all", unit_id: null }] });
+    renderDialog({ issues: [{ code: "material_missing", severity: "blocking", applies_to: "all", clip_ids: ["c1"], unit_id: null, params: {} }] });
     expect(await screen.findByRole("button", { name: "渲染成片" })).toBeDisabled();
+    expect(screen.getByText("开场 的素材缺失，请重新绑定或移除")).toBeInTheDocument();
+  });
+
+  it("不阻断的警告随所选格式和选项列出，不妨碍导出", async () => {
+    vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
+    renderDialog({ issues: [NARRATION_OVERRUN, MISSING_GLYPHS], narrationAvailable: true });
+
+    expect(await screen.findByRole("heading", { name: "导出前请留意（2）" })).toBeInTheDocument();
+    expect(screen.getByText("开场：旁白超出时间线末尾 1.5s")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "渲染成片" })).toBeEnabled());
+
+    await userEvent.click(screen.getByRole("radio", { name: "不带旁白" }));
+    expect(screen.queryByText(/旁白超出时间线末尾/)).not.toBeInTheDocument();
+    expect(screen.getByText(/字幕字体缺少「𰻞」/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: /烧入字幕/ }));
+    expect(screen.queryByRole("heading", { name: /导出前请留意/ })).not.toBeInTheDocument();
+  });
+
+  it("预演缺音频素材时阻断并列出是哪段音频", async () => {
+    vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
+    vi.spyOn(API, "getStoryboardExportStatus").mockResolvedValue({
+      episode: 1, timeline_id: "tl-1", status: "missing", missing: [], artifact_path: "animatic.mp4",
+      revision: null, version: null, rendered_at: null,
+    });
+    renderDialog({ issues: [{ ...MISSING_GLYPHS, code: "material_missing", severity: "blocking", params: { material_id: "mat-1" } }] });
+
+    await userEvent.click(await screen.findByRole("radio", { name: /预演/ }));
+
+    expect(await screen.findByText(/有 1 个问题阻断出片/)).toBeInTheDocument();
+    expect(screen.getByText("开场 的素材缺失，请重新绑定或移除")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "导出预演 MP4" })).toBeDisabled();
   });
 
   it("TTS 配音项目默认带旁白，缺旁白配音只阻断带旁白版本", async () => {
@@ -216,10 +270,10 @@ describe("Studio 导出", () => {
     timeline: info, schema_version: 3, revision: 1, latest_revision: 1, duration: 0, clips: [], audio_clips: [], issues: [],
   };
   const location = { project: "demo", episode: 1, stage: "edit", selection: { kind: "timeline", timeline_id: info.id } };
-  const open = async () => {
+  const open = async (studio: Partial<StudioContextValue> = {}) => {
     const { result } = renderHook(useEditSession, {
       wrapper: ({ children }) => (
-        <StudioContext.Provider value={{ location } as StudioContextValue}>
+        <StudioContext.Provider value={{ location, ...studio } as StudioContextValue}>
           <EditSessionProvider episode={1}>{children}<StudioExport /></EditSessionProvider>
         </StudioContext.Provider>
       ),
@@ -304,6 +358,35 @@ describe("Studio 导出", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     await act(async () => pending.resolve(timeline));
     expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("点击警告关闭弹窗并选中对应片段", async () => {
+    vi.mocked(API.getEditTimeline).mockResolvedValue({
+      ...readout, clips: [{ id: "c1", status: "ready", unit_id: "E1S01", start: 0 }],
+      issues: [{ ...MISSING_GLYPHS }],
+    } as unknown as EditTimelineReadout);
+    const go = vi.fn();
+    await open({ go });
+    await userEvent.click(await screen.findByRole("button", { name: /字幕字体缺少/ }));
+    expect(useStudioStore.getState().viewState.export).toBeNull();
+    expect(go).toHaveBeenCalledWith(
+      expect.objectContaining({ selection: { kind: "clip", timeline_id: "tl-1", clip_id: "c1" } }), { replace: true },
+    );
+  });
+
+  it("准备下载时点击问题不关闭弹窗，下载照常进行", async () => {
+    vi.mocked(API.getEditTimeline).mockResolvedValue({
+      ...readout, clips: [{ id: "c1", status: "ready", unit_id: "E1S01", start: 0 }], issues: [MISSING_GLYPHS],
+    } as unknown as EditTimelineReadout);
+    vi.mocked(API.getFinalCutStatus).mockResolvedValue(finalCut({ status: "current", version: 1 }));
+    const token = createDeferred<Awaited<ReturnType<typeof API.requestRenderToken>>>();
+    vi.spyOn(API, "requestRenderToken").mockReturnValue(token.promise);
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "下载" }));
+    await userEvent.click(screen.getByRole("button", { name: /字幕字体缺少/ }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    token.resolve({ download_token: "fake", expires_in: 30 });
+    await waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
   });
 
   it("409 保留整批操作，读到最新修订后才允许重做，放弃前禁止导出", async () => {

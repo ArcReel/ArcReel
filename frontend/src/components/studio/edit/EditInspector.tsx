@@ -12,7 +12,7 @@ import { EDIT_TRANSITIONS, type AudioClip, type EditClip, type TimelineOperation
 import { useStudioGlassReduced } from "@/studio-glass";
 import { roundMs } from "./edit-operations";
 import { useEditSession, type EditSession } from "./edit-session";
-import { IssueList } from "./EditIssues";
+import { IssueList, issueLabels } from "./EditIssues";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../shots/shot-draft";
 import { useEpisodeScript } from "../shots/episode-shots";
 import { GenerateButton } from "../shots/ShotInspector";
@@ -137,8 +137,6 @@ function InspectorContent() {
     const { clipId, index, source } = selection;
     return <SubtitleFields key={`${clipId}:${index}`} clipId={clipId} index={index} source={source} session={session} />;
   }
-  const labels = new Map(view.readout.clips.map((clip, index) => [clip.id, clipLabel(clip, index)]));
-  for (const track of view.readout.audio_clips) labels.set(track.id, track.name || t("edit_audio"));
   return (
     <div className="flex flex-col gap-3">
       <div className="surface-well space-y-1 rounded-xl p-3">
@@ -149,7 +147,7 @@ function InspectorContent() {
       </div>
       <IssueList
         issues={view.readout.issues}
-        labels={labels}
+        labels={issueLabels(view.readout, t("edit_audio"))}
         onSelectClip={(id) => session.select({ kind: view.readout.audio_clips.some((item) => item.id === id) ? "audio" : "clip", id })}
       />
     </div>

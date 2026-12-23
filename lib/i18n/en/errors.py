@@ -295,6 +295,7 @@ MESSAGES = {
     "connectivity_op_unknown": "Connectivity probe",
     "connectivity_error_auth_failed": "Authentication failed: the credential is invalid or expired. Check your key configuration",
     "connectivity_error_permission_denied": 'Permission denied: this credential cannot perform the read-only "{operation}" operation. Check your key permissions or IAM roles',
+    "connectivity_error_insufficient_balance": "Insufficient account balance. Top up or switch credentials, then try again",
     "connectivity_error_rate_limited": "Rate limited by upstream. Try again later or check your account quota",
     "connectivity_error_invalid_config": "Local credential configuration is incomplete or invalid. Check the credential fields",
     "connectivity_error_vertex_file_missing": "Vertex AI credentials file was not found. Re-upload the service account JSON",

@@ -122,6 +122,7 @@ export type ConnectivityOperation =
 export type ConnectivityErrorCode =
   | "auth_failed"
   | "permission_denied"
+  | "insufficient_balance"
   | "rate_limited"
   | "invalid_config"
   | "invalid_endpoint"

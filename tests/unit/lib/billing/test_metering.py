@@ -40,6 +40,21 @@ def test_count_meter_missing_from_table_is_not_charged() -> None:
     assert price_usage(_PER_SECOND, usage, multiplier=1.0) == Priced(4.0, "USD")
 
 
+def test_tokens_reported_by_a_character_billed_model_do_not_block_pricing() -> None:
+    """qwen-audio-3.1-tts-plus 按字符计费，响应里仍带 token 数。"""
+    table = _table(Meter(meter="characters", dims=(), rows=(PriceRow(when={}, price=1.4),), cjk_double=True))
+    usage = Usage(quantities={"uncached_input_tokens": 12, "audio_output_tokens": 340}, text="念" * 5000)
+
+    assert price_usage(table, usage, multiplier=1.0) == Priced(pytest.approx(1.4), "USD")
+
+
+def test_token_billed_model_with_a_missing_token_rate_stays_unpriced() -> None:
+    table = _table(_flat("uncached_input_tokens", 1.0))
+    usage = Usage(quantities={"uncached_input_tokens": 12, "audio_output_tokens": 340}, text="念")
+
+    assert price_usage(table, usage, multiplier=1.0) == Unpriced(UnpricedReason.MISSING_RATE)
+
+
 def test_zero_token_usage_missing_from_table_is_not_unpriced() -> None:
     table = _table(_flat("uncached_input_tokens", 1.0))
     usage = Usage(quantities={"uncached_input_tokens": 1_000_000, "cache_read_tokens": 0})
