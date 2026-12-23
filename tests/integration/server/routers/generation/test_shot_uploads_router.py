@@ -174,6 +174,10 @@ class TestShotStoryboardUpload:
         old = project_path / "storyboards" / "scene_E1S01.png"
         old.parent.mkdir(parents=True, exist_ok=True)
         old.write_bytes(_img_bytes("PNG"))
+        with pm.locked_script("demo", "episode_1.json", validate=False) as script:
+            script["segments"][0]["generated_assets"].update(
+                storyboard_image="storyboards/scene_E1S01.png", grid_id="previous-grid", grid_cell_index=1
+            )
 
         with client:
             resp = _upload(client, "storyboard", "new.png", _img_bytes("PNG", size=(16, 16)))
@@ -186,6 +190,8 @@ class TestShotStoryboardUpload:
         assert len(info["versions"]) == 2
         assert info["versions"][0].get("source") is None
         assert info["versions"][1]["source"] == "manual_upload"
+        assets = pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]
+        assert (assets["grid_id"], assets["grid_cell_index"]) == (None, None)
 
     def test_invalid_image_rejected(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)
