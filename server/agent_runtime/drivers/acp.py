@@ -1724,6 +1724,7 @@ class AcpEngineDriver:
         cli_path: str | None = None,
         state_dir: str | None = None,
         cli_args: Sequence[str] | None = None,
+        fast_probe: bool = True,
     ) -> EngineAuthProbe:
         data_root = (await asyncio.to_thread(DataRootLayout.current)).root
         target_cli = (cli_path or "").strip() or self._default_cli_path
@@ -1797,7 +1798,8 @@ class AcpEngineDriver:
                 )
 
             try:
-                async with asyncio.timeout(self._antigravity_fast_probe_timeout_s if is_ag else None):
+                probe_budget = self._antigravity_fast_probe_timeout_s if (is_ag and fast_probe) else None
+                async with asyncio.timeout(probe_budget):
                     assert proc.stdin is not None
                     assert proc.stdout is not None
                     init_req = {
@@ -1972,7 +1974,7 @@ class AcpEngineDriver:
                         state.status = "failed"
                         state.error = f"Antigravity login exited with code {rc}"
                         return
-                    probe = await self.probe_auth(cli_path=state.cli_path, state_dir=state_dir)
+                    probe = await self.probe_auth(cli_path=state.cli_path, state_dir=state_dir, fast_probe=False)
                     if probe.logged_in:
                         state.status = "completed"
                         state.account_ref = probe.account_ref

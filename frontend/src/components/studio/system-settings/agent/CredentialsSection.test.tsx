@@ -456,3 +456,36 @@ it("未限制模型的供应商默认收起限制选项，只有一个供应商�
   await user.click(dialog.getByText("限制可用模型"));
   expect(dialog.getByRole("button", { name: "全部模型", pressed: true })).toBeVisible();
 });
+
+it("默认模型重载晚于收藏保存返回时保留新收藏", async () => {
+  const user = userEvent.setup();
+  let resolveStar!: (value: { favorites: string[] }) => void;
+  let resolveReload!: (value: Awaited<ReturnType<typeof API.getAgentModelOptions>>) => void;
+  const baseOptions: Awaited<ReturnType<typeof API.getAgentModelOptions>> = {
+    agents: [first, second],
+    provider_groups: [alternative],
+    favorites: [],
+  };
+  vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue();
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  vi.spyOn(API, "getAgentModelOptions")
+    .mockResolvedValueOnce(baseOptions)
+    .mockImplementationOnce(() => new Promise(resolve => { resolveReload = resolve; }));
+  vi.spyOn(API, "updateAgentModelFavorites").mockImplementation(() => new Promise(resolve => { resolveStar = resolve; }));
+  vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue({ ...defaults, agent_id: 12, model: "model-y", engine_kind: "pi" });
+  render(<CredentialsSection />);
+  await user.click(await screen.findByRole("button", { name: /默认模型.*#37 Twin/ }));
+  const picker = within(await screen.findByRole("dialog", { name: "默认模型" }));
+  await user.click(picker.getByRole("button", { name: "收藏 model-x" }));
+  await user.click(picker.getByRole("tab", { name: "#8 Twin" }));
+  await user.click(picker.getByRole("button", { name: /^model-y/ }));
+  await act(async () => {
+    resolveStar({ favorites: ["agent:11:model-x"] });
+    resolveReload({ ...baseOptions, favorites: [] });
+  });
+  await user.click(await screen.findByRole("button", { name: /默认模型.*#8 Twin/ }));
+  const reopened = within(await screen.findByRole("dialog", { name: "默认模型" }));
+  await user.click(reopened.getByRole("tab", { name: "收藏" }));
+  expect(reopened.getAllByRole("listitem")).toHaveLength(1);
+});

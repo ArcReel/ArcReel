@@ -57,11 +57,13 @@ export function CredentialsSection() {
   const [error, setError] = useState("");
   const confirmLeave = useConfirmLeave();
   const request = useRef<AbortController | null>(null);
+  const favoritesVersion = useRef(0);
   const load = useCallback(async (updated?: AgentSessionDefaultsResponse) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
+    const favVersion = favoritesVersion.current;
     await Promise.all([
       API.getAgentModelOptions({ signal }), updated ?? API.getAgentSessionDefaults({ signal }),
     ]).then(([options, defaults]) => {
@@ -70,7 +72,14 @@ export function CredentialsSection() {
         const groups = options.provider_groups.map((group) => ({
           ...group, provider_name: label(group.provider_id, group.provider_name),
         }));
-        setData({ options: { ...options, provider_groups: groups }, defaults });
+        setData(old => ({
+          options: {
+            ...options,
+            provider_groups: groups,
+            favorites: old && favoritesVersion.current !== favVersion ? old.options.favorites : options.favorites,
+          },
+          defaults,
+        }));
         setError("");
       }
     }, (err: unknown) => {
@@ -198,7 +207,10 @@ export function CredentialsSection() {
       {error && !editor && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {agents.length > 0 && (
         <SessionDefaults {...data} savingPermission={permissionSave !== null} busy={busy} save={save}
-          onFavoritesChange={favorites => setData(old => old && { ...old, options: { ...old.options, favorites } })} />
+          onFavoritesChange={favorites => {
+            favoritesVersion.current += 1;
+            setData(old => old && { ...old, options: { ...old.options, favorites } });
+          }} />
       )}
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-xl font-semibold tracking-tight">

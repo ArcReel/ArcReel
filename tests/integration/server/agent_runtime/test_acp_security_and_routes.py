@@ -222,6 +222,44 @@ else:
     assert all(p.returncode is not None for p in children)
 
 
+async def test_antigravity_post_login_verification_exceeds_fast_probe_budget(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
+    agy = _make_exec(
+        tmp_path / "agy",
+        f"""#!{sys.executable}
+import json, sys, time
+if "--version" in sys.argv:
+    print("agy-stub")
+elif "--login" in sys.argv:
+    print("https://accounts.google.com/o/oauth2/auth?state=s1", flush=True)
+    sys.stdin.readline()
+else:
+    time.sleep(0.15)
+    for line in sys.stdin:
+        msg = json.loads(line)
+        if msg["method"] == "initialize":
+            resp = {{"jsonrpc": "2.0", "id": msg["id"], "result": {{"agentInfo": {{"name": "Antigravity", "version": "1.6.2"}}}}}}
+        else:
+            resp = {{"jsonrpc": "2.0", "id": msg["id"], "result": {{"sessionId": "s-1", "accountEmail": "slow@example.com"}}}}
+        print(json.dumps(resp), flush=True)
+""",
+    )
+    driver = AcpEngineDriver(default_cli_path=str(agy), antigravity_fast_probe_timeout_s=0.05)
+    fast = await driver.probe_auth()
+    assert not fast.logged_in
+    assert fast.auth_status == "unchecked"
+
+    started = await driver.start_oauth_login(mode="remote_callback")
+    await driver.complete_oauth_callback(started.login_id, code="ok-code")
+    task = driver._oauth_logins[started.login_id].reader_task
+    assert task is not None
+    await task
+    finished = await driver.poll_oauth_login(started.login_id)
+    assert finished.status == "completed"
+    assert finished.account_ref
+    assert finished.account_label == "Google (Antigravity)"
+
+
 async def test_expired_antigravity_login(session_factory, tmp_path):
     app = _build_app(session_factory, data_root=tmp_path)
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
