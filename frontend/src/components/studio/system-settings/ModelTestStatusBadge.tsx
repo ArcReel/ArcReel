@@ -8,6 +8,7 @@ import type { ModelTestRowState } from "./useModelConnectionTests";
 const TRIAL_ERROR_HINT_KEY: Partial<Record<ConnectivityErrorCode, string>> = {
   auth_failed: "pm_test_error_hint_auth_failed",
   permission_denied: "pm_test_error_hint_permission_denied",
+  insufficient_balance: "pm_test_error_hint_insufficient_balance",
   rate_limited: "pm_test_error_hint_rate_limited",
   invalid_config: "pm_test_error_hint_invalid_config",
   invalid_endpoint: "pm_test_error_hint_invalid_endpoint",

@@ -15,6 +15,7 @@ export const CONNECTIVITY_OPERATION_LABEL_KEY: Record<ConnectivityOperation, str
 export const CONNECTIVITY_ERROR_CODE_LABEL_KEY: Record<ConnectivityErrorCode, string> = {
   auth_failed: "connectivity_code_auth_failed",
   permission_denied: "connectivity_code_permission_denied",
+  insufficient_balance: "connectivity_code_insufficient_balance",
   rate_limited: "connectivity_code_rate_limited",
   invalid_config: "connectivity_code_invalid_config",
   invalid_endpoint: "connectivity_code_invalid_endpoint",

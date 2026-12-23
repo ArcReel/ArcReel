@@ -295,6 +295,7 @@ MESSAGES = {
     "connectivity_op_unknown": "Kiểm tra kết nối",
     "connectivity_error_auth_failed": "Xác thực thất bại: khóa không hợp lệ hoặc đã hết hạn. Hãy kiểm tra lại cấu hình khóa",
     "connectivity_error_permission_denied": 'Không đủ quyền: khóa này không được phép thực hiện thao tác chỉ đọc "{operation}". Hãy kiểm tra quyền khóa hoặc vai trò IAM',
+    "connectivity_error_insufficient_balance": "Tài khoản không đủ số dư. Hãy nạp thêm hoặc đổi thông tin xác thực rồi thử lại",
     "connectivity_error_rate_limited": "Đã chạm giới hạn tần suất từ máy chủ đích. Hãy thử lại sau hoặc kiểm tra hạn mức tài khoản",
     "connectivity_error_invalid_config": "Cấu hình thông tin xác thực cục bộ chưa đầy đủ hoặc không hợp lệ. Hãy kiểm tra lại các trường khóa",
     "connectivity_error_vertex_file_missing": "Không tìm thấy tệp thông tin xác thực Vertex AI. Hãy tải lại tệp JSON tài khoản dịch vụ",

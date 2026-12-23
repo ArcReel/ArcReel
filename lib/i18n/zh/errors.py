@@ -290,6 +290,7 @@ MESSAGES = {
     "connectivity_op_unknown": "连通性探针",
     "connectivity_error_auth_failed": "鉴权失败：凭证无效或已过期，请检查密钥配置",
     "connectivity_error_permission_denied": "权限不足：当前凭证无权执行「{operation}」只读操作，请检查密钥权限或 IAM 角色",
+    "connectivity_error_insufficient_balance": "账户余额不足，请充值或更换凭证后重试",
     "connectivity_error_rate_limited": "请求触发限流，请稍后重试或检查账户配额",
     "connectivity_error_invalid_config": "本地凭证配置不完整或格式无效，请检查密钥字段",
     "connectivity_error_vertex_file_missing": "未找到 Vertex AI 凭证文件，请重新上传服务账号 JSON",
