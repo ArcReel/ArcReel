@@ -1285,6 +1285,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             chunk = _extract_chunk_text(update)
             if not chunk:
                 return
+            self._flush_pending_mcp_calls(turn)
             self._ensure_stream_started(turn)
             if not turn.blocks or turn.blocks[-1].get("type") != "text":
                 idx = len(turn.blocks)
@@ -1317,6 +1318,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             chunk = _extract_chunk_text(update)
             if not chunk:
                 return
+            self._flush_pending_mcp_calls(turn)
             self._ensure_stream_started(turn)
             if not turn.blocks or turn.blocks[-1].get("type") != "thinking":
                 idx = len(turn.blocks)
@@ -1382,6 +1384,11 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             normalized = _normalize_usage_dict(update.get("usage") or update)
             if normalized is not None:
                 turn.usage = normalized
+
+    def _flush_pending_mcp_calls(self, turn: _TurnAccumulator) -> None:
+        for tool_id, call in turn.pending_mcp_calls.items():
+            self._emit_tool_use(turn, tool_id, call)
+        turn.pending_mcp_calls.clear()
 
     def _emit_tool_use(self, turn: _TurnAccumulator, tool_id: str, call: _ResolvedAcpToolCall) -> None:
         turn.emitted_tool_ids.add(tool_id)
@@ -1483,6 +1490,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                     self._confirm_prompt(turn)
             except Exception as exc:
                 if not self._closed:
+                    self._flush_pending_mcp_calls(turn)
                     self._event_queue.put_nowait(
                         {
                             "type": "result",
@@ -1501,8 +1509,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             finally:
                 self._active_turn = None
 
-            for tool_id, call in turn.pending_mcp_calls.items():
-                self._emit_tool_use(turn, tool_id, call)
+            self._flush_pending_mcp_calls(turn)
 
             resp_usage = _normalize_usage_dict(resp.get("usage") or _extract_dict(resp, "_meta").get("usage"))
             final_usage = resp_usage or turn.usage
