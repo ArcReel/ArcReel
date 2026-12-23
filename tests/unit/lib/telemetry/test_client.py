@@ -190,9 +190,8 @@ async def test_committed_queue_and_usage_events_exclude_private_inputs(bound_db_
                     )
             finally:
                 await telemetry.stop()
-            request = route.calls[0].request
-            assert b"private" not in request.content
-            events = request_json(request)["events"]
+            assert b"private" not in b"".join(call.request.content for call in route.calls)
+            events = [e for call in route.calls for e in request_json(call.request)["events"]]
             assert [e["event"] for e in events] == [
                 "instance_started",
                 "batch_submitted",
