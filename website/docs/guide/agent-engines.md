@@ -88,7 +88,7 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
 
 Docker 镜像预装了独立 [Pi 发行包](https://github.com/earendil-works/pi/releases)（`/opt/pi`）和 Node.js。源码部署可用 `npm install -g @earendil-works/pi-coding-agent` 安装 Pi。其他本地 ACP 程序可通过官方 ACP Registry 发现和配置。
 
-在 Linux 或 macOS 上，打开「设置 → Agent → Harness」，点击 Claude Code、Codex 或 Antigravity 旁的「安装」或「更新」。ArcReel 在服务器上运行官方安装程序，验证版本后才切换。安装过程中可以取消。Docker 重建时请保留数据卷，其中的 `runtime/cli-bin` 和 `runtime/managed-cli` 分别存放命令入口和安装文件。
+在 Linux 或 macOS 上，打开「设置 → Agent → Harness」，可对 Claude Code、Codex、Antigravity 和 Pi 执行检查更新与一键安装；检测到新版本后点击「更新」即可升级。ArcReel 在服务器上运行官方安装程序或校验官方压缩包，验证版本后才切换，安装过程中可以取消。当已有 Agent 使用的 Harness 存在新版本时，设置导航、我的 Agent 页及会话报错卡片会给出轻量提示。Docker 重建时请保留数据卷，其中的 `runtime/cli-bin` 和 `runtime/managed-cli` 分别存放命令入口和安装文件。
 
 ArcReel 依次查找显式配置的路径、对应环境变量、托管目录和系统（含登录 Shell）的 `PATH`。手动指定路径时，请自行更新该文件。要改用托管版本，请先清除路径覆盖。使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
 

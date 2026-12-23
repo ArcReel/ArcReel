@@ -1,0 +1,134 @@
+import asyncio
+
+import httpx2
+import pytest
+from packaging.version import Version
+
+from server.agent_runtime import cli_updates
+from server.agent_runtime.cli_updates import CliUpdateChecker, CliUpdateInfo, compute_update_status, parse_cli_version
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("2.1.355 (Claude Code)", "2.1.355"),
+        ("codex-cli 0.179.0", "0.179.0"),
+        ("rust-v0.180.0", "0.180.0"),
+        ("agy 1.6.2", "1.6.2"),
+        ("1.10.0", "1.10.0"),
+    ],
+)
+def test_parse_cli_version(raw, expected):
+    assert parse_cli_version(raw) == Version(expected)
+
+
+@pytest.mark.parametrize(
+    ("installed", "current", "info", "expected"),
+    [
+        (True, "2.1.355 (Claude Code)", CliUpdateInfo("2.1.357", None), "update_available"),
+        (True, "codex-cli 0.179.0", CliUpdateInfo("rust-v0.180.0", None), "update_available"),
+        (True, "agy 1.6.2", CliUpdateInfo("1.6.2", None), "up_to_date"),
+        (True, "1.10.0", CliUpdateInfo("1.9.0", None), "up_to_date"),
+        (True, None, CliUpdateInfo(None, None, "offline"), "check_failed"),
+        (False, None, CliUpdateInfo(None, None, "offline"), "unknown"),
+        (True, "1.0", None, "unknown"),
+        (True, "1.0", CliUpdateInfo(None, None), "unknown"),
+        (True, "1.0", CliUpdateInfo("invalid", None), "unknown"),
+        (True, "unknown", CliUpdateInfo("1.0", None), "unknown"),
+    ],
+)
+def test_update_status(installed, current, info, expected):
+    assert compute_update_status(installed=installed, current_version=current, update_info=info) == expected
+
+
+async def test_cache_expiration_force_and_isolated_failures():
+    now = 1000
+    calls = []
+
+    async def fetch(kind):
+        calls.append(kind)
+        if kind == "pi":
+            raise OSError("offline")
+        return "1.2.3"
+
+    checker = CliUpdateChecker(fetcher=fetch, clock=lambda: now, ttl_seconds=120)
+    first = await checker.check_engines(["codex", "pi"])
+    assert first["pi"].error
+    assert first["pi"].latest_version is None
+    assert first["codex"].latest_version == "1.2.3"
+    assert first["codex"].checked_at == "1970-01-01T00:16:40+00:00"
+    now += 59
+    assert await checker.check_engines(["codex", "pi"]) == first
+    assert len(calls) == 2
+    now += 1
+    assert checker.get_cached("pi") is None
+    assert checker.get_cached("codex") == first["codex"]
+    await checker.check_engines(["pi", "codex"])
+    assert calls.count("pi") == 2
+    assert calls.count("codex") == 1
+    now += 60
+    assert checker.get_cached("codex") is None
+    await checker.check_engines(["codex"])
+    await checker.check_engines(["codex"], force=True)
+    assert calls.count("codex") == 3
+
+
+async def test_concurrent_checks_share_fetches_and_survive_one_cancelled_caller():
+    calls = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fetch(kind):
+        calls.append(kind)
+        if set(calls) == {"pi", "acp"}:
+            started.set()
+        await release.wait()
+        return "1.0.0"
+
+    checker = CliUpdateChecker(fetcher=fetch)
+    first = asyncio.create_task(checker.check_engines(["pi"], force=True))
+    second = asyncio.create_task(checker.check_engines(["pi", "pi", "acp"], force=True))
+    await asyncio.wait_for(started.wait(), 2)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    release.set()
+    result = await second
+    assert sorted(calls) == ["acp", "pi"]
+    assert {kind: info.latest_version for kind, info in result.items()} == {"pi": "1.0.0", "acp": "1.0.0"}
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+async def test_upstream_releases(http_mock, monkeypatch, fallback):
+    monkeypatch.setattr(cli_updates.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(cli_updates.sys, "platform", "linux")
+    http_mock.get("https://downloads.claude.ai/claude-code-releases/latest").respond(text="2.1.357\n")
+    http_mock.get(
+        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json"
+    ).respond(json={"version": "1.6.2"})
+    codex = http_mock.get("https://releases.openai.com/codex/channels/latest")
+    pi = http_mock.get("https://api.github.com/repos/earendil-works/pi/releases/latest")
+    if fallback:
+        codex.respond(503)
+        http_mock.get("https://api.github.com/repos/openai/codex/releases/latest").respond(
+            json={"tag_name": "rust-v0.180.0"}
+        )
+        pi.respond(json={"tag_name": "malformed"})
+        http_mock.get("https://registry.npmjs.org/@earendil-works/pi-coding-agent/latest").respond(
+            json={"version": "1.10.0"}
+        )
+    else:
+        codex.respond(json={"tag_name": "rust-v0.180.0"})
+        pi.respond(json={"tag_name": "v1.10.0"})
+
+    async with httpx2.AsyncClient() as client:
+        monkeypatch.setattr(cli_updates, "get_http_client", lambda: client)
+        result = await CliUpdateChecker().check_engines(["claude_code", "codex", "acp", "pi"])
+    assert {kind: info.latest_version for kind, info in result.items()} == {
+        "claude_code": "2.1.357",
+        "codex": "0.180.0",
+        "acp": "1.6.2",
+        "pi": "1.10.0",
+    }
+    assert len(http_mock.calls) == (6 if fallback else 4)
+    assert all(call.request.headers["user-agent"] == "ArcReel" for call in http_mock.calls)
