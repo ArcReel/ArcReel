@@ -37,6 +37,7 @@ from lib.generation.video_request_facts import (
 )
 from lib.project.project_manager import get_project_manager
 from lib.prompts.reference_image_numbering import ReferenceImageSlot, require_reference_image_limit
+from lib.telemetry.client import telemetry
 from lib.video_runtime.assembly import assemble_video
 from lib.video_runtime.audio import AudioRuntime, AudioTarget, assemble_audio
 from lib.video_runtime.image_assembly import assemble_image
@@ -127,6 +128,7 @@ def bind_backend_cache(cache: BackendCache | None = None) -> Generator[BackendCa
 def invalidate_backend_cache() -> None:
     """清空 Backend 实例缓存。在供应商配置变更、官方目录同步装入新数据后调用。"""
     get_backend_cache().invalidate()
+    telemetry.configuration_changed()
 
 
 async def _video_backend_for(target: VideoTarget):

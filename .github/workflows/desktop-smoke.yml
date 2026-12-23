@@ -28,6 +28,8 @@ permissions:
 
 jobs:
   smoke:
+    env:
+      ARCREEL_TELEMETRY_ENABLED: "false"
     strategy:
       fail-fast: false
       matrix:

@@ -16,7 +16,7 @@ from lib.market.sources import seed_official_source
 from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
 from server.routers.agent import skills
-from server.routers.providers import _market_installations, market, market_submissions, official_service
+from server.routers.providers import _market_installations, market, market_submissions
 from server.routers.system.system_config import get_app_version_reader
 from server.services.project.project_archive import ProjectArchiveService
 from tests.http_capture import capture_http, only_request, request_json
@@ -48,6 +48,7 @@ async def published(bound_db_factory):
 
 @pytest.fixture
 def instance(tmp_path, monkeypatch, bound_db_factory, published):
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
     monkeypatch.delenv("ARCREEL_PROFILE_DIR")
     pm = ProjectManager(tmp_path)
     pm.create_project("demo")
@@ -58,7 +59,6 @@ def instance(tmp_path, monkeypatch, bound_db_factory, published):
     for router in (
         market.router,
         market_submissions.router,
-        official_service.router,
         skills.router,
         skills.project_router,
     ):
@@ -74,13 +74,13 @@ def instance(tmp_path, monkeypatch, bound_db_factory, published):
     with TestClient(app) as client:
         assert client.portal
         try:
-            yield client, pm, gateway, client.portal.call
+            yield client, pm, client.portal.call
         finally:
             client.portal.call(network.aclose)
 
 
 def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, tmp_path, monkeypatch):
-    client, pm, gateway, call = instance
+    client, pm, call = instance
 
     def status(project="demo"):
         [entry] = client.get("/market/entries", params={"type": "skill", "project": project}).json()["entries"]
@@ -154,13 +154,6 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         pm.create_project_metadata("second", "Second", "", "narration")
         assert client.post(ENTRY + "/skill", json={**body, "project": "second"}).is_success
         assert report.call_count == 1
-        assert client.post("/official-service/instance-id/reset").is_success
-        for project in ("demo", "second"):
-            assert client.post(
-                ENTRY + "/skill", json={**body, "project": project, "confirm_overwrite": True}
-            ).is_success
-        assert report.call_count == 1
-        call(lambda: gateway.update(enabled=False, notice_seen=True))
         assert client.post(ENTRY + "/skill", json={"digest": body["digest"]}).is_success
         assert report.call_count == 1
         assert client.patch("/market/sources/1", json={"is_enabled": False}).is_success
@@ -169,7 +162,7 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
 
 
 def test_ratings_follow_official_service_instance(instance):
-    client, _, gateway, _ = instance
+    client, _, _ = instance
     with capture_http(assert_all_called=True) as remote:
         remote.get(SOURCE + "skills/dialogue/SKILL.md").respond(text=TEXT)
         remote.get(SOURCE + "skills/dialogue/scripts/check.py").respond(content=SCRIPT)
@@ -180,7 +173,7 @@ def test_ratings_follow_official_service_instance(instance):
         assert client.put(ENTRY + "/rating", json={"stars": 5}).is_success
         assert request_json(only_request(rating))["type"] == "skill"
         assert client.put(ENTRY + "/rating", json={"stars": 4, "project": "demo"}).is_success
-        remote.post(OFFICIAL + "aggregates").respond(
+        aggregates = remote.post(OFFICIAL + "aggregates").respond(
             json={
                 "items": [
                     {
@@ -196,16 +189,14 @@ def test_ratings_follow_official_service_instance(instance):
         )
         [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
         assert stats["my_rating"] == 4
-        assert client.post("/official-service/instance-id/reset").is_success
-        [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
-        assert stats["my_rating"] is None
+        assert "X-ArcReel-Instance" not in only_request(aggregates).headers
         assert stats["rating_count"] == 1
 
         assert report.call_count == 1
 
         rating.mock(
             side_effect=[
-                httpx2.Response(409, json={"code": "rating_not_installed", "params": {}}),
+                httpx2.Response(409, json={"code": "not_installed", "params": {}}),
                 httpx2.Response(204),
             ]
         )
@@ -214,27 +205,19 @@ def test_ratings_follow_official_service_instance(instance):
         assert [request.method for request in (first, install, retry)] == ["PUT", "POST", "PUT"]
         assert report.call_count == 2
         instance_id = install.headers["X-ArcReel-Instance"]
-        assert instance_id != report.calls[0].request.headers["X-ArcReel-Instance"]
+        assert instance_id == report.calls[0].request.headers["X-ArcReel-Instance"]
         assert first.headers["X-ArcReel-Instance"] == retry.headers["X-ArcReel-Instance"] == instance_id
         assert request_json(first) == request_json(retry)
         assert request_json(install) == request_json(report.calls[0].request)
 
-        async def reset_during_rating(request):
-            assert report.call_count == 2
-            assert report.calls.last.request.headers["X-ArcReel-Instance"] == request.headers["X-ArcReel-Instance"]
-            await gateway.reset_instance_id()
-            return httpx2.Response(204, request=request)
-
-        rating.mock(side_effect=reset_during_rating)
-        assert client.put(ENTRY + "/rating", json={"stars": 2}).is_success
         [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
-        assert stats["my_rating"] is None
+        assert stats["my_rating"] == 3
 
 
 @pytest.mark.parametrize("project", [None, "demo"])
 @pytest.mark.parametrize("metadata", ["", "metadata: null\n"])
 def test_local_preflight_export_and_submission(instance, project, metadata):
-    client, pm, _, _ = instance
+    client, pm, _ = instance
     path = "/projects/demo/agent-skills" if project else "/agent/skills"
     root = pm.get_project_path("demo") / ".arcreel/skills" if project else pm.layout.global_skills_dir
     draft = {"name": "dialogue", "project": project, "title": "Writer", "description": "Coach", "author": "Alex"}
@@ -300,7 +283,7 @@ def test_local_preflight_export_and_submission(instance, project, metadata):
 
 
 def test_forked_builtin_endpoint_skill_exports_and_oversized_install_does_not_break_browse(instance):
-    client, pm, _, _ = instance
+    client, pm, _ = instance
     assert client.post(
         "/agent/skills",
         json={
@@ -330,8 +313,8 @@ def test_forked_builtin_endpoint_skill_exports_and_oversized_install_does_not_br
     assert item["installation"]["modified"] is True
 
 
-def test_submission_capabilities_respect_switch_and_local_maxima(instance):
-    client, _, gateway, call = instance
+def test_submission_capabilities_respect_switch_and_local_maxima(instance, bound_db_factory):
+    client, *_ = instance
     path = "/market/submissions/capabilities"
     with capture_http(assert_all_called=True) as remote:
         probe = remote.get(OFFICIAL + "submissions/capabilities").respond(
@@ -346,14 +329,17 @@ def test_submission_capabilities_respect_switch_and_local_maxima(instance):
             assert client.get(path).json()["limits"]["skill"] == {"max_files": 64, "max_total_bytes": 3145728}
         probe.respond(404)
         assert client.get(path).json() == {"supported_types": ["endpoint"], "limits": {}}
-        call(lambda: gateway.update(enabled=False))
+        assert isinstance(client.app, FastAPI)
+        client.app.dependency_overrides[get_official_service_gateway] = lambda: OfficialServiceGateway(
+            bound_db_factory, base_url=""
+        )
         assert client.get(path).json() == {"supported_types": [], "limits": {}}
         assert probe.call_count == 4
 
 
 @pytest.mark.parametrize("many_files", [True, False])
 def test_direct_skill_limits_do_not_restrict_zip(instance, many_files):
-    client, pm, _, _ = instance
+    client, pm, *_ = instance
     assert client.post("/agent/skills", json={"action": "install", "content": TEXT, "scope": "global"}).is_success
     root = pm.layout.global_skills_dir / "dialogue"
     if many_files:

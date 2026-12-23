@@ -19,7 +19,7 @@ from lib.market.entries import MarketEntryService, get_market_entry_service
 from lib.market.installations import definition_digest
 from lib.market.official_service import OfficialServiceGateway, get_official_service_gateway
 from server.http.error_handlers import register_error_handlers
-from server.routers.providers import custom_endpoints, market, official_service
+from server.routers.providers import custom_endpoints, market
 from server.routers.system import system_config
 from tests.factories import custom_endpoint_definition
 from tests.fakes import bind_session_factory
@@ -41,6 +41,7 @@ def _install_body(definition: dict[str, Any], overwrite_endpoint_id: int | None 
 async def install_client(
     session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[httpx2.AsyncClient]:
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
     bind_session_factory(monkeypatch, session_factory)
     definition = custom_endpoint_definition()
     async with session_factory() as session:
@@ -84,7 +85,6 @@ async def install_client(
         app.dependency_overrides[system_config.get_app_version_reader] = lambda: lambda: "0.30.0"
         gateway = OfficialServiceGateway(session_factory, base_url="https://official.test", http_client=lambda: network)
         app.dependency_overrides[get_official_service_gateway] = lambda: gateway
-        app.include_router(official_service.router)
         app.include_router(market.router)
         app.include_router(custom_endpoints.router)
         register_error_handlers(app)
@@ -92,7 +92,7 @@ async def install_client(
             yield client
 
 
-async def test_endpoint_rating_after_reset_reports_install_once(install_client, session_factory):
+async def test_endpoint_rating_backfills_missing_install_once(install_client, session_factory):
     async with session_factory() as session:
         source = await session.get(MarketSource, 1)
         source.kind = "official"
@@ -103,14 +103,13 @@ async def test_endpoint_rating_after_reset_reports_install_once(install_client, 
         reports = remote.post("https://official.test/api/v1/market/installs").respond(204)
         assert (await install_client.post(f"{BASE}/install", json=_install_body(definition))).is_success
         assert reports.call_count == 1
-        assert (await install_client.post("/official-service/instance-id/reset")).is_success
-
-        async def rate(request):
-            if reports.calls.last.request.headers["X-ArcReel-Instance"] != request.headers["X-ArcReel-Instance"]:
-                return httpx2.Response(409, json={"code": "not_installed", "params": {}}, request=request)
-            return httpx2.Response(204, request=request)
-
-        remote.put("https://official.test/api/v1/market/ratings").mock(side_effect=rate)
+        remote.put("https://official.test/api/v1/market/ratings").mock(
+            side_effect=[
+                httpx2.Response(409, json={"code": "not_installed", "params": {}}),
+                httpx2.Response(204),
+                httpx2.Response(204),
+            ]
+        )
         for stars in (4, 5):
             assert (await install_client.put(f"{BASE}/rating", json={"stars": stars})).status_code == 204
         assert reports.call_count == 2

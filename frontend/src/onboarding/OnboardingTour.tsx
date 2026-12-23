@@ -23,7 +23,7 @@ export function OnboardingTour() {
   return authenticated && (active || (lobby && seen === false)) ? <TourSteps onExit={exit} /> : null;
 }
 
-function TourSteps({ onExit }: { onExit: () => void }) {
+function TourSteps({ onExit }: { onExit: (action?: "completed" | "skipped") => void }) {
   const { t } = useTranslation("onboarding");
   const [last, setLast] = useState(false);
 
@@ -38,15 +38,15 @@ function TourSteps({ onExit }: { onExit: () => void }) {
   }, []);
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onExit(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open) onExit("skipped"); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t(last ? "lobby_create_title" : "welcome_title")}</DialogTitle>
           <DialogDescription>{t(last ? "lobby_create_body" : "welcome_body")}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="ghost" onClick={last ? () => setLast(false) : onExit}>{t(last ? "prev" : "skip")}</Button>
-          <Button onClick={last ? onExit : () => setLast(true)}>{t(last ? "done" : "next")}</Button>
+          <Button variant="ghost" onClick={last ? () => setLast(false) : () => onExit("skipped")}>{t(last ? "prev" : "skip")}</Button>
+          <Button onClick={last ? () => onExit("completed") : () => setLast(true)}>{t(last ? "done" : "next")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

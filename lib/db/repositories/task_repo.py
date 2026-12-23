@@ -162,6 +162,8 @@ def _task_episode(task: Task) -> int | None:
 class TaskRepository(BaseRepository):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
+        self.submitted_batch_id: str | None = None
+        self.terminal_tasks: list[dict[str, Any]] = []
         self.terminal_events: list[dict[str, Any]] = []
         self.finished_renders: list[tuple[str, str, dict[str, Any]]] = []
 
@@ -182,6 +184,27 @@ class TaskRepository(BaseRepository):
             if (episode := _task_episode(task)) is not None:
                 event["episode"] = episode
             self.terminal_events.append(event)
+            self.terminal_tasks.append(
+                {
+                    "task_id": task_id,
+                    "project_name": project_name,
+                    "resource_id": task.resource_id,
+                    "candidate_group_id": task.candidate_group_id,
+                    "task_type": task.task_type,
+                    "media_type": task.media_type,
+                    "source": task.source,
+                    "status": status,
+                    "provider_id": task.provider_id,
+                    "submitted_base_url": task.submitted_base_url,
+                    "payload_json": task.payload_json,
+                    "execution_checkpoint_json": task.execution_checkpoint_json,
+                    "result_json": task.result_json,
+                    "error_message": task.error_message,
+                    "queued_at": task.queued_at,
+                    "started_at": task.started_at,
+                    "finished_at": task.finished_at,
+                }
+            )
 
     async def candidate_failures(self, project: str, groups: set[str]) -> dict[str, int]:
         rows = await self.session.execute(
@@ -346,6 +369,7 @@ class TaskRepository(BaseRepository):
             )
         receipt = _receipt(tasks, False)
         await self.session.commit()
+        self.submitted_batch_id = batch_id
         return receipt
 
     async def enqueue(
@@ -434,6 +458,7 @@ class TaskRepository(BaseRepository):
                 return receipt
             if count > 1 and batch_id is None:
                 batch_id = uuid.uuid4().hex
+                self.submitted_batch_id = batch_id
                 unit_ids = (resource_id,)
                 self.session.add(
                     GenerationBatch(
@@ -654,6 +679,8 @@ class TaskRepository(BaseRepository):
         try:
             await self._add_wakeup(batch_id, operation, project_name, user_id, origin_session_id, origin_tool_call_id)
             await self.session.commit()
+            if submission_state == "submitted":
+                self.submitted_batch_id = batch_id
         except IntegrityError:
             await self.session.rollback()
             if client_request_id:
@@ -679,7 +706,10 @@ class TaskRepository(BaseRepository):
             .values(submission_state="submitted")
         )
         await self.session.commit()
-        return rowcount(result) == 1
+        if rowcount(result) == 1:
+            self.submitted_batch_id = batch_id
+            return True
+        return False
 
     async def list_batch_ids_for_tasks(self, task_ids: Collection[str]) -> list[str]:
         if not task_ids:

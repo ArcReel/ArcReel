@@ -78,7 +78,7 @@ def _status_key(status: object) -> str | None:
     return None
 
 
-def _turn_failure_key(assistant_error: object, result_subtype: object, status: object) -> str:
+def turn_failure_key(assistant_error: object, result_subtype: object, status: object) -> str:
     if isinstance(assistant_error, str) and assistant_error in _SDK_ASSISTANT_ERROR_KEYS:
         return assistant_error
     if isinstance(result_subtype, str) and result_subtype in _RESULT_SUBTYPE_KEYS:
@@ -215,7 +215,7 @@ def build_turn_failure_observation(
             "project_name": project_name,
             "session_id": session_id,
             "summary": {
-                "key": _turn_failure_key(assistant_error, result_subtype, status),
+                "key": turn_failure_key(assistant_error, result_subtype, status),
                 "source": source,
                 "type": observed_type,
                 "status": status,

@@ -677,7 +677,7 @@ MESSAGES = {
     "official_service_error_rate_limited": "请求过于频繁，请稍后重试",
     "official_service_error_internal_error": "官方服务内部出错，请稍后重试",
     "official_service_error_instance_id_missing": "请求缺少实例标识",
-    "official_service_error_instance_id_invalid": "实例标识无效，请在设置中重置实例标识后重试",
+    "official_service_error_instance_id_invalid": "实例标识无效",
     "official_service_error_instance_hash_unconfigured": "官方服务暂时不可用，请稍后重试",
     "official_service_error_source_not_official": "官方服务只接受官方市场源的条目",
     "official_service_error_not_installed": "官方服务没有此实例安装该条目的记录，无法评分",

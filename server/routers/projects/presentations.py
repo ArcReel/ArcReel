@@ -10,6 +10,7 @@ from starlette.background import BackgroundTask
 
 from lib.infra.api_errors import ApiError
 from lib.project.project_manager import get_project_manager
+from lib.telemetry.client import telemetry
 from server.services.presentation.presentation_bundle import PresentationBundleService
 from server.services.presentation.presentation_read_model import (
     PresentationReadModelService,
@@ -61,6 +62,15 @@ async def download_presentation_bundle(
         )
     except PresentationUnavailableError as exc:
         raise ApiError("presentation_unavailable", status_code=422) from exc
+    telemetry.record(
+        "delivery_completed",
+        {
+            "project_hash": telemetry.anon_ref(project_name),
+            "kind": "presentation_bundle",
+            "step": "downloaded",
+            "ok": True,
+        },
+    )
     return FileResponse(
         path,
         media_type="application/zip",

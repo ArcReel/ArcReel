@@ -3,6 +3,7 @@
 from pydantic import BaseModel
 
 from lib.backends.connectivity import ConnectivityErrorCode, ConnectivityOperation, ConnectivityResult
+from lib.telemetry.client import telemetry
 
 
 class ConnectivityCheckResponse(BaseModel):
@@ -15,7 +16,12 @@ class ConnectivityCheckResponse(BaseModel):
     message: str
 
 
-def connectivity_response_from_result(result: ConnectivityResult) -> ConnectivityCheckResponse:
+def connectivity_response_from_result(
+    result: ConnectivityResult, *, url: str | None, provider: str | None = None
+) -> ConnectivityCheckResponse:
+    telemetry.provider_tested(
+        "connectivity", result.success, result.error_code, result.latency_ms, provider=provider, url=url
+    )
     return ConnectivityCheckResponse(
         success=result.success,
         operation=result.operation,

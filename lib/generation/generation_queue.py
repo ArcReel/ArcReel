@@ -36,6 +36,7 @@ from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID, is
 from lib.generation.request_identity import request_input
 from lib.generation.spec import GenerationSpec, generation_options, request_settings, resolve_target_settings
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES, emit_task_terminal_events
+from lib.generation.usage_events import record_batch, record_task
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
 from lib.project.focus import WindowSource
@@ -43,6 +44,7 @@ from lib.project.project_change_hints import current_origin
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import assert_project_migration_ok
 from lib.script.shot_models import resolve_grid_spec
+from lib.telemetry.client import telemetry
 
 if TYPE_CHECKING:
     from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
@@ -630,6 +632,11 @@ class GenerationQueue:
         async with self._session_factory() as session:
             repo = TaskRepository(session)
             yield repo
+            if telemetry.enabled and repo.submitted_batch_id:
+                await record_batch(session, repo.submitted_batch_id)
+        if telemetry.enabled:
+            for task in repo.terminal_tasks:
+                record_task(task)
         # 所有终态（含取消、级联失败、重启中断）在任务事务提交后才释放引用。
         for project, task_id, payload in repo.finished_renders:
             try:

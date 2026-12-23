@@ -370,6 +370,10 @@ class ManagedSession:
     model: str | None = None
     reasoning_effort: ReasoningEffort | None = None
     mcp_token: str | None = None
+    turn_started_at: float = field(default_factory=time.monotonic)
+    steered: bool = False
+    tool_names: dict[str, str] = field(default_factory=dict)
+    failed_tools: list[str] = field(default_factory=list)
     engine_turn_open: bool = False
     deferred_idle: bool = False
     usage_meter: TurnUsageMeter = field(default_factory=lambda: TurnUsageMeter(resumed=False))
@@ -379,6 +383,7 @@ class ManagedSession:
     interrupt_requested: bool = False
     last_activity: float = field(default_factory=time.monotonic)
     turn_result: dict[str, Any] | None = None
+    turn_assistant_error: str | None = None
     _event_task: asyncio.Task[None] | None = None
     _running_epoch: int = 0
 
@@ -422,8 +427,14 @@ class ManagedSession:
         self.last_activity = time.monotonic()
         if self.status == "running":
             return False
+        self.turn_started_at = self.last_activity
+        self.steered = False
+        self.permissions.approvals_denied = 0
+        self.tool_names.clear()
+        self.failed_tools.clear()
         self.status = "running"
         self.turn_result = None
+        self.turn_assistant_error = None
         return True
 
     def attention(self) -> SessionAttention | None:

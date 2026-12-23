@@ -58,6 +58,7 @@ from lib.i18n import _, render_message, translate_or
 from lib.infra.api_errors import BadRequestError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
+from lib.telemetry.client import telemetry
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Locale, Translator, load_display_names_or_builtin
 from server.routers._validators import split_video_backend_query
@@ -932,6 +933,7 @@ async def check_provider_connectivity(
         cred = await repo.get_active(provider_id)
 
     if cred is None:
+        telemetry.provider_tested("connectivity", False, "invalid_config", 0, provider=provider_id)
         return ConnectivityCheckResponse(
             success=False,
             operation=builtin_probe_operation(provider_id),
@@ -951,6 +953,9 @@ async def check_provider_connectivity(
 
     result = await run_builtin_connectivity_check(provider_id, config, _t)
     if result is None:
+        telemetry.provider_tested(
+            "connectivity", False, "unsupported", 0, provider=provider_id, url=config.get("base_url")
+        )
         names = await load_display_names_or_builtin(session, locale)
         return ConnectivityCheckResponse(
             success=False,
@@ -959,4 +964,4 @@ async def check_provider_connectivity(
             error_code="unsupported",
             message=render_message("connectivity_check_unsupported", {"provider_id": provider_id}, _t, names),
         )
-    return connectivity_response_from_result(result)
+    return connectivity_response_from_result(result, url=config.get("base_url"), provider=provider_id)

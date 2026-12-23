@@ -8,7 +8,11 @@ import {
 import { join, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 
+const uuidV4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 interface Config {
+  instanceId?: string;
   dataDir?: string;
   keepAwakeEnabled?: boolean;
 }
@@ -21,12 +25,30 @@ export class ConfigStore {
     this.file = join(profile, "desktop-config.json");
     try {
       const saved: Config = JSON.parse(readFileSync(this.file, "utf8"));
+      if (typeof saved.instanceId === "string" && uuidV4.test(saved.instanceId))
+        this.config.instanceId = saved.instanceId;
       if (typeof saved.dataDir === "string" && isAbsolute(saved.dataDir))
         this.config.dataDir = saved.dataDir;
       if (typeof saved.keepAwakeEnabled === "boolean")
         this.config.keepAwakeEnabled = saved.keepAwakeEnabled;
     } catch {
       /* New profile or unreadable config. */
+    }
+  }
+
+  ensureInstanceId(): string {
+    if (this.config.instanceId) return this.config.instanceId;
+    const id = randomUUID();
+    this.setInstanceId(id);
+    return id;
+  }
+
+  setInstanceId(id: string): void {
+    if (!uuidV4.test(id) || id === this.config.instanceId) return;
+    try {
+      this.save({ instanceId: id });
+    } catch {
+      this.config.instanceId = id;
     }
   }
 

@@ -5,6 +5,7 @@
 """
 
 import logging
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Annotated, Any, Literal
@@ -72,6 +73,7 @@ from lib.infra.api_errors import BadRequestError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.speech.narration_config import TTS_BACKEND_FIELD, TTS_GROUP_FIELDS
+from lib.telemetry.client import telemetry
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Translator
 from server.routers.providers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
@@ -1499,7 +1501,7 @@ async def check_connectivity(
 ) -> ConnectivityCheckResponse:
     """连通性检查：验证 discovery_format + base_url + api_key 是否可达。免费探针，不证明任何模型可生成。"""
     return connectivity_response_from_result(
-        await run_custom_connectivity_check(body.discovery_format, body.base_url, body.api_key, _t)
+        await run_custom_connectivity_check(body.discovery_format, body.base_url, body.api_key, _t), url=body.base_url
     )
 
 
@@ -1517,7 +1519,8 @@ async def check_connectivity_by_id(
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
     return connectivity_response_from_result(
-        await run_custom_connectivity_check(provider.discovery_format, provider.base_url, provider.api_key, _t)
+        await run_custom_connectivity_check(provider.discovery_format, provider.base_url, provider.api_key, _t),
+        url=provider.base_url,
     )
 
 
@@ -1536,6 +1539,8 @@ async def _run_discover(
 
     if is_comfyui_protocol(discovery_format):
         return DiscoverResponse(not_applicable=True, reason=_t("discovery_not_applicable_comfyui"))
+    started = time.monotonic()
+    ok = False
     try:
         discover = discover_models_fn or discover_models
         models = await discover(
@@ -1543,6 +1548,7 @@ async def _run_discover(
             base_url=base_url or None,
             api_key=api_key,
         )
+        ok = True
         return DiscoverResponse(models=[m for m in models if not has_dot_segment(str(m.get("model_id", "")))])
     except UnsupportedDiscoveryFormatError as exc:
         raise BadRequestError("invalid_discovery_format", discovery_format=discovery_format) from exc
@@ -1556,3 +1562,7 @@ async def _run_discover(
             err_msg = err_msg[:200] + "..."
         logger.warning("模型发现失败: %s", err_msg)
         raise HTTPException(status_code=502, detail=_t("discovery_failed", err_msg=err_msg)) from exc
+    finally:
+        telemetry.provider_tested(
+            "discover", ok, None if ok else "discovery_failed", round((time.monotonic() - started) * 1000), url=base_url
+        )

@@ -7,6 +7,7 @@ import os
 import shutil
 import signal
 import sys
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ import portalocker
 from lib.agent.cli_lifecycle import get_engine_cli_spec
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
+from lib.telemetry.client import telemetry
 
 logger = logging.getLogger(__name__)
 INSTALL_TIMEOUT = 300
@@ -118,6 +120,7 @@ async def _run(home: Path, *argv: str, capture: bool = False) -> bool:
 
 
 async def install_cli(layout: DataRootLayout, engine: str, job: CliJob) -> None:
+    started = time.monotonic()
     name = get_engine_cli_spec(engine).binary_names[0]
     home = layout.managed_cli_dir / engine / f"release-{job.id}"
     lock = None
@@ -168,6 +171,13 @@ async def install_cli(layout: DataRootLayout, engine: str, job: CliJob) -> None:
     finally:
         if job.error:
             job.phase = "failed"
+        telemetry.provider_tested(
+            "cli_install",
+            job.phase == "completed",
+            job.error,
+            round((time.monotonic() - started) * 1000),
+            engine=engine,
+        )
         if lock is not None:
             if job.phase != "completed":
                 await run_noninterruptible_sync(shutil.rmtree, home, ignore_errors=True)
