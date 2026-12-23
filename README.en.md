@@ -143,9 +143,20 @@ ArcReel supports narrated videos, dramatic adaptations, and ads or product short
 
 ## From source to final video
 
-In Narration or Drama, confirm the script plan before generating visuals. An Ad / Short Video project generates the formal script directly. Storyboard-to-video uses storyboard images as starting frames. Reference-to-video generates clips from video units and reference assets. Edit the video and audio, then render a final video or export a Jianying draft. For content modes, generation modes, and review checkpoints, see [Workflows and Modes](https://docs.arc-reel.com/en/guide/workflows).
+Import a novel or screenplay, or start from an idea or a blank project. Register characters, scenes, and other assets, then write the formal script for each episode. An Ad / Short Video project has a single episode. Storyboard-to-video uses storyboard images as starting frames. Reference-to-video generates clips from video units and reference assets. Edit the video and audio, then render a final video or export a Jianying draft. For content modes, generation modes, and review checkpoints, see [Workflows and Modes](https://docs.arc-reel.com/en/guide/workflows).
 
 ## Quick Start
+
+### Desktop app
+
+Download the installer from [GitHub Releases](https://github.com/ArcReel/ArcReel/releases/latest) or the [ArcReel website](https://arc-reel.com). Docker is not required.
+
+- **macOS**: Apple Silicon (`arm64`) only. Download the `.dmg` file. The app is signed and notarized by Apple.
+- **Windows**: x64. Download the `-x64-setup.exe` file. The installer is currently unsigned, so Windows SmartScreen may show a warning on first run.
+
+The desktop app is in beta. For installation steps and data folders, see [Install the desktop app](https://docs.arc-reel.com/en/guide/getting-started#install-desktop). If you already run ArcReel with Docker or from source, see [Move to the desktop app](https://docs.arc-reel.com/en/guide/upgrade-1.0#migrate-to-desktop).
+
+### Self-host with Docker
 
 Install Docker and Docker Compose, then run:
 
@@ -157,11 +168,15 @@ cp .env.example .env
 docker compose up -d
 ```
 
+If the image pull fails, use the `ghcr.io` image, configure a proxy, or build locally. See [Alternatives When Image Pulls Fail](https://docs.arc-reel.com/en/ops/deployment#image-pull-alternatives).
+
 Open <http://localhost:1241> in your browser and sign in as `admin`. If `AUTH_PASSWORD` is empty, ArcReel generates a random password on first startup and writes it back to `deploy/.env`.
 
 > Default Compose publishes port `1241` on all host interfaces. Before enabling remote access, configure authentication and connect through an HTTPS reverse proxy, a VPN, or a secure tunnel. See [Reverse Proxy and HTTPS](https://docs.arc-reel.com/en/ops/deployment#reverse-proxy-and-https).
 
-After signing in, open **Settings**, configure the ArcReel Agent and the text, image, video, and other generation capabilities, then create a project.
+### Initial setup
+
+Open **Settings**, configure the ArcReel Agent and the text, image, video, and other generation capabilities, then create a project.
 
 For the complete first-run workflow, see [Getting Started](https://docs.arc-reel.com/en/guide/getting-started). For production deployment, upgrades, backups, and reverse proxies, see [Deployment and Operations](https://docs.arc-reel.com/en/ops/deployment).
 

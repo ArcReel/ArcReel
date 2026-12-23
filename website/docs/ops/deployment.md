@@ -6,19 +6,37 @@ sidebar_position: 1
 
 # 部署与运维 {#deployment}
 
-本文档介绍 ArcReel 的默认部署、PostgreSQL 生产部署、环境变量、数据持久化、升级、备份与恢复、反向代理及故障排查。正式支持边界请参阅 [安全政策](https://github.com/ArcReel/ArcReel/blob/main/SECURITY.md)，完整信任边界请参阅 [安全威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)。
+本文档介绍 ArcReel 的桌面版、默认部署、PostgreSQL 生产部署、环境变量、数据持久化、升级、备份与恢复、反向代理及故障排查。正式支持边界请参阅 [安全政策](https://github.com/ArcReel/ArcReel/blob/main/SECURITY.md)，完整信任边界请参阅 [安全威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)。
 
 ## 部署方式选择 {#choose-deployment-mode}
 
 | 场景 | 推荐方式 | 数据库 | 说明 |
 |---|---|---|---|
-| 首次体验、个人轻量使用 | `deploy/` | SQLite | 配置最少，启动最快 |
+| 在自己的电脑上单机使用 | [桌面版](#desktop-app) | SQLite | 支持 macOS（Apple Silicon）和 Windows（x64），无需 Docker |
+| 自托管体验、个人轻量使用 | `deploy/` | SQLite | 配置最少，可通过浏览器访问 |
 | 长期运行、并发访问、正式服务 | `deploy/production/` | PostgreSQL | 更适合并发、备份和运维，但不提供用户隔离 |
 | 本地开发 | 源码启动 | SQLite 或 PostgreSQL | 见[贡献指南](../dev/contributing.md) |
 
 无论选择哪种方式，项目图片、视频和其他生成资产都需要持久化保存。
 
 ArcReel 当前按自部署单用户（单一可信操作员）设计，不支持互不信任的用户共享实例。PostgreSQL 生产部署不会增加租户隔离、角色权限或按用户划分的项目授权。
+
+### 桌面版 {#desktop-app}
+
+安装步骤见[入门教程](../guide/getting-started.md#install-desktop)。桌面版目前处于 Beta 阶段，在本机运行后端服务，只监听回环地址，并固定使用数据目录下的 SQLite 数据库。
+
+| 平台 | 安装包 | 签名状态 | 默认数据目录 |
+|---|---|---|---|
+| macOS，仅 Apple Silicon（`arm64`） | `ArcReel-<版本>-arm64.dmg` | 应用已签名并公证 | `~/Library/Application Support/ArcReel/data` |
+| Windows（x64） | `ArcReel-<版本>-x64-setup.exe` | 未签名，首次运行时 SmartScreen 可能弹出警告 | `%LOCALAPPDATA%\ArcReel\data` |
+
+- **数据目录**：布局与[持久化目录](#sqlite-volumes)中的数据根相同。在「设置 → 存储与回收站 → 本地数据目录」可以打开或更改目录。更改目录不会搬迁已有项目，请先等待运行中的任务结束并取消排队中的任务，再退出桌面版并复制整个目录，最后切换到新位置。不要使用 OneDrive 等同步目录。
+- **备份**：先等待运行中的任务结束并取消排队中的任务，退出桌面版后复制整个数据目录。
+- **更新**：桌面版会自动检查并下载更新。下载完成后，在「设置 → 关于」点击「重启并更新」。更新前先备份数据目录。
+- **登录**：本机模式无需登录，不读取 `.env`。
+- **远程实例**：在「设置 → 通用 → 工作区连接」可以连接已部署的 ArcReel 实例，数据仍保存在远程实例上。
+
+已有 Docker 或源码部署时，见[迁移到桌面版](../guide/upgrade-1.0.md#migrate-to-desktop)。本文其余章节针对 Docker 与源码部署。
 
 ### 单进程运行与项目规模 {#scale-and-runtime}
 
@@ -104,6 +122,91 @@ deploy/projects/               数据根
 项目回收站位于 `projects/<项目名>/.arcreel/trash/`。完整的数据根备份会保留其中的删除记录，但项目 ZIP 导出不包含它。删除记录自删除起保留 30 天，应用启动时及运行期间会定期清理；恢复备份不会重置记录的保留期。
 
 已删除的项目会连同其项目回收站一起整体移至 `deleted_projects/<项目名>#deleted-<删除时间>/`，同样保留 30 天并按相同方式清理。你可以在「设置 → 存储与回收站 → 回收站」的「已删除项目」中恢复或彻底删除；恢复时若原名已被占用，项目会自动附加后缀以新名称恢复。
+
+### 1.3 镜像拉取失败时的替代方案 {#image-pull-alternatives}
+
+Compose 默认从 Docker Hub 拉取 `arcreel/arcreel:latest`。国内网络可能拉取超时。如果 Docker 配置了第三方镜像加速站，还可能出现「这镜像不在白名单」或 `this image is not in the allowlist` 错误，表示加速站拒绝代理 ArcReel 镜像。按下列顺序尝试。
+
+#### 改用 GitHub 容器镜像仓库 {#pull-from-ghcr}
+
+每个正式版本同时发布到 Docker Hub 和 `ghcr.io`，标签相同。将 Compose 文件中 `arcreel` 服务的镜像改为：
+
+```yaml
+image: ghcr.io/arcreel/arcreel:latest
+```
+
+然后在 Compose 目录执行：
+
+```bash
+docker compose pull arcreel
+docker compose up -d
+```
+
+Docker 的 `registry-mirrors` 只用于 Docker Hub 镜像，拉取 `ghcr.io` 时不会经过该加速站。`ghcr.io` 能否直连取决于当前网络。生产部署的 `postgres:18-alpine` 仍来自 Docker Hub，需要可用的加速站或代理。
+
+#### 为 Docker 配置代理 {#docker-proxy}
+
+镜像由 Docker 守护进程拉取，只在终端设置 `HTTP_PROXY` 不会生效。
+
+- **Docker Desktop**：打开「Settings → Resources → Proxies」，选择「Manual configuration」并填写代理地址。如果界面单独列出「Containers proxy」，镜像拉取以该项为准。Docker Desktop 会忽略 `daemon.json` 中的 `proxies`。
+- **Linux 上的 Docker Engine 23.0 或更高版本**：将以下字段合并到 `/etc/docker/daemon.json`，把示例地址换成自己的代理，保留文件中的其他配置。
+
+  ```json
+  {
+    "proxies": {
+      "http-proxy": "http://127.0.0.1:7890",
+      "https-proxy": "http://127.0.0.1:7890",
+      "no-proxy": "localhost,127.0.0.0/8"
+    }
+  }
+  ```
+
+  重启 Docker 后生效。重启可能中断正在运行的容器：
+
+  ```bash
+  sudo systemctl restart docker
+  docker compose pull
+  ```
+
+旧版本 Docker 可通过 systemd 环境变量配置，见 [Docker 守护进程代理文档](https://docs.docker.com/engine/daemon/proxy/)。守护进程代理只用于拉取镜像，不会改变 ArcReel 容器访问模型供应商的网络。
+
+#### 从源码构建 {#build-image-locally}
+
+构建过程仍需访问 Docker Hub（Node.js 与 Python 基础镜像）、`ghcr.io`（uv）、GitHub Releases（Pi CLI）以及 Debian、npm 和 PyPI 软件源。这些地址无法访问时，先配置上面的代理。
+
+1. 切换到要构建的版本，避免使用 `main` 上的开发代码。将 `vX.Y.Z` 换成 [Release](https://github.com/ArcReel/ArcReel/releases) 标签：
+
+   ```bash
+   git fetch --tags
+   git checkout vX.Y.Z
+   ```
+
+2. 编辑 `deploy/docker-compose.yml`，注释 `image` 行，启用 `build` 行：
+
+   ```yaml
+   services:
+     arcreel:
+       # image: arcreel/arcreel:latest
+       build: ../
+   ```
+
+   生产部署的 `deploy/production/docker-compose.yml` 需自行添加 `build: ../../`。
+3. 在 Compose 目录构建并启动：
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+守护进程代理只覆盖基础镜像的拉取。构建步骤中的下载也需要代理时，传入构建参数，再启动：
+
+```bash
+docker compose build \
+  --build-arg HTTP_PROXY=http://<代理主机>:<端口> \
+  --build-arg HTTPS_PROXY=http://<代理主机>:<端口>
+docker compose up -d
+```
+
+`<代理主机>` 必须能从构建容器访问，不能填 `127.0.0.1`。以后升级时，切换到新版本标签后重新执行构建命令，`docker compose pull` 不会更新本地构建的镜像。
 
 ## 2. 生产部署：PostgreSQL {#postgresql-deployment}
 
@@ -214,11 +317,13 @@ ArcReel 启动时会自动运行 Alembic 升级数据库结构；你也可以先
 
 远程 MCP 不提供 OAuth 授权，也不发布 OAuth 受保护资源元数据（RFC 9728）；因此，仅支持 OAuth 自动发现、无法手动填写 Bearer 凭证的客户端无法接入。
 
-ArcReel 的沙箱要求父进程环境中不得保留供应商密钥。若以下任一凭据环境变量存在非空值，服务会拒绝启动，并提示将其迁移至 WebUI 设置页：
+供应商密钥统一在 WebUI 中管理，不得写入服务进程的环境变量或 `.env`。若以下任一凭据环境变量存在非空值，服务会拒绝启动，并提示将其迁移至 WebUI 设置页：
 
 - `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`
-- `ARK_API_KEY` / `XAI_API_KEY` / `GEMINI_API_KEY` / `VIDU_API_KEY`
-- `DASHSCOPE_API_KEY` / `MINIMAX_API_KEY` / `AGNES_API_KEY` / `OPENAI_API_KEY`
+- `OPENAI_API_KEY` / `GEMINI_API_KEY` / `GOOGLE_API_KEY` / `XAI_API_KEY` / `DEEPSEEK_API_KEY`
+- `ARK_API_KEY` / `VOLCENGINE_API_KEY` / `DASHSCOPE_API_KEY` / `MINIMAX_API_KEY` / `XIAOMI_API_KEY`
+- `ZHIPU_API_KEY` / `ZHIPUAI_API_KEY` / `MOONSHOT_API_KEY` / `KIMI_API_KEY` / `AGNES_API_KEY`
+- `VIDU_API_KEY` / `PIXVERSE_API_KEY` / `KLING_API_KEY` / `KLING_ACCESS_KEY` / `KLING_SECRET_KEY`
 - `GOOGLE_APPLICATION_CREDENTIALS`（Vertex 凭据在设置页上传，保存在数据根下的 `vertex_keys/`）
 
 `ANTHROPIC_BASE_URL`、模型名等非密钥配置不会单独触发启动拒绝，但仍建议与对应凭据一起在 WebUI 中管理。
@@ -280,9 +385,9 @@ Compose 默认配置 60 秒容器停机总宽限期（`stop_grace_period: 60s`�
 
 ### 5.2 默认部署升级 {#upgrade-sqlite-deployment}
 
-从数据根布局调整之前的版本升级时，请先沿用原来的 Compose 文件执行下面的命令，再按[数据根布局迁移](#data-root-layout-migration)切换至单卷 Compose。
+以下步骤适用于已运行 `v0.40.0` 或更高版本的实例。更早的实例必须先升级到 `v0.40.0`，其中数据根仍为旧布局的，按[数据根布局迁移](#data-root-layout-migration)操作。
 
-在 `deploy/` 中：
+在 `deploy/` 中（如果此前按 5.4 节把镜像固定为 `0.40.0`，先在 Compose 文件里把 `image` 改回目标 1.0 标签如 `arcreel/arcreel:1.0.0` 或 `arcreel/arcreel:latest`）：
 
 ```bash
 # 先备份，见后文
@@ -296,9 +401,9 @@ curl -f http://localhost:1241/health
 
 ### 5.3 生产部署升级 {#upgrade-postgresql-deployment}
 
-从数据根布局调整之前的版本升级时，同样先沿用原来的 Compose 文件，再按[数据根布局迁移](#data-root-layout-migration)切换至单卷 Compose。
+同样要求实例已运行 `v0.40.0` 或更高版本。更早的实例先升级到 `v0.40.0`，见[数据根布局迁移](#data-root-layout-migration)。
 
-在 `deploy/production/` 中：
+在 `deploy/production/` 中（如果此前按 5.4 节把镜像固定为 `0.40.0`，先在 Compose 文件里把 `image` 改回目标 1.0 标签如 `arcreel/arcreel:1.0.0` 或 `arcreel/arcreel:latest`）：
 
 ```bash
 # 先备份数据库和数据根 projects/
@@ -314,6 +419,12 @@ curl -f http://localhost:1241/health
 应用启动时会执行数据库迁移。不要在没有备份的情况下跳过多个版本直接升级。
 
 ### 5.4 数据根布局迁移 {#data-root-layout-migration}
+
+:::info 仅在升级到 v0.40.0 时适用
+
+ArcReel 1.0 只支持从 `v0.40.0` 升级。已成功启动过 `v0.40.0` 的实例已完成布局迁移，升级到 1.0 时可跳过本节。更早的实例先按本节升级到 `v0.40.0`，再按 [1.0.0 升级迁移指南](../guide/upgrade-1.0.md#compatibility-baseline)升级到 1.0。
+
+:::
 
 从项目、数据库等平铺在数据根下的旧版本升级时，首次启动会自动将数据根整理为[持久化目录](#sqlite-volumes)一节所示的新布局。数据根仍是原先配置和挂载的目录，无需修改环境变量：
 
@@ -331,14 +442,14 @@ curl -f http://localhost:1241/health
 
 **升级前备份整个数据根**，连同数据根外的旧日志目录与旧凭据目录（Docker 中为 `./logs`、`./vertex_keys` 卷，其余部署为代码目录下的 `logs/` 与数据根上一级的 `vertex_keys/`）；外部数据库另行备份。迁移会把这两处的文件搬进数据根。旧版本会把 `projects/` 当成一个项目，也不认识新的数据库文件名；降级需要恢复这份备份。
 
-新版 Compose 仅挂载一个数据卷 `./projects`（外加 `.env` 和 `claude_data/`），不再挂载 `./logs` 与 `./vertex_keys`。旧卷中的文件只有在启动时仍处于挂载状态才会被并入数据根，其中 Vertex 凭据仅在布局迁移那一次搬入，写入完成标记后不再处理。因此，Docker 部署从旧版本升级需要分两步进行（以下以 `deploy/` 为例，生产部署请替换为 `deploy/production/`）：
+`v0.40.0` 的 Compose 仅挂载一个数据卷 `./projects`（外加 `.env` 和 `claude_data/`），不再挂载 `./logs` 与 `./vertex_keys`。1.0 的 Compose 还会挂载 `codex_data/`、`gemini_data/` 与 `pi_data/`，用于保存各 Harness 的状态。旧卷中的文件只有在启动时仍处于挂载状态才会被并入数据根，其中 Vertex 凭据仅在布局迁移那一次搬入，写入完成标记后不再处理。因此，Docker 部署从旧版本升级到 `v0.40.0` 需要分两步进行（以下以 `deploy/` 为例，生产部署请替换为 `deploy/production/`）：
 
-1. **保留旧卷挂载，先启动新版。** 如果固定了镜像标签，先将 ArcReel 的镜像标签改为目标版本。保留原 Compose 的卷挂载，按[默认部署升级](#upgrade-sqlite-deployment)或[生产部署升级](#upgrade-postgresql-deployment)执行 `docker compose pull` 与 `docker compose up -d`。此时两个旧卷仍处于挂载状态，首次启动会将其中的文件并入数据根。请在启动日志中确认出现「数据根布局迁移完成」，并核实原有日志和凭据文件已出现在 `deploy/projects/logs/` 与 `deploy/projects/vertex_keys/` 下（凭据文件名可能已更名为 `vertex_cred_<凭据编号>.json`）。
-2. **再切换至单卷 Compose。** 删除 Compose 中的 `./logs` 与 `./vertex_keys` 两行挂载配置（或直接换用新版 Compose 文件），再执行 `docker compose up -d`。完成后即可删除 `deploy/logs/` 和 `deploy/vertex_keys/`；若其中仍有残留文件（例如数据根中已存在同名文件，或旧卷以只读方式挂载），删除前请先确认不再需要。
+1. **保留旧卷挂载，先启动 `v0.40.0`。** 将 ArcReel 的镜像固定为 `arcreel/arcreel:0.40.0`，不要使用 `latest`，否则可能直接拉取 1.0 并被启动预检拒绝。保留原 Compose 的卷挂载，执行 `docker compose pull` 与 `docker compose up -d`。此时两个旧卷仍处于挂载状态，首次启动会将其中的文件并入数据根。请在启动日志中确认出现「数据根布局迁移完成」，并核实原有日志和凭据文件已出现在 `deploy/projects/logs/` 与 `deploy/projects/vertex_keys/` 下（凭据文件名可能已更名为 `vertex_cred_<凭据编号>.json`）。
+2. **再切换至单卷 Compose。** 删除 Compose 中的 `./logs` 与 `./vertex_keys` 两行挂载配置（或直接换用 `v0.40.0` 的 Compose 文件，并保持镜像标签为 `0.40.0`），再执行 `docker compose up -d`。完成后即可删除 `deploy/logs/` 和 `deploy/vertex_keys/`；若其中仍有残留文件（例如数据根中已存在同名文件，或旧卷以只读方式挂载），删除前请先确认不再需要。
 
-如果已经换用新版 Compose 但尚未启动新版本，请在首次启动前临时把这两行挂载加回去，再按上述两个阶段操作。
+如果已经换用单卷 Compose 但尚未启动 `v0.40.0`，请在首次启动前临时把这两行挂载加回去，再按上述两个阶段操作。
 
-如果已经换用新版 Compose 且启动过新版本，旧卷中的文件将不再自动并入，需要手动补齐。由于旧卷文件由容器内 root 用户写入，必要时请在命令前加上 `sudo`：
+如果已经换用单卷 Compose 且启动过 `v0.40.0`，旧卷中的文件将不再自动并入，需要手动补齐。由于旧卷文件由容器内 root 用户写入，必要时请在命令前加上 `sudo`：
 
 ```bash
 # 在 deploy/ 中执行
@@ -700,7 +811,7 @@ docker compose logs --tail=300 arcreel
 
 - `.env` 是否存在；
 - 端口 `1241` 是否被占用；
-- 镜像是否成功拉取；
+- 镜像是否成功拉取，失败时见[镜像拉取失败时的替代方案](#image-pull-alternatives)；
 - 挂载目录是否可写；
 - 生产部署是否设置 `POSTGRES_PASSWORD`。
 

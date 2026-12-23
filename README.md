@@ -143,9 +143,20 @@ ArcReel 支持旁白/解说、剧情演绎和广告/短片。创作者可以让 
 
 ## 从输入到成片
 
-旁白/解说和剧情演绎项目先确认脚本规划。广告/短片项目直接生成正式脚本。分镜图生视频用分镜图作起始画面。参考生视频用视频单元和参考素材生成镜头。视频和音频剪辑后，可以输出成片或剪映草稿。创作类型、生成模式和内容确认见[创作流程与模式](https://docs.arc-reel.com/guide/workflows)。
+可以导入小说或剧本，也可以从一句灵感或空白项目开始。先登记角色、场景等资产，再按集编写正式脚本。广告/短片项目只有一集。分镜图生视频用分镜图作起始画面。参考生视频用视频单元和参考素材生成镜头。视频和音频剪辑后，可以输出成片或剪映草稿。创作类型、生成模式和内容确认见[创作流程与模式](https://docs.arc-reel.com/guide/workflows)。
 
 ## 快速开始
+
+### 桌面版
+
+从 [GitHub Releases](https://github.com/ArcReel/ArcReel/releases/latest) 或[官网](https://arc-reel.com)下载安装包，无需安装 Docker：
+
+- **macOS**：仅支持 Apple Silicon（`arm64`），下载 `.dmg`。应用已签名并经过 Apple 公证。
+- **Windows**：支持 x64，下载 `-x64-setup.exe`。安装包暂未签名，首次运行时 Windows SmartScreen 可能弹出警告。
+
+桌面版目前处于 Beta 阶段。安装步骤和数据目录见[安装桌面版](https://docs.arc-reel.com/guide/getting-started#install-desktop)。已有 Docker 或源码部署时，见[迁移到桌面版](https://docs.arc-reel.com/guide/upgrade-1.0#migrate-to-desktop)。
+
+### Docker 自托管
 
 准备好 Docker 和 Docker Compose 后，执行以下命令：
 
@@ -157,11 +168,15 @@ cp .env.example .env
 docker compose up -d
 ```
 
+如果拉取镜像失败，可改用 `ghcr.io` 镜像、配置代理或本地构建，见[镜像拉取失败时的替代方案](https://docs.arc-reel.com/ops/deployment#image-pull-alternatives)。
+
 打开浏览器访问 <http://localhost:1241>，使用默认用户名 `admin` 登录。如果 `AUTH_PASSWORD` 留空，首次启动时会自动生成随机密码并写回 `deploy/.env`。
 
 > 默认的 Compose 配置会将 `1241` 端口发布到宿主机的所有网络接口。如需远程访问，请先配置认证，并通过 HTTPS 反向代理、VPN 或安全隧道接入。详见[反向代理与 HTTPS](https://docs.arc-reel.com/ops/deployment#reverse-proxy-and-https)。
 
-登录后进入 **设置** 页面，配置 ArcReel Agent 以及文本、图像、视频等生成能力，随后即可创建项目开始制作。
+### 首次配置
+
+进入 **设置** 页面，配置 ArcReel Agent 以及文本、图像、视频等生成能力，随后即可创建项目开始制作。
 
 完整的首次使用流程见 [完整入门教程](https://docs.arc-reel.com/guide/getting-started)；生产部署、升级、备份和反向代理见 [部署与运维](https://docs.arc-reel.com/ops/deployment)。
 

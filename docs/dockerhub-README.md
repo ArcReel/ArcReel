@@ -21,7 +21,7 @@ Images are published for `linux/amd64` and `linux/arm64`, with SBOM and provenan
 
 ## Quick start
 
-Run ArcReel with the Compose files in the [ArcReel repository](https://github.com/ArcReel/ArcReel/tree/main/deploy). They configure the data volumes and the kernel capabilities required by the Agent sandbox.
+Run ArcReel with the Compose files in the [ArcReel repository](https://github.com/ArcReel/ArcReel/tree/main/deploy). They configure the published port, the data and Agent state volumes, and the health check.
 
 - [Getting Started](https://docs.arc-reel.com/en/guide/getting-started) covers installation, initial authentication, and the first video.
 - [Deployment and Operations](https://docs.arc-reel.com/en/ops/deployment) covers remote access, databases, upgrades, and backups.
