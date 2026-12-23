@@ -17,7 +17,12 @@ from lib.artifacts.artifact_manifest import (
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
-from lib.artifacts.visual_artifact_provenance import build_reference_video_artifact_visual_basis
+from lib.artifacts.visual_artifact_provenance import (
+    GridStoryboardVisual,
+    VisualReference,
+    build_grid_member_storyboard_visual_basis,
+    build_reference_video_artifact_visual_basis,
+)
 from lib.infra.json_io import atomic_write_json, load_json_or_none
 from lib.project.asset_derivatives import derivative_artifact_key
 from lib.project.asset_merge import AssetMergeEpisodeImpact
@@ -31,6 +36,7 @@ from lib.script.reference_video.request_projection import (
 )
 from lib.speech.speech_artifact_provenance import build_video_duration_basis, build_video_speech_basis
 from lib.speech.speech_composition import admit_script_unit
+from tests.factories import export_exchange_history
 
 PROJECT = "demo"
 
@@ -431,25 +437,27 @@ class TestMergeWithProducedArtifacts:
 
     _GRID_ID = "grid_123456789abc"
 
-    def _split_storyboard(self, produced: ProjectManager, reference: str) -> tuple[ArtifactKey, ...]:
-        """E1S03 改为宫格切格分镜，宫格记录冻结 *reference* 的衍生图；宫格与切格分镜都是现行。"""
+    def _split_storyboard(self, produced: ProjectManager, scene_ids: list[str], references: list[str]) -> None:
         project_dir = produced.get_project_path(PROJECT)
         grid_id = self._GRID_ID
-        script = _script(produced, 1)
-        script["segments"][2]["characters_in_segment"] = [reference]
-        script["segments"][2]["generated_assets"].update(grid_id=grid_id, grid_cell_index=0)
-        _write_episode(produced, 1, script)
-        owner, derivative = reference.split("/")
+        items = {item["segment_id"]: item for item in _script(produced, 1)["segments"]}
+        members = [
+            GridStoryboardVisual(sid, items[sid]["image_prompt"], items[sid].get("video_prompt")) for sid in scene_ids
+        ]
+        images = [
+            ReferenceImage(path=f"characters/derivatives/{name}.png", name=name, ref_type="character")
+            for name in references
+        ]
         grid = GridGeneration(
             id=grid_id,
             episode=1,
             script_file="episode_1.json",
-            scene_ids=["E1S03"],
+            scene_ids=scene_ids,
             grid_image_path=f"grids/{grid_id}.png",
             rows=2,
             cols=2,
             cell_count=4,
-            frame_chain=build_frame_chain(["E1S03"], 2, 2),
+            frame_chain=build_frame_chain(scene_ids, 2, 2),
             status="completed",
             prompt="grid",
             provider="provider",
@@ -458,19 +466,40 @@ class TestMergeWithProducedArtifacts:
             created_at="2026-01-01T00:00:00Z",
             split_at="2026-01-01T00:01:00Z",
             video_aspect_ratio="9:16",
-            reference_images=[
-                ReferenceImage(
-                    path=f"characters/derivatives/{owner}/{derivative}.png", name=reference, ref_type="character"
-                )
-            ],
+            reference_images=images,
         )
         atomic_write_json(project_dir / "grids" / f"{grid_id}.json", grid.to_dict())
-        _write_artifact(project_dir, f"grids/{grid_id}.png")
-        keys = (ArtifactKey.episode_grid(1, grid_id), ArtifactKey.episode_storyboard(1, "E1S03"))
-        for key in keys:
+        composite = _write_artifact(project_dir, f"grids/{grid_id}.png")
+        _claim_current(project_dir, ArtifactKey.episode_grid(1, grid_id))
+        versions = VersionManager(project_dir)
+        project = produced.load_project(PROJECT)
+        for index, sid in enumerate(scene_ids):
+            basis = build_grid_member_storyboard_visual_basis(
+                group_id=grid_id,
+                members=members,
+                cell_index=index,
+                composite_image=composite,
+                rows=grid.rows,
+                columns=grid.cols,
+                style=project.get("style") or "",
+                member_aspect_ratio="9:16",
+                references=[
+                    VisualReference(project_dir / image.path, "asset_sheet", image.ref_type, image.name, "sheet")
+                    for image in images
+                ],
+            )
+            versions.add_version(
+                "storyboards",
+                sid,
+                "",
+                source_file=project_dir / f"storyboards/scene_{sid}.png",
+                source="grid_split",
+                artifact_image_basis=basis.to_evidence_dict(),
+            )
+            key = ArtifactKey.episode_storyboard(1, sid)
             _claim_current(project_dir, key)
+            assert ArtifactCurrencyResolver(project_dir).resolve_basis(key) == basis
         assert self._grid_currency(produced) == (True, True)
-        return keys
 
     def _grid_currency(self, produced: ProjectManager) -> tuple[bool, bool]:
         return (
@@ -478,9 +507,12 @@ class TestMergeWithProducedArtifacts:
             self._current(produced, ArtifactKey.episode_storyboard(1, "E1S03"), "storyboards/scene_E1S03.png"),
         )
 
-    def test_a_grid_on_a_moved_derivative_stays_current(self, produced: ProjectManager) -> None:
+    @pytest.mark.parametrize("legacy_history", [False, True])
+    def test_a_grid_on_a_moved_derivative_stays_current(self, produced: ProjectManager, legacy_history: bool) -> None:
         """衍生连图迁到保留方名下，宫格记录随之改写名字与路径：宫格与切格分镜保持现行，预览不计入。"""
-        self._split_storyboard(produced, "老王/战损")
+        self._split_storyboard(produced, ["E1S03"], ["老王/战损"])
+        if legacy_history:
+            export_exchange_history(produced.get_project_path(PROJECT))
 
         preview = produced.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
         produced.merge_asset(PROJECT, "characters", "老王", "王建国")
@@ -498,25 +530,14 @@ class TestMergeWithProducedArtifacts:
         self, produced: ProjectManager, script_still_references_source: bool, uploaded_cell: bool
     ) -> None:
         """选中手动上传的格子按上传字节判定时效：宫格丢了共享参考图也保持现行，预览不计入。"""
-        self._split_storyboard(produced, "老王/战损")
         project_dir = produced.get_project_path(PROJECT)
         script = _script(produced, 1)
         script["segments"][1]["characters_in_segment"] = ["老王/便装"]
-        script["segments"][1]["generated_assets"].update(grid_id=self._GRID_ID, grid_cell_index=0)
-        script["segments"][2]["generated_assets"]["grid_cell_index"] = 1
         if not script_still_references_source:
             for segment in script["segments"]:
                 segment["characters_in_segment"] = ["王建国"]
         _write_episode(produced, 1, script)
-        path = project_dir / "grids" / f"{self._GRID_ID}.json"
-        grid = GridGeneration.from_dict(load_json_or_none(path))
-        grid.scene_ids = ["E1S02", "E1S03"]
-        grid.frame_chain = build_frame_chain(grid.scene_ids, 2, 2)
-        assert grid.reference_images is not None
-        grid.reference_images.append(
-            ReferenceImage(path="characters/derivatives/老王/便装.png", name="老王/便装", ref_type="character")
-        )
-        atomic_write_json(path, grid.to_dict())
+        self._split_storyboard(produced, ["E1S02", "E1S03"], ["老王/战损", "老王/便装"])
         if uploaded_cell:
             staged = project_dir / ".E1S03.upload.png"
             staged.write_bytes(b"uploaded-cell")

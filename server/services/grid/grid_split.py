@@ -248,8 +248,6 @@ async def _apply_grid_split(
                 cell_assignments.append((frame.index, resource_id, cell_rel))
                 updated_ids.append(resource_id)
                 asset_updates.append((resource_id, "storyboard_image", cell_rel))
-                asset_updates.append((resource_id, "grid_id", grid.id))
-                asset_updates.append((resource_id, "grid_cell_index", frame.index))
 
             if missing_ids:
                 logger.warning(

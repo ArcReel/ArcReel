@@ -7,8 +7,8 @@ export type UnitPersistedStatus = "pending" | "storyboard_ready" | "completed";
 export interface UnitGeneratedAssets {
   storyboard_image: string | null;
   storyboard_last_image: string | null;
-  grid_id: string | null;
-  grid_cell_index: number | null;
+  grid_id?: string | null;
+  grid_cell_index?: number | null;
   video_clip: string | null;
   video_uri: string | null;
   video_thumbnail?: string | null;

@@ -788,7 +788,51 @@ class TestNoServerPathLeak:
         assert (await queue.list_tasks())["items"] == []
 
 
-@pytest.mark.parametrize("submitted_duration", [None, 6])
+@pytest.mark.parametrize(("saved", "requested", "status"), [(12, 4, 200), (4, 12, 422)])
+async def test_video_validates_the_requested_duration_before_enqueue(
+    tmp_path, monkeypatch, db_factory, saved, requested, status
+):
+    segments = _default_segments()
+    segments[0]["duration_seconds"] = saved
+    pm, _ = _seed_project(
+        tmp_path,
+        project_updates={"video_provider_i2v": "gemini-vertex/veo-3.1-generate-001"},
+        script={"episode": 1, "content_mode": "narration", "segments": segments},
+    )
+    app, queue = _build_app(monkeypatch, pm, db_factory, bypass_video_prechecks=False)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/api/v1/projects/demo/generate/video/E1S01",
+            json={"script_file": "episode_1.json", "prompt": "转身", "duration_seconds": requested},
+        )
+
+    body = response.json()
+    assert response.status_code == status, body.get("detail", body.get("receipt"))
+    if status == 422:
+        assert (await queue.list_tasks())["items"] == []
+    else:
+        task = await queue.get_task(body["task_id"])
+        assert task is not None
+        assert task["payload"]["generation_options"]["duration_seconds"] == requested
+
+
+async def test_video_duration_change_conflicts_with_active_task(tmp_path, monkeypatch, db_factory):
+    pm, _ = _seed_project(tmp_path, project_updates={"video_provider_i2v": "gemini-vertex/veo-3.1-generate-001"})
+    app, queue = _build_app(monkeypatch, pm, db_factory, bypass_video_prechecks=False)
+    url = "/api/v1/projects/demo/generate/video/E1S01"
+    payload = {"script_file": "episode_1.json", "prompt": "转身"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        first = await client.post(url, json={**payload, "duration_seconds": 4})
+        assert first.json()["receipt"] == "submitted"
+        changed = await client.post(url, json={**payload, "duration_seconds": 6})
+
+    body = changed.json()
+    assert body["receipt"] == "conflict"
+    assert body["generation_batch"]["members"][0]["problem"]["params"]["task_id"] == first.json()["task_id"]
+    assert (await queue.list_tasks())["total"] == 1
+
+
+@pytest.mark.parametrize("submitted_duration", [None, 8])
 async def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
     tmp_path, monkeypatch, db_factory, http_mock, submitted_duration
 ):

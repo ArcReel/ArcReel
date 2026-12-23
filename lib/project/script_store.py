@@ -1033,8 +1033,6 @@ class ProjectScriptStore(ProjectStore):
             "video_thumbnail": None,
             "video_uri": None,
             "narration_audio": None,
-            "grid_id": None,
-            "grid_cell_index": None,
             "status": "pending",
             "video_generated_at": None,
         }

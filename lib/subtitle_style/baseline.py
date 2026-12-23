@@ -1,31 +1,38 @@
-"""字幕样式基线：剪映草稿的字幕样式，成片烧入的字幕按它换算。
-
-白字、粗体、黑色描边与阴影；竖屏字号 12、行宽占画布宽度 82%、纵向位置 −0.75，横屏字号 8、行宽 60%、
-纵向位置 −0.8。剪辑视图预览按同一组数值换算字幕外观（frontend/src/components/studio/edit/subtitle-layout.ts
-``subtitleLayout``），改动时一并修改。
-"""
+"""剪映草稿与成片烧入共用的字幕样式基线。"""
 
 from dataclasses import dataclass
 
-JIANYING_FONT_PX_PER_SIZE = 5
-"""剪映字号 1 在短边 1080 的画布上约合 5 像素字身。"""
+JIANYING_FONT_PX_PER_SIZE_AT_1080_WIDTH = 6.2
+"""剪映专业版 6.x 在画布宽 1080 时，``TextStyle.size = 1`` 的全角字宽约为 6.2 像素，
+并随画布宽度等比缩放（约 ``size * 6.2 * width / 1080`` 像素）。
+"""
 
 
 @dataclass(frozen=True, slots=True)
 class SubtitleStyleBaseline:
-    """``size`` 是剪映字号；``max_line_width`` 是行宽占画布宽度的比例；``transform_y`` 是剪映的纵向位置，
-    以半个画布高为单位，−1 为底边、0 为居中。"""
+    """``max_line_width`` 占画布宽度的比例；``transform_y`` 与 ``extra_track_raise`` 以半个画布高为单位，
+    其中 ``transform_y`` 取 −1 为底边、0 为居中。
+    """
 
     size: float
+    em_at_1080_short_side: int
     max_line_width: float
     transform_y: float
+    extra_track_raise: float
 
 
 def subtitle_style_baseline(width: int, height: int) -> SubtitleStyleBaseline:
-    """按画布横竖取字幕样式基线。"""
-    if height > width:
-        return SubtitleStyleBaseline(size=12.0, max_line_width=0.82, transform_y=-0.75)
-    return SubtitleStyleBaseline(size=8.0, max_line_width=0.6, transform_y=-0.8)
+    if width <= 0 or height <= 0:
+        width, height = 9, 16
+    portrait = height > width
+    target_em = 60 if portrait else 40
+    return SubtitleStyleBaseline(
+        size=round((target_em / JIANYING_FONT_PX_PER_SIZE_AT_1080_WIDTH) * (min(width, height) / width), 1),
+        em_at_1080_short_side=target_em,
+        max_line_width=0.82 if portrait else 0.6,
+        transform_y=-0.75 if portrait else -0.8,
+        extra_track_raise=0.2 if portrait else 0.24,
+    )
 
 
-__all__ = ["JIANYING_FONT_PX_PER_SIZE", "SubtitleStyleBaseline", "subtitle_style_baseline"]
+__all__ = ["JIANYING_FONT_PX_PER_SIZE_AT_1080_WIDTH", "SubtitleStyleBaseline", "subtitle_style_baseline"]

@@ -39,7 +39,7 @@ from pyJianYingDraft import (
 from lib.edit_timeline.transitions import transition_preset
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.jianying_draft.placement import DraftPlacement, PlacedClip, stack_tracks
-from lib.subtitle_style.baseline import subtitle_style_baseline
+from lib.subtitle_style.baseline import SubtitleStyleBaseline, subtitle_style_baseline
 
 type JianyingVersion = Literal["5", "6"]
 
@@ -54,9 +54,8 @@ SUBTITLE_TRACK = "字幕"
 NARRATION_TRACK = "旁白"
 AUDIO_TRACK_NAMES = {"music": "BGM", "sfx": "音效", "ambience": "环境音", "voiceover": "外部配音"}
 SUBTITLE_FONT = FontType.SourceHanSansCN_Bold
-EXTRA_SUBTITLE_TRACK_RAISE = 0.2
-"""每多一条字幕轨，整轨字幕比上一条再上移的距离，以剪映纵向位置计（半个画布高为 1）。"""
 
+_MAX_SUBTITLE_TRACK_Y = 0.85
 _STORED_SUFFIXES = frozenset({".mp4", ".webm", ".mov", ".avi", ".mkv", ".png", ".jpg", ".jpeg"})
 
 
@@ -77,9 +76,13 @@ def canvas_size(aspect_ratio: str) -> tuple[int, int]:
     return 1080, round(1080 * height_ratio / width_ratio / 2) * 2
 
 
-def _subtitle_style(width: int, height: int) -> tuple[TextStyle, TextBorder, TextShadow, float]:
-    """字幕样式按样式基线（:mod:`lib.subtitle_style.baseline`）：白字、粗体、描边、阴影；最后一项是纵向位置。"""
-    baseline = subtitle_style_baseline(width, height)
+def _subtitle_track_step(baseline: SubtitleStyleBaseline, track_count: int) -> float:
+    if track_count <= 1:
+        return 0.0
+    return min(baseline.extra_track_raise, (_MAX_SUBTITLE_TRACK_Y - baseline.transform_y) / (track_count - 1))
+
+
+def _subtitle_style(baseline: SubtitleStyleBaseline) -> tuple[TextStyle, TextBorder, TextShadow]:
     return (
         TextStyle(
             size=baseline.size,
@@ -91,7 +94,6 @@ def _subtitle_style(width: int, height: int) -> tuple[TextStyle, TextBorder, Tex
         ),
         TextBorder(color=(0.0, 0.0, 0.0), width=30.0),
         TextShadow(color=(0.0, 0.0, 0.0), alpha=0.7, diffuse=8.0, distance=3.0, angle=-45.0),
-        baseline.transform_y,
     )
 
 
@@ -177,7 +179,6 @@ def write_jianying_draft(
 
     始终至少有一条字幕轨，带旁白版本至少有一条旁白轨；旁白或字幕互相重叠时按需增轨，每条轨内不重叠。
     重叠音频分轨，音量与淡入淡出写进片段的音量与淡入淡出字段。
-    新增的字幕轨整轨上移，第 n 条比第一条高 ``(n - 1) × EXTRA_SUBTITLE_TRACK_RAISE``。
     草稿目录与素材暂存都放在 ``workspace`` 下，由调用方负责清理。
     """
     root = workspace
@@ -254,9 +255,11 @@ def write_jianying_draft(
                 segment.add_fade(sound.fade_in_us, sound.fade_out_us)
             script.add_segment(segment, audio_names[index])
 
-    style, border, shadow, transform_y = _subtitle_style(width, height)
+    baseline = subtitle_style_baseline(width, height)
+    style, border, shadow = _subtitle_style(baseline)
+    step = _subtitle_track_step(baseline, len(subtitle_tracks))
     for index, track in enumerate(subtitle_tracks):
-        position = ClipSettings(transform_y=transform_y + index * EXTRA_SUBTITLE_TRACK_RAISE)
+        position = ClipSettings(transform_y=baseline.transform_y + index * step)
         for subtitle in track:
             script.add_segment(
                 TextSegment(

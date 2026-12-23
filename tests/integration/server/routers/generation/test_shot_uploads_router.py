@@ -10,7 +10,10 @@ from fastapi import FastAPI, UploadFile
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
+from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.artifacts.version_manager import VersionManager
+from lib.artifacts.visual_artifact_provenance import UPLOADED_STORYBOARD_BASIS_KIND
 from lib.i18n.zh import errors as zh_errors
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
@@ -62,8 +65,6 @@ def _seed_shot_project(tmp_path) -> ProjectManager:
                         "video_clip": None,
                         "video_uri": None,
                         "video_thumbnail": None,
-                        "grid_id": None,
-                        "grid_cell_index": None,
                         "status": "pending",
                     },
                 },
@@ -148,9 +149,6 @@ class TestShotStoryboardUpload:
         assert info["versions"][0]["original_filename"] == "board.jpg"
 
     def test_restoring_a_manual_upload_preserves_its_manifest_claim(self, tmp_path, monkeypatch):
-        from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
-        from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
-
         client, pm = _client(monkeypatch, tmp_path)
         with client:
             first = _upload(client, "storyboard", "first.png", _img_bytes("PNG"))
@@ -174,6 +172,10 @@ class TestShotStoryboardUpload:
         old = project_path / "storyboards" / "scene_E1S01.png"
         old.parent.mkdir(parents=True, exist_ok=True)
         old.write_bytes(_img_bytes("PNG"))
+        with pm.locked_script("demo", "episode_1.json", validate=False) as script:
+            script["segments"][0]["generated_assets"].update(
+                storyboard_image="storyboards/scene_E1S01.png", grid_id="previous-grid", grid_cell_index=1
+            )
 
         with client:
             resp = _upload(client, "storyboard", "new.png", _img_bytes("PNG", size=(16, 16)))
@@ -186,6 +188,12 @@ class TestShotStoryboardUpload:
         assert len(info["versions"]) == 2
         assert info["versions"][0].get("source") is None
         assert info["versions"][1]["source"] == "manual_upload"
+        resolver = ArtifactCurrencyResolver(project_path)
+        key = ArtifactKey.episode_storyboard(1, "E1S01")
+        basis = resolver.resolve_basis(key)
+        assert basis is not None
+        assert basis.kind == UPLOADED_STORYBOARD_BASIS_KIND
+        assert resolver.compare(key, artifact_path="storyboards/scene_E1S01.png").status is ArtifactStatus.CURRENT
 
     def test_invalid_image_rejected(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)

@@ -32,8 +32,6 @@ export interface ShotFacts {
   image: string | null;
   video: string | null;
   thumbnail: string | null;
-  /** 旧联合图分到这一镜的来源；切分后仍保留。 */
-  gridId: string | null;
   excerpt: string;
   searchText: string;
   status?: ShotArtifactStatus;
@@ -41,7 +39,7 @@ export interface ShotFacts {
   reference: boolean;
 }
 
-type MediaFields = { storyboard_image?: string | null; video_clip?: string | null; video_thumbnail?: string | null; grid_id?: string | null };
+type MediaFields = { storyboard_image?: string | null; video_clip?: string | null; video_thumbnail?: string | null };
 
 function assets(row: Shot): MediaFields | null {
   const media = row.generated_assets as MediaFields | null | undefined;
@@ -59,7 +57,6 @@ export function shotFacts(row: Shot, kind: Kind): ShotFacts {
     image,
     video,
     thumbnail: image || media?.video_thumbnail || null,
-    gridId: media?.grid_id || null,
     excerpt: (kind === "segments" ? row.novel_text ?? "" : textFor({ ...row, image_prompt: null }, kind)).replace(/\s+/g, " ").trim(),
     searchText: textFor(row, kind).replace(/\s+/g, " ").trim(),
   };

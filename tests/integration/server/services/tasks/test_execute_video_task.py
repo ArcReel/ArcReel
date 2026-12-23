@@ -124,6 +124,51 @@ class TestGenerationTasks:
         assert assets["video_clip"] == "videos/scene_E1S01.mp4"
         assert assets["video_uri"] == "uri"
 
+    async def test_video_worker_sends_requested_duration_to_provider(
+        self, tmp_path, monkeypatch, bound_db_factory, http_mock
+    ):
+        from fastapi import FastAPI
+        from httpx2 import ASGITransport, AsyncClient
+
+        from lib.config.service import ConfigService
+        from server.routers.generation import generate
+        from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
+        from tests.factories import image_bytes
+        from tests.fakes import MP4_BYTES, ark_video_routes
+        from tests.http_capture import only_request, request_json
+
+        pm, project_path = seed_real_task_project(
+            tmp_path, project_overrides={"video_provider_i2v": "ark/doubao-seedance-2-0-260128"}
+        )
+        mutate_script_json(
+            project_path,
+            lambda s: s["segments"][0].update(novel_text="他跑过旷野。", video_prompt="跑", duration_seconds=12),
+        )
+        (project_path / "storyboards/scene_E1S01.png").write_bytes(image_bytes())
+        seed_current_storyboard(project_path)
+        use_project_manager(monkeypatch, pm)
+        queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
+        use_generation_queue(monkeypatch, queue)
+        async with bound_db_factory.begin() as session:
+            await ConfigService(session).set_provider_config("ark", "api_key", "test")
+        app = FastAPI()
+        override_auth(app)
+        app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/api/v1/projects/demo/generate/video/E1S01", json={**_BASE_PAYLOAD, "duration_seconds": 4}
+            )
+        assert response.status_code == 200, response.text
+        task = await queue.claim_next_task("video")
+        assert task is not None
+        assert task["task_id"] == response.json()["task_id"]
+
+        video_url = "https://ark-cdn.test/video.mp4"
+        submit = ark_video_routes(http_mock, "job", video_url, tokens=40)
+        http_mock.get(video_url).respond(200, content=MP4_BYTES)
+        await generation_tasks.execute_generation_task(task, claimed_provider_id="ark")
+        assert request_json(only_request(submit))["duration"] == 4
+
     @pytest.mark.parametrize("switch_model", [True, False], ids=["model-and-input", "input-only"])
     async def test_storyboard_worker_materializes_current_request_and_checkpoints_staged_frames(
         self,

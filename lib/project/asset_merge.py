@@ -383,11 +383,18 @@ def speech_signature(kind: str, item: Mapping[str, Any]) -> str | None:
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class GridMergeReferences:
+    outdated_grid_ids: set[str] = field(default_factory=set)
+    grid_reference_names: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    storyboard_histories: Mapping[str, Any] = field(default_factory=dict)
+
+
 def grid_merge_references(
     project_dir: Path, asset_type: str, source: str, folded_derivatives: Sequence[str]
-) -> tuple[set[str], dict[str, tuple[str, ...]]]:
-    """会丢失共享参考图的宫格 ID，以及每张宫格当前可用的冻结参考图名字。"""
+) -> GridMergeReferences:
     from lib.artifacts.artifact_planner import TargetStatePlanner
+    from lib.artifacts.planner_context import RuntimePlanningContext
 
     removed = [
         *asset_files_named(project_dir, ASSET_SPECS[asset_type], source),
@@ -402,9 +409,13 @@ def grid_merge_references(
         for locator in asset_media_locators_named(project_dir, ASSET_SPECS[asset_type], source)
     }
     try:
-        grids = TargetStatePlanner(project_dir).load_grid_records()
+        runtime = RuntimePlanningContext()
+        planner = TargetStatePlanner(project_dir, runtime=runtime)
+        grids = planner.load_grid_records()
+        keys = {("storyboards", sid) for grid in grids if grid.split_at for sid in grid.scene_ids}
+        histories = runtime.selected_history(project_dir, planner.adapter, planner.history_store, keys) if keys else {}
     except ArtifactManifestError, OSError, ValueError:
-        return set(), {}
+        return GridMergeReferences()
     outdated = {
         grid.id
         for grid in grids
@@ -420,7 +431,34 @@ def grid_merge_references(
         )
         for grid in grids
     }
-    return outdated, names
+    return GridMergeReferences(
+        outdated_grid_ids=outdated,
+        grid_reference_names=names,
+        storyboard_histories=histories.get("storyboards", {}),
+    )
+
+
+def storyboard_grid_ids(script: dict[str, Any], histories: Mapping[str, Any]) -> dict[str, str]:
+    from lib.artifacts.planner_context import selected_storyboard_grid_membership
+    from lib.script.script_models import get_generated_assets
+    from lib.script.storyboard_sequence import get_storyboard_items
+
+    if not histories:
+        return {}
+    try:
+        items, id_field, *_ = get_storyboard_items(script)
+    except ScriptEditError:
+        return {}
+    result: dict[str, str] = {}
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(sid := item.get(id_field), str):
+            continue
+        path = get_generated_assets(item).get("storyboard_image")
+        if isinstance(path, str):
+            membership = selected_storyboard_grid_membership(histories.get(sid), sid, path)
+            if membership is not None:
+                result[sid] = membership.grid_id
+    return result
 
 
 def grid_storyboard_reference_signature(item: Mapping[str, Any], reference_names: Sequence[str]) -> str | None:
@@ -442,6 +480,7 @@ def count_outdated_artifacts(
     is_current: CurrentArtifactProbe,
     *,
     storyboard_identities: Mapping[str, str],
+    storyboard_grid_ids: Mapping[str, str],
     carried_references: Mapping[str, str],
     outdated_grid_ids: Collection[str],
     grid_reference_names: Mapping[str, Sequence[str]],
@@ -474,13 +513,12 @@ def count_outdated_artifacts(
         speech_changed = speech_signature(kind, old) != speech_signature(kind, new)
         generated = old.get("generated_assets")
         generated = generated if isinstance(generated, Mapping) else {}
-        if generated.get("grid_id") is not None or generated.get("grid_cell_index") is not None:
-            grid_id = generated.get("grid_id")
-            names = grid_reference_names.get(grid_id, ()) if isinstance(grid_id, str) else ()
+        if (grid_id := storyboard_grid_ids.get(resource_id)) is not None:
+            names = grid_reference_names.get(grid_id, ())
             renamed = tuple(grid_renames.get(asset_name_comparison_key(name), name) for name in names)
-            storyboard_changed = (
-                isinstance(grid_id, str) and grid_id in outdated_grid_ids
-            ) or grid_storyboard_reference_signature(old, names) != grid_storyboard_reference_signature(new, renamed)
+            storyboard_changed = grid_id in outdated_grid_ids or grid_storyboard_reference_signature(
+                old, names
+            ) != grid_storyboard_reference_signature(new, renamed)
         else:
             storyboard_changed = storyboard_reference_signature(
                 old, asset_type, storyboard_identities
@@ -545,6 +583,7 @@ __all__ = [
     "AssetMergeReport",
     "CurrentArtifactProbe",
     "DerivativeMergePlan",
+    "GridMergeReferences",
     "MergeRejection",
     "ReferenceChanges",
     "count_outdated_artifacts",
@@ -555,6 +594,7 @@ __all__ = [
     "merged_reference",
     "plan_derivative_merge",
     "speech_signature",
+    "storyboard_grid_ids",
     "storyboard_reference_identities",
     "storyboard_reference_signature",
     "visual_reference_signature",

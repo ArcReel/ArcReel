@@ -14,14 +14,27 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.bgm.service import BgmLibraryService
 from lib.edit_timeline import EditTimelineService
-from lib.edit_timeline.operations import AddAudio, SetHold, SetTransition, TransitionSpec, TrimSpec
+from lib.edit_timeline.operations import (
+    AddAudio,
+    SetHold,
+    SetSubtitle,
+    SetTransition,
+    SetTrim,
+    TransitionSpec,
+    TrimSpec,
+)
 from lib.edit_timeline.store import EditTimelineStore
+from lib.edit_timeline.subtitles import PlacedSubtitle
+from lib.jianying_draft.archive import write_jianying_draft
 from lib.jianying_draft.errors import JianyingDraftError
+from lib.jianying_draft.placement import DraftPlacement
 from lib.material.materials import find_bgm_material
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 from tests.factories import wav_bytes
 from tests.integration.server.services.presentation.timeline_render_support import (
     CREATOR,
+    _install_narration,
+    _install_video,
     edited_timeline,
     narration_segment,
     setup_project,
@@ -152,6 +165,79 @@ async def test_overlapping_narrations_and_subtitles_get_extra_tracks_and_extra_s
         ("字幕 2", [("第二段", 1_000_000, 1_500_000)], [-0.55]),
     ]
     assert {issue.code for issue in result.warnings} == {"narration_overrun"}
+
+
+async def test_landscape_long_subtitles_fit_above_bottom_and_clear_each_other(tmp_path: Path) -> None:
+    pm, project_path = setup_project(tmp_path)
+    pm.update_project("demo", lambda project: project.update(aspect_ratio="16:9"))
+    script_path = project_path / "scripts" / "episode_1.json"
+    script = json.loads(script_path.read_text(encoding="utf-8"))
+    third = narration_segment("E1S03", "第三段")
+    script["segments"].append(third)
+    write_json(script_path, script)
+    _install_video(project_path, third, 2.0)
+    _install_narration(project_path, third, 1.2)
+
+    editor = EditTimelineService(pm)
+    timeline = (await editor.create_from_script("demo", episode=1, name="横屏", author=CREATOR)).timeline
+    sentence = "清晨的阳光照亮山谷里的小路我们沿着河岸一直走到远处的那座石桥"
+    trim = TrimSpec(source_in=0, source_out=0.4)
+    await editor.edit(
+        "demo",
+        timeline.id,
+        base_revision=1,
+        summary="三段长字幕同时出现",
+        operations=[
+            SetTrim(op="set_trim", clip="c1", trim=trim),
+            SetTrim(op="set_trim", clip="c2", trim=trim),
+            SetSubtitle(op="set_subtitle", clip="c1", source="旁白一句", text=sentence),
+            SetSubtitle(op="set_subtitle", clip="c2", source="第二段", text=sentence),
+            SetSubtitle(op="set_subtitle", clip="c3", source="第三段", text=sentence),
+        ],
+        author=CREATOR,
+    )
+
+    result = await TimelineJianyingDraftService(pm).render("demo", timeline.id, narration="with_narration")
+
+    content = _draft_content(project_path / result.artifact_path)
+    width, height = content["canvas_config"]["width"], content["canvas_config"]["height"]
+    assert (width, height) == (1920, 1080)
+    segments = [_track(content, "text", name)["segments"][0] for name in ("字幕", "字幕 2", "字幕 3")]
+    positions = [segment["clip"]["transform"]["y"] for segment in segments]
+    assert positions == pytest.approx([-0.8, -0.56, -0.32])
+    centers = [(1 + y) * height / 2 for y in positions]
+    assert min(centers[1] - centers[0], centers[2] - centers[1]) >= 125
+
+    texts = _materials(content, "texts")
+    for segment, bottom_to_center in zip(segments, centers, strict=True):
+        material = texts[segment["material_id"]]
+        caption = json.loads(material["content"])
+        assert caption["text"] == sentence
+        em = caption["styles"][0]["size"] * 6.2 * width / 1080
+        assert 36 <= em <= 46
+        assert 2 * int(material["line_max_width"] * width / em) >= len(sentence)
+        assert bottom_to_center >= 3 * em / 2
+
+
+def test_nine_overlapping_landscape_subtitle_tracks_stay_on_canvas(tmp_path: Path) -> None:
+    subtitles = tuple(PlacedSubtitle(0, 1_000_000, f"字幕{i}", f"c{i}") for i in range(9))
+    output = tmp_path / "draft.zip"
+    write_jianying_draft(
+        DraftPlacement(duration_us=1_000_000, clips=(), narrations=(), subtitles=subtitles),
+        project_dir=tmp_path,
+        width=1920,
+        height=1080,
+        hold_frames={},
+        with_narration_track=False,
+        output=output,
+        workspace=tmp_path,
+    )
+    positions = [
+        track["segments"][0]["clip"]["transform"]["y"]
+        for track in _draft_content(output)["tracks"]
+        if track["type"] == "text"
+    ]
+    assert positions == pytest.approx([-0.8, -0.59375, -0.3875, -0.18125, 0.025, 0.23125, 0.4375, 0.64375, 0.85])
 
 
 async def test_download_substitutes_local_draft_directory_and_jianying_version(tmp_path: Path) -> None:

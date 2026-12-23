@@ -40,14 +40,14 @@ class GeneratedAssets(BaseModel):
 
     storyboard_image: str | None = Field(default=None, description="分镜图路径")
     storyboard_last_image: str | None = Field(default=None, description="分镜图最后一帧路径")
-    grid_id: str | None = Field(default=None, description="关联的网格图生成 ID")
-    grid_cell_index: int | None = Field(default=None, description="在网格图中的单元格索引")
     video_clip: str | None = Field(default=None, description="视频片段路径")
     video_thumbnail: str | None = Field(default=None, description="视频缩略图路径")
     video_uri: str | None = Field(default=None, description="视频 URI")
     narration_audio: str | None = Field(default=None, description="旁白配音路径")
     status: Literal["pending", "storyboard_ready", "completed"] = Field(default="pending", description="生成状态")
     video_generated_at: SkipJsonSchema[str | None] = Field(default=None, description="视频生成完成时间（ISO8601 UTC）")
+    grid_id: SkipJsonSchema[str | None] = Field(default=None, description="历史宫格图 ID")
+    grid_cell_index: SkipJsonSchema[int | None] = Field(default=None, description="历史宫格单元格索引")
     source_signature: SkipJsonSchema[str | None] = Field(default=None, description="历史产物来源签名")
 
 

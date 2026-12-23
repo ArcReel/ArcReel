@@ -197,11 +197,8 @@ def _rename(
 
 
 def _relinked(entry: Mapping[str, Any], relink: Mapping[str, str]) -> dict[str, Any]:
-    """条目里指向旧编号文件的路径字段（产物与尾帧）改指新编号；换了编号的条目不再是原宫格的成员。"""
     restored = json.loads(json.dumps(entry))
     assets = restored.get("generated_assets")
-    if relink and isinstance(assets, dict):
-        assets.update(grid_id=None, grid_cell_index=None)
     for holder in (restored, assets if isinstance(assets, dict) else {}):
         for key, value in holder.items():
             if isinstance(value, str) and value in relink:

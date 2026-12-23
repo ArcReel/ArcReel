@@ -4,7 +4,7 @@
 
 - 产物清单（current 正式文件）、版本历史（历史版本）；
 - ``project.json``（资产图、参考图、参考音频、风格参考图、BGM、分集账本、整本源文清单）；
-- 剧本（分镜条目与视频单元的媒体、尾帧、宫格）。
+- 剧本（分镜条目与视频单元的媒体、尾帧）和宫格记录。
 
 例外是目录本身就是存储的内容：剪辑时间线按 ``edit_timelines/episode_N/<id>.json`` 存放，项目记忆在
 ``.arcreel/memory/``；Agent 配置是 profile 物化的落点 ``CLAUDE.md`` 与 ``.claude/``，项目独有、未登记进
@@ -359,9 +359,6 @@ class ReferenceIndex:
                     self._mark(assets.get(field), FileRole.REFERENCED, owner)
                 self._mark(item.get("end_frame_image"), FileRole.REFERENCED, owner)
                 self._mark(assets.get("video_thumbnail"), FileRole.DERIVED, owner)
-                grid_id = assets.get("grid_id")
-                if isinstance(grid_id, str) and grid_id:
-                    self._index_grid(grid_id, episode)
 
     def _index_grid(self, grid_id: str, episode: int | None) -> None:
         owner = FileOwner("grid", id=grid_id, episode=episode)
@@ -370,9 +367,13 @@ class ReferenceIndex:
         self._mark(f"grids/{grid_id}.png", FileRole.REFERENCED, owner)
 
     def _index_grid_records(self, project_dir: Path) -> None:
-        """排队中或失败的宫格记录还没有产物登记与剧本引用，也由宫格流程持有；放在最后，已知所属集的引用优先。"""
         for record in sorted((project_dir / "grids").glob("grid_*.json")):
-            self._index_grid(record.stem, None)
+            try:
+                data = _read_json(record)
+            except OSError, ValueError:
+                data = None
+            episode = data.get("episode") if isinstance(data, Mapping) else None
+            self._index_grid(record.stem, episode if type(episode) is int else None)
 
     def _index_sources(self, project: Mapping[str, Any]) -> None:
         for rel in whole_source_files(project):

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from lib.final_cut.render_plan import OutputProfile
 from lib.infra.text_metrics import count_reading_units
-from lib.subtitle_style.baseline import JIANYING_FONT_PX_PER_SIZE, subtitle_style_baseline
+from lib.subtitle_style.baseline import subtitle_style_baseline
 from lib.subtitle_style.font import SUBTITLE_FONT_FAMILY, cell_height_per_em
 
 _BASE_SHORT_SIDE = 1080
@@ -47,9 +47,8 @@ class SubtitleLayout:
 
 
 def subtitle_layout(profile: OutputProfile) -> SubtitleLayout:
-    """按样式基线把剪映字号、行宽与纵向位置换算到成片画布。"""
     baseline = subtitle_style_baseline(profile.width, profile.height)
-    em = round(baseline.size * JIANYING_FONT_PX_PER_SIZE * min(profile.width, profile.height) / _BASE_SHORT_SIDE)
+    em = round(baseline.em_at_1080_short_side * min(profile.width, profile.height) / _BASE_SHORT_SIDE)
     usable = profile.width * baseline.max_line_width
     center_from_top = profile.height * (1 - baseline.transform_y) / 2
     cell = em * cell_height_per_em()

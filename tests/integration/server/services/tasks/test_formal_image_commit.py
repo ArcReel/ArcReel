@@ -7,9 +7,11 @@ from typing import cast
 
 import pytest
 
+from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import (
     ArtifactBasis,
     ArtifactKey,
+    ArtifactStatus,
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.generation_input import FrozenGenerationInput
@@ -17,6 +19,9 @@ from lib.infra.api_errors import BadRequestError
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.services.tasks import formal_image_commit, generation_tasks
 from tests.fakes import hook_claim_recheck, stage_and_commit, use_generation_context, use_project_manager
+from tests.integration.server.services.grid.test_grid_split_service import grid_with_image as grid_with_image
+from tests.integration.server.services.grid.test_grid_split_service import project_with_script as project_with_script
+from tests.integration.server.services.grid.test_grid_split_service import split_storyboards as split_storyboards
 from tests.integration.server.services.tasks.generation_tasks_support import (
     FakeGenerator,
     fake_resolve_ctx,
@@ -110,6 +115,38 @@ class TestGenerationTasks:
         entry = ProjectArtifactManifestAdapter(project_path).get_entry(ArtifactKey.episode_storyboard(1, "E1S01"))
         assert entry is not None
         assert entry.artifact_path == "storyboards/scene_E1S01.png"
+
+    async def test_unselected_storyboard_candidate_preserves_grid_cell(self, split_storyboards):
+        from lib.artifacts.version_manager import VersionManager
+        from lib.generation.generation_queue import claimed_media_task
+
+        root, grid = split_storyboards
+        versions = VersionManager(root)
+        versions.restore_version("storyboards", "E1S01", 1, root / "storyboards/scene_E1S01.png")
+        queued_before_manual_selection = "2020-01-01T00:00:00"
+        payload = {"script_file": grid.script_file, "prompt": "scene 1"}
+        with claimed_media_task.set(
+            {
+                "project_name": "test-project",
+                "task_type": "storyboard",
+                "script_file": grid.script_file,
+                "payload": payload,
+                "candidate_group_id": "group",
+                "candidate_index": 1,
+                "batch_id": "batch",
+                "queued_at": queued_before_manual_selection,
+            }
+        ):
+            result = await generation_tasks.execute_storyboard_task("test-project", "E1S01", payload)
+
+        assert result["version"] == 2
+        assert versions.get_current_version("storyboards", "E1S01") == 1
+        resolver = ArtifactCurrencyResolver(root)
+        key = ArtifactKey.episode_storyboard(1, "E1S01")
+        basis = resolver.resolve_basis(key)
+        assert basis is not None
+        assert basis.kind == "artifact-visual/grid-member"
+        assert resolver.compare(key, artifact_path="storyboards/scene_E1S01.png").status is ArtifactStatus.CURRENT
 
     async def test_schema8_storyboard_refuses_unclaimed_asset_sheets_before_provider(self, tmp_path, monkeypatch):
         """资产图文件在但清单未登记即不可用：生成在解析供应商之前被拒，一次报全。"""

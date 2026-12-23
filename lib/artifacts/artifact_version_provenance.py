@@ -177,6 +177,31 @@ def parse_image_version_basis(
     return basis
 
 
+@dataclass(frozen=True, slots=True)
+class GridCellMembership:
+    grid_id: str
+    cell_index: int
+
+
+def parse_storyboard_grid_membership(resource_id: str, record: Mapping[str, Any]) -> GridCellMembership | None:
+    try:
+        basis = parse_image_version_basis("storyboards", resource_id, record)
+    except TypeError, ValueError:
+        return None
+
+    inputs = record[IMAGE_ARTIFACT_BASIS_FIELD]["inputs"]
+    if basis.kind == "artifact-visual/grid-member":
+        index = inputs["cell"].get("cell_index")
+    elif basis.kind == "artifact-visual/stale-grid-member":
+        index = inputs.get("cell_index")
+    else:
+        return None
+    grid_id = inputs.get("group_id")
+    if isinstance(grid_id, str) and grid_id and type(index) is int and index >= 0:
+        return GridCellMembership(grid_id=grid_id, cell_index=index)
+    return None
+
+
 def _image_basis_matches_resource(
     resource_type: str,
     resource_id: str,
@@ -288,10 +313,12 @@ __all__ = [
     "IMAGE_ARTIFACT_BASIS_FIELD",
     "VIDEO_CURRENCY_DURATION_FIELD",
     "AudioVersionTarget",
+    "GridCellMembership",
     "TypedMediaVersionTarget",
     "is_typed_media_resource",
     "is_uploaded_video_version",
     "parse_image_version_basis",
+    "parse_storyboard_grid_membership",
     "parse_typed_media_version_target",
     "read_audio_target",
     "uploaded_video_version_basis",

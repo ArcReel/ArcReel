@@ -29,6 +29,7 @@ from lib.artifacts.planner_context import (
     normalize_script_binding,
     refusal_reason,
     same_present_file,
+    selected_storyboard_grid_membership,
 )
 from lib.artifacts.version_manager import selected_manual_upload_snapshot
 from lib.artifacts.visual_artifact_provenance import (
@@ -323,7 +324,6 @@ class AssetAndGridPlannerMixin(PlannerBase):
             storyboard_items, id_field, *_ = get_storyboard_items(episode.script)
             if target is not None:
                 storyboard_items = [episode.by_id[target]] if storyboard_items and target in episode.by_id else []
-            grid_members = self._grid_members_by_resource(episode.episode) if target is None else {}
             for item in storyboard_items:
                 resource_id = str(item[id_field])
                 assets = item.get("generated_assets")
@@ -333,20 +333,21 @@ class AssetAndGridPlannerMixin(PlannerBase):
                 if not isinstance(artifact_path, str) or not artifact_path:
                     continue
                 key = ArtifactKey.episode_storyboard(episode.episode, resource_id)
-                uploaded = self._selected_upload_digest(
-                    storyboard_histories.get(resource_id), "storyboards", artifact_path
-                )
+                history = storyboard_histories.get(resource_id)
+                uploaded = self._selected_upload_digest(history, "storyboards", artifact_path)
                 if uploaded is not None:
                     self._add_if_present(key, artifact_path, build_uploaded_storyboard_basis(content_digest=uploaded))
                     continue
-                if assets.get("grid_id") is not None or assets.get("grid_cell_index") is not None:
-                    if target is not None and isinstance(grid_id := assets.get("grid_id"), str):
-                        grid_members = self._grid_members_by_resource(episode.episode, grid_id)
-                    grid_target = grid_members.get(resource_id)
+                membership = selected_storyboard_grid_membership(history, resource_id, artifact_path)
+                if membership is not None:
+                    grid_members = self._grid_members_by_resource(
+                        episode.episode, membership.grid_id if target is not None else None
+                    )
+                    grid_target = grid_members.get((membership.grid_id, membership.cell_index, resource_id))
                     if grid_target is not None:
                         key, basis = grid_target
                         self._add_if_present(key, artifact_path, basis)
-                    elif assets.get("grid_id") in self._unreadable_grid_ids:
+                    elif membership.grid_id in self._unreadable_grid_ids:
                         self._skip(key, artifact_path, "grid record of this storyboard cannot be read")
                     continue
                 self._plan_generated_image(
@@ -418,11 +419,11 @@ class AssetAndGridPlannerMixin(PlannerBase):
         self,
         episode_number: int,
         grid_id: str | None = None,
-    ) -> dict[str, tuple[ArtifactKey, ArtifactBasis]]:
+    ) -> dict[tuple[str, int, str], tuple[ArtifactKey, ArtifactBasis]]:
         cache_key = episode_number, grid_id
         if cache_key in self._grid_members:
             return self._grid_members[cache_key]
-        result: dict[str, tuple[ArtifactKey, ArtifactBasis]] = {}
+        result: dict[tuple[str, int, str], tuple[ArtifactKey, ArtifactBasis]] = {}
         for grid in self.load_grid_records(grid_id):
             if grid.episode != episode_number or not grid.split_at or not grid.grid_image_path:
                 continue
@@ -452,15 +453,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
                 if frame.frame_type not in {"first", "transition"} or not resource_id or frame.index >= len(members):
                     continue
                 item = by_id.get(resource_id)
-                if item is None:
-                    continue
-                assets = item.get("generated_assets")
-                if (
-                    not isinstance(assets, Mapping)
-                    or assets.get("grid_id") != grid.id
-                    or assets.get("grid_cell_index") != frame.index
-                    or item.get("needs_replan") is True
-                ):
+                if item is None or item.get("needs_replan") is True:
                     continue
                 try:
                     composite_digest = self._track_dependency_digest(composite_path)
@@ -481,7 +474,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
                     )
                 except OSError, TypeError, ValueError:
                     continue
-                result[resource_id] = (
+                result[grid.id, frame.index, resource_id] = (
                     ArtifactKey.episode_storyboard(grid.episode, resource_id),
                     basis,
                 )
