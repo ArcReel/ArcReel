@@ -7,9 +7,11 @@ from typing import cast
 
 import pytest
 
+from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import (
     ArtifactBasis,
     ArtifactKey,
+    ArtifactStatus,
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.generation_input import FrozenGenerationInput
@@ -139,8 +141,12 @@ class TestGenerationTasks:
 
         assert result["version"] == 2
         assert versions.get_current_version("storyboards", "E1S01") == 1
-        assets = json.loads((root / "scripts" / grid.script_file).read_text())["segments"][0]["generated_assets"]
-        assert (assets["grid_id"], assets["grid_cell_index"]) == (grid.id, 0)
+        resolver = ArtifactCurrencyResolver(root)
+        key = ArtifactKey.episode_storyboard(1, "E1S01")
+        basis = resolver.resolve_basis(key)
+        assert basis is not None
+        assert basis.kind == "artifact-visual/grid-member"
+        assert resolver.compare(key, artifact_path="storyboards/scene_E1S01.png").status is ArtifactStatus.CURRENT
 
     async def test_schema8_storyboard_refuses_unclaimed_asset_sheets_before_provider(self, tmp_path, monkeypatch):
         """资产图文件在但清单未登记即不可用：生成在解析供应商之前被拒，一次报全。"""

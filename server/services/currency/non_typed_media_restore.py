@@ -19,7 +19,7 @@ from lib.artifacts.artifact_activation import (
     register_current_resource_artifact,
 )
 from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor
-from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD, parse_image_version_basis
+from lib.artifacts.artifact_version_provenance import parse_image_version_basis
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.db.base import DEFAULT_USER_ID
@@ -139,25 +139,6 @@ def _commit_non_typed_restore_claim(
     )
 
 
-def _storyboard_grid_membership(resource_id: str, record: Mapping[str, Any]) -> tuple[str | None, int | None]:
-    try:
-        basis = parse_image_version_basis("storyboards", resource_id, record)
-    except TypeError, ValueError:
-        return None, None
-
-    inputs = record[IMAGE_ARTIFACT_BASIS_FIELD]["inputs"]
-    if basis.kind == "artifact-visual/grid-member":
-        index = inputs["cell"].get("cell_index")
-    elif basis.kind == "artifact-visual/stale-grid-member":
-        index = inputs.get("cell_index")
-    else:
-        return None, None
-    grid_id = inputs.get("group_id")
-    if isinstance(grid_id, str) and type(index) is int:
-        return grid_id, index
-    return None, None
-
-
 def restore_non_typed_version(
     *,
     project_manager: ProjectManager,
@@ -201,9 +182,6 @@ def restore_non_typed_version(
         )
 
     if resource_type == "storyboards":
-        records = versions.get_versions(resource_type, resource_id)["versions"]
-        target = next((record for record in records if record.get("version") == version), {})
-        grid_id, cell_index = _storyboard_grid_membership(resource_id, target)
         scripts_dir = project_path / "scripts"
         script_names = [path.name for path in sorted(scripts_dir.glob("*.json"))] if scripts_dir.exists() else []
         with project_change_source(change_source):
@@ -213,7 +191,6 @@ def restore_non_typed_version(
                 resource_id,
                 "storyboard_image",
                 file_path,
-                extra_assets={"grid_id": grid_id, "grid_cell_index": cell_index},
                 on_commit=lambda: _restore(owner_present=True),
                 on_miss=lambda: _restore(owner_present=False),
             )

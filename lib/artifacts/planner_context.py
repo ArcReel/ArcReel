@@ -20,6 +20,7 @@ from lib.artifacts.artifact_manifest import (
     ArtifactObservation,
     ProjectArtifactManifestAdapter,
 )
+from lib.artifacts.artifact_version_provenance import GridCellMembership, parse_storyboard_grid_membership
 from lib.artifacts.generation_input import (
     InputRefused,
     ObservedFile,
@@ -46,6 +47,7 @@ from lib.project.project_migration_report import MigrationSkippedArtifact, Skipp
 from lib.project.project_schema import (
     CURRENT_PROJECT_SCHEMA_VERSION,
 )
+from lib.project.resource_paths import resource_relative_path
 from lib.references.reference_catalog import ReferenceCatalog
 from lib.script.script_editor import resolve_items
 from lib.speech.speech_composition import (
@@ -424,7 +426,9 @@ class PlannerBase:
         self._resolved_keys: set[ArtifactKey] = set()
         self._records_gaps = project_basis_records_gaps(self.project)
         self._unreadable_grid_ids: set[str] = set()
-        self._grid_members: dict[tuple[int, str | None], dict[str, tuple[ArtifactKey, ArtifactBasis]]] = {}
+        self._grid_members: dict[
+            tuple[int, str | None], dict[tuple[str, int, str], tuple[ArtifactKey, ArtifactBasis]]
+        ] = {}
 
     def _legacy_audio_entries(self) -> Mapping[ArtifactKey, ArtifactManifestEntry] | None:
         """Audio claims for legacy narrated durations; ``None`` reads them from storage."""
@@ -759,6 +763,15 @@ def selected_media_record(resource: Mapping[str, Any]) -> Mapping[str, Any] | No
     return selected[0] if len(selected) == 1 else None
 
 
+def selected_storyboard_grid_membership(
+    history: object, resource_id: str, artifact_path: str
+) -> GridCellMembership | None:
+    if not isinstance(history, Mapping) or artifact_path != resource_relative_path("storyboards", resource_id):
+        return None
+    record = selected_media_record(history)
+    return parse_storyboard_grid_membership(resource_id, record) if record is not None else None
+
+
 def normalize_script_binding(value: str) -> str:
     normalized = value.replace("\\", "/")
     if normalized.startswith("scripts/"):
@@ -789,4 +802,5 @@ __all__ = [
     "refusal_reason",
     "same_present_file",
     "selected_media_record",
+    "selected_storyboard_grid_membership",
 ]

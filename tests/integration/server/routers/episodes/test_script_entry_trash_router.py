@@ -15,6 +15,7 @@ from lib.artifacts.artifact_planner import TargetStatePlanner
 from lib.artifacts.artifact_registration import register_current_artifact
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
+from lib.artifacts.visual_artifact_provenance import GridStoryboardVisual, build_grid_member_storyboard_visual_basis
 from lib.episode.episode_deletion import delete_episode
 from lib.infra.api_errors import ApiError
 from lib.project import project_trash
@@ -176,9 +177,30 @@ def test_a_renumbered_grid_member_comes_back_as_a_plain_shot_that_the_planner_pl
 ) -> None:
     manager, http = _project(tmp_path, monkeypatch)
     project_dir = manager.get_project_path("demo")
-    script = manager.load_script("demo", "episode_1.json")
-    script["segments"][2]["generated_assets"] |= {"grid_id": "grid_1", "grid_cell_index": 2}
-    manager.save_script("demo", script, "episode_1.json")
+    composite = project_dir / "grids/grid_123456789abc.png"
+    composite.parent.mkdir(exist_ok=True)
+    composite.write_bytes(b"grid")
+    basis = build_grid_member_storyboard_visual_basis(
+        group_id=composite.stem,
+        members=[
+            GridStoryboardVisual(s["segment_id"], s["image_prompt"], s["video_prompt"]) for s in _segments(manager)
+        ],
+        cell_index=2,
+        composite_image=composite,
+        rows=2,
+        columns=2,
+        style="Anime",
+        member_aspect_ratio="9:16",
+    )
+    versions = VersionManager(project_dir)
+    versions.add_version(
+        "storyboards",
+        "E1S03",
+        "",
+        source_file=project_dir / "storyboards/scene_E1S03.png",
+        source="grid_split",
+        artifact_image_basis=basis.to_evidence_dict(),
+    )
     with http:
         record = _remove(http, "E1S03")
         http.post(
@@ -193,9 +215,12 @@ def test_a_renumbered_grid_member_comes_back_as_a_plain_shot_that_the_planner_pl
         restored = http.post(f"/api/v1/projects/demo/trash/{record['id']}/restore")
 
     assert restored.json()["object"]["id"] == "E1S05", restored.text
-    assets = _segments(manager)[3]["generated_assets"]
-    assert (assets.get("grid_id"), assets.get("grid_cell_index")) == (None, None)
-    assert TargetStatePlanner(project_dir).resolve_basis(ArtifactKey.episode_storyboard(1, "E1S05")) is not None
+    selected = versions.get_current_record("storyboards", "E1S05")
+    assert selected is not None
+    assert selected["artifact_image_basis"] == basis.to_evidence_dict()
+    restored_basis = TargetStatePlanner(project_dir).resolve_basis(ArtifactKey.episode_storyboard(1, "E1S05"))
+    assert restored_basis is not None
+    assert restored_basis.kind == "artifact-visual/storyboard-image"
 
 
 @pytest.mark.parametrize("degraded", [False, True])
