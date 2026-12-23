@@ -70,7 +70,8 @@ def terminate_group(pid: int, grace: float) -> None:
                 member.kill()
         return
 
-    with suppress(ProcessLookupError):
+    # macOS reports EPERM when only unreaped zombies remain in the group.
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(pid, signal.SIGTERM)
         deadline = time.monotonic() + grace
         while time.monotonic() < deadline:

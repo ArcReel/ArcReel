@@ -84,7 +84,7 @@ child.wait()
         assert time.monotonic() - start < 5
     finally:
         if os.name == "posix":
-            with suppress(ProcessLookupError):
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(proc.pid, signal.SIGKILL)
         else:
             with suppress(OSError, psutil.Error):

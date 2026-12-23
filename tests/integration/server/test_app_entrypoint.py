@@ -13,6 +13,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -32,20 +33,16 @@ def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
     if os.name == "nt":
         proc.terminate()
     else:
-        try:
+        with suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
         if os.name == "nt":
             proc.kill()
         else:
-            try:
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                return
         proc.wait(timeout=5)
 
 
