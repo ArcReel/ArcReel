@@ -86,7 +86,7 @@ function QuickSheetConfirm({ asset, project, close }: { asset: GalleryAsset; pro
   const { t } = useTranslation("dashboard");
   const [sending, setSending] = useState(false);
   const sheet = useSheetGeneration(project, `${asset.type}/${asset.name}`, false, true);
-  if (sheet.skipped) return <p className="text-sm text-muted-foreground">{sheetReason(sheet.skipped.reason)}</p>;
+  if (sheet.skipped) return <p className="text-sm text-muted-foreground">{sheetReason(sheet.skipped)}</p>;
   return <GenerateButton label={`${t("generate_design")} · ${sheet.price}`} disabled={sheet.loading} loading={sending}
     variant="outline" className="h-auto min-h-9 whitespace-normal py-1.5" onClick={() => {
       if (sending || rejectIfAssetBusy("image", asset.type, project, asset.name, t, "assets:gallery_busy_hint")) return;

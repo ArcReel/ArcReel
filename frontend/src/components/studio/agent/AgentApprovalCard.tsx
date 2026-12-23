@@ -102,8 +102,8 @@ function GenerationScope({
       return [{ id: label(id), text }];
     }
     const text = request.action === "storyboard"
-      ? shotSkipReasonText(reason, request.action, request.storyboard_method === "grid")
-      : skipReasonText(reason);
+      ? shotSkipReasonText(item, request.action, request.storyboard_method === "grid")
+      : skipReasonText(item);
     return [{ id: label(id), text }];
   });
 

@@ -170,7 +170,9 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
     assert response.status_code == 200
     body = response.json()
     assert body["targets"] == [{"unit_id": "E1S01", "kind": "new"}, {"unit_id": "E1S02", "kind": "new"}]
-    assert body["skipped"] == [{"unit_id": "E1S03", "reason": "script_prompt_pending"}]
+    assert body["skipped"] == [
+        {"unit_id": "E1S03", "reason": "script_prompt_pending", "params": {"segment_id": "E1S03"}}
+    ]
     assert body["estimated_cost"] == {"CNY": pytest.approx(0.2 * 2)}
     assert body["unpriced_count"] == 0
     tasks = await board_queue.get_active_tasks_for_resources(
@@ -238,7 +240,14 @@ async def test_storyboard_tasks_are_independent_of_predecessor_admission(
         )
     if first_blocked:
         expected = {"E1S06": 0.2}
-        skipped = [{"unit_id": "E1S05", "reason": "image_capability_missing_t2i"}]
+        provider, model = project["image_provider_i2i"].split("/", 1)
+        skipped = [
+            {
+                "unit_id": "E1S05",
+                "reason": "image_capability_missing_t2i",
+                "params": {"provider": provider, "model": model},
+            }
+        ]
     else:
         expected = {"E1S05": 0.2, "E1S06": 0.2}
         skipped = []
@@ -277,7 +286,13 @@ async def test_grid_approval_quotes_admitted_groups(board_client, board_projects
     quote = (await board_client.post(f"{BASE}/estimate", json=request)).json()
     assert quote["calls"] == [{"unit_ids": ["E1S01"]}]
     assert quote["estimated_cost"] == {"CNY": pytest.approx(0.2)}
-    assert quote["blocked"] == [{"unit_id": "E1S02", "reason": "script_prompt_pending"}]
+    assert quote["blocked"] == [
+        {
+            "unit_id": "E1S02",
+            "reason": "script_prompt_pending",
+            "params": {"pending_ids": ["E1S02"], "segment_id": "E1S02"},
+        }
+    ]
 
     _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02", image_model=model)])
     retry = (await board_client.post(f"{BASE}/estimate", json=request)).json()

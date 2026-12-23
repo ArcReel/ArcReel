@@ -85,6 +85,7 @@ export interface GenerationEstimate {
   calls?: { unit_ids: string[] }[];
   skipped: (GenerationTarget & {
     reason: string;
+    params?: Record<string, unknown>;
     grid_id?: string;
     /** 需要另行确认档位时附带的报价，不计入本次合计。 */
     request_duration_seconds?: number;

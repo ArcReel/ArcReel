@@ -80,6 +80,7 @@ def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bou
 
     from lib.project.project_manager import ProjectManager
     from server.routers.generation import reference_videos as router_mod
+    from server.routers.generation import storyboard_batches
 
     custom_pm = ProjectManager(tmp_path)
     queue = GenerationQueue(session_factory=bound_db_factory, project_manager=custom_pm)
@@ -92,6 +93,7 @@ def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bou
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(router_mod.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    app.include_router(storyboard_batches.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="u1", sub="test", role="admin")
     client = TestClient(app)
     client.queue = queue
@@ -729,6 +731,17 @@ def test_over_limit_reference_unit_is_excluded_from_quote_and_submission(referen
     refused = next(unit for unit in preview["units"] if unit["unit_id"] == first)
     assert refused["problems"][0]["code"] == "video_reference_images_exceeded"
     assert "张三" in refused["problems"][0]["message"]
+
+    estimate = reference_videos_client.post(
+        "/api/v1/projects/demo/generation/estimate",
+        json={"action": "video", "scope": "single", "episode_id": 1, "unit_ids": [first]},
+    )
+    assert estimate.status_code == 200, estimate.text
+    (skipped,) = estimate.json()["skipped"]
+    assert skipped["unit_id"] == first
+    assert skipped["reason"] == "video_reference_images_exceeded"
+    assert skipped["params"].items() >= {"count": 2, "limit": 1, "names": "张三", "model": "fake-model"}.items()
+
     assert preview["estimated_cost"]["USD"] == pytest.approx(0.8)
     assert _list_tasks(reference_videos_client) == []
 

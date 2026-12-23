@@ -10,7 +10,7 @@ import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import type { AssetSheetStatusRow, GenerationEstimateRequest, GenerationMember, GenerationTarget } from "@/types";
 import { errMsg } from "@/utils/async";
-import { memberReceiptText, skipReasonText } from "@/components/shared/generation/generation-text";
+import { type SkipReason, memberReceiptText, skipReasonText } from "@/components/shared/generation/generation-text";
 import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { rejectIfAssetBusy } from "./model/assetBusyGuard";
 import { useTrackWrite } from "./model/useAssetWrites";
@@ -41,7 +41,7 @@ export function sheetPrice(rows: GenerationTarget[], count = 1) {
   return cost || i18n.t("workflow:tier_subscription");
 }
 
-export function sheetReason(reason: string) {
+export function sheetReason(reason: SkipReason) {
   return skipReasonText(reason, "assets:sheet_batch_skip.unavailable");
 }
 
@@ -79,7 +79,7 @@ export function sheetGeneration(project: string, id: string, force: boolean, quo
       const { generation_batch: batch } = await enqueueGeneration(project, { action: "asset", scope: "single", unit_ids: [id], force, ...(count > 1 ? { count } : {}) });
       const submitted = batch.members.some(m => m.receipt === "submitted" && m.task_id);
       if (submitted) reset?.();
-      const text = batch.members.length ? summarizeReceipts(batch.members) : sheetReason("reuse");
+      const text = batch.members.length ? summarizeReceipts(batch.members) : sheetReason({ reason: "reuse" });
       pushToast(text, submitted ? "success" : "info");
     } catch (error) {
       pushToast(errMsg(error), "error");

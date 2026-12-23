@@ -57,7 +57,7 @@ from server.services.grid.grid_submission import (
     plan_grid_submission,
     queue_active_grid_tasks,
 )
-from server.services.media.batch_submission import GenerationToolValue, submit_media_generation
+from server.services.media.batch_submission import GenerationToolValue, estimate_skip, submit_media_generation
 from server.services.media.free_generation import FreeRequest
 from server.services.media.free_generation import resolve as resolve_free
 from server.services.media.free_generation import submit as submit_free
@@ -332,7 +332,7 @@ async def _grids(
             return await submit_grid_plan(plan, scope, caller, services)
         calls: list[ImageCall] = []
         groups = []
-        skipped = [{"unit_id": row.unit_id, "reason": "reuse"} for row in plan.skipped]
+        skipped = [estimate_skip(row.unit_id, "reuse") for row in plan.skipped]
         refused = plan.refused
         for chunk in plan.chunks:
             if chunk.action is GridChunkAction.GENERATE and not refused:
@@ -351,7 +351,7 @@ async def _grids(
             elif chunk.action in (GridChunkAction.IN_FLIGHT, GridChunkAction.UNSPLIT) and chunk.grid:
                 reason = "generating" if chunk.action is GridChunkAction.IN_FLIGHT else "unsplit"
                 skipped.extend({"unit_id": key, "reason": reason, "grid_id": chunk.grid.id} for key in chunk.report_ids)
-        skipped.extend({"unit_id": row.scene_id, "reason": row.problem.code} for row in (*plan.blocked, *plan.withheld))
+        skipped.extend(estimate_skip(row.scene_id, row.problem) for row in (*plan.blocked, *plan.withheld))
         return ToolOutcome(
             value={
                 **_selection(groups, plan.redo_ids),
@@ -512,10 +512,8 @@ async def _images(
             for currency, amount in cost.total.items():
                 totals[currency] = round(totals.get(currency, 0) + amount, 6)
 
-    def row(key: str, reason: str | None = None) -> dict[str, Any]:
-        data: dict[str, Any] = {"unit_id": key}
-        if reason:
-            data["reason"] = reason
+    def row(key: str, reason: GenerationProblem | str | None = None) -> dict[str, Any]:
+        data: dict[str, Any] = estimate_skip(key, reason) if reason else {"unit_id": key}
         if isinstance(plan, AssetSheetBatchPlan):
             data.update(shots=plan.shots.get(key, ()), depends_on=plan.dependencies.get(key))
             if not reason and key in asset_prices:
@@ -547,7 +545,7 @@ async def _images(
             "skipped": [
                 *(row(key, "generating") for key in plan.target_ids if key in plan.generating),
                 *(row(item.unit_id, "reuse") for item in plan.preflight.skipped),
-                *(row(item.unit_id, item.problem.code) for item in plan.preflight.items if item.problem),
+                *(row(item.unit_id, item.problem) for item in plan.preflight.items if item.problem),
             ],
         }
     )
@@ -754,7 +752,7 @@ async def _videos(
                 }
             )
         elif unit.outcome != VideoQuoteOutcome.GENERATE:
-            skipped.append({"unit_id": unit.unit_id, "reason": unit.problems[0].code if unit.problems else "reuse"})
+            skipped.append(estimate_skip(unit.unit_id, unit.problems[0] if unit.problems else "reuse"))
     if args.timeline_id:
         durations = {
             u.unit_id: u.request_duration_seconds for u in ready.units if u.outcome == VideoQuoteOutcome.GENERATE

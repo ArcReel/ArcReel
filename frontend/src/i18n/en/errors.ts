@@ -73,6 +73,8 @@ export default {
   "video_reference_audio_slots_insufficient": "Model {{model}} attaches each reference audio clip to a reference asset, but only {{slots}} reference assets are available for {{count}} clips; add reference images for those characters, or reduce the number of characters with reference audio",
   "video_reference_audio_unreadable": "Model {{model}} has reference audio that is missing or unreadable; generation aborted: {{names}}; check the reference audio paths",
   "video_reference_audio_unsupported": "{{provider}}/{{model}} does not support reference audio; generation aborted. Remove the character's reference audio, or switch to a model that supports voice reference",
+  "external_image_supply_unavailable": "No external image URL source is configured. Configure an object storage connection or, for public deployments, set an instance public URL under Media storage in Settings",
+  "model_not_selected": "A model setting in this project names only the provider {{provider}} and no model; re-select a model in Project Settings",
   "video_reference_images_exceeded": "Model {{model}} accepts {{limit}} reference images. This request has {{count}}. Excess images: {{names}}. Reduce assets or mentions, split the shot, or choose a model with a higher limit.",
   "video_reference_images_required": "Model {{model}} requires at least one reference image; please provide reference images",
   "video_reference_images_unreadable": "Model {{model}} has reference images that are missing or unreadable; generation aborted: {{names}}; check the reference image paths",

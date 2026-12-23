@@ -459,7 +459,7 @@ export function CharacterDerivativeRow({
         />
       </div>
       {ownerHasSheet && describable && sheet.skipped && !sheet.needsDescription && !generating && (
-        <p className="text-xs text-muted-foreground">{sheetReason(sheet.skipped.reason)}</p>
+        <p className="text-xs text-muted-foreground">{sheetReason(sheet.skipped)}</p>
       )}
       {ownerHasSheet ? (
         describable ? null : (

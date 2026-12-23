@@ -273,7 +273,9 @@ async def test_generate_reference_videos_blocks_pending_authoring_in_preview_and
 
     preview = await run_generate_videos(fake_ctx, _EPISODE_1, preview=True, batch_waiter=enqueue)
     assert preview.problem is None
-    assert preview.value["blocked"] == [{"unit_id": unit_id, "reason": "script_prompt_pending"}]
+    assert preview.value["blocked"] == [
+        {"unit_id": unit_id, "reason": "script_prompt_pending", "params": {"segment_id": unit_id}}
+    ]
     enqueue.assert_not_awaited()
 
     submit_ep = await run_generate_videos(fake_ctx, _EPISODE_1, batch_waiter=enqueue)
@@ -300,7 +302,9 @@ async def test_generate_storyboard_videos_blocks_pending_authoring_even_with_non
 
     preview = await run_generate_videos(fake_ctx, _EPISODE_1, preview=True, batch_waiter=enqueue)
     assert preview.problem is None
-    assert preview.value["blocked"] == [{"unit_id": "E1S01", "reason": "script_prompt_pending"}]
+    assert preview.value["blocked"] == [
+        {"unit_id": "E1S01", "reason": "script_prompt_pending", "params": {"segment_id": "E1S01"}}
+    ]
     enqueue.assert_not_awaited()
 
     submit = await run_generate_videos(fake_ctx, _EPISODE_1, batch_waiter=enqueue)
