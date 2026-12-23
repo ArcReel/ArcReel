@@ -98,9 +98,10 @@ _FSTRING_NEXT_ENTRY = (
     rf""",[ \t]*+(?:(?:"[^"\\\r\n]*+"|'[^'\\\r\n]*+')[ \t]*+:|{_IDENTIFIER}[ \t]*+(?:=(?!=)|:)|\*\*{_IDENTIFIER})"""
 )
 _FSTRING_END = re.compile(
-    rf"(?:`|(?:{_FSTRING_TERNARY})?+(?>(?:[ \t]*+[}}\])])++)?+(?:{_FSTRING_TERNARY})?+[ \t]*+(?:{_FSTRING_NEXT_ENTRY}|;|(?:,[ \t]*+)?+(?:(?:\#|//)|\r?$)))".encode(),
+    rf"(?:{_FSTRING_TERNARY})?+(?>(?:[ \t]*+(?:,[ \t]*+)?+[}}\])])++)?+(?:{_FSTRING_TERNARY})?+(?:`|[ \t]*+(?:{_FSTRING_NEXT_ENTRY}|;|(?:,[ \t]*+)?+(?:(?:\#|//)|\r?$)))".encode(),
     re.MULTILINE,
 )
+_NEWLINE = re.compile(rb"[\r\n]")
 
 
 def _is_safe_fstring(value: bytes) -> bool:
@@ -124,11 +125,7 @@ def _is_safe_fstring(value: bytes) -> bool:
 
 
 def _line_limit(content: bytes, pos: int) -> int:
-    nl = content.find(b"\n", pos)
-    cr = content.find(b"\r", pos)
-    if nl == -1:
-        return len(content) if cr == -1 else cr
-    return nl if cr == -1 or nl < cr else cr
+    return match.start() if (match := _NEWLINE.search(content, pos)) else len(content)
 
 
 def contains_secret(content: bytes, *, path: str = "") -> bool:
