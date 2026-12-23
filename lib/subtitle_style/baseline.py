@@ -1,4 +1,4 @@
-"""剪映草稿、成片烧入和剪辑预览共用的字幕样式基线。"""
+"""剪映草稿与成片烧入共用的字幕样式基线。"""
 
 from dataclasses import dataclass
 
@@ -10,9 +10,8 @@ JIANYING_FONT_PX_PER_SIZE_AT_1080_WIDTH = 6.2
 
 @dataclass(frozen=True, slots=True)
 class SubtitleStyleBaseline:
-    """``size`` 是剪映字号，``em_at_1080_short_side`` 是短边 1080 时的目标字身（像素），
-    ``max_line_width`` 是行宽占画布宽度的比例。``transform_y`` 与 ``extra_track_raise`` 均以
-    半个画布高为单位，其中 ``transform_y`` 取 −1 为底边、0 为居中。
+    """``max_line_width`` 占画布宽度的比例；``transform_y`` 与 ``extra_track_raise`` 以半个画布高为单位，
+    其中 ``transform_y`` 取 −1 为底边、0 为居中。
     """
 
     size: float

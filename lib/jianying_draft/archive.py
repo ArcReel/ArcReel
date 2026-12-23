@@ -55,6 +55,7 @@ NARRATION_TRACK = "旁白"
 AUDIO_TRACK_NAMES = {"music": "BGM", "sfx": "音效", "ambience": "环境音", "voiceover": "外部配音"}
 SUBTITLE_FONT = FontType.SourceHanSansCN_Bold
 
+_MAX_SUBTITLE_TRACK_Y = 0.85
 _STORED_SUFFIXES = frozenset({".mp4", ".webm", ".mov", ".avi", ".mkv", ".png", ".jpg", ".jpeg"})
 
 
@@ -73,6 +74,12 @@ def canvas_size(aspect_ratio: str) -> tuple[int, int]:
     if width_ratio >= height_ratio:
         return round(1080 * width_ratio / height_ratio / 2) * 2, 1080
     return 1080, round(1080 * height_ratio / width_ratio / 2) * 2
+
+
+def _subtitle_track_step(baseline: SubtitleStyleBaseline, track_count: int) -> float:
+    if track_count <= 1:
+        return 0.0
+    return min(baseline.extra_track_raise, (_MAX_SUBTITLE_TRACK_Y - baseline.transform_y) / (track_count - 1))
 
 
 def _subtitle_style(baseline: SubtitleStyleBaseline) -> tuple[TextStyle, TextBorder, TextShadow]:
@@ -172,7 +179,6 @@ def write_jianying_draft(
 
     始终至少有一条字幕轨，带旁白版本至少有一条旁白轨；旁白或字幕互相重叠时按需增轨，每条轨内不重叠。
     重叠音频分轨，音量与淡入淡出写进片段的音量与淡入淡出字段。
-    新增的字幕轨按样式基线整轨上移。
     草稿目录与素材暂存都放在 ``workspace`` 下，由调用方负责清理。
     """
     root = workspace
@@ -251,8 +257,9 @@ def write_jianying_draft(
 
     baseline = subtitle_style_baseline(width, height)
     style, border, shadow = _subtitle_style(baseline)
+    step = _subtitle_track_step(baseline, len(subtitle_tracks))
     for index, track in enumerate(subtitle_tracks):
-        position = ClipSettings(transform_y=baseline.transform_y + index * baseline.extra_track_raise)
+        position = ClipSettings(transform_y=baseline.transform_y + index * step)
         for subtitle in track:
             script.add_segment(
                 TextSegment(

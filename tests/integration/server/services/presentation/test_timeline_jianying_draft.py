@@ -24,7 +24,10 @@ from lib.edit_timeline.operations import (
     TrimSpec,
 )
 from lib.edit_timeline.store import EditTimelineStore
+from lib.edit_timeline.subtitles import PlacedSubtitle
+from lib.jianying_draft.archive import write_jianying_draft
 from lib.jianying_draft.errors import JianyingDraftError
+from lib.jianying_draft.placement import DraftPlacement
 from lib.material.materials import find_bgm_material
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 from tests.factories import wav_bytes
@@ -200,7 +203,9 @@ async def test_landscape_long_subtitles_fit_above_bottom_and_clear_each_other(tm
     width, height = content["canvas_config"]["width"], content["canvas_config"]["height"]
     assert (width, height) == (1920, 1080)
     segments = [_track(content, "text", name)["segments"][0] for name in ("字幕", "字幕 2", "字幕 3")]
-    centers = [(1 + segment["clip"]["transform"]["y"]) * height / 2 for segment in segments]
+    positions = [segment["clip"]["transform"]["y"] for segment in segments]
+    assert positions == pytest.approx([-0.8, -0.56, -0.32])
+    centers = [(1 + y) * height / 2 for y in positions]
     assert min(centers[1] - centers[0], centers[2] - centers[1]) >= 125
 
     texts = _materials(content, "texts")
@@ -212,6 +217,27 @@ async def test_landscape_long_subtitles_fit_above_bottom_and_clear_each_other(tm
         assert 36 <= em <= 46
         assert 2 * int(material["line_max_width"] * width / em) >= len(sentence)
         assert bottom_to_center >= 3 * em / 2
+
+
+def test_nine_overlapping_landscape_subtitle_tracks_stay_on_canvas(tmp_path: Path) -> None:
+    subtitles = tuple(PlacedSubtitle(0, 1_000_000, f"字幕{i}", f"c{i}") for i in range(9))
+    output = tmp_path / "draft.zip"
+    write_jianying_draft(
+        DraftPlacement(duration_us=1_000_000, clips=(), narrations=(), subtitles=subtitles),
+        project_dir=tmp_path,
+        width=1920,
+        height=1080,
+        hold_frames={},
+        with_narration_track=False,
+        output=output,
+        workspace=tmp_path,
+    )
+    positions = [
+        track["segments"][0]["clip"]["transform"]["y"]
+        for track in _draft_content(output)["tracks"]
+        if track["type"] == "text"
+    ]
+    assert positions == pytest.approx([-0.8, -0.59375, -0.3875, -0.18125, 0.025, 0.23125, 0.4375, 0.64375, 0.85])
 
 
 async def test_download_substitutes_local_draft_directory_and_jianying_version(tmp_path: Path) -> None:

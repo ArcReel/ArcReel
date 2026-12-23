@@ -47,7 +47,6 @@ class SubtitleLayout:
 
 
 def subtitle_layout(profile: OutputProfile) -> SubtitleLayout:
-    """按样式基线把目标字身、行宽与纵向位置换算到成片画布。"""
     baseline = subtitle_style_baseline(profile.width, profile.height)
     em = round(baseline.em_at_1080_short_side * min(profile.width, profile.height) / _BASE_SHORT_SIDE)
     usable = profile.width * baseline.max_line_width
