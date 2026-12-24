@@ -138,11 +138,19 @@ def terminal_failure(entry: Mapping[str, Any]) -> ComfyuiError | None:
     return None
 
 
-def history_digest(entry: Mapping[str, Any], output_nodes: Sequence[str]) -> dict[str, Any]:
-    """留痕用的 history 摘要：只留状态与 ``output`` 节点那一段。
+_ERROR_MESSAGE_LIMIT = 2048
+_ERROR_TRACEBACK_TAIL = 8
+_ERROR_TRACEBACK_LINE_LIMIT = 500
+_ERROR_EXECUTED_LIMIT = 64
+_ERROR_SCALAR_KEYS = ("prompt_id", "node_id", "node_type", "exception_type", "timestamp")
 
-    整份 history 带着每个节点的全部产出，一条留痕就能把诊断列撑到几百 KB，而排查要看的只有这
-    两块。
+
+def history_digest(entry: Mapping[str, Any], output_nodes: Sequence[str]) -> dict[str, Any]:
+    """留痕用的 history 摘要：只留瘦身后的状态与 ``output`` 节点那一段。
+
+    整份 history 带着每个节点的全部产出，``execution_error`` 更会内嵌数 MB 的 ``current_inputs``
+    / ``current_outputs`` 张量快照，直接落库会把排查记录撑爆并阻塞主线程；这里对错误事件做
+    白名单裁剪，不修改入参 ``entry``。
     """
     outputs = entry.get("outputs")
     kept = (
@@ -150,7 +158,44 @@ def history_digest(entry: Mapping[str, Any], output_nodes: Sequence[str]) -> dic
         if isinstance(outputs, Mapping)
         else {}
     )
-    return {"status": entry.get("status"), "outputs": kept}
+    return {"status": _sanitize_status(entry.get("status")), "outputs": kept}
+
+
+def _sanitize_status(status: Any) -> Any:
+    """对 ``status.messages`` 中的 ``execution_error`` 做白名单瘦身，保留其他事件原样。"""
+    if not isinstance(status, Mapping):
+        return status
+    cleaned = dict(status)
+    messages = status.get("messages")
+    if not isinstance(messages, list):
+        return cleaned
+    sanitized_messages: list[Any] = []
+    for item in messages:
+        if (
+            isinstance(item, list)
+            and len(item) >= 2
+            and str(item[0] or "") == _EXECUTION_ERROR_EVENT
+            and isinstance(item[1], Mapping)
+        ):
+            sanitized_messages.append([item[0], _sanitize_error_payload(item[1])])
+        else:
+            sanitized_messages.append(item)
+    cleaned["messages"] = sanitized_messages
+    return cleaned
+
+
+def _sanitize_error_payload(data: Mapping[str, Any]) -> dict[str, Any]:
+    """只保留定位故障所需的轻字段，彻底剥离 ``current_inputs`` / ``current_outputs``。"""
+    out: dict[str, Any] = {key: data[key] for key in _ERROR_SCALAR_KEYS if key in data}
+    if "exception_message" in data:
+        out["exception_message"] = str(data.get("exception_message") or "")[:_ERROR_MESSAGE_LIMIT]
+    traceback = data.get("traceback")
+    if isinstance(traceback, list):
+        out["traceback"] = [str(line)[:_ERROR_TRACEBACK_LINE_LIMIT] for line in traceback[-_ERROR_TRACEBACK_TAIL:]]
+    executed = data.get("executed")
+    if isinstance(executed, list):
+        out["executed"] = list(executed[:_ERROR_EXECUTED_LIMIT])
+    return out
 
 
 def _last_message(status: Mapping[str, Any]) -> tuple[str, Mapping[str, Any]]:
