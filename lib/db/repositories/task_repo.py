@@ -195,6 +195,7 @@ class TaskRepository(BaseRepository):
                     "source": task.source,
                     "status": status,
                     "provider_id": task.provider_id,
+                    "has_provider_job": bool(task.provider_job_id),
                     "submitted_base_url": task.submitted_base_url,
                     "payload_json": task.payload_json,
                     "execution_checkpoint_json": task.execution_checkpoint_json,

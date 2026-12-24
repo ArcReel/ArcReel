@@ -41,7 +41,7 @@ async def test_checks_only_installed_engines_and_reuses_latest_for_local_status(
     paths = {"claude_code": missing, "codex": missing, "acp": missing}
     calls = []
 
-    async def fetch(kind):
+    async def fetch(kind, proxy_prefix):
         calls.append(kind)
         return "1.10.0"
 
@@ -84,3 +84,61 @@ def test_get_explicit_cli_paths_from_settings_extracts_non_empty_entries() -> No
         "claude_code": "/usr/local/bin/claude",
         "pi": "/opt/pi/pi",
     }
+
+
+async def test_pi_bundle_is_updatable_and_superseded_only_by_managed_or_explicit(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARCREEL_PI_CLI_PATH", raising=False)
+    monkeypatch.setattr("server.agent_runtime.cli_manager.supports_install", lambda kind: True)
+    name = "pi.exe" if os.name == "nt" else "pi"
+    bundle = _make_exec(tmp_path / "bundle" / name)
+    user = _make_exec(tmp_path / "bin" / name)
+    monkeypatch.setenv("PATH", str(user.parent))
+    monkeypatch.setenv("ARCREEL_PI_BUNDLED_PATH", str(bundle))
+
+    async def probe(*args, **kwargs):
+        return "1.0"
+
+    manager = CliLifecycleManager(data_root=tmp_path, version_probe=probe)
+    status = await manager.get_engine_status("pi")
+    assert (status.resolved_source, status.resolved_path, status.can_install) == ("bundled", str(bundle), True)
+    assert status.node_available is None
+    managed = _make_exec(DataRootLayout(tmp_path).cli_bin_dir / name)
+    status = await manager.get_engine_status("pi")
+    assert (status.resolved_source, status.resolved_path, status.can_install) == ("managed", str(managed), True)
+    monkeypatch.setenv("ARCREEL_PI_CLI_PATH", str(user))
+    status = await manager.get_engine_status("pi")
+    assert (status.resolved_source, status.resolved_path, status.can_install) == ("explicit", str(user), False)
+
+
+async def test_windows_npm_shim_version_and_literal_session_arguments(tmp_path, monkeypatch):
+    import asyncio
+
+    from server.agent_runtime.drivers.base import spawn_cli
+    from tests.unit.server.agent_runtime.cli_process_support import CliProcess
+
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    monkeypatch.delenv("ARCREEL_CODEX_CLI_PATH", raising=False)
+    npm = tmp_path / "npm tools"
+    shim = _make_exec(npm / "codex.bat")
+    shim.write_text(r'@node "%~dp0\node_modules\@openai\codex\bin\codex.js" %*')
+    script = _make_exec(npm / "node_modules/@openai/codex/bin/codex.js")
+    node = _make_exec(npm / "node.exe")
+    monkeypatch.setenv("PATH", str(npm))
+    calls = []
+
+    async def spawn(*argv, **options):
+        calls.append(argv)
+        proc = CliProcess(argv)
+        proc.stdout.feed_data(b"codex-cli 1.0\n")
+        proc.exit(0)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    manager = CliLifecycleManager(data_root=tmp_path)
+    status = await manager.get_engine_status("codex")
+    assert status.resolved_path == str(shim)
+    assert status.version == "codex-cli 1.0"
+    literal = 'a" & echo %PATH% | literal'
+    await spawn_cli(status.resolved_path, "app-server", literal, engine="codex")
+    assert calls == [(str(node), str(script), "--version"), (str(node), str(script), "app-server", literal)]
+    assert "install.ps1" in (await manager.get_engine_status("claude_code")).manual_install_hint

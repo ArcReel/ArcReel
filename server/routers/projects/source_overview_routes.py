@@ -182,5 +182,5 @@ async def generate_story(name: str):
 
 
 @router.post("/projects/{name}/style-image/describe", dependencies=[Depends(require_project_migration_ok)])
-async def describe_style_image(name: str):
-    return await describe_style(get_project_manager(), name)
+async def describe_style_image(name: str, preview_only: bool = False):
+    return await describe_style(get_project_manager(), name, preview_only=preview_only)

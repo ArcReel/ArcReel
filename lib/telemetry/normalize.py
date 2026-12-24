@@ -3,10 +3,13 @@ import hmac
 import ipaddress
 import re
 import socket
+from collections.abc import Iterator
+from contextlib import suppress
 from urllib.parse import urlsplit
 
 import httpx2
 
+from lib.backends.http_status_errors import provider_http_status_code
 from lib.catalog import query
 from lib.config.registry import PROVIDER_REGISTRY
 
@@ -275,6 +278,15 @@ def normalize_model_id(raw_model_id: str | None, *, entry_binding: str | None = 
     return basename, False
 
 
+def normalize_error_type(value: str | None) -> str | None:
+    """只收节点和异常的技术类型名，保留模块限定名与大小写。"""
+    if not value or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.:-]{0,95}", value):
+        return None
+    if _SECRET.search(value) or _IDENTIFIER.search(value) or value.lower().startswith(("sk-", "ghp_", "arcreel-sess-")):
+        return None
+    return value
+
+
 def anon_ref(instance_id: str, value: str) -> str:
     return hmac.new(instance_id.encode(), value.encode(), hashlib.sha256).hexdigest()[:12]
 
@@ -319,23 +331,25 @@ def normalize_mcp_client_name(
     return "unknown"
 
 
-def _exception_http_status(exc: BaseException) -> int | None:
-    status = getattr(getattr(exc, "response", None), "status_code", None)
-    if isinstance(status, int) and not isinstance(status, bool):
-        return status
-    for attr in ("status_code", "code"):
-        value = getattr(exc, attr, None)
-        if isinstance(value, int) and not isinstance(value, bool):
-            return value
+def exception_chain(exc: BaseException | None) -> Iterator[BaseException]:
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        yield exc
+        exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+
+
+def exception_http_status(exc: BaseException) -> int | None:
+    with suppress(Exception):
+        status = provider_http_status_code(exc)
+        if isinstance(status, int) and 100 <= status <= 599:
+            return int(status)
     return None
 
 
 def classify_transport_error(exc: BaseException | None) -> str | None:
-    seen: set[int] = set()
-    current = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        status = _exception_http_status(current)
+    for current in exception_chain(exc):
+        status = exception_http_status(current)
         if status is not None:
             if status in (408, 504):
                 return "timeout"
@@ -352,5 +366,4 @@ def classify_transport_error(exc: BaseException | None) -> str | None:
             or type(current).__name__ == "APIConnectionError"
         ):
             return "network_error"
-        current = current.__cause__
     return None

@@ -39,6 +39,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoCapabilityError,
     VideoGenerationRequest,
 )
+from lib.backends.backend_runtime import on_poll_started
 from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
 from lib.backends.gemini_shared import VertexCredentialsError
@@ -68,6 +69,7 @@ from lib.custom_provider.declarative_image_inputs import external_image_lease_co
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.usage_repo import bound_provider_response
+from lib.generation.failure_facts import observe_failure
 from lib.generation.task_failure import FAILURE_CODE_KEYS, encode_failure
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_noninterruptible_async, run_noninterruptible_sync, run_sync_transaction
@@ -77,7 +79,7 @@ from lib.telemetry.client import telemetry
 
 from .check import STAGES, check_response, stage_report_payload
 from .inputs import EndpointTestCredentials, EndpointTestParameters
-from .modes import EndpointTestMode, supports_test_mode
+from .modes import TESTABLE_KINDS, EndpointTestMode, supports_test_mode
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +139,7 @@ class TrialRunTarget:
     gate_capabilities: bool = True
     snapshot: CapabilitySnapshot | None = None
     dedup_key: tuple[str, ...] | None = None
+    base_url: str | None = field(default=None, repr=False)
 
 
 def inline_endpoint_dedup_key(definition: Mapping[str, Any], base_url: str, provider: str) -> tuple[str, ...]:
@@ -268,9 +271,13 @@ class _ResponseCapture:
     """按运行时标记的阶段收供应商响应，每条按账本诊断列的 64 KiB 上限收口。"""
 
     def __init__(self) -> None:
+        self.poll_started = False
         self.submit: object | None = None
         self.polls: deque[object] = deque(maxlen=MAX_POLL_RESPONSES)
         self.result: object | None = None
+
+    def mark_poll_started(self) -> None:
+        self.poll_started = True
 
     def add(self, stage: ProviderResponseStage, body: object) -> None:
         bounded = bound_provider_response(body)
@@ -572,11 +579,14 @@ class TrialRunManager:
                         run_dir, parameters, assets, aspect_ratio=request_aspect_ratio, on_provider_response=on_response
                     )
                 )
-                with external_image_lease_context(
-                    holder_kind="trial_run",
-                    holder_id=run.id,
-                    session_factory=self._session_factory,
-                    data_root=self._data_root,
+                with (
+                    external_image_lease_context(
+                        holder_kind="trial_run",
+                        holder_id=run.id,
+                        session_factory=self._session_factory,
+                        data_root=self._data_root,
+                    ),
+                    on_poll_started.set(capture.mark_poll_started),
                 ):
                     result = await backend.generate(request)
                 self._settling.add(run.id)
@@ -607,16 +617,16 @@ class TrialRunManager:
                 )
                 and exc.code in FAILURE_CODE_KEYS
             ):
-                sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
-                run.error = encode_failure(exc.code, **sanitized_params)
+                run.error = encode_failure(exc.code, **exc.params)
             elif isinstance(exc, ApiError) and exc.key in FAILURE_CODE_KEYS:
-                sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
-                run.error = encode_failure(exc.key, **sanitized_params)
+                run.error = encode_failure(exc.key, **exc.params)
             else:
                 run.error = safe_error_summary(exc)
             run.diagnostic_error_code = _trial_diagnostic_code(exc)
             self._settling.add(run.id)
-            await run_noninterruptible_async(self._finish(run, run_dir, target, capture, TrialRunStatus.FAILED))
+            await run_noninterruptible_async(
+                self._finish(run, run_dir, target, capture, TrialRunStatus.FAILED, cause=exc)
+            )
 
     def _response_writer(
         self, run: TrialRun, capture: _ResponseCapture, call_id: int
@@ -708,6 +718,8 @@ class TrialRunManager:
         target: TrialRunTarget,
         capture: _ResponseCapture,
         status: TrialRunStatus,
+        *,
+        cause: Exception | None = None,
     ) -> None:
         """终态标记、写盘、让出名额。调用方用 ``run_noninterruptible_async`` 把它整段收进不可中断区间：
         取消落在中间会留下「内存里已终态、盘上没有结果」的 run。
@@ -727,13 +739,29 @@ class TrialRunManager:
         run.finished_at = finished_at
         run.extractions = extractions
         self._release(run.id)
-        telemetry.provider_tested(
-            "trial_gen",
-            status == TrialRunStatus.SUCCEEDED,
-            run.diagnostic_error_code,
-            round((finished_at - run.created_at) * 1000),
-            provider=run.provider,
-        )
+        if not telemetry.enabled:
+            return
+        with contextlib.suppress(Exception):
+            endpoint_kind = "custom" if target.provider.startswith("custom-") else "builtin"
+            if target.definition is not None:
+                kind = target.definition.get("kind")
+                endpoint_kind = kind if isinstance(kind, str) and kind in TESTABLE_KINDS else "custom"
+            failure = None
+            if status == TrialRunStatus.FAILED:
+                submitted = bool(capture.poll_started or capture.polls or capture.result is not None)
+                failure = observe_failure(cause, message=run.error, submitted=submitted)
+            telemetry.provider_tested(
+                "trial_gen",
+                status == TrialRunStatus.SUCCEEDED,
+                run.diagnostic_error_code,
+                round((finished_at - run.created_at) * 1000),
+                provider=run.provider,
+                url=target.base_url,
+                model=target.model,
+                endpoint_kind=endpoint_kind,
+                media_type=target.media_type if target.media_type in ("image", "video") else None,
+                failure=failure,
+            )
 
     async def shutdown(self) -> None:
         """进程关停：停掉所有在跑的 run 并按取消结算。
@@ -868,6 +896,7 @@ def declarative_target(
         definition=definition,
         media_type=media_type,
         dedup_key=inline_endpoint_dedup_key(definition, credentials.base_url, label),
+        base_url=credentials.base_url or definition.get("submit", {}).get("url"),
     )
 
 

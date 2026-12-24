@@ -29,7 +29,9 @@
 </p>
 
 <p align="center">
-  <a href="#快速开始"><strong>快速开始</strong></a>
+  <a href="https://arc-reel.com"><strong>官网 / 桌面版下载</strong></a>
+  ·
+  <a href="#快速开始">快速开始</a>
   ·
   <a href="https://docs.arc-reel.com/guide/getting-started">入门教程</a>
   ·

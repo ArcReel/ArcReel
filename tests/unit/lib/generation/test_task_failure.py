@@ -5,10 +5,12 @@ import json
 import pytest
 from sqlalchemy.exc import StatementError
 
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
 from lib.generation.task_failure import bound_reason, encode_failure, parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import MESSAGES
 from lib.i18n import _ as translate_message
+from server.services.tasks.task_localization import localize_task
 from tests.factories import make_display_names
 
 
@@ -118,3 +120,58 @@ def test_grpc_unauthenticated_drops_details():
 
     assert json.loads(stored.split("] ", 1)[1]) == {"status": 401}
     assert "SECRET" not in stored
+
+
+@pytest.mark.parametrize(
+    ("status", "action"),
+    [(400, "fix_input"), (401, "configure_provider"), (403, "configure_provider"), (422, "fix_input")],
+)
+def test_provider_rejection_action_uses_response_status(status, action):
+    problem = problem_from_task_failure(encode_failure("provider_rejected", status=status))
+    assert problem.code == "provider_rejected"
+    assert problem.action == action
+
+
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ("sample failed https://example.test/render?private=HIDDEN", "generation_task_failed"),
+        (
+            '[comfyui_execution_error] {"node":"sample","detail":"Bearer HIDDEN","token":["HIDDEN"]}',
+            "comfyui_execution_error",
+        ),
+        (
+            'generation_problem:{"code":"sample_error","action":"fix_input","detail":"sample failed password=HIDDEN","params":{"password":["HIDDEN"]}}',
+            "sample_error",
+        ),
+        (
+            "[cascade_blocked_dependency] "
+            + json.dumps(
+                {
+                    "dependency_task_id": "sample",
+                    "reason": '[comfyui_upload_failed] {"detail":"sample","password":["HIDDEN"]}',
+                }
+            ),
+            "cascade_blocked_dependency",
+        ),
+    ],
+)
+def test_task_and_agent_hide_secrets_in_legacy_failures(message, code):
+    localized = localize_task({"error_message": message}, _translator("en"), make_display_names("en"))
+    problem = problem_from_task_failure(message)
+    assert problem.code == code
+    if code == "sample_error":
+        assert problem.action == GenerationAction.FIX_INPUT
+    for text in (json.dumps(localized), problem.model_dump_json(), encode_task_failure_message(RuntimeError(message))):
+        assert "sample" in text
+        assert "HIDDEN" not in text
+
+
+def test_legacy_duration_near_recursion_limit_still_renders():
+    # JSON 解码与参数清洗的可用栈深不同，临界值随请求调用栈变化。
+    for depth in range(920, 977):
+        value = "[" * depth + '"password=HIDDEN"' + "]" * depth
+        message = '[video_duration_invalid] {"duration":' + value + "}"
+        task = localize_task({"error_message": message}, _translator("en"), make_display_names("en"))
+        assert task["error_message"]
+        assert "HIDDEN" not in task["error_message"]

@@ -169,22 +169,24 @@ def test_compile_startup_only_caches_imported_dependencies_and_app(tmp_path):
     assert set(tmp_path.rglob("*.pyc")) == {Path(cache_from_source(str(p))) for p in expected}
 
 
-def test_packed_sdk_is_relocatable_and_keeps_notices(tmp_path):
+@pytest.mark.parametrize("name", ["anthropic", "openai"])
+def test_packed_sdk_is_relocatable_and_keeps_notices(tmp_path, name):
     site = tmp_path / "site-packages"
-    package = site / "anthropic"
+    package = site / name
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("from .messages import create\n", encoding="utf-8")
     (package / "messages.py").write_text("create = 42\n", encoding="utf-8")
     (package / "LICENSE").write_bytes(b"license")
-    bundle.pack_anthropic(site)
+    bundle.pack_sdk(site, name)
     moved = site.rename(tmp_path / "移动 site")
-    assert not (moved / "anthropic").exists()
+    assert not (moved / name).exists()
     code = """
 import site, sys
 site.addsitedir(sys.argv[1])
-import anthropic
+from importlib import import_module
 from importlib.resources import files
-assert anthropic.create == 42
-assert files(anthropic).joinpath("LICENSE").read_bytes() == b"license"
+sdk = import_module(sys.argv[2])
+assert sdk.create == 42
+assert files(sdk).joinpath("LICENSE").read_bytes() == b"license"
 """
-    subprocess.run([sys.executable, "-I", "-S", "-c", code, moved], check=True)
+    subprocess.run([sys.executable, "-I", "-S", "-c", code, moved, name], check=True)

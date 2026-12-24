@@ -2,6 +2,7 @@ import itertools
 import logging
 from collections.abc import Iterator
 from pathlib import Path
+from time import process_time
 
 import httpx2
 import pytest
@@ -21,6 +22,7 @@ from lib.backends.backend_runtime import (
     download_resumable_video,
     download_video,
     persist_provider_job_id,
+    redact_provider_text,
     request_with_scoped_credentials,
     should_retry_submit,
     stream_to_file,
@@ -49,6 +51,17 @@ class _FakeClock:
 
     async def sleep(self, delay: float) -> None:
         self.sleeps.append(delay)
+
+
+@pytest.mark.parametrize("marker", ["a" * 20_000, "a_" * 8_000], ids=["letters", "separated"])
+def test_provider_redaction_handles_long_unbroken_text_between_urls(marker):
+    detail = f"GET /asset?vendor=secret {marker} https://user:password@cdn.test/file#fragment."
+
+    started = process_time()
+    cleaned = redact_provider_text(detail)
+
+    assert cleaned == f"GET /asset {marker} https://cdn.test/file."
+    assert process_time() - started < 1
 
 
 class TestSubmitPost:

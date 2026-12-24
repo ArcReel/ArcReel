@@ -112,3 +112,19 @@ jobs:
             git commit -m "chore: sync release version and catalog data in uv.lock"
             git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${PR_BRANCH}"
           fi
+
+      - name: Checkout release formatter script
+        if: ${{ steps.release.outputs.release_created == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release.outputs.tag_name }}
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Format GitHub Release notes
+        if: ${{ steps.release.outputs.release_created == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
+        run: python3 scripts/format_release_notes.py --tag "$RELEASE_TAG" --repo "$GH_REPO" --fetch-assets --apply

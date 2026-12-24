@@ -64,6 +64,13 @@ it("keeps paths in the dialog and offers manual install instructions on the card
   expect(dialog.getByText("当前使用路径")).toBeVisible();
   expect(dialog.getByText("/usr/local/bin/claude")).toBeVisible();
   expect(dialog.getByRole("textbox", { name: "自定义程序路径" })).toHaveValue("");
+  fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  const codex = within(screen.getByRole("article", { name: "Codex" }));
+  fireEvent.click(codex.getByRole("button", { name: "配置路径" }));
+  const next = within(await screen.findByRole("dialog", { name: "配置 Codex 路径" }));
+  expect(next.queryByText("当前使用路径")).not.toBeInTheDocument();
+  expect(next.getByRole("textbox")).not.toHaveAttribute("placeholder", "/usr/local/bin/claude");
 });
 
 it("keeps the edited path when save-and-leave fails and permits a successful retry", async () => {
@@ -319,4 +326,26 @@ it("rechecks expired failed cache entries and preserves newer in_use when an old
     latest_version: "2.0",
     update_status: "update_available",
   });
+});
+
+it("distinguishes bundled and system updates and shows the install diagnostic", async () => {
+  const update = {
+    installed: true, can_install: true, version: "1.0", update_status: "update_available",
+    checked_at: new Date().toISOString(),
+  } as const;
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [
+    engine("pi", { ...update, resolved_source: "bundled" }),
+    engine("codex", { ...update, resolved_source: "path" }),
+    engine("claude_code", {
+      can_install: true,
+      job: { action: "install", id: "failure", phase: "failed", error: "install", detail: "curl: proxy blocked" },
+    }),
+  ] });
+  render(<AgentCliSection />);
+  const pi = within(await screen.findByRole("article", { name: "pi" }));
+  expect(pi.getByText("桌面版内置")).toBeVisible();
+  expect(pi.getByRole("button", { name: "更新" })).toBeEnabled();
+  expect(screen.getByRole("article", { name: "codex" })).toHaveTextContent("保留系统版本");
+  expect(screen.getByRole("alert")).toHaveTextContent("curl: proxy blocked");
+  expect(screen.getByRole("alert")).toHaveTextContent("代理");
 });

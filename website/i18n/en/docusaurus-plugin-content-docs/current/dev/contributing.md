@@ -179,7 +179,7 @@ Version numbers and the changelog are maintained automatically by [release-pleas
 
 1. Squash-merge PRs into `main` according to the conventional commits specification
 2. release-please scans commits since the previous release and automatically opens or updates a Release PR titled like `chore(main): release X.Y.Z`, containing the next version number and an updated `CHANGELOG.md`
-3. Merging that Release PR automatically creates a `vX.Y.Z` tag and publishes a GitHub Release
+3. Merging that Release PR automatically creates a `vX.Y.Z` tag and publishes a GitHub Release; `scripts/format_release_notes.py` maintains the desktop download table at the top of the release body and collapses long raw commit lists when highlights exist or entries exceed the threshold (`CHANGELOG.md` keeps the full archive)
 
 ### commit type → version increment {#commit-type-version-bump}
 
@@ -188,9 +188,9 @@ Version numbers and the changelog are maintained automatically by [release-pleas
 | `feat`      | minor   | ✨ 新功能 |
 | `fix`       | patch   | 🐛 Bug 修复 |
 | `feat!` / any type + `!` / footer containing `BREAKING CHANGE:` | **major** | ⚠️ BREAKING CHANGES (at the top of the changelog) |
-| `chore` / `ci` / `build` / `test` / `style` | No increment | Hidden |
+| `chore` / `ci` / `build` / `test` / `style` / `refactor` / `docs` | No increment | Hidden |
 
-`perf`, `refactor`, `docs`, and `revert` also appear in the changelog.
+`perf` and `revert` also appear in the changelog.
 
 The `version` fields in `pyproject.toml` and `frontend/package.json` are maintained automatically by release-please (see the `# managed by release-please` comment in `pyproject.toml`) and are **read-only for developers**. On the Release PR branch, the workflow runs `uv lock --upgrade-package arcreel-catalog-data` to sync the application version and pin the factory catalog to the latest commit on the official catalog repository’s `main` branch. It validates the catalog files and checks that the built-in providers exactly match `PROVIDER_REGISTRY`. The workflow fails if the upgrade or validation fails and commits changes to `uv.lock` only after validation succeeds. The actual version state is defined by the git tag and `.release-please-manifest.json`.
 

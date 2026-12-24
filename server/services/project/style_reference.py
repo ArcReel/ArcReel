@@ -36,14 +36,16 @@ def is_style_reference_path(rel: object) -> TypeGuard[str]:
     return name.stem == PUBLIC_ROOT_MEDIA_STEM and name.suffix.lower() in IMAGE_FILE_EXTENSIONS
 
 
-async def save_style_reference(manager: ProjectManager, name: str, content: bytes, extension: str) -> str:
+async def save_style_reference(
+    manager: ProjectManager, name: str, content: bytes, extension: str, *, auto_describe: bool = True
+) -> tuple[str, str]:
     rel = f"{PUBLIC_ROOT_MEDIA_STEM}{extension}"
 
     def select(project: dict) -> None:
-        project.update(style_image=rel, style="", style_description="")
+        project.update(style_image=rel, style="")
         project.pop("style_template_id", None)
 
-    def save() -> str:
+    def save() -> tuple[str, str]:
         root = manager.get_project_path(name)
         ensure_project_media_store(root)
         with project_metadata_lock(root):
@@ -60,18 +62,21 @@ async def save_style_reference(manager: ProjectManager, name: str, content: byte
                 if old:
                     remove_unversioned_media(root, old, remove_local_file=True)
                 locator = commit_unversioned_media_bytes(root, rel, content, extension=extension)
-                manager.update_project_locked(name, select)
-                return locator.content_id
+                saved = manager.update_project_locked(name, select)
+                return locator.content_id, saved.get("style_description") or ""
 
     async with collect_displaced_media(), formal_commit(name):
-        content_id = await run_sync_transaction(save)
+        content_id, description = await run_sync_transaction(save)
     emit_project_change_hint(name, source="webui", changed_paths=[rel, ProjectManager.PROJECT_FILE])
 
-    schedule_auxiliary(describe_style(manager, name, upload=(content_id, content)))
-    return rel
+    if auto_describe and not description.strip():
+        schedule_auxiliary(describe_style(manager, name, upload=(content_id, content)))
+    return rel, description
 
 
-async def describe_style(manager: ProjectManager, name: str, *, upload: tuple[str, bytes] | None = None) -> dict:
+async def describe_style(
+    manager: ProjectManager, name: str, *, upload: tuple[str, bytes] | None = None, preview_only: bool = False
+) -> dict:
     def read():
         root = manager.get_project_path(name)
         with project_metadata_lock(root):
@@ -121,7 +126,7 @@ async def describe_style(manager: ProjectManager, name: str, *, upload: tuple[st
             await asyncio.to_thread(tmp.cleanup)
 
         def save():
-            def apply(project: dict):
+            def validate(project: dict):
                 if (
                     project.get("style_image") != rel
                     or (project.get("style_description") or "") != current
@@ -130,6 +135,14 @@ async def describe_style(manager: ProjectManager, name: str, *, upload: tuple[st
                     or (locator is None and (root / rel).read_bytes() != content)
                 ):
                     raise ConflictError("auxiliary_input_changed")
+
+            if preview_only:
+                with project_metadata_lock(root):
+                    validate(manager.load_project(name))
+                return
+
+            def apply(project: dict):
+                validate(project)
                 project["style_description"] = description
 
             with project_metadata_lock(root), formal_write_transaction(root / manager.PROJECT_FILE):

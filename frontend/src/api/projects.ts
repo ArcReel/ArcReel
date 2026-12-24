@@ -733,7 +733,7 @@ export const projectsApi = {
   },
 
   async describeStyleImage(projectName: string): Promise<{ style_description: string }> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/style-image/describe`, { method: "POST" });
+    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/style-image/describe?preview_only=true`, { method: "POST" });
   },
 
   async uploadStyleImage(
@@ -748,7 +748,7 @@ export const projectsApi = {
     const formData = new FormData();
     formData.append("file", file);
 
-    const url = `/projects/${encodeURIComponent(projectName)}/style-image`;
+    const url = `/projects/${encodeURIComponent(projectName)}/style-image?auto_describe=false`;
     const response = await fetch(
       `${API_BASE}${url}`,
       withAuth({

@@ -402,7 +402,6 @@ def apply_project_settings_patch_sync(
             if isinstance(old_style, str) and old_style:
                 cleared_style_images.append(old_style)
             project.pop("style_image", None)
-            project.pop("style_description", None)
 
         if "model_settings" in fields:
             if patch["model_settings"] is None:

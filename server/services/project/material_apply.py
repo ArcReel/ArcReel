@@ -112,7 +112,7 @@ async def apply_material_to_target(
             project_name=name, script_file=script_file, shot_id=unit_id, content=png, projects=manager
         )
     elif target_kind == "style_reference":
-        rel = await save_style_reference(manager, name, png, ".png")
+        rel, _ = await save_style_reference(manager, name, png, ".png")
         return {"success": True, "relative_path": rel}
     else:
         raise ValueError("missing target identifiers")

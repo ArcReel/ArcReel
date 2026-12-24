@@ -1,7 +1,7 @@
 """供应商调用失败的机器稳定编码（记账层）。
 
-失败的 ``api_calls`` 行除了原文（``error_message``）还落一个机器码与一组参数：读侧据此按当前
-语言渲染失败短语，切换语言后历史失败原因跟着翻译。认不出的异常只留原文，``error_code`` 与
+失败的 ``api_calls`` 行除了脱敏文本（``error_message``）还落一个机器码与一组参数：读侧据此按当前
+语言渲染失败短语，切换语言后历史失败原因跟着翻译。认不出的异常只留脱敏文本，``error_code`` 与
 ``error_params`` 留空——读侧原样展示。
 
 与 :mod:`lib.generation.task_failure` 的任务失败码**不共用枚举**：那一套的码要在 ``lib/i18n`` 的 errors
@@ -32,6 +32,7 @@ from lib.infra.error_params import (
     shrink_json_strings,
     shrinkable_copy,
 )
+from lib.infra.logging_utils import redact_provider_text, sanitize_diagnostic_payload
 
 
 class CallErrorCode(StrEnum):
@@ -61,7 +62,7 @@ _ARTIFACT_DOWNLOAD_FAILED_CODE = ArtifactDownloadError.code
 
 @dataclass(frozen=True, slots=True)
 class CallFailure:
-    """失败调用落库的三元组：原文 + 机器码 + 参数。认不出的异常只有原文。"""
+    """失败调用落库的三元组：脱敏文本、机器码和参数。"""
 
     error_message: str
     error_code: str | None = None
@@ -74,15 +75,15 @@ def classify_call_failure(exc: BaseException | str) -> CallFailure:
     顺序即优先级：产物下载失败先判——下载耗尽的根因常是一次超时或一个 HTTP 状态，但对用户而言
     它是「下载失败」（可重试取件），不是一次超时的生成。其余三类互不重叠，沿 ``__cause__`` 链
     逐层判断。例如，提交结果不确定且根因为读超时时，记账归类为超时。
-    ``error_message`` 始终取最外层的原文。未命中供应商分类时，领域异常保留
+    ``error_message`` 保留最外层的脱敏文本。未命中供应商分类时，领域异常保留
     自身的机器码与参数，供详情按当前语言渲染。
 
     也收失败原文：resume 补账的部分出口只拿得到一段文本而没有异常对象。分类依据全在异常的
-    类型与属性上，文本没有可判的信号，因而只留原文——与认不出的异常同一结果。
+    类型与属性上，文本没有可判的信号，因而只留脱敏文本——与认不出的异常同一结果。
     """
     if isinstance(exc, str):
-        return CallFailure(exc)
-    message = str(exc)
+        return CallFailure(redact_provider_text(exc))
+    message = redact_provider_text(str(exc))
     if isinstance(exc, TextWaitTimeout):
         return CallFailure(message, exc.code, exc.params)
     if _provider_error_code(exc) == _ARTIFACT_DOWNLOAD_FAILED_CODE:
@@ -97,6 +98,7 @@ def classify_call_failure(exc: BaseException | str) -> CallFailure:
     if isinstance(code, str) and isinstance(raw_params, dict):
         try:
             params = json.loads(json.dumps(raw_params, default=str, allow_nan=False))
+            params = sanitize_diagnostic_payload(params, redact_text=redact_provider_text)
             budget = params_budget(code, FAILURE_MESSAGE_LIMIT)
             if len(json.dumps(params, ensure_ascii=False, sort_keys=True)) > budget:
                 params = shrinkable_copy(params)
