@@ -155,3 +155,33 @@ async def test_slow_primary_leaves_time_for_proxied_github_fallback(http_mock, m
         monkeypatch.setattr(cli_updates, "get_http_client", lambda: client)
         result = await CliUpdateChecker().check_engines(["codex"], proxy_prefix="https://proxy.example/")
     assert result["codex"].latest_version == "1.2.3"
+
+
+async def test_proxy_change_does_not_join_old_check_or_publish_its_late_result():
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def fetch(kind, proxy_prefix):
+        calls.append(proxy_prefix)
+        if proxy_prefix == "https://old.example":
+            started.set()
+            await release.wait()
+            return None
+        return "1.2.3"
+
+    checker = CliUpdateChecker(fetcher=fetch)
+    old = asyncio.create_task(checker.check_engines(["pi"], proxy_prefix="https://old.example"))
+    await asyncio.wait_for(started.wait(), 2)
+    try:
+        current = await asyncio.wait_for(
+            checker.check_engines(["pi"], force=True, proxy_prefix="https://new.example"), 2
+        )
+    finally:
+        release.set()
+        await old
+    assert current["pi"].latest_version == "1.2.3"
+    assert checker.get_cached("pi") == current["pi"]
+    assert await checker.check_engines(["pi"], proxy_prefix="https://new.example/") == current
+    await checker.check_engines(["pi"])
+    assert calls == ["https://old.example", "https://new.example", ""]

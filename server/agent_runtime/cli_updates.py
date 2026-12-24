@@ -89,11 +89,10 @@ def _antigravity_platform() -> str:
 
 async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
     client = get_http_client()
-    prefix = proxy_prefix.strip().rstrip("/")
     for source in _SOURCES.get(engine_kind, ()):
         url = source.url.format(platform=_antigravity_platform()) if engine_kind == "acp" else source.url
-        if prefix and url.startswith("https://api.github.com/"):
-            url = f"{prefix}/{url}"
+        if proxy_prefix and url.startswith("https://api.github.com/"):
+            url = f"{proxy_prefix}/{url}"
         try:
             async with asyncio.timeout(_TIMEOUT):
                 response = await client.get(
@@ -114,8 +113,16 @@ async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
     return None
 
 
+@dataclass(slots=True)
+class _UpdateState:
+    proxy_prefix: str
+    pending: asyncio.Task[CliUpdateInfo] | None = None
+    cached: CliUpdateInfo | None = None
+    expires: float = 0
+
+
 class CliUpdateChecker:
-    """Share a single in-flight request per engine across callers on the application loop."""
+    """Share checks for the same engine and GitHub proxy on the application loop."""
 
     def __init__(
         self,
@@ -127,34 +134,39 @@ class CliUpdateChecker:
         self._fetcher = fetcher
         self._ttl = ttl_seconds
         self._clock = clock
-        self._cache: dict[str, tuple[float, CliUpdateInfo]] = {}
-        self._pending: dict[str, asyncio.Task[CliUpdateInfo]] = {}
+        self._states: dict[str, _UpdateState] = {}
 
     def get_cached(self, engine_kind: str) -> CliUpdateInfo | None:
-        entry = self._cache.get(engine_kind)
-        return entry[1] if entry and self._clock() < entry[0] else None
+        state = self._states.get(engine_kind)
+        return state.cached if state and self._clock() < state.expires else None
 
-    async def _refresh(self, kind: str, proxy_prefix: str) -> CliUpdateInfo:
+    async def _refresh(self, kind: str, state: _UpdateState) -> CliUpdateInfo:
         try:
             async with asyncio.timeout(2 * _TIMEOUT):
-                latest = await self._fetcher(kind, proxy_prefix)
+                latest = await self._fetcher(kind, state.proxy_prefix)
         except Exception:
             logger.debug("Cannot check for %s updates", kind, exc_info=True)
             latest = None
         finally:
-            self._pending.pop(kind, None)
+            state.pending = None
         now = self._clock()
         info = CliUpdateInfo(latest, datetime.fromtimestamp(now, UTC).isoformat(), None if latest else "check_failed")
         ttl = self._ttl if latest else min(self._ttl, 60)
-        self._cache[kind] = (now + ttl, info)
+        state.cached = info
+        state.expires = now + ttl
         return info
 
     async def _check(self, kind: str, force: bool, proxy_prefix: str) -> CliUpdateInfo:
+        prefix = proxy_prefix.strip().rstrip("/")
+        state = self._states.get(kind)
+        if state is None or state.proxy_prefix != prefix:
+            # Older requests can finish for their callers, writing only to their detached state.
+            state = self._states[kind] = _UpdateState(prefix)
         if not force and (cached := self.get_cached(kind)):
             return cached
-        if kind not in self._pending:
-            self._pending[kind] = asyncio.create_task(self._refresh(kind, proxy_prefix))
-        return await asyncio.shield(self._pending[kind])
+        if state.pending is None:
+            state.pending = asyncio.create_task(self._refresh(kind, state))
+        return await asyncio.shield(state.pending)
 
     async def check_engines(
         self, engine_kinds: Sequence[str], *, force: bool = False, proxy_prefix: str = ""
