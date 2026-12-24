@@ -141,7 +141,7 @@ function render(state: StatusSnapshot) {
   el("#reassure").textContent = info.hint;
   el("#choose-folder").hidden = !info.choose;
   el("#reset-folder").hidden = !info.reset;
-  el("#retry").hidden = info.reset;
+  el("#retry").hidden = !info.retry;
   el("#retry").classList.toggle("primary", !info.choose);
   el("#folder-error").textContent = "";
   expandDetails(false);
