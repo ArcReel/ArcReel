@@ -111,3 +111,17 @@ def test_windows_npm_fallback_skips_unusable_shims_and_prefers_native(tmp_path, 
     assert resolve_cli_executable("pi", **options).executable_path == str(shim)
     native = _make_exec(npm / "pi.exe")
     assert resolve_cli_executable("pi", **options).executable_path == str(native)
+
+
+@pytest.mark.parametrize(
+    ("engine", "relative"),
+    [("codex", "Programs/OpenAI/Codex/bin/codex.exe"), ("acp", "agy/bin/agy.exe")],
+)
+def test_windows_finds_new_native_install_before_path_refresh(tmp_path, monkeypatch, engine, relative):
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    local = tmp_path / "Local Data"
+    native = _make_exec(local / relative)
+    options = {"env": {"LOCALAPPDATA": str(local)}, "home_dir": tmp_path, "search_path": str(tmp_path / "bin")}
+    assert resolve_cli_executable(engine, **options).executable_path == str(native)
+    preferred = _make_exec(tmp_path / "bin" / native.name)
+    assert resolve_cli_executable(engine, **options).executable_path == str(preferred)
