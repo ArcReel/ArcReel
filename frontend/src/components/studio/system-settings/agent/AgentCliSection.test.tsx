@@ -64,6 +64,13 @@ it("keeps paths in the dialog and offers manual install instructions on the card
   expect(dialog.getByText("当前使用路径")).toBeVisible();
   expect(dialog.getByText("/usr/local/bin/claude")).toBeVisible();
   expect(dialog.getByRole("textbox", { name: "自定义程序路径" })).toHaveValue("");
+  fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  const codex = within(screen.getByRole("article", { name: "Codex" }));
+  fireEvent.click(codex.getByRole("button", { name: "配置路径" }));
+  const next = within(await screen.findByRole("dialog", { name: "配置 Codex 路径" }));
+  expect(next.queryByText("当前使用路径")).not.toBeInTheDocument();
+  expect(next.getByRole("textbox")).not.toHaveAttribute("placeholder", "/usr/local/bin/claude");
 });
 
 it("keeps the edited path when save-and-leave fails and permits a successful retry", async () => {

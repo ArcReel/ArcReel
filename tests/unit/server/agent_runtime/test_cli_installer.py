@@ -256,6 +256,6 @@ exit 7
     assert job.error == "install"
     assert job.detail
     assert len(job.detail) <= 512
-    for output in (job.detail, caplog.text):
+    for output in (job.detail, caplog.text, cli_installer.redact_diagnostic_text(job.detail)):
         assert "proxy blocked" in output
         assert all(value not in output for value in ("dont-leak", "secret", "private", "\x1b"))

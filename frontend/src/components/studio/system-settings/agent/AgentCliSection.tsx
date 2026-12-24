@@ -127,6 +127,7 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
   const { t, i18n } = useTranslation(["dashboard", "common"]);
   const { engines, loading, checkingUpdates, error: loadError, loadStatus, checkUpdates, updateEngine } = useHarnessStatusStore();
   const [pathTarget, setPathTarget] = useState<CliEngineStatus | null>(null);
+  const [pathOpen, setPathOpen] = useState(false);
   const [pathDraft, setPathDraft] = useState("");
   const [savingPath, setSavingPath] = useState(false);
   const installed = engines.filter(engine => engine.installed);
@@ -157,7 +158,9 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
   const openPathDialog = (engine: CliEngineStatus) => {
     setPathTarget(engine);
     setPathDraft(engine.explicit_path ?? "");
+    setPathOpen(true);
   };
+  const closePath = () => setPathOpen(false);
 
   const handleSavePath = async () => {
     if (!pathTarget) return true;
@@ -165,7 +168,7 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
     try {
       const updated = await API.setAgentCliPath(pathTarget.engine_kind, pathDraft.trim() || null);
       updateEngine(updated);
-      setPathTarget(null);
+      closePath();
       useAppStore.getState().pushToast(t("dashboard:agent_cli_path_saved"), "success");
       return true;
     } catch (err) {
@@ -177,10 +180,9 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
   };
 
   const confirmLeave = useConfirmLeave();
-  const closePath = () => setPathTarget(null);
   useLeaveGuard({
     scope: "engine-path",
-    dirty: pathTarget !== null && pathDraft.trim() !== (pathTarget.explicit_path ?? ""),
+    dirty: pathOpen && pathDraft.trim() !== (pathTarget?.explicit_path ?? ""),
     saving: savingPath,
     save: handleSavePath,
     discard: closePath,
@@ -219,7 +221,11 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
         </SettingCard>
       )}
 
-      <Dialog open={pathTarget !== null} onOpenChange={(open) => !open && !savingPath && confirmLeave(closePath, { scope: "engine-path" })}>
+      <Dialog
+        open={pathOpen}
+        onOpenChange={(open) => !open && !savingPath && confirmLeave(closePath, { scope: "engine-path" })}
+        onOpenChangeComplete={(open) => { if (!open) setPathTarget(null); }}
+      >
         <DialogContent size="default">
           <DialogHeader>
             <DialogTitle>
@@ -245,7 +251,6 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
                 id="agent-cli-explicit-path"
                 mono
                 spellCheck={false}
-                placeholder="/usr/local/bin/claude"
                 value={pathDraft}
                 onChange={(e) => setPathDraft(e.target.value)}
                 disabled={savingPath}
