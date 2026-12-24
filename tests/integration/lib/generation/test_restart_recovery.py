@@ -8,6 +8,7 @@ from lib.generation.generation_worker import GenerationWorker
 from tests.integration.lib.generation.worker_support import (
     FakeWorkerQueue,
     capacity_table,
+    db_queue,
     seed_running_task,
     storyboard_resume_task,
     stub_executors,
@@ -21,6 +22,38 @@ def _worker_storyboard_checkpoint(task_id: str, *, provider_id: str = "ark") -> 
 
 def _storyboard_orphan(task_id: str, *, provider_id: str = "ark", job_id: str = "job-1") -> dict[str, Any]:
     return {**storyboard_resume_task(task_id, provider_id=provider_id, job_id=job_id), "status": "running"}
+
+
+async def test_expired_resume_preserves_http_status_without_job_details(worker_db, staged_project, monkeypatch):
+    from collections import deque
+
+    import httpx2
+
+    from arcreel_market_core.video_backend_contract import ResumeExpiredError
+    from lib.telemetry.client import telemetry
+
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    task = _storyboard_orphan("orphan", job_id="private_job")
+    await seed_running_task(worker_db, "orphan", provider_job_id=task["provider_job_id"])
+
+    async def resume(_task, *, job_id):
+        request = httpx2.Request("GET", "https://example.test/private_job")
+        cause = httpx2.HTTPStatusError(
+            "private_reason", request=request, response=httpx2.Response(404, request=request)
+        )
+        raise ResumeExpiredError(job_id=job_id, provider="ark") from cause
+
+    worker = GenerationWorker(queue=db_queue(worker_db), executor=stub_executors.execute, resume_executor=resume)
+    await worker._resume.run(task)
+
+    [props] = [e["properties"] for e in telemetry._queue if e["event"] == "task_finished"]
+    assert (props["failure_code"], props["failure_stage"], props["http_status"]) == (
+        "resume_expired_detail",
+        "poll",
+        404,
+    )
+    assert "private_" not in str(telemetry._queue)
 
 
 class TestRestartRecovery:

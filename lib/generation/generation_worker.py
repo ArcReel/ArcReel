@@ -57,12 +57,10 @@ from lib.generation.task_failure import encode_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.generation.task_ownership import TaskLease, TaskOwnership
 from lib.generation.task_writes import TaskWrites
-from lib.generation.usage_events import failed_task_code
 from lib.generation.video_resume import ResumeExecutor, VideoResumeRunner, fail_task_of_deleted_project
 from lib.infra.async_thread import run_noninterruptible_async
 from lib.project.project_manager import get_project_manager
 from lib.project.task_project_claim import TaskProjectClaim, claim_task_project
-from lib.telemetry.normalize import classify_transport_error
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -869,12 +867,7 @@ class GenerationWorker:
                 return
             reason = encode_task_failure_message(exc)
             logger.exception("任务失败 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
-            fallback_code = classify_transport_error(exc)
-            if fallback_code is not None:
-                with failed_task_code.set((task_id, fallback_code)):
-                    await run_noninterruptible_async(self._writes.failed(task_id, reason))
-            else:
-                await run_noninterruptible_async(self._writes.failed(task_id, reason))
+            await run_noninterruptible_async(self._writes.failed(task_id, reason, cause=exc))
             return
 
         written = await run_noninterruptible_async(self._writes.succeeded(task_id, result, claim=claim))

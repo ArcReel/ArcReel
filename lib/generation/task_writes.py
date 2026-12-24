@@ -1,9 +1,14 @@
 import asyncio
 import logging
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.exc import DisconnectionError, InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+from lib.generation.usage_events import failed_task_hint
+from lib.telemetry.client import telemetry
+from lib.telemetry.normalize import classify_task_failure
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -31,8 +36,14 @@ class TaskWrites:
             logger.error("任务状态写入失败 task_id=%s error_type=%s", task_id, type(exc).__name__)
             raise
 
-    async def failed(self, task_id: str, error: str) -> int:
-        return await self.retry(task_id, lambda: self.queue.mark_task_failed(task_id, error))
+    async def failed(self, task_id: str, error: str, *, cause: BaseException | None = None) -> int:
+        hint = None
+        if telemetry.enabled and cause is not None:
+            # SDK 属性读取失败也不能阻断任务落库。上下文只带分类，不持有原始异常。
+            with suppress(Exception):
+                hint = (task_id, classify_task_failure(cause))
+        with failed_task_hint.set(hint):
+            return await self.retry(task_id, lambda: self.queue.mark_task_failed(task_id, error))
 
     async def succeeded(
         self,

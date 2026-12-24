@@ -1,12 +1,24 @@
 import hashlib
 import hmac
 import ipaddress
+import json
 import re
 import socket
+from collections.abc import Iterator
+from contextlib import suppress
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx2
 
+from lib.backends.http_status_errors import (
+    ArtifactDownloadError,
+    InvalidProviderResponseError,
+    ProviderResponseError,
+    ProviderTaskFailedError,
+    provider_http_status_code,
+)
+from lib.billing.call_failure import CONTENT_POLICY_PROVIDER_CODES
 from lib.catalog import query
 from lib.config.registry import PROVIDER_REGISTRY
 
@@ -319,22 +331,24 @@ def normalize_mcp_client_name(
     return "unknown"
 
 
+def _exception_chain(exc: BaseException | None) -> Iterator[BaseException]:
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        yield exc
+        exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+
+
 def _exception_http_status(exc: BaseException) -> int | None:
-    status = getattr(getattr(exc, "response", None), "status_code", None)
-    if isinstance(status, int) and not isinstance(status, bool):
-        return status
-    for attr in ("status_code", "code"):
-        value = getattr(exc, attr, None)
-        if isinstance(value, int) and not isinstance(value, bool):
-            return value
+    with suppress(Exception):
+        status = provider_http_status_code(exc)
+        if isinstance(status, int) and 100 <= status <= 599:
+            return int(status)
     return None
 
 
 def classify_transport_error(exc: BaseException | None) -> str | None:
-    seen: set[int] = set()
-    current = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
+    for current in _exception_chain(exc):
         status = _exception_http_status(current)
         if status is not None:
             if status in (408, 504):
@@ -352,5 +366,45 @@ def classify_transport_error(exc: BaseException | None) -> str | None:
             or type(current).__name__ == "APIConnectionError"
         ):
             return "network_error"
-        current = current.__cause__
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class TaskFailure:
+    code: str = "internal_error"
+    http_status: int | None = None
+    stage: str | None = None
+
+
+def _provider_failure_code(exc: BaseException) -> str | None:
+    # 只复用记账层的策略码白名单。记账结果本身还包含原文、参数和任意领域码。
+    code = exc.provider_code if isinstance(exc, ProviderResponseError) else getattr(exc, "code", None)
+    if not isinstance(code, str):
+        return None
+    code = code.lower()
+    if code in CONTENT_POLICY_PROVIDER_CODES or code == "content_policy":
+        return "content_policy"
+    if code in {"insufficient_quota", "quota_exceeded", "insufficient_balance"}:
+        return "quota_exceeded"
+    if code in {"invalid_parameter", "invalid_argument", "invalid_request_error", "invalid_param"}:
+        return "invalid_parameter"
+    if code in {"rate_limit_exceeded", "rate_limited"}:
+        return "rate_limited"
+    return None
+
+
+def classify_task_failure(exc: BaseException) -> TaskFailure:
+    """仅返回可上报的低基数提示。最终任务码及是否已提交以落库终态为准。"""
+    chain = list(_exception_chain(exc))
+    status = next((s for e in chain if (s := _exception_http_status(e)) is not None), None)
+    transport = classify_transport_error(exc)
+    provider = next((code for e in chain if (code := _provider_failure_code(e))), None)
+    if any(isinstance(e, ArtifactDownloadError) for e in chain):
+        return TaskFailure("artifact_download_failed", status, "download")
+    if any(isinstance(e, ProviderTaskFailedError) for e in chain):
+        return TaskFailure(provider or "provider_task_failed", status, "poll")
+    if code := transport or provider:
+        return TaskFailure(code, status)
+    if any(isinstance(e, InvalidProviderResponseError | json.JSONDecodeError | httpx2.DecodingError) for e in chain):
+        return TaskFailure("invalid_response", status, "parse")
+    return TaskFailure(http_status=status)
