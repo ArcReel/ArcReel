@@ -5,7 +5,7 @@
 - 所有列表型探针只拉取第一页即返回（允许空页），绝不遍历翻页；
 - 上游客户端构造全部收口在 ``lib.backends.probe_clients``（显式默认地址隔离环境变量、显式超时、禁用重试、退出关闭）；
 - 上游 403 明确指出被拒绝的只读操作，并与本地配置缺失/非法（``invalid_config``）区分；
-- 所有错误文案均本地化且经 ``redact_diagnostic_text`` 脱敏，不透传堆栈或凭证。
+- 所有错误文案均本地化且经 ``redact_provider_text`` 脱敏，不透传堆栈或凭证。
 """
 
 import asyncio
@@ -58,7 +58,7 @@ from lib.config.url_utils import (
     validate_anthropic_base_url,
 )
 from lib.custom_provider.discovery_formats import is_comfyui_protocol
-from lib.infra.logging_utils import redact_diagnostic_text
+from lib.infra.logging_utils import redact_provider_text
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +142,7 @@ def safe_error_summary(exc: BaseException) -> str:
     raw = str(exc) or type(exc).__name__
     cleaned = _TRACEBACK_START_RE.sub("", raw)
     cleaned = _FILE_FRAME_RE.sub("", cleaned)
-    cleaned = redact_diagnostic_text(cleaned)
+    cleaned = redact_provider_text(cleaned)
     cleaned = " ".join(cleaned.split())
     if not cleaned:
         cleaned = type(exc).__name__

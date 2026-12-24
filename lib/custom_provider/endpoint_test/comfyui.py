@@ -200,6 +200,7 @@ def comfyui_target(
         media_type=media_type,
         gate_capabilities=False,
         dedup_key=inline_endpoint_dedup_key(definition, credentials.base_url, label),
+        base_url=credentials.base_url,
     )
 
 

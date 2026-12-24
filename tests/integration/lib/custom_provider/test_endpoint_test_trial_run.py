@@ -28,12 +28,20 @@ from lib.custom_provider.endpoint_test import (
     TrialRunManager,
     TrialRunStatus,
     TrialRunTarget,
+    comfyui_target,
     declarative_target,
+    trial_run,
 )
 from lib.db.models.api_call import ApiCall
-from tests.factories import custom_endpoint_definition, image_bytes, image_endpoint_definition
+from lib.telemetry import client
+from tests.factories import (
+    comfyui_endpoint_definition,
+    custom_endpoint_definition,
+    image_bytes,
+    image_endpoint_definition,
+)
 from tests.fakes import PNG_BYTES, bounded_poll_clock
-from tests.http_capture import capture_http
+from tests.http_capture import capture_http, only_request, request_json
 
 PARAMETERS = EndpointTestParameters(model="video-x", prompt="纸船顺流而下", duration_seconds=5)
 CREDENTIALS = EndpointTestCredentials(base_url="https://relay.test", api_key="sk-secret-key-1234")
@@ -144,7 +152,108 @@ def _mock_image_submit(router) -> None:
     )
 
 
+def _trial_sender(monkeypatch, *, enabled: bool) -> client.TelemetryClient:
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    monkeypatch.setenv("DO_NOT_TRACK", "0" if enabled else "1")
+    monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test")
+    sender = client.TelemetryClient()
+    monkeypatch.setattr(trial_run, "telemetry", sender)
+    return sender
+
+
 class TestTrialRun:
+    @pytest.mark.parametrize("enabled", [True, False])
+    async def test_trial_failure_reports_only_technical_facts(self, trial_runs: TrialRunManager, monkeypatch, enabled):
+        sender = _trial_sender(monkeypatch, enabled=enabled)
+        target = comfyui_target(comfyui_endpoint_definition(), CREDENTIALS, PARAMETERS)
+        error = {
+            "node_type": "KSampler",
+            "exception_type": "torch.OutOfMemoryError",
+            "exception_message": "private-text https://relay.test/path?custom_sig=private-signature",
+            "traceback": ["private-trace"],
+        }
+        async with httpx2.AsyncClient() as network:
+            monkeypatch.setattr(client, "get_http_client", lambda: network)
+            with capture_http() as router, bounded_poll_clock():
+                router.post("https://relay.test/prompt").respond(200, json={"prompt_id": "private-job"})
+                router.get("https://relay.test/history/private-job").respond(
+                    200, json={"private-job": {"status": {"messages": [["execution_error", error]]}}}
+                )
+                report = router.post("https://official.test/api/v1/telemetry/batch").respond(202)
+                started = await trial_runs.start(target, PARAMETERS)
+                run = await _await_terminal(trial_runs, started.id)
+                await sender.flush(force=True)
+
+        assert run.status == TrialRunStatus.FAILED
+        assert run.error
+        assert "private-text" in run.error
+        assert "private-signature" not in run.error
+        if not enabled:
+            assert not report.called
+            return
+        [event] = request_json(only_request(report))["events"]
+        assert event["event"] == "provider_tested"
+        props = event["properties"]
+        assert props["check_kind"] == "trial_gen"
+        assert props["ok"] is False
+        assert props["error_code"] == run.diagnostic_error_code
+        assert props["endpoint_kind"] == "comfyui"
+        assert props["provider_host"] == "local_or_intranet"
+        assert props["model_id"] == PARAMETERS.model
+        assert "relay.test" not in str(event)
+        assert props["media_type"] == "video"
+        assert props["failure_code"] == "comfyui_execution_error"
+        assert props["failure_stage"] == "execution"
+        assert props["failure_category"] == "out_of_memory"
+        assert props["node_type"] == "KSampler"
+        assert props["exception_type"] == "torch.OutOfMemoryError"
+        assert all(value not in str(event) for value in ("private-", CREDENTIALS.api_key, PARAMETERS.prompt))
+
+    @pytest.mark.parametrize(
+        ("submit_result", "stage", "category"),
+        [
+            (httpx2.ReadTimeout("slow"), "submit", "timeout"),
+            (httpx2.ConnectError("down"), "submit", "network_error"),
+            (httpx2.Response(400, json={"data": {"job": "private-job"}}), "submit", "invalid_request"),
+            (httpx2.Response(200, json={"data": {"job": "private-job"}}), "poll", "network_error"),
+            (
+                httpx2.Response(200, json={"padding": "x" * 70_000, "data": {"job": "private-job"}}),
+                "poll",
+                "network_error",
+            ),
+        ],
+        ids=["submit-timeout", "submit-offline", "rejected-with-id", "first-poll", "large-submit"],
+    )
+    async def test_declarative_failure_before_first_poll_response(
+        self, trial_runs: TrialRunManager, monkeypatch, submit_result, stage, category
+    ):
+        sender = _trial_sender(monkeypatch, enabled=True)
+        definition = custom_endpoint_definition()
+        definition["submit"]["extract"]["task_id"] = ["$.data.job"]
+        target = declarative_target(definition, CREDENTIALS, PARAMETERS)
+        async with httpx2.AsyncClient() as network:
+            monkeypatch.setattr(client, "get_http_client", lambda: network)
+            with capture_http() as router, bounded_poll_clock():
+                submit = router.post("https://relay.test/v1/video/create")
+                if isinstance(submit_result, httpx2.Response):
+                    submit.mock(return_value=submit_result)
+                else:
+                    submit.mock(side_effect=submit_result)
+                poll = router.get("https://relay.test/v1/video/fetch/private-job").mock(
+                    side_effect=httpx2.ConnectError("down")
+                )
+                report = router.post("https://official.test/api/v1/telemetry/batch").respond(202)
+                started = await trial_runs.start(target, PARAMETERS)
+                run = await _await_terminal(trial_runs, started.id)
+                await sender.flush(force=True)
+
+        assert run.status == TrialRunStatus.FAILED
+        [event] = request_json(only_request(report))["events"]
+        assert poll.called == (stage == "poll")
+        assert event["properties"]["failure_category"] == category
+        assert event["properties"]["failure_stage"] == stage
+        assert "private-job" not in str(event)
+
     async def test_records_the_call_in_the_ledger(self, trial_runs: TrialRunManager, db_factory: async_sessionmaker):
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)
@@ -246,6 +355,15 @@ class TestConcurrencyAndCancel:
             fourth = await manager.start(_target(name="endpoint-3"), PARAMETERS)
             for run in [*runs[1:], fourth]:
                 assert await manager.cancel(run.id) is True
+
+    async def test_trial_fallback_keeps_endpoint_path_without_private_query(self, trial_runs: TrialRunManager):
+        async def fail():
+            raise RuntimeError("failed https://relay.test/models?custom_signature=private-value")
+
+        target = TrialRunTarget(provider="custom-1", model="model", build_backend=fail)
+        run = await trial_runs.start(target, PARAMETERS)
+        settled = await _await_terminal(trial_runs, run.id)
+        assert settled.error == "failed https://relay.test/models"
 
     async def test_vertex_credentials_failure_settles_with_code_and_releases_slot(self, trial_runs: TrialRunManager):
         from lib.backends.gemini_shared import VertexCredentialsError

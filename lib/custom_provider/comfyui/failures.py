@@ -10,6 +10,8 @@
 
 from typing import Any
 
+from lib.infra.logging_utils import redact_provider_text, sanitize_diagnostic_payload
+
 UPLOAD_FAILED = "comfyui_upload_failed"
 
 NODE_ERRORS = "comfyui_node_errors"
@@ -29,6 +31,17 @@ OUTPUT_CONTAINER_MISMATCH = "comfyui_output_container_mismatch"
 IMAGE_DROP_UNSUPPORTED = "comfyui_image_drop_unsupported"
 
 
+def error_type_name(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
+
+
+def redacted_error_text(value: object) -> str:
+    # 保留嵌套字段直到脱敏结束，此后才能拼入摘要或按长度裁剪。
+    return str(sanitize_diagnostic_payload(value, redact_text=redact_provider_text))
+
+
 class ComfyuiError(RuntimeError):
     """ComfyUI 通道失败，携带可持久化、可本地化的稳定失败码。
 
@@ -36,8 +49,18 @@ class ComfyuiError(RuntimeError):
     编码与渲染两侧因此不必为 ComfyUI 另写一条路径。
     """
 
-    def __init__(self, code: str, *, status_code: int | None = None, **params: Any) -> None:
+    def __init__(
+        self,
+        code: str,
+        *,
+        status_code: int | None = None,
+        node_type: str | None = None,
+        exception_type: str | None = None,
+        **params: Any,
+    ) -> None:
         self.status_code = status_code
+        self.node_type = node_type
+        self.exception_type = exception_type
         self.code = code
         self.params: dict[str, Any] = params
         super().__init__(code)

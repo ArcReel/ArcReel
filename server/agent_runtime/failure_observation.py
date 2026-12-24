@@ -1,6 +1,7 @@
 """Agent 故障观测：从明确的 runtime/SDK 证据构造最小通用外壳。"""
 
 import json
+import re
 import traceback
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -9,6 +10,7 @@ from typing import Any
 from fastapi.encoders import jsonable_encoder
 
 from lib.infra.logging_utils import sanitize_diagnostic_payload
+from lib.telemetry.normalize import classify_transport_error
 from server.agent_runtime.driver import (
     EngineCLINotFoundError,
     EngineCLIVersionUnknownError,
@@ -84,6 +86,59 @@ def turn_failure_key(assistant_error: object, result_subtype: object, status: ob
     if isinstance(result_subtype, str) and result_subtype in _RESULT_SUBTYPE_KEYS:
         return result_subtype
     return _status_key(status) or TURN_FAILED_KEY
+
+
+# Pi 的 errorMessage 以文本出现在 assistant.error 和失败的 result.result。
+# 仅在本地匹配有限前缀，绝不把原文、匹配片段或任意 SDK 错误码当作统计键。
+_ERROR_PATTERNS = (
+    (
+        "context_length",
+        r"context[_ ]length[_ ]exceeded|maximum context length|context window (?:exceeded|full)|prompt (?:is )?too long",
+    ),
+    (
+        "authentication_failed",
+        r"(?:invalid|incorrect|missing|no)[_ ]api[_ ]key|unauthorized|authentication[_ ](?:failed|error)",
+    ),
+    ("rate_limit", r"rate[_ -]?limit|too many requests"),
+    ("billing_error", r"insufficient[_ ]quota|quota[_ ]exceeded|insufficient balance"),
+    ("timeout", r"\b(?:timeout|timed out|etimedout)\b"),
+    ("server_error", r"internal server error|service unavailable|overloaded_error|bad gateway"),
+    (
+        "network_error",
+        r"fetch failed|network[_ ]error|connection (?:error|reset|refused)|\b(?:econnreset|econnrefused|enotfound|eai_again)\b",
+    ),
+)
+_ERROR_STATUS = re.compile(r"^(?:(?:api error|error|http(?:/\d(?:\.\d)?)?)[: ]+)?([45]\d\d)\b", re.I)
+_TRANSPORT_KEYS = {
+    "http_401": "authentication_failed",
+    "http_402": "billing_error",
+    "http_403": "invalid_request",
+    "http_429": "rate_limit",
+    "http_4xx": "invalid_request",
+    "http_5xx": "server_error",
+    "timeout": "timeout",
+    "network_error": "network_error",
+}
+
+
+def telemetry_turn_failure_key(assistant_error: object, result: Mapping[str, Any], exc: BaseException | None) -> str:
+    error = assistant_error or result.get("error")
+    key = turn_failure_key(error, result.get("subtype"), result.get("api_error_status"))
+    if key != TURN_FAILED_KEY:
+        return key
+    if exc is not None and (transport := classify_transport_error(exc)):
+        return _TRANSPORT_KEYS.get(transport, TURN_FAILED_KEY)
+    for value in (error, result.get("result") if result.get("is_error") else None):
+        if not isinstance(value, str):
+            continue
+        prefix = value[:512].strip()
+        for bucket, pattern in _ERROR_PATTERNS:
+            if re.search(pattern, prefix, re.I):
+                return bucket
+        if match := _ERROR_STATUS.match(prefix):
+            status = int(match[1])
+            return "timeout" if status in (408, 504) else _status_key(status) or TURN_FAILED_KEY
+    return TURN_FAILED_KEY
 
 
 # SDK 拉起 CLI 时把任何异常包成 CLIConnectionError；cause 是 NotImplementedError 说明

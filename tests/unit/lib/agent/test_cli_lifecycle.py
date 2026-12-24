@@ -10,6 +10,7 @@ from lib.agent.cli_lifecycle import (
     resolve_cli_executable,
     validate_explicit_cli_path,
     validate_literal_argv,
+    windows_npm_command,
 )
 
 
@@ -125,3 +126,23 @@ def test_windows_finds_new_native_install_before_path_refresh(tmp_path, monkeypa
     assert resolve_cli_executable(engine, **options).executable_path == str(native)
     preferred = _make_exec(tmp_path / "bin" / native.name)
     assert resolve_cli_executable(engine, **options).executable_path == str(preferred)
+
+
+def test_windows_local_npm_bin_shim_resolves_parent_relative_entry(tmp_path, monkeypatch):
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    node = _make_exec(tmp_path / "bin/node.exe")
+    local_bin = tmp_path / "project/node_modules/.bin"
+    shim = _make_exec(local_bin / "codex.cmd", r'"%_prog%" "%dp0%\..\@openai\codex\bin\codex.js" %*')
+    entry = _make_exec(tmp_path / "project/node_modules/@openai/codex/bin/codex.js")
+
+    assert windows_npm_command(shim, str(tmp_path / "bin")) == (str(node.absolute()), str(entry))
+    resolved = resolve_cli_executable(
+        "codex",
+        explicit_path=str(shim),
+        search_path=str(tmp_path / "bin"),
+        home_dir=tmp_path,
+        include_login_shell=False,
+        env={},
+    )
+    assert resolved.source == "explicit"
+    assert resolved.executable_path == str(shim)

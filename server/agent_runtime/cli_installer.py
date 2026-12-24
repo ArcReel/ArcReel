@@ -18,6 +18,7 @@ import tempfile
 import time
 import uuid
 import zipfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -122,10 +123,34 @@ def _publish(layout: DataRootLayout, home: Path, name: str, target: Path) -> Non
                 shutil.rmtree(old, ignore_errors=True)
 
 
-def _diagnostic(tail: bytes, home: Path) -> str:
+_PROXY_ENV_VARS = frozenset({"http_proxy", "https_proxy", "all_proxy"})
+
+
+def _redact_proxy_env_values(text: str, env: Mapping[str, str] | None) -> str:
+    if not env:
+        return text
+    for key, raw in env.items():
+        if key.lower() not in _PROXY_ENV_VARS or not raw:
+            continue
+        value = raw.strip()
+        if "@" not in value:
+            continue
+        scrubbed = re.sub(r"(?i)^([a-z][a-z0-9+.-]*://).*@", r"\1", value)
+        if scrubbed == value:
+            scrubbed = value.rsplit("@", 1)[1]
+        text = text.replace(value, scrubbed)
+        without_scheme = value.split("://", 1)[1] if "://" in value else value
+        userinfo = without_scheme.rsplit("@", 1)[0]
+        if userinfo:
+            text = text.replace(f"{userinfo}@", "")
+    return text
+
+
+def _diagnostic(tail: bytes, home: Path, env: Mapping[str, str] | None = None) -> str:
     text = tail.decode("utf-8", errors="replace").replace(str(home), "~")
     text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
     text = "".join(c for c in text if c.isprintable() or c.isspace())
+    text = _redact_proxy_env_values(text, env)
     # Proxy credentials and arbitrary query strings may appear in curl diagnostics.
     text = re.sub(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s]+@", r"\1", text)
     text = re.sub(r"(?i)(https?://[^\s?]+)\?\S+", r"\1", text)
@@ -217,7 +242,7 @@ async def _run(home: Path, *argv: str, job: CliJob, capture: bool = False) -> bo
         raise
     if proc.returncode:
         # Drop any partial line whose credential label might have been cut off.
-        detail = _diagnostic(tail.partition(b"\n")[2] if truncated else tail, home)
+        detail = _diagnostic(tail.partition(b"\n")[2] if truncated else tail, home, env)
         step = Path(argv[0]).name
         job.detail = detail[-512:] or f"{step} (exit {proc.returncode})"
         logger.warning("CLI installer step %s exited with %s: %s", step, proc.returncode, detail)

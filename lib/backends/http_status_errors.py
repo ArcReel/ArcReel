@@ -10,6 +10,25 @@ import httpx2
 from lib.infra.retry import NonRetryableError
 
 
+class ProviderResponseError(RuntimeError):
+    """响应中的错误码只用于本地分类，不保留整个供应商响应。"""
+
+    def __init__(self, message: str, *, body: object = None, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        error = body.get("error") if isinstance(body, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+        self.provider_code = code if isinstance(code, str) else None
+
+
+class ProviderTaskFailedError(ProviderResponseError):
+    """上游异步任务进入失败终态。"""
+
+
+class InvalidProviderResponseError(ProviderResponseError):
+    """供应商响应无法解析或缺少必需字段。"""
+
+
 class TextWaitTimeout(NonRetryableError):
     code = "text_wait_timeout"
 
@@ -26,7 +45,7 @@ class ProviderRejectedError(httpx2.HTTPStatusError):
     上游原文，与本地化文案分开存放，读侧才能把它按原文展示而不塞进译文模板。
 
     摘要可以缺席（响应体为空、认证类状态码不透传、字段全不认得），此时 ``provider_reason``
-    为 ``None``：拒绝这件事本身仍要结构化落库，否则读侧拿不到状态码与「修改输入」的后续动作。
+    为 ``None``：拒绝这件事本身仍要结构化落库，否则读侧拿不到状态码与对应的后续动作。
     """
 
     def __init__(
@@ -70,7 +89,7 @@ def redacted_status_error(exc: httpx2.HTTPStatusError, *, provider_reason: str |
 def provider_rejected_error(exc: httpx2.HTTPStatusError, *, provider_reason: str | None) -> ProviderRejectedError:
     """确定性 4xx 的提交被拒：同一响应，换一条不含查询串与 userinfo 的消息，摘要可缺席。
 
-    摘要有无都走这条：读侧靠异常类型认出「被拒」，据此渲染本地化文案并给出 FIX_INPUT；
+    摘要有无都走这条：读侧靠异常类型认出「被拒」，据此渲染本地化文案并给出对应的后续动作；
     只按摘要有无分流会让空响应体与不透传的认证失败退回裸状态行。
     """
     return ProviderRejectedError(

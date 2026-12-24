@@ -223,7 +223,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGenerator[None]:
     assert_no_provider_secrets_in_environ()
 
-    await asyncio.to_thread(log_ffmpeg_status)
+    report: Callable[[str], None] | None = getattr(app.state, "desktop_boot_reporter", None)
+    if report is None:
+        await asyncio.to_thread(log_ffmpeg_status)
 
     if os.environ.get("ARCREEL_SKIP_LEGACY_LOG_MIGRATION") != "1":
         await asyncio.to_thread(migrate_legacy_log_dir)
@@ -234,7 +236,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     ensure_auth_password()
     warn_if_auth_disabled()
 
-    report: Callable[[str], None] | None = getattr(app.state, "desktop_boot_reporter", None)
     if report is not None:
         report("migrating")
     await init_db()
