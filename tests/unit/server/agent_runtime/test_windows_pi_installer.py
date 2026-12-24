@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 
 from lib.agent.cli_lifecycle import resolve_cli_executable, validate_literal_argv
+from lib.config.repository import SystemSettingRepository
 from lib.infra.data_root_layout import DataRootLayout
 from server.agent_runtime import cli_installer
-from server.agent_runtime.cli_manager import CliLifecycleManager
+from server.agent_runtime.cli_manager import CliLifecycleManager, cleanup_windows_pi
 
 
 @pytest.fixture
@@ -29,22 +30,10 @@ def test_only_native_pi_is_installable(windows, monkeypatch, machine, arch):
         assert not cli_installer.supports_install(engine)
 
 
-async def test_windows_pi_switches_only_after_verification(windows, tmp_path, monkeypatch):
+async def test_windows_pi_switches_only_after_verification(windows, tmp_path, monkeypatch, db_factory):
     monkeypatch.setattr("platform.machine", lambda: "AMD64")
     layout = DataRootLayout(tmp_path / "Pi 目录")
-    # A session or explicit override can still reference a release older than current.
     root = layout.managed_cli_dir / "pi"
-    old = root / ("release-" + "a" * 32) / "pkg"
-    active = root / ("release-" + "b" * 32) / "pkg"
-
-    def seed_releases():
-        for pkg in (old, active):
-            (pkg / "theme").mkdir(parents=True)
-            (pkg / "pi.exe").touch()
-            (pkg / "theme/light.json").write_text("{}")
-        (root / "current").write_text(active.parent.name, encoding="ascii")
-
-    await asyncio.to_thread(seed_releases)
     bundle = tmp_path / "pi.exe"
     await asyncio.to_thread(bundle.touch)
     monkeypatch.setenv("ARCREEL_PI_BUNDLED_PATH", str(bundle))
@@ -79,13 +68,11 @@ async def test_windows_pi_switches_only_after_verification(windows, tmp_path, mo
         return case != "broken"
 
     monkeypatch.setattr(cli_installer, "_run", run)
-    explicit = str(old / "pi.exe")
-    current = active / "pi.exe"
-    assert (await asyncio.to_thread(manager.resolve, "pi")).executable_path == str(current)
-    assert (await asyncio.to_thread(manager.resolve, "pi", explicit_path=explicit)).executable_path == explicit
-    releases = [old / "pi.exe", current]
+    current = bundle
+    releases = []
     for case, error in [
         ("install", None),
+        ("update", None),
         ("update", None),
         ("update", None),
         ("mismatch", "verify"),
@@ -104,15 +91,23 @@ async def test_windows_pi_switches_only_after_verification(windows, tmp_path, mo
             assert await asyncio.to_thread(current.is_file)
             current = Path(resolved.executable_path)
             releases.append(current)
-            for release in releases:
-                assert await asyncio.to_thread(release.is_file)
-                assert await asyncio.to_thread((release.parent / "theme/light.json").is_file)
         else:
             assert job.phase == ("cancelled" if case == "cancel" else "failed")
             assert resolved.executable_path == str(current)
             assert not await asyncio.to_thread((root / f"release-{job.id}").exists)
 
-    assert (await asyncio.to_thread(manager.resolve, "pi", explicit_path=explicit)).executable_path == explicit
+    # Nothing is reclaimed mid-session. Shutdown keeps a saved path plus the last two releases.
+    pinned, unused, previous, current = releases
+    for release in releases:
+        assert await asyncio.to_thread((release.parent / "theme/light.json").is_file)
+    async with db_factory() as db:
+        await SystemSettingRepository(db).set("agent_cli_path_pi", str(pinned))
+        await db.commit()
+    await cleanup_windows_pi(layout, db_factory)
+    assert not await asyncio.to_thread(unused.parent.exists)
+    for release in (pinned, previous, current):
+        assert await asyncio.to_thread(release.is_file)
+        assert await asyncio.to_thread((release.parent / "theme/light.json").is_file)
     assert (await asyncio.to_thread(manager.resolve, "pi", explicit_path=str(bundle))).source == "explicit"
     moved = await asyncio.to_thread(layout.root.rename, tmp_path / "moved")
     expected = moved / current.relative_to(layout.root)

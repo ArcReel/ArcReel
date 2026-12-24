@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import shutil
 from collections.abc import Awaitable, Mapping
 from collections.abc import Set as AbstractSet
@@ -9,6 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Protocol
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.agent.cli_lifecycle import (
@@ -22,8 +24,10 @@ from lib.agent.cli_lifecycle import (
     validate_explicit_cli_path,
 )
 from lib.config.repository import SystemSettingRepository
+from lib.db.engine import AsyncSessionFactory
+from lib.db.models.agent import Agent
 from lib.infra.data_root_layout import DataRootLayout
-from server.agent_runtime.cli_installer import CliJob, install_cli, supports_install
+from server.agent_runtime.cli_installer import CliJob, install_cli, prune_pi_releases, supports_install
 from server.agent_runtime.cli_updates import CliUpdateChecker, CliUpdateInfo, CliUpdateStatus, compute_update_status
 from server.agent_runtime.process_env import build_agent_cli_env, build_claude_cli_env
 
@@ -235,6 +239,21 @@ class CliLifecycleManager:
         self.jobs.clear()
 
 
+async def cleanup_windows_pi(layout: DataRootLayout, session_factory: AsyncSessionFactory) -> None:
+    """A cleanup failure must never prevent normal server shutdown."""
+    try:
+        if not await asyncio.to_thread((layout.managed_cli_dir / "pi/current").is_file):
+            return
+        async with session_factory() as db:
+            settings = await SystemSettingRepository(db).get_prefixed("agent_cli_path_")
+            paths = await db.scalars(select(Agent.cli_path).where(Agent.cli_path.is_not(None)))
+            configured = [*settings.values(), *(path for path in paths if path)]
+        configured.extend(os.environ.get(spec.env_path_var, "") for spec in CLI_ENGINE_SPECS.values())
+        await asyncio.to_thread(prune_pi_releases, layout, configured)
+    except Exception:
+        logger.warning("Skipping Windows Pi release cleanup", exc_info=True)
+
+
 def get_explicit_cli_paths_from_settings(settings: Mapping[str, str]) -> dict[str, str]:
     out: dict[str, str] = {}
     for engine_kind, spec in CLI_ENGINE_SPECS.items():
@@ -262,6 +281,7 @@ def set_cli_lifecycle_manager(manager: CliLifecycleManager | None) -> None:
 __all__ = [
     "CliEngineStatus",
     "CliLifecycleManager",
+    "cleanup_windows_pi",
     "get_cli_lifecycle_manager",
     "get_explicit_cli_paths_from_settings",
     "set_cli_lifecycle_manager",

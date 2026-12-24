@@ -176,7 +176,7 @@ def _standard_fallback_bin_dirs(home_dir: Path | None, env: Mapping[str, str], e
     ]
 
 
-def _managed_windows_pi(layout: DataRootLayout) -> Path | None:
+def managed_windows_pi(layout: DataRootLayout) -> Path | None:
     root = layout.managed_cli_dir / "pi"
     try:
         release = (root / "current").read_text(encoding="ascii")
@@ -395,7 +395,7 @@ def resolve_cli_executable(
             return ResolvedCli(engine_kind, str(resolved), os.path.realpath(resolved), "explicit")
 
     layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
-    if engine_kind == "pi" and platform.system() == "Windows" and (pi := _managed_windows_pi(layout)):
+    if engine_kind == "pi" and platform.system() == "Windows" and (pi := managed_windows_pi(layout)):
         return ResolvedCli(engine_kind, str(pi), str(pi), "managed")
     if engine_kind == "pi" and (bundle := env_map.get("ARCREEL_PI_BUNDLED_PATH", "").strip()):
         managed = layout.cli_bin_dir / ("pi.exe" if platform.system() == "Windows" else "pi")
@@ -441,6 +441,7 @@ __all__ = [
     "cli_search_path",
     "get_engine_cli_spec",
     "get_login_shell_path",
+    "managed_windows_pi",
     "resolve_cli_executable",
     "validate_explicit_cli_path",
     "validate_literal_argv",

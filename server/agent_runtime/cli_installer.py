@@ -18,14 +18,14 @@ import tempfile
 import time
 import uuid
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 import portalocker
 
-from lib.agent.cli_lifecycle import get_engine_cli_spec
+from lib.agent.cli_lifecycle import get_engine_cli_spec, managed_windows_pi
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.json_io import atomic_write_bytes
@@ -35,6 +35,7 @@ from lib.telemetry.client import telemetry
 logger = logging.getLogger(__name__)
 INSTALL_TIMEOUT = 300
 _OUTPUT_BYTES = 8192
+_PI_PREVIOUS = ".arcreel-previous"
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,8 +108,9 @@ def _candidate(home: Path, name: str) -> Path:
 
 def _publish(layout: DataRootLayout, home: Path, name: str, target: Path) -> None:
     if sys.platform == "win32":
-        # An explicit path or another server can still use any published bundle.
-        # Switch the pointer only. Failed jobs remove their own staging directory.
+        # Record the actual predecessor before switching. Never prune during publication.
+        previous = managed_windows_pi(layout)
+        (home / _PI_PREVIOUS).write_text(previous.parents[1].name if previous else "", encoding="ascii")
         atomic_write_bytes(home.parent / "current", home.name.encode("ascii"), journal=False)
         return
 
@@ -123,6 +125,38 @@ def _publish(layout: DataRootLayout, home: Path, name: str, target: Path) -> Non
         for old in home.parent.glob("release-*"):
             if old != home and not previous.is_relative_to(old.resolve()):
                 shutil.rmtree(old, ignore_errors=True)
+
+
+def prune_pi_releases(layout: DataRootLayout, configured: Iterable[str]) -> None:
+    """Run only after shutdown has drained all jobs and sessions in the single-server runtime."""
+    root = DataRootLayout(layout.root.resolve()).managed_cli_dir / "pi"
+    if root.resolve() != root or not root.is_dir() or any((layout.runtime_dir / "agent-processes").glob("*.json")):
+        return
+    with contextlib.suppress(portalocker.exceptions.LockException), portalocker.Lock(root / ".install.lock", timeout=0):
+        current = managed_windows_pi(layout)
+        if not current:
+            return
+        active = current.parents[1]
+        if active.parent != root or not (active / _PI_PREVIOUS).is_file():
+            return
+        previous = (active / _PI_PREVIOUS).read_text(encoding="ascii")
+        if not re.fullmatch(r"release-[0-9a-f]{32}", previous) or not (root / previous / "pkg/pi.exe").is_file():
+            return
+        pins = [Path(path.strip()).expanduser().resolve() for path in configured if path.strip()]
+        for release in root.glob("release-*"):
+            if release.name in (active.name, previous) or not re.fullmatch(r"release-[0-9a-f]{32}", release.name):
+                continue
+            executable = release / "pkg/pi.exe"
+            if not (release / _PI_PREVIOUS).is_file() or executable.resolve() != executable:
+                continue
+            if any(path.is_relative_to(release) for path in pins):
+                continue
+            # A running Windows image can deny deletion. Leave its supporting files intact.
+            try:
+                executable.unlink()
+                shutil.rmtree(release)
+            except OSError:
+                logger.warning("Could not retire Pi release %s", release.name, exc_info=True)
 
 
 _PROXY_ENV_VARS = frozenset({"http_proxy", "https_proxy", "all_proxy"})
