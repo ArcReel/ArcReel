@@ -165,6 +165,13 @@ function CustomStyleEditor({ value, onChange }: { value: ProjectStyle; onChange:
       : { kind: "none" });
   }
 
+  // 异步下载素材期间描述可能已更新，回写时读取最新回调，避免旧闭包覆盖草稿。
+  const latestSelect = useRef<((file: File | null) => void) | null>(null);
+  useLayoutEffect(() => {
+    latestSelect.current = select;
+    return () => { latestSelect.current = null; };
+  });
+
   const chooseFile = () => fileInputRef.current?.click();
   return (
     <div className="grid min-w-0 gap-5 @md:grid-cols-[192px_minmax(0,1fr)] @md:gap-y-2">
@@ -223,7 +230,10 @@ function CustomStyleEditor({ value, onChange }: { value: ProjectStyle; onChange:
             purpose="style_reference"
             label={t("style_pick_image")}
             projectName={project}
-            onPick={async ([item]) => select(await materialsApi.file(project, item))}
+            onPick={async ([item]) => {
+              const file = await materialsApi.file(project, item);
+              latestSelect.current?.(file);
+            }}
           />
           <input
             ref={fileInputRef}

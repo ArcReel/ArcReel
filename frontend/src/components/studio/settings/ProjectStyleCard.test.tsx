@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import { useAssistantStore } from "@/stores/assistant-store";
+import { materialsApi } from "@/api/materials";
 import { projectsApi } from "@/api/projects";
 import { createDeferred } from "@/test/deferred";
 import { StudioAgentContext, StudioContext, type StudioContextValue } from "../studio-context";
@@ -122,4 +123,52 @@ it("ignores a late extraction once the reference has been removed", async () => 
   expect(field()).toHaveValue("新的描述");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.queryByRole("img", { name: "风格参考图" })).not.toBeInTheDocument();
+});
+
+it("keeps description filled while a material library image is still downloading", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:picked");
+  const extract = createDeferred<{ style_description: string }>();
+  const download = createDeferred<File>();
+  vi.spyOn(projectsApi, "describeStyleImage").mockReturnValue(extract.promise);
+  vi.spyOn(materialsApi, "list").mockResolvedValue({
+    items: [{
+      id: "m1",
+      scope: "project",
+      name: "参考图",
+      media_type: "image",
+      relative_path: "materials/picked.png",
+      extension: ".png",
+      content_version_id: "v1",
+      content_digest: "sha256:abc",
+      size_bytes: 4,
+      width: 100,
+      height: 100,
+      duration_seconds: null,
+      has_audio: null,
+      loudness_lufs: null,
+      source_kind: "upload",
+      source_detail: null,
+      prompt: null,
+      generation_params: null,
+      favorite: false,
+      created_at: "2026-12-24T00:00:00Z",
+      updated_at: "2026-12-24T00:00:00Z",
+    }],
+    total: 1,
+    limit: 60,
+    offset: 0,
+  });
+  vi.spyOn(materialsApi, "file").mockReturnValue(download.promise);
+
+  openCard(reference);
+  fireEvent.click(button("AI 提炼风格描述"));
+  fireEvent.click(button("从素材库选择"));
+  fireEvent.click(await screen.findByRole("button", { name: /参考图/ }));
+
+  await act(async () => extract.resolve({ style_description: "水彩" }));
+  expect(screen.getByRole("textbox", { name: "风格描述", hidden: true })).toHaveValue("水彩");
+
+  await act(async () => download.resolve(new File(["img"], "picked.png", { type: "image/png" })));
+  expect(field()).toHaveValue("水彩");
+  expect(screen.getByRole("img", { name: "风格参考图" })).toHaveAttribute("src", "blob:picked");
 });

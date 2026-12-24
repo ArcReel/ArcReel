@@ -307,6 +307,8 @@ function stylePatch(style: ProjectStyle, saved: ProjectStyle): ProjectPatch {
   const patch: ProjectPatch = {};
   if (description !== (previous?.description ?? "")) patch.style_description = description;
   if (previous?.preview && !custom?.preview) patch.clear_style_image = true;
+  // 纯文本或更新描述时同步清空旧 style，避免不可见的遗留文本继续混入提示词。
+  if (custom && "style_description" in patch) patch.style = "";
   // 仅上传图片时，等上传成功再由服务端撤掉模板。
   if (saved.kind === "template" && (!custom?.file || description)) patch.style_template_id = null;
   return patch;
