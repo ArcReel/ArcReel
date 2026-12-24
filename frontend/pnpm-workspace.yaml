@@ -1,4 +1,3 @@
 overrides:
   "@lobehub/icons>@lobehub/ui": "-"
   "minimatch@10": "11.0.13"
-  "parse5@7": "8.1.1"

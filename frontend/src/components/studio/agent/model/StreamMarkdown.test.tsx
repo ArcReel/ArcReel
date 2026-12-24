@@ -104,6 +104,20 @@ const PAYLOADS: Record<string, string> = {
   "style 标签": "<style>body{background:url(javascript:window.__marker=1)}</style>",
 };
 
+describe("StreamMarkdown 混合 HTML 和 Markdown", () => {
+  it("保留未闭合标签中的文本和后续加粗段落", async () => {
+    const { container } = await renderLoaded("<div>abc\n\n**bold**");
+    expect(container).toHaveTextContent("abc bold");
+    expect(container.querySelector('[data-streamdown="strong"]')).toHaveTextContent("bold");
+  });
+
+  it("跨段落闭合标签时保留 emoji 和段落文本", async () => {
+    const { container } = await renderLoaded("<div>😀\n\nend\n</div>");
+    expect(container).toHaveTextContent("😀 end");
+    expect(container.querySelector("p")).toHaveTextContent("end");
+  });
+});
+
 describe("StreamMarkdown 渲染惰性", () => {
   it.each(Object.entries(PAYLOADS))("%s 渲染为惰性内容", async (_name, payload) => {
     await renderLoaded(`前文\n\n${payload}\n\n后文`);
