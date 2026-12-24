@@ -150,18 +150,17 @@ def get_login_shell_path(*, force_refresh: bool = False) -> str | None:
         return _LOGIN_SHELL_PATH_CACHE
 
 
-def _standard_fallback_bin_dirs(home_dir: Path | None, env: Mapping[str, str]) -> list[Path]:
+def _standard_fallback_bin_dirs(home_dir: Path | None, env: Mapping[str, str], engine_kind: str | None) -> list[Path]:
     home = (home_dir or Path.home()).expanduser()
     if platform.system() == "Windows":
         local = Path(env.get("LOCALAPPDATA") or home / "AppData/Local")
         roaming = Path(env.get("APPDATA") or home / "AppData/Roaming")
-        return [
-            home / ".local" / "bin",
-            local / "Programs/OpenAI/Codex/bin",
-            local / "agy/bin",
-            roaming / "npm",
-            home / ".bun" / "bin",
-        ]
+        directories = [home / ".local" / "bin"]
+        if engine_kind == "codex":
+            directories.append(local / "Programs/OpenAI/Codex/bin")
+        elif engine_kind == "acp":
+            directories.append(local / "agy/bin")
+        return [*directories, roaming / "npm", home / ".bun" / "bin"]
     return [
         home / ".local" / "bin",
         Path("/opt/pi"),
@@ -197,8 +196,6 @@ def cli_search_path(
         layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
         if layout.cli_bin_dir.is_dir():
             paths.insert(0, str(layout.cli_bin_dir))
-        if platform.system() == "Windows" and (pi := managed_windows_pi(layout)):
-            paths.insert(0, str(pi.parent))
     if include_login_shell and search_path is None:
         paths.append(get_login_shell_path() or "")
     return os.pathsep.join(dict.fromkeys(part for path in paths for part in path.split(os.pathsep) if part))
@@ -237,6 +234,7 @@ def _is_runnable(candidate: Path, search_path: str | None) -> bool:
 def _find_in_search_path(
     binary_names: Iterable[str],
     *,
+    engine_kind: str | None = None,
     search_path: str | None = None,
     home_dir: Path | None = None,
     include_login_shell: bool = True,
@@ -246,7 +244,7 @@ def _find_in_search_path(
     is_windows = platform.system() == "Windows"
     combined_path = cli_search_path(search_path, include_login_shell=include_login_shell, data_root=data_root)
 
-    directories = _standard_fallback_bin_dirs(home_dir, env if env is not None else os.environ)
+    directories = _standard_fallback_bin_dirs(home_dir, env if env is not None else os.environ, engine_kind)
     if is_windows:
         directories = [Path(part.strip('"')) for part in combined_path.split(os.pathsep) if part] + directories
     for name in binary_names:
@@ -406,6 +404,7 @@ def resolve_cli_executable(
 
     from_path = _find_in_search_path(
         spec.binary_names,
+        engine_kind=engine_kind,
         env=env_map,
         search_path=search_path,
         home_dir=home_dir,

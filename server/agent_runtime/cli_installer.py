@@ -35,6 +35,7 @@ from lib.telemetry.client import telemetry
 logger = logging.getLogger(__name__)
 INSTALL_TIMEOUT = 300
 _OUTPUT_BYTES = 8192
+_windows_pi_roots_cleaned: set[Path] = set()
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,8 +108,14 @@ def _candidate(home: Path, name: str) -> Path:
 
 def _publish(layout: DataRootLayout, home: Path, name: str, target: Path) -> None:
     if sys.platform == "win32":
+        root = home.parent.resolve()
         previous = managed_windows_pi(layout)
         atomic_write_bytes(home.parent / "current", home.name.encode("ascii"), journal=False)
+        # Only the first update in this server process can safely retire older releases.
+        # Later updates may overlap sessions that still need a previous bundle's resources.
+        if root in _windows_pi_roots_cleaned:
+            return
+        _windows_pi_roots_cleaned.add(root)
     else:
         layout.cli_bin_dir.mkdir(parents=True, exist_ok=True)
         entry = layout.cli_bin_dir / name

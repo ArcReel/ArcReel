@@ -32,6 +32,8 @@ def test_only_native_pi_is_installable(windows, monkeypatch, machine, arch):
 async def test_windows_pi_switches_only_after_verification(windows, tmp_path, monkeypatch):
     monkeypatch.setattr("platform.machine", lambda: "AMD64")
     layout = DataRootLayout(tmp_path / "Pi 目录")
+    stale = layout.managed_cli_dir / "pi" / ("release-" + "a" * 32)
+    await asyncio.to_thread(stale.mkdir, parents=True)
     bundle = tmp_path / "pi.exe"
     await asyncio.to_thread(bundle.touch)
     monkeypatch.setenv("ARCREEL_PI_BUNDLED_PATH", str(bundle))
@@ -67,8 +69,10 @@ async def test_windows_pi_switches_only_after_verification(windows, tmp_path, mo
 
     monkeypatch.setattr(cli_installer, "_run", run)
     current = bundle
+    releases = []
     for case, error in [
         ("install", None),
+        ("update", None),
         ("update", None),
         ("mismatch", "verify"),
         ("traversal", "install"),
@@ -85,18 +89,25 @@ async def test_windows_pi_switches_only_after_verification(windows, tmp_path, mo
             assert resolved.executable_path != str(current)
             assert await asyncio.to_thread(current.is_file)
             current = Path(resolved.executable_path)
-            assert await asyncio.to_thread((current.parent / "theme/light.json").is_file)
+            releases.append(current)
+            for release in releases:
+                assert await asyncio.to_thread(release.is_file)
+                assert await asyncio.to_thread((release.parent / "theme/light.json").is_file)
         else:
             assert job.phase == ("cancelled" if case == "cancel" else "failed")
             assert resolved.executable_path == str(current)
 
+    assert not await asyncio.to_thread(stale.exists)
     assert (await asyncio.to_thread(manager.resolve, "pi", explicit_path=str(bundle))).source == "explicit"
     moved = await asyncio.to_thread(layout.root.rename, tmp_path / "moved")
     expected = moved / current.relative_to(layout.root)
     assert (await asyncio.to_thread(resolve_cli_executable, "pi", data_root=moved, env={})).executable_path == str(
         expected
     )
-    assert (await asyncio.to_thread(validate_literal_argv, ["pi"], data_root=moved))[0] == str(expected)
+    command, args = await asyncio.to_thread(
+        validate_literal_argv, ["pi", "--stdio"], data_root=moved, search_path=str(bundle.parent), require_exists=True
+    )
+    assert (command, args) == (str(bundle), ["--stdio"])
 
 
 def test_windows_pi_pointer_cannot_leave_managed_directory(windows, tmp_path):

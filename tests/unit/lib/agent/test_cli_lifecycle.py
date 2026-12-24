@@ -61,7 +61,7 @@ def test_resolve_cli_executable_prefers_explicit_then_env_then_path(tmp_path: Pa
 
 
 def test_resolve_cli_executable_returns_none_when_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("lib.agent.cli_lifecycle._standard_fallback_bin_dirs", lambda _home, _env: ())
+    monkeypatch.setattr("lib.agent.cli_lifecycle._standard_fallback_bin_dirs", lambda _home, _env, _engine: ())
     missing = resolve_cli_executable(
         "codex",
         search_path=str(tmp_path / "empty-bin"),
@@ -124,6 +124,13 @@ def test_windows_finds_new_native_install_before_path_refresh(tmp_path, monkeypa
     native = _make_exec(local / relative)
     options = {"env": {"LOCALAPPDATA": str(local)}, "home_dir": tmp_path, "search_path": str(tmp_path / "bin")}
     assert resolve_cli_executable(engine, **options).executable_path == str(native)
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    adapter = _make_exec(tmp_path / "roaming/npm" / native.name)
+    command, args = validate_literal_argv(
+        [native.stem, "--stdio"], search_path=str(tmp_path / "bin"), home_dir=tmp_path, require_exists=True
+    )
+    assert (command, args) == (str(adapter), ["--stdio"])
     preferred = _make_exec(tmp_path / "bin" / native.name)
     assert resolve_cli_executable(engine, **options).executable_path == str(preferred)
 
