@@ -131,6 +131,7 @@ class CliLifecycleManager:
         *,
         explicit_path: str | None = None,
         in_use: bool = False,
+        proxy_prefix: str = "",
     ) -> CliEngineStatus:
         spec = get_engine_cli_spec(engine_kind)
         resolved = await asyncio.to_thread(
@@ -169,18 +170,22 @@ class CliLifecycleManager:
             in_use=in_use,
             node_available=node_available,
         )
-        return status.with_update_info(self._update_checker.get_cached(engine_kind))
+        return status.with_update_info(self._update_checker.get_cached(engine_kind, proxy_prefix=proxy_prefix))
 
     async def get_all_statuses(
         self,
         *,
         explicit_paths: Mapping[str, str] | None = None,
         in_use_engines: AbstractSet[str] | None = None,
+        proxy_prefix: str = "",
     ) -> list[CliEngineStatus]:
         overrides = explicit_paths or {}
         tasks = [
             self.get_engine_status(
-                engine_kind, explicit_path=overrides.get(engine_kind), in_use=engine_kind in (in_use_engines or ())
+                engine_kind,
+                explicit_path=overrides.get(engine_kind),
+                in_use=engine_kind in (in_use_engines or ()),
+                proxy_prefix=proxy_prefix,
             )
             for engine_kind in MANAGED_ENGINE_KINDS
         ]
@@ -194,7 +199,9 @@ class CliLifecycleManager:
         force: bool = True,
         proxy_prefix: str = "",
     ) -> list[CliEngineStatus]:
-        statuses = await self.get_all_statuses(explicit_paths=explicit_paths, in_use_engines=in_use_engines)
+        statuses = await self.get_all_statuses(
+            explicit_paths=explicit_paths, in_use_engines=in_use_engines, proxy_prefix=proxy_prefix
+        )
         installed = [status.engine_kind for status in statuses if status.installed]
         updates = await self._update_checker.check_engines(installed, force=force, proxy_prefix=proxy_prefix)
         return [status.with_update_info(updates.get(status.engine_kind)) for status in statuses]

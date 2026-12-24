@@ -181,7 +181,8 @@ async def test_proxy_change_does_not_join_old_check_or_publish_its_late_result()
         release.set()
         await old
     assert current["pi"].latest_version == "1.2.3"
-    assert checker.get_cached("pi") == current["pi"]
+    assert checker.get_cached("pi", proxy_prefix="https://new.example") == current["pi"]
+    assert checker.get_cached("pi") is None
     assert await checker.check_engines(["pi"], proxy_prefix="https://new.example/") == current
     await checker.check_engines(["pi"])
     assert calls == ["https://old.example", "https://new.example", ""]
