@@ -24,7 +24,7 @@ const causes: [RegExp, Cause, Kind, string, string][] = [
     "A conflicting model API key was found in the environment. Clear it and restart.",
   ],
   [
-    /^(?:ModuleNotFoundError|ImportError)\b|no module named/i,
+    /^(?:ModuleNotFoundError|ImportError)\b|no module named/im,
     "missing_module",
     "persistent",
     "内置 Python 无法加载所需模块。请下载安装包，退出 ArcReel 后重新安装。",

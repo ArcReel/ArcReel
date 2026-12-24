@@ -5,9 +5,14 @@ export function maintenance(state: LocalStatusSnapshot, zh: boolean) {
   const folder = state.failureCause === "data_dir";
   const choose = folder && state.dataDirSource !== "env";
   const reset = choose && state.dataDirSource === "config";
+  const retry =
+    !reset ||
+    state.failureErrno === "ENOENT" ||
+    state.failureErrno === "ENOSPC";
   return {
     choose,
     reset,
+    retry,
     installer: [
       "missing_runtime",
       "missing_module",

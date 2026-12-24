@@ -64,6 +64,11 @@ it.each([
   ],
   [undefined, "Sidecar exited (1)\nC:\\API_KEY\\runtime", "early_exit"],
   ["boot", "Sidecar exited (1)", "unknown"],
+  [
+    "boot",
+    "Sidecar exited (1)\nTraceback (most recent call last):\nImportError: DLL load failed",
+    "missing_module",
+  ],
   ["ready", "Sidecar exited (1)", "unknown"],
 ] as const)(
   "classifies an exit after %s with %s",
