@@ -101,8 +101,9 @@ export function spawnSidecar(
     );
   }
   let spawnError = "";
-  child.once("error", (error) => {
-    spawnError = String(error);
+  child.once("error", (error: NodeJS.ErrnoException) => {
+    tail.push(String(error));
+    spawnError = "spawn " + (error.code ?? "failed");
   });
   // A descendant inheriting stdout can keep "close" pending after Python exits.
   // Release the whole POSIX group even when the group leader exited first.
@@ -120,10 +121,10 @@ export function spawnSidecar(
     child.once("close", (code, signal) => {
       log.end();
       resolve();
+      if (spawnError) return report({ stage: "error", message: spawnError });
       report({
-        stage: "error",
+        stage: "exit",
         message:
-          spawnError ||
           "Sidecar exited (" +
             (signal ?? code) +
             ")\n" +

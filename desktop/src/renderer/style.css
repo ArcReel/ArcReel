@@ -144,6 +144,13 @@ p {
   flex-basis: 100%;
   color: var(--error);
 }
+#installer:not([hidden]) {
+  display: inline-block;
+  margin-bottom: 16px;
+  color: var(--brand);
+  font-weight: 550;
+  text-underline-offset: 3px;
+}
 summary {
   cursor: pointer;
   color: var(--muted);

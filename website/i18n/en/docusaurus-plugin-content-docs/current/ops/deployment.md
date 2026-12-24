@@ -36,6 +36,8 @@ For installation steps, see [Getting Started](../guide/getting-started.md#instal
 - **Sign-in**: the local workspace does not require sign-in and does not read `.env`.
 - **Remote instances**: connect to a deployed ArcReel instance under **Settings → General → Workspace connections**. Its data stays on the remote instance.
 
+If the system cannot start local services, check permissions and your security software’s quarantine history, then click **Restart**. If files are missing, a module fails to load, or the bundled Python runtime repeatedly exits early, click **Download Installer** to open GitHub Releases. Download the installer for your platform, quit ArcReel, back up the data folder, and reinstall the app.
+
 If you already run ArcReel with Docker or from source, see [Move to the Desktop App](../guide/upgrade-1.0.md#migrate-to-desktop). The rest of this document covers Docker and source deployments.
 
 ### Single-Process Runtime and Project Scale {#scale-and-runtime}

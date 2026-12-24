@@ -28,6 +28,7 @@ el("#reassure").textContent = text(
 );
 el("summary").textContent = text("查看技术详情", "Technical details");
 el("#retry").textContent = text("重新启动", "Restart");
+el("#installer").textContent = text("下载安装包", "Download Installer");
 el("#logs").textContent = text("打开日志目录", "Open Logs");
 const copy = text("复制诊断信息", "Copy Diagnostics");
 el("#copy").textContent = copy;
@@ -134,6 +135,12 @@ function render(state: StatusSnapshot) {
   const folderFailure = failed && state.failureCause === "data_dir";
   const overridden = state.dataDirSource === "env";
   el("#recovery").hidden = !folderFailure || overridden;
+  el("#installer").hidden = ![
+    "missing_runtime",
+    "missing_module",
+    "blocked_spawn",
+    "early_exit",
+  ].includes(state.failureCause ?? "");
   el("#folder-error").textContent = "";
   el("p").textContent =
     folderFailure && overridden
