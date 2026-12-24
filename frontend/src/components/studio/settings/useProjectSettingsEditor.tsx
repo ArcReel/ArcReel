@@ -190,7 +190,7 @@ export function useProjectSettingsEditor({
         });
       }
       const preview = styleImageUrl(projectName, uploaded.style_image, Date.now());
-      return { ...next, style: { kind: "image", preview, description: uploaded.style_description, file: null } };
+      return { ...next, style: { kind: "custom", preview, description: uploaded.style_description, file: null } };
     },
     [projectName, globals, t, i18n],
   );
@@ -313,7 +313,7 @@ export function useProjectSettingsEditor({
   });
   const { value, savedValue, setValue } = unit;
 
-  const stylePreview = value.style.kind === "image" ? value.style.preview : null;
+  const stylePreview = value.style.kind === "custom" ? value.style.preview : null;
   useEffect(() => {
     if (!stylePreview?.startsWith("blob:")) return;
     return () => URL.revokeObjectURL(stylePreview);

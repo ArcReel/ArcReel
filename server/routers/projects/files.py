@@ -916,7 +916,9 @@ async def get_source_file(project_name: str, filename: str, _t: Translator):
 
 
 @router.post("/projects/{project_name}/style-image")
-async def upload_style_image(project_name: str, _t: Translator, file: UploadFile = File(...)):
+async def upload_style_image(
+    project_name: str, _t: Translator, file: UploadFile = File(...), auto_describe: bool = True
+):
     original_filename = _require_filename(file, _t)
 
     ext = Path(original_filename).suffix.lower()
@@ -933,14 +935,18 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
         raise HTTPException(status_code=400, detail=_t("invalid_image_file")) from exc
 
     try:
-        style_filename = await save_style_reference(
-            get_project_manager(), project_name, normalized, normalize_media_extension(raw_ext)
+        style_filename, description = await save_style_reference(
+            get_project_manager(),
+            project_name,
+            normalized,
+            normalize_media_extension(raw_ext),
+            auto_describe=auto_describe,
         )
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
     return {
         "success": True,
         "style_image": style_filename,
-        "style_description": "",
+        "style_description": description,
         "url": f"/api/v1/files/{project_name}/{style_filename}",
     }

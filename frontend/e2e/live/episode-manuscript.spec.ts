@@ -271,13 +271,33 @@ test("故事设定和风格提炼独立生成，只有辅助切分向项目会�
 
   await page.getByRole("button", { name: "项目设置" }).click();
   await page.getByRole("button", { name: "风格", exact: true }).click();
-  await page.getByRole("button", { name: "自定义参考图" }).click();
+  await page.getByRole("button", { name: "自定义风格" }).click();
+  const description = page.getByRole("textbox", { name: "风格描述" });
+  const save = page.getByRole("button", { name: "保存", exact: true });
+  const readStyle = async () => {
+    const response = await request.get(project);
+    await expect(response).toBeOK();
+    const data = await response.json() as { project: { style_description?: string; style_image?: string } };
+    return data.project;
+  };
+  await description.fill("细腻的纸张纹理");
+  await save.click();
+  await expect(save).toBeHidden();
+  expect((await readStyle()).style_description).toBe("细腻的纸张纹理");
+
   await page.locator('input[type="file"]').setInputFiles("public/android-chrome-192x192.png");
-  await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page.getByText("蓝灰色水彩", { exact: true })).toBeVisible();
-  const described = page.waitForResponse(res => res.url().endsWith(`${project}/style-image/describe`));
-  await page.getByRole("button", { name: "提炼风格描述", exact: true }).click();
-  expect(await (await described).json()).toMatchObject({ style_description: "蓝灰色水彩" });
+  await save.click();
+  await page.getByRole("button", { name: "AI 提炼风格描述", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("蓝灰色水彩");
+  expect((await readStyle()).style_description).toBe("细腻的纸张纹理");
+  await page.getByRole("button", { name: "追加", exact: true }).click();
+  await expect(description).toHaveValue("细腻的纸张纹理\n蓝灰色水彩");
+  await page.getByRole("button", { name: "移除风格参考图" }).click();
+  await save.click();
+  await expect(save).toBeHidden();
+  const saved = await readStyle();
+  expect(saved.style_image).toBeUndefined();
+  expect(saved.style_description).toBe("细腻的纸张纹理\n蓝灰色水彩");
   await expect(page.locator("[data-agent-composer]")).not.toBeVisible();
   expect(sent).toMatchObject([{ content: expect.stringContaining("剩余整本原文") }]);
 });

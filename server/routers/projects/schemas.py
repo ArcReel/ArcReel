@@ -148,6 +148,7 @@ class UpdateProjectRequest(BaseModel):
     narration_speed: SpeechRateOverride = None
     speech_rate_units_per_second: SpeechRateOverride = None
     style_template_id: str | None = None
+    style_description: str = ""
     clear_style_image: bool | None = None
     episodes: list[EpisodePatch] | None = None
     model_settings: dict[str, dict[str, str | None]] | None = None
