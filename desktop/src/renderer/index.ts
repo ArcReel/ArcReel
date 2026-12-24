@@ -1,3 +1,4 @@
+import { maintenance } from "./maintenance";
 import {
   probeErrors,
   type StatusBridge,
@@ -21,12 +22,13 @@ const stages = {
   ready: text("正在打开工作台", "Opening your workspace"),
   error: text("正在检查本地服务", "Checking local services"),
 };
-el("h2").textContent = text("ArcReel 暂时无法启动", "ArcReel couldn’t start");
-el("#reassure").textContent = text(
-  "你的项目和本地数据均不受影响。",
-  "Your projects and local data are safe.",
-);
-el("summary").textContent = text("查看技术详情", "Technical details");
+el("#folder-label").textContent = text("当前数据目录", "Current data folder");
+el("#details").textContent = text("查看技术详情", "Technical details");
+function expandDetails(open: boolean) {
+  el("#details").setAttribute("aria-expanded", String(open));
+  el("#technical").hidden = !open;
+}
+el("#details").onclick = () => expandDetails(!!el("#technical").hidden);
 el("#retry").textContent = text("重新启动", "Restart");
 el("#logs").textContent = text("打开日志目录", "Open Logs");
 const copy = text("复制诊断信息", "Copy Diagnostics");
@@ -46,9 +48,8 @@ el("#choose-folder").textContent = text(
 );
 el("#reset-folder").textContent = text("恢复默认目录", "Reset to Default");
 async function recover(action: "choose" | "reset") {
-  const buttons = document.querySelectorAll<HTMLButtonElement>(
-    "#recovery button, #retry",
-  );
+  const buttons =
+    document.querySelectorAll<HTMLButtonElement>("#recovery button");
   buttons.forEach((button) => (button.disabled = true));
   el("#folder-error").textContent = "";
   try {
@@ -131,18 +132,20 @@ function render(state: StatusSnapshot) {
     state.state === "retrying"
       ? text("正在重新启动本地服务", "Restarting local services")
       : stages[state.stage ?? "boot"];
-  const folderFailure = failed && state.failureCause === "data_dir";
-  const overridden = state.dataDirSource === "env";
-  el("#recovery").hidden = !folderFailure || overridden;
+  if (!failed) return;
+  const info = maintenance(state, zh);
+  el("#failure-title").textContent = info.title;
+  el("#reason").textContent = info.reason;
+  el("#data-folder").hidden = !info.path;
+  el("#folder-path").textContent = info.path ?? "";
+  el("#reassure").textContent = info.hint;
+  el("#choose-folder").hidden = !info.choose;
+  el("#reset-folder").hidden = !info.reset;
+  el("#retry").hidden = info.reset;
+  el("#retry").classList.toggle("primary", !info.choose);
   el("#folder-error").textContent = "";
-  el("p").textContent =
-    folderFailure && overridden
-      ? text(
-          "环境变量 ARCREEL_DATA_DIR 指定的数据目录不可写。请修复目录权限，或修改、移除此变量后重新打开应用。",
-          "The data folder set by ARCREEL_DATA_DIR is not writable. Fix its permissions, or change or unset the variable and reopen the app.",
-        )
-      : (state.conclusion?.[zh ? "zh" : "en"] ?? "");
-  el("pre").textContent = state.tail?.join("\n") ?? "";
+  expandDetails(false);
+  el("#technical").textContent = state.tail?.join("\n") ?? "";
 }
 api.onBootState(render);
 void api.getBootState().then(render);

@@ -19,30 +19,50 @@
           <img src="./logo-light.svg" width="64" height="64" alt=""
         /></picture>
         <h1>ArcReel</h1>
-        <span class="beta">Beta</span>
       </div>
       <section id="boot">
         <div id="stage" role="status"></div>
         <div class="track"><div></div></div>
       </section>
       <section id="maintenance" hidden>
-        <h2></h2>
+        <h2>
+          <svg
+            aria-hidden="true"
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+          >
+            <circle cx="12" cy="12" r="9.5" />
+            <path d="M12 7.5v5.5M12 16.5h.01" />
+          </svg>
+          <span id="failure-title"></span>
+        </h2>
+        <p id="reason" role="alert"></p>
+        <div id="data-folder" hidden>
+          <div id="folder-label"></div>
+          <code id="folder-path" dir="auto"></code>
+        </div>
         <div id="reassure"></div>
-        <p role="alert"></p>
-        <div id="recovery" hidden>
-          <button id="choose-folder"></button>
-          <button id="reset-folder"></button>
+        <div id="recovery">
+          <button id="choose-folder" class="primary" hidden></button>
+          <button id="reset-folder" hidden></button>
+          <button id="retry"></button>
           <div id="folder-error" role="alert"></div>
         </div>
-        <details>
-          <summary></summary>
-          <pre></pre>
-        </details>
-        <footer>
-          <button id="retry"></button>
+        <footer id="diagnostics">
+          <button
+            id="details"
+            aria-expanded="false"
+            aria-controls="technical"
+          ></button>
           <button id="logs"></button>
           <button id="copy"></button>
         </footer>
+        <pre id="technical" hidden></pre>
       </section>
       <section id="remote-error" hidden>
         <h2 id="remote-title"></h2>

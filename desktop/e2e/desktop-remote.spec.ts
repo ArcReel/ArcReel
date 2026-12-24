@@ -380,6 +380,12 @@ test("offline startup and native menu recovery with legacy servers and isolated 
     app = await _electron.launch({ args: ["."], env });
     const offline = await workspacePage(app);
     await expect(offline.locator("#workspace")).toHaveText("Offline");
+    const status = await offline.evaluate(() =>
+      window.__arcreelDesktopInternal.getBootState(),
+    );
+    expect(status).toMatchObject({ mode: "remote-error" });
+    expect(status).not.toHaveProperty("dataDir");
+    expect(status).not.toHaveProperty("dataDirSource");
     const select = async (index: number, expected: number) => {
       const previous = await workspacePage(app!);
       const checked = await app!.evaluate(({ Menu }, choice) => {

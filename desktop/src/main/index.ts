@@ -40,6 +40,7 @@ import {
   createRemoteCapabilities,
   probeErrors,
   type RemoteError,
+  type StatusSnapshot,
   type RemoteProbeResult,
   type SavedConnection,
   LOCAL_APP_SCHEME,
@@ -566,8 +567,13 @@ async function switchWorkspace(
   }
 }
 
-function statusSnapshot() {
-  return remoteError ?? { ...machine.snapshot, dataDirSource: dataDirSource() };
+function statusSnapshot(): StatusSnapshot {
+  if (remote) return remoteError ?? { state: "idle", generation: 0 };
+  const snapshot = machine.snapshot;
+  if (snapshot.state !== "maintenance" || snapshot.failureCause !== "data_dir")
+    return snapshot;
+  // Only the local maintenance document needs the failed path.
+  return { ...snapshot, dataDir, dataDirSource: dataDirSource() };
 }
 
 function registerIPC() {
@@ -852,7 +858,7 @@ function registerIPC() {
         });
         if (canceled || !filePaths[0] || !canRecover()) return;
         config.changeDataDir(filePaths[0]);
-      } else if (action === "reset") {
+      } else if (action === "reset" && config.dataDir) {
         config.resetDataDir(defaultDir);
       } else throw Error("Invalid recovery action");
       dataDir = resolve(config.dataDir ?? defaultDir);

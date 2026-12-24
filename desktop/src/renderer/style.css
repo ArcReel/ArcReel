@@ -57,18 +57,6 @@ h1 {
   margin: 0;
   letter-spacing: -1.5px;
 }
-.beta {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  line-height: 1;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--brand) 12%, transparent);
-  color: var(--brand);
-  border: 1px solid color-mix(in srgb, var(--brand) 24%, transparent);
-}
 #boot {
   margin: 24px auto;
   width: 260px;
@@ -106,7 +94,7 @@ h1 {
 #remote-error {
   margin-top: 32px;
   text-align: left;
-  width: 490px;
+  width: min(490px, calc(100vw - 96px));
   padding: 28px;
   border-radius: 18px;
   background: var(--island);
@@ -119,23 +107,51 @@ h2 {
   letter-spacing: -0.4px;
   margin: 0;
 }
+#maintenance h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#maintenance svg {
+  color: var(--error);
+}
+#reason {
+  margin: 10px 0 16px;
+  color: var(--ink);
+  line-height: 1.65;
+}
+#data-folder {
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border-radius: 10px;
+}
+#folder-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+#folder-path {
+  display: block;
+  margin-top: 4px;
+  font: 13px/1.5 ui-monospace, Consolas, monospace;
+  word-break: break-all;
+  user-select: all;
+}
 #reassure {
-  margin-top: 6px;
+  margin: 14px 0 20px;
   color: var(--muted);
   font-size: 13px;
 }
-p {
+#cause {
   margin: 16px 0;
   padding: 14px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--error) 9%, transparent);
   color: var(--error);
 }
-#recovery:not([hidden]) {
+#recovery {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-bottom: 16px;
 }
 #folder-error:empty {
   display: none;
@@ -144,9 +160,39 @@ p {
   flex-basis: 100%;
   color: var(--error);
 }
-summary {
-  cursor: pointer;
+#diagnostics {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  gap: 4px 22px;
+}
+#diagnostics button {
+  padding: 4px 0;
   color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  background: none;
+  border: none;
+  border-radius: 2px;
+  box-shadow: none;
+}
+#diagnostics button:hover {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#details::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 9px 2px 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+#details[aria-expanded="true"]::before {
+  transform: translateY(-2px) rotate(45deg);
 }
 pre {
   max-height: 20vh;
@@ -162,6 +208,7 @@ footer {
   display: flex;
   gap: 10px;
   margin-top: 24px;
+  flex-wrap: wrap;
 }
 button {
   font: inherit;
@@ -173,14 +220,29 @@ button {
   border-radius: 10px;
   padding: 8px 16px;
 }
+button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+#recovery button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
 button:hover {
   box-shadow: 0 3px 10px var(--line);
   border-color: var(--brand);
 }
-#retry,
+.primary,
 #reconnect {
   color: var(--contrast);
   background: var(--brand);
+}
+
+#recovery .primary:hover {
+  background: color-mix(in srgb, var(--brand) 90%, var(--ink));
+}
+#recovery button:active {
+  transform: translateY(1px);
 }
 
 #workspace {
@@ -193,9 +255,6 @@ button:hover {
 #workspace,
 #address {
   overflow-wrap: anywhere;
-}
-footer {
-  flex-wrap: wrap;
 }
 form:not([hidden]) {
   display: flex;

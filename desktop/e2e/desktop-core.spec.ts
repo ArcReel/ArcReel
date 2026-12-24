@@ -257,21 +257,23 @@ test("diagnose invalid data folder and recover on retry", async () => {
   await expect(page.locator("#maintenance p")).toContainText(
     "ARCREEL_DATA_DIR",
   );
-  await expect(page.locator("#recovery")).toBeHidden();
+  await expect(page.locator("#folder-path")).toHaveText(data());
+  await expect(page.locator("#recovery button:visible")).toHaveCount(1);
+  await expect(page.locator("#retry")).toHaveClass("primary");
   await expect(
     page.evaluate(() =>
       window.__arcreelDesktopInternal.recoverDataDir("reset"),
     ),
   ).rejects.toThrow("unavailable");
-  await page.screenshot({ path: join(output, "maintenance-page.png") });
+  await page.screenshot({ path: join(output, "env-override.png") });
   await page.waitForTimeout(1200);
-  await page.locator("summary").click();
+  await page.locator("#details").click();
   await expect(page.locator("pre")).toContainText("Data directory");
   await page.waitForTimeout(800);
   unlinkSync(data());
   await page.locator("#retry").click();
   await ready(page);
-  await finish(page, "maintenance-recovery");
+  await finish(page, "env-retry");
 });
 
 test("saves and reveals a normal download and restarts in a new data folder", async () => {
@@ -337,7 +339,16 @@ test("saves and reveals a normal download and restarts in a new data folder", as
 test("recovers from a bad saved folder without a running sidecar", async () => {
   writeFileSync(data(), "untouched");
   const page = await launch(0, false, true);
-  await expect(page.locator("#reset-folder")).toBeEnabled();
+  await expect(page.locator("#folder-path")).toHaveText(data());
+  await expect(page.locator("#reason")).toHaveText(/指向文件|points to a file/);
+  await expect(page.locator("#choose-folder")).toHaveClass("primary");
+  await expect(page.locator("#reset-folder")).toBeVisible();
+  await expect(page.locator("#retry")).toBeHidden();
+  await expect(page.locator("#technical")).toBeHidden();
+  await page.locator("#details").click();
+  await expect(page.locator("#technical")).toContainText("ENOTDIR");
+  await page.locator("#details").click();
+  await expect(page.locator("#technical")).toBeHidden();
   const next = join(root, "replacement");
   await app!.evaluate(
     ({ dialog }, paths) => {

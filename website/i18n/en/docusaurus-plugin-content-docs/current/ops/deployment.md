@@ -23,14 +23,15 @@ ArcReel is currently designed as a self-hosted single-user system for a single t
 
 ### Desktop App {#desktop-app}
 
-For installation steps, see [Getting Started](../guide/getting-started.md#install-desktop). The desktop app is in beta. It runs the backend on your computer, listens only on the loopback address, and always uses the SQLite database in its data folder.
+For installation steps, see [Getting Started](../guide/getting-started.md#install-desktop). The desktop app runs the backend on your computer, listens only on the loopback address, and always uses the SQLite database in its data folder.
 
 | Platform | Installer | Signing | Default Data Folder |
 |---|---|---|---|
 | macOS, Apple Silicon only (`arm64`) | `ArcReel-<version>-arm64.dmg` | App signed and notarized | `~/Library/Application Support/ArcReel/data` |
 | Windows (x64) | `ArcReel-<version>-x64-setup.exe` | Unsigned; SmartScreen may show a warning on first run | `%LOCALAPPDATA%\ArcReel\data` |
 
-- **Data folder**: the layout matches the data root in [Persistent Directories](#sqlite-volumes). Open or change the folder under **Settings → Storage & Trash → Local data folder**. Changing the folder does not move existing projects. Wait for running tasks to finish and cancel any queued tasks, then quit the desktop app, copy the entire folder, and switch to the new location. Do not use a synced folder such as OneDrive. If the data folder is not writable at startup, click **Choose Another Folder** or **Reset to Default**. Both leave the files in the original folder intact. If `ARCREEL_DATA_DIR` is set, fix the folder permissions or change or unset the variable and reopen the app.
+- **Data folder**: the layout matches the data root in [Persistent Directories](#sqlite-volumes). Open or change the folder under **Settings → Storage & Trash → Local data folder**. Changing the folder does not move existing projects. Wait for running tasks to finish and cancel any queued tasks, then quit the desktop app, copy the entire folder, and switch to the new location. Do not use a synced folder such as OneDrive.
+- **Startup recovery**: if the app can’t use the data folder, check the path and reason shown at startup. Click **Choose Another Folder** or, for a custom folder, **Reset to Default**. The app restarts automatically after switching folders. Existing projects stay in the original folder. If `ARCREEL_DATA_DIR` is set, fix the folder permissions or change or unset the variable and reopen the app.
 - **Backup**: wait for running tasks to finish and cancel any queued tasks, quit the desktop app, then copy the entire data folder.
 - **Updates**: the desktop app checks for and downloads updates automatically. When the download finishes, click **Restart and update** under **Settings → About**. Back up the data folder before updating.
 - **Sign-in**: the local workspace does not require sign-in and does not read `.env`.
