@@ -17,9 +17,10 @@ def compile_startup(backend: Path, site: Path) -> int:
     if sys.platform == "win32" and site == Path(sys.base_prefix) / "Lib/site-packages":
         from importlib import import_module
 
-        # Loaded by migrations and workers after server.app has been imported.
+        import httpx2
+
         import_module("alembic.config")
-        import_module("httpcore2")
+        httpx2.Client(trust_env=False).close()
         trace_root = site.parent
     hot = {
         Path(source)
