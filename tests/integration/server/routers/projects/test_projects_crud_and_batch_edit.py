@@ -46,6 +46,20 @@ def _narration_script_payload(note: str | None = None) -> dict:
 
 
 class TestProjectsRouter:
+    def test_text_only_style_round_trip(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path)
+        create_real_project(pm)
+        pm.update_project("ready", lambda project: project.update(style_template_id="live_premium_drama"))
+        url = "/api/v1/projects/ready"
+        with build_projects_client(monkeypatch, pm) as client:
+            patch = {"style_template_id": None, "style_description": "暖色逆光"}
+            saved = client.patch(url, json=patch).json()["project"]
+            assert not saved.get("style_template_id")
+            assert not saved["style"]
+            assert saved["style_description"] == "暖色逆光"
+            assert client.get(url).json()["project"]["style_description"] == "暖色逆光"
+            assert not client.patch(url, json={"style_description": ""}).json()["project"].get("style_description")
+
     def test_script_version_matches_bytes_replaced_during_read(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
         project_dir = create_real_project(pm, "ready")

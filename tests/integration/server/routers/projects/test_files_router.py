@@ -1006,3 +1006,25 @@ def test_background_extraction_preserves_concurrent_edits(tmp_path, monkeypatch)
     project = pm.load_project("demo")
     assert project["overview"] == {"synopsis": "夜归", "theme": "手写主题"}
     assert project["style_description"] == "手写画风"
+
+
+def test_settings_upload_and_description_preview_leave_manual_text_intact(tmp_path, monkeypatch):
+    client, pm = _client(monkeypatch, tmp_path)
+    base = "/api/v1/projects/demo/style-image"
+    calls = []
+
+    async def generate(self, name, prompt, purpose, *, images=()):
+        calls.append(name)
+        return "水彩"
+
+    monkeypatch.setattr(auxiliary_text.AuxiliaryTextService, "generate", generate)
+    with client:
+        for description in ("", "手写画风"):
+            pm.update_project("demo", lambda p, text=description: p.update(style_description=text))
+            upload = client.post(base + "?auto_describe=false", files={"file": ("style.jpg", _img_bytes())})
+            assert upload.json()["style_description"] == description
+            client.portal.call(_finish_extractions)
+            assert not calls
+        assert client.post(base + "/describe?preview_only=true").json() == {"style_description": "水彩"}
+        assert calls == ["demo"]
+        assert pm.load_project("demo")["style_description"] == "手写画风"

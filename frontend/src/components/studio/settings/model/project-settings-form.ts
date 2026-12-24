@@ -29,8 +29,8 @@ export type ProjectStyle =
   | { kind: "none" }
   | { kind: "template"; templateId: string }
   | {
-      kind: "image";
-      preview: string;
+      kind: "custom";
+      preview: string | null;
       description: string;
       file: File | null;
     };
@@ -75,7 +75,7 @@ export function isFormTab(tab: ProjectSettingsTab): tab is FormTab {
 }
 
 function sameStyle(a: ProjectStyle, b: ProjectStyle): boolean {
-  if (a.kind === "image" && b.kind === "image") {
+  if (a.kind === "custom" && b.kind === "custom") {
     return a.preview === b.preview && a.file === b.file && a.description === b.description;
   }
   return JSON.stringify(a) === JSON.stringify(b);
@@ -114,7 +114,8 @@ export function styleImageUrl(projectName: string, styleImage: string, version: 
 }
 
 export function keepSavedStylePreview(next: ProjectSettingsForm, saved: ProjectSettingsForm): ProjectSettingsForm {
-  if (next.style.kind !== "image" || saved.style.kind !== "image" || saved.style.file) return next;
+  if (next.style.kind !== "custom" || saved.style.kind !== "custom" || saved.style.file) return next;
+  if (!next.style.preview || !saved.style.preview) return next;
   const unversioned = (url: string) => url.split("?")[0];
   if (unversioned(next.style.preview) !== unversioned(saved.style.preview)) return next;
   return { ...next, style: { ...next.style, preview: saved.style.preview } };
@@ -189,6 +190,14 @@ export const mergeSettingsEdits: MergeEdits<ProjectSettingsForm> = ({
       Object.assign(draft, { [field]: current[field] });
     }
   }
+  // 上传期间只改了文字时，采用已上传的图片，避免下次保存重复提交同一文件。
+  if (
+    submitted.style.kind === "custom" && submitted.style.file &&
+    current.style.kind === "custom" && current.style.file === submitted.style.file &&
+    value.style.kind === "custom" && !value.style.file
+  ) {
+    draft.style = { ...value.style, description: current.style.description };
+  }
   // 失败时只有已确认的上一次提交可以推进原值。其余字段仍要接上回读，不能整份换回旧草稿。
   const confirmed = !value.pendingStory && sameFields(value, saved, ["story"]);
   const written = confirmed ? storyEdit(submitted, base)?.changes : undefined;
@@ -243,6 +252,7 @@ export function deriveForm(
   const rawTarget = project.target_duration;
   const styleImage = str(project.style_image);
   const templateId = str(project.style_template_id);
+  const description = str(project.style_description);
 
   return {
     updatedAt: isoTimestampMicros(projectData.metadata?.updated_at),
@@ -251,11 +261,11 @@ export function deriveForm(
     speechRate: finiteOrNull(project.speech_rate_units_per_second),
     episodeTargetDuration: finiteOrNull(project.episode_target_duration),
     adTargetDuration: typeof rawTarget === "number" && Number.isInteger(rawTarget) && rawTarget > 0 ? rawTarget : null,
-    style: styleImage
+    style: styleImage || (!templateId && description)
       ? {
-          kind: "image",
-          preview: styleImageUrl(projectName, styleImage, fingerprints?.[styleImage] ?? null),
-          description: str(project.style_description),
+          kind: "custom",
+          preview: styleImage ? styleImageUrl(projectName, styleImage, fingerprints?.[styleImage] ?? null) : null,
+          description,
           file: null,
         }
       : templateId
@@ -287,9 +297,23 @@ export interface ProjectFacts {
 
 type ProjectPatch = Partial<ProjectData> & { clear_style_image?: boolean };
 
+function stylePatch(style: ProjectStyle, saved: ProjectStyle): ProjectPatch {
+  if (sameStyle(style, saved)) return {};
+  if (style.kind === "template") return { style_template_id: style.templateId };
+
+  const previous = saved.kind === "custom" ? saved : null;
+  const custom = style.kind === "custom" ? style : null;
+  const description = custom?.description ?? "";
+  const patch: ProjectPatch = {};
+  if (description !== (previous?.description ?? "")) patch.style_description = description;
+  if (previous?.preview && !custom?.preview) patch.clear_style_image = true;
+  // 仅上传图片时，等上传成功再由服务端撤掉模板。
+  if (saved.kind === "template" && (!custom?.file || description)) patch.style_template_id = null;
+  return patch;
+}
+
 function fullProjectPatch(
   value: ProjectSettingsForm,
-  saved: ProjectSettingsForm,
   facts: ProjectFacts,
   globals: GlobalModelDefaults,
 ): ProjectPatch {
@@ -308,14 +332,6 @@ function fullProjectPatch(
       ...(models.imageQuality ? { quality: models.imageQuality } : {}),
     };
   }
-
-  const styleChanged = !sameStyle(value.style, saved.style);
-  const stylePatch =
-    !styleChanged || value.style.kind === "image"
-      ? {}
-      : value.style.kind === "template"
-        ? { style_template_id: value.style.templateId }
-        : { style_template_id: null, clear_style_image: true };
 
   return {
     video_backend: models.videoBackend || null,
@@ -338,7 +354,6 @@ function fullProjectPatch(
         : {}
       : { default_duration: models.defaultDuration, episode_target_duration: value.episodeTargetDuration }),
     model_settings: modelSettings,
-    ...stylePatch,
   };
 }
 
@@ -361,9 +376,9 @@ export function buildProjectPatch(
   facts: ProjectFacts,
   globals: GlobalModelDefaults,
 ): ProjectPatch {
-  const next = fullProjectPatch(value, saved, facts, globals);
-  const base = fullProjectPatch(saved, saved, facts, globals);
-  const patch: ProjectPatch = {};
+  const next = fullProjectPatch(value, facts, globals);
+  const base = fullProjectPatch(saved, facts, globals);
+  const patch = stylePatch(value.style, saved.style);
   for (const key of Object.keys(next) as (keyof ProjectPatch)[]) {
     const same =
       key === "model_settings"
@@ -384,7 +399,7 @@ export function buildProjectPatch(
 }
 
 export function pendingStyleUpload(value: ProjectSettingsForm, saved: ProjectSettingsForm): File | null {
-  return value.style.kind === "image" && value.style.file && !sameStyle(value.style, saved.style)
+  return value.style.kind === "custom" && value.style.file && !sameStyle(value.style, saved.style)
     ? value.style.file
     : null;
 }
