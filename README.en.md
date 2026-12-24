@@ -29,7 +29,9 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start"><strong>Quick Start</strong></a>
+  <a href="https://arc-reel.com"><strong>Website / Desktop Download</strong></a>
+  ·
+  <a href="#quick-start">Quick Start</a>
   ·
   <a href="https://docs.arc-reel.com/en/guide/getting-started">Getting Started</a>
   ·
