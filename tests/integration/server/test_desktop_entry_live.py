@@ -20,6 +20,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.local_port]
 
 def test_direct_script_handshake_health_and_eof(tmp_path: Path):
     env = smoke_env(tmp_path)
+    assert env["ARCREEL_OFFICIAL_SERVICE_URL"] == ""
     verify_sidecar(Path(sys.executable), PROJECT_ROOT, tmp_path, env, allow_trampoline_pid=os.name == "nt")
     assert Path(env["ARCREEL_DATA_DIR"]).is_dir()
 
