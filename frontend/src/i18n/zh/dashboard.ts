@@ -4362,7 +4362,7 @@ export default {
   agent_cli_error_storage: "无法写入数据目录，请检查权限和可用空间。",
   agent_cli_error_timeout: "操作超时，请检查服务器的网络和代理设置后重试。",
   agent_cli_error_busy: "另一项安装正在进行，请稍后刷新。",
-  agent_cli_error_tools: "请先在服务器安装 curl 和 Bash。",
+  agent_cli_error_tools: "请确认服务器上有 curl。安装 Pi 以外的 Harness 还需要 Bash。",
   agent_cli_job_failed: "操作失败",
   agent_cli_path_dialog_title: "配置 {{name}} 路径",
   agent_cli_path_dialog_desc: "留空时自动检测可用版本。仅在需要使用指定位置的程序时填写。",

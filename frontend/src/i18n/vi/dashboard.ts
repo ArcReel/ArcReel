@@ -4364,7 +4364,7 @@ export default {
   agent_cli_error_storage: "Không ghi được vào thư mục dữ liệu. Hãy kiểm tra quyền và dung lượng trống.",
   agent_cli_error_timeout: "Đã hết thời gian. Kiểm tra mạng và cài đặt proxy của máy chủ rồi thử lại.",
   agent_cli_error_busy: "Đang có lượt cài đặt khác. Hãy làm mới sau.",
-  agent_cli_error_tools: "Hãy cài curl và Bash trên máy chủ trước.",
+  agent_cli_error_tools: "Hãy kiểm tra xem máy chủ có curl hay không. Các Harness khác ngoài Pi còn cần Bash để cài đặt.",
   agent_cli_job_failed: "Thao tác thất bại",
   agent_cli_path_dialog_title: "Cấu hình đường dẫn cho {{name}}",
   agent_cli_path_dialog_desc: "Để trống để tự động phát hiện. Chỉ nhập đường dẫn khi cần dùng một bản cụ thể.",

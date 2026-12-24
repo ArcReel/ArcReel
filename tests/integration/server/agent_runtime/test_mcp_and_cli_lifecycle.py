@@ -641,7 +641,7 @@ async def test_editor_header_with_default_reaches_claude(session_factory, tmp_pa
     assert "private" not in config["mcpServers"]
 
 
-@pytest.mark.skipif(not sys.platform.startswith(("linux", "darwin")), reason="POSIX installers")
+@pytest.mark.skipif(sys.platform not in {"linux", "darwin", "win32"}, reason="unsupported installers")
 async def test_cli_jobs_start_poll_cancel_and_conflict(session_factory, tmp_path, monkeypatch):
     async def stall(*args, **kwargs):
         await asyncio.Event().wait()
@@ -665,6 +665,9 @@ async def test_cli_jobs_start_poll_cancel_and_conflict(session_factory, tmp_path
         assert "手动安装" in manual.json()["detail"]
         assert (await client.post(f"{base}/unknown/jobs/install")).status_code == 404
         response = await client.post(f"{base}/codex/jobs/install")
+        if sys.platform == "win32":
+            assert response.status_code == 422
+            return
         assert response.status_code == 202
         job = response.json()
         assert job["action"] == "install"

@@ -4426,7 +4426,7 @@ export default {
   agent_cli_error_storage: "Нет записи в каталог данных. Проверьте права и свободное место.",
   agent_cli_error_timeout: "Время ожидания истекло. Проверьте сеть и настройки прокси на сервере.",
   agent_cli_error_busy: "Установка уже выполняется. Обновите страницу позже.",
-  agent_cli_error_tools: "Сначала установите curl и Bash на сервере.",
+  agent_cli_error_tools: "Убедитесь, что на сервере есть curl. Для установки других Harness, кроме Pi, также нужен Bash.",
   agent_cli_job_failed: "Ошибка операции",
   agent_cli_path_dialog_title: "Указать путь к {{name}}",
   agent_cli_path_dialog_desc: "Оставьте поле пустым для автоматического поиска. Укажите путь для выбора конкретной копии программы.",

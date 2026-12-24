@@ -71,7 +71,6 @@ ln -s "$HOME/tool" "$HOME/.local/bin/{name}"
         ("darwin", "x86_64", "pi-darwin-x64.tar.gz"),
         ("linux", "amd64", "pi-linux-x64.tar.gz"),
         ("linux", "riscv64", None),
-        ("win32", "amd64", None),
     ],
 )
 def test_pi_platform_support(monkeypatch, system, machine, asset):

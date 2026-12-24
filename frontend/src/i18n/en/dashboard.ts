@@ -4362,7 +4362,7 @@ export default {
   agent_cli_error_storage: "Can’t write to the data directory. Check permissions and free space.",
   agent_cli_error_timeout: "Timed out. Check the server’s network and proxy settings, then retry.",
   agent_cli_error_busy: "Another installation is running. Refresh in a moment.",
-  agent_cli_error_tools: "Install curl and Bash on the server first.",
+  agent_cli_error_tools: "Make sure curl is available on the server. Installing a Harness other than Pi also requires Bash.",
   agent_cli_job_failed: "Operation failed",
   agent_cli_path_dialog_title: "Configure the path to {{name}}",
   agent_cli_path_dialog_desc: "Leave blank for automatic detection. Enter a path only to use a specific copy.",

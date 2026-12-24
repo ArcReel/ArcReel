@@ -92,6 +92,8 @@ Docker 镜像预装了独立 [Pi 发行包](https://github.com/earendil-works/pi
 
 ArcReel 依次查找自定义路径、对应环境变量、ArcReel 托管目录、桌面版内置的 Pi 和系统（含登录 Shell）的 `PATH`。更新系统版或内置版时，ArcReel 会另行安装并优先使用托管版本，原文件保持不变。指定自定义路径或设置 `ARCREEL_PI_CLI_PATH` 等环境变量后，请自行更新该文件，或清除路径覆盖后再使用托管版本。
 
+在 Windows x64 或 ARM64 上，打开「设置 → Agent → Harness」，可安装或更新 Pi。ArcReel 使用系统自带的 `curl.exe` 下载官方 ZIP 包，核对 SHA-256 校验和并运行 `pi.exe --version`。安装失败或取消时，原版本仍可用。Claude Code、Codex 和 Antigravity 需按卡片提示手动安装或更新。
+
 Windows 支持原生 `.exe` 和 npm 生成的 Node.js 启动脚本（`.cmd` 或 `.bat`）。使用后者时，请确保 `node.exe` 位于脚本同一目录或服务进程的 `PATH` 中。安装失败时可在 Harness 卡片上查看脱敏后的错误摘要。通过 GitHub API 检查更新时会使用「技能市场」中的「GitHub 访问代理」，安装程序仍从官方地址下载。
 
 使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。

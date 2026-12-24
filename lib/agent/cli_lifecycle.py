@@ -168,6 +168,20 @@ def _standard_fallback_bin_dirs(home_dir: Path | None = None) -> list[Path]:
     ]
 
 
+def managed_windows_pi(layout: DataRootLayout) -> Path | None:
+    root = layout.managed_cli_dir / "pi"
+    try:
+        release = (root / "current").read_text(encoding="ascii")
+        if not re.fullmatch(r"release-[0-9a-f]{32}", release):
+            return None
+        target = layout.managed_cli_dir.resolve() / "pi" / release / "pkg" / "pi.exe"
+        if target.resolve(strict=True) == target and target.is_file():
+            return target
+    except OSError, UnicodeError:
+        pass
+    return None
+
+
 def cli_search_path(
     search_path: str | None = None, *, include_login_shell: bool = True, data_root: Path | None = None
 ) -> str:
@@ -177,6 +191,8 @@ def cli_search_path(
         layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
         if layout.cli_bin_dir.is_dir():
             paths.insert(0, str(layout.cli_bin_dir))
+        if platform.system() == "Windows" and (pi := managed_windows_pi(layout)):
+            paths.insert(0, str(pi.parent))
     if include_login_shell and search_path is None:
         paths.append(get_login_shell_path() or "")
     return os.pathsep.join(dict.fromkeys(part for path in paths for part in path.split(os.pathsep) if part))
@@ -371,6 +387,8 @@ def resolve_cli_executable(
             return ResolvedCli(engine_kind, str(resolved), os.path.realpath(resolved), "explicit")
 
     layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
+    if engine_kind == "pi" and platform.system() == "Windows" and (pi := managed_windows_pi(layout)):
+        return ResolvedCli(engine_kind, str(pi), str(pi), "managed")
     if engine_kind == "pi" and (bundle := env_map.get("ARCREEL_PI_BUNDLED_PATH", "").strip()):
         managed = layout.cli_bin_dir / ("pi.exe" if platform.system() == "Windows" else "pi")
         if _is_runnable(managed, search_path):
@@ -413,6 +431,7 @@ __all__ = [
     "cli_search_path",
     "get_engine_cli_spec",
     "get_login_shell_path",
+    "managed_windows_pi",
     "resolve_cli_executable",
     "validate_explicit_cli_path",
     "validate_literal_argv",
