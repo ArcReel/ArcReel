@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from arcreel_catalog_core import ReasoningEffort
-from lib.agent.cli_lifecycle import resolve_cli_executable
+from lib.agent.cli_lifecycle import get_engine_cli_spec, resolve_cli_executable
 from lib.agent.permissions import (
     PermissionMode,
     classify_tool_approval_category,
@@ -135,7 +135,7 @@ def _require_claude_cli_path(
     if not path:
         raise EngineCLINotFoundError(
             "Claude Code CLI not found. Install Claude Code in the ArcReel runtime environment "
-            "(`curl -fsSL https://claude.ai/install.sh | bash`), then refresh status or specify its path in Settings."
+            f"(`{get_engine_cli_spec('claude_code').manual_install_hint}`), then refresh status or specify its path in Settings."
         )
     return path
 

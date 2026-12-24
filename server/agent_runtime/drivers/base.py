@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import os
+import platform
 import shutil
 import subprocess
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from arcreel_catalog_core import ReasoningEffort
+from lib.agent.cli_lifecycle import windows_npm_command
 from lib.infra.async_thread import run_noninterruptible_async, settle_transaction
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.driver import (
@@ -51,6 +53,12 @@ _leases: dict[asyncio.subprocess.Process, Path | None] = {}
 async def spawn_cli(
     *args: str, engine: str, spec: EngineSessionSpec | None = None, **kwargs: Any
 ) -> asyncio.subprocess.Process:
+    if platform.system() == "Windows" and args[0].lower().endswith((".cmd", ".bat")):
+        search_path = (kwargs.get("env") or os.environ).get("PATH")
+        command = await asyncio.to_thread(windows_npm_command, Path(args[0]), search_path)
+        if not command:
+            raise FileNotFoundError(f"Cannot resolve npm shim or node.exe for {args[0]!r}")
+        args = (*command, *args[1:])
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:

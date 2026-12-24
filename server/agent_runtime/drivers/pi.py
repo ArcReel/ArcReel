@@ -106,7 +106,7 @@ def resolve_pi_cli_path(
     data_root: Path | None = None,
     project_cwd: Path | None = None,
 ) -> str | None:
-    """Resolve Pi CLI binary: explicit path > ArcReel managed dir > login shell PATH."""
+    """Resolve Pi CLI binary: explicit path > ArcReel managed dir > Desktop bundle > login shell PATH."""
     return resolve_cli_executable(
         "pi",
         explicit_path=explicit_path,

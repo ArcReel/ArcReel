@@ -244,7 +244,7 @@ def verify(root: Path, max_files: int = MAX_RUNTIME_FILES) -> None:
     print(f"{target.name}: {count} files, {size} bytes, 0 editable paths", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         cwd = Path(tmp)
-        env = {**smoke_env(cwd), "ARCREEL_PI_CLI_PATH": str(pi)}
+        env = {**smoke_env(cwd), "ARCREEL_PI_BUNDLED_PATH": str(pi)}
         subprocess.run([python, *FLAGS, "-c", IMPORT_CHECK, root], cwd=cwd, env=env, check=True, timeout=120)
         print("Relocated imports, ffmpeg and S3: PASS")
         version = subprocess.check_output([pi, "--version"], cwd=cwd, env=env, timeout=30, encoding="utf-8").strip()
