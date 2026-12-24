@@ -81,9 +81,10 @@ _SOURCES = {
 
 def _antigravity_platform() -> str:
     arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}.get(platform.machine().lower())
-    if sys.platform not in {"darwin", "linux"} or not arch:
+    system = "windows" if sys.platform == "win32" else sys.platform
+    if system not in {"darwin", "linux", "windows"} or not arch:
         return "linux_amd64"
-    return f"{sys.platform}_{arch}"
+    return f"{system}_{arch}"
 
 
 async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:

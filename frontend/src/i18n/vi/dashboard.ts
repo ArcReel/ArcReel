@@ -4336,6 +4336,7 @@ export default {
   agent_cli_banner_go_update: "Xem bản cập nhật",
   agent_failure_update_harness: "Cập nhật {{name}} ({{version}})",
   agent_failure_update_harness_no_version: "Cập nhật {{name}}",
+  agent_cli_agy_auto_update: "Antigravity tự động cập nhật trong nền. Hãy kiểm tra lại phiên bản sau khi cập nhật.",
   agent_cli_manual_update: "Cập nhật thủ công",
   agent_cli_installed: "Sẵn sàng",
   agent_cli_not_installed: "Chưa cài đặt",

@@ -4398,6 +4398,7 @@ export default {
   agent_cli_banner_go_update: "К обновлениям",
   agent_failure_update_harness: "Обновить {{name}} ({{version}})",
   agent_failure_update_harness_no_version: "Обновить {{name}}",
+  agent_cli_agy_auto_update: "Antigravity обновляется автоматически в фоновом режиме. После обновления проверьте версию ещё раз.",
   agent_cli_manual_update: "Обновить вручную",
   agent_cli_installed: "Готов к работе",
   agent_cli_not_installed: "Не установлен",

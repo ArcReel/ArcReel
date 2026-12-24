@@ -79,6 +79,7 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
         env_path_var="ARCREEL_CODEX_CLI_PATH",
         setting_path_key="agent_cli_path_codex",
         install_command="npm install -g @openai/codex",
+        windows_install_command="irm https://chatgpt.com/codex/install.ps1 | iex",
     ),
     "acp": CliEngineSpec(
         engine_kind="acp",
@@ -87,6 +88,7 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
         env_path_var="ARCREEL_ACP_CLI_PATH",
         setting_path_key="agent_cli_path_acp",
         install_command="Install Antigravity CLI (`agy`) or configure an explicit local ACP executable path.",
+        windows_install_command="irm https://antigravity.google/cli/install.ps1 | iex",
     ),
     "pi": CliEngineSpec(
         engine_kind="pi",
@@ -148,12 +150,16 @@ def get_login_shell_path(*, force_refresh: bool = False) -> str | None:
         return _LOGIN_SHELL_PATH_CACHE
 
 
-def _standard_fallback_bin_dirs(home_dir: Path | None = None) -> list[Path]:
+def _standard_fallback_bin_dirs(home_dir: Path | None, env: Mapping[str, str]) -> list[Path]:
     home = (home_dir or Path.home()).expanduser()
     if platform.system() == "Windows":
+        local = Path(env.get("LOCALAPPDATA") or home / "AppData/Local")
+        roaming = Path(env.get("APPDATA") or home / "AppData/Roaming")
         return [
             home / ".local" / "bin",
-            home / "AppData" / "Roaming" / "npm",
+            local / "Programs/OpenAI/Codex/bin",
+            local / "agy/bin",
+            roaming / "npm",
             home / ".bun" / "bin",
         ]
     return [
@@ -235,11 +241,12 @@ def _find_in_search_path(
     home_dir: Path | None = None,
     include_login_shell: bool = True,
     data_root: Path | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> Path | None:
     is_windows = platform.system() == "Windows"
     combined_path = cli_search_path(search_path, include_login_shell=include_login_shell, data_root=data_root)
 
-    directories = _standard_fallback_bin_dirs(home_dir)
+    directories = _standard_fallback_bin_dirs(home_dir, env if env is not None else os.environ)
     if is_windows:
         directories = [Path(part.strip('"')) for part in combined_path.split(os.pathsep) if part] + directories
     for name in binary_names:
@@ -399,6 +406,7 @@ def resolve_cli_executable(
 
     from_path = _find_in_search_path(
         spec.binary_names,
+        env=env_map,
         search_path=search_path,
         home_dir=home_dir,
         include_login_shell=include_login_shell,

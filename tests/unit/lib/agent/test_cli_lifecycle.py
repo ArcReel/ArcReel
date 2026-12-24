@@ -60,7 +60,7 @@ def test_resolve_cli_executable_prefers_explicit_then_env_then_path(tmp_path: Pa
 
 
 def test_resolve_cli_executable_returns_none_when_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("lib.agent.cli_lifecycle._standard_fallback_bin_dirs", lambda _home: ())
+    monkeypatch.setattr("lib.agent.cli_lifecycle._standard_fallback_bin_dirs", lambda _home, _env: ())
     missing = resolve_cli_executable(
         "codex",
         search_path=str(tmp_path / "empty-bin"),

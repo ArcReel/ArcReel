@@ -335,6 +335,7 @@ it("distinguishes bundled and system updates and shows the install diagnostic", 
   } as const;
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [
     engine("pi", { ...update, resolved_source: "bundled" }),
+    engine("acp", { ...update, resolved_source: "path", can_install: false, manual_install_hint: "install.ps1" }),
     engine("codex", { ...update, resolved_source: "path" }),
     engine("claude_code", {
       can_install: true,
@@ -344,6 +345,8 @@ it("distinguishes bundled and system updates and shows the install diagnostic", 
   render(<AgentCliSection />);
   const pi = within(await screen.findByRole("article", { name: "pi" }));
   expect(pi.getByText("桌面版内置")).toBeVisible();
+  expect(screen.getByRole("article", { name: "acp" })).toHaveTextContent("后台自动更新");
+  expect(screen.queryByText("install.ps1")).not.toBeInTheDocument();
   expect(pi.getByRole("button", { name: "更新" })).toBeEnabled();
   expect(screen.getByRole("article", { name: "codex" })).toHaveTextContent("保留系统版本");
   expect(screen.getByRole("alert")).toHaveTextContent("curl: proxy blocked");

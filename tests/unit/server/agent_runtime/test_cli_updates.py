@@ -100,8 +100,11 @@ async def test_concurrent_checks_share_fetches_and_survive_one_cancelled_caller(
 
 @pytest.mark.parametrize(
     ("fallback", "system", "machine", "manifest"),
-    [(False, "linux", "aarch64", "linux_arm64"), (True, "win32", "AMD64", "windows_amd64"),
-     (False, "win32", "ARM64", "windows_arm64")],
+    [
+        (False, "linux", "aarch64", "linux_arm64"),
+        (True, "win32", "AMD64", "windows_amd64"),
+        (False, "win32", "ARM64", "windows_arm64"),
+    ],
 )
 async def test_upstream_releases(http_mock, monkeypatch, fallback, system, machine, manifest):
     monkeypatch.setattr(cli_updates.platform, "machine", lambda: machine)

@@ -159,7 +159,11 @@ class CliLifecycleManager:
             resolved_source=resolved.source,
             explicit_path=(explicit_path or "").strip() or None,
             version=version,
-            manual_install_hint=spec.manual_install_hint,
+            manual_install_hint=(
+                spec.install_command
+                if engine_kind == "codex" and (resolved.executable_path or "").lower().endswith((".cmd", ".bat"))
+                else spec.manual_install_hint
+            ),
             can_install=supports_install(engine_kind) and resolved.source != "explicit",
             job=self.jobs.get(engine_kind),
             in_use=in_use,

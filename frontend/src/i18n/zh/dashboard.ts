@@ -4334,6 +4334,7 @@ export default {
   agent_cli_banner_go_update: "前往更新",
   agent_failure_update_harness: "更新 {{name}} ({{version}})",
   agent_failure_update_harness_no_version: "更新 {{name}}",
+  agent_cli_agy_auto_update: "Antigravity 会在后台自动更新。更新后请重新检查版本。",
   agent_cli_manual_update: "手动更新",
   agent_cli_installed: "已就绪",
   agent_cli_not_installed: "未安装",

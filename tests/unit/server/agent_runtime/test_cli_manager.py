@@ -137,8 +137,11 @@ async def test_windows_npm_shim_version_and_literal_session_arguments(tmp_path, 
     manager = CliLifecycleManager(data_root=tmp_path)
     status = await manager.get_engine_status("codex")
     assert status.resolved_path == str(shim)
+    assert status.manual_install_hint == "npm install -g @openai/codex"
     assert status.version == "codex-cli 1.0"
     literal = 'a" & echo %PATH% | literal'
     await spawn_cli(status.resolved_path, "app-server", literal, engine="codex")
     assert calls == [(str(node), str(script), "--version"), (str(node), str(script), "app-server", literal)]
-    assert "install.ps1" in (await manager.get_engine_status("claude_code")).manual_install_hint
+    shim.unlink()
+    for kind in ("claude_code", "codex", "acp"):
+        assert "install.ps1" in (await manager.get_engine_status(kind)).manual_install_hint

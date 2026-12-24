@@ -4334,6 +4334,7 @@ export default {
   agent_cli_banner_go_update: "View updates",
   agent_failure_update_harness: "Update {{name}} ({{version}})",
   agent_failure_update_harness_no_version: "Update {{name}}",
+  agent_cli_agy_auto_update: "Antigravity updates automatically in the background. Check the version again after the update.",
   agent_cli_manual_update: "Update manually",
   agent_cli_installed: "Ready",
   agent_cli_not_installed: "Not installed",
