@@ -270,7 +270,9 @@ async function smoke(executablePath) {
     mac ? "../Resources/runtime" : "resources/runtime",
   );
   console.log("Testing", executablePath);
-  const before = values.installer ? null : snapshot(runtime);
+  const unpacked = join(distDir, "win-unpacked/resources/runtime");
+  const compareBuild = values.installer && existsSync(unpacked);
+  const before = compareBuild ? null : snapshot(runtime);
   const env = {
     ...process.env,
     ARCREEL_DESKTOP_USER_DATA_DIR: profile,
@@ -361,8 +363,7 @@ async function smoke(executablePath) {
   }
   const after = snapshot(runtime);
   assert(after.size > 0 && after.size <= 16000, "Runtime exceeds file budget");
-  const expected =
-    before ?? snapshot(join(distDir, "win-unpacked/resources/runtime"));
+  const expected = before ?? snapshot(unpacked);
   assert.equal(after.size, expected.size, "Runtime file count changed");
   for (const [name, digest] of expected) {
     if (before) {
