@@ -15,6 +15,7 @@ from lib.telemetry.client import telemetry
 from lib.telemetry.normalize import normalize_model_id
 
 resuming_task = ContextVar[str | None]("resuming_task", default=None)
+failed_task_code = ContextVar[tuple[str, str] | None]("failed_task_code", default=None)
 
 
 async def record_batch(session: AsyncSession, batch_id: str) -> None:
@@ -75,6 +76,10 @@ def record_task(task: Mapping[str, Any]) -> None:
         endpoint, slug, modified = telemetry.endpoints.get((provider, model), (default_kind, None, None))
         failure = parse_failure(task.get("error_message"))
         code = failure[0] if failure else None
+        if code is None and task.get("status") == "failed":
+            hint = failed_task_code.get()
+            if hint is not None and hint[0] == task.get("task_id"):
+                code = hint[1]
         started_raw = task.get("started_at")
         finished_raw = task.get("finished_at")
         queued_raw = task.get("queued_at")

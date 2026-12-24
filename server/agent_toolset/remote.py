@@ -7,6 +7,7 @@ schema 头部追加必填 ``project``，每次调用显式定位项目；任何�
 """
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from copy import deepcopy
 from dataclasses import replace
@@ -22,6 +23,7 @@ from pydantic import Field
 from lib.db.base import DEFAULT_USER_ID
 from lib.project.project_manager import ProjectManager
 from lib.project.project_path_text import project_path_spellings, relativize_project_paths
+from lib.telemetry.client import telemetry
 from server.agent_toolset.declaration import (
     AgentToolDeclaration,
     ToolDeclaration,
@@ -135,18 +137,41 @@ def remote_tool(
     caller: Callable[[], CallerContext] = authenticated_caller,
 ) -> _DeclaredRemoteTool:
     async def invoke(arguments: dict[str, Any]) -> CallToolResult:
-        if isinstance(declaration, UnscopedToolDeclaration):
-            return remote_result(
-                declaration, await invoke_unscoped_declaration(declaration, arguments, caller(), services)
-            )
-        request_arguments = dict(arguments)
-        project = request_arguments.pop("project", None)
+        started = time.monotonic()
         try:
-            scope, spellings = await asyncio.to_thread(_locate_project, project, projects)
-        except (FileNotFoundError, ValueError) as exc:
-            return remote_result(declaration, ToolOutcome(problem=ToolProblem("invalid_project", str(exc))))
-        outcome = await invoke_declaration(declaration, request_arguments, scope, caller(), services)
-        return remote_result(declaration, _project_relative_outcome(outcome, spellings))
+            if isinstance(declaration, UnscopedToolDeclaration):
+                outcome = await invoke_unscoped_declaration(declaration, arguments, caller(), services)
+            else:
+                request_arguments = dict(arguments)
+                project = request_arguments.pop("project", None)
+                try:
+                    scope, spellings = await asyncio.to_thread(_locate_project, project, projects)
+                except (FileNotFoundError, ValueError) as exc:
+                    outcome = ToolOutcome(problem=ToolProblem("invalid_project", str(exc)))
+                else:
+                    outcome = _project_relative_outcome(
+                        await invoke_declaration(declaration, request_arguments, scope, caller(), services),
+                        spellings,
+                    )
+        except Exception:
+            telemetry.record_mcp_tool(
+                declaration.name,
+                ok=False,
+                error_code="unexpected_error",
+                duration_ms=round((time.monotonic() - started) * 1000),
+            )
+            raise
+        result = remote_result(declaration, outcome)
+        error_code = (
+            outcome.problem.code if outcome.problem is not None else ("tool_error" if result.is_error else None)
+        )
+        telemetry.record_mcp_tool(
+            declaration.name,
+            ok=not result.is_error,
+            error_code=error_code,
+            duration_ms=round((time.monotonic() - started) * 1000),
+        )
+        return result
 
     async def unused() -> CallToolResult:
         raise RuntimeError("declared remote tools override run")

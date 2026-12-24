@@ -98,6 +98,7 @@ def _record_turn(managed: ManagedSession, status: SessionStatus, result: dict[st
             "steered": managed.steered,
             "approvals_denied": managed.permissions.approvals_denied,
             "tool_calls": len(managed.tool_names),
+            "used_tools": sorted(set(managed.tool_names.values())),
             "failed_tools": managed.failed_tools,
         },
     )
