@@ -1,24 +1,15 @@
 import hashlib
 import hmac
 import ipaddress
-import json
 import re
 import socket
 from collections.abc import Iterator
 from contextlib import suppress
-from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx2
 
-from lib.backends.http_status_errors import (
-    ArtifactDownloadError,
-    InvalidProviderResponseError,
-    ProviderResponseError,
-    ProviderTaskFailedError,
-    provider_http_status_code,
-)
-from lib.billing.call_failure import CONTENT_POLICY_PROVIDER_CODES
+from lib.backends.http_status_errors import provider_http_status_code
 from lib.catalog import query
 from lib.config.registry import PROVIDER_REGISTRY
 
@@ -287,6 +278,15 @@ def normalize_model_id(raw_model_id: str | None, *, entry_binding: str | None = 
     return basename, False
 
 
+def normalize_error_type(value: str | None) -> str | None:
+    """只收节点和异常的技术类型名，保留模块限定名与大小写。"""
+    if not value or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.:-]{0,95}", value):
+        return None
+    if _SECRET.search(value) or _IDENTIFIER.search(value) or value.lower().startswith(("sk-", "ghp_", "arcreel-sess-")):
+        return None
+    return value
+
+
 def anon_ref(instance_id: str, value: str) -> str:
     return hmac.new(instance_id.encode(), value.encode(), hashlib.sha256).hexdigest()[:12]
 
@@ -331,7 +331,7 @@ def normalize_mcp_client_name(
     return "unknown"
 
 
-def _exception_chain(exc: BaseException | None) -> Iterator[BaseException]:
+def exception_chain(exc: BaseException | None) -> Iterator[BaseException]:
     seen: set[int] = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
@@ -339,7 +339,7 @@ def _exception_chain(exc: BaseException | None) -> Iterator[BaseException]:
         exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
 
 
-def _exception_http_status(exc: BaseException) -> int | None:
+def exception_http_status(exc: BaseException) -> int | None:
     with suppress(Exception):
         status = provider_http_status_code(exc)
         if isinstance(status, int) and 100 <= status <= 599:
@@ -348,8 +348,8 @@ def _exception_http_status(exc: BaseException) -> int | None:
 
 
 def classify_transport_error(exc: BaseException | None) -> str | None:
-    for current in _exception_chain(exc):
-        status = _exception_http_status(current)
+    for current in exception_chain(exc):
+        status = exception_http_status(current)
         if status is not None:
             if status in (408, 504):
                 return "timeout"
@@ -367,44 +367,3 @@ def classify_transport_error(exc: BaseException | None) -> str | None:
         ):
             return "network_error"
     return None
-
-
-@dataclass(frozen=True, slots=True)
-class TaskFailure:
-    code: str = "internal_error"
-    http_status: int | None = None
-    stage: str | None = None
-
-
-def _provider_failure_code(exc: BaseException) -> str | None:
-    # 只复用记账层的策略码白名单。记账结果本身还包含原文、参数和任意领域码。
-    code = exc.provider_code if isinstance(exc, ProviderResponseError) else getattr(exc, "code", None)
-    if not isinstance(code, str):
-        return None
-    code = code.lower()
-    if code in CONTENT_POLICY_PROVIDER_CODES or code == "content_policy":
-        return "content_policy"
-    if code in {"insufficient_quota", "quota_exceeded", "insufficient_balance"}:
-        return "quota_exceeded"
-    if code in {"invalid_parameter", "invalid_argument", "invalid_request_error", "invalid_param"}:
-        return "invalid_parameter"
-    if code in {"rate_limit_exceeded", "rate_limited"}:
-        return "rate_limited"
-    return None
-
-
-def classify_task_failure(exc: BaseException) -> TaskFailure:
-    """仅返回可上报的低基数提示。最终任务码及是否已提交以落库终态为准。"""
-    chain = list(_exception_chain(exc))
-    status = next((s for e in chain if (s := _exception_http_status(e)) is not None), None)
-    transport = classify_transport_error(exc)
-    provider = next((code for e in chain if (code := _provider_failure_code(e))), None)
-    if any(isinstance(e, ArtifactDownloadError) for e in chain):
-        return TaskFailure("artifact_download_failed", status, "download")
-    if any(isinstance(e, ProviderTaskFailedError) for e in chain):
-        return TaskFailure(provider or "provider_task_failed", status, "poll")
-    if code := transport or provider:
-        return TaskFailure(code, status)
-    if any(isinstance(e, InvalidProviderResponseError | json.JSONDecodeError | httpx2.DecodingError) for e in chain):
-        return TaskFailure("invalid_response", status, "parse")
-    return TaskFailure(http_status=status)

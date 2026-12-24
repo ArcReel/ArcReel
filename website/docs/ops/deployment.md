@@ -296,8 +296,8 @@ ArcReel 启动时会自动运行 Alembic 升级数据库结构；你也可以先
 | `ARCREEL_DATA_DIR` | `projects` | 数据根；项目、默认 SQLite 数据库、日志和 Vertex 凭据都在其下 |
 | `CORS_ORIGINS` | 通配 | 设为白名单时，浏览器型 MCP 客户端的 Origin 也须列入 |
 | `ARCREEL_OFFICIAL_SERVICE_URL` | 内置官方服务地址 | 市场安装量、评分与分享提交所用的官方服务；设为空即整体关闭，市场回到只读取市场源的形态 |
-| `DO_NOT_TRACK` | 未设置 | 设为 `1` 可关闭匿名使用统计和诊断数据上报，优先于 `ARCREEL_TELEMETRY_ENABLED` |
-| `ARCREEL_TELEMETRY_ENABLED` | `true` | 是否向官方服务发送匿名使用统计和诊断数据 |
+| `DO_NOT_TRACK` | 未设置 | 设为 `1` 可关闭使用统计和诊断数据上报，优先于 `ARCREEL_TELEMETRY_ENABLED` |
+| `ARCREEL_TELEMETRY_ENABLED` | `true` | 是否向官方服务发送使用统计和诊断数据。生成失败时可包含端点和模型标识、失败阶段、错误码、HTTP 状态码及 ComfyUI 节点类型和异常类型，不发送异常原文或堆栈 |
 
 注意：
 

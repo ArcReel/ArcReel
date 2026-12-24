@@ -2,7 +2,6 @@ import httpx2
 import pytest
 
 from lib.telemetry.normalize import (
-    classify_task_failure,
     classify_transport_error,
     normalize_mcp_client_name,
     normalize_model_id,
@@ -162,48 +161,3 @@ def test_classify_transport_error_uses_structured_status_and_exception_types():
 )
 def test_normalize_mcp_client_name(client_name, vendor_client, user_agent, expected):
     assert normalize_mcp_client_name(client_name, vendor_client=vendor_client, user_agent=user_agent) == expected
-
-
-@pytest.mark.parametrize(
-    ("provider_code", "expected"),
-    [
-        ("content_filter", "content_policy"),
-        ("quota_exceeded", "quota_exceeded"),
-        ("Invalid_Parameter", "invalid_parameter"),
-        ("rate_limit_exceeded", "rate_limited"),
-        ("private_provider_code", "internal_error"),
-        (12345678, "internal_error"),
-        (True, "internal_error"),
-    ],
-)
-def test_task_failure_only_exports_known_provider_codes(provider_code, expected):
-    class PrivateException(Exception):
-        code = provider_code
-
-    exc = PrivateException("private_credential")
-    exc.params = {"prompt": "private_prompt"}
-    exc.__cause__ = exc
-    failure = classify_task_failure(exc)
-    assert failure.code == expected
-    assert failure.http_status is None
-    assert "private" not in repr(failure).lower()
-
-
-def test_task_failure_retains_download_stage_and_nested_http_status():
-    from lib.backends.http_status_errors import ArtifactDownloadError
-
-    cause = RuntimeError("private_prompt")
-    cause.status_code = 503
-    exc = ArtifactDownloadError(detail="private_signed_url")
-    exc.__cause__ = cause
-    failure = classify_task_failure(exc)
-    assert (failure.code, failure.stage, failure.http_status) == ("artifact_download_failed", "download", 503)
-    assert "private" not in repr(failure)
-
-
-def test_task_failure_malformed_json():
-    import json
-
-    failure = classify_task_failure(json.JSONDecodeError("private_response", "private_prompt", 1))
-    assert (failure.code, failure.stage, failure.http_status) == ("invalid_response", "parse", None)
-    assert "private" not in repr(failure)

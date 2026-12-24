@@ -97,10 +97,10 @@ async def test_agnes_failure_reaches_committed_event(bound_db_factory, tmp_path,
     ("message", "code", "stage"),
     [
         ('[provider_rejected] {"status":987654321,"provider_reason":"private_prompt"}', "provider_rejected", "submit"),
-        ("[private_token]", "internal_error", "unknown"),
-        (None, "internal_error", "unknown"),
+        ("[private_token]", "unknown", "unknown"),
+        (None, "unknown", "unknown"),
         ('[video_duration_invalid] {"duration":"private_prompt"}', "video_duration_invalid", "preflight"),
-        ("[comfyui_execution_error]", "comfyui_execution_error", "poll"),
+        ("[comfyui_execution_error]", "comfyui_execution_error", "execution"),
         ("[declarative_response_extract_failed]", "declarative_response_extract_failed", "parse"),
     ],
 )

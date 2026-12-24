@@ -839,9 +839,9 @@ async def test_transport_error_fallback_populates_telemetry_without_mutating_db(
     from lib.backends.providers import CallPurpose
     from lib.billing.ledger import Ledger
     from lib.db.models.api_call import ApiCall
+    from lib.generation.failure_facts import observe_failure
     from lib.generation.usage_events import failed_task_hint, record_task
     from lib.telemetry.client import telemetry
-    from lib.telemetry.normalize import classify_task_failure
 
     req = httpx2.Request("POST", "https://relay.example.com/v1")
     http_502 = httpx2.HTTPStatusError("bad gateway", request=req, response=httpx2.Response(502, request=req))
@@ -870,7 +870,7 @@ async def test_transport_error_fallback_populates_telemetry_without_mutating_db(
         assert len(usage_rollups) == 1
         assert usage_rollups[0]["error_code"] == "http_5xx"
 
-        with failed_task_hint.set(("t-1", classify_task_failure(http_502))):
+        with failed_task_hint.set(("t-1", observe_failure(http_502))):
             record_task(
                 {
                     "task_id": "t-1",
