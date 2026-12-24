@@ -89,10 +89,11 @@ def _antigravity_platform() -> str:
 
 async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
     client = get_http_client()
+    prefix = proxy_prefix.strip().rstrip("/")
     for source in _SOURCES.get(engine_kind, ()):
         url = source.url.format(platform=_antigravity_platform()) if engine_kind == "acp" else source.url
-        if proxy_prefix and url.startswith("https://api.github.com/"):
-            url = f"{proxy_prefix}/{url}"
+        if prefix and url.startswith("https://api.github.com/"):
+            url = f"{prefix}/{url}"
         try:
             async with asyncio.timeout(_TIMEOUT):
                 response = await client.get(
@@ -157,11 +158,10 @@ class CliUpdateChecker:
         return info
 
     async def _check(self, kind: str, force: bool, proxy_prefix: str) -> CliUpdateInfo:
-        prefix = proxy_prefix.strip().rstrip("/")
         state = self._states.get(kind)
-        if state is None or state.proxy_prefix != prefix:
+        if state is None or state.proxy_prefix.strip().rstrip("/") != proxy_prefix.strip().rstrip("/"):
             # Older requests can finish for their callers, writing only to their detached state.
-            state = self._states[kind] = _UpdateState(prefix)
+            state = self._states[kind] = _UpdateState(proxy_prefix)
         if not force and (cached := self.get_cached(kind)):
             return cached
         if state.pending is None:
