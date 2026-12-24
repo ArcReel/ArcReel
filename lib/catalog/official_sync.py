@@ -206,7 +206,11 @@ async def sync_once(
         content = await _fetch(http_client(), CATALOG_URL, _CATALOG_MAX_BYTES, proxy_prefix)
         data, stored = await asyncio.to_thread(_with_retained, manifest, content, current, required_providers)
     except (MarketTransportError, MarketPayloadTooLargeError, ValueError) as exc:
-        logger.info("官方同步检查失败，等下一轮：%s", exc)
+        logger.info(
+            "官方模型目录同步检查失败（%s）。本地内置模型仍可正常使用，系统将在下一轮重试。"
+            "如无法访问 raw.githubusercontent.com，可在全局设置的「技能市场」中配置代理前缀。",
+            exc,
+        )
         await _record(session_factory, error=str(exc)[:_ERROR_MAX_CHARS] or type(exc).__name__)
         return
     await _record(session_factory, error=None, applied=(data.dataset_version, stored))

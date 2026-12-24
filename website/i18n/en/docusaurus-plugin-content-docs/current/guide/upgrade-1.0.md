@@ -58,7 +58,7 @@ If you have offline `.zip` archives exported before `v0.40.0`, do not hand-edit 
 1. Back up the entire data root (the directory specified by `ARCREEL_DATA_DIR`) and your database (`arcreel.db` for SQLite or a PostgreSQL dump). See [Backup and Restore](../ops/deployment.md#backup-and-restore).
 2. Confirm that your deployment has already run `v0.40.0`, the database is at `v0.40.0` (`e9a1c3f4d812`) or a newer known revision, and all existing projects are on project schema `v22` with no pending migration failures.
 3. If your legacy deployment pointed `CLAUDE_CONFIG_DIR` to a custom directory, keep that environment variable and continue mounting or preserving that directory before running the migration so the backfill can locate local JSONL transcripts.
-4. For Docker deployments, update your Compose file to mount the per-Harness state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`) and remove the legacy `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN` settings.
+4. For Docker deployments, update your Compose file to mount the per-Harness state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`) and remove the legacy `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN` settings. The 1.0 image no longer ships `bwrap`, so skip any legacy `bwrap` checks.
 
 ### 1.4 Project Content and Upgrade Report {#project-upgrade}
 

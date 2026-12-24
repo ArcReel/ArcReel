@@ -388,6 +388,8 @@ Compose 默认配置 60 秒容器停机总宽限期（`stop_grace_period: 60s`�
 
 以下步骤适用于已运行 `v0.40.0` 或更高版本的实例。更早的实例必须先升级到 `v0.40.0`，其中数据根仍为旧布局的，按[数据根布局迁移](#data-root-layout-migration)操作。
 
+从 `v0.40.0` 升级到 `1.0.0` 时，先对照新版 `deploy/docker-compose.yml` 更新本地 `docker-compose.yml`，补充 Harness 状态卷挂载，移除 `seccomp:unconfined`、`apparmor:unconfined` 和 `NET_ADMIN`。1.0 镜像已移除 `bwrap` 沙箱，无需再运行旧版检查命令 `docker compose run --rm arcreel bwrap --ro-bind / / true`。
+
 在 `deploy/` 中（如果此前按 5.4 节把镜像固定为 `0.40.0`，先在 Compose 文件里把 `image` 改回目标 1.0 标签如 `arcreel/arcreel:1.0.0` 或 `arcreel/arcreel:latest`）：
 
 ```bash
@@ -403,6 +405,8 @@ curl -f http://localhost:1241/health
 ### 5.3 生产部署升级 {#upgrade-postgresql-deployment}
 
 同样要求实例已运行 `v0.40.0` 或更高版本。更早的实例先升级到 `v0.40.0`，见[数据根布局迁移](#data-root-layout-migration)。
+
+从 `v0.40.0` 升级到 `1.0.0` 时，先对照新版 `deploy/production/docker-compose.yml` 更新本地 `docker-compose.yml`，补充 Harness 状态卷挂载，移除 `seccomp:unconfined`、`apparmor:unconfined` 和 `NET_ADMIN`。1.0 镜像已移除 `bwrap` 沙箱，无需再运行旧版检查命令 `docker compose run --rm arcreel bwrap --ro-bind / / true`。
 
 在 `deploy/production/` 中（如果此前按 5.4 节把镜像固定为 `0.40.0`，先在 Compose 文件里把 `image` 改回目标 1.0 标签如 `arcreel/arcreel:1.0.0` 或 `arcreel/arcreel:latest`）：
 
