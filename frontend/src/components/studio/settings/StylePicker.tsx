@@ -80,7 +80,7 @@ function TemplateCard({ thumbnail, label, tagline, isSelected, isDefault, defaul
           onError={() => setBroken(true)}
         />
       )}
-      <div className="absolute inset-x-0 bottom-0 bg-linear-to-b from-transparent to-background/90 px-2 pt-6 pb-1.5 text-left">
+      <div className="absolute inset-x-0 bottom-0 bg-linear-to-b from-transparent via-background/85 via-45% to-background px-2 pt-6 pb-1.5 text-left">
         <TruncatedText text={label} focusable={false} className="text-xs font-medium text-foreground" />
         {tagline && <TruncatedText text={tagline} focusable={false} className="text-xs text-subtle-foreground" />}
       </div>

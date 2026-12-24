@@ -42,7 +42,11 @@ function CurrentStyle({ value: style }: { value: ProjectStyle }) {
       </div>
       <div className="flex min-w-0 flex-col gap-0.5">
         <TruncatedText text={name} className="text-sm font-medium text-foreground" />
-        {summary && <p className="line-clamp-2 max-w-[40em] wrap-anywhere text-sm text-muted-foreground">{summary}</p>}
+        {summary && (
+          <p className="line-clamp-2 max-w-[40em] text-sm text-balance wrap-anywhere whitespace-pre-line text-muted-foreground">
+            {summary}
+          </p>
+        )}
       </div>
     </div>
   );
