@@ -64,7 +64,7 @@ export function buildSidecarEnv(
 ) {
   const env: NodeJS.ProcessEnv = {};
   const windows = platform === "win32";
-  for (const key of windows ? windowsKeys : macKeys) {
+  for (const key of [...(windows ? windowsKeys : macKeys), "ARCREEL_PI_CLI_PATH"]) {
     const actual = windows
       ? Object.keys(source).find((k) => k.toUpperCase() === key)
       : key;
@@ -91,6 +91,6 @@ export function buildSidecarEnv(
     ARCREEL_DATA_DIR: dataDir,
     ARCREEL_SKIP_LEGACY_LOG_MIGRATION: "1",
     NO_PROXY: "127.0.0.1,localhost,::1",
-    ...(piExe ? { ARCREEL_PI_CLI_PATH: piExe } : {}),
+    ...(piExe ? { ARCREEL_PI_BUNDLED_PATH: piExe } : {}),
   };
 }

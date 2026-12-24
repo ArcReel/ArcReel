@@ -86,12 +86,18 @@ def _antigravity_platform() -> str:
     return f"{sys.platform}_{arch}"
 
 
-async def _fetch_latest(engine_kind: str) -> str | None:
+async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
     client = get_http_client()
+    prefix = proxy_prefix.strip().rstrip("/")
     for source in _SOURCES.get(engine_kind, ()):
         url = source.url.format(platform=_antigravity_platform()) if engine_kind == "acp" else source.url
+        if prefix and url.startswith("https://api.github.com/"):
+            url = f"{prefix}/{url}"
         try:
-            response = await client.get(url, headers={"User-Agent": "ArcReel"}, timeout=_TIMEOUT, follow_redirects=True)
+            async with asyncio.timeout(_TIMEOUT):
+                response = await client.get(
+                    url, headers={"User-Agent": "ArcReel"}, timeout=_TIMEOUT, follow_redirects=True
+                )
             if not response.is_success:
                 continue
             raw = response.text
@@ -102,7 +108,7 @@ async def _fetch_latest(engine_kind: str) -> str | None:
             version = raw.strip().removeprefix("rust-v").removeprefix("v")
             if _VERSION.fullmatch(version) and parse_cli_version(version) is not None:
                 return version
-        except httpx2.HTTPError, ValueError:
+        except httpx2.HTTPError, ValueError, TimeoutError:
             logger.debug("CLI update source failed for %s", engine_kind, exc_info=True)
     return None
 
@@ -113,7 +119,7 @@ class CliUpdateChecker:
     def __init__(
         self,
         *,
-        fetcher: Callable[[str], Awaitable[str | None]] = _fetch_latest,
+        fetcher: Callable[[str, str], Awaitable[str | None]] = _fetch_latest,
         ttl_seconds: float = 6 * 3600,
         clock: Callable[[], float] = time.time,
     ) -> None:
@@ -127,11 +133,10 @@ class CliUpdateChecker:
         entry = self._cache.get(engine_kind)
         return entry[1] if entry and self._clock() < entry[0] else None
 
-    async def _refresh(self, kind: str) -> CliUpdateInfo:
+    async def _refresh(self, kind: str, proxy_prefix: str) -> CliUpdateInfo:
         try:
-            # Bound primary and fallback requests together.
-            async with asyncio.timeout(_TIMEOUT):
-                latest = await self._fetcher(kind)
+            async with asyncio.timeout(2 * _TIMEOUT):
+                latest = await self._fetcher(kind, proxy_prefix)
         except Exception:
             logger.debug("Cannot check for %s updates", kind, exc_info=True)
             latest = None
@@ -143,14 +148,16 @@ class CliUpdateChecker:
         self._cache[kind] = (now + ttl, info)
         return info
 
-    async def _check(self, kind: str, force: bool) -> CliUpdateInfo:
+    async def _check(self, kind: str, force: bool, proxy_prefix: str) -> CliUpdateInfo:
         if not force and (cached := self.get_cached(kind)):
             return cached
         if kind not in self._pending:
-            self._pending[kind] = asyncio.create_task(self._refresh(kind))
+            self._pending[kind] = asyncio.create_task(self._refresh(kind, proxy_prefix))
         return await asyncio.shield(self._pending[kind])
 
-    async def check_engines(self, engine_kinds: Sequence[str], *, force: bool = False) -> dict[str, CliUpdateInfo]:
+    async def check_engines(
+        self, engine_kinds: Sequence[str], *, force: bool = False, proxy_prefix: str = ""
+    ) -> dict[str, CliUpdateInfo]:
         kinds = dict.fromkeys(engine_kinds)
-        results = await asyncio.gather(*(self._check(kind, force) for kind in kinds))
+        results = await asyncio.gather(*(self._check(kind, force, proxy_prefix) for kind in kinds))
         return dict(zip(kinds, results, strict=True))

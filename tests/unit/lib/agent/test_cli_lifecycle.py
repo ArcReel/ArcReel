@@ -95,3 +95,19 @@ def test_validate_explicit_cli_path_and_literal_argv(tmp_path: Path) -> None:
         validate_literal_argv([])
     with pytest.raises(CliPathInvalidError):
         validate_literal_argv([str(tool), "bad\x00arg"])
+
+
+def test_windows_npm_fallback_skips_unusable_shims_and_prefers_native(tmp_path, monkeypatch):
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    npm = tmp_path / "AppData/Roaming/npm"
+    shim = _make_exec(
+        npm / "pi.cmd", r'"%_prog%" "%dp0%\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js" %*'
+    )
+    _make_exec(npm / "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
+    _make_exec(tmp_path / "bin/pi.bat", "@echo arbitrary batch script")
+    options = {"search_path": str(tmp_path / "bin"), "home_dir": tmp_path, "env": {}}
+    assert resolve_cli_executable("pi", **options).source == "none"
+    _make_exec(tmp_path / "bin/node.exe")
+    assert resolve_cli_executable("pi", **options).executable_path == str(shim)
+    native = _make_exec(npm / "pi.exe")
+    assert resolve_cli_executable("pi", **options).executable_path == str(native)

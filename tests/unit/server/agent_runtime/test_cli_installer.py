@@ -25,6 +25,8 @@ async def test_install_update_and_failed_verification_keep_last_good_release(tmp
     original = cli_installer._run
     version = "1.0"
     monkeypatch.setenv("ANTHROPIC_API_KEY", "never-inherit")
+    monkeypatch.delenv("USER", raising=False)
+    monkeypatch.delenv("TMPDIR", raising=False)
 
     async def download(home, *argv, **kwargs):
         if argv[0] != "curl":
@@ -34,6 +36,8 @@ async def test_install_update_and_failed_verification_keep_last_good_release(tmp
             (home / "install.sh").write_text,
             f"""set -eu
 test -z "${{ANTHROPIC_API_KEY:-}}"
+test -n "$USER"
+test -d "$TMPDIR"
 mkdir -p "$HOME/.local/bin"
 printf '#!/bin/sh\\necho {version}\\n' > "$HOME/tool"
 chmod +x "$HOME/tool"
@@ -129,7 +133,7 @@ async def test_pi_install_update_and_rejected_archives_keep_last_good_release(tm
 
 
 async def test_timeout_and_download_error(tmp_path, monkeypatch):
-    async def slow(*args):
+    async def slow(*args, **kwargs):
         await asyncio.Event().wait()
 
     monkeypatch.setattr(cli_installer, "_run", slow)
@@ -138,7 +142,7 @@ async def test_timeout_and_download_error(tmp_path, monkeypatch):
     await cli_installer.install_cli(DataRootLayout(tmp_path), "acp", job)
     assert (job.phase, job.error) == ("failed", "timeout")
 
-    async def failed(*args):
+    async def failed(*args, **kwargs):
         return False
 
     monkeypatch.setattr(cli_installer, "_run", failed)
@@ -150,7 +154,7 @@ async def test_timeout_and_download_error(tmp_path, monkeypatch):
 async def test_engine_mutex_cross_worker_cancellation_and_shutdown(tmp_path, monkeypatch):
     entered = asyncio.Event()
 
-    async def slow(*args):
+    async def slow(*args, **kwargs):
         entered.set()
         await asyncio.Event().wait()
 
@@ -202,7 +206,9 @@ async def test_cancelling_running_installer_reaps_its_process_group(tmp_path, mo
         return proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    task = asyncio.create_task(cli_installer._run(tmp_path, "/bin/sh", "-c", "sleep 60 & wait"))
+    task = asyncio.create_task(
+        cli_installer._run(tmp_path, "/bin/sh", "-c", "sleep 60 & wait", job=cli_installer.CliJob("install"))
+    )
     await asyncio.wait_for(started.wait(), 5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -218,3 +224,39 @@ async def test_loopback_rejection_keeps_status_without_callback_secrets(http_moc
         await forward_callback("https://auth.example/login?redirect_uri=http://localhost:1234/login&state=x", callback)
     assert caught.value.status_code == status
     assert "secret" not in caught.value.reason
+
+
+async def test_failed_install_exposes_only_bounded_redacted_diagnostics(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("USER", "installer")
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", "/host/data")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "never-inherit")
+
+    async def download(home, *args, **kwargs):
+        await asyncio.to_thread(
+            (home / "install.sh").write_text,
+            r"""
+set -eu
+test "$USER" = installer
+test -d "$TMPDIR"
+test "$XDG_DATA_HOME" = "$HOME/.local/share"
+test "$XDG_CONFIG_HOME" = "$HOME/.config"
+test -z "${ANTHROPIC_API_KEY:-}"
+printf '%100000s\n' x
+echo "Authorization: Bearer dont-leak"
+echo "https://alice:secret@proxy.example/path?access=private"
+printf '\033[31mproxy blocked\033[0m\n' >&2
+exit 7
+""",
+        )
+        return True
+
+    monkeypatch.setattr(cli_installer, "_download", download)
+    job = cli_installer.CliJob("install")
+    await cli_installer.install_cli(DataRootLayout(tmp_path), "claude_code", job)
+    assert job.error == "install"
+    assert job.detail
+    assert len(job.detail) <= 512
+    for output in (job.detail, caplog.text):
+        assert "proxy blocked" in output
+        assert all(value not in output for value in ("dont-leak", "secret", "private", "\x1b"))

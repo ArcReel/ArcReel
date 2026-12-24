@@ -1,8 +1,9 @@
-"""Agent CLI resolution: explicit path or host PATH + login shell lookup."""
+"""Agent CLI resolution: explicit override, managed installation, Desktop bundle, or host PATH."""
 
 import logging
 import os
 import platform
+import re
 import shutil
 import subprocess
 import threading
@@ -15,7 +16,7 @@ from lib.infra.data_root_layout import DataRootLayout
 
 logger = logging.getLogger(__name__)
 
-CliResolutionSource = Literal["explicit", "managed", "path", "none"]
+CliResolutionSource = Literal["explicit", "managed", "bundled", "path", "none"]
 
 MANAGED_ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "acp", "pi")
 
@@ -51,7 +52,14 @@ class CliEngineSpec:
     env_path_var: str
     setting_path_key: str
     version_args: tuple[str, ...] = ("--version",)
-    manual_install_hint: str = ""
+    install_command: str = ""
+    windows_install_command: str | None = None
+
+    @property
+    def manual_install_hint(self) -> str:
+        if platform.system() == "Windows" and self.windows_install_command:
+            return self.windows_install_command
+        return self.install_command
 
 
 CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
@@ -61,7 +69,8 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
         binary_names=("claude",),
         env_path_var="ARCREEL_CLAUDE_CLI_PATH",
         setting_path_key="agent_cli_path_claude_code",
-        manual_install_hint="curl -fsSL https://claude.ai/install.sh | bash",
+        install_command="curl -fsSL https://claude.ai/install.sh | bash",
+        windows_install_command="irm https://claude.ai/install.ps1 | iex",
     ),
     "codex": CliEngineSpec(
         engine_kind="codex",
@@ -69,7 +78,7 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
         binary_names=("codex",),
         env_path_var="ARCREEL_CODEX_CLI_PATH",
         setting_path_key="agent_cli_path_codex",
-        manual_install_hint="npm install -g @openai/codex",
+        install_command="npm install -g @openai/codex",
     ),
     "acp": CliEngineSpec(
         engine_kind="acp",
@@ -77,7 +86,7 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
         binary_names=("agy", "antigravity"),
         env_path_var="ARCREEL_ACP_CLI_PATH",
         setting_path_key="agent_cli_path_acp",
-        manual_install_hint="Install Antigravity CLI (`agy`) or configure an explicit local ACP executable path.",
+        install_command="Install Antigravity CLI (`agy`) or configure an explicit local ACP executable path.",
     ),
     "pi": CliEngineSpec(
         engine_kind="pi",
@@ -85,7 +94,7 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
         binary_names=("pi",),
         env_path_var="ARCREEL_PI_CLI_PATH",
         setting_path_key="agent_cli_path_pi",
-        manual_install_hint="npm install -g @earendil-works/pi-coding-agent",
+        install_command="npm install -g @earendil-works/pi-coding-agent",
     ),
 }
 
@@ -173,6 +182,36 @@ def cli_search_path(
     return os.pathsep.join(dict.fromkeys(part for path in paths for part in path.split(os.pathsep) if part))
 
 
+# npm's cmd-shim uses %dp0% or %~dp0 for the directory containing the wrapper.
+_NPM_ENTRY = re.compile(r'"(?:%dp0%|%~dp0)[\\/]*(node_modules[\\/][^"%\r\n]+?\.[cm]?js)"\s+%\*', re.I)
+
+
+def windows_npm_command(shim: Path, search_path: str | None) -> tuple[str, str] | None:
+    """Resolve the Node entry point without evaluating batch code or interpolating arguments."""
+    try:
+        with shim.open("rb") as stream:
+            match = _NPM_ENTRY.search(stream.read(16384).decode("utf-8", errors="replace"))
+    except OSError:
+        return None
+    if not match:
+        return None
+    script = shim.parent / match[1].replace("\\", "/")
+    if not script.is_file():
+        return None
+    local_node = shim.parent / "node.exe"
+    node = str(local_node) if local_node.is_file() else shutil.which("node.exe", path=search_path)
+    return (str(Path(node).absolute()), str(script)) if node and node.lower().endswith(".exe") else None
+
+
+def _is_runnable(candidate: Path, search_path: str | None) -> bool:
+    if not candidate.is_file():
+        return False
+    if platform.system() != "Windows":
+        return os.access(candidate, os.X_OK)
+    suffix = candidate.suffix.lower()
+    return suffix == ".exe" or (suffix in {".cmd", ".bat"} and windows_npm_command(candidate, search_path) is not None)
+
+
 def _find_in_search_path(
     binary_names: Iterable[str],
     *,
@@ -184,20 +223,25 @@ def _find_in_search_path(
     is_windows = platform.system() == "Windows"
     combined_path = cli_search_path(search_path, include_login_shell=include_login_shell, data_root=data_root)
 
+    directories = _standard_fallback_bin_dirs(home_dir)
+    if is_windows:
+        directories = [Path(part.strip('"')) for part in combined_path.split(os.pathsep) if part] + directories
     for name in binary_names:
-        target = f"{name}.exe" if is_windows and not name.lower().endswith(".exe") else name
-        found = shutil.which(target, path=combined_path) if combined_path else None
-        if found and not (is_windows and found.lower().endswith((".bat", ".cmd"))):
-            return Path(found).absolute()
-        if not is_windows:
-            for directory in _standard_fallback_bin_dirs(home_dir):
-                candidate = directory / target
-                if candidate.is_file() and os.access(candidate, os.X_OK):
-                    return candidate.absolute()
+        if is_windows:
+            names = (
+                (name,)
+                if name.lower().endswith((".exe", ".cmd", ".bat"))
+                else (f"{name}.exe", f"{name}.cmd", f"{name}.bat")
+            )
         else:
-            for directory in _standard_fallback_bin_dirs(home_dir):
+            found = shutil.which(name, path=combined_path) if combined_path else None
+            if found:
+                return Path(found).absolute()
+            names = (name,)
+        for directory in directories:
+            for target in names:
                 candidate = directory / target
-                if candidate.is_file():
+                if _is_runnable(candidate, combined_path):
                     return candidate.absolute()
     return None
 
@@ -297,7 +341,7 @@ def resolve_cli_executable(
     include_login_shell: bool = True,
     env: Mapping[str, str] | None = None,
 ) -> ResolvedCli:
-    """Resolve an agent CLI: explicit path / env override > managed CLI > host PATH + login shell."""
+    """Resolve an agent CLI: explicit path / env override > managed CLI > Desktop bundle > host PATH + login shell."""
     del project_cwd
     spec = get_engine_cli_spec(engine_kind)
     env_map = env if env is not None else os.environ
@@ -314,20 +358,26 @@ def resolve_cli_executable(
                 else shutil.which(chosen_explicit)
             )
             resolved = Path(found).absolute() if found else None
+        if (
+            resolved
+            and platform.system() == "Windows"
+            and resolved.suffix.lower() in {".cmd", ".bat"}
+            and not windows_npm_command(resolved, search_path)
+        ):
+            resolved = None
         if resolved is None and (explicit_path or "").strip():
-            return ResolvedCli(
-                engine_kind=engine_kind,
-                executable_path=None,
-                real_path=None,
-                source="explicit",
-            )
+            return ResolvedCli(engine_kind, None, None, "explicit")
         if resolved is not None:
-            return ResolvedCli(
-                engine_kind=engine_kind,
-                executable_path=str(resolved),
-                real_path=os.path.realpath(resolved),
-                source="explicit",
-            )
+            return ResolvedCli(engine_kind, str(resolved), os.path.realpath(resolved), "explicit")
+
+    layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
+    if engine_kind == "pi" and (bundle := env_map.get("ARCREEL_PI_BUNDLED_PATH", "").strip()):
+        managed = layout.cli_bin_dir / ("pi.exe" if platform.system() == "Windows" else "pi")
+        if _is_runnable(managed, search_path):
+            return ResolvedCli(engine_kind, str(managed), os.path.realpath(managed), "managed")
+        bundled = Path(bundle).expanduser()
+        if bundled.is_absolute() and _is_runnable(bundled, search_path):
+            return ResolvedCli(engine_kind, str(bundled), os.path.realpath(bundled), "bundled")
 
     from_path = _find_in_search_path(
         spec.binary_names,
@@ -337,7 +387,6 @@ def resolve_cli_executable(
         data_root=data_root,
     )
     if from_path is not None:
-        layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
         return ResolvedCli(
             engine_kind=engine_kind,
             executable_path=str(from_path),
@@ -367,4 +416,5 @@ __all__ = [
     "resolve_cli_executable",
     "validate_explicit_cli_path",
     "validate_literal_argv",
+    "windows_npm_command",
 ]

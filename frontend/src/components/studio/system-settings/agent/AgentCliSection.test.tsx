@@ -320,3 +320,25 @@ it("rechecks expired failed cache entries and preserves newer in_use when an old
     update_status: "update_available",
   });
 });
+
+it("distinguishes bundled and system updates and shows the install diagnostic", async () => {
+  const update = {
+    installed: true, can_install: true, version: "1.0", update_status: "update_available",
+    checked_at: new Date().toISOString(),
+  } as const;
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [
+    engine("pi", { ...update, resolved_source: "bundled" }),
+    engine("codex", { ...update, resolved_source: "path" }),
+    engine("claude_code", {
+      can_install: true,
+      job: { action: "install", id: "failure", phase: "failed", error: "install", detail: "curl: proxy blocked" },
+    }),
+  ] });
+  render(<AgentCliSection />);
+  const pi = within(await screen.findByRole("article", { name: "pi" }));
+  expect(pi.getByText("桌面版内置")).toBeVisible();
+  expect(pi.getByRole("button", { name: "更新" })).toBeEnabled();
+  expect(screen.getByRole("article", { name: "codex" })).toHaveTextContent("保留系统版本");
+  expect(screen.getByRole("alert")).toHaveTextContent("curl: proxy blocked");
+  expect(screen.getByRole("alert")).toHaveTextContent("代理");
+});

@@ -31,24 +31,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import { useAppStore } from "@/stores/app-store";
-import type { CliEngineStatus, CliResolutionSource } from "@/types";
+import type { CliEngineStatus } from "@/types";
 import { errMsg } from "@/utils/async";
 import { formatDate } from "@/utils/date-format";
 import { SettingCard } from "../SettingRows";
 import { useHarnessJob } from "./useHarnessJob";
-
-function sourceBadgeKey(source: CliResolutionSource): string {
-  switch (source) {
-    case "explicit":
-      return "agent_cli_source_explicit";
-    case "managed":
-      return "agent_cli_source_managed";
-    case "path":
-      return "agent_cli_source_path";
-    default:
-      return "agent_cli_source_none";
-  }
-}
 
 function CliRow({ engine, loading, onPath }: {
   engine: CliEngineStatus;
@@ -99,9 +86,12 @@ function CliRow({ engine, loading, onPath }: {
             </span>
           </div>
           {engine.installed ? (
-            <p className="text-xs text-muted-foreground">{t(`dashboard:${sourceBadgeKey(engine.resolved_source)}`)}</p>
+            <Badge variant="outline" className="w-fit">{t(`dashboard:agent_cli_source_${engine.resolved_source}`)}</Badge>
           ) : engine.can_install && (
             <p className="text-xs text-muted-foreground">{t("dashboard:agent_cli_official")}</p>
+          )}
+          {canAct && engine.resolved_source === "path" && (
+            <p className="text-xs text-muted-foreground">{t("dashboard:agent_cli_path_update_hint")}</p>
           )}
           {manualUpdate && engine.resolved_source === "explicit" ? (
             <p className="text-xs text-muted-foreground">{t("dashboard:agent_cli_explicit_update_hint")}</p>
@@ -112,7 +102,7 @@ function CliRow({ engine, loading, onPath }: {
             </details>
           )}
           {engine.node_available === false && <p className="text-xs text-warn">{t("dashboard:agent_node_missing")}</p>}
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          {error && <p role="alert" className="text-sm wrap-anywhere text-destructive">{error}</p>}
         </div>
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
@@ -242,7 +232,7 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
               <div className="mb-4 space-y-2 rounded-lg bg-muted p-3">
                 <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
                   {t("dashboard:agent_cli_current_path_label")}
-                  <Badge variant="outline">{t(`dashboard:${sourceBadgeKey(pathTarget.resolved_source)}`)}</Badge>
+                  <Badge variant="outline">{t(`dashboard:agent_cli_source_${pathTarget.resolved_source}`)}</Badge>
                 </div>
                 <code className="block font-mono text-xs break-all select-all" translate="no">{pathTarget.resolved_path}</code>
               </div>
