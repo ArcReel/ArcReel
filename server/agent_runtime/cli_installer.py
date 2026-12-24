@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import uuid
 import zipfile
@@ -245,7 +246,11 @@ def _extract_pi(archive: Path) -> None:
                     for part in parts
                 ):
                     raise zipfile.BadZipFile("invalid Pi archive path")
-            zipped.extractall(pkg)
+            with tempfile.TemporaryDirectory(dir=home) as tmp:
+                stage = Path(tmp) / "stage"
+                zipped.extractall(stage)
+                source = stage / "pi" if (stage / "pi/pi.exe").is_file() else stage
+                source.rename(pkg)
         archive.unlink()
         return
     with tarfile.open(archive, "r:gz") as tar:
