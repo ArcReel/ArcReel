@@ -10,12 +10,52 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.base import as_utc
 from lib.db.models.task import BatchTask, GenerationBatch
-from lib.generation.task_failure import parse_failure
+from lib.generation.task_failure import (
+    CAPABILITY_FAILURE_CODES,
+    GENERATION_INPUT_FAILURE_CODES,
+    REFERENCE_PROJECTION_FAILURE_CODES,
+    VIDEO_REQUEST_FACTS_FAILURE_CODES,
+    parse_failure,
+)
 from lib.telemetry.client import telemetry
-from lib.telemetry.normalize import normalize_model_id
+from lib.telemetry.normalize import TaskFailure, normalize_model_id
 
 resuming_task = ContextVar[str | None]("resuming_task", default=None)
-failed_task_code = ContextVar[tuple[str, str] | None]("failed_task_code", default=None)
+failed_task_hint = ContextVar[tuple[str, TaskFailure] | None]("failed_task_hint", default=None)
+
+_PREFLIGHT_CODES = (
+    CAPABILITY_FAILURE_CODES
+    | GENERATION_INPUT_FAILURE_CODES
+    | REFERENCE_PROJECTION_FAILURE_CODES
+    | VIDEO_REQUEST_FACTS_FAILURE_CODES
+)
+
+
+def _task_failure(task: Mapping[str, Any]) -> TaskFailure:
+    hint = failed_task_hint.get()
+    fallback = hint[1] if hint and hint[0] == task.get("task_id") else TaskFailure()
+    parsed = parse_failure(task.get("error_message"))
+    code = parsed[0] if parsed else fallback.code
+    status = fallback.http_status
+    if parsed and code == "provider_rejected" and status is None:
+        raw = parsed[1].get("status")
+        if type(raw) is int and 100 <= raw <= 599:
+            status = raw
+
+    stage = fallback.stage
+    if code in _PREFLIGHT_CODES or code.endswith("_default_model_not_set"):
+        stage = "preflight"
+    elif code == "artifact_download_failed":
+        stage = "download"
+    elif code in {"declarative_response_extract_failed", "image_output_missing", "comfyui_output_missing"}:
+        stage = "parse"
+    elif code in {"comfyui_execution_error", "comfyui_job_lost", "comfyui_interrupted", "resume_expired_detail"}:
+        stage = "poll"
+    elif code in {"submit_ambiguous", "submit_gateway_ambiguous", "comfyui_node_errors"}:
+        stage = "submit"
+    elif stage is None and (code == "provider_rejected" or fallback.code != "internal_error"):
+        stage = "poll" if task.get("has_provider_job") else "submit"
+    return TaskFailure(code, status, stage or "unknown")
 
 
 async def record_batch(session: AsyncSession, batch_id: str) -> None:
@@ -74,12 +114,8 @@ def record_task(task: Mapping[str, Any]) -> None:
             "custom" if provider.startswith("custom-") else "builtin" if provider and provider != "render" else None
         )
         endpoint, slug, modified = telemetry.endpoints.get((provider, model), (default_kind, None, None))
-        failure = parse_failure(task.get("error_message"))
-        code = failure[0] if failure else None
-        if code is None and task.get("status") == "failed":
-            hint = failed_task_code.get()
-            if hint is not None and hint[0] == task.get("task_id"):
-                code = hint[1]
+        failure = _task_failure(task) if task.get("status") == "failed" else None
+        code = failure.code if failure else None
         started_raw = task.get("started_at")
         finished_raw = task.get("finished_at")
         queued_raw = task.get("queued_at")
@@ -105,6 +141,8 @@ def record_task(task: Mapping[str, Any]) -> None:
                 "model_id": model_id,
                 "model_known": known,
                 "failure_code": code,
+                "failure_stage": failure.stage if failure else None,
+                "http_status": failure.http_status if failure else None,
                 "duration_ms": duration,
                 "queue_wait_ms": (
                     round((started - as_utc(queued_raw)).total_seconds() * 1000) if started and queued_raw else None

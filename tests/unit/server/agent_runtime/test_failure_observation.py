@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from server.agent_runtime.failure_observation import (
     build_startup_failure_observation,
     build_turn_failure_observation,
@@ -64,3 +66,46 @@ def test_startup_observation_redacts_text_credentials_without_truncation() -> No
     rendered = json.dumps(observation, ensure_ascii=False)
     assert all(secret not in rendered for secret in secrets)
     assert long_detail in observation["raw"]["sdk_stderr"]
+
+
+@pytest.mark.parametrize(
+    ("error", "result", "expected"),
+    [
+        ("401 Incorrect API key", {}, "authentication_failed"),
+        ("api_error", {"result": "429 Too Many Requests"}, "rate_limit"),
+        ("Connection timed out", {}, "timeout"),
+        ("TypeError: fetch failed", {}, "network_error"),
+        ("400 context_length_exceeded", {}, "context_length"),
+        ("HTTP 422 Unprocessable Entity", {}, "invalid_request"),
+        ("503 Service Unavailable", {}, "server_error"),
+        ("timeout", {"api_error_status": 402}, "billing_error"),
+        ("unknown", {"subtype": "error_max_turns", "result": "429"}, "error_max_turns"),
+        ("unknown", {}, "turn_failed"),
+    ],
+)
+def test_pi_turn_telemetry_buckets_error_only(monkeypatch, error, result, expected):
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+    from server.agent_runtime.session_event_loop import _record_turn
+    from server.agent_runtime.session_models import ManagedSession
+
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    managed = ManagedSession(session_id="s1", engine_kind="pi", handle=None)
+    managed.turn_assistant_error = f"{error} private_prompt sk-private_key"
+    _record_turn(managed, "error", {"subtype": "error", "is_error": True, **result})
+    _record_turn(managed, "completed", {"result": "private_prompt"})
+    failure, success = telemetry._queue
+    assert failure["properties"]["failure_key"] == expected
+    assert success["properties"]["failure_key"] is None
+    assert "private_" not in str(telemetry._queue)
+
+
+def test_turn_exception_classification_uses_transport_cause_only():
+    from server.agent_runtime.failure_observation import telemetry_turn_failure_key
+
+    exc = RuntimeError("private_prompt")
+    exc.__cause__ = ConnectionError("private_key")
+    assert telemetry_turn_failure_key(None, {}, exc) == "network_error"
+    assert telemetry_turn_failure_key(None, {"result": "429 private_prompt"}, None) == "turn_failed"

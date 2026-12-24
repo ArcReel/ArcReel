@@ -32,6 +32,7 @@ from lib.backends.data_uri import file_to_data_uri, image_mime_from_bytes
 from lib.backends.external_image_inputs import note_external_submit_attempt_failure
 from lib.backends.http_status_errors import (
     ArtifactDownloadError,
+    ProviderTaskFailedError,
     provider_http_status_code,
     provider_rejected_error,
     redacted_status_error,
@@ -569,7 +570,7 @@ async def poll_with_retry[T](
             consecutive_failures = 0
             error_msg = is_failed(result)
             if error_msg is not None:
-                raise RuntimeError(error_msg)
+                raise ProviderTaskFailedError(error_msg, body=result)
             if is_done(result):
                 return result
             if on_progress is not None:

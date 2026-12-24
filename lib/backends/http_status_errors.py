@@ -10,6 +10,25 @@ import httpx2
 from lib.infra.retry import NonRetryableError
 
 
+class ProviderResponseError(RuntimeError):
+    """响应中的错误码只用于本地分类，不保留整个供应商响应。"""
+
+    def __init__(self, message: str, *, body: object = None, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        error = body.get("error") if isinstance(body, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+        self.provider_code = code if isinstance(code, str) else None
+
+
+class ProviderTaskFailedError(ProviderResponseError):
+    """上游异步任务进入失败终态。"""
+
+
+class InvalidProviderResponseError(ProviderResponseError):
+    """供应商响应无法解析或缺少必需字段。"""
+
+
 class TextWaitTimeout(NonRetryableError):
     code = "text_wait_timeout"
 
