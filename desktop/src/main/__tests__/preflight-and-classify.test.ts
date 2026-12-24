@@ -98,7 +98,14 @@ it.each([
     "EACCES",
     "probe",
   ],
-  ["Error: spawn /private/python ENOENT", "missing_runtime", "ENOENT", "spawn"],
+  ["Error: spawn /private/python ENOENT", "blocked_spawn", "ENOENT", "spawn"],
+  ["spawn EAGAIN", "stall_timeout", "EAGAIN", "spawn"],
+  [
+    "ModuleNotFoundError: No module named 'uvicorn'",
+    "missing_module",
+    undefined,
+    undefined,
+  ],
   [
     "Missing runtime file: Error: ENOENT: no such file, stat '/private'",
     "missing_runtime",

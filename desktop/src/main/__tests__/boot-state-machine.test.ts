@@ -55,6 +55,33 @@ it.each([
   expect(events).toHaveLength(n);
   expect(machine.snapshot.state).toBe("maintenance");
 });
+it.each([
+  [undefined, "Sidecar exited (3221225781)", "early_exit"],
+  [
+    undefined,
+    "Sidecar exited (1)\nModuleNotFoundError: No module named 'encodings'",
+    "missing_module",
+  ],
+  [undefined, "Sidecar exited (1)\nC:\\API_KEY\\runtime", "early_exit"],
+  ["boot", "Sidecar exited (1)", "unknown"],
+  ["ready", "Sidecar exited (1)", "unknown"],
+] as const)(
+  "classifies an exit after %s with %s",
+  async (stage, message, cause) => {
+    const { machine, events } = setup();
+    await machine.start();
+    if (stage === "boot") events[0]({ stage });
+    if (stage === "ready")
+      events[0]({ stage, engineVersion: "1", port: 12410 });
+    events[0]({ stage: "exit", message });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(machine.snapshot).toMatchObject({
+      state: "maintenance",
+      failureCause: cause,
+      failedStage: stage ?? "spawning",
+    });
+  },
+);
 it("times each stage separately, never extends a stall on duplicates, disarms at ready", async () => {
   vi.useFakeTimers();
   const { machine, events } = setup();
