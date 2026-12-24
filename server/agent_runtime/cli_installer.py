@@ -25,7 +25,7 @@ from typing import Literal
 
 import portalocker
 
-from lib.agent.cli_lifecycle import get_engine_cli_spec, managed_windows_pi
+from lib.agent.cli_lifecycle import get_engine_cli_spec
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.json_io import atomic_write_bytes
@@ -35,7 +35,6 @@ from lib.telemetry.client import telemetry
 logger = logging.getLogger(__name__)
 INSTALL_TIMEOUT = 300
 _OUTPUT_BYTES = 8192
-_windows_pi_roots_cleaned: set[Path] = set()
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,25 +107,21 @@ def _candidate(home: Path, name: str) -> Path:
 
 def _publish(layout: DataRootLayout, home: Path, name: str, target: Path) -> None:
     if sys.platform == "win32":
-        root = home.parent.resolve()
-        previous = managed_windows_pi(layout)
+        # An explicit path or another server can still use any published bundle.
+        # Switch the pointer only. Failed jobs remove their own staging directory.
         atomic_write_bytes(home.parent / "current", home.name.encode("ascii"), journal=False)
-        # Only the first update in this server process can safely retire older releases.
-        # Later updates may overlap sessions that still need a previous bundle's resources.
-        if root in _windows_pi_roots_cleaned:
-            return
-        _windows_pi_roots_cleaned.add(root)
-    else:
-        layout.cli_bin_dir.mkdir(parents=True, exist_ok=True)
-        entry = layout.cli_bin_dir / name
-        previous = entry.resolve()
-        link = home / "entry"
-        link.symlink_to(os.path.relpath(target, entry.parent.resolve()))
-        link.replace(entry)
+        return
+
+    layout.cli_bin_dir.mkdir(parents=True, exist_ok=True)
+    entry = layout.cli_bin_dir / name
+    previous = entry.resolve()
+    link = home / "entry"
+    link.symlink_to(os.path.relpath(target, entry.parent.resolve()))
+    link.replace(entry)
     # Keep the preceding release available to sessions still using its supporting files.
     with contextlib.suppress(OSError):
         for old in home.parent.glob("release-*"):
-            if old != home and (previous is None or not previous.is_relative_to(old.resolve())):
+            if old != home and not previous.is_relative_to(old.resolve()):
                 shutil.rmtree(old, ignore_errors=True)
 
 

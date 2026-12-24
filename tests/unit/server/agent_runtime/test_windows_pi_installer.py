@@ -32,8 +32,19 @@ def test_only_native_pi_is_installable(windows, monkeypatch, machine, arch):
 async def test_windows_pi_switches_only_after_verification(windows, tmp_path, monkeypatch):
     monkeypatch.setattr("platform.machine", lambda: "AMD64")
     layout = DataRootLayout(tmp_path / "Pi 目录")
-    stale = layout.managed_cli_dir / "pi" / ("release-" + "a" * 32)
-    await asyncio.to_thread(stale.mkdir, parents=True)
+    # A session or explicit override can still reference a release older than current.
+    root = layout.managed_cli_dir / "pi"
+    old = root / ("release-" + "a" * 32) / "pkg"
+    active = root / ("release-" + "b" * 32) / "pkg"
+
+    def seed_releases():
+        for pkg in (old, active):
+            (pkg / "theme").mkdir(parents=True)
+            (pkg / "pi.exe").touch()
+            (pkg / "theme/light.json").write_text("{}")
+        (root / "current").write_text(active.parent.name, encoding="ascii")
+
+    await asyncio.to_thread(seed_releases)
     bundle = tmp_path / "pi.exe"
     await asyncio.to_thread(bundle.touch)
     monkeypatch.setenv("ARCREEL_PI_BUNDLED_PATH", str(bundle))
@@ -68,8 +79,11 @@ async def test_windows_pi_switches_only_after_verification(windows, tmp_path, mo
         return case != "broken"
 
     monkeypatch.setattr(cli_installer, "_run", run)
-    current = bundle
-    releases = []
+    explicit = str(old / "pi.exe")
+    current = active / "pi.exe"
+    assert (await asyncio.to_thread(manager.resolve, "pi")).executable_path == str(current)
+    assert (await asyncio.to_thread(manager.resolve, "pi", explicit_path=explicit)).executable_path == explicit
+    releases = [old / "pi.exe", current]
     for case, error in [
         ("install", None),
         ("update", None),
@@ -96,8 +110,9 @@ async def test_windows_pi_switches_only_after_verification(windows, tmp_path, mo
         else:
             assert job.phase == ("cancelled" if case == "cancel" else "failed")
             assert resolved.executable_path == str(current)
+            assert not await asyncio.to_thread((root / f"release-{job.id}").exists)
 
-    assert not await asyncio.to_thread(stale.exists)
+    assert (await asyncio.to_thread(manager.resolve, "pi", explicit_path=explicit)).executable_path == explicit
     assert (await asyncio.to_thread(manager.resolve, "pi", explicit_path=str(bundle))).source == "explicit"
     moved = await asyncio.to_thread(layout.root.rename, tmp_path / "moved")
     expected = moved / current.relative_to(layout.root)

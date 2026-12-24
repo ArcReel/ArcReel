@@ -92,7 +92,7 @@ Docker 镜像预装了独立 [Pi 发行包](https://github.com/earendil-works/pi
 
 ArcReel 依次查找自定义路径、对应环境变量、ArcReel 托管目录、桌面版内置的 Pi 和系统（含登录 Shell）的 `PATH`。更新系统版或内置版时，ArcReel 会另行安装并优先使用托管版本，原文件保持不变。指定自定义路径或设置 `ARCREEL_PI_CLI_PATH` 等环境变量后，请自行更新该文件，或清除路径覆盖后再使用托管版本。
 
-在 Windows x64 或 ARM64 上，打开「设置 → Agent → Harness」，可安装或更新 Pi。ArcReel 使用系统自带的 `curl.exe` 下载官方 ZIP 包，核对 SHA-256 校验和并运行 `pi.exe --version`。安装失败或取消时，原版本仍可用。为避免打断运行中的会话，连续更新会暂时保留旧版本。服务重启后首次成功更新时，ArcReel 会保留刚替换的版本，清理更早的版本。
+在 Windows x64 或 ARM64 上，打开「设置 → Agent → Harness」，可安装或更新 Pi。ArcReel 使用系统自带的 `curl.exe` 下载官方 ZIP 包，核对 SHA-256 校验和并运行 `pi.exe --version`。安装失败或取消时，原版本仍可用。更新会保留已安装的版本，供旧会话和自定义路径继续使用，因此会占用额外磁盘空间。若要清理，请先关闭所有使用该数据目录的 ArcReel 实例和 Pi 进程，再检查数据目录下的 `runtime/managed-cli/pi/`。保留 `current` 文件、它指向的版本目录以及所有自定义路径引用的版本，只删除确认不再使用的 `release-*` 目录。
 
 如需安装 Claude Code、Codex 或 Antigravity，在 PowerShell 中运行卡片给出的官方命令，再刷新状态。ArcReel 会查找这些工具的默认安装目录。自定义 ACP 命令不会额外搜索 Codex、Antigravity 的专用安装目录或托管 Pi 的版本目录。通过 npm 安装的 Codex 请继续用 npm 更新。Antigravity 会在后台自动更新。
 
