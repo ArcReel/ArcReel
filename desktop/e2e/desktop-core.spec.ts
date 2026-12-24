@@ -42,7 +42,12 @@ test.afterEach(async () => {
 });
 const profile = () => join(root, "profile");
 const data = () => join(root, "中文 数据");
-async function launch(port: number, record = true, useConfig = false) {
+async function launch(
+  port: number,
+  record = true,
+  useConfig = false,
+  runtime?: string,
+) {
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     ARCREEL_DESKTOP_USER_DATA_DIR: profile(),
@@ -53,6 +58,7 @@ async function launch(port: number, record = true, useConfig = false) {
     OPENAI_API_KEY: "poison",
     HTTP_PROXY: "http://127.0.0.1:1",
   };
+  if (runtime) env.ARCREEL_DESKTOP_RUNTIME_DIR = runtime;
   if (useConfig) {
     delete env.ARCREEL_DATA_DIR;
     mkdirSync(profile(), { recursive: true });
@@ -248,6 +254,26 @@ test("cold boot, live bridge, range and SSE, persistent origin and forced shutdo
     )
     .toEqual([]);
 });
+test("opens the official installer page outside the app when runtime files are missing", async () => {
+  const page = await launch(0, false, false, join(root, "missing"));
+  await app!.evaluate(({ shell }) => {
+    Object.assign(shell, {
+      openExternal: async (url: string) =>
+        Reflect.set(shell, "lastExternal", url),
+    });
+  });
+  const link = page.getByRole("link", {
+    name: /下载安装包|Download Installer/,
+  });
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect
+    .poll(() =>
+      app!.evaluate(({ shell }) => Reflect.get(shell, "lastExternal")),
+    )
+    .toBe("https://github.com/ArcReel/ArcReel/releases/latest");
+  await expect(page.locator("#retry")).toBeEnabled();
+});
 test("diagnose invalid data folder and recover on retry", async () => {
   writeFileSync(data(), "unwritable");
   const page = await launch(0);
@@ -260,6 +286,7 @@ test("diagnose invalid data folder and recover on retry", async () => {
   await expect(page.locator("#folder-path")).toHaveText(data());
   await expect(page.locator("#recovery button:visible")).toHaveCount(1);
   await expect(page.locator("#retry")).toHaveClass("primary");
+  await expect(page.locator("#installer")).toBeHidden();
   await expect(
     page.evaluate(() =>
       window.__arcreelDesktopInternal.recoverDataDir("reset"),

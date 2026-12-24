@@ -67,7 +67,7 @@ it("shows the override and failed path but no ineffective folder actions", () =>
   expect(info.reason).toContain("unset");
 });
 
-it("retains the original diagnosis and only offers restart for unrelated failures", () => {
+it("retains the diagnosis and offers the installer when runtime files are missing", () => {
   expect(
     maintenance(
       {
@@ -82,6 +82,7 @@ it("retains the original diagnosis and only offers restart for unrelated failure
     choose: false,
     reset: false,
     retry: true,
+    installer: true,
     reason: "缺少运行环境",
   });
 });

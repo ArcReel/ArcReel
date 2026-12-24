@@ -30,6 +30,7 @@ function expandDetails(open: boolean) {
 }
 el("#details").onclick = () => expandDetails(!!el("#technical").hidden);
 el("#retry").textContent = text("重新启动", "Restart");
+el("#installer").textContent = text("下载安装包", "Download Installer");
 el("#logs").textContent = text("打开日志目录", "Open Logs");
 const copy = text("复制诊断信息", "Copy Diagnostics");
 el("#copy").textContent = copy;
@@ -142,6 +143,7 @@ function render(state: StatusSnapshot) {
   el("#choose-folder").hidden = !info.choose;
   el("#reset-folder").hidden = !info.reset;
   el("#retry").hidden = !info.retry;
+  el("#installer").hidden = !info.installer;
   el("#retry").classList.toggle("primary", !info.choose);
   el("#folder-error").textContent = "";
   expandDetails(false);

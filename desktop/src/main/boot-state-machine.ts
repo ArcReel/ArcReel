@@ -5,7 +5,7 @@ import type { PreflightResult } from "./preflight";
 export type BootEvent =
   | { stage: Exclude<BootStage, "error" | "ready"> }
   | { stage: "ready"; port: number; engineVersion: string; instanceId?: string }
-  | { stage: "error"; message: string };
+  | { stage: "error" | "exit"; message: string };
 export interface RunningSidecar {
   stop(): Promise<void>;
   tail: string[];
@@ -57,8 +57,11 @@ export class BootStateMachine {
 
   // Invalidate callbacks immediately. Only the queue may release or acquire a process.
   private replace(
-    action: "start" | "stop" | "retry" | "maintenance",
-    reason = "",
+    action:
+      | "start"
+      | "stop"
+      | "retry"
+      | { message: string; failure: ReturnType<typeof classifyFailure> },
   ) {
     const generation = ++this.generation;
     this.cancelTimer?.();
@@ -73,22 +76,23 @@ export class BootStateMachine {
       }
       if (generation !== this.generation) return;
       if (action === "stop") return this.publish("stopped");
-      if (action === "maintenance") {
+      if (typeof action === "object") {
         this.wanted = false;
-        const failure = classifyFailure(reason);
+        const { failure, message } = action;
         return this.publish("maintenance", {
           failureCause: failure.cause,
           failureErrno: failure.errno,
           failureOp: failure.op,
           failedStage,
           stage: "error",
-          tail: [...tail, reason].slice(-200),
+          tail: [...tail, message].slice(-200),
           conclusion: failure.conclusion,
         });
       }
-      const fail = (message: string) => {
-        const retry = action !== "retry" && classifyFailure(message).retry;
-        void this.replace(retry ? "retry" : "maintenance", message);
+      const fail = (message: string, exitedBeforeBoot = false) => {
+        const failure = classifyFailure(message, exitedBeforeBoot);
+        const retry = action !== "retry" && failure.retry;
+        void this.replace(retry ? "retry" : { message, failure });
       };
       const arm = () => {
         this.cancelTimer?.();
@@ -109,6 +113,8 @@ export class BootStateMachine {
         this.current = this.deps.spawn((event) => {
           if (generation !== this.generation) return;
           if (event.stage === "error") return fail(event.message);
+          if (event.stage === "exit")
+            return fail(event.message, this.snapshot.state === "spawning");
           if (this.snapshot.state === "ready") return;
           if (event.stage === "ready") {
             this.cancelTimer?.();

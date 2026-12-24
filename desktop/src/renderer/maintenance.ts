@@ -13,6 +13,12 @@ export function maintenance(state: LocalStatusSnapshot, zh: boolean) {
     choose,
     reset,
     retry,
+    installer: [
+      "missing_runtime",
+      "missing_module",
+      "blocked_spawn",
+      "early_exit",
+    ].includes(state.failureCause ?? ""),
     path: folder ? state.dataDir : undefined,
     title: folder
       ? text("无法使用数据目录", "Can’t use this data folder")

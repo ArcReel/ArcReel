@@ -153,6 +153,12 @@ h2 {
   flex-wrap: wrap;
   gap: 10px;
 }
+#installer {
+  align-self: center;
+  color: var(--brand);
+  font-weight: 550;
+  text-underline-offset: 3px;
+}
 #folder-error:empty {
   display: none;
 }
