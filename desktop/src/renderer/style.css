@@ -211,3 +211,39 @@ input {
   color: var(--ink);
   background: var(--canvas);
 }
+
+.switcher {
+  display: block;
+  background: transparent;
+  overflow: hidden;
+}
+.switcher button {
+  width: 100%;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  color: var(--brand);
+  border-radius: 999px;
+  font-size: 12px;
+  outline-offset: -3px;
+  app-region: no-drag;
+}
+.switcher button.legacy {
+  color: var(--error);
+}
+.switcher span {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.switcher button::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+}

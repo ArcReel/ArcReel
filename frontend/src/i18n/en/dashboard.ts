@@ -12,6 +12,7 @@ export default {
   desktop_url: "Remote instance URL",
   desktop_probe: "Test connection",
   desktop_connect: "Connect and switch",
+  desktop_legacy: "Server {{version}} predates 1.0.0. Some desktop features may be unavailable. You can still connect.",
   desktop_auth_on: "Connected · Sign-in required",
   desktop_auth_off: "Connected · No sign-in required",
   desktop_invalid: "Enter an HTTP or HTTPS address without credentials.",

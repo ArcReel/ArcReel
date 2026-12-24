@@ -47,7 +47,8 @@ export const probeErrors = {
   unreachable: "Check the address, network and server availability.",
 };
 export type RemoteProbeResult =
-  { ok: true; authEnabled: boolean } | { ok: false; error: string };
+  | { ok: true; authEnabled: boolean; legacyVersion?: string }
+  | { ok: false; error: string };
 
 export type BackendTarget =
   | { kind: "local"; dataDir: string }

@@ -39,3 +39,5 @@ export type HostInfo = Pick<
 > & {
   insets: ReturnType<DesktopHost["window"]["getChromeInsets"]>;
 };
+export const WORKSPACE_MENU = "arcreel:workspace-menu";
+export const WORKSPACE_VERSION = "arcreel:workspace-version";

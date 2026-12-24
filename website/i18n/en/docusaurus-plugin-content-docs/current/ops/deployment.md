@@ -34,7 +34,7 @@ For installation steps, see [Getting Started](../guide/getting-started.md#instal
 - **Backup**: wait for running tasks to finish and cancel any queued tasks, quit the desktop app, then copy the entire data folder.
 - **Updates**: the desktop app checks for and downloads updates automatically. When the download finishes, click **Restart and update** under **Settings → About**. Back up the data folder before updating.
 - **Sign-in**: the local workspace does not require sign-in and does not read `.env`.
-- **Remote instances**: connect to a deployed ArcReel instance under **Settings → General → Workspace connections**. Its data stays on the remote instance.
+- **Remote instances**: connect to a deployed ArcReel instance under **Settings → General → Workspace connections**. Its data stays on the remote instance. Use the workspace button at the top left to switch to the local workspace or another saved connection. **Manage Connections Locally…** switches to the local workspace and opens connection settings. Even on a remote sign-in page, press `Ctrl+Shift+L` on Windows or `⌘+Shift+L` on macOS to return to the local workspace. If the server reports a version older than 1.0.0, the app warns that some features may be unavailable. You can still connect.
 
 If you already run ArcReel with Docker or from source, see [Move to the Desktop App](../guide/upgrade-1.0.md#migrate-to-desktop). The rest of this document covers Docker and source deployments.
 

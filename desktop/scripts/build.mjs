@@ -12,9 +12,10 @@ await Promise.all([
   }),
   build({
     ...node,
-    entryPoints: ["src/preload/index.ts"],
+    entryPoints: ["src/preload/index.ts", "src/preload/workspace.ts"],
     format: "cjs",
-    outfile: "out/preload/index.cjs",
+    outdir: "out/preload",
+    outExtension: { ".js": ".cjs" },
   }),
   build({
     entryPoints: ["src/renderer/index.ts"],
@@ -22,7 +23,7 @@ await Promise.all([
     outfile: "out/renderer/index.js",
   }),
 ]);
-for (const file of ["index.html", "style.css"]) {
+for (const file of ["index.html", "workspace.html", "style.css"]) {
   await copyFile("src/renderer/" + file, "out/renderer/" + file);
 }
 for (const file of ["logo.svg", "logo-light.svg"]) {

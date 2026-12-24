@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { TargetStore, normalizeRemoteUrl } from "./target-store";
 import { probeRemote } from "./remote-probe";
 import { installMenu } from "./menu";
+import { attachWorkspaceSwitcher } from "./workspace-switcher";
 import { BootTelemetry, sendTelemetry } from "./telemetry";
 import { ConfigStore } from "./config-store";
 import { ActivityMonitor, type Notice } from "./activity-monitor";
@@ -109,6 +110,9 @@ let remote =
     ? targets.list().find((c) => c.id === active.id)
     : undefined;
 let remoteError: RemoteError | undefined;
+let setLegacyVersion: ReturnType<typeof attachWorkspaceSwitcher> | undefined;
+let workspaceMenu: ReturnType<typeof installMenu>;
+let localLanding = "/";
 let switching = false;
 let quitting = false;
 const trustedTargetOrigin = () =>
@@ -324,9 +328,10 @@ async function launch() {
       const contents = win.webContents;
       if (snapshot.state === "ready") activity.start(loopback());
       else activity.stop();
-      if (snapshot.state === "ready")
-        void win.loadURL(LOCAL_APP_ORIGIN + "/").catch(console.error);
-      else if (contents.getURL() === statusURL)
+      if (snapshot.state === "ready") {
+        void win.loadURL(LOCAL_APP_ORIGIN + localLanding).catch(console.error);
+        localLanding = "/";
+      } else if (contents.getURL() === statusURL)
         contents.send(BOOT_EVENT, statusSnapshot());
       else if (
         snapshot.state === "stopping" ||
@@ -443,10 +448,18 @@ function createMainWindow(partitionName: string) {
 }
 
 function rebuildMenu() {
-  installMenu(zh(), remote, targets.list(), (next) => {
-    if (remote?.id === next?.id) return;
-    void switchWorkspace(next).catch(console.error).finally(rebuildMenu);
-  });
+  workspaceMenu = installMenu(
+    zh(),
+    remote,
+    targets.list(),
+    (next) => {
+      if (remote?.id === next?.id) return;
+      void switchWorkspace(next).catch(console.error).finally(rebuildMenu);
+    },
+    () => {
+      void switchWorkspace(undefined, "manage").catch(console.error);
+    },
+  );
 }
 
 async function showRemoteError(connection: SavedConnection, error: string) {
@@ -461,6 +474,7 @@ async function showRemoteError(connection: SavedConnection, error: string) {
 async function connect(connection: SavedConnection, probe?: RemoteProbeResult) {
   const result = probe ?? (await probeRemote(connection.baseUrl));
   if (remote !== connection || quitting || win.isDestroyed()) return;
+  setLegacyVersion?.(result.ok ? result.legacyVersion : undefined);
   if (!result.ok) return showRemoteError(connection, result.error);
   remoteError = undefined;
   // did-fail-load owns the error page. An aborted navigation can also be a normal redirect.
@@ -475,7 +489,29 @@ async function openTarget(probe?: RemoteProbeResult) {
   );
   previous?.destroy();
   rebuildMenu();
+  setLegacyVersion = undefined;
   if (remote) {
+    const owner = win;
+    // A page can consume menu accelerators. Handle this one before dispatch.
+    owner.webContents.on("before-input-event", (event, input) => {
+      const command = mac
+        ? input.meta && !input.control
+        : input.control && !input.meta;
+      if (
+        owner !== win ||
+        input.type !== "keyDown" ||
+        input.code !== "KeyL" ||
+        !command ||
+        !input.shift ||
+        input.alt
+      )
+        return;
+      event.preventDefault();
+      if (!input.isAutoRepeat) void switchWorkspace().catch(console.error);
+    });
+    setLegacyVersion = attachWorkspaceSwitcher(owner, remote.label, () => {
+      if (owner === win && !quitting) workspaceMenu().popup({ window: owner });
+    });
     // A slow remote document must never lock the native workspace menu.
     void connect(remote, probe);
     return;
@@ -487,7 +523,7 @@ async function openTarget(probe?: RemoteProbeResult) {
 
 async function switchWorkspace(
   next?: Omit<SavedConnection, "id">,
-  removeActive = false,
+  localAction?: "remove" | "manage",
 ) {
   if (switching || quitting || confirming || (!remote && !next)) return;
   switching = true;
@@ -509,9 +545,13 @@ async function switchWorkspace(
       const wasLocal = !remote;
       if (next) remote = targets.upsertAndActivate(next);
       else {
-        if (removeActive && remote) targets.remove(remote.id);
+        if (localAction === "remove" && remote) targets.remove(remote.id);
         else targets.setLocal();
         remote = undefined;
+        localLanding =
+          localAction === "manage"
+            ? "/app/settings?section=general#desktop-connections"
+            : "/";
       }
       remoteError = undefined;
       activity.stop();
@@ -781,7 +821,7 @@ function registerIPC() {
   );
   handle("switchToLocal", () => switchWorkspace(), "both");
   handle("remove", async (id) => {
-    if (remote && remote.id === id) return switchWorkspace(undefined, true);
+    if (remote && remote.id === id) return switchWorkspace(undefined, "remove");
     targets.remove(id);
     rebuildMenu();
   });
