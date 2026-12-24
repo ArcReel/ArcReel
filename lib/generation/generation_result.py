@@ -334,7 +334,11 @@ def redact_task_failure_message(message: str) -> str:
     code, params = parsed
     if code == CASCADE_FAILURE_CODE and isinstance(reason := params.get("reason"), str):
         params["reason"] = redact_task_failure_message(reason)
-    return encode_failure(code, **params)
+    try:
+        return encode_failure(code, **params)
+    except RecursionError:
+        # 旧任务的参数可能深到能被 JSON 解码，却无法递归清洗。保留翻译占位符所需的键。
+        return encode_failure(code, **dict.fromkeys(params, "…"))
 
 
 def migration_problem(record: MigrationFailureRecord) -> GenerationProblem:

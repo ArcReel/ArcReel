@@ -165,3 +165,13 @@ def test_task_and_agent_hide_secrets_in_legacy_failures(message, code):
     for text in (json.dumps(localized), problem.model_dump_json(), encode_task_failure_message(RuntimeError(message))):
         assert "sample" in text
         assert "HIDDEN" not in text
+
+
+def test_legacy_duration_near_recursion_limit_still_renders():
+    # JSON 解码与参数清洗的可用栈深不同，临界值随请求调用栈变化。
+    for depth in range(920, 977):
+        value = "[" * depth + '"password=HIDDEN"' + "]" * depth
+        message = '[video_duration_invalid] {"duration":' + value + "}"
+        task = localize_task({"error_message": message}, _translator("en"), make_display_names("en"))
+        assert task["error_message"]
+        assert "HIDDEN" not in task["error_message"]
