@@ -109,7 +109,8 @@ def _diagnostic(tail: bytes, home: Path) -> str:
     # Proxy credentials and arbitrary query strings may appear in curl diagnostics.
     text = re.sub(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s]+@", r"\1", text)
     text = re.sub(r"(?i)(https?://[^\s?]+)\?\S+", r"\1", text)
-    return " ".join(redact_diagnostic_text(text).split())[-1024:]
+    lines = (" ".join(line.split()) for line in redact_diagnostic_text(text).splitlines())
+    return "\n".join(line for line in lines if line)[-1024:]
 
 
 async def _run(home: Path, *argv: str, job: CliJob, capture: bool = False) -> bool:
