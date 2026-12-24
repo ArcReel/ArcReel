@@ -25,7 +25,6 @@ export interface BootStatusSnapshot {
   failureCause?: string;
   failureErrno?: string;
   failureOp?: string;
-  dataDirSource?: "env" | "config" | "default";
   failedStage?: string;
   conclusion?: { zh: string; en: string };
   tail?: string[];
@@ -47,7 +46,8 @@ export const probeErrors = {
   unreachable: "Check the address, network and server availability.",
 };
 export type RemoteProbeResult =
-  { ok: true; authEnabled: boolean } | { ok: false; error: string };
+  | { ok: true; authEnabled: boolean; legacyVersion?: string }
+  | { ok: false; error: string };
 
 export type BackendTarget =
   | { kind: "local"; dataDir: string }
@@ -177,7 +177,11 @@ export type RemoteError = SavedConnection & {
   mode: "remote-error";
   error: string;
 };
-export type StatusSnapshot = BootStatusSnapshot | RemoteError;
+export type LocalStatusSnapshot = BootStatusSnapshot & {
+  dataDir?: string;
+  dataDirSource?: "env" | "config" | "default";
+};
+export type StatusSnapshot = LocalStatusSnapshot | RemoteError;
 export interface StatusBridge {
   updateRemoteUrl(url: string): Promise<void>;
   switchToLocal(): Promise<void>;

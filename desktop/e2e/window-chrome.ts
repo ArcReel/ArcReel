@@ -12,9 +12,11 @@ export async function expectSingleHeader(page: Page, studio = false) {
   const layout = await header.evaluate((bar) => {
     const { x, y, height, right } = bar.getBoundingClientRect();
     const css = getComputedStyle(bar);
-    const overlay = (navigator as Navigator & {
-      windowControlsOverlay?: { getTitlebarAreaRect(): DOMRect };
-    }).windowControlsOverlay?.getTitlebarAreaRect();
+    const overlay = (
+      navigator as Navigator & {
+        windowControlsOverlay?: { getTitlebarAreaRect(): DOMRect };
+      }
+    ).windowControlsOverlay?.getTitlebarAreaRect();
     const root = document.getElementById("app-root")!;
     const before = getComputedStyle(root, "::before");
     const controls = Array.from(bar.querySelectorAll("a,button,input")).filter(
@@ -33,9 +35,12 @@ export async function expectSingleHeader(page: Page, studio = false) {
       paddingLeft: parseFloat(css.paddingLeft),
       rightGap: window.innerWidth - right,
       paddingRight: parseFloat(css.paddingRight),
-      lastControl: Math.max(...controls.map((el) => el.getBoundingClientRect().right)),
+      lastControl: Math.max(
+        ...controls.map((el) => el.getBoundingClientRect().right),
+      ),
       controlsClickable: controls.every(
-        (el) => getComputedStyle(el).getPropertyValue("app-region") === "no-drag",
+        (el) =>
+          getComputedStyle(el).getPropertyValue("app-region") === "no-drag",
       ),
       placeholder: before.content,
       placeholderHeight: parseFloat(before.height) || 0,
@@ -45,6 +50,9 @@ export async function expectSingleHeader(page: Page, studio = false) {
     };
   });
   console.log(header.toString(), JSON.stringify(layout));
+  const remote = await page.evaluate(
+    () => window.arcreelDesktop.mode === "remote",
+  );
   expect(layout).toMatchObject({
     placeholder: "none",
     placeholderHeight: 0,
@@ -59,13 +67,25 @@ export async function expectSingleHeader(page: Page, studio = false) {
     border: "0px",
     radius: "0px",
     shadow: "none",
-    paddingLeft: process.platform === "win32" ? 16 : 92,
     rightGap: 0,
   });
+  if (remote) {
+    const host = page
+      .context()
+      .pages()
+      .find((p) => p.url().includes("/renderer/workspace.html"));
+    const width = await host!.evaluate(() => window.innerWidth);
+    expect(layout.paddingLeft).toBeGreaterThanOrEqual(
+      width + (process.platform === "win32" ? 12 : 92),
+    );
+  } else
+    expect(layout.paddingLeft).toBe(process.platform === "win32" ? 16 : 92);
   if (process.platform === "win32") {
     expect(layout.paddingRight).toBeGreaterThanOrEqual(154);
     expect(layout.captionStart - layout.lastControl).toBeGreaterThanOrEqual(14);
-    expect(layout.lastControl).toBeLessThanOrEqual(layout.width - layout.paddingRight);
+    expect(layout.lastControl).toBeLessThanOrEqual(
+      layout.width - layout.paddingRight,
+    );
   } else {
     expect(layout.paddingRight).toBe(16);
   }
