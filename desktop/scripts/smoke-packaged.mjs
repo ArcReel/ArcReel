@@ -63,16 +63,19 @@ function prepare() {
   }
   if (values.installer) {
     assert(!mac);
+    const start = performance.now();
     // NSIS treats everything after /D= as an unquoted path.
     execFileSync(
       join(distDir, installer),
       ["/S", "/currentuser", "/D=" + install],
       { windowsVerbatimArguments: true },
     );
+    const elapsed = performance.now() - start;
     assert(
       existsSync(join(install, "Uninstall ArcReel.exe")),
       "Missing NSIS uninstaller",
     );
+    console.log(`PASS silent install in ${Math.round(elapsed)} ms`);
     return join(install, "ArcReel.exe");
   }
   return mac
@@ -267,11 +270,7 @@ async function smoke(executablePath) {
     mac ? "../Resources/runtime" : "resources/runtime",
   );
   console.log("Testing", executablePath);
-  const before = snapshot(runtime);
-  assert(
-    before.size > 0 && before.size <= 16000,
-    "Runtime exceeds file budget",
-  );
+  const before = values.installer ? null : snapshot(runtime);
   const env = {
     ...process.env,
     ARCREEL_DESKTOP_USER_DATA_DIR: profile,
@@ -361,9 +360,21 @@ async function smoke(executablePath) {
     }
   }
   const after = snapshot(runtime);
-  assert.equal(after.size, before.size, "Runtime file count changed");
-  for (const [name, digest] of before)
-    assert.deepEqual(after.get(name), digest, "Runtime mutation: " + name);
+  assert(after.size > 0 && after.size <= 16000, "Runtime exceeds file budget");
+  const expected =
+    before ?? snapshot(join(distDir, "win-unpacked/resources/runtime"));
+  assert.equal(after.size, expected.size, "Runtime file count changed");
+  for (const [name, digest] of expected) {
+    if (before) {
+      assert.deepEqual(after.get(name), digest, "Runtime mutation: " + name);
+    } else {
+      assert.equal(
+        after.get(name)?.[0],
+        digest[0],
+        "Installed runtime mismatch: " + name,
+      );
+    }
+  }
   console.log(`PASS runtime immutability, ${after.size} files, 0 changes`);
 }
 
