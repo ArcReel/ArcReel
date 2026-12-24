@@ -29,6 +29,7 @@ export default {
   desktop_free: "Свободно {{size}} ГиБ",
   desktop_open: "Открыть папку",
   desktop_change: "Сменить папку",
+  desktop_data_env: "Папка данных задана переменной ARCREEL_DATA_DIR. Измените или удалите её и перезапустите приложение.",
   desktop_change_hint: "Локальные службы перезапустятся с папкой {{path}}. Скопируйте старые проекты вручную.",
   desktop_onedrive: "Синхронизация OneDrive может вызвать конфликты файлов. Выберите папку вне OneDrive.",
   desktop_folder_error: "Нет доступа к этому пути",

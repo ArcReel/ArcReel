@@ -127,3 +127,11 @@ it("shows free space and sync warnings and confirms a change before restarting",
   expect(await screen.findByRole("alertdialog")).toHaveTextContent("历史项目不会自动搬迁");
   expect(host.fs.changeDataDir).not.toHaveBeenCalled();
 });
+
+it("explains the environment override instead of offering a change that cannot persist", async () => {
+  const host = install();
+  host.fs.getDataDirInfo = async () => ({ path: "/env", freeBytes: 1, isOneDrive: false, overriddenByEnv: true });
+  render(<DataDirectory desktop={getDesktopHost()!} />);
+  expect(await screen.findByText(/ARCREEL_DATA_DIR/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "更改目录" })).toBeDisabled();
+});

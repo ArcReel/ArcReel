@@ -28,6 +28,7 @@ export default {
   desktop_free: "{{size}} GiB available",
   desktop_open: "Open folder",
   desktop_change: "Change folder",
+  desktop_data_env: "ARCREEL_DATA_DIR sets the data folder. Change or unset this variable and reopen the app.",
   desktop_change_hint: "Local services will restart using {{path}}. Existing projects must be copied manually.",
   desktop_onedrive: "OneDrive sync can cause file conflicts. Choose a folder outside OneDrive.",
   desktop_folder_error: "Cannot access this location",

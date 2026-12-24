@@ -131,6 +131,7 @@ if (
     switchToLocal: () => invoke("switchToLocal"),
     getBootState: () => invoke("state"),
     retry: () => invoke("retry"),
+    recoverDataDir: (action) => invoke("recoverDataDir", action),
     openLogsDir: () => invoke("logs"),
     copyDiagnostics: () => invoke("copy"),
     onBootState(cb) {

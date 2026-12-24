@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { TargetStore, normalizeRemoteUrl } from "./target-store";
 import { probeRemote } from "./remote-probe";
 import { installMenu } from "./menu";
-import { sendTelemetry } from "./telemetry";
+import { BootTelemetry, sendTelemetry } from "./telemetry";
 import { ConfigStore } from "./config-store";
 import { ActivityMonitor, type Notice } from "./activity-monitor";
 import { DesktopUpdater } from "./updater";
@@ -92,11 +92,10 @@ const statusURL = pathToFileURL(
   join(import.meta.dirname, "../renderer/index.html"),
 ).href;
 const config = new ConfigStore(profile);
-let dataDir = resolve(
-  env.ARCREEL_DATA_DIR ||
-    config.dataDir ||
-    defaultDataDir(process.platform, app.getPath("home"), env),
-);
+const defaultDir = defaultDataDir(process.platform, app.getPath("home"), env);
+const dataDirSource = (): "env" | "config" | "default" =>
+  env.ARCREEL_DATA_DIR ? "env" : config.dataDir ? "config" : "default";
+let dataDir = resolve(env.ARCREEL_DATA_DIR || config.dataDir || defaultDir);
 const logs = join(profile, "logs");
 const themePath = join(profile, "theme");
 const boundsPath = join(profile, "window.json");
@@ -288,7 +287,7 @@ async function launch() {
   if (app.isPackaged)
     setInterval(() => void updater.check(), 6 * 60 * 60 * 1000).unref();
   let runtime: Runtime;
-  let bootStarted: number | undefined;
+  const boot = new BootTelemetry();
   machine = new BootStateMachine({
     preflight() {
       runtime = locateRuntime(
@@ -312,26 +311,15 @@ async function launch() {
         app.isPackaged,
       ),
     publish(snapshot) {
-      if (snapshot.state === "stopped") bootStarted = undefined;
+      const sample = boot.observe(snapshot);
       if (quitting || remote || win.isDestroyed()) return;
-      if (snapshot.state === "preflighting") bootStarted ??= performance.now();
       if (snapshot.instanceId) config.setInstanceId(snapshot.instanceId);
-      if (
-        bootStarted !== undefined &&
-        (snapshot.state === "ready" || snapshot.state === "maintenance")
-      ) {
+      if (sample) {
         recordDesktop("desktop_boot", {
-          ...(snapshot.state === "ready"
-            ? { outcome: "ready" }
-            : {
-                outcome: "failed",
-                stage: snapshot.failedStage,
-                failure_cause: snapshot.failureCause,
-              }),
-          duration_ms: Math.round(performance.now() - bootStarted),
+          ...sample,
+          data_dir_source: dataDirSource(),
           is_onedrive_path: isOneDrivePath(dataDir, env),
         });
-        bootStarted = undefined;
       }
       const contents = win.webContents;
       if (snapshot.state === "ready") activity.start(loopback());
@@ -339,7 +327,7 @@ async function launch() {
       if (snapshot.state === "ready")
         void win.loadURL(LOCAL_APP_ORIGIN + "/").catch(console.error);
       else if (contents.getURL() === statusURL)
-        contents.send(BOOT_EVENT, snapshot);
+        contents.send(BOOT_EVENT, statusSnapshot());
       else if (
         snapshot.state === "stopping" ||
         snapshot.state === "retrying" ||
@@ -538,6 +526,10 @@ async function switchWorkspace(
   }
 }
 
+function statusSnapshot() {
+  return remoteError ?? { ...machine.snapshot, dataDirSource: dataDirSource() };
+}
+
 function registerIPC() {
   function allowed(
     event: IpcMainEvent | IpcMainInvokeEvent,
@@ -571,6 +563,7 @@ function registerIPC() {
         [
           "data",
           "changeDataDir",
+          "recoverDataDir",
           "logs",
           "copy",
           "exportBundle",
@@ -628,6 +621,7 @@ function registerIPC() {
   });
   handle("changeDataDir", async (path) => {
     try {
+      if (env.ARCREEL_DATA_DIR) return { ok: false, error: "ARCREEL_DATA_DIR" };
       await activity.refresh();
       if (
         quitting ||
@@ -691,10 +685,7 @@ function registerIPC() {
         });
         if (answer.response !== 1)
           throw Error("Unapproved draft root directory");
-        if (
-          (remote?.id ?? "local") !== targetKey ||
-          currentOrigin() !== origin
-        )
+        if ((remote?.id ?? "local") !== targetKey || currentOrigin() !== origin)
           throw Error("Workspace changed");
         approvals.add(root);
       }
@@ -770,6 +761,7 @@ function registerIPC() {
     const disk = await statfs(dataDir).catch(() => null);
     return {
       path: dataDir,
+      overriddenByEnv: !!env.ARCREEL_DATA_DIR,
       freeBytes: disk ? disk.bavail * disk.bsize : null,
       isOneDrive: isOneDrivePath(dataDir, env),
     };
@@ -799,7 +791,35 @@ function registerIPC() {
       activity.start(trustedTargetOrigin(), token ?? undefined);
     else activity.stop();
   });
-  handle("state", async () => remoteError ?? machine.snapshot, "status");
+  handle("state", async () => statusSnapshot(), "status");
+  handle(
+    "recoverDataDir",
+    async (action) => {
+      const failed = machine.snapshot;
+      const canRecover = () =>
+        !remote &&
+        !switching &&
+        !confirming &&
+        !quitting &&
+        !env.ARCREEL_DATA_DIR &&
+        machine.snapshot === failed &&
+        failed.state === "maintenance" &&
+        failed.failureCause === "data_dir";
+      if (!canRecover()) throw Error("Data folder recovery unavailable");
+      if (action === "choose") {
+        const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+          properties: ["openDirectory", "createDirectory"],
+        });
+        if (canceled || !filePaths[0] || !canRecover()) return;
+        config.changeDataDir(filePaths[0]);
+      } else if (action === "reset") {
+        config.resetDataDir(defaultDir);
+      } else throw Error("Invalid recovery action");
+      dataDir = resolve(config.dataDir ?? defaultDir);
+      await machine.retry();
+    },
+    "status",
+  );
   handle(
     "updateRemoteUrl",
     async (url) => {

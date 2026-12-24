@@ -26,6 +26,7 @@ export type Commands = DesktopHost["connections"] & {
   logs: StatusBridge["openLogsDir"];
   state: StatusBridge["getBootState"];
   retry: StatusBridge["retry"];
+  recoverDataDir: StatusBridge["recoverDataDir"];
   copy: StatusBridge["copyDiagnostics"];
 };
 export const channel = (key: keyof Commands) => "arcreel:" + key;

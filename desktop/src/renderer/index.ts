@@ -40,6 +40,30 @@ el("#copy").onclick = async () => {
     el("#copy").textContent = copy;
   }, 1600);
 };
+el("#choose-folder").textContent = text(
+  "选择其他目录",
+  "Choose Another Folder",
+);
+el("#reset-folder").textContent = text("恢复默认目录", "Reset to Default");
+async function recover(action: "choose" | "reset") {
+  const buttons = document.querySelectorAll<HTMLButtonElement>(
+    "#recovery button, #retry",
+  );
+  buttons.forEach((button) => (button.disabled = true));
+  el("#folder-error").textContent = "";
+  try {
+    await api.recoverDataDir(action);
+  } catch {
+    el("#folder-error").textContent = text(
+      "无法使用此目录，请检查写入权限或选择其他目录。",
+      "Could not use this folder. Check write permissions or choose another folder.",
+    );
+  } finally {
+    buttons.forEach((button) => (button.disabled = false));
+  }
+}
+el("#choose-folder").onclick = () => recover("choose");
+el("#reset-folder").onclick = () => recover("reset");
 const input = document.querySelector("input")!;
 const form = document.querySelector("form")!;
 el("#remote-title").textContent = text(
@@ -107,7 +131,17 @@ function render(state: StatusSnapshot) {
     state.state === "retrying"
       ? text("正在重新启动本地服务", "Restarting local services")
       : stages[state.stage ?? "boot"];
-  el("p").textContent = state.conclusion?.[zh ? "zh" : "en"] ?? "";
+  const folderFailure = failed && state.failureCause === "data_dir";
+  const overridden = state.dataDirSource === "env";
+  el("#recovery").hidden = !folderFailure || overridden;
+  el("#folder-error").textContent = "";
+  el("p").textContent =
+    folderFailure && overridden
+      ? text(
+          "环境变量 ARCREEL_DATA_DIR 指定的数据目录不可写。请修复目录权限，或修改、移除此变量后重新打开应用。",
+          "The data folder set by ARCREEL_DATA_DIR is not writable. Fix its permissions, or change or unset the variable and reopen the app.",
+        )
+      : (state.conclusion?.[zh ? "zh" : "en"] ?? "");
   el("pre").textContent = state.tail?.join("\n") ?? "";
 }
 api.onBootState(render);

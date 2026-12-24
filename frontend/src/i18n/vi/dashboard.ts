@@ -29,6 +29,7 @@ export default {
   desktop_free: "Còn trống {{size}} GiB",
   desktop_open: "Mở thư mục",
   desktop_change: "Đổi thư mục",
+  desktop_data_env: "ARCREEL_DATA_DIR xác định thư mục dữ liệu. Hãy thay đổi hoặc bỏ biến này và mở lại ứng dụng.",
   desktop_change_hint: "Dịch vụ cục bộ sẽ khởi động lại và dùng {{path}}. Bạn cần tự sao chép các dự án cũ.",
   desktop_onedrive: "Đồng bộ OneDrive có thể gây xung đột tệp. Hãy chọn thư mục ngoài OneDrive.",
   desktop_folder_error: "Không truy cập được vị trí này",

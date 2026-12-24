@@ -131,6 +131,19 @@ p {
   background: color-mix(in srgb, var(--error) 9%, transparent);
   color: var(--error);
 }
+#recovery:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+#folder-error:empty {
+  display: none;
+}
+#folder-error {
+  flex-basis: 100%;
+  color: var(--error);
+}
 summary {
   cursor: pointer;
   color: var(--muted);

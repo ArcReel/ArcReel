@@ -23,6 +23,9 @@ export interface BootStatusSnapshot {
   engineVersion?: string;
   instanceId?: string;
   failureCause?: string;
+  failureErrno?: string;
+  failureOp?: string;
+  dataDirSource?: "env" | "config" | "default";
   failedStage?: string;
   conclusion?: { zh: string; en: string };
   tail?: string[];
@@ -115,6 +118,7 @@ export interface DesktopHost {
       path: string;
       freeBytes: number | null;
       isOneDrive: boolean;
+      overriddenByEnv?: boolean;
     }>;
     changeDataDir(nextPath: string): Promise<{ ok: boolean; error?: string }>;
   };
@@ -180,6 +184,7 @@ export interface StatusBridge {
   getBootState(): Promise<StatusSnapshot>;
   onBootState(cb: (state: StatusSnapshot) => void): () => void;
   retry(): Promise<void>;
+  recoverDataDir(action: "choose" | "reset"): Promise<void>;
   openLogsDir(): Promise<void>;
   copyDiagnostics(): Promise<void>;
 }

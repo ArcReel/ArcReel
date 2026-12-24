@@ -7,7 +7,8 @@ import { ConfigStore } from "../config-store";
 import { classifyFailure } from "../classify-failure";
 import { buildSidecarEnv, readDesktopEnvFile } from "../env-builder";
 import { parseBootLine } from "../sidecar-manager";
-import { sendTelemetry } from "../telemetry";
+import { BootStateMachine } from "../boot-state-machine";
+import { BootTelemetry, sendTelemetry } from "../telemetry";
 
 it("limits desktop.env to telemetry settings and shares the database identity across boots", ({
   onTestFinished,
@@ -104,4 +105,81 @@ it("honors opt-outs before sending a local boot", async ({
       body: expect.stringContaining('"event":"desktop_boot"'),
     }),
   );
+});
+
+it("measures one boot across retries, resetting after completion or cancellation", ({
+  onTestFinished,
+}) => {
+  const now = vi.spyOn(performance, "now");
+  onTestFinished(() => now.mockRestore());
+  const boot = new BootTelemetry();
+  const step = (
+    ms: number,
+    state: import("../../shared/desktop-bridge").BootStatusSnapshot["state"],
+  ) => {
+    now.mockReturnValue(ms);
+    return boot.observe({
+      state,
+      generation: 1,
+      stage: state === "stage" ? "importing" : undefined,
+    });
+  };
+  step(0, "preflighting");
+  step(2, "spawning");
+  step(5, "stage");
+  step(15, "retrying");
+  step(16, "preflighting");
+  step(18, "spawning");
+  step(20, "stage");
+  expect(step(30, "ready")).toEqual({
+    outcome: "ready",
+    duration_ms: 30,
+    retry_count: 1,
+    stage_preflighting_ms: 4,
+    stage_spawning_ms: 5,
+    stage_importing_ms: 20,
+    stage_retrying_ms: 1,
+  });
+  step(40, "preflighting");
+  step(50, "stopped");
+  step(100, "preflighting");
+  expect(step(102, "ready")).toEqual({
+    outcome: "ready",
+    duration_ms: 2,
+    stage_preflighting_ms: 2,
+    retry_count: 0,
+  });
+});
+
+it("keeps OS error codes but excludes paths and raw messages from failed boot samples", async () => {
+  const boot = new BootTelemetry();
+  const samples: unknown[] = [];
+  const machine = new BootStateMachine({
+    preflight: () => ({
+      warnings: [],
+      hardFailure:
+        "Data directory: Error: EPERM: operation not permitted, mkdir '/private/customer'",
+    }),
+    spawn: () => {
+      throw Error("unexpected spawn");
+    },
+    publish(snapshot) {
+      const sample = boot.observe(snapshot);
+      if (sample) samples.push(sample);
+    },
+  });
+  await machine.start();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(samples).toEqual([
+    {
+      outcome: "failed",
+      failure_cause: "data_dir",
+      stage: "preflighting",
+      failure_errno: "EPERM",
+      failure_op: "mkdir",
+      retry_count: 0,
+      duration_ms: expect.any(Number),
+      stage_preflighting_ms: expect.any(Number),
+    },
+  ]);
 });

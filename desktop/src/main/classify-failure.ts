@@ -68,5 +68,25 @@ export function classifyFailure(message: string) {
     "ArcReel 本地服务意外退出。可先点击「重新启动」；如反复出现，请复制诊断信息提交反馈。",
     "ArcReel stopped unexpectedly. Try clicking Restart, or copy diagnostics to share with support.",
   ];
-  return { cause, kind, retry: kind === "transient", conclusion: { zh, en } };
+  // Only allow listed codes and operations out of local diagnostics.
+  const errno = message.match(
+    /\b(EPERM|EACCES|ENOENT|ENOTDIR|EISDIR|ENOSPC|EROFS|EEXIST|EBUSY|EMFILE|ENFILE|EINVAL|ENAMETOOLONG|EIO|EADDRINUSE|ETIMEDOUT|EAGAIN)\b/,
+  )?.[1];
+  const syscall = message.match(/, (mkdir|stat|open|unlink)\b/)?.[1];
+  const op =
+    cause === "data_dir"
+      ? syscall === "mkdir"
+        ? "mkdir"
+        : "probe"
+      : /\bspawn\b/i.test(message)
+        ? "spawn"
+        : syscall;
+  return {
+    cause,
+    kind,
+    errno,
+    op,
+    retry: kind === "transient",
+    conclusion: { zh, en },
+  };
 }

@@ -29,6 +29,7 @@ export default {
   desktop_free: "可用空间 {{size}} GiB",
   desktop_open: "打开目录",
   desktop_change: "更改目录",
+  desktop_data_env: "数据目录由环境变量 ARCREEL_DATA_DIR 指定。请修改或移除此变量后重新打开应用。",
   desktop_change_hint: "本地服务将重启并使用 {{path}}。历史项目不会自动搬迁，请手动复制。",
   desktop_onedrive: "OneDrive 同步可能导致文件冲突，建议选择非同步目录。",
   desktop_folder_error: "无法访问该位置",

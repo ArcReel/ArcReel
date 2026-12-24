@@ -66,7 +66,7 @@ export function DataDirectory({ desktop }: Props) {
           <Button variant="outline" onClick={() => void desktop.fs.openPath(info.path).then(ok => {
             if (!ok) setError(t("desktop_folder_error"));
           })}>{t("desktop_open")}</Button>
-          <Button variant="outline" disabled={busy} onClick={() => {
+          <Button variant="outline" disabled={busy || info.overriddenByEnv} onClick={() => {
             setError("");
             void desktop.fs.pickDirectory({ defaultPath: info.path }).then(path => {
               if (path !== info.path) setNext(path);
@@ -74,6 +74,7 @@ export function DataDirectory({ desktop }: Props) {
           }}>{t("desktop_change")}</Button>
         </div>
       </SettingRow>}
+      {info?.overriddenByEnv && <p className="p-4 text-sm">{t("desktop_data_env")}</p>}
       {info?.isOneDrive && <p role="alert" className="bg-warn/10 p-4 text-sm">{t("desktop_onedrive")}</p>}
       {error && <p role="alert" className="p-4 text-sm text-destructive">{error}</p>}
       <AlertDialog open={!!next} onOpenChange={open => { if (!open && !busy) setNext(null); }}>
