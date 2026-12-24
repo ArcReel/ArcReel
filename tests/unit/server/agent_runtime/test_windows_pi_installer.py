@@ -41,8 +41,9 @@ async def test_windows_pi_switches_only_after_verification(windows, tmp_path, mo
     def download(home, filename):
         if filename == asset:
             with zipfile.ZipFile(home / asset, "w") as archive:
-                archive.writestr("pi.exe", case)
-                archive.writestr("theme/light.json", "{}")
+                prefix = "pi/" if case == "install" else ""
+                archive.writestr(prefix + "pi.exe", case)
+                archive.writestr(prefix + "theme/light.json", "{}")
                 if case == "traversal":
                     archive.writestr(r"..\escape", "")
         else:
