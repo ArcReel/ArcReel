@@ -58,7 +58,7 @@ ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`，数据库 Alemb
 1. 完整备份数据根（`ARCREEL_DATA_DIR` 指向的整个目录）与数据库（SQLite 的 `arcreel.db` 或 PostgreSQL 转储），详见[备份与恢复](../ops/deployment.md#backup-and-restore)。
 2. 确认当前实例已运行过 `v0.40.0`，数据库处于 `v0.40.0`（`e9a1c3f4d812`）或更新的已知版本，且所有存量项目处于项目结构 `v22`（无待迁移失败记录）。
 3. 若旧部署曾通过 `CLAUDE_CONFIG_DIR` 将 Claude 会话配置指向自定义目录，升级迁移前请继续保留该环境变量并挂载对应宿主机目录，确保迁移回填程序能定位本地 JSONL 会话文件。
-4. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多 Harness 状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。
+4. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多 Harness 状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。1.0 镜像已不再包含 `bwrap`，无需再运行旧版的 `bwrap` 验证命令。
 
 ### 1.4 项目内容与升级报告 {#project-upgrade}
 

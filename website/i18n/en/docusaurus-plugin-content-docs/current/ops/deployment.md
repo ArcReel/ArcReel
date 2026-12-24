@@ -390,6 +390,8 @@ The bundled Compose files set a default 60-second total container stop grace per
 
 These steps apply to instances that already run `v0.40.0` or later. Upgrade older instances to `v0.40.0` first. If the data root still uses the old layout, follow [Data Root Layout Migration](#data-root-layout-migration).
 
+When upgrading from `v0.40.0` to `1.0.0`, update your `docker-compose.yml` to match the new `deploy/docker-compose.yml`. Add the Harness state mounts and remove `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN`. The 1.0 image no longer includes the `bwrap` sandbox, so skip the old `docker compose run --rm arcreel bwrap --ro-bind / / true` check.
+
 From `deploy/` (if you pinned the image to `0.40.0` in Section 5.4, first change `image` in the Compose file back to your target 1.0 tag such as `arcreel/arcreel:1.0.0` or `arcreel/arcreel:latest`):
 
 ```bash
@@ -405,6 +407,8 @@ curl -f http://localhost:1241/health
 ### 5.3 Upgrade the Production Deployment {#upgrade-postgresql-deployment}
 
 The instance must likewise already run `v0.40.0` or later. Upgrade older instances to `v0.40.0` first; see [Data Root Layout Migration](#data-root-layout-migration).
+
+When upgrading from `v0.40.0` to `1.0.0`, update your `docker-compose.yml` to match the new `deploy/production/docker-compose.yml`. Add the Harness state mounts and remove `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN`. The 1.0 image no longer includes the `bwrap` sandbox, so skip the old `docker compose run --rm arcreel bwrap --ro-bind / / true` check.
 
 From `deploy/production/` (if you pinned the image to `0.40.0` in Section 5.4, first change `image` in the Compose file back to your target 1.0 tag such as `arcreel/arcreel:1.0.0` or `arcreel/arcreel:latest`):
 
