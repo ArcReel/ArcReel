@@ -78,6 +78,22 @@ async function selectFromSwitcher(
   return workspacePage(app, previous);
 }
 
+async function returnToLocal(app: ElectronApplication, page: Page) {
+  const host = await app.browserWindow(page);
+  await host.evaluate((win) => {
+    win.focus();
+    win.webContents.focus();
+    win.webContents.sendInputEvent({
+      type: "keyDown",
+      keyCode: "L",
+      modifiers: [
+        "shift",
+        process.platform === "darwin" ? "meta" : "control",
+      ],
+    });
+  });
+}
+
 async function movie(windows: Page[]) {
   const paths = await Promise.all(windows.map((page) => page.video()!.path()));
   const ffmpeg = execFileSync(
@@ -406,6 +422,29 @@ test("offline startup and native menu recovery with legacy servers and isolated 
     );
     await a.evaluate(() => localStorage.setItem("account", "A"));
     await expect(await switcher(app)).toHaveAccessibleName(/0\.40\.0/);
+    // A host shortcut must respect a dirty page even if it consumes key events.
+    await a.evaluate(() =>
+      window.addEventListener("beforeunload", (e) => e.preventDefault(), {
+        once: true,
+      }),
+    );
+    await app.evaluate(({ dialog }) => {
+      const original = dialog.showMessageBox;
+      Object.assign(dialog, {
+        showMessageBox: async () => {
+          dialog.showMessageBox = original;
+          Reflect.set(dialog, "cancelledSwitch", true);
+          return { response: 0 };
+        },
+      });
+    });
+    await returnToLocal(app, a);
+    await expect
+      .poll(() =>
+        app!.evaluate(({ dialog }) => Reflect.get(dialog, "cancelledSwitch")),
+      )
+      .toBe(true);
+    expect(await a.evaluate(() => localStorage.getItem("account"))).toBe("A");
     const b = await selectFromSwitcher(app, a, "B");
     await expect(b.locator("main")).toHaveText("Legacy workspace");
     expect(await b.evaluate(() => localStorage.getItem("account"))).toBeNull();
@@ -438,6 +477,19 @@ test("offline startup and native menu recovery with legacy servers and isolated 
     expect(await again.evaluate(() => localStorage.getItem("account"))).toBe(
       "A",
     );
+    // A nonresponsive workspace cannot hold the native switcher hostage.
+    await (await app.browserWindow(again)).evaluate((win) => {
+      win.webContents.executeJavaScriptInIsolatedWorld = () => new Promise(() => {});
+    });
+    await app.evaluate(({ dialog }) => {
+      const original = dialog.showMessageBox;
+      Object.assign(dialog, {
+        showMessageBox: async () => {
+          dialog.showMessageBox = original;
+          return { response: 1 };
+        },
+      });
+    });
     const local = await selectFromSwitcher(app, again, "manage");
     await local.waitForURL(/^arcreel-app:\/\/local\//, {
       waitUntil: "domcontentloaded",
@@ -453,19 +505,7 @@ test("offline startup and native menu recovery with legacy servers and isolated 
     await legacy.evaluate(() =>
       window.addEventListener("keydown", (e) => e.preventDefault()),
     );
-    const host = await app.browserWindow(legacy);
-    await host.evaluate((win) => {
-      win.focus();
-      win.webContents.focus();
-      win.webContents.sendInputEvent({
-        type: "keyDown",
-        keyCode: "L",
-        modifiers: [
-          "shift",
-          process.platform === "darwin" ? "meta" : "control",
-        ],
-      });
-    });
+    await returnToLocal(app, legacy);
     await expect
       .poll(() => new TargetStore(root).getActive())
       .toEqual({ kind: "local" });

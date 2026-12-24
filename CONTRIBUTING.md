@@ -170,7 +170,7 @@ gh workflow run sync-public-skills.yml --ref <tag>
 
 1. PR 按 conventional commits 规范以 squash merge 合入 `main`
 2. release-please 扫描自上次发版以来的 commit，自动创建或更新标题形如 `chore(main): release X.Y.Z` 的 Release PR，其中包含下一个版本号以及更新后的 `CHANGELOG.md`
-3. 合并该 Release PR 后，系统会自动创建 `vX.Y.Z` tag 并发布对应的 GitHub Release
+3. 合并该 Release PR 后，系统会自动创建 `vX.Y.Z` tag 并发布对应的 GitHub Release；`scripts/format_release_notes.py` 会在正文顶部维护桌面版下载表格，并在存在版本亮点或条目过多时折叠原始提交明细（`CHANGELOG.md` 仍保留完整归档）
 
 ### commit type → 版本步进
 
@@ -179,9 +179,9 @@ gh workflow run sync-public-skills.yml --ref <tag>
 | `feat`      | minor   | ✨ 新功能 |
 | `fix`       | patch   | 🐛 Bug 修复 |
 | `feat!` / 任意 type + `!` / footer 含 `BREAKING CHANGE:` | **major** | ⚠️ BREAKING CHANGES（changelog 置顶） |
-| `chore` / `ci` / `build` / `test` / `style` | 不步进 | 隐藏 |
+| `chore` / `ci` / `build` / `test` / `style` / `refactor` / `docs` | 不步进 | 隐藏 |
 
-`perf`、`refactor`、`docs` 和 `revert` 也会列入 changelog。
+`perf` 和 `revert` 也会列入 changelog。
 
 `pyproject.toml` 和 `frontend/package.json` 中的 `version` 字段由 release-please 自动维护（见 `pyproject.toml` 中的 `# managed by release-please` 注释），**开发者应将其视为只读**。Release PR 上的工作流运行 `uv lock --upgrade-package arcreel-catalog-data`，同步应用版本并把出厂模型目录锁定到官方目录仓库 `main` 的最新提交。工作流检查目录文件，并核对内置供应商集合与 `PROVIDER_REGISTRY` 完全一致。升级或校验失败时工作流报错，只有校验通过后才提交 `uv.lock` 的变更。实际版本状态以 git tag 和 `.release-please-manifest.json` 为准。
 

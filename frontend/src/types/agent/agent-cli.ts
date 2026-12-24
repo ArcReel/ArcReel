@@ -1,10 +1,11 @@
-export type CliResolutionSource = "explicit" | "managed" | "path" | "none";
+export type CliResolutionSource = "explicit" | "managed" | "bundled" | "path" | "none";
 export type CliUpdateStatus = "unknown" | "up_to_date" | "update_available" | "check_failed";
 
 export interface CliJob {
   id: string;
   action: "install" | "update";
   phase: "download" | "install" | "verify" | "publish" | "completed" | "cancelled" | "failed";
+  detail?: string | null;
   error: "download" | "install" | "verify" | "storage" | "timeout" | "busy" | "tools" | null;
 }
 

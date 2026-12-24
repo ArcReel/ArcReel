@@ -87,8 +87,10 @@ it("probes public endpoints only, including older servers and connection failure
   const url = "http://127.0.0.1:" + address.port;
   try {
     expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: true });
-    for (auth of ['{"enabled":false}', ""])
-      expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: false });
+    auth = '{"enabled":false}';
+    expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: false });
+    auth = "";
+    expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: null });
     auth = '{"auth_enabled":true}';
     expect(await probeRemote(url)).toEqual({
       ok: false,
@@ -121,23 +123,24 @@ it("probes public endpoints only, including older servers and connection failure
       health = JSON.stringify({ status: "ok", version });
       expect(await probeRemote(url)).toEqual({
         ok: true,
-        authEnabled: false,
+        authEnabled: null,
         legacyVersion: version,
       });
     }
     for (const version of ["1.0.0", "1.0.1-beta", "2.0.0", "not a version"]) {
       health = JSON.stringify({ status: "ok", version });
-      expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: false });
+      expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: null });
     }
     versioned = '{"status":"ok","version":"0.39.0"}';
     for (health of ['{"status":"ok"}', ""])
       expect(await probeRemote(url)).toMatchObject({
         ok: true,
         legacyVersion: "0.39.0",
+        authEnabled: null,
       });
     versioned = "hang";
     health = '{"status":"ok"}';
-    expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: false });
+    expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: null });
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

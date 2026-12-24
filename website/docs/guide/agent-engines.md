@@ -90,7 +90,11 @@ Docker 镜像预装了独立 [Pi 发行包](https://github.com/earendil-works/pi
 
 在 Linux 或 macOS 上，打开「设置 → Agent → Harness」，可对 Claude Code、Codex、Antigravity 和 Pi 执行检查更新与一键安装；检测到新版本后点击「更新」即可升级。ArcReel 在服务器上运行官方安装程序或校验官方压缩包，验证版本后才切换，安装过程中可以取消。当已有 Agent 使用的 Harness 存在新版本时，设置导航、我的 Agent 页及会话报错卡片会给出轻量提示。Docker 重建时请保留数据卷，其中的 `runtime/cli-bin` 和 `runtime/managed-cli` 分别存放命令入口和安装文件。
 
-ArcReel 依次查找显式配置的路径、对应环境变量、托管目录和系统（含登录 Shell）的 `PATH`。手动指定路径时，请自行更新该文件。要改用托管版本，请先清除路径覆盖。使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
+ArcReel 依次查找自定义路径、对应环境变量、ArcReel 托管目录、桌面版内置的 Pi 和系统（含登录 Shell）的 `PATH`。更新系统版或内置版时，ArcReel 会另行安装并优先使用托管版本，原文件保持不变。指定自定义路径或设置 `ARCREEL_PI_CLI_PATH` 等环境变量后，请自行更新该文件，或清除路径覆盖后再使用托管版本。
+
+Windows 支持原生 `.exe` 和 npm 生成的 Node.js 启动脚本（`.cmd` 或 `.bat`）。使用后者时，请确保 `node.exe` 位于脚本同一目录或服务进程的 `PATH` 中。安装失败时可在 Harness 卡片上查看脱敏后的错误摘要。通过 GitHub API 检查更新时会使用「技能市场」中的「GitHub 访问代理」，安装程序仍从官方地址下载。
+
+使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
 
 ## 2. OAuth 登录与团队合规指引 {#oauth-and-compliance}
 

@@ -35,7 +35,7 @@ For installation steps, see [Getting Started](../guide/getting-started.md#instal
 - **Backup**: wait for running tasks to finish and cancel any queued tasks, quit the desktop app, then copy the entire data folder.
 - **Updates**: the desktop app checks for and downloads updates automatically. When the download finishes, click **Restart and update** under **Settings → About**. Back up the data folder before updating.
 - **Sign-in**: the local workspace does not require sign-in and does not read `.env`.
-- **Remote instances**: connect to a deployed ArcReel instance under **Settings → General → Workspace connections**. Its data stays on the remote instance. Use the workspace button at the top left to switch to the local workspace or another saved connection. **Manage Connections Locally…** switches to the local workspace and opens connection settings. Even on a remote sign-in page, press `Ctrl+Shift+L` on Windows or `⌘+Shift+L` on macOS to return to the local workspace. If the server reports a version older than 1.0.0, the app warns that some features may be unavailable. You can still connect.
+- **Remote instances**: connect to a deployed ArcReel instance under **Settings → General → Workspace connections**. Its data stays on the remote instance. Use the workspace button at the top left to switch to the local workspace or another saved connection. **Manage Connections Locally…** switches to the local workspace and opens connection settings. Even on a remote sign-in page, press `Ctrl+Shift+L` on Windows or `⌘+Shift+L` on macOS to return to the local workspace. If the page reports unsaved changes or stops responding, the app asks for confirmation before switching. If the server reports a version older than 1.0.0, the app warns that some features may be unavailable. You can still connect.
 
 If the system cannot start local services, check permissions and your security software’s quarantine history, then click **Restart**. If files are missing, a module fails to load, or the bundled Python runtime repeatedly exits early, click **Download Installer** to open GitHub Releases. Download the installer for your platform, quit ArcReel, back up the data folder, and reinstall the app.
 
@@ -299,8 +299,8 @@ The default deployment examples currently include these core variables:
 | `ARCREEL_DATA_DIR` | `projects` | Data root; projects, the default SQLite database, logs, and Vertex credentials all live under it |
 | `CORS_ORIGINS` | Wildcard | When narrowed to an allowlist, browser MCP client origins must be listed too |
 | `ARCREEL_OFFICIAL_SERVICE_URL` | Built-in official service address | The official service behind market install counts, ratings, and submissions; set it to empty to turn it off entirely, leaving the market to read market sources only |
-| `DO_NOT_TRACK` | Unset | Set to `1` to disable anonymous usage and diagnostics reporting. Takes precedence over `ARCREEL_TELEMETRY_ENABLED` |
-| `ARCREEL_TELEMETRY_ENABLED` | `true` | Send anonymous usage and diagnostic data to the official service |
+| `DO_NOT_TRACK` | Unset | Set to `1` to disable usage and diagnostics reporting. Takes precedence over `ARCREEL_TELEMETRY_ENABLED` |
+| `ARCREEL_TELEMETRY_ENABLED` | `true` | Send usage statistics and diagnostics to the official service. Generation tasks, endpoint trials and usage reports may include the provider category or domain, endpoint and media types, model ID and a hash of the model namespace. Failures may also include the stage, error code, HTTP status and ComfyUI node and exception types. Exception messages and stack traces are excluded |
 
 Notes:
 

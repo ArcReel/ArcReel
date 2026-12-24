@@ -27,6 +27,7 @@ from lib.infra.error_params import (
     shrink_json_strings,
     shrinkable_copy,
 )
+from lib.infra.logging_utils import redact_provider_text, sanitize_diagnostic_payload
 
 CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
     {
@@ -231,6 +232,9 @@ def encode_failure(code: str, /, **params: Any) -> str:
     if code not in FAILURE_CODE_KEYS:
         raise KeyError(f"unknown failure code: {code!r}")
     if params:
+        # 级联原因已经是编码过的失败信封，按普通文本清洗可能破坏其中的 JSON。
+        if code != CASCADE_FAILURE_CODE:
+            params = sanitize_diagnostic_payload(params, redact_text=redact_provider_text)
         return f"[{code}] {json.dumps(params, ensure_ascii=False, sort_keys=True, default=str)}"
     return f"[{code}]"
 

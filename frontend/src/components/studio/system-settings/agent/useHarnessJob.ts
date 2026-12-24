@@ -128,7 +128,7 @@ export function useHarnessJob(engine?: CliEngineStatus, onCompleted?: OnComplete
   return {
     active, pending,
     phase: active && job ? t(`agent_cli_phase_${job.phase}`) : null,
-    error: error || (job?.error && t(`agent_cli_error_${job.error}`)),
+    error: error || (job?.error && [t(`agent_cli_error_${job.error}`), job.detail].filter(Boolean).join(" ")),
     disabled: pending || job?.phase === "publish",
     act: () => { if (kind) void watchers.get(kind)?.act(); },
   };

@@ -47,7 +47,7 @@ export async function probeRemote(rawUrl: string): Promise<RemoteProbeResult> {
     // A missing or slow optional version endpoint cannot invalidate a healthy server.
     const version = versionOf(health);
     const auth = await get("/api/v1/auth/status");
-    let authEnabled = false;
+    let authEnabled: boolean | null = null;
     if (auth.status === 200) {
       const enabled = (await auth.json())?.enabled;
       if (typeof enabled !== "boolean") return invalid;

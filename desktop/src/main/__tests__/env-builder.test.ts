@@ -25,10 +25,19 @@ it.each(["darwin", "win32"])(
       ARCREEL_DATA_DIR: "中文 目录",
       ARCREEL_SKIP_LEGACY_LOG_MIGRATION: "1",
       NO_PROXY: "127.0.0.1,localhost,::1",
-      ARCREEL_PI_CLI_PATH: "bin/pi",
+      ARCREEL_PI_BUNDLED_PATH: "bin/pi",
     });
     expect(buildSidecarEnv(platform, {}, "data")).not.toHaveProperty(
-      "ARCREEL_PI_CLI_PATH",
+      "ARCREEL_PI_BUNDLED_PATH",
     );
   },
 );
+
+it("preserves a manual Pi override alongside the bundled fallback", () => {
+  expect(
+    buildSidecarEnv("darwin", { ARCREEL_PI_CLI_PATH: "/custom/pi" }, "data", "bin/pi"),
+  ).toMatchObject({
+    ARCREEL_PI_CLI_PATH: "/custom/pi",
+    ARCREEL_PI_BUNDLED_PATH: "bin/pi",
+  });
+});

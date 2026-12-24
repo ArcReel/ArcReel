@@ -31,24 +31,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import { useAppStore } from "@/stores/app-store";
-import type { CliEngineStatus, CliResolutionSource } from "@/types";
+import type { CliEngineStatus } from "@/types";
 import { errMsg } from "@/utils/async";
 import { formatDate } from "@/utils/date-format";
 import { SettingCard } from "../SettingRows";
 import { useHarnessJob } from "./useHarnessJob";
-
-function sourceBadgeKey(source: CliResolutionSource): string {
-  switch (source) {
-    case "explicit":
-      return "agent_cli_source_explicit";
-    case "managed":
-      return "agent_cli_source_managed";
-    case "path":
-      return "agent_cli_source_path";
-    default:
-      return "agent_cli_source_none";
-  }
-}
 
 function CliRow({ engine, loading, onPath }: {
   engine: CliEngineStatus;
@@ -99,9 +86,12 @@ function CliRow({ engine, loading, onPath }: {
             </span>
           </div>
           {engine.installed ? (
-            <p className="text-xs text-muted-foreground">{t(`dashboard:${sourceBadgeKey(engine.resolved_source)}`)}</p>
+            <Badge variant="outline" className="w-fit">{t(`dashboard:agent_cli_source_${engine.resolved_source}`)}</Badge>
           ) : engine.can_install && (
             <p className="text-xs text-muted-foreground">{t("dashboard:agent_cli_official")}</p>
+          )}
+          {canAct && engine.resolved_source === "path" && (
+            <p className="text-xs text-muted-foreground">{t("dashboard:agent_cli_path_update_hint")}</p>
           )}
           {manualUpdate && engine.resolved_source === "explicit" ? (
             <p className="text-xs text-muted-foreground">{t("dashboard:agent_cli_explicit_update_hint")}</p>
@@ -112,7 +102,7 @@ function CliRow({ engine, loading, onPath }: {
             </details>
           )}
           {engine.node_available === false && <p className="text-xs text-warn">{t("dashboard:agent_node_missing")}</p>}
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          {error && <p role="alert" className="text-sm wrap-anywhere text-destructive">{error}</p>}
         </div>
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
@@ -137,6 +127,7 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
   const { t, i18n } = useTranslation(["dashboard", "common"]);
   const { engines, loading, checkingUpdates, error: loadError, loadStatus, checkUpdates, updateEngine } = useHarnessStatusStore();
   const [pathTarget, setPathTarget] = useState<CliEngineStatus | null>(null);
+  const [pathOpen, setPathOpen] = useState(false);
   const [pathDraft, setPathDraft] = useState("");
   const [savingPath, setSavingPath] = useState(false);
   const installed = engines.filter(engine => engine.installed);
@@ -167,7 +158,9 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
   const openPathDialog = (engine: CliEngineStatus) => {
     setPathTarget(engine);
     setPathDraft(engine.explicit_path ?? "");
+    setPathOpen(true);
   };
+  const closePath = () => setPathOpen(false);
 
   const handleSavePath = async () => {
     if (!pathTarget) return true;
@@ -175,7 +168,7 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
     try {
       const updated = await API.setAgentCliPath(pathTarget.engine_kind, pathDraft.trim() || null);
       updateEngine(updated);
-      setPathTarget(null);
+      closePath();
       useAppStore.getState().pushToast(t("dashboard:agent_cli_path_saved"), "success");
       return true;
     } catch (err) {
@@ -187,10 +180,9 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
   };
 
   const confirmLeave = useConfirmLeave();
-  const closePath = () => setPathTarget(null);
   useLeaveGuard({
     scope: "engine-path",
-    dirty: pathTarget !== null && pathDraft.trim() !== (pathTarget.explicit_path ?? ""),
+    dirty: pathOpen && pathDraft.trim() !== (pathTarget?.explicit_path ?? ""),
     saving: savingPath,
     save: handleSavePath,
     discard: closePath,
@@ -229,7 +221,11 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
         </SettingCard>
       )}
 
-      <Dialog open={pathTarget !== null} onOpenChange={(open) => !open && !savingPath && confirmLeave(closePath, { scope: "engine-path" })}>
+      <Dialog
+        open={pathOpen}
+        onOpenChange={(open) => !open && !savingPath && confirmLeave(closePath, { scope: "engine-path" })}
+        onOpenChangeComplete={(open) => { if (!open) setPathTarget(null); }}
+      >
         <DialogContent size="default">
           <DialogHeader>
             <DialogTitle>
@@ -242,7 +238,7 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
               <div className="mb-4 space-y-2 rounded-lg bg-muted p-3">
                 <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
                   {t("dashboard:agent_cli_current_path_label")}
-                  <Badge variant="outline">{t(`dashboard:${sourceBadgeKey(pathTarget.resolved_source)}`)}</Badge>
+                  <Badge variant="outline">{t(`dashboard:agent_cli_source_${pathTarget.resolved_source}`)}</Badge>
                 </div>
                 <code className="block font-mono text-xs break-all select-all" translate="no">{pathTarget.resolved_path}</code>
               </div>
@@ -255,7 +251,6 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
                 id="agent-cli-explicit-path"
                 mono
                 spellCheck={false}
-                placeholder="/usr/local/bin/claude"
                 value={pathDraft}
                 onChange={(e) => setPathDraft(e.target.value)}
                 disabled={savingPath}

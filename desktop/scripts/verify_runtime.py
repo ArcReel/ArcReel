@@ -30,11 +30,13 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(root / 'backend'))
 import lib, server, arcreel_catalog_core, arcreel_market_core, imageio_ffmpeg, boto3
-import anthropic, fastapi, mcp, pydantic, sqlalchemy
+import anthropic, fastapi, mcp, openai, pydantic, sqlalchemy
 from anthropic.lib.streaming._messages import accumulate_event
 with anthropic.Anthropic(api_key="smoke") as client:
     assert callable(client.messages.create) and callable(accumulate_event)
-for module in (lib, server, arcreel_catalog_core, arcreel_market_core, imageio_ffmpeg, boto3, anthropic, fastapi, mcp, pydantic, sqlalchemy):
+with openai.OpenAI(api_key="smoke") as client:
+    assert callable(client.responses.create) and callable(client.chat.completions.create)
+for module in (lib, server, arcreel_catalog_core, arcreel_market_core, imageio_ffmpeg, boto3, anthropic, fastapi, mcp, openai, pydantic, sqlalchemy):
     assert Path(module.__file__).resolve().is_relative_to(root), module
 assert Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve().is_relative_to(root)
 from contextlib import closing
@@ -242,7 +244,7 @@ def verify(root: Path, max_files: int = MAX_RUNTIME_FILES) -> None:
     print(f"{target.name}: {count} files, {size} bytes, 0 editable paths", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         cwd = Path(tmp)
-        env = {**smoke_env(cwd), "ARCREEL_PI_CLI_PATH": str(pi)}
+        env = {**smoke_env(cwd), "ARCREEL_PI_BUNDLED_PATH": str(pi)}
         subprocess.run([python, *FLAGS, "-c", IMPORT_CHECK, root], cwd=cwd, env=env, check=True, timeout=120)
         print("Relocated imports, ffmpeg and S3: PASS")
         version = subprocess.check_output([pi, "--version"], cwd=cwd, env=env, timeout=30, encoding="utf-8").strip()

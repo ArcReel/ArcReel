@@ -1,0 +1,18 @@
+diff --git a/templates/nsis/include/extractAppPackage.nsh b/templates/nsis/include/extractAppPackage.nsh
+index f5470bf52e923dc47266cea4684c76ef78ced451..1b9812e33beb7aac1dae6dcca6476db29931dee8 100644
+--- a/templates/nsis/include/extractAppPackage.nsh
++++ b/templates/nsis/include/extractAppPackage.nsh
+@@ -98,5 +98,12 @@
+   Pop $R0
+   SetOutPath $R0
+-
++
++  # Keep the copy fallback for other volumes and existing installations.
++  ${if} $installMode == "CurrentUser"
++    IfFileExists "$OUTDIR\resources" +3
++    Rename "$PLUGINSDIR\7z-out\resources" "$OUTDIR\resources"
++    ClearErrors
++  ${endif}
++
+   # Retry counter
+   StrCpy $R1 0

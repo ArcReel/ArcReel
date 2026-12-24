@@ -36,16 +36,16 @@ export function preflight(
     }
   }
   try {
-    probeDataDir(dataDir);
+    probeDataDir(dataDir, { create: true });
     return { hardFailure: null, warnings };
   } catch (error) {
     return { hardFailure: "Data directory: " + String(error), warnings };
   }
 }
 
-export function probeDataDir(dataDir: string) {
+export function probeDataDir(dataDir: string, { create = false } = {}) {
   // Recursive mkdir on an existing Windows volume root can fail with EPERM.
-  const existing = statSync(dataDir, { throwIfNoEntry: false });
+  const existing = statSync(dataDir, { throwIfNoEntry: !create });
   if (!existing) mkdirSync(dataDir, { recursive: true });
   else if (!existing.isDirectory()) throw Error("ENOTDIR: " + dataDir);
   const probe = join(

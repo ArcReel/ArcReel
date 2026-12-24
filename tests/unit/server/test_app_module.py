@@ -141,3 +141,28 @@ class TestAppModule:
         assert len(divergence) == 1
         assert "ARCREEL_TEST_EDITED" in divergence[0]
         assert "value-from" not in divergence[0]
+
+
+@pytest.mark.usefixtures("app_lifespan_stubs")
+async def test_desktop_starts_before_first_media_probe(monkeypatch, tmp_path):
+    import subprocess
+
+    from lib.infra.ffmpeg import FfmpegRuntime, bind_ffmpeg_runtime, ffmpeg_executable
+
+    _stub_unit_lifespan(monkeypatch)
+    stages = []
+    monkeypatch.setattr(app_module.app, "state", SimpleNamespace(desktop_boot_reporter=stages.append))
+    binary = tmp_path / "ffmpeg-test"
+    binary.touch()
+    probes = []
+
+    def version(path):
+        probes.append(path)
+        return subprocess.CompletedProcess([], 0, b"ffmpeg version test\n")
+
+    with bind_ffmpeg_runtime(FfmpegRuntime(binaries_dir=tmp_path, run_version=version)):
+        async with app_module.lifespan(app_module.app):
+            assert "starting_workers" in stages
+            assert probes == []
+            assert await asyncio.to_thread(ffmpeg_executable) == str(binary)
+            assert probes == [binary]

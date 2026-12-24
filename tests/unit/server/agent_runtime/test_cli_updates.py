@@ -45,7 +45,7 @@ async def test_cache_expiration_force_and_isolated_failures():
     now = 1000
     calls = []
 
-    async def fetch(kind):
+    async def fetch(kind, proxy_prefix):
         calls.append(kind)
         if kind == "pi":
             raise OSError("offline")
@@ -78,7 +78,7 @@ async def test_concurrent_checks_share_fetches_and_survive_one_cancelled_caller(
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def fetch(kind):
+    async def fetch(kind, proxy_prefix):
         calls.append(kind)
         if set(calls) == {"pi", "acp"}:
             started.set()
@@ -132,3 +132,19 @@ async def test_upstream_releases(http_mock, monkeypatch, fallback):
     }
     assert len(http_mock.calls) == (6 if fallback else 4)
     assert all(call.request.headers["user-agent"] == "ArcReel" for call in http_mock.calls)
+
+
+async def test_slow_primary_leaves_time_for_proxied_github_fallback(http_mock, monkeypatch):
+    monkeypatch.setattr(cli_updates, "_TIMEOUT", 0.1)
+
+    async def stall(request):
+        await asyncio.Event().wait()
+
+    http_mock.get("https://releases.openai.com/codex/channels/latest").mock(side_effect=stall)
+    http_mock.get("https://proxy.example/https://api.github.com/repos/openai/codex/releases/latest").respond(
+        json={"tag_name": "rust-v1.2.3"}
+    )
+    async with httpx2.AsyncClient() as client:
+        monkeypatch.setattr(cli_updates, "get_http_client", lambda: client)
+        result = await CliUpdateChecker().check_engines(["codex"], proxy_prefix="https://proxy.example/")
+    assert result["codex"].latest_version == "1.2.3"

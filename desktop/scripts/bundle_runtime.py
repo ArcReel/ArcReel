@@ -138,19 +138,19 @@ def prune(root: Path, target: RuntimeTargetSpec) -> PruneSummary:
     return summary
 
 
-def pack_anthropic(site: Path) -> None:
+def pack_sdk(site: Path, name: str) -> None:
     """Keep the pure-Python SDK and its notices in one importable archive to offset startup caches."""
-    package = site / "anthropic"
+    package = site / name
     if not (package / "__init__.py").is_file():
         raise FileNotFoundError(package)
-    archive = site / "anthropic.zip"
+    archive = site / f"{name}.zip"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
         for path in sorted(package.rglob("*")):
             if path.is_file():
                 if path.suffix.lower() in {".so", ".pyd", ".dll", ".dylib"}:
                     raise RuntimeError(f"Cannot zip native SDK dependency: {path}")
                 output.write(path, path.relative_to(site))
-    (site / "anthropic.pth").write_text(archive.name + "\n", encoding="utf-8")
+    (site / f"{name}.pth").write_text(archive.name + "\n", encoding="utf-8")
     shutil.rmtree(package)
 
 
@@ -201,7 +201,9 @@ def build(root: Path, target: RuntimeTargetSpec, args: argparse.Namespace) -> No
     frontend = copy_backend(backend, args.include_frontend)
     summary = prune(root, target)
     site = root / target.stdlib / "site-packages"
-    pack_anthropic(site)
+    pack_sdk(site, "anthropic")
+    if target.name == "win32-x64":
+        pack_sdk(site, "openai")
     hot_count = compile_startup(python, backend, site) if args.compile_app else 0
     extract_pi(pi, root, target)
     if (

@@ -478,6 +478,9 @@ def test_shot_currency_keep_and_restore(tmp_path, monkeypatch, db_factory):
         assert initial["storyboard_version_count"] == 2
         assert initial["video_status"] == "missing"
         assert initial["video_version_count"] == 0
+        pm.update_project("demo", lambda project: project.update(style_description="淡彩"))
+        assert status()["E1S01"]["storyboard_stale_diff"]["reasons"] == ["style_changed"]
+        pm.update_project("demo", lambda project: project.pop("style_description"))
         edit("晴天")
         stale = status()["E1S01"]
         assert stale["storyboard_status"] == "stale"

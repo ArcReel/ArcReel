@@ -19,7 +19,7 @@ from typing import Any
 from arcreel_market_core.comfyui.bindings import targets_of
 from lib.backends.container_sniff import sniff_container
 
-from .failures import EXECUTION_ERROR, INTERRUPTED, ComfyuiError
+from .failures import EXECUTION_ERROR, INTERRUPTED, ComfyuiError, error_type_name, redacted_error_text
 
 ARTIFACT_SUFFIXES_BY_MEDIA_TYPE: Mapping[str, frozenset[str]] = {
     "image": frozenset({".png", ".jpg", ".jpeg", ".webp"}),
@@ -132,25 +132,75 @@ def terminal_failure(entry: Mapping[str, Any]) -> ComfyuiError | None:
         )
     event, data = _last_message(status)
     if event == _EXECUTION_ERROR_EVENT:
-        return ComfyuiError(EXECUTION_ERROR, node=_error_node(data), detail=_error_detail(data))
+        node_type = error_type_name(data.get("node_type"))
+        exception_type = error_type_name(data.get("exception_type"))
+        return ComfyuiError(
+            EXECUTION_ERROR,
+            node_type=node_type,
+            exception_type=exception_type,
+            node=node_type or redacted_error_text(data.get("node_id") or _UNKNOWN_NODE),
+            detail=_error_detail(data, exception_type),
+        )
     if event == _EXECUTION_INTERRUPTED_EVENT:
         return ComfyuiError(INTERRUPTED)
     return None
 
 
-def history_digest(entry: Mapping[str, Any], output_nodes: Sequence[str]) -> dict[str, Any]:
-    """留痕用的 history 摘要：只留状态与 ``output`` 节点那一段。
+_ERROR_MESSAGE_LIMIT = 2048
+_ERROR_TRACEBACK_TAIL = 8
+_ERROR_TRACEBACK_LINE_LIMIT = 500
+_ERROR_EXECUTED_LIMIT = 64
+_ERROR_SCALAR_KEYS = ("prompt_id", "node_id", "node_type", "exception_type", "timestamp")
 
-    整份 history 带着每个节点的全部产出，一条留痕就能把诊断列撑到几百 KB，而排查要看的只有这
-    两块。
-    """
+
+def history_digest(entry: Mapping[str, Any], output_nodes: Sequence[str]) -> dict[str, Any]:
+    """保留执行状态与目标节点产物，跳过错误事件里的张量快照，不修改原始 history。"""
     outputs = entry.get("outputs")
     kept = (
         {node_id: outputs[node_id] for node_id in output_nodes if node_id in outputs}
         if isinstance(outputs, Mapping)
         else {}
     )
-    return {"status": entry.get("status"), "outputs": kept}
+    return {"status": _sanitize_status(entry.get("status")), "outputs": kept}
+
+
+def _sanitize_status(status: Any) -> Any:
+    """对 ``status.messages`` 中的 ``execution_error`` 做白名单瘦身，保留其他事件原样。"""
+    if not isinstance(status, Mapping):
+        return status
+    cleaned = dict(status)
+    messages = status.get("messages")
+    if not isinstance(messages, list):
+        return cleaned
+    sanitized_messages: list[Any] = []
+    for item in messages:
+        if (
+            isinstance(item, list)
+            and len(item) >= 2
+            and str(item[0] or "") == _EXECUTION_ERROR_EVENT
+            and isinstance(item[1], Mapping)
+        ):
+            sanitized_messages.append([item[0], _sanitize_error_payload(item[1])])
+        else:
+            sanitized_messages.append(item)
+    cleaned["messages"] = sanitized_messages
+    return cleaned
+
+
+def _sanitize_error_payload(data: Mapping[str, Any]) -> dict[str, Any]:
+    """只保留定位故障所需的轻字段，彻底剥离 ``current_inputs`` / ``current_outputs``。"""
+    out: dict[str, Any] = {key: data[key] for key in _ERROR_SCALAR_KEYS if key in data}
+    if "exception_message" in data:
+        out["exception_message"] = redacted_error_text(data["exception_message"] or "")[:_ERROR_MESSAGE_LIMIT]
+    traceback = data.get("traceback")
+    if isinstance(traceback, list):
+        out["traceback"] = [
+            redacted_error_text(line)[:_ERROR_TRACEBACK_LINE_LIMIT] for line in traceback[-_ERROR_TRACEBACK_TAIL:]
+        ]
+    executed = data.get("executed")
+    if isinstance(executed, list):
+        out["executed"] = list(executed[:_ERROR_EXECUTED_LIMIT])
+    return out
 
 
 def _last_message(status: Mapping[str, Any]) -> tuple[str, Mapping[str, Any]]:
@@ -165,15 +215,9 @@ def _last_message(status: Mapping[str, Any]) -> tuple[str, Mapping[str, Any]]:
     return str(last[0] or ""), data
 
 
-def _error_node(data: Mapping[str, Any]) -> str:
-    """报错节点在用户那里的名字：``node_type`` 就是画布上的节点类型，认不出退到节点号。"""
-    return str(data.get("node_type") or data.get("node_id") or _UNKNOWN_NODE)
-
-
-def _error_detail(data: Mapping[str, Any]) -> str:
+def _error_detail(data: Mapping[str, Any], exception_type: str | None) -> str:
     """异常摘要只取消息与类型两行，不带 traceback——它有上百行，而失败原因要整条落库。"""
-    message = str(data.get("exception_message") or "").strip()
-    exception_type = str(data.get("exception_type") or "").strip()
+    message = redacted_error_text(data.get("exception_message") or "").strip()
     if message and exception_type:
         return f"{exception_type}: {message}"
     return message or exception_type or "node raised an exception"

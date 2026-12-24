@@ -80,7 +80,8 @@ it("never tries recursive mkdir on an existing directory, including a Windows vo
   config.changeDataDir(cwd);
   expect(mkdir).not.toHaveBeenCalled();
   const missing = join(cwd, "absent");
-  expect(() => config.changeDataDir(missing)).toThrow("EPERM");
+  expect(() => config.changeDataDir(missing)).toThrow("ENOENT");
+  expect(mkdir).not.toHaveBeenCalled();
   expect(preflight(runtime, missing).hardFailure).toContain("EPERM");
   expect(new ConfigStore(cwd).dataDir).toBe(cwd);
 });
