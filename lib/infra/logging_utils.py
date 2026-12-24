@@ -18,14 +18,14 @@ _LIST_TRUNCATE_AT = 10
 _LIST_HEAD = 5
 _LIST_TAIL = 2
 
-_SEPARATED_SENSITIVE_KEY_PATTERN = (
-    r"(?:[A-Za-z][A-Za-z0-9]*[_-])*"
+# 结构化键要匹配完整前缀。文本只匹配分隔符后的敏感后缀，避免从每个分隔符重扫整串。
+_SENSITIVE_KEY_SUFFIX_PATTERN = (
     r"(?:api[_-]?key|authorization|cookie|password|passwd|pwd|secret[_-]?access[_-]?keys?|secrets?|"
     r"access[_-]?tokens?|auth[_-]?tokens?|"
     r"bearer[_-]?tokens?|private[_-]?keys?|signing[_-]?keys?|tokens?)"
 )
 _CAMEL_SENSITIVE_KEY_PATTERN = r"(?:apiKey|privateKey|signingKey|[A-Za-z][A-Za-z0-9]*(?:ApiKey|PrivateKey|SigningKey|SecretAccessKey|Secret|Token))"
-_SENSITIVE_KEY_RE = re.compile(_SEPARATED_SENSITIVE_KEY_PATTERN, re.IGNORECASE)
+_SENSITIVE_KEY_RE = re.compile(rf"(?:[A-Za-z][A-Za-z0-9]*[_-])*{_SENSITIVE_KEY_SUFFIX_PATTERN}", re.IGNORECASE)
 _CAMEL_SENSITIVE_KEY_RE = re.compile(_CAMEL_SENSITIVE_KEY_PATTERN)
 _COOKIE_LINE_RE = re.compile(r"(?im)^(\s*(?:set-)?cookie\s*:\s*).*$")
 _AUTH_LINE_RE = re.compile(r"(?im)^(\s*(?:proxy-)?authorization\s*:\s*).*$")
@@ -33,7 +33,7 @@ _INLINE_AUTH_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9])((?:proxy-)?authorization\s*[=:]\s*)(?:(?:basic|bearer)\s+)?[^\s,;&]+"
 )
 _BEARER_RE = re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]+")
-_SENSITIVE_TEXT_KEY_PATTERN = rf"(?:(?i:{_SEPARATED_SENSITIVE_KEY_PATTERN})|{_CAMEL_SENSITIVE_KEY_PATTERN})"
+_SENSITIVE_TEXT_KEY_PATTERN = rf"(?:(?i:{_SENSITIVE_KEY_SUFFIX_PATTERN})|{_CAMEL_SENSITIVE_KEY_PATTERN})"
 _DOUBLE_QUOTED_SECRET_RE = re.compile(
     rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*[\'\"]?\s*[=:]\s*b?\")"
     r'((?:\\.|[^"\\])*)(\")'

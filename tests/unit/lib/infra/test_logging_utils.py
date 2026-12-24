@@ -36,6 +36,18 @@ def test_diagnostic_payload_redacts_credentials_embedded_in_text():
     }
 
 
+def test_diagnostic_payload_redacts_separated_keys_without_losing_prefixes():
+    assert sanitize_diagnostic_payload(
+        {
+            "provider_access_token": "secret",
+            "detail": """--api-key=one _token='two' 123_password="three" foo__password=four server-client-secret=five""",
+        }
+    ) == {
+        "provider_access_token": "••••",
+        "detail": """--api-key=•••• _token='••••' 123_password="••••" foo__password=•••• server-client-secret=••••""",
+    }
+
+
 def test_diagnostic_payload_redacts_credentials_echoed_in_prose():
     sanitized = sanitize_diagnostic_payload(
         {

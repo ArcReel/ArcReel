@@ -53,8 +53,8 @@ class _FakeClock:
         self.sleeps.append(delay)
 
 
-def test_provider_redaction_handles_long_unbroken_text_between_urls():
-    marker = "a" * 20_000
+@pytest.mark.parametrize("marker", ["a" * 20_000, "a_" * 8_000], ids=["letters", "separated"])
+def test_provider_redaction_handles_long_unbroken_text_between_urls(marker):
     detail = f"GET /asset?vendor=secret {marker} https://user:password@cdn.test/file#fragment."
 
     started = process_time()
