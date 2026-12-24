@@ -457,7 +457,7 @@ class FinalCutService:
             return narrations, self._audio_clips(project_dir, placement)
 
         narrations, audio_clips = await asyncio.to_thread(audio_inputs)
-        ffmpeg = ffmpeg_executable()
+        ffmpeg = await asyncio.to_thread(ffmpeg_executable)
 
         async def render_step(output: Path, workspace: Path) -> None:
             await render_plan_to_file(

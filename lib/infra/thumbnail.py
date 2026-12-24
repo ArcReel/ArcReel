@@ -300,7 +300,7 @@ async def extract_video_frame_before(
         return None
 
     try:
-        ffmpeg = ffmpeg_executable()
+        ffmpeg = await asyncio.to_thread(ffmpeg_executable)
     except FfmpegUnavailableError as exc:
         logger.info("随包 ffmpeg 不可用，跳过出点帧提取：%s", exc)
         return None

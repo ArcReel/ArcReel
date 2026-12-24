@@ -125,7 +125,7 @@ def bind_ffmpeg_runtime(runtime: FfmpegRuntime | None = None) -> Generator[Ffmpe
 def ffmpeg_status() -> FfmpegStatus:
     """随包 ffmpeg 的自检结论；首次调用时自检一次，结论在当前生命周期容器内固定。
 
-    服务启动时先调用一次，之后的调用只读缓存；成片渲染据此报明不可用原因。
+    桌面端在首次取用时自检，独立服务在启动时自检。成片渲染据此报明不可用原因。
     """
     return get_ffmpeg_runtime().status()
 
