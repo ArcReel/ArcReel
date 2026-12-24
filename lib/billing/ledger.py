@@ -47,6 +47,7 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.usage_repo import AgentModelCall, SettlementInput, UsageRepository
 from lib.infra.logging_utils import redact_diagnostic_text, sanitize_diagnostic_payload
 from lib.project.project_change_hints import emit_project_change_batch
+from lib.telemetry.normalize import classify_transport_error
 
 logger = logging.getLogger(__name__)
 
@@ -290,11 +291,18 @@ class Ledger:
         ``error_message`` 是原文，认得出的类型再落 ``error_code`` / ``error_params``。不给
         失败信息时那三列保持空——记录表对这些行只有一个「失败」状态，没有短语也没有原文。
         """
+        classified = None if failure is None else classify_call_failure(failure)
+        fallback_code = (
+            classify_transport_error(failure)
+            if isinstance(failure, BaseException) and (classified is None or classified.error_code is None)
+            else None
+        )
         return await self._finalize(
             call_id=call_id,
             status=CallStatus.FAILED,
             settlement=SettlementInput(cost_amount=0.0),
-            failure=None if failure is None else classify_call_failure(failure),
+            failure=classified,
+            telemetry_error_code=fallback_code,
         )
 
     async def resume_cancelled(self, *, call_id: int) -> int:
@@ -422,15 +430,28 @@ class Ledger:
         """
         try:
             failure = classify_call_failure(exc)
+            fallback_code = classify_transport_error(exc) if failure.error_code is None else None
             await self._settle(
-                self._write_failed(call_id, failure, _text_settlement(requests) if requests else SettlementInput())
+                self._write_failed(
+                    call_id,
+                    failure,
+                    _text_settlement(requests) if requests else SettlementInput(),
+                    telemetry_error_code=fallback_code,
+                )
             )
         except Exception:
             logger.exception("ledger 失败分支记账写入自身失败 call_id=%s（原异常照常重抛）", call_id)
             return False
         return True
 
-    async def _write_failed(self, call_id: int, failure: CallFailure, settlement: SettlementInput) -> None:
+    async def _write_failed(
+        self,
+        call_id: int,
+        failure: CallFailure,
+        settlement: SettlementInput,
+        *,
+        telemetry_error_code: str | None = None,
+    ) -> None:
         safe = _sanitize_failure(failure)
         async with self._session_factory() as session:
             await UsageRepository(session).finish_call(
@@ -440,6 +461,7 @@ class Ledger:
                 error_message=safe.error_message,
                 error_code=safe.error_code,
                 error_params=safe.error_params,
+                telemetry_error_code=telemetry_error_code,
             )
 
     async def _finish_cancelled(self, call_id: int) -> bool:
@@ -462,7 +484,13 @@ class Ledger:
             )
 
     async def _finalize(
-        self, *, call_id: int, status: CallStatus, settlement: SettlementInput, failure: CallFailure | None = None
+        self,
+        *,
+        call_id: int,
+        status: CallStatus,
+        settlement: SettlementInput,
+        failure: CallFailure | None = None,
+        telemetry_error_code: str | None = None,
     ) -> int:
         safe = None if failure is None else _sanitize_failure(failure)
         async with self._session_factory() as session:
@@ -474,6 +502,7 @@ class Ledger:
                 error_message=None if safe is None else safe.error_message,
                 error_code=None if safe is None else safe.error_code,
                 error_params=None if safe is None else safe.error_params,
+                telemetry_error_code=telemetry_error_code,
             )
             project_name = await repo.get_call_project_name(call_id) if affected else None
         self._emit_recorded(project_name, call_id, status)

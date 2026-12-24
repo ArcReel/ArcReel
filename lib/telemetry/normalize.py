@@ -5,6 +5,8 @@ import re
 import socket
 from urllib.parse import urlsplit
 
+import httpx2
+
 from lib.catalog import query
 from lib.config.registry import PROVIDER_REGISTRY
 
@@ -159,6 +161,10 @@ def normalize_provider_host(base_url: str | None, *, builtin_provider_id: str | 
         return "api.arc-reel.com"
     if host in _OFFICIAL:
         return _OFFICIAL[host]
+    if host in {"agnes-ai.cn", "agnes-ai.com"} or host.endswith((".agnes-ai.cn", ".agnes-ai.com")):
+        return "official:agnes"
+    if host.endswith((".dashscope.aliyuncs.com", ".dashscope-intl.aliyuncs.com", ".maas.aliyuncs.com")):
+        return "official:dashscope"
     if host.endswith(".xiaomimimo.com"):
         return "official:xiaomi"
     if host.startswith("ark.") and host.endswith(".volces.com"):
@@ -205,3 +211,37 @@ def normalize_model_id(raw_model_id: str | None, *, entry_binding: str | None = 
 
 def anon_ref(instance_id: str, value: str) -> str:
     return hmac.new(instance_id.encode(), value.encode(), hashlib.sha256).hexdigest()[:12]
+
+
+def _exception_http_status(exc: BaseException) -> int | None:
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status
+    for attr in ("status_code", "code"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def classify_transport_error(exc: BaseException | None) -> str | None:
+    seen: set[int] = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        status = _exception_http_status(current)
+        if status is not None:
+            if status in (408, 504):
+                return "timeout"
+            if status in (401, 402, 403, 429):
+                return f"http_{status}"
+            if 400 <= status < 500:
+                return "http_4xx"
+            if 500 <= status < 600:
+                return "http_5xx"
+        if isinstance(current, TimeoutError | httpx2.TimeoutException) or type(current).__name__ == "APITimeoutError":
+            return "timeout"
+        if isinstance(current, ConnectionError | httpx2.NetworkError) or type(current).__name__ == "APIConnectionError":
+            return "network_error"
+        current = current.__cause__
+    return None

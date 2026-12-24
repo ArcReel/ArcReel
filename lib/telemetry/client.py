@@ -28,6 +28,7 @@ type EventName = Literal[
     "task_finished",
     "usage_rollup",
     "agent_turn_finished",
+    "mcp_tool_rollup",
     "rework_performed",
     "delivery_completed",
 ]
@@ -96,6 +97,46 @@ class UsageAggregator:
         return list(groups.values())
 
 
+class McpToolAggregator:
+    def __init__(self) -> None:
+        self._groups: dict[tuple[str, str, bool, str | None], dict[str, Any]] = {}
+        self.deadline = time.monotonic() + 300
+
+    def add(
+        self,
+        *,
+        source: str,
+        tool_name: str,
+        ok: bool,
+        error_code: str | None,
+        duration_ms: int,
+    ) -> None:
+        key = (source, tool_name, ok, error_code)
+        if key not in self._groups and len(self._groups) == 200:
+            return
+        group = self._groups.setdefault(
+            key,
+            {
+                "source": source,
+                "tool_name": tool_name,
+                "ok": ok,
+                "error_code": error_code,
+                "call_count": 0,
+                "duration_ms_sum": 0,
+            },
+        )
+        group["call_count"] += 1
+        group["duration_ms_sum"] += max(0, duration_ms)
+
+    def drain(self, *, force: bool = False) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        if not force and now < self.deadline:
+            return []
+        self.deadline = now + 300
+        groups, self._groups = self._groups, {}
+        return list(groups.values())
+
+
 class TelemetryClient:
     def __init__(self) -> None:
         self._enabled = is_telemetry_enabled()
@@ -103,6 +144,7 @@ class TelemetryClient:
         self._base: dict[str, object] = {}
         self._queue: deque[dict[str, Any]] = deque(maxlen=500)
         self._usage = UsageAggregator()
+        self._mcp = McpToolAggregator()
         self._refresh = False
         self._stopping = False
         self._backoff_until = 0.0
@@ -198,6 +240,28 @@ class TelemetryClient:
                 api_equivalent_cost=api_equivalent_cost,
             )
 
+    def record_mcp_tool(
+        self,
+        tool_name: str,
+        *,
+        ok: bool,
+        error_code: str | None = None,
+        duration_ms: int = 0,
+        source: str = "mcp",
+    ) -> None:
+        if not self._enabled:
+            return
+        with suppress(Exception):
+            for group in self._mcp.drain():
+                self.record("mcp_tool_rollup", group)
+            self._mcp.add(
+                source=source,
+                tool_name=tool_name,
+                ok=ok,
+                error_code=error_code,
+                duration_ms=duration_ms,
+            )
+
     def rework(self, action: str, project: str, target: str, *, resource_type: str | None = None) -> None:
         self.record(
             "rework_performed",
@@ -266,7 +330,8 @@ class TelemetryClient:
                         self.record("instance_started", facts)
                         heartbeat = time.monotonic() + 86400
             with suppress(TimeoutError):
-                timeout = max(0.0, min(30.0, self._usage.deadline - time.monotonic()))
+                now = time.monotonic()
+                timeout = max(0.0, min(30.0, self._usage.deadline - now, self._mcp.deadline - now))
                 await asyncio.wait_for(self._wake.wait(), timeout=timeout)
             self._wake.clear()
             if self._stopping:
@@ -279,6 +344,8 @@ class TelemetryClient:
         async with self._flush_lock:
             for group in self._usage.drain(force=force):
                 self.record("usage_rollup", group)
+            for group in self._mcp.drain(force=force):
+                self.record("mcp_tool_rollup", group)
             if not force and time.monotonic() < self._backoff_until:
                 return
             if self._queue and not self._base:

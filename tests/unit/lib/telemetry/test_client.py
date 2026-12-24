@@ -577,12 +577,13 @@ async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles(m
         await loop.handle_engine_frame(
             managed, {"type": "system", "subtype": "session_state_changed", "state": "running"}
         )
-        for tid, title in (
-            ("t1", "Read /Users/alice/secret_novel.md"),
-            ("t2", "mcp__arcreel__generate_image"),
-            ("t3", "mcp__notion__query_secret"),
-            ("t4", "Bash"),
-            ("t5", "SecretCustomerProject"),
+        for tid, title, is_err in (
+            ("t1", "Read /Users/alice/secret_novel.md", True),
+            ("t2", "mcp__arcreel__generate_image", True),
+            ("t3", "mcp__notion__query_secret", True),
+            ("t4", "Bash", True),
+            ("t5", "SecretCustomerProject", True),
+            ("t6", "mcp__arcreel__get_episode_script", False),
         ):
             await loop.handle_engine_frame(
                 managed,
@@ -599,7 +600,7 @@ async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles(m
                 managed,
                 {
                     "type": "user",
-                    "content": [{"type": "tool_result", "tool_use_id": tid, "content": "err", "is_error": True}],
+                    "content": [{"type": "tool_result", "tool_use_id": tid, "content": "ok", "is_error": is_err}],
                 },
             )
         await loop.handle_engine_frame(
@@ -616,7 +617,14 @@ async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles(m
         assert turn_event["event"] == "agent_turn_finished"
         props = turn_event["properties"]
         assert props["failure_key"] == "authentication_failed"
-        assert props["tool_calls"] == 5
+        assert props["tool_calls"] == 6
+        assert props["used_tools"] == [
+            "Bash",
+            "custom_tool",
+            "external_mcp",
+            "mcp__arcreel__generate_image",
+            "mcp__arcreel__get_episode_script",
+        ]
         assert props["failed_tools"] == [
             "custom_tool",
             "mcp__arcreel__generate_image",
@@ -627,4 +635,112 @@ async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles(m
         assert "alice" not in str(turn_event)
     finally:
         telemetry._queue.clear()
+        telemetry._enabled = False
+
+
+async def test_remote_mcp_tool_rolls_up_outcomes_and_error_codes(tmp_path, monkeypatch):
+    from lib.project.project_manager import ProjectManager
+    from lib.telemetry.client import telemetry
+    from server.agent_toolset.remote import remote_tool
+    from server.agent_toolset.toolset import AGENT_TOOLSET
+    from server.services.runtime import CallerContext, Services
+
+    projects = ProjectManager(tmp_path)
+    services = Services.defaults(projects)
+    by_name = {decl.name: decl for decl in AGENT_TOOLSET}
+
+    def caller():
+        return CallerContext(user_id="default", source="mcp", token_fingerprint="fp")
+
+    t_list = remote_tool(by_name["list_projects"], projects=projects, services=services, caller=caller)
+    t_script = remote_tool(by_name["get_episode_script"], projects=projects, services=services, caller=caller)
+
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    telemetry._enabled = True
+    telemetry._queue.clear()
+    telemetry._mcp.drain(force=True)
+    try:
+        res1 = await t_list.run({})
+        res2 = await t_list.run({})
+        res3 = await t_script.run({"project": "missing_project", "episode": 1})
+        assert not res1.is_error
+        assert not res2.is_error
+        assert res3.is_error
+
+        rollups = telemetry._mcp.drain(force=True)
+        by_key = {(r["source"], r["tool_name"], r["ok"], r["error_code"]): r for r in rollups}
+        assert by_key[("mcp", "list_projects", True, None)]["call_count"] == 2
+        assert by_key[("mcp", "get_episode_script", False, "invalid_project")]["call_count"] == 1
+    finally:
+        telemetry._queue.clear()
+        telemetry._mcp.drain(force=True)
+        telemetry._enabled = False
+
+
+async def test_transport_error_fallback_populates_telemetry_without_mutating_db(db_factory, monkeypatch):
+    from sqlalchemy import select
+
+    from lib.backends.providers import CallPurpose
+    from lib.billing.ledger import Ledger
+    from lib.db.models.api_call import ApiCall
+    from lib.generation.usage_events import failed_task_code, record_task
+    from lib.telemetry.client import telemetry
+
+    req = httpx2.Request("POST", "https://relay.example.com/v1")
+    http_502 = httpx2.HTTPStatusError("bad gateway", request=req, response=httpx2.Response(502, request=req))
+
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    telemetry._enabled = True
+    telemetry._queue.clear()
+    telemetry._usage.drain(force=True)
+    try:
+        ledger = Ledger(session_factory=db_factory, publish_change=lambda *_args: None)
+        with pytest.raises(httpx2.HTTPStatusError):
+            async with ledger.record(
+                provider="openai",
+                model="gpt-4o",
+                call_type="text",
+                purpose=CallPurpose.SCRIPT_GENERATION,
+                project_name="demo",
+            ):
+                raise http_502
+
+        async with db_factory() as session:
+            row = (await session.execute(select(ApiCall))).scalar_one()
+            assert row.error_code is None
+
+        usage_rollups = telemetry._usage.drain(force=True)
+        assert len(usage_rollups) == 1
+        assert usage_rollups[0]["error_code"] == "http_5xx"
+
+        with failed_task_code.set(("t-1", "http_5xx")):
+            record_task(
+                {
+                    "task_id": "t-1",
+                    "project_name": "demo",
+                    "task_type": "video",
+                    "media_type": "video",
+                    "source": "webui",
+                    "status": "failed",
+                    "provider_id": "openai",
+                    "error_message": "raw error text",
+                }
+            )
+            record_task(
+                {
+                    "task_id": "t-1",
+                    "project_name": "demo",
+                    "task_type": "video",
+                    "media_type": "video",
+                    "source": "webui",
+                    "status": "failed",
+                    "provider_id": "openai",
+                    "error_message": "[provider_rejected] {}",
+                }
+            )
+        task_events = [e["properties"] for e in telemetry._queue if e["event"] == "task_finished"]
+        assert [e["failure_code"] for e in task_events] == ["http_5xx", "provider_rejected"]
+    finally:
+        telemetry._queue.clear()
+        telemetry._usage.drain(force=True)
         telemetry._enabled = False

@@ -14,6 +14,7 @@ from lib.db.repositories.project_records import is_deleted_project_name
 from lib.generation.media_generator import cleanup_staged_video_output
 from lib.generation.task_failure import encode_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
+from lib.generation.usage_events import failed_task_code
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.material.formal_objects import has_live_freeze_references
 from lib.material.frozen_images import format_freeze_holder_key
@@ -26,6 +27,7 @@ from lib.script.reference_video.execution_checkpoint import (
     cleanup_staged_provider_media_async,
     load_task_video_checkpoint,
 )
+from lib.telemetry.normalize import classify_transport_error
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -256,7 +258,12 @@ class VideoResumeRunner:
                 await fail_task_of_deleted_project(self._writes, task)
             else:
                 logger.exception("resume 失败 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
-                await run_noninterruptible_async(self._writes.failed(task_id, encode_task_failure_message(exc)))
+                fallback_code = classify_transport_error(exc)
+                if fallback_code is not None:
+                    with failed_task_code.set((task_id, fallback_code)):
+                        await run_noninterruptible_async(self._writes.failed(task_id, encode_task_failure_message(exc)))
+                else:
+                    await run_noninterruptible_async(self._writes.failed(task_id, encode_task_failure_message(exc)))
             await run_noninterruptible_async(self.settle_unresumable_call(task, failure=exc))
             return
 

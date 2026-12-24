@@ -454,6 +454,7 @@ class UsageRepository(BaseRepository):
         error_message: str | None = None,
         error_code: str | None = None,
         error_params: dict[str, object] | None = None,
+        telemetry_error_code: str | None = None,
     ) -> int:
         """Resume 路径专用：按 call_id 精准翻 pending → success/failed。
 
@@ -508,7 +509,11 @@ class UsageRepository(BaseRepository):
             "entry_binding": entry_binding,
             "multiplier": multiplier,
             "currency": settled.currency,
-            "error_code": error_code if (error_message is not None or error_code is not None) else row.error_code,
+            "error_code": (
+                (error_code or telemetry_error_code)
+                if (error_message is not None or error_code is not None or telemetry_error_code is not None)
+                else row.error_code
+            ),
             "unpriced_reason": settled.unpriced_reason,
             "purpose": str(row.purpose) if row.purpose else None,
             "resolution": row.resolution,
@@ -778,6 +783,7 @@ class UsageRepository(BaseRepository):
         error_message: str | None = None,
         error_code: str | None = None,
         error_params: dict[str, object] | None = None,
+        telemetry_error_code: str | None = None,
     ) -> None:
         finished_at = utc_now()
 
@@ -805,7 +811,7 @@ class UsageRepository(BaseRepository):
             "entry_binding": entry_binding,
             "multiplier": multiplier,
             "currency": settled.currency,
-            "error_code": error_code,
+            "error_code": error_code or telemetry_error_code,
             "unpriced_reason": settled.unpriced_reason,
             "purpose": str(row.purpose) if row.purpose else None,
             "resolution": row.resolution,
