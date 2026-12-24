@@ -95,6 +95,8 @@ function CliRow({ engine, loading, onPath }: {
           )}
           {manualUpdate && engine.resolved_source === "explicit" ? (
             <p className="text-xs text-muted-foreground">{t("dashboard:agent_cli_explicit_update_hint")}</p>
+          ) : manualUpdate && kind === "acp" ? (
+            <p className="text-xs text-muted-foreground">{t("dashboard:agent_cli_agy_auto_update")}</p>
           ) : !engine.can_install && (!engine.installed || manualUpdate) && engine.manual_install_hint && (
             <details className="text-xs text-muted-foreground">
               <summary className="cursor-pointer">{t(manualUpdate ? "dashboard:agent_cli_manual_update" : "dashboard:agent_cli_channel_manual")}</summary>

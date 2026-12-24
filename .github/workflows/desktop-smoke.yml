@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - desktop/**
+      - lib/agent/cli_lifecycle.py
+      - server/agent_runtime/cli_installer.py
+      - tests/unit/server/agent_runtime/test_windows_pi_installer.py
       - server/app.py
       - server/desktop_entry.py
       - pyproject.toml
@@ -41,6 +44,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/desktop-setup
+      - name: Check Windows Pi installation, updates and cancellation
+        if: runner.os == 'Windows'
+        run: >-
+          uv run --locked python -m pytest -q
+          tests/unit/server/agent_runtime/test_windows_pi_installer.py
+          tests/integration/server/agent_runtime/test_mcp_and_cli_lifecycle.py::test_cli_jobs_start_poll_cancel_and_conflict
       - run: pnpm --dir desktop package
       - run: pnpm --dir desktop verify:packaged
       - if: runner.os == 'macOS'

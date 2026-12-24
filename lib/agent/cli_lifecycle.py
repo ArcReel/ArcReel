@@ -79,6 +79,7 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
         env_path_var="ARCREEL_CODEX_CLI_PATH",
         setting_path_key="agent_cli_path_codex",
         install_command="npm install -g @openai/codex",
+        windows_install_command="irm https://chatgpt.com/codex/install.ps1 | iex",
     ),
     "acp": CliEngineSpec(
         engine_kind="acp",
@@ -87,6 +88,7 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
         env_path_var="ARCREEL_ACP_CLI_PATH",
         setting_path_key="agent_cli_path_acp",
         install_command="Install Antigravity CLI (`agy`) or configure an explicit local ACP executable path.",
+        windows_install_command="irm https://antigravity.google/cli/install.ps1 | iex",
     ),
     "pi": CliEngineSpec(
         engine_kind="pi",
@@ -148,14 +150,20 @@ def get_login_shell_path(*, force_refresh: bool = False) -> str | None:
         return _LOGIN_SHELL_PATH_CACHE
 
 
-def _standard_fallback_bin_dirs(home_dir: Path | None = None) -> list[Path]:
+def _standard_fallback_bin_dirs(home_dir: Path | None, env: Mapping[str, str], engine_kind: str | None) -> list[Path]:
     home = (home_dir or Path.home()).expanduser()
     if platform.system() == "Windows":
-        return [
-            home / ".local" / "bin",
-            home / "AppData" / "Roaming" / "npm",
-            home / ".bun" / "bin",
-        ]
+        local = Path(env.get("LOCALAPPDATA") or home / "AppData/Local")
+        # Literal ACP commands keep their existing fallback even when APPDATA is redirected.
+        roaming = home / "AppData/Roaming"
+        if engine_kind is not None and env.get("APPDATA"):
+            roaming = Path(env["APPDATA"])
+        directories = [home / ".local" / "bin"]
+        if engine_kind == "codex":
+            directories.append(local / "Programs/OpenAI/Codex/bin")
+        elif engine_kind == "acp":
+            directories.append(local / "agy/bin")
+        return [*directories, roaming / "npm", home / ".bun" / "bin"]
     return [
         home / ".local" / "bin",
         Path("/opt/pi"),
@@ -166,6 +174,20 @@ def _standard_fallback_bin_dirs(home_dir: Path | None = None) -> list[Path]:
         home / ".claude" / "local",
         home / ".codex" / "packages" / "standalone" / "current" / "bin",
     ]
+
+
+def managed_windows_pi(layout: DataRootLayout) -> Path | None:
+    root = layout.managed_cli_dir / "pi"
+    try:
+        release = (root / "current").read_text(encoding="ascii")
+        if not re.fullmatch(r"release-[0-9a-f]{32}", release):
+            return None
+        target = layout.managed_cli_dir.resolve() / "pi" / release / "pkg" / "pi.exe"
+        if target.resolve(strict=True) == target and target.is_file():
+            return target
+    except OSError, UnicodeError:
+        pass
+    return None
 
 
 def cli_search_path(
@@ -215,15 +237,17 @@ def _is_runnable(candidate: Path, search_path: str | None) -> bool:
 def _find_in_search_path(
     binary_names: Iterable[str],
     *,
+    engine_kind: str | None = None,
     search_path: str | None = None,
     home_dir: Path | None = None,
     include_login_shell: bool = True,
     data_root: Path | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> Path | None:
     is_windows = platform.system() == "Windows"
     combined_path = cli_search_path(search_path, include_login_shell=include_login_shell, data_root=data_root)
 
-    directories = _standard_fallback_bin_dirs(home_dir)
+    directories = _standard_fallback_bin_dirs(home_dir, env if env is not None else os.environ, engine_kind)
     if is_windows:
         directories = [Path(part.strip('"')) for part in combined_path.split(os.pathsep) if part] + directories
     for name in binary_names:
@@ -371,6 +395,8 @@ def resolve_cli_executable(
             return ResolvedCli(engine_kind, str(resolved), os.path.realpath(resolved), "explicit")
 
     layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
+    if engine_kind == "pi" and platform.system() == "Windows" and (pi := managed_windows_pi(layout)):
+        return ResolvedCli(engine_kind, str(pi), str(pi), "managed")
     if engine_kind == "pi" and (bundle := env_map.get("ARCREEL_PI_BUNDLED_PATH", "").strip()):
         managed = layout.cli_bin_dir / ("pi.exe" if platform.system() == "Windows" else "pi")
         if _is_runnable(managed, search_path):
@@ -381,6 +407,8 @@ def resolve_cli_executable(
 
     from_path = _find_in_search_path(
         spec.binary_names,
+        engine_kind=engine_kind,
+        env=env_map,
         search_path=search_path,
         home_dir=home_dir,
         include_login_shell=include_login_shell,
@@ -413,6 +441,7 @@ __all__ = [
     "cli_search_path",
     "get_engine_cli_spec",
     "get_login_shell_path",
+    "managed_windows_pi",
     "resolve_cli_executable",
     "validate_explicit_cli_path",
     "validate_literal_argv",

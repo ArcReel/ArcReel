@@ -477,6 +477,16 @@ async def test_cli_updates_cache_and_configured_agent_usage(session_factory, tmp
         assert (await client.post(f"{base}/check-updates")).status_code == 200
         assert calls.count("codex") == 2
 
+        async with session_factory() as db:
+            await SystemSettingRepository(db).set("market_github_proxy_prefix", "")
+            await db.commit()
+        after_clear = (await client.get(f"{base}/status")).json()["engines"]
+        codex = next(engine for engine in after_clear if engine["engine_kind"] == "codex")
+        assert codex["update_status"] == "unknown"
+        assert codex["latest_version"] is None
+        assert codex["checked_at"] is None
+        assert calls.count("codex") == 2
+
 
 async def test_purge_removes_only_tombstone_secrets(session_factory):
     from lib.material.formal_objects import deleted_project_holder, release_holder
@@ -641,7 +651,7 @@ async def test_editor_header_with_default_reaches_claude(session_factory, tmp_pa
     assert "private" not in config["mcpServers"]
 
 
-@pytest.mark.skipif(not sys.platform.startswith(("linux", "darwin")), reason="POSIX installers")
+@pytest.mark.skipif(sys.platform not in {"linux", "darwin", "win32"}, reason="unsupported installers")
 async def test_cli_jobs_start_poll_cancel_and_conflict(session_factory, tmp_path, monkeypatch):
     async def stall(*args, **kwargs):
         await asyncio.Event().wait()
@@ -665,6 +675,9 @@ async def test_cli_jobs_start_poll_cancel_and_conflict(session_factory, tmp_path
         assert "手动安装" in manual.json()["detail"]
         assert (await client.post(f"{base}/unknown/jobs/install")).status_code == 404
         response = await client.post(f"{base}/codex/jobs/install")
+        if sys.platform == "win32":
+            assert response.status_code == 422
+            return
         assert response.status_code == 202
         job = response.json()
         assert job["action"] == "install"

@@ -98,13 +98,20 @@ async def test_concurrent_checks_share_fetches_and_survive_one_cancelled_caller(
     assert {kind: info.latest_version for kind, info in result.items()} == {"pi": "1.0.0", "acp": "1.0.0"}
 
 
-@pytest.mark.parametrize("fallback", [False, True])
-async def test_upstream_releases(http_mock, monkeypatch, fallback):
-    monkeypatch.setattr(cli_updates.platform, "machine", lambda: "aarch64")
-    monkeypatch.setattr(cli_updates.sys, "platform", "linux")
+@pytest.mark.parametrize(
+    ("fallback", "system", "machine", "manifest"),
+    [
+        (False, "linux", "aarch64", "linux_arm64"),
+        (True, "win32", "AMD64", "windows_amd64"),
+        (False, "win32", "ARM64", "windows_arm64"),
+    ],
+)
+async def test_upstream_releases(http_mock, monkeypatch, fallback, system, machine, manifest):
+    monkeypatch.setattr(cli_updates.platform, "machine", lambda: machine)
+    monkeypatch.setattr(cli_updates.sys, "platform", system)
     http_mock.get("https://downloads.claude.ai/claude-code-releases/latest").respond(text="2.1.357\n")
     http_mock.get(
-        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json"
+        f"https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{manifest}.json"
     ).respond(json={"version": "1.6.2"})
     codex = http_mock.get("https://releases.openai.com/codex/channels/latest")
     pi = http_mock.get("https://api.github.com/repos/earendil-works/pi/releases/latest")
@@ -148,3 +155,34 @@ async def test_slow_primary_leaves_time_for_proxied_github_fallback(http_mock, m
         monkeypatch.setattr(cli_updates, "get_http_client", lambda: client)
         result = await CliUpdateChecker().check_engines(["codex"], proxy_prefix="https://proxy.example/")
     assert result["codex"].latest_version == "1.2.3"
+
+
+async def test_proxy_change_does_not_join_old_check_or_publish_its_late_result():
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def fetch(kind, proxy_prefix):
+        calls.append(proxy_prefix)
+        if proxy_prefix == "https://old.example":
+            started.set()
+            await release.wait()
+            return None
+        return "1.2.3"
+
+    checker = CliUpdateChecker(fetcher=fetch)
+    old = asyncio.create_task(checker.check_engines(["pi"], proxy_prefix="https://old.example"))
+    await asyncio.wait_for(started.wait(), 2)
+    try:
+        current = await asyncio.wait_for(
+            checker.check_engines(["pi"], force=True, proxy_prefix="https://new.example"), 2
+        )
+    finally:
+        release.set()
+        await old
+    assert current["pi"].latest_version == "1.2.3"
+    assert checker.get_cached("pi", proxy_prefix="https://new.example") == current["pi"]
+    assert checker.get_cached("pi") is None
+    assert await checker.check_engines(["pi"], proxy_prefix="https://new.example/") == current
+    await checker.check_engines(["pi"])
+    assert calls == ["https://old.example", "https://new.example", ""]

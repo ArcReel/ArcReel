@@ -96,6 +96,7 @@ async def list_cli_statuses(db: DbDep, manager: CliManagerDep) -> CliStatusListR
     statuses = await manager.get_all_statuses(
         explicit_paths=get_explicit_cli_paths_from_settings(settings),
         in_use_engines=await _in_use_engine_kinds(db),
+        proxy_prefix=settings.get(PROXY_PREFIX_SETTING, ""),
     )
     return CliStatusListResponse(engines=[_status_to_response(s) for s in statuses])
 
@@ -135,7 +136,10 @@ async def set_explicit_cli_path(
         raise UnprocessableError("cli_path_absolute") from exc
 
     refreshed = await manager.get_engine_status(
-        engine_kind, explicit_path=cleaned or None, in_use=engine_kind in await _in_use_engine_kinds(db)
+        engine_kind,
+        explicit_path=cleaned or None,
+        in_use=engine_kind in await _in_use_engine_kinds(db),
+        proxy_prefix=await SystemSettingRepository(db).get(PROXY_PREFIX_SETTING),
     )
     return _status_to_response(refreshed)
 
