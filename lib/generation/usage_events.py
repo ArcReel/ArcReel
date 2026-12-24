@@ -10,12 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.base import as_utc
 from lib.db.models.task import BatchTask, GenerationBatch
-from lib.generation.task_failure import parse_failure
-from lib.telemetry.client import telemetry
-from lib.telemetry.normalize import normalize_model_id
+from lib.generation.failure_facts import observe_failure
+from lib.generation.generation_result import GenerationProblemCode, decode_generation_problem
+from lib.i18n import MESSAGES
+from lib.telemetry.client import FailureFacts, telemetry
 
 resuming_task = ContextVar[str | None]("resuming_task", default=None)
-failed_task_code = ContextVar[tuple[str, str] | None]("failed_task_code", default=None)
+failed_task_hint = ContextVar[tuple[str, FailureFacts] | None]("failed_task_hint", default=None)
 
 
 async def record_batch(session: AsyncSession, batch_id: str) -> None:
@@ -69,17 +70,25 @@ def record_task(task: Mapping[str, Any]) -> None:
         model = model or payload.get("model_id") or payload.get("model")
         model = model if isinstance(model, str) else ""
         provider = task.get("provider_id") or ""
-        model_id, known = normalize_model_id(model)
         default_kind = (
             "custom" if provider.startswith("custom-") else "builtin" if provider and provider != "render" else None
         )
         endpoint, slug, modified = telemetry.endpoints.get((provider, model), (default_kind, None, None))
-        failure = parse_failure(task.get("error_message"))
-        code = failure[0] if failure else None
-        if code is None and task.get("status") == "failed":
-            hint = failed_task_code.get()
-            if hint is not None and hint[0] == task.get("task_id"):
-                code = hint[1]
+        failure = None
+        if task.get("status") == "failed":
+            hint = failed_task_hint.get()
+            problem = decode_generation_problem(task.get("error_message"))
+            problem_code = None
+            if problem and (problem.code in GenerationProblemCode or problem.code in MESSAGES["en"]):
+                problem_code = problem.code
+            failure = observe_failure(
+                None,
+                message=task.get("error_message"),
+                problem_code=problem_code,
+                submitted=bool(task.get("has_provider_job")),
+                hint=hint[1] if hint and hint[0] == task.get("task_id") else None,
+            )
+        code = failure.failure_code if failure else None
         started_raw = task.get("started_at")
         finished_raw = task.get("finished_at")
         queued_raw = task.get("queued_at")
@@ -102,9 +111,8 @@ def record_task(task: Mapping[str, Any]) -> None:
                 "endpoint_kind": endpoint,
                 "market_slug": slug,
                 "is_market_modified": modified,
-                "model_id": model_id,
-                "model_known": known,
-                "failure_code": code,
+                **telemetry.model_properties(model),
+                **(failure.properties() if failure else {"failure_code": None}),
                 "duration_ms": duration,
                 "queue_wait_ms": (
                     round((started - as_utc(queued_raw)).total_seconds() * 1000) if started and queued_raw else None

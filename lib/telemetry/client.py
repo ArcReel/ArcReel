@@ -10,6 +10,7 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
@@ -68,6 +69,19 @@ def _base_properties() -> dict[str, object]:
         "arch": platform.machine().lower(),
         "locale": locale.getlocale()[0] or "unknown",
     }
+
+
+@dataclass(frozen=True, slots=True)
+class FailureFacts:
+    failure_code: str = "unknown"
+    failure_stage: str = "unknown"
+    failure_category: str = "unknown"
+    http_status: int | None = None
+    node_type: str | None = None
+    exception_type: str | None = None
+
+    def properties(self) -> dict[str, object]:
+        return asdict(self)
 
 
 class UsageAggregator:
@@ -165,6 +179,16 @@ class TelemetryClient:
 
         return anon_ref(self._instance_id, value) if value else None
 
+    def model_properties(self, model: str | None, *, entry_binding: str | None = None) -> dict[str, object]:
+        from lib.telemetry.normalize import normalize_model_id
+
+        model_id, known = normalize_model_id(model, entry_binding=entry_binding)
+        props: dict[str, object] = {"model_id": model_id, "model_known": known}
+        if model and not known and "/" in model and model_id not in {"unknown", "custom_redacted"}:
+            # 同一实例里区分不同命名空间的同名模型，保留原有 model_id 聚合口径。
+            props["model_namespace_hash"] = self.anon_ref(model.strip().partition("/")[0].lower())
+        return props
+
     def provider_host(self, provider: str | None, url: str | None = None) -> str:
         from lib.telemetry.normalize import normalize_provider_host
 
@@ -213,17 +237,13 @@ class TelemetryClient:
         if not self._enabled:
             return
         with suppress(Exception):
-            from lib.telemetry.normalize import normalize_model_id
-
-            model_id, known = normalize_model_id(model, entry_binding=entry_binding)
             safe_resolution = resolution if isinstance(resolution, str) and _RESOLUTION.fullmatch(resolution) else None
             priced_currency = currency if (cost_amount is not None or api_equivalent_cost is not None) else None
             for group in self._usage.drain():
                 self.record("usage_rollup", group)
             self._usage.add(
                 provider_host=self.provider_host(provider),
-                model_id=model_id,
-                model_known=known,
+                **self.model_properties(model, entry_binding=entry_binding),
                 call_type=call_type,
                 billing_mode=billing_mode or "metered",
                 multiplier=multiplier,
@@ -287,6 +307,10 @@ class TelemetryClient:
         provider: str | None = None,
         url: str | None = None,
         engine: str | None = None,
+        model: str | None = None,
+        endpoint_kind: str | None = None,
+        media_type: str | None = None,
+        failure: FailureFacts | None = None,
     ) -> None:
         if not self._enabled:
             return
@@ -299,6 +323,9 @@ class TelemetryClient:
                 "ok": ok,
                 "error_code": error_code,
                 "duration_ms": duration_ms or 0,
+                **(self.model_properties(model) if model else {}),
+                **({"endpoint_kind": endpoint_kind, "media_type": media_type} if endpoint_kind else {}),
+                **(failure.properties() if failure else {}),
             },
         )
 

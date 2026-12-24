@@ -415,8 +415,10 @@ class TestFailures:
         assert caught.value.code == "comfyui_upload_failed"
         assert submit.call_count == 0
 
-    async def test_node_errors_on_a_200_fail_the_task_without_polling(self, tmp_path: Path):
-        """图提交上去了、节点参数却过不了校验：进轮询只会等到超时。"""
+    @pytest.mark.parametrize("status", [200, 400])
+    async def test_node_errors_fail_the_task_without_polling(self, tmp_path: Path, status: int):
+        definition = _definition()
+        definition["workflow"]["3"]["_meta"]["title"] = "采样器"
         node_errors = {
             "3": {"class_type": "KSampler", "errors": [{"message": "value 4096 out of range"}]},
             "4": {"class_type": "CheckpointLoaderSimple", "errors": [{"message": "model not found"}]},
@@ -424,17 +426,37 @@ class TestFailures:
 
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
             router.post(f"{BASE_URL}/prompt").mock(
-                return_value=httpx2.Response(200, json={"prompt_id": "p-1", "node_errors": node_errors})
+                return_value=httpx2.Response(status, json={"prompt_id": "p-1", "node_errors": node_errors})
             )
             history = router.get(f"{BASE_URL}/history/p-1")
 
             with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
+                await _backend(definition).generate(_request(tmp_path))
 
         assert caught.value.code == "comfyui_node_errors"
-        assert caught.value.params == {"nodes": 2, "summary": "KSampler: value 4096 out of range"}
+        assert caught.value.params == {"nodes": 2, "summary": "采样器: value 4096 out of range"}
+        assert caught.value.status_code == status
+        assert caught.value.node_type == "KSampler"
+        assert caught.value.exception_type is None
         assert history.call_count == 0
         assert persisted == []
+
+    async def test_validation_exception_preserves_types_and_redacts_structured_message(self, tmp_path: Path):
+        error = {
+            "message": {"reason": "invalid model", "password": ["private-value"]},
+            "extra_info": {"exception_type": "ValueError"},
+        }
+        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
+            router.post(f"{BASE_URL}/prompt").mock(
+                return_value=httpx2.Response(400, json={"node_errors": {"4": {"errors": [error]}}})
+            )
+            with pytest.raises(ComfyuiError) as caught:
+                await _backend().generate(_request(tmp_path))
+
+        assert "invalid model" in caught.value.params["summary"]
+        assert "private-value" not in caught.value.params["summary"]
+        assert caught.value.node_type == "CheckpointLoaderSimple"
+        assert caught.value.exception_type == "ValueError"
 
     async def test_a_failed_job_id_persistence_stops_before_polling(self, tmp_path: Path):
         """job_id 没落库就进轮询，进程一重启这笔已在跑的任务就再也找不回来。"""

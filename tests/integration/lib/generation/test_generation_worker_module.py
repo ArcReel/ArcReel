@@ -25,6 +25,49 @@ async def _fixed_projection(_task) -> str:
     return "test"
 
 
+async def test_failed_task_does_not_attribute_provider_error_to_blocked_dependents(worker_db, monkeypatch):
+    from collections import deque
+
+    from lib.custom_provider.comfyui.artifacts import terminal_failure
+    from lib.telemetry.client import telemetry
+
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    await seed_running_task(worker_db, "first", provider_id="custom-1", provider_job_id="private-job")
+    await seed_running_task(worker_db, "next", status="queued", resource_id="E1S02", dependency_task_id="first")
+
+    async def execute(_task, *, claimed_provider_id):
+        error = {
+            "node_type": "KSampler",
+            "exception_type": "torch.OutOfMemoryError",
+            "exception_message": "cannot allocate password=private-secret",
+        }
+        failure = terminal_failure({"status": {"messages": [["execution_error", error]]}})
+        assert failure
+        raise failure
+
+    queue = db_queue(worker_db)
+    worker = GenerationWorker(queue=queue, executor=execute, resume_executor=stub_executors.execute_resume)
+    await worker._process_task(
+        {"task_id": "first", "task_type": "video", "project_name": "demo"}, claimed_provider_id="custom-1"
+    )
+
+    for task_id in ("first", "next"):
+        task = await queue.get_task(task_id)
+        assert task
+        assert task["status"] == "failed"
+        assert "cannot allocate" in task["error_message"]
+        assert "private-secret" not in task["error_message"]
+    events = [event["properties"] for event in telemetry._queue if event["event"] == "task_finished"]
+    by_code = {event["failure_code"]: event for event in events}
+    assert by_code["comfyui_execution_error"]["failure_category"] == "out_of_memory"
+    assert by_code["comfyui_execution_error"]["node_type"] == "KSampler"
+    assert by_code["cascade_blocked_dependency"]["node_type"] is None
+    assert by_code["cascade_blocked_dependency"]["failure_category"] == "unknown"
+    assert "private-" not in str(events)
+    assert "cannot allocate" not in str(events)
+
+
 @pytest.mark.usefixtures("worker_db")
 class TestGenerationWorker:
     @pytest.mark.asyncio

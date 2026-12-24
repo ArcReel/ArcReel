@@ -22,7 +22,7 @@ from server.agent_runtime.event_log import (
     REPLAYED_USER_ECHO_ENTRY_UUID_KEY,
     REPLAYED_USER_ECHO_KEY,
 )
-from server.agent_runtime.failure_observation import turn_failure_key
+from server.agent_runtime.failure_observation import telemetry_turn_failure_key
 from server.agent_runtime.models import ContextUsageSnapshot, InFlightInput, SessionStatus
 from server.agent_runtime.result_status import resolve_result_status
 from server.agent_runtime.session_models import ManagedSession, agent_model_call, content_text
@@ -73,7 +73,9 @@ def _bucket_tool_name(raw: str) -> str:
     return raw if raw.lower() in _BUILTIN_TOOLS else "custom_tool"
 
 
-def _record_turn(managed: ManagedSession, status: SessionStatus, result: dict[str, Any] | None) -> None:
+def _record_turn(
+    managed: ManagedSession, status: SessionStatus, result: dict[str, Any] | None, *, exc: BaseException | None = None
+) -> None:
     if not telemetry.enabled:
         return
     result = result or {}
@@ -87,11 +89,7 @@ def _record_turn(managed: ManagedSession, status: SessionStatus, result: dict[st
             "permission_mode": managed.permission_mode,
             "is_subagent": managed.permissions.parent is not None,
             "status": status,
-            "failure_key": turn_failure_key(
-                managed.turn_assistant_error or result.get("error"),
-                result.get("subtype"),
-                result.get("api_error_status"),
-            )
+            "failure_key": telemetry_turn_failure_key(managed.turn_assistant_error, result, exc)
             if status == "error"
             else None,
             "duration_ms": round((time.monotonic() - managed.turn_started_at) * 1000),
@@ -156,7 +154,7 @@ class SessionEventLoop:
                     await self._host.persist_status(managed.session_id, "error")
                 finally:
                     if managed.status == "running":
-                        _record_turn(managed, "error", managed.turn_result)
+                        _record_turn(managed, "error", managed.turn_result, exc=exc)
                     managed.settle("error")
                     self._host._lifecycle.detach_resident(managed)
                     managed.channel.broadcast(
