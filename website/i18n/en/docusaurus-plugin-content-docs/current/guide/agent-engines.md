@@ -92,7 +92,9 @@ On Linux or macOS, open **Settings → Agent → Harness** to check for updates 
 
 ArcReel checks your custom path, the matching environment variable, the ArcReel managed directory, Pi bundled with Desktop, and the system and login shell `PATH`, in that order. Updating a system or bundled installation creates a separate managed copy that takes priority. The original files stay intact. If you set a custom path or an environment variable such as `ARCREEL_PI_CLI_PATH`, update that copy manually or clear the override to use the managed version.
 
-On Windows x64 or ARM64, open **Settings → Agent → Harness** to install or update Pi. ArcReel uses the system `curl.exe` to download the official ZIP archive, checks its SHA-256 checksum, and runs `pi.exe --version`. If the installation fails or you cancel it, the previous version stays available. Follow the instructions on the Harness card to install or update Claude Code, Codex, and Antigravity manually.
+On Windows x64 or ARM64, open **Settings → Agent → Harness** to install or update Pi. ArcReel uses the system `curl.exe` to download the official ZIP archive, checks its SHA-256 checksum, and runs `pi.exe --version`. If the installation fails or you cancel it, the previous version stays available.
+
+To install Claude Code, Codex, or Antigravity, run the official command shown on the Harness card in PowerShell. Refresh the status. ArcReel checks each tool’s default installation directory. If you installed Codex with npm, use npm to update it. Antigravity updates automatically in the background.
 
 Windows supports native `.exe` files and npm-generated Node.js launchers (`.cmd` or `.bat`). For npm launchers, make sure `node.exe` is in the same directory or on the service process’s `PATH`. If installation fails, the Harness card shows a redacted error summary. Update checks through the GitHub API use the GitHub proxy configured in the Skills Market. Installers still download from official sources.
 
