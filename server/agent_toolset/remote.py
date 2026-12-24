@@ -9,8 +9,9 @@ schema 头部追加必填 ``project``，每次调用显式定位项目；任何�
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Iterable
+from contextvars import ContextVar
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -129,6 +130,31 @@ def _locate_project(project: object, projects: ProjectManager) -> tuple[ProjectS
     return scope, project_path_spellings(projects.get_project_path(scope.project_name))
 
 
+@dataclass(slots=True)
+class RemoteMcpCallObservation:
+    client_name: str = "unknown"
+    recorded: bool = False
+
+
+remote_mcp_call_observation: ContextVar[RemoteMcpCallObservation | None] = ContextVar(
+    "remote_mcp_call_observation", default=None
+)
+
+
+def _record_remote_call(tool_name: str, *, ok: bool, error_code: str | None, duration_ms: int) -> None:
+    obs = remote_mcp_call_observation.get()
+    client_name = obs.client_name if obs is not None else "unknown"
+    if obs is not None:
+        obs.recorded = True
+    telemetry.record_mcp_tool(
+        tool_name,
+        ok=ok,
+        error_code=error_code,
+        duration_ms=duration_ms,
+        client_name=client_name,
+    )
+
+
 def remote_tool(
     declaration: AgentToolDeclaration,
     *,
@@ -154,7 +180,7 @@ def remote_tool(
                         spellings,
                     )
         except Exception:
-            telemetry.record_mcp_tool(
+            _record_remote_call(
                 declaration.name,
                 ok=False,
                 error_code="unexpected_error",
@@ -165,7 +191,7 @@ def remote_tool(
         error_code = (
             outcome.problem.code if outcome.problem is not None else ("tool_error" if result.is_error else None)
         )
-        telemetry.record_mcp_tool(
+        _record_remote_call(
             declaration.name,
             ok=not result.is_error,
             error_code=error_code,
@@ -204,8 +230,10 @@ def remote_tools(
 
 __all__ = [
     "PROJECT_PROPERTY",
+    "RemoteMcpCallObservation",
     "authenticated_caller",
     "remote_input_schema",
+    "remote_mcp_call_observation",
     "remote_result",
     "remote_tool",
     "remote_tools",

@@ -280,6 +280,7 @@ async def create_project(
             "project_created",
             {
                 "project_hash": telemetry.anon_ref(result["name"]),
+                "source": "webui",
                 "content_type": req.content_mode or "narration",
                 "generation_method": req.generation_mode,
                 "narration_delivery": req.narration_delivery,

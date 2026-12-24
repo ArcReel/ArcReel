@@ -1,7 +1,12 @@
 import httpx2
 import pytest
 
-from lib.telemetry.normalize import classify_transport_error, normalize_model_id, normalize_provider_host
+from lib.telemetry.normalize import (
+    classify_transport_error,
+    normalize_mcp_client_name,
+    normalize_model_id,
+    normalize_provider_host,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -130,3 +135,29 @@ def test_classify_transport_error_uses_structured_status_and_exception_types():
     wrapped.__cause__ = status_err(503)
     assert classify_transport_error(wrapped) == "http_5xx"
     assert classify_transport_error(ValueError("HTTP 429 rate limited text")) is None
+
+
+@pytest.mark.parametrize(
+    ("client_name", "vendor_client", "user_agent", "expected"),
+    [
+        ("claude-code", None, None, "claude-code"),
+        ("Claude Code", None, None, "claude-code"),
+        ("cursor-vscode", None, None, "cursor"),
+        ("codex-mcp-client", None, None, "codex"),
+        ("Cherry Studio 1.4.2", None, None, "cherry-studio"),
+        ("openclaw/0.9.1", None, None, "openclaw"),
+        ("my-agent/2.0", None, None, "my-agent"),
+        ("/Users/alice/agent", None, None, "custom_client"),
+        ("alice@example.com", None, None, "custom_client"),
+        ("client-abcdef123456", None, None, "custom_client"),
+        ("中文客户端", None, None, "custom_client"),
+        (None, "claude-code", "undici", "claude-code"),
+        (None, None, "Cursor/0.48.0 Electron/32", "cursor"),
+        (None, None, "python-httpx/0.28.1", "unknown"),
+        (None, None, "undici", "unknown"),
+        (None, None, "Mozilla/5.0 (Macintosh)", "unknown"),
+        (None, None, None, "unknown"),
+    ],
+)
+def test_normalize_mcp_client_name(client_name, vendor_client, user_agent, expected):
+    assert normalize_mcp_client_name(client_name, vendor_client=vendor_client, user_agent=user_agent) == expected

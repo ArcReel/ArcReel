@@ -99,25 +99,27 @@ class UsageAggregator:
 
 class McpToolAggregator:
     def __init__(self) -> None:
-        self._groups: dict[tuple[str, str, bool, str | None], dict[str, Any]] = {}
+        self._groups: dict[tuple[str, str, str, bool, str | None], dict[str, Any]] = {}
         self.deadline = time.monotonic() + 300
 
     def add(
         self,
         *,
         source: str,
+        client_name: str,
         tool_name: str,
         ok: bool,
         error_code: str | None,
         duration_ms: int,
     ) -> None:
-        key = (source, tool_name, ok, error_code)
+        key = (source, client_name, tool_name, ok, error_code)
         if key not in self._groups and len(self._groups) == 200:
             return
         group = self._groups.setdefault(
             key,
             {
                 "source": source,
+                "client_name": client_name,
                 "tool_name": tool_name,
                 "ok": ok,
                 "error_code": error_code,
@@ -248,6 +250,7 @@ class TelemetryClient:
         error_code: str | None = None,
         duration_ms: int = 0,
         source: str = "mcp",
+        client_name: str = "unknown",
     ) -> None:
         if not self._enabled:
             return
@@ -256,6 +259,7 @@ class TelemetryClient:
                 self.record("mcp_tool_rollup", group)
             self._mcp.add(
                 source=source,
+                client_name=client_name,
                 tool_name=tool_name,
                 ok=ok,
                 error_code=error_code,
