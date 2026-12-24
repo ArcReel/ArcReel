@@ -839,7 +839,8 @@ async def test_transport_error_fallback_populates_telemetry_without_mutating_db(
     from lib.backends.providers import CallPurpose
     from lib.billing.ledger import Ledger
     from lib.db.models.api_call import ApiCall
-    from lib.generation.usage_events import failed_task_code, record_task
+    from lib.generation.failure_facts import observe_failure
+    from lib.generation.usage_events import failed_task_hint, record_task
     from lib.telemetry.client import telemetry
 
     req = httpx2.Request("POST", "https://relay.example.com/v1")
@@ -869,7 +870,7 @@ async def test_transport_error_fallback_populates_telemetry_without_mutating_db(
         assert len(usage_rollups) == 1
         assert usage_rollups[0]["error_code"] == "http_5xx"
 
-        with failed_task_code.set(("t-1", "http_5xx")):
+        with failed_task_hint.set(("t-1", observe_failure(http_502))):
             record_task(
                 {
                     "task_id": "t-1",
@@ -894,8 +895,13 @@ async def test_transport_error_fallback_populates_telemetry_without_mutating_db(
                     "error_message": "[provider_rejected] {}",
                 }
             )
+            record_task({"task_id": "t-2", "status": "failed", "error_message": "[cascade_blocked_dependency]"})
         task_events = [e["properties"] for e in telemetry._queue if e["event"] == "task_finished"]
-        assert [e["failure_code"] for e in task_events] == ["http_5xx", "provider_rejected"]
+        assert [(e["failure_code"], e["http_status"], e["failure_stage"]) for e in task_events] == [
+            ("http_5xx", 502, "submit"),
+            ("provider_rejected", 502, "submit"),
+            ("cascade_blocked_dependency", None, "unknown"),
+        ]
     finally:
         telemetry._queue.clear()
         telemetry._usage.drain(force=True)

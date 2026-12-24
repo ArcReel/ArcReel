@@ -201,7 +201,7 @@ Choose **Import from backup** and select your project ZIP. Review any upgrade no
 
 Enter the project title and adjust the content mode, aspect ratio, and video generation method as needed. Novels default to Narration/Commentary. Screenplays, ideas, and blank projects default to Drama. Once you choose a content mode, switching starting points preserves it. Video generation defaults to Storyboard to Video. The content mode determines the script structure independently of the source type. The generation method determines whether to create storyboard images first or generate video directly from references. **You cannot change the content mode or video generation method after creation.** See the [mode selection table](./workflows.md#mode-selection-table).
 
-You can adjust the visual style, models, and voiceover in project settings. After saving a style reference, select **Extract style with Agent** to send the image to the project conversation. Choose an Agent that accepts images. If source import or episode creation fails after the project has been created, retry in the dialog or open the existing project to check its contents.
+You can adjust the visual style, models, and voiceover in project settings. In **Project settings → Style**, choose a preset template or select **Custom style** to write and save a description. A reference image is optional. If source import or episode creation fails after the project has been created, retry in the dialog or open the existing project to check its contents.
 
 ## 5. Run the Workflow with the Agent {#run-workflow-with-assistant}
 

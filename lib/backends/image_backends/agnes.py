@@ -21,6 +21,7 @@ from lib.backends.backend_runtime import (
     with_artifact_retry,
 )
 from lib.backends.external_image_inputs import UrlImageInputMixin
+from lib.backends.http_status_errors import InvalidProviderResponseError
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -227,7 +228,7 @@ class AgnesImageBackend(UrlImageInputMixin):
             sorted(str(key) for key in data),
             len(data_items) if isinstance(data_items, list) else None,
         )
-        raise RuntimeError("Agnes 图像响应缺少 url/b64_json")
+        raise InvalidProviderResponseError("Agnes 图像响应缺少 url/b64_json", body=data)
 
     async def _download_result(self, url: str, output_path: Path) -> None:
         """下载已签发的结果图 URL（幂等 GET），走共用的产物下载预算。

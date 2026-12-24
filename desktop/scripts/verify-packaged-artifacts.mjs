@@ -47,6 +47,10 @@ export async function verify(dist, platform = process.platform) {
   if (mac) {
     assert(statSync(join(dist, dmg)).size > 0, "Empty DMG");
   } else {
+    assert(
+      statSync(join(dist, installer + ".blockmap")).size > 0,
+      "Empty Windows blockmap",
+    );
     assert.doesNotMatch(raw, /publisherName/i);
     assert(
       !Object.hasOwn(feed, "publisherName"),

@@ -90,7 +90,11 @@ The Docker image includes the standalone [Pi release](https://github.com/earendi
 
 On Linux or macOS, open **Settings → Agent → Harness** to check for updates and install Claude Code, Codex, Antigravity or Pi with one click. The **Update** action appears once a newer version is detected. ArcReel runs the official installer or verifies the official release archive on the server and checks the version before switching, and you can cancel during installation. When an in-use Harness has an update, Settings navigation, My Agents, and session failure cards show a quiet prompt. Keep the Docker data volume when rebuilding the container. It stores command links in `runtime/cli-bin` and installation files in `runtime/managed-cli`.
 
-ArcReel checks explicit paths first, then the matching environment variable, then the managed directory and the system and login shell `PATH`. Update explicit paths manually or clear the override to use the managed version. When invoking Pi with a provider API key, ArcReel probes `--version` to select the key reference format and defaults to modern explicit environment variable references if a wrapper script does not print a version number.
+ArcReel checks your custom path, the matching environment variable, the ArcReel managed directory, Pi bundled with Desktop, and the system and login shell `PATH`, in that order. Updating a system or bundled installation creates a separate managed copy that takes priority. The original files stay intact. If you set a custom path or an environment variable such as `ARCREEL_PI_CLI_PATH`, update that copy manually or clear the override to use the managed version.
+
+Windows supports native `.exe` files and npm-generated Node.js launchers (`.cmd` or `.bat`). For npm launchers, make sure `node.exe` is in the same directory or on the service process’s `PATH`. If installation fails, the Harness card shows a redacted error summary. Update checks through the GitHub API use the GitHub proxy configured in the Skills Market. Installers still download from official sources.
+
+When invoking Pi with a provider API key, ArcReel probes `--version` to select the key reference format and defaults to modern explicit environment variable references if a wrapper script does not print a version number.
 
 ## 2. OAuth Sign-In and Team Compliance Guidance {#oauth-and-compliance}
 

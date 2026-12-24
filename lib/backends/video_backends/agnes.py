@@ -41,7 +41,7 @@ from lib.backends.backend_runtime import (
     with_artifact_retry,
 )
 from lib.backends.external_image_inputs import UrlImageInputMixin
-from lib.backends.http_status_errors import raise_for_status_redacted
+from lib.backends.http_status_errors import InvalidProviderResponseError, raise_for_status_redacted
 from lib.backends.input_limits import excess_image_names
 from lib.backends.providers import PROVIDER_AGNES
 from lib.backends.video_backends.metering import video_usage
@@ -179,14 +179,18 @@ def _safe_body_for_log(body: dict) -> dict:
     return view
 
 
-def _extract_task_id(body: dict, *, prefer_video_id: bool) -> str:
+def _extract_task_id(body: object, *, prefer_video_id: bool, status_code: int) -> str:
     """从提交响应取轮询用任务 id；2.5 轮询 video_id，v2.0 路径轮询 task_id。"""
+    if not isinstance(body, dict):
+        raise InvalidProviderResponseError("Agnes 视频提交返回体不是 JSON 对象", status_code=status_code)
     keys = ("video_id", "task_id", "id") if prefer_video_id else ("task_id", "video_id", "id")
     for key in keys:
         value = body.get(key)
         if isinstance(value, str) and value:
             return value
-    raise RuntimeError(f"Agnes 视频提交返回体缺少 task_id（字段: {sorted(body)}）")
+    raise InvalidProviderResponseError(
+        f"Agnes 视频提交返回体缺少 task_id（字段: {sorted(body)}）", body=body, status_code=status_code
+    )
 
 
 def _extract_duration_seconds(final: dict, queried: dict | None, fallback: int) -> int:
@@ -465,7 +469,7 @@ class AgnesVideoBackend(
             provider=PROVIDER_AGNES,
             request=request,
         )
-        return _extract_task_id(resp.json(), prefer_video_id=self.endpoint.v25)
+        return _extract_task_id(resp.json(), prefer_video_id=self.endpoint.v25, status_code=resp.status_code)
 
     async def _poll_once(self, client: httpx2.AsyncClient, task_id: str) -> dict:
         resp = await client.get(
@@ -534,9 +538,11 @@ class AgnesVideoBackend(
             video_url = _first_url_field(queried)
             if video_url is not None:
                 return video_url, queried
-            raise RuntimeError(f"Agnes 任务完成但 video_id 查询响应缺少成片 URL（字段: {sorted(queried)}）")
+            raise InvalidProviderResponseError(
+                f"Agnes 任务完成但 video_id 查询响应缺少成片 URL（字段: {sorted(queried)}）"
+            )
 
-        raise RuntimeError(f"Agnes 任务完成但缺少成片 URL 与 video_id（字段: {sorted(final)}）")
+        raise InvalidProviderResponseError(f"Agnes 任务完成但缺少成片 URL 与 video_id（字段: {sorted(final)}）")
 
     async def _poll_and_build(
         self,

@@ -376,7 +376,9 @@ The estimate excludes sheets that already have an image or have a generation or 
 
 If a generated sheet says **Description changed**, you can still use it for video. To keep it, save the description, select **Keep existing sheet**, and check the image and text together. Confirming costs nothing and leaves the image and version intact. When you switch back to that version, the workbench remembers the description you accepted for it. Other versions keep their own records. Changes to the project style or reference images can still make the sheet stale. Older versions without a record of the original inputs may lack this option.
 
-You can upload a style reference without a model. Saving selects the new image and clears the previous style template and description. If a model supports images, ArcReel describes the new reference automatically. You can also request a new description in project settings.
+Open **Project settings → Style → Custom style**, describe the palette, lighting, and textures you want, then click **Save**. You can also upload a reference image or choose one from the library. Replacing or removing the image keeps your text. Saving a preset template clears both the custom description and the image.
+
+If you have an auxiliary model that supports images, save the reference image and click **Extract style from image**. The result fills an empty description. If you already have text, preview the result and choose **Replace**, **Append**, or **Cancel**. You can keep editing before clicking **Save** to apply the description.
 
 When you generate reference audio with TTS in the character details, you can play the voice sample and confirm to save it when it is ready. If the dialog says the sample is no longer available, generate a new one or close the dialog.
 

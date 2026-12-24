@@ -142,6 +142,14 @@ class CliLifecycleManager:
         version: str | None = None
         if resolved.executable_path:
             version = await self._version_probe(resolved.executable_path, spec.version_args, engine_kind=engine_kind)
+        node_available = None
+        if engine_kind == "pi" and resolved.source not in {"managed", "bundled"}:
+            # A resolved npm shim may use a sibling node.exe outside PATH.
+            node_available = bool(
+                resolved.executable_path and resolved.executable_path.lower().endswith((".cmd", ".bat"))
+            ) or await asyncio.to_thread(
+                lambda: shutil.which("node", path=build_agent_cli_env().get("PATH")) is not None
+            )
         status = CliEngineStatus(
             engine_kind=engine_kind,
             display_name=spec.display_name,
@@ -155,11 +163,7 @@ class CliLifecycleManager:
             can_install=supports_install(engine_kind) and resolved.source != "explicit",
             job=self.jobs.get(engine_kind),
             in_use=in_use,
-            node_available=await asyncio.to_thread(
-                lambda: shutil.which("node", path=build_agent_cli_env().get("PATH")) is not None
-            )
-            if engine_kind == "pi" and resolved.source != "managed"
-            else None,
+            node_available=node_available,
         )
         return status.with_update_info(self._update_checker.get_cached(engine_kind))
 
@@ -184,10 +188,11 @@ class CliLifecycleManager:
         explicit_paths: Mapping[str, str] | None = None,
         in_use_engines: AbstractSet[str] | None = None,
         force: bool = True,
+        proxy_prefix: str = "",
     ) -> list[CliEngineStatus]:
         statuses = await self.get_all_statuses(explicit_paths=explicit_paths, in_use_engines=in_use_engines)
         installed = [status.engine_kind for status in statuses if status.installed]
-        updates = await self._update_checker.check_engines(installed, force=force)
+        updates = await self._update_checker.check_engines(installed, force=force, proxy_prefix=proxy_prefix)
         return [status.with_update_info(updates.get(status.engine_kind)) for status in statuses]
 
     def start_job(self, engine: str, action: Literal["install", "update"]) -> CliJob | None:

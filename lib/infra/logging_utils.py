@@ -18,14 +18,14 @@ _LIST_TRUNCATE_AT = 10
 _LIST_HEAD = 5
 _LIST_TAIL = 2
 
-_SEPARATED_SENSITIVE_KEY_PATTERN = (
-    r"(?:[A-Za-z][A-Za-z0-9]*[_-])*"
+# 结构化键要匹配完整前缀。文本只匹配分隔符后的敏感后缀，避免从每个分隔符重扫整串。
+_SENSITIVE_KEY_SUFFIX_PATTERN = (
     r"(?:api[_-]?key|authorization|cookie|password|passwd|pwd|secret[_-]?access[_-]?keys?|secrets?|"
     r"access[_-]?tokens?|auth[_-]?tokens?|"
     r"bearer[_-]?tokens?|private[_-]?keys?|signing[_-]?keys?|tokens?)"
 )
 _CAMEL_SENSITIVE_KEY_PATTERN = r"(?:apiKey|privateKey|signingKey|[A-Za-z][A-Za-z0-9]*(?:ApiKey|PrivateKey|SigningKey|SecretAccessKey|Secret|Token))"
-_SENSITIVE_KEY_RE = re.compile(_SEPARATED_SENSITIVE_KEY_PATTERN, re.IGNORECASE)
+_SENSITIVE_KEY_RE = re.compile(rf"(?:[A-Za-z][A-Za-z0-9]*[_-])*{_SENSITIVE_KEY_SUFFIX_PATTERN}", re.IGNORECASE)
 _CAMEL_SENSITIVE_KEY_RE = re.compile(_CAMEL_SENSITIVE_KEY_PATTERN)
 _COOKIE_LINE_RE = re.compile(r"(?im)^(\s*(?:set-)?cookie\s*:\s*).*$")
 _AUTH_LINE_RE = re.compile(r"(?im)^(\s*(?:proxy-)?authorization\s*:\s*).*$")
@@ -33,7 +33,7 @@ _INLINE_AUTH_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9])((?:proxy-)?authorization\s*[=:]\s*)(?:(?:basic|bearer)\s+)?[^\s,;&]+"
 )
 _BEARER_RE = re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]+")
-_SENSITIVE_TEXT_KEY_PATTERN = rf"(?:(?i:{_SEPARATED_SENSITIVE_KEY_PATTERN})|{_CAMEL_SENSITIVE_KEY_PATTERN})"
+_SENSITIVE_TEXT_KEY_PATTERN = rf"(?:(?i:{_SENSITIVE_KEY_SUFFIX_PATTERN})|{_CAMEL_SENSITIVE_KEY_PATTERN})"
 _DOUBLE_QUOTED_SECRET_RE = re.compile(
     rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*[\'\"]?\s*[=:]\s*b?\")"
     r'((?:\\.|[^"\\])*)(\")'
@@ -64,7 +64,9 @@ _PRESIGNED_URL_QUERY_RE = re.compile(
     r")=[^\s#\"'<>]*)",
     re.IGNORECASE,
 )
-_URL_PASSWORD_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]*://[^/@\s:]*:)([^@/\s]+)(@)")
+# 相对地址和协议名只从候选串起点匹配，否则整段无分隔符的错误文本会被逐个后缀重扫。
+_REASON_URL_RE = re.compile(r"https?://[^\s\"'<>]+|(?<![^\s\"'<>?])[^\s\"'<>?]+\?[^\s\"'<>]+", re.IGNORECASE)
+_URL_PASSWORD_RE = re.compile(r"(?i)(?<![a-z0-9+.-])([0-9+.-]*[a-z][a-z0-9+.-]*://[^/@\s:]*:)([^@/\s]+)(@)")
 _API_KEY_VALUE_RE = re.compile(r"(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{8,}")
 _SESSION_MCP_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])arcreel-sess-[A-Za-z0-9_-]{8,}")
 _PROSE_CREDENTIAL_RE = re.compile(
@@ -138,6 +140,34 @@ def redact_diagnostic_text(value: object) -> str:
     rendered = _URL_PASSWORD_RE.sub(lambda match: f"{match.group(1)}{_MASKED}{match.group(3)}", rendered)
     rendered = _SESSION_MCP_TOKEN_RE.sub(_MASKED, rendered)
     return _API_KEY_VALUE_RE.sub(_MASKED, rendered)
+
+
+def _strip_url_queries(text: str) -> str:
+    """剥离查询串、片段和 userinfo，后者可能只含一个令牌，如 ``https://TOKEN@host``。"""
+
+    def _replace(match: re.Match[str]) -> str:
+        import httpx2
+
+        raw = match.group(0).rstrip(".,;:!?)]}\"'")
+        trailing = match.group(0)[len(raw) :]
+        try:
+            stripped = str(httpx2.URL(raw).copy_with(query=None, fragment=None, userinfo=b""))
+        except httpx2.InvalidURL, ValueError, UnicodeError:
+            stripped = "<url>"
+        return stripped + trailing
+
+    return _REASON_URL_RE.sub(_replace, text)
+
+
+def redact_provider_text(value: object) -> str:
+    """供应商原文的脱敏形态：先剥掉每个 URL 的查询串，再遮蔽凭证。
+
+    两层缺一不可：``redact_diagnostic_text`` 只认得出常见的凭证参数名，预签名 URL 上
+    的厂商私有参数要靠查询串整体剥离兜住；而查询串之外的凭证回显只有前者认得出。
+    """
+    if not isinstance(value, str):
+        return redact_diagnostic_text(value)
+    return redact_diagnostic_text(_strip_url_queries(value))
 
 
 def sanitize_diagnostic_payload(

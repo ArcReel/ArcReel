@@ -47,3 +47,6 @@ jobs:
         run: pnpm --dir desktop smoke:packaged --dmg
       - if: runner.os == 'Windows'
         run: pnpm --dir desktop smoke:packaged --installer
+      - name: Verify Windows runtime imports and report sidecar stages
+        if: runner.os == 'Windows'
+        run: uv run --no-project --python 3.14 python desktop/scripts/verify_runtime.py --runtime-dir desktop/dist/win-unpacked/resources/runtime

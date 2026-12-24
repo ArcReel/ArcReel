@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from lib.edit_timeline.errors import edit_timeline_message
-from lib.generation.generation_result import decode_generation_problem
+from lib.generation.generation_result import decode_generation_problem, redact_task_failure_message
 from lib.generation.task_failure import parse_failure, render_failure
 from lib.i18n import render_message
 from lib.i18n.display_names import DisplayNames
@@ -44,6 +44,7 @@ def localize_task(task: dict[str, Any], translate: Callable[..., str], names: Di
     )
     message = localized.get("error_message")
     if message:
+        message = redact_task_failure_message(message)
         failure = parse_failure(message)
         problem = decode_generation_problem(message)
         if problem is not None:

@@ -1,9 +1,11 @@
+import json
 import subprocess
 from pathlib import Path
 
 import yaml
 
-_GITHUB = Path(__file__).resolve().parents[3] / ".github"
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_GITHUB = _REPO_ROOT / ".github"
 
 
 def test_only_highest_stable_tag_can_publish_latest(tmp_path: Path) -> None:
@@ -67,3 +69,37 @@ def test_release_please_catalog_check_uses_zero_dep_provider_set() -> None:
     script = step["run"]
     assert "from arcreel_catalog_core.endpoints import BUILTIN_PROVIDER_ENDPOINTS" in script
     assert "from lib." not in script
+
+
+def test_release_please_hides_refactor_and_docs_sections() -> None:
+    config = json.loads((_REPO_ROOT / ".release-please-config.json").read_text(encoding="utf-8"))
+    sections = {entry["type"]: entry for entry in config["packages"]["."]["changelog-sections"]}
+    assert sections["refactor"]["hidden"] is True
+    assert sections["docs"]["hidden"] is True
+    for visible_type in ("feat", "fix", "perf", "revert"):
+        assert sections[visible_type]["hidden"] is False
+
+
+def test_release_workflows_format_release_notes_in_order() -> None:
+    rp_steps = yaml.safe_load((_GITHUB / "workflows/release-please.yml").read_text(encoding="utf-8"))["jobs"][
+        "release-please"
+    ]["steps"]
+    assert any(
+        "scripts/format_release_notes.py" in step.get("run", "") and "--apply" in step.get("run", "")
+        for step in rp_steps
+    )
+
+    publish_steps = yaml.safe_load((_GITHUB / "workflows/desktop-release.yml").read_text(encoding="utf-8"))["jobs"][
+        "publish-github-release"
+    ]["steps"]
+    checkout_idx = next(i for i, s in enumerate(publish_steps) if s.get("uses", "").startswith("actions/checkout@"))
+    download_idx = next(
+        i for i, s in enumerate(publish_steps) if s.get("uses", "").startswith("actions/download-artifact@")
+    )
+    upload_idx = next(i for i, s in enumerate(publish_steps) if "gh release upload" in s.get("run", ""))
+    format_idx = next(
+        i
+        for i, s in enumerate(publish_steps)
+        if "scripts/format_release_notes.py" in s.get("run", "") and "--assets-dir release" in s.get("run", "")
+    )
+    assert checkout_idx < download_idx < upload_idx < format_idx
