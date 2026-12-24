@@ -1,10 +1,17 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
+import { ConfigStore } from "../config-store";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtempSync, rmSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, readdirSync, writeFileSync } from "node:fs";
 import { classifyFailure } from "../classify-failure";
 import { preflight } from "../preflight";
 import { parseBootLine } from "../sidecar-manager";
+
+vi.mock(import("node:fs"), async (original) => {
+  const fs = await original();
+  return { ...fs, mkdirSync: vi.fn(fs.mkdirSync) };
+});
+
 it("checks both files and write access, removes the probe, warns for OneDrive", ({
   onTestFinished,
 }) => {
@@ -51,4 +58,61 @@ it("only accepts loopback ready handshakes", () => {
   expect(parseBootLine(line("127.0.0.1"))?.stage).toBe("ready");
   expect(parseBootLine(line("elsewhere"))).toBeUndefined();
   expect(parseBootLine("__ARCREEL_BOOT__:{")).toBeUndefined();
+});
+
+it("never tries recursive mkdir on an existing directory, including a Windows volume root", ({
+  onTestFinished,
+}) => {
+  const cwd = mkdtempSync(join(tmpdir(), "desktop-"));
+  const mkdir = vi
+    .mocked(mkdirSync)
+    .mockClear()
+    .mockImplementation(() => {
+      throw Error("EPERM: operation not permitted, mkdir");
+    });
+  onTestFinished(() => {
+    mkdir.mockReset();
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  const runtime = { python: process.execPath, entry: process.execPath, cwd };
+  expect(preflight(runtime, cwd).hardFailure).toBeNull();
+  const config = new ConfigStore(cwd);
+  config.changeDataDir(cwd);
+  expect(mkdir).not.toHaveBeenCalled();
+  const missing = join(cwd, "absent");
+  expect(() => config.changeDataDir(missing)).toThrow("ENOENT");
+  expect(mkdir).not.toHaveBeenCalled();
+  expect(preflight(runtime, missing).hardFailure).toContain("EPERM");
+  expect(new ConfigStore(cwd).dataDir).toBe(cwd);
+});
+
+it.each([
+  [
+    "Data directory: Error: EPERM: operation not permitted, mkdir 'D:\\'",
+    "data_dir",
+    "EPERM",
+    "mkdir",
+  ],
+  [
+    "Data directory: Error: EACCES: permission denied, open '/secret'",
+    "data_dir",
+    "EACCES",
+    "probe",
+  ],
+  ["Error: spawn /private/python ENOENT", "missing_runtime", "ENOENT", "spawn"],
+  [
+    "Missing runtime file: Error: ENOENT: no such file, stat '/private'",
+    "missing_runtime",
+    "ENOENT",
+    "stat",
+  ],
+  [
+    "Error: ENOENT: no such file, open '/private/runtime-manifest.json'",
+    "missing_runtime",
+    "ENOENT",
+    "open",
+  ],
+  ["Error: ESECRET: /private/token", "unknown", undefined, undefined],
+])("only returns known diagnostic codes for %s", (error, cause, errno, op) => {
+  expect(classifyFailure(error)).toMatchObject({ cause, errno, op });
 });

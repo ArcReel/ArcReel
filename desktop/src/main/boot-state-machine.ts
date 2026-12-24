@@ -78,6 +78,8 @@ export class BootStateMachine {
         const failure = classifyFailure(reason);
         return this.publish("maintenance", {
           failureCause: failure.cause,
+          failureErrno: failure.errno,
+          failureOp: failure.op,
           failedStage,
           stage: "error",
           tail: [...tail, reason].slice(-200),

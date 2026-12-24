@@ -23,6 +23,8 @@ export interface BootStatusSnapshot {
   engineVersion?: string;
   instanceId?: string;
   failureCause?: string;
+  failureErrno?: string;
+  failureOp?: string;
   failedStage?: string;
   conclusion?: { zh: string; en: string };
   tail?: string[];
@@ -44,7 +46,8 @@ export const probeErrors = {
   unreachable: "Check the address, network and server availability.",
 };
 export type RemoteProbeResult =
-  { ok: true; authEnabled: boolean } | { ok: false; error: string };
+  | { ok: true; authEnabled: boolean | null; legacyVersion?: string }
+  | { ok: false; error: string };
 
 export type BackendTarget =
   | { kind: "local"; dataDir: string }
@@ -115,6 +118,7 @@ export interface DesktopHost {
       path: string;
       freeBytes: number | null;
       isOneDrive: boolean;
+      overriddenByEnv?: boolean;
     }>;
     changeDataDir(nextPath: string): Promise<{ ok: boolean; error?: string }>;
   };
@@ -173,13 +177,18 @@ export type RemoteError = SavedConnection & {
   mode: "remote-error";
   error: string;
 };
-export type StatusSnapshot = BootStatusSnapshot | RemoteError;
+export type LocalStatusSnapshot = BootStatusSnapshot & {
+  dataDir?: string;
+  dataDirSource?: "env" | "config" | "default";
+};
+export type StatusSnapshot = LocalStatusSnapshot | RemoteError;
 export interface StatusBridge {
   updateRemoteUrl(url: string): Promise<void>;
   switchToLocal(): Promise<void>;
   getBootState(): Promise<StatusSnapshot>;
   onBootState(cb: (state: StatusSnapshot) => void): () => void;
   retry(): Promise<void>;
+  recoverDataDir(action: "choose" | "reset"): Promise<void>;
   openLogsDir(): Promise<void>;
   copyDiagnostics(): Promise<void>;
 }

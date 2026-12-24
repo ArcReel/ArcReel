@@ -35,6 +35,65 @@ async function capture(app: ElectronApplication, page: Page, name: string) {
   await page.screenshot({ path, animations: "disabled", scale: "css" });
 }
 
+const isSwitcher = (page: Page) =>
+  page.url().includes("/renderer/workspace.html");
+
+async function workspacePage(app: ElectronApplication, previous?: Page) {
+  const find = () =>
+    app
+      .windows()
+      .find(
+        (page) =>
+          page !== previous &&
+          !isSwitcher(page) &&
+          /^(file|https?|arcreel-app):/.test(page.url()),
+      );
+  await expect.poll(() => !!find(), { timeout: 12000 }).toBe(true);
+  return find()!;
+}
+
+async function switcher(app: ElectronApplication) {
+  await expect.poll(() => app.windows().some(isSwitcher)).toBe(true);
+  return app.windows().find(isSwitcher)!.getByRole("button");
+}
+
+async function selectFromSwitcher(
+  app: ElectronApplication,
+  previous: Page,
+  label: string,
+) {
+  const button = await switcher(app);
+  await app.evaluate(({ Menu }, target) => {
+    const original = Menu.prototype.popup;
+    Menu.prototype.popup = function () {
+      Menu.prototype.popup = original;
+      const choice =
+        target === "manage"
+          ? this.items.at(-1)
+          : this.items.find((i) => i.label === target);
+      choice!.click();
+    };
+  }, label);
+  await button.click();
+  return workspacePage(app, previous);
+}
+
+async function returnToLocal(app: ElectronApplication, page: Page) {
+  const host = await app.browserWindow(page);
+  await host.evaluate((win) => {
+    win.focus();
+    win.webContents.focus();
+    win.webContents.sendInputEvent({
+      type: "keyDown",
+      keyCode: "L",
+      modifiers: [
+        "shift",
+        process.platform === "darwin" ? "meta" : "control",
+      ],
+    });
+  });
+}
+
 async function movie(windows: Page[]) {
   const paths = await Promise.all(windows.map((page) => page.video()!.path()));
   const ffmpeg = execFileSync(
@@ -137,9 +196,8 @@ test("local startup, authenticated remote workspace, direct export and offline r
     await expect(local.getByText("连接成功 · 需要登录")).toBeVisible();
     await expectSingleHeader(local);
     await capture(app, local, "settings-connections");
-    const next = app.waitForEvent("window");
     await local.getByText("连接并切换").click();
-    const page = await next;
+    const page = await workspacePage(app, local);
     page.setDefaultTimeout(12000);
     await page.waitForURL(/\/login/, { waitUntil: "domcontentloaded" });
     await page.evaluate(() => localStorage.setItem("i18nextLng", "zh"));
@@ -156,6 +214,7 @@ test("local startup, authenticated remote workspace, direct export and offline r
       "50px",
     );
     await expect(page.locator("header[data-desktop-drag]")).toHaveCount(0);
+    await expect(await switcher(app)).toHaveAccessibleName(/远山工作室/);
     await capture(app, page, "remote-login");
     const requests = readFileSync(log, "utf8");
     expect(requests).toContain("/api/v1/auth/status");
@@ -238,7 +297,7 @@ test("local startup, authenticated remote workspace, direct export and offline r
       .poll(() => app.evaluate(({ shell }) => Reflect.get(shell, "opened")))
       .toEqual(["https://example.org/open", "https://example.org/leave"]);
     expect(page.url()).toContain(origin);
-    expect(app.windows()).toHaveLength(1);
+    expect(app.windows().filter((p) => !isSwitcher(p))).toHaveLength(1);
     await go("/app/studio/phase3/episodes/1/edit?tl=" + timeline);
     await exportDraft(page, app, drafts);
     await page.waitForTimeout(700);
@@ -299,13 +358,17 @@ test("local startup, authenticated remote workspace, direct export and offline r
 test("offline startup and native menu recovery with legacy servers and isolated same-origin accounts", async () => {
   const root = mkdtempSync(join(tmpdir(), "ArcReelLegacy-"));
   const server = createServer((req, res) => {
-    if (req.url?.endsWith("/health")) res.end('{"status":"ok"}');
+    if (req.url?.endsWith("/health"))
+      res.end('{"status":"ok","version":"0.40.0"}');
     else if (req.url?.endsWith("/api/v1/auth/status")) res.writeHead(404).end();
     else if (req.url === "/redirect")
       res.writeHead(302, { Location: "https://example.org/redirect" }).end();
     else
       res
-        .writeHead(200, { "Content-Type": "text/html" })
+        .writeHead(200, {
+          "Content-Type": "text/html",
+          "Content-Security-Policy": "default-src 'none'",
+        })
         .end("<main>Legacy workspace</main>");
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -331,10 +394,16 @@ test("offline startup and native menu recovery with legacy servers and isolated 
     };
     Reflect.deleteProperty(env, "ELECTRON_RUN_AS_NODE");
     app = await _electron.launch({ args: ["."], env });
-    const offline = await app.firstWindow();
+    const offline = await workspacePage(app);
     await expect(offline.locator("#workspace")).toHaveText("Offline");
+    const status = await offline.evaluate(() =>
+      window.__arcreelDesktopInternal.getBootState(),
+    );
+    expect(status).toMatchObject({ mode: "remote-error" });
+    expect(status).not.toHaveProperty("dataDir");
+    expect(status).not.toHaveProperty("dataDirSource");
     const select = async (index: number, expected: number) => {
-      const next = app!.waitForEvent("window", { timeout: 12000 });
+      const previous = await workspacePage(app!);
       const checked = await app!.evaluate(({ Menu }, choice) => {
         const options = Menu.getApplicationMenu()!.items.find(
           (item) => item.label === "Workspace" || item.label === "工作区",
@@ -344,12 +413,39 @@ test("offline startup and native menu recovery with legacy servers and isolated 
         return selected;
       }, index);
       expect(checked).toBe(expected);
-      return next;
+      return workspacePage(app!, previous);
     };
     const a = await select(1, 3);
     await expect(a.locator("main")).toHaveText("Legacy workspace");
+    expect((await a.locator("main").boundingBox())!.y).toBeGreaterThanOrEqual(
+      50,
+    );
     await a.evaluate(() => localStorage.setItem("account", "A"));
-    const b = await select(2, 1);
+    await expect(await switcher(app)).toHaveAccessibleName(/0\.40\.0/);
+    // A host shortcut must respect a dirty page even if it consumes key events.
+    await a.evaluate(() =>
+      window.addEventListener("beforeunload", (e) => e.preventDefault(), {
+        once: true,
+      }),
+    );
+    await app.evaluate(({ dialog }) => {
+      const original = dialog.showMessageBox;
+      Object.assign(dialog, {
+        showMessageBox: async () => {
+          dialog.showMessageBox = original;
+          Reflect.set(dialog, "cancelledSwitch", true);
+          return { response: 0 };
+        },
+      });
+    });
+    await returnToLocal(app, a);
+    await expect
+      .poll(() =>
+        app!.evaluate(({ dialog }) => Reflect.get(dialog, "cancelledSwitch")),
+      )
+      .toBe(true);
+    expect(await a.evaluate(() => localStorage.getItem("account"))).toBe("A");
+    const b = await selectFromSwitcher(app, a, "B");
     await expect(b.locator("main")).toHaveText("Legacy workspace");
     expect(await b.evaluate(() => localStorage.getItem("account"))).toBeNull();
     await app.evaluate(({ shell }) => {
@@ -381,12 +477,38 @@ test("offline startup and native menu recovery with legacy servers and isolated 
     expect(await again.evaluate(() => localStorage.getItem("account"))).toBe(
       "A",
     );
-    const local = await select(0, 1);
+    // A nonresponsive workspace cannot hold the native switcher hostage.
+    await (await app.browserWindow(again)).evaluate((win) => {
+      win.webContents.executeJavaScriptInIsolatedWorld = () => new Promise(() => {});
+    });
+    await app.evaluate(({ dialog }) => {
+      const original = dialog.showMessageBox;
+      Object.assign(dialog, {
+        showMessageBox: async () => {
+          dialog.showMessageBox = original;
+          return { response: 1 };
+        },
+      });
+    });
+    const local = await selectFromSwitcher(app, again, "manage");
     await local.waitForURL(/^arcreel-app:\/\/local\//, {
       waitUntil: "domcontentloaded",
       timeout: 90000,
     });
+    await expect(local.locator("#desktop-connections")).toBeVisible({
+      timeout: 15000,
+    });
+    expect(app.windows().some(isSwitcher)).toBe(false);
     expect(new TargetStore(root).getActive()).toEqual({ kind: "local" });
+
+    const legacy = await select(1, 0);
+    await legacy.evaluate(() =>
+      window.addEventListener("keydown", (e) => e.preventDefault()),
+    );
+    await returnToLocal(app, legacy);
+    await expect
+      .poll(() => new TargetStore(root).getActive())
+      .toEqual({ kind: "local" });
   } finally {
     await app?.close();
     server.closeAllConnections();

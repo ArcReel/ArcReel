@@ -1,3 +1,4 @@
+import { maintenance } from "./maintenance";
 import {
   probeErrors,
   type StatusBridge,
@@ -21,12 +22,13 @@ const stages = {
   ready: text("正在打开工作台", "Opening your workspace"),
   error: text("正在检查本地服务", "Checking local services"),
 };
-el("h2").textContent = text("ArcReel 暂时无法启动", "ArcReel couldn’t start");
-el("#reassure").textContent = text(
-  "你的项目和本地数据均不受影响。",
-  "Your projects and local data are safe.",
-);
-el("summary").textContent = text("查看技术详情", "Technical details");
+el("#folder-label").textContent = text("当前数据目录", "Current data folder");
+el("#details").textContent = text("查看技术详情", "Technical details");
+function expandDetails(open: boolean) {
+  el("#details").setAttribute("aria-expanded", String(open));
+  el("#technical").hidden = !open;
+}
+el("#details").onclick = () => expandDetails(!!el("#technical").hidden);
 el("#retry").textContent = text("重新启动", "Restart");
 el("#logs").textContent = text("打开日志目录", "Open Logs");
 const copy = text("复制诊断信息", "Copy Diagnostics");
@@ -40,6 +42,29 @@ el("#copy").onclick = async () => {
     el("#copy").textContent = copy;
   }, 1600);
 };
+el("#choose-folder").textContent = text(
+  "选择其他目录",
+  "Choose Another Folder",
+);
+el("#reset-folder").textContent = text("恢复默认目录", "Reset to Default");
+async function recover(action: "choose" | "reset") {
+  const buttons =
+    document.querySelectorAll<HTMLButtonElement>("#recovery button");
+  buttons.forEach((button) => (button.disabled = true));
+  el("#folder-error").textContent = "";
+  try {
+    await api.recoverDataDir(action);
+  } catch {
+    el("#folder-error").textContent = text(
+      "无法使用此目录，请检查写入权限或选择其他目录。",
+      "Could not use this folder. Check write permissions or choose another folder.",
+    );
+  } finally {
+    buttons.forEach((button) => (button.disabled = false));
+  }
+}
+el("#choose-folder").onclick = () => recover("choose");
+el("#reset-folder").onclick = () => recover("reset");
 const input = document.querySelector("input")!;
 const form = document.querySelector("form")!;
 el("#remote-title").textContent = text(
@@ -107,8 +132,20 @@ function render(state: StatusSnapshot) {
     state.state === "retrying"
       ? text("正在重新启动本地服务", "Restarting local services")
       : stages[state.stage ?? "boot"];
-  el("p").textContent = state.conclusion?.[zh ? "zh" : "en"] ?? "";
-  el("pre").textContent = state.tail?.join("\n") ?? "";
+  if (!failed) return;
+  const info = maintenance(state, zh);
+  el("#failure-title").textContent = info.title;
+  el("#reason").textContent = info.reason;
+  el("#data-folder").hidden = !info.path;
+  el("#folder-path").textContent = info.path ?? "";
+  el("#reassure").textContent = info.hint;
+  el("#choose-folder").hidden = !info.choose;
+  el("#reset-folder").hidden = !info.reset;
+  el("#retry").hidden = !info.retry;
+  el("#retry").classList.toggle("primary", !info.choose);
+  el("#folder-error").textContent = "";
+  expandDetails(false);
+  el("#technical").textContent = state.tail?.join("\n") ?? "";
 }
 api.onBootState(render);
 void api.getBootState().then(render);

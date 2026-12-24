@@ -7,7 +7,7 @@ import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { SettingCard, SettingRow } from "@/components/studio/system-settings/SettingRows";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { probeErrors, type DesktopHost, type SavedConnection } from "../../../desktop/src/shared/desktop-bridge";
+import { probeErrors, type DesktopHost, type RemoteProbeResult, type SavedConnection } from "../../../desktop/src/shared/desktop-bridge";
 
 export function DesktopConnections({ desktop, compact = false }: { desktop: DesktopHost; compact?: boolean }) {
   const { t } = useTranslation("dashboard");
@@ -19,7 +19,7 @@ export function DesktopConnections({ desktop, compact = false }: { desktop: Desk
   const [baseUrl, setBaseUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [auth, setAuth] = useState<boolean>();
+  const [tested, setTested] = useState<Extract<RemoteProbeResult, { ok: true }>>();
   const current = remote ? t("desktop_remote", { label: target.label }) : t("desktop_local");
   const others = saved.filter(c => c.id !== target.id);
 
@@ -38,7 +38,7 @@ export function DesktopConnections({ desktop, compact = false }: { desktop: Desk
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError("");
-    setAuth(undefined);
+    setTested(undefined);
     try {
       await action();
     } catch (cause) {
@@ -72,7 +72,7 @@ export function DesktopConnections({ desktop, compact = false }: { desktop: Desk
 
   async function probe() {
     const result = await connections.probeRemote(baseUrl);
-    if (result.ok) setAuth(result.authEnabled);
+    if (result.ok) setTested(result);
     else setError(failureMessage(result.error));
   }
 
@@ -122,13 +122,14 @@ export function DesktopConnections({ desktop, compact = false }: { desktop: Desk
           <div className="grid gap-1.5">
             <label htmlFor="workspace-url" className="text-sm font-medium">{t("desktop_url")}</label>
             <Input id="workspace-url" inputMode="url" required placeholder="https://studio.example.com" disabled={busy} value={baseUrl}
-              onChange={event => { setBaseUrl(event.target.value); setAuth(undefined); setError(""); }} />
+              onChange={event => { setBaseUrl(event.target.value); setTested(undefined); setError(""); }} />
           </div>
         </div>
         {message}
+        {tested?.legacyVersion && <p role="alert" className="text-sm text-warn">{t("desktop_legacy", { version: tested.legacyVersion })}</p>}
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {auth !== undefined && <span role="status" className="mr-auto flex items-center gap-1.5 rounded-full bg-primary/10 px-2 py-1 text-sm text-foreground">
-            <CheckCircle2 aria-hidden className="size-4 text-primary" />{t(auth ? "desktop_auth_on" : "desktop_auth_off")}
+          {tested && <span role="status" className="mr-auto flex items-center gap-1.5 rounded-full bg-primary/10 px-2 py-1 text-sm text-foreground">
+            <CheckCircle2 aria-hidden className="size-4 text-primary" />{t(tested.authEnabled === null ? "desktop_auth_unknown" : tested.authEnabled ? "desktop_auth_on" : "desktop_auth_off")}
           </span>}
           <Button type="button" variant="outline" disabled={busy || !baseUrl.trim()} onClick={() => void run(probe)}>{t("desktop_probe")}</Button>
           <Button type="submit" disabled={busy || !baseUrl.trim()}>{t("desktop_connect")}</Button>

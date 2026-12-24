@@ -1,12 +1,7 @@
-import {
-  readFileSync,
-  renameSync,
-  writeFileSync,
-  unlinkSync,
-  statSync,
-} from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
+import { probeDataDir } from "./preflight";
 
 const uuidV4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -71,11 +66,12 @@ export class ConfigStore {
     this.save({ keepAwakeEnabled: enabled });
   }
   changeDataDir(dataDir: string) {
-    if (!isAbsolute(dataDir) || !statSync(dataDir).isDirectory())
-      throw Error("Invalid data directory");
-    const probe = join(dataDir, ".arcreel-" + randomUUID());
-    writeFileSync(probe, "probe", { flag: "wx" });
-    unlinkSync(probe);
+    if (!isAbsolute(dataDir)) throw Error("Invalid data directory");
+    probeDataDir(dataDir);
     this.save({ dataDir });
+  }
+  resetDataDir(defaultDir: string) {
+    probeDataDir(defaultDir, { create: true });
+    this.save({ dataDir: undefined });
   }
 }

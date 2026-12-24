@@ -42,7 +42,7 @@ test.afterEach(async () => {
 });
 const profile = () => join(root, "profile");
 const data = () => join(root, "中文 数据");
-async function launch(port: number, record = true) {
+async function launch(port: number, record = true, useConfig = false) {
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     ARCREEL_DESKTOP_USER_DATA_DIR: profile(),
@@ -53,6 +53,14 @@ async function launch(port: number, record = true) {
     OPENAI_API_KEY: "poison",
     HTTP_PROXY: "http://127.0.0.1:1",
   };
+  if (useConfig) {
+    delete env.ARCREEL_DATA_DIR;
+    mkdirSync(profile(), { recursive: true });
+    writeFileSync(
+      join(profile(), "desktop-config.json"),
+      JSON.stringify({ dataDir: data() }),
+    );
+  }
   delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({
     args: ["."],
@@ -246,19 +254,30 @@ test("diagnose invalid data folder and recover on retry", async () => {
   await expect(page.locator("#maintenance p")).toHaveText(
     /数据目录|data folder/,
   );
-  await page.screenshot({ path: join(output, "maintenance-page.png") });
+  await expect(page.locator("#maintenance p")).toContainText(
+    "ARCREEL_DATA_DIR",
+  );
+  await expect(page.locator("#folder-path")).toHaveText(data());
+  await expect(page.locator("#recovery button:visible")).toHaveCount(1);
+  await expect(page.locator("#retry")).toHaveClass("primary");
+  await expect(
+    page.evaluate(() =>
+      window.__arcreelDesktopInternal.recoverDataDir("reset"),
+    ),
+  ).rejects.toThrow("unavailable");
+  await page.screenshot({ path: join(output, "env-override.png") });
   await page.waitForTimeout(1200);
-  await page.locator("summary").click();
+  await page.locator("#details").click();
   await expect(page.locator("pre")).toContainText("Data directory");
   await page.waitForTimeout(800);
   unlinkSync(data());
   await page.locator("#retry").click();
   await ready(page);
-  await finish(page, "maintenance-recovery");
+  await finish(page, "env-retry");
 });
 
 test("saves and reveals a normal download and restarts in a new data folder", async () => {
-  const page = await launch(0, false);
+  const page = await launch(0, false, true);
   const initial = await ready(page);
   const destination = join(root, "storyboard.svg");
   await app!.evaluate(({ session }, path) => {
@@ -315,4 +334,37 @@ test("saves and reveals a normal download and restarts in a new data folder", as
     JSON.parse(readFileSync(join(profile(), "desktop-config.json"), "utf8"))
       .dataDir,
   ).toBe(next);
+});
+
+test("recovers from a bad saved folder without a running sidecar", async () => {
+  writeFileSync(data(), "untouched");
+  const page = await launch(0, false, true);
+  await expect(page.locator("#folder-path")).toHaveText(data());
+  await expect(page.locator("#reason")).toHaveText(/指向文件|points to a file/);
+  await expect(page.locator("#choose-folder")).toHaveClass("primary");
+  await expect(page.locator("#reset-folder")).toBeVisible();
+  await expect(page.locator("#retry")).toBeHidden();
+  await expect(page.locator("#technical")).toBeHidden();
+  await page.locator("#details").click();
+  await expect(page.locator("#technical")).toContainText("ENOTDIR");
+  await page.locator("#details").click();
+  await expect(page.locator("#technical")).toBeHidden();
+  const next = join(root, "replacement");
+  mkdirSync(next); // The native directory picker returns an existing folder.
+  await app!.evaluate(
+    ({ dialog }, paths) => {
+      Object.assign(dialog, {
+        showOpenDialog: async () => ({
+          canceled: false,
+          filePaths: [paths.shift()],
+        }),
+      });
+    },
+    [data(), next],
+  );
+  await page.locator("#choose-folder").click();
+  await expect(page.locator("#folder-error")).not.toBeEmpty();
+  await page.locator("#choose-folder").click();
+  expect((await ready(page)).dataDir).toBe(next);
+  expect(readFileSync(data(), "utf8")).toBe("untouched");
 });

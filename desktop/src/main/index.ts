@@ -2,7 +2,8 @@ import { createRequire } from "node:module";
 import { TargetStore, normalizeRemoteUrl } from "./target-store";
 import { probeRemote } from "./remote-probe";
 import { installMenu } from "./menu";
-import { sendTelemetry } from "./telemetry";
+import { attachWorkspaceSwitcher } from "./workspace-switcher";
+import { BootTelemetry, sendTelemetry } from "./telemetry";
 import { ConfigStore } from "./config-store";
 import { ActivityMonitor, type Notice } from "./activity-monitor";
 import { DesktopUpdater } from "./updater";
@@ -39,6 +40,7 @@ import {
   createRemoteCapabilities,
   probeErrors,
   type RemoteError,
+  type StatusSnapshot,
   type RemoteProbeResult,
   type SavedConnection,
   LOCAL_APP_SCHEME,
@@ -92,11 +94,10 @@ const statusURL = pathToFileURL(
   join(import.meta.dirname, "../renderer/index.html"),
 ).href;
 const config = new ConfigStore(profile);
-let dataDir = resolve(
-  env.ARCREEL_DATA_DIR ||
-    config.dataDir ||
-    defaultDataDir(process.platform, app.getPath("home"), env),
-);
+const defaultDir = defaultDataDir(process.platform, app.getPath("home"), env);
+const dataDirSource = (): "env" | "config" | "default" =>
+  env.ARCREEL_DATA_DIR ? "env" : config.dataDir ? "config" : "default";
+let dataDir = resolve(env.ARCREEL_DATA_DIR || config.dataDir || defaultDir);
 const logs = join(profile, "logs");
 const themePath = join(profile, "theme");
 const boundsPath = join(profile, "window.json");
@@ -110,6 +111,9 @@ let remote =
     ? targets.list().find((c) => c.id === active.id)
     : undefined;
 let remoteError: RemoteError | undefined;
+let setLegacyVersion: ReturnType<typeof attachWorkspaceSwitcher> | undefined;
+let workspaceMenu: ReturnType<typeof installMenu>;
+let localLanding = "/";
 let switching = false;
 let quitting = false;
 const trustedTargetOrigin = () =>
@@ -288,7 +292,7 @@ async function launch() {
   if (app.isPackaged)
     setInterval(() => void updater.check(), 6 * 60 * 60 * 1000).unref();
   let runtime: Runtime;
-  let bootStarted: number | undefined;
+  const boot = new BootTelemetry();
   machine = new BootStateMachine({
     preflight() {
       runtime = locateRuntime(
@@ -312,34 +316,24 @@ async function launch() {
         app.isPackaged,
       ),
     publish(snapshot) {
-      if (snapshot.state === "stopped") bootStarted = undefined;
+      const sample = boot.observe(snapshot);
       if (quitting || remote || win.isDestroyed()) return;
-      if (snapshot.state === "preflighting") bootStarted ??= performance.now();
       if (snapshot.instanceId) config.setInstanceId(snapshot.instanceId);
-      if (
-        bootStarted !== undefined &&
-        (snapshot.state === "ready" || snapshot.state === "maintenance")
-      ) {
+      if (sample) {
         recordDesktop("desktop_boot", {
-          ...(snapshot.state === "ready"
-            ? { outcome: "ready" }
-            : {
-                outcome: "failed",
-                stage: snapshot.failedStage,
-                failure_cause: snapshot.failureCause,
-              }),
-          duration_ms: Math.round(performance.now() - bootStarted),
+          ...sample,
+          data_dir_source: dataDirSource(),
           is_onedrive_path: isOneDrivePath(dataDir, env),
         });
-        bootStarted = undefined;
       }
       const contents = win.webContents;
       if (snapshot.state === "ready") activity.start(loopback());
       else activity.stop();
-      if (snapshot.state === "ready")
-        void win.loadURL(LOCAL_APP_ORIGIN + "/").catch(console.error);
-      else if (contents.getURL() === statusURL)
-        contents.send(BOOT_EVENT, snapshot);
+      if (snapshot.state === "ready") {
+        void win.loadURL(LOCAL_APP_ORIGIN + localLanding).catch(console.error);
+        localLanding = "/";
+      } else if (contents.getURL() === statusURL)
+        contents.send(BOOT_EVENT, statusSnapshot());
       else if (
         snapshot.state === "stopping" ||
         snapshot.state === "retrying" ||
@@ -455,10 +449,20 @@ function createMainWindow(partitionName: string) {
 }
 
 function rebuildMenu() {
-  installMenu(zh(), remote, targets.list(), (next) => {
-    if (remote?.id === next?.id) return;
-    void switchWorkspace(next).catch(console.error).finally(rebuildMenu);
-  });
+  workspaceMenu = installMenu(
+    zh(),
+    remote,
+    targets.list(),
+    (next) => {
+      if (remote?.id === next?.id) return;
+      void switchWorkspace(next, "menu")
+        .catch(console.error)
+        .finally(rebuildMenu);
+    },
+    () => {
+      void switchWorkspace(undefined, "manage").catch(console.error);
+    },
+  );
 }
 
 async function showRemoteError(connection: SavedConnection, error: string) {
@@ -473,6 +477,7 @@ async function showRemoteError(connection: SavedConnection, error: string) {
 async function connect(connection: SavedConnection, probe?: RemoteProbeResult) {
   const result = probe ?? (await probeRemote(connection.baseUrl));
   if (remote !== connection || quitting || win.isDestroyed()) return;
+  setLegacyVersion?.(result.ok ? result.legacyVersion : undefined);
   if (!result.ok) return showRemoteError(connection, result.error);
   remoteError = undefined;
   // did-fail-load owns the error page. An aborted navigation can also be a normal redirect.
@@ -487,7 +492,30 @@ async function openTarget(probe?: RemoteProbeResult) {
   );
   previous?.destroy();
   rebuildMenu();
+  setLegacyVersion = undefined;
   if (remote) {
+    const owner = win;
+    // A page can consume menu accelerators. Handle this one before dispatch.
+    owner.webContents.on("before-input-event", (event, input) => {
+      const command = mac
+        ? input.meta && !input.control
+        : input.control && !input.meta;
+      if (
+        owner !== win ||
+        input.type !== "keyDown" ||
+        input.code !== "KeyL" ||
+        !command ||
+        !input.shift ||
+        input.alt
+      )
+        return;
+      event.preventDefault();
+      if (!input.isAutoRepeat)
+        void switchWorkspace(undefined, "menu").catch(console.error);
+    });
+    setLegacyVersion = attachWorkspaceSwitcher(owner, remote.label, () => {
+      if (owner === win && !quitting) workspaceMenu().popup({ window: owner });
+    });
     // A slow remote document must never lock the native workspace menu.
     void connect(remote, probe);
     return;
@@ -497,9 +525,37 @@ async function openTarget(probe?: RemoteProbeResult) {
   if (!quitting && owner === win) await machine.start();
 }
 
+// Native actions bypass the SPA leave guard. Ask the current document before
+// destroying it, but keep the user in control even if the renderer is stuck.
+async function confirmWorkspaceLeave() {
+  const contents = win.webContents;
+  if (!trustedURL(contents.getURL())) return true;
+  const allowed = await Promise.race([
+    contents
+      .executeJavaScriptInIsolatedWorld(1001, [
+        {
+          code: 'window.dispatchEvent(new Event("beforeunload", { cancelable: true }))',
+        },
+      ])
+      .catch(() => undefined),
+    new Promise<undefined>((resolve) => setTimeout(resolve, 1000)),
+  ]);
+  if (allowed === true) return true;
+  const answer = await dialog.showMessageBox(win, {
+    type: "warning",
+    message: zh()
+      ? "切换工作区可能会丢失未保存的修改，仍要切换吗？"
+      : "Switch workspaces? Unsaved changes may be lost.",
+    buttons: zh() ? ["取消", "仍要切换"] : ["Cancel", "Switch anyway"],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return answer.response === 1;
+}
+
 async function switchWorkspace(
   next?: Omit<SavedConnection, "id">,
-  removeActive = false,
+  action?: "remove" | "manage" | "menu",
 ) {
   if (switching || quitting || confirming || (!remote && !next)) return;
   switching = true;
@@ -518,12 +574,21 @@ async function switchWorkspace(
     confirming = true;
     try {
       if (!(await confirmActiveWork(true))) return;
+      if (
+        (action === "menu" || action === "manage") &&
+        !(await confirmWorkspaceLeave())
+      )
+        return;
       const wasLocal = !remote;
       if (next) remote = targets.upsertAndActivate(next);
       else {
-        if (removeActive && remote) targets.remove(remote.id);
+        if (action === "remove" && remote) targets.remove(remote.id);
         else targets.setLocal();
         remote = undefined;
+        localLanding =
+          action === "manage"
+            ? "/app/settings?section=general#desktop-connections"
+            : "/";
       }
       remoteError = undefined;
       activity.stop();
@@ -536,6 +601,15 @@ async function switchWorkspace(
   } finally {
     switching = false;
   }
+}
+
+function statusSnapshot(): StatusSnapshot {
+  if (remote) return remoteError ?? { state: "idle", generation: 0 };
+  const snapshot = machine.snapshot;
+  if (snapshot.state !== "maintenance" || snapshot.failureCause !== "data_dir")
+    return snapshot;
+  // Only the local maintenance document needs the failed path.
+  return { ...snapshot, dataDir, dataDirSource: dataDirSource() };
 }
 
 function registerIPC() {
@@ -571,6 +645,7 @@ function registerIPC() {
         [
           "data",
           "changeDataDir",
+          "recoverDataDir",
           "logs",
           "copy",
           "exportBundle",
@@ -628,6 +703,7 @@ function registerIPC() {
   });
   handle("changeDataDir", async (path) => {
     try {
+      if (env.ARCREEL_DATA_DIR) return { ok: false, error: "ARCREEL_DATA_DIR" };
       await activity.refresh();
       if (
         quitting ||
@@ -691,10 +767,7 @@ function registerIPC() {
         });
         if (answer.response !== 1)
           throw Error("Unapproved draft root directory");
-        if (
-          (remote?.id ?? "local") !== targetKey ||
-          currentOrigin() !== origin
-        )
+        if ((remote?.id ?? "local") !== targetKey || currentOrigin() !== origin)
           throw Error("Workspace changed");
         approvals.add(root);
       }
@@ -770,6 +843,7 @@ function registerIPC() {
     const disk = await statfs(dataDir).catch(() => null);
     return {
       path: dataDir,
+      overriddenByEnv: !!env.ARCREEL_DATA_DIR,
       freeBytes: disk ? disk.bavail * disk.bsize : null,
       isOneDrive: isOneDrivePath(dataDir, env),
     };
@@ -789,7 +863,7 @@ function registerIPC() {
   );
   handle("switchToLocal", () => switchWorkspace(), "both");
   handle("remove", async (id) => {
-    if (remote && remote.id === id) return switchWorkspace(undefined, true);
+    if (remote && remote.id === id) return switchWorkspace(undefined, "remove");
     targets.remove(id);
     rebuildMenu();
   });
@@ -799,7 +873,35 @@ function registerIPC() {
       activity.start(trustedTargetOrigin(), token ?? undefined);
     else activity.stop();
   });
-  handle("state", async () => remoteError ?? machine.snapshot, "status");
+  handle("state", async () => statusSnapshot(), "status");
+  handle(
+    "recoverDataDir",
+    async (action) => {
+      const failed = machine.snapshot;
+      const canRecover = () =>
+        !remote &&
+        !switching &&
+        !confirming &&
+        !quitting &&
+        !env.ARCREEL_DATA_DIR &&
+        machine.snapshot === failed &&
+        failed.state === "maintenance" &&
+        failed.failureCause === "data_dir";
+      if (!canRecover()) throw Error("Data folder recovery unavailable");
+      if (action === "choose") {
+        const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+          properties: ["openDirectory", "createDirectory"],
+        });
+        if (canceled || !filePaths[0] || !canRecover()) return;
+        config.changeDataDir(filePaths[0]);
+      } else if (action === "reset" && config.dataDir) {
+        config.resetDataDir(defaultDir);
+      } else throw Error("Invalid recovery action");
+      dataDir = resolve(config.dataDir ?? defaultDir);
+      await machine.retry();
+    },
+    "status",
+  );
   handle(
     "updateRemoteUrl",
     async (url) => {

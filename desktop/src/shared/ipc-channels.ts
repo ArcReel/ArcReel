@@ -26,6 +26,7 @@ export type Commands = DesktopHost["connections"] & {
   logs: StatusBridge["openLogsDir"];
   state: StatusBridge["getBootState"];
   retry: StatusBridge["retry"];
+  recoverDataDir: StatusBridge["recoverDataDir"];
   copy: StatusBridge["copyDiagnostics"];
 };
 export const channel = (key: keyof Commands) => "arcreel:" + key;
@@ -38,3 +39,5 @@ export type HostInfo = Pick<
 > & {
   insets: ReturnType<DesktopHost["window"]["getChromeInsets"]>;
 };
+export const WORKSPACE_MENU = "arcreel:workspace-menu";
+export const WORKSPACE_VERSION = "arcreel:workspace-version";

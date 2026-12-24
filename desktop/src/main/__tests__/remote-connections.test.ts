@@ -68,10 +68,16 @@ it("persists the selection, deduplicates normalized URLs and forgets an active t
 it("probes public endpoints only, including older servers and connection failures", async () => {
   const paths: string[] = [];
   let health = '{"status":"ok"}';
+  let versioned = "";
   let auth = '{"enabled":true}';
   const server = createServer((req, res) => {
     paths.push(req.url!);
-    const body = req.url === "/health" ? health : auth;
+    const body =
+      req.url === "/health"
+        ? health
+        : req.url === "/api/v1/health"
+          ? versioned
+          : auth;
     if (body === "hang") return;
     res.writeHead(body ? 200 : 404).end(body);
   });
@@ -81,8 +87,10 @@ it("probes public endpoints only, including older servers and connection failure
   const url = "http://127.0.0.1:" + address.port;
   try {
     expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: true });
-    for (auth of ['{"enabled":false}', ""])
-      expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: false });
+    auth = '{"enabled":false}';
+    expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: false });
+    auth = "";
+    expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: null });
     auth = '{"auth_enabled":true}';
     expect(await probeRemote(url)).toEqual({
       ok: false,
@@ -99,9 +107,40 @@ it("probes public endpoints only, including older servers and connection failure
       error: probeErrors.timeout,
     });
     expect(paths).toEqual([
-      ...Array(4).fill(["/health", "/api/v1/auth/status"]).flat(),
-      ...Array(4).fill("/health"),
+      ...Array(3)
+        .fill(["/health", "/api/v1/auth/status", "/api/v1/health"])
+        .flat(),
+      "/health",
+      "/api/v1/auth/status",
+      "/health",
+      "/api/v1/health",
+      "/health",
+      "/health",
+      "/health",
     ]);
+    auth = "";
+    for (const version of ["0.40.2", "v0.9.0", "1.0.0-rc.1"]) {
+      health = JSON.stringify({ status: "ok", version });
+      expect(await probeRemote(url)).toEqual({
+        ok: true,
+        authEnabled: null,
+        legacyVersion: version,
+      });
+    }
+    for (const version of ["1.0.0", "1.0.1-beta", "2.0.0", "not a version"]) {
+      health = JSON.stringify({ status: "ok", version });
+      expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: null });
+    }
+    versioned = '{"status":"ok","version":"0.39.0"}';
+    for (health of ['{"status":"ok"}', ""])
+      expect(await probeRemote(url)).toMatchObject({
+        ok: true,
+        legacyVersion: "0.39.0",
+        authEnabled: null,
+      });
+    versioned = "hang";
+    health = '{"status":"ok"}';
+    expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: null });
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

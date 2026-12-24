@@ -70,11 +70,17 @@ it("probes, connects and removes workspaces without exposing local power control
   connections.probeRemote.mockResolvedValueOnce({ ok: false, error: probeErrors.timeout });
   await user.click(card.getByText("测试连接"));
   expect(await card.findByRole("alert")).toHaveTextContent("连接超时");
+  connections.probeRemote.mockResolvedValueOnce({ ok: true, authEnabled: true, legacyVersion: "0.40.0" });
   await user.click(card.getByText("测试连接"));
+  expect(await card.findByText(/0.40.0/)).toHaveTextContent("1.0.0");
   expect(connections.probeRemote).toHaveBeenCalledWith("https://c");
   expect(await card.findByRole("status")).toHaveTextContent("需要登录");
+  connections.probeRemote.mockResolvedValueOnce({ ok: true, authEnabled: null });
+  await user.click(card.getByText("测试连接"));
+  expect(await card.findByRole("status")).toHaveTextContent("登录要求未知");
   await user.click(card.getByText("连接并切换"));
   expect(connections.switchToRemote).toHaveBeenCalledWith({ label: "C", baseUrl: "https://c" });
+  expect(card.queryByText(/0.40.0/)).not.toBeInTheDocument();
   await user.click(card.getByText("切换"));
   expect(connections.switchToRemote).toHaveBeenLastCalledWith(other);
   connections.list.mockResolvedValue([current]);

@@ -46,6 +46,14 @@ it("probes a directory before saving and preserves both settings", () => {
     keepAwakeEnabled: false,
   });
   expect(readdirSync(dir)).toEqual(["desktop-config.json"]);
+  expect(() => config.resetDataDir(join(dir, "desktop-config.json"))).toThrow();
+  expect(new ConfigStore(dir).dataDir).toBe(dir);
+  config.resetDataDir(join(dir, "default"));
+  expect(readdirSync(join(dir, "default"))).toEqual([]);
+  expect(new ConfigStore(dir)).toMatchObject({
+    dataDir: undefined,
+    keepAwakeEnabled: false,
+  });
 });
 it.each([
   "/abs",

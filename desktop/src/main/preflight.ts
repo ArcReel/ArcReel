@@ -25,28 +25,33 @@ export function preflight(
   if (runtime.piExe && !isFile(runtime.piExe))
     warnings.push("Missing pi: " + runtime.piExe);
   for (const file of [runtime.python, runtime.entry]) {
-    if (!isFile(file))
-      return { hardFailure: "Missing runtime file: " + file, warnings };
+    try {
+      if (!statSync(file).isFile())
+        return { hardFailure: "Missing runtime file: " + file, warnings };
+    } catch (error) {
+      return {
+        hardFailure: "Missing runtime file: " + String(error),
+        warnings,
+      };
+    }
   }
+  try {
+    probeDataDir(dataDir, { create: true });
+    return { hardFailure: null, warnings };
+  } catch (error) {
+    return { hardFailure: "Data directory: " + String(error), warnings };
+  }
+}
+
+export function probeDataDir(dataDir: string, { create = false } = {}) {
+  // Recursive mkdir on an existing Windows volume root can fail with EPERM.
+  const existing = statSync(dataDir, { throwIfNoEntry: !create });
+  if (!existing) mkdirSync(dataDir, { recursive: true });
+  else if (!existing.isDirectory()) throw Error("ENOTDIR: " + dataDir);
   const probe = join(
     dataDir,
     `.arcreel-write-probe-${process.pid}-${randomBytes(4).toString("hex")}`,
   );
-  let created = false;
-  try {
-    mkdirSync(dataDir, { recursive: true });
-    writeFileSync(probe, "", { flag: "wx" });
-    created = true;
-  } catch (e) {
-    return { hardFailure: "Data directory: " + String(e), warnings };
-  } finally {
-    if (created) {
-      try {
-        unlinkSync(probe);
-      } catch {
-        /* Best-effort cleanup of probe file. */
-      }
-    }
-  }
-  return { hardFailure: null, warnings };
+  writeFileSync(probe, "", { flag: "wx" });
+  unlinkSync(probe);
 }
