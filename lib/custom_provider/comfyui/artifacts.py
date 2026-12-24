@@ -17,11 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from arcreel_market_core.comfyui.bindings import targets_of
-from lib.backends.backend_runtime import redact_provider_text
 from lib.backends.container_sniff import sniff_container
-from lib.infra.logging_utils import sanitize_diagnostic_payload
 
-from .failures import EXECUTION_ERROR, INTERRUPTED, ComfyuiError
+from .failures import EXECUTION_ERROR, INTERRUPTED, ComfyuiError, error_type_name, redacted_error_text
 
 ARTIFACT_SUFFIXES_BY_MEDIA_TYPE: Mapping[str, frozenset[str]] = {
     "image": frozenset({".png", ".jpg", ".jpeg", ".webp"}),
@@ -134,7 +132,15 @@ def terminal_failure(entry: Mapping[str, Any]) -> ComfyuiError | None:
         )
     event, data = _last_message(status)
     if event == _EXECUTION_ERROR_EVENT:
-        return ComfyuiError(EXECUTION_ERROR, node=_error_node(data), detail=_error_detail(data))
+        node_type = error_type_name(data.get("node_type"))
+        exception_type = error_type_name(data.get("exception_type"))
+        return ComfyuiError(
+            EXECUTION_ERROR,
+            node_type=node_type,
+            exception_type=exception_type,
+            node=node_type or redacted_error_text(data.get("node_id") or _UNKNOWN_NODE),
+            detail=_error_detail(data, exception_type),
+        )
     if event == _EXECUTION_INTERRUPTED_EVENT:
         return ComfyuiError(INTERRUPTED)
     return None
@@ -181,21 +187,15 @@ def _sanitize_status(status: Any) -> Any:
     return cleaned
 
 
-def _redacted_error_text(value: object, limit: int) -> str:
-    # 先转成字符串会丢失敏感字段的结构，先截断又可能切掉凭证的闭合引号。
-    cleaned = sanitize_diagnostic_payload(value, redact_text=redact_provider_text)
-    return str(cleaned)[:limit]
-
-
 def _sanitize_error_payload(data: Mapping[str, Any]) -> dict[str, Any]:
     """只保留定位故障所需的轻字段，彻底剥离 ``current_inputs`` / ``current_outputs``。"""
     out: dict[str, Any] = {key: data[key] for key in _ERROR_SCALAR_KEYS if key in data}
     if "exception_message" in data:
-        out["exception_message"] = _redacted_error_text(data["exception_message"] or "", _ERROR_MESSAGE_LIMIT)
+        out["exception_message"] = redacted_error_text(data["exception_message"] or "")[:_ERROR_MESSAGE_LIMIT]
     traceback = data.get("traceback")
     if isinstance(traceback, list):
         out["traceback"] = [
-            _redacted_error_text(line, _ERROR_TRACEBACK_LINE_LIMIT) for line in traceback[-_ERROR_TRACEBACK_TAIL:]
+            redacted_error_text(line)[:_ERROR_TRACEBACK_LINE_LIMIT] for line in traceback[-_ERROR_TRACEBACK_TAIL:]
         ]
     executed = data.get("executed")
     if isinstance(executed, list):
@@ -215,15 +215,9 @@ def _last_message(status: Mapping[str, Any]) -> tuple[str, Mapping[str, Any]]:
     return str(last[0] or ""), data
 
 
-def _error_node(data: Mapping[str, Any]) -> str:
-    """报错节点在用户那里的名字：``node_type`` 就是画布上的节点类型，认不出退到节点号。"""
-    return str(data.get("node_type") or data.get("node_id") or _UNKNOWN_NODE)
-
-
-def _error_detail(data: Mapping[str, Any]) -> str:
+def _error_detail(data: Mapping[str, Any], exception_type: str | None) -> str:
     """异常摘要只取消息与类型两行，不带 traceback——它有上百行，而失败原因要整条落库。"""
-    message = str(data.get("exception_message") or "").strip()
-    exception_type = str(data.get("exception_type") or "").strip()
+    message = redacted_error_text(data.get("exception_message") or "").strip()
     if message and exception_type:
         return f"{exception_type}: {message}"
     return message or exception_type or "node raised an exception"

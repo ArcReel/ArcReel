@@ -10,7 +10,6 @@ import asyncio
 import base64
 import io
 import logging
-import re
 from collections.abc import Awaitable, Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -42,7 +41,7 @@ from lib.backends.input_limits import reference_image_name
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_noninterruptible_async
 from lib.infra.heif import HEIF_MIME_TYPES, decode_heif_dimensions
-from lib.infra.logging_utils import redact_diagnostic_text, sanitize_diagnostic_payload
+from lib.infra.logging_utils import redact_diagnostic_text, redact_provider_text, sanitize_diagnostic_payload
 from lib.infra.mp4_faststart import FASTSTART_SUFFIXES, ensure_faststart
 from lib.infra.retry import (
     BASE_RETRYABLE_ERRORS,
@@ -632,8 +631,6 @@ _CREDENTIAL_STATUS_CODES = frozenset({401, 407})
 
 _REASON_MAX_DEPTH = 3
 
-_REASON_URL_RE = re.compile(r"https?://[^\s\"'<>]+|[^\s\"'<>?]+\?[^\s\"'<>]+", re.IGNORECASE)
-
 
 def _reason_code(body: Mapping[str, object]) -> str | None:
     """取与拒因同层的机器码；``bool`` 不算码（JSON 里 ``True`` 是标志位而非错误号）。"""
@@ -673,34 +670,6 @@ def _reason_text(payload: object, depth: int = 0) -> str | None:
         return None
     code = _reason_code(body)
     return f"{code}: {text}" if code and code not in text else text
-
-
-def _strip_url_queries(text: str) -> str:
-    """去掉文本里每个绝对 URL 的查询串、片段与 userinfo：预签名参数与按 query 传的凭证都在
-    查询串里，而 ``https://TOKEN@host`` 这种把令牌塞进权限段的写法只有整段清掉才拦得住——
-    随后的通用脱敏只认得出 ``user:password@`` 形态，遮不住没有冒号的裸令牌。"""
-
-    def _replace(match: re.Match[str]) -> str:
-        raw = match.group(0).rstrip(".,;:!?)]}\"'")
-        trailing = match.group(0)[len(raw) :]
-        try:
-            stripped = str(httpx2.URL(raw).copy_with(query=None, fragment=None, userinfo=b""))
-        except httpx2.InvalidURL, ValueError, UnicodeError:
-            stripped = "<url>"
-        return stripped + trailing
-
-    return _REASON_URL_RE.sub(_replace, text)
-
-
-def redact_provider_text(value: object) -> str:
-    """供应商原文的脱敏形态：先剥掉每个 URL 的查询串，再遮蔽凭证。
-
-    两层缺一不可：``redact_diagnostic_text`` 只认得出常见的凭证参数名，预签名 URL 上
-    的厂商私有参数要靠查询串整体剥离兜住；而查询串之外的凭证回显只有前者认得出。
-    """
-    if not isinstance(value, str):
-        return redact_diagnostic_text(value)
-    return redact_diagnostic_text(_strip_url_queries(value))
 
 
 def is_provider_rejection(status_code: int) -> bool:

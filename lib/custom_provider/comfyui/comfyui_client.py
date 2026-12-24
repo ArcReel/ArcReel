@@ -29,7 +29,13 @@ from lib.backends.backend_runtime import (
     with_artifact_retry,
 )
 from lib.backends.http_status_errors import redacted_status_error
-from lib.custom_provider.comfyui.failures import NODE_ERRORS, UPLOAD_FAILED, ComfyuiError
+from lib.custom_provider.comfyui.failures import (
+    NODE_ERRORS,
+    UPLOAD_FAILED,
+    ComfyuiError,
+    error_type_name,
+    redacted_error_text,
+)
 from lib.infra.logging_utils import format_kwargs_for_log
 
 logger = logging.getLogger(__name__)
@@ -189,14 +195,14 @@ class ComfyuiClient:
                 if response.status_code == 400:
                     # 400 是 ComfyUI 拒收这份图的固定形状，与 200 带 node_errors 同因；交给
                     # submit_post 按状态码分流会把它说成一次通用的上游拒绝。
-                    raise _node_errors_error(body, workflow)
+                    raise _node_errors_error(body, workflow, response.status_code)
             return response
 
         response = await submit_post(post, provider="comfyui")
         body = _body_or_text(response)
         await note("submit", body)
         if isinstance(body, Mapping) and body.get("node_errors"):
-            raise _node_errors_error(body, workflow)
+            raise _node_errors_error(body, workflow, response.status_code)
         prompt_id = str(body.get("prompt_id") or "").strip() if isinstance(body, Mapping) else ""
         if not prompt_id:
             raise ComfyuiError(NODE_ERRORS, nodes=0, summary="submit response did not contain a prompt_id")
@@ -379,44 +385,43 @@ def _body_or_text(response: httpx2.Response) -> object:
         return response.text
 
 
-def _node_errors_error(body: object, workflow: Mapping[str, Any]) -> ComfyuiError:
+def _node_errors_error(body: object, workflow: Mapping[str, Any], status: int) -> ComfyuiError:
     """把一次拒收编码成失败：params 只带节点数与首条摘要，完整结构留痕在诊断列上。
 
     摘要取 ``<节点标题或 class_type>: <message>``：用户在 ComfyUI 里看到的是标题，报里只给
     节点号要他自己去图上数。
     """
     node_errors = body.get("node_errors") if isinstance(body, Mapping) else None
-    if isinstance(node_errors, Mapping) and node_errors:
-        node_id, first = next(iter(node_errors.items()))
-        summary = _node_error_summary(str(node_id), first, workflow)
-        return ComfyuiError(NODE_ERRORS, nodes=len(node_errors), summary=summary)
-    return ComfyuiError(NODE_ERRORS, nodes=0, summary=_rejection_summary(body))
+    if not isinstance(node_errors, Mapping) or not node_errors:
+        return ComfyuiError(NODE_ERRORS, status_code=status, nodes=0, summary=_rejection_summary(body))
 
-
-def _node_error_summary(node_id: str, detail: object, workflow: Mapping[str, Any]) -> str:
-    """节点标题优先于 class_type：用户在 ComfyUI 画布上看到的是自己起的标题。
-
-    标题只在 workflow 的 ``_meta`` 里，``node_errors`` 自己不带；底稿改过标题而报错沿用 class_type
-    时，用户得对着图逐个数节点号才认得出是哪一个。
-    """
-    if not isinstance(detail, Mapping):
-        return node_id
-    node = workflow.get(node_id)
-    meta = node.get("_meta") if isinstance(node, Mapping) else None
-    title = str(meta.get("title") or "").strip() if isinstance(meta, Mapping) else ""
-    label = title or str(detail.get("class_type") or "").strip() or node_id
+    node_id, detail = next(iter(node_errors.items()))
+    node = workflow.get(str(node_id))
+    node = node if isinstance(node, Mapping) else {}
+    detail = detail if isinstance(detail, Mapping) else {}
+    class_type = error_type_name(detail.get("class_type"))
+    meta = node.get("_meta")
+    title = redacted_error_text(meta.get("title") or "").strip() if isinstance(meta, Mapping) else ""
+    label = title or class_type or str(node_id)
     errors = detail.get("errors")
-    message = ""
-    if isinstance(errors, list) and errors and isinstance(errors[0], Mapping):
-        message = str(errors[0].get("message") or "").strip()
-    return f"{label}: {message}" if message else label
+    first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], Mapping) else {}
+    message = redacted_error_text(first.get("message") or "").strip()
+    extra = first.get("extra_info")
+    return ComfyuiError(
+        NODE_ERRORS,
+        status_code=status,
+        node_type=class_type or error_type_name(node.get("class_type")),
+        exception_type=error_type_name(extra.get("exception_type")) if isinstance(extra, Mapping) else None,
+        nodes=len(node_errors),
+        summary=f"{label}: {message}" if message else label,
+    )
 
 
 def _rejection_summary(body: object) -> str:
     """没有 ``node_errors`` 的拒收（整图级的错误、或代理自己回的 400）取它的 message。"""
     error = body.get("error") if isinstance(body, Mapping) else None
     if isinstance(error, Mapping):
-        return str(error.get("message") or error.get("type") or "").strip() or "prompt was refused"
+        return redacted_error_text(error.get("message") or error.get("type") or "").strip() or "prompt was refused"
     return "prompt was refused"
 
 

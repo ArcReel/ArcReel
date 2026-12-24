@@ -65,6 +65,8 @@ def test_history_digest_strips_huge_execution_error_payload_without_mutating_ent
     failure = terminal_failure(digest)
     assert failure is not None
     assert failure.code == EXECUTION_ERROR
+    assert failure.node_type == "CustomVideoRender"
+    assert failure.exception_type == "RuntimeError"
     assert failure.params["node"] == "CustomVideoRender"
     assert "RuntimeError: HTTP 400: bad option" in failure.params["detail"]
 
@@ -86,3 +88,18 @@ def test_history_digest_redacts_credentials_before_clipping_error_text() -> None
     assert "failed with" in payload["traceback"][0]
     assert "upload" in payload["traceback"][1]
     assert "private-value" not in json.dumps(digest)
+
+
+def test_terminal_failure_keeps_node_id_for_display_only_and_redacts_nested_values() -> None:
+    error = {
+        "node_id": "5",
+        "exception_message": {"reason": "model unavailable", "token": ["private-value"]},
+    }
+    failure = terminal_failure({"status": {"messages": [["execution_error", error]]}})
+
+    assert failure is not None
+    assert "model unavailable" in failure.params["detail"]
+    assert "private-value" not in failure.params["detail"]
+    assert failure.params["node"] == "5"
+    assert failure.node_type is None
+    assert failure.exception_type is None
