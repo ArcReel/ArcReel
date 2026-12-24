@@ -241,7 +241,10 @@ def classify_transport_error(exc: BaseException | None) -> str | None:
                 return "http_5xx"
         if isinstance(current, TimeoutError | httpx2.TimeoutException) or type(current).__name__ == "APITimeoutError":
             return "timeout"
-        if isinstance(current, ConnectionError | httpx2.NetworkError) or type(current).__name__ == "APIConnectionError":
+        if (
+            isinstance(current, ConnectionError | httpx2.NetworkError | httpx2.ProxyError)
+            or type(current).__name__ == "APIConnectionError"
+        ):
             return "network_error"
         current = current.__cause__
     return None

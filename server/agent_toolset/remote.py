@@ -161,13 +161,17 @@ def remote_tool(
                 duration_ms=round((time.monotonic() - started) * 1000),
             )
             raise
+        result = remote_result(declaration, outcome)
+        error_code = (
+            outcome.problem.code if outcome.problem is not None else ("tool_error" if result.is_error else None)
+        )
         telemetry.record_mcp_tool(
             declaration.name,
-            ok=outcome.problem is None,
-            error_code=outcome.problem.code if outcome.problem is not None else None,
+            ok=not result.is_error,
+            error_code=error_code,
             duration_ms=round((time.monotonic() - started) * 1000),
         )
-        return remote_result(declaration, outcome)
+        return result
 
     async def unused() -> CallToolResult:
         raise RuntimeError("declared remote tools override run")

@@ -639,21 +639,42 @@ async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles(m
 
 
 async def test_remote_mcp_tool_rolls_up_outcomes_and_error_codes(tmp_path, monkeypatch):
+    from pydantic import BaseModel
+
     from lib.project.project_manager import ProjectManager
     from lib.telemetry.client import telemetry
+    from server.agent_toolset.declaration import READ_CHECK, ToolDeclaration, ToolRisk
     from server.agent_toolset.remote import remote_tool
     from server.agent_toolset.toolset import AGENT_TOOLSET
-    from server.services.runtime import CallerContext, Services
+    from server.services.runtime import CallerContext, Services, ToolOutcome
+
+    class _Empty(BaseModel):
+        pass
+
+    async def _soft_fail(_req, _scope, _caller, _services):
+        return ToolOutcome(value={"success": False})
 
     projects = ProjectManager(tmp_path)
+    projects.create_project("demo")
     services = Services.defaults(projects)
     by_name = {decl.name: decl for decl in AGENT_TOOLSET}
 
     def caller():
         return CallerContext(user_id="default", source="mcp", token_fingerprint="fp")
 
+    soft_fail_decl = ToolDeclaration(
+        name="patch_episode_script",
+        description="Soft error test",
+        request_model=_Empty,
+        migration=READ_CHECK,
+        domain_key="result",
+        handler=_soft_fail,
+        risk=ToolRisk.EDIT,
+        is_error=lambda val: not val["success"],
+    )
     t_list = remote_tool(by_name["list_projects"], projects=projects, services=services, caller=caller)
     t_script = remote_tool(by_name["get_episode_script"], projects=projects, services=services, caller=caller)
+    t_soft = remote_tool(soft_fail_decl, projects=projects, services=services, caller=caller)
 
     monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
     telemetry._enabled = True
@@ -663,14 +684,17 @@ async def test_remote_mcp_tool_rolls_up_outcomes_and_error_codes(tmp_path, monke
         res1 = await t_list.run({})
         res2 = await t_list.run({})
         res3 = await t_script.run({"project": "missing_project", "episode": 1})
+        res4 = await t_soft.run({"project": "demo"})
         assert not res1.is_error
         assert not res2.is_error
         assert res3.is_error
+        assert res4.is_error
 
         rollups = telemetry._mcp.drain(force=True)
         by_key = {(r["source"], r["tool_name"], r["ok"], r["error_code"]): r for r in rollups}
         assert by_key[("mcp", "list_projects", True, None)]["call_count"] == 2
         assert by_key[("mcp", "get_episode_script", False, "invalid_project")]["call_count"] == 1
+        assert by_key[("mcp", "patch_episode_script", False, "tool_error")]["call_count"] == 1
     finally:
         telemetry._queue.clear()
         telemetry._mcp.drain(force=True)

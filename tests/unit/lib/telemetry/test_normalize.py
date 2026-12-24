@@ -124,6 +124,7 @@ def test_classify_transport_error_uses_structured_status_and_exception_types():
     assert classify_transport_error(status_err(504)) == "timeout"
     assert classify_transport_error(httpx2.ReadTimeout("slow", request=req)) == "timeout"
     assert classify_transport_error(httpx2.ConnectError("down", request=req)) == "network_error"
+    assert classify_transport_error(httpx2.ProxyError("proxy down", request=req)) == "network_error"
 
     wrapped = RuntimeError("outer")
     wrapped.__cause__ = status_err(503)
