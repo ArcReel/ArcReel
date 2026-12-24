@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, LoaderCircle, Sparkles, Upload, X } from "lucide-react";
+import { Check, ImageUp, LoaderCircle, Sparkles, Upload, X } from "lucide-react";
 import { cn } from "cn";
 
 import { materialsApi } from "@/api/materials";
@@ -139,9 +139,11 @@ export function StylePicker({ mode, value, onChange }: { mode: "template" | "cus
 }
 
 function CustomStyleEditor({ value, onChange }: { value: ProjectStyle; onChange: (style: ProjectStyle) => void }) {
-  const { t } = useTranslation(["dashboard", "templates"]);
+  const { t } = useTranslation(["dashboard", "templates", "assets"]);
   const { location: { project } } = useStudio();
+  const referenceId = useId();
   const inputId = useId();
+  const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const custom = value.kind === "custom" ? value : null;
   const description = custom?.description ?? "";
@@ -154,18 +156,95 @@ function CustomStyleEditor({ value, onChange }: { value: ProjectStyle; onChange:
   }
 
   function select(file: File | null) {
+    if (file && !/\.(png|jpe?g|webp)$/i.test(file.name)) {
+      useAppStore.getState().pushToast(t("mat_invalid"), "error");
+      return;
+    }
     onChange(file || description
       ? { kind: "custom", file, preview: file ? URL.createObjectURL(file) : null, description }
       : { kind: "none" });
   }
 
+  const chooseFile = () => fileInputRef.current?.click();
   return (
-    <div className="flex min-w-0 flex-col gap-5">
-      <div className="flex flex-col gap-2">
-        <Label htmlFor={inputId}>{t("style_description")}</Label>
+    <div className="grid min-w-0 gap-5 @md:grid-cols-[192px_minmax(0,1fr)] @md:gap-y-2">
+      <div
+        role="group"
+        aria-labelledby={referenceId}
+        className="grid w-[192px] max-w-full gap-2 @md:row-span-3 @md:grid-rows-subgrid"
+      >
+        <span id={referenceId} className="self-center text-sm font-medium">{t("style_reference_image")}</span>
+        {preview ? (
+          <div className="relative aspect-3/4 w-full overflow-hidden rounded-lg bg-muted ring-1 ring-border">
+            <img src={preview} alt={t("style_reference_alt")} className="absolute inset-0 size-full object-cover" />
+            <div className="absolute top-2 right-2 flex gap-1 rounded-lg bg-background/95 p-0.5 shadow-sm">
+              <Button
+                size="icon-sm" variant="ghost" onClick={chooseFile}
+                aria-label={t("assets:replace_image_action")} title={t("assets:replace_image_action")}
+              >
+                <ImageUp aria-hidden />
+              </Button>
+              <Button
+                size="icon-sm" variant="ghost" onClick={() => select(null)}
+                aria-label={t("style_remove_image")} title={t("style_remove_image")}
+              >
+                <X aria-hidden />
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            aria-label={t("upload_reference")}
+            onClick={chooseFile}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              const file = event.dataTransfer.files[0];
+              if (file) select(file);
+            }}
+            data-dragging={dragging || undefined}
+            className="grid aspect-3/4 w-full place-content-center justify-items-center gap-2 rounded-lg border border-dashed border-input bg-muted/40 p-3 transition-colors hover:border-primary/50 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-dragging:border-primary data-dragging:bg-primary/10 *:pointer-events-none"
+          >
+            <span className="grid size-10 place-items-center rounded-full bg-primary/10 text-primary">
+              <Upload className="size-5" aria-hidden />
+            </span>
+            <span className="text-sm font-medium">{t("upload_reference")}</span>
+            <span className="text-xs text-muted-foreground">{t("templates:supported_formats")}</span>
+          </button>
+        )}
+        <div className="grid self-start">
+          <PickerButton
+            purpose="style_reference"
+            label={t("style_pick_image")}
+            projectName={project}
+            onPick={async ([item]) => select(await materialsApi.file(project, item))}
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            aria-label={t("templates:upload_reference")}
+            accept=".png,.jpg,.jpeg,.webp"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) select(file);
+              event.target.value = "";
+            }}
+            className="hidden"
+          />
+        </div>
+      </div>
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_fit-content(65%)] gap-2 @md:row-span-3 @md:grid-rows-subgrid">
+        <Label htmlFor={inputId} className="min-h-7">{t("style_description")}</Label>
         <Textarea
           id={inputId}
-          className="min-h-28"
+          autoResize={false}
+          className="col-span-full row-start-2 min-h-44 @md:h-full @md:max-h-none"
           value={description}
           placeholder={t("style_description_placeholder")}
           onChange={(event) => edit(event.target.value)}
@@ -174,52 +253,6 @@ function CustomStyleEditor({ value, onChange }: { value: ProjectStyle; onChange:
           <ExtractStyle key={preview} project={project} description={description} onChange={edit} />
         )}
       </div>
-      <fieldset className="flex min-w-0 flex-col gap-3">
-        <legend className="mb-2 text-sm font-medium">{t("style_reference_image")}</legend>
-        {preview ? (
-          <div className="relative overflow-hidden rounded-lg border border-border bg-muted">
-            <img src={preview} alt={t("style_reference_alt")} className="h-48 w-full object-contain" />
-            <Button
-              variant="secondary" size="icon-sm" className="absolute top-2 right-2"
-              onClick={() => select(null)} aria-label={t("style_remove_image")}
-            >
-              <X aria-hidden />
-            </Button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-input px-3 py-8 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <Upload className="size-4" aria-hidden />
-            {t("templates:upload_reference")}
-          </button>
-        )}
-        <div className="flex flex-wrap items-center gap-3">
-          <PickerButton
-            purpose="style_reference"
-            label={t("style_pick_image")}
-            projectName={project}
-            onPick={async ([item]) => select(await materialsApi.file(project, item))}
-          />
-          <p className="text-xs text-muted-foreground">
-            {custom?.file ? t("style_pending_upload_desc") : t("templates:supported_formats")}
-          </p>
-        </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          aria-label={t("templates:upload_reference")}
-          accept=".png,.jpg,.jpeg,.webp"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) select(file);
-            event.target.value = "";
-          }}
-          className="hidden"
-        />
-      </fieldset>
     </div>
   );
 }
@@ -262,7 +295,7 @@ function ExtractStyle({ project, description, onChange }: {
     <>
       <Button
         ref={trigger}
-        className="self-start"
+        className="col-start-2 row-start-1 h-auto min-h-7 self-center justify-self-end py-1 whitespace-normal"
         variant="outline"
         size="sm"
         disabled={loading || !!suggestion}
@@ -274,9 +307,9 @@ function ExtractStyle({ project, description, onChange }: {
         {t("extract_style")}
       </Button>
       {suggestion && (
-        <Alert>
+        <Alert className="col-span-full row-start-3 self-start">
           <AlertTitle>{t("style_suggestion")}</AlertTitle>
-          <AlertDescription className="max-h-40 overflow-auto wrap-anywhere whitespace-pre-wrap">
+          <AlertDescription className="max-h-24 overflow-auto wrap-anywhere whitespace-pre-wrap">
             {suggestion}
           </AlertDescription>
           <div className="mt-2 flex flex-wrap gap-2">

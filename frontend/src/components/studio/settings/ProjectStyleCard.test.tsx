@@ -38,9 +38,15 @@ it("authors text without an image and preserves it through upload and removal", 
   openCard({ kind: "none" });
   fireEvent.click(button("自定义风格"));
   edit("胶片颗粒");
-  expect(screen.getByText("胶片颗粒", { selector: "p" })).toBeVisible();
+  expect(screen.getByText("当前使用自定义风格")).toBeVisible();
+  expect(screen.getByText("纯文字")).toBeVisible();
+  expect(screen.queryByText("胶片颗粒", { selector: "p" })).not.toBeInTheDocument();
+  fireEvent.click(button("预设模板"));
+  expect(screen.getByText("胶片颗粒")).toBeVisible();
+  fireEvent.click(button("自定义风格"));
   fireEvent.change(screen.getByLabelText("上传风格参考图"), { target: { files: [new File([], "demo.png")] } });
   expect(field()).toHaveValue("胶片颗粒");
+  expect(screen.getByText("参考图待上传")).toBeVisible();
   expect(screen.queryByRole("button", { name: "AI 提炼风格描述" })).not.toBeInTheDocument();
   fireEvent.click(button("移除风格参考图"));
   expect(field()).toHaveValue("胶片颗粒");
@@ -49,9 +55,27 @@ it("authors text without an image and preserves it through upload and removal", 
   expect(screen.getByText("未设置风格")).toBeVisible();
 });
 
+it("keeps the preset visible until the user drops an image, and supports replacing it", () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValueOnce("blob:first").mockReturnValueOnce("blob:second");
+  openCard({ kind: "template", templateId: "live_premium_drama" });
+  fireEvent.click(button("自定义风格"));
+  expect(screen.getByText("精品短剧")).toBeVisible();
+  fireEvent.drop(button("上传参考图"), { dataTransfer: { files: [new File(["a"], "first.png")] } });
+  expect(screen.getByRole("img", { name: "风格参考图" })).toHaveAttribute("src", "blob:first");
+  edit("水墨");
+  const input = screen.getByLabelText("上传风格参考图");
+  const open = vi.spyOn(input, "click");
+  fireEvent.click(button("更换图片"));
+  expect(open).toHaveBeenCalled();
+  fireEvent.change(input, { target: { files: [new File(["b"], "second.jpg")] } });
+  expect(screen.getByRole("img", { name: "风格参考图" })).toHaveAttribute("src", "blob:second");
+  expect(field()).toHaveValue("水墨");
+});
+
 it("fills an empty draft on request without involving the Agent and allows further edits", async () => {
   const describe = vi.spyOn(projectsApi, "describeStyleImage").mockResolvedValue({ style_description: "水彩" });
   const { context, agent } = openCard(reference);
+  expect(screen.getByText("含参考图")).toBeVisible();
   expect(describe).not.toHaveBeenCalled();
   fireEvent.click(button("AI 提炼风格描述"));
   await waitFor(() => expect(field()).toHaveValue("水彩"));

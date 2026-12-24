@@ -2,8 +2,10 @@ import { useState } from "react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { ImageOff, Palette } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StylePicker } from "./StylePicker";
 import { STYLE_TEMPLATES } from "@/data/style-templates";
@@ -56,16 +58,28 @@ export function ProjectStyleCard({ value: style, onChange }: { value: ProjectSty
   const { t } = useTranslation("dashboard");
   const [mode, setMode] = useState<"template" | "custom">(style.kind === "custom" ? "custom" : "template");
 
+  const compact = mode === "custom" && style.kind === "custom";
+
   return (
     <div className="flex flex-col gap-3">
       <TabHeader title={t("project_settings_tab_style")} />
-      <section className="surface-island flex items-center justify-between gap-4 p-5">
-        <CurrentStyle value={style} />
+      <section className={cn("surface-island flex items-center justify-between gap-3 px-5", compact ? "py-3" : "py-5")}>
+        {compact ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <Palette aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-sm font-medium">{t("style_custom_active")}</span>
+              <Badge variant="secondary">
+                {t(style.file ? "style_pending_image" : style.preview ? "style_with_image" : "style_text_only")}
+              </Badge>
+            </div>
+          </div>
+        ) : <CurrentStyle value={style} />}
         {style.kind !== "none" && (
-          <Button variant="ghost" onClick={() => onChange({ kind: "none" })}>{t("style_clear")}</Button>
+          <Button variant="ghost" size="sm" onClick={() => onChange({ kind: "none" })}>{t("style_clear")}</Button>
         )}
       </section>
-      <section className="surface-island flex flex-col gap-4 p-5">
+      <section className="surface-island @container flex flex-col gap-4 p-5">
         <SegmentedControl
           className="max-w-full self-start overflow-x-auto"
           label={t("project_settings_tab_style")}
