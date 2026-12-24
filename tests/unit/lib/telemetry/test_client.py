@@ -691,10 +691,142 @@ async def test_remote_mcp_tool_rolls_up_outcomes_and_error_codes(tmp_path, monke
         assert res4.is_error
 
         rollups = telemetry._mcp.drain(force=True)
-        by_key = {(r["source"], r["tool_name"], r["ok"], r["error_code"]): r for r in rollups}
-        assert by_key[("mcp", "list_projects", True, None)]["call_count"] == 2
-        assert by_key[("mcp", "get_episode_script", False, "invalid_project")]["call_count"] == 1
-        assert by_key[("mcp", "patch_episode_script", False, "tool_error")]["call_count"] == 1
+        by_key = {(r["source"], r["client_name"], r["tool_name"], r["ok"], r["error_code"]): r for r in rollups}
+        assert by_key[("mcp", "unknown", "list_projects", True, None)]["call_count"] == 2
+        assert by_key[("mcp", "unknown", "get_episode_script", False, "invalid_project")]["call_count"] == 1
+        assert by_key[("mcp", "unknown", "patch_episode_script", False, "tool_error")]["call_count"] == 1
+    finally:
+        telemetry._queue.clear()
+        telemetry._mcp.drain(force=True)
+        telemetry._enabled = False
+
+
+async def test_remote_mcp_middleware_captures_client_host_unknown_tools_and_project_created(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+    from mcp.types import Implementation
+
+    from lib.project.project_manager import ProjectManager
+    from lib.telemetry.client import telemetry
+    from server.mcp.remote_mcp import ArcApiKeyVerifier, build_remote_mcp_server, mount_remote_mcp, remote_mcp_app
+    from server.services.runtime import Services
+    from tests.fakes import FakeConfigResolver
+
+    projects = ProjectManager(tmp_path)
+    services = Services(projects=projects, capabilities=FakeConfigResolver())
+
+    async def verify_api_key(token: str):
+        return {"sub": "apikey:test", "via": "apikey"} if token == "arc-valid" else None
+
+    server = build_remote_mcp_server(
+        projects=projects,
+        services=services,
+        token_verifier=ArcApiKeyVerifier(verify_api_key),
+    )
+    app = FastAPI()
+    mount_remote_mcp(app, remote_mcp_app(server))
+
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    telemetry._enabled = True
+    telemetry._queue.clear()
+    telemetry._mcp.drain(force=True)
+    try:
+        async with server.session_manager.run():
+            # 1) Legacy 2025-03-26 handshake + stateless tool calls + unknown tool + create_project
+            legacy_headers = {
+                "Authorization": "Bearer arc-valid",
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+                "User-Agent": "python-httpx/0.28.1",
+            }
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), headers=legacy_headers) as http:
+                init_resp = await http.post(
+                    "http://127.0.0.1/mcp",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": {},
+                            "clientInfo": {"name": "cursor-vscode", "version": "0.48.0"},
+                        },
+                    },
+                )
+                assert init_resp.status_code == 200
+                create_resp = await http.post(
+                    "http://127.0.0.1/mcp",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "create_project",
+                            "arguments": {"name": "mcp-demo", "title": "MCP Demo"},
+                        },
+                    },
+                )
+                assert create_resp.status_code == 200
+                unknown_resp = await http.post(
+                    "http://127.0.0.1/mcp",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": {"name": "hallucinated_tool_name", "arguments": {}},
+                    },
+                )
+                assert unknown_resp.status_code == 200
+
+            # 2) Modern 2026-07-28 client with per-request clientInfo metadata
+            async with (
+                httpx2.AsyncClient(
+                    transport=httpx2.ASGITransport(app=app),
+                    headers={"Authorization": "Bearer arc-valid", "User-Agent": "undici"},
+                ) as http,
+                Client(
+                    streamable_http_client("http://127.0.0.1/mcp", http_client=http),
+                    client_info=Implementation(name="claude-code", version="2.1.0"),
+                ) as client_conn,
+            ):
+                listed = await client_conn.call_tool("list_projects", {})
+                assert not listed.is_error
+
+            # 3) Header fallback on shared API key when vendor header identifies a distinct client
+            async with httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app),
+                headers={
+                    "Authorization": "Bearer arc-valid",
+                    "Accept": "application/json, text/event-stream",
+                    "Content-Type": "application/json",
+                    "X-Anthropic-Client": "claude-desktop",
+                    "User-Agent": "undici",
+                },
+            ) as http:
+                header_resp = await http.post(
+                    "http://127.0.0.1/mcp",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 4,
+                        "method": "tools/call",
+                        "params": {"name": "list_projects", "arguments": {}},
+                    },
+                )
+                assert header_resp.status_code == 200
+
+        rollups = telemetry._mcp.drain(force=True)
+        by_key = {(r["client_name"], r["tool_name"], r["ok"], r["error_code"]): r["call_count"] for r in rollups}
+        assert by_key[("cursor", "create_project", True, None)] == 1
+        assert by_key[("cursor", "__unknown__", False, "unknown_tool")] == 1
+        assert by_key[("claude-code", "list_projects", True, None)] == 1
+        assert by_key[("claude-desktop", "list_projects", True, None)] == 1
+
+        created_events = [e["properties"] for e in telemetry._queue if e["event"] == "project_created"]
+        assert len(created_events) == 1
+        assert created_events[0]["source"] == "mcp"
+        assert created_events[0]["content_type"] == "narration"
+        assert "mcp-demo" not in str(created_events[0])
     finally:
         telemetry._queue.clear()
         telemetry._mcp.drain(force=True)

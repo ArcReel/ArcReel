@@ -91,6 +91,72 @@ _TWO_PART = {
 _SECRET = re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b|\barc-[0-9a-f]{32}\b")
 _IDENTIFIER = re.compile(r"[0-9a-fA-F]{12,}|\d{11,}")
 _PART = re.compile(r"[a-z0-9][a-z0-9._:+-]*")
+_MCP_CLIENT_SLUG = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
+_MCP_CLIENT_VERSION_SUFFIX = re.compile(r"(?:\s+v?\d+(?:\.\d+)*)$", re.IGNORECASE)
+_MCP_CLIENT_ALIASES = {
+    "antigravity": "antigravity",
+    "cherry-studio": "cherry-studio",
+    "cherrystudio": "cherry-studio",
+    "claude": "claude",
+    "claude-ai": "claude-ai",
+    "claude-code": "claude-code",
+    "claudecode": "claude-code",
+    "claude-desktop": "claude-desktop",
+    "cline": "cline",
+    "codeium-windsurf": "windsurf",
+    "codex": "codex",
+    "codex-cli": "codex",
+    "codex-mcp-client": "codex",
+    "coze": "coze",
+    "cursor": "cursor",
+    "cursor-vscode": "cursor",
+    "dify": "dify",
+    "fastgpt": "fastgpt",
+    "gemini-cli": "gemini-cli",
+    "github-copilot": "copilot",
+    "kiro": "kiro",
+    "lobechat": "lobechat",
+    "mcp-inspector": "mcp-inspector",
+    "n8n": "n8n",
+    "openai-codex": "codex",
+    "openclaw": "openclaw",
+    "openclaw-mcp": "openclaw",
+    "opencode": "opencode",
+    "roo-cline": "roo-code",
+    "roo-code": "roo-code",
+    "trae": "trae",
+    "visual-studio-code": "vscode",
+    "vscode": "vscode",
+    "windsurf": "windsurf",
+    "zed": "zed",
+}
+_GENERIC_USER_AGENTS = frozenset(
+    {
+        "aiohttp",
+        "axios",
+        "curl",
+        "fetch",
+        "go-http-client",
+        "got",
+        "http",
+        "httpx",
+        "java",
+        "mcp",
+        "mozilla",
+        "node",
+        "node-fetch",
+        "okhttp",
+        "python",
+        "python-httpx",
+        "python-requests",
+        "python-urllib",
+        "requests",
+        "superagent",
+        "undici",
+        "urllib",
+        "wget",
+    }
+)
 
 
 def _official_hosts() -> dict[str, str]:
@@ -211,6 +277,46 @@ def normalize_model_id(raw_model_id: str | None, *, entry_binding: str | None = 
 
 def anon_ref(instance_id: str, value: str) -> str:
     return hmac.new(instance_id.encode(), value.encode(), hashlib.sha256).hexdigest()[:12]
+
+
+def _clean_mcp_client(raw: str) -> str | None:
+    text = raw.strip()
+    if not text:
+        return None
+    if len(text) > 96 or any(mark in text for mark in ("://", "@", "\\", "~")) or _SECRET.search(text):
+        return "custom_client"
+    if "/" in text:
+        left, _, right = text.partition("/")
+        if not left or "/" in right or not re.match(r"^v?\d", right, re.IGNORECASE):
+            return "custom_client"
+        text = left.strip()
+    text = _MCP_CLIENT_VERSION_SUFFIX.sub("", text).strip()
+    slug = re.sub(r"[\s_]+", "-", text.lower()).strip("-")
+    if not slug:
+        return None
+    if canonical := _MCP_CLIENT_ALIASES.get(slug):
+        return canonical
+    if not slug.isascii() or _IDENTIFIER.search(slug) or not _MCP_CLIENT_SLUG.fullmatch(slug):
+        return "custom_client"
+    return slug
+
+
+def normalize_mcp_client_name(
+    client_name: str | None = None,
+    *,
+    vendor_client: str | None = None,
+    user_agent: str | None = None,
+) -> str:
+    if isinstance(client_name, str) and client_name.strip():
+        return _clean_mcp_client(client_name) or "unknown"
+    if isinstance(vendor_client, str) and vendor_client.strip():
+        return _clean_mcp_client(vendor_client) or "unknown"
+    if isinstance(user_agent, str) and user_agent.strip():
+        product = user_agent.strip().split()[0]
+        cleaned = _clean_mcp_client(product)
+        if cleaned and cleaned != "custom_client" and cleaned not in _GENERIC_USER_AGENTS:
+            return cleaned
+    return "unknown"
 
 
 def _exception_http_status(exc: BaseException) -> int | None:
