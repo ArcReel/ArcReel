@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from arcreel_market_core.comfyui.bindings import targets_of
+from lib.backends.backend_runtime import redact_provider_text
 from lib.backends.container_sniff import sniff_container
+from lib.infra.logging_utils import sanitize_diagnostic_payload
 
 from .failures import EXECUTION_ERROR, INTERRUPTED, ComfyuiError
 
@@ -146,12 +148,7 @@ _ERROR_SCALAR_KEYS = ("prompt_id", "node_id", "node_type", "exception_type", "ti
 
 
 def history_digest(entry: Mapping[str, Any], output_nodes: Sequence[str]) -> dict[str, Any]:
-    """留痕用的 history 摘要：只留瘦身后的状态与 ``output`` 节点那一段。
-
-    整份 history 带着每个节点的全部产出，``execution_error`` 更会内嵌数 MB 的 ``current_inputs``
-    / ``current_outputs`` 张量快照，直接落库会把排查记录撑爆并阻塞主线程；这里对错误事件做
-    白名单裁剪，不修改入参 ``entry``。
-    """
+    """保留执行状态与目标节点产物，跳过错误事件里的张量快照，不修改原始 history。"""
     outputs = entry.get("outputs")
     kept = (
         {node_id: outputs[node_id] for node_id in output_nodes if node_id in outputs}
@@ -184,14 +181,22 @@ def _sanitize_status(status: Any) -> Any:
     return cleaned
 
 
+def _redacted_error_text(value: object, limit: int) -> str:
+    # 先转成字符串会丢失敏感字段的结构，先截断又可能切掉凭证的闭合引号。
+    cleaned = sanitize_diagnostic_payload(value, redact_text=redact_provider_text)
+    return str(cleaned)[:limit]
+
+
 def _sanitize_error_payload(data: Mapping[str, Any]) -> dict[str, Any]:
     """只保留定位故障所需的轻字段，彻底剥离 ``current_inputs`` / ``current_outputs``。"""
     out: dict[str, Any] = {key: data[key] for key in _ERROR_SCALAR_KEYS if key in data}
     if "exception_message" in data:
-        out["exception_message"] = str(data.get("exception_message") or "")[:_ERROR_MESSAGE_LIMIT]
+        out["exception_message"] = _redacted_error_text(data["exception_message"] or "", _ERROR_MESSAGE_LIMIT)
     traceback = data.get("traceback")
     if isinstance(traceback, list):
-        out["traceback"] = [str(line)[:_ERROR_TRACEBACK_LINE_LIMIT] for line in traceback[-_ERROR_TRACEBACK_TAIL:]]
+        out["traceback"] = [
+            _redacted_error_text(line, _ERROR_TRACEBACK_LINE_LIMIT) for line in traceback[-_ERROR_TRACEBACK_TAIL:]
+        ]
     executed = data.get("executed")
     if isinstance(executed, list):
         out["executed"] = list(executed[:_ERROR_EXECUTED_LIMIT])

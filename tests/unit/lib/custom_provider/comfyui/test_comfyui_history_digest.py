@@ -67,3 +67,22 @@ def test_history_digest_strips_huge_execution_error_payload_without_mutating_ent
     assert failure.code == EXECUTION_ERROR
     assert failure.params["node"] == "CustomVideoRender"
     assert "RuntimeError: HTTP 400: bad option" in failure.params["detail"]
+
+
+def test_history_digest_redacts_credentials_before_clipping_error_text() -> None:
+    def quoted_password(limit: int) -> str:
+        return 'failed with password="private-value'.rjust(limit) + '"'
+
+    error = {
+        "exception_message": quoted_password(2048),
+        "traceback": [quoted_password(500), {"step": "upload", "password": ["private-value"]}],
+    }
+    entry = {"status": {"messages": [["execution_error", error]]}}
+
+    digest = history_digest(entry, ())
+
+    payload = digest["status"]["messages"][0][1]
+    assert "failed with" in payload["exception_message"]
+    assert "failed with" in payload["traceback"][0]
+    assert "upload" in payload["traceback"][1]
+    assert "private-value" not in json.dumps(digest)
