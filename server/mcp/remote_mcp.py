@@ -14,7 +14,8 @@ from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import CallToolResult, Tool
+from mcp.shared.exceptions import MCPError
+from mcp.types import INVALID_PARAMS, CallToolResult, Tool
 from pydantic import AnyHttpUrl, ValidationError
 from starlette.applications import Starlette
 from starlette.routing import Mount, Route
@@ -74,14 +75,16 @@ def _build_remote_observation_middleware() -> ServerMiddleware[Any]:
 
         raw_client = _client_info_name(ctx)
         resolved = normalize_mcp_client_name(raw_client) if raw_client is not None else None
-        if resolved and resolved != "unknown" and token_fp is not None:
-            _remember_lru(by_token_ua, (token_fp, user_agent or ""), resolved)
-            _remember_lru(by_token, token_fp, resolved)
 
         if ctx.method != "tools/call":
-            return await call_next(ctx)
+            result = await call_next(ctx)
+            if resolved and resolved != "unknown" and token_fp is not None:
+                _remember_lru(by_token_ua, (token_fp, user_agent or ""), resolved)
+                _remember_lru(by_token, token_fp, resolved)
+            return result
 
-        if not resolved or resolved == "unknown":
+        explicit_client = resolved if resolved and resolved != "unknown" else None
+        if explicit_client is None:
             from_vendor = normalize_mcp_client_name(vendor_client=vendor_client)
             cached_exact = by_token_ua.get((token_fp, user_agent or "")) if token_fp is not None else None
             from_ua = normalize_mcp_client_name(user_agent=user_agent)
@@ -93,6 +96,8 @@ def _build_remote_observation_middleware() -> ServerMiddleware[Any]:
                 or cached_token
                 or "unknown"
             )
+        else:
+            resolved = explicit_client
 
         obs = RemoteMcpCallObservation(client_name=resolved)
         reset_token = remote_mcp_call_observation.set(obs)
@@ -104,10 +109,11 @@ def _build_remote_observation_middleware() -> ServerMiddleware[Any]:
                 raw_tool = ctx.params.get("name") if isinstance(ctx.params, Mapping) else None
                 known = isinstance(raw_tool, str) and raw_tool in _DECLARED_REMOTE_TOOLS
                 tool_name = raw_tool if isinstance(raw_tool, str) and known else "__unknown__"
+                is_invalid_params = isinstance(exc, ValidationError) or (
+                    isinstance(exc, MCPError) and exc.error.code == INVALID_PARAMS
+                )
                 error_code = (
-                    "invalid_params"
-                    if isinstance(exc, ValidationError)
-                    else ("unexpected_error" if known else "unknown_tool")
+                    "invalid_params" if is_invalid_params else ("unexpected_error" if known else "unknown_tool")
                 )
                 telemetry.record_mcp_tool(
                     tool_name,
@@ -119,6 +125,10 @@ def _build_remote_observation_middleware() -> ServerMiddleware[Any]:
             raise
         finally:
             remote_mcp_call_observation.reset(reset_token)
+
+        if explicit_client is not None and token_fp is not None:
+            _remember_lru(by_token_ua, (token_fp, user_agent or ""), explicit_client)
+            _remember_lru(by_token, token_fp, explicit_client)
 
         if not obs.recorded:
             is_error = (isinstance(result, CallToolResult) and result.is_error) or (
