@@ -350,6 +350,7 @@ test("recovers from a bad saved folder without a running sidecar", async () => {
   await page.locator("#details").click();
   await expect(page.locator("#technical")).toBeHidden();
   const next = join(root, "replacement");
+  mkdirSync(next); // The native directory picker returns an existing folder.
   await app!.evaluate(
     ({ dialog }, paths) => {
       Object.assign(dialog, {
