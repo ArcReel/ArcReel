@@ -163,3 +163,25 @@ def test_provider_code_and_http_error_survive_wrapping_and_finalization():
     assert facts.failure_stage == "poll"
     assert facts.http_status == 429
     assert "private" not in repr(facts)
+
+
+@pytest.mark.parametrize(
+    ("cause", "category"),
+    [(httpx2.ReadTimeout("private"), "timeout"), (httpx2.ConnectError("private"), "network_error")],
+)
+def test_transfer_failure_keeps_stage_and_transport_category(cause, category):
+    from lib.backends.http_status_errors import ArtifactDownloadError
+    from lib.custom_provider.comfyui.failures import UPLOAD_FAILED, ComfyuiError
+
+    for exc, stage in (
+        (ComfyuiError(UPLOAD_FAILED, detail="private"), "upload"),
+        (ArtifactDownloadError(detail="private"), "download"),
+    ):
+        exc.__cause__ = cause
+        facts = observe_failure(exc)
+        committed = observe_failure(
+            None, hint=facts, message=encode_task_failure_message(exc), submitted=stage == "download"
+        )
+        assert facts == committed
+        assert (facts.failure_code, facts.failure_stage, facts.failure_category) == (exc.code, stage, category)
+        assert "private" not in repr(facts)

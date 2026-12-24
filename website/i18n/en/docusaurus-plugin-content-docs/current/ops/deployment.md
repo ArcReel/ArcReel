@@ -297,7 +297,7 @@ The default deployment examples currently include these core variables:
 | `CORS_ORIGINS` | Wildcard | When narrowed to an allowlist, browser MCP client origins must be listed too |
 | `ARCREEL_OFFICIAL_SERVICE_URL` | Built-in official service address | The official service behind market install counts, ratings, and submissions; set it to empty to turn it off entirely, leaving the market to read market sources only |
 | `DO_NOT_TRACK` | Unset | Set to `1` to disable usage and diagnostics reporting. Takes precedence over `ARCREEL_TELEMETRY_ENABLED` |
-| `ARCREEL_TELEMETRY_ENABLED` | `true` | Send usage statistics and diagnostics to the official service. Generation failures may include endpoint and model identifiers, failure stage, error code, HTTP status, and ComfyUI node and exception types. Exception messages and stack traces are excluded |
+| `ARCREEL_TELEMETRY_ENABLED` | `true` | Send usage statistics and diagnostics to the official service. Generation tasks, endpoint trials and usage reports may include the provider category or domain, endpoint and media types, model ID and a hash of the model namespace. Failures may also include the stage, error code, HTTP status and ComfyUI node and exception types. Exception messages and stack traces are excluded |
 
 Notes:
 

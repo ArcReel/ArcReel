@@ -152,14 +152,19 @@ def _mock_image_submit(router) -> None:
     )
 
 
+def _trial_sender(monkeypatch, *, enabled: bool) -> client.TelemetryClient:
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    monkeypatch.setenv("DO_NOT_TRACK", "0" if enabled else "1")
+    monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test")
+    sender = client.TelemetryClient()
+    monkeypatch.setattr(trial_run, "telemetry", sender)
+    return sender
+
+
 class TestTrialRun:
     @pytest.mark.parametrize("enabled", [True, False])
     async def test_trial_failure_reports_only_technical_facts(self, trial_runs: TrialRunManager, monkeypatch, enabled):
-        monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
-        monkeypatch.setenv("DO_NOT_TRACK", "0" if enabled else "1")
-        monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test")
-        sender = client.TelemetryClient()
-        monkeypatch.setattr(trial_run, "telemetry", sender)
+        sender = _trial_sender(monkeypatch, enabled=enabled)
         target = comfyui_target(comfyui_endpoint_definition(), CREDENTIALS, PARAMETERS)
         error = {
             "node_type": "KSampler",
@@ -203,6 +208,41 @@ class TestTrialRun:
         assert props["node_type"] == "KSampler"
         assert props["exception_type"] == "torch.OutOfMemoryError"
         assert all(value not in str(event) for value in ("private-", CREDENTIALS.api_key, PARAMETERS.prompt))
+
+    @pytest.mark.parametrize(
+        ("stage", "error", "category"),
+        [
+            ("submit", httpx2.ReadTimeout("slow"), "timeout"),
+            ("submit", httpx2.ConnectError("down"), "network_error"),
+            ("poll", httpx2.ConnectError("down"), "network_error"),
+        ],
+    )
+    async def test_declarative_failure_before_first_response(
+        self, trial_runs: TrialRunManager, monkeypatch, stage, error, category
+    ):
+        sender = _trial_sender(monkeypatch, enabled=True)
+        definition = custom_endpoint_definition()
+        definition["submit"]["extract"]["task_id"] = ["$.data.job"]
+        target = declarative_target(definition, CREDENTIALS, PARAMETERS)
+        async with httpx2.AsyncClient() as network:
+            monkeypatch.setattr(client, "get_http_client", lambda: network)
+            with capture_http() as router, bounded_poll_clock():
+                submit = router.post("https://relay.test/v1/video/create")
+                if stage == "poll":
+                    submit.respond(200, json={"data": {"job": "private-job"}})
+                    router.get("https://relay.test/v1/video/fetch/private-job").mock(side_effect=error)
+                else:
+                    submit.mock(side_effect=error)
+                report = router.post("https://official.test/api/v1/telemetry/batch").respond(202)
+                started = await trial_runs.start(target, PARAMETERS)
+                run = await _await_terminal(trial_runs, started.id)
+                await sender.flush(force=True)
+
+        assert run.status == TrialRunStatus.FAILED
+        [event] = request_json(only_request(report))["events"]
+        assert event["properties"]["failure_category"] == category
+        assert event["properties"]["failure_stage"] == stage
+        assert "private-job" not in str(event)
 
     async def test_records_the_call_in_the_ledger(self, trial_runs: TrialRunManager, db_factory: async_sessionmaker):
         with capture_http() as router, bounded_poll_clock():

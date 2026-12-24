@@ -740,7 +740,13 @@ class TrialRunManager:
                 endpoint_kind = kind if isinstance(kind, str) and kind in TESTABLE_KINDS else "custom"
             failure = None
             if status == TrialRunStatus.FAILED:
-                submitted = bool(run.provider_job_id or capture.polls or capture.result is not None)
+                # 声明式端点已按定义取到任务 ID 时，首次轮询断网也属于轮询失败。
+                submitted = bool(
+                    run.provider_job_id
+                    or extractions.get("submit", {}).get("task_id")
+                    or capture.polls
+                    or capture.result is not None
+                )
                 failure = observe_failure(cause, message=run.error, submitted=submitted)
             telemetry.provider_tested(
                 "trial_gen",

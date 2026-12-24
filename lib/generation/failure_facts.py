@@ -102,8 +102,11 @@ def observe_failure(
             chain = list(exception_chain(exc))
             status = next((s for e in chain if (s := exception_http_status(e)) is not None), None)
             provider = next((c for e in chain if (c := _provider_failure_code(e))), None)
+            transport = classify_transport_error(exc)
             if provider:
                 category = provider
+            elif transport in ("timeout", "network_error"):
+                category = transport
             if any(isinstance(e, ArtifactDownloadError) for e in chain):
                 code = "artifact_download_failed"
             elif any(isinstance(e, ProviderTaskFailedError) for e in chain):
@@ -111,7 +114,7 @@ def observe_failure(
                 stage = "poll"
             elif any(isinstance(e, ProviderRejectedError) for e in chain):
                 code = "provider_rejected"
-            elif reason := classify_transport_error(exc) or provider:
+            elif reason := transport or provider:
                 code = reason
                 stage = "poll" if submitted else "submit"
             elif any(
@@ -143,9 +146,6 @@ def observe_failure(
         category = "invalid_workflow"
     elif exception and exception.rsplit(".", 1)[-1] in ("OutOfMemoryError", "CUDAOutOfMemoryError"):
         category = "out_of_memory"
-    elif category == "unknown":
-        if status is not None:
-            category = _HTTP_CATEGORIES.get(status, "upstream_error" if status >= 500 else "unknown")
-        elif code in ("timeout", "network_error"):
-            category = code
+    elif category == "unknown" and status is not None:
+        category = _HTTP_CATEGORIES.get(status, "upstream_error" if status >= 500 else "unknown")
     return FailureFacts(code, stage, category, status, node, exception)
