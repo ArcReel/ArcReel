@@ -9,3 +9,9 @@ overrides:
   "tinypool@1": "2.1.2"
   "websocket-driver@0.7": "0.8.3"
   "sockjs>uuid": "11.1.1"
+  "parse5@7": "8.1.1"
+  "domutils@2": "4.1.2"
+  "domutils@3": "4.1.2"
+
+patchedDependencies:
+  domutils@4.1.2: patches/domutils@4.1.2.patch
