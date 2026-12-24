@@ -183,7 +183,7 @@ def cli_search_path(
 
 
 # npm's cmd-shim uses %dp0% or %~dp0 for the directory containing the wrapper.
-_NPM_ENTRY = re.compile(r'"(?:%dp0%|%~dp0)[\\/]*(node_modules[\\/][^"%\r\n]+?\.[cm]?js)"\s+%\*', re.I)
+_NPM_ENTRY = re.compile(r'"(?:%dp0%|%~dp0)[\\/]*((?:node_modules|\.\.)[\\/][^"%\r\n]+?\.[cm]?js)"\s+%\*', re.I)
 
 
 def windows_npm_command(shim: Path, search_path: str | None) -> tuple[str, str] | None:
@@ -195,7 +195,7 @@ def windows_npm_command(shim: Path, search_path: str | None) -> tuple[str, str] 
         return None
     if not match:
         return None
-    script = shim.parent / match[1].replace("\\", "/")
+    script = Path(os.path.normpath(shim.parent / match[1].replace("\\", "/")))
     if not script.is_file():
         return None
     local_node = shim.parent / "node.exe"

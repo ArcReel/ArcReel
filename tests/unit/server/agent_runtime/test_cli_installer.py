@@ -231,6 +231,8 @@ async def test_failed_install_exposes_only_bounded_redacted_diagnostics(tmp_path
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("XDG_DATA_HOME", "/host/data")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "never-inherit")
+    monkeypatch.setenv("HTTP_PROXY", "http://alice:fixture/pass@127.0.0.1:1")
+    monkeypatch.setenv("HTTPS_PROXY", "http://bob:space pass@127.0.0.1:2")
 
     async def download(home, *args, **kwargs):
         await asyncio.to_thread(
@@ -245,6 +247,8 @@ test -z "${ANTHROPIC_API_KEY:-}"
 printf '%100000s\n' x
 echo "Authorization: Bearer dont-leak"
 echo "https://alice:secret@proxy.example/path?access=private"
+echo "curl: (5) Could not resolve proxy: http://alice:fixture/pass@127.0.0.1:1"
+echo "curl: (5) Unsupported proxy syntax in 'http://bob:space pass@127.0.0.1:2'"
 printf '\033[31mproxy blocked\033[0m\n' >&2
 exit 7
 """,
@@ -259,4 +263,6 @@ exit 7
     assert len(job.detail) <= 512
     for output in (job.detail, caplog.text, cli_installer.redact_diagnostic_text(job.detail)):
         assert "proxy blocked" in output
-        assert all(value not in output for value in ("dont-leak", "secret", "private", "\x1b"))
+        assert all(
+            value not in output for value in ("dont-leak", "secret", "private", "fixture/pass", "space pass", "\x1b")
+        )

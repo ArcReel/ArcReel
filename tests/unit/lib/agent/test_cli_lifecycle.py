@@ -10,6 +10,7 @@ from lib.agent.cli_lifecycle import (
     resolve_cli_executable,
     validate_explicit_cli_path,
     validate_literal_argv,
+    windows_npm_command,
 )
 
 
@@ -111,3 +112,23 @@ def test_windows_npm_fallback_skips_unusable_shims_and_prefers_native(tmp_path, 
     assert resolve_cli_executable("pi", **options).executable_path == str(shim)
     native = _make_exec(npm / "pi.exe")
     assert resolve_cli_executable("pi", **options).executable_path == str(native)
+
+
+def test_windows_local_npm_bin_shim_resolves_parent_relative_entry(tmp_path, monkeypatch):
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    node = _make_exec(tmp_path / "bin/node.exe")
+    local_bin = tmp_path / "project/node_modules/.bin"
+    shim = _make_exec(local_bin / "codex.cmd", r'"%_prog%" "%dp0%\..\@openai\codex\bin\codex.js" %*')
+    entry = _make_exec(tmp_path / "project/node_modules/@openai/codex/bin/codex.js")
+
+    assert windows_npm_command(shim, str(tmp_path / "bin")) == (str(node.absolute()), str(entry))
+    resolved = resolve_cli_executable(
+        "codex",
+        explicit_path=str(shim),
+        search_path=str(tmp_path / "bin"),
+        home_dir=tmp_path,
+        include_login_shell=False,
+        env={},
+    )
+    assert resolved.source == "explicit"
+    assert resolved.executable_path == str(shim)
