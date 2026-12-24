@@ -34,8 +34,14 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifestError,
     ArtifactStatus,
 )
-from lib.generation.task_failure import CASCADE_FAILURE_CODE, PROVIDER_ASSET_FAILURE_CODES, parse_failure
+from lib.generation.task_failure import (
+    CASCADE_FAILURE_CODE,
+    PROVIDER_ASSET_FAILURE_CODES,
+    encode_failure,
+    parse_failure,
+)
 from lib.i18n import _ as translate_default
+from lib.infra.logging_utils import redact_provider_text, sanitize_diagnostic_payload
 from lib.project.project_migration_failure import (
     MIGRATION_FAILURE_CODE,
     RETRY_MIGRATION_ACTION,
@@ -293,7 +299,13 @@ _PERSISTED_GENERATION_PROBLEM_PREFIX = "generation_problem:"
 def encode_generation_problem(problem: GenerationProblem) -> str:
     """Persist a typed generation problem without losing its action or params."""
 
-    return _PERSISTED_GENERATION_PROBLEM_PREFIX + problem.model_dump_json()
+    safe = problem.model_copy(
+        update={
+            "detail": redact_provider_text(problem.detail),
+            "params": sanitize_diagnostic_payload(problem.params, redact_text=redact_provider_text),
+        }
+    )
+    return _PERSISTED_GENERATION_PROBLEM_PREFIX + safe.model_dump_json()
 
 
 class QueuedGenerationError(RuntimeError):
@@ -310,6 +322,19 @@ def decode_generation_problem(error_message: str | None) -> GenerationProblem | 
         return GenerationProblem.model_validate_json(error_message.removeprefix(_PERSISTED_GENERATION_PROBLEM_PREFIX))
     except ValueError:
         return None
+
+
+def redact_task_failure_message(message: str) -> str:
+    """按任务原有编码清洗历史记录，保留供界面和 Agent 读取的字段。"""
+    if problem := decode_generation_problem(message):
+        return encode_generation_problem(problem)
+    parsed = parse_failure(message)
+    if parsed is None:
+        return redact_provider_text(message)
+    code, params = parsed
+    if code == CASCADE_FAILURE_CODE and isinstance(reason := params.get("reason"), str):
+        params["reason"] = redact_task_failure_message(reason)
+    return encode_failure(code, **params)
 
 
 def migration_problem(record: MigrationFailureRecord) -> GenerationProblem:
@@ -639,9 +664,11 @@ def problem_from_task_failure(
 
     A registered structured reason keeps its own stable code and parameters;
     anything else (raw provider text, legacy rows) falls back to the contract's
-    own code with the text preserved verbatim as detail.
+    own code with the redacted text as detail.
     """
 
+    if error_message:
+        error_message = redact_task_failure_message(error_message)
     if cancelled:
         return GenerationProblem(
             code=GenerationProblemCode.TASK_CANCELLED,
@@ -664,10 +691,13 @@ def problem_from_task_failure(
             action=GenerationAction.RETRY,
         )
     code, params = parsed
+    action = _TASK_FAILURE_ACTIONS.get(code, GenerationAction.RETRY)
+    if code == "provider_rejected" and type(params.get("status")) is int and params["status"] in (401, 403):
+        action = GenerationAction.CONFIGURE_PROVIDER
     return GenerationProblem(
         code=code,
         detail=error_message or code,
-        action=_TASK_FAILURE_ACTIONS.get(code, GenerationAction.RETRY),
+        action=action,
         params=params,
     )
 
@@ -1194,6 +1224,7 @@ __all__ = [
     "problem_from_task_failure",
     "provider_checkpoint_from_task",
     "record_batch_outcomes",
+    "redact_task_failure_message",
     "render_generation_result",
     "select_generation_targets",
     "select_observed_targets",

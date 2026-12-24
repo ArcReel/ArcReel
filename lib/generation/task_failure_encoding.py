@@ -31,6 +31,7 @@ from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import ImageBucketCapabilityError, NoAvailableProviderError, VideoBucketCapabilityError
 from lib.custom_provider.comfyui.failures import ComfyuiError
 from lib.custom_provider.declarative_backend import DeclarativeRuntimeError
+from lib.generation.generation_result import redact_task_failure_message
 from lib.generation.task_failure import encode_failure
 from lib.generation.video_request_facts import VideoRequestFactsError
 from lib.infra.api_errors import ApiError
@@ -43,32 +44,34 @@ logger = logging.getLogger(__name__)
 
 
 def encode_task_failure_message(exc: Exception) -> str:
-    """已知拒绝走 code/params；数据库异常隐去 SQL 与参数，其余异常沿用 str(exc)。
+    """已知拒绝走 code/params；数据库异常隐去 SQL 与参数，其余异常保留脱敏后的文本。
 
     落库只存机器码，本地化文案由读侧按 ``Accept-Language`` 渲染——worker 后台无 request
     上下文，在这里渲染会把任务的失败原因锁死成单一语言。
     """
+    return _encode_known_failure(exc) or redact_task_failure_message(str(exc))
+
+
+def _encode_known_failure(exc: Exception) -> str | None:
     if is_database_failure(exc):
         return encode_failure("internal_server_error")
     if isinstance(exc, NoAvailableProviderError):
-        return _try_encode_failure(f"{exc.media_type}_default_model_not_set", {"media_type": exc.media_type}) or str(
-            exc
-        )
+        return _try_encode_failure(f"{exc.media_type}_default_model_not_set", {"media_type": exc.media_type})
     if isinstance(exc, ScriptEditError):
         return _try_encode_failure(exc.key, exc.params) or encode_failure("script_edit_error")
     if isinstance(exc, ApiError):
-        return _try_encode_failure(exc.key, exc.params) or str(exc)
+        return _try_encode_failure(exc.key, exc.params)
     if isinstance(exc, ProviderRejectedError):
         params: dict[str, Any] = {"status": exc.response.status_code}
         if exc.provider_reason:
             params["provider_reason"] = exc.provider_reason
-        return _try_encode_failure("provider_rejected", params) or str(exc)
+        return _try_encode_failure("provider_rejected", params)
     if (rejection := grpc_rejection(exc)) is not None:
         status, reason = rejection
         grpc_params: dict[str, Any] = {"status": status}
         if reason:
             grpc_params["provider_reason"] = reason
-        return _try_encode_failure("provider_rejected", grpc_params) or str(exc)
+        return _try_encode_failure("provider_rejected", grpc_params)
     if isinstance(
         exc,
         ArtifactDownloadError
@@ -91,8 +94,8 @@ def encode_task_failure_message(exc: Exception) -> str:
         | ProviderAssetLinkUnavailableError
         | ProviderInputImageRejectedError,
     ):
-        return _try_encode_failure(exc.code, exc.params) or str(exc)
-    return str(exc)
+        return _try_encode_failure(exc.code, exc.params)
+    return None
 
 
 def is_database_failure(exc: BaseException) -> bool:

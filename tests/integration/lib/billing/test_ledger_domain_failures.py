@@ -94,3 +94,21 @@ async def test_domain_failure_record_matches_task_encoding(db_factory, exc):
     envelope = f"[{row['error_code']}] " + json.dumps(row["error_params"], ensure_ascii=False, sort_keys=True)
     assert len(envelope) <= FAILURE_MESSAGE_LIMIT
     assert row["error_message"] == str(exc)[:500]
+
+
+async def test_task_and_ledger_mask_credentials_before_clipping(db_factory):
+    detail = 'upload rejected password="HIDDEN' + " data" * 500 + '"'
+    exc = ComfyuiError("comfyui_execution_error", node="sampler", detail=detail)
+    ledger = Ledger(session_factory=db_factory)
+    with pytest.raises(ComfyuiError):
+        async with ledger.record(project_name="demo", call_type="image", model="m", provider="openrouter"):
+            raise exc
+    async with db_factory() as session:
+        repository = UsageRepository(session)
+        record = (await repository.list_records())["items"][0]
+        row = await repository.get_record(record["id"])
+    assert row is not None
+    assert "HIDDEN" not in row["error_params"]["detail"]
+    assert "upload rejected" in row["error_params"]["detail"]
+    assert parse_failure(encode_task_failure_message(exc)) == ("comfyui_execution_error", row["error_params"])
+    assert exc.params["detail"] == detail
