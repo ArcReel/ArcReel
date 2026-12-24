@@ -140,7 +140,7 @@ async def ensure_faststart(
         return False
 
     try:
-        ffmpeg = resolve_ffmpeg()
+        ffmpeg = await asyncio.to_thread(resolve_ffmpeg)
     except FfmpegUnavailableError as exc:
         logger.info("随包 ffmpeg 不可用，跳过 faststart（视频需下载到文件尾才能开播）：%s", exc)
         return False

@@ -47,6 +47,7 @@ function fixture(platform: "darwin" | "win32") {
     );
   const url = mac ? `ArcReel-${pkg.version}-arm64-mac.zip` : installer;
   writeFileSync(join(dist, url), "artifact");
+  if (!mac) writeFileSync(join(dist, installer + ".blockmap"), "blocks");
   const sha512 = createHash("sha512").update("artifact").digest("base64");
   const metadata = join(dist, mac ? "latest-mac.yml" : "latest.yml");
   const latest = { version: pkg.version, files: [{ url, sha512 }] };
@@ -71,6 +72,11 @@ it("requires the Squirrel.Mac zip in the feed", async () => {
   latest.files[0].url = dmg;
   writeFileSync(metadata, JSON.stringify(latest));
   await expect(verify(dist, "darwin")).rejects.toThrow(/zip/);
+});
+it("requires a block map for Windows differential updates", async () => {
+  fixture("win32");
+  rmSync(join(dist, installer + ".blockmap"));
+  await expect(verify(dist, "win32")).rejects.toThrow(/blockmap/);
 });
 it("rejects stale artifact hashes", async () => {
   fixture("win32");
