@@ -32,11 +32,13 @@ def apply_reference_audio(
     output = str(targets_of(bindings.get("output"))[0]["node"])
     if not set(target_nodes).issubset(ancestors(workflow, output)):
         raise ComfyuiError("comfyui_reference_audio_invalid")
-    # Autogrow 按编号消费，加载节点的编号与绑定次序都不能代替消费者的输入顺序。
+    # Autogrow 按编号消费（如 input_prefix 规则），加载节点的编号与绑定次序都不能代替
+    # 消费者的输入顺序；单口精确匹配消费者不套用编号后缀约束。
+    prefix_rules = tuple(rule for rule in port_rules if rule.input.prefix)
     for node in workflow.values():
         inputs = node.get("inputs", {})
         class_type = str(node.get("class_type"))
-        ports = [name for name in inputs if any(rule.matches(name, class_type) for rule in port_rules)]
+        ports = [name for name in inputs if any(rule.matches(name, class_type) for rule in prefix_rules)]
         if not ports:
             continue
         if any(not name.rsplit("_", 1)[-1].isdigit() for name in ports):
