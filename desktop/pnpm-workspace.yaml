@@ -2,3 +2,10 @@ allowBuilds:
   electron: true
   esbuild: true
   electron-winstaller: false
+
+overrides:
+  "node-gyp@12": "13.2.0"
+  "tar@7": "8.1.8"
+  "minimatch@9": "11.0.13"
+  "minimatch@10": "11.0.13"
+  "semver@7": "7.8.6"
