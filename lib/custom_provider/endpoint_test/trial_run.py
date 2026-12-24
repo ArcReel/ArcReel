@@ -39,6 +39,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoCapabilityError,
     VideoGenerationRequest,
 )
+from lib.backends.backend_runtime import on_poll_started
 from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
 from lib.backends.gemini_shared import VertexCredentialsError
@@ -270,9 +271,13 @@ class _ResponseCapture:
     """按运行时标记的阶段收供应商响应，每条按账本诊断列的 64 KiB 上限收口。"""
 
     def __init__(self) -> None:
+        self.poll_started = False
         self.submit: object | None = None
         self.polls: deque[object] = deque(maxlen=MAX_POLL_RESPONSES)
         self.result: object | None = None
+
+    def mark_poll_started(self) -> None:
+        self.poll_started = True
 
     def add(self, stage: ProviderResponseStage, body: object) -> None:
         bounded = bound_provider_response(body)
@@ -574,11 +579,14 @@ class TrialRunManager:
                         run_dir, parameters, assets, aspect_ratio=request_aspect_ratio, on_provider_response=on_response
                     )
                 )
-                with external_image_lease_context(
-                    holder_kind="trial_run",
-                    holder_id=run.id,
-                    session_factory=self._session_factory,
-                    data_root=self._data_root,
+                with (
+                    external_image_lease_context(
+                        holder_kind="trial_run",
+                        holder_id=run.id,
+                        session_factory=self._session_factory,
+                        data_root=self._data_root,
+                    ),
+                    on_poll_started.set(capture.mark_poll_started),
                 ):
                     result = await backend.generate(request)
                 self._settling.add(run.id)
@@ -740,13 +748,7 @@ class TrialRunManager:
                 endpoint_kind = kind if isinstance(kind, str) and kind in TESTABLE_KINDS else "custom"
             failure = None
             if status == TrialRunStatus.FAILED:
-                # 声明式端点已按定义取到任务 ID 时，首次轮询断网也属于轮询失败。
-                submitted = bool(
-                    run.provider_job_id
-                    or extractions.get("submit", {}).get("task_id")
-                    or capture.polls
-                    or capture.result is not None
-                )
+                submitted = bool(capture.poll_started or capture.polls or capture.result is not None)
                 failure = observe_failure(cause, message=run.error, submitted=submitted)
             telemetry.provider_tested(
                 "trial_gen",

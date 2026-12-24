@@ -12,6 +12,7 @@ import io
 import logging
 from collections.abc import Awaitable, Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
@@ -496,6 +497,9 @@ def extract_provider_error_message(state: object) -> str:
     return "unknown"
 
 
+on_poll_started = ContextVar[Callable[[], None] | None]("on_poll_started", default=None)
+
+
 class _PollRetriesExhausted(RuntimeError):
     """连续瞬态失败达到上限，与任务本身失败分开。"""
 
@@ -543,6 +547,8 @@ async def poll_with_retry[T](
     prefix = f"{label} " if label else ""
     predicate = retry_if if retry_if is not None else (lambda e: should_retry(e, retryable_errors))
     consecutive_failures = 0
+    if (started := on_poll_started.get()) is not None:
+        started()
 
     while True:
         try:

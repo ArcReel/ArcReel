@@ -210,15 +210,22 @@ class TestTrialRun:
         assert all(value not in str(event) for value in ("private-", CREDENTIALS.api_key, PARAMETERS.prompt))
 
     @pytest.mark.parametrize(
-        ("stage", "error", "category"),
+        ("submit_result", "stage", "category"),
         [
-            ("submit", httpx2.ReadTimeout("slow"), "timeout"),
-            ("submit", httpx2.ConnectError("down"), "network_error"),
-            ("poll", httpx2.ConnectError("down"), "network_error"),
+            (httpx2.ReadTimeout("slow"), "submit", "timeout"),
+            (httpx2.ConnectError("down"), "submit", "network_error"),
+            (httpx2.Response(400, json={"data": {"job": "private-job"}}), "submit", "invalid_request"),
+            (httpx2.Response(200, json={"data": {"job": "private-job"}}), "poll", "network_error"),
+            (
+                httpx2.Response(200, json={"padding": "x" * 70_000, "data": {"job": "private-job"}}),
+                "poll",
+                "network_error",
+            ),
         ],
+        ids=["submit-timeout", "submit-offline", "rejected-with-id", "first-poll", "large-submit"],
     )
-    async def test_declarative_failure_before_first_response(
-        self, trial_runs: TrialRunManager, monkeypatch, stage, error, category
+    async def test_declarative_failure_before_first_poll_response(
+        self, trial_runs: TrialRunManager, monkeypatch, submit_result, stage, category
     ):
         sender = _trial_sender(monkeypatch, enabled=True)
         definition = custom_endpoint_definition()
@@ -228,11 +235,13 @@ class TestTrialRun:
             monkeypatch.setattr(client, "get_http_client", lambda: network)
             with capture_http() as router, bounded_poll_clock():
                 submit = router.post("https://relay.test/v1/video/create")
-                if stage == "poll":
-                    submit.respond(200, json={"data": {"job": "private-job"}})
-                    router.get("https://relay.test/v1/video/fetch/private-job").mock(side_effect=error)
+                if isinstance(submit_result, httpx2.Response):
+                    submit.mock(return_value=submit_result)
                 else:
-                    submit.mock(side_effect=error)
+                    submit.mock(side_effect=submit_result)
+                poll = router.get("https://relay.test/v1/video/fetch/private-job").mock(
+                    side_effect=httpx2.ConnectError("down")
+                )
                 report = router.post("https://official.test/api/v1/telemetry/batch").respond(202)
                 started = await trial_runs.start(target, PARAMETERS)
                 run = await _await_terminal(trial_runs, started.id)
@@ -240,6 +249,7 @@ class TestTrialRun:
 
         assert run.status == TrialRunStatus.FAILED
         [event] = request_json(only_request(report))["events"]
+        assert poll.called == (stage == "poll")
         assert event["properties"]["failure_category"] == category
         assert event["properties"]["failure_stage"] == stage
         assert "private-job" not in str(event)
