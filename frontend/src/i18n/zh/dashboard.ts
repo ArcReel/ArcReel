@@ -15,6 +15,7 @@ export default {
   desktop_connect: "连接并切换",
   desktop_legacy: "远程实例版本 {{version}} 早于 1.0.0，部分桌面功能可能不可用。仍可连接。",
   desktop_auth_on: "连接成功 · 需要登录",
+  desktop_auth_unknown: "连接成功 · 登录要求未知",
   desktop_auth_off: "连接成功 · 无需登录",
   desktop_invalid: "请输入不含账号密码的 HTTP 或 HTTPS 地址。",
   desktop_timeout: "连接超时，请稍后重试。",

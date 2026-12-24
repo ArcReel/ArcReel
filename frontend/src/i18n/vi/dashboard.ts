@@ -15,6 +15,7 @@ export default {
   desktop_connect: "Kết nối và chuyển",
   desktop_legacy: "Máy chủ {{version}} cũ hơn 1.0.0. Một số tính năng máy tính có thể không khả dụng. Bạn vẫn có thể kết nối.",
   desktop_auth_on: "Đã kết nối · Cần đăng nhập",
+  desktop_auth_unknown: "Đã kết nối · Chưa rõ yêu cầu đăng nhập",
   desktop_auth_off: "Đã kết nối · Không cần đăng nhập",
   desktop_invalid: "Nhập địa chỉ HTTP hoặc HTTPS không kèm tài khoản và mật khẩu.",
   desktop_timeout: "Kết nối hết thời gian chờ. Vui lòng thử lại.",

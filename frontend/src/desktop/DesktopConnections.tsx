@@ -129,7 +129,7 @@ export function DesktopConnections({ desktop, compact = false }: { desktop: Desk
         {tested?.legacyVersion && <p role="alert" className="text-sm text-warn">{t("desktop_legacy", { version: tested.legacyVersion })}</p>}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {tested && <span role="status" className="mr-auto flex items-center gap-1.5 rounded-full bg-primary/10 px-2 py-1 text-sm text-foreground">
-            <CheckCircle2 aria-hidden className="size-4 text-primary" />{t(tested.authEnabled ? "desktop_auth_on" : "desktop_auth_off")}
+            <CheckCircle2 aria-hidden className="size-4 text-primary" />{t(tested.authEnabled === null ? "desktop_auth_unknown" : tested.authEnabled ? "desktop_auth_on" : "desktop_auth_off")}
           </span>}
           <Button type="button" variant="outline" disabled={busy || !baseUrl.trim()} onClick={() => void run(probe)}>{t("desktop_probe")}</Button>
           <Button type="submit" disabled={busy || !baseUrl.trim()}>{t("desktop_connect")}</Button>

@@ -455,7 +455,9 @@ function rebuildMenu() {
     targets.list(),
     (next) => {
       if (remote?.id === next?.id) return;
-      void switchWorkspace(next).catch(console.error).finally(rebuildMenu);
+      void switchWorkspace(next, "menu")
+        .catch(console.error)
+        .finally(rebuildMenu);
     },
     () => {
       void switchWorkspace(undefined, "manage").catch(console.error);
@@ -508,7 +510,8 @@ async function openTarget(probe?: RemoteProbeResult) {
       )
         return;
       event.preventDefault();
-      if (!input.isAutoRepeat) void switchWorkspace().catch(console.error);
+      if (!input.isAutoRepeat)
+        void switchWorkspace(undefined, "menu").catch(console.error);
     });
     setLegacyVersion = attachWorkspaceSwitcher(owner, remote.label, () => {
       if (owner === win && !quitting) workspaceMenu().popup({ window: owner });
@@ -522,9 +525,37 @@ async function openTarget(probe?: RemoteProbeResult) {
   if (!quitting && owner === win) await machine.start();
 }
 
+// Native actions bypass the SPA leave guard. Ask the current document before
+// destroying it, but keep the user in control even if the renderer is stuck.
+async function confirmWorkspaceLeave() {
+  const contents = win.webContents;
+  if (!trustedURL(contents.getURL())) return true;
+  const allowed = await Promise.race([
+    contents
+      .executeJavaScriptInIsolatedWorld(1001, [
+        {
+          code: 'window.dispatchEvent(new Event("beforeunload", { cancelable: true }))',
+        },
+      ])
+      .catch(() => undefined),
+    new Promise<undefined>((resolve) => setTimeout(resolve, 1000)),
+  ]);
+  if (allowed === true) return true;
+  const answer = await dialog.showMessageBox(win, {
+    type: "warning",
+    message: zh()
+      ? "切换工作区可能会丢失未保存的修改，仍要切换吗？"
+      : "Switch workspaces? Unsaved changes may be lost.",
+    buttons: zh() ? ["取消", "仍要切换"] : ["Cancel", "Switch anyway"],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return answer.response === 1;
+}
+
 async function switchWorkspace(
   next?: Omit<SavedConnection, "id">,
-  localAction?: "remove" | "manage",
+  action?: "remove" | "manage" | "menu",
 ) {
   if (switching || quitting || confirming || (!remote && !next)) return;
   switching = true;
@@ -543,14 +574,19 @@ async function switchWorkspace(
     confirming = true;
     try {
       if (!(await confirmActiveWork(true))) return;
+      if (
+        (action === "menu" || action === "manage") &&
+        !(await confirmWorkspaceLeave())
+      )
+        return;
       const wasLocal = !remote;
       if (next) remote = targets.upsertAndActivate(next);
       else {
-        if (localAction === "remove" && remote) targets.remove(remote.id);
+        if (action === "remove" && remote) targets.remove(remote.id);
         else targets.setLocal();
         remote = undefined;
         localLanding =
-          localAction === "manage"
+          action === "manage"
             ? "/app/settings?section=general#desktop-connections"
             : "/";
       }

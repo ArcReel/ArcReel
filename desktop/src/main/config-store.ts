@@ -71,7 +71,7 @@ export class ConfigStore {
     this.save({ dataDir });
   }
   resetDataDir(defaultDir: string) {
-    probeDataDir(defaultDir);
+    probeDataDir(defaultDir, { create: true });
     this.save({ dataDir: undefined });
   }
 }

@@ -75,6 +75,9 @@ it("probes, connects and removes workspaces without exposing local power control
   expect(await card.findByText(/0.40.0/)).toHaveTextContent("1.0.0");
   expect(connections.probeRemote).toHaveBeenCalledWith("https://c");
   expect(await card.findByRole("status")).toHaveTextContent("需要登录");
+  connections.probeRemote.mockResolvedValueOnce({ ok: true, authEnabled: null });
+  await user.click(card.getByText("测试连接"));
+  expect(await card.findByRole("status")).toHaveTextContent("登录要求未知");
   await user.click(card.getByText("连接并切换"));
   expect(connections.switchToRemote).toHaveBeenCalledWith({ label: "C", baseUrl: "https://c" });
   expect(card.queryByText(/0.40.0/)).not.toBeInTheDocument();
