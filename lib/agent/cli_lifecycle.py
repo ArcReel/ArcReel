@@ -154,7 +154,10 @@ def _standard_fallback_bin_dirs(home_dir: Path | None, env: Mapping[str, str], e
     home = (home_dir or Path.home()).expanduser()
     if platform.system() == "Windows":
         local = Path(env.get("LOCALAPPDATA") or home / "AppData/Local")
-        roaming = Path(env.get("APPDATA") or home / "AppData/Roaming")
+        # Literal ACP commands keep their existing fallback even when APPDATA is redirected.
+        roaming = home / "AppData/Roaming"
+        if engine_kind is not None and env.get("APPDATA"):
+            roaming = Path(env["APPDATA"])
         directories = [home / ".local" / "bin"]
         if engine_kind == "codex":
             directories.append(local / "Programs/OpenAI/Codex/bin")
@@ -173,7 +176,7 @@ def _standard_fallback_bin_dirs(home_dir: Path | None, env: Mapping[str, str], e
     ]
 
 
-def managed_windows_pi(layout: DataRootLayout) -> Path | None:
+def _managed_windows_pi(layout: DataRootLayout) -> Path | None:
     root = layout.managed_cli_dir / "pi"
     try:
         release = (root / "current").read_text(encoding="ascii")
@@ -392,7 +395,7 @@ def resolve_cli_executable(
             return ResolvedCli(engine_kind, str(resolved), os.path.realpath(resolved), "explicit")
 
     layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
-    if engine_kind == "pi" and platform.system() == "Windows" and (pi := managed_windows_pi(layout)):
+    if engine_kind == "pi" and platform.system() == "Windows" and (pi := _managed_windows_pi(layout)):
         return ResolvedCli(engine_kind, str(pi), str(pi), "managed")
     if engine_kind == "pi" and (bundle := env_map.get("ARCREEL_PI_BUNDLED_PATH", "").strip()):
         managed = layout.cli_bin_dir / ("pi.exe" if platform.system() == "Windows" else "pi")
@@ -438,7 +441,6 @@ __all__ = [
     "cli_search_path",
     "get_engine_cli_spec",
     "get_login_shell_path",
-    "managed_windows_pi",
     "resolve_cli_executable",
     "validate_explicit_cli_path",
     "validate_literal_argv",

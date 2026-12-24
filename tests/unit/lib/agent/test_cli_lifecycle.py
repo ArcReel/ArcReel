@@ -126,7 +126,8 @@ def test_windows_finds_new_native_install_before_path_refresh(tmp_path, monkeypa
     assert resolve_cli_executable(engine, **options).executable_path == str(native)
     monkeypatch.setenv("LOCALAPPDATA", str(local))
     monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
-    adapter = _make_exec(tmp_path / "roaming/npm" / native.name)
+    _make_exec(tmp_path / "roaming/npm" / native.name)
+    adapter = _make_exec(tmp_path / "AppData/Roaming/npm" / native.name)
     command, args = validate_literal_argv(
         [native.stem, "--stdio"], search_path=str(tmp_path / "bin"), home_dir=tmp_path, require_exists=True
     )
