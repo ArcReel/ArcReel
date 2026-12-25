@@ -31,7 +31,7 @@ function mount(page: "providers" | "agent") {
 
 it("引导进行中且供应商就绪时，一键进入创作 Agent 配置；两者都就绪且没有项目时去大厅新建首个项目", async () => {
   const router = mount("providers");
-  await userEvent.click(screen.getByRole("button", { name: "下一步：配置创作 Agent" }));
+  await userEvent.click(screen.getByRole("button", { name: "下一步：接入创作 Agent" }));
   expect(router.history.at(-1)).toBe("/app/settings?section=arcreel-agent");
 
   act(() => useConfigStatusStore.setState({ isEmbeddedAgentConfigured: true }));
@@ -55,5 +55,5 @@ it("已关闭引导时只在本次配置刚刚就绪后出现", () => {
   expect(screen.queryByRole("region", { name: "下一步" })).not.toBeInTheDocument();
 
   act(() => useConfigStatusStore.setState({ availableMediaTypes: ["video"] }));
-  expect(screen.getByRole("region", { name: "下一步" })).toHaveTextContent("图像或视频供应商已就绪。");
+  expect(screen.getByRole("region", { name: "下一步" })).toHaveTextContent("画图或视频模型已就绪。");
 });

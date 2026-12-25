@@ -430,7 +430,12 @@ function AgentWelcome({ hasProviders, onSelect, statuses }: Pick<SourceProps, "o
       </div>
       <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-4 @xl/page:grid-cols-2">
         <div data-onboarding="agent-direct" className={path}>
-          <span className={tile}><Terminal aria-hidden className="size-5" /></span>
+          <div className="flex items-center justify-between gap-2">
+            <span className={tile}><Terminal aria-hidden className="size-5" /></span>
+            <span className="rounded-full bg-primary/12 px-2 py-0.5 text-xs font-medium text-primary">
+              {t("onboarding:recommended_badge")}
+            </span>
+          </div>
           <h3 className="text-base font-semibold">{t("agent_start_direct_title")}</h3>
           <p className="mb-2 flex-1 text-sm leading-relaxed text-muted-foreground">{t("agent_start_account")}</p>
           <Button className={cta} onClick={() => onSelect("oauth")}>

@@ -29,7 +29,7 @@ import {
 } from "./milestones";
 import { parseStudioLocation } from "@/components/studio/studio-location";
 import { hasSampleTourPending, takeSampleTourPending } from "./fresh-project";
-import { milestoneSteps, sampleWorkbenchSteps } from "./tours";
+import { customProviderSteps, milestoneSteps, sampleWorkbenchSteps } from "./tours";
 
 const AUTO_OPENED_KEY = "arcreel:onboarding-opened";
 
@@ -314,8 +314,34 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     const root = document.querySelector(".sg-onboarding-checklist");
     root?.classList.toggle("sg-onboarding-workbench", surface === "workbench");
     if (surface === "workbench") listRef.current?.close();
-    if (tourRef.current?.step === "provider" && (surface !== "settings" || new URLSearchParams(search).has("custom"))) {
-      tourRef.current.driver.destroy();
+    const params = new URLSearchParams(search);
+    if (tourRef.current?.step === "provider") {
+      if (surface !== "settings") {
+        tourRef.current.driver.destroy();
+      } else if (params.get("custom") === "new") {
+        // 用户按引导点进了「+ 自定义供应商」：平滑切到表单内 2 步实操引导，而不是直接中断丢下用户。
+        tourRef.current.driver.destroy();
+        runRef.current?.abort();
+        const controller = new AbortController();
+        runRef.current = controller;
+        void waitForAnchor(['[data-onboarding="custom-provider-connect"]'], { signal: controller.signal }).then((el) => {
+          if (controller.signal.aborted || !el || hasBlockingDialog()) return;
+          const steps = customProviderSteps(tRef.current);
+          const tour = driver({
+            ...tourConfig(tRef.current, { animate: false, showProgress: steps.length > 1 }),
+            steps,
+            onDestroyed: () => {
+              if (tourRef.current?.driver === tour) tourRef.current = null;
+              listRef.current?.refresh();
+            },
+          });
+          tourRef.current = { step: "provider", driver: tour };
+          tour.drive();
+        });
+        return () => controller.abort();
+      } else if (params.has("custom")) {
+        tourRef.current.driver.destroy();
+      }
     }
     const location = parseStudioLocation(path, search);
     if (!location || location.view !== "workbench" || location.episode === null || !hasSampleTourPending(location.project)) return;

@@ -16,6 +16,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
+import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useOnboardingStore } from "@/stores/onboarding-store";
 import { useProjectsStore, type RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
@@ -83,6 +84,9 @@ export function StudioLobby() {
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(() => useOnboardingStore.getState().takeNewProjectRequest());
   const [openingSample, setOpeningSample] = useState(false);
+  const availableMedia = useConfigStatusStore((s) => s.availableMediaTypes);
+  const onboardingLive = useOnboardingStore((s) => s.seen === false || s.active);
+  const needsSetup = onboardingLive && !availableMedia.includes("image") && !availableMedia.includes("video");
   async function openSample() {
     setOpeningSample(true);
     try {
@@ -151,15 +155,20 @@ export function StudioLobby() {
           <EmptyDescription>{t("studio_lobby_empty_desc")}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent className="flex-row flex-wrap justify-center">
-          <Button data-onboarding="new-project" onClick={() => setCreating(true)}>
-            <Plus aria-hidden data-icon="inline-start" />
-            {t("lobby_new_project")}
-          </Button>
-          <Button data-onboarding="sample-project" variant="outline" disabled={openingSample} onClick={() => void openSample()}>
+          <Button data-onboarding="sample-project" variant={needsSetup ? "default" : "outline"} disabled={openingSample} onClick={() => void openSample()}>
             {openingSample ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Film aria-hidden data-icon="inline-start" />}
             {t("onboarding:sample_open")}
           </Button>
+          <Button data-onboarding="new-project" variant={needsSetup ? "outline" : "default"} onClick={() => setCreating(true)}>
+            <Plus aria-hidden data-icon="inline-start" />
+            {t("lobby_new_project")}
+          </Button>
         </EmptyContent>
+        {needsSetup && (
+          <p className="mt-2 max-w-md text-center text-xs text-muted-foreground">
+            {t("onboarding:lobby_unconfigured_hint")}
+          </p>
+        )}
       </Empty>
     );
   } else if (!hero && !cards.length) {

@@ -175,7 +175,36 @@ export function milestoneSteps(
   }
 }
 
-/** 示例项目工作台核心流程导览：带创作者快速认识三阶段流水线、项目资产、下一步追踪与创作 Agent 入口。 */
+/** 自定义供应商表单内 2 步实操引导：连接地址与密钥 -> 同步模型与保存。 */
+export function customProviderSteps(t: TFunction<"onboarding">): DriveStep[] {
+  return [
+    {
+      element: anchor("custom-provider-connect"),
+      onElementMissing: destroyOnMissing,
+      popover: {
+        title: t("tour_custom_connect_title"),
+        description: t("tour_custom_connect_body"),
+        showButtons: ["next", "close"],
+        side: "bottom",
+        align: "start",
+      },
+      allowPageInteraction: true,
+    },
+    {
+      element: anchor("custom-provider-models"),
+      skipMissingElement: true,
+      popover: {
+        title: t("tour_custom_models_title"),
+        description: t("tour_custom_models_body"),
+        side: "top",
+        align: "start",
+      },
+      allowPageInteraction: true,
+    },
+  ];
+}
+
+/** 示例项目工作台 5 步互动导览：真正带创作者点开项目资产看设定图、回到分集预览分镜与剪辑，并认识 Agent 入口。 */
 export function sampleWorkbenchSteps(t: TFunction<"onboarding">): DriveStep[] {
   return [
     {
@@ -195,19 +224,39 @@ export function sampleWorkbenchSteps(t: TFunction<"onboarding">): DriveStep[] {
       popover: {
         title: t("tour_wb_assets_title"),
         description: t("tour_wb_assets_body"),
+        instruction: t("tour_wb_assets_instruction"),
+        showButtons: ["previous", "close"],
         side: "right",
         align: "center",
       },
-      allowPageInteraction: true,
+      advanceOn: "click",
+      onInteraction: nudgeOutside(t("tour_wb_assets_instruction")),
     },
     {
-      element: '[data-testid="studio-next-step"]',
-      skipMissingElement: true,
+      element: '[data-testid="studio-episode-list"] button',
+      waitForElement: 5_000,
+      onElementMissing: destroyOnMissing,
       popover: {
-        title: t("tour_wb_next_title"),
-        description: t("tour_wb_next_body"),
+        title: t("tour_wb_back_episode_title"),
+        description: t("tour_wb_back_episode_body"),
+        instruction: t("tour_wb_back_episode_instruction"),
+        showButtons: ["close"],
+        side: "right",
+        align: "center",
+      },
+      advanceOn: "click",
+      onInteraction: nudgeOutside(t("tour_wb_back_episode_instruction")),
+    },
+    {
+      element: anchor("studio-stages"),
+      waitForElement: 5_000,
+      onElementMissing: destroyOnMissing,
+      popover: {
+        title: t("tour_wb_preview_title"),
+        description: t("tour_wb_preview_body"),
+        showButtons: ["next", "close"],
         side: "bottom",
-        align: "end",
+        align: "center",
       },
       allowPageInteraction: true,
     },

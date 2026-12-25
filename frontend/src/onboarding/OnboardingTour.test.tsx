@@ -48,9 +48,9 @@ it("首次进入大厅时展开三项真实里程碑清单，已就绪的里程�
   await vi.waitFor(() => expect(panel()).toBeVisible());
   const items = within(panel()!).getAllByRole("listitem");
   expect(items.map((item) => item.textContent)).toEqual([
-    expect.stringContaining("接入图像或视频供应商"),
-    expect.stringContaining("启用创作 Agent"),
-    expect.stringContaining("新建项目并完成第一次创作"),
+    expect.stringContaining("连接画图或视频模型"),
+    expect.stringContaining("接入 AI 编剧助手"),
+    expect.stringContaining("建第一部作品，跑出第一镜"),
   ]);
   expect(items[0]).toHaveClass("driver-checklist-item-done");
   expect(items[1]).not.toHaveClass("driver-checklist-item-done");
@@ -77,18 +77,18 @@ it("从大厅点里程碑先跳到对应设置页，目标控件挂载后才开�
   const router = await mount("/app/studio", false);
   await vi.waitFor(() => expect(panel()).toBeVisible());
 
-  await userEvent.click(within(panel()!).getByRole("button", { name: /启用创作 Agent/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /接入 AI 编剧助手/ }));
   expect(router.history.at(-1)).toBe("/app/settings?section=arcreel-agent");
   expect(document.querySelector(".driver-popover")).toBeNull();
   expect(API.recordOnboardingEvent).toHaveBeenCalledWith({ event: "step_started", step: "agent" });
 
   await userEvent.click(within(document.querySelector<HTMLElement>(".driver-checklist")!).getByRole("button", { name: /快速上手/ }));
-  await userEvent.click(within(panel()!).getByRole("button", { name: /接入图像或视频供应商/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /连接画图或视频模型/ }));
   expect(router.history.at(-1)).toBe("/app/settings?section=providers&cap=image");
-  await vi.waitFor(() => expect(document.querySelector(".driver-popover-title")).toHaveTextContent("或选择内置供应商"));
+  await vi.waitFor(() => expect(document.querySelector(".driver-popover-title")).toHaveTextContent("或直接选一家官方内置供应商"));
 });
 
-it("打开示例项目进入工作台后自动启动四步核心流程导览", async () => {
+it("打开示例项目进入工作台后自动启动五步互动流程导览，真实点击项目资产与分集推进", async () => {
   markSampleTourPending("arcreel-sample");
   vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
   const router = memoryLocation({ path: "/app/studio/arcreel-sample/episodes/1/script", record: true });
@@ -100,7 +100,7 @@ it("打开示例项目进入工作台后自动启动四步核心流程导览", a
           <div>
             <nav data-onboarding="studio-stages">阶段</nav>
             <button type="button" data-stage="assets">项目资产</button>
-            <button type="button" data-testid="studio-next-step">下一步</button>
+            <div data-testid="studio-episode-list"><button type="button">第 1 集</button></div>
             <section data-testid="studio-sessions">创作会话</section>
           </div>
         </Route>
@@ -109,20 +109,24 @@ it("打开示例项目进入工作台后自动启动四步核心流程导览", a
   });
 
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("三阶段流水线：脚本 → 分镜 → 剪辑"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("认识四步短片流水线"),
   );
   const nextBtn = () => within(document.querySelector<HTMLElement>(".driver-popover")!).getByRole("button", { name: "下一步" });
   await userEvent.click(nextBtn());
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("项目资产：锁定角色与场景一致性"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("亲自看看「项目资产」"),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "项目资产" }));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("设定图已就绪，去看分镜与剪辑"),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "第 1 集" }));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("切到「分镜」与「剪辑」看效果"),
   );
   await userEvent.click(nextBtn());
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("下一步：随时知道还差什么"),
-  );
-  await userEvent.click(nextBtn());
-  await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("创作 Agent：对话推进每一步"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("随时开始你的第一部作品"),
   );
 });
 
@@ -130,7 +134,7 @@ it("业务弹窗打开时收起迷你引导和清单，关闭后恢复为收起�
   await mount("/app/settings?section=providers", false);
   await vi.waitFor(() => expect(document.querySelector(".driver-checklist-launcher")).toBeVisible());
   await userEvent.click(screen.getByRole("button", { name: /快速上手/ }));
-  await userEvent.click(within(panel()!).getByRole("button", { name: /接入图像或视频供应商/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /连接画图或视频模型/ }));
   await vi.waitFor(() => expect(document.querySelector(".driver-popover")).not.toBeNull());
 
   const dialog = document.createElement("div");
@@ -146,7 +150,7 @@ it("业务弹窗打开时收起迷你引导和清单，关闭后恢复为收起�
   expect(panel()).not.toBeVisible();
 });
 
-it("在供应商引导中独立讲解自定义供应商，进入自定义表单时立即结束引导且不回退高亮整页", async () => {
+it("供应商引导中点进新建自定义供应商表单时无缝切入两步表单实操引导", async () => {
   vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
   const router = memoryLocation({ path: "/app/settings?section=providers&cap=image", record: true });
   await act(async () => {
@@ -158,6 +162,8 @@ it("在供应商引导中独立讲解自定义供应商，进入自定义表单�
             <div data-onboarding="provider-filters">筛选栏</div>
             <button type="button" data-onboarding="provider-add-custom">+ 自定义供应商</button>
             <div data-onboarding="provider-gallery">供应商列表</div>
+            <div data-onboarding="custom-provider-connect">连接表单</div>
+            <div data-onboarding="custom-provider-models">模型同步</div>
           </div>
         </Route>
       </Router>,
@@ -166,19 +172,25 @@ it("在供应商引导中独立讲解自定义供应商，进入自定义表单�
 
   await vi.waitFor(() => expect(document.querySelector(".driver-checklist-launcher")).toBeVisible());
   await userEvent.click(screen.getByRole("button", { name: /快速上手/ }));
-  await userEvent.click(within(panel()!).getByRole("button", { name: /接入图像或视频供应商/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /连接画图或视频模型/ }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("按能力筛选供应商"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("先配齐画图或视频模型"),
   );
   await userEvent.click(within(document.querySelector<HTMLElement>(".driver-popover")!).getByRole("button", { name: "下一步" }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("接入自定义供应商"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("用中转站或本地服务？点这里"),
   );
 
   await act(async () => {
     router.navigate("/app/settings?section=providers&custom=new");
   });
-  await vi.waitFor(() => expect(document.querySelector(".driver-popover")).toBeNull());
+  await vi.waitFor(() =>
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("填入站点地址与密钥"),
+  );
+  await userEvent.click(within(document.querySelector<HTMLElement>(".driver-popover")!).getByRole("button", { name: "下一步" }));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("一键同步模型并保存"),
+  );
 });
 
 it("Agent 引导优先推荐左侧订阅直连，其次再介绍右侧 API 密钥（Pi 引擎）", async () => {
@@ -200,12 +212,12 @@ it("Agent 引导优先推荐左侧订阅直连，其次再介绍右侧 API 密�
 
   await vi.waitFor(() => expect(document.querySelector(".driver-checklist-launcher")).toBeVisible());
   await userEvent.click(screen.getByRole("button", { name: /快速上手/ }));
-  await userEvent.click(within(panel()!).getByRole("button", { name: /启用创作 Agent/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /接入 AI 编剧助手/ }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("推荐：登录订阅账号或本地工具"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("首选：直连已有订阅，更省钱"),
   );
   await userEvent.click(within(document.querySelector<HTMLElement>(".driver-popover")!).getByRole("button", { name: "下一步" }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("或者使用 API 密钥"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("没有订阅？用 API 密钥零安装启用"),
   );
 });

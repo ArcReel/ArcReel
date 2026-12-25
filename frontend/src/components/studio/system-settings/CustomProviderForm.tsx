@@ -631,7 +631,7 @@ export function CustomProviderForm({
     <DetailPane header={header} footer={<SaveBar unit={{ ...unit, save: saveHere }} />}>
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 pt-3 pb-6 sm:px-6 xl:px-8">
         {matchedSponsor && <SponsorBanner sponsor={matchedSponsor} />}
-        <section aria-labelledby={connectionHeadingId} className="surface-raised flex flex-col gap-4 p-4 ring-1 ring-border/60">
+        <section data-onboarding="custom-provider-connect" aria-labelledby={connectionHeadingId} className="surface-raised flex flex-col gap-4 p-4 ring-1 ring-border/60">
           <h3 id={connectionHeadingId} className="text-base font-medium">
             {t("cp_connection_heading")}
           </h3>
@@ -796,7 +796,7 @@ export function CustomProviderForm({
             providerMultiplier={savedMultiplier.multiplier}
           />
         ) : (
-          <section aria-labelledby={modelsHeadingId} className="flex min-w-0 flex-col gap-3">
+          <section data-onboarding="custom-provider-models" aria-labelledby={modelsHeadingId} className="flex min-w-0 flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <h3 id={modelsHeadingId} className="mr-auto text-base font-medium">
                 {t("model_list")}
