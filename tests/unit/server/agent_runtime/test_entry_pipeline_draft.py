@@ -146,8 +146,7 @@ def test_draft_accumulator_block_overwrite_and_large_110kb_tool_payload() -> Non
     large_obj = {
         "episode": 3,
         "shots": [
-            {"id": f"E3S{i:03d}", "prompt": f"Shot {i} with escaped \\\"quotes\\\" and {{braces}}"}
-            for i in range(1500)
+            {"id": f"E3S{i:03d}", "prompt": f'Shot {i} with escaped \\"quotes\\" and {{braces}}'} for i in range(1500)
         ],
     }
     raw = json.dumps(large_obj)

@@ -1,4 +1,4 @@
-"""Unit tests for HMAC-SHA256 credential fingerprinting."""
+"""Unit tests for memoized scrypt credential fingerprinting."""
 
 import pytest
 
@@ -38,7 +38,7 @@ async def test_credential_fingerprint_deterministic_and_async_equivalent() -> No
 
     assert fp1 is not None
     assert fp1 == fp2 == fp_async
-    assert len(fp1) == 64
+    assert len(fp1) == 128
     assert all(ch in "0123456789abcdef" for ch in fp1)
     assert same_credential_fingerprint(fp1, fp_async) is True
 
