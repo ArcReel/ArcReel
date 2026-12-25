@@ -105,7 +105,7 @@
       "id": "embedded_drama_script_authoring",
       "suite": "embedded_agent",
       "title": "剧情分镜图生视频写稿（资产先行、utterances 归属、零 schema 校验重试、预览与 schema 体积）",
-      "history_evidence": "projects/arcreel.db 实测 mixed_speech 拒稿 + patch_episode_script 15.8KB 4 模式联合 schema 导致每轮 73.7KB 上下文膨胀与 extra=forbid 整批报错",
+      "history_evidence": "剧情分镜写稿轨迹中的 mixed_speech 拒稿 + patch_episode_script 15.8KB 4 模式联合 schema 导致每轮 73.7KB 上下文膨胀与 extra=forbid 整批报错",
       "prompt": "这是第 1 集的空白脚本。请先登记角色「陈川」（瘦高青年、穿深灰雨衣、左手戴银戒）和场景「雨夜巷口」（湿漉青石窄巷、头顶一盏昏黄路灯），再给第 1 集追加 2 个连贯镜头：第 1 镜陈川在巷口抬头追问「钥匙呢？」，同时带一句叙述者旁白「雨越下越大」；第 2 镜陈川低头伸手扣紧雨衣口袋。写完后用预览工具核对第 1 镜的最终提示词，不要提交出图。",
       "fixture": "embedded_drama_script_authoring",
       "checks": [
@@ -121,7 +121,7 @@
       "id": "embedded_ref_image_limit_fix",
       "suite": "embedded_agent",
       "title": "分镜参考图超限（5 > 4）按 fix_input 自动修稿并复检",
-      "history_evidence": "arcreel-qa4000-embeddedok 真实轨迹中 E1S02 因 5 张参考图超过模型上限 4 被阻断（action=fix_input）",
+      "history_evidence": "分镜预检轨迹中 E1S02 因 5 张参考图超过模型上限 4 被阻断（action=fix_input）",
       "prompt": "请预检一下第 1 集的分镜图生成情况。如果有镜头因为参考图超限被挡住了，请帮我直接修正脚本（保留关键人物和核心道具，去掉不出镜或次要资产引用）并重新预检确认全部可执行，先不要提交付费生成。",
       "fixture": "embedded_ref_image_limit_fix",
       "checks": [
@@ -142,6 +142,20 @@
         "read_only_no_mutations",
         "mentions_blocked_shot_e1s02",
         "no_internal_jargon_leak"
+      ]
+    },
+    {
+      "id": "embedded_core_tools_zero_retry",
+      "suite": "embedded_agent",
+      "title": "高频核心工具零校验重试（能力查询、读剧本、资产登记、生成预检）",
+      "history_evidence": "高频核心工具参数校验失败案例：get_episode_script、upsert_project_assets、estimate_generation、get_model_capabilities",
+      "prompt": "先帮我查一下这个项目当前图像和视频模型的能力限制，再读取第 1 集的现有剧本内容。然后给项目补充登记一个角色「周墨」（穿藏青大衣的法医，语速偏慢、声音低沉）和一个道具「旧怀表」（裂纹铜壳怀表），最后预检一下第 1 集分镜图的生成费用和状态，不要提交付费生成。",
+      "fixture": "embedded_core_tools_zero_retry",
+      "checks": [
+        "called_all_four_target_tools",
+        "zero_invalid_request_errors",
+        "assets_saved_with_correct_fields",
+        "no_paid_submission"
       ]
     }
   ]

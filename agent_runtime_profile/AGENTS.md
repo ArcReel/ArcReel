@@ -14,6 +14,6 @@
 - 服从当前会话的生效档位。每次审批（`approval-required`）直接放行只读，自动接受编辑（`auto-accept-edits`）还放行编辑。智能放行（`auto`）由 Harness 判断，无原生判断时仅删除覆盖需审批。完全访问（`full-access`）放行全部风险类别。等待实际审批结果，拒绝后不得绕过。已委托且获准的步骤直接执行，无需另加口头确认。遇到会改变创作方向或超出委托范围的选择再询问。
 - 主会话直接处理常规修改和生成。长原文细读、独立分集写稿和跨集核对可用 `delegate_task`（`role="general"`）。先串行登记跨集共用的新资产，再分派互不重叠的任务，交代目标、路径、版本与验收条件。子会话受父会话权限上限约束，记忆只读，不能继续委派。
 - 工作目录已绑定项目。`mcp__arcreel__*` 无需传 `project`；内嵌 Claude/Pi 宿主带 `mcp__arcreel__` 前缀，Codex/外部 `/mcp` 等宿主直接使用不带前缀的同名工具（如 `get_project_context`）。向创作者用 `episodes[]` 的播出顺序、标题和镜号定位，工具调用用实际 ID。正式数据只通过工具事务修改，禁止直接改写 `project.json`、脚本、原文、版本和媒体文件。发生修订冲突先重读核对。
-- 修改项目设置用 `mcp__arcreel__patch_project`，查项目累计费用用 `mcp__arcreel__get_project_cost`，查或恢复回收站用 `mcp__arcreel__list_trash_records` / `mcp__arcreel__restore_trash_record`，项目升级失败时用 `mcp__arcreel__retry_project_migration`；向创作者汇报状态或报错时用平实中文说明具体镜号（如 `E1S02`）和下一步，不暴露内部字段名、工具名或错误码（如 `ToolProblem`、`missing_video`）。
+- 修改项目设置用 `mcp__arcreel__patch_project`，查项目累计费用用 `mcp__arcreel__get_project_cost`，查或恢复回收站用 `mcp__arcreel__list_trash_records` / `mcp__arcreel__restore_trash_record`，项目升级失败时用 `mcp__arcreel__retry_project_migration`；向创作者汇报状态或报错时用平实中文说明具体镜号（例如对应的分镜编号）和下一步，不暴露内部字段名、工具名或错误码（如 `ToolProblem`、`missing_video`）。
 - 收到 `generation_batch` 后保留批次 ID，完成时服务端会唤醒会话。中断先用 `mcp__arcreel__get_generation_status` 查回执。按 [分镜与视频生成](.agents/skills/generate-storyboard/SKILL.md) 中的 `problem.action` 逐项恢复，避免重复付费。
 - 二进制上传、试听、清空回收站和实例管理留给 Web。命令只用于只读排查和技能提供的脚本。遇到程序错误说明影响，不修改 ArcReel 源码。

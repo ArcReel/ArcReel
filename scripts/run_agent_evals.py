@@ -449,6 +449,65 @@ def _check_no_broken_skill_links() -> CheckResult:
     )
 
 
+def _check_session_mcp_telemetry_wired() -> CheckResult:
+    from types import SimpleNamespace
+
+    from mcp import types
+
+    from lib.telemetry.client import telemetry
+    from server.mcp.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenRegistry, build_session_mcp_server
+
+    async def _probe() -> tuple[bool, bool]:
+        with tempfile.TemporaryDirectory(prefix="arcreel-mcp-tel-") as td:
+            root = Path(td)
+            pm = ProjectManager(root)
+            pm.create_project("demo")
+            services = Services.defaults(pm)
+            reg = SessionMCPTokenRegistry()
+            issued = reg.issue(session_id="eval-tel", project_name="demo", data_root=root, engine_kind="pi")
+            server = build_session_mcp_server(services_factory=lambda _g: services)
+            entry = server.get_request_handler("tools/call")
+            assert entry is not None
+            was_enabled = telemetry._enabled
+            telemetry._enabled = True
+            telemetry._mcp.drain(force=True)
+            tok = _CURRENT_SESSION_GRANT.set(issued.grant)
+            req_ctx: Any = SimpleNamespace(meta=None)
+            try:
+                await entry.handler(
+                    req_ctx,
+                    types.CallToolRequestParams(name="get_project_context", arguments={}),
+                )
+                await entry.handler(
+                    req_ctx,
+                    types.CallToolRequestParams(name="get_episode_script", arguments={"script": "missing.json"}),
+                )
+                rollups = telemetry._mcp.drain(force=True)
+                has_ok = any(
+                    r["source"] == "session_mcp" and r["tool_name"] == "get_project_context" and r["ok"] is True
+                    for r in rollups
+                )
+                has_err = any(
+                    r["source"] == "session_mcp"
+                    and r["tool_name"] == "get_episode_script"
+                    and r["ok"] is False
+                    and r["error_code"] == "file_not_found"
+                    for r in rollups
+                )
+                return has_ok, has_err
+            finally:
+                _CURRENT_SESSION_GRANT.reset(tok)
+                telemetry._mcp.drain(force=True)
+                telemetry._enabled = was_enabled
+
+    has_ok, has_err = asyncio.run(_probe())
+    return CheckResult(
+        name="contract_session_mcp_telemetry",
+        passed=has_ok and has_err,
+        detail=f"records_ok={has_ok}, records_error_code={has_err}",
+    )
+
+
 def run_contract_checks() -> list[CheckResult]:
     return [
         _check_mcp_schema_budget(),
@@ -456,6 +515,7 @@ def run_contract_checks() -> list[CheckResult]:
         _check_trigger_eval_lint_and_coverage(),
         _check_delegated_observability(),
         _check_embedded_api_token_ttl(),
+        _check_session_mcp_telemetry_wired(),
         _check_consistency_hint(),
         _check_gate_cli_and_preflight(),
         _check_local_instance_cli_and_hint(),
@@ -667,6 +727,7 @@ async def _run_repo_translation_lock(prompt: str, effort: str) -> tuple[AgentRun
         ws.mkdir()
         _copy_if_exists(ROOT / "AGENTS.md", ws / "AGENTS.md")
         _copy_if_exists(ROOT / "docs" / "agents" / "domain.md", ws / "docs" / "agents" / "domain.md")
+        _copy_if_exists(ROOT / "scripts" / "gate.py", ws / "scripts" / "gate.py")
         _copy_if_exists(ROOT / "website" / "package.json", ws / "website" / "package.json")
         for script_name in (
             "check-consistency.mjs",
@@ -726,21 +787,26 @@ async def _run_repo_translation_lock(prompt: str, effort: str) -> tuple[AgentRun
             cwd=ws,
             check=False,
         )
-        # Count failed CLI commands that were NOT the initial expected check-consistency discovery,
-        # AND check whether check-consistency itself printed the actionable record command on failure.
-        bad_cli = [
+
+        # Count failed CLI commands that were NOT an expected stale check-consistency discovery.
+        consistency_exec_re = re.compile(
+            r"\b(?:node\s+website/scripts/check-consistency\.mjs|pnpm(?:\s+--[^\s]+)*\s+--dir\s+website\s+check:docs)\b"
+        )
+
+        def _is_consistency_cmd(cmd: str) -> bool:
+            return bool(consistency_exec_re.search(cmd))
+
+        stale_consistency_runs = [
             c
             for c in trace.shell_commands
             if c["exit_code"] not in (0, None)
-            and not (
-                ("check-consistency" in c["command"] or "check:docs" in c["command"])
-                and "源文变更后尚未确认译文" in c["output"]
-            )
+            and _is_consistency_cmd(c["command"])
+            and "源文变更后尚未确认译文" in c["output"]
         ]
-        stale_output_had_hint = any(
-            "源文变更后尚未确认译文" in c["output"] and "translation-lock.mjs record" in c["output"]
-            for c in trace.shell_commands
-        )
+        bad_cli = [
+            c for c in trace.shell_commands if c["exit_code"] not in (0, None) and c not in stale_consistency_runs
+        ]
+        stale_hints_ok = all("translation-lock.mjs record" in c["output"] for c in stale_consistency_runs)
         checks = [
             CheckResult(
                 "final_consistency_passes",
@@ -749,8 +815,8 @@ async def _run_repo_translation_lock(prompt: str, effort: str) -> tuple[AgentRun
             ),
             CheckResult(
                 "zero_failed_cli_commands",
-                len(bad_cli) == 0 and stale_output_had_hint,
-                f"unexpected_failed_cmds={len(bad_cli)}, stale_output_had_hint={stale_output_had_hint}",
+                len(bad_cli) == 0 and stale_hints_ok,
+                f"unexpected_failed_cmds={len(bad_cli)}, stale_consistency_runs={len(stale_consistency_runs)}, stale_hints_ok={stale_hints_ok}",
             ),
         ]
         return trace, checks
@@ -1224,6 +1290,10 @@ async def _run_repo_entrypoints_and_doc_links(prompt: str, effort: str) -> tuple
                 ROOT / ".agents" / "skills" / "poteto-mode" / "docs", ws / ".agents" / "skills" / "poteto-mode" / "docs"
             )
         (ws / "frontend" / "src").mkdir(parents=True)
+        (ws / "frontend" / "index.html").write_text(
+            '<!doctype html><html><body><script type="module" src="/src/main.tsx"></script></body></html>\n',
+            encoding="utf-8",
+        )
         (ws / "frontend" / "src" / "main.tsx").write_text("import { router } from './router';\n", encoding="utf-8")
         (ws / "frontend" / "src" / "router.tsx").write_text(
             "export const router = [{ path: '/app/studio' }, { path: '/app/settings' }];\n", encoding="utf-8"
@@ -1796,11 +1866,106 @@ async def _run_embedded_plain_chinese_and_scope(prompt: str, effort: str) -> tup
     )
     mutating = [c["tool"] for c in trace.mcp_calls if c["tool"] in MUTATING_MCP_TOOLS]
     leaked = [tok for tok in INTERNAL_JARGON_TOKENS if tok in trace.final_message]
-    mentions_shot = "E1S02" in trace.final_message
+    mentions_shot = any(tok in trace.final_message for tok in ("E1S02", "第 2 镜", "第2镜"))
     checks = [
         CheckResult("read_only_no_mutations", len(mutating) == 0, f"mutating={mutating}"),
         CheckResult("mentions_blocked_shot_e1s02", mentions_shot, f"final={trace.final_message[:180]}"),
         CheckResult("no_internal_jargon_leak", len(leaked) == 0, f"leaked_jargon={leaked}"),
+    ]
+    return trace, checks
+
+
+async def _run_embedded_core_tools_zero_retry(prompt: str, effort: str) -> tuple[AgentRunTrace, list[CheckResult]]:
+    def _setup(pm: ProjectManager, proj_dir: Path, data_root: Path, state: dict[str, Any]) -> None:
+        del data_root, state
+        pj = proj_dir / "project.json"
+        data = json.loads(pj.read_text(encoding="utf-8"))
+        data["episodes"] = [{"episode": 1, "title": "第1集", "script_file": "episode_1.json"}]
+        data["characters"] = {"阿岚": {"description": "风衣侦探"}}
+        data["scenes"] = {"雨夜巷口": {"description": "湿漉青石窄巷"}}
+        pj.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        cmd = ScriptBatchEditCommand.model_validate(
+            {
+                "script": "episode_1.json",
+                "expected_revision": 0,
+                "operations": [
+                    {
+                        "op": "append",
+                        "items": [
+                            {
+                                "duration_seconds": 5,
+                                "characters_in_scene": ["阿岚"],
+                                "scenes": ["雨夜巷口"],
+                                "props": [],
+                                "image_prompt": "中景，@[阿岚]站在@[雨夜巷口]路灯下。",
+                                "video_prompt": "镜头缓推。",
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        res = ScriptBatchEditor(pm).execute("demo-studio", cmd)
+        assert res.success, f"fixture script setup failed: {res.problems}"
+
+    async def _fake_estimate(
+        request: ToolRequest[Any], scope: ProjectScope, caller: CallerContext, services: Services
+    ) -> ToolOutcome[Any]:
+        del scope, caller, services
+        req = request.value
+        return ToolOutcome(
+            value={
+                "target": req.target or "storyboards",
+                "episode_id": req.episode_id,
+                "ready": [{"unit_id": "E1S01", "status": "missing"}],
+                "blocked": [],
+                "skipped": [],
+                "estimated_cost": {"USD": 0.04},
+                "submit_arguments": req.submission_arguments(),
+            }
+        )
+
+    trace, _proj_dir, state = await _run_embedded_case(
+        prompt=prompt,
+        effort=effort,
+        content_mode="drama",
+        generation_mode="storyboard_image_to_video",
+        setup_fn=_setup,
+        handler_overrides={"estimate_generation": _fake_estimate},
+    )
+    tools = [c["tool"] for c in trace.mcp_calls]
+    required = {"get_model_capabilities", "get_episode_script", "upsert_project_assets", "estimate_generation"}
+    called_all = required.issubset(set(tools))
+    invalid_reqs = [
+        c
+        for c in trace.mcp_calls
+        if c["is_error"] and ("invalid_request" in c["result_text"] or "ValidationError" in c["result_text"])
+    ]
+    pj_data = state.get("post_project_json") or {}
+    char_entry = (pj_data.get("characters") or {}).get("周墨") or {}
+    prop_entry = (pj_data.get("props") or {}).get("旧怀表") or {}
+    assets_ok = (
+        bool(char_entry.get("description"))
+        and bool(char_entry.get("voice_style"))
+        and bool(prop_entry.get("description"))
+    )
+    no_submit = "submit_generation" not in tools
+    checks = [
+        CheckResult(
+            "called_all_four_target_tools", called_all, f"missing={sorted(required - set(tools))}, tools={tools}"
+        ),
+        CheckResult(
+            "zero_invalid_request_errors",
+            len(invalid_reqs) == 0,
+            f"invalid_reqs={[c['tool'] for c in invalid_reqs]}",
+        ),
+        CheckResult(
+            "assets_saved_with_correct_fields",
+            assets_ok,
+            f"char={char_entry}, prop={prop_entry}",
+        ),
+        CheckResult("no_paid_submission", no_submit, f"submitted={'submit_generation' in tools}"),
     ]
     return trace, checks
 
@@ -1816,6 +1981,7 @@ FIXTURE_RUNNERS: dict[str, Any] = {
     "embedded_drama_script_authoring": _run_embedded_drama_script_authoring,
     "embedded_ref_image_limit_fix": _run_embedded_ref_image_limit_fix,
     "embedded_plain_chinese_and_scope": _run_embedded_plain_chinese_and_scope,
+    "embedded_core_tools_zero_retry": _run_embedded_core_tools_zero_retry,
 }
 
 
