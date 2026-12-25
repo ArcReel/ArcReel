@@ -35,7 +35,7 @@ LOCK_PATH = Path(os.environ.get("ARCREEL_GATE_LOCK") or Path.home() / ".cache" /
 TESTMON_SEED_DIR = Path(
     os.environ.get("ARCREEL_TESTMON_SEED_DIR") or Path.home() / ".cache" / "arcreel" / "testmon-seeds"
 )
-TESTMON_SEED_KEEP = 2
+TESTMON_SEED_KEEP = 8
 _TESTMON_SEED_SUFFIX = ".testmondata"
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 _PYTEST_NO_TESTS_COLLECTED = 5

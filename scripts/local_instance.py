@@ -29,6 +29,18 @@ import psutil
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIST_INDEX = Path("frontend/dist/index.html")
+FRONTEND_BUILD_INPUT_DIRS = (
+    Path("frontend/src"),
+    Path("frontend/public"),
+)
+FRONTEND_BUILD_INPUT_FILES = (
+    Path("frontend/index.html"),
+    Path("frontend/package.json"),
+    Path("frontend/pnpm-lock.yaml"),
+    Path("frontend/vite.config.ts"),
+    Path("frontend/tsconfig.json"),
+    Path("desktop/src/shared/desktop-bridge.ts"),
+)
 SENTINEL_NAME = ".arcreel-local-instance"
 STATE_FILENAME = "instance.json"
 LOG_FILENAME = "backend.log"
@@ -130,15 +142,47 @@ def build_backend_env(
     return env
 
 
+def _is_frontend_dist_fresh(root: Path, index_file: Path) -> bool:
+    if not index_file.is_file():
+        return False
+    try:
+        dist_mtime_ns = index_file.stat().st_mtime_ns
+    except OSError:
+        return False
+    for rel in FRONTEND_BUILD_INPUT_FILES:
+        path = root / rel
+        try:
+            if path.is_file() and path.stat().st_mtime_ns >= dist_mtime_ns:
+                return False
+        except OSError:
+            return False
+    stack = [root / rel for rel in FRONTEND_BUILD_INPUT_DIRS]
+    while stack:
+        directory = stack.pop()
+        if not directory.is_dir():
+            continue
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(Path(entry.path))
+                    elif entry.is_file() and entry.stat().st_mtime_ns >= dist_mtime_ns:
+                        return False
+        except OSError:
+            return False
+    return True
+
+
 def ensure_frontend_dist(
     root: Path = ROOT,
     *,
     skip_build: bool = False,
+    force_build: bool = False,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> Path:
     """构建或校验 frontend/dist/index.html。"""
     index_file = root / FRONTEND_DIST_INDEX
-    if not skip_build:
+    if not skip_build and (force_build or not _is_frontend_dist_fresh(root, index_file)):
         pnpm = shutil.which("pnpm") or "pnpm"
         completed = runner(
             (pnpm, "--dir", str(root / "frontend"), "exec", "vite", "build"),
@@ -240,6 +284,7 @@ def start_instance(
     username: str = "admin",
     password: str | None = None,
     skip_build: bool = False,
+    force_build: bool = False,
     wait_timeout: float = DEFAULT_WAIT_TIMEOUT,
     keep_on_failure: bool = False,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
@@ -254,7 +299,7 @@ def start_instance(
         host = DEFAULT_HOST
     if not ipaddress.IPv4Address(host).is_loopback:
         raise ValueError("本地验证实例仅支持 IPv4 回环地址")
-    ensure_frontend_dist(root, skip_build=skip_build, runner=runner)
+    ensure_frontend_dist(root, skip_build=skip_build, force_build=force_build, runner=runner)
     chosen_port = port_picker(port, host)
     new_dir = data_dir is None or not data_dir.expanduser().exists()
     target_dir = prepare_data_dir(data_dir)
@@ -429,7 +474,9 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--auth", action="store_true", help="开启登录认证（默认关闭认证）")
     start.add_argument("--username", default="admin", help="开启认证时的登录用户名（默认 admin）")
     start.add_argument("--password", help="开启认证时的登录密码（默认 arcreel-local-verify）")
-    start.add_argument("--skip-build", action="store_true", help="复用现有 frontend/dist，跳过 Vite 构建")
+    build_mode = start.add_mutually_exclusive_group()
+    build_mode.add_argument("--skip-build", action="store_true", help="复用现有 frontend/dist，跳过 Vite 构建")
+    build_mode.add_argument("--force-build", action="store_true", help="跳过产物新鲜度检查，强制重新执行 Vite 构建")
     start.add_argument(
         "--wait-timeout",
         type=float,
@@ -474,6 +521,7 @@ def main(argv: list[str] | None = None) -> int:
                 username=args.username,
                 password=args.password,
                 skip_build=args.skip_build,
+                force_build=args.force_build,
                 wait_timeout=args.wait_timeout,
                 keep_on_failure=args.keep_on_failure,
             )

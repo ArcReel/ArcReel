@@ -1,5 +1,6 @@
 import contextlib
 import hashlib
+import os
 import sqlite3
 import subprocess
 from array import array
@@ -425,3 +426,48 @@ def test_frontend_config_or_deleted_files_keep_static_checks(extra, commands):
 def test_frontend_complete_keeps_static_checks(commands):
     assert gate.run_domains(["frontend"], ["frontend/src/theme.ts"], {"frontend"}) == 0
     assert commands == [("pnpm", "check:static"), ("pnpm", "test")]
+
+
+def test_testmon_seed_cache_retains_eight_baselines_and_prunes_ninth(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_dir = tmp_path / "seeds"
+    source_rel = "server/ordinary.py"
+    merge_bases = [f"{i:040x}" for i in range(1, 10)]
+
+    def fake_run(argv: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "--testmon-noselect" in argv:
+            env = kwargs.get("env")
+            assert isinstance(env, dict)
+            _write_testmondata(Path(env["TESTMON_DATAFILE"]), "sha")
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    for index, merge_base in enumerate(merge_bases):
+        wt = tmp_path / f"wt-{index}"
+        (wt / "server").mkdir(parents=True)
+        (wt / source_rel).write_text(f"VALUE = {index}\n", encoding="utf-8")
+        assert (
+            gate.run_domains(
+                ["backend"],
+                [source_rel],
+                set(),
+                root=wt,
+                merge_base=merge_base,
+                seed_dir=seed_dir,
+                lock_path=tmp_path / "machine.lock",
+            )
+            == 0
+        )
+        seed_file = seed_dir / f"{merge_base}.testmondata"
+        assert seed_file.is_file()
+        ts = 1_700_000_000 + index * 10
+        os.utime(seed_file, (ts, ts))
+        remaining = sorted(p.name for p in seed_dir.glob("*.testmondata"))
+        if index < 8:
+            assert len(remaining) == index + 1
+        else:
+            assert len(remaining) == 8
+            assert f"{merge_bases[0]}.testmondata" not in remaining
+            assert f"{merge_bases[-1]}.testmondata" in remaining
