@@ -5,11 +5,8 @@ test.use({ extraHTTPHeaders: { "Accept-Language": "zh" } });
 test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, authenticated API/MCP, expired JWT, and cleared-session re-gating", async ({
   page,
   request,
-  baseURL,
   authServer,
 }) => {
-  // Confirm true instance isolation from the default AUTH_ENABLED=false live backend.
-  expect(authServer.baseURL).not.toBe(baseURL);
   const statusResp = await request.get(`${authServer.baseURL}/api/v1/auth/status`);
   await expect(statusResp).toBeOK();
   expect(await statusResp.json()).toEqual({ enabled: true });

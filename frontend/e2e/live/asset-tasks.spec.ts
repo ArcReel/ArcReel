@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type APIResponse, type Locator, type Page } from "@playwright/test";
+import type { APIRequestContext, APIResponse, Locator, Page } from "@playwright/test";
+import { expect, test } from "./live-fixture.ts";
 import { createReadStream } from "node:fs";
 
 const API = "/api/v1";

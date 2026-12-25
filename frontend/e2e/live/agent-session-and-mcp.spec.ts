@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import type { APIRequestContext } from "@playwright/test";
+import { expect, test } from "./live-fixture.ts";
 import { createParser, type EventSourceMessage } from "eventsource-parser";
 
 const API = "/api/v1";
