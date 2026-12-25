@@ -82,6 +82,38 @@ def iter_reference_sites(
             yield from iter_reference_sites(item, list_fields, with_speaker=with_speaker)
 
 
+def _collect_reference_names(payload: object, names: set[str]) -> None:
+    """只读收集载荷里全部引用名，与 :func:`iter_reference_sites` 同落点集合但不构造写回闭包。"""
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            if key in _ALL_REFERENCE_LIST_FIELDS and isinstance(value, list):
+                for item in value:
+                    if isinstance(item, str):
+                        names.add(asset_name_comparison_key(item))
+                    else:
+                        _collect_reference_names(item, names)
+                continue
+            if key == "speaker" and isinstance(value, str):
+                names.add(asset_name_comparison_key(value))
+                continue
+            if key == "image_prompt":
+                continue
+            if key in _TEXT_ITEM_FIELDS and isinstance(value, list):
+                for item in value:
+                    if isinstance(item, dict):
+                        text = item.get("text")
+                        if isinstance(text, str):
+                            names.update(mention_names(text))
+                    _collect_reference_names(item, names)
+                continue
+            if isinstance(value, (dict, list)):
+                _collect_reference_names(value, names)
+    elif isinstance(payload, list):
+        for item in payload:
+            if isinstance(item, (dict, list)):
+                _collect_reference_names(item, names)
+
+
 def payload_reference_names(payload: object) -> set[str]:
     """载荷里写下的全部引用名，已在比对坐标系中；跨类型合并、不分归属。
 
@@ -89,11 +121,7 @@ def payload_reference_names(payload: object) -> set[str]:
     :class:`lib.references.reference_catalog.ReferenceCatalog` 回答。
     """
     names: set[str] = set()
-    for kind, value, _write in iter_reference_sites(payload, _ALL_REFERENCE_LIST_FIELDS, with_speaker=True):
-        if kind == "text":
-            names.update(mention_names(value))
-        elif kind != "scene":
-            names.add(asset_name_comparison_key(value))
+    _collect_reference_names(payload, names)
     return names
 
 

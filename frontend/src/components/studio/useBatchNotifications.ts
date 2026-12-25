@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import { useTasksStore } from "@/stores/tasks-store";
+import { onTaskSnapshot, useTasksStore } from "@/stores/tasks-store";
 import { isTerminalStatus, type BatchProgress, type FocusTarget, type ProjectChange, type ProjectData } from "@/types";
 import { clientWindowId } from "@/utils/projects/change-source";
 import { buildTaskTarget, episodeNumberFromTaskResource } from "@/utils/tasks/task-target";
@@ -179,7 +179,13 @@ export function useBatchNotifications(
           if (!next.activeTaskIds.has(id) && prev.rowsById.get(id)?.project_name === projectName) recheck(id);
         }
       }
-      const snapshot = next.connected && next.recentTaskIds !== prev.recentTaskIds;
+      const snapshot = next.connected && (
+        next.recentTaskIds !== prev.recentTaskIds ||
+        next.rowsById !== prev.rowsById ||
+        !prev.connected ||
+        retry.size > 0 ||
+        pending.size > 0
+      );
       if (snapshot) {
         retry.forEach(observe);
         // 首次读取只比较已有行；后续最近页还可补上两次轮询间开始并结束的短任务。
@@ -196,6 +202,13 @@ export function useBatchNotifications(
       }
       if (snapshot || pending.size > before) void flush();
     });
+    const unsubSnapshot = onTaskSnapshot(() => {
+      const state = useTasksStore.getState();
+      if (!state.connected || state.refreshScope?.projectName !== projectName) return;
+      if (!retry.size && !pending.size) return;
+      retry.forEach(observe);
+      void flush();
+    });
     const ready = useProjectsStore.subscribe((next, prev) => {
       if (next.currentProjectName === projectName && next.currentProjectData &&
           (prev.currentProjectName !== projectName || !prev.currentProjectData)) void flush();
@@ -206,6 +219,7 @@ export function useBatchNotifications(
       enqueue.current = null;
       controller.abort();
       unsubscribe();
+      unsubSnapshot();
       ready();
       document.removeEventListener("visibilitychange", resume);
     };

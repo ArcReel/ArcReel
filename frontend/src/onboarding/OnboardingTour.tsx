@@ -11,7 +11,10 @@ export function OnboardingTour() {
   const [path] = useLocation();
   const authenticated = useAuthStore((s) => s.isAuthenticated);
   const lobby = authenticated && path === ROUTE_APP_STUDIO;
-  const { seen, active, loadStatus, exit } = useOnboardingStore();
+  const seen = useOnboardingStore((s) => s.seen);
+  const active = useOnboardingStore((s) => s.active);
+  const loadStatus = useOnboardingStore((s) => s.loadStatus);
+  const exit = useOnboardingStore((s) => s.exit);
   useEffect(() => {
     if (!lobby || seen !== null) return;
     const controller = new AbortController();

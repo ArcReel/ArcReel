@@ -1,13 +1,12 @@
 """项目管理路由入口：项目 CRUD、已删除项目与子路由聚合。"""
 
 import asyncio
-import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +38,9 @@ from lib.speech.narration_config import (
 from lib.speech.speech_rate import SPEECH_RATE_FIELD
 from lib.telemetry.client import telemetry
 from server.http.auth import CurrentUser, reject_embedded_agent
+from server.http.conditional_json import json_etag_response
 from server.http.dependencies import ProjectReads, require_project_migration_ok
-from server.http.i18n import Translator
+from server.http.i18n import Translator, get_locale
 from server.routers._validators import validate_backend_value
 from server.routers.projects import (
     archive_routes,
@@ -68,8 +68,7 @@ from server.services.project.narration_settings import (
     NarrationSettingsInput,
     new_project_narration_fields,
 )
-from server.services.project.project_activity import project_last_activity_at
-from server.services.project.project_cover import resolve_project_cover
+from server.services.project.project_list_cache import get_project_list_cache
 from server.services.project.project_retirement import restore_retired_project, retiring_project
 
 router = APIRouter()
@@ -92,64 +91,29 @@ _NO_ACTIVITY = datetime.min.replace(tzinfo=UTC)
 
 
 @router.get("/projects")
-async def list_projects(summaries: ProjectSummaryServiceDep, _t: Translator):
+async def list_projects(
+    request: Request,
+    summaries: ProjectSummaryServiceDep,
+    _t: Translator,
+    coalescer: ProjectReads,
+):
     """列出所有项目，最近有活动的在前。"""
+    manager = get_project_manager()
+    locale = get_locale(request)
 
     def _sync():
-        manager = get_project_manager()
+        cache = get_project_list_cache()
         projects = []
         last_activity: dict[str, datetime] = {}
         for name in manager.list_projects():
             try:
-                try:
-                    project = manager.load_project(name)
-                except FileNotFoundError:
+                resolved = cache.get_project_entry(manager, summaries, name, _t)
+                if resolved is None:
                     continue
-                preloaded_scripts: dict[str, dict] = {}
-                for ep in project.get("episodes") or []:
-                    script_file = ep.get("script_file")
-                    if not script_file:
-                        continue
-                    try:
-                        preloaded_scripts[script_file] = manager.load_script(name, script_file)
-                    except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as load_err:
-                        logger.debug(
-                            "list_projects 预加载剧本失败 project=%s script=%s err=%s",
-                            name,
-                            script_file,
-                            load_err,
-                        )
-
-                thumbnail = resolve_project_cover(manager, name, project, preloaded_scripts=preloaded_scripts)
-
-                summary = summaries.get_project_summary(
-                    name, project=project, preloaded_scripts=preloaded_scripts, currency="registered"
-                )
-                status = project_status_payload(summary, project, _t, pipeline=summaries.lobby_pipeline(name, summary))
-                aspect = project.get("aspect_ratio")
-                if isinstance(aspect, dict):
-                    aspect = aspect.get("video") or aspect.get("storyboard")
-
-                activity = project_last_activity_at(manager.get_project_path(name), project, preloaded_scripts.values())
+                item, activity = resolved
                 if activity is not None:
                     last_activity[name] = activity
-
-                raw_title = project.get("title")
-                projects.append(
-                    {
-                        "name": name,
-                        "title": raw_title if isinstance(raw_title, str) else "",
-                        "style": project.get("style", ""),
-                        "style_template_id": project.get("style_template_id"),
-                        "style_image": project.get("style_image"),
-                        "thumbnail": thumbnail,
-                        "aspect_ratio": aspect,
-                        "content_mode": project.get("content_mode"),
-                        "generation_mode": project.get("generation_mode"),
-                        "status": status,
-                        "last_activity_at": activity.isoformat() if activity is not None else None,
-                    }
-                )
+                projects.append(item)
             except Exception as e:
                 logger.warning("加载项目 '%s' 元数据失败: %s", name, e)
                 projects.append(
@@ -159,7 +123,16 @@ async def list_projects(summaries: ProjectSummaryServiceDep, _t: Translator):
         projects.sort(key=lambda p: last_activity.get(p["name"], _NO_ACTIVITY), reverse=True)
         return {"projects": projects}
 
-    return await run_sync_transaction(_sync)
+    payload = await coalescer.run(
+        (
+            "projects-list",
+            id(manager),
+            locale,
+            id(summaries.pm if type(summaries) is ProjectSummaryService else summaries),
+        ),
+        lambda: run_sync_transaction(_sync),
+    )
+    return json_etag_response(request, payload)
 
 
 @router.post("/projects")

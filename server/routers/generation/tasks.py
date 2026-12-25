@@ -15,6 +15,7 @@ from lib.generation.generation_worker import WorkerStoppingError
 from lib.infra.api_errors import ApiError, BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError
 from lib.project.project_manager import get_project_manager
 from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUser, CurrentUserInfo
+from server.http.conditional_json import json_etag_response
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.services.project.episode_item_refs import with_episode_item_refs
 from server.services.tasks.task_localization import localize_task
@@ -45,18 +46,19 @@ async def _with_resource_refs(tasks: list[dict[str, Any]], translate: Callable[.
 
 
 @router.get("/tasks/stats")
-async def get_task_stats(user: CurrentUser, project_name: str | None = None):
+async def get_task_stats(request: Request, user: CurrentUser, project_name: str | None = None):
     queue = get_generation_queue()
     stats = await queue.get_task_stats(
         project_name=project_name,
         user_id=user.id,
         scope_kind="project" if user.sub == EMBEDDED_AGENT_SUB else None,
     )
-    return {"stats": stats}
+    return json_etag_response(request, {"stats": stats})
 
 
 @router.get("/tasks")
 async def list_tasks(
+    request: Request,
     user: CurrentUser,
     _t: Translator,
     names: DisplayNamesCatalog,
@@ -88,12 +90,13 @@ async def list_tasks(
     result["items"] = await _with_resource_refs(
         [localize_task(task, _t, names) for task in result.get("items", [])], _t
     )
-    return result
+    return json_etag_response(request, result)
 
 
 @router.get("/projects/{project_name}/tasks")
 async def list_project_tasks(
     project_name: str,
+    request: Request,
     _t: Translator,
     names: DisplayNamesCatalog,
     status: str | None = None,
@@ -116,7 +119,7 @@ async def list_project_tasks(
     result["items"] = await _with_resource_refs(
         [localize_task(task, _t, names) for task in result.get("items", [])], _t
     )
-    return result
+    return json_etag_response(request, result)
 
 
 @router.get("/tasks/active")
@@ -128,10 +131,13 @@ async def get_active_tasks(
     items, truncated = await queue.get_active_snapshot(project_name=project_name, user_id=user.id)
     if user.sub == EMBEDDED_AGENT_SUB:
         items = [row for row in items if row.get("scope_kind") != "global"]
-    return {
-        "items": await _with_resource_refs([localize_task(item, _t, names) for item in items], _t),
-        "truncated": truncated,
-    }
+    return json_etag_response(
+        request,
+        {
+            "items": await _with_resource_refs([localize_task(item, _t, names) for item in items], _t),
+            "truncated": truncated,
+        },
+    )
 
 
 @router.get("/projects/{project_name}/tasks/active")

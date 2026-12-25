@@ -11,7 +11,7 @@
 import asyncio
 from typing import Any, Literal, Self
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lib.config.resolver import ConfigResolver
@@ -23,6 +23,8 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_derivatives import split_derivative_artifact_id
 from lib.project.project_manager import get_project_manager
 from server.http.auth import CurrentUser
+from server.http.conditional_json import json_etag_response
+from server.http.dependencies import ProjectReads
 from server.services.admission.asset_sheet_batch import (
     DERIVATIVE_OWNER_SHEET_MISSING,
     DESCRIPTION_REQUIRED_CODES,
@@ -96,11 +98,18 @@ async def _plan(project_name: str, request: AssetSheetBatchRequest, user_id: str
 
 
 @router.get("/projects/{project_name}/asset-sheets/status")
-async def get_asset_sheet_status(project_name: str, include: Literal["appearances"] | None = None):
+async def get_asset_sheet_status(
+    project_name: str,
+    request: Request,
+    coalescer: ProjectReads,
+    include: Literal["appearances"] | None = None,
+):
+    manager = get_project_manager()
+
     def _sync() -> list[dict[str, Any]]:
         try:
             _units, rows = collect_asset_sheet_statuses(
-                get_project_manager(),
+                manager,
                 project_name,
                 include_appearances=include is not None,
             )
@@ -108,7 +117,11 @@ async def get_asset_sheet_status(project_name: str, include: Literal["appearance
             raise NotFoundError("project_not_found", name=project_name) from exc
         return rows
 
-    return {"assets": await asyncio.to_thread(_sync)}
+    rows = await coalescer.run(
+        ("asset-sheets-status", id(manager), project_name, include),
+        lambda: asyncio.to_thread(_sync),
+    )
+    return json_etag_response(request, {"assets": rows})
 
 
 @router.post("/projects/{project_name}/asset-sheets/keep")

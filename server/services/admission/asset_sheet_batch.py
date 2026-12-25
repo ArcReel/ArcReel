@@ -50,7 +50,11 @@ from lib.project.asset_derivatives import (
     split_derivative_artifact_id,
 )
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, normalize_asset_name
-from lib.project.episode_asset_references import episode_asset_shot_ids
+from lib.project.episode_asset_references import (
+    EpisodeAssetReferenceIndex,
+    build_episode_asset_reference_index,
+    episode_asset_shot_ids,
+)
 from lib.project.project_manager import ProjectManager, find_episode
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.prompts.prompt_builders import build_character_derivative_prompt
@@ -209,11 +213,23 @@ def project_asset_sheet_units(project: Mapping[str, Any], asset_type: str | None
     return units
 
 
-def episode_unit_shot_ids(project: Mapping[str, Any], script: Mapping[str, Any] | None) -> dict[str, tuple[str, ...]]:
+def episode_unit_shot_ids(
+    project: Mapping[str, Any],
+    script: Mapping[str, Any] | None,
+    *,
+    reference_index: EpisodeAssetReferenceIndex | None = None,
+    ref_names_out: set[str] | None = None,
+) -> dict[str, tuple[str, ...]]:
     """按单元 ID 给出本集引用镜号，见 :func:`episode_asset_shot_ids`。"""
 
     return {
-        asset_unit_id(item.asset_type, item.name): ids for item, ids in episode_asset_shot_ids(project, script).items()
+        asset_unit_id(item.asset_type, item.name): ids
+        for item, ids in episode_asset_shot_ids(
+            project,
+            script,
+            reference_index=reference_index,
+            ref_names_out=ref_names_out,
+        ).items()
     }
 
 
@@ -598,13 +614,21 @@ def _index_appearances(
     index: dict[str, list[AssetAppearance]],
     items: list[Any],
     id_field: str,
+    *,
+    reference_index: EpisodeAssetReferenceIndex | None = None,
+    ref_names_out: set[str] | None = None,
 ) -> None:
     images = {
         item[id_field]: get_generated_assets(item).get("storyboard_image")
         for item in items
         if isinstance(item, dict) and isinstance(item.get(id_field), str)
     }
-    for unit, ids in episode_unit_shot_ids(project, script).items():
+    for unit, ids in episode_unit_shot_ids(
+        project,
+        script,
+        reference_index=reference_index,
+        ref_names_out=ref_names_out,
+    ).items():
         appearances = index.setdefault(unit, [])
         for shot_id in ids:
             image = images.get(shot_id)
@@ -636,10 +660,13 @@ def collect_asset_sheet_statuses(
     project = projects.load_project(project_name)
     project_dir = projects.get_project_path(project_name)
     units = project_asset_sheet_units(project, asset_type)
+    reference_index = (
+        build_episode_asset_reference_index(project) if (episode_id is not None or include_appearances) else None
+    )
     shots: dict[str, tuple[str, ...]] | None = None
     if episode_id is not None:
         script = load_episode_script(projects, project_name, episode_id)
-        shots = episode_unit_shot_ids(project, script)
+        shots = episode_unit_shot_ids(project, script, reference_index=reference_index)
         units = [unit for unit in units if unit.unit_id in shots]
 
     try:
@@ -660,13 +687,24 @@ def collect_asset_sheet_statuses(
             if filename := entry.get("script_file"):
                 try:
                     payload = projects.load_script_readonly(project_name, filename)
-                    ref_names.update(payload_reference_names(payload))
                     items, id_field, _ = resolve_kind_items(payload)
                     if not isinstance(items, list):
+                        ref_names.update(payload_reference_names(payload))
                         complete = False
                         continue
                     if include_appearances:
-                        _index_appearances(project, payload, entry["episode"], appearances, items, id_field)
+                        _index_appearances(
+                            project,
+                            payload,
+                            entry["episode"],
+                            appearances,
+                            items,
+                            id_field,
+                            reference_index=reference_index,
+                            ref_names_out=ref_names,
+                        )
+                    else:
+                        ref_names.update(payload_reference_names(payload))
                 except OSError, ValueError:
                     complete = False
         for row in rows:

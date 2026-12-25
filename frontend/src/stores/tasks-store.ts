@@ -212,11 +212,117 @@ function reconcile(s: TaskRows, landed: Set<string>, missing = new Set<string>()
   return pruneUnreferencedRows(s);
 }
 
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (!Object.prototype.hasOwnProperty.call(right, key) || !deepEqual(left[key], right[key])) return false;
+  }
+  return true;
+}
+
+function statsEqual(a: TaskStats, b: TaskStats): boolean {
+  return (
+    a === b ||
+    (a.queued === b.queued &&
+      a.running === b.running &&
+      a.succeeded === b.succeeded &&
+      a.failed === b.failed &&
+      a.cancelled === b.cancelled &&
+      a.total === b.total)
+  );
+}
+
+function mapSameRefs<K, V>(a: Map<K, V>, b: Map<K, V>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) {
+    if (!b.has(k) || !Object.is(b.get(k), v)) return false;
+  }
+  return true;
+}
+
+function setSameValues<T>(a: Set<T>, b: Set<T>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const v of a) {
+    if (!b.has(v)) return false;
+  }
+  return true;
+}
+
+function arraySameValues<T>(a: readonly T[], b: readonly T[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!Object.is(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+const snapshotListeners = new Set<() => void>();
+
+/** 订阅轮询快照到达事件（不经 React 状态，供零重渲染的后台协调器在相同快照下继续重试）。 */
+export function onTaskSnapshot(listener: () => void): () => void {
+  snapshotListeners.add(listener);
+  return () => {
+    snapshotListeners.delete(listener);
+  };
+}
+
+function emitTaskSnapshot() {
+  for (const listener of snapshotListeners) listener();
+}
+
 function copyRows(s: TaskRows): TaskRows {
   return {
     rowsById: new Map(s.rowsById), activeTaskIds: new Set(s.activeTaskIds),
     recentTaskIds: s.recentTaskIds, activeTruncated: s.activeTruncated,
     optimisticMarks: new Map(s.optimisticMarks), terminalSubmissions: [], tracked: new Map(s.tracked),
+  };
+}
+
+function stabilizeRows(prev: TaskRows, next: TaskRows): TaskRows {
+  const rowsById = mapSameRefs(prev.rowsById, next.rowsById) ? prev.rowsById : next.rowsById;
+  const activeTaskIds = setSameValues(prev.activeTaskIds, next.activeTaskIds) ? prev.activeTaskIds : next.activeTaskIds;
+  const recentTaskIds = arraySameValues(prev.recentTaskIds, next.recentTaskIds) ? prev.recentTaskIds : next.recentTaskIds;
+  const optimisticMarks = mapSameRefs(prev.optimisticMarks, next.optimisticMarks) ? prev.optimisticMarks : next.optimisticMarks;
+  const tracked = mapSameRefs(prev.tracked, next.tracked) ? prev.tracked : next.tracked;
+  const terminalSubmissions =
+    next.terminalSubmissions.length === 0 && prev.terminalSubmissions.length === 0
+      ? prev.terminalSubmissions
+      : next.terminalSubmissions;
+  if (
+    rowsById === prev.rowsById &&
+    activeTaskIds === prev.activeTaskIds &&
+    recentTaskIds === prev.recentTaskIds &&
+    next.activeTruncated === prev.activeTruncated &&
+    optimisticMarks === prev.optimisticMarks &&
+    tracked === prev.tracked &&
+    terminalSubmissions === prev.terminalSubmissions
+  ) {
+    return prev;
+  }
+  return {
+    rowsById,
+    activeTaskIds,
+    recentTaskIds,
+    activeTruncated: next.activeTruncated,
+    optimisticMarks,
+    terminalSubmissions,
+    tracked,
   };
 }
 
@@ -226,6 +332,10 @@ function mergeRow(s: TaskRows, row: TaskItem) {
     const order = versionOrder(row, prev);
     if (order < 0 || (order === 0 && prev.status !== row.status)) return false;
     if (order === 0 && prev.model && !row.model) row = { ...row, model: prev.model };
+    if (deepEqual(prev, row)) {
+      if (isTerminalStatus(prev.status)) s.activeTaskIds.delete(prev.task_id);
+      return true;
+    }
   }
   s.rowsById.set(row.task_id, row);
   if (isTerminalStatus(row.status)) s.activeTaskIds.delete(row.task_id);
@@ -251,7 +361,7 @@ export function mergeTaskSnapshot(
   }
   next.recentTaskIds = recent.map((row) => row.task_id);
   for (const row of recent) mergeRow(next, row);
-  return reconcile(next, landed);
+  return stabilizeRows(prev, reconcile(next, landed));
 }
 
 export const useTasksStore = create<TasksState>((set, get) => {
@@ -354,7 +464,21 @@ export const useTasksStore = create<TasksState>((set, get) => {
         mergedRecent,
         protectedIds,
       );
-      set({ ...next, stats: stats.stats, connected: true });
+      const nextStats = statsEqual(prev.stats, stats.stats) ? prev.stats : stats.stats;
+      if (next !== prev || nextStats !== prev.stats || !prev.connected) {
+        set({
+          rowsById: next.rowsById,
+          recentTaskIds: next.recentTaskIds,
+          activeTaskIds: next.activeTaskIds,
+          activeTruncated: next.activeTruncated,
+          optimisticMarks: next.optimisticMarks,
+          terminalSubmissions: next.terminalSubmissions,
+          tracked: next.tracked,
+          stats: nextStats,
+          connected: true,
+        });
+      }
+      emitTaskSnapshot();
       observedActive = active.items;
     } catch {
       controller.abort();

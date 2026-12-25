@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { FocusTarget, ProjectChange } from "@/types";
 import type { StudioLocation } from "./studio-location";
@@ -75,10 +75,6 @@ export function useStudioChanges(location: StudioLocation) {
   const observer = useRef<IntersectionObserver | null>(null);
   const frame = useRef(0);
   const current = useRef(location);
-  const scripts = useProjectsStore((s) => s.currentScripts);
-  const project = useProjectsStore((s) => s.currentProjectData);
-  const view = useStudioStore((s) => s.viewState);
-  const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
 
   const paint = useCallback(() => {
     observer.current?.disconnect();
@@ -141,7 +137,29 @@ export function useStudioChanges(location: StudioLocation) {
     if (current.current !== location) clearPulses(pulses.current);
     current.current = location;
     if (pending.current.size) paint();
-  }, [location, scripts, project, view, drawerOpen, paint]);
+  }, [location, paint]);
+  useEffect(() => {
+    const unsubProjects = useProjectsStore.subscribe((state, prev) => {
+      if (
+        pending.current.size &&
+        (state.currentScripts !== prev.currentScripts || state.currentProjectData !== prev.currentProjectData)
+      ) {
+        paint();
+      }
+    });
+    const unsubStudio = useStudioStore.subscribe((state, prev) => {
+      if (
+        pending.current.size &&
+        (state.viewState !== prev.viewState || state.inspectorDrawerOpen !== prev.inspectorDrawerOpen)
+      ) {
+        paint();
+      }
+    });
+    return () => {
+      unsubProjects();
+      unsubStudio();
+    };
+  }, [paint]);
   useLayoutEffect(() => {
     const timers = pulses.current;
     const changes = pending.current;

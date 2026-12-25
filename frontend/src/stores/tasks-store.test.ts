@@ -468,4 +468,68 @@ describe("useTaskRowsByIds", () => {
     });
     expect(result.current).toBe(first);
   });
+
+  it("相同轮询快照保留全部任务对象与集合引用，不触发任何订阅通知", async () => {
+    const t1 = task({
+      task_id: "t-1",
+      status: "running",
+      resource_ref: { episode_title: "E1", episode_position: 1, item_id: "S01", item_position: 1, item_excerpt: "a", item_thumbnail: null },
+    });
+    const t2 = task({ task_id: "t-2", status: "succeeded", result: { output: "x.png" } });
+    const stats = { ...defaultTaskStats, running: 1, succeeded: 1, total: 2 };
+    vi.spyOn(API, "getActiveTasks").mockImplementation(async () => ({ items: [{ ...t1, resource_ref: { ...t1.resource_ref! } }], truncated: false }));
+    vi.spyOn(API, "listTasks").mockImplementation(async () => ({
+      items: [{ ...t1, resource_ref: { ...t1.resource_ref! } }, { ...t2, result: { ...t2.result! } }],
+      total: 2,
+      page: 1,
+      page_size: 200,
+    }));
+    vi.spyOn(API, "getTaskStats").mockImplementation(async () => ({ stats: { ...stats } }));
+
+    useTasksStore.getState().setRefreshScope({ projectName: "proj" });
+    await useTasksStore.getState().refreshTasks();
+
+    const before = useTasksStore.getState();
+    const firstT1 = before.rowsById.get("t-1");
+    const firstT2 = before.rowsById.get("t-2");
+    const listener = vi.fn();
+    const unsub = useTasksStore.subscribe(listener);
+
+    try {
+      await useTasksStore.getState().refreshTasks();
+      await useTasksStore.getState().refreshTasks();
+      expect(listener).not.toHaveBeenCalled();
+
+      const after = useTasksStore.getState();
+      expect(after.rowsById).toBe(before.rowsById);
+      expect(after.recentTaskIds).toBe(before.recentTaskIds);
+      expect(after.activeTaskIds).toBe(before.activeTaskIds);
+      expect(after.stats).toBe(before.stats);
+      expect(after.rowsById.get("t-1")).toBe(firstT1);
+      expect(after.rowsById.get("t-2")).toBe(firstT2);
+
+      // Mutate a nested field on t-1 -> notifies once, updates t-1 ref, keeps t-2 ref stable
+      vi.mocked(API.getActiveTasks).mockResolvedValueOnce({ items: [], truncated: false });
+      vi.mocked(API.listTasks).mockResolvedValueOnce({
+        items: [
+          { ...t1, status: "succeeded", updated_at: "2026-07-16T00:05:00Z", resource_ref: { ...t1.resource_ref!, item_position: 3 } },
+          { ...t2, result: { ...t2.result! } },
+        ],
+        total: 2,
+        page: 1,
+        page_size: 200,
+      });
+      vi.mocked(API.getTaskStats).mockResolvedValueOnce({ stats: { ...defaultTaskStats, succeeded: 2, total: 2 } });
+
+      await useTasksStore.getState().refreshTasks();
+      expect(listener).toHaveBeenCalledTimes(1);
+      const updated = useTasksStore.getState();
+      expect(updated.rowsById.get("t-1")).not.toBe(firstT1);
+      expect(updated.rowsById.get("t-1")?.status).toBe("succeeded");
+      expect(updated.rowsById.get("t-1")?.resource_ref?.item_position).toBe(3);
+      expect(updated.rowsById.get("t-2")).toBe(firstT2);
+    } finally {
+      unsub();
+    }
+  });
 });
