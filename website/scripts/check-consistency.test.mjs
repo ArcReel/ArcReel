@@ -32,7 +32,11 @@ test("--docs-only checks translations, anchors and UI messages without generatin
   const dirty = spawnSync(process.execPath, args, { encoding: "utf8" });
   assert.equal(dirty.status, 1);
   assert.match(dirty.stderr, /缺少译文：website\/docs\/guide.md/);
-  assert.match(dirty.stderr, /源文变更后尚未确认译文：website\/docs\/index.mdx/);
+  assert.match(
+    dirty.stderr,
+    /源文变更后尚未确认译文：website\/docs\/index\.mdx.*（核对译文后执行：node website\/scripts\/translation-lock\.mjs record website\/docs\/index\.mdx）/,
+  );
+  assert.doesNotMatch(dirty.stderr, /缺少译文：.*translation-lock/);
   assert.match(dirty.stderr, /guide.md:1 标题缺少显式锚点/);
   assert.match(dirty.stderr, /guide.md 锚点 id「same」在同页内重复/);
   assert.match(dirty.stderr, /英文站点界面消息含中文：.*code.json/);

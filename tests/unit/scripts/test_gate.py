@@ -8,6 +8,7 @@ from fnmatch import fnmatchcase
 from functools import partial
 from pathlib import Path
 
+import portalocker
 import pytest
 import yaml
 from testmon.db import DATA_VERSION, DEPS_ARRAY_TYPE, SCHEMA  # deptry: ignore[DEP004]
@@ -110,20 +111,66 @@ def test_every_ci_trigger_path_selects_the_matching_gate_domain(ci_domain: str, 
 def commands(tmp_path, monkeypatch):
     calls = []
 
-    def run(argv, **kwargs):
-        if argv[0] == "git":
-            return subprocess.CompletedProcess(argv, 0)
-        calls.append(argv)
-        for arg in argv:
+    def run(step, root):
+        calls.append(step.argv)
+        for arg in step.argv:
             if arg.startswith(("--junitxml=", "--outputFile.junit=")):
                 Path(arg.split("=", 1)[1]).write_text(
                     '<testsuite><testcase name="selected"/></testsuite>', encoding="utf-8"
                 )
+        return 0
+
+    monkeypatch.setattr(gate, "_run", run)
+    monkeypatch.setattr(gate, "_vcs", lambda *args: "")
+    monkeypatch.setattr(gate, "LOCK_PATH", tmp_path / "machine.lock")
+    return calls
+
+
+@pytest.mark.parametrize("args", [["--changed", "HEAD~1"], ["--changed", "--base", "HEAD~1"], ["--base", "HEAD~1"]])
+def test_cli_base_selects_changes(args, monkeypatch, commands):
+    monkeypatch.setattr(gate, "changed_paths", lambda base: ["website/docs/index.mdx"] if base == "HEAD~1" else [])
+    assert gate.main(args) == 0
+    assert commands == [("pnpm", "check:docs")]
+
+
+@pytest.mark.parametrize(
+    "args", [["--changed", "--no-wait"], ["backend", "--lock-timeout", "0"], ["backend", "--lock-timeout", "0.01"]]
+)
+def test_cli_lock_timeout_reports_holder(args, commands, capsys, monkeypatch):
+    monkeypatch.setattr(gate, "changed_paths", lambda base: ["pyproject.toml"])
+    with portalocker.Lock(gate.LOCK_PATH, mode="a", encoding="utf-8") as holder:
+        holder.write("other-worktree")
+        holder.flush()
+        assert gate.main(args) == 75
+    error = capsys.readouterr().err
+    assert "锁已被占用" in error
+    assert "other-worktree" in error
+    assert gate.BACKEND_SUITE.argv not in commands
+    assert gate.main(args) == 0
+    assert gate.BACKEND_SUITE.argv in commands
+
+
+@pytest.mark.parametrize("domain", ["frontend", "desktop", "website"])
+def test_missing_node_modules_reports_install_command(domain, tmp_path, capsys, monkeypatch):
+    cwd = tmp_path / domain
+    cwd.mkdir()
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
         return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(gate, "LOCK_PATH", tmp_path / "machine.lock")
-    return calls
+    step = DOMAINS[domain][0]
+    assert gate._run(step, tmp_path) == 1
+    assert (
+        f"缺少 {domain}/node_modules，请先运行：pnpm --dir {domain} install --frozen-lockfile"
+        in capsys.readouterr().err
+    )
+    assert not calls
+    (cwd / "node_modules").mkdir()
+    assert gate._run(step, tmp_path) == 0
+    assert calls == [step.argv]
 
 
 @pytest.mark.parametrize(
@@ -478,14 +525,14 @@ def test_frontend_static_checks_finish_before_backend_lock(tmp_path, monkeypatch
     last_check = ("pnpm", "check:static" if full else "lint:deps")
     calls = []
 
-    def run(argv, **kwargs):
-        if argv == last_check:
+    def run(step, root):
+        if step.argv == last_check:
             assert not lock.exists()
-        calls.append(argv)
-        return subprocess.CompletedProcess(argv, exit_code if argv == last_check else 0)
+        calls.append(step.argv)
+        return exit_code if step.argv == last_check else 0
 
-    monkeypatch.setattr(subprocess, "run", run)
-    assert gate.run_domains(domains, paths, set(domains) if full else set(), lock_path=lock) == exit_code
+    monkeypatch.setattr(gate, "_run", run)
+    assert gate.run_domains(domains, paths, set(domains) if full else set(), lock_path=lock, cache=False) == exit_code
     assert last_check in calls
     if exit_code:
         assert not lock.exists()
