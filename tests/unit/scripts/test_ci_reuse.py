@@ -26,6 +26,10 @@ def test_workflow_contract(jobs: dict[str, Any]) -> None:
     assert set(action["outputs"]) == ci_reuse.DOMAINS
     matrix = jobs["backend-tests"]["strategy"]["matrix"]
     assert tuple(row["suite"] for row in matrix["include"]) == ci_reuse.SUITES
+    assert {row["suite"]: row["shard"] for row in matrix["include"] if row["path"] == "tests/integration"} == {
+        "integration-1": "1/2",
+        "integration-2": "2/2",
+    }
     assert set(jobs["ci-required"]["needs"]) == ci_reuse.required_job_ids(_domains(*ci_reuse.DOMAINS), full=True)
     assert "PR checkout ${{ github.event.number }} ${{ github.sha }}" in {
         step.get("name") for step in jobs["changes"]["steps"]
@@ -48,7 +52,7 @@ def test_optional_steps_match_successful_pr(jobs: dict[str, Any]) -> None:
                         "github.event_name == 'pull_request'": False,
                         "failure()": True,
                         "failure() || cancelled()": True,
-                        "matrix.suite == 'integration'": suite != "integration",
+                        "startsWith(matrix.suite, 'integration')": not suite.startswith("integration"),
                     }[condition]
                 assert (step.get("name") in optional) == skipped, (name, step)
 

@@ -150,8 +150,12 @@ jobs:
           - suite: unit
             path: tests/unit
             extra_args: --blocking-guard-expect-all-exemptions
-          - suite: integration
+          - suite: integration-1
             path: tests/integration
+            shard: "1/2"
+          - suite: integration-2
+            path: tests/integration
+            shard: "2/2"
           - suite: market-core
             path: packages/arcreel-market-core/tests
           - suite: catalog-core
@@ -168,7 +172,7 @@ jobs:
           enable-cache: true
 
       - name: Install system dependencies
-        if: matrix.suite == 'integration'
+        if: startsWith(matrix.suite, 'integration')
         run: sudo apt-get update && sudo apt-get install -y mediainfo
 
       - name: Install dependencies
@@ -186,9 +190,17 @@ jobs:
         timeout-minutes: 20
         env:
           ARCREEL_TEST_HANG_DUMP_DIR: ${{ runner.temp }}/pytest-hang
+          TEST_PATH: ${{ matrix.path }}
+          SHARD: ${{ matrix.shard }}
+          EXTRA_ARGS: ${{ matrix.extra_args }}
         run: |
-          uv run python -m pytest ${{ matrix.path }} ${{ matrix.extra_args }} \
-            -n 4 --dist loadfile --max-worker-restart=0
+          read -r -a args <<< "$EXTRA_ARGS"
+          args+=(-n 4 --dist loadfile --max-worker-restart=0)
+          if [[ -n "$SHARD" ]]; then
+            uv run python scripts/pytest_shard.py "$TEST_PATH" "$SHARD" -- "${args[@]}"
+          else
+            uv run python -m pytest "$TEST_PATH" "${args[@]}"
+          fi
 
       - name: Hang and crash diagnostics
         if: failure() || cancelled()
