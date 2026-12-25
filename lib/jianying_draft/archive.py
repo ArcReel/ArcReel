@@ -61,7 +61,26 @@ AUDIO_TRACK_NAMES = {"music": "BGM", "sfx": "音效", "ambience": "环境音", "
 SUBTITLE_FONT = FontType.SourceHanSansCN_Bold
 
 _MAX_SUBTITLE_TRACK_Y = 0.85
-_STORED_SUFFIXES = frozenset({".mp4", ".webm", ".mov", ".avi", ".mkv", ".png", ".jpg", ".jpeg"})
+_STREAM_CHUNK_BYTES = 1024 * 1024
+_STORED_SUFFIXES = frozenset(
+    {
+        ".mp4",
+        ".webm",
+        ".mov",
+        ".avi",
+        ".mkv",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".mp3",
+        ".m4a",
+        ".aac",
+        ".ogg",
+        ".opus",
+        ".flac",
+    }
+)
 
 
 class JianyingDraftArchiveError(ValueError):
@@ -409,7 +428,15 @@ def package_jianying_draft(
             target = f"{draft_name}/{ASSETS_DIR}/{name}"
             compression = zipfile.ZIP_STORED if Path(name).suffix.lower() in _STORED_SUFFIXES else zipfile.ZIP_DEFLATED
             if source.get("bundled") is True:
-                packed.writestr(target, archive.read(f"{ASSETS_DIR}/{name}"), compress_type=compression)
+                src_info = archive.getinfo(f"{ASSETS_DIR}/{name}")
+                dst_info = zipfile.ZipInfo(target, date_time=src_info.date_time)
+                dst_info.compress_type = compression
+                dst_info.external_attr = src_info.external_attr
+                with (
+                    archive.open(src_info, "r") as src_stream,
+                    packed.open(dst_info, "w", force_zip64=src_info.file_size >= zipfile.ZIP64_LIMIT) as dst_stream,
+                ):
+                    shutil.copyfileobj(src_stream, dst_stream, length=_STREAM_CHUNK_BYTES)
             else:
                 packed.write(_resolve_project_asset(project_dir, source), target, compress_type=compression)
 

@@ -35,7 +35,7 @@ from lib.asset_library.links import (
     ArchivedLink,
     LinkHolder,
 )
-from lib.infra.content_digest import digest_stream, sha256_file
+from lib.infra.content_digest import digest_stream, remember_file_digest, sha256_file
 from lib.infra.path_safety import try_safe_join
 from lib.infra.project_write_journal import is_history_database_name
 from lib.material.formal_objects import (
@@ -72,6 +72,54 @@ from server.services.project.archive.models import (
 )
 
 logger = logging.getLogger("server.services.project.project_archive")
+
+_STORED_MEDIA_SUFFIXES = frozenset(
+    {
+        # Video
+        ".mp4",
+        ".webm",
+        ".mov",
+        ".mkv",
+        ".avi",
+        ".m4v",
+        ".flv",
+        ".ts",
+        # Image
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+        ".avif",
+        ".heic",
+        ".heif",
+        # Compressed audio
+        ".mp3",
+        ".m4a",
+        ".aac",
+        ".ogg",
+        ".opus",
+        ".flac",
+        # Already compressed archives
+        ".zip",
+        ".gz",
+        ".bz2",
+        ".xz",
+        ".zst",
+    }
+)
+
+_StatSignature = tuple[int, int, int, int, int]
+
+
+def _stat_signature(file_stat: os.stat_result) -> _StatSignature:
+    return (
+        file_stat.st_dev,
+        file_stat.st_ino,
+        file_stat.st_size,
+        file_stat.st_mtime_ns,
+        file_stat.st_ctime_ns,
+    )
 
 
 class ProjectArchiveExporter(ProjectArchiveImportRepairer):
@@ -306,7 +354,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
         temp_dir = tempfile.TemporaryDirectory(prefix="arcreel-export-")
         try:
             snapshot_dir = Path(temp_dir.name) / project_name
-            source_manifest_entries = self._capture_stable_visible_tree(source_dir, snapshot_dir)
+            source_manifest_entries = self._capture_stable_visible_tree(source_dir, snapshot_dir, scope=scope)
             from lib.edit_timeline.model import is_timeline_id
             from lib.project.revision_store import RevisionStore
 
@@ -486,8 +534,10 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
             for filename in visible_files:
                 source_path = current_path / filename
                 archive_name = Path(project_name, relative_dir, filename).as_posix()
-
-                archive.write(source_path, arcname=archive_name)
+                compress_type = (
+                    zipfile.ZIP_STORED if source_path.suffix.lower() in _STORED_MEDIA_SUFFIXES else zipfile.ZIP_DEFLATED
+                )
+                archive.write(source_path, arcname=archive_name, compress_type=compress_type)
 
     @staticmethod
     def _current_export_versions(payload: dict[str, Any]) -> tuple[dict[str, Any], frozenset[str]]:
@@ -546,10 +596,68 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                         snapshots.add(records[0]["file"])
         return trimmed, frozenset(snapshots)
 
+    def _unneeded_current_version_files(self, source_dir: Path, history: SQLiteHistory) -> frozenset[str]:
+        """Tracked historical version snapshots that a ``current`` export never ships or repairs from.
+
+        Untracked files under ``versions/`` are never skipped so integrity checks still see them;
+        selected/retained snapshots, each resource's ``current_version`` snapshot (for missing-formal
+        repair), and any historical snapshot referenced by persisted presentations (for unselected
+        media claim proof) are also kept.
+        """
+        batches = history.iter_resources() if history.is_enabled() else iter([self._load_versions_payload(source_dir)])
+        all_tracked: set[str] = set()
+        keep: set[str] = set()
+        for versions in batches:
+            _, retained = self._current_export_versions(versions)
+            keep.update(retained)
+            for bucket in versions.values():
+                if not isinstance(bucket, dict):
+                    continue
+                for info in bucket.values():
+                    if not isinstance(info, dict):
+                        continue
+                    current_ver = info.get("current_version")
+                    records = info.get("versions")
+                    if not isinstance(records, list):
+                        continue
+                    for record in records:
+                        if not isinstance(record, dict):
+                            continue
+                        file_rel = record.get("file")
+                        if not isinstance(file_rel, str):
+                            continue
+                        normalized = file_rel.replace("\\", "/")
+                        all_tracked.add(normalized)
+                        if current_ver is not None and record.get("version") == current_ver:
+                            keep.add(normalized)
+        skippable = all_tracked - keep
+        if not skippable:
+            return frozenset()
+        presentations_dir = source_dir / "presentations"
+        if presentations_dir.is_dir():
+            for pres_file in presentations_dir.rglob("*.json"):
+                if not pres_file.is_file() or pres_file.is_symlink():
+                    continue
+                payload = self._load_json_file(pres_file)
+                if not isinstance(payload, dict):
+                    continue
+                for media_key in ("video", "narration_audio"):
+                    media_obj = payload.get(media_key)
+                    if not isinstance(media_obj, dict):
+                        continue
+                    for path_holder in (media_obj, media_obj.get("media")):
+                        if isinstance(path_holder, dict):
+                            art_path = path_holder.get("artifact_path")
+                            if isinstance(art_path, str):
+                                keep.add(art_path.replace("\\", "/"))
+        return frozenset(all_tracked - keep)
+
     def _capture_stable_visible_tree(
         self,
         source_dir: Path,
         target_dir: Path,
+        *,
+        scope: str = "full",
     ) -> dict[ArtifactKey, ArtifactManifestEntry] | None:
         """Copy one visible tree whose bytes and Manifest stayed unchanged.
 
@@ -560,6 +668,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
         that do not participate in the formal-write lock.
         """
 
+        is_current = scope in {"current", "current_only"}
         last_missing: FileNotFoundError | None = None
         for _attempt in range(EXPORT_SNAPSHOT_ATTEMPTS):
             with project_metadata_lock(source_dir):
@@ -569,13 +678,25 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                     history = SQLiteHistory(source_dir)
                     history_before = history.revision() if history.is_enabled() else None
                     manifest_before = self._source_manifest_entries(source_dir)
-                    copied = self._copy_visible_tree(source_dir, target_dir)
+                    skip_relative_paths = (
+                        self._unneeded_current_version_files(source_dir, history) if is_current else None
+                    )
+                    copied, copied_stats, copied_digests = self._copy_visible_tree_with_stats(
+                        source_dir,
+                        target_dir,
+                        skip_relative_paths=skip_relative_paths,
+                    )
                     copied_history: bytes | None = None
                     if history.is_enabled():
                         target_history = SQLiteHistory(target_dir)
                         history.backup_to(target_history)
                         copied_history = target_history.revision()
-                    source_after = self._visible_tree_signature(source_dir)
+                    source_after = self._visible_tree_signature(
+                        source_dir,
+                        skip_relative_paths=skip_relative_paths,
+                        expected_stats=copied_stats,
+                        expected_digests=copied_digests,
+                    )
                     manifest_after = self._source_manifest_entries(source_dir)
                     history_after = history.revision() if history.is_enabled() else None
                 except FileNotFoundError as exc:
@@ -617,17 +738,37 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
             if entry.artifact_path.split("/", 1)[0] not in self._ARCHIVE_EXCLUDED_ROOTS
         }
 
-    def _visible_tree_signature(self, root: Path) -> tuple[tuple[str, str], ...]:
+    def _visible_tree_signature(
+        self,
+        root: Path,
+        *,
+        skip_relative_paths: frozenset[str] | None = None,
+        expected_stats: dict[str, _StatSignature] | None = None,
+        expected_digests: dict[str, str] | None = None,
+    ) -> tuple[tuple[str, str], ...]:
         signature: list[tuple[str, str]] = []
-        for current_path, relative_dir, filenames in self._iter_visible_tree(root):
+        for current_path, relative_dir, filenames in self._iter_visible_tree(
+            root, skip_relative_paths=skip_relative_paths
+        ):
             if relative_dir != Path("."):
                 signature.append((f"{relative_dir.as_posix()}/", "directory"))
             for filename in filenames:
                 path = current_path / filename
-                signature.append(((relative_dir / filename).as_posix(), sha256_file(path)))
+                rel_posix = (relative_dir / filename).as_posix()
+                if expected_stats is not None and expected_digests is not None:
+                    expected_sig = expected_stats.get(rel_posix)
+                    if expected_sig is not None and _stat_signature(path.stat()) == expected_sig:
+                        signature.append((rel_posix, expected_digests[rel_posix]))
+                        continue
+                signature.append((rel_posix, sha256_file(path)))
         return tuple(signature)
 
-    def _iter_visible_tree(self, root: Path) -> Iterator[tuple[Path, Path, tuple[str, ...]]]:
+    def _iter_visible_tree(
+        self,
+        root: Path,
+        *,
+        skip_relative_paths: frozenset[str] | None = None,
+    ) -> Iterator[tuple[Path, Path, tuple[str, ...]]]:
         history = SQLiteHistory(root)
         retired_exchange = history.path.with_name("versions.json") if history.is_enabled() else None
         for current_dir, dirnames, filenames in os.walk(root):
@@ -654,15 +795,34 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                 )
 
             dirnames[:] = [name for name in sorted(dirnames) if _visible_entry(name)]
+            relative_dir = current_path.relative_to(root)
             visible_files = tuple(
-                name for name in sorted(filenames) if _visible_entry(name) and current_path / name != retired_exchange
+                name
+                for name in sorted(filenames)
+                if _visible_entry(name)
+                and current_path / name != retired_exchange
+                and (not skip_relative_paths or (relative_dir / name).as_posix() not in skip_relative_paths)
             )
-            yield current_path, current_path.relative_to(root), visible_files
+            yield current_path, relative_dir, visible_files
 
     def _copy_visible_tree(self, source_dir: Path, target_dir: Path) -> tuple[tuple[str, str], ...]:
+        copied, _, _ = self._copy_visible_tree_with_stats(source_dir, target_dir)
+        return copied
+
+    def _copy_visible_tree_with_stats(
+        self,
+        source_dir: Path,
+        target_dir: Path,
+        *,
+        skip_relative_paths: frozenset[str] | None = None,
+    ) -> tuple[tuple[tuple[str, str], ...], dict[str, _StatSignature], dict[str, str]]:
         target_dir.mkdir(parents=True, exist_ok=True)
         copied: list[tuple[str, str]] = []
-        for current_path, relative_dir, filenames in self._iter_visible_tree(source_dir):
+        copied_stats: dict[str, _StatSignature] = {}
+        copied_digests: dict[str, str] = {}
+        for current_path, relative_dir, filenames in self._iter_visible_tree(
+            source_dir, skip_relative_paths=skip_relative_paths
+        ):
             destination_dir = target_dir / relative_dir
             destination_dir.mkdir(parents=True, exist_ok=True)
             if relative_dir != Path("."):
@@ -673,6 +833,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                 destination_path = destination_dir / filename
                 destination_path.parent.mkdir(parents=True, exist_ok=True)
                 with source_path.open("rb") as source, destination_path.open("wb") as destination:
+                    opened_stat = os.fstat(source.fileno())
 
                     def _copy_chunk(size: int, source=source, destination=destination) -> bytes:
                         chunk = source.read(size)
@@ -680,9 +841,19 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                         return chunk
 
                     hexdigest, _size, _content = digest_stream(_copy_chunk)
+                    completed_stat = os.fstat(source.fileno())
                 shutil.copystat(source_path, destination_path, follow_symlinks=False)
-                copied.append(((relative_dir / filename).as_posix(), hexdigest))
-        return tuple(copied)
+                rel_posix = (relative_dir / filename).as_posix()
+                opened_sig = _stat_signature(opened_stat)
+                if opened_sig == _stat_signature(completed_stat):
+                    remember_file_digest(opened_stat, hexdigest)
+                    copied_stats[rel_posix] = opened_sig
+                    copied_digests[rel_posix] = hexdigest
+                    dest_stat = destination_path.stat()
+                    if dest_stat.st_size == completed_stat.st_size:
+                        remember_file_digest(dest_stat, hexdigest)
+                copied.append((rel_posix, hexdigest))
+        return tuple(copied), copied_stats, copied_digests
 
     def _collect_pass_through_entries(self, project_dir: Path) -> list[str]:
         entries: list[str] = []
