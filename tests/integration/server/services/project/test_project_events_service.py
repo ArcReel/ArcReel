@@ -1081,6 +1081,63 @@ async def test_unthrottled_burst_coalesces_without_dropping_subscriber(tmp_path)
 
             assert len(received_ids) == 150
             assert broadcast_frames < 10
+
+            # Also verify a paced burst (100 tasks + 50 script writes spaced 1ms apart) coalesces with 0 drops!
+            ep1_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
+            ep1_path.parent.mkdir(exist_ok=True)
+            ep1_data = {
+                "episode": 1,
+                "title": "Ep1",
+                "content_mode": "narration",
+                "segments": [
+                    {
+                        "segment_id": f"E1S{s:02d}",
+                        "narration_text": f"line {s}",
+                        "image_prompt": "p",
+                        "video_prompt": "v",
+                        "characters_in_scene": [],
+                        "scenes": [],
+                        "props": [],
+                        "generated_assets": _pending_assets(),
+                    }
+                    for s in range(1, 51)
+                ],
+            }
+            ep1_path.write_text(json.dumps(ep1_data, ensure_ascii=False), encoding="utf-8")
+            paced_ids: set[str] = set()
+            for i in range(100):
+                if i % 2 == 0:
+                    ep1_data["segments"][i % 50]["generated_assets"]["storyboard_image"] = (
+                        f"storyboards/E1S{(i % 50) + 1:02d}.png"
+                    )
+                    ep1_path.write_text(json.dumps(ep1_data, ensure_ascii=False), encoding="utf-8")
+                emit_task_terminal_events(
+                    [
+                        {
+                            "project_name": "demo",
+                            "task_id": f"paced-{i}",
+                            "task_type": "storyboard",
+                            "status": "succeeded",
+                        }
+                    ]
+                )
+                await asyncio.sleep(0.001)
+            async with asyncio.timeout(5.0):
+                async for item in stream:
+                    if isinstance(item, dict):
+                        if len(paced_ids) >= 100:
+                            break
+                        continue
+                    ename, payload = item
+                    if ename == "changes":
+                        for ch in payload["changes"]:
+                            if ch.get("entity_type") == "task" and ch["entity_id"].startswith("paced-"):
+                                paced_ids.add(ch["entity_id"])
+                        if len(paced_ids) >= 100:
+                            break
+                else:
+                    raise AssertionError("subscriber was unexpectedly dropped during paced 100-task + script burst")
+            assert len(paced_ids) == 100
     finally:
         await service.shutdown()
 
@@ -1220,5 +1277,134 @@ async def test_idle_channel_ttl_reuses_snapshot_on_reconnect_and_evicts_after_ex
             _, fourth_snap = await anext(stream)
             assert fourth_snap["fingerprint"] == third_snap["fingerprint"]
             assert len(read_files) == 5
+    finally:
+        await service.shutdown()
+
+
+async def test_idle_channel_ttl_invalidates_cache_on_delete_and_recreate_same_name(tmp_path):
+    """空闲 TTL 内删除并重建同名项目时，按目录 (st_dev, st_ino) 立即失效缓存，绝不返回旧快照。"""
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo Old", "Anime", "narration")
+    old_script = {
+        "episode": 1,
+        "title": "旧第一集",
+        "content_mode": "narration",
+        "segments": [
+            {
+                "segment_id": "E1S01",
+                "narration_text": "旧台词",
+                "image_prompt": "p",
+                "video_prompt": "v",
+                "characters_in_scene": [],
+                "scenes": [],
+                "props": [],
+                "generated_assets": _pending_assets(),
+            }
+        ],
+    }
+    with project_change_source("filesystem"):
+        pm.save_script("demo", old_script, "episode_1.json", validate=False)
+
+    service = ProjectEventService(tmp_path, poll_interval=30.0, channel_idle_ttl=30.0)
+    read_files: list[str] = []
+    orig_readonly = service.pm.load_script_readonly
+
+    def tracked_readonly(project_name: str, filename: str):
+        read_files.append(filename)
+        return orig_readonly(project_name, filename)
+
+    service.pm.load_script_readonly = tracked_readonly
+    await service.start()
+    try:
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            _, old_snap = await anext(stream)
+            assert read_files == ["episode_1.json"]
+        assert "demo" in service._idle_snapshots
+
+        # 1. Delete project while idle: stream_events raises FileNotFoundError and evicts idle snapshot
+        pm.delete_project_directory("demo")
+        with pytest.raises(FileNotFoundError):
+            async with service.stream_events("demo", idle_timeout=0.05):
+                pass
+        assert "demo" not in service._idle_snapshots
+
+        # 2. Seed fresh project, disconnect into idle TTL, then delete & recreate with same name before reconnect
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo V2", "Anime", "narration")
+        with project_change_source("filesystem"):
+            pm.save_script("demo", old_script, "episode_1.json", validate=False)
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            _, v2_snap = await anext(stream)
+        assert "demo" in service._idle_snapshots
+
+        pm.delete_project_directory("demo")
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo V3", "Cyberpunk", "narration")
+        new_script = {**old_script, "title": "新第一集"}
+        with project_change_source("filesystem"):
+            pm.save_script("demo", new_script, "episode_1.json", validate=False)
+
+        read_files.clear()
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            _, v3_snap = await anext(stream)
+            assert v3_snap["fingerprint"] != old_snap["fingerprint"]
+            assert v3_snap["fingerprint"] != v2_snap["fingerprint"]
+            assert read_files == ["episode_1.json"]
+    finally:
+        await service.shutdown()
+
+
+async def test_burst_coalescing_preserves_distinct_origins_across_windows_agent_and_worker(tmp_path):
+    """突发合并绝不混淆不同 origin（窗口 A / 窗口 B / Agent / MCP / Worker）的来源归属。"""
+    from lib.project.focus import AgentSource, McpSource
+
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+
+    service = ProjectEventService(tmp_path, poll_interval=30.0)
+    await service.start()
+    try:
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            assert (await anext(stream))[0] == "snapshot"
+
+            def _char_change(entity_id: str) -> dict:
+                return {
+                    "entity_type": "character",
+                    "action": "updated",
+                    "entity_id": entity_id,
+                    "label": entity_id,
+                    "important": True,
+                }
+
+            with change_origin(WindowSource(window_id="win-A")):
+                emit_project_change_batch("demo", [_char_change("A1")], source="webui")
+            with change_origin(WindowSource(window_id="win-B")):
+                emit_project_change_batch("demo", [_char_change("B1")], source="webui")
+            with change_origin(AgentSource(session_id="sess-1")):
+                emit_project_change_batch("demo", [_char_change("AG1")], source="worker")
+            with change_origin(McpSource()):
+                emit_project_change_batch("demo", [_char_change("MCP1")], source="worker")
+            emit_task_terminal_events(
+                [{"project_name": "demo", "task_id": "wk-1", "task_type": "storyboard", "status": "succeeded"}]
+            )
+            emit_task_terminal_events(
+                [{"project_name": "demo", "task_id": "wk-2", "task_type": "storyboard", "status": "succeeded"}]
+            )
+
+            received: list[tuple[dict, list[str]]] = []
+            async with asyncio.timeout(3.0):
+                while sum(len(ids) for _, ids in received) < 6:
+                    _, payload = await _next_event(stream, timeout=2.0)
+                    received.append((payload["origin"], [ch["entity_id"] for ch in payload["changes"]]))
+
+            by_entity = {eid: origin for origin, eids in received for eid in eids}
+            assert by_entity["A1"] == {"kind": "webui", "window_id": "win-A"}
+            assert by_entity["B1"] == {"kind": "webui", "window_id": "win-B"}
+            assert by_entity["AG1"] == {"kind": "agent", "session_id": "sess-1"}
+            assert by_entity["MCP1"] == {"kind": "mcp"}
+            assert by_entity["wk-1"]["kind"] == "worker"
+            assert by_entity["wk-2"]["kind"] == "worker"
     finally:
         await service.shutdown()

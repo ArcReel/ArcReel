@@ -1230,6 +1230,18 @@ class TaskRepository(BaseRepository):
             by_bounded_message.setdefault(bounded, []).append(task_id)
 
         now = utc_now()
+        all_target_ids = list(deduped_errors.keys())
+        max_existing: Any = None
+        for start in range(0, len(all_target_ids), _SQL_IN_CHUNK):
+            chunk = all_target_ids[start : start + _SQL_IN_CHUNK]
+            chunk_max = await self.session.scalar(select(func.max(Task.updated_at)).where(Task.task_id.in_(chunk)))
+            if chunk_max is not None:
+                chunk_utc = as_utc(chunk_max)
+                if max_existing is None or chunk_utc > max_existing:
+                    max_existing = chunk_utc
+        if max_existing is not None and max_existing >= now:
+            now = max_existing + timedelta(microseconds=1)
+
         root_error_by_task: dict[str, str] = {}
         for bounded, group_ids in by_bounded_message.items():
             for start in range(0, len(group_ids), _SQL_IN_CHUNK):
@@ -1252,20 +1264,32 @@ class TaskRepository(BaseRepository):
             return 0
 
         all_failed_ids: list[str] = list(root_error_by_task.keys())
+        visited_failed: set[str] = set(all_failed_ids)
         frontier: dict[str, str] = dict(root_error_by_task)
+        cascade_now = now
         while frontier:
             frontier_ids = list(frontier.keys())
             dependents: list[tuple[str, str]] = []
+            max_dep_updated: Any = None
             for start in range(0, len(frontier_ids), _SQL_IN_CHUNK):
                 chunk = frontier_ids[start : start + _SQL_IN_CHUNK]
                 dep_rows = await self.session.execute(
-                    select(Task.task_id, Task.dependency_task_id)
+                    select(Task.task_id, Task.dependency_task_id, Task.updated_at)
                     .where(Task.dependency_task_id.in_(chunk), Task.status == "queued")
                     .order_by(Task.queued_at.asc())
                 )
-                dependents.extend((dep_id, parent_id) for dep_id, parent_id in dep_rows.all() if parent_id is not None)
+                for dep_id, parent_id, dep_updated in dep_rows.all():
+                    if parent_id is not None and dep_id not in visited_failed:
+                        dependents.append((dep_id, parent_id))
+                        dep_utc = as_utc(dep_updated)
+                        if max_dep_updated is None or dep_utc > max_dep_updated:
+                            max_dep_updated = dep_utc
             if not dependents:
                 break
+
+            cascade_now = max(utc_now(), cascade_now + timedelta(microseconds=1))
+            if max_dep_updated is not None and max_dep_updated >= cascade_now:
+                cascade_now = max_dep_updated + timedelta(microseconds=1)
 
             by_cascade_msg: dict[str, list[tuple[str, str]]] = {}
             for dep_id, parent_id in dependents:
@@ -1288,14 +1312,16 @@ class TaskRepository(BaseRepository):
                         .values(
                             status="failed",
                             error_message=msg,
-                            finished_at=now,
-                            updated_at=now,
+                            finished_at=cascade_now,
+                            updated_at=cascade_now,
                         )
                         .returning(Task.task_id)
                     )
                     for (cid,) in upd.all():
-                        all_failed_ids.append(cid)
-                        next_frontier[cid] = root_map[cid]
+                        if cid not in visited_failed:
+                            visited_failed.add(cid)
+                            all_failed_ids.append(cid)
+                            next_frontier[cid] = root_map[cid]
             frontier = next_frontier
 
         await self.session.flush()
@@ -1514,7 +1540,7 @@ class TaskRepository(BaseRepository):
             return None
 
         member_stmt = self._scope_query(
-            select(Task.task_id, Task.status)
+            select(Task.task_id, Task.status, Task.updated_at)
             .join(BatchTask, Task.task_id == BatchTask.task_id)
             .where(
                 BatchTask.batch_id == batch_id,
@@ -1525,13 +1551,21 @@ class TaskRepository(BaseRepository):
         )
         member_rows = (await self.session.execute(member_stmt)).all()
         initial: dict[str, str] = {}
-        for task_id, status in member_rows:
+        max_member_updated: Any = None
+        for task_id, status, updated_at in member_rows:
             if task_id not in initial:
                 initial[task_id] = status
+            if updated_at is not None:
+                upd_utc = as_utc(updated_at)
+                if max_member_updated is None or upd_utc > max_member_updated:
+                    max_member_updated = upd_utc
 
         queued_ids = [tid for tid, status in initial.items() if status == "queued"]
         newly_cancelled_ids: list[str] = []
+        visited_cancelled: set[str] = set()
         now = utc_now()
+        if max_member_updated is not None and max_member_updated >= now:
+            now = max_member_updated + timedelta(microseconds=1)
 
         if queued_ids:
             for start in range(0, len(queued_ids), _SQL_IN_CHUNK):
@@ -1547,28 +1581,55 @@ class TaskRepository(BaseRepository):
                     )
                     .returning(Task.task_id)
                 )
-                newly_cancelled_ids.extend(row[0] for row in res.all())
+                for (tid,) in res.all():
+                    if tid not in visited_cancelled:
+                        visited_cancelled.add(tid)
+                        newly_cancelled_ids.append(tid)
 
             frontier = list(newly_cancelled_ids)
+            cascade_now = now
             while frontier:
-                next_frontier: list[str] = []
+                dep_ids_to_cancel: list[str] = []
+                max_dep_updated: Any = None
                 for start in range(0, len(frontier), _SQL_IN_CHUNK):
                     chunk = frontier[start : start + _SQL_IN_CHUNK]
+                    dep_rows = await self.session.execute(
+                        select(Task.task_id, Task.updated_at).where(
+                            Task.dependency_task_id.in_(chunk), Task.status == "queued"
+                        )
+                    )
+                    for dep_id, dep_updated in dep_rows.all():
+                        if dep_id not in visited_cancelled:
+                            dep_ids_to_cancel.append(dep_id)
+                            dep_utc = as_utc(dep_updated)
+                            if max_dep_updated is None or dep_utc > max_dep_updated:
+                                max_dep_updated = dep_utc
+                if not dep_ids_to_cancel:
+                    break
+                cascade_now = max(utc_now(), cascade_now + timedelta(microseconds=1))
+                if max_dep_updated is not None and max_dep_updated >= cascade_now:
+                    cascade_now = max_dep_updated + timedelta(microseconds=1)
+                next_frontier: list[str] = []
+                for start in range(0, len(dep_ids_to_cancel), _SQL_IN_CHUNK):
+                    chunk = dep_ids_to_cancel[start : start + _SQL_IN_CHUNK]
                     dep_res = await self.session.execute(
                         update(Task)
-                        .where(Task.dependency_task_id.in_(chunk), Task.status == "queued")
+                        .where(Task.task_id.in_(chunk), Task.status == "queued")
                         .values(
                             status="cancelled",
                             cancelled_by="cascade",
-                            finished_at=now,
-                            updated_at=now,
+                            finished_at=cascade_now,
+                            updated_at=cascade_now,
                         )
                         .returning(Task.task_id)
                     )
-                    next_frontier.extend(row[0] for row in dep_res.all())
+                    for (cid,) in dep_res.all():
+                        if cid not in visited_cancelled:
+                            visited_cancelled.add(cid)
+                            newly_cancelled_ids.append(cid)
+                            next_frontier.append(cid)
                 if not next_frontier:
                     break
-                newly_cancelled_ids.extend(next_frontier)
                 frontier = next_frontier
 
             if newly_cancelled_ids:
@@ -1579,19 +1640,19 @@ class TaskRepository(BaseRepository):
                     for cancelled_task in refreshed.scalars().all():
                         self._record_terminal_event(cancelled_task, "cancelled")
 
-            await self.session.commit()
-
-        newly_cancelled_set = set(newly_cancelled_ids)
         remaining_ids = [
             tid
             for tid, status in initial.items()
-            if status not in TERMINAL_TASK_STATUSES and tid not in newly_cancelled_set
+            if status not in TERMINAL_TASK_STATUSES and tid not in visited_cancelled
         ]
-        current_statuses: dict[str, str] = dict.fromkeys(newly_cancelled_set, "cancelled")
+        current_statuses: dict[str, str] = dict.fromkeys(visited_cancelled, "cancelled")
         for start in range(0, len(remaining_ids), _SQL_IN_CHUNK):
             chunk = remaining_ids[start : start + _SQL_IN_CHUNK]
             rows = await self.session.execute(select(Task.task_id, Task.status).where(Task.task_id.in_(chunk)))
             current_statuses.update(rows.all())
+
+        if queued_ids:
+            await self.session.commit()
 
         cancelled: list[str] = []
         skipped_running: list[str] = []

@@ -74,33 +74,49 @@ async def admission_file_lock(*key: str) -> AsyncGenerator[None]:
 
 @asynccontextmanager
 async def admission_file_locks(keys: Sequence[tuple[str, ...]]) -> AsyncGenerator[None]:
-    """Acquire multiple admission file locks in deterministic sorted order to avoid deadlocks."""
+    """Acquire multiple admission file locks in deterministic sorted order.
+
+    Uses try-lock-all-or-release-and-retry so no partial lock subset is ever held
+    while sleeping on contention, preventing both cross-lock deadlocks and
+    starvation of concurrent single-resource callers.
+    """
     unique_keys = sorted(set(keys))
     if not unique_keys:
         yield
         return
 
-    def _open_all() -> list[BinaryIO]:
-        opened: list[BinaryIO] = []
-        try:
-            opened.extend(_lock_path(*key).open("a+b") for key in unique_keys)
-            return opened
-        except BaseException:
-            for handle in opened:
-                handle.close()
-            raise
+    opened_handles: list[BinaryIO] = []
 
-    handles = await run_sync_transaction(_open_all)
+    def _open_all() -> list[BinaryIO]:
+        opened_handles.extend(_lock_path(*key).open("a+b") for key in unique_keys)
+        return opened_handles
+
+    try:
+        handles = await run_sync_transaction(_open_all)
+    except BaseException:
+        for handle in opened_handles:
+            with contextlib.suppress(Exception):
+                handle.close()
+        raise
+
     acquired: list[BinaryIO] = []
     try:
-        for handle in handles:
-            while True:
+        while True:
+            contested = False
+            for handle in handles:
                 try:
                     portalocker.lock(handle, portalocker.LOCK_EX | portalocker.LOCK_NB)
                     acquired.append(handle)
-                    break
                 except portalocker.AlreadyLocked:
-                    await asyncio.sleep(_POLL_SECONDS)
+                    contested = True
+                    break
+            if not contested:
+                break
+            for handle in reversed(acquired):
+                with contextlib.suppress(Exception):
+                    portalocker.unlock(handle)
+            acquired.clear()
+            await asyncio.sleep(_POLL_SECONDS)
         yield
     finally:
         for handle in reversed(acquired):

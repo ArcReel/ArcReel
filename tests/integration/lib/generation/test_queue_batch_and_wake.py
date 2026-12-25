@@ -567,3 +567,261 @@ async def test_handle_orphans_bulk_fails_non_resumable_cascades_and_preserves_re
     assert sorted(resumed_ids) == ["orphan-vid-0", "orphan-vid-1"]
     assert await task_status(worker_db, "orphan-vid-0") == "succeeded"
     assert await task_status(worker_db, "orphan-vid-1") == "succeeded"
+
+
+async def test_admission_file_locks_releases_partial_locks_on_contention_no_deadlock() -> None:
+    """Contention on a later key releases earlier keys before sleeping so single-shot callers never starve."""
+    from lib.generation.generation_admission import admission_file_lock, admission_file_locks
+
+    b_held = asyncio.Event()
+    release_b = asyncio.Event()
+    batch_entered = asyncio.Event()
+
+    async def hold_b() -> None:
+        async with admission_file_lock("proj", "B"):
+            b_held.set()
+            await release_b.wait()
+
+    async def acquire_batch() -> None:
+        async with admission_file_locks([("proj", "B"), ("proj", "A")]):
+            batch_entered.set()
+
+    holder = asyncio.create_task(hold_b())
+    await asyncio.wait_for(b_held.wait(), timeout=2.0)
+
+    batch_task = asyncio.create_task(acquire_batch())
+    # Give batch_task time to attempt A then hit contention on B
+    await asyncio.sleep(0.08)
+    assert not batch_entered.is_set()
+
+    # Because batch_task released A upon hitting contention on B, single-shot lock on A succeeds immediately!
+    async with asyncio.timeout(0.5):
+        async with admission_file_lock("proj", "A"):
+            pass
+
+    release_b.set()
+    await asyncio.wait_for(asyncio.gather(holder, batch_task), timeout=2.0)
+    assert batch_entered.is_set()
+
+
+async def test_enqueue_batch_mixed_chunk_dedupe_conflict_integrity_race_and_stop_on_failure(
+    tmp_path: Path, session_factory, monkeypatch
+) -> None:
+    """Mixed chunk (fresh + dedupe + conflict + stop_on_failure) and IntegrityError race fall back cleanly."""
+    from sqlalchemy.exc import IntegrityError
+
+    from lib.db.repositories.task_repo import TaskRepository
+
+    pm = ProjectManager(tmp_path / "projects")
+    _setup_storyboard_project(pm, "demo", num_shots=10)
+    use_project_manager(monkeypatch, pm)
+    bind_session_factory(monkeypatch, session_factory)
+    queue = GenerationQueue(session_factory=session_factory, project_manager=pm)
+
+    # Seed E1S002 (matching dedupe) and E1S003 (conflicting options)
+    seed_bid = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=_snapshot("E1S002", "E1S003"),
+        blocked=[],
+        source="webui",
+    )
+    existing_dedupe = await queue.enqueue_task(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S002",
+        script_file="episode_1.json",
+        payload={"prompt": "Shot E1S002"},
+        batch_id=seed_bid,
+        batch_unit_id="E1S002",
+    )
+    await queue.enqueue_task(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S003",
+        script_file="episode_1.json",
+        payload={"prompt": "Shot E1S003"},
+        batch_id=seed_bid,
+        batch_unit_id="E1S003",
+    )
+    await queue.mark_generation_batch_submitted(project_name="demo", batch_id=seed_bid)
+
+    # 1. Mixed 5-item chunk: E1S001 (fresh), E1S002 (dedupe), E1S003 (conflict), E1S004 (unowned -> stop), E1S005 (interrupted)
+    mixed_bid = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=_snapshot("E1S001", "E1S002", "E1S003", "E1S005"),
+        blocked=[],
+        source="webui",
+    )
+    mixed_specs = [
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S001",
+            prompt="Shot E1S001",
+            script_file="episode_1.json",
+        ),
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S002",
+            prompt="Shot E1S002",
+            script_file="episode_1.json",
+        ),
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S003",
+            prompt="Shot E1S003",
+            script_file="episode_1.json",
+            extra_payload={"generation_options": {"seed": 42}},
+        ),
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S004",
+            prompt="Shot E1S004",
+            script_file="episode_1.json",
+        ),
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S005",
+            prompt="Shot E1S005",
+            script_file="episode_1.json",
+        ),
+    ]
+    enq, fails = await _enqueue_sequentially(
+        project_name="demo",
+        specs=mixed_specs,
+        stop_on_failure=True,
+        require_worker=False,
+        batch_id=mixed_bid,
+        queue=queue,
+    )
+    assert [(e.resource_id, e.deduped) for e in enq] == [("E1S001", False), ("E1S002", True)]
+    assert enq[1].task_id == existing_dedupe["task_id"]
+    assert [f.resource_id for f in fails] == ["E1S003", "E1S004", "E1S005"]
+    assert fails[0].enqueue_problem is not None
+    assert fails[0].enqueue_problem.code == "generation_active_task_conflict"
+    assert not fails[0].enqueue_interrupted
+    assert fails[1].enqueue_interrupted
+    assert fails[2].enqueue_interrupted
+    await queue.mark_generation_batch_submitted(project_name="demo", batch_id=mixed_bid)
+
+    # 2. Simulated IntegrityError during chunked enqueue_batch_fresh falls back cleanly with zero lost items
+    real_batch_fresh = TaskRepository.enqueue_batch_fresh
+    called_once = False
+
+    async def fail_once_integrity(self, **kwargs):
+        nonlocal called_once
+        if not called_once:
+            called_once = True
+            raise IntegrityError("INSERT", {}, Exception("simulated race"))
+        return await real_batch_fresh(self, **kwargs)
+
+    monkeypatch.setattr(TaskRepository, "enqueue_batch_fresh", fail_once_integrity)
+    race_specs = [
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id=sid,
+            prompt=f"Shot {sid}",
+            script_file="episode_1.json",
+        )
+        for sid in ("E1S006", "E1S007", "E1S008")
+    ]
+    race_batch, race_enq, race_fail = await submit_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=_snapshot("E1S006", "E1S007", "E1S008"),
+        blocked=[],
+        specs=race_specs,
+        source="webui",
+        queue=queue,
+    )
+    assert called_once
+    assert not race_fail
+    assert [e.resource_id for e in race_enq] == ["E1S006", "E1S007", "E1S008"]
+    assert len(race_batch.members) == 3
+
+
+async def test_bulk_cancel_and_bulk_fail_preserve_strict_updated_at_monotonicity(session_factory) -> None:
+    """Both cancel_batch_tasks and bulk_mark_failed strictly advance updated_at even past future timestamps."""
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    queue = GenerationQueue(session_factory=session_factory)
+    future_ts = datetime.now(UTC) + timedelta(seconds=5)
+
+    # 1. cancel_generation_batch monotonicity (parent + cascaded dependent)
+    bid = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=_snapshot("M1"),
+        blocked=[],
+        source="webui",
+    )
+    parent = await queue.enqueue_task(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="M1",
+        script_file="episode_1.json",
+        batch_id=bid,
+        batch_unit_id="M1",
+    )
+    dep = await queue.enqueue_task(
+        project_name="demo",
+        task_type="video",
+        media_type="video",
+        resource_id="M1_DEP",
+        dependency_task_id=parent["task_id"],
+    )
+    await queue.mark_generation_batch_submitted(project_name="demo", batch_id=bid)
+    async with session_factory() as s:
+        await s.execute(
+            update(Task).where(Task.task_id.in_([parent["task_id"], dep["task_id"]])).values(updated_at=future_ts)
+        )
+        await s.commit()
+
+    await queue.cancel_generation_batch(project_name="demo", batch_id=bid)
+    parent_after = await queue.get_task(parent["task_id"])
+    dep_after = await queue.get_task(dep["task_id"])
+    assert parent_after is not None
+    assert dep_after is not None
+    assert datetime.fromisoformat(parent_after["updated_at"]) > future_ts
+    assert datetime.fromisoformat(dep_after["updated_at"]) > datetime.fromisoformat(parent_after["updated_at"])
+
+    # 2. bulk_mark_tasks_failed monotonicity (running root + cascaded dependent)
+    await seed_running_task(
+        session_factory,
+        "mono-orphan",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="MONO_R",
+        updated_at=future_ts,
+    )
+    dep2 = await queue.enqueue_task(
+        project_name="demo",
+        task_type="video",
+        media_type="video",
+        resource_id="MONO_DEP",
+        dependency_task_id="mono-orphan",
+    )
+    async with session_factory() as s:
+        await s.execute(update(Task).where(Task.task_id == dep2["task_id"]).values(updated_at=future_ts))
+        await s.commit()
+
+    affected = await queue.bulk_mark_tasks_failed([("mono-orphan", "[restart_lost_image]")])
+    assert affected == 1
+    root_after = await queue.get_task("mono-orphan")
+    dep2_after = await queue.get_task(dep2["task_id"])
+    assert root_after is not None
+    assert dep2_after is not None
+    assert datetime.fromisoformat(root_after["updated_at"]) > future_ts
+    assert datetime.fromisoformat(dep2_after["updated_at"]) > datetime.fromisoformat(root_after["updated_at"])
