@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, FolderOpen, Hand, Library, Loader2, Settings
 import { cn } from "cn";
 import { API } from "@/api";
 import { ROUTE_APP_ASSETS, ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO } from "@/app-routes";
+import { preloadGlobalRoute } from "@/route-chunks";
 import { BRAND } from "@/branding";
 import { buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
@@ -100,7 +101,9 @@ export function GlobalTopBar() {
           [ROUTE_APP_STUDIO, FolderOpen, t("studio_lobby_projects")],
           [ROUTE_APP_ASSETS, Library, t("studio_materials")],
         ] as const).map(([href, Icon, title]) => (
-          <Link key={href} href={href} aria-label={title} title={title} aria-current={current === href ? "page" : undefined}
+          <Link key={href} href={href}
+            onPointerEnter={() => preloadGlobalRoute(href)} onFocus={() => preloadGlobalRoute(href)}
+            aria-label={title} title={title} aria-current={current === href ? "page" : undefined}
             data-selected={current === href || undefined} className={navClass(current === href)}>
             <Icon aria-hidden className="size-4" />
             <span className="hidden min-[900px]:inline">{title}</span>
@@ -118,6 +121,8 @@ export function GlobalTopBar() {
       <TaskCenterPopover labels={labels} />
       <Link
         href={ROUTE_APP_SETTINGS}
+        onPointerEnter={() => preloadGlobalRoute(ROUTE_APP_SETTINGS)}
+        onFocus={() => preloadGlobalRoute(ROUTE_APP_SETTINGS)}
         aria-current={settings ? "page" : undefined}
         onClick={settings ? (event) => event.preventDefault() : undefined}
         aria-label={t("studio_global_settings")}

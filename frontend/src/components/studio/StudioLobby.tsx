@@ -12,6 +12,7 @@ import { invalidateProjectList, readProjectList, subscribeProjectList, type List
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { useAuthStore } from "@/stores/auth-store";
 import { useProjectsStore, type RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
@@ -24,7 +25,10 @@ type ListState = { projects: ProjectSummary[] } | { error: string } | null;
 
 /** 项目列表：首次加载显示加载态，之后的刷新（导入、改名、删除）静默替换，读取失败时隐藏可能失效的卡片。 */
 function useStudioProjects() {
-  const [state, setState] = useState<ListState>(null);
+  const [state, setState] = useState<ListState>(() => {
+    const { projects, projectsSessionVersion } = useProjectsStore.getState();
+    return projectsSessionVersion === useAuthStore.getState().sessionVersion ? { projects } : null;
+  });
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
 

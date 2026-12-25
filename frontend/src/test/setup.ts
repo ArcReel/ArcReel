@@ -1,6 +1,8 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { clearAssetPagesCache, clearGalleryCache } from "@/components/studio/navigation-cache";
+import { clearProjectSettingsContextCache } from "@/components/studio/settings/model/project-settings-context";
 
 // i18n 走 lazy backend，测试运行前必须 await 资源加载完，否则首次 t() 返回 key 字符串而不是
 // 中文，断言会失败。LanguageDetector 在 init 时读 localStorage：先写入 zh，它就只加载中文
@@ -63,6 +65,9 @@ if (
 
 afterEach(() => {
   cleanup();
+  clearGalleryCache();
+  clearAssetPagesCache();
+  clearProjectSettingsContextCache();
   vi.clearAllMocks();
   vi.clearAllTimers();
   vi.useRealTimers();

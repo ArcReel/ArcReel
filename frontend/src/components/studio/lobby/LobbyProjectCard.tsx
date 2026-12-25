@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
+import { preloadWorkbench } from "@/workbench-chunk";
 import { ChevronRight, Copy, Download, Loader2, MoreHorizontal, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -93,7 +94,8 @@ export function LobbyProjectCard({ project, href, displayName, actions, operatio
 
   return (
     <article className="surface-island group relative flex min-w-0 flex-1 flex-col overflow-hidden transition-shadow hover:ring-1 hover:ring-primary/40 has-focus-visible:ring-2 has-focus-visible:ring-ring">
-      <Link href={href} className={cn("flex flex-1 flex-col text-foreground no-underline outline-none", resume && "grid grid-cols-1 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]")}>
+      <Link href={href} onPointerEnter={preloadWorkbench} onFocus={preloadWorkbench}
+        className={cn("flex flex-1 flex-col text-foreground no-underline outline-none", resume && "grid grid-cols-1 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]")}>
         <Poster thumbnail={project.thumbnail} refreshEpoch={refreshEpoch} name={project.name} hero={Boolean(resume)} />
         <div className={cn("flex min-w-0 flex-1 flex-col gap-3 p-4", resume && "justify-evenly gap-4 sm:px-8 sm:py-6")}>
           <div className={cn("space-y-1", resume && "sm:pr-7")}>

@@ -57,6 +57,7 @@ export const IDLE_ACTIVE_SCRIPT: ActiveEpisodeScriptState = {
 
 export interface ProjectsState {
   projects: ProjectSummary[];
+  projectsSessionVersion: number | null;
   projectsLoading: boolean;
 
   currentProjectName: string | null;

@@ -15,6 +15,7 @@ import { useTrackReturnTo } from "@/components/studio/shared/return-to";
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useStudioGlassScope } from "@/studio-glass";
+import { LibraryPage, StudioLobby, StudioWorkbench, SystemSettingsLayout } from "@/route-chunks";
 import { lazyNamed } from "@/utils/lazy-component";
 import {
   ROUTE_APP,
@@ -24,10 +25,6 @@ import {
   ROUTE_APP_STUDIO,
 } from "@/app-routes";
 
-const SystemSettingsLayout = lazyNamed(() => import("@/components/studio/system-settings/SystemSettingsLayout"), "SystemSettingsLayout");
-const StudioLobby = lazyNamed(() => import("@/components/studio/StudioLobby"), "StudioLobby");
-const StudioWorkbench = lazyNamed(() => import("@/components/studio/StudioWorkbench"), "StudioWorkbench");
-const LibraryPage = lazyNamed(() => import("@/components/studio/library/LibraryPage"), "LibraryPage");
 const OnboardingTour = lazyNamed(() => import("@/onboarding/OnboardingTour"), "OnboardingTour");
 
 function ReturnToTracker() {

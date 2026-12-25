@@ -15,6 +15,36 @@
     }
 }
 
+/* 加载状态立即挂载，短请求不绘制占位。减弱动态时保留等待时间。 */
+@keyframes sg-skeleton-reveal {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes sg-skeleton-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+}
+
+.sg-skeleton-delayed {
+    animation: sg-skeleton-reveal 180ms var(--sg-ease-out, ease-out) 150ms backwards;
+}
+
+[data-sg-motion="full"] .sg-skeleton-pulse {
+    animation: sg-skeleton-reveal 180ms var(--sg-ease-out, ease-out) 150ms backwards,
+        sg-skeleton-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 330ms infinite;
+}
+
+[data-sg-motion="reduce"] :is(.sg-skeleton-delayed, .sg-skeleton-pulse) {
+    animation: sg-skeleton-reveal 0ms linear 150ms backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root :is(.sg-skeleton-delayed, .sg-skeleton-pulse) {
+        animation: sg-skeleton-reveal 0ms linear 150ms backwards;
+    }
+}
+
 @custom-variant dark (&:where(.dark, .dark *));
 /* 剪辑视图矮于 36rem 时（如 1024×600、1280×600）压紧标签行与轨道，把高度留给播放器；
    剪辑视图根节点用 @container-size/edit-view 声明尺寸容器。 */

@@ -15,13 +15,14 @@ import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { useDisplayNames } from "@/hooks/useDisplayNames";
 import { useModelCandidates } from "@/hooks/useModelCandidates";
 import { useAppStore } from "@/stores/app-store";
-import type { CustomProviderInfo, NarrationDefaultsResponse, ProjectData, ProviderInfo } from "@/types";
+import type { CustomProviderInfo, ProjectData, ProviderInfo } from "@/types";
 import { errMsg, fallbackOnNonAbort } from "@/utils/async";
 import { isoTimestampMicros } from "@/utils/date-format";
 import { normalizeRoute } from "@/utils/generation-mode";
 import { styleUploadFailureReason } from "@/utils/projects/style-upload-error";
 import { getCustomProviderModels, getProviderModels } from "@/utils/providers/provider-models";
 
+import type { ProjectSettingsContext } from "./model/project-settings-context";
 import { ProjectBasicsCard } from "./ProjectBasicsCard";
 import {
   buildProjectPatch,
@@ -38,28 +39,11 @@ import {
   styleImageUrl,
   tabDirty,
   type FormTab,
-  type GlobalModelDefaults,
   type ProjectFacts,
   type ProjectSettingsForm,
 } from "./model/project-settings-form";
 import { ProjectStyleCard } from "./ProjectStyleCard";
 import { ProjectVoiceCard } from "./ProjectVoiceCard";
-
-/** 项目设置表单需要的实例级配置：全局默认模型、可选供应商与配音默认值。与具体项目无关。 */
-export interface ProjectSettingsContext {
-  globals: GlobalModelDefaults;
-  globalGenerateAudio: boolean;
-  options: {
-    videoBackends: string[];
-    imageBackends: string[];
-    audioBackends: string[];
-    providerNames?: Record<string, string>;
-    modelNames?: Record<string, string>;
-  };
-  providers: ProviderInfo[];
-  customProviders: CustomProviderInfo[];
-  narrationDefaults: NarrationDefaultsResponse | null;
-}
 
 export type ProjectSettingsFacts = ProjectFacts & { sourceLanguage: string | null };
 

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { registerDiagnosticItemLocator } from "@/api/errors";
 import { findEpisodeItem, isLocatableItemId } from "@/utils/episode-item";
+import { useAuthStore } from "./auth-store";
 import { useItemLocationsStore } from "./item-locations-store";
 import { createWorkspaceRefreshCoordinator, type CommitCurrentProjectFn } from "./projects/refresh-coordinator";
 import { createEpisodeScriptLoader } from "./projects/script-loader";
@@ -77,6 +78,7 @@ export const useProjectsStore = create<ProjectsState>((set, get, store) => {
 
   return {
     projects: [],
+    projectsSessionVersion: null,
     projectsLoading: false,
     currentProjectName: null,
     currentProjectData: null,
@@ -94,7 +96,7 @@ export const useProjectsStore = create<ProjectsState>((set, get, store) => {
     assetFingerprints: {},
     hasLoadedAnyProject: false,
 
-    setProjects: (projects) => set({ projects }),
+    setProjects: (projects) => set({ projects, projectsSessionVersion: useAuthStore.getState().sessionVersion }),
     setProjectsLoading: (loading) => set({ projectsLoading: loading }),
     setCurrentProject: (name, data, scripts, fingerprints, scope) => {
       commitCurrentProject(name, data, scripts, fingerprints, scope, true);

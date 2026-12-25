@@ -27,7 +27,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { BrandOrb } from "@/components/ui/orb";
 import { EpisodeActions, NewEpisode } from "./EpisodeActions";
-import { warmProjectSource } from "./StudioStage";
+import { warmProjectSettings, warmProjectSource } from "./StudioStage";
 import { AccountRow } from "./shared/AccountRow";
 import { TaskCenterPopover } from "./shared/TaskCenterPopover";
 import { useAssistantStore } from "@/stores/assistant-store";
@@ -202,6 +202,8 @@ export function StudioSidebar() {
           <button
             type="button"
             aria-label={settingsLabel}
+            onMouseEnter={warmProjectSettings}
+            onFocus={warmProjectSettings}
             title={rail ? settingsLabel : undefined}
             className={rowClass(location.view === "settings", rail)}
             onClick={() => {

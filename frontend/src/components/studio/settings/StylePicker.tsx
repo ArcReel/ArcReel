@@ -63,7 +63,7 @@ function TemplateCard({ thumbnail, label, tagline, isSelected, isDefault, defaul
         isSelected ? "ring-2 ring-primary" : "ring-border hover:ring-input",
       )}
     >
-      {!shown && !broken && <span aria-hidden className="absolute inset-0 animate-pulse bg-foreground/5" />}
+      {!shown && !broken && <span aria-hidden className="sg-skeleton-delayed sg-skeleton-pulse absolute inset-0 bg-foreground/5" />}
       {!broken && (
         <img
           ref={imageRef}
