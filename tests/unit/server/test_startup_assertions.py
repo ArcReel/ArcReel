@@ -54,10 +54,10 @@ def test_log_profile_sync_outcome_aborted_logs_warning(
         "failed_projects": 0,
         "aborted": True,
     }
-    with caplog.at_level("WARNING", logger="server.app"):
+    with caplog.at_level("INFO", logger="server.app"):
         _log_profile_sync_outcome(stats)
-    assert any("物化已中止" in r.message for r in caplog.records)
-    assert not any("同步完成" in r.message for r in caplog.records)
+    assert any(r.levelname == "WARNING" and "物化已中止" in r.message for r in caplog.records)
+    assert not any("物化完成" in r.message for r in caplog.records)
 
 
 def test_log_profile_sync_outcome_success_counts_logs_info(

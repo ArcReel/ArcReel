@@ -1,8 +1,9 @@
 """Test that concurrent update_project calls do not lose each other's writes."""
 
-import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
@@ -52,58 +53,28 @@ class TestUpdateProjectAtomicity:
         assert result["characters"]["bob"]["character_sheet"] == "characters/bob.png"
 
     def test_concurrent_updates_preserve_all(self, tmp_path: Path):
-        """Simulate the race: multiple async tasks update different characters concurrently.
-
-        Without atomic update_project, this test would fail because the last
-        writer would overwrite the other's change (lost-update problem).
-        """
+        """Start all writers together and verify that every change reaches disk."""
         pm = ProjectManager(tmp_path)
         chars = {f"char_{i}": {"description": f"Desc {i}", "character_sheet": ""} for i in range(10)}
         name = _make_project(tmp_path, chars)
 
-        async def _update(char_id: str):
-            await asyncio.sleep(0.01)
-            pm.update_project(
-                name,
-                lambda p, cid=char_id: p["characters"][cid].__setitem__("character_sheet", f"characters/{cid}.png"),
-            )
+        start = Barrier(len(chars), timeout=10)
 
-        async def _run_all():
-            await asyncio.gather(*[_update(f"char_{i}") for i in range(10)])
+        def update(char_id: str):
+            def mutate(project: dict):
+                project["characters"][char_id]["character_sheet"] = f"characters/{char_id}.png"
 
-        asyncio.run(_run_all())
+            start.wait()
+            pm.update_project(name, mutate)
+
+        with ThreadPoolExecutor(max_workers=len(chars)) as pool:
+            list(pool.map(update, chars))
 
         result = pm.load_project(name)
         for i in range(10):
             assert result["characters"][f"char_{i}"]["character_sheet"] == f"characters/char_{i}.png", (
                 f"char_{i} character_sheet was lost — concurrent write race condition"
             )
-
-    def test_old_read_modify_write_loses_update(self, tmp_path: Path):
-        """Demonstrate the bug: old load→modify→save pattern loses updates."""
-        pm = ProjectManager(tmp_path)
-        name = _make_project(
-            tmp_path,
-            {
-                "alice": {"description": "A", "character_sheet": ""},
-                "bob": {"description": "B", "character_sheet": ""},
-            },
-        )
-
-        snapshot_a = pm.load_project(name)
-        snapshot_b = pm.load_project(name)
-
-        snapshot_a["characters"]["alice"]["character_sheet"] = "characters/alice.png"
-        pm.save_project(name, snapshot_a)
-
-        snapshot_b["characters"]["bob"]["character_sheet"] = "characters/bob.png"
-        pm.save_project(name, snapshot_b)
-
-        result = pm.load_project(name)
-        assert result["characters"]["alice"]["character_sheet"] == "", (
-            "Expected alice's sheet to be lost (demonstrating the bug)"
-        )
-        assert result["characters"]["bob"]["character_sheet"] == "characters/bob.png"
 
     def test_update_project_metadata_updated(self, tmp_path: Path):
         """update_project should bump the updated_at timestamp."""

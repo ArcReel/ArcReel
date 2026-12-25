@@ -2,6 +2,10 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Textarea } from "@/components/ui/textarea";
 
+function formatJson(value: unknown): string {
+  return JSON.stringify(value ?? {}, null, 2);
+}
+
 export function JsonBodyEditor({
   value,
   onChange,
@@ -16,28 +20,32 @@ export function JsonBodyEditor({
   ariaLabel: string;
 }) {
   const { t } = useTranslation("dashboard");
-  const [text, setText] = useState(() => JSON.stringify(value ?? {}, null, 2));
-  const [invalid, setInvalid] = useState(false);
+  const [edit, setEdit] = useState<{ value: unknown; text: string; invalid: boolean } | null>(null);
+  // 保存回执可能只换了对象引用，保留提交后继续输入的原文。显式放弃由 formEpoch 重置。
+  if (edit && !Object.is(edit.value, value) && formatJson(edit.value) !== formatJson(value)) setEdit(null);
+  const invalid = edit?.invalid;
 
   return (
     <div>
       <Textarea
         mono
-        value={text}
+        value={edit?.text ?? formatJson(value)}
         readOnly={readOnly}
         aria-label={ariaLabel}
         aria-invalid={invalid || undefined}
         spellCheck={false}
         rows={rows ?? 8}
         onChange={(e) => {
-          setText(e.target.value);
+          const text = e.target.value;
+          let parsed: unknown;
           try {
-            const parsed: unknown = JSON.parse(e.target.value);
-            setInvalid(false);
-            onChange(parsed);
+            parsed = JSON.parse(text);
           } catch {
-            setInvalid(true);
+            setEdit({ value, text, invalid: true });
+            return;
           }
+          setEdit({ value: parsed, text, invalid: false });
+          onChange(parsed);
         }}
       />
       {invalid && (

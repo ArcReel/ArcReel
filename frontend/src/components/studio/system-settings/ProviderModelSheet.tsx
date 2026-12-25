@@ -278,6 +278,7 @@ function ModelSheetForm({
   const userOwned = !official;
   const isCustom = custom !== undefined && detail.endpoint !== null;
   const builtinEndpoint = !isCustom && userOwned && detail.endpoint !== null;
+  const [overrideEpoch, setOverrideEpoch] = useState(0);
   const [invalidKeys, setInvalidKeys] = useState<ReadonlySet<string>>(new Set());
   const setValidity = useCallback((key: string, valid: boolean) => {
     setInvalidKeys((prev) => {
@@ -363,6 +364,11 @@ function ModelSheetForm({
     ],
   );
   const unit = useEditUnit({ source, save, isEqual: sameDraft, leaveTitle: t("pm_sheet_leave_title", { name: detail.model.display_name ?? detail.model.model_id }) });
+  const discard = () => {
+    unit.discard();
+    // 解析失败时草稿仍是旧值，重新挂载编辑器也会注销这些字段的校验错误。
+    setOverrideEpoch((epoch) => epoch + 1);
+  };
   const draft = unit.value;
   const setDraft = (patch: Partial<Draft>) => unit.setValue((prev) => ({ ...prev, ...patch }));
 
@@ -691,6 +697,7 @@ function ModelSheetForm({
                 >
                   {!endpointChanged && (
                     <ProviderCapabilityOverrides
+                      key={overrideEpoch}
                       capabilities={detail.capabilities}
                       value={draft.overrides}
                       onChange={(overrides) => setDraft({ overrides })}
@@ -739,7 +746,7 @@ function ModelSheetForm({
               t("pm_entry_save_shared", { providers: providerNames(t, detail.entry) })}
           </p>
         )}
-        <SaveBar unit={unit} />
+        <SaveBar unit={{ ...unit, discard }} />
       </SheetFooter>
     </>
   );

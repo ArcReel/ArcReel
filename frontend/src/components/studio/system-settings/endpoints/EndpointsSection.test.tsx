@@ -95,8 +95,46 @@ describe("EndpointsSection", () => {
     expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   });
 
+  it("restores the saved request body and clears parse errors on discard", async () => {
+    renderSection("section=endpoints&endpoint=ce-7");
+    const body = () => screen.getByRole("textbox", { name: "请求体（JSON）" });
+    await screen.findByDisplayValue("Example Video API");
+    const original = (body() as HTMLTextAreaElement).value;
+    fireEvent.change(body(), { target: { value: '{ "model" : "draft" }' } });
+    expect(body()).toHaveValue('{ "model" : "draft" }');
+    fireEvent.change(body(), { target: { value: "{" } });
+    expect(body()).toBeInvalid();
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(body()).toHaveValue(original);
+    expect(body()).toBeValid();
+  });
+
+  it("preserves incomplete JSON when a save returns an equivalent request body", async () => {
+    const write = createDeferred<typeof MINE>();
+    const update = vi.spyOn(API, "updateCustomEndpoint").mockReturnValue(write.promise);
+    renderSection("section=endpoints&endpoint=ce-7");
+    const body = () => screen.getByRole("textbox", { name: "请求体（JSON）" });
+    await screen.findByDisplayValue("Example Video API");
+    fireEvent.change(body(), { target: { value: '{"model":"saved"}' } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    const definition = makeDefinition();
+    definition.submit.body = { model: "saved" };
+    expect(update).toHaveBeenCalledWith(7, definition);
+    fireEvent.change(body(), { target: { value: "{" } });
+    const saved = { ...MINE, definition };
+    vi.mocked(API.listCustomEndpoints).mockResolvedValue({ endpoints: [saved] });
+    await act(async () => write.resolve(saved));
+
+    expect(body()).toHaveValue("{");
+    expect(body()).toBeInvalid();
+    fireEvent.change(screen.getByDisplayValue("Example Video API"), { target: { value: "Draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(body()).toHaveValue(JSON.stringify({ model: "saved" }, null, 2));
+    expect(body()).toBeValid();
+  });
+
   it("surfaces validation errors on the diagnostics card and blocks saving", async () => {
-    const update = vi.spyOn(API, "updateCustomEndpoint");
+    const update = vi.spyOn(API, "updateCustomEndpoint").mockResolvedValue(MINE);
     vi.spyOn(API, "validateCustomEndpoint").mockResolvedValue(
       validation({
         errors: [
@@ -109,13 +147,20 @@ describe("EndpointsSection", () => {
       }),
     );
     renderSection("section=endpoints&endpoint=ce-7");
-    expect(
-      await screen.findByText("不支持递归下降语法", undefined, { timeout: 4000 }),
-    ).toBeInTheDocument();
-    await userEvent.type(screen.getByDisplayValue("Example Video API"), "!");
+    const path = await screen.findByRole("textbox", { name: "视频地址 1" });
+    fireEvent.change(path, { target: { value: "$..video_url" } });
+    expect(await screen.findByText("不支持递归下降语法", undefined, { timeout: 4000 })).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/存在错误，修正后才能保存。/)).toBeInTheDocument();
     expect(update).not.toHaveBeenCalled();
+
+    vi.mocked(API.validateCustomEndpoint).mockResolvedValue(validation());
+    fireEvent.change(path, { target: { value: "$.result.video_url" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(screen.queryByText("不支持递归下降语法")).not.toBeInTheDocument();
+    await waitFor(() => expect(update).toHaveBeenCalledWith(7, expect.objectContaining({
+      poll: expect.objectContaining({ extract: expect.objectContaining({ video_url: ["$.result.video_url"] }) }),
+    })));
   });
 
   it("rejects a duplicate key with a toast without overwriting either row", async () => {

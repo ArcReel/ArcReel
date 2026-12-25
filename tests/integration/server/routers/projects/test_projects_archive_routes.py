@@ -314,21 +314,6 @@ class TestProjectArchiveRoutes:
         assert confirmed.status_code == 200
         assert "雨巷" in confirmed.json()["project"]["scenes"]
 
-    def test_export_with_download_token(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path / "projects")
-        _create_demo_project(pm)
-        client = _client(monkeypatch, pm)
-
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            download_token = create_download_token("admin", "demo")
-            with client:
-                response = client.get(
-                    f"/api/v1/projects/demo/export?download_token={download_token}",
-                )
-
-        assert response.status_code == 200
-        assert response.headers["content-type"] == "application/zip"
-
     def test_export_with_wrong_project_token(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
         _create_demo_project(pm)

@@ -326,8 +326,10 @@ async def test_missing_aspect_mapping_fails_before_image_upload(tmp_path):
             "values": {"16:9": "landscape"},
         }
     ]
+    reference = tmp_path / "image.png"
+    reference.write_bytes(PNG_BYTES)
     with capture_http() as router, pytest.raises(ComfyuiError, match="comfyui_aspect_ratio_unmapped"):
-        await _backend(definition).generate(_request(tmp_path, reference_images=[tmp_path / "image.png"]))
+        await _backend(definition).generate(_request(tmp_path, reference_images=[ReferenceImage(path=str(reference))]))
     assert not router.calls
 
 

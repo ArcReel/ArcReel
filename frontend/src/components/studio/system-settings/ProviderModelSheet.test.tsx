@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import { API } from "@/api";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
+import { createDeferred } from "@/test/deferred";
 import type { EndpointDescriptor, EndpointRequest, ProviderModelDetail, ProviderModelItem } from "@/types";
 import { ProviderModelSheet, type CustomProviderContext } from "./ProviderModelSheet";
 
@@ -116,6 +117,57 @@ describe("ProviderModelSheet", () => {
     vi.restoreAllMocks();
     useEndpointCatalogStore.setState(useEndpointCatalogStore.getInitialState(), true);
     vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: [VIDEO_ENDPOINT] });
+  });
+
+  it("discards invalid edits to saved capabilities before saving other settings", async () => {
+    const overrides = { durations: [5] };
+    const detail = unmatchedVideo({
+      capabilities: { ...unmatchedVideo().capabilities, overrides, effective: overrides },
+    });
+    vi.spyOn(API, "getProviderModel").mockResolvedValue(detail);
+    const update = vi.spyOn(API, "updateProviderModel").mockResolvedValue(detail);
+    renderSheet();
+    await openAdvanced();
+    const duration = () => screen.getByRole("textbox", { name: "「可选时长」的值" });
+    const multiplier = () => screen.getByLabelText("倍率");
+    fireEvent.change(multiplier(), { target: { value: "2" } });
+    fireEvent.change(duration(), { target: { value: "bad" } });
+    expect(duration()).toBeInvalid();
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(duration()).toHaveValue("5");
+    expect(duration()).toBeValid();
+    fireEvent.change(multiplier(), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("custom-3", "relay-video", { multiplier: 3 }));
+  });
+
+  it("keeps invalid duration input typed during a save until the user discards it", async () => {
+    const detail = (seconds: number) => {
+      const overrides = { durations: [seconds] };
+      return unmatchedVideo({ capabilities: { ...unmatchedVideo().capabilities, overrides, effective: overrides } });
+    };
+    vi.spyOn(API, "getProviderModel").mockResolvedValue(detail(5));
+    const write = createDeferred<ProviderModelDetail>();
+    const update = vi.spyOn(API, "updateProviderModel").mockReturnValue(write.promise);
+    renderSheet();
+    await openAdvanced();
+    const duration = () => screen.getByRole("textbox", { name: "「可选时长」的值" });
+    fireEvent.change(duration(), { target: { value: "6" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    fireEvent.change(duration(), { target: { value: "bad" } });
+    await act(async () => write.resolve(detail(6)));
+
+    expect(duration()).toHaveValue("bad");
+    expect(duration()).toBeInvalid();
+    fireEvent.change(screen.getByLabelText("倍率"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText(/「这个供应商支持的参数」里有填写不正确的值/)).toBeVisible();
+    expect(update).toHaveBeenCalledExactlyOnceWith("custom-3", "relay-video", {
+      capability_overrides: { durations: [6] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(duration()).toHaveValue("6");
+    expect(duration()).toBeValid();
   });
 
   it("warns that modified request URLs go back to default when the endpoint changes, and saves without them", async () => {

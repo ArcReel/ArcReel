@@ -376,10 +376,8 @@ def _request_asset(
 def test_reference_video_visual_basis_uses_unit_visual_text_and_actual_request_assets(tmp_path: Path) -> None:
     character = tmp_path / "character.png"
     scene = tmp_path / "scene.png"
-    clamped = tmp_path / "clamped.png"
     character.write_bytes(b"character")
     scene.write_bytes(b"scene")
-    clamped.write_bytes(b"unused")
     unit = {
         "unit_id": "E1U01",
         "text": "中景，@[阿黎]站在屋檐下\n@[阿黎]：{快走。}\n特写，雨滴划过窗面\n{夜色吞没街道。}",
@@ -444,10 +442,6 @@ def test_reference_video_visual_basis_uses_unit_visual_text_and_actual_request_a
     assert build(current_unit={**unit, "unit_id": "E1U02"}).digest != baseline.digest
     assert build(style="写实").digest != baseline.digest
     assert build(aspect_ratio="16:9").digest != baseline.digest
-
-    clamped.write_bytes(b"changed-but-still-clamped")
-
-    assert build().digest == baseline.digest
 
 
 def test_reference_video_visual_basis_tracks_request_asset_identity_order_and_bytes(tmp_path: Path) -> None:

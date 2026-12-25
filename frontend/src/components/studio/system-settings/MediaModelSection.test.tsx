@@ -62,6 +62,16 @@ describe("MediaModelSection", () => {
     vi.spyOn(providerModels, "getCustomProviderModels").mockResolvedValue([]);
   });
 
+  it("lets the user retry a failed initial configuration load", async () => {
+    vi.mocked(API.getSystemConfig).mockRejectedValueOnce(new Error("配置暂时不可用"));
+    render(<MediaModelSection />);
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent("配置暂时不可用");
+    await userEvent.click(within(error).getByRole("button", { name: "重试" }));
+    expect(await screen.findByDisplayValue("3600")).toBeVisible();
+    expect(error).not.toBeInTheDocument();
+  });
+
   it.each(["agent:8", "http:openai/lite"])("filters auxiliary sources and saves %s independently", async value => {
     const user = userEvent.setup();
     const options = { ...CONFIG.options, provider_names: { openai: "OpenAI" }, model_names: { "openai/lite": "Mini" }, auxiliary_text_models: [

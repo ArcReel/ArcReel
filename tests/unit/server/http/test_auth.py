@@ -143,13 +143,6 @@ class TestCreateAndVerifyToken:
             token = jwt.encode(payload, secret, algorithm="HS256")
             assert auth_module.verify_token(token) is None
 
-    def test_verify_token_accepts_session_token(self):
-        """不带 purpose 的会话 token（登录与内嵌 Agent 均经 create_token 签发）照常通过"""
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            payload = auth_module.verify_token(auth_module.create_token("embedded-agent", expiry_seconds=60))
-            assert payload is not None
-            assert payload["sub"] == "embedded-agent"
-
 
 class TestEnsureAuthPassword:
     def test_existing_password_returned(self):

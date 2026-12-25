@@ -74,10 +74,6 @@ describe("parser output is normalized", () => {
   const nameNfd = "Hiếu".normalize("NFD");
   const BOM = "\uFEFF";
 
-  it("has distinct NFC / NFD byte forms in the fixtures", () => {
-    expect(nameNfc).not.toBe(nameNfd);
-  });
-
   it("emits NFC mention names regardless of the encoding written in the text", () => {
     expect(extractMentions(`@[${nameNfd}] 登场`)).toEqual([nameNfc]);
   });

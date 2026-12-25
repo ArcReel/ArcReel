@@ -137,7 +137,7 @@ export function EndpointDetail({
   const [builtinDefinition, setBuiltinDefinition] = useState<EndpointDefinition | null>(null);
   const [editorMode, setEditorMode] = useState<"form" | "json">("form");
   const [formEpoch, setFormEpoch] = useState(0);
-  const [validation, setValidation] = useState<EndpointValidateResponse | null>(null);
+  const [validated, setValidated] = useState<{ json: string; result: EndpointValidateResponse } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -163,8 +163,6 @@ export function EndpointDetail({
     return () => controller.abort();
   }, [builtinKey]);
 
-  const hasErrors = (validation?.errors.length ?? 0) > 0;
-
   const saveDefinition = useCallback(
     async (value: { definition: EndpointDefinition | null; jsonText: string | null }) => {
       if (!value.definition) return;
@@ -177,7 +175,9 @@ export function EndpointDetail({
         }
         if (!isRenderableDefinition(parsed)) throw new Error(t("ce_json_shape_error"));
       }
-      if (hasErrors) throw new Error(t("ce_save_blocked"));
+      if (validated?.result.errors.length && validated.json === JSON.stringify(value.definition)) {
+        throw new Error(t("ce_save_blocked"));
+      }
       const saved =
         persistedId === null
           ? await API.createCustomEndpoint(value.definition)
@@ -185,12 +185,16 @@ export function EndpointDetail({
       onSaved(saved);
       return { definition: isRenderableDefinition(saved.definition) ? saved.definition : value.definition, jsonText: null };
     },
-    [hasErrors, persistedId, onSaved, t],
+    [validated, persistedId, onSaved, t],
   );
 
   const editableSource = selection.mode === "new" || selection.mode === "custom" ? selection.definition : null;
   const source = useMemo(() => ({ definition: editableSource, jsonText: null as string | null }), [editableSource]);
   const unit = useEditUnit({ source, save: saveDefinition });
+  const discard = () => {
+    unit.discard();
+    setFormEpoch((epoch) => epoch + 1);
+  };
   const draft = editable ? unit.value.definition : builtinDefinition;
   const jsonText = unit.value.jsonText ?? JSON.stringify(draft ?? {}, null, 2);
   const jsonIssue = useMemo(() => {
@@ -204,6 +208,7 @@ export function EndpointDetail({
   const hasUnsavedChanges = unit.dirty;
 
   const draftJson = useMemo(() => (draft ? JSON.stringify(draft) : null), [draft]);
+  const validation = validated?.json === draftJson ? validated.result : null;
 
   useEffect(() => {
     if (!editable || draftJson === null) return;
@@ -215,7 +220,7 @@ export function EndpointDetail({
           signal: controller.signal,
         })
           .then((result) => {
-            if (!controller.signal.aborted) setValidation(result);
+            if (!controller.signal.aborted) setValidated({ json: draftJson, result });
           })
           .catch((error: unknown) => {
             // 校验请求本身失败时保留上一轮结果，不把网络问题呈现成定义错误。
@@ -511,7 +516,7 @@ export function EndpointDetail({
             menu={menu}
           />
         }
-        footer={editable && (unit.dirty || unit.status === "saving" || unit.status === "error") && <SaveBar unit={unit} />}
+        footer={editable && (unit.dirty || unit.status === "saving" || unit.status === "error") && <SaveBar unit={{ ...unit, discard }} />}
       >
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-6 py-6">
           {selection.mode === "new" && (
