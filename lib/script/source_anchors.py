@@ -1,32 +1,64 @@
 """镜头在规范化本集原文中的半开区间，偏移按 Unicode 码点计。"""
 
+import bisect
 import re
 import unicodedata
 
 from lib.episode.source_text import normalize_source_text
 from lib.script.script_editor import resolve_items
 
+_ELLIPSIS_RE = re.compile(r"…+|\.{3,}")
+_TRAILING_CLOSERS = frozenset("。！？；…”’）」』】.!?;\"')]}")
+
 
 def _content_char(char: str) -> bool:
     return not char.isspace() and not unicodedata.category(char).startswith("P")
 
 
-def locate_excerpt(text: str, excerpt: str, cursor: int = 0) -> tuple[int, int] | None:
-    """优先精确匹配。改编稿可省略标点和空白，或用省略号连接首尾摘录。"""
+class _CompactSource:
+    """按需构建整篇原文的去标点/空白视图，供 ``link_source`` 多镜头复用。"""
+
+    __slots__ = ("_compact", "_indices", "_text")
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._compact: str | None = None
+        self._indices: list[int] | None = None
+
+    def slice_from(self, cursor: int) -> tuple[str, list[int], int]:
+        if self._compact is None or self._indices is None:
+            category = unicodedata.category
+            indices = [i for i, ch in enumerate(self._text) if not ch.isspace() and category(ch)[0] != "P"]
+            self._indices = indices
+            self._compact = "".join(self._text[i] for i in indices)
+        return self._compact, self._indices, bisect.bisect_left(self._indices, cursor)
+
+
+def _locate_excerpt(
+    text: str,
+    excerpt: str,
+    cursor: int = 0,
+    compact_source: _CompactSource | None = None,
+) -> tuple[int, int] | None:
     excerpt = normalize_source_text(excerpt).strip()
     if not excerpt:
         return None
     at = text.find(excerpt, cursor)
     if at >= 0:
         return at, at + len(excerpt)
-    fragments = re.split(r"…+|\.{3,}", excerpt)
+    fragments = _ELLIPSIS_RE.split(excerpt)
     parts = ["".join(filter(_content_char, part)) for part in fragments]
     if not all(parts):
         return None
-    indices = [i for i in range(cursor, len(text)) if _content_char(text[i])]
-    compact = "".join(text[i] for i in indices)
-    start = compact.find(parts[0])
-    if start < 0 or start != compact.rfind(parts[0]):
+    if compact_source is not None:
+        compact, indices, c_cursor = compact_source.slice_from(cursor)
+    else:
+        category = unicodedata.category
+        indices = [i for i in range(cursor, len(text)) if not text[i].isspace() and category(text[i])[0] != "P"]
+        compact = "".join(text[i] for i in indices)
+        c_cursor = 0
+    start = compact.find(parts[0], c_cursor)
+    if start < 0 or start != compact.rfind(parts[0], c_cursor):
         return None
     end = start + len(parts[0])
     for part in parts[1:]:
@@ -35,9 +67,14 @@ def locate_excerpt(text: str, excerpt: str, cursor: int = 0) -> tuple[int, int] 
             return None
         end = pos + len(part)
     stop = indices[end - 1] + 1
-    while stop < len(text) and text[stop] in "。！？；…”’）」』】.!?;\"')]}":
+    while stop < len(text) and text[stop] in _TRAILING_CLOSERS:
         stop += 1
     return indices[start], stop
+
+
+def locate_excerpt(text: str, excerpt: str, cursor: int = 0) -> tuple[int, int] | None:
+    """优先精确匹配。改编稿可省略标点和空白，或用省略号连接首尾摘录。"""
+    return _locate_excerpt(text, excerpt, cursor)
 
 
 def link_source(
@@ -52,6 +89,7 @@ def link_source(
     field = "novel_text" if kind == "segments" else "source_text"
     previous = {row.get(key): row for row in (before or {}).get(kind, []) if isinstance(row, dict)}
     cursor = 0
+    compact_source = _CompactSource(text)
     for row in items:
         if not isinstance(row, dict):
             continue
@@ -79,10 +117,11 @@ def link_source(
             # 提交选段前可能有其他窗口改了原文。不能悄悄改指同文的第一处。
             span = row["source_anchor"] = {"start": 0, "end": 0}
         if not span and excerpt:
-            match = locate_excerpt(text, excerpt, cursor)
-            if not match and text.find(excerpt) >= 0 and text.find(excerpt) == text.rfind(excerpt):
-                start = text.index(excerpt)
-                match = (start, start + len(excerpt))
+            match = _locate_excerpt(text, excerpt, cursor, compact_source)
+            if not match:
+                at = text.find(excerpt)
+                if at >= 0 and at == text.rfind(excerpt):
+                    match = (at, at + len(excerpt))
             if match:
                 span = row["source_anchor"] = {"start": match[0], "end": match[1]}
         if span:
