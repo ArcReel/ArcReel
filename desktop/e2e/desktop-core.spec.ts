@@ -1,3 +1,4 @@
+import { transcodeRecording } from "./recording";
 import { expectSingleHeader } from "./window-chrome";
 import {
   test,
@@ -6,7 +7,6 @@ import {
   type Page,
   type ElectronApplication,
 } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -86,29 +86,7 @@ async function finish(page: Page, name: string) {
   const video = page.video()!;
   await app!.close();
   app = undefined;
-  const python =
-    process.platform === "win32"
-      ? "../.venv/Scripts/python.exe"
-      : "../.venv/bin/python";
-  const ffmpeg = execFileSync(
-    python,
-    ["-c", "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"],
-    { encoding: "utf8" },
-  ).trim();
-  execFileSync(ffmpeg, [
-    "-loglevel",
-    "error",
-    "-y",
-    "-i",
-    await video.path(),
-    "-pix_fmt",
-    "yuv420p",
-    "-vcodec",
-    "libx264",
-    "-movflags",
-    "+faststart",
-    join(output, name + ".mp4"),
-  ]);
+  transcodeRecording([await video.path()], join(output, name + ".mp4"));
 }
 async function ready(page: Page) {
   await page.waitForURL(/^arcreel-app:\/\/local\//, {

@@ -1,17 +1,12 @@
 import { createReadStream, readFileSync, statSync } from "node:fs";
 import type { APIRequestContext } from "@playwright/test";
 import { expect, test } from "./live-fixture.ts";
+import { post } from "./request.ts";
 
 const API = "/api/v1";
 const PNG = new URL("../../public/android-chrome-192x192.png", import.meta.url);
 
 test.use({ extraHTTPHeaders: { "Accept-Language": "zh" } });
-
-async function post<T>(request: APIRequestContext, path: string, data?: unknown): Promise<T> {
-  const response = await request.post(path, { data });
-  expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json()) as T;
-}
 
 async function seedProjectWithCharacter(
   request: APIRequestContext,

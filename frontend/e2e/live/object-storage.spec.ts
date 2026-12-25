@@ -1,15 +1,9 @@
-import type { APIRequestContext } from "@playwright/test";
 import { expect, test } from "./live-fixture.ts";
+import { post } from "./request.ts";
 
 const API = "/api/v1";
 
 test.use({ extraHTTPHeaders: { "Accept-Language": "zh" } });
-
-async function post<T>(request: APIRequestContext, path: string, data?: unknown): Promise<T> {
-  const response = await request.post(path, { data });
-  expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json()) as T;
-}
 
 test("object storage config persists across reload, passes 5-step S3 probe, switches target, and deletes cleanly", async ({
   page,

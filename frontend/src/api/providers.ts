@@ -16,7 +16,6 @@ import type {
   ProviderMultiplierInfo,
   ProviderModelItem,
   ProviderModelsResponse,
-  FetchProviderModelsResponse,
   AddProviderModelRequest,
   AddProviderModelResponse,
   ProviderModelDetail,
@@ -165,16 +164,6 @@ export const providersApi = {
     added: number; updated: number; removed: number; skipped: string[]; warnings: string[];
   }> {
     return apiTransport.request(`/providers/${encodeURIComponent(id)}/models/sync`, { method: "POST" });
-  },
-
-  async discoverProviderModels(
-    id: string,
-    options: { signal?: AbortSignal } = {}
-  ): Promise<FetchProviderModelsResponse> {
-    return apiTransport.request(`/providers/${encodeURIComponent(id)}/models/discover`, {
-      method: "POST",
-      signal: options.signal,
-    });
   },
 
   async testProviderModel(
@@ -336,10 +325,6 @@ export const providersApi = {
 
   async getCustomProvider(id: number, options: { signal?: AbortSignal } = {}): Promise<CustomProviderInfo> {
     return apiTransport.request(`/custom-providers/${id}`, { signal: options.signal });
-  },
-
-  async updateCustomProvider(id: number, data: Partial<Omit<CustomProviderCreateRequest, "discovery_format" | "models" | "image_max_workers" | "video_max_workers" | "audio_max_workers">>): Promise<void> {
-    return apiTransport.request(`/custom-providers/${id}`, { method: "PATCH", body: JSON.stringify(data) });
   },
 
   async fullUpdateCustomProvider(id: number, data: CustomProviderFullUpdateRequest): Promise<CustomProviderInfo> {

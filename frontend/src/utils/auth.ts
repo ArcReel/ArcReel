@@ -23,11 +23,6 @@ export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY);
 }
 
-export function getAuthHeader(): string | null {
-  const token = getToken();
-  return token ? `Bearer ${token}` : null;
-}
-
 /** 读取登录令牌里的用户名（JWT 的 sub），只用于显示，不做校验；令牌由服务端在每次请求时校验。 */
 export function tokenSubject(token: string | null): string | null {
   const payload = token?.split(".")[1];

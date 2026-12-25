@@ -5,32 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useTaskRefresh } from "@/hooks/useTaskRefresh";
 import { selectRecentTasks, useTasksStore } from "@/stores/tasks-store";
-import type { TaskItem } from "@/types";
-
-function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
-  return {
-    task_id: "task-1",
-    project_name: "demo",
-    task_type: "storyboard",
-    media_type: "image",
-    resource_id: "segment-1",
-    resource_type: null,
-    script_file: null,
-    payload: {},
-    status: "queued",
-    result: null,
-    error_message: null,
-    cancelled_by: null,
-    provider_id: null,
-    provider_job_id: null,
-    source: "webui",
-    queued_at: "2026-02-01T00:00:00Z",
-    started_at: null,
-    finished_at: null,
-    updated_at: "2026-02-01T00:00:00Z",
-    ...overrides,
-  };
-}
+import { makeTask } from "@/test/factories";
 
 describe("useTaskRefresh", () => {
   beforeEach(() => {
@@ -53,7 +28,7 @@ describe("useTaskRefresh", () => {
       total: 1,
     };
     const listSpy = vi.spyOn(API, "listTasks").mockResolvedValue({
-      items: [makeTask()],
+      items: [makeTask({ project_name: "demo" })],
       total: 1,
       page: 1,
       page_size: 200,
@@ -105,7 +80,7 @@ describe("useTaskRefresh", () => {
 
   it("clears stale tasks/stats when disabled after polling a real project", async () => {
     vi.spyOn(API, "listTasks").mockResolvedValue({
-      items: [makeTask()],
+      items: [makeTask({ project_name: "real-project" })],
       total: 1,
       page: 1,
       page_size: 200,

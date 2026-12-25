@@ -5,10 +5,10 @@ import { settingsSectionPath } from "@/app-routes";
 import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
 import { onFileDownloaded } from "@/utils/download";
-import { useDesktopHost, useDesktopUpdateState } from "./host";
+import { getDesktopHost, useDesktopUpdateState } from "./host";
 
 export function DesktopWindowBridge() {
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const { t } = useTranslation("dashboard");
   const [, navigate] = useLocation();
   useEffect(() => {
@@ -29,14 +29,14 @@ export function DesktopWindowBridge() {
 }
 
 export function DesktopDragStrip() {
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   return desktop?.capabilities.windowChrome
     ? <div aria-hidden data-desktop-drag className="fixed inset-x-0 top-0 z-50 h-[50px]" />
     : null;
 }
 
 export function DesktopUpdatePill() {
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const { t } = useTranslation("dashboard");
   const [, navigate] = useLocation();
   const update = useDesktopUpdateState();

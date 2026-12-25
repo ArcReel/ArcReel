@@ -278,38 +278,3 @@ export function ThumbnailPreviewButton({
     </PreviewCard.Trigger>
   );
 }
-
-export interface ThumbnailHoverTriggerProps {
-  item: ThumbnailPreviewItem;
-  children: ReactNode;
-  className?: string;
-}
-
-export function ThumbnailHoverTrigger({
-  item,
-  children,
-  className,
-}: ThumbnailHoverTriggerProps) {
-  const ctx = useContext(ThumbnailPreviewContext);
-  if (!ctx) {
-    return (
-      <ThumbnailPreviewGroup>
-        <ThumbnailHoverTrigger item={item} className={className}>
-          {children}
-        </ThumbnailHoverTrigger>
-      </ThumbnailPreviewGroup>
-    );
-  }
-
-  return (
-    <PreviewCard.Trigger
-      handle={ctx.handle}
-      payload={item}
-      delay={HOVER_OPEN_DELAY_MS}
-      closeDelay={HOVER_CLOSE_DELAY_MS}
-      render={<span className={cn("inline-flex", className)} />}
-    >
-      {children}
-    </PreviewCard.Trigger>
-  );
-}

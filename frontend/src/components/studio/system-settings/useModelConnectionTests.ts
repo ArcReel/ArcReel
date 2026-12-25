@@ -38,7 +38,6 @@ export interface ModelConnectionTestsHandle {
   runModels: (models: readonly ProviderModelItem[], options?: { isBatch?: boolean }) => Promise<void>;
   stop: () => void;
   invalidateModel: (modelId: string) => void;
-  clearResults: () => void;
 }
 
 function abortableDelay(ms: number, signal: AbortSignal): Promise<boolean> {
@@ -118,12 +117,6 @@ function rowStateFromTrialRun(run: TrialRunInfo, startedAt: number): ModelTestRo
     message: run.error,
     trialRunId: run.id,
   };
-}
-
-export function needsBillingConfirmation(
-  models: readonly ProviderModelItem[],
-): boolean {
-  return models.length > 0;
 }
 
 export function useModelConnectionTests(
@@ -243,10 +236,6 @@ export function useModelConnectionTests(
       delete next[modelId];
       return next;
     });
-  }, []);
-
-  const clearResults = useCallback(() => {
-    setRowStates({});
   }, []);
 
   const runModels = useCallback(
@@ -431,5 +420,5 @@ export function useModelConnectionTests(
     [providerId, pollIntervalMs, cancelActiveTrialRuns, reportCancelFailure],
   );
 
-  return { rowStates, running, batchProgress, runModels, stop, invalidateModel, clearResults };
+  return { rowStates, running, batchProgress, runModels, stop, invalidateModel };
 }

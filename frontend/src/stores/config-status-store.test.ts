@@ -128,7 +128,7 @@ describe("config-status-store", () => {
 
     await useConfigStatusStore.getState().fetch();
     expect(useConfigStatusStore.getState().initialized).toBe(true);
-    expect(useConfigStatusStore.getState().hasMediaType("audio")).toBe(true);
+    expect(useConfigStatusStore.getState().availableMediaTypes).toContain("audio");
 
     await useConfigStatusStore.getState().refresh();
 
@@ -193,11 +193,11 @@ describe("config-status-store", () => {
     await useConfigStatusStore.getState().fetch();
 
     const state = useConfigStatusStore.getState();
-    expect(state.hasMediaType("audio")).toBe(true);
+    expect(state.availableMediaTypes).toContain("audio");
     expect(state.issues).toHaveLength(0);
   });
 
-  it("exposes hasMediaType for audio without flagging it as a config issue", async () => {
+  it("reports audio availability without flagging it as a config issue", async () => {
     vi.spyOn(API, "getProviders").mockResolvedValue(
       makeProviders([
         {
@@ -215,7 +215,7 @@ describe("config-status-store", () => {
 
     await useConfigStatusStore.getState().fetch();
 
-    expect(useConfigStatusStore.getState().hasMediaType("audio")).toBe(true);
+    expect(useConfigStatusStore.getState().availableMediaTypes).toContain("audio");
     expect(useConfigStatusStore.getState().issues).toHaveLength(0);
   });
 
@@ -237,7 +237,7 @@ describe("config-status-store", () => {
 
     await useConfigStatusStore.getState().fetch();
 
-    expect(useConfigStatusStore.getState().hasMediaType("audio")).toBe(false);
+    expect(useConfigStatusStore.getState().availableMediaTypes).not.toContain("audio");
     expect(useConfigStatusStore.getState().issues).toHaveLength(0);
   });
 

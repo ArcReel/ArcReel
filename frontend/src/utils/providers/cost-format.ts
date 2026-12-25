@@ -1,4 +1,4 @@
-import type { CostBreakdown, CostByType } from "@/types";
+import type { CostBreakdown } from "@/types";
 
 const formatterCache = new Map<string, Intl.NumberFormat>();
 const CURRENCY_ORDER = ["CNY", "USD"];
@@ -68,28 +68,4 @@ export function formatCost(breakdown: CostBreakdown | undefined): string {
   const entries = costEntries(breakdown);
   if (entries.length === 0) return EMPTY_COST_PLACEHOLDER;
   return entries.map(([cur, amt]) => formatCurrencyAmount(cur, amt)).join(" + ");
-}
-
-export function formatCostOrZero(breakdown: CostBreakdown | undefined): string {
-  return formatCost(breakdown);
-}
-
-export function currentScriptBreakdown(byType: CostByType): CostBreakdown {
-  const withoutHistory: CostByType = { ...byType };
-  delete withoutHistory.unassigned;
-  return totalBreakdown(withoutHistory);
-}
-
-export function totalBreakdown(byType: CostByType): CostBreakdown {
-  const result: CostBreakdown = {};
-  for (const costs of Object.values(byType) as (CostBreakdown | undefined)[]) {
-    if (!costs) continue;
-    for (const [cur, amt] of Object.entries(costs)) {
-      result[cur] = (result[cur] ?? 0) + amt;
-    }
-  }
-  for (const cur of Object.keys(result)) {
-    result[cur] = Math.round(result[cur] * 10000) / 10000;
-  }
-  return result;
 }

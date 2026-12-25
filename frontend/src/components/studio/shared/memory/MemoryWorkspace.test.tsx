@@ -3,9 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
 import { API, ApiRequestError } from "@/api";
-import { MemoryWorkspace } from "../shared/memory/MemoryWorkspace";
+import { MemoryWorkspace } from "./MemoryWorkspace";
 import type { MemoryFact } from "@/types/agent/agent-memory";
-import { AgentMemorySection } from "./AgentMemorySection";
 
 const fact: MemoryFact = {
   id: "1", text: "手持摄影", kind: "style", previous: null, why: "纪实感",
@@ -15,12 +14,12 @@ const overview = { enabled: true, global_enabled: true, facts: [fact], archived_
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("AgentMemorySection", () => {
+describe("MemoryWorkspace", () => {
   it("防抖后用服务端多词搜索结果，再按类型筛选", async () => {
     const search = vi.spyOn(API, "getMemoryFacts").mockResolvedValueOnce({
       ...overview, facts: [fact, { ...fact, id: "2", text: "广角" }],
     }).mockResolvedValue(overview);
-    render(<AgentMemorySection />);
+    render(<MemoryWorkspace scope={{ level: "user" }} />);
     const field = await screen.findByRole("searchbox");
     fireEvent.change(field, { target: { value: "纪实" } });
     fireEvent.change(field, { target: { value: "纪实 手持" } });
@@ -48,7 +47,7 @@ describe("AgentMemorySection", () => {
     const save = vi.spyOn(API, "saveMemoryFact").mockRejectedValueOnce(
       new ApiRequestError("duplicate", { code: "memory_duplicate", existing_id: fact.id }, 409),
     ).mockResolvedValue(fact);
-    render(<AgentMemorySection />);
+    render(<MemoryWorkspace scope={{ level: "user" }} />);
     fireEvent.click(await screen.findByText("手动补充"));
     const dialog = within(screen.getByRole("dialog"));
     fireEvent.change(dialog.getByLabelText("记忆内容"), { target: { value: " 手持摄影 " } });
@@ -75,7 +74,7 @@ describe("AgentMemorySection", () => {
       ...overview, overflow_count: 2, facts: [{ ...fact, text: "广角", origin: "agent", previous: fact }],
     }).mockResolvedValue(overview);
     const undo = vi.spyOn(API, "revertMemoryFact").mockResolvedValue(fact);
-    render(<AgentMemorySection />);
+    render(<MemoryWorkspace scope={{ level: "user" }} />);
     expect(await screen.findByText(/摘要未收录的 2/)).toBeInTheDocument();
     expect(screen.getByRole("article")).toHaveTextContent("Agent");
     fireEvent.click(screen.getByRole("button", { name: "撤销修改" }));
@@ -95,7 +94,7 @@ describe("AgentMemorySection", () => {
 
   it.each(["手动补充", "编辑"])("%s 关闭动画期间保留表单内容", async (action) => {
     vi.spyOn(API, "getMemoryFacts").mockResolvedValue(overview);
-    render(<AgentMemorySection />);
+    render(<MemoryWorkspace scope={{ level: "user" }} />);
     fireEvent.click(await screen.findByRole("button", { name: action }));
     const popup = screen.getByRole("dialog");
     popup.getAnimations = () => [];
@@ -123,7 +122,7 @@ describe("AgentMemorySection", () => {
       .mockResolvedValue(overview);
     vi.spyOn(API, "deleteMemoryFact").mockResolvedValue({ archived: fact.id });
     const restore = vi.spyOn(API, "revertMemoryFact").mockResolvedValue(fact);
-    render(<AgentMemorySection />);
+    render(<MemoryWorkspace scope={{ level: "user" }} />);
     fireEvent.click(await screen.findByRole("button", { name: "归档" }));
     const archive = await screen.findByRole("button", { name: "已归档 (1)" });
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
@@ -140,7 +139,7 @@ describe("AgentMemorySection", () => {
       .mockResolvedValueOnce(overview).mockResolvedValue({ ...overview, facts: [{ ...fact, text: "固定机位" }] });
     vi.spyOn(API, "saveMemoryFact").mockRejectedValueOnce(new Error("磁盘已满"))
       .mockResolvedValueOnce(fact).mockResolvedValueOnce({ ...fact, text: "固定机位" });
-    render(<AgentMemorySection />);
+    render(<MemoryWorkspace scope={{ level: "user" }} />);
     fireEvent.click(await screen.findByText("手动补充"));
     const field = screen.getByLabelText("记忆内容");
     fireEvent.change(field, { target: { value: "手持摄影" } });
@@ -156,7 +155,7 @@ describe("AgentMemorySection", () => {
 
   it("全局与项目空状态给出匹配作用域的引导示例", async () => {
     vi.spyOn(API, "getMemoryFacts").mockResolvedValue({ ...overview, facts: [], total_active: 0 });
-    const { unmount } = render(<AgentMemorySection />);
+    const { unmount } = render(<MemoryWorkspace scope={{ level: "user" }} />);
     expect(await screen.findByText(/以后所有项目的转场都优先用硬切/)).toBeInTheDocument();
     unmount();
     render(<MemoryWorkspace scope={{ level: "project", projectName: "demo" }} />);
@@ -169,7 +168,7 @@ describe("AgentMemorySection", () => {
     vi.spyOn(API, "deleteMemoryFact").mockImplementationOnce(
       () => new Promise((resolve) => { finishArchive = () => resolve({ archived: fact.id }); }),
     );
-    render(<AgentMemorySection />);
+    render(<MemoryWorkspace scope={{ level: "user" }} />);
     const search = await screen.findByRole("searchbox");
     fireEvent.click(screen.getByRole("button", { name: "归档" }));
     fireEvent.change(search, { target: { value: "夜景" } });

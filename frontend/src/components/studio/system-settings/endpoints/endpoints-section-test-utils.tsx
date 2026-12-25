@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { Router, useSearch } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
+import { descriptor } from "@/test/endpoints";
 import { API } from "@/api";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useAppStore } from "@/stores/app-store";
@@ -49,29 +50,6 @@ export const MINE: CustomEndpointInfo = {
   created_at: null,
   updated_at: null,
 };
-
-export function descriptor(overrides: Partial<EndpointDescriptor>): EndpointDescriptor {
-  return {
-    key: "ce-7",
-    media_type: "video",
-    family: "custom",
-    kind: "declarative",
-    source: "custom",
-    display_name_key: "",
-    display_name: "Example Video API",
-    request_method: "POST",
-    request_path_template: "/v1/videos",
-    image_capabilities: null,
-    end_image_capable: false,
-    size_fixed: false,
-    duration_fixed: false,
-    duration_frame_rate_missing: false,
-    duration_tier_empty: false,
-    native_resolution: null,
-    requests: [],
-    ...overrides,
-  };
-}
 
 export const CATALOG: EndpointDescriptor[] = [
   descriptor({}),

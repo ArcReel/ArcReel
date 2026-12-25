@@ -16,8 +16,6 @@ export interface Toast {
   action?: ToastAction;
 }
 
-const ALL_ENTITIES_REVISION_KEY = "__all__";
-
 interface AppState {
   toast: Toast | null;
   pushToast: (text: string, tone?: Toast["tone"], options?: { action?: ToastAction }) => void;
@@ -43,7 +41,6 @@ interface AppState {
 
   entityRevisions: Record<string, number>;
   invalidateEntities: (keys: string[]) => void;
-  invalidateAllEntities: () => void;
   getEntityRevision: (key: string) => number;
 }
 
@@ -124,21 +121,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return { entityRevisions };
     }),
-  invalidateAllEntities: () =>
-    set((s) => ({
-      entityRevisions: {
-        ...s.entityRevisions,
-        [ALL_ENTITIES_REVISION_KEY]:
-          (s.entityRevisions[ALL_ENTITIES_REVISION_KEY] ?? 0) + 1,
-      },
-    })),
-  getEntityRevision: (key) => {
-    const entityRevisions = get().entityRevisions;
-    return (
-      (entityRevisions[key] ?? 0) +
-      (entityRevisions[ALL_ENTITIES_REVISION_KEY] ?? 0)
-    );
-  },
+  getEntityRevision: (key) => get().entityRevisions[key] ?? 0,
 }));
 
 useAuthStore.subscribe((state, previous) => {

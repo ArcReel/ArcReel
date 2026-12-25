@@ -125,7 +125,7 @@ function CliRow({ engine, loading, onPath }: {
   );
 }
 
-export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => void }) {
+export function AgentCliSection() {
   const { t, i18n } = useTranslation(["dashboard", "common"]);
   const { engines, loading, checkingUpdates, error: loadError, loadStatus, checkUpdates, updateEngine } = useHarnessStatusStore();
   const [pathTarget, setPathTarget] = useState<CliEngineStatus | null>(null);
@@ -145,10 +145,6 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (!loading && !useHarnessStatusStore.getState().loading) onLoaded?.(true);
-  }, [loading, onLoaded]);
 
   const check = async () => {
     if (loadError) return load();

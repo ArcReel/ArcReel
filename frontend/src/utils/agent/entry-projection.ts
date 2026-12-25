@@ -516,13 +516,6 @@ export function buildDraftTurn(draft: DraftState | null, replaced: boolean): Tur
   };
 }
 
-export function projectDraftToTurn(
-  draft: DraftState | null,
-  entries: TimelineEntry[],
-): Turn | null {
-  return buildDraftTurn(draft, isDraftReplaced(draft, collectCommittedMessageIds(entries)));
-}
-
 export interface DraftMirror extends DraftState {
   toolJson: Record<number, string>;
 }

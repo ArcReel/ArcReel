@@ -198,11 +198,10 @@ describe("pages/CredentialList connectivity diagnostics, auto-verify and race pr
     vi.restoreAllMocks();
   });
 
-  it("discards stale in-flight test responses when a newer test starts or when the credential is edited or deleted", async () => {
+  it("discards stale in-flight test responses when a newer test starts or when the credential is edited", async () => {
     const cred = mockCred({ id: 5, provider: "openai", name: "测试账号", is_active: true });
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [cred] });
     vi.spyOn(API, "updateCredential").mockResolvedValue();
-    vi.spyOn(API, "deleteCredential").mockResolvedValue();
 
     const first = createDeferred<{
       success: boolean;

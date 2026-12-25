@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { CHAT_ENDPOINT } from "@/test/endpoints";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
@@ -10,27 +11,6 @@ import type {
   ProviderMultiplierInfo,
 } from "@/types";
 import { CustomProviderForm } from "./CustomProviderForm";
-
-
-const CHAT_ENDPOINT: EndpointDescriptor = {
-  key: "openai-chat",
-  media_type: "text",
-  family: "openai",
-  kind: "python",
-  source: "builtin",
-  display_name_key: "endpoint_openai_chat",
-  display_name: null,
-  request_method: "POST",
-  request_path_template: "/v1/chat/completions",
-  image_capabilities: null,
-  end_image_capable: false,
-  size_fixed: false,
-  duration_fixed: false,
-  duration_frame_rate_missing: false,
-  duration_tier_empty: false,
-  native_resolution: null,
-  requests: [],
-};
 
 const VIDEO_ENDPOINT: EndpointDescriptor = {
   ...CHAT_ENDPOINT,

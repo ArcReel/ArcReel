@@ -1,16 +1,13 @@
 import type {
   ArtifactCount,
-  EpisodeMeta,
   EpisodeScript,
   ProjectData,
   ProjectStatus,
   WorkspaceResponse,
 } from "@/types";
-import { hasEpisodeDraft } from "@/utils/episode-display";
 import { stripScriptsPrefix } from "@/utils/tasks/task-target";
 import {
   IDLE_ACTIVE_SCRIPT,
-  type ActiveEpisodeScriptState,
   type ProjectRefreshScope,
   type ProjectsState,
 } from "./types";
@@ -19,19 +16,6 @@ export function normalizeScriptFile(scriptFile: string | null | undefined): stri
   if (!scriptFile) return null;
   const normalized = stripScriptsPrefix(scriptFile).trim();
   return normalized || null;
-}
-
-export function canPreviewEpisode(
-  episode: EpisodeMeta | undefined,
-  active: ActiveEpisodeScriptState,
-): boolean {
-  if (!episode || !hasEpisodeDraft(episode)) return false;
-  if (episode.script_status === "segmented") return true;
-  return (
-    active.status === "ready" &&
-    active.episode === episode.episode &&
-    active.scriptFile === normalizeScriptFile(episode.script_file)
-  );
 }
 
 export function episodeScriptRevisionKey(projectName: string, episode: number): string {

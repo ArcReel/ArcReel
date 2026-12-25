@@ -1,17 +1,5 @@
 export type CostBreakdown = Record<string, number>;
 
-export interface CostByType {
-  image?: CostBreakdown;
-  video?: CostBreakdown;
-  audio?: CostBreakdown;
-  text?: CostBreakdown;
-  characters?: CostBreakdown;
-  scenes?: CostBreakdown;
-  props?: CostBreakdown;
-  products?: CostBreakdown;
-  unassigned?: CostBreakdown;
-}
-
 interface VideoConfirmation {
   confirmed_request_duration_seconds?: number;
   confirmed_request_durations?: Record<string, number>;

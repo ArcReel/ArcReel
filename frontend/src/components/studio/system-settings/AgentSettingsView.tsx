@@ -10,9 +10,9 @@ import { CredentialsSection } from "./agent/CredentialsSection";
 import { Link } from "wouter";
 import { settingsSectionPath, type SettingsSection } from "@/app-routes";
 import { SkillWorkspace } from "../shared/skills/SkillWorkspace";
-import { AgentMemorySection } from "@/components/studio/system-settings/AgentMemorySection";
+import { MemoryWorkspace } from "../shared/memory/MemoryWorkspace";
 import { McpServersSection } from "@/components/studio/system-settings/agent/McpServersSection";
-import { AgentConfigTab } from "./agent/AgentConfigTab";
+import { AgentCliSection } from "./agent/AgentCliSection";
 import { ExternalAgentSection } from "./agent-access/ExternalAgentSection";
 import { SettingCard, SettingRow } from "./SettingRows";
 import { useInUseHarnessUpdates } from "@/stores/harness-status-store";
@@ -35,7 +35,7 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
       {active === "arcreel-agent" && <CredentialsSection />}
       {active === "agent-harness" && (
         <div className="flex flex-col gap-6">
-          <AgentConfigTab />
+          <AgentCliSection />
           <SettingCard title={t("auxiliary_text_section_title")}>
             <SettingRow label={<span className="text-sm text-muted-foreground">{t("auxiliary_text_hint")}</span>}>
               <Link className="text-sm font-medium text-primary hover:underline" href={settingsSectionPath("default-models")}>
@@ -46,7 +46,7 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
         </div>
       )}
       {active === "mcp-servers" && <McpSettings />}
-      {active === "agent-memory" && <AgentMemorySection />}
+      {active === "agent-memory" && <MemoryWorkspace scope={{ level: "user" }} />}
       {active === "agent-skills" && <SkillWorkspace />}
       {active === "external-agent" && <ExternalAgentSection focusTokens={section === "access-tokens"} />}
     </SubnavPage>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { tokenizePrompt, toScriptLines, type MentionLookup, type Token } from "./useUnitPromptHighlight";
+import { tokenizePrompt, type MentionLookup, type Token } from "./useUnitPromptHighlight";
 import { extractMentions } from "@/utils/reference-mentions";
 
 const LOOKUP: MentionLookup = {
@@ -49,29 +49,6 @@ describe("tokenizePrompt", () => {
   });
 });
 
-describe("toScriptLines", () => {
-
-  it("emits a dialogue speaker typed in NFD as NFC and resolves it against the lookup", () => {
-    const nameNfc = "Hiếu".normalize("NFC");
-    const nameNfd = "Hiếu".normalize("NFD");
-    expect(nameNfc).not.toBe(nameNfd);
-    const lookup: MentionLookup = { [nameNfc]: "character" };
-    const lines = toScriptLines(`@[${nameNfd}]：{我来了}`, lookup);
-    expect(lines).toEqual([
-      { kind: "dialogue", sourceLine: 0, speaker: nameNfc, speakerKind: "character", text: "我来了" },
-    ]);
-  });
-
-  it("keeps a whole-line utterance padded with whitespace on its own line", () => {
-    expect(toScriptLines("  @[张三]：{我来了}  ", LOOKUP)).toEqual([
-      { kind: "dialogue", sourceLine: 0, speaker: "张三", speakerKind: "character", text: "我来了" },
-    ]);
-    expect(toScriptLines("\t{风吹过旷野} ", LOOKUP)).toEqual([
-      { kind: "voiceover", sourceLine: 0, text: "风吹过旷野" },
-    ]);
-  });
-});
-
 describe("unicode line boundaries", () => {
   const LS = "\u2028";
 
@@ -81,18 +58,8 @@ describe("unicode line boundaries", () => {
     expect(extractMentions("@酒馆 内景。\x85@[张三]：{我来了}")).toEqual(["酒馆"]);
   });
 
-  it("treats CRLF as one boundary rather than two", () => {
-    const lines = toScriptLines("中景\r\n近景", LOOKUP);
-    expect(lines.map((l) => l.sourceLine)).toEqual([0, 1]);
-  });
-
   it("keeps tokenizePrompt output concatenable back to the source text", () => {
     const text = `@主角 在场。${LS}@[张三]：{我来了}\r\n结束`;
     expect(tokenizePrompt(text, LOOKUP).map((t) => t.text).join("")).toBe(text);
-  });
-
-  it("splits a line that follows a unicode separator", () => {
-    const lines = toScriptLines(`@[张三]：{我来了}${LS}近景`, LOOKUP);
-    expect(lines.map((l) => l.kind)).toEqual(["dialogue", "text"]);
   });
 });

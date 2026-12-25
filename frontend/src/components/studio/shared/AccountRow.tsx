@@ -1,5 +1,5 @@
 import { DesktopConnections } from "@/desktop/DesktopConnections";
-import { useDesktopHost } from "@/desktop/host";
+import { getDesktopHost } from "@/desktop/host";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { LogOut, MoreHorizontal, Settings, UserRound } from "lucide-react";
@@ -15,7 +15,7 @@ export function AccountRow({ rail, global }: { rail?: boolean; global?: boolean 
   const signedIn = useAuthStore((s) => s.token !== null);
   const confirmLeave = useConfirmLeave();
   const logout = useAuthStore((s) => s.logout);
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const compact = global || rail;
   return (
     <Popover>

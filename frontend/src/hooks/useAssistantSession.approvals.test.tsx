@@ -7,32 +7,9 @@ import { AgentDock } from "@/components/studio/agent/AgentDock";
 import { useAssistantSession } from "./useAssistantSession";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import type { SessionMeta } from "@/types";
+import { mockIdleSession } from "@/test/assistant-session";
 import { createDeferred } from "@/test/deferred";
 import { FakeSseStream } from "@/test/fakeSseStream";
-
-function makeSession(id: string, status: SessionMeta["status"]): SessionMeta {
-  return {
-    id,
-    project_name: "demo",
-    title: id,
-    status,
-    created_at: "2026-02-01T00:00:00Z",
-    updated_at: "2026-02-01T00:00:00Z",
-  };
-}
-
-function mockIdleSession() {
-  vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: [makeSession("session-1", "idle")] });
-  vi.spyOn(API, "getAssistantSession").mockResolvedValue({ session: makeSession("session-1", "idle") });
-  vi.spyOn(API, "listAssistantEntries").mockResolvedValue({
-    session_id: "session-1",
-    status: "idle",
-    entries: [],
-    draft: null,
-    draft_rev: 0,
-  });
-}
 
 beforeEach(() => {
   useAssistantStore.setState(useAssistantStore.getInitialState(), true);

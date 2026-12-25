@@ -6,7 +6,6 @@ import {
   isSpeechMark,
   mentionNameFromMatch,
   normalizeAssetName,
-  splitScriptLines,
   splitSpeechLine,
   type MentionLookup,
 } from "@/utils/reference-mentions";
@@ -77,38 +76,4 @@ function pushMentionTokens(out: Token[], text: string, lookup: MentionLookup): v
 
 export function useUnitPromptHighlight(text: string, lookup: MentionLookup): Token[] {
   return useMemo(() => tokenizePrompt(text, lookup), [text, lookup]);
-}
-
-export type ScriptLine =
-  | { kind: "dialogue"; sourceLine: number; speaker: string; speakerKind: MentionKind; text: string }
-  | { kind: "voiceover"; sourceLine: number; text: string }
-  | { kind: "text"; sourceLine: number; tokens: Token[] };
-
-export function toScriptLines(text: string, lookup: MentionLookup): ScriptLine[] {
-  const lines: ScriptLine[] = [];
-  for (const [sourceLine, raw] of splitScriptLines(text).entries()) {
-    const parts = splitSpeechLine(raw.trim());
-    const marks = parts.filter(isSpeechMark);
-    const only =
-      marks.length === 1 && parts.every((part) => isSpeechMark(part) || part.trim() === "") ? marks[0] : null;
-
-    if (only) {
-      if (only.speaker) {
-        lines.push({
-          kind: "dialogue",
-          sourceLine,
-          speaker: only.speaker,
-          speakerKind: speakerKindOf(only.speaker, lookup),
-          text: only.text,
-        });
-      } else {
-        lines.push({ kind: "voiceover", sourceLine, text: only.text });
-      }
-      continue;
-    }
-    const tokens: Token[] = [];
-    pushLineTokens(tokens, raw, lookup);
-    lines.push({ kind: "text", sourceLine, tokens });
-  }
-  return lines;
 }

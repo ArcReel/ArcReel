@@ -109,7 +109,6 @@ interface ConfigStatusState {
   loading: boolean;
   initialized: boolean;
   pendingRefresh: boolean;
-  hasMediaType: (type: string) => boolean;
   fetch: () => Promise<void>;
   refresh: (catalog?: ProviderSnapshot) => Promise<void>;
 }
@@ -150,8 +149,6 @@ export const useConfigStatusStore = create<ConfigStatusState>((set, get) => {
     loading: false,
     initialized: false,
     pendingRefresh: false,
-
-    hasMediaType: (type: string) => get().availableMediaTypes.includes(type),
 
     fetch: async () => {
       if (get().initialized) return;

@@ -1,72 +1,25 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { CHAT_ENDPOINT, descriptor } from "@/test/endpoints";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
-import type { EndpointDescriptor } from "@/types";
 import { CustomProviderForm } from "./CustomProviderForm";
 
-
-const CHAT_ENDPOINT: EndpointDescriptor = {
-  key: "openai-chat",
-  media_type: "text",
-  family: "openai",
-  kind: "python",
-  source: "builtin",
-  display_name_key: "endpoint_openai_chat_display",
-  display_name: null,
-  request_method: "POST",
-  request_path_template: "/v1/chat/completions",
-  image_capabilities: null,
-  end_image_capable: false,
-  size_fixed: false,
-  duration_fixed: false,
-  duration_frame_rate_missing: false,
-  duration_tier_empty: false,
-  native_resolution: null,
-  requests: [],
-};
-
-const DECLARATIVE_VIDEO_ENDPOINT: EndpointDescriptor = {
+const DECLARATIVE_VIDEO_ENDPOINT = descriptor({
   key: "ce-1",
-  media_type: "video",
-  family: "custom",
-  kind: "declarative",
-  source: "custom",
-  display_name_key: "",
   display_name: "我的声明式端点",
-  request_method: "POST",
   request_path_template: "/v1/video/create",
-  image_capabilities: null,
   end_image_capable: true,
-  size_fixed: false,
-  duration_fixed: false,
-  duration_frame_rate_missing: false,
-  duration_tier_empty: false,
-  native_resolution: null,
-  requests: [],
-};
+});
 
-const COMFYUI_VIDEO_ENDPOINT: EndpointDescriptor = {
+const COMFYUI_VIDEO_ENDPOINT = descriptor({
   key: "ce-2",
-  media_type: "video",
-  family: "custom",
   kind: "comfyui",
-  source: "custom",
-  display_name_key: "",
   display_name: "我的 Wan workflow",
-  request_method: "POST",
   request_path_template: "/prompt",
-  image_capabilities: null,
-  end_image_capable: false,
-  size_fixed: false,
-  duration_fixed: false,
-  duration_frame_rate_missing: false,
-  duration_tier_empty: false,
-  native_resolution: null,
-  requests: [],
-};
+});
 
 const ALL_ENDPOINTS = [CHAT_ENDPOINT, DECLARATIVE_VIDEO_ENDPOINT, COMFYUI_VIDEO_ENDPOINT];
 

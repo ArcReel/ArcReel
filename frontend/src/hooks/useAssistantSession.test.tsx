@@ -11,8 +11,8 @@ import type {
   QueuedMessage,
   SessionMeta,
   SkillInfo,
-  TimelineEntry,
 } from "@/types";
+import { makeEntriesResponse, makeSession, mockIdleSession, userEntry } from "@/test/assistant-session";
 import { createDeferred } from "@/test/deferred";
 import { FakeSseStream } from "@/test/fakeSseStream";
 import { useAssistantSession } from "./useAssistantSession";
@@ -21,17 +21,6 @@ async function openSession() {
   const hook = renderHook(() => useAssistantSession("demo"));
   await act(async () => { await hook.result.current.switchSession("session-1"); });
   return hook;
-}
-
-function makeSession(id: string, status: SessionMeta["status"]): SessionMeta {
-  return {
-    id,
-    project_name: "demo",
-    title: id,
-    status,
-    created_at: "2026-02-01T00:00:00Z",
-    updated_at: "2026-02-01T00:00:00Z",
-  };
 }
 
 function makePendingQuestion(questionId = "q-1"): PendingQuestion {
@@ -51,31 +40,8 @@ function makePendingQuestion(questionId = "q-1"): PendingQuestion {
   };
 }
 
-function makeEntriesResponse(overrides: Partial<EntriesResponse> = {}): EntriesResponse {
-  return {
-    session_id: "session-1",
-    status: "idle",
-    entries: [],
-    draft: null,
-    draft_rev: 0,
-    ...overrides,
-  };
-}
-
-function userEntry(seq: number, text: string): TimelineEntry {
-  return { seq, type: "user", content: [{ type: "text", text }], uuid: `u-${seq}` };
-}
-
 function queuedMessage(id: string, text: string): QueuedMessage {
   return { id, content: [{ type: "text", text }], timestamp: "2026-02-01T00:00:00Z", state: "queued", revision: 0 };
-}
-
-function mockIdleSession(entries: TimelineEntry[] = []) {
-  vi.spyOn(API, "listAssistantSessions").mockResolvedValue({
-    sessions: [makeSession("session-1", "idle")],
-  });
-  vi.spyOn(API, "getAssistantSession").mockResolvedValue({ session: makeSession("session-1", "idle") });
-  vi.spyOn(API, "listAssistantEntries").mockResolvedValue(makeEntriesResponse({ entries }));
 }
 
 function mockRunningSession() {

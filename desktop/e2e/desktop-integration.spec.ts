@@ -1,4 +1,5 @@
-import { seed, exportDraft, python } from "./draft";
+import { transcodeRecording } from "./recording";
+import { seed, exportDraft } from "./draft";
 import { expectSingleHeader } from "./window-chrome";
 import { _electron, test, expect, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -211,25 +212,7 @@ test("React chrome, native theme, storage, agent, updates and draft installation
   } finally {
     await app.close();
     try {
-      const ffmpeg = execFileSync(
-        python,
-        ["-c", "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"],
-        { encoding: "utf8" },
-      ).trim();
-      execFileSync(ffmpeg, [
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
-        await video.path(),
-        "-pix_fmt",
-        "yuv420p",
-        "-vcodec",
-        "libx264",
-        "-movflags",
-        "+faststart",
-        join(output, "phase3-ui-integration.mp4"),
-      ]);
+      transcodeRecording([await video.path()], join(output, "phase3-ui-integration.mp4"));
     } finally {
       rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     }
