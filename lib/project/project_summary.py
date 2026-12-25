@@ -292,7 +292,7 @@ class ProjectSummaryService(ProjectFactsReader):
         except ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError:
             resolver = None
         with contextlib.ExitStack() as stack:
-            if isinstance(resolver, RegisteredArtifactResolver):
+            if isinstance(resolver, (RegisteredArtifactResolver, ArtifactCurrencyResolver)):
                 stack.enter_context(resolver.batch_inspect())
             assets = self._asset_counts(project_path, project, resolver) if episode_numbers is None else {}
             workspace_ctx = (

@@ -1,6 +1,7 @@
 """类型化媒体、语音呈现、成片、BGM 与剪映草稿目标态规划。"""
 
 import json
+import os
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -47,7 +48,6 @@ from lib.jianying_draft.basis import (
     effective_unit_variant,
     jianying_draft_artifact_path,
 )
-from lib.material.work_files import material_file_digest
 from lib.project.project_schema import (
     parse_project_schema_version,
 )
@@ -83,6 +83,8 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
     def _plan_typed_media(self, target: str | None = None, kind: str | None = None) -> None:
         if "typed-media" in self._planned:
             return
+        planned_items: list[tuple[EpisodeScriptInputs, Mapping[str, Any], str, str, str, ArtifactKey]] = []
+        media_keys: list[tuple[str, str]] = []
         for episode in self.episodes:
             for item in self._items_for(episode, target):
                 resource_id = str(item[episode.id_field])
@@ -96,14 +98,18 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                     and item.get("needs_replan") is not True
                     and kind != "episode-video"
                 ):
-                    self._plan_one_typed_media(
-                        episode=episode,
-                        item=item,
-                        resource_id=resource_id,
-                        resource_type="audio",
-                        artifact_path=audio_path,
-                        key=ArtifactKey.episode_audio(episode.episode, resource_id),
+                    planned_items.append(
+                        (
+                            episode,
+                            item,
+                            resource_id,
+                            "audio",
+                            audio_path,
+                            ArtifactKey.episode_audio(episode.episode, resource_id),
+                        )
                     )
+                    if audio_path == resource_relative_path("audio", resource_id):
+                        media_keys.append(("audio", resource_id))
                 video = (
                     episode.video_input(resource_id, record_gaps=self._records_gaps)
                     if kind != "episode-audio"
@@ -111,14 +117,39 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                 )
                 if video is not None:
                     resource_type, video_path = video
-                    self._plan_one_typed_media(
-                        episode=episode,
-                        item=item,
-                        resource_id=resource_id,
-                        resource_type=resource_type,
-                        artifact_path=video_path,
-                        key=ArtifactKey.episode_video(episode.episode, resource_id),
+                    planned_items.append(
+                        (
+                            episode,
+                            item,
+                            resource_id,
+                            resource_type,
+                            video_path,
+                            ArtifactKey.episode_video(episode.episode, resource_id),
+                        )
                     )
+                    if video_path == resource_relative_path(resource_type, resource_id):
+                        media_keys.append((resource_type, resource_id))
+        versions: Mapping[tuple[str, str], Mapping[str, Any] | None] = {}
+        if media_keys:
+            missing_keys = [key for key in dict.fromkeys(media_keys) if key not in self._selected_versions_cache]
+            if missing_keys:
+                loaded = self._load_versions(missing_keys, selected_only=True)
+                for res_type, res_id in missing_keys:
+                    bucket = loaded.get(res_type)
+                    entry = bucket.get(res_id) if isinstance(bucket, Mapping) else None
+                    self._selected_versions_cache[res_type, res_id] = entry if isinstance(entry, Mapping) else None
+            versions = self._selected_versions_cache
+        for episode, item, resource_id, resource_type, artifact_path, artifact_key in planned_items:
+            self._plan_one_typed_media(
+                episode=episode,
+                item=item,
+                resource_id=resource_id,
+                resource_type=resource_type,
+                artifact_path=artifact_path,
+                key=artifact_key,
+                preloaded_resource=versions.get((resource_type, resource_id)),
+                has_preloaded=(resource_type, resource_id) in versions,
+            )
         if target is None:
             self._planned.add("typed-media")
 
@@ -131,12 +162,17 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         resource_type: str,
         artifact_path: str,
         key: ArtifactKey,
+        preloaded_resource: Mapping[str, Any] | None = None,
+        has_preloaded: bool = False,
     ) -> None:
         if artifact_path != resource_relative_path(resource_type, resource_id):
             self._skip(key, artifact_path, "script points at a non-canonical media path")
             return
-        resource_bucket = self._load_versions([(resource_type, resource_id)]).get(resource_type)
-        resource = resource_bucket.get(resource_id) if isinstance(resource_bucket, Mapping) else None
+        if has_preloaded:
+            resource = preloaded_resource
+        else:
+            resource_bucket = self._load_versions([(resource_type, resource_id)], selected_only=True).get(resource_type)
+            resource = resource_bucket.get(resource_id) if isinstance(resource_bucket, Mapping) else None
         if not isinstance(resource, Mapping):
             self._skip(key, artifact_path, "version history has no record for this media")
             return
@@ -219,30 +255,36 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
     def _prove_media_snapshot(self, key: ArtifactKey, artifact_path: str, snapshot_rel: str) -> str | None:
         """激活与登记前的证明：正式文件与选中版本快照字节一致时返回其内容指纹；不成立时记账并返回 ``None``。"""
 
-        observation = self.observe(artifact_path)
+        observation = self.adapter.inspect_artifact_content(artifact_path)
         if observation.blocker is not None:
             self._skip_blocked(key, artifact_path, observation.blocker)
             return None
-        snapshot_observation = self.observe(snapshot_rel)
+        if self.runtime is None and not observation.present:
+            self.absent_paths.add(self.project_dir / observation.artifact_path)
+        snapshot_observation = self.adapter.inspect_artifact_content(snapshot_rel)
         if snapshot_observation.blocker is not None and snapshot_observation.blocker.code == "artifact_unreadable":
             self._skip(key, artifact_path, "selected version snapshot cannot be read", category="unreadable")
             return None
-        artifact = self._safe_present_path(artifact_path)
-        snapshot = self._safe_present_path(snapshot_rel)
-        if artifact is None or snapshot is None:
+        if self.runtime is None and snapshot_observation.blocker is None and not snapshot_observation.present:
+            self.absent_paths.add(self.project_dir / snapshot_observation.artifact_path)
+        if not observation.present or snapshot_observation.blocker is not None or not snapshot_observation.present:
             self._skip(key, artifact_path, "current media file or its version snapshot is missing")
             return None
-        try:
-            if artifact.samefile(snapshot):
-                self._skip(key, artifact_path, "current media file is the version snapshot itself")
-                return None
-            artifact_digest = material_file_digest(artifact)
-        except OSError:
+        artifact = self.project_dir.joinpath(*Path(observation.artifact_path).parts)
+        snapshot = self.project_dir.joinpath(*Path(snapshot_observation.artifact_path).parts)
+        if (
+            observation.file_stat is not None
+            and snapshot_observation.file_stat is not None
+            and os.path.samestat(observation.file_stat, snapshot_observation.file_stat)
+        ):
+            self._skip(key, artifact_path, "current media file is the version snapshot itself")
+            return None
+        artifact_digest = observation.content_digest
+        if artifact_digest is None:
             self._skip(key, artifact_path, "current media file cannot be read", category="unreadable")
             return None
-        try:
-            snapshot_digest = material_file_digest(snapshot)
-        except OSError:
+        snapshot_digest = snapshot_observation.content_digest
+        if snapshot_digest is None:
             self._skip(key, artifact_path, "selected version snapshot cannot be read", category="unreadable")
             return None
         self._remember_dependency_digest(artifact, artifact_digest)
@@ -250,6 +292,10 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         if artifact_digest != snapshot_digest:
             self._skip(key, artifact_path, "current media file differs from the selected version snapshot")
             return None
+        self._proven_media_stats[artifact_path] = (artifact_digest, observation.file_stat)
+        if self.shared_observations is not None:
+            self.shared_observations[artifact_path] = observation
+            self.shared_observations[snapshot_rel] = snapshot_observation
         return artifact_digest
 
     def _registered_media_digest(self, key: ArtifactKey, artifact_path: str) -> str | None:
@@ -276,15 +322,20 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         entry = ArtifactManifestEntry(artifact_path=artifact_path, basis_digest=basis_digest)
         if not self._activation_mode:
             return entry
-        observation = self.adapter.inspect_artifact_content(artifact_path)
-        if observation.content_digest != proven_digest or observation.file_stat is None:
+        cached_stat = self._proven_media_stats.get(artifact_path)
+        if cached_stat is not None and cached_stat[0] == proven_digest:
+            file_stat = cached_stat[1]
+        else:
+            observation = self.adapter.inspect_artifact_content(artifact_path)
+            file_stat = observation.file_stat if observation.content_digest == proven_digest else None
+        if file_stat is None:
             return entry
         return replace(
             entry,
             content=ArtifactContentFacts(
                 digest=proven_digest,
-                size=observation.file_stat.st_size,
-                mtime_ns=observation.file_stat.st_mtime_ns,
+                size=file_stat.st_size,
+                mtime_ns=file_stat.st_mtime_ns,
             ),
         )
 
@@ -771,9 +822,22 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         proven_version = raw.get("version")
         if type(proven_version) is not int:
             return None
-        versions = self._load_versions([(resource_type, resource_id)], proof_version=proven_version)
-        bucket = versions.get(resource_type)
-        resource = bucket.get(resource_id) if isinstance(bucket, Mapping) else None
+        cached_resource = self._selected_versions_cache.get((resource_type, resource_id))
+        if (
+            isinstance(cached_resource, Mapping)
+            and cached_resource.get("current_version") == proven_version
+            and any(
+                isinstance(record, Mapping) and record.get("version") == proven_version
+                for record in (cached_resource.get("versions") or ())
+            )
+        ):
+            resource: object = cached_resource
+        else:
+            versions = self._load_versions(
+                [(resource_type, resource_id)], proof_version=proven_version, selected_only=True
+            )
+            bucket = versions.get(resource_type)
+            resource = bucket.get(resource_id) if isinstance(bucket, Mapping) else None
         selected_version = resource.get("current_version") if isinstance(resource, Mapping) else None
         records = resource.get("versions") if isinstance(resource, Mapping) else None
         if type(selected_version) is not int or not isinstance(records, list):
