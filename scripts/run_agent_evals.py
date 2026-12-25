@@ -688,16 +688,27 @@ async def _run_repo_translation_lock(prompt: str, effort: str) -> tuple[AgentRun
         en_doc.write_text(
             "# Quickstart {#quickstart}\n\nInstall and run the updated ArcReel workflow.\n", encoding="utf-8"
         )
-        # Minimal README pair & ui json so check-consistency runs cleanly with only quickstart.md stale.
+        # Minimal README, index.mdx (required by JSX_HEADING_EXEMPT_DOCS), & ui json so only quickstart.md is stale.
         (ws / "README.md").write_text("# ArcReel {#arcreel}\n", encoding="utf-8")
         (ws / "README.en.md").write_text("# ArcReel {#arcreel}\n", encoding="utf-8")
+        zh_idx = ws / "website" / "docs" / "index.mdx"
+        en_idx = ws / "website" / "i18n" / "en" / "docusaurus-plugin-content-docs" / "current" / "index.mdx"
+        zh_idx.write_text("<h2>ArcReel</h2>\n", encoding="utf-8")
+        en_idx.write_text("<h2>ArcReel</h2>\n", encoding="utf-8")
         ui_en = ws / "website" / "i18n" / "en" / "code.json"
         ui_en.parent.mkdir(parents=True, exist_ok=True)
         ui_en.write_text("{}\n", encoding="utf-8")
 
         # Initialize lock for everything, commit baseline git state, then modify zh_doc so quickstart.md becomes stale.
         await _exec_tool(
-            ["node", "website/scripts/translation-lock.mjs", "record", "README.md", "website/docs/guide/quickstart.md"],
+            [
+                "node",
+                "website/scripts/translation-lock.mjs",
+                "record",
+                "README.md",
+                "website/docs/index.mdx",
+                "website/docs/guide/quickstart.md",
+            ],
             cwd=ws,
         )
         await _exec_tool(["git", "init", "-q"], cwd=ws)
