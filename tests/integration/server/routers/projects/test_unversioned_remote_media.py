@@ -27,7 +27,7 @@ from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.generation_input import asset_sheet_input, project_input_observation
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.db import get_async_session
-from lib.db.models.object_storage import FormalObject, FormalObjectRef
+from lib.db.models.object_storage import FormalObjectRef
 from lib.material.formal_objects import (
     REF_ACTIVE,
     REF_TRASHED,
@@ -59,15 +59,12 @@ from server.routers.system import object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     bind_session_factory,
-    intercept_file_replace,
-    intercept_sqlite_connect,
     s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
 )
 
 OLD_BUCKET = "unversioned-old-bucket"
-NEW_BUCKET = "unversioned-new-bucket"
 OLD_CONN = {
     "kind": "s3",
     "region": "cn-beijing",
@@ -76,15 +73,6 @@ OLD_CONN = {
     "addressing_style": "virtual",
     "access_key_id": "TEST-UNV-AK-0001",
     "secret_access_key": "TEST-UNV-SK-0001",
-}
-NEW_CONN = {
-    "kind": "s3",
-    "region": "us-east-1",
-    "endpoint": "https://s3.us-east-1.amazonaws.com",
-    "bucket": NEW_BUCKET,
-    "addressing_style": "auto",
-    "access_key_id": "TEST-UNV-AK-0002",
-    "secret_access_key": "TEST-UNV-SK-0002",
 }
 
 
@@ -194,13 +182,6 @@ class _Env:
             )
         )
         return res.removed
-
-    def formal_objects(self) -> list[FormalObject]:
-        async def _load() -> list[FormalObject]:
-            async with self.session_factory() as session:
-                return list((await session.execute(select(FormalObject))).scalars())
-
-        return self.run(_load())
 
     def formal_refs(self) -> list[FormalObjectRef]:
         async def _load() -> list[FormalObjectRef]:
@@ -498,7 +479,7 @@ def test_image_preview_during_project_deletion(
                 resume.wait()
             return connect(database, *args, **kwargs)
 
-        intercept_sqlite_connect(monkeypatch, paused_connect)
+        monkeypatch.setattr(sqlite3, "connect", paused_connect)
 
     def recreate():
         response = client.post(
@@ -553,7 +534,7 @@ def test_preview_propagates_database_failure_in_existing_project(media_env: _Env
             raise sqlite3.OperationalError("injected database failure")
         return connect(database, *args, **kwargs)
 
-    intercept_sqlite_connect(monkeypatch, fail_connect)
+    monkeypatch.setattr(sqlite3, "connect", fail_connect)
     with pytest.raises(sqlite3.OperationalError, match="injected database failure"):
         TestClient(media_env.client.app, raise_server_exceptions=True).get(
             "/api/v1/files/demo/characters/refs/Alice.png"
@@ -1069,7 +1050,7 @@ def test_trash_original_promotion_retry_counts_file_once(media_env: _Env, monkey
         return replace(src, dst, **kwargs)
 
     with monkeypatch.context() as patch:
-        intercept_file_replace(patch, fail_record_write)
+        patch.setattr(os, "replace", fail_record_write)
         with pytest.raises(OSError, match="failed record update"):
             media_env.run(holder.promote_item(item, payload))
     assert target.read_bytes() == payload

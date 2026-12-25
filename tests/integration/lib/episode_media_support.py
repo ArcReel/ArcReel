@@ -62,13 +62,6 @@ def write_registered_script(
     register_current_artifact(project_path, ArtifactKey.episode_script(episode))
 
 
-def write_episode_source(project_path: Path, episode: int = 1, text: str = "原文") -> None:
-    """写分集原文。"""
-    path = project_path / "source" / f"episode_{episode}.txt"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-
-
 def commit_media_version(project_path: Path, resource_type: str, resource_id: str) -> str:
     """按规范路径落一个媒体产物并提交版本记录，返回项目内相对路径。
 
@@ -153,38 +146,3 @@ def create_edit_timeline(pm: ProjectManager, episode: int = 1) -> str:
         )
     )
     return readout.timeline.id
-
-
-def episodes_with_media(pm: ProjectManager, project_path: Path, count: int) -> None:
-    """``count`` 集，每集一个分镜，分镜图与视频齐备（视频带版本记录）并补录进清单。"""
-
-    source_text = "完整原文"
-    write_source(pm, project_path, source_text)
-
-    def _plan(project: dict) -> None:
-        project["episodes"] = [
-            {"episode": episode, "script_file": f"scripts/episode_{episode}.json", "ledger_status": "planned"}
-            for episode in range(1, count + 1)
-        ]
-
-    pm.update_project("demo", _plan)
-    for episode in range(1, count + 1):
-        write_episode_source(project_path, episode)
-        resource_id = f"E{episode}S01"
-        write_registered_script(
-            project_path,
-            {
-                "episode": episode,
-                "title": f"第{episode}集",
-                "content_mode": "narration",
-                "segments": [
-                    valid_narration_segment(
-                        segment_id=resource_id,
-                        generated_assets=complete_episode_media(project_path, resource_id),
-                    )
-                ],
-            },
-            episode=episode,
-            filename=f"episode_{episode}.json",
-        )
-    register_produced_artifacts(project_path)

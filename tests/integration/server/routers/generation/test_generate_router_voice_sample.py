@@ -16,11 +16,9 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.i18n.zh import errors as zh_errors
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import resource_relative_path
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.generation import generate
-from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import bind_session_factory, use_audio_read_identity, use_generation_queue, use_project_manager
+from tests.fakes import use_audio_read_identity
+from tests.integration.server.routers.generation.app_support import build_generation_app
 
 
 def _seed_project(tmp_path: Path, *characters: str) -> tuple[ProjectManager, Path]:
@@ -40,11 +38,6 @@ def _build_app(
     audio_provider_ready: bool = True,
     resolve_error: Exception | None = None,
 ) -> tuple[FastAPI, GenerationQueue]:
-    queue = GenerationQueue(session_factory=session_factory, project_manager=pm)
-    bind_session_factory(monkeypatch, session_factory)
-    use_project_manager(monkeypatch, pm)
-    use_generation_queue(monkeypatch, queue)
-
     async def _resolve(self, project, payload=None):
         if resolve_error is not None:
             raise resolve_error
@@ -54,11 +47,7 @@ def _build_app(
 
     use_audio_read_identity(monkeypatch, _resolve)
 
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return app, queue
+    return build_generation_app(monkeypatch, pm, session_factory)
 
 
 def _write_sample(project_path: Path, char_name: str, content: bytes = b"fake-wav") -> str:

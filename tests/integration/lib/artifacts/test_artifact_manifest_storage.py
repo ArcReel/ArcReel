@@ -25,25 +25,6 @@ from lib.artifacts.artifact_manifest import (
 )
 from tests.integration.lib.manifest_parse_support import count_manifest_parses
 
-_RUNTIME_FIFO_COMPARISON = """
-import json
-import sys
-from pathlib import Path
-
-from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey, ArtifactManifest, ProjectArtifactManifestAdapter
-
-project = Path(sys.argv[1])
-comparison = ArtifactManifest(ProjectArtifactManifestAdapter(project)).compare(
-    ArtifactKey.episode_script(1),
-    artifact_path="episode.json",
-    basis=ArtifactBasis.build("test/script", kind_version=1, inputs={"script_plan": "source"}),
-)
-print(json.dumps({
-    "status": comparison.status.value,
-    "blocker": comparison.blocker.code if comparison.blocker is not None else None,
-}))
-"""
-
 
 def test_project_adapter_persists_deterministic_utf8_and_skips_unchanged_write(tmp_path: Path) -> None:
     project = tmp_path / "project"

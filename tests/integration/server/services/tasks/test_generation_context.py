@@ -49,9 +49,6 @@ def clean_backend_cache():
         yield
 
 
-SEEDREAM_LITE = "doubao-seedream-5-0-lite-260128"
-
-
 async def test_video_execution_reads_one_configuration_through_provider_submission(
     db_engine, patched_session_factory, project_env, tmp_path, monkeypatch
 ):

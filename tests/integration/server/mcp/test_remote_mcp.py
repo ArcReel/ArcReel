@@ -50,11 +50,6 @@ def remote_projects(tmp_path: Path) -> ProjectManager:
     (project_dir / "scripts").mkdir(exist_ok=True)
     (project_dir / "scripts" / "episode_1.json").write_text('{"episode":1,"scenes":[]}', encoding="utf-8")
     activate_artifact_target_state(project_dir, bump_schema=False)
-    (projects_root / "empty").mkdir()
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "project.json").write_text("{}", encoding="utf-8")
-    (projects_root / "escape").symlink_to(outside, target_is_directory=True)
 
     return manager
 

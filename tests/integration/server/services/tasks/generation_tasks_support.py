@@ -148,7 +148,6 @@ class FakeGenerator:
     def __init__(self, project_path: Path | None = None):
         self.project_path = project_path
         self.image_calls = []
-        self.image_reference_bytes = []
         self.video_calls = []
         self.versions = self
         self.current_versions = {}
@@ -159,12 +158,6 @@ class FakeGenerator:
 
     def _produce_and_commit(self, kwargs) -> tuple[Path, int]:
         self._materialize_image(kwargs["resource_type"], kwargs["resource_id"])
-        self.image_reference_bytes.append(
-            [
-                (reference["image"] if isinstance(reference, dict) else reference).read_bytes()
-                for reference in kwargs.get("reference_images") or []
-            ]
-        )
         current = Path("/tmp/image.png")
         version = kwargs["commit_formal_output"](current, current, {})
         return current, version

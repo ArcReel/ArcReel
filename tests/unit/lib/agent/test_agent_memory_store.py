@@ -16,11 +16,6 @@ from lib.agent.agent_memory_store import (
 from lib.project import project_trash
 
 
-@pytest.fixture
-def store(tmp_path):
-    return AgentMemoryStore(tmp_path / "memory")
-
-
 class TestFilenameRule:
     @pytest.mark.parametrize(
         "filename",

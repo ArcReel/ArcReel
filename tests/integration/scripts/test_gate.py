@@ -29,7 +29,7 @@ def _init_repo(root: Path) -> None:
     _vcs(root, "commit", "-q", "-m", "base")
 
 
-def _write_wal_testmondata(db_path: Path, marker: str, *, hold_open: bool = False) -> sqlite3.Connection | None:
+def _write_wal_testmondata(db_path: Path, marker: str) -> None:
     con = sqlite3.connect(db_path)
     try:
         con.execute("PRAGMA journal_mode=WAL")
@@ -45,13 +45,8 @@ def _write_wal_testmondata(db_path: Path, marker: str, *, hold_open: bool = Fals
         con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         con.execute("UPDATE file SET fsha = ? WHERE id = 1", (marker,))
         con.commit()
-    except BaseException:
+    finally:
         con.close()
-        raise
-    if hold_open:
-        return con
-    con.close()
-    return None
 
 
 def _read_markers(db_path: Path) -> list[tuple[str, str]]:

@@ -18,7 +18,6 @@ from sqlalchemy import delete
 
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelDiscontinuedError
-from lib.config.service import ConfigService
 from lib.db import get_async_session
 from lib.db.base import Base
 from lib.db.models.config import SystemSetting
@@ -65,7 +64,6 @@ def session_factory_and_engine(db_engine, db_factory):
 
 def _make_app(
     ready_providers: list[str],
-    settings: dict[str, str] | None,
     engine,
     factory,
 ) -> FastAPI:
@@ -79,9 +77,6 @@ def _make_app(
             cred_repo = CredentialRepository(session)
             for name in ready_providers:
                 await cred_repo.create(provider=name, name="default", api_key="test-key")
-            svc = ConfigService(session)
-            for key, value in (settings or {}).items():
-                await svc.set_setting(key, value)
             await session.commit()
         yield
         await engine.dispose()
@@ -104,12 +99,8 @@ def make_client(session_factory_and_engine):
 
     def _make(
         ready_providers: list[str] | None = None,
-        *,
-        with_model_states: bool = False,
-        settings: dict[str, str] | None = None,
     ) -> TestClient:
-        del with_model_states
-        return TestClient(_make_app(ready_providers or [], settings, engine, factory))
+        return TestClient(_make_app(ready_providers or [], engine, factory))
 
     return _make
 

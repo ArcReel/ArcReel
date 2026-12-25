@@ -118,21 +118,6 @@ class TestDerivativeDeleteCascade:
 class TestDerivativeRenameCascade:
     """衍生图的三样坐标都含名字：改名后图、版本历史与清单键必须一起落到新坐标。"""
 
-    def _assert_relocated(self, project_path: Path, digest: str, *, owner: str, derivative: str, sheet: bytes) -> None:
-        new_sheet = project_path / derivative_sheet_relative_path(owner, derivative)
-        assert new_sheet.read_bytes() == sheet
-        assert not (project_path / _SHEET_PATH).exists()
-        entry = ProjectArtifactManifestAdapter(project_path).get_entry(derivative_artifact_key(owner, derivative))
-        assert entry is not None
-        assert entry.artifact_path == derivative_sheet_relative_path(owner, derivative)
-        assert entry.basis_digest == digest
-        assert ProjectArtifactManifestAdapter(project_path).get_entry(_ARTIFACT_KEY) is None
-
-    def _digest(self, project_path: Path) -> str:
-        entry = ProjectArtifactManifestAdapter(project_path).get_entry(_ARTIFACT_KEY)
-        assert entry is not None
-        return entry.basis_digest
-
     def test_renaming_onto_an_occupied_image_is_refused_and_changes_nothing(
         self, tmp_path, monkeypatch, bound_db_factory
     ):

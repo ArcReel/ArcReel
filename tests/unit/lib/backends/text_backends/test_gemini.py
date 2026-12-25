@@ -178,20 +178,6 @@ def test_defaults_and_capabilities(backend):
         GeminiTextBackend()
 
 
-def _keys_anywhere(node: object, names: set[str]) -> list[str]:
-    """递归收集 dict 中任何层级出现的指定 key（含属性名位置，用于断言「完全不含」）。"""
-    found: list[str] = []
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k in names:
-                found.append(k)
-            found.extend(_keys_anywhere(v, names))
-    elif isinstance(node, list):
-        for item in node:
-            found.extend(_keys_anywhere(item, names))
-    return found
-
-
 async def test_error_in_accepted_stream_does_not_replay(channel):
     backend, layer = channel
     with capture_http() as router, bounded_poll_clock(step=1):

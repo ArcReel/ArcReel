@@ -72,11 +72,6 @@ class _RetireRecorder:
             raise RuntimeError("commit failed")
 
 
-def _activate_artifact_manifest(project_dir: Path) -> None:
-    """激活当前 schema（v22）测试项目的产物清单与 SQLite 版本历史。"""
-    activate_project_manifest(project_dir)
-
-
 def _write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
@@ -449,7 +444,7 @@ class TestProjectArchiveService:
         project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
         _write_json(project_dir / "project.json", project)
         (project_dir / MANIFEST_FILENAME).unlink(missing_ok=True)
-        _activate_artifact_manifest(project_dir)
+        activate_project_manifest(project_dir)
         original = pm.load_script("demo", "episode_1.json")
         with pm.locked_script("demo", "episode_1.json") as script:
             script["segments"][0]["novel_text"] = "改写"
@@ -484,7 +479,7 @@ class TestProjectArchiveService:
         project = pm.load_project("demo")
         project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
         _write_json(project_dir / "project.json", project)
-        _activate_artifact_manifest(project_dir)
+        activate_project_manifest(project_dir)
 
         service = ProjectArchiveService(pm)
         archive_path, _ = service.export_project("demo")
@@ -525,7 +520,7 @@ class TestProjectArchiveService:
         project = pm.load_project("demo")
         project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
         _write_json(project_dir / "project.json", project)
-        _activate_artifact_manifest(project_dir)
+        activate_project_manifest(project_dir)
 
         key = ArtifactKey.asset_sheet("character", "Hero")
         before = ProjectArtifactManifestAdapter(project_dir).get_entry(key)
@@ -561,7 +556,7 @@ class TestProjectArchiveService:
         project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
         _write_json(project_dir / "project.json", project)
         _write_text(project_dir / "source" / "episode_1.txt", "原文")
-        _activate_artifact_manifest(project_dir)
+        activate_project_manifest(project_dir)
 
         key = ArtifactKey.episode_script(1)
         before = ProjectArtifactManifestAdapter(project_dir).get_entry(key)
@@ -607,7 +602,7 @@ class TestProjectArchiveService:
         project = pm.load_project("demo")
         project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
         _write_json(project_dir / "project.json", project)
-        _activate_artifact_manifest(project_dir)
+        activate_project_manifest(project_dir)
 
         key = ArtifactKey.asset_sheet("character", "Hero")
         artifact_path = project_dir / "characters" / "Hero.png"
@@ -710,7 +705,7 @@ class TestProjectArchiveService:
         )
         selected_snapshot = record["file"]
 
-        _activate_artifact_manifest(project_dir)
+        activate_project_manifest(project_dir)
         key = ArtifactKey.episode_audio(1, "E1S01").encode()
         startup_manifest = json.loads((project_dir / MANIFEST_FILENAME).read_text(encoding="utf-8"))
         assert key in startup_manifest["entries"]

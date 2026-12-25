@@ -37,7 +37,6 @@ def _write_acp_stub(path: Path) -> Path:
         import os
         import subprocess
         import sys
-        import time
 
         mode = os.environ.get("ACP_STUB_MODE", "full")
         state_file = os.environ.get("ACP_STUB_STATE_FILE", "")

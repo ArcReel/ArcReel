@@ -1,6 +1,5 @@
 """Agent 工具测试共享的装配、替身与 helper；``fake_ctx`` 等 fixture 在 ``tests/integration/server/conftest.py``。"""
 
-import json
 from collections.abc import AsyncGenerator, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -21,11 +20,9 @@ from lib.generation.generation_result import (
     GenerationBatchResult,
 )
 from lib.project.project_manager import ProjectManager
-from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution
 from server.agent_toolset.declaration import AgentToolDeclaration, ToolDeclaration, invoke_declaration
-from server.agent_toolset.envelope import json_value
 from server.agent_toolset.toolset import AGENT_TOOLSET
 from server.mcp.session_mcp import (
     SESSION_MCP_PATH,
@@ -39,7 +36,6 @@ from server.services.runtime import (
     ProjectScope,
     Services,
     ToolOutcome,
-    ToolProblem,
 )
 from tests.factories import make_video_request_facts
 from tests.fakes import FakeConfigResolver
@@ -144,19 +140,6 @@ async def run_declared_tool(
     return await invoke_declaration(declaration, arguments, ctx.scope, caller, ctx.services)
 
 
-def said(outcome: ToolOutcome[Any]) -> str:
-    """结果的可读文本：失败时的 problem detail，文本生成的 message，其余为值的 JSON。"""
-
-    if outcome.problem is not None:
-        return outcome.problem.detail
-    return json.dumps(json_value(outcome.value), ensure_ascii=False)
-
-
-def problem_of(outcome: ToolOutcome[Any]) -> ToolProblem:
-    assert outcome.problem is not None, outcome.value
-    return outcome.problem
-
-
 async def run_generate_videos(
     ctx: ToolHarness,
     target: dict[str, Any],
@@ -240,31 +223,6 @@ def fake_caps_resolver(**kwargs: Any) -> Any:
     方法，逐个调用点写类型豁免不如在这唯一的构造点交出去。
     """
     return FakeConfigResolver(**kwargs)
-
-
-def use_fake_caps(fake_ctx: ToolHarness, **kwargs: Any) -> Any:
-    """给这个会话装上假能力解析器并返回它。
-
-    ``ToolHarness.config_resolver`` 经 ``Services.capabilities`` 透传给能力 dict 与图像能力的取值器（如
-    ``get_video_capabilities`` 的能力载荷、图生图能力闸）。时长档位与声音档不经它：那些读视频请求
-    事实，用例用 ``set_video_request_facts`` / ``video_request_facts`` 提供。
-    """
-    resolver = fake_caps_resolver(**kwargs)
-    fake_ctx.config_resolver = resolver
-    return resolver
-
-
-def activate_unbound_project(fake_ctx: ToolHarness, *, generation_mode: str = "storyboard") -> None:
-    project = fake_ctx.pm.project_payload
-    project.update(
-        {
-            "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
-            "content_mode": "narration",
-            "generation_mode": generation_mode,
-            "episodes": [],
-        }
-    )
-    (fake_ctx.project_path / "project.json").write_text(json.dumps(project), encoding="utf-8")
 
 
 def reference_video_script(**overrides: Any) -> dict[str, Any]:

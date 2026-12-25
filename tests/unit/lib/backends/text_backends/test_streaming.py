@@ -6,16 +6,7 @@ import pytest
 from lib.backends.text_backends.base import TextGenerationRequest, TextGenerationResult
 from lib.backends.text_backends.streaming import TextDelta, TextWaitTimeout, WaitLimits, execute_stream
 from lib.infra.retry import bind_clock
-
-
-class Clock:
-    time = 0.0
-
-    def monotonic(self):
-        return self.time
-
-    async def sleep(self, delay):
-        self.time += delay
+from tests.fakes import ManualClock
 
 
 @pytest.mark.parametrize(
@@ -23,12 +14,12 @@ class Clock:
     [(408, 900, 3), (425, 900, 3), (429, 900, 3), (503, 900, 3), (503, 2, 1), (401, 900, 1)],
 )
 async def test_status_retries_obey_total_deadline(status, limit, expected):
-    clock = Clock()
+    clock = ManualClock()
     calls = []
     progress = []
 
     async def stream(request):
-        calls.append(clock.time)
+        calls.append(clock.now)
         response = httpx2.Response(status, request=httpx2.Request("POST", "https://example.org"))
         response.raise_for_status()
         yield TextDelta("")
@@ -50,7 +41,7 @@ async def test_status_retries_obey_total_deadline(status, limit, expected):
 
 @pytest.mark.parametrize("kind", ["empty", "thinking", "body", "disconnect", "read", "silent"])
 async def test_only_effective_deltas_extend_idle_deadline(kind):
-    clock = Clock()
+    clock = ManualClock()
     calls = []
 
     async def stream(request):
@@ -58,7 +49,7 @@ async def test_only_effective_deltas_extend_idle_deadline(kind):
         if kind == "silent":
             await asyncio.Event().wait()
         for _ in range(3):
-            clock.time += 0.5
+            clock.now += 0.5
             yield TextDelta("" if kind == "empty" else "x", thinking=kind == "thinking")
         if kind == "read":
             raise httpx2.ReadTimeout("read")
@@ -103,7 +94,7 @@ async def test_wrapped_transport_failures_preserve_delivery_boundary(cause):
             raise RuntimeError("gateway") from cause
         yield TextGenerationResult("ok", "p", "m")
 
-    with bind_clock(Clock()):
+    with bind_clock(ManualClock()):
         run = execute_stream(TextGenerationRequest("q"), stream, provider="p", protocol="test", model="m")
         if isinstance(cause, httpx2.ReadTimeout):
             with pytest.raises(TextWaitTimeout):
@@ -124,7 +115,7 @@ async def test_exhausted_pre_delivery_timeout_does_not_raise_wait_timeout(error)
             raise error
         yield TextDelta("")
 
-    with bind_clock(Clock()), pytest.raises(type(error)):
+    with bind_clock(ManualClock()), pytest.raises(type(error)):
         await execute_stream(TextGenerationRequest("q"), stream, provider="p", protocol="test", model="m")
     assert len(calls) == 3
 
@@ -143,7 +134,7 @@ async def test_integer_code_status_obeys_retry_rules(code, expected):
             raise CodeStatusError(code)
         yield TextDelta("")
 
-    with bind_clock(Clock()), pytest.raises(CodeStatusError):
+    with bind_clock(ManualClock()), pytest.raises(CodeStatusError):
         await execute_stream(TextGenerationRequest("q"), stream, provider="p", protocol="test", model="m")
     assert len(calls) == expected
 
@@ -175,17 +166,17 @@ async def test_body_and_progress_preserve_non_reasoning_prefixes(parts, expected
 
 @pytest.mark.parametrize("terminal_delay", [0, 1])
 async def test_idle_wait_excludes_body_commit_but_limits_terminal_event(terminal_delay):
-    clock = Clock()
+    clock = ManualClock()
     calls, usage = [], []
 
     async def stream(request):
         calls.append(request)
         yield TextDelta("body")
-        clock.time += terminal_delay
+        clock.now += terminal_delay
         yield TextGenerationResult("body", "p", "m", output_tokens=7)
 
     async def commit(text):
-        clock.time += 2
+        clock.now += 2
 
     request = TextGenerationRequest("q", on_body=commit, on_usage=usage.append)
     with bind_clock(clock):

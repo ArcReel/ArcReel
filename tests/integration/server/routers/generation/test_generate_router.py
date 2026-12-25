@@ -14,12 +14,10 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.i18n import _ as i18n_message
 from lib.infra.api_errors import BadRequestError
 from lib.project.project_manager import ProjectManager
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.generation import generate
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_display_names
-from tests.fakes import bind_session_factory, use_generation_queue, use_image_admission_context, use_project_manager
+from tests.fakes import use_image_admission_context
+from tests.integration.server.routers.generation.app_support import build_generation_app
 from tests.integration.server.services.tasks.generation_tasks_support import FakeGenerator, fake_resolve_ctx
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase
 
@@ -157,19 +155,11 @@ def _build_app(
     user_id: str = "default",
     bypass_video_prechecks: bool = True,
 ) -> tuple[FastAPI, GenerationQueue]:
-    q = queue or GenerationQueue(session_factory=db_factory, project_manager=pm)
-    bind_session_factory(monkeypatch, db_factory)
-    use_project_manager(monkeypatch, pm)
-    use_generation_queue(monkeypatch, q)
     if bypass_video_prechecks:
         monkeypatch.setattr(generate, "require_video_bucket_capability", _noop_bucket_precheck)
         monkeypatch.setattr(generate, "require_audio_switch_supported", _noop_bucket_precheck)
 
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id=user_id, sub="testuser", role="admin")
-    app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return app, q
+    return build_generation_app(monkeypatch, pm, db_factory, queue=queue, user_id=user_id)
 
 
 class TestGenerateRouter:

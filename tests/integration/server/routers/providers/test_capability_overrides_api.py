@@ -5,8 +5,6 @@
 TestClient 范式，同源侧沿用 test_custom_provider_loader.py 的真 repo 装载范式。
 """
 
-from collections.abc import Generator
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -20,14 +18,8 @@ LAST_FRAME_ENDPOINT = "ark-seedance-2"
 LAST_FRAME_MODEL = "doubao-seedance-1-0-pro-fast-251015"
 
 
-@pytest.fixture
-def capability_client(custom_providers_app) -> Generator[TestClient]:
-    with TestClient(custom_providers_app) as c:
-        yield c
-
-
-def _post_provider(capability_client: TestClient, models: list[dict]):
-    return capability_client.post(
+def _post_provider(provider_client: TestClient, models: list[dict]):
+    return provider_client.post(
         "/api/v1/custom-providers",
         json={
             "display_name": "Relay",
@@ -39,8 +31,8 @@ def _post_provider(capability_client: TestClient, models: list[dict]):
     )
 
 
-def _create_provider(capability_client: TestClient, models: list[dict]) -> int:
-    resp = _post_provider(capability_client, models)
+def _create_provider(provider_client: TestClient, models: list[dict]) -> int:
+    resp = _post_provider(provider_client, models)
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
 
@@ -75,9 +67,9 @@ def _video_model(**overrides) -> dict:
 class TestModelListExposesCapabilities:
     """models 列表同时给出系统判定与用户覆盖，设置页平凡合并即可展示。"""
 
-    def test_overrides_round_trip_through_create(self, capability_client: TestClient):
+    def test_overrides_round_trip_through_create(self, provider_client: TestClient):
         pid = _create_provider(
-            capability_client,
+            provider_client,
             [
                 _video_model(
                     capability_overrides={"last_frame": True}, endpoint=LAST_FRAME_ENDPOINT, model_id=LAST_FRAME_MODEL
@@ -85,12 +77,12 @@ class TestModelListExposesCapabilities:
             ],
         )
 
-        models = capability_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
+        models = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
         assert models[0]["capability_overrides"] == {"last_frame": True}
         assert models[0]["system_capabilities"]["last_frame"] is False
 
     async def test_stale_incompatible_override_filtered_from_response(
-        self, capability_client: TestClient, custom_providers_app_session_factory
+        self, provider_client: TestClient, custom_providers_app_session_factory
     ):
         """存量行 / 非 API 写入可能留下已不兼容的覆盖（如 openai-video 上的 last_frame=True，
         endpoint 不 end_image_capable）：写入侧挡不住这条已落库的数据，回显前须过滤，
@@ -110,11 +102,11 @@ class TestModelListExposesCapabilities:
             ],
         )
 
-        models = capability_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
+        models = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
         assert models[0]["capability_overrides"] is None
 
     async def test_stale_incoherent_audio_override_filtered_from_response(
-        self, capability_client: TestClient, custom_providers_app_session_factory
+        self, provider_client: TestClient, custom_providers_app_session_factory
     ):
         """存量行的 direct ⊕ 上限 0：两维各自合法，故过得了逐键过滤，但执行层会降级到 none。
 
@@ -136,11 +128,11 @@ class TestModelListExposesCapabilities:
             ],
         )
 
-        models = capability_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
+        models = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
         assert models[0]["capability_overrides"] == {"last_frame": True}
 
     async def test_corrupted_non_dict_override_does_not_500_response(
-        self, capability_client: TestClient, custom_providers_app_session_factory
+        self, provider_client: TestClient, custom_providers_app_session_factory
     ):
         """存量行 / 手工 SQL 可能让 JSON 列存了非字典值（字符串、列表等）：执行层的
         synthesize_video_capabilities 按容错设计忽略它，响应边界须同样容错，不能把原值
@@ -160,12 +152,12 @@ class TestModelListExposesCapabilities:
             ],
         )
 
-        resp = capability_client.get(f"/api/v1/custom-providers/{pid}")
+        resp = provider_client.get(f"/api/v1/custom-providers/{pid}")
         assert resp.status_code == 200
         assert resp.json()["models"][0]["capability_overrides"] is None
 
     async def test_retired_endpoint_override_does_not_500_response(
-        self, capability_client: TestClient, custom_providers_app_session_factory
+        self, provider_client: TestClient, custom_providers_app_session_factory
     ):
         """endpoint 已从注册表下线（升级移除）时，get_endpoint_spec 会抛 ValueError；响应边界
         过滤 last_frame 覆盖时须容错这条查表失败，不能让存量脏配置把列表/详情请求也炸成 500。"""
@@ -183,12 +175,12 @@ class TestModelListExposesCapabilities:
             ],
         )
 
-        resp = capability_client.get(f"/api/v1/custom-providers/{pid}")
+        resp = provider_client.get(f"/api/v1/custom-providers/{pid}")
         assert resp.status_code == 200
         assert resp.json()["models"][0]["capability_overrides"] is None
 
     async def test_unallowlisted_key_dropped_from_response(
-        self, capability_client: TestClient, custom_providers_app_session_factory
+        self, provider_client: TestClient, custom_providers_app_session_factory
     ):
         """DB 遗留的白名单外键（如 reference_audio_per_image，语义合法但未开放给用户覆盖）不该在回显中
         原样带出：否则界面呈现"覆盖已生效"，而写入侧一保存这条键就会被剔除——GET 与 PUT
@@ -207,11 +199,11 @@ class TestModelListExposesCapabilities:
             ],
         )
 
-        models = capability_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
+        models = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
         assert models[0]["capability_overrides"] is None
 
     async def test_allowlisted_key_kept_when_mixed_with_unallowlisted(
-        self, capability_client: TestClient, custom_providers_app_session_factory
+        self, provider_client: TestClient, custom_providers_app_session_factory
     ):
         """混合了白名单内外键的存量行：白名单内键（last_frame）回显不变，白名单外键
         （reference_audio_per_image）被剔除，回显集合与写入落库集合一致。"""
@@ -229,7 +221,7 @@ class TestModelListExposesCapabilities:
             ],
         )
 
-        models = capability_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
+        models = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
         assert models[0]["capability_overrides"] == {"last_frame": True}
 
 
@@ -237,32 +229,30 @@ class TestSaveValidatesOpenOverrides:
     """白名单内的键仍按 endpoint 与值类型从严校验，报错用户能在界面上处置。"""
 
     @pytest.mark.parametrize("bad_value", ["true", 1, 0, None, [], {}])
-    def test_wrong_value_type_rejected_on_create(self, capability_client: TestClient, bad_value):
-        resp = _post_provider(capability_client, [_video_model(capability_overrides={"last_frame": bad_value})])
+    def test_wrong_value_type_rejected_on_create(self, provider_client: TestClient, bad_value):
+        resp = _post_provider(provider_client, [_video_model(capability_overrides={"last_frame": bad_value})])
         assert resp.status_code == 422
 
-    def test_last_frame_rejected_on_endpoint_without_end_image_support(self, capability_client: TestClient):
+    def test_last_frame_rejected_on_endpoint_without_end_image_support(self, provider_client: TestClient):
         """openai-video 的 delegate 不下传 end_image：开启覆盖只会让 UI 宣称支持、执行层仍静默丢帧。"""
-        resp = _post_provider(capability_client, [_video_model(capability_overrides={"last_frame": True})])
+        resp = _post_provider(provider_client, [_video_model(capability_overrides={"last_frame": True})])
         assert resp.status_code == 422
         assert "last_frame" in resp.json()["detail"]
 
-    def test_reference_audio_direct_rejected_on_endpoint_without_audio_support(self, capability_client: TestClient):
+    def test_reference_audio_direct_rejected_on_endpoint_without_audio_support(self, provider_client: TestClient):
         """openai-video 的 delegate 不下传 reference_audio_files：开启覆盖只会让 UI 宣称支持
         音色输入，执行层照旧生成随机音色的视频。"""
-        resp = _post_provider(
-            capability_client, [_video_model(capability_overrides={"reference_audio_mode": "direct"})]
-        )
+        resp = _post_provider(provider_client, [_video_model(capability_overrides={"reference_audio_mode": "direct"})])
         assert resp.status_code == 422
         assert "reference_audio_mode" in resp.json()["detail"]
 
-    def test_unimplemented_reference_audio_dimension_is_locked(self, capability_client: TestClient):
-        resp = _post_provider(capability_client, [_video_model(capability_overrides={"reference_audio_mode": "none"})])
+    def test_unimplemented_reference_audio_dimension_is_locked(self, provider_client: TestClient):
+        resp = _post_provider(provider_client, [_video_model(capability_overrides={"reference_audio_mode": "none"})])
         assert resp.status_code == 422
 
-    def test_reference_audio_direct_accepted_on_audio_capable_endpoint(self, capability_client: TestClient):
+    def test_reference_audio_direct_accepted_on_audio_capable_endpoint(self, provider_client: TestClient):
         resp = _post_provider(
-            capability_client,
+            provider_client,
             [
                 _video_model(
                     endpoint=LAST_FRAME_ENDPOINT,
@@ -273,10 +263,10 @@ class TestSaveValidatesOpenOverrides:
         )
         assert resp.status_code == 201
 
-    def test_reference_audio_direct_accepted_on_vidu_q4(self, capability_client: TestClient):
+    def test_reference_audio_direct_accepted_on_vidu_q4(self, provider_client: TestClient):
         """Vidu Q4 参考生视频把参考音频写进 sounds：保存直接参考音频覆盖应当成功。"""
         resp = _post_provider(
-            capability_client,
+            provider_client,
             [
                 _video_model(
                     endpoint="vidu-video-q4",
@@ -287,10 +277,10 @@ class TestSaveValidatesOpenOverrides:
         )
         assert resp.status_code == 201
 
-    def test_reference_audio_direct_rejected_on_vidu_endpoint_without_sounds(self, capability_client: TestClient):
+    def test_reference_audio_direct_rejected_on_vidu_endpoint_without_sounds(self, provider_client: TestClient):
         """同族的 Vidu Q3 Turbo 不收参考音频：开放只给真正下发 sounds 的端点，不按供应商族整体开放。"""
         resp = _post_provider(
-            capability_client,
+            provider_client,
             [
                 _video_model(
                     endpoint="vidu-video-q3-turbo",
@@ -302,14 +292,14 @@ class TestSaveValidatesOpenOverrides:
         assert resp.status_code == 422
         assert "reference_audio_mode" in resp.json()["detail"]
 
-    def test_direct_without_positive_count_rejected(self, capability_client: TestClient):
+    def test_direct_without_positive_count_rejected(self, provider_client: TestClient):
         """合并后不变式：宣称支持音色输入却限 0 段的组合在写入侧就拒。
 
         放行则执行期只能静默降级，用户拿到的是「最多支持 0 段」这种无从遵循的提示。
         该 endpoint 的系统判定上限为 0，只覆盖模式即凑出该组合。
         """
         resp = _post_provider(
-            capability_client,
+            provider_client,
             [
                 _video_model(
                     endpoint=LAST_FRAME_ENDPOINT,
@@ -322,10 +312,10 @@ class TestSaveValidatesOpenOverrides:
         assert "max_reference_audio_count" in resp.json()["detail"]
 
     @pytest.mark.parametrize("bad_value", ["DIRECT", "native", True, 1, None])
-    def test_invalid_reference_audio_mode_rejected(self, capability_client: TestClient, bad_value):
+    def test_invalid_reference_audio_mode_rejected(self, provider_client: TestClient, bad_value):
         """枚举值两侧同判定：写入侧拒的与合成层忽略的必须是同一集合，否则「界面允许、执行反悔」。"""
         resp = _post_provider(
-            capability_client,
+            provider_client,
             [
                 _video_model(
                     endpoint=LAST_FRAME_ENDPOINT,
@@ -337,10 +327,10 @@ class TestSaveValidatesOpenOverrides:
         assert resp.status_code == 422
 
     @pytest.mark.parametrize("bad_value", [[], {}, {"mode": "always_on"}, 1, None])
-    def test_unhashable_or_non_string_legacy_audio_mode_rejected(self, capability_client: TestClient, bad_value):
+    def test_unhashable_or_non_string_legacy_audio_mode_rejected(self, provider_client: TestClient, bad_value):
         """旧音轨键收到列表/对象等非字符串值时返回结构化 422，不在集合成员检查中抛 TypeError 导致 500。"""
         resp = _post_provider(
-            capability_client,
+            provider_client,
             [
                 _video_model(
                     endpoint=LAST_FRAME_ENDPOINT,
@@ -352,9 +342,9 @@ class TestSaveValidatesOpenOverrides:
         assert resp.status_code == 422
         assert "has_audio_track" in resp.json()["detail"]
 
-    def test_non_video_endpoint_rejected(self, capability_client: TestClient):
+    def test_non_video_endpoint_rejected(self, provider_client: TestClient):
         resp = _post_provider(
-            capability_client,
+            provider_client,
             [
                 {
                     "model_id": "dall-e-3",
@@ -367,9 +357,9 @@ class TestSaveValidatesOpenOverrides:
         )
         assert resp.status_code == 422
 
-    def test_rejected_save_leaves_stored_overrides_intact(self, capability_client: TestClient):
+    def test_rejected_save_leaves_stored_overrides_intact(self, provider_client: TestClient):
         pid = _create_provider(
-            capability_client,
+            provider_client,
             [
                 _video_model(
                     capability_overrides={"last_frame": True},
@@ -379,7 +369,7 @@ class TestSaveValidatesOpenOverrides:
             ],
         )
 
-        resp = capability_client.put(
+        resp = provider_client.put(
             f"/api/v1/custom-providers/{pid}",
             json={
                 "display_name": "Relay",
@@ -395,11 +385,11 @@ class TestSaveValidatesOpenOverrides:
         )
         assert resp.status_code == 422
 
-        models = capability_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
+        models = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
         assert models[0]["capability_overrides"] == {"last_frame": True}
 
 
-def test_image_reference_limit_override_roundtrip(capability_client: TestClient):
+def test_image_reference_limit_override_roundtrip(provider_client: TestClient):
     model = {
         "model_id": "grok-imagine-image",
         "display_name": "Image",
@@ -407,9 +397,9 @@ def test_image_reference_limit_override_roundtrip(capability_client: TestClient)
         "is_enabled": True,
         "capability_overrides": {"image_to_image": True, "max_reference_images": 8},
     }
-    pid = _create_provider(capability_client, [model])
+    pid = _create_provider(provider_client, [model])
     url = f"/api/v1/custom-providers/{pid}"
-    saved = capability_client.get(url).json()["models"][0]
+    saved = provider_client.get(url).json()["models"][0]
     assert saved["capability_overrides"] == model["capability_overrides"]
 
 
@@ -422,28 +412,28 @@ def test_image_reference_limit_override_roundtrip(capability_client: TestClient)
         ("newapi-video", {"audio_track": "always_off"}, "always_off"),
     ],
 )
-def test_custom_model_catalog_exposes_effective_audio_for_settings(capability_client, endpoint, overrides, expected):
-    pid = _create_provider(capability_client, [_video_model(endpoint=endpoint, capability_overrides=overrides)])
-    model = capability_client.get(f"/api/v1/custom-providers/{pid}").json()["models"][0]
+def test_custom_model_catalog_exposes_effective_audio_for_settings(provider_client, endpoint, overrides, expected):
+    pid = _create_provider(provider_client, [_video_model(endpoint=endpoint, capability_overrides=overrides)])
+    model = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"][0]
     assert model["audio_track"] == expected
     assert model["reference_route_audio_track"] == expected
     assert model["voice_consistency"] == ("none" if expected == "always_off" else "soft")
 
 
-async def test_legacy_silent_model_survives_full_replacement(capability_client, custom_providers_app_session_factory):
+async def test_legacy_silent_model_survives_full_replacement(provider_client, custom_providers_app_session_factory):
     pid = await _seed_provider_with_raw_models(
         custom_providers_app_session_factory,
         [_video_model(endpoint="newapi-video", capability_overrides={"audio_track": "always_off"})],
     )
     url = f"/api/v1/custom-providers/{pid}"
-    model = capability_client.get(url).json()["models"][0]
+    model = provider_client.get(url).json()["models"][0]
     assert model["capability_overrides"] == {"has_audio_track": False}
     model["capability_overrides"]["max_prompt_chars"] = 500
-    saved = capability_client.put(
+    saved = provider_client.put(
         url, json={"models": [model], "display_name": "Relay", "base_url": "https://relay.test/v1"}
     )
     assert saved.status_code == 200, saved.text
-    reopened = capability_client.get(url).json()["models"][0]
+    reopened = provider_client.get(url).json()["models"][0]
     assert reopened["capability_overrides"] == {"has_audio_track": False, "max_prompt_chars": 500}
     async with custom_providers_app_session_factory() as session:
         (row,) = await CustomProviderRepository(session).list_models(pid)
@@ -463,11 +453,11 @@ async def test_legacy_silent_model_survives_full_replacement(capability_client, 
         ("openai-video", {"max_reference_images": 2}),
     ],
 )
-def test_batch_save_rejects_invalid_video_overrides_atomically(capability_client, endpoint, overrides):
+def test_batch_save_rejects_invalid_video_overrides_atomically(provider_client, endpoint, overrides):
     initial = _video_model(endpoint=endpoint, capability_overrides={"has_audio_track": True})
-    pid = _create_provider(capability_client, [initial])
+    pid = _create_provider(provider_client, [initial])
     url = f"/api/v1/custom-providers/{pid}"
-    response = capability_client.put(
+    response = provider_client.put(
         url,
         json={
             "display_name": "Changed",
@@ -476,20 +466,20 @@ def test_batch_save_rejects_invalid_video_overrides_atomically(capability_client
         },
     )
     assert response.status_code == 422
-    saved = capability_client.get(url).json()
+    saved = provider_client.get(url).json()
     assert saved["display_name"] == "Relay"
     assert saved["models"][0]["capability_overrides"] == {"has_audio_track": True}
 
 
 async def test_endpoint_change_drops_carried_legacy_controllable_audio(
-    capability_client, custom_providers_app_session_factory
+    provider_client, custom_providers_app_session_factory
 ):
     pid = await _seed_provider_with_raw_models(
         custom_providers_app_session_factory,
         [_video_model(endpoint="newapi-video", capability_overrides={"audio_track": "controllable", "durations": [5]})],
     )
     url = f"/api/v1/custom-providers/{pid}"
-    saved = capability_client.put(
+    saved = provider_client.put(
         url,
         json={
             "display_name": "Relay",
@@ -506,9 +496,9 @@ async def test_endpoint_change_drops_carried_legacy_controllable_audio(
     assert saved.json()["models"][0]["capability_overrides"] == {"durations": [5]}
 
 
-def test_video_override_rejection_reports_specific_guidance(capability_client):
+def test_video_override_rejection_reports_specific_guidance(provider_client):
     incoherent = _post_provider(
-        capability_client,
+        provider_client,
         [
             _video_model(
                 endpoint="ark-seedance-2",
@@ -522,7 +512,7 @@ def test_video_override_rejection_reports_specific_guidance(capability_client):
     assert "none" in incoherent.json()["detail"]
 
     invalid_type = _post_provider(
-        capability_client,
+        provider_client,
         [_video_model(endpoint="dashscope-video", capability_overrides={"last_frame": "true"})],
     )
     assert invalid_type.status_code == 422
@@ -538,9 +528,7 @@ def test_video_override_rejection_reports_specific_guidance(capability_client):
     ],
     ids=["too-many-tiers", "too-many-resolution-tiers", "inexact-seconds"],
 )
-def test_rejects_unrepresentable_duration_overrides(capability_client, overrides):
-    response = _post_provider(
-        capability_client, [_video_model(endpoint="newapi-video", capability_overrides=overrides)]
-    )
+def test_rejects_unrepresentable_duration_overrides(provider_client, overrides):
+    response = _post_provider(provider_client, [_video_model(endpoint="newapi-video", capability_overrides=overrides)])
     assert response.status_code == 422
     assert next(iter(overrides)) in response.json()["detail"]

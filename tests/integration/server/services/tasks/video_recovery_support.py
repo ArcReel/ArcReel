@@ -124,6 +124,7 @@ def storyboard_checkpoint_json(
     *,
     provider_id: str,
     endpoint_guard: str | None,
+    project_name: str = "demo",
     model_id: str = "video-x",
     audio_track: VideoAudioMode | None = None,
 ) -> dict[str, Any]:
@@ -146,7 +147,7 @@ def storyboard_checkpoint_json(
     )
     return StoryboardSubmissionCheckpoint.create(
         task_id=task_id,
-        project_name="demo",
+        project_name=project_name,
         script_file="scripts/episode_1.json",
         unit_id="E1S01",
         generation_type="i2v",

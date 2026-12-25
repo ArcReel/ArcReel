@@ -19,6 +19,7 @@ from lib.generation.media_generator import (
 from tests.fakes import (
     PNG_BYTES,
     FakeConfigResolver,
+    FakeLedger,
     select_formal_video,
     write_backend_output,
     write_generation_targets,
@@ -80,54 +81,6 @@ class _FakeVideoBackend:
         return _FakeVideoResult(duration_seconds=duration)
 
 
-class _FakeLedgerCall:
-    def __init__(self, call_id):
-        self.call_id = call_id
-        self.declared = False
-        self.result = None
-        self.usage = None
-
-    def success(self, result, *, usage=None):
-        self.declared = True
-        self.result = result
-        self.usage = usage
-
-
-class _FakeLedger:
-    """记账账本假实现：捕获记账括号入参（started）与终态结果（outcomes）——新主缝。
-
-    括号语义与真 Ledger 一致：CancelledError 穿透、Exception 记 failed 后重抛、
-    正常退出未声明成功抛 RuntimeError。usage 字段的提取归属真 Ledger 的 union 分发，
-    此处只捕获调用点递交的 backend 结果对象。
-    """
-
-    def __init__(self):
-        self.started = []
-        self.outcomes = []
-        self.provider_responses = []
-        self._n = 0
-
-    async def record_provider_response(self, *, call_id, body):
-        self.provider_responses.append((call_id, body))
-
-    @asynccontextmanager
-    async def record(self, **kwargs):
-        self._n += 1
-        self.started.append(kwargs)
-        call = _FakeLedgerCall(self._n)
-        try:
-            yield call
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            self.outcomes.append({"status": "failed", "error": exc})
-            raise
-        else:
-            if not call.declared:
-                raise RuntimeError("ledger.record exited without success()")
-            self.outcomes.append({"status": "success", "result": call.result})
-
-
 def _build_generator(tmp_path: Path) -> MediaGenerator:
     gen = MediaGenerator(tmp_path / "projects" / "demo")
     gen.project_path.mkdir(parents=True, exist_ok=True)
@@ -141,7 +94,7 @@ def _build_generator(tmp_path: Path) -> MediaGenerator:
     gen._image_provider_id = "fake-image"
     gen._video_provider_id = None
     gen.versions = VersionManager(gen.project_path)
-    gen.ledger = _FakeLedger()
+    gen.ledger = FakeLedger()
     return gen
 
 
@@ -333,7 +286,7 @@ class TestMediaGenerator:
         current.parent.mkdir(parents=True)
         current.write_bytes(b"old-current")
 
-        class _FailingSettlementLedger(_FakeLedger):
+        class _FailingSettlementLedger(FakeLedger):
             @asynccontextmanager
             async def record(self, **kwargs):
                 async with super().record(**kwargs) as call:
@@ -423,27 +376,6 @@ class TestMediaGenerator:
         )
 
         assert not staged.exists()
-
-    @pytest.fixture
-    def user_added_video_model(self):
-        """在内置供应商下装入一个用户添加的视频模型（模型键与 _FakeVideoBackend.model 一致），按参数给能力覆盖。"""
-        from lib.catalog import query as catalog
-
-        def install(provider_id: str, overrides: dict[str, object], *, entry_binding: str | None = None) -> None:
-            catalog.install_user_added_models(
-                [
-                    catalog.UserAddedModel(
-                        provider_id,
-                        _FakeVideoBackend.model,
-                        "video",
-                        entry_binding=entry_binding,
-                        capability_overrides=overrides,
-                    )
-                ]
-            )
-
-        yield install
-        catalog.install_user_added_models(())
 
 
 from PIL import Image

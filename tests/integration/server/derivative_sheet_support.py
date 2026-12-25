@@ -8,7 +8,6 @@
 import asyncio
 import base64
 import json
-from contextlib import asynccontextmanager
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -20,7 +19,7 @@ from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.generation.media_generator import MediaGenerator
 from lib.project.asset_types import DERIVATIVES_FIELD
 from lib.project.project_manager import ProjectManager
-from tests.fakes import FakeConfigResolver, use_generation_context, use_project_manager
+from tests.fakes import FakeConfigResolver, FakeLedger, use_generation_context, use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import register_stale_visual_claim
 
 OWNER_SHEET_SIZE = (96, 48)
@@ -99,50 +98,6 @@ def read_project_json(project_path: Path) -> dict[str, Any]:
     return json.loads((project_path / "project.json").read_text(encoding="utf-8"))
 
 
-class _FakeLedgerCall:
-    def __init__(self, call_id: int):
-        self.call_id = call_id
-        self.declared = False
-        self.result: Any = None
-
-    def success(self, result: Any) -> None:
-        self.declared = True
-        self.result = result
-
-
-class _FakeLedger:
-    """记账括号替身：语义与真账本一致，但不落库。
-
-    取消穿透、异常记 failed 后重抛、正常退出未声明成功即报错——生成路径依赖这三条，
-    替身不复刻就会把用例的失败挪到别处。
-    """
-
-    def __init__(self) -> None:
-        self.started: list[dict[str, Any]] = []
-        self.outcomes: list[dict[str, Any]] = []
-        self._n = 0
-
-    async def record_provider_response(self, *, call_id: int, body: Any) -> None:
-        del call_id, body
-
-    @asynccontextmanager
-    async def record(self, **kwargs: Any):
-        self._n += 1
-        self.started.append(kwargs)
-        call = _FakeLedgerCall(self._n)
-        try:
-            yield call
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            self.outcomes.append({"status": "failed", "error": exc})
-            raise
-        else:
-            if not call.declared:
-                raise RuntimeError("ledger.record exited without success()")
-            self.outcomes.append({"status": "success", "result": call.result})
-
-
 def build_generator(project_path: Path, backend: Any, *, provider_id: str = "dashscope") -> MediaGenerator:
     """真 ``MediaGenerator``（真版本管理器 + 真图像后端），账本换成不落库的替身。"""
     generator = MediaGenerator(
@@ -151,7 +106,7 @@ def build_generator(project_path: Path, backend: Any, *, provider_id: str = "das
         image_provider_id=provider_id,
         config_resolver=FakeConfigResolver(),
     )
-    generator.ledger = _FakeLedger()
+    generator.ledger = FakeLedger()
     return generator
 
 

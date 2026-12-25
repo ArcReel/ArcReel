@@ -1,4 +1,4 @@
-"""目录查询的测试数据：换一份目录数据或在测试目录数据上改写条目，再交给目录查询读取；按目录价目表给内置供应商的一次调用计价。
+"""目录查询的测试数据：换一份目录数据或在测试目录数据上改写条目，再交给目录查询读取。
 
 用例默认读测试目录数据（``tests/fixtures/catalog.json``，由根 conftest 装入），不读出厂快照：出厂快照随发版刷新成
 目录数据仓库的最新数据，测试断言的模型与取值不能跟着变。这份数据归测试所有，用例需要的数据变化改这份文件，或用
@@ -14,8 +14,6 @@ from typing import Any
 import pytest
 
 from arcreel_catalog_core import BuiltinProviderListing, BuiltinProviderModel, CatalogData, CatalogEntry
-from lib.billing.catalog_pricing import price_builtin_call
-from lib.billing.metering import Priced, Usage
 from lib.catalog import lifecycle, query
 
 
@@ -92,22 +90,3 @@ def catalog_of(
         for provider_id, refs in providers.items()
     }
     return CatalogData(dataset_version="2026-01-01T00:00:00Z", entries=entries, builtin_providers=listings)
-
-
-def builtin_price(
-    provider_id: str,
-    model: str,
-    media_type: str,
-    quantities: Mapping[str, float],
-    dimensions: Mapping[str, object] | None = None,
-) -> tuple[float, str]:
-    """内置供应商一次单请求调用在倍率 1 下的参考费用 ``(金额, 币种)``；算不出时断言失败。"""
-    cost = price_builtin_call(
-        provider=provider_id,
-        model=model,
-        media_type=media_type,
-        requests=(Usage(quantities=quantities, dimensions=dimensions or {}),),
-        provider_multiplier=1.0,
-    )
-    assert isinstance(cost, Priced), cost
-    return cost.amount, cost.currency

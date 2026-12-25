@@ -688,10 +688,6 @@ class _RecordingPublisher:
     def __call__(self, project_name: str, changes: Any) -> None:
         self.batches.append((project_name, [dict(change) for change in changes]))
 
-    @property
-    def changes(self) -> list[dict[str, Any]]:
-        return [change for _, changes in self.batches for change in changes]
-
 
 class TestSettlementEvents:
     """结算即项目事件：usage_record / recorded 随三种终态发出，pending 与无项目名不发。"""

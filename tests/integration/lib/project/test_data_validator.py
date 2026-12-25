@@ -560,23 +560,8 @@ class TestInvalidContentModeEpisodeValidation:
         assert any("content_mode" in error for error in result.errors), result.errors
 
 
-_KIND_TO_MODES = {
-    "segments": ("narration", None),
-    "scenes": ("drama", None),
-    "shots": ("ad", None),
-    "video_units": ("narration", "reference_video"),
-}
-
-
 class TestCharacterDerivativesStructure:
     """衍生表的结构校验：两个字段都被下游当文本消费，非字符串须在落盘前拒绝。"""
-
-    @staticmethod
-    def _keys(derivatives: object) -> list[str]:
-        project = _project_payload()
-        project["characters"]["姜月茴"]["derivatives"] = derivatives
-        result = DataValidator("/tmp").validate_project_payload(project)
-        return [message.key for message in result.error_messages]
 
     def test_non_object_table_reaches_the_asset_definition_subset(self):
         """衍生表的结构错误须带 ``val_asset_`` 前缀，否则资产子集校验会把脏形状判为合法。"""

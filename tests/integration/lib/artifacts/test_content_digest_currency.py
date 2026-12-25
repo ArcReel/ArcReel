@@ -132,9 +132,7 @@ def test_replaced_design_sheet_stales_the_storyboard_that_uses_it(tmp_path: Path
     assert state == ArtifactCount(total=1, available=1, stale=1)
 
 
-def test_a_copy_that_changes_the_mtime_keeps_the_storyboard_current(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_copy_that_changes_the_mtime_keeps_the_storyboard_current(tmp_path: Path) -> None:
     """复制、导入、恢复会改 mtime（有时连 inode 一起换）：重新哈希，内容没变就仍是 current。"""
 
     pm, project_path = _storyboard_project(tmp_path)

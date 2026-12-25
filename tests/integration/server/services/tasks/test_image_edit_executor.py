@@ -2,7 +2,6 @@
 按资源类型写回、版本带编辑标记、失败不写回；image_size 解析迁移前后同源。"""
 
 import asyncio
-import tempfile
 import threading
 from pathlib import Path
 
@@ -24,7 +23,6 @@ from lib.artifacts.version_manager import VersionManager
 from lib.config.resolver import ProviderModel
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from lib.project.resource_paths import resource_relative_path
 from server.services.tasks import formal_image_commit, image_edit_tasks
 from server.services.tasks.generation_context import (
     GenerationContext,
@@ -46,44 +44,17 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _FakeGenerator:
-    def __init__(self, *, fail: bool = False):
-        self.fail = fail
+    def __init__(self):
         self.image_calls = []
-        self.reference_bytes = []
         self.tracked = []
         self.versions = self
-        self.project_path: Path | None = None
 
     async def generate_image_async(self, **kwargs):
-        if self.fail:
-            raise RuntimeError("backend boom")
         self.image_calls.append(kwargs)
-        return await asyncio.to_thread(self._produce_and_commit, kwargs)
-
-    def _produce_and_commit(self, kwargs) -> tuple[Path, int]:
-        self.reference_bytes = [Path(reference).read_bytes() for reference in kwargs["reference_images"]]
-        if self.project_path is not None:
-            canonical = self.project_path / resource_relative_path(kwargs["resource_type"], kwargs["resource_id"])
-            canonical.parent.mkdir(parents=True, exist_ok=True)
-            canonical.write_bytes(b"edited")
-        current = Path(tempfile.gettempdir()) / "image.png"
-        version = kwargs["commit_formal_output"](current, current, {"source": kwargs["source"]})
-        return current, version
-
-    def commit_staged_version(self, resource_type, resource_id, prompt, *, on_commit=None, **_kwargs):
-        if on_commit is not None:
-            on_commit()
-        return 2
-
-    def get_current_version(self, resource_type, resource_id):
-        return 2
 
     def ensure_current_tracked(self, resource_type, resource_id, current_file, prompt, **metadata):
         self.tracked.append({"resource_type": resource_type, "resource_id": resource_id, "prompt": prompt})
         return
-
-    def get_versions(self, resource_type, resource_id):
-        return {"versions": [{"version": 2, "created_at": "2026-01-01T00:00:00Z"}]}
 
 
 def _seed_edit_project(
@@ -134,11 +105,8 @@ def _seed_edit_project(
     return pm, project_path
 
 
-def _patch_common(monkeypatch, pm: ProjectManager, fake_generator, *, resolution=None):
-    """替换项目管理器与 generation context 解析缝：ctx.generator 即 fake_generator，
-    image lane 携带指定 resolution。断言编辑恒声明 i2i 槽（generation_type == "i2i"）。"""
-    if hasattr(fake_generator, "project_path") and fake_generator.project_path is None:
-        fake_generator.project_path = pm.get_project_path("demo")
+def _patch_common(monkeypatch, pm: ProjectManager, fake_generator):
+    """替换项目管理器与生成上下文，断言编辑始终请求 i2i。"""
     use_project_manager(monkeypatch, pm)
 
     async def _fake_resolve(project_name, payload, *, project, image=None, **_kwargs):
@@ -148,7 +116,7 @@ def _patch_common(monkeypatch, pm: ProjectManager, fake_generator, *, resolution
             provider_model=ProviderModel("gemini-aistudio", "gemini-image"),
             backend_name="gemini-aistudio",
             backend_model="gemini-image",
-            resolution=resolution,
+            resolution=None,
             max_reference_images=None,
         )
         return GenerationContext(generator=fake_generator, image_lane=lane)

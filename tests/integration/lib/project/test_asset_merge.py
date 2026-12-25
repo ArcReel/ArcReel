@@ -239,10 +239,6 @@ def _write_artifact(project_dir: Path, relative_path: str) -> Path:
     return path
 
 
-def _claim_current(project_dir: Path, key: ArtifactKey) -> None:
-    register_current_artifact(project_dir, key)
-
-
 def _claim_reference_video(projects: ProjectManager, episode: int, unit: dict[str, Any]) -> None:
     project_dir = projects.get_project_path(PROJECT)
     project = projects.load_project(PROJECT)
@@ -287,7 +283,7 @@ def _claim_reference_video(projects: ProjectManager, episode: int, unit: dict[st
         execution_provider_media=[],
         execution_narration={"delivery": "post_production"},
     )
-    _claim_current(project_dir, ArtifactKey.episode_video(episode, unit["unit_id"]))
+    register_current_artifact(project_dir, ArtifactKey.episode_video(episode, unit["unit_id"]))
 
 
 def _write_episode(projects: ProjectManager, episode: int, script: dict[str, Any]) -> None:
@@ -348,10 +344,10 @@ class TestMergeWithProducedArtifacts:
             sheet = _write_artifact(project_dir, relative_path)
             projects.update_project_character_sheet(PROJECT, name, relative_path)
             VersionManager(project_dir).add_version("characters", name, "资产图", source_file=sheet)
-            _claim_current(project_dir, ArtifactKey.asset_sheet("character", name))
+            register_current_artifact(project_dir, ArtifactKey.asset_sheet("character", name))
         for owner, derivative in (("老王", "战损"), ("老王", "便装"), ("王建国", "便装")):
             _write_artifact(project_dir, f"characters/derivatives/{owner}/{derivative}.png")
-            _claim_current(project_dir, derivative_artifact_key(owner, derivative))
+            register_current_artifact(project_dir, derivative_artifact_key(owner, derivative))
 
         _write_episode(
             projects,
@@ -368,7 +364,7 @@ class TestMergeWithProducedArtifacts:
         )
         for resource_id in ("E1S01", "E1S02", "E1S03"):
             _write_artifact(project_dir, f"storyboards/scene_{resource_id}.png")
-            _claim_current(project_dir, ArtifactKey.episode_storyboard(1, resource_id))
+            register_current_artifact(project_dir, ArtifactKey.episode_storyboard(1, resource_id))
         units = [
             _unit("E2U1", "@[老王] 推门"),
             _unit("E2U2", "@[王建国] 等候"),
@@ -422,7 +418,7 @@ class TestMergeWithProducedArtifacts:
                     current_file=project_dir / f"reference_videos/{unit_id}.mp4",
                     source=MANUAL_UPLOAD_VERSION_SOURCE,
                 )
-                _claim_current(project_dir, ArtifactKey.episode_video(2, unit_id))
+                register_current_artifact(project_dir, ArtifactKey.episode_video(2, unit_id))
 
         preview = produced.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
         produced.merge_asset(PROJECT, "characters", "老王", "王建国")
@@ -470,7 +466,7 @@ class TestMergeWithProducedArtifacts:
         )
         atomic_write_json(project_dir / "grids" / f"{grid_id}.json", grid.to_dict())
         composite = _write_artifact(project_dir, f"grids/{grid_id}.png")
-        _claim_current(project_dir, ArtifactKey.episode_grid(1, grid_id))
+        register_current_artifact(project_dir, ArtifactKey.episode_grid(1, grid_id))
         versions = VersionManager(project_dir)
         project = produced.load_project(PROJECT)
         for index, sid in enumerate(scene_ids):
@@ -497,7 +493,7 @@ class TestMergeWithProducedArtifacts:
                 artifact_image_basis=basis.to_evidence_dict(),
             )
             key = ArtifactKey.episode_storyboard(1, sid)
-            _claim_current(project_dir, key)
+            register_current_artifact(project_dir, key)
             assert ArtifactCurrencyResolver(project_dir).resolve_basis(key) == basis
         assert self._grid_currency(produced) == (True, True)
 
@@ -550,7 +546,7 @@ class TestMergeWithProducedArtifacts:
                 source=MANUAL_UPLOAD_VERSION_SOURCE,
             )
         for resource_id in ("E1S01", "E1S02", "E1S03"):
-            _claim_current(project_dir, ArtifactKey.episode_storyboard(1, resource_id))
+            register_current_artifact(project_dir, ArtifactKey.episode_storyboard(1, resource_id))
 
         preview = produced.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
         produced.merge_asset(PROJECT, "characters", "老王", "王建国")

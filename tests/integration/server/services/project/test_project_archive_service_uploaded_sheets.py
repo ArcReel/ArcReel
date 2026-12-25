@@ -23,7 +23,7 @@ from server.services.currency.upload_finalize import (
     install_manual_asset_sheet_upload,
     stage_uploaded_bytes,
 )
-from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME, ProjectArchiveService
+from server.services.project.project_archive import ProjectArchiveService
 from tests.factories import read_version_history
 from tests.fakes import use_project_manager
 from tests.integration.server.derivative_sheet_support import (
@@ -32,6 +32,7 @@ from tests.integration.server.derivative_sheet_support import (
     solid_png_bytes,
     write_two_tone_png,
 )
+from tests.integration.server.services.project.archive_support import rewrite_archive_manifest
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -92,17 +93,6 @@ def _backfilled_project(pm: ProjectManager) -> Path:
     return project_dir
 
 
-def _strip_manifest_envelope(archive_path: Path, target_path: Path) -> None:
-    with zipfile.ZipFile(archive_path) as source, zipfile.ZipFile(target_path, "w") as target:
-        for member in source.infolist():
-            content = source.read(member)
-            if member.filename == f"demo/{ARCHIVE_MANIFEST_NAME}":
-                envelope = json.loads(content)
-                envelope.pop("artifact_manifest")
-                content = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
-            target.writestr(member, content)
-
-
 def test_backfill_claims_uploaded_sheets_by_the_upload_and_leaves_unrecorded_sheets_unchanged(tmp_path):
     project_dir = _backfilled_project(ProjectManager(tmp_path / "projects"))
 
@@ -120,7 +110,7 @@ def test_archive_import_reaches_the_backfill_conclusion(tmp_path, scope, envelop
     archive_path, _ = service.export_project("demo", scope=scope)
     if not envelope:
         stripped = tmp_path / "stripped.zip"
-        _strip_manifest_envelope(archive_path, stripped)
+        rewrite_archive_manifest(archive_path, stripped, lambda envelope: envelope.pop("artifact_manifest"))
         archive_path = stripped
     shutil.rmtree(project_dir)
 
@@ -145,14 +135,7 @@ def test_envelope_without_a_claim_for_a_gapped_sheet_backfills_it_and_keeps_the_
     archive_path, _ = ProjectArchiveService(pm).export_project("demo", scope="full")
     dave = ArtifactKey.asset_sheet("character", "Dave").encode()
     older = tmp_path / "older.zip"
-    with zipfile.ZipFile(archive_path) as source, zipfile.ZipFile(older, "w") as target:
-        for member in source.infolist():
-            content = source.read(member)
-            if member.filename == f"demo/{ARCHIVE_MANIFEST_NAME}":
-                envelope = json.loads(content)
-                envelope["artifact_manifest"]["entries"].pop(dave)
-                content = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
-            target.writestr(member, content)
+    rewrite_archive_manifest(archive_path, older, lambda envelope: envelope["artifact_manifest"]["entries"].pop(dave))
     source_entries = json.loads((project_dir / MANIFEST_FILENAME).read_text(encoding="utf-8"))["entries"]
     shutil.rmtree(project_dir)
 
@@ -252,7 +235,7 @@ def test_uploaded_derivative_sheet_survives_archive_round_trip_as_finished_conte
     archive_path, _ = service.export_project("demo", scope=scope)
     if not envelope:
         stripped = tmp_path / "stripped.zip"
-        _strip_manifest_envelope(archive_path, stripped)
+        rewrite_archive_manifest(archive_path, stripped, lambda envelope: envelope.pop("artifact_manifest"))
         archive_path = stripped
     shutil.rmtree(project_dir)
     service.import_project_archive(archive_path, uploaded_filename="demo.zip")

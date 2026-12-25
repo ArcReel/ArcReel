@@ -216,10 +216,6 @@ def _guarded_app() -> FastAPI:
     async def _read(project_name: str) -> dict[str, str]:
         return {"read": project_name}
 
-    @router.post("/no-project-param")
-    async def _unparametrized() -> dict[str, str]:
-        return {"ok": "yes"}
-
     app.include_router(router)
     return app
 

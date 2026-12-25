@@ -69,12 +69,11 @@ from server.services.project import project_retirement
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     bind_session_factory,
-    intercept_file_replace,
     s3_client_error,
     use_object_storage_sdk,
-    use_project_manager,
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
+from tests.integration.server.routers.storage_support import storage_projects
 
 OLD_BUCKET = "old-formal-bucket"
 NEW_BUCKET = "new-formal-bucket"
@@ -164,15 +163,7 @@ def convergence_sessions(db_engine: AsyncEngine, monkeypatch) -> async_sessionma
     return factory
 
 
-@pytest.fixture
-def convergence_pm(tmp_path: Path, monkeypatch) -> ProjectManager:
-    manager = ProjectManager(tmp_path / "projects")
-    for name in ("demo", "other"):
-        manager.create_project(name)
-        manager.create_project_metadata(name, name, "Anime", "narration")
-        manager.add_character(name, "Alice", "银发少女")
-    use_project_manager(monkeypatch, manager)
-    return manager
+convergence_pm = pytest.fixture(storage_projects)
 
 
 @pytest.fixture
@@ -1117,7 +1108,7 @@ async def test_trash_manifest_retry_after_record_write(
         replace(source, target)
 
     with monkeypatch.context() as patch:
-        intercept_file_replace(patch, interrupt_manifest)
+        patch.setattr(os, "replace", interrupt_manifest)
         with pytest.raises(OSError, match="No space left on device"):
             await holder.promote_item(item, data)
     [recorded] = observed_records

@@ -14,7 +14,6 @@ import threading
 from collections.abc import Generator
 from contextlib import asynccontextmanager, nullcontext
 from datetime import timedelta
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 from urllib.parse import quote
@@ -59,10 +58,10 @@ from tests.fakes import (
     bind_session_factory,
     s3_client_error,
     use_object_storage_sdk,
-    use_project_manager,
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.routers.projects_router_support import build_projects_client
+from tests.integration.server.routers.storage_support import storage_projects
 
 BUCKET = "library-bucket"
 CONNECTION = {
@@ -130,15 +129,7 @@ def library_sessions(db_engine: AsyncEngine, monkeypatch) -> async_sessionmaker[
     return factory
 
 
-@pytest.fixture
-def library_projects(tmp_path: Path, monkeypatch) -> ProjectManager:
-    pm = ProjectManager(tmp_path / "projects")
-    for name in ("demo", "other"):
-        pm.create_project(name)
-        pm.create_project_metadata(name, name, "Anime", "narration")
-        pm.add_character(name, "Alice", "银发少女")
-    use_project_manager(monkeypatch, pm)
-    return pm
+library_projects = pytest.fixture(storage_projects)
 
 
 @pytest.fixture

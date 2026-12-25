@@ -23,6 +23,7 @@ from lib.backends.video_backends.ark import (
 )
 from tests.factories import image_bytes
 from tests.fakes import (
+    ManualClock,
     ark_video_routes,
     blocking_file_read_gate,
     bounded_poll_clock,
@@ -277,17 +278,7 @@ class TestArkPollBudget:
     async def test_uses_request_poll_timeout(self, ark_backend, tmp_path, router):
         from lib.infra.retry import bind_clock
 
-        class _StepClock:
-            def __init__(self) -> None:
-                self.now = 0.0
-
-            def monotonic(self) -> float:
-                return self.now
-
-            async def sleep(self, delay: float) -> None:
-                self.now += delay
-
-        clock = _StepClock()
+        clock = ManualClock()
         router.post(_TASKS).respond(200, json={"id": "task-1"})
         router.get(_TASKS + "/task-1").respond(200, json={"status": "running"})
 
