@@ -86,7 +86,7 @@ async def _recommendations(session: AsyncSession, provider_id: str) -> dict[str,
 
 async def _ready_builtin_providers(session: AsyncSession) -> list[str]:
     """有生效凭证的内置供应商，按注册顺序（旧版自动挑选的优先级）。"""
-    statuses = await ConfigService(session).get_all_providers_status()
+    statuses = await ConfigService(session).get_all_providers_status(include_models=False)
     ready = {status.name for status in statuses if status.status == "ready"}
     return [provider_id for provider_id in PROVIDER_REGISTRY if provider_id in ready]
 

@@ -10,10 +10,11 @@
 """
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from arcreel_catalog_core import CatalogData, CatalogEntry, EntryKey, parse_dataset_version
+from lib.catalog.entry_matching import EntryMatchIndex
 
 EntrySource = Literal["official", "modified", "user_created"]
 
@@ -49,6 +50,10 @@ class ComposedCatalog:
     _official_by_key: Mapping[EntryKey, CatalogEntry]
     _user_keys: frozenset[EntryKey]
     _created_keys: frozenset[EntryKey]
+    entry_index: EntryMatchIndex = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "entry_index", EntryMatchIndex.from_entries(self.data.entries))
 
     def source_of(self, key: EntryKey) -> EntrySource:
         if key not in self._user_keys:

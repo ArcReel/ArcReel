@@ -85,7 +85,7 @@ class ConfigService:
         self._validate_provider(provider)
         await self._provider_repo.delete(provider, key, flush=flush)
 
-    async def get_all_providers_status(self) -> list[ProviderStatus]:
+    async def get_all_providers_status(self, *, include_models: bool = True) -> list[ProviderStatus]:
         cred_repo = CredentialRepository(self._provider_repo.session)
         active_creds = await cred_repo.get_active_credentials_bulk()
         credential_counts = await cred_repo.count_by_provider_bulk()
@@ -93,7 +93,7 @@ class ConfigService:
         statuses = []
         for name, meta in PROVIDER_REGISTRY.items():
             status: Literal["ready", "unconfigured", "error"] = "ready" if name in active_creds else "unconfigured"
-            models_dict = {mid: asdict(mi) for mid, mi in catalog.list_models(name).items()}
+            models_dict = {mid: asdict(mi) for mid, mi in catalog.list_models(name).items()} if include_models else None
             statuses.append(
                 ProviderStatus(
                     name=name,

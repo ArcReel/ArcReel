@@ -47,7 +47,7 @@ from arcreel_catalog_core import (
 from lib.app_version import app_version
 from lib.catalog import lifecycle
 from lib.catalog.composition import ComposedCatalog, EntrySource, compose_catalog, merge_official
-from lib.catalog.entry_matching import match_entry
+from lib.catalog.entry_matching import EntryMatchIndex
 from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.catalog.lifecycle import AVAILABLE, Lifecycle, entry_lifecycle
 from lib.catalog.reload_order import LatestReadWins
@@ -615,9 +615,9 @@ def _with_model_fact_overrides(model: CatalogModel, overrides: Mapping[str, obje
     )
 
 
-def _user_added_model(data: CatalogData, user: UserAddedModel) -> _IndexedModel:
+def _user_added_model(entry_index: EntryMatchIndex, user: UserAddedModel) -> _IndexedModel:
     binding = binding_key(user.entry_binding, user.media_type)
-    entry = match_entry(data.entries, user.model_id, media_type=user.media_type, binding=binding)
+    entry = entry_index.match(user.model_id, media_type=user.media_type, binding=binding)
     base = (
         _to_catalog_model(entry, user.model_id, user.model_id) if entry is not None else _unmatched_catalog_model(user)
     )
@@ -640,11 +640,13 @@ def _build_index(
     index = {
         provider_id: _official_models(data, provider_id, current_version) for provider_id in data.builtin_providers
     }
-    for user in user_models:
-        provider = index.setdefault(user.provider_id, _ProviderIndex({}, {}))
-        if user.model_id not in provider.models:
-            provider.models[user.model_id] = _user_added_model(data, user)
-            provider.version_gated.pop(user.model_id, None)
+    if user_models:
+        entry_index = EntryMatchIndex.from_entries(data.entries)
+        for user in user_models:
+            provider = index.setdefault(user.provider_id, _ProviderIndex({}, {}))
+            if user.model_id not in provider.models:
+                provider.models[user.model_id] = _user_added_model(entry_index, user)
+                provider.version_gated.pop(user.model_id, None)
     return index
 
 
@@ -688,7 +690,7 @@ def official_entry(key: EntryKey) -> CatalogEntry | None:
 
 def get_entry(key: EntryKey) -> CatalogEntry | None:
     """按身份取合成后的条目；目录里没有时为 ``None``。"""
-    return next((entry for entry in catalog_data().entries if entry.key == key), None)
+    return composed_catalog().entry_index.get(key)
 
 
 def _provider_index(provider_id: str) -> _ProviderIndex | None:
@@ -956,12 +958,12 @@ def default_model_in(data: CatalogData, provider_id: str, media_type: str, app_v
 
 def provider_media_types(provider_id: str) -> list[str]:
     """供应商的模型覆盖到的媒体类型，升序。"""
-    return sorted({model.media_type for model in _provider_models(provider_id).values()})
+    return sorted({indexed.model.media_type for indexed in _indexed_models(provider_id).values()})
 
 
 def provider_capabilities(provider_id: str) -> list[str]:
     """供应商全部模型的能力并集，升序。"""
-    return sorted({cap for model in _provider_models(provider_id).values() for cap in model.capabilities})
+    return sorted({cap for indexed in _indexed_models(provider_id).values() for cap in indexed.model.capabilities})
 
 
 def find_entry(
@@ -974,7 +976,7 @@ def find_entry(
     为这个模型指定的条目（尚无存储时传 ``None``）。对应不上、或两栖模型没给 ``media_type`` 时返回 ``None``。
     对应关系不缓存，目录变化（官方同步带来新条目或模型别名）后下次调用即得到新结果。规则见 :func:`match_entry`。
     """
-    return match_entry(catalog_data().entries, model_name, media_type=media_type, binding=binding)
+    return composed_catalog().entry_index.match(model_name, media_type=media_type, binding=binding)
 
 
 def binding_key(ref: str | None, media_type: str) -> EntryKey | None:
