@@ -2,6 +2,7 @@
 
 import hashlib
 import ntpath
+import os
 import re
 import tempfile
 from dataclasses import dataclass
@@ -95,22 +96,31 @@ def read_folder(root: Path) -> Files:
     files: Files = {}
     total = 0
 
-    def visit(directory: Path) -> None:
+    def visit(directory: Path, prefix: str) -> None:
         nonlocal total
-        for path in directory.iterdir():
-            if ignored(path.name):
-                continue
-            checked_path(directory, path.name)
-            if path.is_dir():
-                visit(path)
-                continue
-            if not path.is_file() or len(files) >= MAX_FILES or path.stat().st_size + total > MAX_BYTES:
-                raise ValueError("Invalid skill size")
-            content = path.read_bytes()
-            total += len(content)
-            files[path.relative_to(root).as_posix()] = content
+        with os.scandir(directory) as it:
+            for entry in it:
+                name = entry.name
+                if ignored(name):
+                    continue
+                if name in {"", ".", ".."} or any(c in name for c in "/\\:\0") or ntpath.isreserved(name):
+                    raise ValueError("Invalid skill path")
+                if entry.is_symlink() or entry.is_junction():
+                    raise ValueError("Skill links are not allowed")
+                rel = f"{prefix}{name}"
+                if entry.is_dir(follow_symlinks=False):
+                    visit(Path(entry.path), f"{rel}/")
+                    continue
+                if not entry.is_file(follow_symlinks=False) or len(files) >= MAX_FILES:
+                    raise ValueError("Invalid skill size")
+                if entry.stat(follow_symlinks=False).st_size + total > MAX_BYTES:
+                    raise ValueError("Invalid skill size")
+                with open(entry.path, "rb") as handle:
+                    content = handle.read()
+                total += len(content)
+                files[rel] = content
 
-    visit(root)
+    visit(root, "")
     return files
 
 
@@ -288,35 +298,66 @@ class Catalog:
         return {s.name: s for s in self.skills.values() if self.enabled(s)}
 
 
-def catalog(profile: Path, mapping: dict[str, str], global_root: Path, project: Path | None) -> Catalog:
+@dataclass(frozen=True)
+class SharedSkillSources:
+    """Preloaded built-in + global skill entries (with eagerly hashed digests) shared across projects."""
+
+    skills: dict[tuple[Scope, str], Skill]
+    global_disabled: frozenset[str]
+
+
+def load_shared_skill_sources(profile: Path, mapping: dict[str, str], global_root: Path) -> SharedSkillSources:
+    """Read and hash built-in + global skills once for reuse across many projects."""
     builtins: dict[str, Files] = {}
     for rel, source in mapping.items():
         if rel.startswith(SKILL_PREFIX):
             name, _, child = rel.removeprefix(SKILL_PREFIX).partition("/")
             if child and valid_name(name) and not any(map(ignored, child.split("/"))):
                 builtins.setdefault(name, {})[child] = (profile / source).read_bytes()
-    skills: dict[tuple[Scope, str], Skill] = {
-        ("builtin", name): Skill(name, files, "builtin", {}) for name, files in sorted(builtins.items())
-    }
-    disabled: set[str] = set()
-    global_disabled: set[str] = set()
-    roots: list[tuple[Scope, Path]] = [("global", global_root)]
-    if project:
-        roots.append(("project", project_skills_dir(project)))
-    for scope, root in roots:
-        lock = read_lock(root)
-        disabled.update(lock.get("disabled", []))
-        if scope == "global":
-            global_disabled = disabled.copy()
-        if not root.exists():
-            continue
-        for directory in sorted(root.iterdir()):
+    skills: dict[tuple[Scope, str], Skill] = {}
+    for name, files in sorted(builtins.items()):
+        skill = Skill(name, files, "builtin", {})
+        _ = skill.digest
+        skills["builtin", name] = skill
+    lock = read_lock(global_root)
+    global_disabled = frozenset(lock.get("disabled", []))
+    if global_root.exists():
+        for directory in sorted(global_root.iterdir()):
             if not valid_name(directory.name) or not directory.is_dir():
                 continue
             files = read_folder(directory)
             if "SKILL.md" in files:
-                skill = Skill(directory.name, files, scope, lock["skills"].get(directory.name, {}))
-                skills[scope, directory.name] = skill
+                skill = Skill(directory.name, files, "global", lock["skills"].get(directory.name, {}))
+                _ = skill.digest
+                skills["global", directory.name] = skill
+    return SharedSkillSources(skills=skills, global_disabled=global_disabled)
+
+
+def catalog(
+    profile: Path,
+    mapping: dict[str, str],
+    global_root: Path,
+    project: Path | None,
+    *,
+    shared: SharedSkillSources | None = None,
+) -> Catalog:
+    if shared is None:
+        shared = load_shared_skill_sources(profile, mapping, global_root)
+    skills: dict[tuple[Scope, str], Skill] = dict(shared.skills)
+    global_disabled = set(shared.global_disabled)
+    disabled = set(global_disabled)
+    if project:
+        root = project_skills_dir(project)
+        lock = read_lock(root)
+        disabled.update(lock.get("disabled", []))
+        if root.exists():
+            for directory in sorted(root.iterdir()):
+                if not valid_name(directory.name) or not directory.is_dir():
+                    continue
+                files = read_folder(directory)
+                if "SKILL.md" in files:
+                    skill = Skill(directory.name, files, "project", lock["skills"].get(directory.name, {}))
+                    skills["project", directory.name] = skill
     return Catalog(skills, disabled, global_disabled)
 
 

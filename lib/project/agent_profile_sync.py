@@ -1,6 +1,7 @@
 """项目级 Agent Profile 物化与同步。"""
 
 import logging
+import threading
 from pathlib import Path
 from typing import cast
 
@@ -8,16 +9,18 @@ from lib.agent.agent_profile import agent_profile_dir
 from lib.agent.profile_manifest import (
     VALID_CONTENT_MODES,
     ContentMode,
+    PreparedProfile,
     ProfileEmptyError,
     ProfileMisconfiguredError,
     ProfileMissingError,
     get_profile_status,
+    prepare_profile_for_mode,
     sync_profile_to_project,
 )
 from lib.agent.profile_manifest import (
     force_resync_profile as _force_resync_profile,
 )
-from lib.infra.data_root_layout import PROJECT_FILENAME, list_project_dirs
+from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout, list_project_dirs
 from lib.infra.json_io import load_json
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.project_schema import inspect_project_schema
@@ -42,6 +45,7 @@ class AgentProfileSync:
         *,
         content_mode: ContentMode | None = None,
         reset_skills: set[str] | None = None,
+        prepared: PreparedProfile | None = None,
     ) -> dict:
         """物化 agent_runtime_profile 到项目目录的 .claude / CLAUDE.md。
 
@@ -61,7 +65,13 @@ class AgentProfileSync:
         if content_mode is None:
             content_mode = self._resolve_content_mode(project_dir)
         profile_dir = agent_profile_dir()
-        return sync_profile_to_project(profile_dir, project_dir, content_mode, reset_skills=reset_skills)
+        return sync_profile_to_project(
+            profile_dir,
+            project_dir,
+            content_mode,
+            reset_skills=reset_skills,
+            prepared=prepared,
+        )
 
     def force_resync_profile(
         self,
@@ -116,7 +126,7 @@ class AgentProfileSync:
             )
         return cast(ContentMode, mode)
 
-    def sync_all_agent_profiles(self) -> dict:
+    def sync_all_agent_profiles(self, *, stop_event: threading.Event | None = None) -> dict:
         """扫描所有项目目录，物化 agent_runtime_profile（启动 hook 用）。
 
         单项目失败隔离：捕获普通异常后继续下一项目（``failed_projects`` 计数）。
@@ -151,7 +161,13 @@ class AgentProfileSync:
             "collision",
             "migrated_total",
         )
+        profile_dir = agent_profile_dir()
+        global_skills_dir = DataRootLayout(self.projects_dir.parent).global_skills_dir
+        prepared_by_mode: dict[ContentMode, PreparedProfile] = {}
+
         for project_dir in list_project_dirs(self.projects_dir):
+            if stop_event is not None and stop_event.is_set():
+                break
             try:
                 schema_status = inspect_project_schema(project_dir)
                 if schema_status.state != "supported":
@@ -170,7 +186,12 @@ class AgentProfileSync:
                         )
                         totals["skipped"] += 1
                     continue
-                result = self.sync_agent_profile(project_dir)
+                content_mode = self._resolve_content_mode(project_dir)
+                prepared = prepared_by_mode.get(content_mode)
+                if prepared is None:
+                    prepared = prepare_profile_for_mode(profile_dir, content_mode, global_skills_dir)
+                    prepared_by_mode[content_mode] = prepared
+                result = self.sync_agent_profile(project_dir, content_mode=content_mode, prepared=prepared)
                 for key in _STAT_KEYS_TO_AGGREGATE:
                     if key in result:
                         totals[key] = totals.get(key, 0) + result[key]
