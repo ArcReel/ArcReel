@@ -1,6 +1,8 @@
 # 运行测试
 
-开发期间运行 `uv run python scripts/gate.py --changed [BASE]` 按相对共同祖先的改动选域快检；push 前运行 `uv run python scripts/gate.py --changed --full`。各域的触发路径与执行步骤通过 `uv run python scripts/gate.py --list` 查看。全量后端测试、全量前端测试和 `e2e-live` 的 Playwright 步骤共用跨 worktree 的机器锁。`--full` 命中前后端任一域或显式点名 `e2e-live` 时运行全部实机用例。快检仅在改动 `frontend/e2e/`、`frontend/playwright.config.ts` 或未知路径时运行实机用例，若触发文件都是现有的 live spec，则只跑这些文件。
+开发期间运行 `uv run python scripts/gate.py --changed [BASE]` 按相对共同祖先的改动选域快检；push 前运行 `uv run python scripts/gate.py --changed --full`。各域的触发路径与执行步骤通过 `uv run python scripts/gate.py --list` 查看。门禁先完成所有命中域的静态检查，再为全量后端测试、全量前端测试和 `e2e-live` 的 Playwright 步骤申请跨 worktree 的机器锁。
+
+快检仅在改动 `frontend/e2e/`、`frontend/playwright.config.ts` 或未知路径时运行实机用例。若实机触发文件都是现有的 `frontend/e2e/live/*.spec.ts`，只跑这些文件。若触发前端域的也只有这些文件，快检保留前端静态检查，跳过 Vitest。`--full` 命中前后端任一域或显式点名 `e2e-live` 时运行全部实机用例。
 
 ## 判断是否需要补测
 
@@ -35,7 +37,8 @@
 ## Worktree 与测试数据
 
 - 新 worktree 在根目录执行 `uv sync`，在 `frontend/` 和 `website/` 各自执行 `pnpm install --frozen-lockfile`。新建 worktree 不会整拷 `projects/` 数据目录；自动化测试与 `scripts/local_instance.py` 均使用独立临时数据目录。若需在独立 worktree 中手工调试真实项目，先停止正在写入原目录的后端实例，复制一份独占的数据目录副本并通过 `ARCREEL_DATA_DIR` 指定，不可让多个实例直接共用主检出的默认数据根，以免共用 SQLite 文件并引发启动迁移冲突。
-- `scripts/gate.py --changed` 支持跨 worktree 共享 `.testmondata` 增量种子：共享缓存目录（默认 `~/.cache/arcreel/testmon-seeds/`，可用 `ARCREEL_TESTMON_SEED_DIR` 覆盖）按当前 `merge-base` 存放单文件快照，并自动淘汰过期基线（保留最近 8 份）。仅在门禁真正执行冷启动全量采集（只覆盖普通 Python 源码/单测改动、未触及非 Python 数据文件与共享边界）且全部通过后，通过 SQLite 在线备份与同目录原子替换发布当前 `merge-base` 种子；`--full` 或共享边界全量运行不会发布陈旧索引。新 worktree 本地缺少 `.testmondata` 时，若缓存命中当前 `merge-base`，门禁会自动复制到本地后直接走增量快检；未命中时沿用既有冷启动采集路径。
+- `scripts/gate.py --changed` 在本地缺少 `.testmondata` 时优先复用当前 `merge-base` 的种子。未命中时，沿第一父提交链从近到远查找最近的种子（含 `merge-base` 在内最多 64 个提交）。找不到种子或无法读取 Git 历史时，回退到冷启动全量采集。
+- 共享目录默认为 `~/.cache/arcreel/testmon-seeds/`，可用 `ARCREEL_TESTMON_SEED_DIR` 覆盖。普通 Python 源码触发的冷启动全量采集通过后，门禁通过 SQLite 在线备份和原子替换按 `merge-base` 发布种子，保留最近 8 份。随同修改文档或普通前端源码不影响发布。`--full`、共享边界或配置与数据文件改动不发布种子。
 - 根 [conftest](../../tests/conftest.py) 设置 `PYTHON_DOTENV_DISABLED=1`，测试环境无需空 `.env`。涉及 `local_port` 的用例需在允许绑定本地回环端口的环境运行。
 - 进入真实应用 lifespan 的测试（包括以 `with TestClient(app)` 启动应用的 fixture）可显式依赖 `app_lifespan_stubs`，将官方目录同步、素材入库、远端素材维护和会话 MCP 回环替换为空任务。
 - 模型目录测试使用 [catalog fixture](../../tests/fixtures/catalog.json)，按 fixture 日期判定关停等生命周期。用 [catalog_support](../../tests/catalog_support.py) 构造用例数据或切换日期；验证出厂快照本身用 [test_factory_snapshot](../../tests/integration/lib/catalog/test_factory_snapshot.py)。

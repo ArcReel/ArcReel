@@ -243,6 +243,59 @@ def test_cold_warm_and_deleted_python_source(tmp_path):
     assert gate.select_tests("backend", paths, tmp_path) == [gate.BACKEND_SUITE]
 
 
+@pytest.mark.parametrize(
+    ("extra", "publish"),
+    [
+        ("docs/guide.md", True),
+        ("frontend/src/App.tsx", True),
+        ("frontend/package.json", False),
+        ("frontend/src/i18n/zh/dashboard.ts", False),
+        ("frontend/src/test/contracts/request.json", False),
+        ("tests/fixtures/data.json", False),
+        ("unknown/input", False),
+    ],
+)
+def test_cold_collection_publishes_only_with_unrelated_docs_or_frontend_source(tmp_path, extra, publish):
+    paths = ["server/ordinary.py", extra]
+    for path in paths:
+        (tmp_path / path).parent.mkdir(parents=True)
+        (tmp_path / path).touch()
+    (step,) = gate.select_tests("backend", paths, tmp_path)
+    assert step.publish_testmon_seed is publish
+
+
+@pytest.mark.parametrize(("available", "expected"), [("abcd", "a"), ("bcd", "b"), ("d", None)])
+def test_restore_seed_prefers_exact_then_nearest_first_parent(tmp_path, monkeypatch, available, expected):
+    base, parent, older = (c * 40 for c in "abc")
+    seeds = tmp_path / "seeds"
+    seeds.mkdir()
+    for marker in available:
+        (seeds / f"{marker * 40}.testmondata").write_text(marker)
+
+    def history(root, *args):
+        assert expected != "a"
+        assert args == ("rev-list", "--first-parent", "-n", "64", base)
+        return "\n".join((base, parent, older))
+
+    monkeypatch.setattr(gate, "_vcs", history)
+    target = tmp_path / ".testmondata"
+    assert gate._restore_testmon_seed(tmp_path, base, seeds) == (expected is not None)
+    if expected is None:
+        assert not target.exists()
+    else:
+        assert target.read_text() == expected
+
+
+@pytest.mark.parametrize("error", [OSError(), subprocess.CalledProcessError(128, "git")])
+def test_restore_seed_falls_back_to_cold_start_without_git(tmp_path, monkeypatch, error):
+    def unavailable(*args):
+        raise error
+
+    monkeypatch.setattr(gate, "_vcs", unavailable)
+    assert not gate._restore_testmon_seed(tmp_path, "a" * 40, tmp_path)
+    assert not (tmp_path / ".testmondata").exists()
+
+
 def test_testmon_schema_version() -> None:
     assert DATA_VERSION == 17
     assert DEPS_ARRAY_TYPE == "I"
@@ -336,6 +389,32 @@ def test_quick_checks_skip_machine_lock_while_full_suites_acquire_it(tmp_path, m
     assert lock_file.exists()
 
 
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("exit_code", [0, 2])
+def test_frontend_static_checks_finish_before_backend_lock(tmp_path, monkeypatch, full, exit_code):
+    lock = tmp_path / "machine.lock"
+    domains = ["backend", "frontend", "e2e-live"]
+    paths = ["server/app.py", "frontend/src/theme.ts"]
+    last_check = ("pnpm", "check:static" if full else "lint:deps")
+    calls = []
+
+    def run(argv, **kwargs):
+        if argv == last_check:
+            assert not lock.exists()
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, exit_code if argv == last_check else 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert gate.run_domains(domains, paths, set(domains) if full else set(), lock_path=lock) == exit_code
+    assert last_check in calls
+    if exit_code:
+        assert not lock.exists()
+        assert calls[-1] == last_check
+    else:
+        assert calls.index(last_check) < calls.index(gate.BACKEND_SUITE.argv)
+        assert lock.exists()
+
+
 @pytest.mark.parametrize("domains", [["e2e-live"], ["frontend", "e2e-live"]])
 def test_live_gate_builds_once_then_uses_current_dist(domains, commands):
     assert gate.main(domains) == 0
@@ -367,6 +446,49 @@ def test_quick_live_filters_only_existing_specs_and_locks(extra, expected_specs,
         ("env", "E2E_PREBUILT=1", "pnpm", "e2e:live", *expected_specs),
     ]
     assert (tmp_path / "machine.lock").is_file()
+
+
+def test_only_live_specs_keep_static_checks_and_targeted_playwright_without_vitest(tmp_path, commands):
+    specs = ["e2e/live/a.spec.ts", "e2e/live/b.spec.ts"]
+    (tmp_path / "frontend/e2e/live").mkdir(parents=True)
+    for spec in specs:
+        (tmp_path / "frontend" / spec).touch()
+    paths = ["docs/guide.md", *(f"frontend/{spec}" for spec in specs)]
+    assert gate.run_domains(select_domains(paths), paths, set(), root=tmp_path) == 0
+    assert commands == [
+        ("pnpm", "typecheck"),
+        ("pnpm", "exec", "eslint", *specs),
+        ("pnpm", "knip"),
+        ("pnpm", "lint:deps"),
+        ("pnpm", "exec", "vite", "build"),
+        ("env", "E2E_PREBUILT=1", "pnpm", "e2e:live", *specs),
+    ]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "frontend/src/theme.ts",
+        "frontend/e2e/live/backend.py",
+        "frontend/playwright.config.ts",
+        "frontend/e2e/live/deleted.spec.ts",
+        "unknown/input",
+        ".github/workflows/test.yml",
+    ],
+)
+def test_mixed_or_deleted_live_specs_keep_full_vitest(extra):
+    paths = ["frontend/e2e/live/auth.spec.ts", extra]
+    assert gate.select_tests("frontend", paths) == [gate.FRONTEND_SUITE]
+
+
+@pytest.mark.parametrize(
+    ("args", "full"),
+    [(["--changed"], False), (["--changed", "--full"], True), (["frontend"], True), (["frontend", "--changed"], True)],
+)
+def test_cli_vitest_depth_for_live_spec(args, full, monkeypatch, commands):
+    monkeypatch.setattr(gate, "changed_paths", lambda base: ["frontend/e2e/live/auth.spec.ts"])
+    assert gate.main(args) == 0
+    assert (gate.FRONTEND_SUITE.argv in commands) == full
 
 
 def test_quick_live_skips_ordinary_edits_but_full_runs_all(monkeypatch, commands):

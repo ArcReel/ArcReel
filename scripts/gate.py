@@ -284,9 +284,17 @@ FRONTEND_SHARED = (
 )
 
 
+def _only_live_specs(paths: list[str], root: Path) -> bool:
+    return bool(paths) and all(
+        fnmatch.fnmatchcase(p, "frontend/e2e/live/*.spec.ts") and (root / p).is_file() for p in paths
+    )
+
+
 def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
     """为已命中的前端或后端域选择定向测试，遇到共享边界返回完整套件。"""
     suite = FULL_SUITES[name]
+    if name == "frontend" and _only_live_specs([p for p in paths if name in select_domains([p])], root):
+        return []
     sources = []
     tests = []
     has_package_tests = False
@@ -295,7 +303,9 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
         if _unknown(path):
             return [suite]
         if not _matches(path, TRIGGERS[name]):
-            if name == "backend":
+            if name == "backend" and not (
+                path.startswith("docs/") or path.endswith(".md") or _matches(path, FRONTEND_LINT)
+            ):
                 all_backend_eligible = False
             continue
         if not (root / path).is_file():
@@ -443,15 +453,26 @@ def _restore_testmon_seed(root: Path, merge_base: str | None, seed_dir: Path) ->
     if not merge_base:
         return False
     seed = _seed_path(seed_dir, merge_base)
-    if seed is None or not seed.is_file():
+    if seed is None or not seed_dir.is_dir():
         return False
+    if not seed.is_file():
+        try:
+            history = _vcs(root, "rev-list", "--first-parent", "-n", "64", merge_base)
+        except subprocess.CalledProcessError, OSError:
+            return False
+        for sha in history.splitlines():
+            seed = _seed_path(seed_dir, sha)
+            if seed is not None and seed.is_file():
+                break
+        else:
+            return False
     target = root / ".testmondata"
     try:
         _copy_atomic(seed, target)
     except OSError as error:
         print(f"[gate] 继承增量测试种子失败，回退冷启动：{error}", flush=True)
         return False
-    print(f"[gate] 已从共享缓存继承 {merge_base[:12]} 增量测试种子", flush=True)
+    print(f"[gate] 已从共享缓存继承 {seed.stem[:12]} 增量测试种子", flush=True)
     return True
 
 
@@ -553,7 +574,7 @@ def _quick_live_steps(paths: list[str], root: Path) -> tuple[Step, ...]:
     triggers = [p for p in paths if _matches(p, ("frontend/e2e/*", "frontend/playwright.config.ts")) or _unknown(p)]
     if not triggers:
         return ()
-    if all(fnmatch.fnmatchcase(p, "frontend/e2e/live/*.spec.ts") and (root / p).is_file() for p in triggers):
+    if _only_live_specs(triggers, root):
         specs = (p.removeprefix("frontend/") for p in triggers)
         live = replace(live, argv=(*live.argv, *specs))
     return build, live
@@ -571,6 +592,8 @@ def run_domains(
 ) -> int:
     started = time.monotonic()
     ran = []
+    # 定向测试也可能因零命中升级为全量，等所有域的静态检查通过后再选测。
+    pending: list[Step | str] = []
     for name in domains:
         steps = DOMAINS[name]
         if name == "e2e-live" and name not in complete:
@@ -583,11 +606,18 @@ def run_domains(
         if quick:
             steps = _quick_static_steps(name, paths, root)
         for step in steps:
-            if code := _execute(step, root, lock_path=lock_path):
+            if step.heavy or name == "e2e-live":
+                pending.append(step)
+            elif code := _execute(step, root, lock_path=lock_path):
                 return code
-        if quick and (
-            code := _run_quick_tests(name, paths, root, merge_base=merge_base, seed_dir=seed_dir, lock_path=lock_path)
-        ):
+        if quick:
+            pending.append(name)
+    for item in pending:
+        if isinstance(item, Step):
+            code = _execute(item, root, lock_path=lock_path)
+        else:
+            code = _run_quick_tests(item, paths, root, merge_base=merge_base, seed_dir=seed_dir, lock_path=lock_path)
+        if code:
             return code
     print(f"[gate] {' '.join(ran)} 全部通过，用时 {time.monotonic() - started:.0f}s", flush=True)
     return 0
