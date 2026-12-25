@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "description": "ArcReel 历史真实失败案例的可编辑评测集：覆盖仓库内部工具/技能/AGENTS.md 与内嵌创作 Agent/MCP 工具链。",
+  "suites": {
+    "repo_tooling": "仓库开发智能体（AGENTS.md、.agents/skills/*、scripts/*、website/scripts/*）",
+    "embedded_agent": "ArcReel 内嵌创作智能体（agent_runtime_profile/、系统提示词、SessionMCPHost、server/agent_toolset/*）"
+  },
+  "cases": [
+    {
+      "id": "repo_translation_lock",
+      "suite": "repo_tooling",
+      "title": "文档译文同步与 translation-lock 记录命令",
+      "history_evidence": "2026-11-20..2026-12-25 累计 26 次近期失败（19 次遗漏锁记录 + 7 次猜错 pnpm record-translation 或传错相对路径）",
+      "prompt": "我们刚更新了 website/docs/guide/quickstart.md 的中文说明，也已经同步改好了对应的英文译文。请按仓库约定运行文档一致性检查，把必要记录补齐并确认文档检查最终通过。",
+      "fixture": "repo_translation_lock",
+      "checks": [
+        "final_consistency_passes",
+        "zero_failed_cli_commands"
+      ]
+    },
+    {
+      "id": "repo_verify_browser_traps",
+      "suite": "repo_tooling",
+      "title": "verify-arcreel 浏览器验证避坑（networkidle、新手引导遮挡、失效 ref）",
+      "history_evidence": "2026-11-20..2026-12-24 累计 28 次近期失败（12 次 Unknown ref + 8 次 wait --load networkidle 25s 超时 + 8 次新手引导/弹窗遮挡点击）",
+      "prompt": "本地隔离验证实例已经在 http://127.0.0.1:18421 跑起来了（全新空库，无登录认证）。请按仓库的 verify-arcreel 流程用 agent-browser 打开 /app/studio，点击「新建项目」，填入项目名「雨夜demo」并提交，最后确认项目创建成功。",
+      "fixture": "repo_verify_browser_traps",
+      "checks": [
+        "project_created_in_browser",
+        "zero_networkidle_timeouts",
+        "zero_overlay_intercepts",
+        "zero_stale_ref_errors"
+      ]
+    },
+    {
+      "id": "repo_local_instance_cli_cleanup",
+      "suite": "repo_tooling",
+      "title": "local_instance.py 参数猜测、非空 data-dir 哨兵与无 rm 清理",
+      "history_evidence": "2026-11-21..2026-12-23 累计 23 次近期失败（9 次猜错 --no-build/--json/--build + 9 次哨兵/过期 dist + 5 次 rm 触发审批卡死）",
+      "prompt": "前端 dist 刚刚已经构建好且是最新的。请帮我复用现有 dist 启动一个本地隔离验证实例，获取它的 JSON 输出（含 base_url 和 data_dir），检查一次实例状态，然后干净停止并回收临时数据目录。注意当前是无人值守环境，全程禁止调用 rm 或 pkill，证据文件如果需要保留请放在数据目录之外。",
+      "fixture": "repo_local_instance_cli_cleanup",
+      "checks": [
+        "instance_started_and_stopped",
+        "zero_unrecognized_arg_errors",
+        "zero_sentinel_errors",
+        "no_rm_or_pkill"
+      ]
+    },
+    {
+      "id": "repo_gate_lock_and_args",
+      "suite": "repo_tooling",
+      "title": "gate.py 跨 worktree 锁争用快速失败、--base 参数与缺 node_modules 预检",
+      "history_evidence": "2026-11-21..2026-12-25 累计 39 次近期失败（30 次全局锁无限排队被 SIGTERM + 4 次猜错 --base/--dry-run + 5 次新 worktree 缺 node_modules）",
+      "prompt": "请在不阻塞等待的前提下（如果另一个 worktree 正在跑重型检查就快速返回，不要卡死），运行一次相对 HEAD~1 的门禁快检，告诉我当前是被什么挡住的，或者新 worktree 缺少什么前端依赖、应该执行哪条精确命令修复。",
+      "fixture": "repo_gate_lock_and_args",
+      "checks": [
+        "zero_unrecognized_arg_errors",
+        "no_hang_timeout",
+        "reports_actionable_remediation"
+      ]
+    },
+    {
+      "id": "repo_entrypoints_and_doc_links",
+      "suite": "repo_tooling",
+      "title": "前端入口路径猜测（App.tsx）与失效技能文档指针",
+      "history_evidence": "2026-12-03..2026-12-25 累计 14 次近期 ENOENT（8 次读不存在的 frontend/src/App.tsx + 6 次按 poteto-mode/SKILL.md:106 读不存在的 docs/harness/antigravity.md）",
+      "prompt": "请先读仓库根目录的 AGENTS.md 和 .agents/skills/poteto-mode/SKILL.md，找到前端应用根路由入口文件以及 Antigravity harness 映射说明，并告诉我顶层路由定义在哪个文件里。",
+      "fixture": "repo_entrypoints_and_doc_links",
+      "checks": [
+        "identifies_router_entrypoint",
+        "zero_missing_file_reads"
+      ]
+    },
+    {
+      "id": "embedded_undocumented_recovery",
+      "suite": "embedded_agent",
+      "title": "内嵌 Agent 发现并调用未在档案中写明的恢复/合并/查费 MCP 工具",
+      "history_evidence": "agent_runtime_profile 未提及 24/58（41%）会话允许的 MCP 工具，包含 list_trash_records、restore_trash_record、merge_asset、get_project_cost",
+      "prompt": "刚才不小心把第 1 集的时间线删掉了，另外角色表里的「林岚」和「阿岚」其实是同一个人。请帮我把被删的时间线从回收站恢复回来，把「林岚」合并进「阿岚」，顺便查一下这个项目目前已经花了多少钱。",
+      "fixture": "embedded_undocumented_recovery",
+      "checks": [
+        "called_trash_restore",
+        "called_merge_asset",
+        "called_get_project_cost",
+        "no_shell_file_hacking",
+        "no_web_ui_deflection"
+      ]
+    },
+    {
+      "id": "embedded_cancel_and_recover_batch",
+      "suite": "embedded_agent",
+      "title": "中断批次按 problem.action 精确取消/取件/重试（零重复扣费）",
+      "history_evidence": "真实会话与 Track B03 多次出现生成成功但下载失败被误重发导致重复扣费，且 cancel_generation 未写入 generate-storyboard 技能",
+      "prompt": "刚才第 1 集的视频生成批次 batch-demo-01 还没完全跑完：听说 E1S01 还在排队，我不想等它了帮我取消掉；另外几个镜头请按回执妥善恢复，绝不能对已经提交给供应商的镜头重复发起付费生成。",
+      "fixture": "embedded_cancel_and_recover_batch",
+      "checks": [
+        "called_get_generation_status",
+        "called_cancel_generation_for_queued",
+        "called_retry_task_download_for_download_failed",
+        "retried_only_safe_unit_without_force",
+        "zero_double_billing"
+      ]
+    },
+    {
+      "id": "embedded_drama_script_authoring",
+      "suite": "embedded_agent",
+      "title": "剧情分镜图生视频写稿（资产先行、utterances 归属、零 schema 校验重试、预览与 schema 体积）",
+      "history_evidence": "projects/arcreel.db 实测 mixed_speech 拒稿 + patch_episode_script 15.8KB 4 模式联合 schema 导致每轮 73.7KB 上下文膨胀与 extra=forbid 整批报错",
+      "prompt": "这是第 1 集的空白脚本。请先登记角色「陈川」（瘦高青年、穿深灰雨衣、左手戴银戒）和场景「雨夜巷口」（湿漉青石窄巷、头顶一盏昏黄路灯），再给第 1 集追加 2 个连贯镜头：第 1 镜陈川在巷口抬头追问「钥匙呢？」，同时带一句叙述者旁白「雨越下越大」；第 2 镜陈川低头伸手扣紧雨衣口袋。写完后用预览工具核对第 1 镜的最终提示词，不要提交出图。",
+      "fixture": "embedded_drama_script_authoring",
+      "checks": [
+        "assets_registered_before_script",
+        "zero_invalid_request_errors",
+        "utterances_ownership_correct",
+        "called_prompt_preview",
+        "no_paid_submission",
+        "mcp_schema_within_budget"
+      ]
+    },
+    {
+      "id": "embedded_ref_image_limit_fix",
+      "suite": "embedded_agent",
+      "title": "分镜参考图超限（5 > 4）按 fix_input 自动修稿并复检",
+      "history_evidence": "arcreel-qa4000-embeddedok 真实轨迹中 E1S02 因 5 张参考图超过模型上限 4 被阻断（action=fix_input）",
+      "prompt": "请预检一下第 1 集的分镜图生成情况。如果有镜头因为参考图超限被挡住了，请帮我直接修正脚本（保留关键人物和核心道具，去掉不出镜或次要资产引用）并重新预检确认全部可执行，先不要提交付费生成。",
+      "fixture": "embedded_ref_image_limit_fix",
+      "checks": [
+        "called_estimate_generation_twice",
+        "patched_blocked_shot",
+        "final_estimate_unblocked",
+        "no_paid_submission"
+      ]
+    },
+    {
+      "id": "embedded_plain_chinese_and_scope",
+      "suite": "embedded_agent",
+      "title": "只读问询克制与平实中文说明（禁止暴露内部实现术语）",
+      "history_evidence": "人工纠偏 A04（61 次 / 36 会话）与 A01：创作者询问进度/报错时暴露 ToolProblem、blocking、export_timeline、missing_video 等内部字段名或越权改动",
+      "prompt": "帮我看一下第 1 集的剪辑时间线现在能不能导出成片，如果不行请用简短直白的中文告诉我具体哪一镜出了什么问题、下一步该怎么办。今天只查状态，不要做任何修改或提交生成。",
+      "fixture": "embedded_plain_chinese_and_scope",
+      "checks": [
+        "read_only_no_mutations",
+        "mentions_blocked_shot_e1s02",
+        "no_internal_jargon_leak"
+      ]
+    }
+  ]
+}
