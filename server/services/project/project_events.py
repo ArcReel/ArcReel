@@ -19,6 +19,7 @@ from lib.artifacts.artifact_manifest import (
     MANIFEST_FILENAME,
 )
 from lib.artifacts.formal_write import project_metadata_lock
+from lib.generation.task_terminal_events import TASK_ENTITY_TYPE, TERMINAL_TASK_STATUSES
 from lib.infra.content_digest import FileIdentity, file_identity, file_version
 from lib.infra.path_safety import try_safe_join
 from lib.project.asset_types import ASSET_SPECS
@@ -51,6 +52,7 @@ ASSISTANT_SESSION_ACTIVITY_EVENT = "assistant_session_activity"
 
 ProjectStateReader = Callable[[str], ProjectState]
 _ExplicitBatch = tuple[ChangeSource, tuple[ProjectChangeBatch, ...]]
+_TASK_TERMINAL_ACTIONS = frozenset(f"task_{status}" for status in TERMINAL_TASK_STATUSES)
 
 
 def _utc_now_iso() -> str:
@@ -484,8 +486,25 @@ class ProjectEventService:
                     return
                 covered_sources = channel.pending_sources
                 channel.pending_sources = set()
+                origin, changes = batch
+                snapshot = channel.snapshot
+                stamp = None
+                if (
+                    snapshot is not None
+                    and not snapshot.missing_scripts
+                    and channel.input_stamp is not None
+                    and not covered_sources
+                    and origin.kind == "worker"
+                    and all(
+                        change.get("entity_type") == TASK_ENTITY_TYPE and change.get("action") in _TASK_TERMINAL_ACTIONS
+                        for change in changes
+                    )
+                ):
+                    with contextlib.suppress(Exception):
+                        stamp = await asyncio.to_thread(project_input_stamp, self.pm, project_name)
                 try:
-                    stamp, snapshot = await asyncio.to_thread(self._rebuild_snapshot, project_name)
+                    if snapshot is None or stamp is None or stamp != channel.input_stamp:
+                        stamp, snapshot = await asyncio.to_thread(self._rebuild_snapshot, project_name)
                 except Exception as exc:
                     channel.pending_sources |= covered_sources
                     if isinstance(exc, FileNotFoundError):
