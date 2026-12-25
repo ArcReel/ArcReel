@@ -63,6 +63,7 @@ def _read_markers(db_path: Path) -> list[tuple[str, str]]:
 def test_new_worktree_inherits_exact_or_ancestor_seed_and_skips_cold_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("ARCREEL_GATE_CACHE_DIR", str(tmp_path / "passes"))
     repo = tmp_path / "repo"
     repo.mkdir()
     _init_repo(repo)

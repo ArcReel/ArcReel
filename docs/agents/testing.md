@@ -2,6 +2,8 @@
 
 开发期间运行 `uv run python scripts/gate.py --changed [BASE]` 按相对共同祖先的改动选域快检；push 前运行 `uv run python scripts/gate.py --changed --full`。各域的触发路径与执行步骤通过 `uv run python scripts/gate.py --list` 查看。门禁先完成所有命中域的静态检查，再为全量后端测试、全量前端测试和 `e2e-live` 的 Playwright 步骤申请跨 worktree 的机器锁。
 
+本地门禁按域缓存通过结果。域内文件（含未暂存和未跟踪的非忽略文件）、依赖锁文件、门禁脚本及相关环境变量未变时，命中缓存的域跳过检查和排队。完整检查结果可供快检复用，快检结果仅适用于改动路径相同的快检。设置了非空 `CI` 或传入 `--no-cache` 时不读写通过结果。默认目录为 `~/.cache/arcreel/gate-pass-cache/`，可用 `ARCREEL_GATE_CACHE_DIR` 覆盖，最多保留 128 份。
+
 快检仅在改动 `frontend/e2e/`、`frontend/playwright.config.ts` 或未知路径时运行实机用例。若实机触发文件都是现有的 `frontend/e2e/live/*.spec.ts`，只跑这些文件。若触发前端域的也只有这些文件，快检保留前端静态检查，跳过 Vitest。`--full` 命中前后端任一域或显式点名 `e2e-live` 时运行全部实机用例。
 
 ## 判断是否需要补测
