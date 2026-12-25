@@ -185,6 +185,7 @@ class WakeupDeliveryCoordinator:
         self._unsubscribers: list[Callable[[], None]] = []
         self._tasks: set[asyncio.Task[Any]] = set()
         self._batch_eval_in_flight: dict[str, _BatchEvalSlot] = {}
+        self._scheduled_batch_ids: set[str] = set()
         self._pending_terminal_task_ids: set[str] = set()
         self._terminal_flush_task: asyncio.Task[Any] | None = None
         self._stopped = False
@@ -200,6 +201,7 @@ class WakeupDeliveryCoordinator:
         """Unsubscribe listeners and cancel/await any background evaluation tasks."""
         self._stopped = True
         self._pending_terminal_task_ids.clear()
+        self._scheduled_batch_ids.clear()
         self._terminal_flush_task = None
         for unsub in self._unsubscribers:
             unsub()
@@ -232,14 +234,28 @@ class WakeupDeliveryCoordinator:
         task.add_done_callback(self._tasks.discard)
         return task
 
+    def _schedule_batch_evaluation(self, batch_id: str) -> None:
+        if self._stopped:
+            return
+        slot = self._batch_eval_in_flight.get(batch_id)
+        if slot is not None:
+            slot.dirty = True
+            return
+        if batch_id in self._scheduled_batch_ids:
+            return
+        self._scheduled_batch_ids.add(batch_id)
+        task = self._schedule(
+            self._evaluate_batch_safe(batch_id),
+            name=f"wakeup-batch-{batch_id}",
+        )
+        if task is None:
+            self._scheduled_batch_ids.discard(batch_id)
+
     def _on_batch_event(self, event: BatchLifecycleEvent) -> None:
         if self._stopped:
             return
         if event.kind == "batch_submitted" and event.batch_id:
-            self._schedule(
-                self._evaluate_batch_safe(event.batch_id),
-                name=f"wakeup-batch-{event.batch_id}",
-            )
+            self._schedule_batch_evaluation(event.batch_id)
         elif event.kind == "tasks_terminal" and event.task_ids:
             self._pending_terminal_task_ids.update(event.task_ids)
             if self._terminal_flush_task is None or self._terminal_flush_task.done():
@@ -252,7 +268,15 @@ class WakeupDeliveryCoordinator:
         while self._pending_terminal_task_ids and not self._stopped:
             task_ids = tuple(self._pending_terminal_task_ids)
             self._pending_terminal_task_ids.clear()
-            await self._on_tasks_terminal_safe(task_ids)
+            try:
+                batch_ids = await self._queue.list_batch_ids_for_tasks(task_ids)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("任务终态唤醒批次查询失败 task_ids=%s", task_ids)
+                continue
+            for batch_id in batch_ids:
+                self._schedule_batch_evaluation(batch_id)
 
     async def _evaluate_batch_safe(self, batch_id: str) -> None:
         try:
@@ -261,14 +285,8 @@ class WakeupDeliveryCoordinator:
             raise
         except Exception:
             logger.exception("批次完成唤醒评估失败 batch_id=%s", batch_id)
-
-    async def _on_tasks_terminal_safe(self, task_ids: Collection[str]) -> None:
-        try:
-            await self.on_tasks_terminal(task_ids)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("任务终态唤醒评估失败 task_ids=%s", tuple(task_ids))
+        finally:
+            self._scheduled_batch_ids.discard(batch_id)
 
     async def on_tasks_terminal(self, task_ids: Collection[str]) -> list[str]:
         batch_ids = await self._queue.list_batch_ids_for_tasks(task_ids)
@@ -283,6 +301,7 @@ class WakeupDeliveryCoordinator:
         and re-runs once more if additional notifications arrived while an evaluation was in flight,
         so no terminal transition is ever dropped while avoiding redundant DB/Pydantic work.
         """
+        self._scheduled_batch_ids.discard(batch_id)
         slot = self._batch_eval_in_flight.get(batch_id)
         if slot is not None:
             slot.dirty = True

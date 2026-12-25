@@ -90,6 +90,26 @@ def _track_display_names_orm_flush(session: Session, _flush_context: object) -> 
             return
 
 
+def _dml_touches_column(stmt: object, params: object, column_name: str) -> bool:
+    values = getattr(stmt, "_values", None)
+    if isinstance(values, Mapping) and any(getattr(col, "name", col) == column_name for col in values):
+        return True
+    multi_values = getattr(stmt, "_multi_values", None)
+    if multi_values:
+        for batch in multi_values:
+            if isinstance(batch, Mapping) and any(getattr(col, "name", col) == column_name for col in batch):
+                return True
+            if isinstance(batch, (list, tuple)):
+                for item in batch:
+                    if isinstance(item, Mapping) and any(getattr(col, "name", col) == column_name for col in item):
+                        return True
+    if isinstance(params, Mapping):
+        return column_name in params
+    if isinstance(params, (list, tuple)):
+        return any(isinstance(item, Mapping) and column_name in item for item in params)
+    return False
+
+
 @event.listens_for(Session, "do_orm_execute")
 def _track_display_names_core_dml(orm_execute_state: ORMExecuteState) -> None:
     session = orm_execute_state.session
@@ -99,15 +119,14 @@ def _track_display_names_core_dml(orm_execute_state: ORMExecuteState) -> None:
     if orm_execute_state.is_insert or orm_execute_state.is_update or orm_execute_state.is_delete:
         table = getattr(stmt, "table", None)
         table_name = getattr(table, "name", None)
-        if table_name in _DISPLAY_NAMES_TABLES:
+        if table_name in _DISPLAY_NAMES_TABLES or (
+            table_name == "api_calls"
+            and (
+                orm_execute_state.is_delete
+                or _dml_touches_column(stmt, orm_execute_state.parameters, "provider_display_name")
+            )
+        ):
             session.info[_SESSION_DIRTY_KEY] = True
-        elif table_name == "api_calls":
-            if orm_execute_state.is_delete:
-                session.info[_SESSION_DIRTY_KEY] = True
-            elif orm_execute_state.is_update:
-                values = getattr(stmt, "_values", None) or {}
-                if any(getattr(col, "name", col) == "provider_display_name" for col in values):
-                    session.info[_SESSION_DIRTY_KEY] = True
     elif isinstance(stmt, TextClause):
         sql = stmt.text.lstrip()
         if sql[:6].upper() in ("INSERT", "UPDATE", "DELETE"):
@@ -125,8 +144,9 @@ def _advance_display_names_epoch(session: Session) -> None:
 
 
 @event.listens_for(Session, "after_soft_rollback")
-def _discard_display_names_epoch_flag(session: Session, _previous_transaction: object) -> None:
-    session.info.pop(_SESSION_DIRTY_KEY, None)
+def _discard_display_names_epoch_flag(session: Session, previous_transaction: object) -> None:
+    if not getattr(previous_transaction, "nested", False):
+        session.info.pop(_SESSION_DIRTY_KEY, None)
 
 
 def _builtin_provider_name(provider_id: str, *, locale: str = DEFAULT_LOCALE) -> str | None:

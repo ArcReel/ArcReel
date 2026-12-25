@@ -1203,7 +1203,8 @@ class UsageRepository(BaseRepository):
             ordered_models = [
                 model
                 for model, _first_seen in sorted(
-                    model_first_seen.get(head.session_id, {}).items(), key=lambda kv: (kv[1], kv[0])
+                    model_first_seen.get(head.session_id, {}).items(),
+                    key=lambda kv: (kv[1], kv[0] or ""),
                 )
             ]
             items.append(

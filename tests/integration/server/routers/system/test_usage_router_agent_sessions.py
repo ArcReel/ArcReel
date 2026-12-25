@@ -146,6 +146,70 @@ class TestSessionList:
 
         assert seen == ["sess-old", "sess-gone", "sess-b", "sess-a"]
 
+    async def test_empty_ties_null_project_and_past_end_cursor(self, db_factory):
+        """Consolidated list_agent_sessions handles empty DB, identical timestamp ties, project_name=None, and page>1."""
+        from lib.db.repositories.usage_repo import UsageRepository, UsageSessionCursor
+
+        async with db_factory() as session:
+            repo = UsageRepository(session)
+            empty = await repo.list_agent_sessions(limit=20)
+            assert empty == {"items": [], "next_cursor": None, "total": 0}
+
+            # Two sessions with identical last_started_at, and two models with identical started_at inside one session
+            session.add_all(
+                [
+                    agent_call(
+                        "sess-tie-a",
+                        5,
+                        "model-z",
+                        LIVE_PROVIDER,
+                        project_name=None,
+                        cost_amount=0.0,
+                        currency="USD",
+                    ),
+                    agent_call(
+                        "sess-tie-a",
+                        5,
+                        "model-a",
+                        LIVE_PROVIDER,
+                        project_name=None,
+                        cost_amount=null(),
+                        billing_mode="subscription",
+                        api_equivalent_cost=0.15,
+                        currency="USD",
+                    ),
+                    agent_call("sess-tie-b", 5, "model-b", LIVE_PROVIDER, cost_amount=1.0, currency="CNY"),
+                    agent_call("sess-early", 1, "model-c", LIVE_PROVIDER, cost_amount=2.0, currency="USD"),
+                ]
+            )
+            await session.commit()
+
+        async with db_factory() as session:
+            repo = UsageRepository(session)
+            p1 = await repo.list_agent_sessions(limit=2)
+            assert p1["total"] == 3
+            assert [i["session_id"] for i in p1["items"]] == ["sess-tie-b", "sess-tie-a"]
+            assert p1["next_cursor"] is not None
+
+            tie_a = p1["items"][1]
+            assert tie_a["project_name"] is None
+            assert tie_a["models"] == ["model-a", "model-z"]
+            assert tie_a["cost"] == {"USD": 0.0}
+            assert tie_a["api_equivalent_cost"] == {"USD": pytest.approx(0.15)}
+            assert tie_a["subscription_calls"] == 1
+            assert tie_a["unpriced_calls"] == 0
+
+            p2 = await repo.list_agent_sessions(limit=2, cursor=UsageSessionCursor.decode(p1["next_cursor"]))
+            assert p2["total"] == 3
+            assert [i["session_id"] for i in p2["items"]] == ["sess-early"]
+            assert p2["next_cursor"] is None
+
+            past_end = await repo.list_agent_sessions(
+                limit=2,
+                cursor=UsageSessionCursor(last_started_at=T0 - timedelta(days=1), session_id="a"),
+            )
+            assert past_end == {"items": [], "next_cursor": None, "total": 3}
+
 
 class TestSummary:
     async def test_daily_cost_only_lists_priced_primary_currency_media(self, db_factory, usage_app):
