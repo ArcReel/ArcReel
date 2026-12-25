@@ -197,7 +197,7 @@ it("opens the Agent session and sends the episode request without submitting a g
   open(true);
   fireEvent.click(await screen.findByRole("button", { name: "生成脚本" }));
   expect(context.openSession).toHaveBeenCalledWith("new");
-  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("第 1 集原文"), undefined, undefined, 1);
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("第 1 集原文"), undefined, undefined, 1, "第 1 集拆分镜头");
 });
 
 it("uses the active project conversation for continuation and asks before replacing shots", async () => {
@@ -206,10 +206,10 @@ it("uses the active project conversation for continuation and asks before replac
   open();
   await user.click(screen.getByRole("button", { name: "更多操作" }));
   await user.click(await screen.findByRole("menuitem", { name: "继续写稿" }));
-  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("保留已写好的镜头"), undefined, undefined, 1);
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("保留已写好的镜头"), undefined, undefined, 1, "第 1 集拆分镜头");
   await user.click(screen.getByRole("button", { name: "更多操作" }));
   await user.click(await screen.findByRole("menuitem", { name: /重做整集脚本/ }));
-  expect(agent.sendMessage).toHaveBeenLastCalledWith(expect.stringContaining("等我确认后再替换"), undefined, undefined, 1);
+  expect(agent.sendMessage).toHaveBeenLastCalledWith(expect.stringContaining("等我确认后再替换"), undefined, undefined, 1, "重做第 1 集脚本");
   expect(context.openSession).toHaveBeenCalledWith("current");
   expect(agent.createNewSession).not.toHaveBeenCalled();
 });
@@ -230,7 +230,7 @@ it.each([null, 1])("continues the visible idea draft in its session (episode %s)
   await act(async () => fireEvent.click(start));
   expect(agent.createNewSession).not.toHaveBeenCalled();
   expect(context.openSession).toHaveBeenCalledWith("idea");
-  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("整理第 1 集原文"), undefined, undefined, 1);
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("整理第 1 集原文"), undefined, undefined, 1, "第 1 集生成脚本");
 });
 
 it("pages old revisions separately from large shot changes", async () => {
@@ -287,7 +287,7 @@ it("starts a new session while another episode is sending", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "生成脚本" }));
   expect(agent.createNewSession).toHaveBeenCalledOnce();
   expect(context.openSession).toHaveBeenCalledWith("new");
-  expect(agent.sendMessage).toHaveBeenCalledWith(expect.any(String), undefined, undefined, 1);
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.any(String), undefined, undefined, 1, "第 1 集拆分镜头");
 });
 
 it("switches to the latest idle conversation for the episode when approval is pending", async () => {
@@ -303,5 +303,5 @@ it("switches to the latest idle conversation for the episode when approval is pe
   await userEvent.click(await screen.findByRole("button", { name: "生成脚本" }));
   expect(agent.switchSession).toHaveBeenCalledWith("latest");
   expect(context.openSession).toHaveBeenCalledWith("latest");
-  expect(agent.sendMessage).toHaveBeenCalledWith(expect.any(String), undefined, undefined, 1);
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.any(String), undefined, undefined, 1, "第 1 集拆分镜头");
 });

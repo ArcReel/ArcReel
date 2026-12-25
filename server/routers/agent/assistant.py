@@ -167,12 +167,18 @@ class SendRequest(ImageRequest):
     references: list[EpisodeTarget | ShotTarget | AssetTarget] = Field(default_factory=list)
     model_config = ConfigDict(extra="forbid")
     content: str = ""
+    title: str | None = Field(default=None, max_length=80)
     session_id: str | None = None
     client_key: str | None = Field(default=None, max_length=128)
     agent_id: int | None = None
     model: str | None = Field(default=None, max_length=128)
     reasoning_effort: str | None = Field(default=None, max_length=32)
     permission_mode: str | None = Field(default=None, max_length=32)
+
+
+class UpdateSessionTitleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(max_length=80)
 
 
 class UpdateSessionConfigRequest(BaseModel):
@@ -219,6 +225,8 @@ async def send_message(
             "locale": get_locale(request),
             "client_key": req.client_key,
         }
+        if req.title is not None:
+            kwargs["title"] = req.title
         if req.references:
             kwargs["references"] = req.references
             episodes = {ref.episode_id for ref in req.references if isinstance(ref, EpisodeTarget | ShotTarget)}
@@ -282,6 +290,16 @@ async def send_message(
                 title=_t("agent_startup_failed_title"),
             ),
         ) from exc
+
+
+@router.patch("/sessions/{session_id}/title")
+async def update_session_title(project_name: str, session_id: str, req: UpdateSessionTitleRequest):
+    try:
+        return await get_assistant_service().update_session_title(project_name, session_id, req.title)
+    except FileNotFoundError as exc:
+        raise NotFoundError("session_or_project_not_found") from exc
+    except ValueError as exc:
+        raise BadRequestError("request_invalid") from exc
 
 
 @router.patch("/sessions/{session_id}/config")

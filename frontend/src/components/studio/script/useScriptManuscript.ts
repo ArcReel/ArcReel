@@ -203,7 +203,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
 
   function askAgent(selection?: string) {
     const request = [t("script_request", { episode }), selection && t("source_handoff"), selection];
-    author.send(request.filter(Boolean).join("\n"));
+    author.send(request.filter(Boolean).join("\n"), t("script_session_title", { episode }));
   }
 
   const canEdit = !!meta && (status === "missing" || (status === "ready" && !!revision));

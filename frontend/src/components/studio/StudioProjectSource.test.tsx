@@ -66,7 +66,7 @@ it("辅助切分把剩余原文交给 Agent，手动切分仍由用户选点", a
   useAssistantStore.setState({ currentSessionId: "other", sending: true, sessionStatus: "running" });
   fireEvent.click(await screen.findByRole("button", { name: "辅助切分" }));
   expect(agent.createNewSession).toHaveBeenCalledOnce();
-  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("剩余整本原文"), undefined, undefined, undefined);
+  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("剩余整本原文"), undefined, undefined, undefined, "切分剩余原文");
   expect(screen.getByRole("button", { name: "手动在此切出一集" })).toBeDisabled();
 });
 

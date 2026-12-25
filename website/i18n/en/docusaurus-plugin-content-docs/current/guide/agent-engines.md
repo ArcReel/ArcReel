@@ -56,7 +56,9 @@ The official Docker image aligns mounted volume ownership on startup and switche
 
 Click the model name in the composer to open the picker at the active Agent. Click a model on the right to switch. Models with the same name show their IDs. The menu between the model and permissions controls reasoning effort. The default is Medium when available, otherwise the first supported level. Models that explicitly lack reasoning support have no effort menu. Local ACP sessions use the levels reported by the program when available.
 
-Type `@` or choose **+ → Mention a project item** to search episodes, loaded shots, characters, scenes, props, and products. The current view appears first. Use the arrow keys to select an item, Enter to add it, or Esc to close the list. Add multiple items and remove each with its × button. Changing views leaves your references unchanged. Only the message text contributes to the session title.
+Type `@` or choose **+ → Mention a project item** to search episodes, loaded shots, characters, scenes, props, and products. The current view appears first. Use the arrow keys to select an item, Enter to add it, or Esc to close the list. Add multiple items and remove each with its × button. Changing views leaves your references unchanged. The Agent uses only the message text when generating a session title.
+
+New sessions started by splitting the source with AI, generating or rewriting a script, or breaking an episode into shots use the action name as the title. Existing sessions keep their titles. To rename a session, click its title at the top of the Agent panel. Press Enter or click elsewhere to save, or press Esc to cancel.
 
 When the Agent requests storyboard grids, the approval card lists eligible shots and explains skips. Only eligible groups contribute to the estimate and run through `submit_generation`.
 

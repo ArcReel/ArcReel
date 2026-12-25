@@ -55,8 +55,13 @@ export function useAssistantSession(projectName: string | null) {
   }, [projectName, pendingResumeSignals, runtime]);
 
   const sendMessage = useCallback(
-    (content: string, images?: AttachedImage[], draftKey?: string, episodeId?: number) =>
-      runtime.actions.sendMessage(projectName, content, t, images, draftKey, episodeId),
+    (content: string, images?: AttachedImage[], draftKey?: string, episodeId?: number, title?: string) =>
+      runtime.actions.sendMessage(projectName, content, t, images, draftKey, episodeId, title),
+    [projectName, runtime, t],
+  );
+
+  const renameSession = useCallback(
+    (sessionId: string, title: string) => runtime.actions.renameSession(projectName, sessionId, title, t),
     [projectName, runtime, t],
   );
 
@@ -118,6 +123,7 @@ export function useAssistantSession(projectName: string | null) {
 
   return {
     sendMessage,
+    renameSession,
     rewriteMessage,
     branchFromSummary,
     answerQuestion,

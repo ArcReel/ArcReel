@@ -1,5 +1,5 @@
 import { useTopBarChrome } from "@/desktop/host";
-import { useLayoutEffect, useRef, useState } from "react";
+import { EditableTitle } from "./shared/EditableTitle";
 import { episodesApi } from "@/api/episodes";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useAppStore } from "@/stores/app-store";
@@ -8,7 +8,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArtifactCount, EpisodeMeta } from "@/types/project";
 import { episodeDisplayName } from "@/utils/episode-display";
 import { useTranslation } from "react-i18next";
-import { Check, CornerUpLeft, Pencil, PanelRightOpen, X } from "lucide-react";
+import { Check, CornerUpLeft, PanelRightOpen, X } from "lucide-react";
 import { cn } from "cn";
 import { MigrationReportDialog } from "./shared/MigrationReportDialog";
 import { WorkspaceNotifications } from "./shared/WorkspaceNotifications";
@@ -134,63 +134,18 @@ function stageComplete(stage: typeof STUDIO_STAGES[number], episode?: EpisodeMet
 function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: string }) {
   const { location } = useStudio();
   const { t } = useTranslation("dashboard");
-  const [draft, setDraft] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const restoreFocusOnCommit = useRef(false);
-  const label = t("studio_edit_title");
-
-  // Enter 后等待输入框卸载、保存完成再归还焦点，避免异步保存跨帧时按钮仍然禁用。
-  useLayoutEffect(() => {
-    if (draft !== null || saving || !restoreFocusOnCommit.current) return;
-    restoreFocusOnCommit.current = false;
-    if (document.activeElement === document.body || document.activeElement === null) trigger.current?.focus();
-  }, [draft, saving]);
-
-  async function save() {
-    if (draft === null || saving) return;
-    const title = draft.trim();
-    setDraft(null);
-    if (title === episode.title) return;
-    setSaving(true);
+  async function save(title: string) {
     try {
       await episodesApi.updateEpisodeTitle(location.project, episode.episode, title);
       if (useProjectsStore.getState().currentProjectName === location.project) {
         await refreshAfterWrite(location.project, t, { scope: { episodes: [episode.episode] } });
       }
+      return true;
     } catch (error) {
       useAppStore.getState().pushToast(t("episode_title_update_failed", { message: errMsg(error) }), "error");
-      restoreFocusOnCommit.current = false;
-      setDraft(title);
-    } finally {
-      setSaving(false);
+      return false;
     }
   }
 
-  return draft === null ? (
-    <button type="button" ref={trigger} aria-label={label} title={heading} disabled={saving}
-      className="group flex max-w-full items-center gap-1 rounded-md text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
-      onClick={() => setDraft(episode.title)}>
-      <span className="truncate">{heading}</span>
-      <Pencil aria-hidden className="size-3.5 shrink-0 text-muted-foreground opacity-50 group-hover:opacity-100" />
-    </button>
-  ) : (
-    <input aria-label={label} value={draft} className="w-full rounded-lg bg-card px-2 py-1 ring-2 ring-primary"
-      ref={(input) => { if (input && document.activeElement !== input) { input.focus(); input.select(); } }}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => void save()}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
-        if (event.key === "Enter") {
-          restoreFocusOnCommit.current = true;
-          event.currentTarget.blur();
-        }
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          event.preventDefault();
-          restoreFocusOnCommit.current = true;
-          setDraft(null);
-        }
-      }} />
-  );
+  return <EditableTitle value={episode.title} heading={heading} label={t("studio_edit_title")} onSave={save} />;
 }

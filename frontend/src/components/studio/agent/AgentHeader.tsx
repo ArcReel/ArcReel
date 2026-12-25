@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { MessageSquare, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { API } from "@/api";
@@ -8,7 +8,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { formatUsageAmount } from "@/components/studio/shared/usage-cost";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { ContentBlock } from "@/types";
-import { useStudio } from "../studio-context";
+import { EditableTitle } from "../shared/EditableTitle";
+import { useStudio, useStudioAgent } from "../studio-context";
 import { deriveDescription } from "./AgentSubagentView";
 import { NEW_SESSION } from "./useStudioSessionRoute";
 import { sessionTitle } from "./model/session-title";
@@ -65,6 +66,7 @@ export function AgentHeader({ child, onBack, onClose }: {
   child: ContentBlock | null; onBack: () => void; onClose: () => void;
 }) {
   const { location } = useStudio();
+  const { renameSession } = useStudioAgent();
   const { t } = useTranslation("dashboard");
   const session = useAssistantStore(s => s.sessions.find(row => row.id === location.session));
   const status = useAssistantStore(s => {
@@ -84,7 +86,13 @@ export function AgentHeader({ child, onBack, onClose }: {
   useEffect(() => { if (!deepLink) heading.current?.focus({ preventScroll: true }); }, [deepLink]);
   return (
     <header className="flex h-12 shrink-0 items-center gap-1 px-3">
-      <h2 ref={heading} tabIndex={-1} title={title} className="min-w-0 flex-1 truncate text-sm font-semibold outline-none">{title}</h2>
+      <MessageSquare aria-hidden className="mr-1 size-4 shrink-0 text-muted-foreground" />
+      <h2 ref={heading} tabIndex={-1} title={title} aria-label={title} className="min-w-0 flex-1 truncate text-sm font-semibold outline-none">
+        {!child && session && location.session !== NEW_SESSION
+          ? <EditableTitle key={session.id} value={session.title} heading={title} maxLength={80}
+              label={t("studio_edit_session_title")} onSave={async next => !next || renameSession(session.id, next)} />
+          : title}
+      </h2>
       {child && status === "attention" && (
         <button type="button" onClick={onBack} title={t("studio_agent_subagent_back")}
           className={cn(badgeClass, "cursor-pointer hover:underline focus-visible:outline-2 focus-visible:outline-ring")}>

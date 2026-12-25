@@ -30,7 +30,7 @@ export function useAuthoringRequest(destination: Destination) {
   const [sending, setSending] = useState<{ episode?: number }>();
   const pending = waitingForDraft || (!!sending && sending.episode === episode);
 
-  async function send(content: string) {
+  async function send(content: string, title?: string) {
     if (pending) return;
     const request = { episode };
     setSending(request);
@@ -44,7 +44,7 @@ export function useAuthoringRequest(destination: Destination) {
       }
       if (!session) agent.createNewSession();
       openSession(session?.id ?? NEW_SESSION);
-      if (await agent.sendMessage(content, undefined, undefined, episode)) {
+      if (await agent.sendMessage(content, undefined, undefined, episode, title)) {
         requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-agent-composer]")?.focus());
       }
     } finally {
@@ -52,5 +52,5 @@ export function useAuthoringRequest(destination: Destination) {
     }
   }
 
-  return { send: (content: string) => void send(content), pending };
+  return { send: (content: string, title?: string) => void send(content, title), pending };
 }
