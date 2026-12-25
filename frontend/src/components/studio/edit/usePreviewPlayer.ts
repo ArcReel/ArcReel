@@ -102,14 +102,15 @@ function loadImage(key: string, url: string, active: boolean): ImageSlot {
   element.alt = "";
   element.decoding = "async";
   element.fetchPriority = active ? "high" : "low";
-  element.src = url;
-  // 解码失败也要放行播放头，避免坏图卡住整条时间线。
+  // 等加载完成再解码，避免取消预载后仍有挂起的解码请求。
   const settle = () => { slot.pending = false; };
-  if (element.decode) void element.decode().then(settle, settle);
-  else {
-    element.addEventListener("load", settle, { once: true });
-    element.addEventListener("error", settle, { once: true });
-  }
+  element.addEventListener("load", () => {
+    if (!element.hasAttribute("src")) return;
+    if (element.decode) void element.decode().then(settle, settle);
+    else settle();
+  }, { once: true });
+  element.addEventListener("error", settle, { once: true });
+  element.src = url;
   return slot;
 }
 
@@ -150,7 +151,7 @@ function transitionAt(list: PreviewClip[], index: number, at: number) {
 }
 
 function alignPicture(slot: PictureSlot, clip: PreviewClip, at: number, running: boolean, explicit: boolean, active: boolean, blocked: (value: boolean) => void) {
-  if (!("generation" in slot)) return running && active && slot.pending;
+  if (!("generation" in slot)) return false;
   const video = slot.element;
   pictureReady(slot); // 改写 currentTime 前记录已有的画面。
   // 与导出一致：叠化借用入点前和出点后的素材，越界或定格时延用边界帧。
@@ -449,7 +450,10 @@ export function usePreviewPlayer(
       const protect = new Set([bottom?.key, top?.key, next?.key].filter((key): key is string => !!key));
       const base = bottom && slotFor(bottom, protect);
       const overlay = top && slotFor(top, protect);
-      let waiting = false;
+      // 先判断当前图片是否就绪，让叠化另一侧的视频也停在同一帧。
+      const active = current === top ? overlay : base;
+      const imageWaiting = !!(running && active && "pending" in active && active.pending);
+      let waiting = imageWaiting;
       for (const slot of pool.current.values()) {
         const clip = slot === base ? bottom : slot === overlay ? top : null;
         onPictureReady(slot, null);
@@ -462,7 +466,7 @@ export function usePreviewPlayer(
           }
           continue;
         }
-        waiting = alignPicture(slot, clip, at, running, explicitSeek, clip === current, updateBlocked) || waiting;
+        waiting = alignPicture(slot, clip, at, running && !imageWaiting, explicitSeek, clip === current, updateBlocked) || waiting;
       }
       if (base) {
         base.element.style.zIndex = "0";

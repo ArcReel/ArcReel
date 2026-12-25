@@ -497,9 +497,11 @@ describe("EditStage 60fps playback isolation", () => {
 
     const OriginalImage = globalThis.Image;
     const allocated: HTMLImageElement[] = [];
+    const decode = vi.fn(async () => {});
     let syncDecodes = 0;
     const TrackedImage = function (this: HTMLImageElement, w?: number, h?: number) {
       const img = new OriginalImage(w, h);
+      img.decode = decode;
       allocated.push(img);
       let decodingVal: HTMLImageElement["decoding"] = img.decoding;
       Object.defineProperty(img, "decoding", {
@@ -539,9 +541,13 @@ describe("EditStage 60fps playback isolation", () => {
       const target = document.querySelector<HTMLElement>('[data-clip-id="c12"]')!;
       target.setPointerCapture = vi.fn();
       fireEvent.pointerDown(target, { pointerId: 1, button: 0, clientX: 480 });
+      fireEvent.load(pending[0]);
+      expect(decode).not.toHaveBeenCalled();
       expect(pending.every((img) => !img.getAttribute("src"))).toBe(true);
       const activeImage = allocated.find((img) => img.src.includes("shot_12.png"));
       expect(activeImage?.fetchPriority).toBe("high");
+      fireEvent.load(activeImage!);
+      expect(decode).toHaveBeenCalledTimes(1);
     } finally {
       globalThis.Image = OriginalImage;
     }

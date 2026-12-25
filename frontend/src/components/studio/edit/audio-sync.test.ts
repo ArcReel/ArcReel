@@ -343,6 +343,23 @@ describe("preview player", () => {
     unmount();
   });
 
+  it("freezes the outgoing video while the incoming image buffers during a dissolve", () => {
+    vi.useFakeTimers();
+    const { stage, result, seek, unmount } = transitionPreview("dissolve", "U2.png");
+    const video = stage.querySelector("video")!;
+    seek(4);
+    act(() => result.current.play());
+    act(() => vi.advanceTimersByTime(64));
+    expect(result.current.buffering).toBe(true);
+    expect(video.paused).toBe(true);
+
+    stage.querySelector("img")!.dispatchEvent(new Event("load"));
+    act(() => vi.advanceTimersByTime(16));
+    expect(video.paused).toBe(false);
+    expect(result.current.t).toBeGreaterThan(4);
+    unmount();
+  });
+
   it("keeps a paused selected storyboard clean at the cut even after the previous video finishes seeking", () => {
     const { stage, result, seek, unmount } = transitionPreview("dissolve", "U2.png");
     const video = stage.querySelector("video")!;
