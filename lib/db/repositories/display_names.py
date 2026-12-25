@@ -4,13 +4,20 @@
 历史 ``agent-<id>`` 除外，可回落历史非敏感展示名）：供应商改名后旧记录跟着显示新名字，语言也跟随读取它的请求。
 """
 
+import threading
+import time
+import weakref
 from collections.abc import Mapping
+from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import Engine, TextClause, event, func, inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import ORMExecuteState, Session
 
 from lib.backends.providers import PROVIDER_ANTHROPIC, PROVIDER_GEMINI
+from lib.db.models.agent import Agent
 from lib.db.models.api_call import ApiCall
+from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.i18n import DEFAULT_LOCALE, _, translate_or
@@ -21,6 +28,105 @@ _LEGACY_PROVIDER_DISPLAY_NAMES = {
     PROVIDER_GEMINI: "Gemini",
     PROVIDER_ANTHROPIC: "Anthropic",
 }
+
+_DISPLAY_NAMES_TABLES = frozenset({"custom_provider", "custom_provider_model", "agents"})
+_DISPLAY_NAMES_CACHE_TTL_SECONDS = 8.0
+_SESSION_DIRTY_KEY = "display_names_changed"
+
+
+@dataclass(frozen=True, slots=True)
+class _DisplayNamesCacheEntry:
+    value: DisplayNames
+    epoch: int
+    catalog_id: int
+    expires_at: float
+
+
+_cache_lock = threading.Lock()
+_display_names_epoch = 0
+_display_names_cache: weakref.WeakKeyDictionary[Engine, dict[str, _DisplayNamesCacheEntry]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def display_names_epoch() -> int:
+    """Return the current process-local mutation epoch for display-name entities."""
+    with _cache_lock:
+        return _display_names_epoch
+
+
+def invalidate_display_names_cache() -> None:
+    """Force-invalidate all cached ``DisplayNames`` entries in this process."""
+    global _display_names_epoch
+    with _cache_lock:
+        _display_names_epoch += 1
+        _display_names_cache.clear()
+
+
+def _is_api_call_display_name_dirty(obj: ApiCall, *, is_new_or_deleted: bool) -> bool:
+    if is_new_or_deleted:
+        return obj.provider_display_name is not None
+    state = inspect(obj)
+    return state.attrs.provider_display_name.history.has_changes()
+
+
+@event.listens_for(Session, "after_flush")
+def _track_display_names_orm_flush(session: Session, _flush_context: object) -> None:
+    if session.info.get(_SESSION_DIRTY_KEY):
+        return
+    for obj in (*session.new, *session.deleted):
+        if isinstance(obj, (CustomProvider, CustomProviderModel, Agent)):
+            session.info[_SESSION_DIRTY_KEY] = True
+            return
+        if isinstance(obj, ApiCall) and _is_api_call_display_name_dirty(obj, is_new_or_deleted=True):
+            session.info[_SESSION_DIRTY_KEY] = True
+            return
+    for obj in session.dirty:
+        if isinstance(obj, (CustomProvider, CustomProviderModel, Agent)):
+            session.info[_SESSION_DIRTY_KEY] = True
+            return
+        if isinstance(obj, ApiCall) and _is_api_call_display_name_dirty(obj, is_new_or_deleted=False):
+            session.info[_SESSION_DIRTY_KEY] = True
+            return
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _track_display_names_core_dml(orm_execute_state: ORMExecuteState) -> None:
+    session = orm_execute_state.session
+    if session.info.get(_SESSION_DIRTY_KEY):
+        return
+    stmt = orm_execute_state.statement
+    if orm_execute_state.is_insert or orm_execute_state.is_update or orm_execute_state.is_delete:
+        table = getattr(stmt, "table", None)
+        table_name = getattr(table, "name", None)
+        if table_name in _DISPLAY_NAMES_TABLES:
+            session.info[_SESSION_DIRTY_KEY] = True
+        elif table_name == "api_calls":
+            if orm_execute_state.is_delete:
+                session.info[_SESSION_DIRTY_KEY] = True
+            elif orm_execute_state.is_update:
+                values = getattr(stmt, "_values", None) or {}
+                if any(getattr(col, "name", col) == "provider_display_name" for col in values):
+                    session.info[_SESSION_DIRTY_KEY] = True
+    elif isinstance(stmt, TextClause):
+        sql = stmt.text.lstrip()
+        if sql[:6].upper() in ("INSERT", "UPDATE", "DELETE"):
+            low = sql.lower()
+            if any(token in low for token in ("custom_provider", "agents", "provider_display_name")):
+                session.info[_SESSION_DIRTY_KEY] = True
+
+
+@event.listens_for(Session, "after_commit")
+def _advance_display_names_epoch(session: Session) -> None:
+    global _display_names_epoch
+    if session.info.pop(_SESSION_DIRTY_KEY, False):
+        with _cache_lock:
+            _display_names_epoch += 1
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _discard_display_names_epoch_flag(session: Session, _previous_transaction: object) -> None:
+    session.info.pop(_SESSION_DIRTY_KEY, None)
 
 
 def _builtin_provider_name(provider_id: str, *, locale: str = DEFAULT_LOCALE) -> str | None:
@@ -46,11 +152,12 @@ async def _historical_api_call_provider_names(session: AsyncSession, provider_id
     """查询历史 ``api_calls`` 上回填的非敏感供应商显示名（用于已迁出/删除的历史 ``agent-<id>``）。"""
     if not provider_ids:
         return {}
-    stmt = (
-        select(ApiCall.provider, ApiCall.provider_display_name)
+    latest_ids = (
+        select(func.max(ApiCall.id))
         .where(ApiCall.provider.in_(provider_ids), ApiCall.provider_display_name.is_not(None))
-        .order_by(ApiCall.id.desc())
+        .group_by(ApiCall.provider)
     )
+    stmt = select(ApiCall.provider, ApiCall.provider_display_name).where(ApiCall.id.in_(latest_ids))
     names: dict[str, str] = {}
     for provider_id, label in (await session.execute(stmt)).all():
         if provider_id not in names and isinstance(label, str) and label.strip():
@@ -124,6 +231,28 @@ def build_display_names(
 
 async def load_display_names(session: AsyncSession, locale: str) -> DisplayNames:
     """按 ``locale`` 成文的全量显示名目录；自定义供应商与模型用用户填写的名称，停用的模型同样收录。"""
+    from lib.catalog import query as catalog
+
+    bind = session.get_bind()
+    cache_engine: Engine | None = (
+        bind if isinstance(bind, Engine) and not session.sync_session.info.get(_SESSION_DIRTY_KEY) else None
+    )
+    catalog_id = id(catalog.catalog_data())
+    start_epoch = 0
+    if cache_engine is not None:
+        now = time.monotonic()
+        with _cache_lock:
+            start_epoch = _display_names_epoch
+            bucket = _display_names_cache.get(cache_engine)
+            entry = bucket.get(locale) if bucket is not None else None
+            if (
+                entry is not None
+                and entry.epoch == start_epoch
+                and entry.catalog_id == catalog_id
+                and entry.expires_at > now
+            ):
+                return entry.value
+
     custom_providers: dict[str, str] = {}
     custom_models: dict[tuple[str, str], str] = {}
     for provider, provider_models in await CustomProviderRepository(session).list_providers_with_models():
@@ -133,19 +262,33 @@ async def load_display_names(session: AsyncSession, locale: str) -> DisplayNames
             custom_models[(provider_id, model.model_id)] = model.display_name
 
     live_agents = await _agent_provider_names(session)
-    stmt = (
-        select(ApiCall.provider, ApiCall.provider_display_name)
+    latest_ids = (
+        select(func.max(ApiCall.id))
         .where(ApiCall.provider_display_name.is_not(None))
-        .order_by(ApiCall.id.desc())
+        .group_by(ApiCall.provider)
     )
+    stmt = select(ApiCall.provider, ApiCall.provider_display_name).where(ApiCall.id.in_(latest_ids))
     historical_agents: dict[str, str] = {}
     for pid, label in (await session.execute(stmt)).all():
         if pid not in live_agents and pid not in historical_agents and isinstance(label, str) and label.strip():
             historical_agents[pid] = label.strip()
 
-    return build_display_names(
+    result = build_display_names(
         locale,
         custom_providers=custom_providers,
         custom_models=custom_models,
         agent_providers={**historical_agents, **live_agents},
     )
+
+    if cache_engine is not None and not session.sync_session.info.get(_SESSION_DIRTY_KEY):
+        with _cache_lock:
+            if _display_names_epoch == start_epoch:
+                bucket = _display_names_cache.setdefault(cache_engine, {})
+                bucket[locale] = _DisplayNamesCacheEntry(
+                    value=result,
+                    epoch=start_epoch,
+                    catalog_id=catalog_id,
+                    expires_at=time.monotonic() + _DISPLAY_NAMES_CACHE_TTL_SECONDS,
+                )
+
+    return result

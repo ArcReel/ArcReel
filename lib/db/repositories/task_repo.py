@@ -720,6 +720,38 @@ class TaskRepository(BaseRepository):
         )
         return [str(batch_id) for batch_id in result.scalars().all()]
 
+    async def get_batch_wakeup_readiness(
+        self,
+        *,
+        project_name: str | None,
+        batch_id: str,
+        user_id: str = DEFAULT_USER_ID,
+    ) -> tuple[str, bool] | None:
+        """Lightweight readiness check returning ``(submission_state, has_active_tasks)`` or ``None`` if missing."""
+        has_active = (
+            select(literal(1))
+            .select_from(BatchTask)
+            .join(Task, Task.task_id == BatchTask.task_id)
+            .where(
+                BatchTask.batch_id == batch_id,
+                Task.project_name == project_name,
+                Task.user_id == user_id,
+                Task.status.in_(ACTIVE_TASK_STATUSES),
+            )
+            .exists()
+        )
+        result = await self.session.execute(
+            select(GenerationBatch.submission_state, has_active).where(
+                GenerationBatch.batch_id == batch_id,
+                GenerationBatch.project_name == project_name,
+                GenerationBatch.user_id == user_id,
+            )
+        )
+        row = result.one_or_none()
+        if row is None:
+            return None
+        return str(row[0]), bool(row[1])
+
     async def save_batch_snapshot(
         self,
         *,

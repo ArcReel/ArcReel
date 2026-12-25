@@ -28,6 +28,7 @@ class Asset(GlobalImageColumns, TimestampMixin, Base):
         UniqueConstraint("type", "name", name="uq_asset_type_name"),
         Index("ix_asset_type", "type"),
         Index("ix_asset_name", "name"),
+        Index("idx_assets_updated_id", "updated_at", "id"),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
