@@ -32,3 +32,33 @@ def test_migration_preserves_distinct_numbered_scripts(tmp_path):
     assert migrate_project(pm, "legacy")
     episodes = json.loads((root / "project.json").read_text(encoding="utf-8"))["episodes"]
     assert [item["episode"] for item in episodes] == [1, 2, 3, 10, 11, 12]
+
+
+def test_migration_uses_episode_numbers_after_years_and_at_end_of_name(tmp_path):
+    pm = ProjectManager(tmp_path)
+    root = pm.projects_dir / "legacy"
+    (root / "scripts").mkdir(parents=True)
+    names = ["novel_2025_01_text", "novel_2025_02_text", "novel_1899_03", "episode_2025"]
+    for name in names:
+        (root / "scripts" / f"{name}.json").write_text("{}", encoding="utf-8")
+
+    assert migrate_project(pm, "legacy")
+    episodes = json.loads((root / "project.json").read_text(encoding="utf-8"))["episodes"]
+    assert [(item["episode"], item["script_file"]) for item in episodes] == [
+        (number, f"scripts/{name}.json") for number, name in zip([1, 2, 3, 2025], names, strict=True)
+    ]
+
+
+def test_duplicate_episode_fails_before_writing_project(tmp_path, capsys):
+    pm = ProjectManager(tmp_path)
+    root = pm.projects_dir / "legacy"
+    (root / "scripts").mkdir(parents=True)
+    names = ["episode_02.json", "chapter2.json"]
+    for name in names:
+        (root / "scripts" / name).write_text("{}", encoding="utf-8")
+
+    assert not migrate_project(pm, "legacy")
+    diagnostic = capsys.readouterr().out.splitlines()[-1]
+    assert all(name in diagnostic for name in names)
+    assert not (root / "project.json").exists()
+    assert not (root / "clues").exists()

@@ -4,7 +4,16 @@ set -eu
 ARCREEL_USER="arcreel"
 ARCREEL_HOME="/home/arcreel"
 
-DATA_ROOT="${ARCREEL_DATA_DIR:-${AI_ANIME_PROJECTS:-/app/projects}}"
+trim_path() {
+    value=${1#"${1%%[![:space:]]*}"}
+    printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
+
+DATA_ROOT="$(trim_path "${ARCREEL_DATA_DIR:-}")"
+if [ -z "$DATA_ROOT" ]; then
+    DATA_ROOT="$(trim_path "${AI_ANIME_PROJECTS:-}")"
+fi
+DATA_ROOT="${DATA_ROOT:-/app/projects}"
 case "$DATA_ROOT" in
     /*) ;;
     *) DATA_ROOT="/app/$DATA_ROOT" ;;
@@ -16,6 +25,7 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 if [ "$(id -u)" -eq 0 ]; then
     mkdir -p "$DATA_ROOT" "$ARCREEL_HOME/.local/bin"
+    DATA_ROOT="$(readlink -f "$DATA_ROOT")"
     if [ "$DATA_ROOT" -ef / ]; then
         echo "Refusing to change ownership of the filesystem root" >&2
         exit 1

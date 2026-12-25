@@ -20,6 +20,17 @@ from lib.infra.data_root_layout import PROJECT_NAME_PATTERN, DataRootLayout
 from lib.project.project_manager import ProjectManager
 
 
+def _episode_number(stem: str) -> int:
+    match = re.search(r"(?:episode|chapter)_?([0-9]+)", stem, re.IGNORECASE)
+    if match:
+        return max(1, int(match.group(1)))
+    # 旧文件名可能含年份，如 novel_2025_02_text。只用独立的数字段推断集号。
+    for part in stem.split("_"):
+        if part.isascii() and part.isdecimal() and not re.fullmatch(r"[1-9][0-9]{3}", part):
+            return max(1, int(part))
+    return 1
+
+
 def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False) -> bool:
     """
     迁移单个项目
@@ -51,6 +62,7 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
     scripts_dir = project_dir / "scripts"
     all_characters = {}
     episodes = []
+    seen_episodes: dict[int, str] = {}
     script_files = list(scripts_dir.glob("*.json")) if scripts_dir.exists() else []
 
     if not script_files:
@@ -58,6 +70,11 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
 
     for script_file in sorted(script_files):
         print(f"\n  📖 处理剧本: {script_file.name}")
+        episode_num = _episode_number(script_file.stem)
+        if episode_num in seen_episodes:
+            print(f"  ❌ 第 {episode_num} 集编号冲突，请检查 {seen_episodes[episode_num]} 和 {script_file.name}")
+            return False
+        seen_episodes[episode_num] = script_file.name
 
         with open(script_file, encoding="utf-8") as f:
             script = json.load(f)
@@ -75,11 +92,6 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
         novel_info = script.get("novel", {})
         scenes_count = len(script.get("scenes", []))
 
-        match = re.search(r"(?:episode|chapter)_?([0-9]+)", script_file.stem, re.IGNORECASE)
-        if not match:
-            match = re.search(r"_([0-9]+)_", script_file.stem)
-        episode_num = max(1, int(match.group(1))) if match else 1
-
         episodes.append(
             {
                 "episode": episode_num,
@@ -89,11 +101,7 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
         )
         print(f"      📺 剧集 {episode_num}: {scenes_count} 个场景")
 
-    seen_episodes = {}
-    for ep in episodes:
-        if ep["episode"] not in seen_episodes:
-            seen_episodes[ep["episode"]] = ep
-    episodes = sorted(seen_episodes.values(), key=lambda x: x["episode"])
+    episodes.sort(key=lambda ep: ep["episode"])
 
     project_title = project_name
     if script_files:

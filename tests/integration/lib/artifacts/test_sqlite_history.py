@@ -353,3 +353,38 @@ def test_restore_next_to_remote_only_file_recreates_directory(tmp_path):
     assert restored.path == "characters/refs/Alice (1).png"
     assert (tmp_path / restored.path).read_bytes() == b"old"
     assert history.get_media_locator(path) is not None
+
+
+@pytest.mark.parametrize(("remote_conflict", "keep_sibling"), [(False, False), (True, False), (True, True)])
+def test_failed_restore_removes_only_new_empty_directories(tmp_path, remote_conflict, keep_sibling):
+    from lib.artifacts.formal_write import project_metadata_lock
+    from lib.material.storage import ObjectLocator
+    from lib.project.project_trash import land_files
+
+    VersionManager(tmp_path).enable_sqlite_history()
+    existing = tmp_path / "characters"
+    existing.mkdir(exist_ok=True)
+    stored = tmp_path / "deleted.png"
+    stored.write_bytes(b"old")
+    path = "characters/refs/portraits/Alice.png"
+    sibling = existing / "refs/keep.png"
+
+    def fail_commit():
+        if keep_sibling:
+            sibling.write_bytes(b"keep")
+        raise RuntimeError("commit failed")
+
+    with project_metadata_lock(tmp_path):
+        if remote_conflict:
+            SQLiteHistory(tmp_path).put_media_locator(
+                path, digest="a" * 64, extension=".png", stored=ObjectLocator(1, "bucket", "new")
+            )
+        with pytest.raises(RuntimeError, match="commit failed"):
+            land_files(tmp_path, [(stored, path)], {}, then=fail_commit)
+    assert stored.read_bytes() == b"old"
+    assert existing.is_dir()
+    if keep_sibling:
+        assert sibling.read_bytes() == b"keep"
+        assert not (existing / "refs/portraits").exists()
+    else:
+        assert not (existing / "refs").exists()
