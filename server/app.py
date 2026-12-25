@@ -40,6 +40,7 @@ if __name__ == "__main__" and not __package__:
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import logging
 import os
@@ -193,13 +194,14 @@ async def _run_cancellable_thread[T](
     pass_stop_event: bool = True,
     **kwargs: Any,
 ) -> T:
-    """Run ``fn`` in the default executor and drain it cleanly if the task is cancelled."""
+    """Run ``fn`` in the default executor with caller contextvars and drain it cleanly on cancel."""
     bound = (
         functools.partial(fn, *args, stop_event=stop_event, **kwargs)
         if pass_stop_event
         else functools.partial(fn, *args, **kwargs)
     )
-    future = asyncio.get_running_loop().run_in_executor(None, bound)
+    ctx = contextvars.copy_context()
+    future = asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, bound))
     try:
         return await asyncio.shield(future)
     except asyncio.CancelledError:

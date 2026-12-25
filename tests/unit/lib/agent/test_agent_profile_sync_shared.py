@@ -112,3 +112,93 @@ def test_sync_all_agent_profiles_honors_stop_event_between_projects(tmp_path: Pa
     assert (project_dirs[0] / ".arcreel_profile_manifest.json").is_file()
     assert (project_dirs[1] / ".arcreel_profile_manifest.json").is_file()
     assert not (project_dirs[2] / ".arcreel_profile_manifest.json").exists()
+
+
+def test_sync_all_agent_profiles_invalidates_shared_cache_when_skill_manager_disables_or_removes_global_skill(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression test: SkillManager.change mutating global skills mid-batch must never be reverted by stale cache."""
+    from lib.agent.skill_manager import SkillManager
+
+    data_root = tmp_path / "data"
+    layout = DataRootLayout(data_root)
+    layout.projects_dir.mkdir(parents=True)
+
+    global_skill = layout.global_skills_dir / "custom-global"
+    global_skill.mkdir(parents=True)
+    (global_skill / "SKILL.md").write_text(
+        "---\nname: custom-global\ndescription: Global test skill\n---\nBody\n",
+        encoding="utf-8",
+    )
+
+    project_dirs = [_seed_project(layout.projects_dir, f"proj-{idx:02d}", "narration") for idx in range(4)]
+    pm = ProjectManager(data_root)
+
+    # Intercept inspect_project_schema right before proj-01 acquires skill_management_lock:
+    # at that moment proj-00 has populated prepared_by_mode with custom-global enabled.
+    toggled = False
+    real_inspect = sync_mod.inspect_project_schema
+
+    def _toggle_mid_batch(project_dir: Path, *args, **kwargs):
+        nonlocal toggled
+        if project_dir.name == "proj-01" and not toggled:
+            toggled = True
+            SkillManager(pm).change("toggle", "global", ["custom-global"], enabled=False)
+        return real_inspect(project_dir, *args, **kwargs)
+
+    monkeypatch.setattr(sync_mod, "inspect_project_schema", _toggle_mid_batch)
+
+    stats = pm.sync_all_agent_profiles()
+    assert stats["aborted"] is False
+    assert toggled is True
+
+    # Global skill must remain disabled and absent from EVERY project (never resurrected on proj-01..03).
+    for pdir in project_dirs:
+        assert not (pdir / ".agents" / "skills" / "custom-global").exists(), f"resurrected in {pdir.name}"
+        manifest = json.loads((pdir / ".arcreel_profile_manifest.json").read_text(encoding="utf-8"))
+        assert "custom-global" not in manifest.get("skills", {})
+
+    # Also test true concurrent SkillManager.change("remove", ...) racing with sync_all_agent_profiles in two threads
+    SkillManager(pm).change("toggle", "global", ["custom-global"], enabled=True)
+    monkeypatch.setattr(sync_mod, "inspect_project_schema", real_inspect)
+
+    entered_first_project = threading.Event()
+    allow_continue = threading.Event()
+    real_sync_one = pm.sync_agent_profile
+
+    def _pause_on_first(project_dir: Path, **kwargs):
+        res = real_sync_one(project_dir, **kwargs)
+        if project_dir.name == "proj-00":
+            entered_first_project.set()
+            allow_continue.wait(timeout=5.0)
+        return res
+
+    pm.sync_agent_profile = _pause_on_first  # type: ignore[method-assign]
+    errors: list[BaseException] = []
+
+    def _run_batch() -> None:
+        try:
+            pm.sync_all_agent_profiles()
+        except BaseException as exc:  # pragma: no cover - diagnostic capture
+            errors.append(exc)
+
+    batch_thread = threading.Thread(target=_run_batch)
+    batch_thread.start()
+    assert entered_first_project.wait(timeout=5.0)
+
+    def _remove_global() -> None:
+        try:
+            SkillManager(pm).change("remove", "global", ["custom-global"], confirm_overwrite=True)
+        except BaseException as exc:  # pragma: no cover - diagnostic capture
+            errors.append(exc)
+
+    remove_thread = threading.Thread(target=_remove_global)
+    remove_thread.start()
+    allow_continue.set()
+    batch_thread.join(timeout=10.0)
+    remove_thread.join(timeout=10.0)
+    assert errors == []
+
+    for pdir in project_dirs:
+        assert not (pdir / ".agents" / "skills" / "custom-global").exists(), f"resurrected after remove in {pdir.name}"

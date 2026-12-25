@@ -166,3 +166,33 @@ async def test_desktop_starts_before_first_media_probe(monkeypatch, tmp_path):
             assert probes == []
             assert await asyncio.to_thread(ffmpeg_executable) == str(binary)
             assert probes == [binary]
+
+
+@pytest.mark.asyncio
+async def test_run_cancellable_thread_propagates_contextvars_and_bound_project_manager(tmp_path):
+    """Regression test: _run_cancellable_thread preserves caller ContextVars (e.g. bind_project_manager)."""
+    import contextvars
+    import threading
+
+    from lib.project.project_manager import ProjectManager, bind_project_manager, get_project_manager
+
+    var: contextvars.ContextVar[str] = contextvars.ContextVar("test_ctx", default="unset")
+    scoped_pm = ProjectManager(tmp_path / "scoped-data")
+    stop_event = threading.Event()
+
+    def _read_in_worker(*, stop_event: threading.Event) -> tuple[str, ProjectManager]:
+        assert not stop_event.is_set()
+        return var.get(), get_project_manager()
+
+    token = var.set("caller-scope")
+    try:
+        with bind_project_manager(scoped_pm):
+            observed_var, observed_pm = await app_module._run_cancellable_thread(
+                _read_in_worker,
+                stop_event=stop_event,
+            )
+    finally:
+        var.reset(token)
+
+    assert observed_var == "caller-scope"
+    assert observed_pm is scoped_pm

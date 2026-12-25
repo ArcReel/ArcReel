@@ -1,15 +1,19 @@
 """Portable skill folders and skills-lock.json provenance."""
 
+import contextlib
 import hashlib
 import ntpath
 import os
 import re
 import tempfile
+import threading
+from collections.abc import Generator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
+import portalocker
 import yaml
 
 from arcreel_market_core.market.skill_paths import ignored as ignored
@@ -23,8 +27,42 @@ type Files = dict[str, bytes]
 
 SKILL_PREFIX = ".agents/skills/"
 LOCK = "skills-lock.json"
+SKILL_MANAGEMENT_LOCK = "skill-management.lock"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_FILES = 4096
+
+_global_skills_generation_lock = threading.Lock()
+_global_skills_generation = 0
+
+
+def get_global_skills_generation() -> int:
+    """Return the monotonic process-local generation bumped on SkillManager mutations."""
+    with _global_skills_generation_lock:
+        return _global_skills_generation
+
+
+def bump_global_skills_generation() -> int:
+    """Invalidate shared skill caches after a skill mutation."""
+    global _global_skills_generation
+    with _global_skills_generation_lock:
+        _global_skills_generation += 1
+        return _global_skills_generation
+
+
+@contextlib.contextmanager
+def skill_management_lock(runtime_dir: Path, *, timeout: float = 10.0) -> Generator[None]:
+    """Serialize SkillManager mutations with batched startup profile syncs across threads/processes."""
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    with portalocker.Lock(runtime_dir / SKILL_MANAGEMENT_LOCK, mode="a", timeout=timeout):
+        yield
+
+
+def global_skills_lock_mtime_ns(global_root: Path) -> int | None:
+    """Return ``skills-lock.json`` mtime_ns under ``global_root``, or ``None`` if absent."""
+    try:
+        return (global_root / LOCK).stat().st_mtime_ns
+    except OSError:
+        return None
 
 
 class SkillLockEntry(TypedDict, total=False):

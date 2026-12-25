@@ -20,6 +20,11 @@ from lib.agent.profile_manifest import (
 from lib.agent.profile_manifest import (
     force_resync_profile as _force_resync_profile,
 )
+from lib.agent.skill_files import (
+    get_global_skills_generation,
+    global_skills_lock_mtime_ns,
+    skill_management_lock,
+)
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout, list_project_dirs
 from lib.infra.json_io import load_json
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
@@ -162,8 +167,11 @@ class AgentProfileSync:
             "migrated_total",
         )
         profile_dir = agent_profile_dir()
-        global_skills_dir = DataRootLayout(self.projects_dir.parent).global_skills_dir
+        layout = DataRootLayout(self.projects_dir.parent)
+        global_skills_dir = layout.global_skills_dir
+        runtime_dir = layout.runtime_dir
         prepared_by_mode: dict[ContentMode, PreparedProfile] = {}
+        cached_skills_state: tuple[int, int | None] | None = None
 
         for project_dir in list_project_dirs(self.projects_dir):
             if stop_event is not None and stop_event.is_set():
@@ -186,12 +194,20 @@ class AgentProfileSync:
                         )
                         totals["skipped"] += 1
                     continue
-                content_mode = self._resolve_content_mode(project_dir)
-                prepared = prepared_by_mode.get(content_mode)
-                if prepared is None:
-                    prepared = prepare_profile_for_mode(profile_dir, content_mode, global_skills_dir)
-                    prepared_by_mode[content_mode] = prepared
-                result = self.sync_agent_profile(project_dir, content_mode=content_mode, prepared=prepared)
+                with skill_management_lock(runtime_dir):
+                    current_skills_state = (
+                        get_global_skills_generation(),
+                        global_skills_lock_mtime_ns(global_skills_dir),
+                    )
+                    if cached_skills_state != current_skills_state:
+                        prepared_by_mode.clear()
+                        cached_skills_state = current_skills_state
+                    content_mode = self._resolve_content_mode(project_dir)
+                    prepared = prepared_by_mode.get(content_mode)
+                    if prepared is None:
+                        prepared = prepare_profile_for_mode(profile_dir, content_mode, global_skills_dir)
+                        prepared_by_mode[content_mode] = prepared
+                    result = self.sync_agent_profile(project_dir, content_mode=content_mode, prepared=prepared)
                 for key in _STAT_KEYS_TO_AGGREGATE:
                     if key in result:
                         totals[key] = totals.get(key, 0) + result[key]
