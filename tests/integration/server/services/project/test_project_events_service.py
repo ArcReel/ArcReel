@@ -1119,7 +1119,7 @@ async def test_incremental_script_cache_reads_only_changed_script_and_handles_de
         read_files.append(filename)
         return orig_readonly(project_name, filename)
 
-    service.pm.load_script_readonly = tracked_readonly  # type: ignore[method-assign]
+    service.pm.load_script_readonly = tracked_readonly
     await service.start()
     try:
         async with service.stream_events("demo", idle_timeout=0.05) as stream:
@@ -1185,7 +1185,7 @@ async def test_idle_channel_ttl_reuses_snapshot_on_reconnect_and_evicts_after_ex
         read_files.append(filename)
         return orig_readonly(project_name, filename)
 
-    service.pm.load_script_readonly = tracked_readonly  # type: ignore[method-assign]
+    service.pm.load_script_readonly = tracked_readonly
     await service.start()
     try:
         # 1. Initial subscribe populates snapshot

@@ -743,7 +743,7 @@ describe("API", () => {
         ["status", { status: "running" }],
       ]);
 
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(1250);
       await flushStream();
       expect(fake.connections).toHaveLength(2);
       expect(fake.latest.headers.get("Last-Event-ID")).toBe("5");
@@ -751,7 +751,7 @@ describe("API", () => {
 
       fake.latest.end();
       await flushStream();
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(2500);
       await flushStream();
       expect(fake.connections).toHaveLength(3);
       expect(handle.closed).toBe(true);
