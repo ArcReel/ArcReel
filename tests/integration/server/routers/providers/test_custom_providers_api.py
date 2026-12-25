@@ -557,13 +557,13 @@ class TestCustomDiscoveryConfigValidation:
 
 
 def test_list_custom_providers_response_model_matches_jsonable_encoder_parity(
-    custom_providers_client: TestClient,
+    provider_client: TestClient,
 ):
     from fastapi.encoders import jsonable_encoder
 
     from server.routers.providers.custom_providers import CustomProvidersListResponse
 
-    created = custom_providers_client.post(
+    created = provider_client.post(
         "/api/v1/custom-providers",
         json={
             "display_name": "Parity Relay",
@@ -580,7 +580,7 @@ def test_list_custom_providers_response_model_matches_jsonable_encoder_parity(
     )
     assert created.status_code == 201
 
-    listed = custom_providers_client.get("/api/v1/custom-providers")
+    listed = provider_client.get("/api/v1/custom-providers")
     assert listed.status_code == 200
     payload = listed.json()
     validated = CustomProvidersListResponse.model_validate(payload)
