@@ -25,7 +25,7 @@ from lib.agent.skill_files import (
     global_skills_lock_mtime_ns,
     skill_management_lock,
 )
-from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout, list_project_dirs
+from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout, is_project_dir, list_project_dirs
 from lib.infra.json_io import load_json
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.project_schema import inspect_project_schema
@@ -142,6 +142,8 @@ class AgentProfileSync:
             含向后兼容 ``created/repaired/skipped/errors`` + 细分 stat + 兜底
             ``failed_projects`` / ``aborted`` 字段
         """
+        from lib.project.deleted_projects import project_directory_move_lock
+
         totals = {
             "created": 0,
             "repaired": 0,
@@ -177,37 +179,42 @@ class AgentProfileSync:
             if stop_event is not None and stop_event.is_set():
                 break
             try:
-                schema_status = inspect_project_schema(project_dir)
-                if schema_status.state != "supported":
-                    if schema_status.state == "invalid":
-                        logger.warning(
-                            "Skip profile sync for corrupt project %s: %s",
-                            project_dir.name,
-                            schema_status.reason,
-                        )
-                        totals["failed_projects"] += 1
-                    else:
-                        logger.info(
-                            "Skip profile sync for incompatible schema project %s: %s",
-                            project_dir.name,
-                            schema_status.reason,
-                        )
+                # On Windows even an open project.json can prevent a concurrent directory rename.
+                with project_directory_move_lock(layout):
+                    if not is_project_dir(project_dir):
                         totals["skipped"] += 1
-                    continue
-                with skill_management_lock(runtime_dir):
-                    current_skills_state = (
-                        get_global_skills_generation(),
-                        global_skills_lock_mtime_ns(global_skills_dir),
-                    )
-                    if cached_skills_state != current_skills_state:
-                        prepared_by_mode.clear()
-                        cached_skills_state = current_skills_state
-                    content_mode = self._resolve_content_mode(project_dir)
-                    prepared = prepared_by_mode.get(content_mode)
-                    if prepared is None:
-                        prepared = prepare_profile_for_mode(profile_dir, content_mode, global_skills_dir)
-                        prepared_by_mode[content_mode] = prepared
-                    result = self.sync_agent_profile(project_dir, content_mode=content_mode, prepared=prepared)
+                        continue
+                    schema_status = inspect_project_schema(project_dir)
+                    if schema_status.state != "supported":
+                        if schema_status.state == "invalid":
+                            logger.warning(
+                                "Skip profile sync for corrupt project %s: %s",
+                                project_dir.name,
+                                schema_status.reason,
+                            )
+                            totals["failed_projects"] += 1
+                        else:
+                            logger.info(
+                                "Skip profile sync for incompatible schema project %s: %s",
+                                project_dir.name,
+                                schema_status.reason,
+                            )
+                            totals["skipped"] += 1
+                        continue
+                    with skill_management_lock(runtime_dir):
+                        current_skills_state = (
+                            get_global_skills_generation(),
+                            global_skills_lock_mtime_ns(global_skills_dir),
+                        )
+                        if cached_skills_state != current_skills_state:
+                            prepared_by_mode.clear()
+                            cached_skills_state = current_skills_state
+                        content_mode = self._resolve_content_mode(project_dir)
+                        prepared = prepared_by_mode.get(content_mode)
+                        if prepared is None:
+                            prepared = prepare_profile_for_mode(profile_dir, content_mode, global_skills_dir)
+                            prepared_by_mode[content_mode] = prepared
+                        result = self.sync_agent_profile(project_dir, content_mode=content_mode, prepared=prepared)
                 for key in _STAT_KEYS_TO_AGGREGATE:
                     if key in result:
                         totals[key] = totals.get(key, 0) + result[key]

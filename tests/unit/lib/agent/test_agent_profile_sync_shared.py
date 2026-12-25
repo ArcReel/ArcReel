@@ -10,6 +10,7 @@ import lib.agent.profile_manifest as manifest_mod
 import lib.project.agent_profile_sync as sync_mod
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.infra.data_root_layout import DataRootLayout
+from lib.project import deleted_projects
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import CURRENT_SCHEMA_VERSION
 
@@ -84,6 +85,24 @@ def test_sync_all_agent_profiles_reuses_prepared_catalog_once_per_content_mode(
         assert (pdir / "CLAUDE.md").is_file()
         assert (pdir / ".agents" / "skills" / "custom-global" / "SKILL.md").is_file()
         assert (pdir / ".arcreel_profile_manifest.json").is_file()
+
+
+def test_sync_skips_project_deleted_before_directory_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pm = ProjectManager(tmp_path)
+    project = _seed_project(pm.projects_dir, "demo", "narration")
+    move_lock = deleted_projects.project_directory_move_lock
+
+    def delete_before_lock(layout: DataRootLayout):
+        monkeypatch.setattr(deleted_projects, "project_directory_move_lock", move_lock)
+        deleted_projects.move_in(layout, project, "demo#deleted-20261001T000000Z")
+        return move_lock(layout)
+
+    monkeypatch.setattr(deleted_projects, "project_directory_move_lock", delete_before_lock)
+    stats = pm.sync_all_agent_profiles()
+
+    assert not project.exists()
+    assert stats["skipped"] == 1
+    assert stats["failed_projects"] == 0
 
 
 def test_sync_all_agent_profiles_honors_stop_event_between_projects(tmp_path: Path) -> None:
