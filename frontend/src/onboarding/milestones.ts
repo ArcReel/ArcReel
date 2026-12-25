@@ -41,7 +41,7 @@ export function planMilestone(step: OnboardingStep, progress: OnboardingProgress
     case "provider":
       return { path: settingsSectionPath("providers", { cap: "image" }), anchors: [anchor("provider-gallery")] };
     case "agent":
-      return { path: settingsSectionPath("arcreel-agent"), anchors: [anchor("agent-start"), anchor("agent-add")] };
+      return { path: settingsSectionPath("arcreel-agent"), anchors: [anchor("agent-direct"), anchor("agent-start"), anchor("agent-add")] };
     case "project":
       if (progress?.has_project && progress.first_project) {
         return {

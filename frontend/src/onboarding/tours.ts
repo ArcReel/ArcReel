@@ -34,7 +34,7 @@ export function milestoneSteps(
     case "provider":
       return [
         {
-          element: anchor("provider-toolbar"),
+          element: anchor("provider-filters"),
           skipMissingElement: true,
           popover: {
             title: t("tour_provider_toolbar_title"),
@@ -42,6 +42,17 @@ export function milestoneSteps(
             showButtons: ["next", "close"],
             side: "bottom",
             align: "start",
+          },
+          allowPageInteraction: true,
+        },
+        {
+          element: anchor("provider-add-custom"),
+          skipMissingElement: true,
+          popover: {
+            title: t("tour_provider_custom_title"),
+            description: t("tour_provider_custom_body"),
+            side: "bottom",
+            align: "end",
           },
           allowPageInteraction: true,
         },
@@ -78,8 +89,8 @@ export function milestoneSteps(
         {
           element: first,
           popover: {
-            title: t("tour_agent_title"),
-            description: t("tour_agent_body"),
+            title: t("tour_agent_direct_title"),
+            description: t("tour_agent_direct_body"),
             showButtons: ["next", "close"],
             side: "bottom",
             align: "start",
@@ -87,11 +98,11 @@ export function milestoneSteps(
           allowPageInteraction: true,
         },
         {
-          element: anchor("agent-direct"),
+          element: anchor("agent-start"),
           skipMissingElement: true,
           popover: {
-            title: t("tour_agent_direct_title"),
-            description: t("tour_agent_direct_body"),
+            title: t("tour_agent_title"),
+            description: t("tour_agent_body"),
             side: "bottom",
             align: "start",
           },

@@ -85,7 +85,7 @@ it("从大厅点里程碑先跳到对应设置页，目标控件挂载后才开�
   await userEvent.click(within(document.querySelector<HTMLElement>(".driver-checklist")!).getByRole("button", { name: /快速上手/ }));
   await userEvent.click(within(panel()!).getByRole("button", { name: /接入图像或视频供应商/ }));
   expect(router.history.at(-1)).toBe("/app/settings?section=providers&cap=image");
-  await vi.waitFor(() => expect(document.querySelector(".driver-popover-title")).toHaveTextContent("选择内置供应商"));
+  await vi.waitFor(() => expect(document.querySelector(".driver-popover-title")).toHaveTextContent("或选择内置供应商"));
 });
 
 it("打开示例项目进入工作台后自动启动四步核心流程导览", async () => {
@@ -146,7 +146,7 @@ it("业务弹窗打开时收起迷你引导和清单，关闭后恢复为收起�
   expect(panel()).not.toBeVisible();
 });
 
-it("在供应商引导第一步进入自定义供应商表单时立即结束引导，不回退高亮整页", async () => {
+it("在供应商引导中独立讲解自定义供应商，进入自定义表单时立即结束引导且不回退高亮整页", async () => {
   vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
   const router = memoryLocation({ path: "/app/settings?section=providers&cap=image", record: true });
   await act(async () => {
@@ -155,7 +155,8 @@ it("在供应商引导第一步进入自定义供应商表单时立即结束引�
         <OnboardingTour />
         <Route path="/app/settings">
           <div>
-            <div data-onboarding="provider-toolbar">筛选栏</div>
+            <div data-onboarding="provider-filters">筛选栏</div>
+            <button type="button" data-onboarding="provider-add-custom">+ 自定义供应商</button>
             <div data-onboarding="provider-gallery">供应商列表</div>
           </div>
         </Route>
@@ -167,11 +168,44 @@ it("在供应商引导第一步进入自定义供应商表单时立即结束引�
   await userEvent.click(screen.getByRole("button", { name: /快速上手/ }));
   await userEvent.click(within(panel()!).getByRole("button", { name: /接入图像或视频供应商/ }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("按能力筛选或接入自定义供应商"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("按能力筛选供应商"),
+  );
+  await userEvent.click(within(document.querySelector<HTMLElement>(".driver-popover")!).getByRole("button", { name: "下一步" }));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("接入自定义供应商"),
   );
 
   await act(async () => {
     router.navigate("/app/settings?section=providers&custom=new");
   });
   await vi.waitFor(() => expect(document.querySelector(".driver-popover")).toBeNull());
+});
+
+it("Agent 引导优先推荐左侧订阅直连，其次再介绍右侧 API 密钥（Pi 引擎）", async () => {
+  vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
+  const router = memoryLocation({ path: "/app/settings?section=arcreel-agent", record: true });
+  await act(async () => {
+    render(
+      <Router hook={router.hook} searchHook={router.searchHook}>
+        <OnboardingTour />
+        <Route path="/app/settings">
+          <div>
+            <div data-onboarding="agent-direct">登录订阅账号或本地工具</div>
+            <div data-onboarding="agent-start">使用 API 密钥</div>
+          </div>
+        </Route>
+      </Router>,
+    );
+  });
+
+  await vi.waitFor(() => expect(document.querySelector(".driver-checklist-launcher")).toBeVisible());
+  await userEvent.click(screen.getByRole("button", { name: /快速上手/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /启用创作 Agent/ }));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("推荐：登录订阅账号或本地工具"),
+  );
+  await userEvent.click(within(document.querySelector<HTMLElement>(".driver-popover")!).getByRole("button", { name: "下一步" }));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("或者使用 API 密钥"),
+  );
 });

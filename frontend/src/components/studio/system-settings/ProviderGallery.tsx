@@ -76,7 +76,7 @@ export function ProviderGallery({ vendors, sponsors: offered = [], cap, query, s
     <div className="relative flex min-h-0 flex-1 flex-col items-center gap-6 overflow-y-auto p-4 *:w-full *:max-w-[82rem] sm:p-6 xl:p-8">
       <ConfigIssueNotice issues={issues} />
       <div data-onboarding="provider-toolbar" className="flex flex-wrap items-center gap-2">
-        <div ref={group} className="sg-seg relative flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-accent p-[3px]">
+        <div ref={group} data-onboarding="provider-filters" className="sg-seg relative flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-accent p-[3px]">
           <span ref={thumb} aria-hidden className="sg-seg-thumb" />
           {filters.map(([id, label, color]) => (
             <Link key={id} replace href={settingsSectionPath("providers", id ? { cap: id } : {})}
@@ -89,7 +89,7 @@ export function ProviderGallery({ vendors, sponsors: offered = [], cap, query, s
         </div>
         <Input type="search" aria-label={t("provider_search")} placeholder={t("provider_search")}
           className="ml-auto max-w-64 min-w-36 flex-1" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <Link replace className={buttonVariants({ size: "sm" })} href={providerSettingsPath({ newCustom: {} })}>
+        <Link replace data-onboarding="provider-add-custom" className={buttonVariants({ size: "sm" })} href={providerSettingsPath({ newCustom: {} })}>
           <Plus aria-hidden />{t("add_custom_provider")}
         </Link>
       </div>

@@ -429,21 +429,21 @@ function AgentWelcome({ hasProviders, onSelect, statuses }: Pick<SourceProps, "o
         )}
       </div>
       <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-4 @xl/page:grid-cols-2">
+        <div data-onboarding="agent-direct" className={path}>
+          <span className={tile}><Terminal aria-hidden className="size-5" /></span>
+          <h3 className="text-base font-semibold">{t("agent_start_direct_title")}</h3>
+          <p className="mb-2 flex-1 text-sm leading-relaxed text-muted-foreground">{t("agent_start_account")}</p>
+          <Button className={cta} onClick={() => onSelect("oauth")}>
+            {t("agent_start_connect")}
+          </Button>
+        </div>
         <div data-onboarding="agent-start" className={path}>
           <span className={tile}><KeyRound aria-hidden className="size-5" /></span>
           <h3 className="text-base font-semibold">{t("agent_start_provider_title")}</h3>
           <p className="mb-2 flex-1 text-sm leading-relaxed text-muted-foreground">{t("agent_start_setup")}</p>
           {hasProviders
-            ? <Button className={cta} onClick={() => onSelect("provider")}>{t("agent_start_provider")}</Button>
-            : <Link className={buttonVariants({ className: cta })} href={textProviders}>{t("agent_start_key")}</Link>}
-        </div>
-        <div data-onboarding="agent-direct" className={path}>
-          <span className={tile}><Terminal aria-hidden className="size-5" /></span>
-          <h3 className="text-base font-semibold">{t("agent_start_direct_title")}</h3>
-          <p className="mb-2 flex-1 text-sm leading-relaxed text-muted-foreground">{t("agent_start_account")}</p>
-          <Button variant="outline" className={cta} onClick={() => onSelect("oauth")}>
-            {t("agent_start_connect")}
-          </Button>
+            ? <Button variant="outline" className={cta} onClick={() => onSelect("provider")}>{t("agent_start_provider")}</Button>
+            : <Link className={buttonVariants({ variant: "outline", className: cta })} href={textProviders}>{t("agent_start_key")}</Link>}
         </div>
       </div>
     </>
