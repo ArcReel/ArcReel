@@ -308,26 +308,26 @@ async def extract_video_frame_before(
 
     await asyncio.to_thread(output_path.parent.mkdir, parents=True, exist_ok=True)
     seek = max(0.0, end_seconds - 1.0)
+    common_args = [
+        ffmpeg,
+        "-nostdin",
+        "-y",
+        "-ss",
+        f"{seek:.6f}",
+        *local_file_input(video_path),
+        "-map",
+        "0:v:0",
+    ]
+    trim = f"trim=end={end_seconds - seek:.6f}"
     try:
+        # 优先逆序后只编码写出第 1 帧；流内参数变化会触发滤镜重建导致 reverse 清空缓冲，此时回退逐帧覆盖。
         written = await _run_ffmpeg_to_output(
-            [
-                ffmpeg,
-                "-nostdin",
-                "-y",
-                "-ss",
-                f"{seek:.6f}",
-                *local_file_input(video_path),
-                "-map",
-                "0:v:0",
-                "-vf",
-                f"trim=end={end_seconds - seek:.6f},reverse",
-                "-fps_mode",
-                "vfr",
-                "-frames:v",
-                "1",
-                "-update",
-                "1",
-            ],
+            [*common_args, "-vf", f"{trim},reverse", "-fps_mode", "vfr", "-frames:v", "1", "-update", "1"],
+            output_path,
+            deadlines=deadlines,
+            spawn=spawn,
+        ) or await _run_ffmpeg_to_output(
+            [*common_args, "-vf", trim, "-fps_mode", "passthrough", "-update", "1"],
             output_path,
             deadlines=deadlines,
             spawn=spawn,

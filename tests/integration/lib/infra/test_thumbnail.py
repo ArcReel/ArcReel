@@ -130,3 +130,23 @@ class TestExtractVideoFrameBefore:
         bad_video = tmp_path / "bad.mp4"
         bad_video.write_text("not a video", encoding="utf-8")
         assert await extract_video_frame_before(bad_video, tmp_path / "bad.png", 1.0) is None
+
+    async def test_falls_back_when_mid_stream_resolution_changes(self, tmp_path: Path):
+        part1 = tmp_path / "part1.mp4"
+        part2 = tmp_path / "part2.mp4"
+        concat_list = tmp_path / "concat.txt"
+        combined = tmp_path / "combined.mp4"
+        run_bundled_ffmpeg(
+            "-f", "lavfi", "-i", "color=c=red:s=160x90:d=1:r=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(part1)
+        )
+        run_bundled_ffmpeg(
+            "-f", "lavfi", "-i", "color=c=blue:s=320x180:d=1:r=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(part2)
+        )
+        concat_list.write_text(f"file '{part1.name}'\nfile '{part2.name}'\n", encoding="utf-8")
+        run_bundled_ffmpeg("-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(combined))
+
+        out = tmp_path / "before_resolution_change.png"
+        result = await extract_video_frame_before(combined, out, 1.0)
+
+        assert result == out
+        assert _dominant_channel(out) == "red"
