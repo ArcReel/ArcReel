@@ -40,21 +40,17 @@ def _valid_reference_script(episode: int = 1) -> dict:
     }
 
 
-def _reference_project(*, with_assets: bool = True) -> dict:
-    project = {
+def _reference_project() -> dict:
+    return {
         "title": "T",
         "content_mode": "narration",
         "generation_mode": "reference_video",
         "style": "s",
         "episodes": [{"episode": 1, "title": "E1", "script_file": "scripts/episode_1.json"}],
-        "characters": {},
-        "scenes": {},
+        "characters": {"张三": {"description": "x"}},
+        "scenes": {"酒馆": {"description": "x"}},
         "props": {},
     }
-    if with_assets:
-        project["characters"]["张三"] = {"description": "x"}
-        project["scenes"]["酒馆"] = {"description": "x"}
-    return project
 
 
 def test_validator_rejects_invalid_unit_duration(tmp_path: Path):

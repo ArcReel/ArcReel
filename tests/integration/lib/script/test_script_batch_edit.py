@@ -549,10 +549,6 @@ def test_split_preserves_anchor_media(
     assert {key: snapshot[key] for key in anchor_claims} == anchor_claims
 
 
-_UNAUTHORED = {"image_prompt": None, "video_prompt": None}
-_AUTHORED = {field: _segment("E1S00")[field] for field in _UNAUTHORED}
-
-
 def _reference_project(tmp_path: Path, *, sources: dict[str, str]) -> tuple[ProjectManager, ScriptBatchEditor]:
     pm = ProjectManager(str(tmp_path))
     pm.create_project("demo", content_mode="narration")
@@ -619,12 +615,6 @@ def test_source_text_from_another_episode_stays_unlinked(tmp_path: Path) -> None
     assert result.success
     assert "source_anchor" not in pm.load_script("demo", "episode_1.json")["video_units"][0]
     assert pm.load_script("demo", "episode_1.json")["video_units"][0]["source_text"] == "天亮后，他进了城。"
-
-
-_STORYBOARD_VISUAL = {
-    "image_prompt": "荒野",
-    "video_prompt": "转身",
-}
 
 
 def test_fresh_insert_takes_a_number_after_every_number_the_episode_has_used(

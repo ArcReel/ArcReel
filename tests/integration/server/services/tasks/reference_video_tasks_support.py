@@ -3,14 +3,6 @@
 import json
 from pathlib import Path
 
-
-def load_project_and_unit(proj_dir: Path, unit_id: str) -> tuple[dict, dict]:
-    project = json.loads((proj_dir / "project.json").read_text(encoding="utf-8"))
-    script = json.loads((proj_dir / "scripts" / "episode_1.json").read_text(encoding="utf-8"))
-    unit = next(u for u in script["video_units"] if u["unit_id"] == unit_id)
-    return project, unit
-
-
 _TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x04\x00\x00\x00\x04"
     b"\x08\x02\x00\x00\x00&\x93\t)\x00\x00\x00\x13IDATx\x9cc<\x91b\xc4\x00"

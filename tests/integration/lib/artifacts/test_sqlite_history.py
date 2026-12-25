@@ -14,12 +14,55 @@ from lib.artifacts.version_manager import VersionManager
 from lib.infra.project_write_journal import track_write
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
-from tests.fakes import intercept_sqlite_connect
-from tests.version_history_contract_cases import VersionHistoryContractCases
 
 
-class TestSqliteHistory(VersionHistoryContractCases):
-    sqlite = True
+class TestSqliteHistory:
+    @pytest.mark.parametrize(
+        ("kind", "key"), [("character_derivatives", "Hero/Armor"), ("characters", "Café"), ("characters", "Cafe\u0301")]
+    )
+    def test_version_allocation_before(self, tmp_path, kind, key):
+        pm = ProjectManager(tmp_path)
+        pm.create_project("demo")
+        path = pm.get_project_path("demo")
+        manager = VersionManager(path)
+        manager.enable_sqlite_history()
+        assert manager.get_versions(kind, key) == {"versions": [], "current_version": 0}
+        current = path / "current.png"
+        current.write_bytes(b"image")
+        assert manager.add_version(kind, key, "one", current) == 1
+        assert manager.add_version(kind, key, "two", current) == 2
+        manager.restore_version(kind, key, 1, current)
+        second = manager.get_versions(kind, key)["versions"][1]
+        assert key in second["file"]
+        manager.delete_history_version(second["file"])
+        assert manager.add_version(kind, key, "replacement", current) == 2
+
+    def test_legacy_missing_selection(self, tmp_path):
+        manager = VersionManager(tmp_path)
+        manager.enable_sqlite_history({"characters": {"Hero": {"versions": []}}})
+        assert manager.get_versions("characters", "Hero") == {"versions": [], "current_version": 0}
+
+    def test_append_with_legacy_missing_pointer(self, tmp_path):
+        manager = VersionManager(tmp_path)
+        history = {
+            "characters": {"Hero": {"versions": [{"version": 7, "file": "versions/characters/Hero_v7_old.png"}]}}
+        }
+        manager.enable_sqlite_history(history)
+        current = tmp_path / "current.png"
+        current.write_bytes(b"image")
+        assert manager.add_version("characters", "Hero", "", current) == 8
+        assert manager.get_current_version("characters", "Hero") == 8
+
+    def test_unicode_resource_ids_remain_distinct(self, tmp_path):
+        manager = VersionManager(tmp_path)
+        manager.enable_sqlite_history()
+        current = tmp_path / "current.png"
+        current.write_bytes(b"image")
+        for name in ("Café", "Cafe\u0301"):
+            assert manager.add_version("characters", name, "", current) == 1
+        assert manager.add_version("characters", "Café", "", current) == 2
+        assert manager.get_current_version("characters", "Cafe\u0301") == 1
+        assert not manager.versions_file.exists()
 
 
 @pytest.fixture
@@ -32,7 +75,7 @@ def disable_build_close_checkpoint(monkeypatch):
             db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
         return db
 
-    intercept_sqlite_connect(monkeypatch, open_database)
+    monkeypatch.setattr(sqlite3, "connect", open_database)
 
 
 def test_published_main_file_contains_complete_history(tmp_path, disable_build_close_checkpoint):

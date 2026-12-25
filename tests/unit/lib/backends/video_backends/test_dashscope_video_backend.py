@@ -525,8 +525,6 @@ class TestWan3:
 
 
 class TestGenericEndpointAudio:
-    _MODELS = ("proxy-custom-video", "wan2.7-videoedit", "wan2.6-i2v-flash")
-
     @pytest.mark.parametrize("generate_audio", [True, False])
     def test_metering_counts_audio(self, tmp_path: Path, generate_audio: bool):
         request = VideoGenerationRequest(

@@ -28,7 +28,6 @@ from lib.project.project_manager import ProjectManager
 from lib.project.project_summary import ProjectSummaryService
 from lib.project.resource_paths import resource_relative_path
 from tests.integration.lib.artifacts.test_content_digest_currency import _age
-from tests.integration.lib.content_read_support import observe_builtin_open
 from tests.integration.lib.episode_media_support import complete_episode_media as _complete_episode_media
 from tests.integration.lib.episode_media_support import create_edit_timeline as _create_edit_timeline
 from tests.integration.lib.episode_media_support import make_project as _make_project
@@ -64,17 +63,12 @@ def _episode_with_media(
     pm: ProjectManager,
     project_path: Path,
     source_text: str = "完整原文",
-    *,
-    edit_timeline: bool = True,
-    characters: list[str] | None = None,
 ) -> None:
-    """把项目推到「一集脚本已生成、分镜与视频齐备」的状态；``edit_timeline`` 时再按脚本新建一条剪辑时间线。"""
+    """把项目推到「一集脚本已生成、分镜与视频齐备」的状态，并按脚本新建一条剪辑时间线。"""
 
     _plan_one_episode(pm, project_path, source_text)
     generated_assets = _complete_episode_media(project_path)
     segment = _valid_narration_segment(generated_assets=generated_assets)
-    if characters is not None:
-        segment["characters_in_segment"] = characters
     _write_registered_script(
         project_path,
         {
@@ -85,15 +79,14 @@ def _episode_with_media(
         },
     )
     _register_produced_artifacts(project_path)
-    if edit_timeline:
-        _create_edit_timeline(pm)
+    _create_edit_timeline(pm)
 
 
 def _count_artifact_opens(monkeypatch: pytest.MonkeyPatch, project_path: Path) -> dict[str, int]:
     """在文件系统边界上记录：产物图被按路径打开（哈希）的次数、单个产物描述符上读到的最大字节数、
-    产物清单与版本历史被打开的次数。"""
+    产物清单被打开的次数。"""
 
-    counts = {"artifact_bytes": 0, "artifact_max_read": 0, "manifest_opens": 0, "versions_opens": 0}
+    counts = {"artifact_bytes": 0, "artifact_max_read": 0, "manifest_opens": 0}
     root = project_path.resolve()
     artifact_dirs = {root / "characters", root / "scenes", root / "props", root / "storyboards", root / "videos"}
     artifact_identities = {
@@ -149,16 +142,11 @@ def _count_artifact_opens(monkeypatch: pytest.MonkeyPatch, project_path: Path) -
         artifact_fd_reads.pop(fd, None)
         original_os_close(fd)
 
-    def _counted_builtin_open(file: Any, _stream: IO[Any]) -> None:
-        if isinstance(file, (str, Path)) and Path(file).name == "versions.json":
-            counts["versions_opens"] += 1
-
     monkeypatch.setattr(Path, "open", _counted_path_open)
     monkeypatch.setattr(Path, "read_bytes", _counted_read_bytes)
     monkeypatch.setattr(os, "open", _counted_os_open)
     monkeypatch.setattr(os, "read", _counted_os_read)
     monkeypatch.setattr(os, "close", _counted_os_close)
-    observe_builtin_open(monkeypatch, _counted_builtin_open)
     return counts
 
 

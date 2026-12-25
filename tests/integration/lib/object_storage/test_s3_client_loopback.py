@@ -1,4 +1,3 @@
-import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -132,5 +131,3 @@ async def test_real_loopback_http_roundtrip_including_unauthenticated_presigned_
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
-        with socket.socket() as _unused:
-            pass

@@ -70,22 +70,16 @@ def test_anthropic_models_redirect_scopes_credentials_to_initial_origin(bearer_r
 def _fake_vertex_client_factory(
     monkeypatch: pytest.MonkeyPatch,
     location_handlers: dict[str, list[str] | BaseException | Callable[[], Iterable[SimpleNamespace]]],
-    *,
-    seen_calls: list[tuple[str, float]] | None = None,
-) -> list[str]:
+) -> None:
     """Stub Vertex credential loading and per-location probe client."""
-    loaded_paths: list[str] = []
 
     def fake_load(credentials_path: str | None):
-        loaded_paths.append(credentials_path or "")
         return "demo-project", object()
 
     @contextmanager
     def fake_open(*, project_id=None, credentials=None, location="global", timeout=30.0, **_kwargs):
         assert project_id == "demo-project"
         assert credentials is not None
-        if seen_calls is not None:
-            seen_calls.append((location, timeout))
 
         def _list():
             handler = location_handlers[location]
@@ -99,7 +93,6 @@ def _fake_vertex_client_factory(
 
     monkeypatch.setattr(builtin_discovery, "load_vertex_probe_credentials", fake_load)
     monkeypatch.setattr(builtin_discovery, "open_google_vertex_probe_client", fake_open)
-    return loaded_paths
 
 
 def test_vertex_discovery_enforces_single_total_timeout_and_preserves_fast_region(monkeypatch: pytest.MonkeyPatch):

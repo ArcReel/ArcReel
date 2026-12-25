@@ -18,8 +18,6 @@ import pytest
 from mcp import types
 from sqlalchemy import func, select
 
-from lib.artifacts.artifact_manifest import ArtifactBasis, compose_video_artifact_basis
-from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.backends.providers import CallStatus
 from lib.config.resolver import ConfigResolver
 from lib.db.base import DEFAULT_USER_ID, utc_now
@@ -29,82 +27,15 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_worker import GenerationWorker
 from lib.generation.task_failure import encode_failure
 from lib.project.project_manager import ProjectManager
-from lib.script.reference_video.execution_checkpoint import (
-    StagedProviderMedia,
-    StoryboardSubmissionCheckpoint,
-)
 from server.agent_toolset.declaration import invoke_declaration
 from server.agent_toolset.generation_batches import RETRY_TASK_DOWNLOAD
 from server.agent_toolset.media_generation import GET_ASSET_SHEET_STATUS
 from server.agent_toolset.remote import remote_tool
 from server.services.runtime import CallerContext, ProjectScope, Services
 from tests.integration.server.agent_tool_support import session_mcp_client
+from tests.integration.server.services.tasks.video_recovery_support import storyboard_checkpoint_json
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
-
-def _video_checkpoint_json(task_id: str, *, project_name: str, provider_id: str) -> dict[str, Any]:
-    visual = ArtifactBasis.build(
-        "artifact-visual/video-storyboard",
-        kind_version=1,
-        inputs={
-            "resource_id": "E1S01",
-            "visual_prompt": "Run.",
-            "canvas": {"aspect_ratio": "9:16"},
-            "frames": [{"role": "storyboard", "sha256": "a" * 64}],
-        },
-    )
-    speech = ArtifactBasis.build("artifact-speech/video", kind_version=1, inputs={"mode": "silent"})
-    duration = ArtifactBasis.build(
-        "artifact-speech/video-duration",
-        kind_version=1,
-        inputs={"request_duration_seconds": 8},
-    )
-    return StoryboardSubmissionCheckpoint.create(
-        task_id=task_id,
-        project_name=project_name,
-        script_file="scripts/episode_1.json",
-        unit_id="E1S01",
-        generation_type="i2v",
-        provider_id=provider_id,
-        provider_model_id="kling-v2",
-        backend_model_id="kling-v2",
-        endpoint_guard=None,
-        prompt="frozen",
-        duration_seconds=8,
-        aspect_ratio="9:16",
-        resolution="1080p",
-        generate_audio=True,
-        service_tier="default",
-        seed=None,
-        visual_basis_digest="a" * 64,
-        artifact_currency=VideoArtifactCurrencyFacts(
-            episode=1,
-            request_duration_seconds=8,
-            visual_basis=visual,
-            speech_basis=speech,
-            duration_basis=duration,
-            video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
-            voice_style_speakers=(),
-            duration_tiers=(8,),
-            reference_image_limit=None,
-            parent_version=0,
-        ),
-        media=(
-            StagedProviderMedia(
-                index=0,
-                role="start_image",
-                logical_type="storyboard",
-                logical_name="E1S01",
-                kind="storyboard",
-                source_locator="storyboards/E1S01.png",
-                staged_locator=f".arcreel/tasks/{task_id}/provider_media/000-start_image.png",
-                sha256="b" * 64,
-                size_bytes=5,
-            ),
-        ),
-        reference_audio_targets=None,
-    ).to_dict()
 
 
 async def _seed_task(
@@ -121,7 +52,9 @@ async def _seed_task(
 ) -> None:
     now = utc_now()
     checkpoint_json = (
-        _video_checkpoint_json(task_id, project_name=project_name, provider_id=provider_id)
+        storyboard_checkpoint_json(
+            task_id, project_name=project_name, provider_id=provider_id, endpoint_guard=None, model_id="kling-v2"
+        )
         if with_checkpoint and provider_id
         else None
     )

@@ -1,7 +1,6 @@
 """TTS 骨架跨层集成测试：generate_audio_async + 真实 VersionManager + 用量结算 + 真实队列与 worker audio lane。"""
 
 import asyncio
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -17,7 +16,7 @@ from lib.db.models.api_call import ApiCall
 from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
 from lib.generation.generation_worker import CapacityTable, GenerationWorker
 from lib.generation.media_generator import MediaGenerator
-from tests.fakes import refuse_resume_execution, write_backend_output
+from tests.fakes import FakeLedger, refuse_resume_execution, write_backend_output
 from tests.integration.lib.generation.worker_support import db_queue, seed_running_task, task_status
 
 
@@ -37,43 +36,6 @@ class _FakeAudioBackend:
         )
 
 
-class _FakeLedgerCall:
-    def __init__(self, call_id):
-        self.call_id = call_id
-        self.declared = False
-        self.result = None
-
-    def success(self, result):
-        self.declared = True
-        self.result = result
-
-
-class _FakeLedger:
-    """记账账本假实现：捕获记账括号入参与递交的 backend 结果对象。"""
-
-    def __init__(self):
-        self.started = []
-        self.outcomes = []
-        self._n = 0
-
-    @asynccontextmanager
-    async def record(self, **kwargs):
-        self._n += 1
-        self.started.append(kwargs)
-        call = _FakeLedgerCall(self._n)
-        try:
-            yield call
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            self.outcomes.append({"status": "failed", "error": exc})
-            raise
-        else:
-            if not call.declared:
-                raise RuntimeError("ledger.record exited without success()")
-            self.outcomes.append({"status": "success", "result": call.result})
-
-
 def _build_generator(tmp_path: Path) -> MediaGenerator:
     gen = object.__new__(MediaGenerator)
     gen.project_path = tmp_path / "projects" / "demo"
@@ -87,7 +49,7 @@ def _build_generator(tmp_path: Path) -> MediaGenerator:
     gen._user_id = "default"
     gen._config = None
     gen.versions = VersionManager(gen.project_path)
-    gen.ledger = _FakeLedger()
+    gen.ledger = FakeLedger()
     return gen
 
 

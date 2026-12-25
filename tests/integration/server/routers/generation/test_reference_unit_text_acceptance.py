@@ -1,8 +1,4 @@
-"""参考生视频单元正文的贯穿验收：正文形态 → 两条写路径 → 真实生成请求投影。
-
-覆盖一条完整的缝：磁盘上的规范正文形态下，REST 与 Agent 剧本工具读写的是同一份正文，
-而参考图集合按正文里 ``@[名称]`` 的首次提及顺序在投影时派生——落盘里没有任何一份可以与正文分叉的引用列表。
-"""
+"""参考生视频单元正文的贯穿验收：REST 更新正文后，生成请求按首次提及顺序引用素材。"""
 
 import json
 from pathlib import Path
@@ -16,13 +12,10 @@ from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script.reference_video.script_preview import WARN_UNREGISTERED_MENTION
 from lib.script.script_batch_edit import script_revision
-from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
 from server.http.auth import CurrentUserInfo, get_current_user
-from server.services.episodes.script_editing import ScriptPatchResult
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import activate_project_manifest
 from tests.fakes import fake_reference_request_projector, use_project_manager, use_reference_projection
-from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -48,7 +41,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 class _Acceptance:
-    """一个已迁到 v9 的参考生视频项目，连同它的 REST 客户端与 Agent 工具上下文。"""
+    """一个已迁到 v9 的参考生视频项目，连同它的 REST 客户端。"""
 
     def __init__(
         self,
@@ -56,23 +49,16 @@ class _Acceptance:
         client: TestClient,
         pm: ProjectManager,
         project_dir: Path,
-        tool_ctx: ToolHarness,
     ) -> None:
         self.client = client
         self.pm = pm
         self.project_dir = project_dir
-        self.tool_ctx = tool_ctx
 
     def script_on_disk(self) -> dict[str, Any]:
         return _read_json(self.project_dir / "scripts" / _SCRIPT_FILE)
 
     def unit_on_disk(self, unit_id: str = _UNIT_ID) -> dict[str, Any]:
         return next(u for u in self.script_on_disk()["video_units"] if u["unit_id"] == unit_id)
-
-    def rest_units(self) -> list[dict[str, Any]]:
-        resp = self.client.get("/api/v1/projects/demo/reference-videos/episodes/1/units")
-        assert resp.status_code == 200, resp.text
-        return resp.json()["units"]
 
     def patch_body_over_rest(self, text: str, unit_id: str = _UNIT_ID) -> dict[str, Any]:
         resp = self.client.patch(
@@ -81,21 +67,6 @@ class _Acceptance:
         )
         assert resp.status_code == 200, resp.text
         return resp.json()["unit"]
-
-    async def patch_body_over_agent_tool(self, text: str, unit_id: str = _UNIT_ID) -> ScriptPatchResult:
-        revision = script_revision(self.script_on_disk())
-        outcome = await run_declared_tool(
-            PATCH_EPISODE_SCRIPT,
-            self.tool_ctx,
-            {
-                "script": _SCRIPT_FILE,
-                "base_revision": revision,
-                "operations": [{"op": "update", "id": unit_id, "fields": {"text": text}}],
-            },
-        )
-        assert outcome.value is not None, outcome
-        assert outcome.value.success, outcome.value.problems
-        return outcome.value
 
     async def project_request(self, unit_id: str = _UNIT_ID):
         """按磁盘上的当前正文投影一次真实生成请求（仅替换供应商能力查询）。"""
@@ -197,7 +168,6 @@ def acceptance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Acceptance:
         client=TestClient(app),
         pm=pm,
         project_dir=project_dir,
-        tool_ctx=ToolHarness(project_name="demo", data_root=projects_root, pm=pm),
     )
 
 

@@ -11,15 +11,11 @@ from PIL import Image
 from lib.infra.image_thumbnails import (
     ensure_image_thumbnail,
 )
-from tests.fakes import intercept_file_replace
 
 
-def _write_image(path: Path, size: tuple[int, int], *, fmt: str = "PNG", mode: str = "RGB", exif=None) -> Path:
+def _write_image(path: Path, size: tuple[int, int]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    color = (255, 0, 0, 128) if mode == "RGBA" else (255, 0, 0)
-    image = Image.new(mode, size, color)
-    kwargs = {"exif": exif} if exif is not None else {}
-    image.save(path, format=fmt, **kwargs)
+    Image.new("RGB", size, (255, 0, 0)).save(path, format="PNG")
     return path
 
 
@@ -57,13 +53,13 @@ def test_pruning_keeps_the_version_the_source_currently_has(tmp_path: Path, monk
 
     def _publish_then_source_changes(src, dst) -> None:
         real_replace(src, dst)
-        intercept_file_replace(monkeypatch, real_replace)
+        monkeypatch.setattr(os, "replace", real_replace)
         _replace_source(source, (1200, 600), 1_700_000_100_000_000_000)
         result = _thumb(source, cache_dir, 320)
         assert result is not None
         newer.append(result[0])
 
-    intercept_file_replace(monkeypatch, _publish_then_source_changes)
+    monkeypatch.setattr(os, "replace", _publish_then_source_changes)
 
     ensure_image_thumbnail(source, stale_stat, cache_dir=cache_dir, source_key="storyboards/a.png", width=320)
 

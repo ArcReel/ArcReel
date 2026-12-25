@@ -1,15 +1,16 @@
 """剪辑时间线的 BGM 片段：在真实临时项目上经公开服务命令验证增删改、摆放规则、读取形态与乐观并发。"""
 
+from functools import partial
 from typing import Any
 
 import pytest
 
 from lib.bgm.service import BgmLibraryService
 from lib.edit_timeline import EditTimelineError, EditTimelineService, RevisionAuthor
-from lib.edit_timeline.operations import TimelineOperationAdapter
 from lib.material.materials import find_bgm_material, get_project_material
 from lib.project.project_manager import ProjectManager
 from tests.factories import wav_bytes
+from tests.integration.lib.edit_timeline.edit_support import edit_timeline
 
 AGENT = RevisionAuthor(kind="arcreel_agent")
 
@@ -26,15 +27,7 @@ async def _create(service: EditTimelineService) -> str:
     return created.timeline.id
 
 
-async def _edit(service: EditTimelineService, timeline_id: str, base_revision: int, *operations: dict[str, Any]):
-    return await service.edit(
-        "demo",
-        timeline_id,
-        base_revision=base_revision,
-        summary="调整 BGM",
-        operations=[TimelineOperationAdapter.validate_python(operation) for operation in operations],
-        author=AGENT,
-    )
+_edit = partial(edit_timeline, summary="调整 BGM", author=AGENT)
 
 
 def _rows(bgm: tuple[Any, ...]) -> list[tuple[Any, ...]]:

@@ -11,8 +11,6 @@ import functools
 import importlib
 import itertools
 import json
-import os
-import sqlite3
 import tempfile
 import threading
 from collections.abc import Callable, Generator, Mapping
@@ -33,14 +31,6 @@ if TYPE_CHECKING:
 #: Valid container headers for media download / upload stubs.
 MP4_BYTES = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00mp4-bytes"
 PNG_BYTES = b"\x89PNG\r\n\x1a\npng-bytes"
-
-
-def intercept_sqlite_connect(monkeypatch: pytest.MonkeyPatch, replacement: Callable[..., sqlite3.Connection]) -> None:
-    monkeypatch.setattr(sqlite3, "connect", replacement)
-
-
-def intercept_file_replace(monkeypatch: pytest.MonkeyPatch, replacement: Callable[..., None]) -> None:
-    monkeypatch.setattr(os, "replace", replacement)
 
 
 @contextmanager
@@ -112,31 +102,6 @@ def select_formal_video(
         )
 
     return _commit
-
-
-class FakeTextGenerator:
-    """LLM text-backend transport stub: replays queued responses/exceptions and records requests."""
-
-    planning_output_budget = 64000
-    model = "fake-text"
-
-    def __init__(self, *responses: str | BaseException):
-        self._responses = list(responses)
-        self.requests: list[Any] = []
-        self.require_complete: list[bool] = []
-
-    async def create(self, _task_type: object, _project_name: str | None = None, **_kwargs: Any) -> FakeTextGenerator:
-        return self
-
-    async def generate(self, request: Any, project_name: str | None = None, *, require_complete: bool = False) -> Any:
-        from lib.backends.text_backends.base import TextGenerationResult
-
-        self.requests.append(request)
-        self.require_complete.append(require_complete)
-        response = self._responses.pop(0)
-        if isinstance(response, BaseException):
-            raise response
-        return TextGenerationResult(text=response, provider="fake", model="fake-text")
 
 
 def fake_reference_request_facts(
@@ -216,6 +181,54 @@ def fake_reference_request_projector(
         )
 
     return _project
+
+
+class _FakeLedgerCall:
+    def __init__(self, call_id: int):
+        self.call_id = call_id
+        self.declared = False
+        self.result = None
+        self.usage = None
+
+    def success(self, result, *, usage=None):
+        self.declared = True
+        self.result = result
+        self.usage = usage
+
+
+class FakeLedger:
+    """记账账本假实现：捕获记账括号入参（started）与终态结果（outcomes）。
+
+    括号语义与真 Ledger 一致：CancelledError 穿透、Exception 记 failed 后重抛、
+    正常退出未声明成功抛 RuntimeError。usage 字段的提取归属真 Ledger 的 union 分发，
+    此处只捕获调用点递交的 backend 结果对象。
+    """
+
+    def __init__(self):
+        self.started = []
+        self.outcomes = []
+        self.provider_responses = []
+        self._n = 0
+
+    async def record_provider_response(self, *, call_id, body):
+        self.provider_responses.append((call_id, body))
+
+    @asynccontextmanager
+    async def record(self, **kwargs):
+        self._n += 1
+        self.started.append(kwargs)
+        call = _FakeLedgerCall(self._n)
+        try:
+            yield call
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.outcomes.append({"status": "failed", "error": exc})
+            raise
+        else:
+            if not call.declared:
+                raise RuntimeError("ledger.record exited without success()")
+            self.outcomes.append({"status": "success", "result": call.result})
 
 
 class FakeConfigResolver:
@@ -334,6 +347,17 @@ class FakeConfigResolver:
         return DEFAULT_REFERENCE_TOTAL_MAX_BYTES, DEFAULT_REFERENCE_SINGLE_MAX_BYTES
 
 
+class ManualClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    async def sleep(self, delay: float) -> None:
+        self.now += delay
+
+
 class _SteppingClock:
     def __init__(self, step: float) -> None:
         self._ticks = itertools.count(0.0, step)
@@ -406,27 +430,6 @@ def captured_grok_clients(module: str, client: Any = None) -> Generator[list[dic
 
     with patch(f"{module}.create_grok_client", _create):
         yield created
-
-
-@contextmanager
-def captured_openai_clients(client: Any = None) -> Generator[list[dict[str, Any]]]:
-    created: list[dict[str, Any]] = []
-    instance = AsyncMock() if client is None else client
-
-    def _create(**kwargs: Any) -> Any:
-        created.append(kwargs)
-        return instance
-
-    with patch("lib.backends.openai_shared.AsyncOpenAI", _create):
-        yield created
-
-
-@contextmanager
-def patched_genai_client(client: Any = None, *, error: Exception | None = None) -> Generator[Any]:
-    with patch("google.genai.Client", side_effect=error) as factory:
-        if client is not None:
-            factory.return_value = client
-        yield factory
 
 
 class _BlockingFileReadGate:
@@ -668,10 +671,6 @@ def s3_client_error(status: int, code: str, message: str = "failed", operation: 
     )
 
 
-def use_artifact_registration(monkeypatch, register: Callable[..., Any]) -> None:
-    monkeypatch.setattr("lib.artifacts.artifact_activation.register_current_artifact_if_provable", register)
-
-
 def use_upload_claim_registration(monkeypatch, register: Callable[..., Any]) -> None:
     monkeypatch.setattr("server.services.currency.upload_finalize.register_current_resource_artifact", register)
 
@@ -774,10 +773,6 @@ def use_audio_read_identity(monkeypatch, handler: Callable[..., Any]) -> None:
     from lib.video_runtime.audio import AudioRuntime
 
     monkeypatch.setattr(AudioRuntime, "read_identity", handler)
-
-
-def use_image_assembler(monkeypatch, assemble: Callable[..., Any]) -> None:
-    monkeypatch.setattr("server.services.tasks.generation_context.assemble_image", assemble)
 
 
 async def stage_and_commit(commit_formal_output, staged: Path, current: Path, content: bytes, metadata: dict) -> int:

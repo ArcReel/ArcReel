@@ -1,6 +1,7 @@
 """剪辑时间线服务命令的批量编辑：在真实临时项目目录上经公开命令验证操作、逐条报错与乐观并发。"""
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from lib.edit_timeline import EditTimelineError, EditTimelineService, RevisionAuthor
 from lib.edit_timeline.operations import TimelineOperationAdapter
 from lib.project.project_manager import ProjectManager
+from tests.integration.lib.edit_timeline.edit_support import edit_timeline
 
 type InstallMedia = Callable[[str, float], None]
 
@@ -52,15 +54,7 @@ async def test_batch_applies_as_one_revision_and_reports_only_affected_clips(ser
     assert (summary.update_summary, summary.updated_by) == ("压低开场原声并把无人声镜头提前", AGENT)
 
 
-async def _edit(service: EditTimelineService, timeline_id: str, base_revision: int, *operations: dict[str, Any]):
-    return await service.edit(
-        "demo",
-        timeline_id,
-        base_revision=base_revision,
-        summary="调整",
-        operations=_ops(*operations),
-        author=AGENT,
-    )
+_edit = partial(edit_timeline, summary="调整", author=AGENT)
 
 
 @pytest.mark.usefixtures("three_clips")

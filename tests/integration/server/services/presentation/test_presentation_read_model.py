@@ -589,11 +589,11 @@ def _mark_e1s01_manual_upload(project_path: Path) -> None:
     )
 
 
-def _add_planned_episode_without_script(project_path: Path, *, first: bool) -> None:
+def _add_planned_episode_without_script(project_path: Path) -> None:
     project_file = project_path / "project.json"
     project = json.loads(project_file.read_text(encoding="utf-8"))
     planned = {"episode": 2, "script_file": "scripts/episode_2.json"}
-    project["episodes"] = [planned, *project["episodes"]] if first else [*project["episodes"], planned]
+    project["episodes"].append(planned)
     _write_json(project_file, project)
     assert not (project_path / "scripts" / "episode_2.json").exists()
 
@@ -617,7 +617,7 @@ async def test_uploaded_video_with_conflicting_record_digest_is_rejected(tmp_pat
 async def test_duplicate_uploaded_unit_is_rejected_for_single_and_episode_requests(tmp_path: Path) -> None:
     pm, project_path, _ = _setup_narrator_project(tmp_path)
     _mark_e1s01_manual_upload(project_path)
-    _add_planned_episode_without_script(project_path, first=False)
+    _add_planned_episode_without_script(project_path)
     script = pm.load_script("demo", "episode_1.json")
     _write_json(project_path / "scripts" / "episode_2.json", dict(script, episode=2))
     reader = PresentationReadModelService(pm)

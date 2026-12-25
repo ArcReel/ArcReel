@@ -43,7 +43,6 @@ def test_absolute_arcreel_data_dir(
 
 
 def test_relative_arcreel_data_dir_resolved_against_project_root(
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
     from lib.infra.env_init import PROJECT_ROOT

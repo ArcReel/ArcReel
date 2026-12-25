@@ -15,8 +15,6 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 
-Registered = tuple[Path, ArtifactKey, str]
-
 
 def _register_video(project: Path, key: ArtifactKey, artifact_path: str, content: bytes) -> None:
     artifact = project / artifact_path

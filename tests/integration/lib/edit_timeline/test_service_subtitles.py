@@ -1,29 +1,22 @@
 """字幕逐条改字：按「片段 + 镜头内第几句」存为剪法覆盖，预览与静图预演按修订读取，台词与配音不动。"""
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from lib.edit_timeline import EditTimelineError, EditTimelineService, RevisionAuthor
-from lib.edit_timeline.operations import TimelineOperationAdapter
 from lib.infra.json_io import load_json
 from lib.project.project_manager import ProjectManager
 from server.services.presentation.timeline_preview import TimelinePreviewService
+from tests.integration.lib.edit_timeline.edit_support import edit_timeline
 
 AUTHOR = RevisionAuthor(kind="creator", user_id="u1")
 
 
-async def _edit(service: EditTimelineService, timeline_id: str, base: int, *operations: dict[str, Any]):
-    return await service.edit(
-        "demo",
-        timeline_id,
-        base_revision=base,
-        summary="改字幕",
-        operations=[TimelineOperationAdapter.validate_python(operation) for operation in operations],
-        author=AUTHOR,
-    )
+_edit = partial(edit_timeline, summary="改字幕", author=AUTHOR)
 
 
 def _subtitle(clip: str, source: str, text: str | None, index: int | None = None) -> dict[str, Any]:

@@ -14,7 +14,6 @@ import shutil
 import threading
 from collections.abc import Generator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -22,7 +21,6 @@ from urllib.parse import quote
 
 import httpx2
 import pytest
-from botocore.exceptions import EndpointConnectionError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -67,13 +65,13 @@ from tests.fakes import (
     bind_session_factory,
     s3_client_error,
     use_object_storage_sdk,
-    use_project_manager,
     use_upload_claim_registration,
 )
 from tests.integration.server.derivative_sheet_support import (
     solid_png_bytes,
 )
 from tests.integration.server.routers.projects_router_support import build_projects_client
+from tests.integration.server.routers.storage_support import storage_projects
 
 TOS_SK = "TEST-S3-SECRET-0066"
 BUCKET = "formal-bucket"
@@ -140,15 +138,7 @@ def sessions(db_engine: AsyncEngine, monkeypatch) -> async_sessionmaker[AsyncSes
     return factory
 
 
-@pytest.fixture
-def project(tmp_path: Path, monkeypatch) -> ProjectManager:
-    pm = ProjectManager(tmp_path / "projects")
-    for name in ("demo", "other"):
-        pm.create_project(name)
-        pm.create_project_metadata(name, name, "Anime", "narration")
-        pm.add_character(name, "Alice", "银发少女")
-    use_project_manager(monkeypatch, pm)
-    return pm
+project = pytest.fixture(storage_projects)
 
 
 @pytest.fixture
@@ -809,26 +799,6 @@ async def test_disposal_does_not_reinterpret_legacy_locations_against_the_curren
         assert list((await session.execute(select(RelayObject))).scalars()) == []
 
 
-UNREACHABLE_ENDPOINT = "https://tos-s3-cn-beijing.test-unreachable.invalid"
-
-
-@pytest.fixture
-def unreachable_endpoint(monkeypatch, bucket: MemoryBucket) -> MemoryBucket:
-    """写错的 Endpoint 解析不到主机：发往它的每个请求都在客户端失败；其他 Endpoint 落到内存桶。"""
-
-    class _Unreachable:
-        def __getattr__(self, _name: str):
-            def _fail(**_kwargs):
-                raise EndpointConnectionError(endpoint_url=UNREACHABLE_ENDPOINT)
-
-            return _fail
-
-    use_object_storage_sdk(
-        monkeypatch, lambda config: _Unreachable() if config.endpoint == UNREACHABLE_ENDPOINT else bucket
-    )
-    return bucket
-
-
 @pytest.mark.parametrize("held_by", ["uploading", "referenced_orphan"])
 async def test_objects_that_may_still_be_read_keep_blocking_connection_changes(api, sessions, project, bucket, held_by):
     """进行中的提交（上传未确认）与仍有引用的待删除对象可能被读取，照旧挡住更换 Endpoint 与删除连接。"""
@@ -1302,14 +1272,6 @@ async def test_video_reference_staging_freezes_evicted_remote_sheet_without_fetc
     assert hashlib.sha256(materialized.read_bytes()).hexdigest() == record["content_digest"]
 
     await cleanup_staged_provider_media_async(project_dir, "task-1")
-
-
-@dataclass(frozen=True)
-class _ManualUpload:
-    url: str
-    resource_type: str
-    resource_id: str
-    artifact_path: str
 
 
 async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, sessions, bucket):

@@ -34,11 +34,6 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 _SHEET_PATH = derivative_sheet_relative_path("阿岚", "战斗装")
 
 
-def _wire(monkeypatch, pm, generator) -> None:
-    """把任务的项目管理器与生成上下文接到本用例自己的真实项目/生成器上。"""
-    wire_derivative_generation(monkeypatch, pm, generator)
-
-
 def _backend() -> DashScopeImageBackend:
     return DashScopeImageBackend(api_key="sk", model="qwen-image-2.0")
 
@@ -62,7 +57,7 @@ class TestDerivativeSheetGeneration:
     async def test_outbound_request_edits_the_ontology_sheet(self, tmp_path, monkeypatch):
         pm, project_path = seed_derivative_project(tmp_path)
         generator = build_generator(project_path, _backend())
-        _wire(monkeypatch, pm, generator)
+        wire_derivative_generation(monkeypatch, pm, generator)
 
         with capture_http() as router:
             submit = _routes(router, result_bytes=solid_png_bytes(RESULT_IMAGE_RGB))
@@ -84,7 +79,7 @@ class TestDerivativeSheetGeneration:
         """执行入口解析出的 i2i 供应商与认领槽不一致：不发请求，交给 worker 改记录并回队。"""
         pm, project_path = seed_derivative_project(tmp_path)
         generator = build_generator(project_path, _backend())
-        _wire(monkeypatch, pm, generator)
+        wire_derivative_generation(monkeypatch, pm, generator)
 
         with capture_http() as router:
             submit = _routes(router, result_bytes=solid_png_bytes(RESULT_IMAGE_RGB))
@@ -103,7 +98,7 @@ class TestDerivativeImageEdit:
     async def test_edit_consumes_the_derivative_current_image_and_bumps_its_version(self, tmp_path, monkeypatch):
         pm, project_path = seed_derivative_project(tmp_path)
         generator = build_generator(project_path, _backend())
-        _wire(monkeypatch, pm, generator)
+        wire_derivative_generation(monkeypatch, pm, generator)
         use_project_manager(monkeypatch, pm)
 
         generated = solid_png_bytes(RESULT_IMAGE_RGB)

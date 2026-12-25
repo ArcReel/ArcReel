@@ -39,7 +39,7 @@ class _Spawner:
         return self._proc
 
 
-async def test_returns_exit_code_and_stdout_when_process_finishes(tmp_path: Path):
+async def test_returns_exit_code_and_stdout_when_process_finishes():
     proc = _ExitingProcess(0, b"42\n")
     spawn = _Spawner(proc)
 
@@ -104,7 +104,7 @@ async def test_cancellation_during_wait_reaps_process_and_removes_outputs(tmp_pa
     assert not partial.exists()
 
 
-async def test_cancellation_during_communicate_reaps_process(tmp_path: Path):
+async def test_cancellation_during_communicate_reaps_process():
     proc = HangingProcess(honors_terminate=True)
 
     task = asyncio.create_task(

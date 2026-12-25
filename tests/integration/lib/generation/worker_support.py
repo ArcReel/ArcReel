@@ -1,6 +1,5 @@
 """生成 worker 及其重启自愈、续跑协作者的集成测试共用的替身与种数据工具。"""
 
-import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -8,6 +7,7 @@ from typing import Any
 from lib.artifacts.artifact_manifest import ArtifactBasis, compose_video_artifact_basis
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.generation.generation_worker import CapacityTable
+from tests.integration.server.services.tasks.video_recovery_support import storyboard_checkpoint_json
 
 
 class _ExecutorStubs:
@@ -124,75 +124,6 @@ def reference_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> dict
     ).to_dict()
 
 
-def _storyboard_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> dict[str, Any]:
-    from lib.script.reference_video.execution_checkpoint import (
-        StagedProviderMedia,
-        StoryboardSubmissionCheckpoint,
-    )
-
-    visual = ArtifactBasis.build(
-        "artifact-visual/video-storyboard",
-        kind_version=1,
-        inputs={
-            "resource_id": "E1S01",
-            "visual_prompt": "Run.",
-            "canvas": {"aspect_ratio": "9:16"},
-            "frames": [{"role": "storyboard", "sha256": "a" * 64}],
-        },
-    )
-    speech = ArtifactBasis.build("artifact-speech/video", kind_version=1, inputs={"mode": "silent"})
-    duration = ArtifactBasis.build(
-        "artifact-speech/video-duration",
-        kind_version=1,
-        inputs={"request_duration_seconds": 8},
-    )
-    return StoryboardSubmissionCheckpoint.create(
-        task_id=task_id,
-        project_name="demo",
-        script_file="scripts/episode_1.json",
-        unit_id="E1S01",
-        generation_type="i2v",
-        provider_id=provider_id,
-        provider_model_id="model-v1",
-        backend_model_id="model-v1",
-        endpoint_guard=None,
-        prompt="frozen",
-        duration_seconds=8,
-        aspect_ratio="9:16",
-        resolution="1080p",
-        generate_audio=True,
-        service_tier="default",
-        seed=None,
-        visual_basis_digest="a" * 64,
-        artifact_currency=VideoArtifactCurrencyFacts(
-            episode=1,
-            request_duration_seconds=8,
-            visual_basis=visual,
-            speech_basis=speech,
-            duration_basis=duration,
-            video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
-            voice_style_speakers=(),
-            duration_tiers=(8,),
-            reference_image_limit=None,
-            parent_version=0,
-        ),
-        media=(
-            StagedProviderMedia(
-                index=0,
-                role="start_image",
-                logical_type="storyboard",
-                logical_name="E1S01",
-                kind="storyboard",
-                source_locator="storyboards/E1S01.png",
-                staged_locator=f".arcreel/tasks/{task_id}/provider_media/000-start_image.png",
-                sha256="b" * 64,
-                size_bytes=5,
-            ),
-        ),
-        reference_audio_targets=None,
-    ).to_dict()
-
-
 def storyboard_resume_task(task_id: str, *, provider_id: str = "ark", job_id: str = "job-1") -> dict[str, Any]:
     return {
         "task_id": task_id,
@@ -200,7 +131,9 @@ def storyboard_resume_task(task_id: str, *, provider_id: str = "ark", job_id: st
         "media_type": "video",
         "provider_id": provider_id,
         "provider_job_id": job_id,
-        "execution_checkpoint_json": _storyboard_checkpoint_json(task_id, provider_id=provider_id),
+        "execution_checkpoint_json": storyboard_checkpoint_json(
+            task_id, provider_id=provider_id, endpoint_guard=None, model_id="model-v1"
+        ),
         "payload": {},
         "project_name": "demo",
         "resource_id": "E1S01",
@@ -214,7 +147,6 @@ class FakeWorkerQueue:
         self.succeeded = []
         self.failed = []
         self.interrupted: list[str] = []
-        self.claim_after_interruption = asyncio.Event()
         self._lease_calls = 0
         self._failed_rows = failed_rows
         self._orphans: list[dict] = []
@@ -253,8 +185,6 @@ class FakeWorkerQueue:
         pass
 
     async def claim_next_task(self, media_type, **_kwargs) -> dict[str, Any] | None:
-        if self.interrupted:
-            self.claim_after_interruption.set()
         return None
 
     async def mark_task_succeeded(self, task_id, result, *, expected_project_name=None):
@@ -304,11 +234,3 @@ def db_queue(factory):
     from lib.generation.generation_queue import GenerationQueue
 
     return GenerationQueue(session_factory=factory)
-
-
-def stage_task_dir(project_path: Path, task_id: str) -> Path:
-    """建出一个任务的 provider media staging 目录，返回该任务的 staging 根。"""
-    staged = project_path / ".arcreel" / "tasks" / task_id / "provider_media"
-    staged.mkdir(parents=True)
-    (staged / "000-start_image.png").write_bytes(b"x")
-    return staged.parent

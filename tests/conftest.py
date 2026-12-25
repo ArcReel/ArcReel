@@ -5,16 +5,13 @@
 
 DB fixture 一律派生自唯一的 engine 构造点 `make_test_engine`：
 
-- `session_factory` / `async_session` 方言感知，`DATABASE_URL` 指向 PostgreSQL 时走真实 PostgreSQL；
+- `session_factory` 方言感知，`DATABASE_URL` 指向 PostgreSQL 时走真实 PostgreSQL；
   `concurrent_session_factory` 同样方言感知，并为 SQLite 提供允许独立连接的 WAL 文件库；
   `file_session_factory` 恒为文件 SQLite，消费方是标了 `sqlite_only` 的边界用例。
-  四者由 `pytest_collection_modifyitems` 注入 `uses_db`，构成需要数据库的选择集；
+  三者由 `pytest_collection_modifyitems` 注入 `uses_db`，构成需要数据库的选择集；
   PostgreSQL 兼容 job 取其中 `uses_db and not sqlite_only` 的部分。
 - `db_engine` / `db_session` / `db_factory`（内存）与 `file_db_factory`（文件）固定走 SQLite、
   不带 `uses_db`，供不进该选择集的 models 与 repositories 单测使用。
-- 唯一的例外是 `async_session` 的 PostgreSQL 分支：它绑定 CI job 已 `alembic upgrade head` 建好的
-  public schema，隔离原语是外层事务 + SAVEPOINT，与 `make_test_engine` 的 per-test schema +
-  `create_all` 不同，故自建 engine。
 """
 
 import asyncio
@@ -482,24 +479,6 @@ def profile_env(tmp_path_factory):
         os.environ["ARCREEL_PROFILE_DIR"] = previous
 
 
-@pytest.fixture
-def fd_count():
-    """Return a callable that reports the current process file-descriptor count.
-
-    Returns -1 on platforms where /dev/fd and /proc/self/fd are unavailable.
-    """
-
-    def _count() -> int:
-        for fd_dir in ("/dev/fd", "/proc/self/fd"):
-            try:
-                return len(os.listdir(fd_dir))
-            except OSError:
-                continue
-        return -1
-
-    return _count
-
-
 def _pg_url_from_env() -> str | None:
     """Return DATABASE_URL iff it's a PostgreSQL+asyncpg URL, else None."""
     url = os.environ.get("DATABASE_URL")
@@ -573,10 +552,7 @@ def _worker_sqlite_template() -> Path:
 
 @asynccontextmanager
 async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None = None) -> AsyncGenerator[AsyncEngine]:
-    """DB fixture 的 engine 构造点，唯一例外是 `async_session` 的 PostgreSQL 分支。
-
-    那条分支绑定 CI job 已 `alembic upgrade head` 建好的 public schema，隔离原语是外层
-    事务 + SAVEPOINT，与这里的 per-test schema + `create_all` 不同，故自建 engine。
+    """DB fixture 的 engine 构造点。
 
     ``dialect_aware`` 且 ``DATABASE_URL`` 指向 PG 时先完成方言分流：建 per-test schema
     并按 search_path 建表、播种 FK 依赖的 user 行，退出时 ``DROP SCHEMA CASCADE``——
@@ -837,7 +813,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     """按目录注入分类 marker，再按 fixture 来源注入 `uses_db`，最后跑收集期校验。
 
     分类 marker 由用例所在的 `tests/unit|integration|e2e/` 段决定，不手写。
-    `uses_db` 只在用例消费本 conftest 的方言敏感 fixture（`async_session` /
+    `uses_db` 只在用例消费本 conftest 的方言敏感 fixture（
     `session_factory` / `concurrent_session_factory` / `file_session_factory`）时注入；用例在本地覆写同名 fixture
     为硬编码 SQLite engine 时不注入，使 postgres-compat job 只运行真正走方言敏感连接的用例。
     """
@@ -846,7 +822,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         if tier is not None:
             item.add_marker(getattr(pytest.mark, tier))
 
-    target_fixtures = {"async_session", "session_factory", "concurrent_session_factory", "file_session_factory"}
+    target_fixtures = {"session_factory", "concurrent_session_factory", "file_session_factory"}
     canonical_modules = {"tests.conftest"}
     uses_db = pytest.mark.uses_db
     for item in items:
@@ -929,51 +905,6 @@ def _enforce_classification_markers(items: list[pytest.Item]) -> None:
         )
     if problems:
         raise pytest.UsageError("\n".join(problems))
-
-
-@pytest.fixture
-async def async_session():
-    """Generic AsyncSession for repository tests.
-
-    PG (DATABASE_URL=postgresql+...): trusts that ``alembic upgrade head`` has
-    already created the schema (CI job does this before pytest). Each test
-    opens a fresh NullPool engine, an outer transaction, and uses SAVEPOINT
-    semantics so any `session.commit()` is contained — teardown ROLLBACKs the
-    outer transaction, so data writes never persist.
-
-    SQLite (default): each test gets a fresh in-memory engine + ORM
-    ``create_all`` — engine is throwaway, no isolation primitive needed.
-    """
-    url = os.environ.get("DATABASE_URL", "")
-    if url.startswith("postgresql"):
-        # 唯一不走 `make_test_engine` 的分支：它绑定 CI job 已 alembic 建好的 public schema，
-        # 而 `make_test_engine` 建 per-test schema 并 create_all，两者的隔离原语不同。
-        # Per-test engine with NullPool: avoids cross-event-loop reuse of
-        # asyncpg connections (each pytest-asyncio test runs on a fresh loop).
-        from sqlalchemy.pool import NullPool
-
-        engine = create_async_engine(url, poolclass=NullPool)
-        try:
-            async with engine.connect() as conn:
-                outer = await conn.begin()
-                try:
-                    factory = async_sessionmaker(
-                        bind=conn,
-                        expire_on_commit=False,
-                        join_transaction_mode="create_savepoint",
-                    )
-                    async with factory() as session:
-                        yield session
-                finally:
-                    await outer.rollback()
-        finally:
-            await engine.dispose()
-        return
-
-    async with make_test_engine(dialect_aware=False) as engine:
-        factory = async_sessionmaker(engine, expire_on_commit=False)
-        async with factory() as session:
-            yield session
 
 
 @pytest.fixture

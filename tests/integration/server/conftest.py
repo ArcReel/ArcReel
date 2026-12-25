@@ -4,7 +4,6 @@ import json
 import os
 import re
 import tempfile
-import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,7 +13,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_change_hints import register_project_change_batch_listener
 from lib.project.project_manager import ProjectManager
@@ -31,7 +29,6 @@ from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.assets import assets
 from server.routers.system import usage
-from server.services.tasks.generation_context import bind_backend_cache
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory
 from tests.integration.server.agent_tool_support import CLAIMED_BASIS_DIGEST, ToolHarness, fake_caps_resolver
@@ -50,36 +47,6 @@ def retire_project_on_trash_change(request):
         return retired
 
     return register
-
-
-@pytest.fixture
-def configure_storyboard_image_model(monkeypatch):
-    async def configure(sessions: async_sessionmaker[AsyncSession], limit: int) -> tuple[str, str]:
-        bind_session_factory(monkeypatch, sessions)
-        model_id = f"storyboard-limit-{limit}"
-        async with sessions() as session:
-            provider = CustomProvider(
-                display_name="Storyboard test provider",
-                discovery_format="openai",
-                base_url="https://storyboard.test/v1",
-                api_key="test-key",
-            )
-            session.add(provider)
-            await session.flush()
-            session.add(
-                CustomProviderModel(
-                    provider_id=provider.id,
-                    model_id=model_id,
-                    display_name=model_id,
-                    endpoint="openai-images",
-                    capability_overrides={"max_reference_images": limit},
-                )
-            )
-            await session.commit()
-        return f"{provider.provider_id}/{model_id}", model_id
-
-    with bind_backend_cache():
-        yield configure
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -117,7 +84,6 @@ class FakePM:
             "style": "anime",
             "style_description": "soft pastel",
         }
-        self.project_load_threads: list[int] = []
         self.script_payload: dict[str, Any] = {
             "content_mode": "narration",
             "episode": 1,
@@ -241,7 +207,6 @@ class FakePM:
             )
 
     def load_project(self, _name: str) -> dict[str, Any]:
-        self.project_load_threads.append(threading.get_ident())
         return self.project_payload
 
     def load_script(self, _name: str, filename: str) -> dict[str, Any]:

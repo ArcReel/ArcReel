@@ -18,7 +18,7 @@ from lib.project.asset_derivatives import derivative_sheet_relative_path
 from lib.project.asset_types import DERIVATIVES_FIELD
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
-from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME, ProjectArchiveService
+from server.services.project.project_archive import ProjectArchiveService
 from tests.factories import read_version_history
 from tests.integration.server.asset_library_support import (
     LIBRARY_SHEETS_ALL_CURRENT,
@@ -26,6 +26,7 @@ from tests.integration.server.asset_library_support import (
     store_character_with_derivatives,
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
+from tests.integration.server.services.project.archive_support import rewrite_archive_manifest
 
 _ALL_CURRENT = LIBRARY_SHEETS_ALL_CURRENT
 
@@ -80,17 +81,6 @@ def test_backfill_claims_applied_sheets_by_the_image(library_client, owner_descr
     assert _statuses(pm) == _ALL_CURRENT
 
 
-def _strip_manifest_envelope(archive_path: Path, target_path: Path) -> None:
-    with zipfile.ZipFile(archive_path) as source, zipfile.ZipFile(target_path, "w") as target:
-        for member in source.infolist():
-            content = source.read(member)
-            if member.filename == f"demo/{ARCHIVE_MANIFEST_NAME}":
-                envelope = json.loads(content)
-                envelope.pop("artifact_manifest")
-                content = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
-            target.writestr(member, content)
-
-
 @pytest.mark.parametrize(
     ("scope", "envelope"),
     [("full", True), ("current", True), ("full", False), ("current", False)],
@@ -103,7 +93,7 @@ def test_archive_import_reaches_the_source_conclusion(library_client, tmp_path, 
     archive_path, _ = service.export_project("demo", scope=scope)
     if not envelope:
         stripped = tmp_path / "stripped.zip"
-        _strip_manifest_envelope(archive_path, stripped)
+        rewrite_archive_manifest(archive_path, stripped, lambda envelope: envelope.pop("artifact_manifest"))
         archive_path = stripped
     shutil.rmtree(project_dir)
 

@@ -1,14 +1,14 @@
 """剪辑时间线的旁白落点与旁白检查：在真实临时项目目录上经公开服务命令验证。"""
 
 from collections.abc import Callable
-from typing import Any
+from functools import partial
 
 import pytest
 
 from lib.edit_timeline import EditTimelineError, EditTimelineService, RevisionAuthor
-from lib.edit_timeline.operations import TimelineOperationAdapter
 from lib.edit_timeline.readout import TimelineIssue
 from lib.project.project_manager import ProjectManager
+from tests.integration.lib.edit_timeline.edit_support import edit_timeline
 
 type InstallMedia = Callable[[str, float], None]
 
@@ -40,15 +40,7 @@ async def _create(service: EditTimelineService) -> str:
     return created.timeline.id
 
 
-async def _edit(service: EditTimelineService, timeline_id: str, base_revision: int, *operations: dict[str, Any]):
-    return await service.edit(
-        "demo",
-        timeline_id,
-        base_revision=base_revision,
-        summary="调整旁白",
-        operations=[TimelineOperationAdapter.validate_python(operation) for operation in operations],
-        author=AGENT,
-    )
+_edit = partial(edit_timeline, summary="调整旁白", author=AGENT)
 
 
 def _narration_issues(issues: tuple[TimelineIssue, ...]) -> list[tuple[str, str, str, tuple[str, ...], dict]]:

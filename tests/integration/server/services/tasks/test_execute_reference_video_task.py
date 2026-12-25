@@ -129,8 +129,6 @@ def _wire_context(
     resolution: str | None = None,
     max_refs: int | None = None,
     supported_durations: tuple[int, ...] = (3,),
-    allowed_durations: tuple[int, ...] | None = None,
-    duration_endpoint_fixed: bool = False,
     voice_consistency: str = "soft",
     max_reference_audio_count: int = 0,
     reference_audio_per_image: bool = False,
@@ -140,7 +138,6 @@ def _wire_context(
     has_audio_track: bool = True,
     audio_switch_controllable: bool = True,
     request_facts_failure: VideoRequestFactsFailure | None = None,
-    seen_lane_requests: list[dict[str, Any]] | None = None,
     stub_committer: bool = True,
 ) -> None:
     if stub_committer:
@@ -171,8 +168,7 @@ def _wire_context(
             model_id=backend_model,
             resolution=resolution,
             supported_durations=supported_durations,
-            allowed_durations=supported_durations if allowed_durations is None else allowed_durations,
-            duration_endpoint_fixed=duration_endpoint_fixed,
+            allowed_durations=supported_durations,
             max_reference_images=max_refs,
             voice_consistency=voice_consistency,
             max_reference_audio_count=max_reference_audio_count,
@@ -192,15 +188,6 @@ def _wire_context(
         )
 
     async def _fake_resolve(*args, **kwargs):
-        if seen_lane_requests is not None:
-            seen_lane_requests.append(
-                {
-                    "payload": args[1] if len(args) > 1 else None,
-                    "image": kwargs.get("image"),
-                    "video": kwargs.get("video"),
-                    "audio": kwargs.get("audio"),
-                }
-            )
         return GenerationContext(generator=generator, video_lane=_lane(kwargs["video"]))
 
     use_generation_context(monkeypatch, _fake_resolve)

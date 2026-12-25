@@ -188,6 +188,23 @@ class TestFromProject:
         assert r.json()["asset"]["audio_path"] is None
 
 
+def _inject_conflict(monkeypatch, pm, collection: str, description: str, *, once: bool = False) -> None:
+    original_transaction = pm.update_project_with_file_copies
+    injected = False
+
+    def racing_transaction(project_name, mutate, copies, *, on_commit=None):
+        nonlocal injected
+        if not once or not injected:
+            injected = True
+            pm.update_project(
+                project_name,
+                lambda project: project[collection].update({"Shared": {"description": description}}),
+            )
+        return original_transaction(project_name, mutate, copies, on_commit=on_commit)
+
+    monkeypatch.setattr(pm, "update_project_with_file_copies", racing_transaction)
+
+
 class TestApplyToProject:
     def test_overwrite_policy_keeps_the_target_character_derivatives(self, assets_env):
         """库里那条角色没有衍生时，覆盖导入不得抹掉目标项目里已登记的衍生。"""
@@ -283,21 +300,7 @@ class TestApplyToProject:
         pm.create_project("target")
         pm.create_project_metadata("target", "Target")
         created = client.post("/api/v1/assets", data={"type": "scene", "name": "Shared"})
-        original_update = pm.update_project
-        original_transaction = pm.update_project_with_file_copies
-        injected = False
-
-        def racing_transaction(project_name, mutate, copies, *, on_commit=None):
-            nonlocal injected
-            if not injected:
-                injected = True
-                original_update(
-                    project_name,
-                    lambda project: project["characters"].update({"Shared": {"description": "character"}}),
-                )
-            return original_transaction(project_name, mutate, copies, on_commit=on_commit)
-
-        monkeypatch.setattr(pm, "update_project_with_file_copies", racing_transaction)
+        _inject_conflict(monkeypatch, pm, "characters", "character", once=True)
 
         response = client.post(
             "/api/v1/assets/apply-to-project",
@@ -320,17 +323,7 @@ class TestApplyToProject:
         pm.create_project("target")
         pm.create_project_metadata("target", "Target")
         created = client.post("/api/v1/assets", data={"type": "scene", "name": "Shared", "description": "library"})
-        original_update = pm.update_project
-        original_transaction = pm.update_project_with_file_copies
-
-        def racing_transaction(project_name, mutate, copies, *, on_commit=None):
-            original_update(
-                project_name,
-                lambda project: project["scenes"].update({"Shared": {"description": "concurrent"}}),
-            )
-            return original_transaction(project_name, mutate, copies, on_commit=on_commit)
-
-        monkeypatch.setattr(pm, "update_project_with_file_copies", racing_transaction)
+        _inject_conflict(monkeypatch, pm, "scenes", "concurrent")
 
         response = client.post(
             "/api/v1/assets/apply-to-project",
@@ -356,17 +349,7 @@ class TestApplyToProject:
             data={"type": "scene", "name": "Shared", "description": "library"},
             files={"image": ("Shared.png", b"library-image", "image/png")},
         )
-        original_update = pm.update_project
-        original_transaction = pm.update_project_with_file_copies
-
-        def racing_transaction(project_name, mutate, copies, *, on_commit=None):
-            original_update(
-                project_name,
-                lambda project: project["scenes"].update({"Shared": {"description": "concurrent"}}),
-            )
-            return original_transaction(project_name, mutate, copies, on_commit=on_commit)
-
-        monkeypatch.setattr(pm, "update_project_with_file_copies", racing_transaction)
+        _inject_conflict(monkeypatch, pm, "scenes", "concurrent")
 
         response = client.post(
             "/api/v1/assets/apply-to-project",

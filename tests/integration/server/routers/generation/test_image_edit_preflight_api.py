@@ -15,12 +15,8 @@ from lib.custom_provider import make_provider_id
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
-from server.routers.generation import generate
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.catalog_support import install_catalog, with_entry_facts
-from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
+from tests.integration.server.routers.generation.app_support import build_generation_app
 
 
 def _seed_project(tmp_path: Path, name: str = "demo", **project_overrides: Any) -> ProjectManager:
@@ -64,16 +60,8 @@ def _build_app(
     set_error_handler_sessions,
     pm: ProjectManager,
 ) -> tuple[FastAPI, GenerationQueue]:
-    queue = GenerationQueue(session_factory=session_factory, project_manager=pm)
-    bind_session_factory(monkeypatch, session_factory)
     set_error_handler_sessions(session_factory)
-    use_project_manager(monkeypatch, pm)
-    use_generation_queue(monkeypatch, queue)
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return app, queue
+    return build_generation_app(monkeypatch, pm, session_factory)
 
 
 class TestEditImagePreflightIntegration:

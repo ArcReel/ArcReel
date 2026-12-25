@@ -91,8 +91,6 @@ from server.routers.projects.projects import purge_deleted_project
 from server.services.project.project_retirement import restore_retired_project, retiring_project
 from tests.fakes import (
     bind_session_factory,
-    intercept_file_replace,
-    intercept_sqlite_connect,
     s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
@@ -695,7 +693,7 @@ async def test_work_file_appearing_during_digest_lookup(media_locator_sessions, 
             path.write_bytes(b"now local")
         return connection
 
-    intercept_sqlite_connect(monkeypatch, publish_during_lookup)
+    monkeypatch.setattr(sqlite3, "connect", publish_during_lookup)
     if query == "present":
         assert material_file_present(path)
     else:
@@ -752,7 +750,7 @@ async def test_failed_batch_holds_fetch_lock_until_install_finishes(media_locato
             pytest.fail("failed download must stop the batch")
 
     monkeypatch.setattr(s3, "get_object", fetch)
-    intercept_file_replace(monkeypatch, pause_before_publish)
+    monkeypatch.setattr(os, "replace", pause_before_publish)
     task = asyncio.create_task(batch())
     try:
         await asyncio.wait_for(asyncio.gather(installing.wait(), sibling_started.wait()), 10)

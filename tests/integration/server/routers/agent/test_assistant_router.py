@@ -11,15 +11,13 @@ from lib.agent.session_config import (
     UnsupportedAgentReasoningEffortError,
 )
 from lib.db.repositories.agent_repo import AgentRepository
-from server.agent_runtime.driver import CapabilityUnsupportedError, EngineAccountMismatchError
-from server.agent_runtime.service import AssistantService, SessionSupersededError
+from server.agent_runtime.driver import EngineAccountMismatchError
+from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_manager import (
     SessionArchivedError,
     SessionBusyError,
-    SessionCapacityError,
     SessionConfigSwitchError,
     SessionTranscriptTransferError,
-    UnrecordedMessageError,
 )
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
@@ -73,20 +71,10 @@ class _FakeService:
             (reasoning_effort_provided, reasoning_effort),
             (permission_mode_provided, permission_mode),
         )
-        if project_name == "missing":
-            raise FileNotFoundError(project_name)
-        if project_name == "at-capacity":
-            raise SessionCapacityError()
-        if session_id == "superseded":
-            raise SessionSupersededError(session_id)
         if session_id == "archived":
             raise SessionArchivedError(session_id)
-        if session_id == "unrecorded":
-            raise UnrecordedMessageError(session_id)
         if session_id == "missing-cred":
             raise MissingAgentError(99)
-        if not content.strip() and not images:
-            raise ValueError("空消息")
         returned_id = session_id or "sdk-new-session"
         return {"status": "accepted", "session_id": returned_id}
 
@@ -140,8 +128,6 @@ class _FakeService:
             )
         if model == "history-locked":
             raise SessionTranscriptTransferError("The original Claude transcript is unavailable")
-        if model and model.startswith("unsupported:"):
-            raise CapabilityUnsupportedError(model.split(":", 1)[1], engine_kind="codex")
         if model == "boom":
             raise SessionConfigSwitchError("switch failed: api_key=secret-value")
         return {
@@ -159,10 +145,6 @@ class _FakeService:
         }
 
     async def respond_approval(self, session_id, approval_id, resolution, **_kwargs):
-        if session_id == "missing":
-            raise FileNotFoundError(session_id)
-        if approval_id == "bad":
-            raise ValueError("unknown approval")
         return {
             "status": "accepted",
             "session_id": session_id,
@@ -170,30 +152,8 @@ class _FakeService:
             "decision": resolution.decision,
         }
 
-    async def list_sessions(self, **kwargs):
-        return [make_session_meta(id="session-1", project_name=kwargs.get("project_name") or "demo")]
-
     async def get_session(self, session_id):
-        if session_id == "error":
-            raise RuntimeError("boom")
         return self.sessions.get(session_id)
-
-    async def delete_session(self, session_id):
-        return session_id in self.sessions
-
-    async def interrupt_session(self, session_id, **kwargs):
-        if session_id == "missing":
-            raise FileNotFoundError(session_id)
-        if session_id == "bad":
-            raise ValueError("bad")
-        return {"status": "accepted", "session_id": session_id, "session_status": "interrupted"}
-
-    async def answer_user_question(self, session_id, question_id, answers, **kwargs):
-        if session_id == "missing":
-            raise FileNotFoundError(session_id)
-        if question_id == "bad":
-            raise ValueError("bad question")
-        return {"status": "accepted", "session_id": session_id, "question_id": question_id, "answers": answers}
 
 
 _FAKE_USER = CurrentUserInfo(id="default", sub="testuser", role="admin")

@@ -101,16 +101,19 @@ class _TaskCheckpointBarrierSession:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
-    async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+    async def _run(self, method: Any, statement: Any, *args: Any, **kwargs: Any) -> Any:
         stmt_text = str(statement)
         touches_tasks = "tasks" in stmt_text.lower()
         is_select = touches_tasks and stmt_text.lstrip().upper().startswith("SELECT")
         if touches_tasks:
             await self._coordinator.wait_before_task_sql()
-        result = await self._inner.execute(statement, *args, **kwargs)
+        result = await method(statement, *args, **kwargs)
         if is_select:
             await self._coordinator.wait_after_task_select()
         return result
+
+    async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        return await self._run(self._inner.execute, statement, *args, **kwargs)
 
     async def get(self, entity: Any, ident: Any, *args: Any, **kwargs: Any) -> Any:
         is_task = entity is Task
@@ -122,26 +125,10 @@ class _TaskCheckpointBarrierSession:
         return result
 
     async def scalar(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
-        stmt_text = str(statement)
-        touches_tasks = "tasks" in stmt_text.lower()
-        is_select = touches_tasks and stmt_text.lstrip().upper().startswith("SELECT")
-        if touches_tasks:
-            await self._coordinator.wait_before_task_sql()
-        result = await self._inner.scalar(statement, *args, **kwargs)
-        if is_select:
-            await self._coordinator.wait_after_task_select()
-        return result
+        return await self._run(self._inner.scalar, statement, *args, **kwargs)
 
     async def scalars(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
-        stmt_text = str(statement)
-        touches_tasks = "tasks" in stmt_text.lower()
-        is_select = touches_tasks and stmt_text.lstrip().upper().startswith("SELECT")
-        if touches_tasks:
-            await self._coordinator.wait_before_task_sql()
-        result = await self._inner.scalars(statement, *args, **kwargs)
-        if is_select:
-            await self._coordinator.wait_after_task_select()
-        return result
+        return await self._run(self._inner.scalars, statement, *args, **kwargs)
 
 
 class _SynchronizingSessionContext(AbstractAsyncContextManager[_TaskCheckpointBarrierSession]):
@@ -255,7 +242,6 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
             }
             rows = self.run(seed_custom_video_rows(self.factory, definition=definition))
             self.provider_id: str = rows["provider_id"]
-            self.endpoint_key: str = rows["endpoint_keys"][0]
             self.run(self._configure_default_video_backend())
 
             self._seed_real_storyboard_project()
@@ -265,9 +251,7 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
             self.crash_poll_for_jobs: set[str] = set()
             self.post_attempts_by_prompt: Counter[str] = Counter()
             self.accepted_orders_by_prompt: Counter[str] = Counter()
-            self.job_to_prompt: dict[str, str] = {}
             self.poll_calls_by_job: Counter[str] = Counter()
-            self.download_calls_by_job: Counter[str] = Counter()
             self.order_serial = 0
             self.prompt_serial = 0
 
@@ -369,7 +353,6 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
         self.order_serial += 1
         job_id = f"job-{self.order_serial}"
         self.accepted_orders_by_prompt[tag] += 1
-        self.job_to_prompt[job_id] = tag
         return httpx2.Response(200, request=request, json={"task_id": job_id})
 
     def _handle_poll_get(self, request: httpx2.Request) -> httpx2.Response:
@@ -387,7 +370,6 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
     def _handle_download_get(self, request: httpx2.Request) -> httpx2.Response:
         filename = request.url.path.rsplit("/", 1)[-1]
         job_id = filename.removesuffix(".mp4")
-        self.download_calls_by_job[job_id] += 1
         return httpx2.Response(200, request=request, content=f"paid-video-{job_id}".encode())
 
     @staticmethod

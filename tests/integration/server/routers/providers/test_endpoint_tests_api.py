@@ -454,10 +454,6 @@ def _trial_with_audio(
 @pytest.fixture
 async def stored_model_row(file_db_engine) -> dict[str, Any]:
     """一条挂着自定义调用端点的视频模型行，供 ``model_ref`` 用例引用。"""
-    return await _store_model_row(file_db_engine)
-
-
-async def _store_model_row(file_db_engine, *, path_overrides: dict[str, str] | None = None) -> dict[str, Any]:
     session_factory = async_sessionmaker(file_db_engine, expire_on_commit=False)
     async with session_factory() as session:
         endpoint = await CustomEndpointRepository(session).create(
@@ -479,7 +475,6 @@ async def _store_model_row(file_db_engine, *, path_overrides: dict[str, str] | N
                     "endpoint": make_endpoint_key(endpoint.id),
                     "is_enabled": True,
                     "is_default": True,
-                    "path_overrides": path_overrides,
                 }
             ],
         )

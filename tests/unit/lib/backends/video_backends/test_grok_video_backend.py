@@ -21,7 +21,7 @@ from lib.backends.video_backends.grok import (
 )
 from lib.infra.retry import bind_clock
 from tests.factories import image_bytes
-from tests.fakes import bounded_poll_clock, captured_grok_clients
+from tests.fakes import ManualClock, bounded_poll_clock, captured_grok_clients
 from tests.http_capture import HttpMockRoute, capture_http
 
 _VIDEO_URL = "https://vidgen.x.ai/test/video.mp4"
@@ -62,17 +62,6 @@ class _FakeGrokVideoService:
 class _FakeGrokClient:
     def __init__(self, video: _FakeGrokVideoService) -> None:
         self.video = video
-
-
-class _StepClock:
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def monotonic(self) -> float:
-        return self.now
-
-    async def sleep(self, delay: float) -> None:
-        self.now += delay
 
 
 @contextmanager
@@ -249,7 +238,7 @@ class TestGrokVideoBackend:
 
 class TestGrokPollingTimeouts:
     async def test_poll_timeout_follows_request_poll_timeout(self, tmp_path: Path):
-        clock = _StepClock()
+        clock = ManualClock()
         pending = video_pb2.GetDeferredVideoResponse(status=deferred_pb2.DeferredStatus.PENDING)
         with (
             _grok_session(poll_response=pending, download=False),
@@ -267,7 +256,7 @@ class TestGrokPollingTimeouts:
         entered = asyncio.Event()
         cancelled = asyncio.Event()
         seen_timeouts: list[float] = []
-        clock = _StepClock()
+        clock = ManualClock()
 
         @asynccontextmanager
         async def trigger_timeout_on_enter(seconds: float):
@@ -315,7 +304,7 @@ class TestGrokPollingTimeouts:
         assert len(svc.get_calls) == 1
 
     async def test_in_flight_get_crossing_poll_deadline_accepts_done_result(self, tmp_path: Path):
-        clock = _StepClock()
+        clock = ManualClock()
         done_result = _done_poll_response()
 
         async def slow_done_get(_request_id: str):

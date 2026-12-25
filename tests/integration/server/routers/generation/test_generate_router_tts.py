@@ -4,20 +4,14 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 
 from lib.artifacts.artifact_activation import forget_current_resource_artifact
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
-from lib.generation.generation_queue import GenerationQueue
 from lib.i18n import _ as i18n_message
 from lib.project.project_manager import ProjectManager
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
-from server.routers.generation import generate
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import activate_project_manifest, wav_bytes
-from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
+from tests.integration.server.routers.generation.app_support import build_generation_app
 
 
 def _default_segments(*, s2_has_audio: bool = True, all_have_audio: bool = False) -> list[dict[str, Any]]:
@@ -112,23 +106,11 @@ def _seed_tts_project(
     return pm, project_dir
 
 
-def _build_app(monkeypatch, pm: ProjectManager, db_factory) -> tuple[FastAPI, GenerationQueue]:
-    queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
-    bind_session_factory(monkeypatch, db_factory)
-    use_project_manager(monkeypatch, pm)
-    use_generation_queue(monkeypatch, queue)
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return app, queue
-
-
 class TestGenerateTtsSingle:
     async def test_enqueue_single_and_regenerate_with_active_video_task(self, tmp_path, monkeypatch, db_factory):
         """单段入队落库 SQLite；已有旁白且同段有运行中视频任务时，重新生成旁白照常入队。"""
         pm, _dir = _seed_tts_project(tmp_path)
-        app, queue = _build_app(monkeypatch, pm, db_factory)
+        app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
         # Seed a real running video task for E1S02
         vid = await queue.enqueue_task(
@@ -182,7 +164,7 @@ class TestGenerateTtsSingle:
 
     async def test_single_rejections_enqueue_zero_tasks(self, tmp_path, monkeypatch, db_factory):
         pm, _dir = _seed_tts_project(tmp_path)
-        app, queue = _build_app(monkeypatch, pm, db_factory)
+        app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             missing = await client.post(
@@ -235,7 +217,7 @@ class TestGenerateTtsSingle:
             script_payload=script,
             audio_files=(),
         )
-        app, queue = _build_app(monkeypatch, pm, db_factory)
+        app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             admitted = await client.post(
@@ -269,7 +251,7 @@ class TestGenerateTtsBatch:
     ):
         """批量只补缺、映射真实 SQLite task_id；全命中 deduped=True，部分命中 deduped=False。"""
         pm, _dir = _seed_tts_project(tmp_path)
-        app, queue = _build_app(monkeypatch, pm, db_factory)
+        app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             first = await client.post("/api/v1/projects/demo/generate/tts", json={"script_file": "episode_1.json"})
@@ -320,7 +302,7 @@ class TestGenerateTtsBatch:
     ):
         """清单缺失认领时重新入队；条目因原文变更判 STALE 但有清单认领时批量仍视为可用并跳过。"""
         pm, project_dir = _seed_tts_project(tmp_path)
-        app, queue = _build_app(monkeypatch, pm, db_factory)
+        app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
         # Mutate E1S02 novel_text so its registered audio becomes STALE -> still skipped by batch
         script_path = project_dir / "scripts" / "episode_1.json"
@@ -355,7 +337,7 @@ class TestGenerateTtsBatch:
             script_payload=script,
             audio_files=("audio/segment_E1S02.wav",),
         )
-        app, queue = _build_app(monkeypatch, pm, db_factory)
+        app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.post("/api/v1/projects/demo/generate/tts", json={"script_file": "episode_2.json"})
@@ -386,7 +368,7 @@ class TestGenerateTtsBatch:
             script_payload=script,
             audio_files=("audio/segment_E1U3.wav",),
         )
-        app, queue = _build_app(monkeypatch, pm, db_factory)
+        app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post("/api/v1/projects/demo/generate/tts", json={"script_file": "episode_1.json"})
@@ -405,7 +387,7 @@ class TestGenerateTtsBatch:
             },
             audio_files=("audio/segment_E1S01.wav", "audio/segment_E1S02.wav", "audio/segment_E1S03.wav"),
         )
-        app, queue = _build_app(monkeypatch, pm, db_factory)
+        app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             none_missing = await client.post(
