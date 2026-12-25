@@ -174,7 +174,7 @@ def test_sync_all_agent_profiles_invalidates_shared_cache_when_skill_manager_dis
             allow_continue.wait(timeout=5.0)
         return res
 
-    pm.sync_agent_profile = _pause_on_first  # type: ignore[method-assign]
+    monkeypatch.setattr(pm, "sync_agent_profile", _pause_on_first)
     errors: list[BaseException] = []
 
     def _run_batch() -> None:
