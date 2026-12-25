@@ -1495,7 +1495,7 @@ class _MessageProbe:
             diagnosis, error = "cli_missing", safe_error_summary(exc)
         except Exception as exc:
             if isinstance(target, _ProbeTarget) and target.source.api_binding is not None:
-                diagnosis, error = classify_model_test_exception(exc, media_type="text", _t=_t)
+                diagnosis, error = classify_model_test_exception(exc, _t=_t)
             else:
                 diagnosis, error = "unknown", safe_error_summary(exc)
         self.queue.put_nowait(

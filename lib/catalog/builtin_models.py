@@ -106,11 +106,6 @@ async def recommended_builtin_model(session: AsyncSession, provider_id: str, med
     return model_id if row is None or row.enabled else None
 
 
-def disabled_without_state(provider_id: str) -> frozenset[str]:
-    """没有任何状态行时不作候选的模型键：条目已下线的模型。"""
-    return frozenset(view.model_id for view in catalog.provider_models(provider_id) if not _enabled(view, None))
-
-
 async def disabled_builtin_models(session: AsyncSession) -> dict[str, frozenset[str]]:
     """每个内置供应商不作候选的模型键：停用的，加上已下线的（用户手动启用过也算）。
 

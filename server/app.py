@@ -623,7 +623,6 @@ app.include_router(
     tags=["参考生视频"],
 )
 app.include_router(materials.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["素材"])
-app.include_router(materials.router, prefix="/api", dependencies=[Depends(get_current_user)], include_in_schema=False)
 app.include_router(assets.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["全局资产库"])
 app.include_router(skills.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent 技能"])
 app.include_router(

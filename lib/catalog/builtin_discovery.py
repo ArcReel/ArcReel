@@ -43,7 +43,6 @@ __all__ = [
     "classify_model_ids",
     "discover_model_ids",
     "is_discoverable",
-    "list_model_ids",
     "match_by_name",
     "name_media_type",
 ]
@@ -201,16 +200,6 @@ def discover_model_ids(
         if isinstance(exc, BuiltinDiscoveryConfigError):
             raise
         raise BuiltinDiscoveryConfigError(exc.code, error_code=exc.error_code, **exc.params) from exc
-
-
-def list_model_ids(
-    provider_id: str,
-    config: Mapping[str, str],
-    *,
-    timeout: float = _LIST_TIMEOUT_SECONDS,
-) -> list[str]:
-    """调用内置供应商的模型列表接口，仅返回模型 ID 列表。"""
-    return discover_model_ids(provider_id, config, timeout=timeout).model_ids
 
 
 def _list_openai(api_key: str | None, base_url: str, *, timeout: float = _LIST_TIMEOUT_SECONDS) -> list[str]:

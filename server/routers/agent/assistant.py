@@ -472,16 +472,6 @@ async def delete_session(project_name: str, session_id: str, _t: Translator):
     return {"success": True}
 
 
-@router.get("/sessions/{session_id}/messages")
-async def list_messages(project_name: str, session_id: str, _t: Translator):
-    raise HTTPException(status_code=410, detail=_t("interface_offline"))
-
-
-@router.get("/sessions/{session_id}/snapshot")
-async def get_snapshot(project_name: str, session_id: str, _t: Translator):
-    raise HTTPException(status_code=410, detail=_t("interface_offline"))
-
-
 @router.get("/sessions/{session_id}/entries")
 async def list_entries(
     project_name: str,
@@ -662,11 +652,6 @@ async def respond_approval(
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:
         raise BadRequestError("request_invalid") from exc
-
-
-@router.get("/sessions/{session_id}/stream")
-async def stream_events(project_name: str, session_id: str, _t: Translator):
-    raise HTTPException(status_code=410, detail=_t("interface_offline"))
 
 
 @router.get("/skills")

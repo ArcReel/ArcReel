@@ -113,14 +113,6 @@ def _require_owned_files(spec: AssetSpec, name: str, entry: Mapping[str, Any], v
         )
 
 
-class _InvalidFieldValue(Exception):
-    """PATCH 请求体中某字段的值未通过业务校验（区别于类型校验，类型错误已在边界 422）。"""
-
-    def __init__(self, field: str):
-        self.field = field
-        super().__init__(field)
-
-
 class _RenameRequest(BaseModel):
     """级联重命名请求体。``dry_run=True`` 只返回影响预览（将更新的集数/引用处数/文件数）。"""
 
@@ -306,7 +298,7 @@ def build_asset_router(
                     for field in (*update_fields, *update_list_fields):
                         if req.get(field) is not None:
                             if field == "voice_notice_dismissed_at" and req[field] != entry.get("voice_updated_at"):
-                                raise _InvalidFieldValue(field)
+                                raise UnprocessableError("asset_voice_notice_dismissed_at_stale")
                             if field == "reference_audio" and req[field] != entry.get("reference_audio"):
                                 entry["voice_updated_at"] = datetime.now(UTC).isoformat()
                             if field == ALIASES_FIELD:
@@ -328,12 +320,6 @@ def build_asset_router(
             raise HTTPException(status_code=409, detail=localize_project_asset_name_conflict(exc, _t)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=entry_name)) from exc
-        except _InvalidFieldValue as exc:
-            if exc.field == "voice_notice_dismissed_at":
-                raise UnprocessableError("asset_voice_notice_dismissed_at_stale") from exc
-            raise UnprocessableError("asset_field_invalid_value").with_diagnostic(
-                f"field '{exc.field}' has an invalid value"
-            ) from exc
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
 

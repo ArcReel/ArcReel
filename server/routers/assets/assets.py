@@ -21,7 +21,7 @@ from lib.db import async_session_factory
 from lib.db.repositories.asset_repo import AssetRepository
 from lib.infra.api_errors import NotFoundError
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
-from lib.material.formal_objects import ObjectHolder, asset_library_holder
+from lib.material.formal_objects import ObjectHolder, asset_library_holder, release_holder
 from lib.material.global_library import (
     NO_IMAGE_COLUMNS,
     GlobalImage,
@@ -30,7 +30,6 @@ from lib.material.global_library import (
     global_image_commit,
     library_entry_lock,
     library_holder,
-    release_library_entry,
 )
 from lib.project.asset_types import (
     GLOBAL_LIBRARY_ASSET_TYPES,
@@ -109,7 +108,7 @@ async def _forget_after_commit(holder: ObjectHolder, images: Iterable[GlobalImag
 async def _release_after_delete(holder: ObjectHolder) -> None:
     """条目已删除：撤下它名下的全部对象引用。删除已经提交，撤下失败只记日志，引用多留只会让对象多保留。"""
     try:
-        await release_library_entry(holder, session_factory=async_session_factory)
+        await release_holder(holder, session_factory=async_session_factory)
     except Exception:
         logger.warning("撤下已删除库条目的对象引用失败 holder=%s", holder, exc_info=True)
 
@@ -251,7 +250,7 @@ async def update_asset(
 
 
 @router.delete("/{asset_id}", status_code=204)
-async def delete_asset(asset_id: str, _t: Translator):
+async def delete_asset(asset_id: str):
     async with library_entry_lock(asset_id), async_session_factory() as s:
         repo = AssetRepository(s)
         a = await repo.get_by_id(asset_id)

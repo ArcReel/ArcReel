@@ -22,7 +22,7 @@ def test_anthropic_models_reject_metadata_before_transport(redirect):
         source = http.get(f"{gateway}/v1/models").respond(307, headers={"location": f"{metadata}/v1/models"})
         target = http.get(f"{metadata}/v1/models")
         with pytest.raises(ArtifactDestinationRejectedError):
-            builtin_discovery.list_model_ids(
+            builtin_discovery.discover_model_ids(
                 "anthropic", {"base_url": gateway if redirect else metadata, "api_key": "test"}
             )
     assert source.call_count == int(redirect)
@@ -42,7 +42,7 @@ def test_anthropic_discovery_spends_one_budget_across_pages(monkeypatch):
     with capture_http() as http:
         route = http.get("http://127.0.0.1:8080/v1/models").mock(side_effect=page)
         with pytest.raises(TimeoutError):
-            builtin_discovery.list_model_ids(
+            builtin_discovery.discover_model_ids(
                 "anthropic", {"base_url": "http://127.0.0.1:8080", "api_key": "test"}, timeout=5
             )
     assert [call.request.extensions["timeout"]["read"] for call in route.calls] == [5, 2]
@@ -56,9 +56,11 @@ def test_anthropic_models_redirect_scopes_credentials_to_initial_origin(bearer_r
         responses.append(httpx2.Response(302, headers={"Location": "http://127.0.0.1:8081/models"}))
         source.mock(side_effect=responses)
         target = http.get("http://127.0.0.1:8081/models").respond(json={"data": [{"id": "test-model"}]})
-        ids = builtin_discovery.list_model_ids("anthropic", {"base_url": "http://127.0.0.1:8080", "api_key": "test"})
+        result = builtin_discovery.discover_model_ids(
+            "anthropic", {"base_url": "http://127.0.0.1:8080", "api_key": "test"}
+        )
 
-    assert ids == ["test-model"]
+    assert result.model_ids == ["test-model"]
     assert source.calls[0].request.headers["x-api-key"] == "test"
     if bearer_retry:
         assert source.calls[1].request.headers["Authorization"] == "Bearer test"

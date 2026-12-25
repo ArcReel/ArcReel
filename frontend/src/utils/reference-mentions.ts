@@ -192,20 +192,7 @@ export function characterReferenceForms(
   return forms;
 }
 
-export function resolveCharacterForm(
-  characters: Record<string, Character> | null | undefined,
-  name: string,
-): CharacterForm | undefined {
-  const key = normalizeAssetName(name);
-  return characterReferenceForms(characters).find((form) => normalizeAssetName(form.name) === key);
-}
-
 export function formatReferenceName(name: string): string {
   const [owner, derivative] = splitDerivativeReference(name);
   return derivative ? `${owner} / ${derivative}` : name;
-}
-
-export function referenceInitial(name: string): string {
-  const [owner, derivative] = splitDerivativeReference(name);
-  return (derivative || owner).charAt(0);
 }

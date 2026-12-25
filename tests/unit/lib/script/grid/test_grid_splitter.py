@@ -2,7 +2,7 @@
 
 from PIL import Image
 
-from lib.script.grid.splitter import center_crop_to_ratio, is_placeholder_cell, split_grid_image
+from lib.script.grid.splitter import center_crop_to_ratio, split_grid_image
 
 
 class TestCenterCropToRatio:
@@ -37,14 +37,3 @@ class TestSplitGridImage:
         cells = split_grid_image(grid, 2, 2, "16:9", edge_margin=0.02)
         for cell in cells:
             assert cell.size[0] < 200
-
-
-class TestPlaceholderDetection:
-    def test_black_is_placeholder(self):
-        assert is_placeholder_cell(Image.new("RGB", (100, 100), (10, 10, 10)))
-
-    def test_gray_is_placeholder(self):
-        assert is_placeholder_cell(Image.new("RGB", (100, 100), (128, 128, 128)))
-
-    def test_colorful_is_not(self):
-        assert not is_placeholder_cell(Image.new("RGB", (100, 100), (200, 100, 50)))

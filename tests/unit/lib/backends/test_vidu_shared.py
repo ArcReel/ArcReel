@@ -35,7 +35,7 @@ class TestViduConnectionTestKeyResolution:
 
         with capture_http() as router:
             with pytest.raises(ValueError, match="Vidu API Key"):
-                vidu_shared.test_vidu_connection({})
+                vidu_shared.probe_vidu_connection({})
 
             assert router.calls.call_count == 0
 
@@ -55,7 +55,7 @@ class TestViduConnectionTestUrl:
 
     def test_url_uses_numeric_bogus_id(self):
         with _probe_route(status_code=404) as route:
-            vidu_shared.test_vidu_connection({"api_key": "vda_test"})
+            vidu_shared.probe_vidu_connection({"api_key": "vda_test"})
 
         request = only_request(route)
         assert request.url.path.endswith("/tasks/0/creations")
@@ -64,17 +64,17 @@ class TestViduConnectionTestUrl:
     def test_404_is_success(self):
         """404 = task 不存在但认证通过，白名单放行：不抛错，且探针请求确实发出去了。"""
         with _probe_route(status_code=404) as route:
-            assert vidu_shared.test_vidu_connection({"api_key": "vda_test"}) is None
+            assert vidu_shared.probe_vidu_connection({"api_key": "vda_test"}) is None
 
         assert route.call_count == 1
 
     def test_401_is_invalid_credential(self):
         with _probe_route(status_code=401), pytest.raises(RuntimeError, match="凭证无效"):
-            vidu_shared.test_vidu_connection({"api_key": "vda_test"})
+            vidu_shared.probe_vidu_connection({"api_key": "vda_test"})
 
     def test_400_is_undecidable(self):
         with _probe_route(status_code=400, body="CODEC parse error"), pytest.raises(RuntimeError, match="无法判定"):
-            vidu_shared.test_vidu_connection({"api_key": "vda_test"})
+            vidu_shared.probe_vidu_connection({"api_key": "vda_test"})
 
 
 class TestFetchViduTaskErrorRedaction:

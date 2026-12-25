@@ -224,132 +224,54 @@ class ProjectArchiveImportRepairer:
         ):
             project_changed = True
 
-        characters = project.get("characters")
-        if isinstance(characters, dict):
-            for char_name, char_data in characters.items():
-                if not isinstance(char_data, dict):
+        pools: dict[str, set[str]] = {"characters": set(), "scenes": set(), "props": set()}
+        for spec in ASSET_SPECS.values():
+            bucket = project.get(spec.bucket_key)
+            if not isinstance(bucket, dict):
+                continue
+            for name, entry in bucket.items():
+                if not isinstance(entry, dict):
                     continue
+                if spec.bucket_key in pools:
+                    pools[spec.bucket_key].add(name)
                 if self._repair_path_to_canonical(
                     project_dir,
-                    char_data,
-                    field_name="character_sheet",
-                    canonical_rel=f"characters/{char_name}.png",
-                    location=f"characters[{char_name}].character_sheet",
+                    entry,
+                    field_name=spec.sheet_field,
+                    canonical_rel=f"{spec.subdir}/{name}.png",
+                    location=f"{spec.bucket_key}[{name}].{spec.sheet_field}",
                     diagnostics=diagnostics,
-                    resource_type="characters",
-                    resource_id=char_name,
+                    resource_type=spec.bucket_key,
+                    resource_id=name,
                     versions_payload=versions_payload,
                 ):
                     project_changed = True
+                if spec.asset_type == "product" and self._repair_product_references(
+                    project_dir, name, entry, diagnostics
+                ):
+                    project_changed = True
+                if spec.asset_type != "character":
+                    continue
                 if self._repair_path_to_canonical(
                     project_dir,
-                    char_data,
+                    entry,
                     field_name="reference_image",
-                    canonical_rel=f"characters/refs/{char_name}.png",
-                    location=f"characters[{char_name}].reference_image",
+                    canonical_rel=f"characters/refs/{name}.png",
+                    location=f"characters[{name}].reference_image",
                     diagnostics=diagnostics,
                 ):
                     project_changed = True
-                audio_raw = char_data.get("reference_audio")
+                audio_raw = entry.get("reference_audio")
                 audio_ext = Path(audio_raw).suffix if isinstance(audio_raw, str) and audio_raw.strip() else ""
                 if self._repair_path_to_canonical(
                     project_dir,
-                    char_data,
+                    entry,
                     field_name="reference_audio",
-                    canonical_rel=f"characters/refs_audio/{char_name}{audio_ext}",
-                    location=f"characters[{char_name}].reference_audio",
+                    canonical_rel=f"characters/refs_audio/{name}{audio_ext}",
+                    location=f"characters[{name}].reference_audio",
                     diagnostics=diagnostics,
                 ):
                     project_changed = True
-
-        scenes = project.get("scenes")
-        if isinstance(scenes, dict):
-            for scene_name, scene_data in scenes.items():
-                if not isinstance(scene_data, dict):
-                    continue
-                if self._repair_path_to_canonical(
-                    project_dir,
-                    scene_data,
-                    field_name="scene_sheet",
-                    canonical_rel=f"scenes/{scene_name}.png",
-                    location=f"scenes[{scene_name}].scene_sheet",
-                    diagnostics=diagnostics,
-                    resource_type="scenes",
-                    resource_id=scene_name,
-                    versions_payload=versions_payload,
-                ):
-                    project_changed = True
-
-        props = project.get("props")
-        if isinstance(props, dict):
-            for prop_name, prop_data in props.items():
-                if not isinstance(prop_data, dict):
-                    continue
-                if self._repair_path_to_canonical(
-                    project_dir,
-                    prop_data,
-                    field_name="prop_sheet",
-                    canonical_rel=f"props/{prop_name}.png",
-                    location=f"props[{prop_name}].prop_sheet",
-                    diagnostics=diagnostics,
-                    resource_type="props",
-                    resource_id=prop_name,
-                    versions_payload=versions_payload,
-                ):
-                    project_changed = True
-
-        project_characters = {name for name, payload in (characters or {}).items() if isinstance(payload, dict)}
-        project_scenes = {name for name, payload in (scenes or {}).items() if isinstance(payload, dict)}
-        project_props = {name for name, payload in (props or {}).items() if isinstance(payload, dict)}
-        products = project.get("products")
-        if isinstance(products, dict):
-            for product_name, product_data in products.items():
-                if not isinstance(product_data, dict):
-                    continue
-                if self._repair_path_to_canonical(
-                    project_dir,
-                    product_data,
-                    field_name="product_sheet",
-                    canonical_rel=f"products/{product_name}.png",
-                    location=f"products[{product_name}].product_sheet",
-                    diagnostics=diagnostics,
-                    resource_type="products",
-                    resource_id=product_name,
-                    versions_payload=versions_payload,
-                ):
-                    project_changed = True
-                ref_images = product_data.get("reference_images")
-                if isinstance(ref_images, list):
-                    for idx, raw_ref in enumerate(ref_images):
-                        if not isinstance(raw_ref, str) or not raw_ref.strip():
-                            continue
-                        normalized_ref = raw_ref.strip().replace("\\", "/")
-                        if "/" not in normalized_ref:
-                            candidate = f"products/refs/{normalized_ref}"
-                            resolved_candidate = try_safe_join(project_dir, candidate)
-                            if (
-                                resolved_candidate is not None
-                                and resolved_candidate.is_file()
-                                and not resolved_candidate.is_symlink()
-                            ):
-                                ref_images[idx] = candidate
-                                project_changed = True
-                                diagnostics.add(
-                                    "auto_fixed",
-                                    "canonical_path_normalized",
-                                    ValidationMessage(
-                                        "arch_canonical_path_normalized",
-                                        {
-                                            "location": f"products[{product_name}].reference_images[{idx}]",
-                                            "path": candidate,
-                                        },
-                                    ),
-                                    location=f"products[{product_name}].reference_images[{idx}]",
-                                )
-                        elif normalized_ref != raw_ref:
-                            ref_images[idx] = normalized_ref
-                            project_changed = True
-        project_products = {name for name, payload in (products or {}).items() if isinstance(payload, dict)}
 
         episodes = project.get("episodes")
         if isinstance(episodes, list):
@@ -425,13 +347,11 @@ class ProjectArchiveImportRepairer:
                     script_path_rel=script_path_rel,
                     script_payload=script_payload,
                     project_payload=project,
-                    project_characters=project_characters,
-                    project_scenes=project_scenes,
-                    project_props=project_props,
-                    project_products=project_products,
+                    project_characters=pools["characters"],
+                    project_scenes=pools["scenes"],
+                    project_props=pools["props"],
                     versions_payload=versions_payload,
                     diagnostics=diagnostics,
-                    basename_index=basename_index,
                 )
                 if script_changed:
                     self._write_json_file(script_path, script_payload)
@@ -443,6 +363,45 @@ class ProjectArchiveImportRepairer:
 
         return diagnostics
 
+    @staticmethod
+    def _repair_product_references(
+        project_dir: Path, product_name: str, product_data: dict[str, Any], diagnostics: ArchiveDiagnostics
+    ) -> bool:
+        ref_images = product_data.get("reference_images")
+        if not isinstance(ref_images, list):
+            return False
+        changed = False
+        for idx, raw_ref in enumerate(ref_images):
+            if not isinstance(raw_ref, str) or not raw_ref.strip():
+                continue
+            normalized_ref = raw_ref.strip().replace("\\", "/")
+            if "/" not in normalized_ref:
+                candidate = f"products/refs/{normalized_ref}"
+                resolved_candidate = try_safe_join(project_dir, candidate)
+                if (
+                    resolved_candidate is not None
+                    and resolved_candidate.is_file()
+                    and not resolved_candidate.is_symlink()
+                ):
+                    ref_images[idx] = candidate
+                    changed = True
+                    diagnostics.add(
+                        "auto_fixed",
+                        "canonical_path_normalized",
+                        ValidationMessage(
+                            "arch_canonical_path_normalized",
+                            {
+                                "location": f"products[{product_name}].reference_images[{idx}]",
+                                "path": candidate,
+                            },
+                        ),
+                        location=f"products[{product_name}].reference_images[{idx}]",
+                    )
+            elif normalized_ref != raw_ref:
+                ref_images[idx] = normalized_ref
+                changed = True
+        return changed
+
     def _repair_script_payload(
         self,
         project_dir: Path,
@@ -453,10 +412,8 @@ class ProjectArchiveImportRepairer:
         project_characters: set[str],
         project_scenes: set[str],
         project_props: set[str],
-        project_products: set[str],
         versions_payload: SQLiteHistory | dict[str, Any],
         diagnostics: ArchiveDiagnostics,
-        basename_index: dict[str, list[str]],
     ) -> tuple[bool, bool]:
         script_changed = False
         project_changed = False
@@ -1039,7 +996,6 @@ class ProjectArchiveImportRepairer:
         default_dir: str,
         basename_index: dict[str, list[str]],
         preferred_prefix: str | None = None,
-        allow_single_preferred_candidate: bool = False,
     ) -> str | None:
         normalized = raw_value.strip().replace("\\", "/")
         if not normalized:
@@ -1066,18 +1022,6 @@ class ProjectArchiveImportRepairer:
             all_matches = basename_index.get(basename, [])
             if len(all_matches) == 1:
                 return all_matches[0]
-
-        if allow_single_preferred_candidate and preferred_prefix:
-            preferred_candidates = sorted(
-                {
-                    candidate
-                    for candidates in basename_index.values()
-                    for candidate in candidates
-                    if candidate.startswith(preferred_prefix)
-                }
-            )
-            if len(preferred_candidates) == 1:
-                return preferred_candidates[0]
 
         return None
 

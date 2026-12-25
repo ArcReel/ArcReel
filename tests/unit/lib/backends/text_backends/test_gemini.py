@@ -334,6 +334,6 @@ def test_vertex_credentials_error_preserves_i18n_key_in_model_test():
     from lib.video_runtime.model_test import classify_model_test_exception
 
     exc = VertexCredentialsError("vertex_json_missing_project_id", "raw chinese fallback")
-    code, msg = classify_model_test_exception(exc, media_type="text", _t=lambda key, **_kw: f"t:{key}")
+    code, msg = classify_model_test_exception(exc, _t=lambda key, **_kw: f"t:{key}")
     assert code == "invalid_config"
     assert msg == "t:vertex_json_missing_project_id"

@@ -70,27 +70,8 @@ def is_interrupted_wait_error(exc: BaseException) -> bool:
     return isinstance(exc, (TaskWaitTimeoutError, WorkerOfflineError))
 
 
-DEFAULT_TASK_WAIT_TIMEOUT_SEC: float | None = 3600.0
+DEFAULT_TASK_WAIT_TIMEOUT_SEC: float = 3600.0
 DEFAULT_WORKER_OFFLINE_GRACE_SEC: float = max(20.0, float(TASK_WORKER_LEASE_TTL_SEC) * 2.0)
-
-
-def read_task_wait_timeout() -> float | None:
-    value = DEFAULT_TASK_WAIT_TIMEOUT_SEC
-    if value is None:
-        return None
-    value = float(value)
-    if value <= 0:
-        return None
-    return value
-
-
-def read_worker_offline_grace() -> float:
-    return max(1.0, float(DEFAULT_WORKER_OFFLINE_GRACE_SEC))
-
-
-async def is_worker_online(lease_name: str = "default") -> bool:
-    queue = get_generation_queue()
-    return await queue.is_worker_online(name=lease_name)
 
 
 async def wait_for_task(
@@ -104,11 +85,9 @@ async def wait_for_task(
 ) -> dict[str, Any]:
     queue = queue or get_generation_queue()
     interval = poll_interval if poll_interval is not None else read_queue_poll_interval()
-    timeout = read_task_wait_timeout() if timeout_seconds is None else timeout_seconds
-    if timeout is not None:
-        timeout = max(0.1, float(timeout))
+    timeout = DEFAULT_TASK_WAIT_TIMEOUT_SEC if timeout_seconds is None else max(0.1, float(timeout_seconds))
     offline_grace = (
-        read_worker_offline_grace()
+        DEFAULT_WORKER_OFFLINE_GRACE_SEC
         if worker_offline_grace_seconds is None
         else max(0.1, float(worker_offline_grace_seconds))
     )
@@ -125,7 +104,7 @@ async def wait_for_task(
             return task
 
         now = time.monotonic()
-        if timeout is not None and now - start >= timeout:
+        if now - start >= timeout:
             raise TaskWaitTimeoutError(f"timed out waiting for task '{task_id}' after {timeout:.1f}s")
 
         if await queue.is_worker_online(name=lease_name):
