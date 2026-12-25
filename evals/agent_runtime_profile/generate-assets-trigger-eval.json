@@ -1,0 +1,42 @@
+[
+  {
+    "query": "先帮我把第1集里反复出现的角色、场景和关键道具都登记好，顺便补全缺少的设定图",
+    "should_trigger": true
+  },
+  {
+    "query": "把角色表里的「林岚」和「阿岚」合并成一个角色，顺便统一改名并检查现有设定图是否一致",
+    "should_trigger": true
+  },
+  {
+    "query": "全局资产库里好像已经有这个古风女主了，帮我查一下能不能直接复用进当前项目",
+    "should_trigger": true
+  },
+  {
+    "query": "给主角陈川生成两个声音样例，我选好之后再确认绑定成他的参考音色",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我审一下刚生成的场景和商品设定图，看看包装文字和角色造型有没有画歪，顺便把参考图导入素材库",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我把上传的5万字小说切成每集1000字，先写出第1集脚本",
+    "should_trigger": false
+  },
+  {
+    "query": "第2集 E2S03 和 E2S07 的分镜图不太满意，帮我单独重画这两镜",
+    "should_trigger": false
+  },
+  {
+    "query": "第1集所有镜头视频都好了，帮我剪辑时间线并导出成片",
+    "should_trigger": false
+  },
+  {
+    "query": "查一下当前项目一共花了多少钱，还有哪些待处理项，先别做修改",
+    "should_trigger": false
+  },
+  {
+    "query": "帮我改一下 server/agent_toolset/project_assets.py 里的 merge_asset 接口校验逻辑",
+    "should_trigger": false
+  }
+]

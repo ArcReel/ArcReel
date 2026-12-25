@@ -1,0 +1,42 @@
+[
+  {
+    "query": "第1集的视频片段都生成好了，帮我建一条时间线审片剪一版，顺便导出最终成片",
+    "should_trigger": true
+  },
+  {
+    "query": "把第2集时间线里 E2S04 片头的黑帧截掉，把背景音乐压低一点，再把第3句字幕错别字改一下",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我从素材里挑一版效果更好的 E1S06 历史视频换上去，然后导出剪映草稿",
+    "should_trigger": true
+  },
+  {
+    "query": "这条时间线里还缺两镜视频，先帮我预检缺片并补齐，另外把时间线改名为「终剪版」",
+    "should_trigger": true
+  },
+  {
+    "query": "刚改过第1集旁白文案，帮我只重新合成受影响镜头的配音，顺便解决旁白超长的问题",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我从头写第3集的分集脚本，把结尾反转加强一下",
+    "should_trigger": false
+  },
+  {
+    "query": "给第2集重新画 E2S02 的分镜图，人物动作不够有张力",
+    "should_trigger": false
+  },
+  {
+    "query": "把角色表里的女主角新增一套雨夜大衣的衍生造型并出设定图",
+    "should_trigger": false
+  },
+  {
+    "query": "只帮我查一下这个项目的当前进度和累计费用，什么都别改",
+    "should_trigger": false
+  },
+  {
+    "query": "前端剪辑时间线组件 TimelineEditor.tsx 拖动片段时卡顿，帮我排查一下",
+    "should_trigger": false
+  }
+]

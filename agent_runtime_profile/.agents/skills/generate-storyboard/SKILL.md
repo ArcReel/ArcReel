@@ -32,7 +32,7 @@ description: 逐张或用宫格制作分镜图，选尾帧，生成分镜图生�
 
 | action | 下一步 |
 | --- | --- |
-| `wait_for_task` | 等已有任务结束，保留原任务 ID。 |
+| `wait_for_task` | 等已有任务结束，保留原任务 ID；若需取消仍在排队的任务或批次，用 `mcp__arcreel__cancel_generation`，绝不重复扣费。 |
 | `retry_artifact_download` | 用 `mcp__arcreel__retry_task_download` 接续原任务取件，禁止重新付费生成。 |
 | `retry` | 只补发允许重试的 ID，视频用 `unit_ids` 和 `force=false`。 |
 | `fix_input`、`generate_dependency`、`replan_unit` | 修输入、补依赖或重排该镜后重新预检。 |
