@@ -543,11 +543,20 @@ it("会话标题支持键盘编辑，取消和空值保留原名，保存后侧�
   expect(screen.getByRole("button", { name: "初雪 片段 · 空闲" })).toBeVisible();
   expect(screen.getByRole("button", { name: "编辑会话标题" })).toHaveFocus();
 
+  fireEvent.click(screen.getByRole("button", { name: "编辑会话标题" }));
+  const untouched = screen.getByRole("textbox", { name: "编辑会话标题" });
+  act(() => { useAssistantStore.getState().applySessionTitle("s1", "自动更新名"); });
+  await act(async () => { untouched.blur(); });
+  expect(rename).toHaveBeenCalledOnce();
+  expect(heading).toHaveAccessibleName("自动更新名");
+
   rename.mockRejectedValueOnce(new Error("offline"));
   const retry = edit("保留草稿");
-  await act(async () => { retry.blur(); });
+  const other = screen.getByRole("link", { name: "返回所有项目" });
+  await act(async () => { other.focus(); retry.blur(); });
   expect(useAppStore.getState().toast).toMatchObject({ tone: "error", text: "更新会话标题失败：offline" });
   expect(screen.getByRole("textbox", { name: "编辑会话标题" })).toHaveValue("保留草稿");
+  expect(other).toHaveFocus();
 });
 
 it("侧栏与标题栏区分等待、运行和上次错误，空闲时收起标题状态", async () => {
