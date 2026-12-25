@@ -1,8 +1,7 @@
 """Cross-process admission guard for generation and media selection."""
 
 import asyncio
-import contextlib
-from collections.abc import AsyncGenerator, Generator, Sequence
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import BinaryIO
@@ -72,61 +71,6 @@ async def admission_file_lock(*key: str) -> AsyncGenerator[None]:
             handle.close()
 
 
-@asynccontextmanager
-async def admission_file_locks(keys: Sequence[tuple[str, ...]]) -> AsyncGenerator[None]:
-    """Acquire multiple admission file locks in deterministic sorted order.
-
-    Uses try-lock-all-or-release-and-retry so no partial lock subset is ever held
-    while sleeping on contention, preventing both cross-lock deadlocks and
-    starvation of concurrent single-resource callers.
-    """
-    unique_keys = sorted(set(keys))
-    if not unique_keys:
-        yield
-        return
-
-    opened_handles: list[BinaryIO] = []
-
-    def _open_all() -> list[BinaryIO]:
-        opened_handles.extend(_lock_path(*key).open("a+b") for key in unique_keys)
-        return opened_handles
-
-    try:
-        handles = await run_sync_transaction(_open_all)
-    except BaseException:
-        for handle in opened_handles:
-            with contextlib.suppress(Exception):
-                handle.close()
-        raise
-
-    acquired: list[BinaryIO] = []
-    try:
-        while True:
-            contested = False
-            for handle in handles:
-                try:
-                    portalocker.lock(handle, portalocker.LOCK_EX | portalocker.LOCK_NB)
-                    acquired.append(handle)
-                except portalocker.AlreadyLocked:
-                    contested = True
-                    break
-            if not contested:
-                break
-            for handle in reversed(acquired):
-                with contextlib.suppress(Exception):
-                    portalocker.unlock(handle)
-            acquired.clear()
-            await asyncio.sleep(_POLL_SECONDS)
-        yield
-    finally:
-        for handle in reversed(acquired):
-            with contextlib.suppress(Exception):
-                portalocker.unlock(handle)
-        for handle in handles:
-            with contextlib.suppress(Exception):
-                handle.close()
-
-
 @contextmanager
 def generation_admission_lock_sync(
     *,
@@ -151,4 +95,4 @@ def generation_admission_lock_sync(
             handle.close()
 
 
-__all__ = ["admission_file_lock", "admission_file_locks", "generation_admission_lock", "generation_admission_lock_sync"]
+__all__ = ["generation_admission_lock", "generation_admission_lock_sync"]

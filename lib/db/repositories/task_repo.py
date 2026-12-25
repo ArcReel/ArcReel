@@ -35,19 +35,6 @@ ACTIVE_TASK_STATUSES = ("queued", "running")
 ACTIVE_TASK_SNAPSHOT_LIMIT = 5000
 _PRIVATE_TASK_FIELDS = ("_request_identity", "_origin_window_id")
 _SQL_IN_CHUNK = 500
-_FORMAL_BATCH_TASK_TYPES = frozenset(
-    {
-        "storyboard",
-        "grid",
-        "character",
-        "character_derivative",
-        "scene",
-        "prop",
-        "product",
-        "video",
-        "reference_video",
-    }
-)
 
 
 class DuplicateClientRequestBatch(Exception):
@@ -233,39 +220,6 @@ class TaskRepository(BaseRepository):
         )
         return {group: count for group, count in rows if group}
 
-    async def get_batch_unit_bounds(
-        self,
-        *,
-        project_name: str,
-        batch_id: str,
-        user_id: str,
-    ) -> tuple[frozenset[str], frozenset[str]] | None:
-        """Fetch (requested_unit_ids, blocked_unit_ids) for a batch once."""
-        result = await self.session.execute(
-            select(GenerationBatch).where(
-                GenerationBatch.batch_id == batch_id,
-                GenerationBatch.project_name == project_name,
-                GenerationBatch.user_id == user_id,
-            )
-        )
-        batch = result.scalar_one_or_none()
-        if batch is None:
-            return None
-        requested = _as_dict(batch.requested_json)
-        requested_ids = frozenset(
-            item["unit_id"]
-            for item in requested.get("requested", [])
-            if isinstance(item, dict) and isinstance(item.get("unit_id"), str)
-        )
-        blocked_ids = frozenset(
-            item["item"]["unit_id"]
-            for item in _as_list(batch.blocked_json)
-            if isinstance(item, dict)
-            and isinstance(item.get("item"), dict)
-            and isinstance(item["item"].get("unit_id"), str)
-        )
-        return requested_ids, blocked_ids
-
     async def _require_batch_units(
         self,
         *,
@@ -443,7 +397,6 @@ class TaskRepository(BaseRepository):
         new_task_guard: Callable[[AsyncSession, str], Awaitable[None]] | None = None,
         count: int = 1,
         dedupe_guard: Callable[[dict[str, Any], str], None] | None = None,
-        skip_batch_validation: bool = False,
     ) -> dict[str, Any]:
         unit_ids = tuple(dict.fromkeys((*(batch_unit_ids or ()), *((batch_unit_id,) if batch_unit_id else ()))))
         if unit_ids and batch_id is None:
@@ -451,13 +404,12 @@ class TaskRepository(BaseRepository):
         if batch_id is not None:
             if not unit_ids:
                 raise ValueError("batch_id and at least one batch unit id must be provided together")
-            if not skip_batch_validation:
-                await self._require_batch_units(
-                    project_name=project_name,
-                    batch_id=batch_id,
-                    unit_ids=unit_ids,
-                    user_id=user_id,
-                )
+            await self._require_batch_units(
+                project_name=project_name,
+                batch_id=batch_id,
+                unit_ids=unit_ids,
+                user_id=user_id,
+            )
         now = utc_now()
 
         # Lock the whole slot, including when candidate zero has already finished.
@@ -655,139 +607,6 @@ class TaskRepository(BaseRepository):
             "existing_task_id": existing_task_id,
             "_existing_payload": existing_payload,
         }
-
-    async def enqueue_batch_fresh(
-        self,
-        *,
-        project_name: str,
-        user_id: str,
-        task_type: str,
-        media_type: str,
-        script_file: str | None,
-        resource_type: str | None,
-        batch_id: str | None,
-        items: Sequence[dict[str, Any]],
-        check_cross_storyboard_conflict: bool = False,
-    ) -> list[dict[str, Any]] | None:
-        """Bulk-insert a chunk of fresh single-candidate tasks in one transaction.
-
-        Returns ``None`` (with clean rollback) if any resource already has an active
-        task, a cross-type storyboard/image_edit conflict exists, or a concurrent writer
-        triggers an ``IntegrityError``, so the caller can cleanly fall back to per-item
-        enqueue with full dedupe/conflict handling.
-        """
-        if not items:
-            return []
-
-        resource_ids = [str(item["resource_id"]) for item in items]
-
-        if check_cross_storyboard_conflict:
-            editing = task_type == "image_edit"
-            cross_active = await self.get_active_tasks_for_resources(
-                project_name=project_name,
-                user_id=user_id,
-                script_file=script_file,
-                resource_ids=resource_ids,
-                task_type="storyboard" if editing else "image_edit",
-                resource_type=None if editing else "storyboard",
-            )
-            if cross_active:
-                return None
-
-        if media_type in ("image", "video"):
-            if self.session.get_bind().dialect.name == "postgresql":
-                for rid in sorted(set(resource_ids)):
-                    key = repr((project_name, user_id, task_type, script_file or "", resource_type or "", rid))
-                    await self.session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
-            else:
-                await self.session.execute(update(Task).where(literal(False)).values(status="queued"))
-
-            existing_id = await self.session.scalar(
-                select(Task.resource_id)
-                .where(
-                    *_active_dedupe_clauses(
-                        project_name=project_name,
-                        user_id=user_id,
-                        task_type=task_type,
-                        script_file=script_file,
-                        resource_type=resource_type,
-                    ),
-                    Task.resource_id.in_(resource_ids),
-                )
-                .limit(1)
-            )
-            if existing_id is not None:
-                await self.session.rollback()
-                return None
-
-        now = utc_now()
-        formal = task_type in _FORMAL_BATCH_TASK_TYPES
-        tasks: list[Task] = []
-        batch_links: list[BatchTask] = []
-        receipts: list[dict[str, Any]] = []
-
-        for item in items:
-            group = "cg_" + uuid.uuid4().hex[:16] if (formal and batch_id) else None
-            task_id = uuid.uuid4().hex
-            task = Task(
-                candidate_group_id=group,
-                candidate_index=0 if group else None,
-                task_id=task_id,
-                batch_id=batch_id,
-                project_name=project_name,
-                task_type=task_type,
-                media_type=media_type,
-                resource_id=item["resource_id"],
-                script_file=script_file,
-                resource_type=resource_type,
-                payload_json=item.get("payload") or {},
-                status="queued",
-                source=item.get("source", "webui"),
-                dependency_task_id=item.get("dependency_task_id"),
-                dependency_group=item.get("dependency_group"),
-                dependency_index=item.get("dependency_index"),
-                provider_id=item.get("provider_id"),
-                queued_at=now,
-                updated_at=now,
-                user_id=user_id,
-            )
-            tasks.append(task)
-            if batch_id is not None:
-                unit_ids: tuple[str, ...] = item["unit_ids"]
-                batch_links.append(
-                    BatchTask(
-                        batch_id=batch_id,
-                        task_id=task_id,
-                        unit_id=unit_ids[0],
-                        additional_unit_ids=list(unit_ids[1:]),
-                        candidate_index=0,
-                        deduped=False,
-                    )
-                )
-            if group is not None:
-                receipts.append(_receipt([task], False))
-            else:
-                receipts.append(
-                    {
-                        "task_id": task_id,
-                        "status": "queued",
-                        "deduped": False,
-                        "existing_task_id": None,
-                    }
-                )
-
-        self.session.add_all(tasks)
-        try:
-            await self.session.flush()
-            if batch_links:
-                self.session.add_all(batch_links)
-                await self.session.flush()
-            await self.session.commit()
-        except IntegrityError:
-            await self.session.rollback()
-            return None
-
-        return receipts
 
     async def formal_request_batch(self, project_name: str, user_id: str, client_request_id: str) -> str | None:
         return await self.session.scalar(

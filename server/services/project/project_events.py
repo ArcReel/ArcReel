@@ -5,7 +5,6 @@ Project data change detection and SSE fanout for workspace realtime updates.
 import asyncio
 import contextlib
 import logging
-import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -24,15 +23,7 @@ from lib.generation.task_terminal_events import TASK_ENTITY_TYPE, TERMINAL_TASK_
 from lib.infra.content_digest import FileIdentity, file_identity, file_version
 from lib.infra.path_safety import try_safe_join
 from lib.project.asset_types import ASSET_SPECS
-from lib.project.focus import (
-    AssetTarget,
-    ChangeSource,
-    EpisodeTarget,
-    FocusTarget,
-    ShotTarget,
-    UnknownSource,
-    WorkerSource,
-)
+from lib.project.focus import AssetTarget, ChangeSource, EpisodeTarget, FocusTarget, ShotTarget, UnknownSource
 from lib.project.project_change_hints import (
     ProjectChangeBatch,
     ProjectChangeSource,
@@ -57,9 +48,6 @@ logger = logging.getLogger(__name__)
 
 PROJECT_EVENTS_POLL_SECONDS = 0.5
 _PROJECT_QUEUE_SIZE = 100
-_CHANNEL_IDLE_TTL_SECONDS = 45.0
-_MAX_IDLE_SNAPSHOTS = 64
-_BURST_COALESCE_WINDOW_SECONDS = 0.015
 
 PROJECT_DELETED_EVENT = "project_deleted"
 ASSISTANT_SESSION_ACTIVITY_EVENT = "assistant_session_activity"
@@ -67,49 +55,7 @@ ASSISTANT_SESSION_ACTIVITY_EVENT = "assistant_session_activity"
 ProjectStateReader = Callable[[str], ProjectState]
 _ExplicitBatch = tuple[ChangeSource, tuple[ProjectChangeBatch, ...]]
 _ScriptCacheEntry = tuple[FileIdentity, dict[str, Any], str]
-_DirIdentity = tuple[int, int]
 _TASK_TERMINAL_ACTIONS = frozenset(f"task_{status}" for status in TERMINAL_TASK_STATUSES)
-
-
-def _is_task_terminal_batch(origin: ChangeSource, changes: tuple[ProjectChangeBatch, ...]) -> bool:
-    return origin.kind == "worker" and all(
-        change.get("entity_type") == TASK_ENTITY_TYPE and change.get("action") in _TASK_TERMINAL_ACTIONS
-        for change in changes
-    )
-
-
-def _coalesce_explicit_batches(batches: list[_ExplicitBatch]) -> list[_ExplicitBatch]:
-    """Merge consecutive compatible explicit batches to prevent SSE queue overflow during bursts.
-
-    Single-batch waves are returned unchanged so per-task origin attribution is preserved.
-    Multi-batch task-terminal bursts collapse into a single ``WorkerSource(task_id=None)``
-    broadcast matching :func:`emit_task_terminal_events`.
-    """
-    if len(batches) <= 1:
-        return batches
-    merged: list[_ExplicitBatch] = []
-    for origin, changes in batches:
-        if not changes:
-            continue
-        if merged:
-            prev_origin, prev_changes = merged[-1]
-            if prev_origin == origin:
-                merged[-1] = (prev_origin, prev_changes + changes)
-                continue
-            if _is_task_terminal_batch(prev_origin, prev_changes) and _is_task_terminal_batch(origin, changes):
-                merged[-1] = (WorkerSource(task_id=None), prev_changes + changes)
-                continue
-        merged.append((origin, changes))
-    if len(merged) > _PROJECT_QUEUE_SIZE // 2:
-        # Extreme burst safety valve: merge consecutive worker batches differing only in task_id.
-        compact: list[_ExplicitBatch] = []
-        for origin, changes in merged:
-            if compact and isinstance(compact[-1][0], WorkerSource) and isinstance(origin, WorkerSource):
-                compact[-1] = (WorkerSource(task_id=None), compact[-1][1] + changes)
-                continue
-            compact.append((origin, changes))
-        return compact
-    return merged
 
 
 def _utc_now_iso() -> str:
@@ -144,12 +90,6 @@ def _file_stat(path: Path) -> FileIdentity | None:
         return file_identity(path.stat())
     except FileNotFoundError:
         return None
-
-
-def _project_dir_identity(pm: ProjectManager, project_name: str) -> _DirIdentity:
-    """Return ``(st_dev, st_ino)`` for the project directory; raises ``FileNotFoundError`` if absent."""
-    st = pm.get_project_path(project_name).stat()
-    return (st.st_dev, st.st_ino)
 
 
 def project_input_stamp(pm: ProjectManager, project_name: str) -> ProjectInputStamp:
@@ -232,35 +172,17 @@ def _event_target(change: dict[str, Any]) -> FocusTarget | None:
 
 
 @dataclass
-class _IdleSnapshot:
-    snapshot: ProjectSnapshot
-    input_stamp: ProjectInputStamp
-    project_dir_identity: _DirIdentity | None
-    script_cache: dict[str, _ScriptCacheEntry]
-    evict_handle: asyncio.TimerHandle | None = None
-
-    def cancel(self) -> None:
-        if self.evict_handle is not None:
-            self.evict_handle.cancel()
-            self.evict_handle = None
-
-
-@dataclass
 class _ProjectChannel:
     sse: SseChannel
     ready_event: asyncio.Event = field(default_factory=asyncio.Event)
     scan_now: asyncio.Event = field(default_factory=asyncio.Event)
     rebuild_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    pending_batches: list[_ExplicitBatch] = field(default_factory=list)
     inflight_batches: list[_ExplicitBatch] = field(default_factory=list)
     deferred_batches: list[_ExplicitBatch] = field(default_factory=list)
     pending_sources: set[ProjectChangeSource] = field(default_factory=set)
     task: asyncio.Task | None = None
-    drain_task: asyncio.Task | None = None
-    last_drain_monotonic: float = 0.0
     snapshot: ProjectSnapshot | None = None
     input_stamp: ProjectInputStamp | None = None
-    project_dir_identity: _DirIdentity | None = None
     script_cache: dict[str, _ScriptCacheEntry] = field(default_factory=dict)
 
     def defer_batch(self, batch: _ExplicitBatch) -> None:
@@ -282,8 +204,6 @@ class ProjectEventService:
         data_root: Path | None = None,
         poll_interval: float = PROJECT_EVENTS_POLL_SECONDS,
         read_state: ProjectStateReader | None = None,
-        channel_idle_ttl: float = _CHANNEL_IDLE_TTL_SECONDS,
-        burst_coalesce_window: float = _BURST_COALESCE_WINDOW_SECONDS,
     ):
         """``read_state`` 缺省为 :func:`read_project_state`（经本服务的 ``pm`` 只读加载）。"""
         self.project_root = Path(project_root or PROJECT_ROOT)
@@ -294,10 +214,7 @@ class ProjectEventService:
         self._uses_default_reader = read_state is None
         self._read_state: ProjectStateReader = read_state or (lambda name: read_project_state(self.pm, name))
         self.poll_interval = max(0.1, float(poll_interval))
-        self.channel_idle_ttl = max(0.0, float(channel_idle_ttl))
-        self.burst_coalesce_window = max(0.0, float(burst_coalesce_window))
         self._channels: dict[str, _ProjectChannel] = {}
-        self._idle_snapshots: dict[str, _IdleSnapshot] = {}
         self._stopping = False
         self._listener_unregister = None
         self._batch_listener_unregister = None
@@ -327,15 +244,7 @@ class ProjectEventService:
         if batch_unregister is not None:
             batch_unregister()
 
-        tasks: list[asyncio.Task] = []
-        for channel in self._channels.values():
-            if channel.task is not None:
-                tasks.append(channel.task)
-            if channel.drain_task is not None:
-                tasks.append(channel.drain_task)
-        for idle in self._idle_snapshots.values():
-            idle.cancel()
-        self._idle_snapshots.clear()
+        tasks = [channel.task for channel in self._channels.values() if channel.task is not None]
         tasks.extend(self._pending_batch_tasks)
         for task in tasks:
             task.cancel()
@@ -344,11 +253,6 @@ class ProjectEventService:
         self._pending_batch_tasks.clear()
         self._channels.clear()
         self._loop = None
-
-    def _evict_idle_snapshot(self, project_name: str) -> None:
-        cached = self._idle_snapshots.pop(project_name, None)
-        if cached is not None:
-            cached.cancel()
 
     def _create_channel(self, project_name: str) -> _ProjectChannel:
         """构造项目通道：溢出策略「移除订阅者」，首/末订阅者钩子启停后台扫描。"""
@@ -364,16 +268,6 @@ class ProjectEventService:
             on_first_subscriber=lambda: self._start_watch(project_name),
             on_last_subscriber=lambda: self._stop_watch(project_name),
         )
-        cached = self._idle_snapshots.pop(project_name, None)
-        if cached is not None:
-            cached.cancel()
-            return _ProjectChannel(
-                sse=sse,
-                snapshot=cached.snapshot,
-                input_stamp=cached.input_stamp,
-                project_dir_identity=cached.project_dir_identity,
-                script_cache=dict(cached.script_cache),
-            )
         return _ProjectChannel(sse=sse)
 
     def _start_watch(self, project_name: str) -> None:
@@ -396,54 +290,19 @@ class ProjectEventService:
         )
 
     async def _stop_watch(self, project_name: str) -> None:
-        """末订阅者钩子：立即停止后台扫描与批次排空、注销通道，并按空闲 TTL 缓存只读快照。
+        """末订阅者钩子：停止后台扫描任务并注销通道。
 
-        先从注册表摘除通道再 await task 退出——并发进入的新订阅者创建独立的新通道，
-        但可复用空闲 TTL 内缓存的只读快照与逐剧本投影，断连期间未交付的批次全部丢弃。
+        先从注册表摘除通道再 await watch task 退出——摘除与取回之间无让出点，
+        摘的正是当前通道。收尾期间让出事件循环时，并发进入的新订阅者取不到这个
+        将死通道，会新建独立通道注册入表，不会被本次收尾的删除连带摘掉。
         """
         channel = self._channels.pop(project_name, None)
         if channel is None:
             return
-        old_task = channel.task
-        old_drain = channel.drain_task
-        channel.task = None
-        channel.drain_task = None
-        channel.pending_batches.clear()
-        channel.inflight_batches.clear()
-        channel.deferred_batches.clear()
-        channel.pending_sources.clear()
-
-        if (
-            not self._stopping
-            and self.channel_idle_ttl > 0
-            and channel.snapshot is not None
-            and channel.input_stamp is not None
-            and channel.project_dir_identity is not None
-        ):
-            self._evict_idle_snapshot(project_name)
-            while len(self._idle_snapshots) >= _MAX_IDLE_SNAPSHOTS:
-                oldest_name = next(iter(self._idle_snapshots))
-                self._evict_idle_snapshot(oldest_name)
-            entry = _IdleSnapshot(
-                snapshot=channel.snapshot,
-                input_stamp=channel.input_stamp,
-                project_dir_identity=channel.project_dir_identity,
-                script_cache=dict(channel.script_cache),
-            )
-            loop = self._loop or asyncio.get_running_loop()
-
-            def _evict() -> None:
-                if self._idle_snapshots.get(project_name) is entry:
-                    self._idle_snapshots.pop(project_name, None)
-
-            entry.evict_handle = loop.call_later(self.channel_idle_ttl, _evict)
-            self._idle_snapshots[project_name] = entry
-
-        to_cancel = [t for t in (old_task, old_drain) if t is not None and not t.done()]
-        for task in to_cancel:
+        task = channel.task
+        if task is not None:
             task.cancel()
-        if to_cancel:
-            await asyncio.gather(*to_cancel, return_exceptions=True)
+            await asyncio.gather(task, return_exceptions=True)
 
     async def _subscribe(
         self, project_name: str, episode: int | None = None
@@ -484,15 +343,9 @@ class ProjectEventService:
                 }
             return channel.sse, queue, payload
         except BaseException:
-            if channel.sse.unsubscribe_nowait(queue):
-                if channel.task is not None:
-                    channel.task.cancel()
-                    channel.task = None
-                if channel.drain_task is not None:
-                    channel.drain_task.cancel()
-                    channel.drain_task = None
-                if self._channels.get(project_name) is channel:
-                    self._channels.pop(project_name, None)
+            if channel.sse.unsubscribe_nowait(queue) and channel.task is not None:
+                channel.task.cancel()
+                self._channels.pop(project_name, None)
             raise
 
     async def _unsubscribe(self, project_name: str, queue: asyncio.Queue) -> None:
@@ -522,11 +375,7 @@ class ProjectEventService:
         ``async with stream_events(...) as stream: async for item in stream``.
         """
         if not self._stopping:
-            try:
-                await asyncio.to_thread(self.pm.get_project_path, project_name)
-            except FileNotFoundError:
-                self._evict_idle_snapshot(project_name)
-                raise
+            await asyncio.to_thread(self.pm.get_project_path, project_name)
         if self._stopping:
             yield empty_stream()
             return
@@ -596,7 +445,7 @@ class ProjectEventService:
         changed_paths: tuple[str, ...],
     ) -> None:
         channel = self._channels.get(project_name)
-        if channel is None or not channel.sse.has_subscribers:
+        if channel is None:
             return
         channel.pending_sources.add(source)
         channel.scan_now.set()
@@ -620,122 +469,64 @@ class ProjectEventService:
         channel.scan_now.clear()
 
         batch = (origin, changes)
-        channel.pending_batches.append(batch)
         channel.inflight_batches.append(batch)
 
-        if channel.drain_task is None or channel.drain_task.done():
-            task = asyncio.create_task(
-                self._drain_explicit_batches(project_name, channel),
-                name=f"batch-drain-{project_name}",
-            )
-            channel.drain_task = task
-            self._pending_batch_tasks.add(task)
-            task.add_done_callback(self._pending_batch_tasks.discard)
+        task = asyncio.create_task(
+            self._async_rebuild_and_broadcast(project_name, channel, batch),
+            name=f"batch-rebuild-{project_name}",
+        )
+        self._pending_batch_tasks.add(task)
+        task.add_done_callback(self._pending_batch_tasks.discard)
 
-    async def _drain_explicit_batches(
+    async def _async_rebuild_and_broadcast(
         self,
         project_name: str,
         channel: _ProjectChannel,
+        batch: _ExplicitBatch,
     ) -> None:
-        """单通道串行排空显式批次，并在突发期短窗合并，避免重建风暴与队列溢出。"""
-        iterations = 0
+        """文件 I/O 在线程中执行，状态更新和广播在事件循环线程中执行。"""
         try:
-            while (
-                channel.pending_batches and self._channels.get(project_name) is channel and channel.sse.has_subscribers
-            ):
-                in_burst = iterations > 0 or (
-                    channel.last_drain_monotonic > 0.0
-                    and (time.monotonic() - channel.last_drain_monotonic) < self.burst_coalesce_window
-                )
-                if in_burst and self.burst_coalesce_window > 0:
-                    await asyncio.sleep(self.burst_coalesce_window)
-                iterations += 1
-
+            async with channel.rebuild_lock:
                 if self._channels.get(project_name) is not channel or not channel.sse.has_subscribers:
                     return
-
-                drained = channel.pending_batches[:]
-                channel.pending_batches.clear()
-                if not drained:
-                    continue
-
-                try:
-                    async with channel.rebuild_lock:
-                        if self._channels.get(project_name) is not channel or not channel.sse.has_subscribers:
-                            return
-                        # Absorb any additional batches queued while waiting for rebuild_lock.
-                        if channel.pending_batches:
-                            drained.extend(channel.pending_batches)
-                            channel.pending_batches.clear()
-
-                        covered_sources = channel.pending_sources
-                        channel.pending_sources = set()
-                        snapshot = channel.snapshot
-                        stamp = None
-                        all_task_terminal = all(_is_task_terminal_batch(origin, changes) for origin, changes in drained)
-                        if (
-                            snapshot is not None
-                            and not snapshot.missing_scripts
-                            and channel.input_stamp is not None
-                            and channel.project_dir_identity is not None
-                            and not covered_sources
-                            and all_task_terminal
-                        ):
-                            with contextlib.suppress(Exception):
-                                current_dir_id, current_stamp = await asyncio.to_thread(
-                                    lambda: (
-                                        _project_dir_identity(self.pm, project_name),
-                                        project_input_stamp(self.pm, project_name),
-                                    )
-                                )
-                                if current_dir_id == channel.project_dir_identity:
-                                    stamp = current_stamp
-                        try:
-                            if snapshot is None or stamp is None or stamp != channel.input_stamp:
-                                stamp, snapshot = await asyncio.to_thread(self._rebuild_snapshot, project_name, channel)
-                        except Exception as exc:
-                            channel.pending_sources |= covered_sources
-                            if isinstance(exc, FileNotFoundError):
-                                if await self._handle_scan_file_not_found(
-                                    project_name, channel, log_message="构建显式项目事件快照失败 project=%s"
-                                ):
-                                    return
-                            else:
-                                logger.exception("构建显式项目事件快照失败 project=%s", project_name)
-
-                            if self._channels.get(project_name) is channel and channel.sse.has_subscribers:
-                                for batch in _coalesce_explicit_batches(drained):
-                                    channel.defer_batch(batch)
-                            continue
-
-                        await self._apply_scan_result(
-                            project_name,
-                            channel,
-                            stamp,
-                            snapshot,
-                            covered_sources,
-                            batches=drained,
-                        )
-                        channel.last_drain_monotonic = time.monotonic()
-                finally:
-                    for batch in drained:
-                        with contextlib.suppress(ValueError):
-                            channel.inflight_batches.remove(batch)
-        finally:
-            if channel.drain_task is asyncio.current_task():
-                channel.drain_task = None
+                covered_sources = channel.pending_sources
+                channel.pending_sources = set()
+                origin, changes = batch
+                snapshot = channel.snapshot
+                stamp = None
                 if (
-                    channel.pending_batches
-                    and self._channels.get(project_name) is channel
-                    and channel.sse.has_subscribers
-                ):
-                    task = asyncio.create_task(
-                        self._drain_explicit_batches(project_name, channel),
-                        name=f"batch-drain-{project_name}",
+                    snapshot is not None
+                    and not snapshot.missing_scripts
+                    and channel.input_stamp is not None
+                    and not covered_sources
+                    and origin.kind == "worker"
+                    and all(
+                        change.get("entity_type") == TASK_ENTITY_TYPE and change.get("action") in _TASK_TERMINAL_ACTIONS
+                        for change in changes
                     )
-                    channel.drain_task = task
-                    self._pending_batch_tasks.add(task)
-                    task.add_done_callback(self._pending_batch_tasks.discard)
+                ):
+                    with contextlib.suppress(Exception):
+                        stamp = await asyncio.to_thread(project_input_stamp, self.pm, project_name)
+                try:
+                    if snapshot is None or stamp is None or stamp != channel.input_stamp:
+                        stamp, snapshot = await asyncio.to_thread(self._rebuild_snapshot, project_name, channel)
+                except Exception as exc:
+                    channel.pending_sources |= covered_sources
+                    if isinstance(exc, FileNotFoundError):
+                        if await self._handle_scan_file_not_found(
+                            project_name, channel, log_message="构建显式项目事件快照失败 project=%s"
+                        ):
+                            return
+                    else:
+                        logger.exception("构建显式项目事件快照失败 project=%s", project_name)
+
+                    if self._channels.get(project_name) is channel and channel.sse.has_subscribers:
+                        channel.defer_batch(batch)
+                    return
+
+                await self._apply_scan_result(project_name, channel, stamp, snapshot, covered_sources, batch=batch)
+        finally:
+            channel.inflight_batches.remove(batch)
 
     def _broadcast_changes(
         self,
@@ -856,15 +647,8 @@ class ProjectEventService:
         """同步方法（在线程池中执行）：只读加载项目状态并归一成快照，连同读盘前的输入标识。
 
         标识取在读盘之前：读盘期间落盘的变更只会让下一轮标识比对判为已变，多重建一次，
-        不会把更新的盘面误记成旧标识下的快照。项目目录被删除/替换（``(st_dev, st_ino)``
-        变化）时清空逐剧本缓存，确保绝不复用旧目录快照。
+        不会把更新的盘面误记成旧标识下的快照。
         """
-        dir_id = _project_dir_identity(self.pm, project_name)
-        if channel is not None:
-            if channel.project_dir_identity is not None and channel.project_dir_identity != dir_id:
-                channel.script_cache.clear()
-                channel.input_stamp = None
-            channel.project_dir_identity = dir_id
         stamp = project_input_stamp(self.pm, project_name)
         if self._uses_default_reader:
             return stamp, self._build_incremental_snapshot(project_name, stamp, channel)
@@ -876,18 +660,9 @@ class ProjectEventService:
         known_stamp: ProjectInputStamp | None,
         channel: _ProjectChannel | None = None,
     ) -> tuple[ProjectInputStamp, ProjectSnapshot | None]:
-        """同步方法（在线程池中执行）：轮询用的重建——目录标识与输入标识均未变时跳过，快照返回 ``None``。"""
-        dir_id = _project_dir_identity(self.pm, project_name)
-        dir_changed = (
-            channel is not None and channel.project_dir_identity is not None and channel.project_dir_identity != dir_id
-        )
-        if channel is not None:
-            if dir_changed:
-                channel.script_cache.clear()
-                channel.input_stamp = None
-            channel.project_dir_identity = dir_id
+        """同步方法（在线程池中执行）：轮询用的重建——输入标识与 ``known_stamp`` 一致时跳过，快照返回 ``None``。"""
         stamp = project_input_stamp(self.pm, project_name)
-        if not dir_changed and stamp == known_stamp:
+        if stamp == known_stamp:
             return stamp, None
         if self._uses_default_reader:
             return stamp, self._build_incremental_snapshot(project_name, stamp, channel)
@@ -918,16 +693,12 @@ class ProjectEventService:
         """
         if self._channels.get(project_name) is not channel:
             return
-        self._evict_idle_snapshot(project_name)
         self._channels.pop(project_name, None)
         channel.sse.broadcast((PROJECT_DELETED_EVENT, {"project_name": project_name}))
         logger.info("项目已被删除，终止事件流 project=%s", project_name)
         task = channel.task
         if task is not None and task is not asyncio.current_task():
             task.cancel()
-        drain = channel.drain_task
-        if drain is not None and drain is not asyncio.current_task():
-            drain.cancel()
 
     async def _handle_scan_file_not_found(
         self, project_name: str, channel: _ProjectChannel, *, log_message: str
@@ -945,7 +716,7 @@ class ProjectEventService:
         return False
 
     async def _watch_project(self, project_name: str, channel: _ProjectChannel) -> None:
-        forced = channel.snapshot is None or channel.input_stamp is None
+        forced = True
         try:
             while channel.sse.has_subscribers:
                 try:
@@ -963,13 +734,7 @@ class ProjectEventService:
                             channel.pending_sources |= covered_sources
                             raise
                         if snapshot is not None:
-                            if not channel.ready_event.is_set():
-                                # Initial snapshot / idle-reconnect refresh: update baseline silently
-                                # before ready_event fires so the subscriber gets one fresh snapshot.
-                                channel.input_stamp = stamp
-                                channel.snapshot = snapshot
-                            else:
-                                await self._apply_scan_result(project_name, channel, stamp, snapshot, covered_sources)
+                            await self._apply_scan_result(project_name, channel, stamp, snapshot, covered_sources)
                 except asyncio.CancelledError:
                     raise
                 except FileNotFoundError:
@@ -1001,7 +766,7 @@ class ProjectEventService:
         snapshot: ProjectSnapshot,
         covered_sources: set[ProjectChangeSource],
         *,
-        batches: list[_ExplicitBatch] | None = None,
+        batch: _ExplicitBatch | None = None,
     ) -> None:
         """在事件循环线程中更新基线，先交付显式批次，再补扫未覆盖的变更。"""
         # 线程池可能在 to_thread 让出执行权前就完成读盘。持有重建锁让已排队的
@@ -1012,12 +777,11 @@ class ProjectEventService:
         channel.input_stamp = stamp
         previous = channel.snapshot
         channel.snapshot = snapshot
-        deferred, channel.deferred_batches = channel.deferred_batches, []
-        covered = channel.inflight_batches + deferred
-        to_deliver = list(deferred)
-        if batches:
-            to_deliver.extend(batches)
-        for origin, explicit in _coalesce_explicit_batches(to_deliver):
+        batches, channel.deferred_batches = channel.deferred_batches, []
+        covered = channel.inflight_batches + batches
+        if batch is not None:
+            batches.append(batch)
+        for origin, explicit in batches:
             source: ProjectChangeSource = (
                 "webui" if origin.kind == "webui" else "filesystem" if origin.kind == "unknown" else "worker"
             )

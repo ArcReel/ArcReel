@@ -698,7 +698,7 @@ describe("API", () => {
       fake.latest.end();
       await flushStream();
 
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(1250);
       await flushStream();
       expect(fake.connections).toHaveLength(2);
       fake.latest.emit("snapshot", { fingerprint: "f2" });
