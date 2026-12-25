@@ -93,7 +93,7 @@ class TestSaveScriptConcurrency:
         def guarded_record(project_dir: Path, obj, files, **kwargs):
             with (
                 pytest.raises(portalocker.AlreadyLocked),
-                portalocker.Lock(script_lock, flags=portalocker.LOCK_EX | portalocker.LOCK_NB),
+                portalocker.Lock(script_lock, timeout=0, flags=portalocker.LOCK_EX | portalocker.LOCK_NB),
             ):
                 pass
             checked.append(obj["id"])

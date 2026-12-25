@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -139,8 +140,9 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
     approval_tasks: list[asyncio.Task[object]] = []
 
     class _FakeStdin:
-        def __init__(self, stdout: asyncio.StreamReader) -> None:
+        def __init__(self, stdout: asyncio.StreamReader, on_close: Callable[[], None]) -> None:
             self._stdout = stdout
+            self._on_close = on_close
             self._closing = False
             self._buffer = bytearray()
 
@@ -188,6 +190,7 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
 
         def close(self) -> None:
             self._closing = True
+            self._on_close()
 
         async def wait_closed(self) -> None:
             return None
@@ -196,7 +199,7 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
         def __init__(self) -> None:
             self.stdout = asyncio.StreamReader()
             self.stderr = asyncio.StreamReader()
-            self.stdin = _FakeStdin(self.stdout)
+            self.stdin = _FakeStdin(self.stdout, self._finish)
             self.returncode: int | None = None
             self._exited = asyncio.Event()
 
@@ -248,6 +251,7 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
     spec.on_approval = pending_approval
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    monkeypatch.setattr("server.agent_runtime.drivers.acp._CANCEL_REPLY_TIMEOUT_S", 0.05)
     driver = AcpEngineDriver(cli_manager=CliLifecycleManager())
     handle = await driver.open_session(spec)
     await handle.start()
