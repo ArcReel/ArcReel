@@ -54,7 +54,12 @@ describe("PriceEditor", () => {
 
     await pickMenuItem("添加计费项", "参考图");
     fireEvent.click(within(card("参考图")).getByRole("button", { name: "添加免费额度" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "参考图 · 每次请求的免费额度" }), { target: { value: "2" } });
+    const allowance = screen.getByRole("textbox", { name: "参考图 · 每次请求的免费额度" });
+    fireEvent.change(allowance, { target: { value: "." } });
+    expect(allowance).toHaveValue(".");
+    expect(allowance).toBeInvalid();
+    fireEvent.change(allowance, { target: { value: ".5" } });
+    expect(allowance).toHaveValue(".5");
     fireEvent.change(screen.getByRole("textbox", { name: "参考图的单价" }), { target: { value: "0.05" } });
 
     expect(saved()).toEqual({
@@ -69,7 +74,7 @@ describe("PriceEditor", () => {
           ],
           defaults: { resolution: "720p" },
         },
-        { meter: "input_images", dims: [], rows: [{ when: {}, price: 0.05 }], free_allowance: 2 },
+        { meter: "input_images", dims: [], rows: [{ when: {}, price: 0.05 }], free_allowance: 0.5 },
       ],
     });
     expect(screen.getByTestId("valid")).toHaveTextContent("true");

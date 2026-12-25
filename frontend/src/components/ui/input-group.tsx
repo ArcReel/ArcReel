@@ -55,10 +55,12 @@ function InputGroupAddon({
       data-align={align}
       className={cn(inputGroupAddonVariants({ align }), className)}
       onClick={(e) => {
-        if ((e.target as HTMLElement).closest("button")) {
+        // 菜单等 Portal 的点击也会沿 React 树冒泡，不能抢走它们管理的焦点。
+        const target = e.target as HTMLElement
+        if (!e.currentTarget.contains(target) || target.closest("button")) {
           return
         }
-        e.currentTarget.parentElement?.querySelector("input")?.focus()
+        e.currentTarget.parentElement?.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea")?.focus()
       }}
       {...props}
     />

@@ -119,7 +119,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
 
   useLeaveGuard({
     allowNavigation: to => isSessionChange(location, to),
-    dirty: !!draft,
+    dirty: !!draft.trim(),
     saving: busy,
     save: () => upload(),
     saveLabel: t("common:save_and_leave"),

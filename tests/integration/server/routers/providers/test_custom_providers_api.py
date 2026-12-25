@@ -278,44 +278,28 @@ class TestDeleteProviderCleansProjectRefs:
         assert reloaded["title"] == "Test"
 
 
-class TestFullUpdateCleansStaleModelRefs:
-    """设置页保存走 PUT /{provider_id} 整表替换模型：全局默认里指向被删模型的键随之清空。"""
+async def test_replacing_models_clears_only_removed_image_defaults(
+    custom_providers_client: TestClient, db_session: AsyncSession
+):
+    retained = {"model_id": "retained", "display_name": "Retained", "endpoint": "openai-images"}
+    payload = {**_PROVIDER_PAYLOAD, "models": [*_PROVIDER_PAYLOAD["models"], retained]}
+    pid = custom_providers_client.post("/api/v1/custom-providers", json=payload).json()["id"]
+    other = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD).json()["id"]
+    svc = ConfigService(db_session)
+    await svc.set_setting("default_image_backend", f"custom-{pid}/dall-e-3")
+    await svc.set_setting("default_image_backend_t2i", f"custom-{pid}/retained")
+    await svc.set_setting("default_image_backend_i2i", f"custom-{other}/dall-e-3")
+    await db_session.commit()
 
-    async def test_only_refs_to_deleted_models_of_this_provider_are_cleared(
-        self, custom_providers_client: TestClient, db_session: AsyncSession
-    ):
-        pid = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD).json()["id"]
-        other_pid = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD).json()["id"]
+    response = custom_providers_client.put(
+        f"/api/v1/custom-providers/{pid}",
+        json={"display_name": "Regression Test", "base_url": "https://api.example.com/v1", "models": [retained]},
+    )
 
-        svc = ConfigService(db_session)
-        await svc.set_setting("default_text_backend", f"custom-{pid}/gpt-4o")
-        await svc.set_setting("default_image_backend", f"custom-{pid}/dall-e-3")
-        await svc.set_setting("text_backend_simple", f"custom-{other_pid}/gpt-4o")
-        await svc.set_setting("default_video_backend_i2v", f"custom-{pid}/gpt-4o")
-        await db_session.commit()
-
-        resp = custom_providers_client.put(
-            f"/api/v1/custom-providers/{pid}",
-            json={
-                "display_name": "Regression Test",
-                "base_url": "https://api.example.com/v1",
-                "models": [
-                    {
-                        "model_id": "dall-e-3",
-                        "display_name": "DALL-E 3",
-                        "endpoint": "openai-images",
-                        "is_default": True,
-                        "is_enabled": True,
-                    },
-                ],
-            },
-        )
-        assert resp.status_code == 200
-
-        assert await svc.get_setting("default_text_backend", "") == f"custom-{pid}/gpt-4o"
-        assert await svc.get_setting("default_image_backend", "") == f"custom-{pid}/dall-e-3"
-        assert await svc.get_setting("text_backend_simple", "") == f"custom-{other_pid}/gpt-4o"
-        assert await svc.get_setting("default_video_backend_i2v", "") == f"custom-{pid}/gpt-4o"
+    assert response.status_code == 200
+    assert await svc.get_setting("default_image_backend", "") == ""
+    assert await svc.get_setting("default_image_backend_t2i", "") == f"custom-{pid}/retained"
+    assert await svc.get_setting("default_image_backend_i2i", "") == f"custom-{other}/dall-e-3"
 
 
 class TestDuplicateDefaultRejected:

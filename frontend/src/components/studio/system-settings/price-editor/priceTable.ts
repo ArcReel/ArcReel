@@ -18,7 +18,7 @@ export interface PriceMeter {
   dims: string[];
   rows: PriceRow[];
   defaults?: Record<string, DimValue>;
-  free_allowance?: number;
+  free_allowance?: number | null;
   cjk_double?: boolean;
 }
 
@@ -155,7 +155,7 @@ export function withDefault(meter: PriceMeter, dim: string, value: DimValue | un
   return Object.keys(defaults).length ? { ...rest, defaults } : rest;
 }
 
-export function withFreeAllowance(meter: PriceMeter, allowance: number | undefined): PriceMeter {
+export function withFreeAllowance(meter: PriceMeter, allowance: number | null | undefined): PriceMeter {
   const { free_allowance: _previous, ...rest } = meter;
   return allowance === undefined ? rest : { ...rest, free_allowance: allowance };
 }
@@ -192,7 +192,8 @@ export function priceIssues(table: PriceTable): PriceIssue[] {
         issues.push({ kind: "overlapping_rows", meter: meter.meter, row: index });
       }
     });
-    if (meter.free_allowance !== undefined && !(Number.isFinite(meter.free_allowance) && meter.free_allowance >= 0)) {
+    const allowance = meter.free_allowance;
+    if (allowance !== undefined && (allowance === null || !Number.isFinite(allowance) || allowance < 0)) {
       issues.push({ kind: "invalid_free_allowance", meter: meter.meter });
     }
   }

@@ -160,17 +160,11 @@ class TestEndpointSelectionDurationAndWireBody:
         ("model", "resolution"), [("viduq1", "720p"), ("viduq3-turbo", "4K"), ("unknown-model", "9000p")]
     )
     async def test_resolution_sent_as_requested_and_metered(self, video_output_path: Path, model: str, resolution: str):
-        _, body = await _submit_wire(
-            _profile(model)(api_key="test-key", model=model),
-            VideoGenerationRequest(prompt="x", output_path=video_output_path, resolution=resolution),
-        )
+        profile = _profile(model)
+        request = VideoGenerationRequest(prompt="x", output_path=video_output_path, resolution=resolution)
+        _, body = await _submit_wire(profile(api_key="test-key", model=model), request)
         assert body["resolution"] == resolution
-        assert (
-            ViduVideoBackend.metered_usage(
-                "viduq1", VideoGenerationRequest(prompt="x", output_path=video_output_path, resolution="720p")
-            ).dimensions["resolution"]
-            == "720p"
-        )
+        assert profile.metered_usage(model, request).dimensions["resolution"] == resolution
 
     async def test_non_q3_model_omits_audio(self, video_output_path: Path):
         ep, body = await _submit_wire(

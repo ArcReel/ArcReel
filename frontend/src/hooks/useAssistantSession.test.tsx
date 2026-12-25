@@ -444,6 +444,46 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().error).toBeNull();
     });
 
+    it("retires a retry key accepted after switching away from its session", async () => {
+      mockIdleSession();
+      const retry = createDeferred<AcceptedMessageResponse>();
+      const accepted = { session_id: "session-1", status: "accepted", entry: null, queued_message: null } as const;
+      const send = vi.spyOn(API, "sendAssistantMessage")
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockReturnValueOnce(retry.promise)
+        .mockResolvedValue(accepted);
+      const { result } = await openSession();
+      await act(async () => {
+        expect(await result.current.sendMessage("hello")).toBe(false);
+        const pending = result.current.sendMessage("hello");
+        result.current.createNewSession();
+        retry.resolve(accepted);
+        expect(await pending).toBe(false);
+        await result.current.switchSession("session-1");
+        expect(await result.current.sendMessage("hello")).toBe(true);
+      });
+      expect(send.mock.calls[1][4]).toBe(send.mock.calls[0][4]);
+      expect(send.mock.calls[2][4]).not.toBe(send.mock.calls[1][4]);
+    });
+
+    it("keeps the new draft's retry key when an older session send is accepted", async () => {
+      mockIdleSession();
+      const older = createDeferred<AcceptedMessageResponse>();
+      const send = vi.spyOn(API, "sendAssistantMessage")
+        .mockReturnValueOnce(older.promise)
+        .mockRejectedValue(new Error("offline"));
+      const { result } = await openSession();
+      await act(async () => {
+        const pending = result.current.sendMessage("older");
+        result.current.createNewSession();
+        expect(await result.current.sendMessage("draft")).toBe(false);
+        older.resolve({ session_id: "session-1", status: "accepted", entry: null, queued_message: null });
+        expect(await pending).toBe(false);
+        expect(await result.current.sendMessage("draft")).toBe(false);
+      });
+      expect(send.mock.calls[2][4]).toBe(send.mock.calls[1][4]);
+    });
+
     it("preserves terminal status arriving before send response and locks concurrent sends while in flight", async () => {
       mockIdleSession();
       const deferred = createDeferred<AcceptedMessageResponse>();

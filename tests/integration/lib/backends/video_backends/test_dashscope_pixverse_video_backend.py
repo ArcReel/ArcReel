@@ -20,8 +20,6 @@ from lib.backends.external_image_inputs import (
     ExternalImageHolderKind,
     ExternalImageLeaseOutcome,
     external_image_lease_context,
-    get_external_image_supply_adapter,
-    install_external_image_supply_adapter,
 )
 from lib.backends.video_backends.dashscope import DashScopePixVerseVideoBackend
 from lib.backends.video_capabilities import entry_video_facts, projected_video_capabilities, resolve_video_model
@@ -69,16 +67,11 @@ class _FakeSupplyAdapter:
 
 
 @pytest.fixture
-def fake_url_supply() -> Iterator[_FakeSupplyAdapter]:
-    previous = get_external_image_supply_adapter()
+def fake_url_supply(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FakeSupplyAdapter]:
     adapter = _FakeSupplyAdapter()
-    install_external_image_supply_adapter(adapter)
-    try:
-        with external_image_lease_context(holder_kind="task", holder_id="task-pixverse", session_factory=object()):
-            yield adapter
-    finally:
-        if previous is not None:
-            install_external_image_supply_adapter(previous)
+    monkeypatch.setattr("lib.backends.external_image_inputs._supply_adapter", adapter)
+    with external_image_lease_context(holder_kind="task", holder_id="task-pixverse", session_factory=object()):
+        yield adapter
 
 
 def _remote_descriptor(path: Path, size: int) -> FrozenImageDescriptor:

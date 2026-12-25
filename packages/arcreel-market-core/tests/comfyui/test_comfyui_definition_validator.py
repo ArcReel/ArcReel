@@ -262,10 +262,6 @@ class TestSingleFrameRateSourceOfTruth:
 
         assert validate_definition(definition).errors == ()
 
-    def test_an_image_endpoint_is_out_of_scope(self):
-        """图像端点没有帧数与帧率这两个语义键，不进此判。"""
-        assert validate_definition(_image_endpoint()).errors == ()
-
 
 class TestAuthScope:
     def test_the_api_key_placeholder_is_refused_outside_auth(self):

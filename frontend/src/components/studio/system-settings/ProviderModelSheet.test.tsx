@@ -118,6 +118,28 @@ describe("ProviderModelSheet", () => {
     vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: [VIDEO_ENDPOINT] });
   });
 
+  it("discards invalid edits to saved capabilities before saving other settings", async () => {
+    const overrides = { durations: [5] };
+    const detail = unmatchedVideo({
+      capabilities: { ...unmatchedVideo().capabilities, overrides, effective: overrides },
+    });
+    vi.spyOn(API, "getProviderModel").mockResolvedValue(detail);
+    const update = vi.spyOn(API, "updateProviderModel").mockResolvedValue(detail);
+    renderSheet();
+    await openAdvanced();
+    const duration = () => screen.getByRole("textbox", { name: "「可选时长」的值" });
+    const multiplier = () => screen.getByLabelText("倍率");
+    fireEvent.change(multiplier(), { target: { value: "2" } });
+    fireEvent.change(duration(), { target: { value: "bad" } });
+    expect(duration()).toBeInvalid();
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(duration()).toHaveValue("5");
+    expect(duration()).toBeValid();
+    fireEvent.change(multiplier(), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("custom-3", "relay-video", { multiplier: 3 }));
+  });
+
   it("warns that modified request URLs go back to default when the endpoint changes, and saves without them", async () => {
     const user = userEvent.setup();
     const requested = { ...VIDEO_ENDPOINT, requests: [SUBMIT] };

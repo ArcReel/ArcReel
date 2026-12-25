@@ -250,7 +250,7 @@ function MeterCard({ meter, currency, mediaType, resolutions, issues, onChange, 
           <span className="text-sm text-muted-foreground">{t("pm_pe_free_allowance")}</span>
           <NumberField
             value={meter.free_allowance}
-            onChange={(next) => onChange(withFreeAllowance(meter, next ?? Number.NaN))}
+            onChange={(next) => onChange(withFreeAllowance(meter, next))}
             label={`${name} · ${t("pm_pe_free_allowance")}`}
             suffix={meterCountUnit(t, meter.meter)}
             invalid={issues.some((issue) => issue.kind === "invalid_free_allowance")}

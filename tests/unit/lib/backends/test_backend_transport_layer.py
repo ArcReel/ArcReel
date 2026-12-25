@@ -4,12 +4,14 @@
 SDK（OpenAI、Anthropic、google-genai）与直连 httpx2 的调用通道都一样。
 """
 
-import contextlib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+import anthropic
 import httpx2
+import openai
 import pytest
+from google.genai.errors import ClientError
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.audio_backends.base import AudioSynthesisRequest
@@ -174,8 +176,10 @@ async def test_requests_leave_on_the_path_rewritten_by_the_injected_layer(call: 
         rewritten = router.route(host="relay.example", path__startswith="/rewritten/").mock(
             return_value=httpx2.Response(400, json={"error": {"message": "stop here"}})
         )
-        with contextlib.suppress(Exception):
+        with pytest.raises(
+            (httpx2.HTTPStatusError, openai.BadRequestError, anthropic.BadRequestError, ClientError), match="400"
+        ):
             await call(layer, tmp_path)
 
     assert layer.seen
-    assert rewritten.call_count == len(layer.seen)
+    assert rewritten.call_count == len(layer.seen) == len(router.calls)

@@ -6,6 +6,7 @@ import { settingsSectionPath } from "@/app-routes";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -41,7 +42,7 @@ import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { useDisplayNames } from "@/hooks/useDisplayNames";
 import { useModelCandidates } from "@/hooks/useModelCandidates";
 import { useTtsModelCapabilities } from "@/hooks/useTtsModelCapabilities";
-import { fallbackOnNonAbort } from "@/utils/async";
+import { errMsg, fallbackOnNonAbort } from "@/utils/async";
 import {
   catalogDurations,
   lookupCatalogVideoAudio,
@@ -126,6 +127,8 @@ function FieldHint({ id, children }: { id?: string; children: React.ReactNode })
 export function MediaModelSection() {
   const { t, i18n } = useTranslation("dashboard");
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [settings, setSettings] = useState<SystemConfigSettings | null>(null);
   const [options, setOptions] = useState<SystemConfigOptions | null>(null);
   const {
@@ -155,9 +158,9 @@ export function MediaModelSection() {
   );
   const bucketLabels = useGenerationTypeBucketLabels();
 
-  const fetchConfig = useCallback(async () => {
+  const fetchConfig = useCallback(async (signal?: AbortSignal) => {
     const [res, catalog, custom, autoBackends, changes] = await Promise.all([
-      API.getSystemConfig(),
+      API.getSystemConfig({ signal }),
       readProviders(i18n.language).catch(fallbackOnNonAbort("media-model-section:provider-models", [] as ProviderInfo[])),
       readCustomProviders(i18n.language).catch(fallbackOnNonAbort("media-model-section:custom-provider-models", [] as CustomProviderInfo[])),
       API.getAutoBackends().catch(fallbackOnNonAbort("media-model-section:auto-backends", null)),
@@ -165,6 +168,8 @@ export function MediaModelSection() {
         fallbackOnNonAbort("media-model-section:recommendation-changes", { changes: [] as RecommendationChange[] }),
       ),
     ]);
+    signal?.throwIfAborted();
+    setLoadError(null);
     setSettings(res.settings);
     setOptions(res.options);
     setProviders(catalog);
@@ -175,9 +180,13 @@ export function MediaModelSection() {
   }, [i18n.language]);
 
   useEffect(() => {
+    const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 依赖变更时异步拉取配置后回写
-    void fetchConfig();
-  }, [fetchConfig]);
+    void fetchConfig(controller.signal).catch((error: unknown) => {
+      if (!controller.signal.aborted) setLoadError(errMsg(error));
+    });
+    return () => controller.abort();
+  }, [fetchConfig, reloadKey]);
 
   useEffect(() => {
     void reloadCandidates();
@@ -255,8 +264,21 @@ export function MediaModelSection() {
   };
 
   if (!settings || !options) {
+    if (loadError === null) return <ProviderRowsSkeleton rows={6} />;
     return (
-      <ProviderRowsSkeleton rows={6} />
+      <div role="alert" className="flex flex-col items-start gap-2">
+        <p className="text-sm text-destructive">{t("load_failed", { message: loadError })}</p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setLoadError(null);
+            setReloadKey((key) => key + 1);
+          }}
+        >
+          {t("common:retry")}
+        </Button>
+      </div>
     );
   }
 

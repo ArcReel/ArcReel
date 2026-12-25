@@ -268,6 +268,8 @@ async def test_eviction_preserves_live_subscription(runtime):
             if isinstance(event, LiveMessage) and event.message.get("type") == "log_entry":
                 assert event.message["entry"]["content"][0]["text"] == "continued"
                 break
+        else:
+            pytest.fail("Subscription ended before the continued message arrived")
 
 
 async def test_cold_wakeup_serializes_with_send_and_switch(runtime, admission_locks):

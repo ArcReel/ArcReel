@@ -141,8 +141,10 @@ export function createAssistantSessionActions(deps: {
         projectName, content, sessionId, imagePayload, clientKey, sessionConfigArg, references, title,
       );
 
-      if (!operation.isCurrent(sessionId)) return false;
-      failedSend = null;
+      const current = operation.isCurrent(sessionId);
+      // 旧会话的回执只能清除它已被接收的重试键，保留新会话的失败记录。
+      if (current || failedSend?.clientKey === clientKey) failedSend = null;
+      if (!current) return false;
       lifecycle.abortSessionLoad();
       store.getState().setMessagesLoading(false);
 

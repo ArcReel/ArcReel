@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { episodesApi } from "@/api/episodes";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -46,9 +47,22 @@ function renderStory(imported = true) {
   } });
   const context = { openSession: vi.fn(), location: { project: "demo", view: "source" } } as unknown as StudioContextValue;
   render(<StudioContext.Provider value={context}><StudioAgentContext.Provider value={agent}>
-    <ProjectSourceWorkspace>{(stage, inspector) => <>{stage}{inspector}</>}</ProjectSourceWorkspace>
+    <LeaveGuardProvider>
+      <ProjectSourceWorkspace>{(stage, inspector) => <>{stage}{inspector}</>}</ProjectSourceWorkspace>
+    </LeaveGuardProvider>
   </StudioAgentContext.Provider></StudioContext.Provider>);
 }
+
+it("只在有可导入的原文时阻止离开", async () => {
+  renderStory();
+  fireEvent.click(await screen.findByRole("button", { name: "导入" }));
+  const draft = screen.getByRole("textbox", { name: "导入" });
+  const canLeave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  fireEvent.change(draft, { target: { value: "秋风" } });
+  expect(canLeave()).toBe(false);
+  fireEvent.change(draft, { target: { value: "  \n " } });
+  expect(canLeave()).toBe(true);
+});
 
 it("生成故事设定时不打开会话，仍可手动填写", () => {
   const generate = vi.spyOn(episodesApi, "generateOverview").mockResolvedValue({ overview: { synopsis: "秋风" } });
