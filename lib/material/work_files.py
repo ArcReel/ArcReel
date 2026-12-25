@@ -280,7 +280,14 @@ _NON_REMOTE_EXTENSIONS = frozenset(
 class _DigestIndexEntry:
     version: tuple[object, ...]
     index: dict[str, str]
-    sqlite_stat: tuple[tuple[object, ...] | None, tuple[object, ...] | None] | None = None
+    sqlite_stat: (
+        tuple[
+            tuple[int, int, int, int, int] | None,
+            tuple[int, int, int, int, int] | None,
+            tuple[int, int, int, int, int] | None,
+        ]
+        | None
+    ) = None
     settled: bool = False
 
 
@@ -304,10 +311,20 @@ def _batch_digests_scopes() -> dict[str, _BatchDigestsScope]:
     return scopes
 
 
+def invalidate_batch_remote_work_file_digests(project_path: Path) -> None:
+    """在项目 SQLite 写入时立即作废当前线程的批量远端摘要快照，避免同线程后续读取看到旧快照。"""
+    scopes = getattr(_BATCH_DIGESTS_LOCAL, "scopes", None)
+    if not scopes:
+        return
+    scope = scopes.get(os.path.realpath(project_path))
+    if scope is not None:
+        scope.snapshot = None
+
+
 @contextmanager
 def batch_remote_work_file_digests(project_path: Path, *, history: LegacyHistoryIndex | None = None) -> Generator[None]:
     """在单次只读扫描作用域内按需缓存远端工作文件摘要表，避免每个缺席文件重复加锁与查库。"""
-    key = os.path.abspath(project_path)
+    key = os.path.realpath(project_path)
     scopes = _batch_digests_scopes()
     scope = scopes.get(key)
     if scope is None:
@@ -352,15 +369,25 @@ def _file_version_with_ctime(path: Path) -> tuple[int, int, int, int, int] | Non
 
 
 def _sqlite_stat_settled(
-    sqlite_stat: tuple[tuple[int, int, int, int, int] | None, tuple[int, int, int, int, int] | None],
+    sqlite_stat: tuple[
+        tuple[int, int, int, int, int] | None,
+        tuple[int, int, int, int, int] | None,
+        tuple[int, int, int, int, int] | None,
+    ],
     now_ns: int,
 ) -> bool:
-    db_stat, wal_stat = sqlite_stat
-    if db_stat is None:
+    # 仅在 POSIX 且 inode 非零时启用 settled stat 快路径，规避 Windows NTFS 对活跃句柄 stat 延迟刷新的风险。
+    if os.name != "posix":
+        return False
+    db_stat, wal_stat, project_stat = sqlite_stat
+    if db_stat is None or db_stat[1] == 0:
         return False
     latest_ns = max(db_stat[3], db_stat[4])
-    if wal_stat is not None:
-        latest_ns = max(latest_ns, wal_stat[3], wal_stat[4])
+    for extra in (wal_stat, project_stat):
+        if extra is not None:
+            if extra[1] == 0:
+                return False
+            latest_ns = max(latest_ns, extra[3], extra[4])
     return now_ns - latest_ns > _SQLITE_SETTLED_AGE_NS
 
 
@@ -385,10 +412,12 @@ def remote_work_file_digests(project_path: Path, *, history: LegacyHistoryIndex 
 def _cached_sqlite_work_file_digests(project_path: Path, store: Any) -> Mapping[str, str]:
     from lib.artifacts.version_manager import VersionManager
 
-    project_ver = _file_version(project_path / "project.json")
+    project_json = project_path / "project.json"
+    project_stat = _file_version_with_ctime(project_json)
+    project_ver = project_stat[:4] if project_stat is not None else None
     wal_path = Path(f"{store.path}-wal")
-    sqlite_stat = (_file_version_with_ctime(store.path), _file_version_with_ctime(wal_path))
-    key = os.path.abspath(project_path)
+    sqlite_stat = (_file_version_with_ctime(store.path), _file_version_with_ctime(wal_path), project_stat)
+    key = os.path.realpath(project_path)
     with _INDEX_GUARD:
         cached = _INDEX_CACHE.get(key)
     if cached is not None and cached.settled and cached.sqlite_stat == sqlite_stat and cached.version[1] == project_ver:
@@ -400,7 +429,11 @@ def _cached_sqlite_work_file_digests(project_path: Path, store: Any) -> Mapping[
             index = cached.index
         else:
             index = {item.path: item.digest for item in _sqlite_work_files(VersionManager(project_path))}
-    post_stat = (_file_version_with_ctime(store.path), _file_version_with_ctime(wal_path))
+    post_stat = (
+        _file_version_with_ctime(store.path),
+        _file_version_with_ctime(wal_path),
+        _file_version_with_ctime(project_json),
+    )
     settled = _sqlite_stat_settled(post_stat, time.time_ns())
     with _INDEX_GUARD:
         _INDEX_CACHE[key] = _DigestIndexEntry(version=version, index=index, sqlite_stat=post_stat, settled=settled)
@@ -417,7 +450,7 @@ def _cached_work_file_digests(
     )
     if version[0] is None:
         return {}
-    key = os.path.abspath(project_path)
+    key = os.path.realpath(project_path)
     with _INDEX_GUARD:
         cached = _INDEX_CACHE.get(key)
     if cached is not None and cached.version == version:
@@ -459,7 +492,7 @@ def _recorded_work_file_digest(
     path = PurePosixPath(relative_path)
     if not _can_have_remote_work_file(path.suffix):
         return None
-    scope = _batch_digests_scopes().get(os.path.abspath(project_path))
+    scope = _batch_digests_scopes().get(os.path.realpath(project_path))
     if scope is not None:
         if scope.snapshot is None:
             scope.snapshot = remote_work_file_digests(project_path, history=history or scope.history)
@@ -991,6 +1024,7 @@ __all__ = [
     "hold_work_file",
     "hold_work_file_leases",
     "in_use_or_recent",
+    "invalidate_batch_remote_work_file_digests",
     "load_project_json",
     "local_work_files",
     "locked_remote_work_files",

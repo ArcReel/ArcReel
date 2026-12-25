@@ -14,7 +14,7 @@ from lib.artifacts.artifact_activation import (
     ensure_imported_artifact_target_state,
     snapshot_preserved_artifact_manifest,
 )
-from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
+from lib.artifacts.artifact_manifest import MANIFEST_FILENAME, ArtifactKey, ProjectArtifactManifestAdapter
 from lib.artifacts.artifact_planner import TargetStatePlanner
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
@@ -34,7 +34,6 @@ from lib.material.work_files import absent_work_file_digest, remote_work_file_di
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.resource_paths import resource_relative_path, version_snapshot_relative_path
-from tests.fakes import intercept_sqlite_connect
 
 
 def _digest(data: bytes) -> str:
@@ -169,7 +168,7 @@ def test_read_session_handles_reentrancy_writes_replacement_and_delete(tmp_path:
         connects += 1
         return orig_connect(*args, **kwargs)
 
-    intercept_sqlite_connect(monkeypatch, counting_connect)
+    monkeypatch.setattr(sqlite3, "connect", counting_connect)
 
     with store.read_session():
         assert store.current_record(("videos", "E1S01"))["prompt"] == "v1"
@@ -256,7 +255,7 @@ def test_absent_work_file_skips_json_and_respects_racy_and_settled_cache(tmp_pat
         connects += 1
         return orig_connect(*args, **kwargs)
 
-    intercept_sqlite_connect(monkeypatch, counting_connect)
+    monkeypatch.setattr(sqlite3, "connect", counting_connect)
 
     # Non-media extensions like .json / .mp4 / .wav never open SQLite
     for ext in (".json", ".mp4", ".wav", ".pdf", ".zip"):
@@ -467,7 +466,7 @@ def test_preview_media_and_episode_sources_use_single_sqlite_connect(tmp_path: P
         connects += 1
         return orig_connect(*args, **kwargs)
 
-    intercept_sqlite_connect(monkeypatch, counting_connect)
+    monkeypatch.setattr(sqlite3, "connect", counting_connect)
 
     script_units = load_episode_script_units(pm, "demo", 1)
     sources = episode_sources(pm, "demo", script_units, {u.unit_id for u in script_units.units})
@@ -522,7 +521,220 @@ def test_legacy_db_without_media_locator_table_and_corrupted_media_file(tmp_path
     assert store.list_media_locators(prefix="products/") == []
     assert store.media_locators_by_content_id("cid_1") == []
 
+    # A rolled-back write on a legacy DB must not poison the schema-ready cache
+    with pytest.raises(RuntimeError, match="abort-before-commit"), store.connection():
+        raise RuntimeError("abort-before-commit")
+    assert store.get_media_locator("products/refs/a.png") is None
+
     # Subsequent write lazily creates the tables and succeeds
     d = _digest(b"hello")
     written = store.put_media_locator("products/refs/a.png", digest=d, extension=".png")
     assert store.get_media_locator("products/refs/a.png") == written
+
+
+def test_write_connection_keeps_full_durability_and_read_session_releases_wal_read_mark(tmp_path: Path) -> None:
+    from lib.artifacts.sqlite_history import _read_sessions
+
+    store = SQLiteHistory(tmp_path)
+    store.create({"videos": {"E1S01": {"current_version": 1, "versions": [{"version": 1, "prompt": "v1"}]}}})
+
+    # Write connections retain SQLite's FULL synchronous durability (2)
+    with store.connection() as db:
+        assert db.execute("PRAGMA synchronous").fetchone() == (2,)
+        assert db.execute("PRAGMA cache_size").fetchone() == (-16000,)
+        assert db.execute("PRAGMA temp_store").fetchone() == (2,)
+
+    # Idle read_session leaves no open read transaction, sees cross-thread writes immediately, and never blocks WAL checkpoint
+    with store.read_session():
+        assert store.current_record(("videos", "E1S01"))["prompt"] == "v1"
+        session = _read_sessions()[store._root_key()]
+        assert session.conn is not None
+        assert session.conn.in_transaction is False
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(
+                store.append_selected,
+                ("videos", "E1S01"),
+                {"version": 2, "prompt": "cross-thread-v2"},
+            ).result(timeout=10)
+
+        # Next read inside the same read_session immediately sees the concurrent write
+        assert store.current_record(("videos", "E1S01"))["prompt"] == "cross-thread-v2"
+        assert session.conn.in_transaction is False
+
+        # WAL checkpoint(TRUNCATE) from an independent connection is not blocked while read_session is idle
+        with sqlite3.connect(store.path) as ckpt_db:
+            busy, log_frames, checkpointed = ckpt_db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            assert busy == 0
+            assert checkpointed == log_frames
+
+
+def test_batch_work_file_cache_invalidates_on_write_and_project_json_change(tmp_path: Path, monkeypatch) -> None:
+    import lib.material.work_files as wf_mod
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    project_json = proj / "project.json"
+    project_json.write_text(
+        json.dumps(
+            {
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+                "characters": {"Alice": {"character_sheet": "characters/Alice.png"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = SQLiteHistory(proj)
+    d1 = _digest(b"v1")
+    loc = ObjectLocator(connection_id=1, bucket="b", key="k1")
+    store.create(
+        {
+            "characters": {
+                "Alice": {
+                    "current_version": 1,
+                    "versions": [
+                        {
+                            "version": 1,
+                            "file": "versions/characters/Alice_v1.png",
+                            "content_version_id": "cv1",
+                            "content_digest": d1,
+                            "storage": loc.to_record(),
+                        }
+                    ],
+                }
+            }
+        }
+    )
+
+    # Same-thread SQLite write inside batch_inspect immediately invalidates the batch digest snapshot
+    adapter = ProjectArtifactManifestAdapter(proj)
+    with adapter.batch_inspect():
+        assert absent_work_file_digest(proj, "characters/Alice.png") == d1
+        d2 = _digest(b"extra")
+        store.put_media_locator("products/refs/extra.png", digest=d2, extension=".png", stored=loc)
+        assert absent_work_file_digest(proj, "products/refs/extra.png") == d2
+
+    # Settled cache invalidates immediately when project.json changes formal sheet path in place
+    real_time_ns = wf_mod.time.time_ns
+    monkeypatch.setattr(wf_mod.time, "time_ns", lambda: real_time_ns() + 10_000_000_000)
+    assert remote_work_file_digests(proj)["characters/Alice.png"] == d1
+
+    monkeypatch.setattr(wf_mod.time, "time_ns", real_time_ns)
+    project_json.write_text(
+        json.dumps(
+            {
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+                "characters": {"Alice": {"character_sheet": "characters/Alice.jpg"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    updated = remote_work_file_digests(proj)
+    assert "characters/Alice.png" not in updated
+    assert updated["characters/Alice.jpg"] == d1
+
+
+def test_ensure_imported_selective_gap_backfill_and_mid_import_toctou_rejection(tmp_path: Path, monkeypatch) -> None:
+    import lib.artifacts.artifact_activation as activation_mod
+
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo")
+    proj = pm.get_project_path("demo")
+    png = b"\x89PNG\r\n\x1a\n" + b"Y" * 64
+    sb_rel = resource_relative_path("storyboards", "E1S01")
+    sb_snap = version_snapshot_relative_path("storyboards", "E1S01", version=1, timestamp="20260101T000000")
+    bob_rel = "characters/Bob.png"
+    for rel in (sb_rel, sb_snap, bob_rel):
+        (proj / rel).parent.mkdir(parents=True, exist_ok=True)
+        (proj / rel).write_bytes(png)
+    (proj / "scripts").mkdir(parents=True, exist_ok=True)
+    # E1S01 references Alice whose sheet is missing -> gap-tolerant under v18+, refused under v17.
+    # Bob has a complete non-gap asset sheet -> present in BOTH v17 and v18+.
+    (proj / "scripts/episode_1.json").write_text(
+        json.dumps(
+            {
+                "episode": 1,
+                "scenes": [
+                    {
+                        "scene_id": "E1S01",
+                        "duration_seconds": 3,
+                        "image_prompt": "Alice stands here",
+                        "characters_in_scene": ["Alice"],
+                        "generated_assets": {"storyboard_image": sb_rel},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (proj / "project.json").write_text(
+        json.dumps(
+            {
+                "name": "demo",
+                "title": "Demo",
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+                "content_mode": "drama",
+                "generation_mode": "storyboard",
+                "style": "anime",
+                "style_description": "",
+                "characters": {
+                    "Alice": {"name": "Alice", "description": "hero", "character_sheet": "characters/Alice.png"},
+                    "Bob": {"name": "Bob", "description": "ally", "character_sheet": bob_rel},
+                },
+                "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json", "title": "E1"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    SQLiteHistory(proj).create(
+        {
+            "storyboards": {
+                "E1S01": {
+                    "current_version": 1,
+                    "versions": [
+                        {
+                            "version": 1,
+                            "file": sb_snap,
+                            "prompt": "p",
+                            "created_at": "2026-01-01T00:00:00Z",
+                            "content_version_id": "cv1",
+                            "content_digest": _digest(png),
+                        }
+                    ],
+                }
+            }
+        }
+    )
+
+    plan = TargetStatePlanner(proj).plan()
+    ep_key = ArtifactKey.episode_script(1)
+    sb_key = ArtifactKey.episode_storyboard(1, "E1S01")
+    bob_key = ArtifactKey.asset_sheet("character", "Bob")
+    assert sb_key in plan.entries
+    assert bob_key in plan.entries
+
+    # Omitting both sb_key (gap-tolerant) and bob_key (non-gap): ONLY sb_key is backfilled; bob_key stays unregistered
+    partial = snapshot_preserved_artifact_manifest(proj, {ep_key: plan.entries[ep_key]}, ships_unselected_versions=True)
+    ensure_imported_artifact_target_state(proj, preserved_manifest=partial)
+    restored = ProjectArtifactManifestAdapter(proj).snapshot_entries()
+    assert ep_key in restored
+    assert sb_key in restored
+    assert bob_key not in restored
+
+    # Mid-import TOCTOU: if absent characters/Alice.png appears after planning, fast-path import MUST reject
+    full = snapshot_preserved_artifact_manifest(proj, plan.entries, ships_unselected_versions=True)
+    (proj / MANIFEST_FILENAME).unlink(missing_ok=True)
+    orig_evidence = activation_mod._archived_content_evidence
+    injected = False
+
+    def inject_absent_file(*args, **kwargs):
+        nonlocal injected
+        if not injected:
+            injected = True
+            (proj / "characters/Alice.png").write_bytes(png)
+        return orig_evidence(*args, **kwargs)
+
+    monkeypatch.setattr(activation_mod, "_archived_content_evidence", inject_absent_file)
+    with pytest.raises(RuntimeError, match="appeared after preflight"):
+        ensure_imported_artifact_target_state(proj, preserved_manifest=full)
+    assert not (proj / MANIFEST_FILENAME).exists()

@@ -152,6 +152,7 @@ def ensure_media_locator_tables(db: sqlite3.Connection, *, file_key: tuple[int, 
     """在当前事务内幂等补建 ``media_locator`` 与 ``undo_media_locator`` 表及索引。
 
     不使用 ``executescript``，避免隐式提交外层 ``BEGIN IMMEDIATE`` 事务。
+    仅在两表已存在时直接登记缓存；新建表须待外层事务提交后再由调用方标记就绪，防止回滚污染缓存。
     """
     if file_key is not None:
         with _SCHEMA_CACHE_GUARD:
@@ -162,7 +163,6 @@ def ensure_media_locator_tables(db: sqlite3.Connection, *, file_key: tuple[int, 
         return False
     for statement in _MEDIA_LOCATOR_DDL:
         db.execute(statement)
-    _mark_media_locator_ready(file_key)
     return True
 
 
@@ -373,18 +373,23 @@ class SQLiteHistory:
     def connection(self) -> Generator[sqlite3.Connection]:
         self._check_symlinks()
         from lib.artifacts.formal_write import project_metadata_lock
+        from lib.material.work_files import invalidate_batch_remote_work_file_digests
 
-        with (
-            project_metadata_lock(self.project),
-            closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True, timeout=30.0)) as db,
-            db,
-        ):
-            _apply_common_pragmas(db)
-            db.execute("PRAGMA synchronous=NORMAL")
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("BEGIN IMMEDIATE")
-            ensure_media_locator_tables(db, file_key=_db_file_key(self.path))
-            yield db
+        with project_metadata_lock(self.project):
+            file_key = _db_file_key(self.path)
+            created_tables = False
+            with closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True, timeout=30.0)) as db:
+                try:
+                    with db:
+                        _apply_common_pragmas(db)
+                        db.execute("PRAGMA foreign_keys=ON")
+                        db.execute("BEGIN IMMEDIATE")
+                        created_tables = ensure_media_locator_tables(db, file_key=file_key)
+                        yield db
+                finally:
+                    invalidate_batch_remote_work_file_digests(self.project)
+            if created_tables:
+                _mark_media_locator_ready(file_key)
 
     def upgrade_schema(self) -> bool:
         """幂等补齐既有项目 SQLite 元数据库的新表（如 ``media_locator``），返回是否实际执行了建表。"""
@@ -393,16 +398,19 @@ class SQLiteHistory:
         self._check_symlinks()
         from lib.artifacts.formal_write import project_metadata_lock
 
-        with (
-            project_metadata_lock(self.project),
-            closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True, timeout=30.0)) as db,
-            db,
-        ):
-            _apply_common_pragmas(db)
-            db.execute("PRAGMA synchronous=NORMAL")
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("BEGIN IMMEDIATE")
-            return ensure_media_locator_tables(db, file_key=_db_file_key(self.path))
+        with project_metadata_lock(self.project):
+            file_key = _db_file_key(self.path)
+            with (
+                closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True, timeout=30.0)) as db,
+                db,
+            ):
+                _apply_common_pragmas(db)
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("BEGIN IMMEDIATE")
+                created = ensure_media_locator_tables(db, file_key=file_key)
+            if created:
+                _mark_media_locator_ready(file_key)
+            return created
 
     @contextmanager
     def rollback_scope(self) -> Generator[None]:
