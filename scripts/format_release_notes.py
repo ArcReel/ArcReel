@@ -47,7 +47,7 @@ _CHANGES_BLOCK_RE = re.compile(
     rf"{re.escape(CHANGES_START)}.*?{re.escape(CHANGES_BODY_START)}\n?(.*?)\n?{re.escape(CHANGES_BODY_END)}.*?{re.escape(CHANGES_END)}",
     re.DOTALL,
 )
-_H3_SPLIT_RE = re.compile(r"(?m)^(?=###\s+)")
+_SECTION_SPLIT_RE = re.compile(r"(?m)^(?=#{2,3}\s+)")
 _BULLET_LINE_RE = re.compile(r"(?m)^[*-]\s+")
 
 
@@ -130,27 +130,36 @@ def _render_downloads_block(*, tag: str, repo: str, assets: Sequence[ReleaseAsse
     return "\n".join(lines)
 
 
-def _split_sections(rest: str) -> tuple[str, list[str], list[tuple[str, str]]]:
+def _split_sections(rest: str) -> tuple[str, list[str], list[tuple[str, str]], list[str]]:
     if not rest:
-        return "", [], []
+        return "", [], [], []
 
-    parts = [p.strip() for p in _H3_SPLIT_RE.split(rest) if p.strip()]
+    parts = [p.strip() for p in _SECTION_SPLIT_RE.split(rest) if p.strip()]
     preamble = ""
     kept_sections: list[str] = []
     commit_sections: list[tuple[str, str]] = []
+    trailing_sections: list[str] = []
 
     for idx, part in enumerate(parts):
-        if idx == 0 and not part.startswith("### "):
+        if idx == 0 and not part.startswith(("## ", "### ")):
             preamble = part
+            continue
+        if part.startswith("## "):
+            if commit_sections:
+                trailing_sections.append(part)
+            else:
+                kept_sections.append(part)
             continue
         heading = part.splitlines()[0].removeprefix("### ").strip()
         label = COMMIT_SECTION_LABELS.get(heading)
         if label is not None:
             commit_sections.append((label, part))
+        elif commit_sections and trailing_sections:
+            trailing_sections.append(part)
         else:
             kept_sections.append(part)
 
-    return preamble, kept_sections, commit_sections
+    return preamble, kept_sections, commit_sections, trailing_sections
 
 
 def _render_collapsed_changes(
@@ -209,7 +218,7 @@ def format_release_body(
 ) -> str:
     unwrapped = strip_managed_wrappers(body)
     header, compare_url, rest = _extract_version_header(unwrapped)
-    preamble, kept_sections, commit_sections = _split_sections(rest)
+    preamble, kept_sections, commit_sections, trailing_sections = _split_sections(rest)
 
     blocks: list[str] = []
     if header:
@@ -237,6 +246,8 @@ def format_release_body(
             )
         else:
             blocks.extend(section for _, section in commit_sections)
+
+    blocks.extend(trailing_sections)
 
     return "\n\n".join(blocks).rstrip() + ("\n" if blocks else "")
 

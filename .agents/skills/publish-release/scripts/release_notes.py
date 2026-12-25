@@ -276,8 +276,10 @@ def with_block(text: str, version: str, block: list[str]) -> str:
             prefix.pop()
         rest = section[span[1] :]
     else:
-        prefix = [section[0]]
         first = next((i for i, line in enumerate(section) if line.startswith("### ")), len(section))
+        prefix = section[:first]
+        while prefix and not prefix[-1].strip():
+            prefix.pop()
         rest = section[first:]
     section = [*prefix, "", "", *block, "", *rest]
     return "\n".join([*lines[:start], *section, *lines[end:]]) + ("\n" if text.endswith("\n") else "")
@@ -333,23 +335,41 @@ def verify(text: str, version: str, block: list[str], where: str) -> None:
     print(f"✓ {where}：{version} 有且只有一个亮点块，与确认稿逐字一致")
 
 
-def verify_release_body(
+def _check_release_structure(
     body: str,
-    version: str,
-    block: list[str],
     *,
+    tag: str,
+    repo: str,
     assets: Sequence[object],
     where: str,
     root: Path | None = None,
 ) -> None:
     formatter = _load_formatter(root or repo_root())
-    if body.count("<details>") != body.count("</details>") or body.count(formatter.CHANGES_START) != body.count(
-        formatter.CHANGES_END
-    ):
-        sys.exit(f"校验失败：{where} 的折叠变更块标记不成对")
-    has_desktop_asset = any(getattr(asset, "name", "").endswith((".dmg", ".exe")) for asset in assets)
-    if has_desktop_asset and (body.count(formatter.DOWNLOADS_START) != 1 or body.count(formatter.DOWNLOADS_END) != 1):
-        sys.exit(f"校验失败：{where} 缺少桌面版下载表")
+    marker_pairs = (
+        (formatter.CHANGES_START, formatter.CHANGES_END),
+        (formatter.CHANGES_BODY_START, formatter.CHANGES_BODY_END),
+        (formatter.DOWNLOADS_START, formatter.DOWNLOADS_END),
+    )
+    for start_mark, end_mark in marker_pairs:
+        if body.count(start_mark) != body.count(end_mark):
+            sys.exit(f"校验失败：{where} 的托管块标记不成对（{start_mark} / {end_mark}）")
+    expected = str(formatter.format_release_body(body, tag=tag, repo=repo, assets=assets))
+    if expected.strip() != body.replace("\r\n", "\n").strip():
+        sys.exit(f"校验失败：{where} 的格式与当前资产或托管块不一致，请重试应用")
+
+
+def verify_release_body(
+    body: str,
+    version: str,
+    block: list[str],
+    *,
+    tag: str,
+    repo: str,
+    assets: Sequence[object],
+    where: str,
+    root: Path | None = None,
+) -> None:
+    _check_release_structure(body, tag=tag, repo=repo, assets=assets, where=where, root=root)
     verify(body, version, block, where)
 
 
@@ -379,6 +399,9 @@ def cmd_apply(args: argparse.Namespace) -> None:
     new_changelog = with_block(old_changelog, version, block)
     old_body, release_assets = fetch_release(tag, root)
     new_body = with_release_block(old_body, version, block, tag=tag, repo=repo, assets=release_assets, root=root)
+    _check_release_structure(
+        new_body, tag=tag, repo=repo, assets=release_assets, where=f"待写入的 GitHub Release {tag}", root=root
+    )
 
     if args.dry_run:
         show_diff(old_changelog, new_changelog, "CHANGELOG.md")
@@ -408,7 +431,16 @@ def cmd_apply(args: argparse.Namespace) -> None:
 
     verify(main_changelog(), version, block, "origin/main 的 CHANGELOG.md")
     final_body, final_assets = fetch_release(tag, root)
-    verify_release_body(final_body, version, block, assets=final_assets, where=f"GitHub Release {tag}", root=root)
+    verify_release_body(
+        final_body,
+        version,
+        block,
+        tag=tag,
+        repo=repo,
+        assets=final_assets,
+        where=f"GitHub Release {tag}",
+        root=root,
+    )
     print(f"提交：{run('git', 'log', '-1', '--format=%h %s', 'origin/main').strip()}")
     print(f"Release：{run('gh', 'release', 'view', tag, '--json', 'url', '-q', '.url').strip()}")
 
