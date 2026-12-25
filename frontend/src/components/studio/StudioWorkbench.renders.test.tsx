@@ -1,9 +1,10 @@
 import { Profiler } from "react";
-import { act, render } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
+import { episodesApi } from "@/api/episodes";
 import { projectsApi } from "@/api/projects";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -11,6 +12,8 @@ import { defaultTaskStats, useTasksStore } from "@/stores/tasks-store";
 import { makeNarrationSegment, makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { FakeSseStream } from "@/test/fakeSseStream";
 import type { TaskItem } from "@/types";
+import * as studioLayout from "./layout/useStudioLayout";
+import { shotsViewKey, type ShotsView } from "./shots/episode-shots";
 import { useStudioStore } from "./studio-store";
 import { StudioWorkbench } from "./StudioWorkbench";
 
@@ -67,12 +70,19 @@ describe("StudioWorkbench root re-render isolation", () => {
       }),
     );
     vi.spyOn(API, "getScript").mockResolvedValue({
+      script: {
+        episode: 1,
+        title: "第1集",
+        content_mode: "narration",
+        novel: { title: "n", chapter: "c" },
+        segments,
+      },
+      revision: 1,
+    });
+    vi.spyOn(episodesApi, "getEpisodeShotStatus").mockResolvedValue({
       episode: 1,
-      title: "第1集",
-      content_mode: "narration",
-      novel: { title: "n", chapter: "c" },
-      segments,
-    } as never);
+      shots: {},
+    });
     vi.spyOn(API, "locateItems").mockResolvedValue({ items: [] });
   });
 
@@ -81,7 +91,7 @@ describe("StudioWorkbench root re-render isolation", () => {
     FakeSseStream.reset();
   });
 
-  it("0 root StudioWorkbench commits on identical 3s task polls, fingerprint updates, and shot-search typing, while failure notifications still fire", async () => {
+  it("0 root StudioProject renders on identical 3s task polls, fingerprint updates, real shot-search typing, and task failure notifications", async () => {
     const initialTasks = buildTasks(200);
     const activeTasks = initialTasks.filter((t) => t.status === "running");
     const stats = { ...defaultTaskStats, running: activeTasks.length, succeeded: 195, total: 200 };
@@ -98,6 +108,9 @@ describe("StudioWorkbench root re-render isolation", () => {
     }));
     vi.spyOn(API, "getTaskStats").mockImplementation(async () => ({ stats: { ...stats } }));
 
+    // useStudioLayout is called unconditionally on every render of root StudioProject.
+    const rootLayoutSpy = vi.spyOn(studioLayout, "useStudioLayout");
+
     const commits: Array<{ phase: string; actualDuration: number }> = [];
     const onRender = (_id: string, phase: string, actualDuration: number) => {
       commits.push({ phase, actualDuration });
@@ -113,40 +126,62 @@ describe("StudioWorkbench root re-render isolation", () => {
         </Router>,
       );
     });
-    // Wait for initial async workspace + task bootstrap to settle
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
 
-    // 1) 3 identical 3s task polls -> 0 root commits
+    // Verify the real shots stage actually loaded its EpisodeScriptSnapshot and rendered all 20 shots
+    expect(await screen.findByRole("button", { name: "E1S01" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "E1S20" })).toBeInTheDocument();
+
+    // 1) 3 identical 3s task polls -> 0 root renders & 0 subtree commits
+    rootLayoutSpy.mockClear();
     commits.length = 0;
     for (let i = 0; i < 3; i++) {
       await act(async () => {
         await useTasksStore.getState().refreshTasks();
       });
     }
+    expect(rootLayoutSpy).not.toHaveBeenCalled();
     expect(commits).toHaveLength(0);
 
-    // 2) 3 unrelated updateAssetFingerprints calls -> 0 root commits
-    commits.length = 0;
+    // 2) 3 unrelated updateAssetFingerprints calls -> 0 root renders
+    rootLayoutSpy.mockClear();
     for (let i = 0; i < 3; i++) {
       act(() => {
         useProjectsStore.getState().updateAssetFingerprints({ [`storyboards/E1S0${i + 1}.png`]: 1_000_000 + i });
       });
     }
-    expect(commits).toHaveLength(0);
+    expect(rootLayoutSpy).not.toHaveBeenCalled();
 
-    // 3) 3 shot-search setViewState keystrokes -> 0 root commits
-    commits.length = 0;
-    for (const query of ["a", "ab", "abc"]) {
+    // 3) Open ShotGrid and run 3 real shot-search query keystrokes via shotsViewKey(1) -> 0 root renders while shots genuinely filter
+    const viewKey = shotsViewKey(1);
+    const gridView: ShotsView = {
+      query: "",
+      filter: "all",
+      grid: true,
+      selecting: false,
+      picked: [],
+      preview: "image",
+      viewing: false,
+    };
+    act(() => {
+      useStudioStore.getState().setViewState(viewKey, gridView);
+    });
+    const grid = within(await screen.findByTestId("shot-grid"));
+    expect(grid.getByRole("button", { name: "E1S01" })).toBeInTheDocument();
+    expect(grid.getByRole("button", { name: "E1S20" })).toBeInTheDocument();
+
+    rootLayoutSpy.mockClear();
+    for (const query of ["镜头", "镜头 2", "镜头 20"]) {
       act(() => {
-        useStudioStore.getState().setViewState("shots:1", { search: query });
+        const current = (useStudioStore.getState().viewState[viewKey] as ShotsView | undefined) ?? gridView;
+        useStudioStore.getState().setViewState(viewKey, { ...current, query });
       });
     }
-    expect(commits).toHaveLength(0);
+    expect(rootLayoutSpy).not.toHaveBeenCalled();
+    expect(grid.getByRole("button", { name: "E1S20" })).toBeInTheDocument();
+    expect(grid.queryByRole("button", { name: "E1S01" })).not.toBeInTheDocument();
 
-    // 4) A task transitions from running -> failed -> failure notification still fires reliably
+    // 4) A task transitions from running -> failed -> failure notification fires with 0 root renders
+    rootLayoutSpy.mockClear();
     const failedTask: TaskItem = {
       ...initialTasks[0],
       status: "failed",
@@ -171,8 +206,10 @@ describe("StudioWorkbench root re-render isolation", () => {
     });
     expect(useAppStore.getState().workspaceNotifications).toHaveLength(1);
     expect(useAppStore.getState().workspaceNotifications[0].tone).toBe("error");
+    expect(rootLayoutSpy).not.toHaveBeenCalled();
 
-    // 5) Subsequent identical poll after failure -> 0 commits again
+    // 5) Subsequent identical poll after failure -> 0 root renders & 0 subtree commits
+    rootLayoutSpy.mockClear();
     commits.length = 0;
     vi.mocked(API.listTasks).mockResolvedValueOnce({
       items: nextList.map((t) => ({ ...t })),
@@ -190,6 +227,7 @@ describe("StudioWorkbench root re-render isolation", () => {
     await act(async () => {
       await useTasksStore.getState().refreshTasks();
     });
+    expect(rootLayoutSpy).not.toHaveBeenCalled();
     expect(commits).toHaveLength(0);
   });
 });
