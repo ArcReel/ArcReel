@@ -1,8 +1,6 @@
 import { existsSync } from "node:fs";
 import { defineConfig } from "@playwright/test";
 
-const PORT = Number(process.env.E2E_PORT ?? 4174);
-const BASE_URL = `http://127.0.0.1:${PORT}`;
 const OUTPUT_DIR = process.env.E2E_OUTPUT_DIR ?? "./test-results";
 
 const isCI = Boolean(process.env.CI);
@@ -11,7 +9,11 @@ if (prebuilt && !existsSync(new URL("./dist/index.html", import.meta.url))) {
   throw new Error("Shared browser build is missing frontend/dist/index.html");
 }
 
-const startServer = `cd .. && uv run --frozen python -m frontend.e2e.live.backend --port ${PORT}`;
+const defaultWorkers = isCI ? 2 : 3;
+const workers = Number(process.env.E2E_WORKERS ?? (process.env.E2E_PORT ? 1 : defaultWorkers));
+if (!Number.isInteger(workers) || workers < 1) {
+  throw new Error("E2E_WORKERS must be a positive integer");
+}
 
 export default defineConfig({
   testDir: "./e2e",
@@ -19,10 +21,10 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: isCI,
   retries: 0,
-  workers: 1,
+  workers,
+  globalSetup: prebuilt ? undefined : "./e2e/live/global-setup.ts",
   reporter: isCI ? [["list"], ["html", { open: "never" }]] : [["list"]],
   use: {
-    baseURL: BASE_URL,
     browserName: "chromium",
     locale: "zh-CN",
     timezoneId: "Asia/Shanghai",
@@ -37,12 +39,4 @@ export default defineConfig({
       use: { viewport: { width: 1440, height: 900 } },
     },
   ],
-  webServer: {
-    command: prebuilt ? startServer : `pnpm exec vite build && ${startServer}`,
-    stdout: isCI ? "pipe" : "ignore",
-    url: `${BASE_URL}/health`,
-    reuseExistingServer: false,
-    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
-    timeout: 180_000,
-  },
 });

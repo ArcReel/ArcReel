@@ -86,7 +86,9 @@ pnpm exec playwright install chromium
 pnpm e2e:live
 ```
 
-并行运行多份套件时，用 `E2E_PORT` 区分端口（默认 4174），用 `E2E_OUTPUT_DIR` 区分测试产物目录（默认 `frontend/test-results`）。失败时保留 trace。`CI=1` 时可用 `PLAYWRIGHT_HTML_OUTPUT_DIR` 设置 HTML 报告目录。检查界面外观与交互时，可通过 `scripts/local_instance.py start` 拉起隔离实例进行真机核验，并在 PR 中附上截图或录屏。
+本地默认并行运行 3 个 worker，CI 默认运行 2 个，每个 worker 启动独立后端并自动分配端口。用 `E2E_WORKERS` 调整并行数。单独设置 `E2E_PORT` 时，套件以单个 worker 运行并固定普通后端端口。多个 worker 或认证后端始终自动分配端口。
+
+在同一工作目录并行运行多份套件时，用 `E2E_OUTPUT_DIR` 区分测试产物目录（默认 `frontend/test-results`）。失败时保留 trace。`CI=1` 时可用 `PLAYWRIGHT_HTML_OUTPUT_DIR` 设置 HTML 报告目录。检查界面外观与交互时，可通过 `scripts/local_instance.py start` 拉起隔离实例进行真机核验，并在 PR 中附上截图或录屏。
 
 ## 依赖管理
 

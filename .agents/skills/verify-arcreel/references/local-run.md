@@ -6,7 +6,7 @@
 - **Doctor 报 `dist_fresh: false`**：`frontend/dist/index.html` 早于最新前端源码或配置修改。停止实例，去掉 `--skip-build` 重新 `start`（或先跑 `pnpm --dir frontend build`）。
 - **Doctor 报 `spa_served: false`**：后端虽监听端口，但 `GET /` 未返回 Vite HTML 或 `/assets/*.js` 缺失。确认构建产物完整且未指向错误目录。
 - **Doctor 报 `auth_status_matches: false`**：实际 `/api/v1/auth/status` 与 `instance.json` 记录不符，通常意味着端口被其他进程接管或状态文件指向旧实例。停止并重新启动。
-- **端口被占用**：省略 `--port` 让内核自动分配空闲端口。运行 `pnpm --dir frontend e2e:live` 遇默认端口占用时，设置 `E2E_PORT=<空闲端口>`。
+- **端口被占用**：省略 `--port` 让内核自动分配空闲端口。`pnpm --dir frontend e2e:live` 默认给每个 worker 自动分配端口。
 - **`stop` 拒绝执行**：`--data-dir` 缺少 `.arcreel-local-instance` 哨兵，或与 `instance.json` 记录不匹配。`stop` 不会误杀进程或误删外部目录；改用 `start` 输出的原始 `data_dir` 重试。
 - **验证脚本结束但父任务挂起**：检查是否遗留未关闭的 `agent-browser` 会话或 CDP/ffmpeg 后台子进程。先执行 `agent-browser --session "$SESSION" close`，再调用 `local_instance.py stop`。
 - **认证模式测试**：`start --auth [--username admin] [--password <P>]` 默认密码为 `arcreel-local-verify`。匿名访问 `/api/v1/projects` 或 `/mcp` 应返回 `401`，浏览器访问 `/app/*` 应跳转到 `/login?from=...`。

@@ -95,7 +95,9 @@ pnpm exec playwright install chromium
 pnpm e2e:live
 ```
 
-For parallel runs, set a separate port (`E2E_PORT`, default 4174) and output directory (`E2E_OUTPUT_DIR`, default `frontend/test-results`) for each suite. Failed tests retain a trace. With `CI=1`, set `PLAYWRIGHT_HTML_OUTPUT_DIR` to choose the HTML report directory. For visual and interactive verification, start an isolated instance with `scripts/local_instance.py start` and attach screenshots or a screen recording to the pull request.
+The suite defaults to three parallel workers locally and two in CI. Each worker starts its own backend on an automatically assigned port. Set `E2E_WORKERS` to change the worker count. Setting only `E2E_PORT` selects one worker and fixes the port for the standard backend. Parallel workers and the auth backend always use automatically assigned ports.
+
+For concurrent runs in the same checkout, give each suite its own output directory with `E2E_OUTPUT_DIR` (default `frontend/test-results`). Failed tests retain a trace. With `CI=1`, set `PLAYWRIGHT_HTML_OUTPUT_DIR` to choose the HTML report directory. For visual and interactive verification, start an isolated instance with `scripts/local_instance.py start` and attach screenshots or a screen recording to the pull request.
 
 ## Dependency Management {#dependency-management}
 

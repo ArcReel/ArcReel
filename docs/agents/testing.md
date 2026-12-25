@@ -20,10 +20,12 @@
 | 市场或目录子包 | 在 `packages/<子包>/` 下跑 `uv run python -m pytest`，再补跑主仓调用方；消息键变化另跑 `tests/unit/lib/i18n/`。 |
 | 前端源码或组件测试 | 在 `frontend/` 下跑变更的测试文件或 `pnpm exec vitest related --run <源文件>`；改 TypeScript 源码补跑 `pnpm typecheck`。 |
 | 文档站 | 触发 `website` 的改动仅涉及仍存在的站点 Markdown、MDX 或翻译锁时，快检运行 `pnpm --dir website check:docs`，检查译文、锚点和英文界面消息中的中文。其他情况、`--full` 或点名 `website` 时运行 `pnpm --dir website check`，包括界面翻译键检查。 |
-| 跨层读写与任务流全栈实机（E2E） | 修改跨前后端的写入持久化、任务入队与收尾、脚本编辑与冲突处理、SSE 推送或项目迁移时，运行 `uv run python scripts/gate.py e2e-live`（单点调试可在 `frontend/` 下跑 `pnpm e2e:live <spec>`）。多 worktree 并行时用 `E2E_PORT` 指定空闲端口。失败时在 `frontend/test-results/` 查 `trace.zip`，CI 另归档 `e2e-live-diagnostics`。 |
+| 跨层读写与任务流全栈实机（E2E） | 修改跨前后端的写入持久化、任务入队与收尾、脚本编辑与冲突处理、SSE 推送或项目迁移时，运行 `uv run python scripts/gate.py e2e-live`（单点调试可在 `frontend/` 下跑 `pnpm e2e:live <spec>`）。每个 worker 使用独立后端和自动分配的端口。失败时在 `frontend/test-results/` 查 `trace.zip`，CI 另归档 `e2e-live-diagnostics`。 |
 | 真机交互与视觉验证 | 需要拉起隔离本地实例、用真实浏览器核验交互与视觉效果时，调用 [`verify-arcreel`](../../.agents/skills/verify-arcreel/SKILL.md)（通过 `uv run python scripts/local_instance.py start` 启动实例）。 |
 
-本地运行 `pnpm e2e:live` 时，Playwright 会在启动服务前构建前端；`gate.py e2e-live` 先构建一次 `frontend/dist` 再以 `E2E_PREBUILT=1` 复用。CI 浏览器作业统一通过 [restore-browser-build](../../.github/actions/restore-browser-build/action.yml) 校验并恢复同次运行的构建产物。PR 和 Nightly 均由 `browser-build` 构建。
+本地运行 `pnpm e2e:live` 时，Playwright 在启动 worker 前构建一次前端。本地默认使用 3 个 worker，CI 默认使用 2 个，可通过 `E2E_WORKERS` 调整。单独设置 `E2E_PORT` 时改用单 worker 并固定普通后端端口，多个 worker 或认证后端始终自动分配端口。
+
+`gate.py e2e-live` 先构建一次 `frontend/dist` 再以 `E2E_PREBUILT=1` 复用。CI 浏览器作业统一通过 [restore-browser-build](../../.github/actions/restore-browser-build/action.yml) 校验并恢复同次运行的构建产物。PR 和 Nightly 均由 `browser-build` 构建。
 
 ## 属性测试与反例重放
 

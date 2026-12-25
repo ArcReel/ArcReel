@@ -1,5 +1,6 @@
 import { createReadStream, readFileSync } from "node:fs";
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import type { APIRequestContext } from "@playwright/test";
+import { expect, test } from "./live-fixture.ts";
 
 const API = "/api/v1";
 const PNG = new URL("../../public/android-chrome-192x192.png", import.meta.url);

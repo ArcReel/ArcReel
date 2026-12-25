@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./live-fixture.ts";
 
 test("原文选段建镜后保留本地草稿，核对另一窗口的修订再保存", async ({ page, request }) => {
   const name = "live-manuscript";
