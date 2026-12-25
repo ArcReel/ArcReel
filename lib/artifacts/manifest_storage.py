@@ -49,7 +49,11 @@ from lib.artifacts.manifest_types import (
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.infra.content_digest import cached_file_digest, digest_stream, remember_file_digest
 from lib.infra.project_write_journal import has_sqlite_history, track_write
-from lib.material.work_files import absent_work_file_digest, batch_remote_work_file_digests
+from lib.material.work_files import (
+    absent_work_file_digest,
+    batch_remote_work_file_digests,
+    invalidate_batch_remote_work_file_digests,
+)
 
 
 def _binary_open_flag() -> int:
@@ -799,15 +803,17 @@ class ProjectArtifactManifestAdapter:
         """
 
         encoded = encode_target_entries(entries)
-        with self.batch_inspect():
-            for entry in encoded.values():
-                observation = self.inspect_artifact(entry.artifact_path)
-                if observation.blocker is not None:
-                    raise ArtifactRegistrationError(observation.blocker.detail)
-                if not observation.present:
-                    raise ArtifactRegistrationError(f"artifact is not present: {entry.artifact_path}")
         new_bytes = serialize_manifest(encoded)
         with self._locked() as root_fd:
+            # An enclosing read batch may have observed remote versions before we acquired the lock.
+            invalidate_batch_remote_work_file_digests(self._project_dir)
+            with self.batch_inspect():
+                for entry in encoded.values():
+                    observation = self.inspect_artifact(entry.artifact_path)
+                    if observation.blocker is not None:
+                        raise ArtifactRegistrationError(observation.blocker.detail)
+                    if not observation.present:
+                        raise ArtifactRegistrationError(f"artifact is not present: {entry.artifact_path}")
             _current, original_bytes = self._load_unlocked(root_fd)
             if original_bytes == new_bytes:
                 return False

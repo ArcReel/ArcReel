@@ -14,7 +14,14 @@ from lib.artifacts.artifact_activation import (
     ensure_imported_artifact_target_state,
     snapshot_preserved_artifact_manifest,
 )
-from lib.artifacts.artifact_manifest import MANIFEST_FILENAME, ArtifactKey, ProjectArtifactManifestAdapter
+from lib.artifacts.artifact_manifest import (
+    MANIFEST_FILENAME,
+    ArtifactBasis,
+    ArtifactKey,
+    ArtifactManifestEntry,
+    ArtifactRegistrationError,
+    ProjectArtifactManifestAdapter,
+)
 from lib.artifacts.artifact_planner import TargetStatePlanner
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
@@ -187,16 +194,18 @@ def test_read_session_handles_reentrancy_writes_replacement_and_delete(tmp_path:
         store.append_selected(("videos", "E1S01"), {"version": 2, "prompt": "v2"})
         assert store.current_record(("videos", "E1S01"))["prompt"] == "v2"
 
-        # Atomic DB file replacement mid-session is detected via (dev, ino) and reopens cleanly
-        replacement_proj = tmp_path / "replacement"
-        replacement_proj.mkdir()
-        SQLiteHistory(replacement_proj).create(
-            {"videos": {"E1S01": {"current_version": 3, "versions": [{"version": 3, "prompt": "replaced"}]}}}
-        )
-        os.replace(SQLiteHistory(replacement_proj).path, store.path)
-        for suffix in ("-wal", "-shm"):
-            Path(f"{store.path}{suffix}").unlink(missing_ok=True)
-        assert store.current_record(("videos", "E1S01"))["prompt"] == "replaced"
+        # Windows denies replacing an open SQLite file.
+        if os.name == "posix":
+            # Atomic DB file replacement mid-session is detected via (dev, ino) and reopens cleanly
+            replacement_proj = tmp_path / "replacement"
+            replacement_proj.mkdir()
+            SQLiteHistory(replacement_proj).create(
+                {"videos": {"E1S01": {"current_version": 3, "versions": [{"version": 3, "prompt": "replaced"}]}}}
+            )
+            os.replace(SQLiteHistory(replacement_proj).path, store.path)
+            for suffix in ("-wal", "-shm"):
+                Path(f"{store.path}{suffix}").unlink(missing_ok=True)
+            assert store.current_record(("videos", "E1S01"))["prompt"] == "replaced"
 
     # After read_session exits, directory can be deleted and recreated cleanly (no held FDs)
     shutil.rmtree(proj)
@@ -240,7 +249,43 @@ def test_read_session_concurrent_reads_and_writes(tmp_path: Path) -> None:
     assert store.current_record(("videos", "E1S01"))["version"] == 21
 
 
-def test_absent_work_file_skips_json_and_respects_racy_and_settled_cache(tmp_path: Path, monkeypatch) -> None:
+def test_manifest_rechecks_remote_shot_deleted_before_lock(tmp_path: Path, monkeypatch) -> None:
+    store = SQLiteHistory(tmp_path)
+    store.create({})
+    shot = ("storyboards", "E1S01")
+    store.append_selected(
+        shot,
+        {
+            "version": 1,
+            "file": "versions/storyboards/E1S01_v1.png",
+            "content_version_id": "cv1",
+            "content_digest": _digest(b"shot"),
+            "storage": ObjectLocator(connection_id=1, bucket="b", key="shot").to_record(),
+        },
+    )
+    adapter = ProjectArtifactManifestAdapter(tmp_path)
+    path = resource_relative_path(*shot)
+    entry = ArtifactManifestEntry(
+        artifact_path=path, basis_digest=ArtifactBasis.build("shot", kind_version=1, inputs={}).digest
+    )
+    locked = adapter._locked
+
+    def delete_before_lock():
+        batch = store.resources([shot])
+        del batch[shot[0]][shot[1]]
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(store.save, batch).result(timeout=10)
+        return locked()
+
+    monkeypatch.setattr(adapter, "_locked", delete_before_lock)
+    with adapter.batch_inspect():
+        assert adapter.inspect_artifact(path).present
+        with pytest.raises(ArtifactRegistrationError, match="artifact is not present"):
+            adapter.replace_entries_atomically({ArtifactKey.episode_storyboard(1, shot[1]): entry})
+    assert not (tmp_path / MANIFEST_FILENAME).exists()
+
+
+def test_absent_work_file_respects_racy_and_settled_cache(tmp_path: Path, monkeypatch) -> None:
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / "project.json").write_text(json.dumps({"schema_version": CURRENT_PROJECT_SCHEMA_VERSION}), encoding="utf-8")
@@ -257,16 +302,12 @@ def test_absent_work_file_skips_json_and_respects_racy_and_settled_cache(tmp_pat
 
     monkeypatch.setattr(sqlite3, "connect", counting_connect)
 
-    # Non-media extensions like .json / .mp4 / .wav never open SQLite
-    for ext in (".json", ".mp4", ".wav", ".pdf", ".zip"):
-        assert absent_work_file_digest(proj, f"presentations/E1S01{ext}") is None
-    assert connects == 0
-
-    # Extensionless unversioned remote media STILL resolves properly
+    # The stored extension can differ from the working file's suffix.
     d1 = _digest(b"portrait1")
     loc = ObjectLocator(connection_id=1, bucket="b", key="k_portrait")
-    store.put_media_locator("characters/refs/portrait", digest=d1, extension=".png", stored=loc)
-    assert absent_work_file_digest(proj, "characters/refs/portrait") == d1
+    for path in ("characters/refs/portrait", "characters/refs/portrait.txt"):
+        store.put_media_locator(path, digest=d1, extension=".png", stored=loc)
+        assert absent_work_file_digest(proj, path) == d1
 
     # Racy-window freshly written update is immediately visible (never stale)
     d2 = _digest(b"portrait2")
@@ -282,7 +323,7 @@ def test_absent_work_file_skips_json_and_respects_racy_and_settled_cache(tmp_pat
             assert not obs.present
     assert connects == 1
 
-    # Settled DB (> 2s old) serves repeated standalone remote_work_file_digests with 0 SQLite opens
+    # Only POSIX can reuse settled file stats without reading the SQLite revision.
     import lib.material.work_files as wf_mod
 
     real_time_ns = wf_mod.time.time_ns
@@ -292,7 +333,7 @@ def test_absent_work_file_skips_json_and_respects_racy_and_settled_cache(tmp_pat
     connects = 0
     for _ in range(10):
         assert remote_work_file_digests(proj)["characters/refs/portrait"] == d2
-    assert connects == 0
+    assert connects == (0 if os.name == "posix" else 10)
 
     # Mutating the settled DB immediately invalidates the settled cache
     monkeypatch.setattr(wf_mod.time, "time_ns", real_time_ns)
@@ -525,6 +566,10 @@ def test_legacy_db_without_media_locator_table_and_corrupted_media_file(tmp_path
     with pytest.raises(RuntimeError, match="abort-before-commit"), store.connection():
         raise RuntimeError("abort-before-commit")
     assert store.get_media_locator("products/refs/a.png") is None
+
+    # Explicit rollback also discards the DDL, despite normal context exit.
+    with store.connection() as db:
+        db.rollback()
 
     # Subsequent write lazily creates the tables and succeeds
     d = _digest(b"hello")

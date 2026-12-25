@@ -377,19 +377,17 @@ class SQLiteHistory:
 
         with project_metadata_lock(self.project):
             file_key = _db_file_key(self.path)
-            created_tables = False
             with closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True, timeout=30.0)) as db:
                 try:
                     with db:
                         _apply_common_pragmas(db)
                         db.execute("PRAGMA foreign_keys=ON")
                         db.execute("BEGIN IMMEDIATE")
-                        created_tables = ensure_media_locator_tables(db, file_key=file_key)
+                        # 调用方可显式回滚建表事务，交给下次连接确认两表已提交后再缓存。
+                        ensure_media_locator_tables(db, file_key=file_key)
                         yield db
                 finally:
                     invalidate_batch_remote_work_file_digests(self.project)
-            if created_tables:
-                _mark_media_locator_ready(file_key)
 
     def upgrade_schema(self) -> bool:
         """幂等补齐既有项目 SQLite 元数据库的新表（如 ``media_locator``），返回是否实际执行了建表。"""

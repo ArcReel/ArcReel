@@ -40,7 +40,7 @@ from lib.infra.api_errors import BadGatewayError, ConflictError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.content_digest import sha256_file
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
-from lib.material.formal_objects import stored_object_keys, stores_extension_remotely
+from lib.material.formal_objects import stored_object_keys
 from lib.material.storage import (
     CONTENT_DIGEST,
     CONTENT_VERSION_ID,
@@ -271,9 +271,6 @@ def _work_files_from_rows(rows, project, lookup_locator=None):
 
 _INDEX_GUARD = threading.Lock()
 _SQLITE_SETTLED_AGE_NS = 2_000_000_000
-_NON_REMOTE_EXTENSIONS = frozenset(
-    {".json", ".mp4", ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".pdf", ".zip", ".txt", ".srt", ".vtt", ".md"}
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,13 +334,6 @@ def batch_remote_work_file_digests(project_path: Path, *, history: LegacyHistory
         scope.depth -= 1
         if scope.depth == 0:
             scopes.pop(key, None)
-
-
-def _can_have_remote_work_file(suffix: str) -> bool:
-    if stores_extension_remotely(suffix):
-        return True
-    # 无扩展名路径仍可能以显式扩展名写入 media_locator；已知非图片扩展名绝不会有远端工作文件。
-    return suffix.lower() not in _NON_REMOTE_EXTENSIONS
 
 
 def _file_version(path: Path) -> tuple[object, ...] | None:
@@ -490,8 +480,6 @@ def _recorded_work_file_digest(
     project_path: Path, relative_path: str, *, history: LegacyHistoryIndex | None = None
 ) -> str | None:
     path = PurePosixPath(relative_path)
-    if not _can_have_remote_work_file(path.suffix):
-        return None
     scope = _batch_digests_scopes().get(os.path.realpath(project_path))
     if scope is not None:
         if scope.snapshot is None:
