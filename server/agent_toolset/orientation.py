@@ -12,10 +12,8 @@ GET_MODEL_CAPABILITIES = ToolDeclaration(
     name="get_model_capabilities",
     risk=ToolRisk.READ_ONLY,
     description=(
-        "查询项目当前图像（t2i/i2i 参考图上限）、视频模型能力（支持时长、参考生视频与尾帧档位及项目偏好）、"
-        "宫格能力（large_grid_allowed、max_cell_count 及可选单集 reference_inputs）"
-        "与/或音频模型能力（TTS 能力与可用音色列表）。"
-        "media_type 可选 image / video / grid / audio，省略时同时返回全部。只读，不向供应商发请求。"
+        "查询图像/视频/宫格/音频模型能力。media_type 可选 image/video/grid/audio，省略返全部。"
+        "查 image/video/audio 勿传 episode/script；仅查单集 grid 统计时同时传 episode 与 script。只读。"
     ),
     request_model=ModelCapabilitiesRequest,
     migration=Exempt("只读：查询模型能力与项目偏好，不读写产物清单、不签发写入凭据；迁移失败时仍须可用。"),

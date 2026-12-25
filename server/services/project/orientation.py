@@ -317,9 +317,9 @@ class ModelCapabilitiesRequest(BaseModel):
     @model_validator(mode="after")
     def _validate_grid_scope(self) -> Self:
         if (self.episode is None) != (self.script is None):
-            raise ValueError("episode 与 script 必须同时提供或同时省略")
+            raise ValueError("episode 与 script 必须同时提供或同时省略；仅查单集 grid 参考图统计时需要两者")
         if self.episode is not None and self.media_type not in (None, "grid"):
-            raise ValueError("episode 与 script 仅在 media_type='grid' 或省略时可用")
+            raise ValueError("查 image/video/audio 能力时请省略 episode 与 script，仅 media_type='grid' 或省略时可用")
         return self
 
 

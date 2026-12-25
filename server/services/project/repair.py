@@ -103,7 +103,8 @@ class UpsertProjectAssetsRequest(BaseModel):
         description="本批要登记或更新的资产表，分别对应角色、场景、道具、商品。角色造型写在本体的 derivatives 中。"
     )
     entries: dict[str, AssetEntry] = Field(
-        min_length=1, description="以资产名为键，值为要写入的字段。新名称创建条目，已有名称只合并本次提供的字段。"
+        min_length=1,
+        description='以资产名为键的对象映射（非数组），如 {"林夕": {"description": "..."}}；已有名称仅合并传入字段。',
     )
 
     @model_validator(mode="after")
@@ -111,9 +112,9 @@ class UpsertProjectAssetsRequest(BaseModel):
         writable = ASSET_SPECS[resolve_asset_type(self.table)].agent_writable_fields
         for name, entry in self.entries.items():
             if not entry.model_fields_set:
-                raise ValueError(f"{name} 至少提供一个可写字段")
+                raise ValueError(f"{name} 至少提供一个可写字段（{sorted(writable)}）")
             if invalid := entry.model_fields_set - writable:
-                raise ValueError(f"{self.table} 不支持字段 {sorted(invalid)}")
+                raise ValueError(f"{self.table} 不支持字段 {sorted(invalid)}；该表仅支持 {sorted(writable)}")
         return self
 
 

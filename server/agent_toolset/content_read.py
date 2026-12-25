@@ -53,7 +53,7 @@ READ_PROJECT_FILE = ToolDeclaration(
 GET_EPISODE_SCRIPT = ToolDeclaration(
     name="get_episode_script",
     risk=ToolRisk.READ_ONLY,
-    description="读取正式脚本与整数修订号，history=true 附历史列表，revision 可指定历史版本。改稿向 patch_episode_script 提交实际读到的 base_revision。只读；升级失败时不签发 revision 并返回 project_migration_failed。",
+    description="读取正式脚本与整数修订号（script 传纯文件名如 episode_1.json，不含 scripts/；可用 get_project_context 查文件名）。history=true 附历史，revision 指定历史版；改稿传读到的 base_revision。",
     request_model=EpisodeScriptRequest,
     migration=READ_CHECK,
     domain_key="episode_script",

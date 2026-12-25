@@ -285,7 +285,13 @@ async def get_episode_script(
     """读一集剧本并签发 revision；迁移失败的项目不签发 revision，返回完整的迁移 problem。"""
     filename = request.value.script
     if not filename or "/" in filename or "\\" in filename or filename in {".", ".."}:
-        return ToolOutcome(problem=ToolProblem("invalid_request", "script 必须是纯文件名"))
+        return ToolOutcome(
+            problem=ToolProblem(
+                "invalid_request",
+                "script 必须是纯文件名（如 episode_1.json，不要带 scripts/ 前缀）；可用 get_project_context 查看各集 script_file",
+                action="get_project_context",
+            )
+        )
     try:
         failure = await asyncio.to_thread(project_migration_failure, scope.project_name, services.projects)
         if failure is not None:
@@ -312,7 +318,8 @@ async def get_episode_script(
         return ToolOutcome(
             problem=ToolProblem(
                 "file_not_found",
-                f"剧本文件 {filename!r} 不存在；请先核对集号或新建空白脚本。",
+                f"剧本文件 {filename!r} 不存在；请先用 get_project_context 核对各集 script_file，或用 manage_episode 新建空白分集脚本。",
+                action="get_project_context",
             )
         )
     except (TypeError, ValueError) as exc:
