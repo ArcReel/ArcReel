@@ -50,7 +50,9 @@
 
 普通 PR 和 `main` 推送按改动选择测试域。前端或后端域变更（包括共享协议、Alembic 和项目迁移）必须通过 `e2e-live`。聚合检查 `ci-required` 逐项核对各域应跑作业，任何必跑作业被跳过都会失败。Nightly 每次运行全部实机用例，并将构建和实机作业结果纳入告警汇总。PR 的 `changes` 作业记录受测合并提交，摘要列出改动涉及的静态门禁文件。PR 压缩合并到 `main` 后，若未改动工作流或 CI 门禁，`main` 会核对该 PR 最近一次未取消的 `Tests` 运行。受测合并提交的两个父提交必须依次为推送前的 `main` 和 PR 头提交，且受测 Git 树必须与合并结果完全一致。只有该次运行和各受影响域的必跑作业、步骤都成功时才复用结果。证据缺失或任一条件不满足时，重新运行受影响域。
 
-每周日 02:00 UTC、推送 `v*` 标签或手动运行 `weekly-full.yml` 时，Tests 工作流通过 `full: true` 运行全部域。`release-please--*` 发布 PR 自动使用同一范围。巡检包括容器健康检查、PostgreSQL 16、17、18、19 兼容测试和发布完整性检查。
+每周日 02:00 UTC、推送 `v*` 标签或手动运行 `weekly-full.yml` 时，Tests 工作流通过 `full: true` 运行全部域。巡检包括容器健康检查、PostgreSQL 16、17、18、19 兼容测试和发布完整性检查。
+
+`release-please--*` 发布 PR 在草稿阶段跳过 Tests、CodeQL 和桌面冒烟测试，包括 `ci-required` 和 `codeql-required`。发版时运行 `gh pr ready <PR>`。转为可评审时（`ready_for_review`）及之后每次更新提交都会触发全量 Tests、两种语言的 CodeQL 扫描和 macOS、Windows 桌面冒烟测试。等待最新提交的全部检查通过后再合并。
 
 新增每夜深度检查时，在 `nightly-full.yml` 定义作业并将其 ID 加入 `report.needs`。汇总作业读取每个直接依赖的 `result`，仅在全部成功时执行恢复流程。矩阵作业使用 `fail-fast: false`，失败时保留诊断。
 

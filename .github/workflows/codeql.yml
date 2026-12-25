@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: "22 9 * * 3"
 
@@ -13,6 +14,7 @@ permissions:
 
 jobs:
   changes:
+    if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -26,7 +28,7 @@ jobs:
       - uses: ./.github/actions/domain-filter
         id: domains
         with:
-          full: ${{ github.event_name == 'schedule' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--')) }}
+          full: ${{ github.event_name == 'schedule' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && !github.event.pull_request.draft) }}
       - id: languages
         env:
           BACKEND: ${{ steps.domains.outputs.backend }}
@@ -73,7 +75,7 @@ jobs:
           category: "/language:${{ matrix.language }}"
 
   codeql-required:
-    if: always()
+    if: always() && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.draft)
     needs: [changes, analyze]
     runs-on: ubuntu-latest
     steps:

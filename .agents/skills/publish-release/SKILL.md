@@ -12,7 +12,11 @@ disable-model-invocation: true
 
 调用本 skill 即授权在闸门通过时合并。
 
-Release PR 的分支是 `release-please--branches--main--components--arcreel`。闸门：release-please 针对 `origin/main` 最新提交的运行已完成，且全部检查通过。release-please 只在 Changelog 有变化时重建 Release 分支，所以 head 可以落后于不进 Changelog 的提交。闸门不过时修复提交到 `main`，release-please 会随 `main` 的推送重建 Release 分支。
+release-please 在 `release-please--branches--main--components--arcreel` 分支上创建草稿 PR，避免每次合入 `main` 都触发全量 CI。
+
+1. 等待 release-please 完成对 `origin/main` 最新提交的处理。只有 Changelog 变化时它才重建发布分支，因此 PR 可以落后于不进 Changelog 的提交。
+2. 如果 PR 仍是草稿，运行 `gh pr ready <PR>` 将其标记为可评审。
+3. 确认最新 PR 提交的全量 Tests、CodeQL 和 macOS、Windows 桌面冒烟测试均已运行，所有检查通过后再合并。草稿阶段跳过的检查不算通过。检查失败时将修复合入 `main`，等待 release-please 更新后重新核对。
 
 切入 `v1.0.0` 正式版时，在实际切版提交的 commit footer 中一次性写入 `Release-As: 1.0.0` 触发目标版本，不在 `.release-please-config.json` 中常驻 `release-as` 字段。
 

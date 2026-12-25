@@ -74,7 +74,7 @@ pnpm build                 # 构建中英文版本并检查链接和锚点
 
 开发时运行 `uv run python scripts/gate.py --changed`，push 前追加 `--full` 以完整验证受影响域。后端增量快检按当前 `merge-base` 在共享缓存目录（默认 `~/.cache/arcreel/testmon-seeds/`，可通过 `ARCREEL_TESTMON_SEED_DIR` 覆盖）复用 `.testmondata` 种子：仅在冷启动全量采集全部通过后原子发布单文件快照并保留最近 2 份基线，新 worktree 命中同 `merge-base` 种子时自动继承并跳过冷启动。选域与测试说明见 [`AGENTS.md`](https://github.com/ArcReel/ArcReel/blob/main/AGENTS.md) 的「工具链与校验」一节以及 [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md)。
 
-PR 和 `main` 推送按改动选择 CI 检查。前端或后端域变更时，`e2e-live` 必须通过，跳过该作业会导致 `ci-required` 失败。Nightly 每次运行全部实机用例并汇总深度检查结果。每周巡检和发布候选运行全部域，包括容器健康检查与数据库兼容矩阵。共享配置变更后，可在 GitHub Actions 中手动运行 **Weekly and release verification** 提前验证。
+普通 PR 和 `main` 推送按改动选择 CI 检查。前端或后端域变更时，`e2e-live` 必须通过，跳过该作业会导致 `ci-required` 失败。Nightly 每次运行全部实机用例并汇总深度检查结果。每周巡检和已标记为可评审的发布 PR 运行全部域，包括容器健康检查与数据库兼容矩阵。共享配置变更后，可在 GitHub Actions 中手动运行 **Weekly and release verification** 提前验证。
 
 ### 前端全栈实机测试
 
@@ -169,8 +169,9 @@ gh workflow run sync-public-skills.yml --ref <tag>
 ### 工作流程
 
 1. PR 按 conventional commits 规范以 squash merge 合入 `main`
-2. release-please 扫描自上次发版以来的 commit，自动创建或更新标题形如 `chore(main): release X.Y.Z` 的 Release PR，其中包含下一个版本号以及更新后的 `CHANGELOG.md`
-3. 合并该 Release PR 后，系统会自动创建 `vX.Y.Z` tag 并发布对应的 GitHub Release；`scripts/format_release_notes.py` 会在正文顶部维护桌面版下载表格，并在存在版本亮点或条目过多时折叠原始提交明细（`CHANGELOG.md` 仍保留完整归档）
+2. release-please 扫描自上次发版以来的 commit，自动创建或更新标题形如 `chore(main): release X.Y.Z` 的 Release PR，其中包含下一个版本号以及更新后的 `CHANGELOG.md`。新建的 PR 默认为草稿，避免每次合入 `main` 都触发全量 CI。
+3. 准备发版时，维护者运行 `gh pr ready <PR>` 将草稿标记为可评审。等待最新提交的全量 Tests、CodeQL 和 macOS、Windows 桌面冒烟测试全部通过后再合并。
+4. 合并该 Release PR 后，系统会自动创建 `vX.Y.Z` tag 并发布对应的 GitHub Release；`scripts/format_release_notes.py` 会在正文顶部维护桌面版下载表格，并在存在版本亮点或条目过多时折叠原始提交明细（`CHANGELOG.md` 仍保留完整归档）
 
 ### commit type → 版本步进
 

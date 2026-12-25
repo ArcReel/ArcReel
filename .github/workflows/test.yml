@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
     inputs:
       full:
@@ -23,6 +24,7 @@ env:
 
 jobs:
   changes:
+    if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -44,7 +46,7 @@ jobs:
       - name: Decide run scope
         id: scope
         env:
-          FULL: ${{ inputs.full == true || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--')) }}
+          FULL: ${{ inputs.full == true || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && !github.event.pull_request.draft) }}
         run: echo "full=$FULL" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/domain-filter
         id: domains
@@ -494,7 +496,7 @@ jobs:
           EOF
 
   ci-required:
-    if: always()
+    if: always() && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.draft)
     needs:
       [
         changes,

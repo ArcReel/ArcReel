@@ -83,7 +83,7 @@ Site search is available in the built site. Run `pnpm serve` after building to p
 
 Run `uv run python scripts/gate.py --changed` during development. Add `--full` before pushing to run the complete checks for each affected domain. Incremental backend quick checks share `.testmondata` seeds across worktrees by current `merge-base` in a shared cache directory (defaults to `~/.cache/arcreel/testmon-seeds/`, overridable via `ARCREEL_TESTMON_SEED_DIR`): a single-file snapshot is published atomically only after a cold-start full collection passes (retaining the 2 most recent baselines), and new worktrees matching the same `merge-base` inherit it automatically to skip cold start. For domain and test selection, see "工具链与校验" (Toolchain and checks) in [`AGENTS.md`](https://github.com/ArcReel/ArcReel/blob/main/AGENTS.md) and [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md).
 
-Pull requests and pushes to `main` run CI checks for the affected domains. Frontend or backend changes require `e2e-live` to pass. Skipping this job fails `ci-required`. Nightly runs the full live E2E suite and reports the results of deep checks. Weekly and release-candidate runs cover all domains, including container health and database compatibility. After changing shared configuration, run **Weekly and release verification** manually in GitHub Actions to check it before the next scheduled run.
+Regular pull requests and pushes to `main` run CI checks for the affected domains. Frontend or backend changes require `e2e-live` to pass. Skipping this job fails `ci-required`. Nightly runs the full live E2E suite and reports the results of deep checks. Weekly runs and release PRs marked ready for review cover all domains, including container health and database compatibility. After changing shared configuration, run **Weekly and release verification** manually in GitHub Actions to check it before the next scheduled run.
 
 ### Frontend Live E2E Tests {#frontend-page-tests}
 
@@ -178,8 +178,9 @@ Version numbers and the changelog are maintained automatically by [release-pleas
 ### Workflow {#release-workflow}
 
 1. Squash-merge PRs into `main` according to the conventional commits specification
-2. release-please scans commits since the previous release and automatically opens or updates a Release PR titled like `chore(main): release X.Y.Z`, containing the next version number and an updated `CHANGELOG.md`
-3. Merging that Release PR automatically creates a `vX.Y.Z` tag and publishes a GitHub Release; `scripts/format_release_notes.py` maintains the desktop download table at the top of the release body and collapses long raw commit lists when highlights exist or entries exceed the threshold (`CHANGELOG.md` keeps the full archive)
+2. release-please scans commits since the previous release and automatically opens or updates a Release PR titled like `chore(main): release X.Y.Z`, containing the next version number and an updated `CHANGELOG.md`. Release PRs start as drafts to avoid running full CI on every merge into `main`.
+3. When preparing a release, maintainers run `gh pr ready <PR>` to mark the draft ready for review. Before merging, wait for the full Tests and CodeQL runs and the macOS and Windows desktop smoke tests to pass on the latest commit.
+4. Merging that Release PR automatically creates a `vX.Y.Z` tag and publishes a GitHub Release; `scripts/format_release_notes.py` maintains the desktop download table at the top of the release body and collapses long raw commit lists when highlights exist or entries exceed the threshold (`CHANGELOG.md` keeps the full archive)
 
 ### commit type → version increment {#commit-type-version-bump}
 

@@ -2,6 +2,7 @@ name: Desktop packaged smoke
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - desktop/**
       - lib/agent/cli_lifecycle.py
@@ -31,6 +32,7 @@ permissions:
 
 jobs:
   smoke:
+    if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.draft) }}
     env:
       ARCREEL_TELEMETRY_ENABLED: "false"
     strategy:
