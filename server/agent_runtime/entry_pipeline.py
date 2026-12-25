@@ -52,7 +52,7 @@ def _safe_json_parse(value: str) -> Any | None:
     """Parse JSON string and return None when incomplete/invalid."""
     try:
         return json.loads(value)
-    except json.JSONDecodeError:
+    except json.JSONDecodeError, ValueError:
         return None
 
 

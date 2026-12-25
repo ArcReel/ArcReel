@@ -2,23 +2,23 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
-import type { TimelineEntry } from "@/types";
+import type { TimelineEntry, Turn } from "@/types";
 import { StudioAgentContext, StudioContext, type StudioContextValue } from "../studio-context";
 import { planStudioLayout } from "../layout/plan-layout";
 
 const renderedTurnUuids: string[] = [];
 let headerRenders = 0;
 
-vi.mock("./MessageRow", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./MessageRow")>();
-  const React = await import("react");
-  const TrackedMessageRow = React.memo(function TrackedMessageRow(
-    props: React.ComponentProps<typeof actual.MessageRow>,
-  ) {
-    renderedTurnUuids.push(props.turn.uuid ?? "unknown");
-    return React.createElement(actual.MessageRow, props);
-  });
-  return { ...actual, MessageRow: TrackedMessageRow };
+// Count work inside the real memoized user and assistant rows.
+vi.mock("./model/utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./model/utils")>();
+  return {
+    ...actual,
+    turnPlainText(turn: Turn) {
+      renderedTurnUuids.push(turn.uuid ?? "unknown");
+      return actual.turnPlainText(turn);
+    },
+  };
 });
 
 vi.mock("./AgentHeader", async (importOriginal) => {
@@ -81,6 +81,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     expect(renderedTurnUuids).toHaveLength(81);
     renderedTurnUuids.length = 0;
 
+    act(() => useAssistantStore.getState().setSending(true));
     let rev = 1;
     act(() => {
       useAssistantStore.getState().applyDelta({
@@ -110,6 +111,27 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     expect(renderedTurnUuids.length).toBeGreaterThanOrEqual(30);
     expect(view.container).toHaveTextContent("片段29");
     view.unmount();
+  });
+
+  it("keeps expanded work steps open when the next user message arrives", () => {
+    const store = useAssistantStore.getState();
+    store.setEntries([
+      { seq: 1, type: "user", uuid: "u1", content: [{ type: "text", text: "读文件" }] },
+      {
+        seq: 2,
+        type: "assistant",
+        uuid: "a1",
+        message_id: "m1",
+        content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }],
+      },
+    ]);
+    const view = render(<AgentMessageList />);
+    const steps = () => view.getByRole("button", { name: /工作记录/ });
+    fireEvent.click(steps());
+    expect(steps()).toHaveAttribute("aria-expanded", "true");
+
+    act(() => store.appendEntry({ seq: 3, type: "user", uuid: "u2", content: [{ type: "text", text: "继续" }] }));
+    expect(steps()).toHaveAttribute("aria-expanded", "true");
   });
 
   it("delegates code-block focus preservation to a single container observer and restores focus on swap", async () => {
@@ -165,12 +187,14 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
       const placeholder = document.createElement("div");
       placeholder.setAttribute("data-streamdown", "code-block-body");
       placeholder.tabIndex = 0;
-      host.appendChild(placeholder);
+      const first = placeholder.cloneNode() as HTMLElement;
+      host.append(first, placeholder);
       viewport.appendChild(host);
 
       const beforeFocusObserveCalls = observeCalls;
-      fireEvent.focusIn(placeholder);
+      first.focus();
       placeholder.focus();
+      await Promise.resolve(); // Let the first block’s queued focusout run before hydration.
       expect(placeholder).toHaveFocus();
       expect(observeCalls).toBe(beforeFocusObserveCalls + 1);
 

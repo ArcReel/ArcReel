@@ -198,8 +198,10 @@ export function useKeepCodeBlockFocus(root: HTMLElement | null): void {
       }
     };
     const onFocusOut = () => {
+      const previous = focused;
+      if (!previous) return;
       queueMicrotask(() => {
-        if (focused?.node.isConnected) {
+        if (focused === previous && previous.node.isConnected) {
           focused = null;
           stopObserving();
         }

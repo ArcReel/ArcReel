@@ -86,7 +86,8 @@ def test_draft_accumulator_never_calls_json_loads_during_streaming(monkeypatch: 
     assert snap2 == snap1
 
 
-def test_draft_accumulator_snapshot_midstream_complete_malformed_and_reconnect() -> None:
+@pytest.mark.parametrize("malformed", ["{not-valid-json", '{"n":' + "9" * 5000 + "}"], ids=["syntax", "oversized-int"])
+def test_draft_accumulator_snapshot_midstream_complete_malformed_and_reconnect(malformed: str) -> None:
     acc = DraftAccumulator()
     acc.apply_stream_event(_msg_start("msg-2"))
     acc.apply_stream_event(_block_start(0, {"type": "thinking", "thinking": "先"}))
@@ -111,7 +112,7 @@ def test_draft_accumulator_snapshot_midstream_complete_malformed_and_reconnect()
     acc.apply_stream_event(_text_delta(1, "完成"))
     acc.apply_stream_event(_input_json_delta(2, '.json", "ok": true}'))
     acc.apply_stream_event(_block_start(3, {"type": "tool_use", "id": "tu-bad", "name": "Broken", "input": {}}))
-    acc.apply_stream_event(_input_json_delta(3, "{not-valid-json"))
+    acc.apply_stream_event(_input_json_delta(3, malformed))
 
     final = acc.snapshot()
     assert final is not None
@@ -119,7 +120,7 @@ def test_draft_accumulator_snapshot_midstream_complete_malformed_and_reconnect()
     assert final["content"][1] == {"type": "text", "text": "开始写剧本完成"}
     assert final["content"][2]["input"] == {"path": "ep1.json", "ok": True}
     assert final["content"][3]["input"] == {}
-    assert final["tool_json"] == {2: '{"path": "ep1.json", "ok": true}', 3: "{not-valid-json"}
+    assert final["tool_json"] == {2: '{"path": "ep1.json", "ok": true}', 3: malformed}
 
     # Snapshot returns deep copy; mutating it must not corrupt accumulator state.
     final["content"][2]["input"]["ok"] = False

@@ -20,6 +20,7 @@ import {
   draftContainsPlan,
   splitCommittedDisplayItems,
   type DisplayItem,
+  type SplitCommittedItems,
 } from "./model/display-items";
 import { CodeBlockFocusDelegatedContext, useKeepCodeBlockFocus } from "./model/StreamMarkdown";
 import { MessageRow } from "./MessageRow";
@@ -45,6 +46,7 @@ export function AgentMessageList(props: AgentMessageListProps) {
 }
 
 interface MessageListRowsProps {
+  committed: SplitCommittedItems;
   arrived: ReadonlySet<string>;
   editingTurnUuid: string | null;
   sending: boolean;
@@ -55,96 +57,49 @@ interface MessageListRowsProps {
   onSubmitEdit?: (turnUuid: string, text: string, images: ImagePayload[]) => void;
 }
 
-interface CommittedMessageListProps extends MessageListRowsProps {
-  items: DisplayItem[];
-}
-
-const CommittedMessageList = memo(function CommittedMessageList({
-  items,
-  arrived,
-  editingTurnUuid,
-  sending,
-  hasPendingQuestion,
-  hasQueuedMessages,
-  onStartEdit,
-  onCancelEdit,
-  onSubmitEdit,
-}: CommittedMessageListProps) {
+function renderRow(
+  { key, turn, streaming }: DisplayItem,
+  {
+    arrived,
+    editingTurnUuid,
+    sending,
+    hasPendingQuestion,
+    hasQueuedMessages,
+    onStartEdit,
+    onCancelEdit,
+    onSubmitEdit,
+  }: MessageListRowsProps,
+) {
+  const isEditing = Boolean(turn.uuid) && turn.uuid === editingTurnUuid;
   return (
-    <>
-      {items.map(({ key, turn, streaming }) => {
-        const isEditing = Boolean(turn.uuid) && turn.uuid === editingTurnUuid;
-        return (
-          <MessageScrollerItem key={key} messageId={key}>
-            <MessageRow
-              turn={turn}
-              streaming={streaming}
-              announce={turn.uuid !== undefined && arrived.has(turn.uuid)}
-              editable={
-                Boolean(onSubmitEdit) &&
-                canEditUserTurn(turn, { hasPendingQuestion, isSending: sending, hasQueuedMessages })
-              }
-              editing={isEditing}
-              submitting={isEditing && sending}
-              onStartEdit={onStartEdit}
-              onCancelEdit={onCancelEdit}
-              onSubmitEdit={onSubmitEdit}
-            />
-          </MessageScrollerItem>
-        );
-      })}
-    </>
+    <MessageScrollerItem key={key} messageId={key}>
+      <MessageRow
+        turn={turn}
+        streaming={streaming}
+        announce={turn.uuid !== undefined && arrived.has(turn.uuid)}
+        editable={
+          Boolean(onSubmitEdit) &&
+          canEditUserTurn(turn, { hasPendingQuestion, isSending: sending, hasQueuedMessages })
+        }
+        editing={isEditing}
+        submitting={isEditing && sending}
+        onStartEdit={onStartEdit}
+        onCancelEdit={onCancelEdit}
+        onSubmitEdit={onSubmitEdit}
+      />
+    </MessageScrollerItem>
   );
-});
-
-interface DraftMessageRowProps extends MessageListRowsProps {
-  tail: DisplayItem[];
-  previousKey: string | undefined;
 }
 
-function DraftMessageRow({
-  tail,
-  previousKey,
-  arrived,
-  editingTurnUuid,
-  sending,
-  hasPendingQuestion,
-  hasQueuedMessages,
-  onStartEdit,
-  onCancelEdit,
-  onSubmitEdit,
-}: DraftMessageRowProps) {
+const MessageListRows = memo(MessageListRowsBody);
+
+function MessageListRowsBody(props: MessageListRowsProps) {
   const draftTurn = useAssistantStore((s) => s.draftTurn);
-  const items = useMemo(
-    () => buildTailDisplayItems(tail, previousKey, draftTurn),
-    [tail, previousKey, draftTurn],
-  );
-  if (items.length === 0) return null;
-  return (
-    <>
-      {items.map(({ key, turn, streaming }) => {
-        const isEditing = Boolean(turn.uuid) && turn.uuid === editingTurnUuid;
-        return (
-          <MessageScrollerItem key={key} messageId={key}>
-            <MessageRow
-              turn={turn}
-              streaming={streaming}
-              announce={turn.uuid !== undefined && arrived.has(turn.uuid)}
-              editable={
-                Boolean(onSubmitEdit) &&
-                canEditUserTurn(turn, { hasPendingQuestion, isSending: sending, hasQueuedMessages })
-              }
-              editing={isEditing}
-              submitting={isEditing && sending}
-              onStartEdit={onStartEdit}
-              onCancelEdit={onCancelEdit}
-              onSubmitEdit={onSubmitEdit}
-            />
-          </MessageScrollerItem>
-        );
-      })}
-    </>
-  );
+  const frozenRows = useMemo(() => props.committed.frozen.map((item) => renderRow(item, props)), [props]);
+  const { tail, previousKey } = props.committed;
+  const tailItems = buildTailDisplayItems(tail, previousKey, draftTurn);
+  // Keep one keyed sibling list when a reply moves from the tail into history.
+  return frozenRows.concat(tailItems.map((item) => renderRow(item, props)));
 }
 
 function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessageListProps) {
@@ -185,20 +140,8 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
         <MessageScrollerContent>
           <CodeBlockFocusDelegatedContext.Provider value={true}>
             <ArrivedFailuresContext.Provider value={arrived}>
-              <CommittedMessageList
-                items={committed.frozen}
-                arrived={arrived}
-                editingTurnUuid={editingTurnUuid}
-                sending={sending}
-                hasPendingQuestion={hasPendingQuestion}
-                hasQueuedMessages={hasQueuedMessages}
-                onStartEdit={setEditingTurnUuid}
-                onCancelEdit={handleCancelEdit}
-                onSubmitEdit={onSubmitEdit}
-              />
-              <DraftMessageRow
-                tail={committed.tail}
-                previousKey={committed.previousKey}
+              <MessageListRows
+                committed={committed}
                 arrived={arrived}
                 editingTurnUuid={editingTurnUuid}
                 sending={sending}
