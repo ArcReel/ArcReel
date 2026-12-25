@@ -112,6 +112,7 @@ class RestartRecovery:
         provider_projection: ProviderProjection,
         resume: VideoResumeRunner,
         settle_interrupted_calls: InterruptedCallSettler,
+        on_slot_released: Callable[[], None] | None = None,
     ) -> None:
         self._queue = queue
         self._capacity = capacity
@@ -123,6 +124,7 @@ class RestartRecovery:
         self._ownership = ownership
         self._writes = writes
         self._request_rescan = request_rescan
+        self._on_slot_released = on_slot_released
         self._dispatchers: set[asyncio.Task] = set()
 
     def _track(self, dispatcher: asyncio.Task) -> None:
@@ -206,24 +208,102 @@ class RestartRecovery:
         阻塞数十分钟。Dispatcher 不 drain 占用台账，完全依赖 worker 主循环每 cycle
         清理；停止信号触发时 dispatcher 自然退出。
         """
+        from lib.generation.generation_queue import GenerationQueue
+
         orphans = await self._queue.list_orphan_tasks_on_start()
         if not orphans:
             return
         logger.info("等待 lease 获取后开始扫孤儿（待处理 %d 个）", len(orphans))
 
         resumable_by_provider: dict[str, list[dict[str, Any]]] = {}
+        acquired: list[tuple[dict[str, Any], TaskLease]] = []
         for task in orphans:
-            task_id = task["task_id"]
-            lease = self._ownership.try_acquire(task_id)
-            if lease is None:
-                continue
-            try:
-                if await self._still_running(task_id) and not await self._restore_committed(task):
-                    provider = await self._classify_orphan(task)
-                    if provider is not None:
-                        task["provider_id"] = provider
-                        resumable_by_provider.setdefault(provider, []).append(task)
-            finally:
+            lease = self._ownership.try_acquire(task["task_id"])
+            if lease is not None:
+                acquired.append((task, lease))
+        if not acquired:
+            return
+
+        queue_cls: type[Any] = type(self._queue)
+        queue_dict = getattr(self._queue, "__dict__", {})
+        can_batch_read = (
+            getattr(queue_cls, "get_task", None) is GenerationQueue.get_task and "get_task" not in queue_dict
+        )
+        can_batch_fail = (
+            getattr(queue_cls, "mark_task_failed", None) is GenerationQueue.mark_task_failed
+            and "mark_task_failed" not in queue_dict
+        )
+
+        pending_failures: list[tuple[str, str]] = []
+        render_cleanup_projects: set[str] = set()
+        free_image_cleanups: list[dict[str, Any]] = []
+        video_cleanups: list[dict[str, Any]] = []
+
+        try:
+            running_ids: set[str] | None = None
+            if can_batch_read:
+                try:
+                    rows_by_id = await self._queue.get_tasks_by_id([task["task_id"] for task, _ in acquired])
+                except Exception:
+                    logger.warning("孤儿自愈批量读取任务失败", exc_info=True)
+                    self._request_rescan()
+                    return
+                running_ids = {tid for tid, row in rows_by_id.items() if row["status"] == "running"}
+
+            for task, _lease in acquired:
+                task_id = task["task_id"]
+                still_running = (
+                    task_id in running_ids if running_ids is not None else await self._still_running(task_id)
+                )
+                if not still_running:
+                    continue
+                try:
+                    if await self._restore_committed(task):
+                        continue
+                    outcome = await self._classify_orphan_outcome(task)
+                except Exception:
+                    logger.exception("检查孤儿任务失败 task_id=%s", task_id)
+                    self._request_rescan()
+                    continue
+
+                kind = outcome[0]
+                if kind == "resume":
+                    provider = outcome[1]
+                    task["provider_id"] = provider
+                    resumable_by_provider.setdefault(provider, []).append(task)
+                else:
+                    failure_msg, cleanup_kind = outcome[1], outcome[2]
+                    pending_failures.append((task_id, failure_msg))
+                    if cleanup_kind == "render" and task.get("project_name"):
+                        render_cleanup_projects.add(str(task["project_name"]))
+                    elif cleanup_kind == "free_image":
+                        free_image_cleanups.append(task)
+                    elif cleanup_kind == "video":
+                        video_cleanups.append(task)
+
+            if render_cleanup_projects and not self._slots.occupied_providers(RENDER_MEDIA_TYPE):
+                for project_name in sorted(render_cleanup_projects):
+                    try:
+                        await run_sync_transaction(_cleanup_orphan_render_staging, project_name)
+                    except Exception:
+                        logger.warning("清理孤儿 render 临时文件失败 project=%s", project_name, exc_info=True)
+
+            if pending_failures:
+                if can_batch_fail:
+                    await self._writes.retry(
+                        "bulk-orphans",
+                        lambda: self._queue.bulk_mark_tasks_failed(pending_failures),
+                    )
+                else:
+                    for task_id, failure_msg in pending_failures:
+                        await self._writes.failed(task_id, failure_msg)
+
+            for task in free_image_cleanups:
+                await _cleanup_free_image_staging(task)
+            for task in video_cleanups:
+                await cleanup_video_staging(task)
+        finally:
+            for _task, lease in acquired:
                 lease.release()
 
         if resumable_by_provider:
@@ -233,7 +313,7 @@ class RestartRecovery:
                     task["video_poll_timeout_seconds"] = timeout
             self._track(asyncio.create_task(self.dispatch_resumable(resumable_by_provider), name="orphan-dispatcher"))
 
-    async def _classify_orphan(self, task: dict[str, Any]) -> str | None:
+    async def _classify_orphan_outcome(self, task: dict[str, Any]) -> tuple[str, str, str | None]:
         task_id = task["task_id"]
         task_type = task.get("task_type")
         if task.get("media_type"):
@@ -247,36 +327,19 @@ class RestartRecovery:
 
         if media_type == "image":
             logger.warning("孤儿 image running → [restart_lost]: %s", task_id)
-            await self._writes.failed(
-                task_id,
-                encode_failure("restart_lost_image"),
-            )
-            if task_type == "free_image":
-                await _cleanup_free_image_staging(task)
-            return None
+            return ("fail", encode_failure("restart_lost_image"), "free_image" if task_type == "free_image" else None)
 
         if media_type == "audio":
             logger.warning("孤儿 audio running → [restart_lost]: %s", task_id)
-            await self._writes.failed(
-                task_id,
-                encode_failure("restart_lost_audio"),
-            )
-            return None
+            return ("fail", encode_failure("restart_lost_audio"), None)
 
         if media_type == "text":
             logger.warning("孤儿 text running → [restart_lost]: %s", task_id)
-            await self._writes.failed(task_id, encode_failure("restart_lost_text"))
-            return None
+            return ("fail", encode_failure("restart_lost_text"), None)
 
         if media_type == RENDER_MEDIA_TYPE:
             logger.warning("孤儿 render running → [restart_lost]: %s", task_id)
-            if not self._slots.occupied_providers(RENDER_MEDIA_TYPE):
-                try:
-                    await run_sync_transaction(_cleanup_orphan_render_staging, task["project_name"])
-                except Exception:
-                    logger.warning("清理孤儿 render 临时文件失败: %s", task_id, exc_info=True)
-            await self._writes.failed(task_id, encode_failure("restart_lost_render"))
-            return None
+            return ("fail", encode_failure("restart_lost_render"), "render")
 
         checkpoint = None
         if task_type in ("video", "reference_video", "free_video"):
@@ -291,9 +354,7 @@ class RestartRecovery:
                         "execution_identity_unrecoverable",
                         detail="missing, malformed, or mismatched video submission checkpoint",
                     )
-                await self._writes.failed(task_id, failure)
-                await cleanup_video_staging(task)
-                return None
+                return ("fail", failure, "video")
 
         provider_id = (
             checkpoint.provider_id
@@ -306,21 +367,14 @@ class RestartRecovery:
                 provider_id,
                 task_id,
             )
-            await self._writes.failed(
-                task_id,
-                encode_failure("resume_unsupported_provider", provider_id=provider_id),
-            )
-            await cleanup_video_staging(task)
-            return None
+            return ("fail", encode_failure("resume_unsupported_provider", provider_id=provider_id), "video")
 
         job_id = task.get("provider_job_id")
         if not job_id:
             logger.warning("孤儿 running 无 job_id → [restart_lost]: %s", task_id)
-            await self._writes.failed(task_id, encode_failure("restart_lost_no_job_id"))
-            await cleanup_video_staging(task)
-            return None
+            return ("fail", encode_failure("restart_lost_no_job_id"), "video")
 
-        return provider_id
+        return ("resume", provider_id, None)
 
     async def dispatch_resumable(
         self,
@@ -423,6 +477,8 @@ class RestartRecovery:
             def release(lease: TaskLease, _done: asyncio.Task) -> None:
                 self._slots.release(provider_id, "video", lease.task_id)
                 lease.release()
+                if self._on_slot_released is not None:
+                    self._on_slot_released()
 
             sub: list[asyncio.Task] = []
             for t in tasks:

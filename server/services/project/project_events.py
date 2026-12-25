@@ -37,8 +37,10 @@ from server.services.project.project_state_projection import (
     ProjectSnapshot,
     ProjectState,
     build_snapshot,
+    build_snapshot_from_projections,
     diff_snapshots,
     locate_items,
+    script_projection_and_digest,
 )
 from server.services.sse_channel import IDLE, DropSubscriber, SseChannel, empty_stream
 
@@ -52,6 +54,7 @@ ASSISTANT_SESSION_ACTIVITY_EVENT = "assistant_session_activity"
 
 ProjectStateReader = Callable[[str], ProjectState]
 _ExplicitBatch = tuple[ChangeSource, tuple[ProjectChangeBatch, ...]]
+_ScriptCacheEntry = tuple[FileIdentity, dict[str, Any], str]
 _TASK_TERMINAL_ACTIONS = frozenset(f"task_{status}" for status in TERMINAL_TASK_STATUSES)
 
 
@@ -180,6 +183,7 @@ class _ProjectChannel:
     task: asyncio.Task | None = None
     snapshot: ProjectSnapshot | None = None
     input_stamp: ProjectInputStamp | None = None
+    script_cache: dict[str, _ScriptCacheEntry] = field(default_factory=dict)
 
     def defer_batch(self, batch: _ExplicitBatch) -> None:
         """扫描可能已推进基线并跳过本批身份。交给下次成功重建，即使输入标识未变也要读盘。"""
@@ -207,6 +211,7 @@ class ProjectEventService:
             Path(data_root).resolve(strict=False) if data_root is not None else self.project_root / "projects"
         )
         self.pm = ProjectManager(resolved_data_root)
+        self._uses_default_reader = read_state is None
         self._read_state: ProjectStateReader = read_state or (lambda name: read_project_state(self.pm, name))
         self.poll_interval = max(0.1, float(poll_interval))
         self._channels: dict[str, _ProjectChannel] = {}
@@ -504,7 +509,7 @@ class ProjectEventService:
                         stamp = await asyncio.to_thread(project_input_stamp, self.pm, project_name)
                 try:
                     if snapshot is None or stamp is None or stamp != channel.input_stamp:
-                        stamp, snapshot = await asyncio.to_thread(self._rebuild_snapshot, project_name)
+                        stamp, snapshot = await asyncio.to_thread(self._rebuild_snapshot, project_name, channel)
                 except Exception as exc:
                     channel.pending_sources |= covered_sources
                     if isinstance(exc, FileNotFoundError):
@@ -602,22 +607,65 @@ class ProjectEventService:
             uncovered.append(change)
         return uncovered
 
-    def _rebuild_snapshot(self, project_name: str) -> tuple[ProjectInputStamp, ProjectSnapshot]:
+    def _build_incremental_snapshot(
+        self, project_name: str, stamp: ProjectInputStamp, channel: _ProjectChannel | None
+    ) -> ProjectSnapshot:
+        """仅重读并重算 FileIdentity 变更的剧本，复用未变剧本的投影与摘要。"""
+        project_path = self.pm.get_project_path(project_name)
+        with project_metadata_lock(project_path, journal=False):
+            project = self.pm.load_project(project_name)
+
+        prev_cache = channel.script_cache if channel is not None else {}
+        new_cache: dict[str, _ScriptCacheEntry] = {}
+        script_projections: dict[str, tuple[dict[str, Any], str]] = {}
+
+        for label, identity in stamp:
+            if not label.startswith("scripts/"):
+                continue
+            script_name = label.removeprefix("scripts/")
+            cached = prev_cache.get(script_name)
+            if cached is not None and cached[0] == identity:
+                new_cache[script_name] = cached
+                script_projections[script_name] = (cached[1], cached[2])
+                continue
+            try:
+                script = self.pm.load_script_readonly(project_name, script_name)
+            except Exception:
+                logger.warning("跳过无法解析的剧本快照 project=%s file=%s", project_name, script_name)
+                continue
+            proj, digest = script_projection_and_digest(script)
+            new_cache[script_name] = (identity, proj, digest)
+            script_projections[script_name] = (proj, digest)
+
+        if channel is not None:
+            channel.script_cache = new_cache
+        return build_snapshot_from_projections(project, script_projections)
+
+    def _rebuild_snapshot(
+        self, project_name: str, channel: _ProjectChannel | None = None
+    ) -> tuple[ProjectInputStamp, ProjectSnapshot]:
         """同步方法（在线程池中执行）：只读加载项目状态并归一成快照，连同读盘前的输入标识。
 
         标识取在读盘之前：读盘期间落盘的变更只会让下一轮标识比对判为已变，多重建一次，
         不会把更新的盘面误记成旧标识下的快照。
         """
         stamp = project_input_stamp(self.pm, project_name)
+        if self._uses_default_reader:
+            return stamp, self._build_incremental_snapshot(project_name, stamp, channel)
         return stamp, build_snapshot(self._read_state(project_name))
 
     def _poll_snapshot(
-        self, project_name: str, known_stamp: ProjectInputStamp | None
+        self,
+        project_name: str,
+        known_stamp: ProjectInputStamp | None,
+        channel: _ProjectChannel | None = None,
     ) -> tuple[ProjectInputStamp, ProjectSnapshot | None]:
         """同步方法（在线程池中执行）：轮询用的重建——输入标识与 ``known_stamp`` 一致时跳过，快照返回 ``None``。"""
         stamp = project_input_stamp(self.pm, project_name)
         if stamp == known_stamp:
             return stamp, None
+        if self._uses_default_reader:
+            return stamp, self._build_incremental_snapshot(project_name, stamp, channel)
         return stamp, build_snapshot(self._read_state(project_name))
 
     def _project_directory_gone(self, project_name: str) -> bool:
@@ -679,7 +727,9 @@ class ProjectEventService:
                         covered_sources = channel.pending_sources
                         channel.pending_sources = set()
                         try:
-                            stamp, snapshot = await asyncio.to_thread(self._poll_snapshot, project_name, known_stamp)
+                            stamp, snapshot = await asyncio.to_thread(
+                                self._poll_snapshot, project_name, known_stamp, channel
+                            )
                         except BaseException:
                             channel.pending_sources |= covered_sources
                             raise

@@ -108,3 +108,49 @@ async def test_end_frame_duration_is_refused_without_changing_selected_seconds(m
     assert problem.params["duration"] == 8
     assert problem.action == GenerationAction.FIX_INPUT
     assert item["duration_seconds"] == duration
+
+
+async def test_admit_reference_video_batch_memoizes_video_price_source_per_model(
+    monkeypatch, tmp_path: Path, set_video_request_facts
+):
+    """20 个共享同一 (provider_id, model_id) 的单元预览只加载一次 VideoPriceSource。"""
+    _stub_state(monkeypatch)
+    set_video_request_facts(
+        make_video_request_facts(
+            provider_id="ark",
+            model_id="doubao-seedance-2-0-260128",
+            route="reference_video",
+            generation_type="i2v",
+            supported_durations=(5,),
+            allowed_durations=(5,),
+        )
+    )
+    project = activate_reference_project(tmp_path, {"characters": {}})
+    units = [{"unit_id": f"E1U{i:02d}", "text": f"镜头 {i} 推进", "duration_seconds": 5} for i in range(1, 21)]
+
+    load_calls = 0
+    real_load = admission_mod.load_video_price_source
+
+    async def counted_load(session, provider_id, model_id):
+        nonlocal load_calls
+        load_calls += 1
+        return await real_load(session, provider_id, model_id)
+
+    monkeypatch.setattr(admission_mod, "load_video_price_source", counted_load)
+
+    admission = await admit_reference_video_batch(
+        project_name="demo",
+        project=project,
+        project_path=tmp_path,
+        script={"episode": 1, "generation_mode": "reference_video", "video_units": units},
+        script_file="scripts/episode_1.json",
+        units=units,
+        request_options=ReferenceRequestOptions(),
+        operation="generate_videos",
+        selection=GenerationSelectionMode.EXPLICIT,
+        preview=True,
+    )
+
+    assert len(admission.tickets) == 20
+    assert load_calls == 1
+    assert all(ticket.request_cost is not None for ticket in admission.tickets)

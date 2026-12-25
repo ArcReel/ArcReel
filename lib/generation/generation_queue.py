@@ -8,7 +8,7 @@ import asyncio
 import logging
 import threading
 import uuid
-from collections.abc import AsyncGenerator, Callable, Collection, Mapping
+from collections.abc import AsyncGenerator, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -21,7 +21,7 @@ from lib.backends.backend_runtime import install_provider_job_id_store
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.db import safe_session_factory
 from lib.db.base import DEFAULT_USER_ID
-from lib.db.repositories.task_repo import TaskCommitGuard, TaskNotCancellableError, TaskRepository
+from lib.db.repositories.task_repo import TaskCommitGuard, TaskRepository
 from lib.generation.asset_admission import asset_admission_locks, asset_task_target, require_asset_idle
 from lib.generation.generation_admission import generation_admission_lock
 from lib.generation.generation_batch import (
@@ -35,7 +35,7 @@ from lib.generation.generation_batch import (
 from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID, is_render_task_type
 from lib.generation.request_identity import request_input
 from lib.generation.spec import GenerationSpec, generation_options, request_settings, resolve_target_settings
-from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES, emit_task_terminal_events
+from lib.generation.task_terminal_events import emit_task_terminal_events
 from lib.generation.usage_events import record_batch, record_task
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
@@ -567,6 +567,7 @@ class GenerationQueue:
         self._session_factory = session_factory or safe_session_factory
         self._project_manager = project_manager
         self._batch_listeners: list[BatchLifecycleListener] = []
+        self._enqueue_listeners: list[Callable[[], None]] = []
         self._active_submitting_batches: set[str] = set()
 
     def is_batch_submitting_locally(self, batch_id: str) -> bool:
@@ -582,6 +583,23 @@ class GenerationQueue:
                 self._batch_listeners.remove(listener)
 
         return _remove
+
+    def add_enqueue_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Register a post-commit listener invoked when new runnable work enters the queue."""
+        self._enqueue_listeners.append(listener)
+
+        def _remove() -> None:
+            if listener in self._enqueue_listeners:
+                self._enqueue_listeners.remove(listener)
+
+        return _remove
+
+    def _notify_enqueued(self) -> None:
+        for listener in tuple(self._enqueue_listeners):
+            try:
+                listener()
+            except Exception:
+                logger.debug("入队唤醒监听器执行失败", exc_info=True)
 
     async def candidate_failures(self, project: str, groups: set[str]) -> dict[str, int]:
         async with self._session_factory() as session:
@@ -689,6 +707,8 @@ class GenerationQueue:
                 origin_tool_call_id=origin_tool_call_id,
                 origin_input_command=origin_input_command,
             )
+        if not receipt["deduped"]:
+            self._notify_enqueued()
         if spec.scope_kind == "global" and not receipt["deduped"]:
             for task in receipt["tasks"]:
                 emit_user_event(user_id, {"entity_type": "task", "action": "task_queued", "entity_id": task["task_id"]})
@@ -916,6 +936,8 @@ class GenerationQueue:
             result = await _enqueue()
         result.pop("_existing_payload", None)
         if not result.get("deduped"):
+            if result["status"] == "queued":
+                self._notify_enqueued()
             logger.info("任务入队 task_id=%s type=%s", result["task_id"], task_type)
         else:
             logger.debug("任务去重 task_id=%s", result["task_id"])
@@ -1130,40 +1152,19 @@ class GenerationQueue:
         user_id: str = DEFAULT_USER_ID,
     ) -> GenerationBatchCancelResult:
         async with self._task_repo() as repo:
-            batch = await repo.get_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
-        if batch is None:
+            result = await repo.cancel_batch_tasks(
+                project_name=project_name,
+                batch_id=batch_id,
+                user_id=user_id,
+            )
+        if result is None:
             raise GenerationBatchNotFound(f"batch '{batch_id}' does not belong to project '{project_name}'")
-
-        initial = {item["task_id"]: item["status"] for item in batch["memberships"]}
-        not_cancellable: set[str] = set()
-        for task_id, status in initial.items():
-            if status in TERMINAL_TASK_STATUSES:
-                continue
-            try:
-                await self.cancel_task(task_id)
-            except TaskNotCancellableError:
-                not_cancellable.add(task_id)
-
-        async with self._task_repo() as repo:
-            updated = await repo.get_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
-        assert updated is not None
-        current = {item["task_id"]: item["status"] for item in updated["memberships"]}
-        cancelled: list[str] = []
-        skipped_running: list[str] = []
-        skipped_terminal: list[str] = []
-        for task_id, previous in initial.items():
-            if previous in TERMINAL_TASK_STATUSES:
-                skipped_terminal.append(task_id)
-            elif current[task_id] == "cancelled":
-                cancelled.append(task_id)
-            elif task_id in not_cancellable:
-                skipped_running.append(task_id)
-            else:
-                skipped_terminal.append(task_id)
+        if result["cancelled"]:
+            logger.info("批次取消 batch_id=%s cancelled=%d", batch_id, len(result["cancelled"]))
         return GenerationBatchCancelResult(
-            cancelled=cancelled,
-            skipped_running=skipped_running,
-            skipped_terminal=skipped_terminal,
+            cancelled=result["cancelled"],
+            skipped_running=result["skipped_running"],
+            skipped_terminal=result["skipped_terminal"],
         )
 
     async def get_active_tasks_for_resources(
@@ -1281,6 +1282,16 @@ class GenerationQueue:
             logger.info("mark_failed 0 rows task_id=%s (任务已不在 running)", task_id)
         return affected
 
+    async def bulk_mark_tasks_failed(self, failures: Sequence[tuple[str, str]]) -> int:
+        """Bulk-fail running tasks in one transaction with a single cascade pass and event batch."""
+        if not failures:
+            return 0
+        async with self._task_repo() as repo:
+            affected = await repo.bulk_mark_failed(failures)
+        if affected > 0:
+            logger.warning("批量标记任务失败 count=%d", affected)
+        return affected
+
     async def mark_task_interrupted(self, task_id: str) -> int:
         """进程级打断的兜底：把被打断的任务落 cancelled 并级联排队中的下游，返回受影响行数。"""
         async with self._task_repo() as repo:
@@ -1317,7 +1328,9 @@ class GenerationQueue:
 
     async def retry_artifact_download(self, task_id: str) -> dict[str, Any]:
         async with self._task_repo() as repo:
-            return await repo.retry_artifact_download(task_id)
+            task = await repo.retry_artifact_download(task_id)
+        self._notify_enqueued()
+        return task
 
     async def get_active_snapshot(
         self, *, project_name: str | None = None, user_id: str | None = None

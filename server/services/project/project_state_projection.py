@@ -80,15 +80,30 @@ def locate_items(snapshot: ProjectSnapshot | None, item_ids: list[str]) -> list[
     return results
 
 
-def build_snapshot(state: ProjectState) -> ProjectSnapshot:
-    project = state.project
-    data = {
+def script_projection_and_digest(script: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+    """Project one script and compute its canonical digest for incremental snapshot assembly."""
+    projection = _script_projection(script)
+    return projection, canonical_json_digest(projection)
+
+
+def build_snapshot_from_projections(
+    project: Mapping[str, Any],
+    script_projections: Mapping[str, tuple[dict[str, Any], str]],
+) -> ProjectSnapshot:
+    """Build a :class:`ProjectSnapshot` from pre-projected/pre-hashed scripts."""
+    project_section = {
         "assets": _asset_entries(project),
         "derivatives": _derivative_entries(project),
         "settings": {key: value for key, value in project.items() if key not in _NON_SETTINGS_KEYS},
         "overview": project.get("overview"),
         "episodes": _episode_entries(project),
-        "scripts": {name: _script_projection(script) for name, script in sorted(state.scripts.items())},
+    }
+    ordered_scripts = sorted(script_projections.items())
+    scripts_data = {name: proj for name, (proj, _digest) in ordered_scripts}
+    script_digests = {name: digest for name, (_proj, digest) in ordered_scripts}
+    data = {
+        **project_section,
+        "scripts": scripts_data,
     }
     positions: dict[str, list[tuple[int, str, int]]] = {}
     missing = set()
@@ -97,7 +112,7 @@ def build_snapshot(state: ProjectState) -> ProjectSnapshot:
         if not isinstance(filename, str) or not filename:
             continue
         number = entry["episode"]
-        script = data["scripts"].get(ProjectManager.normalize_script_filename(filename))
+        script = scripts_data.get(ProjectManager.normalize_script_filename(filename))
         if script is None:
             missing.add(number)
             continue
@@ -105,9 +120,23 @@ def build_snapshot(state: ProjectState) -> ProjectSnapshot:
             location = (number, key, position)
             for alias in {key, item_id_within_episode(key)}:
                 positions.setdefault(alias, []).append(location)
-    return ProjectSnapshot(
-        data=data, fingerprint=canonical_json_digest(data), positions=positions, missing_scripts=missing
+    fingerprint = canonical_json_digest(
+        {
+            "project": canonical_json_digest(project_section),
+            "scripts": script_digests,
+        }
     )
+    return ProjectSnapshot(
+        data=data,
+        fingerprint=fingerprint,
+        positions=positions,
+        missing_scripts=missing,
+    )
+
+
+def build_snapshot(state: ProjectState) -> ProjectSnapshot:
+    script_projections = {name: script_projection_and_digest(script) for name, script in sorted(state.scripts.items())}
+    return build_snapshot_from_projections(state.project, script_projections)
 
 
 def diff_snapshots(previous: ProjectSnapshot, current: ProjectSnapshot) -> list[dict[str, Any]]:
@@ -257,6 +286,8 @@ def _diff_scripts(previous: Mapping[str, Any], current: Mapping[str, Any]) -> li
             changes.extend(_script_level_change(present, script_file))
             continue
         before, after = previous[script_file], current[script_file]
+        if before is after:
+            continue
         before_items, after_items = before["items"], after["items"]
         changes.extend(
             _item_change(after, script_file, item_id, "created", important=True)
