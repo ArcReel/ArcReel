@@ -9,6 +9,7 @@ v6 迁移在同父目录 staging 树上改写，全部成功后用两次 ``os.re
 import logging
 import os
 import shutil
+import threading
 import uuid
 from pathlib import Path
 
@@ -69,10 +70,13 @@ def _candidate_dirs(projects_dir: Path) -> list[Path]:
     系统调用——启动期无条件扫描整个 projects_dir，项目数多或文件系统慢（网络挂载、Docker
     共享目录）时这两次 stat 调用的量级会被放大。"""
     try:
-        children = sorted(projects_dir.iterdir())
+        with os.scandir(projects_dir) as it:
+            names = sorted(
+                entry.name for entry in it if entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
+            )
     except OSError:
         return []
-    return [child for child in children if child.name.startswith(".") and child.is_dir() and not child.is_symlink()]
+    return [projects_dir / name for name in names]
 
 
 def cleanup_completed_swap_dirs(
@@ -80,6 +84,7 @@ def cleanup_completed_swap_dirs(
     cutoff: float,
     *,
     current_version: int = CURRENT_PROJECT_SCHEMA_VERSION,
+    stop_event: threading.Event | None = None,
 ) -> None:
     """删除交换已完成、且 mtime 早于 cutoff 的 rollback / staging 遗留目录。
 
@@ -89,6 +94,8 @@ def cleanup_completed_swap_dirs(
     if not projects_dir.is_dir():
         return
     for child in _candidate_dirs(projects_dir):
+        if stop_event is not None and stop_event.is_set():
+            return
         name = rollback_project_name(child.name) or staging_project_name(child.name)
         if name is None:
             continue

@@ -29,7 +29,9 @@ from lib.db.migration_guard import (
     UnsupportedDatabaseUpgradeError,
     ensure_supported_migration_source,
     ensure_supported_sqlite_file_readonly,
+    inspect_and_validate_sqlite_readonly,
     load_known_revisions,
+    scan_alembic_revisions,
 )
 
 _log = logging.getLogger(__name__)
@@ -51,10 +53,6 @@ async def init_db() -> None:
     import asyncio
     from pathlib import Path
 
-    from alembic.config import Config
-
-    from alembic import command
-
     binding = get_runtime_database_binding()
     if binding is not None and binding.engine is None:
         raise ValueError(
@@ -66,23 +64,66 @@ async def init_db() -> None:
         check_default_database_access("get_async_engine")
 
     project_root = Path(__file__).parent.parent.parent
-    cfg = Config()
-    cfg.set_main_option("script_location", str(project_root / "alembic"))
-    known_revisions = await asyncio.to_thread(load_known_revisions, cfg)
-
+    alembic_dir = project_root / "alembic"
     bound_url = binding.engine.url if binding is not None and binding.engine is not None else None
 
-    def _preflight_sqlite() -> bool:
-        target = peek_sqlite_target_without_adoption(bound_url)
-        if target is None:
-            return False
-        if target.is_memory:
-            raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
-        assert target.path is not None
-        ensure_supported_sqlite_file_readonly(target.path, known_revisions, wal_path=target.wal_path)
-        return True
+    # Warm-restart fast path: parse alembic/versions/*.py without importing alembic and
+    # check SQLite's alembic_version read-only. Only import/invoke alembic when missing,
+    # empty, behind head, missing pre_upgrade_db_revision, or non-SQLite.
+    revision_graph = await asyncio.to_thread(scan_alembic_revisions, alembic_dir / "versions")
+    checked_sqlite = False
 
-    checked_sqlite = await asyncio.to_thread(_preflight_sqlite)
+    if revision_graph is not None:
+
+        def _preflight_and_check_sqlite_head() -> tuple[bool, bool]:
+            target = peek_sqlite_target_without_adoption(bound_url)
+            if target is None:
+                return False, False
+            if target.is_memory:
+                raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+            assert target.path is not None
+            probe = inspect_and_validate_sqlite_readonly(
+                target.path,
+                revision_graph.known_revisions,
+                wal_path=target.wal_path,
+            )
+            at_head = probe.exists and probe.recorded_versions == (revision_graph.head,) and probe.has_upgrade_source
+            return True, at_head
+
+        checked_sqlite, sqlite_at_head = await asyncio.to_thread(_preflight_and_check_sqlite_head)
+        if sqlite_at_head:
+            engine = await asyncio.to_thread(get_async_engine)
+            effective_target = resolve_sqlite_target(engine.url)
+            if effective_target is not None and effective_target.is_memory:
+                raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+            _log.info("Database schema is up to date (revision %s)", revision_graph.head)
+            return
+
+    from alembic.config import Config
+
+    from alembic import command
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(alembic_dir))
+    known_revisions = (
+        revision_graph.known_revisions
+        if revision_graph is not None
+        else await asyncio.to_thread(load_known_revisions, cfg)
+    )
+
+    if not checked_sqlite:
+
+        def _preflight_sqlite() -> bool:
+            target = peek_sqlite_target_without_adoption(bound_url)
+            if target is None:
+                return False
+            if target.is_memory:
+                raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+            assert target.path is not None
+            ensure_supported_sqlite_file_readonly(target.path, known_revisions, wal_path=target.wal_path)
+            return True
+
+        checked_sqlite = await asyncio.to_thread(_preflight_sqlite)
 
     engine = await asyncio.to_thread(get_async_engine)
     effective_target = resolve_sqlite_target(engine.url)

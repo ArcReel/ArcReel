@@ -8,10 +8,12 @@ ArcReel 1.0.0 将项目结构兼容底线定在 ``v0.40.0``（``schema_version =
 
 import json
 import logging
+import os
 import shutil
+import threading
 import time
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,7 +47,8 @@ from lib.project.project_migration_report import (
 from lib.project.project_migrations import v22_to_v23
 from lib.project.project_migrations.backups import (
     ensure_versioned_backup,
-    versioned_backup_candidates,
+    parse_versioned_backup_name,
+    scan_versioned_backup_entries,
 )
 from lib.project.project_migrations.staged_swap import cleanup_completed_swap_dirs
 from lib.project.project_schema import (
@@ -77,48 +80,6 @@ _DRAFT_BACKUP_NAMES: tuple[str, ...] = (
 )
 
 MIGRATORS: dict[int, Callable[[Path], v22_to_v23.Upgrade]] = {22: v22_to_v23.migrate}
-
-
-def _bound_script_sources(project_dir: Path) -> tuple[Path, ...]:
-    """Resolve every script-shaped source whose versioned backups may be reaped."""
-    try:
-        project = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
-    except OSError, UnicodeDecodeError, ValueError:
-        return ()
-    episodes = project.get("episodes") if isinstance(project, dict) else None
-    if not isinstance(episodes, list):
-        return ()
-    sources: list[Path] = []
-    for episode in episodes:
-        if not isinstance(episode, dict):
-            continue
-        script_file = episode.get("script_file")
-        if isinstance(script_file, str) and script_file:
-            source = try_safe_join(project_dir, script_file)
-            if source is not None:
-                sources.append(source)
-        episode_num = parse_positive_episode_num(episode.get("episode"))
-        if episode_num is not None:
-            drafts_dir = episode_drafts_dir(project_dir, episode_num)
-            sources.extend(drafts_dir / name for name in _DRAFT_BACKUP_NAMES)
-    return tuple(sources)
-
-
-def _timeline_backup_sources(project_dir: Path) -> Iterator[Path]:
-    """剪辑时间线备份对应的源路径：现存的时间线文件，加上源文件已删、只剩备份的时间线。"""
-    root = project_dir / "edit_timelines"
-    if not root.is_dir() or root.is_symlink():
-        return
-    for directory in sorted(root.iterdir()):
-        if not directory.is_dir() or directory.is_symlink():
-            continue
-        names = {
-            path.name for path in directory.glob("*.json") if not path.is_symlink() and not path.name.startswith(".")
-        }
-        names.update(
-            path.name.partition(".bak.v")[0] for path in directory.glob("*.json.bak.v*") if not path.is_symlink()
-        )
-        yield from (directory / name for name in sorted(names))
 
 
 @dataclass
@@ -318,58 +279,231 @@ def run_project_migrations(projects_dir: Path) -> MigrationSummary:
     return summary
 
 
-def cleanup_stale_backups(projects_dir: Path, max_age_days: int = 7) -> None:
+def _unlink_expired_backup_entry(entry: os.DirEntry[str], cutoff: float) -> None:
+    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+        return
+    try:
+        if entry.stat(follow_symlinks=False).st_mtime < cutoff:
+            os.unlink(entry.path)
+    except OSError:
+        logger.warning("无法删除备份：%s", entry.path)
+
+
+def _cleanup_timeline_backups(
+    project_dir: Path,
+    allowed_versions: frozenset[str],
+    cutoff: float,
+) -> None:
+    """Single-pass ``os.scandir`` cleanup for ``edit_timelines/<episode>/*.json.bak.v*``."""
+    root = project_dir / "edit_timelines"
+    try:
+        if root.is_symlink() or not root.is_dir():
+            return
+        with os.scandir(root) as root_it:
+            subdirs = [
+                entry.path for entry in root_it if not entry.is_symlink() and entry.is_dir(follow_symlinks=False)
+            ]
+    except OSError:
+        return
+    for subdir in subdirs:
+        try:
+            with os.scandir(subdir) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        bak_entries = [entry for entry in entries if ".bak.v" in entry.name and not entry.is_symlink()]
+        if not bak_entries:
+            continue
+        eligible_bases: set[str] = set()
+        for entry in entries:
+            if entry.is_symlink():
+                continue
+            name = entry.name
+            if name.endswith(".json") and not name.startswith("."):
+                eligible_bases.add(name)
+            elif ".json.bak.v" in name:
+                eligible_bases.add(name.partition(".bak.v")[0])
+        for entry in bak_entries:
+            parsed = parse_versioned_backup_name(entry.name)
+            if parsed is None:
+                continue
+            base, ver_str = parsed
+            if base in eligible_bases and ver_str in allowed_versions:
+                _unlink_expired_backup_entry(entry, cutoff)
+
+
+def _cleanup_snapshot_backups(project_dir: Path, cutoff: float) -> None:
+    """Single-pass ``os.scandir`` cleanup for ``source/snapshots/*.bak.v22-*``."""
+    snapshots_dir = project_dir / "source" / "snapshots"
+    try:
+        with os.scandir(snapshots_dir) as it:
+            candidates = [entry for entry in it if ".bak.v22-" in entry.name]
+    except OSError:
+        return
+    for entry in candidates:
+        parsed = parse_versioned_backup_name(entry.name)
+        if parsed is None or parsed[1] != "22":
+            continue
+        path = Path(entry.path)
+        if path.resolve() != path.absolute():
+            continue
+        _unlink_expired_backup_entry(entry, cutoff)
+
+
+def _cleanup_use_tts_backups(project_dir: Path, cutoff: float) -> None:
+    """Single-pass ``os.scandir`` cleanup for ``(subtitles|presentations)/episode_*/*.use_tts.json`` v20 backups."""
+    for folder in ("subtitles", "presentations"):
+        folder_dir = project_dir / folder
+        try:
+            with os.scandir(folder_dir) as folder_it:
+                ep_dirs = [
+                    entry.path
+                    for entry in folder_it
+                    if entry.name.startswith("episode_") and entry.is_dir(follow_symlinks=False)
+                ]
+        except OSError:
+            continue
+        for ep_dir in ep_dirs:
+            try:
+                with os.scandir(ep_dir) as it:
+                    entries = list(it)
+            except OSError:
+                continue
+            bak_entries = [entry for entry in entries if ".use_tts.json.bak.v20-" in entry.name]
+            if not bak_entries:
+                continue
+            valid_sources: set[str] = set()
+            for entry in entries:
+                if entry.name.endswith(".use_tts.json"):
+                    src_path = Path(entry.path)
+                    if src_path.resolve() == src_path.absolute():
+                        valid_sources.add(entry.name)
+            if not valid_sources:
+                continue
+            for entry in bak_entries:
+                parsed = parse_versioned_backup_name(entry.name)
+                if parsed is None or parsed[1] != "20":
+                    continue
+                if parsed[0] in valid_sources:
+                    _unlink_expired_backup_entry(entry, cutoff)
+
+
+def _register_backup_target(
+    dir_targets: dict[Path, dict[str, set[str]]],
+    parent: Path,
+    base_name: str,
+    versions: frozenset[str],
+) -> None:
+    if not versions:
+        return
+    by_base = dir_targets.setdefault(parent, {})
+    existing = by_base.get(base_name)
+    if existing is None:
+        by_base[base_name] = set(versions)
+    else:
+        existing.update(versions)
+
+
+def cleanup_stale_backups(
+    projects_dir: Path,
+    max_age_days: int = 7,
+    *,
+    stop_event: threading.Event | None = None,
+) -> None:
     """删除超过 max_age_days、且可归属到迁移输入的版本化备份与目录交换中间目录。"""
     if not projects_dir.exists():
         return
     cutoff = time.time() - max_age_days * 86400
-    cleanup_completed_swap_dirs(projects_dir, cutoff, current_version=CURRENT_SCHEMA_VERSION)
+    cleanup_completed_swap_dirs(
+        projects_dir,
+        cutoff,
+        current_version=CURRENT_SCHEMA_VERSION,
+        stop_event=stop_event,
+    )
     for project_dir in list_project_dirs(projects_dir):
-        status = inspect_project_schema(project_dir, current_version=CURRENT_SCHEMA_VERSION)
+        if stop_event is not None and stop_event.is_set():
+            return
+        project_file = project_dir / "project.json"
+        try:
+            project_data: object = json.loads(project_file.read_text(encoding="utf-8"))
+        except OSError, UnicodeDecodeError, ValueError:
+            continue
+        status = inspect_project_schema(
+            project_dir,
+            project=project_data,
+            current_version=CURRENT_SCHEMA_VERSION,
+        )
         if status.state != "supported" or status.version != CURRENT_SCHEMA_VERSION:
             continue
         schema_version = status.version
-        project_backup_versions = tuple(
-            version for version in range(CURRENT_SCHEMA_VERSION) if version < schema_version
+        project_backup_versions = frozenset(
+            str(version) for version in range(CURRENT_SCHEMA_VERSION) if version < schema_version
         )
-        storyboard_versions = project_backup_versions if status.legacy_storyboards else (*project_backup_versions, 23)
-        sources = (
-            (project_dir / "project.json", storyboard_versions),
-            (
-                project_dir / "versions" / "versions.json",
-                (*project_backup_versions, SQLITE_HISTORY_SCHEMA_VERSION)
-                if schema_version >= SQLITE_HISTORY_SCHEMA_VERSION
-                else project_backup_versions,
-            ),
-            (project_dir / ".arcreel_artifacts.json", storyboard_versions),
-            *((source, storyboard_versions) for source in _bound_script_sources(project_dir)),
-            *((source, project_backup_versions) for source in _timeline_backup_sources(project_dir)),
-            *(
-                (backup.with_name(backup.name.rsplit(".bak.v22-", 1)[0]), (22,))
-                for backup in project_dir.glob("source/snapshots/*.bak.v22-*")
-                if schema_version > 22 and backup.resolve() == backup.absolute()
-            ),
-            *(
-                (source, (20,))
-                for folder in ("subtitles", "presentations")
-                for source in project_dir.glob(f"{folder}/episode_*/*.use_tts.json")
-                if schema_version > 20 and source.resolve() == source.absolute()
-            ),
+        storyboard_versions = (
+            project_backup_versions if status.legacy_storyboards else (project_backup_versions | {"23"})
         )
-        for source, versions in sources:
-            for bak in versioned_backup_candidates(source, versions):
-                if bak.is_symlink() or not bak.is_file():
-                    continue
-                try:
-                    if bak.stat().st_mtime < cutoff:
-                        bak.unlink()
-                except OSError:
-                    logger.warning("无法删除备份：%s", bak)
-        for bak_dir in versioned_backup_candidates(project_dir / "clues", (0,)):
-            if bak_dir.is_symlink() or not bak_dir.is_dir():
-                continue
+        versions_json_versions = (
+            (project_backup_versions | {str(SQLITE_HISTORY_SCHEMA_VERSION)})
+            if schema_version >= SQLITE_HISTORY_SCHEMA_VERSION
+            else project_backup_versions
+        )
+
+        # Group expected (directory -> {base_name -> allowed_version_strs}) so every candidate
+        # directory is scanned at most once via os.scandir instead of O(files * versions) globs.
+        dir_targets: dict[Path, dict[str, set[str]]] = {}
+
+        _register_backup_target(dir_targets, project_dir, "project.json", storyboard_versions)
+        _register_backup_target(dir_targets, project_dir, ".arcreel_artifacts.json", storyboard_versions)
+        _register_backup_target(dir_targets, project_dir, "clues", frozenset({"0"}))
+        _register_backup_target(dir_targets, project_dir / "versions", "versions.json", versions_json_versions)
+
+        episodes = project_data.get("episodes") if isinstance(project_data, Mapping) else None
+        if isinstance(episodes, list):
+            existing_draft_dirs: set[str] = set()
+            drafts_root = project_dir / "drafts"
             try:
-                if bak_dir.stat().st_mtime < cutoff:
-                    shutil.rmtree(bak_dir, ignore_errors=True)
+                with os.scandir(drafts_root) as drafts_it:
+                    existing_draft_dirs = {entry.name for entry in drafts_it if entry.is_dir(follow_symlinks=True)}
             except OSError:
-                logger.warning("无法删除 clues 备份：%s", bak_dir)
+                pass
+            draft_targets: dict[str, set[str]] | None = None
+            for episode in episodes:
+                if not isinstance(episode, dict):
+                    continue
+                script_file = episode.get("script_file")
+                if isinstance(script_file, str) and script_file:
+                    source = try_safe_join(project_dir, script_file)
+                    if source is not None:
+                        _register_backup_target(dir_targets, source.parent, source.name, storyboard_versions)
+                episode_num = parse_positive_episode_num(episode.get("episode"))
+                if episode_num is not None:
+                    drafts_dir = episode_drafts_dir(project_dir, episode_num)
+                    if drafts_dir.parent == drafts_root and drafts_dir.name not in existing_draft_dirs:
+                        continue
+                    existing_map = dir_targets.get(drafts_dir)
+                    if existing_map is None:
+                        if draft_targets is None:
+                            draft_targets = {name: set(storyboard_versions) for name in _DRAFT_BACKUP_NAMES}
+                        dir_targets[drafts_dir] = {k: set(v) for k, v in draft_targets.items()}
+                    else:
+                        for name in _DRAFT_BACKUP_NAMES:
+                            _register_backup_target(dir_targets, drafts_dir, name, storyboard_versions)
+
+        for directory, allowed_by_base in dir_targets.items():
+            for entry, base_name, ver_str in scan_versioned_backup_entries(directory, allowed_by_base):
+                if directory == project_dir and base_name == "clues" and ver_str == "0":
+                    if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                        continue
+                    try:
+                        if entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                            shutil.rmtree(entry.path, ignore_errors=True)
+                    except OSError:
+                        logger.warning("无法删除 clues 备份：%s", entry.path)
+                    continue
+                _unlink_expired_backup_entry(entry, cutoff)
+
+        _cleanup_timeline_backups(project_dir, project_backup_versions, cutoff)
+        if schema_version > 22:
+            _cleanup_snapshot_backups(project_dir, cutoff)
+        if schema_version > 20:
+            _cleanup_use_tts_backups(project_dir, cutoff)

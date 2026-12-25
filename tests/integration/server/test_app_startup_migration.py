@@ -41,6 +41,8 @@ async def test_startup_migrates_projects_and_reaps_stale_backups(tmp_path, monke
     from tests.fakes import use_project_manager
 
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
+    monkeypatch.setattr(app_module, "_STARTUP_MAINTENANCE_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(app_module, "_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS", 0.0)
     use_project_manager(monkeypatch, ProjectManager(data_root))
     stub_lifespan_dependencies(monkeypatch)
 
@@ -48,7 +50,8 @@ async def test_startup_migrates_projects_and_reaps_stale_backups(tmp_path, monke
     app.state = State()
 
     async with app_module.lifespan(app):
-        pass
+        assert app.state.startup_maintenance_task is not None
+        await app.state.startup_maintenance_task
 
     migrated = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
     assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
@@ -72,6 +75,8 @@ async def test_data_root_layout_migration_runs_before_every_project_walk(tmp_pat
         staged_project.rename(project_dir)
 
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
+    monkeypatch.setattr(app_module, "_STARTUP_MAINTENANCE_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(app_module, "_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS", 0.0)
     monkeypatch.setattr(app_module, "migrate_data_root_layout", migrate_layout)
     monkeypatch.setattr("lib.project.project_manager.get_project_manager", lambda: ProjectManager(data_root))
     stub_lifespan_dependencies(monkeypatch)
@@ -80,7 +85,8 @@ async def test_data_root_layout_migration_runs_before_every_project_walk(tmp_pat
     app.state = State()
 
     async with app_module.lifespan(app):
-        pass
+        assert app.state.startup_maintenance_task is not None
+        await app.state.startup_maintenance_task
 
     migrated_source = (project_dir / "source" / "novel.txt").read_bytes()
     migrated_source.decode("utf-8")
@@ -133,6 +139,8 @@ async def test_startup_lifespan_does_not_mutate_incompatible_projects_or_delete_
     from tests.fakes import use_project_manager
 
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
+    monkeypatch.setattr(app_module, "_STARTUP_MAINTENANCE_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(app_module, "_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS", 0.0)
     use_project_manager(monkeypatch, ProjectManager(data_root))
     stub_lifespan_dependencies(monkeypatch)
 
@@ -140,7 +148,8 @@ async def test_startup_lifespan_does_not_mutate_incompatible_projects_or_delete_
     app.state = State()
 
     async with app_module.lifespan(app):
-        pass
+        assert app.state.startup_maintenance_task is not None
+        await app.state.startup_maintenance_task
 
     for name, before in snapshots_before.items():
         project_dir = projects_dir / name
@@ -180,3 +189,98 @@ async def test_lifespan_keeps_model_references_to_retired_models(monkeypatch, fi
     async with file_db_factory() as session:
         repo = SystemSettingRepository(session)
         assert {key: await repo.get(key) for key in references} == references
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
+async def test_lifespan_yields_immediately_and_cancels_inflight_slow_maintenance_cleanly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Harsh condition: slow I/O + immediate/dropped shutdown while background profile sync is in flight.
+
+    Verifies lifespan yields without blocking on maintenance, signals cooperative cancellation,
+    drains the worker thread before exiting, leaves zero unhandled exceptions, and keeps every
+    project directory free of corrupt manifests or leftover temp files.
+    """
+    import asyncio
+    import threading
+
+    from tests.fakes import use_project_manager
+
+    data_root = tmp_path / "data"
+    projects_dir = DataRootLayout(data_root).projects_dir
+    project_dirs = []
+    for idx in range(12):
+        pdir = projects_dir / f"slow-{idx:02d}"
+        pdir.mkdir(parents=True)
+        (pdir / "project.json").write_text(
+            json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": pdir.name, "content_mode": "narration"}),
+            encoding="utf-8",
+        )
+        SQLiteHistory(pdir).create({})
+        project_dirs.append(pdir)
+
+    pm = ProjectManager(data_root)
+    real_sync_one = pm.sync_agent_profile
+    loop = asyncio.get_running_loop()
+    in_flight = asyncio.Event()
+    worker_exited = threading.Event()
+    cleanup_called = False
+    synced_count = 0
+
+    def _slow_sync_one(project_dir: Path, **kwargs):
+        nonlocal synced_count
+        result = real_sync_one(project_dir, **kwargs)
+        synced_count += 1
+        loop.call_soon_threadsafe(in_flight.set)
+        # Simulate slow/old device I/O lag per project
+        time.sleep(0.05)
+        return result
+
+    real_sync_all = pm.sync_all_agent_profiles
+
+    def _tracked_sync_all(*, stop_event: threading.Event | None = None):
+        try:
+            return real_sync_all(stop_event=stop_event)
+        finally:
+            worker_exited.set()
+
+    def _track_cleanup(*_args, **_kwargs):
+        nonlocal cleanup_called
+        cleanup_called = True
+
+    pm.sync_agent_profile = _slow_sync_one
+    pm.sync_all_agent_profiles = _tracked_sync_all
+
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
+    monkeypatch.setattr(app_module, "_STARTUP_MAINTENANCE_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(app_module, "_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(app_module, "cleanup_stale_backups", _track_cleanup)
+    use_project_manager(monkeypatch, pm)
+    stub_lifespan_dependencies(monkeypatch)
+
+    app = app_module.app
+    app.state = State()
+
+    async with app_module.lifespan(app):
+        # Lifespan yielded immediately while slow sync has not finished all 12 projects
+        assert app.state.startup_maintenance_task is not None
+        assert not app.state.startup_maintenance_task.done()
+        # Wait until background sync is actively in flight, then drop/shutdown immediately
+        async with asyncio.timeout(5.0):
+            await in_flight.wait()
+
+    # Shutdown MUST have drained the worker thread before exiting lifespan
+    assert worker_exited.is_set()
+    assert app.state.startup_maintenance_task is None
+    assert 1 <= synced_count < len(project_dirs)
+    assert cleanup_called is False
+
+    # Verify zero corrupt manifests and zero leftover .tmp files across all projects
+    for pdir in project_dirs:
+        assert not list(pdir.glob("*.tmp"))
+        manifest_path = pdir / ".arcreel_profile_manifest.json"
+        if manifest_path.exists():
+            parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
+            assert parsed["schema_version"] == 2
