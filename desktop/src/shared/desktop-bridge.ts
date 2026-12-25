@@ -49,13 +49,9 @@ export type RemoteProbeResult =
   | { ok: true; authEnabled: boolean | null; legacyVersion?: string }
   | { ok: false; error: string };
 
-export type BackendTarget =
-  | { kind: "local"; dataDir: string }
-  | { kind: "remote"; id: string; label: string; baseUrl: string };
 export interface DesktopCapabilities {
   windowChrome: boolean;
   appUpdater: boolean;
-  nativeNotifications: boolean;
   keepAwake: boolean;
   revealFile: boolean;
   jianyingDirectExport: boolean;
@@ -153,7 +149,6 @@ export function createLocalCapabilities(): DesktopCapabilities {
   return {
     windowChrome: true,
     appUpdater: true,
-    nativeNotifications: true,
     keepAwake: true,
     revealFile: true,
     jianyingDirectExport: true,

@@ -855,7 +855,7 @@ html:not([data-sg-motion="reduce"]) .sb-fold { transition: grid-template-rows 16
 .edit-generation { grid-template-rows: 1fr; opacity: 1; }
 .edit-generation[inert] { grid-template-rows: 0fr; opacity: 0; }
 
-html:not([data-sg-motion="reduce"], [data-sg-motion="reduced"]) {
+html:not([data-sg-motion="reduce"]) {
     .edit-generation {
         transition: grid-template-rows 180ms var(--sg-ease-out), opacity 180ms var(--sg-ease-out);
     }

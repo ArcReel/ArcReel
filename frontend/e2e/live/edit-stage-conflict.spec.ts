@@ -1,10 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
-
-async function post<T = unknown>(request: APIRequestContext, path: string, data?: unknown): Promise<T> {
-  const result = await request.post(path, { data });
-  expect(result.ok(), await result.text()).toBe(true);
-  return await result.json() as T;
-}
+import { post } from "./request.ts";
 
 async function seed(request: APIRequestContext, name: string) {
   const project = `/api/v1/projects/${name}`;

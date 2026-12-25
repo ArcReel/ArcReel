@@ -83,7 +83,6 @@ export default {
     anim_itojunji: "惊悚诡异 · 线条锐利",
     anim_90s_retro: "渡边信一郎 · 神山健治",
   },
-  default_hint: "默认模型可在「项目大厅 → 设置 → 默认模型」中调整",
   current_global_default: "当前全局默认：{{value}}",
   use_global_default: "使用全局默认",
   model_video: "视频模型",
@@ -137,8 +136,4 @@ export default {
   upload_reference: "上传风格参考图",
   supported_formats: "PNG / JPG / WEBP",
   template_default_badge: "默认",
-  wizard_step_basics: "作品设定",
-  wizard_step_style: "风格与节奏",
-  next_step: "下一步",
-  prev_step: "上一步",
 } satisfies DeepStringify<typeof enTemplates>;

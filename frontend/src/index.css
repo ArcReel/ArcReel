@@ -188,11 +188,6 @@ body {
     overflow-wrap: anywhere;
 }
 
-@utility offscreen-skip {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 600px;
-}
-
 /* Markdown 正文（StreamMarkdown）。颜色只引用语义 token。代码块与表格由 Streamdown 外包一层
    滚动容器，pre 与 table 自身不滚动，键盘聚焦与横向滚动都落在那一层（见 StreamMarkdown）。 */
 @utility markdown-body {

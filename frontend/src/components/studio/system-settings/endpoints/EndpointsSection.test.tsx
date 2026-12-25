@@ -2,12 +2,12 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDeferred } from "@/test/deferred";
+import { descriptor } from "@/test/endpoints";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import {
   MINE,
   clickRail,
-  descriptor,
   makeDefinition,
   renderSection,
   stubEndpointsSection,

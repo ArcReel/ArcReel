@@ -1,15 +1,10 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { createParser, type EventSourceMessage } from "eventsource-parser";
+import { post } from "./request.ts";
 
 const API = "/api/v1";
 
 test.use({ extraHTTPHeaders: { "Accept-Language": "zh" } });
-
-async function post<T>(request: APIRequestContext, path: string, data?: unknown): Promise<T> {
-  const response = await request.post(path, { data });
-  expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json()) as T;
-}
 
 async function readSsePrefix(
   url: string,

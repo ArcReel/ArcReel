@@ -4,7 +4,6 @@ import { makeWorkspaceResponse } from "@/test/factories";
 import { IDLE_ACTIVE_SCRIPT, type ProjectsState } from "./types";
 import {
   buildCommitProjectPatch,
-  canPreviewEpisode,
   episodeScriptRevisionKey,
   legacyScriptReadName,
   mergeScopes,
@@ -66,7 +65,7 @@ function makeBaseState(): ProjectsState {
 }
 
 describe("projects workspace-projection (zero-mock pure projections)", () => {
-  it("normalizes script bindings and evaluates script load / preview readiness", () => {
+  it("normalizes script bindings and evaluates script load readiness", () => {
     expect(normalizeScriptFile("scripts/episode_1.json")).toBe("episode_1.json");
     expect(normalizeScriptFile("  ")).toBeNull();
     expect(normalizeScriptFile(undefined)).toBeNull();
@@ -79,32 +78,6 @@ describe("projects workspace-projection (zero-mock pure projections)", () => {
     expect(shouldLoadEpisodeScript({ script_file: "scripts/ep1.json", script_status: "none" })).toBe(false);
     expect(shouldLoadEpisodeScript({ script_file: "scripts/ep1.json", script_status: "segmented" })).toBe(false);
     expect(shouldLoadEpisodeScript({ script_file: "./ep1.json", script_status: "none" })).toBe(true);
-
-    const readyActive = {
-      ...IDLE_ACTIVE_SCRIPT,
-      projectName: "demo",
-      episode: 1,
-      scriptFile: "ep1.json",
-      status: "ready" as const,
-    };
-    expect(
-      canPreviewEpisode(
-        { episode: 1, title: "EP1", script_file: "scripts/ep1.json", script_status: "generated" },
-        readyActive,
-      ),
-    ).toBe(true);
-    expect(
-      canPreviewEpisode(
-        { episode: 1, title: "EP1", script_file: "scripts/ep2.json", script_status: "generated" },
-        readyActive,
-      ),
-    ).toBe(false);
-    expect(
-      canPreviewEpisode(
-        { episode: 2, title: "EP2", script_file: "scripts/ep2.json", script_status: "segmented" },
-        IDLE_ACTIVE_SCRIPT,
-      ),
-    ).toBe(true);
   });
 
   it("merges partial workspace summaries while preserving prior untouched episodes and counts", () => {

@@ -1,6 +1,6 @@
 import { DesktopVersions } from "@/desktop/DesktopSettings";
 import { RevealFile } from "@/desktop/RevealFile";
-import { useDesktopHost } from "@/desktop/host";
+import { getDesktopHost } from "@/desktop/host";
 import { downloadBlob } from "@/utils/download";
 import { errMsg } from "@/utils/async";
 import { SettingCard, SettingRow } from "./SettingRows";
@@ -27,7 +27,7 @@ const ABOUT_DATE_OPTS: Intl.DateTimeFormatOptions = {
 
 export function AboutSettingsView() {
   const { t, i18n } = useTranslation(["dashboard", "common", "onboarding"]);
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const startTour = useOnboardingStore((s) => s.start);
   const [data, setData] = useState<GetSystemVersionResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -215,7 +215,7 @@ export function AboutSettingsView() {
 
 function DiagnosticsRow() {
   const { t } = useTranslation("dashboard");
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const [saved, setSaved] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);

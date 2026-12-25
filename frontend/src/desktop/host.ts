@@ -12,13 +12,8 @@ export function getDesktopHost(): DesktopHost | null {
   return host?.bridgeVersion === 1 ? host : null;
 }
 
-// Preload installs a frozen bridge for the lifetime of the document.
-export function useDesktopHost() {
-  return getDesktopHost();
-}
-
 export function useDesktopUpdateState() {
-  const host = useDesktopHost();
+  const host = getDesktopHost();
   const [state, setState] = useState<DesktopUpdateState>({ status: "unavailable" });
   useEffect(() => {
     if (!host?.capabilities.appUpdater) return;
@@ -38,7 +33,7 @@ export function useDesktopUpdateState() {
 type Overlay = EventTarget & { getTitlebarAreaRect(): DOMRect };
 
 function useDesktopChromeInsets() {
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const host = desktop?.capabilities.windowChrome ? desktop : null;
   const overlay = host?.os === "win32" ? (navigator as Navigator & { windowControlsOverlay?: Overlay }).windowControlsOverlay : undefined;
   const [insets, setInsets] = useState(() => host?.window.getChromeInsets() ?? { left: 0, right: 0, height: 0 });
@@ -68,7 +63,7 @@ export function useDesktopChromeTop(): number {
 }
 
 export function useWindowChrome() {
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   return desktop?.capabilities.windowChrome ? desktop.os : null;
 }
 

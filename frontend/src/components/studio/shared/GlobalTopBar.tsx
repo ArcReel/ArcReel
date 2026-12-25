@@ -1,5 +1,5 @@
 import { DesktopUpdatePill } from "@/desktop/DesktopWindowBridge";
-import { useDesktopHost, useTopBarChrome } from "@/desktop/host";
+import { getDesktopHost, useTopBarChrome } from "@/desktop/host";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
@@ -69,7 +69,7 @@ type EpisodeOrders = ReadonlyMap<string, readonly number[]>;
 
 export function GlobalTopBar() {
   const { t } = useTranslation(["dashboard", "common", "assets"]);
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const chrome = useTopBarChrome("global");
   const configComplete = useConfigStatusStore((s) => s.isComplete);
   const [path] = useLocation();

@@ -1,5 +1,5 @@
 import { useAuthStore } from "@/stores/auth-store";
-import { useDesktopHost } from "@/desktop/host";
+import { getDesktopHost } from "@/desktop/host";
 import { RevealFile } from "@/desktop/RevealFile";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -95,7 +95,7 @@ export function ExportCompositionDialog({
   const { t } = useTranslation("dashboard");
   const [kind, setKind] = useState<RenderKind>("final_cut");
   const [draftPath, setDraftPath] = useState(() => localStorage.getItem(DRAFT_PATH_STORAGE_KEY) ?? "");
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   useEffect(() => {
     if (!open || !desktop?.capabilities.jianyingDirectExport || localStorage.getItem(DRAFT_PATH_STORAGE_KEY)) return;
     let cancelled = false;
@@ -236,7 +236,7 @@ function RenderPanel({
   useLayoutEffect(() => () => onBusyChange(false), [onBusyChange]);
 
   const isDraft = kind === "jianying_draft";
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const direct = isDraft && desktop?.capabilities.jianyingDirectExport;
   const [installed, setInstalled] = useState<string | null>(null);
   const boards = isBoards(kind);

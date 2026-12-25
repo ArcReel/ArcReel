@@ -6,17 +6,6 @@ export type AgentSourceKind = "provider" | "direct";
 export type AgentCredentialType = "builtin" | "custom";
 export type AgentWireProtocol = "anthropic" | "openai_responses" | "openai_chat" | "gemini";
 
-export interface ProtocolRoute {
-  protocol: AgentWireProtocol;
-  default_engine_kind: string;
-  supported_engine_kinds: string[];
-  available_engine_kinds: string[];
-}
-
-export interface ProtocolsResponse {
-  protocols: ProtocolRoute[];
-}
-
 export interface AgentEngineRouteOption {
   engine_kind: string;
   wire_protocol: AgentWireProtocol;

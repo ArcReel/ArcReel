@@ -80,7 +80,6 @@ export default {
     anim_itojunji: "Horror · Sharp lines",
     anim_90s_retro: "Watanabe · Kamiyama",
   },
-  default_hint: "Default models can be changed in Dashboard → Settings → Default models",
   current_global_default: "Current global default: {{value}}",
   use_global_default: "Use global default",
   model_video: "Video model",
@@ -134,8 +133,4 @@ export default {
   upload_reference: "Upload style reference",
   supported_formats: "PNG / JPG / WEBP",
   template_default_badge: "Default",
-  wizard_step_basics: "Project basics",
-  wizard_step_style: "Style & pacing",
-  next_step: "Next",
-  prev_step: "Back",
 } as const;

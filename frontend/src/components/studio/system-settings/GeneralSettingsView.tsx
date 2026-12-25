@@ -1,6 +1,6 @@
 import { DesktopConnections } from "@/desktop/DesktopConnections";
 import { DataDirectory, KeepAwake } from "@/desktop/DesktopSettings";
-import { useDesktopHost } from "@/desktop/host";
+import { getDesktopHost } from "@/desktop/host";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { isThemePreference, setThemePreference, THEME_PREFERENCES, useThemePreference } from "@/theme";
 import { useEffect, useId, useState } from "react";
@@ -29,7 +29,7 @@ function isSupportedLanguage(value: unknown): value is SupportedLanguage {
 
 export function GeneralSettingsView() {
   const { t } = useTranslation("dashboard");
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const theme = useThemePreference();
   return (
     <div className="flex flex-col gap-6">
@@ -113,7 +113,7 @@ function ThemePreview({ theme }: { theme: (typeof THEME_PREFERENCES)[number] }) 
 
 export function StorageSettingsView({ section }: { section: SettingsSection }) {
   const { t } = useTranslation("dashboard");
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const items: SubnavItem[] = [
     { section: "media-storage", label: t("settings_media_storage"), tier: "constrained" },
     { section: "deleted-projects", label: t("settings_trash"), tier: "constrained" },

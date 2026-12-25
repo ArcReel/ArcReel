@@ -35,17 +35,14 @@ import type {
   AcpRegistryResponse,
   Agent,
   AgentModelOptionsResponse,
-  ConnectionLimitsEntry,
   CreateAgentRequest,
   EngineAuthProbe,
   OAuthLoginStart,
-  ProtocolsResponse,
   AgentTestResult,
   UpdateAgentRequest,
 } from "@/types/agent/agent-connection";
 import type {
   ApprovalDecision,
-  EngineCapabilities,
 } from "@/types/agent/assistant";
 import { isSessionAttention, isSessionStatus } from "@/types/agent/assistant";
 import i18n from "@/i18n";
@@ -395,21 +392,9 @@ export const agentApi = {
     return apiTransport.request("/agent/model-favorites", { method: "PUT", body: JSON.stringify({ favorites }) });
   },
 
-  async listAgentProtocols(options: { signal?: AbortSignal } = {}): Promise<ProtocolsResponse> {
-    return apiTransport.request("/agent/protocols", { signal: options.signal });
-  },
-
   async listAcpRegistry(options: { signal?: AbortSignal; refresh?: boolean } = {}): Promise<AcpRegistryResponse> {
     const query = options.refresh ? "?refresh=true" : "";
     return apiTransport.request(`/agent/acp/registry${query}`, { signal: options.signal });
-  },
-
-  async listAgentEngines(options: { signal?: AbortSignal } = {}): Promise<{ engines: EngineCapabilities[] }> {
-    return apiTransport.request("/agent/engines", { signal: options.signal });
-  },
-
-  async listAgents(options: { signal?: AbortSignal } = {}): Promise<{ agents: Agent[] }> {
-    return apiTransport.request("/agent/agents", { signal: options.signal });
   },
 
   async getAgentSessionDefaults(
@@ -532,13 +517,6 @@ export const agentApi = {
 
   async getAgentLimits(options: { signal?: AbortSignal } = {}): Promise<AccountLimitsResponse> {
     return apiTransport.request("/agent/limits", { signal: options.signal });
-  },
-
-  async getAgentAccountLimits(
-    id: number,
-    options: { signal?: AbortSignal } = {},
-  ): Promise<ConnectionLimitsEntry> {
-    return apiTransport.request(`/agent/agents/${id}/limits`, { signal: options.signal });
   },
 
   async listAgentCliStatuses(options: { signal?: AbortSignal } = {}): Promise<CliStatusListResponse> {

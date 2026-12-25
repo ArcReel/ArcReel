@@ -10,7 +10,6 @@ interface AuthState {
   initialize: () => void;
   login: (token: string, username: string) => void;
   logout: () => void;
-  setLoading: (loading: boolean) => void;
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
@@ -54,6 +53,4 @@ export const useAuthStore = create<AuthState>((set) => ({
     clearToken();
     set((s) => ({ sessionVersion: s.sessionVersion + 1, token: null, username: null, isAuthenticated: false }));
   },
-
-  setLoading: (isLoading) => set({ isLoading }),
 }));

@@ -1,5 +1,5 @@
 import type { ReasoningEffort } from "../system/system";
-import type { CapabilityOverrides, EndpointRequest, MatchedCatalogEntry, PathOverrides } from "./custom-provider";
+import type { CapabilityOverrides, EndpointRequest, PathOverrides } from "./custom-provider";
 import type {
   BillingMode,
   ImageInputMode,
@@ -206,33 +206,6 @@ export interface ProviderModelItem {
 export interface ProviderModelsResponse {
   models: ProviderModelItem[];
   discoverable: boolean;
-}
-
-export interface FetchedProviderModel {
-  model_id: string;
-  display_name: string;
-  media_type: ProviderModelItem["media_type"];
-  recognized: boolean;
-  model_key: string | null;
-  matched_entry: MatchedCatalogEntry | null;
-  endpoint: string | null;
-  endpoint_by_media_type: Partial<Record<ProviderModelItem["media_type"], string>> | null;
-  is_default: boolean;
-  path_overrides?: PathOverrides | null;
-  path_overrides_by_endpoint?: Partial<Record<string, PathOverrides>>;
-}
-
-export interface DiscoveryWarning {
-  location: string;
-  error_code: ConnectivityErrorCode;
-  message: string;
-}
-
-export interface FetchProviderModelsResponse {
-  models: FetchedProviderModel[];
-  not_applicable: boolean;
-  reason: string | null;
-  warnings?: DiscoveryWarning[];
 }
 
 export interface AddProviderModelRequest {

@@ -10,7 +10,6 @@ import { AgentSettingsView } from "../AgentSettingsView";
 import { createDeferred } from "@/test/deferred";
 import type { CliEngineStatus } from "@/types";
 import { AgentCliSection } from "./AgentCliSection";
-import { AgentConfigTab } from "./AgentConfigTab";
 
 function engine(name: string, overrides: Partial<CliEngineStatus> = {}): CliEngineStatus {
   return {
@@ -144,8 +143,7 @@ it("finishes the remount probe without rolling back a faster job poll", async ()
   await act(async () => {});
   first.unmount();
 
-  const onLoaded = vi.fn();
-  render(<AgentCliSection onLoaded={onLoaded} />);
+  render(<AgentCliSection />);
   await act(async () => vi.advanceTimersByTimeAsync(800));
   expect(screen.getByText("正在安装")).toBeVisible();
   await act(async () => refresh.resolve({ engines: [
@@ -153,7 +151,6 @@ it("finishes the remount probe without rolling back a faster job poll", async ()
     engine("claude_code", { job: { ...job, id: "other" } }),
   ] }));
 
-  expect(onLoaded).toHaveBeenCalledWith(true);
   expect(screen.getByRole("button", { name: "检查更新" })).toBeEnabled();
   expect(screen.getByText("1.0")).toBeVisible();
   expect(screen.getByRole("article", { name: "codex" })).toHaveTextContent("正在安装");
@@ -171,10 +168,8 @@ it("resumes polling after remount and refreshes the version after publication", 
   const first = render(<AgentCliSection />);
   expect(await screen.findByText("正在验证")).toBeVisible();
   first.unmount();
-  const onLoaded = vi.fn();
-  render(<><StudioToastOverlay /><AgentCliSection onLoaded={onLoaded} /></>);
+  render(<><StudioToastOverlay /><AgentCliSection /></>);
   expect(await screen.findByText("2.0", {}, { timeout: 3000 })).toBeVisible();
-  await waitFor(() => expect(onLoaded).toHaveBeenCalledWith(true));
   expect(screen.queryByRole("button", { name: "更新" })).not.toBeInTheDocument();
   expect(screen.getByText("codex 已更新")).toBeVisible();
 });
@@ -194,7 +189,7 @@ it("explains timeouts and permits an update retry", async () => {
 it("shows Harness configuration without fetching or rendering obsolete runtime limits", async () => {
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("codex")] });
   const config = vi.spyOn(API, "getSystemConfig");
-  render(<AgentConfigTab />);
+  render(<AgentCliSection />);
   expect(await screen.findByText("codex")).toBeVisible();
   expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
   expect(screen.queryByText("运行设置")).not.toBeInTheDocument();

@@ -83,7 +83,6 @@ export default {
     anim_itojunji: "Хоррор · резкие линии",
     anim_90s_retro: "Ватанабэ · Камияма",
   },
-  default_hint: "Модели по умолчанию можно изменить в разделе «Настройки → Модели по умолчанию»",
   current_global_default: "Текущее глобальное значение по умолчанию: {{value}}",
   use_global_default: "Использовать глобальное значение по умолчанию",
   model_video: "Модель видео",
@@ -137,8 +136,4 @@ export default {
   upload_reference: "Загрузить референс стиля",
   supported_formats: "PNG / JPG / WEBP",
   template_default_badge: "По умолчанию",
-  wizard_step_basics: "Основа проекта",
-  wizard_step_style: "Стиль и ритм",
-  next_step: "Далее",
-  prev_step: "Назад",
 } satisfies DeepStringify<typeof enTemplates>;

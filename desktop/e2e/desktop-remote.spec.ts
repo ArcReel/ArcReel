@@ -1,3 +1,4 @@
+import { transcodeRecording } from "./recording";
 import { createServer } from "node:http";
 import { TargetStore } from "../src/main/target-store";
 import {
@@ -96,29 +97,7 @@ async function returnToLocal(app: ElectronApplication, page: Page) {
 
 async function movie(windows: Page[]) {
   const paths = await Promise.all(windows.map((page) => page.video()!.path()));
-  const ffmpeg = execFileSync(
-    python,
-    ["-c", "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"],
-    { encoding: "utf8" },
-  ).trim();
-  execFileSync(ffmpeg, [
-    "-loglevel",
-    "error",
-    "-y",
-    ...paths.flatMap((path) => ["-i", path]),
-    "-filter_complex",
-    paths.map((_, i) => "[" + i + ":v]").join("") +
-      "concat=n=" +
-      paths.length +
-      ":v=1:a=0",
-    "-pix_fmt",
-    "yuv420p",
-    "-vcodec",
-    "libx264",
-    "-movflags",
-    "+faststart",
-    join(output, "phase4-remote-flow.mp4"),
-  ]);
+  transcodeRecording(paths, join(output, "phase4-remote-flow.mp4"));
 }
 
 test("local startup, authenticated remote workspace, direct export and offline recovery", async () => {

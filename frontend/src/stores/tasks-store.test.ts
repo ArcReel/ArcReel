@@ -1,3 +1,4 @@
+import { makeTask } from "@/test/factories";
 import { seedTaskState } from "@/test/task-state";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
@@ -6,7 +7,6 @@ import { createDeferred } from "@/test/deferred";
 import {
   defaultTaskStats,
   isActiveStatus,
-  isOccupyingStatus,
   isResourceBusy,
   isScriptFileBusy,
   selectLatestTaskByResource,
@@ -16,30 +16,6 @@ import {
   useTasksStore,
 } from "./tasks-store";
 import type { TaskItem, TaskStatus } from "@/types";
-
-function task(overrides: Partial<TaskItem> & { task_id: string }): TaskItem {
-  return {
-    project_name: "proj",
-    task_type: "reference_video",
-    media_type: "video",
-    resource_id: "unit-1",
-    resource_type: null,
-    script_file: null,
-    payload: {},
-    status: "queued",
-    result: null,
-    error_message: null,
-    cancelled_by: null,
-    provider_id: null,
-    provider_job_id: null,
-    source: "webui",
-    queued_at: "2026-07-16T00:00:00Z",
-    started_at: null,
-    finished_at: null,
-    updated_at: "2026-07-16T00:00:00Z",
-    ...overrides,
-  };
-}
 
 describe("isActiveStatus", () => {
   it("counts queued and running as active", () => {
@@ -53,43 +29,31 @@ describe("isActiveStatus", () => {
   });
 });
 
-describe("isOccupyingStatus", () => {
-  it("counts queued/running as occupying", () => {
-    expect(isOccupyingStatus("queued")).toBe(true);
-    expect(isOccupyingStatus("running")).toBe(true);
-  });
-
-  it("counts terminal statuses as not occupying", () => {
-    const free: TaskStatus[] = ["succeeded", "failed", "cancelled"];
-    for (const status of free) expect(isOccupyingStatus(status)).toBe(false);
-  });
-});
-
 describe("taskResourceKind", () => {
   it("returns task_type for non-edit tasks", () => {
-    expect(taskResourceKind(task({ task_id: "a", task_type: "storyboard" }))).toBe("storyboard");
-    expect(taskResourceKind(task({ task_id: "b", task_type: "character" }))).toBe("character");
+    expect(taskResourceKind(makeTask({ task_id: "a", task_type: "storyboard" }))).toBe("storyboard");
+    expect(taskResourceKind(makeTask({ task_id: "b", task_type: "character" }))).toBe("character");
   });
 
   it("returns resource_type for image_edit tasks so edits land in the target resource slot", () => {
     expect(
-      taskResourceKind(task({ task_id: "a", task_type: "image_edit", resource_type: "character" })),
+      taskResourceKind(makeTask({ task_id: "a", task_type: "image_edit", resource_type: "character" })),
     ).toBe("character");
     expect(
-      taskResourceKind(task({ task_id: "b", task_type: "image_edit", resource_type: "storyboard" })),
+      taskResourceKind(makeTask({ task_id: "b", task_type: "image_edit", resource_type: "storyboard" })),
     ).toBe("storyboard");
   });
 
   it("falls back to empty string when an image_edit task has no resource_type", () => {
-    expect(taskResourceKind(task({ task_id: "a", task_type: "image_edit", resource_type: null }))).toBe("");
+    expect(taskResourceKind(makeTask({ task_id: "a", task_type: "image_edit", resource_type: null }))).toBe("");
   });
 });
 
 describe("selectLatestTaskByResource", () => {
   it("keeps the row with the newest updated_at per resource, ignoring array order", () => {
     const tasks = [
-      task({ task_id: "old", resource_id: "unit-1", status: "failed", updated_at: "2026-07-16T00:00:00Z" }),
-      task({ task_id: "new", resource_id: "unit-1", status: "running", updated_at: "2026-07-16T01:00:00Z" }),
+      makeTask({ task_id: "old", resource_id: "unit-1", status: "failed", updated_at: "2026-07-16T00:00:00Z" }),
+      makeTask({ task_id: "new", resource_id: "unit-1", status: "running", updated_at: "2026-07-16T01:00:00Z" }),
     ];
     const latest = selectLatestTaskByResource(tasks);
     expect(latest.get("unit-1")?.task_id).toBe("new");
@@ -98,17 +62,17 @@ describe("selectLatestTaskByResource", () => {
 
   it("does not let a stale later-in-array row overwrite a newer one", () => {
     const tasks = [
-      task({ task_id: "new", resource_id: "unit-1", updated_at: "2026-07-16T02:00:00Z" }),
-      task({ task_id: "old", resource_id: "unit-1", updated_at: "2026-07-16T00:00:00Z" }),
+      makeTask({ task_id: "new", resource_id: "unit-1", updated_at: "2026-07-16T02:00:00Z" }),
+      makeTask({ task_id: "old", resource_id: "unit-1", updated_at: "2026-07-16T00:00:00Z" }),
     ];
     expect(selectLatestTaskByResource(tasks).get("unit-1")?.task_id).toBe("new");
   });
 
   it("filters by projectName and taskType", () => {
     const tasks = [
-      task({ task_id: "a", resource_id: "u1", project_name: "p1", task_type: "video" }),
-      task({ task_id: "b", resource_id: "u2", project_name: "p2", task_type: "video" }),
-      task({ task_id: "c", resource_id: "u3", project_name: "p1", task_type: "storyboard" }),
+      makeTask({ task_id: "a", resource_id: "u1", project_name: "p1", task_type: "video" }),
+      makeTask({ task_id: "b", resource_id: "u2", project_name: "p2", task_type: "video" }),
+      makeTask({ task_id: "c", resource_id: "u3", project_name: "p1", task_type: "storyboard" }),
     ];
     const latest = selectLatestTaskByResource(tasks, { projectName: "p1", taskType: "video" });
     expect([...latest.keys()]).toEqual(["u1"]);
@@ -116,8 +80,8 @@ describe("selectLatestTaskByResource", () => {
 
   it("groups distinct resources independently", () => {
     const tasks = [
-      task({ task_id: "a", resource_id: "u1" }),
-      task({ task_id: "b", resource_id: "u2" }),
+      makeTask({ task_id: "a", resource_id: "u1" }),
+      makeTask({ task_id: "b", resource_id: "u2" }),
     ];
     expect(selectLatestTaskByResource(tasks).size).toBe(2);
   });
@@ -159,7 +123,7 @@ describe("refreshTasks（多入口共享刷新的在途合并）", () => {
   });
 
   it("按作用域拉取并写回 store", async () => {
-    const listSpy = mockFetch([task({ task_id: "t1" })]);
+    const listSpy = mockFetch([makeTask({ task_id: "t1" })]);
     useTasksStore.getState().setRefreshScope({ projectName: "proj" });
 
     await useTasksStore.getState().refreshTasks();
@@ -235,14 +199,14 @@ describe("refreshTasks（多入口共享刷新的在途合并）", () => {
     const pending = useTasksStore.getState().refreshTasks();
     await Promise.resolve();
     useTasksStore.getState().setRefreshScope({ projectName: "new-project" });
-    releases[0]([task({ task_id: "stale" })]);
+    releases[0]([makeTask({ task_id: "stale" })]);
     await pending;
 
     expect(selectRecentTasks(useTasksStore.getState())).toEqual([]);
   });
 
   it("请求失败时置 connected=false 并留旧数据", async () => {
-    mockFetch([task({ task_id: "t1" })]);
+    mockFetch([makeTask({ task_id: "t1" })]);
     useTasksStore.getState().setRefreshScope({ projectName: "proj" });
     await useTasksStore.getState().refreshTasks();
 
@@ -259,7 +223,7 @@ describe("active snapshot reconciliation", () => {
   const state = useTasksStore.getState;
   const active = (items: TaskItem[], truncated = false) => ({ items, truncated });
   const page = (items: TaskItem[]) => ({ items, page: 1, page_size: 200, total: items.length });
-  const row = task({ task_id: "B", status: "running" });
+  const row = makeTask({ task_id: "B", status: "running" });
   const busy = () => isResourceBusy("reference_video", "proj", row.resource_id);
 
   beforeEach(() => {
@@ -480,26 +444,26 @@ describe("useTaskRowsByIds", () => {
     const { result } = renderHook(() => useTaskRowsByIds(ids));
 
     act(() => {
-      seedTaskState({ tasks: [task({ task_id: "t-1", status: "running" })] });
+      seedTaskState({ tasks: [makeTask({ task_id: "t-1", status: "running" })] });
     });
     expect(result.current.get("t-1")?.status).toBe("running");
 
     act(() => {
-      seedTaskState({ tasks: [task({ task_id: "t-1", status: "succeeded" })] });
+      seedTaskState({ tasks: [makeTask({ task_id: "t-1", status: "succeeded" })] });
     });
     expect(result.current.get("t-1")?.status).toBe("succeeded");
   });
 
   it("无关任务变化时不产生新的读数对象", () => {
-    const watched = task({ task_id: "t-1" });
-    seedTaskState({ tasks: [watched, task({ task_id: "t-2" })] });
+    const watched = makeTask({ task_id: "t-1" });
+    seedTaskState({ tasks: [watched, makeTask({ task_id: "t-2" })] });
     const ids = ["t-1"];
     const { result } = renderHook(() => useTaskRowsByIds(ids));
     const first = result.current;
 
     act(() => {
       seedTaskState({
-        tasks: [watched, task({ task_id: "t-2", status: "succeeded" })],
+        tasks: [watched, makeTask({ task_id: "t-2", status: "succeeded" })],
       });
     });
     expect(result.current).toBe(first);

@@ -6,15 +6,9 @@ import { reportNonAbortError } from "@/utils/async";
 
 export type { EndpointConstraints };
 
-export interface EndpointPath {
-  method: string;
-  path: string;
-}
-
 interface EndpointCatalogState {
   endpoints: EndpointDescriptor[];
   endpointToMediaType: Record<string, MediaType>;
-  endpointPaths: Record<string, EndpointPath>;
   endpointToImageCapabilities: Record<string, ImageCap[]>;
   endpointToEndImageCapable: Record<string, boolean>;
   endpointToImageUrlSupported: Record<string, boolean>;
@@ -28,21 +22,18 @@ interface EndpointCatalogState {
 
 function deriveMaps(endpoints: EndpointDescriptor[]): {
   endpointToMediaType: Record<string, MediaType>;
-  endpointPaths: Record<string, EndpointPath>;
   endpointToImageCapabilities: Record<string, ImageCap[]>;
   endpointToEndImageCapable: Record<string, boolean>;
   endpointToImageUrlSupported: Record<string, boolean>;
   endpointConstraints: Record<string, EndpointConstraints>;
 } {
   const endpointToMediaType: Record<string, MediaType> = {};
-  const endpointPaths: Record<string, EndpointPath> = {};
   const endpointToImageCapabilities: Record<string, ImageCap[]> = {};
   const endpointToEndImageCapable: Record<string, boolean> = {};
   const endpointToImageUrlSupported: Record<string, boolean> = {};
   const endpointConstraints: Record<string, EndpointConstraints> = {};
   for (const e of endpoints) {
     endpointToMediaType[e.key] = e.media_type;
-    endpointPaths[e.key] = { method: e.request_method, path: e.request_path_template };
     if (e.image_capabilities) {
       endpointToImageCapabilities[e.key] = e.image_capabilities;
     }
@@ -58,7 +49,6 @@ function deriveMaps(endpoints: EndpointDescriptor[]): {
   }
   return {
     endpointToMediaType,
-    endpointPaths,
     endpointToImageCapabilities,
     endpointToEndImageCapable,
     endpointToImageUrlSupported,
@@ -98,7 +88,6 @@ export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get, s
   return {
     endpoints: [],
     endpointToMediaType: {},
-    endpointPaths: {},
     endpointToImageCapabilities: {},
     endpointToEndImageCapable: {},
     endpointToImageUrlSupported: {},

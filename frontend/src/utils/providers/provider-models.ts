@@ -71,29 +71,40 @@ export function catalogDisplayNames(
   return { providerNames, modelNames };
 }
 
+function lookupModel(
+  providers: ProviderInfo[],
+  backend: string,
+  customProviders: CustomProviderInfo[] | undefined,
+  customIdMatch: "numeric" | "exact" = "numeric",
+) {
+  const slash = backend.indexOf("/");
+  if (slash === -1) return { isCustom: false, model: undefined } as const;
+  const providerId = backend.slice(0, slash);
+  const modelId = backend.slice(slash + 1);
+
+  if (customProviders && providerId.startsWith(CUSTOM_PREFIX)) {
+    // Audio declarations require the exact provider ID. Other lookups parse the numeric prefix.
+    const id = providerId.slice(CUSTOM_PREFIX.length);
+    const numericId = parseInt(id, 10);
+    const provider = customIdMatch === "exact"
+      ? customProviders.find((p) => String(p.id) === id)
+      : customProviders.find((p) => p.id === numericId);
+    const model = provider?.models?.find((m) => m.model_id === modelId);
+    return { isCustom: true, model } as const;
+  }
+
+  const provider = providers.find((p) => p.id === providerId);
+  return { isCustom: false, model: provider?.models?.[modelId] } as const;
+}
+
 export function lookupSupportedDurations(
   providers: ProviderInfo[],
   videoBackend: string,
   customProviders?: CustomProviderInfo[],
 ): number[] | undefined {
-  const slashIdx = videoBackend.indexOf("/");
-  if (slashIdx === -1) return undefined;
-  const providerId = videoBackend.slice(0, slashIdx);
-  const modelId = videoBackend.slice(slashIdx + 1);
-
-  if (providerId.startsWith(CUSTOM_PREFIX) && customProviders) {
-    const dbId = parseInt(providerId.slice(CUSTOM_PREFIX.length), 10);
-    const cp = customProviders.find((p) => p.id === dbId);
-    const model = cp?.models?.find((m) => m.model_id === modelId);
-    const durations = model?.capability_overrides?.durations;
-    return durations?.length ? durations : undefined;
-  }
-
-  const provider = providers.find((p) => p.id === providerId);
-  const model = provider?.models?.[modelId];
-  return model?.supported_durations?.length
-    ? model.supported_durations
-    : undefined;
+  const { isCustom, model } = lookupModel(providers, videoBackend, customProviders);
+  const durations = isCustom ? model?.capability_overrides?.durations : model?.supported_durations;
+  return durations?.length ? durations : undefined;
 }
 
 export function catalogDurations(
@@ -116,20 +127,8 @@ export function lookupCatalogVideoAudio(
   videoBackend: string,
   customProviders: CustomProviderInfo[] = [],
 ): CatalogVideoAudio | null {
-  const slashIdx = videoBackend.indexOf("/");
-  if (slashIdx === -1) return null;
-  const providerId = videoBackend.slice(0, slashIdx);
-  const modelId = videoBackend.slice(slashIdx + 1);
-
-  if (providerId.startsWith(CUSTOM_PREFIX)) {
-    const model = customProviders.find((p) => `${CUSTOM_PREFIX}${p.id}` === providerId)?.models.find((m) => m.model_id === modelId);
-    if (!model?.audio_track || !model.voice_consistency) return null;
-    return { hasAudioTrack: model.audio_track !== "always_off", voiceConsistency: model.voice_consistency };
-  }
-
-  const provider = providers.find((p) => p.id === providerId);
-  const model = provider?.models?.[modelId];
-  if (!model) return null;
+  const { model } = lookupModel(providers, videoBackend, customProviders, "exact");
+  if (!model?.audio_track || !model.voice_consistency) return null;
   return { hasAudioTrack: model.audio_track !== "always_off", voiceConsistency: model.voice_consistency };
 }
 
@@ -139,20 +138,9 @@ export function lookupVideoAudioControl(
   route: VideoRoute,
   customProviders: CustomProviderInfo[] = [],
 ): VideoAudioControl | null {
-  const slashIdx = videoBackend.indexOf("/");
-  if (slashIdx === -1) return null;
-  const providerId = videoBackend.slice(0, slashIdx);
-  if (providerId.startsWith(CUSTOM_PREFIX)) {
-    const model = customProviders.find((p) => `${CUSTOM_PREFIX}${p.id}` === providerId)?.models.find((m) => m.model_id === videoBackend.slice(slashIdx + 1));
-    return (route === "r2v" ? model?.reference_route_audio_track : model?.audio_track) ?? null;
-  }
-
-  const provider = providers.find((p) => p.id === providerId);
-  const model = provider?.models?.[videoBackend.slice(slashIdx + 1)];
-  if (!model) return null;
-  return route === "r2v" ? model.reference_route_audio_track : model.audio_track;
+  const { model } = lookupModel(providers, videoBackend, customProviders, "exact");
+  return (route === "r2v" ? model?.reference_route_audio_track : model?.audio_track) ?? null;
 }
-
 
 export const IMAGE_STANDARD_RESOLUTIONS = ["1K", "2K", "4K"];
 export const VIDEO_STANDARD_RESOLUTIONS = ["480p", "720p", "1080p", "4K"];
@@ -163,29 +151,18 @@ export function lookupResolutions(
   customProviders?: CustomProviderInfo[],
   endpointToMediaType?: Record<string, MediaType>,
 ): { options: string[]; isCustom: boolean; isKnown: boolean } {
-  const slashIdx = backend.indexOf("/");
-  if (slashIdx === -1) return { options: [], isCustom: false, isKnown: false };
-  const providerId = backend.slice(0, slashIdx);
-  const modelId = backend.slice(slashIdx + 1);
+  const { isCustom, model } = lookupModel(providers, backend, customProviders);
+  if (!model) return { options: [], isCustom, isKnown: false };
+  if (!isCustom) return { options: model.resolutions ?? [], isCustom, isKnown: true };
 
-  if (providerId.startsWith(CUSTOM_PREFIX) && customProviders) {
-    const dbId = parseInt(providerId.slice(CUSTOM_PREFIX.length), 10);
-    const cp = customProviders.find((p) => p.id === dbId);
-    const model = cp?.models?.find((m) => m.model_id === modelId);
-    if (!model) return { options: [], isCustom: true, isKnown: false };
-    const media = endpointToMediaType?.[model.endpoint];
-    const standard =
-      media === "image"
-        ? IMAGE_STANDARD_RESOLUTIONS
-        : media === "video"
-          ? VIDEO_STANDARD_RESOLUTIONS
-          : [];
-    return { options: standard, isCustom: true, isKnown: true };
-  }
-
-  const provider = providers.find((p) => p.id === providerId);
-  const model = provider?.models?.[modelId];
-  return { options: model?.resolutions ?? [], isCustom: false, isKnown: !!model };
+  const media = endpointToMediaType?.[model.endpoint];
+  const options =
+    media === "image"
+      ? IMAGE_STANDARD_RESOLUTIONS
+      : media === "video"
+        ? VIDEO_STANDARD_RESOLUTIONS
+        : [];
+  return { options, isCustom, isKnown: true };
 }
 
 export function lookupQualities(
@@ -193,18 +170,7 @@ export function lookupQualities(
   backend: string,
   customProviders?: CustomProviderInfo[],
 ): string[] {
-  const slashIdx = backend.indexOf("/");
-  if (slashIdx === -1) return [];
-  const providerId = backend.slice(0, slashIdx);
-  const modelId = backend.slice(slashIdx + 1);
-
-  if (providerId.startsWith(CUSTOM_PREFIX)) {
-    const dbId = parseInt(providerId.slice(CUSTOM_PREFIX.length), 10);
-    const model = customProviders?.find((p) => p.id === dbId)?.models?.find((m) => m.model_id === modelId);
-    return model?.qualities ?? [];
-  }
-
-  return providers.find((p) => p.id === providerId)?.models?.[modelId]?.qualities ?? [];
+  return lookupModel(providers, backend, customProviders ?? []).model?.qualities ?? [];
 }
 
 export function lookupEndpointConstraints(
@@ -212,15 +178,8 @@ export function lookupEndpointConstraints(
   customProviders: CustomProviderInfo[] | undefined,
   endpointConstraints: Record<string, EndpointConstraints>,
 ): EndpointConstraints | undefined {
-  const slashIdx = backend.indexOf("/");
-  if (slashIdx === -1) return undefined;
-  const providerId = backend.slice(0, slashIdx);
-  if (!providerId.startsWith(CUSTOM_PREFIX) || !customProviders) return undefined;
-  const dbId = parseInt(providerId.slice(CUSTOM_PREFIX.length), 10);
-  const model = customProviders
-    .find((p) => p.id === dbId)
-    ?.models?.find((m) => m.model_id === backend.slice(slashIdx + 1));
-  return model ? endpointConstraints[model.endpoint] : undefined;
+  const { isCustom, model } = lookupModel([], backend, customProviders);
+  return isCustom && model ? endpointConstraints[model.endpoint] : undefined;
 }
 
 export function resolutionPlaceholder(

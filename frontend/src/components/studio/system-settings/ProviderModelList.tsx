@@ -29,7 +29,7 @@ import { ModelTestStatusBadge } from "./ModelTestStatusBadge";
 import { ProviderModelFlags } from "./ProviderModelFlags";
 import { MEDIA_COLOR, MEDIA_LABEL_KEY, priceSummaryText } from "./providerModelDisplay";
 import { ProviderModelSheet, type CustomProviderContext, type OpenProviderModel } from "./ProviderModelSheet";
-import { needsBillingConfirmation, useModelConnectionTests } from "./useModelConnectionTests";
+import { useModelConnectionTests } from "./useModelConnectionTests";
 
 const MEDIA_ORDER = ["text", "image", "video", "audio"] as const;
 
@@ -194,7 +194,7 @@ export function ProviderModelList({
   const requestTest = useCallback(
     (targets: readonly ProviderModelItem[], options: { isBatch?: boolean; hasUnsavedChanges?: boolean } = {}) => {
       const snapshot = [...targets];
-      if (testRunner.running || !needsBillingConfirmation(snapshot)) return;
+      if (testRunner.running || snapshot.length === 0) return;
       setConfirmState({
         targets: snapshot,
         isBatch: Boolean(options.isBatch) || snapshot.length > 1,

@@ -1,50 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
+import { CHAT_ENDPOINT, descriptor } from "@/test/endpoints";
 import type { EndpointDescriptor } from "@/types";
 import { useAuthStore } from "./auth-store";
 import { useEndpointCatalogStore } from "./endpoint-catalog-store";
 
 const FIXTURE: EndpointDescriptor[] = [
-  {
-    key: "openai-chat",
-    media_type: "text",
-    family: "openai",
-    kind: "python",
-    source: "builtin",
-    display_name: null,
-    display_name_key: "endpoint_openai_chat_display",
-    request_method: "POST",
-    request_path_template: "/v1/chat/completions",
-    image_capabilities: null,
-    end_image_capable: false,
-    size_fixed: false,
-    duration_fixed: false,
-    duration_frame_rate_missing: false,
-    duration_tier_empty: false,
-    native_resolution: null,
-    requests: [],
-  },
-  {
+  CHAT_ENDPOINT,
+  descriptor({
     key: "newapi-video",
-    media_type: "video",
     family: "newapi",
-    kind: "declarative",
     source: "builtin",
     display_name: "NewAPI Video",
-    display_name_key: "",
-    request_method: "POST",
     request_path_template: "/v1/video/generations",
-    image_capabilities: null,
     end_image_capable: true,
-    size_fixed: false,
-    duration_fixed: false,
-    duration_frame_rate_missing: false,
-    duration_tier_empty: false,
-    native_resolution: null,
-    requests: [],
-  },
-  {
+  }),
+  descriptor({
     key: "openai-images",
     media_type: "image",
     family: "openai",
@@ -52,18 +24,11 @@ const FIXTURE: EndpointDescriptor[] = [
     source: "builtin",
     display_name: null,
     display_name_key: "endpoint_openai_images_display",
-    request_method: "POST",
     request_path_template: "/v1/images/{generations,edits}",
     image_capabilities: ["text_to_image", "image_to_image"],
     end_image_capable: false,
-    size_fixed: false,
-    duration_fixed: false,
-    duration_frame_rate_missing: false,
-    duration_tier_empty: false,
-    native_resolution: null,
-    requests: [],
-  },
-  {
+  }),
+  descriptor({
     key: "openai-images-generations",
     media_type: "image",
     family: "openai",
@@ -71,18 +36,11 @@ const FIXTURE: EndpointDescriptor[] = [
     source: "builtin",
     display_name: null,
     display_name_key: "endpoint_openai_images_generations_display",
-    request_method: "POST",
     request_path_template: "/v1/images/generations",
     image_capabilities: ["text_to_image"],
     end_image_capable: false,
-    size_fixed: false,
-    duration_fixed: false,
-    duration_frame_rate_missing: false,
-    duration_tier_empty: false,
-    native_resolution: null,
-    requests: [],
-  },
-  {
+  }),
+  descriptor({
     key: "openai-images-edits",
     media_type: "image",
     family: "openai",
@@ -90,17 +48,10 @@ const FIXTURE: EndpointDescriptor[] = [
     source: "builtin",
     display_name: null,
     display_name_key: "endpoint_openai_images_edits_display",
-    request_method: "POST",
     request_path_template: "/v1/images/edits",
     image_capabilities: ["image_to_image"],
     end_image_capable: false,
-    size_fixed: false,
-    duration_fixed: false,
-    duration_frame_rate_missing: false,
-    duration_tier_empty: false,
-    native_resolution: null,
-    requests: [],
-  },
+  }),
 ];
 
 describe("endpoint-catalog-store", () => {
@@ -124,8 +75,6 @@ describe("endpoint-catalog-store", () => {
       "openai-images-generations": "image",
       "openai-images-edits": "image",
     });
-    expect(s.endpointPaths["openai-chat"]).toEqual({ method: "POST", path: "/v1/chat/completions" });
-    expect(s.endpointPaths["openai-images-edits"]).toEqual({ method: "POST", path: "/v1/images/edits" });
   });
 
   it("derives endpointToImageCapabilities from catalog", async () => {

@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type APIResponse, type Locator, type Page } from "@playwright/test";
 import { createReadStream } from "node:fs";
+import { post } from "./request.ts";
 
 const API = "/api/v1";
 const HERO = "Héro";
@@ -7,12 +8,6 @@ const PNG = new URL("../../public/android-chrome-192x192.png", import.meta.url);
 const CONFLICT = "项目资产有任务正在排队或执行，无法覆盖。任务结束后再试。";
 
 test.use({ extraHTTPHeaders: { "Accept-Language": "zh" } });
-
-async function post<T>(request: APIRequestContext, path: string, data?: unknown) {
-  const response = await request.post(path, { data });
-  await expect(response).toBeOK();
-  return await response.json() as T;
-}
 
 async function createProject(request: APIRequestContext, project: string, title: string, audioBackend?: string) {
   await post(request, `${API}/onboarding/seen`, {});

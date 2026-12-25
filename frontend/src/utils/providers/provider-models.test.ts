@@ -3,6 +3,7 @@ import type { CustomProviderInfo, ProviderInfo } from "@/types";
 import {
   catalogDurations,
   lookupCatalogVideoAudio,
+  lookupEndpointConstraints,
   lookupQualities,
   lookupResolutions,
   lookupVideoAudioControl,
@@ -178,12 +179,29 @@ describe("lookupResolutions", () => {
     {
       id: 4,
       models: [
+        { model_id: "vendor/img", endpoint: "openai-images" },
         { model_id: "img", endpoint: "openai-images", resolution: "512px" },
         { model_id: "vid", endpoint: "openai-video", resolution: null },
       ],
     },
   ] as unknown as CustomProviderInfo[];
   const media = { "openai-images": "image", "openai-video": "video" } as const;
+
+  it("distinguishes a missing custom model from a missing preset", () => {
+    expect(lookupResolutions(providers, "custom-4/missing", custom, media)).toEqual({
+      options: [], isCustom: true, isKnown: false,
+    });
+  });
+
+  it("resolves endpoint constraints for model IDs containing slashes", () => {
+    const constraints = {
+      sizeFixed: true, durationFixed: false, durationFrameRateMissing: false, durationTierEmpty: false,
+      nativeResolution: "2K",
+    };
+    const catalog = { "openai-images": constraints };
+    expect(lookupEndpointConstraints("custom-4/vendor/img", custom, catalog)).toEqual(constraints);
+    expect(lookupEndpointConstraints("openai/vendor/img", custom, catalog)).toBeUndefined();
+  });
 
   it("suggests no 512px for a custom image model", () => {
     const { options, isCustom } = lookupResolutions(providers, "custom-4/img", custom, media);
@@ -205,6 +223,11 @@ describe("custom video audio declarations", () => {
     { model_id: "fixed", audio_track: "always_on", reference_route_audio_track: "always_off", voice_consistency: "soft" },
     { model_id: "silent", audio_track: "always_off", reference_route_audio_track: "always_off", voice_consistency: "none" },
   ] }] as unknown as CustomProviderInfo[];
+  it("does not apply audio declarations to a partial provider ID match", () => {
+    expect(lookupVideoAudioControl([], "custom-3x/fixed", "i2v", custom)).toBeNull();
+    expect(lookupCatalogVideoAudio([], "custom-3x/fixed", custom)).toBeNull();
+  });
+
   it("uses the effective server declaration on each route", () => {
     expect(lookupVideoAudioControl([], "custom-3/fixed", "i2v", custom)).toBe("always_on");
     expect(lookupVideoAudioControl([], "custom-3/fixed", "r2v", custom)).toBe("always_off");

@@ -459,10 +459,6 @@ export function selectNeedsFastPolling(s: TasksState): boolean {
     [...s.optimisticMarks.values()].some((mark) => inScope(mark.projectName));
 }
 
-export function isOccupyingStatus(status: TaskStatus): boolean {
-  return status === "queued" || status === "running";
-}
-
 export function taskResourceKind(task: TaskItem): ResourceKind | "" {
   if (task.task_type === "image_edit") {
     const kind = task.resource_type ?? task.payload.resource_type;

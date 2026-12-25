@@ -5,7 +5,6 @@ import {
   buildDraftTurn,
   createTimelineProjector,
   mergeEntriesBySeq,
-  projectDraftToTurn,
   projectEntriesToTurns,
   type DraftMirror,
 } from "./entry-projection";
@@ -276,22 +275,6 @@ describe("projectEntriesToTurns", () => {
     const copy = JSON.parse(JSON.stringify(source)) as TimelineEntry[];
     projectEntriesToTurns(source);
     expect(source).toEqual(copy);
-  });
-});
-
-describe("projectDraftToTurn", () => {
-  const draft: DraftMirror = {
-    message_id: "msg_1",
-    parent_tool_use_id: null,
-    content: [{ type: "text", text: "流式中" }],
-    toolJson: {},
-  };
-
-  it("returns null when a same-message_id authoritative entry exists (identity match, not content compare)", () => {
-    const entries: TimelineEntry[] = [
-      { seq: 0, type: "assistant", message_id: "msg_1", content: [{ type: "text", text: "完全不同的内容" }] },
-    ];
-    expect(projectDraftToTurn(draft, entries)).toBeNull();
   });
 });
 

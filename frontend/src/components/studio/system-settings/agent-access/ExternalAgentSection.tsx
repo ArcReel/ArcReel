@@ -1,4 +1,4 @@
-import { useDesktopHost } from "@/desktop/host";
+import { getDesktopHost } from "@/desktop/host";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { scrollIntoViewUntilSettled } from "@/utils/scroll-into-view";
@@ -10,7 +10,7 @@ import { CopyableValue } from "./CopyableValue";
 
 export function ExternalAgentSection({ focusTokens }: { focusTokens: boolean }) {
   const { t } = useTranslation("dashboard");
-  const desktop = useDesktopHost();
+  const desktop = getDesktopHost();
   const baseOrigin = desktop?.capabilities.externalAgentLoopback && desktop.target.loopbackUrl
     ? desktop.target.loopbackUrl : window.location.origin;
   const MCP_ENDPOINT = `${baseOrigin}/mcp`;

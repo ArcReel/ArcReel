@@ -156,7 +156,6 @@ it("offers switching on both targets and limits remote integrations", () => {
   expect(createRemoteCapabilities()).toEqual({
     windowChrome: true,
     appUpdater: true,
-    nativeNotifications: true,
     revealFile: true,
     jianyingDirectExport: true,
     remoteConnections: true,
