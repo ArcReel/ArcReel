@@ -9,21 +9,33 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import pytest
-from sqlalchemy import make_url, select, text
+from sqlalchemy import Engine, create_engine, make_url, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from lib.db.models import (
-    ApiCall,
-)
+from alembic import command
+from lib.db.models import ApiCall
 from lib.db.repositories.task_repo import TaskRepository
 from lib.script.reference_video.execution_checkpoint import VideoResumeState, classify_video_resume_state
 from tests.integration.lib.db.migrations.schema_parity import assert_strict_orm_parity
+from tests.integration.lib.db.migrations.snapshot_cache import MigrationSnapshotCache, make_alembic_config
 from tests.integration.server.services.tasks.video_recovery_support import storyboard_checkpoint_json
 
-pytestmark = pytest.mark.uses_db
+# SQLite cannot reflect these expression indexes. Schema parity checks the task index DDL directly.
+_EXPRESSION_INDEX = "(idx_tasks_dedupe_active|uq_batches_client_request)"
+pytestmark = [
+    pytest.mark.uses_db,
+    pytest.mark.filterwarnings(
+        f"ignore:Skipped unsupported reflection of expression-based index {_EXPRESSION_INDEX}$:sqlalchemy.exc.SAWarning"
+    ),
+    pytest.mark.filterwarnings(
+        f"ignore:autogenerate skipping metadata-specified expression-based index '{_EXPRESSION_INDEX}'"
+        r"; dialect 'sqlite' under SQLAlchemy .*:UserWarning:alembic\.ddl\.impl$"
+    ),
+]
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[5]
 _PRE_UNIFICATION_REV = "f6a4c2d9e523"
@@ -34,10 +46,29 @@ class _IsolatedDb:
     url: str
     engine: AsyncEngine
     postgres: bool
+    snapshots: MigrationSnapshotCache
+
+    async def start_at(self, revision: str) -> None:
+        if self.postgres:
+            await self.migrate("upgrade", revision)
+            return
+        path = self.engine.url.database
+        assert path is not None
+        await asyncio.to_thread(self.snapshots.copy_to, revision, Path(path))
+
+    async def migrate(self, direction: Literal["upgrade", "downgrade"], revision: str) -> None:
+        await self.engine.dispose()
+        if self.postgres:
+            await asyncio.to_thread(_run_alembic, self.url, direction, revision)
+            return
+        cfg = make_alembic_config()
+        cfg.attributes["database_url"] = self.url
+        migrate = command.upgrade if direction == "upgrade" else command.downgrade
+        await asyncio.to_thread(migrate, cfg, revision)
 
 
 @pytest.fixture
-async def isolated_db(tmp_path: Path):
+async def isolated_db(tmp_path: Path, migration_snapshot_cache: MigrationSnapshotCache):
     """Per-test empty SQLite file DB, or fresh temporary PostgreSQL database when DATABASE_URL is PG."""
     configured = os.environ.get("DATABASE_URL", "").strip()
     admin: AsyncEngine | None = None
@@ -52,7 +83,7 @@ async def isolated_db(tmp_path: Path):
 
     engine = create_async_engine(url, poolclass=NullPool)
     try:
-        yield _IsolatedDb(url=url, engine=engine, postgres=admin is not None)
+        yield _IsolatedDb(url=url, engine=engine, postgres=admin is not None, snapshots=migration_snapshot_cache)
     finally:
         await engine.dispose()
         if admin is not None:
@@ -185,10 +216,10 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
     isolated_db: _IsolatedDb,
 ) -> None:
     """Malformed, whitespace, NaN/Infinity, and double-encoded checkpoints stay unrecoverable, keep the once-only write guard closed, and downgrade losslessly."""
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "upgrade", _PRE_UNIFICATION_REV)
+    await isolated_db.start_at(_PRE_UNIFICATION_REV)
 
-    now = datetime.now(UTC).replace(microsecond=0)
+    timestamp = datetime.now(UTC).replace(microsecond=0)
+    now = timestamp if isolated_db.postgres else timestamp.isoformat(" ")
     valid_cp_dict = storyboard_checkpoint_json("cp-valid", provider_id="ark", endpoint_guard=None)
     valid_cp_text = json.dumps(valid_cp_dict)
     double_cp_dict = storyboard_checkpoint_json("cp-double", provider_id="ark", endpoint_guard=None)
@@ -382,8 +413,7 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
             {"snap": "Infinity", "now": now},
         )
 
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "upgrade", "head")
+    await isolated_db.migrate("upgrade", "head")
 
     async with isolated_db.engine.connect() as conn:
         await conn.run_sync(assert_strict_orm_parity)
@@ -451,8 +481,7 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
         assert api_call.billing_snapshot_json is None
 
     # Downgrade back to f6a4c2d9e523 and verify exact byte-for-byte text restoration.
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "downgrade", _PRE_UNIFICATION_REV)
+    await isolated_db.migrate("downgrade", _PRE_UNIFICATION_REV)
 
     async with isolated_db.engine.connect() as conn:
         for label, raw_text in malformed_samples.items():
@@ -529,10 +558,9 @@ async def test_sqlite_json_migration_batches_over_500_rows(isolated_db: _Isolate
     if isolated_db.postgres:
         pytest.skip("SQLite keyset batching test")
 
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "upgrade", _PRE_UNIFICATION_REV)
+    await isolated_db.start_at(_PRE_UNIFICATION_REV)
 
-    now = datetime.now(UTC).replace(microsecond=0)
+    now = datetime.now(UTC).isoformat(" ", timespec="seconds")
     total_rows = 550
     batch_rows = [
         {
@@ -554,8 +582,7 @@ async def test_sqlite_json_migration_batches_over_500_rows(isolated_db: _Isolate
             batch_rows,
         )
 
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "upgrade", "head")
+    await isolated_db.migrate("upgrade", "head")
 
     sessions = async_sessionmaker(isolated_db.engine, expire_on_commit=False)
     async with sessions() as session:
@@ -570,8 +597,7 @@ async def test_sqlite_json_migration_batches_over_500_rows(isolated_db: _Isolate
         assert ok_row["payload"] == {"idx": 510}
         assert ok_row["execution_checkpoint_json"] is None
 
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "downgrade", _PRE_UNIFICATION_REV)
+    await isolated_db.migrate("downgrade", _PRE_UNIFICATION_REV)
 
     async with isolated_db.engine.connect() as conn:
         for idx in (0, 499, 500, 549):
@@ -584,20 +610,21 @@ async def test_sqlite_json_migration_batches_over_500_rows(isolated_db: _Isolate
             assert raw_cp == f"{{broken-{idx}"
 
 
-async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path: Path) -> None:
+def test_sqlite_parity_guard_catches_injected_schema_regressions(
+    tmp_path: Path, migration_snapshot_cache: MigrationSnapshotCache
+) -> None:
     """Negative mutation proofs: schema_parity.py must fail on bounded VARCHAR, TEXT timestamp, or drifted dedupe index."""
 
-    async def _make_upgraded_db(name: str) -> AsyncEngine:
-        url = f"sqlite+aiosqlite:///{tmp_path / f'{name}.db'}"
-        await asyncio.to_thread(_run_alembic, url, "upgrade", "head")
-        return create_async_engine(url, poolclass=NullPool)
+    def _make_upgraded_db(name: str) -> Engine:
+        path = migration_snapshot_cache.copy_to("head", tmp_path / f"{name}.db")
+        return create_engine(f"sqlite:///{path}", poolclass=NullPool)
 
     # 1. Bounded VARCHAR(32) on assets.name must fail immediately.
-    eng_varchar = await _make_upgraded_db("bounded_varchar")
+    eng_varchar = _make_upgraded_db("bounded_varchar")
     try:
-        async with eng_varchar.begin() as conn:
-            await conn.execute(text("DROP TABLE assets"))
-            await conn.execute(
+        with eng_varchar.begin() as conn:
+            conn.execute(text("DROP TABLE assets"))
+            conn.execute(
                 text(
                     "CREATE TABLE assets ("
                     "id VARCHAR NOT NULL PRIMARY KEY, "
@@ -616,20 +643,19 @@ async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path:
                     "CONSTRAINT uq_asset_type_name UNIQUE (type, name))"
                 )
             )
-            await conn.execute(text("CREATE INDEX ix_asset_type ON assets (type)"))
-            await conn.execute(text("CREATE INDEX ix_asset_name ON assets (name)"))
-        async with eng_varchar.connect() as conn:
-            with pytest.raises(AssertionError, match=r"assets\.name.*VARCHAR\(32\)"):
-                await conn.run_sync(assert_strict_orm_parity)
+            conn.execute(text("CREATE INDEX ix_asset_type ON assets (type)"))
+            conn.execute(text("CREATE INDEX ix_asset_name ON assets (name)"))
+        with eng_varchar.connect() as conn, pytest.raises(AssertionError, match=r"assets\.name.*VARCHAR\(32\)"):
+            assert_strict_orm_parity(conn)
     finally:
-        await eng_varchar.dispose()
+        eng_varchar.dispose()
 
     # 2. TEXT where ORM expects DateTime (worker_lease.lease_until TEXT) must fail immediately.
-    eng_text_ts = await _make_upgraded_db("text_timestamp")
+    eng_text_ts = _make_upgraded_db("text_timestamp")
     try:
-        async with eng_text_ts.begin() as conn:
-            await conn.execute(text("DROP TABLE worker_lease"))
-            await conn.execute(
+        with eng_text_ts.begin() as conn:
+            conn.execute(text("DROP TABLE worker_lease"))
+            conn.execute(
                 text(
                     "CREATE TABLE worker_lease ("
                     "name VARCHAR NOT NULL PRIMARY KEY, "
@@ -638,75 +664,73 @@ async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path:
                     "updated_at VARCHAR NOT NULL)"
                 )
             )
-        async with eng_text_ts.connect() as conn:
-            with pytest.raises(AssertionError, match=r"worker_lease\.lease_until|Schema drift"):
-                await conn.run_sync(assert_strict_orm_parity)
+        with (
+            eng_text_ts.connect() as conn,
+            pytest.raises(AssertionError, match=r"worker_lease\.lease_until|Schema drift"),
+        ):
+            assert_strict_orm_parity(conn)
     finally:
-        await eng_text_ts.dispose()
+        eng_text_ts.dispose()
 
     # 3. Non-unique, wrong-predicate, or wrong-expression idx_tasks_dedupe_active must fail immediately.
-    eng_idx = await _make_upgraded_db("bad_dedupe_index")
+    eng_idx = _make_upgraded_db("bad_dedupe_index")
     try:
         # 3a. Same name, non-unique index
-        async with eng_idx.begin() as conn:
-            await conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
-            await conn.execute(
+        with eng_idx.begin() as conn:
+            conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
+            conn.execute(
                 text(
                     "CREATE INDEX idx_tasks_dedupe_active ON tasks "
                     "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
                     "WHERE status IN ('queued', 'running') AND scope_kind = 'project' AND task_type NOT IN ('free_image', 'free_video')"
                 )
             )
-        async with eng_idx.connect() as conn:
-            with pytest.raises(AssertionError, match="UNIQUE"):
-                await conn.run_sync(assert_strict_orm_parity)
+        with eng_idx.connect() as conn, pytest.raises(AssertionError, match="UNIQUE"):
+            assert_strict_orm_parity(conn)
 
         # 3b. Unique index with wrong WHERE predicate
-        async with eng_idx.begin() as conn:
-            await conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
-            await conn.execute(
+        with eng_idx.begin() as conn:
+            conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
+            conn.execute(
                 text(
                     "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
                     "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
                     "WHERE status IN ('queued')"
                 )
             )
-        async with eng_idx.connect() as conn:
-            with pytest.raises(AssertionError, match="WHERE predicate drift"):
-                await conn.run_sync(assert_strict_orm_parity)
+        with eng_idx.connect() as conn, pytest.raises(AssertionError, match="WHERE predicate drift"):
+            assert_strict_orm_parity(conn)
 
         # 3c. Unique index with wrong expression list
-        async with eng_idx.begin() as conn:
-            await conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
-            await conn.execute(
+        with eng_idx.begin() as conn:
+            conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
+            conn.execute(
                 text(
                     "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
                     "(project_name, user_id, task_type, resource_id, COALESCE(script_file, '')) "
                     "WHERE status IN ('queued', 'running') AND scope_kind = 'project' AND task_type NOT IN ('free_image', 'free_video')"
                 )
             )
-        async with eng_idx.connect() as conn:
-            with pytest.raises(AssertionError, match="expressions drift"):
-                await conn.run_sync(assert_strict_orm_parity)
+        with eng_idx.connect() as conn, pytest.raises(AssertionError, match="expressions drift"):
+            assert_strict_orm_parity(conn)
 
         # 3d. Double quotes inside SQL string literal must NOT be stripped by normalization.
-        async with eng_idx.begin() as conn:
-            await conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
-            await conn.execute(
+        with eng_idx.begin() as conn:
+            conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
+            conn.execute(
                 text(
                     "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
                     "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
                     "WHERE status IN ('\"queued\"', 'running')"
                 )
             )
-        async with eng_idx.connect() as conn:
-            with pytest.raises(AssertionError, match="WHERE predicate drift"):
-                await conn.run_sync(assert_strict_orm_parity)
+        with eng_idx.connect() as conn, pytest.raises(AssertionError, match="WHERE predicate drift"):
+            assert_strict_orm_parity(conn)
 
         # 3e. Drifting ONLY ORM index uniqueness (unique=False) must fail against the DB unique index.
-        async with eng_idx.begin() as conn:
-            await conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
-            await conn.execute(
+        with eng_idx.begin() as conn:
+            conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
+            conn.execute(
                 text(
                     "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
                     "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
@@ -719,23 +743,18 @@ async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path:
         original_unique = orm_idx.unique
         orm_idx.unique = False
         try:
-            async with eng_idx.connect() as conn:
-                with pytest.raises(AssertionError, match="UNIQUE drift"):
-                    await conn.run_sync(assert_strict_orm_parity)
+            with eng_idx.connect() as conn, pytest.raises(AssertionError, match="UNIQUE drift"):
+                assert_strict_orm_parity(conn)
         finally:
             orm_idx.unique = original_unique
     finally:
-        await eng_idx.dispose()
+        eng_idx.dispose()
 
 
 async def test_generation_scopes_round_trip(isolated_db: _IsolatedDb):
     db = isolated_db
 
-    async def migrate(direction, revision):
-        await db.engine.dispose()
-        await asyncio.to_thread(_run_alembic, db.url, direction, revision)
-
-    await migrate("upgrade", "f627eacd412b")
+    await db.start_at("f627eacd412b")
     async with db.engine.begin() as conn:
         await conn.execute(
             text("""INSERT INTO api_calls(project_name,call_type,model,status,started_at,created_at,updated_at) VALUES
@@ -755,7 +774,7 @@ async def test_generation_scopes_round_trip(isolated_db: _IsolatedDb):
                 "INSERT INTO batch_tasks(batch_id,task_id,unit_id,deduped) VALUES('b','t','a',false),('b','t','b',false)"
             )
         )
-    await migrate("upgrade", "head")
+    await db.migrate("upgrade", "head")
     async with db.engine.begin() as conn:
         assert (await conn.execute(text("SELECT scope_kind,project_name FROM api_calls ORDER BY id"))).all() == [
             ("endpoint_trial", None),
@@ -777,7 +796,7 @@ async def test_generation_scopes_round_trip(isolated_db: _IsolatedDb):
                 "INSERT INTO batch_tasks(batch_id,task_id,unit_id,deduped,candidate_index) VALUES('b','t2','a',false,1)"
             )
         )
-    await migrate("downgrade", "f627eacd412b")
+    await db.migrate("downgrade", "f627eacd412b")
     async with db.engine.begin() as conn:
         assert await conn.scalar(text("SELECT count(*) FROM batch_tasks")) == 2
         assert (await conn.execute(text("SELECT task_id, status FROM tasks ORDER BY task_id"))).all() == [

@@ -5,7 +5,6 @@
 最多运行一次），定向运行早期迁移时只构建到所需版本。
 """
 
-import os
 import shutil
 import uuid
 from collections.abc import Callable
@@ -57,10 +56,9 @@ class MigrationSnapshotCache:
         if base_snapshot is not None:
             shutil.copyfile(base_snapshot, staging_path)
 
-        previous_url = os.environ.get("DATABASE_URL")
         cfg = make_alembic_config()
+        cfg.attributes["database_url"] = f"sqlite+aiosqlite:///{staging_path}"
         try:
-            os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{staging_path}"
             for step_rev in steps:
                 self._upgrade_fn(cfg, step_rev)
                 snapshot_path = self._root / f"{step_rev}.db"
@@ -69,10 +67,6 @@ class MigrationSnapshotCache:
                 tmp_snap.replace(snapshot_path)
                 self._snapshots[step_rev] = snapshot_path
         finally:
-            if previous_url is None:
-                os.environ.pop("DATABASE_URL", None)
-            else:
-                os.environ["DATABASE_URL"] = previous_url
             for suffix in ("", "-wal", "-shm", "-journal"):
                 Path(f"{staging_path}{suffix}").unlink(missing_ok=True)
 
