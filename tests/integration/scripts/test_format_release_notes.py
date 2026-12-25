@@ -1,4 +1,8 @@
+import importlib.util
 from pathlib import Path
+from types import ModuleType
+
+import pytest
 
 from scripts.format_release_notes import (
     CHANGES_END,
@@ -9,6 +13,19 @@ from scripts.format_release_notes import (
     format_release_body,
     main,
 )
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _load_publish_release_notes() -> ModuleType:
+    script_path = _REPO_ROOT / ".agents/skills/publish-release/scripts/release_notes.py"
+    spec = importlib.util.spec_from_file_location("_test_publish_release_notes", script_path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 
 _SAMPLE_ASSETS = [
     ReleaseAsset(
@@ -199,3 +216,158 @@ def test_cli_reads_local_assets_dir_and_writes_output(tmp_path: Path) -> None:
         in rendered
     )
     assert "latest-mac.yml" not in rendered
+
+
+def test_publish_release_notes_preserves_downloads_and_collapsed_changes() -> None:
+    release_notes = _load_publish_release_notes()
+    bullets = "\n".join(f"* **perf-{i}:** 优化项 {i}" for i in range(22))
+    raw_release = f"""\
+## [1.1.0](https://github.com/ArcReel/ArcReel/compare/v1.0.0...v1.1.0) (2026-12-25)
+
+### ⚡ 性能优化
+
+{bullets}
+"""
+    block_v1 = [
+        "### 🌟 版本亮点",
+        "",
+        "* **性能与流畅度：** 优化了大项目启动和导出速度。",
+        "",
+        "> **升级提示**",
+        ">",
+        "> * 无需手动迁移。",
+    ]
+    block_v2 = [
+        "### 🌟 版本亮点",
+        "",
+        "* **性能与流畅度：** 优化了大项目启动、预览和导出速度，并支持预览 `<details>` 标签。",
+    ]
+
+    # 1) release-please 刚发版（已折叠，尚无桌面安装包）后写入亮点
+    after_release_please = format_release_body(raw_release, tag="v1.1.0", repo="ArcReel/ArcReel", assets=())
+    with_highlights_no_assets = release_notes.with_release_block(
+        after_release_please,
+        "1.1.0",
+        block_v1,
+        tag="v1.1.0",
+        repo="ArcReel/ArcReel",
+        assets=(),
+        root=_REPO_ROOT,
+    )
+    release_notes.verify_release_body(
+        with_highlights_no_assets,
+        "1.1.0",
+        block_v1,
+        tag="v1.1.0",
+        repo="ArcReel/ArcReel",
+        assets=(),
+        where="GitHub Release v1.1.0",
+        root=_REPO_ROOT,
+    )
+    assert with_highlights_no_assets.count(CHANGES_START) == 1
+    assert with_highlights_no_assets.count(CHANGES_END) == 1
+    assert with_highlights_no_assets.count("<details>") == 1
+    assert with_highlights_no_assets.count("</details>") == 1
+    assert with_highlights_no_assets.index("### 🌟 版本亮点") < with_highlights_no_assets.index("<details>")
+
+    # 2) Desktop release 随后上传安装包并重跑 format_release_notes：下载表在顶部，亮点与折叠完整保留
+    after_desktop = format_release_body(
+        with_highlights_no_assets,
+        tag="v1.1.0",
+        repo="ArcReel/ArcReel",
+        assets=_SAMPLE_ASSETS,
+    )
+    assert after_desktop.index("### 桌面版下载（Beta）") < after_desktop.index("### 🌟 版本亮点")
+    assert after_desktop.index("### 🌟 版本亮点") < after_desktop.index("<details>")
+    assert after_desktop.count(DOWNLOADS_START) == 1
+    assert after_desktop.count(CHANGES_START) == 1
+    assert after_desktop.count("</details>") == 1
+
+    # 3) 已有桌面下载表和亮点时再次替换亮点（含行内 `<details>` 示例）：保留下载表与折叠块，亮点原位更新
+    replaced = release_notes.with_release_block(
+        after_desktop,
+        "1.1.0",
+        block_v2,
+        tag="v1.1.0",
+        repo="ArcReel/ArcReel",
+        assets=_SAMPLE_ASSETS,
+        root=_REPO_ROOT,
+    )
+    release_notes.verify_release_body(
+        replaced,
+        "1.1.0",
+        block_v2,
+        tag="v1.1.0",
+        repo="ArcReel/ArcReel",
+        assets=_SAMPLE_ASSETS,
+        where="GitHub Release v1.1.0",
+        root=_REPO_ROOT,
+    )
+    assert replaced.index("### 桌面版下载（Beta）") < replaced.index("### 🌟 版本亮点")
+    assert replaced.index("### 🌟 版本亮点") < replaced.index(CHANGES_START)
+    assert "支持预览 `<details>` 标签。" in replaced
+    assert "无需手动迁移。" not in replaced
+    assert replaced == format_release_body(replaced, tag="v1.1.0", repo="ArcReel/ArcReel", assets=_SAMPLE_ASSETS)
+
+    # 3b) 若写入期间并发补传了新安装包，verify_release_body 能捕获过期的下载表
+    partial_body = release_notes.with_release_block(
+        after_release_please,
+        "1.1.0",
+        block_v2,
+        tag="v1.1.0",
+        repo="ArcReel/ArcReel",
+        assets=_SAMPLE_ASSETS[:1],
+        root=_REPO_ROOT,
+    )
+    with pytest.raises(SystemExit, match="格式与当前资产或托管块不一致"):
+        release_notes.verify_release_body(
+            partial_body,
+            "1.1.0",
+            block_v2,
+            tag="v1.1.0",
+            repo="ArcReel/ArcReel",
+            assets=_SAMPLE_ASSETS,
+            where="GitHub Release v1.1.0",
+            root=_REPO_ROOT,
+        )
+
+    # 4) 短补丁版原本未折叠，含前言与独立二级章节（如「## 已知问题」），加亮点后自动折叠明细并保留前言与二级章节
+    short_raw = """\
+## [1.1.1](https://github.com/ArcReel/ArcReel/compare/v1.1.0...v1.1.1) (2026-12-26)
+
+> 本版为热修复版本。
+
+### 🐛 Bug 修复
+
+* **studio:** 修复保存失败
+
+## 已知问题
+
+* 某已知问题待后续修复。
+"""
+    short_formatted = format_release_body(short_raw, tag="v1.1.1", repo="ArcReel/ArcReel", assets=_SAMPLE_ASSETS)
+    assert "> 本版为热修复版本。" in short_formatted
+    assert short_formatted.index(CHANGES_END) < short_formatted.index("## 已知问题")
+    short_with_highlights = release_notes.with_release_block(
+        short_formatted,
+        "1.1.1",
+        block_v2,
+        tag="v1.1.1",
+        repo="ArcReel/ArcReel",
+        assets=_SAMPLE_ASSETS,
+        root=_REPO_ROOT,
+    )
+    release_notes.verify_release_body(
+        short_with_highlights,
+        "1.1.1",
+        block_v2,
+        tag="v1.1.1",
+        repo="ArcReel/ArcReel",
+        assets=_SAMPLE_ASSETS,
+        where="GitHub Release v1.1.1",
+        root=_REPO_ROOT,
+    )
+    assert "> 本版为热修复版本。" in short_with_highlights
+    assert short_with_highlights.index("> 本版为热修复版本。") < short_with_highlights.index("### 🌟 版本亮点")
+    assert short_with_highlights.index(CHANGES_END) < short_with_highlights.index("## 已知问题")
+    assert short_with_highlights.count(DOWNLOADS_START) == 1

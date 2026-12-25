@@ -11,6 +11,7 @@
 import argparse
 import difflib
 import functools
+import importlib.util
 import json
 import os
 import re
@@ -18,8 +19,10 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 
 HEADING = "### 🌟 版本亮点"
 MARK = "### 🌟 "  # 历史版本的亮点标题文字不同（Highlights、重点功能），以 🌟 识别
@@ -83,8 +86,6 @@ def section_bounds(lines: list[str], version: str) -> tuple[int, int]:
     return start, end
 
 
-
-
 @dataclass
 class Entry:
     category: str
@@ -133,7 +134,7 @@ def graphql(aliases: dict[str, str]) -> dict[str, dict]:
             data = response["data"]["repository"]
             # 编号查不到是正常结果；其余错误（如限流）会让部分结果为空，不能当成「没有归属」
             failed = [e for e in response.get("errors", []) if e.get("type") != "NOT_FOUND"]
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError):  # fmt: skip
             data, failed = None, []
         if data is None or failed:
             sys.exit(f"查询 GitHub 失败，无法归并主题：\n{result.stderr.strip() or result.stdout.strip()}")
@@ -237,14 +238,19 @@ def cmd_themes(args: argparse.Namespace) -> None:
             break
 
 
-
-
 def highlight_span(section: list[str]) -> tuple[int, int] | None:
-    """节内亮点块的 [起, 止) 行号，止于下一个三级标题。"""
+    """节内亮点块的 [起, 止) 行号，止于下一个三级标题或托管块标记。"""
     start = next((i for i, line in enumerate(section) if line.startswith(MARK)), None)
     if start is None:
         return None
-    end = next((i for i in range(start + 1, len(section)) if section[i].startswith("### ")), len(section))
+    end = next(
+        (
+            i
+            for i in range(start + 1, len(section))
+            if section[i].startswith("### ") or section[i].startswith("<!-- arcreel-")
+        ),
+        len(section),
+    )
     return start, end
 
 
@@ -265,12 +271,57 @@ def with_block(text: str, version: str, block: list[str]) -> str:
     start, end = section_bounds(lines, version)
     section = lines[start:end]
     if span := highlight_span(section):
+        prefix = section[: span[0]]
+        while prefix and not prefix[-1].strip():
+            prefix.pop()
         rest = section[span[1] :]
     else:
         first = next((i for i, line in enumerate(section) if line.startswith("### ")), len(section))
+        prefix = section[:first]
+        while prefix and not prefix[-1].strip():
+            prefix.pop()
         rest = section[first:]
-    section = [section[0], "", "", *block, "", *rest]
+    section = [*prefix, "", "", *block, "", *rest]
     return "\n".join([*lines[:start], *section, *lines[end:]]) + ("\n" if text.endswith("\n") else "")
+
+
+@functools.cache
+def _load_formatter(root: Path) -> ModuleType:
+    script_path = root / "scripts" / "format_release_notes.py"
+    module_name = "_arcreel_format_release_notes"
+    spec = importlib.util.spec_from_file_location(module_name, script_path)
+    if spec is None or spec.loader is None:
+        sys.exit(f"无法加载 Release 格式化脚本：{script_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def with_release_block(
+    body: str,
+    version: str,
+    block: list[str],
+    *,
+    tag: str,
+    repo: str,
+    assets: Sequence[object] = (),
+    root: Path | None = None,
+) -> str:
+    """在 GitHub Release 正文中写入或替换亮点块，并保留顶部下载表与折叠变更记录。"""
+    formatter = _load_formatter(root or repo_root())
+    unwrapped = formatter.strip_managed_wrappers(body)
+    updated = with_block(unwrapped, version, block)
+    return str(formatter.format_release_body(updated, tag=tag, repo=repo, assets=assets))
+
+
+def fetch_release(tag: str, root: Path) -> tuple[str, list[object]]:
+    formatter = _load_formatter(root)
+    payload = json.loads(run("gh", "release", "view", tag, "--json", "body,assets"))
+    body = str(payload.get("body") or "")
+    raw_assets = payload.get("assets") or []
+    assets = formatter.parse_release_assets(raw_assets if isinstance(raw_assets, list) else [])
+    return body, assets
 
 
 def verify(text: str, version: str, block: list[str], where: str) -> None:
@@ -282,6 +333,44 @@ def verify(text: str, version: str, block: list[str], where: str) -> None:
     if count != 1 or span is None or "\n".join(section[span[0] : span[1]]).strip() != "\n".join(block):
         sys.exit(f"校验失败：{where} 中 {version} 的亮点与确认稿不一致（标题出现 {count} 次）")
     print(f"✓ {where}：{version} 有且只有一个亮点块，与确认稿逐字一致")
+
+
+def _check_release_structure(
+    body: str,
+    *,
+    tag: str,
+    repo: str,
+    assets: Sequence[object],
+    where: str,
+    root: Path | None = None,
+) -> None:
+    formatter = _load_formatter(root or repo_root())
+    marker_pairs = (
+        (formatter.CHANGES_START, formatter.CHANGES_END),
+        (formatter.CHANGES_BODY_START, formatter.CHANGES_BODY_END),
+        (formatter.DOWNLOADS_START, formatter.DOWNLOADS_END),
+    )
+    for start_mark, end_mark in marker_pairs:
+        if body.count(start_mark) != body.count(end_mark):
+            sys.exit(f"校验失败：{where} 的托管块标记不成对（{start_mark} / {end_mark}）")
+    expected = str(formatter.format_release_body(body, tag=tag, repo=repo, assets=assets))
+    if expected.strip() != body.replace("\r\n", "\n").strip():
+        sys.exit(f"校验失败：{where} 的格式与当前资产或托管块不一致，请重试应用")
+
+
+def verify_release_body(
+    body: str,
+    version: str,
+    block: list[str],
+    *,
+    tag: str,
+    repo: str,
+    assets: Sequence[object],
+    where: str,
+    root: Path | None = None,
+) -> None:
+    _check_release_structure(body, tag=tag, repo=repo, assets=assets, where=where, root=root)
+    verify(body, version, block, where)
 
 
 def show_diff(before: str, after: str, name: str) -> None:
@@ -305,10 +394,14 @@ def cmd_apply(args: argparse.Namespace) -> None:
     version, tag = args.version, f"v{args.version}"
     block = read_block(Path(args.block))
     root = repo_root()
+    repo = origin_repo()
     old_changelog = main_changelog()
     new_changelog = with_block(old_changelog, version, block)
-    old_body = run("gh", "release", "view", tag, "--json", "body", "-q", ".body")
-    new_body = with_block(old_body, version, block)
+    old_body, release_assets = fetch_release(tag, root)
+    new_body = with_release_block(old_body, version, block, tag=tag, repo=repo, assets=release_assets, root=root)
+    _check_release_structure(
+        new_body, tag=tag, repo=repo, assets=release_assets, where=f"待写入的 GitHub Release {tag}", root=root
+    )
 
     if args.dry_run:
         show_diff(old_changelog, new_changelog, "CHANGELOG.md")
@@ -337,7 +430,17 @@ def cmd_apply(args: argparse.Namespace) -> None:
         run("gh", "release", "edit", tag, "--notes-file", "-", stdin=new_body)
 
     verify(main_changelog(), version, block, "origin/main 的 CHANGELOG.md")
-    verify(run("gh", "release", "view", tag, "--json", "body", "-q", ".body"), version, block, f"GitHub Release {tag}")
+    final_body, final_assets = fetch_release(tag, root)
+    verify_release_body(
+        final_body,
+        version,
+        block,
+        tag=tag,
+        repo=repo,
+        assets=final_assets,
+        where=f"GitHub Release {tag}",
+        root=root,
+    )
     print(f"提交：{run('git', 'log', '-1', '--format=%h %s', 'origin/main').strip()}")
     print(f"Release：{run('gh', 'release', 'view', tag, '--json', 'url', '-q', '.url').strip()}")
 
