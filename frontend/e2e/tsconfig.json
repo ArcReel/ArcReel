@@ -7,6 +7,8 @@
     "types": ["node"],
     "strict": true,
     "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../node_modules/.cache/tsc/e2e.tsbuildinfo",
     "skipLibCheck": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
