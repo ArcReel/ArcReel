@@ -52,7 +52,7 @@ async def enumerate_candidates(
     供应商名与模型名走 ``translate_or``，与 ``/providers`` 目录同一条路径：有译名表的按请求
     语言成文，没有的（纯品牌名、自定义供应商用户自填的名字）原样返回 registry / DB 里的原名。
     """
-    statuses = await svc.get_all_providers_status()
+    statuses = await svc.get_all_providers_status(include_models=False)
     ready_providers = {s.name: s for s in statuses if s.status == "ready"}
 
     candidates: list[ModelCandidate] = []

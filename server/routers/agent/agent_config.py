@@ -690,6 +690,8 @@ async def _provider_fields(
 
 @router.get("/agents", response_model=AgentListResponse)
 async def list_agents(registry: RegistryDep, session: AsyncSession = Depends(get_async_session)) -> AgentListResponse:
+    if not await AgentRepository(session).list_for_user():
+        return AgentListResponse(agents=[])
     return AgentListResponse(agents=[_agent_response(item) for item in await _options(session, registry)])
 
 

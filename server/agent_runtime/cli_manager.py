@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import shutil
+from collections import OrderedDict
 from collections.abc import Awaitable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
@@ -32,6 +33,26 @@ from server.agent_runtime.cli_updates import CliUpdateChecker, CliUpdateInfo, Cl
 from server.agent_runtime.process_env import build_agent_cli_env
 
 logger = logging.getLogger(__name__)
+
+_VERSION_CACHE_MAX = 64
+type _VersionCacheKey = tuple[str, str, int, int, tuple[str, ...]]
+
+
+def _resolve_and_stat(
+    engine_kind: str,
+    *,
+    explicit_path: str | None,
+    data_root: Path,
+) -> tuple[ResolvedCli, tuple[str, int, int] | None]:
+    resolved = resolve_cli_executable(engine_kind, explicit_path=explicit_path, data_root=data_root)
+    stat_path = resolved.real_path or resolved.executable_path
+    if not stat_path:
+        return resolved, None
+    try:
+        st = os.stat(stat_path)
+    except OSError:
+        return resolved, None
+    return resolved, (stat_path, st.st_mtime_ns, st.st_size)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +125,11 @@ class CliLifecycleManager:
         self._update_checker = update_checker or CliUpdateChecker()
         self.jobs: dict[str, CliJob] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._version_cache: OrderedDict[_VersionCacheKey, str] = OrderedDict()
+
+    def _invalidate_version_cache(self, engine_kind: str) -> None:
+        for key in [k for k in self._version_cache if k[0] == engine_kind]:
+            self._version_cache.pop(key, None)
 
     @property
     def data_root(self) -> Path:
@@ -128,6 +154,7 @@ class CliLifecycleManager:
         else:
             await repo.delete(spec.setting_path_key)
         await db.commit()
+        self._invalidate_version_cache(spec.engine_kind)
 
     async def get_engine_status(
         self,
@@ -138,15 +165,31 @@ class CliLifecycleManager:
         proxy_prefix: str = "",
     ) -> CliEngineStatus:
         spec = get_engine_cli_spec(engine_kind)
-        resolved = await asyncio.to_thread(
-            resolve_cli_executable,
+        resolved, stat_key = await asyncio.to_thread(
+            _resolve_and_stat,
             engine_kind,
             explicit_path=explicit_path,
             data_root=self.data_root,
         )
         version: str | None = None
         if resolved.executable_path:
-            version = await self._version_probe(resolved.executable_path, spec.version_args, engine_kind=engine_kind)
+            cache_key: _VersionCacheKey | None = (
+                (engine_kind, stat_key[0], stat_key[1], stat_key[2], spec.version_args)
+                if stat_key is not None
+                else None
+            )
+            if cache_key is not None and cache_key in self._version_cache:
+                self._version_cache.move_to_end(cache_key)
+                version = self._version_cache[cache_key]
+            else:
+                version = await self._version_probe(
+                    resolved.executable_path, spec.version_args, engine_kind=engine_kind
+                )
+                if version and cache_key is not None:
+                    self._version_cache[cache_key] = version
+                    self._version_cache.move_to_end(cache_key)
+                    while len(self._version_cache) > _VERSION_CACHE_MAX:
+                        self._version_cache.popitem(last=False)
         node_available = None
         if engine_kind == "pi" and resolved.source not in {"managed", "bundled"}:
             # A resolved npm shim may use a sibling node.exe outside PATH.
@@ -218,7 +261,9 @@ class CliLifecycleManager:
             return None
         job = CliJob(action)
         self.jobs[engine] = job
-        self._tasks[engine] = asyncio.create_task(install_cli(DataRootLayout(self.data_root), engine, job))
+        task = asyncio.create_task(install_cli(DataRootLayout(self.data_root), engine, job))
+        task.add_done_callback(lambda _t, kind=engine: self._invalidate_version_cache(kind))
+        self._tasks[engine] = task
         return job
 
     async def cancel_job(self, engine: str, job_id: str) -> CliJob | None:
