@@ -8,20 +8,26 @@
     --driver-checklist-color: var(--sg-brand);
 }
 
+.sg-onboarding-checklist.sg-onboarding-workbench .driver-checklist-launcher {
+    display: none;
+}
+
 .sg-onboarding-checklist .driver-checklist-launcher {
     min-height: 2.5rem;
-    padding: 0.5rem 0.9rem;
+    padding: 0.5rem 1rem;
     border: 1px solid var(--sg-brand-line);
     border-radius: 999px;
     background: var(--sg-brand);
     color: var(--sg-brand-ink);
-    box-shadow: var(--sg-shadow-lift);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24), var(--sg-shadow-lift);
     font-size: 0.875rem;
-    transition: background-color 160ms var(--sg-ease-out), transform 160ms var(--sg-ease-out);
+    font-weight: 560;
+    transition: background-color 160ms var(--sg-ease-out), transform 160ms var(--sg-ease-out), box-shadow 160ms var(--sg-ease-out);
 }
 
 .sg-onboarding-checklist .driver-checklist-launcher:hover {
     background: color-mix(in oklab, var(--sg-brand) 88%, var(--sg-ink));
+    transform: translateY(-1px);
 }
 
 .sg-onboarding-checklist .driver-checklist-launcher:active {
@@ -29,7 +35,7 @@
 }
 
 .sg-onboarding-checklist .driver-checklist-launcher-count {
-    color: color-mix(in oklab, var(--sg-brand-ink) 78%, transparent);
+    color: color-mix(in oklab, var(--sg-brand-ink) 80%, transparent);
     font-variant-numeric: tabular-nums;
 }
 
@@ -43,19 +49,23 @@
 }
 
 .sg-onboarding-checklist .driver-checklist-panel {
-    width: 21rem;
+    width: 22rem;
     border: 0;
-    border-radius: var(--sg-radius-card);
+    border-radius: var(--sg-radius-island);
     background: var(--sg-island);
-    box-shadow: var(--sg-shadow-pop);
+    box-shadow: 0 0 0 1px var(--sg-glass-edge), var(--sg-glass-bevel), var(--sg-shadow-pop);
     animation-duration: 180ms;
     animation-timing-function: var(--sg-ease-out);
 }
 
+.sg-onboarding-checklist .driver-checklist-header {
+    padding: 1.05rem 1.05rem 0.75rem;
+}
+
 .sg-onboarding-checklist .driver-checklist-title {
     font-size: 1rem;
-    font-weight: 600;
-    letter-spacing: -0.01em;
+    font-weight: 620;
+    letter-spacing: -0.015em;
 }
 
 .sg-onboarding-checklist .driver-checklist-description,
@@ -65,24 +75,57 @@
 }
 
 .sg-onboarding-checklist .driver-checklist-description {
-    font-size: 0.8125rem;
+    font-size: 0.857rem;
+    line-height: 1.52;
 }
 
 .sg-onboarding-checklist .driver-checklist-close-btn {
     color: var(--sg-ink-3);
     border-radius: var(--sg-radius-control);
+    top: 0.55rem;
+    right: 0.55rem;
 }
 
 .sg-onboarding-checklist .driver-checklist-close-btn:hover {
     color: var(--sg-ink);
+    background: var(--sg-hover);
 }
 
 .sg-onboarding-checklist .driver-checklist-progress-bar {
+    height: 5px;
+    border-radius: 999px;
     background: var(--sg-well-2);
 }
 
+.sg-onboarding-checklist .driver-checklist-items {
+    padding: 0.25rem 0.65rem 0.65rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
 .sg-onboarding-checklist .driver-checklist-item {
+    position: relative;
+    padding: 0.6rem 1.75rem 0.6rem 0.65rem;
     border-radius: var(--sg-radius-control);
+    transition: background-color 140ms var(--sg-ease-out);
+}
+
+.sg-onboarding-checklist .driver-checklist-item:not(.driver-checklist-item-done)::after {
+    content: "›";
+    position: absolute;
+    right: 0.65rem;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 1rem;
+    color: var(--sg-ink-3);
+    pointer-events: none;
+    transition: transform 140ms var(--sg-ease-out), color 140ms var(--sg-ease-out);
+}
+
+.sg-onboarding-checklist .driver-checklist-item:not(.driver-checklist-item-done):has(.driver-checklist-item-trigger:hover)::after {
+    color: var(--sg-brand);
+    transform: translate(2px, -50%);
 }
 
 .sg-onboarding-checklist .driver-checklist-item:has(.driver-checklist-item-trigger:hover, .driver-checklist-item-trigger:focus-visible) {
@@ -93,8 +136,14 @@
     border-color: var(--sg-input);
 }
 
+.sg-onboarding-checklist .driver-checklist-item-description {
+    font-size: 0.857rem;
+    line-height: 1.48;
+}
+
 .sg-onboarding-checklist .driver-checklist-item-title {
-    font-size: 0.875rem;
+    font-size: 0.928rem;
+    font-weight: 580;
 }
 
 .sg-onboarding-checklist .driver-checklist-item-done .driver-checklist-item-title {
@@ -109,16 +158,18 @@
 .sg-onboarding-footer {
     display: flex;
     justify-content: flex-end;
-    padding: 0 0.75rem 0.75rem;
+    padding: 0.55rem 0.85rem 0.7rem;
+    border-top: 1px solid var(--sg-line);
 }
 
 .sg-onboarding-dismiss {
     all: unset;
     cursor: pointer;
-    padding: 0.25rem 0.5rem;
+    padding: 0.25rem 0.55rem;
     border-radius: var(--sg-radius-control);
     color: var(--sg-ink-2);
     font-size: 0.75rem;
+    font-weight: 500;
 }
 
 .sg-onboarding-dismiss:hover {
@@ -127,16 +178,16 @@
 }
 
 .driver-popover.sg-onboarding-popover {
-    min-width: 16rem;
-    max-width: 20rem;
-    padding: 1rem 1rem 0.875rem;
-    border-radius: var(--sg-radius-card);
+    min-width: 17.5rem;
+    max-width: 22rem;
+    padding: 1.05rem 1.1rem 0.95rem;
+    border-radius: var(--sg-radius-island);
     background: var(--sg-island);
     color: var(--sg-ink);
-    box-shadow: var(--sg-shadow-pop);
+    box-shadow: 0 0 0 1px var(--sg-glass-edge), var(--sg-glass-bevel), var(--sg-shadow-pop);
     font-family: var(--font-sans);
     --driver-instruction-background: var(--sg-brand-soft);
-    --driver-instruction-color: var(--sg-ink);
+    --driver-instruction-color: var(--sg-brand-text);
     --driver-instruction-indicator-color: var(--sg-brand);
     --driver-instruction-done-background: var(--sg-ok-soft);
     --driver-instruction-done-color: var(--sg-ok);
@@ -145,47 +196,64 @@
 }
 
 .sg-onboarding-popover .driver-popover-title {
-    font-size: 0.9375rem;
-    font-weight: 600;
+    font-size: 1rem;
+    font-weight: 640;
     line-height: 1.4;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.012em;
+    padding-right: 1.5rem;
 }
 
 .sg-onboarding-popover .driver-popover-description {
+    margin-top: 0.45rem;
     color: var(--sg-ink-2);
-    font-size: 0.8125rem;
-    line-height: 1.55;
+    font-size: 0.928rem;
+    line-height: 1.58;
 }
 
 .sg-onboarding-popover .driver-popover-instruction {
+    margin-top: 0.75rem;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--sg-brand-line);
     border-radius: var(--sg-radius-control);
-    font-size: 0.8125rem;
+    font-size: 0.857rem;
+    font-weight: 580;
+}
+
+.sg-onboarding-popover .driver-popover-footer {
+    margin-top: 0.95rem;
+    gap: 0.5rem;
 }
 
 .sg-onboarding-popover .driver-popover-progress-text {
     color: var(--sg-ink-3);
-    font-size: 0.75rem;
+    font-size: 0.857rem;
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
 }
 
 .sg-onboarding-popover .driver-popover-close-btn {
     color: var(--sg-ink-3);
+    top: 0.5rem;
+    right: 0.5rem;
+    border-radius: var(--sg-radius-control);
 }
 
 .sg-onboarding-popover .driver-popover-close-btn:hover,
 .sg-onboarding-popover .driver-popover-close-btn:focus-visible {
     color: var(--sg-ink);
+    background: var(--sg-hover);
 }
 
 .sg-onboarding-popover .driver-popover-footer button {
     min-height: 2rem;
-    padding: 0.25rem 0.75rem;
+    padding: 0.25rem 0.8rem;
     border: 1px solid var(--sg-line-2);
     border-radius: var(--sg-radius-control);
     background: var(--sg-btn-soft);
     color: var(--sg-ink);
     text-shadow: none;
     font-size: 0.8125rem;
+    font-weight: 550;
     font-family: inherit;
 }
 
@@ -221,6 +289,7 @@ html[data-sg-motion="reduce"] .sg-onboarding-popover .driver-popover-instruction
 }
 
 html[data-sg-motion="reduce"] .sg-onboarding-checklist .driver-checklist-launcher,
-html[data-sg-motion="reduce"] .sg-onboarding-checklist .driver-checklist-progress-fill {
+html[data-sg-motion="reduce"] .sg-onboarding-checklist .driver-checklist-progress-fill,
+html[data-sg-motion="reduce"] .sg-onboarding-checklist .driver-checklist-item::after {
     transition: none;
 }

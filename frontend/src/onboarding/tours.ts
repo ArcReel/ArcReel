@@ -17,7 +17,12 @@ function nudgeOutside(message: string): InteractionHook {
   };
 }
 
-/** 每段迷你引导 2 至 3 步，由真实操作推进；目标控件迟迟不出现时停在当前步，不会悬空。 */
+const destroyOnMissing = (_el: Element | undefined, _step: DriveStep, { driver }: { driver: { destroy: () => void } }) => {
+  driver.destroy();
+  return false as const;
+};
+
+/** 每段迷你引导 2 至 3 步，由真实操作推进；目标控件已卸载或进入自定义表单时干净退出，不会回退到 document.body。 */
 export function milestoneSteps(
   step: OnboardingStep,
   plan: MilestonePlan,
@@ -29,21 +34,42 @@ export function milestoneSteps(
     case "provider":
       return [
         {
-          element: first,
+          element: anchor("provider-toolbar"),
+          skipMissingElement: true,
+          popover: {
+            title: t("tour_provider_toolbar_title"),
+            description: t("tour_provider_toolbar_body"),
+            showButtons: ["next", "close"],
+            side: "bottom",
+            align: "start",
+          },
+          allowPageInteraction: true,
+        },
+        {
+          element: anchor("provider-gallery"),
+          onElementMissing: destroyOnMissing,
           popover: {
             title: t("tour_provider_pick_title"),
             description: t("tour_provider_pick_body"),
             instruction: t("tour_provider_pick_instruction"),
-            showButtons: ["close"],
+            showButtons: ["previous", "close"],
+            side: "top",
+            align: "start",
           },
           advanceOn: { event: "click", when: (_element, _step, { event }) => clickedLink(event) },
           onInteraction: nudgeOutside(t("tour_provider_pick_instruction")),
         },
         {
-          element: anchor("provider-detail"),
+          element: anchor("provider-key-card"),
           waitForElement: 8_000,
-          onElementMissing: "stay",
-          popover: { title: t("tour_provider_key_title"), description: t("tour_provider_key_body") },
+          onElementMissing: destroyOnMissing,
+          popover: {
+            title: t("tour_provider_key_title"),
+            description: t("tour_provider_key_body"),
+            showButtons: ["next", "close"],
+            side: "bottom",
+            align: "start",
+          },
           allowPageInteraction: true,
         },
       ];
@@ -51,24 +77,62 @@ export function milestoneSteps(
       return [
         {
           element: first,
-          popover: { title: t("tour_agent_title"), description: t("tour_agent_body") },
+          popover: {
+            title: t("tour_agent_title"),
+            description: t("tour_agent_body"),
+            showButtons: ["next", "close"],
+            side: "bottom",
+            align: "start",
+          },
           allowPageInteraction: true,
         },
         {
           element: anchor("agent-direct"),
           skipMissingElement: true,
-          popover: { title: t("tour_agent_direct_title"), description: t("tour_agent_direct_body") },
+          popover: {
+            title: t("tour_agent_direct_title"),
+            description: t("tour_agent_direct_body"),
+            side: "bottom",
+            align: "start",
+          },
           allowPageInteraction: true,
         },
       ];
-    case "project":
-      return [
-        {
+    case "project": {
+      if (progress?.has_project && progress.first_project) {
+        return [
+          {
+            element: first,
+            popover: {
+              title: t("tour_workbench_agent_title"),
+              description: t("tour_workbench_agent_body"),
+              instruction: t("tour_workbench_agent_instruction"),
+              showButtons: ["close"],
+              side: "right",
+              align: "center",
+            },
+            advanceOn: "click",
+            onInteraction: nudgeOutside(t("tour_workbench_agent_instruction")),
+          },
+        ];
+      }
+      const hasSampleButton = !progress?.sample_project && Boolean(resolveAnchor([anchor("sample-project")]));
+      const steps: DriveStep[] = [];
+      if (hasSampleButton) {
+        steps.push({
           element: anchor("sample-project"),
           skipMissingElement: true,
-          popover: { title: t("tour_sample_title"), description: t("tour_sample_body") },
+          popover: {
+            title: t("tour_sample_title"),
+            description: t("tour_sample_body"),
+            showButtons: ["next", "close"],
+            side: "bottom",
+            align: "center",
+          },
           allowPageInteraction: true,
-        },
+        });
+      }
+      steps.push(
         progress?.has_project
           ? {
               element: first,
@@ -87,11 +151,65 @@ export function milestoneSteps(
                 title: t("tour_project_new_title"),
                 description: t("tour_project_new_body"),
                 instruction: t("tour_project_new_instruction"),
-                showButtons: ["close"],
+                showButtons: hasSampleButton ? ["previous", "close"] : ["close"],
+                side: "bottom",
+                align: "center",
               },
               advanceOn: "click",
               onInteraction: nudgeOutside(t("tour_project_new_instruction")),
             },
-      ];
+      );
+      return steps;
+    }
   }
+}
+
+/** 示例项目工作台核心流程导览：带创作者快速认识三阶段流水线、项目资产、下一步追踪与创作 Agent 入口。 */
+export function sampleWorkbenchSteps(t: TFunction<"onboarding">): DriveStep[] {
+  return [
+    {
+      element: anchor("studio-stages"),
+      popover: {
+        title: t("tour_wb_stages_title"),
+        description: t("tour_wb_stages_body"),
+        showButtons: ["next", "close"],
+        side: "bottom",
+        align: "center",
+      },
+      allowPageInteraction: true,
+    },
+    {
+      element: '[data-stage="assets"]',
+      skipMissingElement: true,
+      popover: {
+        title: t("tour_wb_assets_title"),
+        description: t("tour_wb_assets_body"),
+        side: "right",
+        align: "center",
+      },
+      allowPageInteraction: true,
+    },
+    {
+      element: '[data-testid="studio-next-step"]',
+      skipMissingElement: true,
+      popover: {
+        title: t("tour_wb_next_title"),
+        description: t("tour_wb_next_body"),
+        side: "bottom",
+        align: "end",
+      },
+      allowPageInteraction: true,
+    },
+    {
+      element: '[data-testid="studio-sessions"]',
+      skipMissingElement: true,
+      popover: {
+        title: t("tour_wb_agent_title"),
+        description: t("tour_wb_agent_body"),
+        side: "right",
+        align: "end",
+      },
+      allowPageInteraction: true,
+    },
+  ];
 }

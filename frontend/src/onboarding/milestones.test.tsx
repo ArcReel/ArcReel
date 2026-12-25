@@ -7,7 +7,7 @@ afterEach(() => {
 
 it("每个里程碑先落到能完成它的真实页面，已有项目时直达工作台而不是再新建", () => {
   expect(planMilestone("provider", null)).toEqual({
-    path: "/app/settings?section=providers", anchors: ['[data-onboarding="provider-gallery"]'],
+    path: "/app/settings?section=providers&cap=image", anchors: ['[data-onboarding="provider-gallery"]'],
   });
   expect(planMilestone("agent", null).path).toBe("/app/settings?section=arcreel-agent");
   expect(planMilestone("project", null).anchors).toEqual(['[data-onboarding="new-project"]']);
@@ -19,8 +19,8 @@ it("每个里程碑先落到能完成它的真实页面，已有项目时直达�
 
 it("同一设置页带了额外参数时仍视为不在目标位置，需要先回到入口页", () => {
   const plan = planMilestone("provider", null);
-  expect(isAtPlan(plan, { pathname: "/app/settings", search: "?section=providers" })).toBe(true);
-  expect(isAtPlan(plan, { pathname: "/app/settings", search: "?section=providers&provider=gemini" })).toBe(false);
+  expect(isAtPlan(plan, { pathname: "/app/settings", search: "?section=providers&cap=image" })).toBe(true);
+  expect(isAtPlan(plan, { pathname: "/app/settings", search: "?section=providers&cap=image&provider=gemini" })).toBe(false);
   expect(isAtPlan(plan, { pathname: "/app/studio", search: "" })).toBe(false);
   const projectPlan = planMilestone("project", { sample_project: null, first_project: "mine", has_project: true, first_creation: false });
   expect(isAtPlan(projectPlan, { pathname: "/app/studio/mine/episodes/1/script", search: "" })).toBe(true);

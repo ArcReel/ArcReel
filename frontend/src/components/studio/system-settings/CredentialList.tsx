@@ -267,7 +267,7 @@ export function CredentialList({
   );
 
   return (
-    <section aria-labelledby={headingId} className="surface-raised overflow-hidden ring-1 ring-border/60">
+    <section aria-labelledby={headingId} data-onboarding="provider-key-card" className="surface-raised overflow-hidden ring-1 ring-border/60">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3.5">
         <div className="flex min-w-0 flex-col gap-1">
           <h3 id={headingId} className="text-base font-semibold">{t("provider_credentials_title")}</h3>

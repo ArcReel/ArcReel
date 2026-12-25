@@ -6,6 +6,7 @@ import {
   AlertCircle,
   BookOpen,
   Clapperboard,
+  Compass,
   Shapes,
   Library,
   ChevronLeft,
@@ -42,6 +43,9 @@ import { assetProgress } from "./assets/model/gallery-model";
 import { useStudio, useStudioAgent, useStudioProject } from "./studio-context";
 import { studioProjectPath, switchEpisode } from "./studio-location";
 import { useStudioStore } from "./studio-store";
+import { MILESTONES, milestoneFacts } from "@/onboarding/milestones";
+import { useConfigStatusStore } from "@/stores/config-status-store";
+import { useOnboardingStore } from "@/stores/onboarding-store";
 
 const NO_EPISODES: never[] = [];
 
@@ -198,6 +202,7 @@ export function StudioSidebar() {
         <SessionSection rail={rail} />
 
         <div className="flex shrink-0 flex-col gap-0.5 border-t border-border pt-1">
+          <OnboardingSidebarRow rail={rail} />
           <TaskCenterPopover project={location.project} rail={rail} openFocus={openFocus} />
           <button
             type="button"
@@ -416,6 +421,40 @@ function SessionSection({ rail }: { rail: boolean }) {
       )}
       <StudioDeleteSessionDialog session={toDelete} onDelete={deleteSession} onClose={() => setToDelete(null)} />
     </section>
+  );
+}
+
+function OnboardingSidebarRow({ rail }: { rail: boolean }) {
+  const { t } = useTranslation("onboarding");
+  const seen = useOnboardingStore((s) => s.seen);
+  const active = useOnboardingStore((s) => s.active);
+  const progress = useOnboardingStore((s) => s.progress);
+  const openChecklist = useOnboardingStore((s) => s.openChecklist);
+  const media = useConfigStatusStore((s) => s.availableMediaTypes);
+  const agentReady = useConfigStatusStore((s) => s.isEmbeddedAgentConfigured);
+  if (!(active || seen === false)) return null;
+  const facts = milestoneFacts(media, agentReady, progress);
+  const done = MILESTONES.filter((id) => facts[id]).length;
+  const allDone = done === MILESTONES.length;
+  const label = allDone ? t("checklist_complete_launcher") : t("checklist_launcher");
+  const count = `${done}/${MILESTONES.length}`;
+  return (
+    <button
+      type="button"
+      data-testid="studio-onboarding-launcher"
+      aria-label={`${label} ${count}`}
+      title={rail ? `${label} · ${count}` : undefined}
+      className={cn(rowClass(false, rail), "text-primary hover:text-primary")}
+      onClick={openChecklist}
+    >
+      <Compass aria-hidden className="size-4 shrink-0" />
+      {rail ? null : (
+        <>
+          <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
+          <span className="rounded-full bg-primary/12 px-1.5 py-0.5 text-xs font-medium text-primary tabular-nums">{count}</span>
+        </>
+      )}
+    </button>
   );
 }
 

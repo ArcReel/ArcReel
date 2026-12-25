@@ -22,6 +22,7 @@ import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
 import { GlobalBodySkeleton } from "./shared/StudioSkeleton";
+import { markSampleTourPending } from "@/onboarding/fresh-project";
 import { NewProjectDialog } from "./lobby/NewProjectDialog";
 import { studioProjectPath } from "./studio-location";
 
@@ -86,6 +87,7 @@ export function StudioLobby() {
     setOpeningSample(true);
     try {
       const { name } = await API.openSampleProject(i18n.resolvedLanguage ?? i18n.language);
+      markSampleTourPending(name);
       void useOnboardingStore.getState().refreshProgress();
       navigate(studioProjectPath(name));
     } catch (error) {

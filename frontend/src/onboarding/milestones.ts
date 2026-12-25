@@ -39,7 +39,7 @@ export function onboardingSurface(path: string): OnboardingSurface | null {
 export function planMilestone(step: OnboardingStep, progress: OnboardingProgress | null): MilestonePlan {
   switch (step) {
     case "provider":
-      return { path: settingsSectionPath("providers"), anchors: [anchor("provider-gallery")] };
+      return { path: settingsSectionPath("providers", { cap: "image" }), anchors: [anchor("provider-gallery")] };
     case "agent":
       return { path: settingsSectionPath("arcreel-agent"), anchors: [anchor("agent-start"), anchor("agent-add")] };
     case "project":

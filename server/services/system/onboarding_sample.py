@@ -9,6 +9,8 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from lib.artifacts.version_manager import VersionManager
+from lib.edit_timeline.model import RevisionAuthor
+from lib.edit_timeline.service import EditTimelineService
 from lib.episode.episode_source_commands import SourceEdit, read_episode_source, set_episode_source_text
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_change_hints import project_change_source
@@ -22,8 +24,8 @@ from server.services.currency.upload_finalize import (
 )
 
 ONBOARDING_SAMPLE_PREFIX = "arcreel-sample"
-_SAMPLE_TEMPLATE_ID = "anim_cyberpunk"
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+_SAMPLE_TEMPLATE_ID = "anim_kyoto"
+_ASSETS_DIR = Path(__file__).resolve().parent / "onboarding_sample_assets"
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +38,7 @@ class SampleProjectResult:
 class _SampleCopy:
     title: str
     episode_title: str
+    timeline_name: str
     source_text: str
     character_name: str
     character_desc: str
@@ -60,6 +63,7 @@ def _sample_copy(locale: str) -> _SampleCopy:
         return _SampleCopy(
             title="雨夜站台（示例）",
             episode_title="末班车前",
+            timeline_name="主时间线",
             source_text=(
                 "霓虹在湿漉漉的站台地面拖出细长倒影。林晚站在检票口旁，手里攥着一张已经泛白的车票。\n\n"
                 "广播响起，末班列车还有三分钟进站。她抬头看向雨幕尽头，轻声自语：「这次，我不会再迟到了。」\n\n"
@@ -114,6 +118,7 @@ def _sample_copy(locale: str) -> _SampleCopy:
         return _SampleCopy(
             title="Ночная платформа (пример)",
             episode_title="Перед последним поездом",
+            timeline_name="Основной монтаж",
             source_text=(
                 "Неоновый свет тянется по мокрому камню платформы. Линь Вань держит в ладони потёртый билет.\n\n"
                 "Объявление сообщает, что последний поезд прибудет через три минуты. Она смотрит в дождь: «На этот раз я не опоздаю.»\n\n"
@@ -170,6 +175,7 @@ def _sample_copy(locale: str) -> _SampleCopy:
         return _SampleCopy(
             title="Sân ga đêm mưa (mẫu)",
             episode_title="Trước chuyến tàu cuối",
+            timeline_name="Bản dựng chính",
             source_text=(
                 "Ánh đèn neon trải dài trên nền đá ướt của sân ga. Lâm Vãn nắm chặt tấm vé cũ trong tay.\n\n"
                 "Loa thông báo chuyến tàu cuối sẽ vào ga sau ba phút. Cô ngước nhìn màn mưa: «Lần này mình sẽ không trễ nữa.»\n\n"
@@ -225,6 +231,7 @@ def _sample_copy(locale: str) -> _SampleCopy:
     return _SampleCopy(
         title="Rainy Platform (Sample)",
         episode_title="Before the Last Train",
+        timeline_name="Main cut",
         source_text=(
             "Neon light stretches across the wet stone platform. Lin Wan holds a faded paper ticket by the gate.\n\n"
             'An announcement calls the last train in three minutes. She looks down the tracks: "This time, I will not be late."\n\n'
@@ -277,28 +284,13 @@ def _sample_copy(locale: str) -> _SampleCopy:
     )
 
 
-def _load_bundled_art(
-    filename: str, crop_box: tuple[float, float, float, float] | None, fallback_rgb: tuple[int, int, int]
-) -> bytes:
-    for root in (
-        _REPO_ROOT / "frontend" / "public" / "style-thumbnails",
-        _REPO_ROOT / "frontend" / "dist" / "style-thumbnails",
-    ):
-        candidate = root / filename
-        if candidate.is_file():
-            if crop_box is None:
-                return candidate.read_bytes()
-            with Image.open(candidate) as img:
-                w, h = img.size
-                left, top, right, bottom = (
-                    int(w * crop_box[0]),
-                    int(h * crop_box[1]),
-                    int(w * crop_box[2]),
-                    int(h * crop_box[3]),
-                )
-                buf = BytesIO()
-                img.crop((left, top, right, bottom)).save(buf, format="PNG")
-                return buf.getvalue()
+def _load_bundled_art(filename: str, fallback_rgb: tuple[int, int, int]) -> bytes:
+    candidate = _ASSETS_DIR / filename
+    if candidate.is_file():
+        with Image.open(candidate) as img:
+            buf = BytesIO()
+            img.convert("RGB").save(buf, format="PNG")
+            return buf.getvalue()
     img = Image.new("RGB", (640, 360), fallback_rgb)
     draw = ImageDraw.Draw(img)
     r, g, b = fallback_rgb
@@ -360,25 +352,13 @@ async def ensure_onboarding_sample_project(
             if live:
                 return live[0], manager.get_project_path(live[0]), False, ()
             project_name = _allocate_sample_name(manager)
-            # Reuse one cohesive illustration with distinct framings so character & mood stay visually consistent.
-            char_png = _load_bundled_art("anim_cyberpunk.png", (0.12, 0.04, 0.88, 0.80), (18, 72, 86))
-            scene_png = _load_bundled_art("anim_cyberpunk.png", None, (24, 48, 68))
+            # Cohesive character sheet, empty platform scene sheet, and 3 distinct 16:9 storyboards.
+            char_png = _load_bundled_art("char_linwan.jpg", (18, 72, 86))
+            scene_png = _load_bundled_art("scene_platform.jpg", (24, 48, 68))
             shot_pngs = (
-                (
-                    "E1S01",
-                    _load_bundled_art("anim_cyberpunk.png", (0.0, 0.06, 1.0, 0.94), (18, 72, 86)),
-                    "sample_e1s01.png",
-                ),
-                (
-                    "E1S02",
-                    _load_bundled_art("anim_cyberpunk.png", (0.16, 0.08, 0.84, 0.72), (28, 66, 84)),
-                    "sample_e1s02.png",
-                ),
-                (
-                    "E1S03",
-                    _load_bundled_art("anim_cyberpunk.png", (0.04, 0.14, 0.96, 0.98), (20, 44, 64)),
-                    "sample_e1s03.png",
-                ),
+                ("E1S01", _load_bundled_art("e1s01.jpg", (18, 72, 86)), "sample_e1s01.png"),
+                ("E1S02", _load_bundled_art("e1s02.jpg", (28, 66, 84)), "sample_e1s02.png"),
+                ("E1S03", _load_bundled_art("e1s03.jpg", (20, 44, 64)), "sample_e1s03.png"),
             )
             style_prompt = resolve_template_prompt(_SAMPLE_TEMPLATE_ID)
             with (
@@ -454,5 +434,11 @@ async def ensure_onboarding_sample_project(
                 versions=versions,
                 original_filename=orig_name,
             )
+        await EditTimelineService(manager).create_from_script(
+            project_name,
+            episode=1,
+            name=copy.timeline_name,
+            author=RevisionAuthor(kind="creator"),
+        )
 
     return SampleProjectResult(name=project_name, created=True)

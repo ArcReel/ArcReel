@@ -75,7 +75,7 @@ export function ProviderGallery({ vendors, sponsors: offered = [], cap, query, s
   return (
     <div className="relative flex min-h-0 flex-1 flex-col items-center gap-6 overflow-y-auto p-4 *:w-full *:max-w-[82rem] sm:p-6 xl:p-8">
       <ConfigIssueNotice issues={issues} />
-      <div className="flex flex-wrap items-center gap-2">
+      <div data-onboarding="provider-toolbar" className="flex flex-wrap items-center gap-2">
         <div ref={group} className="sg-seg relative flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-accent p-[3px]">
           <span ref={thumb} aria-hidden className="sg-seg-thumb" />
           {filters.map(([id, label, color]) => (
@@ -98,7 +98,11 @@ export function ProviderGallery({ vendors, sponsors: offered = [], cap, query, s
         { title: "provider_sponsors", items: sponsors },
         { title: "provider_available", items: available },
       ].map(({ title, items }) => items.length > 0 && (
-        <section key={title} data-onboarding="provider-gallery" className="flex flex-col gap-3">
+        <section
+          key={title}
+          data-onboarding={title === "provider_available" || (title === "pm_filter_enabled" && available.length === 0) ? "provider-gallery" : undefined}
+          className="flex flex-col gap-3"
+        >
           <div className="flex items-center gap-2">
             <h2 className="text-base font-semibold">{t(title)}</h2>
             {items === sponsors

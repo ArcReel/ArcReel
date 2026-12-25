@@ -7,11 +7,13 @@ interface OnboardingState {
   seenConfirmed: boolean;
   active: boolean;
   replay: number;
+  openCount: number;
   progress: OnboardingProgress | null;
   newProjectRequested: boolean;
   loadStatus: (options?: { signal?: AbortSignal }) => Promise<void>;
   refreshProgress: (options?: { signal?: AbortSignal }) => Promise<void>;
   start: () => void;
+  openChecklist: () => void;
   exit: (action?: "completed" | "skipped") => void;
   complete: () => void;
   track: (event: OnboardingEvent) => void;
@@ -34,6 +36,7 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => {
     seenConfirmed: false,
     active: false,
     replay: 0,
+    openCount: 0,
     progress: null,
     newProjectRequested: false,
 
@@ -60,6 +63,8 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => {
     },
 
     start: () => set((state) => ({ active: true, replay: state.replay + 1 })),
+
+    openChecklist: () => set((state) => ({ openCount: state.openCount + 1 })),
 
     exit: (action = "skipped") => {
       set({ active: false, seen: true });

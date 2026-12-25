@@ -70,7 +70,7 @@ export function StudioTopBar() {
         )}
       </div>
       {location.view === "workbench" && location.episode !== null ? (
-        <nav aria-label={t("studio_stages")} className="shrink-0">
+        <nav aria-label={t("studio_stages")} data-onboarding="studio-stages" className="shrink-0">
           <SegmentedControl navigation label={t("studio_stages")} value={location.stage}
             onChange={(stage) => go(switchStage(location, stage))}
             options={STUDIO_STAGES.map((stage, index) => {

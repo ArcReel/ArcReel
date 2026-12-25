@@ -27,7 +27,9 @@ import {
   type MilestoneFacts,
   type OnboardingSurface,
 } from "./milestones";
-import { milestoneSteps } from "./tours";
+import { parseStudioLocation } from "@/components/studio/studio-location";
+import { hasSampleTourPending, takeSampleTourPending } from "./fresh-project";
+import { milestoneSteps, sampleWorkbenchSteps } from "./tours";
 
 const AUTO_OPENED_KEY = "arcreel:onboarding-opened";
 
@@ -58,16 +60,16 @@ function reducedMotion() {
   return document.documentElement.dataset.sgMotion === "reduce";
 }
 
-function tourConfig(t: TFunction<"onboarding">): Config {
-  const animate = !reducedMotion();
+function tourConfig(t: TFunction<"onboarding">, options?: { animate?: boolean; showProgress?: boolean }): Config {
+  const animate = (options?.animate ?? true) && !reducedMotion();
   return {
     animate,
     smoothScroll: animate,
     popoverClass: "sg-onboarding-popover",
-    overlayOpacity: 0.42,
-    stagePadding: 6,
+    overlayOpacity: 0.52,
+    stagePadding: 8,
     stageRadius: 12,
-    showProgress: true,
+    showProgress: options?.showProgress ?? true,
     progressText: t("tour_progress", { current: "{{current}}", total: "{{total}}" }),
     nextBtnText: t("next"),
     prevBtnText: t("prev"),
@@ -86,6 +88,7 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
   const agentReady = useConfigStatusStore((s) => s.isEmbeddedAgentConfigured);
   const progress = useOnboardingStore((s) => s.progress);
   const replay = useOnboardingStore((s) => s.replay);
+  const openCount = useOnboardingStore((s) => s.openCount);
   const facts = milestoneFacts(media, agentReady, progress);
 
   const tRef = useRef(t);
@@ -170,9 +173,10 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
       if (hereRef.current.surface !== "workbench") listRef.current?.open();
       return;
     }
+    const steps = milestoneSteps(step, plan, latestProgress, tRef.current);
     const tour = driver({
-      ...tourConfig(tRef.current),
-      steps: milestoneSteps(step, plan, latestProgress, tRef.current),
+      ...tourConfig(tRef.current, { animate: step !== "provider", showProgress: steps.length > 1 }),
+      steps,
       onDestroyed: () => {
         if (tourRef.current?.driver === tour) tourRef.current = null;
         listRef.current?.refresh();
@@ -221,6 +225,8 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     };
     const show = () => {
       list.show();
+      const root = document.querySelector(".sg-onboarding-checklist");
+      root?.classList.toggle("sg-onboarding-workbench", hereRef.current.surface === "workbench");
       const panel = document.querySelector(".sg-onboarding-checklist .driver-checklist-panel");
       if (!panel || panel.querySelector(".sg-onboarding-dismiss")) return;
       const footer = document.createElement("div");
@@ -305,12 +311,39 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
   }, [factsKey]);
 
   useEffect(() => {
+    const root = document.querySelector(".sg-onboarding-checklist");
+    root?.classList.toggle("sg-onboarding-workbench", surface === "workbench");
     if (surface === "workbench") listRef.current?.close();
-  }, [surface]);
+    if (tourRef.current?.step === "provider" && (surface !== "settings" || new URLSearchParams(search).has("custom"))) {
+      tourRef.current.driver.destroy();
+    }
+    const location = parseStudioLocation(path, search);
+    if (!location || location.view !== "workbench" || location.episode === null || !hasSampleTourPending(location.project)) return;
+    runRef.current?.abort();
+    tourRef.current?.driver.destroy();
+    const controller = new AbortController();
+    runRef.current = controller;
+    void waitForAnchor(['[data-onboarding="studio-stages"]'], { signal: controller.signal }).then((anchor) => {
+      if (controller.signal.aborted || !anchor || hasBlockingDialog()) return;
+      if (!takeSampleTourPending(location.project)) return;
+      const steps = sampleWorkbenchSteps(tRef.current);
+      const tour = driver({
+        ...tourConfig(tRef.current, { showProgress: steps.length > 1 }),
+        steps,
+        onDestroyed: () => {
+          if (tourRef.current?.driver === tour) tourRef.current = null;
+          listRef.current?.refresh();
+        },
+      });
+      tourRef.current = { step: "project", driver: tour };
+      tour.drive();
+    });
+    return () => controller.abort();
+  }, [path, search, surface]);
 
   useEffect(() => {
-    if (replay > 0 && !suppressedRef.current) listRef.current?.open();
-  }, [replay]);
+    if ((replay > 0 || openCount > 0) && !suppressedRef.current) listRef.current?.open();
+  }, [replay, openCount]);
 
   return null;
 }
