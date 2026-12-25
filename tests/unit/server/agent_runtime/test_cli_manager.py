@@ -2,6 +2,8 @@
 
 import os
 from pathlib import Path
+from time import monotonic
+from unittest.mock import AsyncMock
 
 from lib.infra.data_root_layout import DataRootLayout
 from server.agent_runtime.cli_manager import CliLifecycleManager, get_explicit_cli_paths_from_settings
@@ -201,6 +203,40 @@ async def test_cli_version_cache_hits_invalidates_on_stat_change_and_skips_failu
     bumped = await manager.get_engine_status("claude_code", explicit_path=str(bin_path))
     assert bumped.version == "2.1.1-mtime-bump"
     assert probe_calls == 5
+
+
+async def test_unchanged_wrapper_version_refreshes_on_force_and_expiry(tmp_path, monkeypatch):
+    monkeypatch.setattr("server.agent_runtime.cli_manager.MANAGED_ENGINE_KINDS", ("codex",))
+    paths = {"codex": str(_make_exec(tmp_path / "codex"))}
+    checker = CliUpdateChecker(fetcher=AsyncMock(return_value="3.0"))
+    probe = AsyncMock(side_effect=["1.0", "2.0", "3.0"])
+    manager = CliLifecycleManager(data_root=tmp_path, version_probe=probe, update_checker=checker)
+
+    async def version(force=False):
+        (status,) = await manager.check_updates(explicit_paths=paths, force=force)
+        return status.version
+
+    assert await version() == "1.0"
+    assert await version(force=True) == "2.0"
+    assert await version() == "2.0"
+    monkeypatch.setattr("server.agent_runtime.cli_manager.monotonic", lambda: monotonic() + 61)
+    assert await version() == "3.0"
+
+
+async def test_probe_invalidated_in_flight_cannot_repopulate_cache(tmp_path):
+    path = str(_make_exec(tmp_path / "codex"))
+    versions = iter(["1.0", "2.0"])
+
+    async def probe(*args, engine_kind: str, **kwargs) -> str:
+        version = next(versions)
+        if version == "1.0":
+            manager._invalidate_version_cache(engine_kind)
+            await manager.get_engine_status(engine_kind, explicit_path=path)
+        return version
+
+    manager = CliLifecycleManager(data_root=tmp_path, version_probe=probe)
+    await manager.get_engine_status("codex", explicit_path=path)
+    assert (await manager.get_engine_status("codex", explicit_path=path)).version == "2.0"
 
 
 async def test_cli_version_cache_bounded_and_cleared_after_install_job(tmp_path: Path, monkeypatch) -> None:

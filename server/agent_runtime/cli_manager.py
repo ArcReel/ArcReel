@@ -4,11 +4,12 @@ import asyncio
 import logging
 import os
 import shutil
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from pathlib import Path
+from time import monotonic
 from typing import Literal, Protocol
 
 from sqlalchemy import select
@@ -35,6 +36,8 @@ from server.agent_runtime.process_env import build_agent_cli_env
 logger = logging.getLogger(__name__)
 
 _VERSION_CACHE_MAX = 64
+# An external upgrade can leave the wrapper or npm shim unchanged.
+_VERSION_CACHE_TTL = 60
 type _VersionCacheKey = tuple[str, str, int, int, tuple[str, ...]]
 
 
@@ -125,9 +128,11 @@ class CliLifecycleManager:
         self._update_checker = update_checker or CliUpdateChecker()
         self.jobs: dict[str, CliJob] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
-        self._version_cache: OrderedDict[_VersionCacheKey, str] = OrderedDict()
+        self._version_cache: OrderedDict[_VersionCacheKey, tuple[str, float]] = OrderedDict()
+        self._version_generation: Counter[str] = Counter()
 
     def _invalidate_version_cache(self, engine_kind: str) -> None:
+        self._version_generation[engine_kind] += 1
         for key in [k for k in self._version_cache if k[0] == engine_kind]:
             self._version_cache.pop(key, None)
 
@@ -178,15 +183,17 @@ class CliLifecycleManager:
                 if stat_key is not None
                 else None
             )
-            if cache_key is not None and cache_key in self._version_cache:
+            cached = self._version_cache.get(cache_key) if cache_key is not None else None
+            if cache_key is not None and cached and monotonic() < cached[1]:
                 self._version_cache.move_to_end(cache_key)
-                version = self._version_cache[cache_key]
+                version = cached[0]
             else:
+                generation = self._version_generation[engine_kind]
                 version = await self._version_probe(
                     resolved.executable_path, spec.version_args, engine_kind=engine_kind
                 )
-                if version and cache_key is not None:
-                    self._version_cache[cache_key] = version
+                if version and cache_key is not None and generation == self._version_generation[engine_kind]:
+                    self._version_cache[cache_key] = (version, monotonic() + _VERSION_CACHE_TTL)
                     self._version_cache.move_to_end(cache_key)
                     while len(self._version_cache) > _VERSION_CACHE_MAX:
                         self._version_cache.popitem(last=False)
@@ -246,6 +253,9 @@ class CliLifecycleManager:
         force: bool = True,
         proxy_prefix: str = "",
     ) -> list[CliEngineStatus]:
+        if force:
+            for engine_kind in MANAGED_ENGINE_KINDS:
+                self._invalidate_version_cache(engine_kind)
         statuses = await self.get_all_statuses(
             explicit_paths=explicit_paths, in_use_engines=in_use_engines, proxy_prefix=proxy_prefix
         )
