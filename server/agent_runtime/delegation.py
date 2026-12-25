@@ -30,7 +30,13 @@ from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.authorization import DELEGATE_TASK_RISK as DELEGATE_TASK_RISK
 from server.agent_runtime.authorization import DELEGATE_TASK_TOOL_NAME as DELEGATE_TASK_TOOL_NAME
 from server.agent_runtime.authorization import SessionPermissions
-from server.agent_runtime.event_log import ENTRY_SUBTYPE_SUBAGENT_OUTCOME, ENTRY_TYPE_SYSTEM, EventLogStore
+from server.agent_runtime.event_log import (
+    ENTRY_SUBTYPE_SUBAGENT_OUTCOME,
+    ENTRY_TYPE_ASSISTANT,
+    ENTRY_TYPE_SYSTEM,
+    EventLogStore,
+)
+from server.agent_runtime.session_models import content_text
 from server.agent_runtime.wakeup_delivery import WakeupDeliveryCoordinator
 from server.services.runtime import CallerContext, ProjectScope, ToolOutcome, ToolProblem
 
@@ -38,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_WAIT_TIMEOUT_SECONDS = 60.0
 MAX_WAIT_TIMEOUT_SECONDS = 300.0
+_PARTIAL_SUMMARY_CHARS = 2000
 
 DelegatedRole = Literal["general"]
 DelegatedMode = Literal["async", "wait"]
@@ -249,7 +256,15 @@ class DelegatedTaskOrchestrator:
             parent_tool_call_id=parent_tool_call_id,
         )
 
+        partial_summary = ""
+
         async def _emit_sub_event(entry: dict[str, Any]) -> None:
+            nonlocal partial_summary
+            if request.mode == "wait" and entry.get("type") == ENTRY_TYPE_ASSISTANT:
+                message = entry.get("message") or entry
+                text = content_text(message.get("content") or []).strip()
+                if text:
+                    partial_summary = f"{partial_summary}\n{text}".lstrip()[-_PARTIAL_SUMMARY_CHARS:]
             tagged = {**entry, "parent_tool_use_id": parent_tool_call_id, "delegated_session_id": delegated_session_id}
             await self._record_subtimeline_entry(parent_session_id, tagged)
 
@@ -281,7 +296,7 @@ class DelegatedTaskOrchestrator:
                     parent_tool_call_id=parent_tool_call_id,
                     spec=spec,
                     status="timeout",
-                    summary="",
+                    summary=partial_summary,
                     timeout_seconds=timeout,
                 )
                 return ToolOutcome(
@@ -289,7 +304,11 @@ class DelegatedTaskOrchestrator:
                         "delegated_task_timeout",
                         f"托管子任务等待超过 {timeout:g} 秒仍未完成；长任务请改用 mode='async'",
                         action="use_async_mode",
-                        params={"delegated_session_id": delegated_session_id, "timeout_seconds": timeout},
+                        params={
+                            "delegated_session_id": delegated_session_id,
+                            "timeout_seconds": timeout,
+                            "partial_summary": partial_summary,
+                        },
                     )
                 )
             except Exception as exc:

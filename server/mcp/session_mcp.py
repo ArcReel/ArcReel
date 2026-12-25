@@ -22,6 +22,7 @@ import uuid
 from collections.abc import AsyncGenerator, Callable, Generator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any, Literal
 
@@ -42,6 +43,7 @@ from lib.i18n import DEFAULT_LOCALE
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.project_migration_failure import load_migration_verdict
+from lib.script.script_skeleton import SKELETONS, resolve_declared_kind
 from lib.script.source_loader import SourceLoader
 from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.delegation import (
@@ -51,6 +53,7 @@ from server.agent_runtime.delegation import (
     DelegateTaskRequest,
     delegate_task_summary,
 )
+from server.agent_runtime.session_models import load_project_modes
 from server.agent_toolset.agent_memory import MEMORY_TOOL_NAMES
 from server.agent_toolset.declaration import (
     AgentToolDeclaration,
@@ -72,6 +75,7 @@ from server.agent_toolset.toolset import (
 )
 from server.mcp.session_mcp_stdio_bridge import is_loopback_client_host
 from server.mcp.tool_metadata import risk_description, tool_annotations, tool_description
+from server.services.episodes.script_editing import SHOT_INPUT_BY_KIND, PatchEpisodeScriptRequest
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
 logger = logging.getLogger(__name__)
@@ -247,12 +251,87 @@ def _extract_bearer_token(headers: Headers) -> str | None:
     return credential.strip()
 
 
+def _compact_input_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Compact Pydantic tool schemas for discovery, keeping field guidance and validation constraints."""
+    definitions = schema.pop("$defs", {})
+    used: dict[str, Any] = {}
+
+    def compact(node: dict[str, Any]) -> None:
+        # Each discriminated operation already declares its own op. Inline the variants once.
+        if node.pop("discriminator", None):
+            node["oneOf"] = [
+                definitions[variant["$ref"].removeprefix("#/$defs/")] if variant.keys() == {"$ref"} else variant
+                for variant in node["oneOf"]
+            ]
+        if "$ref" in node:
+            name = node["$ref"].removeprefix("#/$defs/")
+            if name not in used:
+                used[name] = definitions[name]
+                compact(used[name])
+        if node.get("default") is None:
+            node.pop("default", None)
+        if "const" in node or "enum" in node:
+            node.pop("type", None)
+        match node.get("anyOf"):
+            case [{"type": str() as kind, **constraints}, {"type": "null"}] if not (
+                "enum" in constraints or "const" in constraints
+            ):
+                del node["anyOf"]
+                node.update(constraints, type=[kind, "null"])
+        for field in node.get("properties", {}).values():
+            compact(field)
+        for key in ("items", "additionalProperties"):
+            if isinstance(node.get(key), dict):
+                compact(node[key])
+        for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
+            for variant in node.get(key, []):
+                compact(variant)
+
+    compact(schema)
+    if used:
+        schema["$defs"] = used
+    return schema
+
+
+@cache
+def patch_episode_script_input_schema(kind: str) -> dict[str, Any]:
+    """Narrow the advertised shot union without changing the shared request validator."""
+    schema = request_json_schema(PatchEpisodeScriptRequest)
+    definitions = schema["$defs"]
+    shot_name = SHOT_INPUT_BY_KIND[kind].__name__
+    shot_ref = {"$ref": f"#/$defs/{shot_name}"}
+    operations = schema["properties"]["operations"]["items"]["discriminator"]["mapping"]
+
+    def properties(op: str) -> dict[str, Any]:
+        return definitions[operations[op].removeprefix("#/$defs/")]["properties"]
+
+    for op, field in (("append", "items"), ("replace", "items"), ("split", "parts")):
+        properties(op)[field]["items"] = shot_ref
+    item = properties("insert")["item"]
+    del item["anyOf"]
+    item.update(shot_ref)
+
+    update = properties("update")
+    update["id"]["description"] = f"要修改的条目 {SKELETONS[kind].id_field}"
+    update["fields"]["description"] = "只传要修改的字段。模型填供应商/模型，null 恢复继承。"
+    shot = definitions[shot_name]["properties"]
+    fields = definitions["ShotFields"]
+    fields["properties"] = {key: value for key, value in fields["properties"].items() if key in shot}
+    if "utterances" in shot:
+        fields["properties"]["utterances"]["items"] = shot["utterances"]["items"]
+    return _compact_input_schema(schema)
+
+
 def _declaration_to_mcp_tool(declaration: AgentToolDeclaration) -> types.Tool:
     return types.Tool(
         name=declaration.name,
         description=tool_description(declaration, host="session"),
         annotations=tool_annotations(declaration.risk),
-        input_schema=declaration.input_schema,
+        input_schema=(
+            declaration.input_schema
+            if declaration.request_model is PatchEpisodeScriptRequest
+            else _compact_input_schema(declaration.input_schema)
+        ),
         output_schema=(
             declaration.output_model.model_json_schema(mode="serialization")
             if isinstance(declaration, ToolDeclaration) and declaration.output_model
@@ -378,6 +457,15 @@ def build_session_mcp_server(
         if migration_tools and not await migration_failed(grant):
             hidden = hidden.union(migration_tools)
         tools = [tool for tool in tools if tool.name not in hidden]
+        if "patch_episode_script" in session_allowed:
+            project = DataRootLayout(grant.data_root).projects_dir / grant.project_name
+            modes = await asyncio.to_thread(load_project_modes, project)
+            if modes is not None:
+                schema = patch_episode_script_input_schema(resolve_declared_kind(*modes))
+                tools = [
+                    tool.model_copy(update={"input_schema": schema}) if tool.name == "patch_episode_script" else tool
+                    for tool in tools
+                ]
         return types.ListToolsResult(tools=tools)
 
     async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> types.CallToolResult:

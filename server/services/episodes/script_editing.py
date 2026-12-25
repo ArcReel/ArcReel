@@ -7,8 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from lib.infra.async_thread import run_sync_transaction
 from lib.script.patch_operations import (
+    AdShotInput,
     AuthoringShot,
+    DramaSceneInput,
     HistoryOperation,
+    NarrationSegmentInput,
     PatchAppendOperation,
     PatchInsertOperation,
     PatchMoveOperation,
@@ -16,6 +19,7 @@ from lib.script.patch_operations import (
     PatchReplaceOperation,
     PatchSplitOperation,
     PatchUpdateOperation,
+    ReferenceVideoUnitInput,
     ShotFields,
 )
 from lib.script.script_batch_edit import (
@@ -27,6 +31,13 @@ from lib.script.script_models import get_generated_assets
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 
 REVISION_HINT = "base_revision 请传入 get_episode_script 返回的整数 revision，不能传文件哈希。"
+
+SHOT_INPUT_BY_KIND: dict[str, type[AuthoringShot]] = {
+    "segments": NarrationSegmentInput,
+    "scenes": DramaSceneInput,
+    "shots": AdShotInput,
+    "video_units": ReferenceVideoUnitInput,
+}
 
 AuthoringOperation = Annotated[
     PatchUpdateOperation[ShotFields]
@@ -48,7 +59,8 @@ class PatchEpisodeScriptRequest(BaseModel):
         default=0, ge=0, strict=True, description=REVISION_HINT + "仅无正式稿的首次 append 可以省略或传 0。"
     )
     operations: list[AuthoringOperation] = Field(
-        min_length=1, description="按顺序原子执行。新增镜头须符合项目模式，先登记资产和造型。"
+        min_length=1,
+        description='按顺序原子执行。先登记资产和造型。追加如 {"op":"append","items":[{...}]}，时长字段为 duration_seconds。',
     )
 
     @field_validator("base_revision", mode="before")

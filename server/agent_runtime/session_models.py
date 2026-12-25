@@ -56,7 +56,7 @@ from server.services.sse_channel import EvictNonCriticalAndSignal, SseChannel
 logger = logging.getLogger(__name__)
 
 
-_EMBEDDED_AGENT_TOKEN_EXPIRY_SECONDS = 15 * 60
+_EMBEDDED_AGENT_TOKEN_EXPIRY_SECONDS = 4 * 60 * 60
 _DEFAULT_EMBEDDED_API_BASE = "http://127.0.0.1:1241/api/v1"
 
 
@@ -163,10 +163,10 @@ def make_session_channel() -> SseChannel:
     )
 
 
-def _project_mode_prompt(project_cwd: Path) -> str:
+def load_project_modes(project_cwd: Path) -> tuple[str, str] | None:
     project = load_json_or_none(project_cwd / PROJECT_FILENAME)
     if not isinstance(project, dict):
-        return ""
+        return None
     content = project.get("content_mode")
     generation = project.get("generation_mode")
     if content not in ("drama", "narration", "ad") or generation not in (
@@ -174,8 +174,15 @@ def _project_mode_prompt(project_cwd: Path) -> str:
         "storyboard_image_to_video",
         "reference_video",
     ):
-        return ""
+        return None
+    return content, generation
 
+
+def _project_mode_prompt(project_cwd: Path) -> str:
+    modes = load_project_modes(project_cwd)
+    if modes is None:
+        return ""
+    content, generation = modes
     kind = resolve_declared_kind(content, generation)
     skeleton = SKELETONS[kind]
     parts = [
