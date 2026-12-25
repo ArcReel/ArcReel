@@ -25,7 +25,7 @@ from server.routers.providers import custom_endpoints, provider_models
 from server.routers.providers.endpoint_tests import get_config_resolver, get_trial_run_manager
 from server.routers.providers.provider_models import get_model_test_config_resolver, get_model_test_ledger
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
-from tests.fakes import bind_session_factory
+from tests.fakes import bind_session_factory, bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
 
 
@@ -310,8 +310,8 @@ class TestTextModelConnectionTest:
             (404, "invalid_endpoint"),
         ]
         for status_code, expected_code in cases:
-            with capture_http() as router:
-                router.post("https://relay.test/v1/chat/completions").mock(
+            with capture_http() as router, bounded_poll_clock(step=0.01):
+                route = router.post("https://relay.test/v1/chat/completions").mock(
                     return_value=httpx2.Response(
                         status_code,
                         json={"error": {"message": "bad key sk-custom-secret-9999"}},
@@ -322,6 +322,7 @@ class TestTextModelConnectionTest:
                     json={"model_id": "gpt-test"},
                     headers={"Accept-Language": "zh-CN"},
                 )
+            assert route.call_count == (3 if status_code == 429 else 1)
             assert resp.status_code == 200, resp.text
             body = resp.json()
             assert body["success"] is False
