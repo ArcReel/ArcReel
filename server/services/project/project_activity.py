@@ -32,6 +32,7 @@ from lib.project.project_migrations.backups import is_kept_copy_name
 logger = logging.getLogger(__name__)
 
 _PROFILE_SYNCED_ROOT_FILES = frozenset({"AGENTS.md", "CLAUDE.md"})
+_SKIP_CONTENT_DIRS = frozenset({"versions"})
 
 
 def project_last_activity_at(
@@ -64,25 +65,28 @@ def _metadata_updated_at(doc: Mapping[str, Any]) -> datetime | None:
 
 def _latest_content_mtime(project_dir: Path) -> float | None:
     latest: float | None = None
-    pending = [(project_dir, True), (project_memory_dir(project_dir), False)]
+    pending: list[tuple[str, bool]] = [(str(project_dir), True), (str(project_memory_dir(project_dir)), False)]
     while pending:
         directory, is_root = pending.pop()
         try:
-            entries = list(os.scandir(directory))
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if not _counts_as_content(name, is_root=is_root):
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in _SKIP_CONTENT_DIRS:
+                                pending.append((entry.path, False))
+                        elif entry.is_file(follow_symlinks=False):
+                            mtime = entry.stat(follow_symlinks=False).st_mtime
+                            if latest is None or mtime > latest:
+                                latest = mtime
+                    except OSError:
+                        continue
         except OSError as exc:
             logger.debug("读取项目目录失败 dir=%s err=%s", directory, exc)
             continue
-        for entry in entries:
-            if not _counts_as_content(entry.name, is_root=is_root):
-                continue
-            try:
-                if entry.is_dir(follow_symlinks=False):
-                    pending.append((Path(entry.path), False))
-                elif entry.is_file(follow_symlinks=False):
-                    mtime = entry.stat(follow_symlinks=False).st_mtime
-                    latest = mtime if latest is None else max(latest, mtime)
-            except OSError:
-                continue
     return latest
 
 
