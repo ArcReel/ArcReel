@@ -66,7 +66,7 @@ def _format_size(size_bytes: int) -> str:
     return f"{size_bytes} B"
 
 
-def _strip_managed_wrappers(body: str) -> str:
+def strip_managed_wrappers(body: str) -> str:
     normalized = body.replace("\r\n", "\n").replace("\r", "\n")
     normalized = _DOWNLOADS_BLOCK_RE.sub("", normalized)
     normalized = _CHANGES_BLOCK_RE.sub(lambda m: m.group(1).strip(), normalized)
@@ -207,7 +207,7 @@ def format_release_body(
     assets: Sequence[ReleaseAsset] = (),
     collapse_threshold: int = DEFAULT_COLLAPSE_THRESHOLD,
 ) -> str:
-    unwrapped = _strip_managed_wrappers(body)
+    unwrapped = strip_managed_wrappers(body)
     header, compare_url, rest = _extract_version_header(unwrapped)
     preamble, kept_sections, commit_sections = _split_sections(rest)
 
@@ -261,6 +261,20 @@ def _gh_executable() -> str:
     return gh
 
 
+def parse_release_assets(raw_assets: Sequence[object]) -> list[ReleaseAsset]:
+    assets: list[ReleaseAsset] = []
+    for item in raw_assets:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        url = str(item.get("url") or "")
+        size_raw = item.get("size") or 0
+        size = int(size_raw) if isinstance(size_raw, int | float | str) else 0
+        if name and url:
+            assets.append(ReleaseAsset(name=name, size_bytes=size, download_url=url))
+    return assets
+
+
 def _gh_release_view(tag: str, repo: str) -> tuple[str, list[ReleaseAsset]]:
     output = subprocess.check_output(
         [_gh_executable(), "release", "view", tag, "--repo", repo, "--json", "body,assets"],
@@ -268,14 +282,8 @@ def _gh_release_view(tag: str, repo: str) -> tuple[str, list[ReleaseAsset]]:
     )
     payload = json.loads(output)
     body = str(payload.get("body") or "")
-    assets: list[ReleaseAsset] = []
-    for item in payload.get("assets") or []:
-        name = str(item.get("name") or "")
-        url = str(item.get("url") or "")
-        size = int(item.get("size") or 0)
-        if name and url:
-            assets.append(ReleaseAsset(name=name, size_bytes=size, download_url=url))
-    return body, assets
+    raw_assets = payload.get("assets") or []
+    return body, parse_release_assets(raw_assets if isinstance(raw_assets, list) else [])
 
 
 def _gh_release_edit(tag: str, repo: str, body: str) -> None:
