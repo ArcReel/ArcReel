@@ -173,7 +173,6 @@ class DelegatedTaskOrchestrator:
         self._session_factory = session_factory or safe_session_factory
         self._on_subtimeline_entry = on_subtimeline_entry
         self._tasks: set[asyncio.Task[Any]] = set()
-        self._unpersisted_terminal_payloads: dict[str, dict[str, Any]] = {}
 
     def set_runner(self, runner: DelegatedSessionRunner | None) -> None:
         self._runner = runner
@@ -392,29 +391,30 @@ class DelegatedTaskOrchestrator:
             "error": outcome.error,
             "title": spec.title,
         }
-        persisted = False
-        for attempt in range(3):
+        # Keep recovery in the tracked child so stop() can cancel it during a prolonged outage.
+        delay = 0.05
+        attempts = 0
+        while True:
             try:
                 if self._wakeup_coordinator is not None:
                     await self._wakeup_coordinator.on_delegated_task_terminal(delivery_id, terminal_payload)
                 else:
                     async with self._session_factory() as db:
                         await WakeupDeliveryRepository(db).save_terminal_payload(delivery_id, terminal_payload)
-                persisted = True
-                break
+                return
             except Exception:
-                if attempt < 2:
-                    await asyncio.sleep(0.05 * (attempt + 1))
-                else:
-                    logger.exception("异步委派子任务终态落库/唤醒重试耗尽 delivery_id=%s", delivery_id)
-        if not persisted:
-            self._unpersisted_terminal_payloads[delivery_id] = terminal_payload
-            try:
-                async with self._session_factory() as db:
-                    await WakeupDeliveryRepository(db).save_terminal_payload(delivery_id, terminal_payload)
-                self._unpersisted_terminal_payloads.pop(delivery_id, None)
-            except Exception:
-                logger.warning("异步委派子任务兜底落库失败，已暂存内存等待恢复 delivery_id=%s", delivery_id)
+                attempts += 1
+                if attempts == 3:
+                    logger.exception("异步委派子任务终态落库或唤醒失败，将退避重试 delivery_id=%s", delivery_id)
+            if attempts >= 3 and self._wakeup_coordinator is not None:
+                try:
+                    async with self._session_factory() as db:
+                        await WakeupDeliveryRepository(db).save_terminal_payload(delivery_id, terminal_payload)
+                    return
+                except Exception:
+                    logger.warning("异步委派子任务兜底落库失败，将重试 delivery_id=%s", delivery_id)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30)
 
     async def _record_subtimeline_entry(self, parent_session_id: str, entry: dict[str, Any]) -> None:
         if self._event_log_store is None:

@@ -8,6 +8,7 @@ import re
 import stat
 import tarfile
 import zipfile
+from copy import copy
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
@@ -111,8 +112,23 @@ def unpack(data: bytes, github: GitHubSource | None = None) -> list[Skill]:
                 kind = stat.S_IFMT(item.external_attr >> 16)
                 if kind not in {0, stat.S_IFREG, stat.S_IFDIR} or item.flag_bits & 1:
                     raise ValueError("Unsupported zip member")
+                # ZipExtFile only limits per-read decompression for DEFLATE.
+                if item.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
+                    raise ValueError("Unsupported zip member")
                 if not item.is_dir():
-                    files[rel] = archive.read(item)
+                    # ZipExtFile truncates at file_size before checking CRC. Allow one
+                    # extra byte to detect understated sizes, including zero-length entries.
+                    probe = copy(item)
+                    probe.file_size += 1
+                    content = io.BytesIO()
+                    with archive.open(probe) as member:
+                        while chunk := member.read(64 * 1024):
+                            if content.tell() + len(chunk) > item.file_size:
+                                raise ValueError("Oversized zip member")
+                            content.write(chunk)
+                    if content.tell() != item.file_size:
+                        raise ValueError("Invalid zip member size")
+                    files[rel] = content.getvalue()
 
     file_names = {name.casefold() for name in files}
     for name in file_names:

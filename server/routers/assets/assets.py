@@ -347,7 +347,7 @@ async def from_project(
         raise HTTPException(status_code=400, detail=_t(exc.code)) from exc
     except GlobalAssetNotFoundError as exc:
         if exc.code == "project_not_found":
-            raise NotFoundError("asset_target_project_not_found", project=req.project_name) from exc
+            raise NotFoundError("project_not_found", name=req.project_name) from exc
         raise HTTPException(
             status_code=404,
             detail=_t(

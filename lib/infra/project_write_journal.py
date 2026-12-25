@@ -135,8 +135,8 @@ class ProjectJournal:
         if self.stage.is_symlink():
             raise ValueError("unexpected history journal symlink")
         self.stage.mkdir(exist_ok=True)
-        self.started = True
         self._owner.acquire()
+        self.started = True
 
     def _target(self, rel: str) -> Path:
         target = self.root / rel

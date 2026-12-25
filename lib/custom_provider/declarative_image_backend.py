@@ -23,6 +23,7 @@ from lib.backends.artifact_download_guard import IMAGE_ARTIFACT_MAX_BYTES, artif
 from lib.backends.backend_runtime import ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
 from lib.backends.external_image_inputs import is_definite_external_submit_rejection, on_submit_attempt_ambiguous
+from lib.backends.http_status_errors import ProviderTaskFailedError
 from lib.backends.image_backends.base import ImageCapability, ImageGenerationRequest, ImageGenerationResult
 from lib.custom_provider.declarative_backend import (
     DeclarativeJobEngine,
@@ -256,11 +257,10 @@ class DeclarativeImageBackend:
                 if submit_ambiguous:
                     outcome = "ambiguous"
                 elif submitted:
-                    is_terminal = isinstance(exc, DeclarativeRuntimeError) and exc.code in {
-                        "declarative_job_failed",
-                        "artifact_download_failed",
-                        IMAGE_SAVE_FAILED_CODE,
-                    }
+                    is_terminal = isinstance(exc, ProviderTaskFailedError) or (
+                        isinstance(exc, DeclarativeRuntimeError)
+                        and exc.code in {"artifact_download_failed", IMAGE_SAVE_FAILED_CODE}
+                    )
                     outcome = "settled" if is_terminal else "ambiguous"
                 else:
                     outcome = "rejected" if is_definite_external_submit_rejection(exc) else "ambiguous"

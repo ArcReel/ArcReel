@@ -175,9 +175,9 @@ def move_segment(script: dict[str, Any], item_id: str, after_id: str | None) -> 
     if after_id == item_id:
         raise ScriptEditError(f"id={item_id!r} 不能移到自己之后")
     items, id_field, _ = resolve_items(script)
-    item = items.pop(_find_index(items, id_field, item_id))
-    idx = -1 if after_id is None else _find_index(items, id_field, after_id)
-    items.insert(idx + 1, item)
+    source = _find_index(items, id_field, item_id)
+    anchor = -1 if after_id is None else _find_index(items, id_field, after_id)
+    items.insert(anchor if source < anchor else anchor + 1, items.pop(source))
     return script
 
 

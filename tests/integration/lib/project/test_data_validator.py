@@ -647,3 +647,13 @@ class TestPendingPromptValidation:
         result = DataValidator(projects_dir=str(tmp_path / "projects")).validate_episode("demo", "episode_1.json")
 
         assert not any("image_prompt" in error or "video_prompt" in error for error in result.errors)
+
+
+@pytest.mark.parametrize("field", ["characters", "scenes", "props", "products"])
+@pytest.mark.parametrize("invalid", [[], "", False, 0, None, "bad"])
+def test_asset_catalog_must_be_an_object(field, invalid):
+    result = DataValidator("/tmp").validate_project_payload({**_project_payload(), field: invalid})
+    assert any(
+        message.key == "val_field_must_be_object" and message.params["field"] == field
+        for message in result.error_messages
+    )

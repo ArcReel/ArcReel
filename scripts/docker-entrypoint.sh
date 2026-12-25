@@ -4,7 +4,16 @@ set -eu
 ARCREEL_USER="arcreel"
 ARCREEL_HOME="/home/arcreel"
 
-DATA_ROOT="${ARCREEL_DATA_DIR:-${AI_ANIME_PROJECTS:-/app/projects}}"
+trim_path() {
+    value=${1#"${1%%[![:space:]]*}"}
+    printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
+
+DATA_ROOT="$(trim_path "${ARCREEL_DATA_DIR:-}")"
+if [ -z "$DATA_ROOT" ]; then
+    DATA_ROOT="$(trim_path "${AI_ANIME_PROJECTS:-}")"
+fi
+DATA_ROOT="${DATA_ROOT:-/app/projects}"
 case "$DATA_ROOT" in
     /*) ;;
     *) DATA_ROOT="/app/$DATA_ROOT" ;;
@@ -15,15 +24,20 @@ ORIG_PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 if [ "$(id -u)" -eq 0 ]; then
-    mkdir -p /app/projects "$ARCREEL_HOME/.local/bin"
+    mkdir -p "$DATA_ROOT" "$ARCREEL_HOME/.local/bin"
+    DATA_ROOT="$(readlink -f "$DATA_ROOT")"
+    if [ "$DATA_ROOT" -ef / ]; then
+        echo "Refusing to change ownership of the filesystem root" >&2
+        exit 1
+    fi
 
-    # Match the non-root host owner of /app/projects (or explicit PUID/PGID) so bind-mounted
+    # Match the non-root host owner of "$DATA_ROOT" (or explicit PUID/PGID) so bind-mounted
     # host directories (including 0700 temp dirs) keep their host ownership and remain readable
     # from both inside and outside the container.
     current_uid="$(id -u "$ARCREEL_USER")"
     current_gid="$(id -g "$ARCREEL_USER")"
-    projects_uid="$(stat -c '%u' /app/projects 2>/dev/null || echo 0)"
-    projects_gid="$(stat -c '%g' /app/projects 2>/dev/null || echo 0)"
+    projects_uid="$(stat -c '%u' "$DATA_ROOT" 2>/dev/null || echo 0)"
+    projects_gid="$(stat -c '%g' "$DATA_ROOT" 2>/dev/null || echo 0)"
 
     target_uid="${PUID:-}"
     target_gid="${PGID:-}"
@@ -73,10 +87,10 @@ if [ "$(id -u)" -eq 0 ]; then
     done
 
     if [ "$projects_uid" != "$active_uid" ] || [ "$projects_gid" != "$active_gid" ]; then
-        chown -R "$active_uid:$active_gid" /app/projects 2>/dev/null || true
+        chown -R "$active_uid:$active_gid" "$DATA_ROOT" 2>/dev/null || true
     else
-        # Upgrade path: host user may own /app/projects while previous root containers left root-owned files inside.
-        find /app/projects -uid 0 -exec chown -h "$active_uid:$active_gid" {} + 2>/dev/null || true
+        # Upgrade path: host user may own "$DATA_ROOT" while previous root containers left root-owned files inside.
+        find "$DATA_ROOT" -uid 0 -exec chown -h "$active_uid:$active_gid" {} + 2>/dev/null || true
     fi
     chown -R "$active_uid:$active_gid" "$ARCREEL_HOME" 2>/dev/null || true
 

@@ -353,3 +353,46 @@ def test_runtime_edits_preserve_installed_skill_provenance(tmp_path, source):
     assert row["projection_modified"]
     assert manager.get("project", "demo").files == package.files
     assert read_lock(manager.root)["skills"]["demo"]["sourceType"] == source
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_unpack_rejects_zip_codecs_without_bounded_output(method):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", method) as archive:
+        archive.writestr("SKILL.md", _text("guide"))
+    with pytest.raises(ValueError, match="Unsupported zip member"):
+        unpack(data.getvalue())
+
+
+def test_unpack_streams_deflated_members_in_bounded_reads(monkeypatch):
+    data = io.BytesIO()
+    content = b"x" * (1024 * 1024)
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("SKILL.md", _text("guide"))
+        archive.writestr("extra", content)
+    read = zipfile.ZipExtFile.read
+
+    def bounded_read(member, size=-1):
+        assert 0 < size < len(content)
+        return read(member, size)
+
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", bounded_read)
+    assert unpack(data.getvalue())[0].files["extra"] == content
+
+
+def test_unpack_rejects_more_bytes_than_declared(monkeypatch):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("SKILL.md", _text("guide"))
+        archive.writestr("extra", b"x" * 1024)
+    original = zipfile.ZipFile.infolist
+
+    def understated(archive):
+        items = original(archive)
+        items[-1].file_size = 0
+        items[-1].CRC = 0
+        return items
+
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", understated)
+    with pytest.raises((ValueError, zipfile.BadZipFile)):
+        unpack(data.getvalue())

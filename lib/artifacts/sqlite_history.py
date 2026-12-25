@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from lib.artifacts.manifest_types import LOCK_FILENAME, MANIFEST_FILENAME
 from lib.infra.content_digest import CONTENT_DIGEST_RE
 from lib.infra.project_write_journal import HISTORY_DB_RELATIVE_PATH
 from lib.material.storage import (
@@ -31,7 +32,7 @@ type History = dict[str, dict[str, Any]]
 
 _rollback_local = threading.local()
 _RESERVED_MEDIA_ROOTS = frozenset({"versions", ".trash"})
-_RESERVED_MEDIA_FILES = frozenset({"project.json", "artifact_manifest.json", ".project.json.lock"})
+_RESERVED_MEDIA_FILES = frozenset({"project.json", MANIFEST_FILENAME, LOCK_FILENAME, ".project.json.lock"})
 
 _MEDIA_LOCATOR_DDL: tuple[str, ...] = (
     "CREATE TABLE IF NOT EXISTS undo_media_locator("

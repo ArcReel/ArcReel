@@ -96,3 +96,32 @@ class TestVerifyAndGetPayloadAsync:
         hit, cached = auth_module._get_cached_api_key_payload(auth_module.hash_api_key("arc-expiredkey"))
         assert hit
         assert cached is None
+
+
+async def test_last_used_write_survives_collection_until_finished(api_key_db, monkeypatch):
+    import asyncio
+    import gc
+    import weakref
+
+    from lib.db.repositories.api_key_repository import ApiKeyRepository
+
+    await _seed_api_key(api_key_db, "test", "arc-touch")
+    waiting = asyncio.Event()
+    finished = asyncio.Event()
+    pending = []
+
+    async def touch(self, key_hash):
+        resume = asyncio.get_running_loop().create_future()
+        pending.append(weakref.ref(resume))
+        waiting.set()
+        await resume
+        finished.set()
+
+    monkeypatch.setattr(ApiKeyRepository, "touch_last_used", touch)
+    assert await auth_module.verify_api_key("arc-touch")
+    await waiting.wait()
+    gc.collect()
+    resume = pending[0]()
+    assert resume is not None
+    resume.set_result(None)
+    await asyncio.wait_for(finished.wait(), timeout=2)

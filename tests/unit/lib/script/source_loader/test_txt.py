@@ -108,3 +108,9 @@ def test_gb18030_fallback_with_replacements_is_labeled_lossy(monkeypatch):
     text, enc = mod.decode_txt(raw)
     assert "\ufffd" in text
     assert enc == "gb18030-lossy"
+
+
+@pytest.mark.parametrize("raw", [b"\xef\xbb\xbf\xff", b"\xff\xfe\x00", b"\xfe\xff\x00"])
+def test_corrupt_bom_input_raises_source_decode_error(raw):
+    with pytest.raises(SourceDecodeError):
+        decode_txt(raw)

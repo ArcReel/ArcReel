@@ -82,6 +82,8 @@ async def test_commit_skip_preserves_preflight_skips_and_other_submissions(batch
         )
         for key in ("E1S01", "E1S02")
     ]
+    specs[0].unit_id = "E1S01"
+    specs[0].resource_id = "different"
     specs[0].commit_guard = filled
     batch, _, _ = await submit_generation_batch(
         project_name="demo",

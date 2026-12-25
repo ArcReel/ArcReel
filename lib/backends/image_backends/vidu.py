@@ -157,6 +157,7 @@ class ViduImageBackend(UrlImageInputMixin):
                         "Vidu 图片生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
                     ),
                 )
+                url_session.mark_settled()
                 url = extract_vidu_url(final)
                 final_credits = final.get("credits")
                 actual_credits = final_credits if final_credits is not None else credits

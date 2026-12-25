@@ -132,9 +132,15 @@ async def describe_style(
                     or (project.get("style_description") or "") != current
                     or (root / rel).is_symlink()
                     or get_unversioned_media_locator(root, rel) != locator
-                    or (locator is None and (root / rel).read_bytes() != content)
                 ):
                     raise ConflictError("auxiliary_input_changed")
+                if locator is None:
+                    try:
+                        unchanged = (root / rel).read_bytes() == content
+                    except (FileNotFoundError, IsADirectoryError) as exc:
+                        raise ConflictError("auxiliary_input_changed") from exc
+                    if not unchanged:
+                        raise ConflictError("auxiliary_input_changed")
 
             if preview_only:
                 with project_metadata_lock(root):

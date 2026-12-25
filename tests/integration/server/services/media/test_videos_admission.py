@@ -196,7 +196,8 @@ async def test_web_route_enqueue_dedupes_to_the_task_the_agent_tool_already_queu
         ({"characters_in_segment": ["无名氏"]}, "reference_asset_unregistered"),
     ],
 )
-async def test_one_unusable_target_does_not_withhold_the_other_video(fake_ctx: ToolHarness, changes, code):
+@pytest.mark.parametrize("target", [_ALL, {"scope": "selected", "ids": ["E1S01", "E1S02"]}])
+async def test_one_unusable_target_does_not_withhold_the_other_video(fake_ctx: ToolHarness, changes, code, target):
     fake_ctx.caller = replace(fake_ctx.caller, batch_waiter=None)
     image = "storyboards/scene_E1S02.png"
     fake_ctx.pm.script_payload["segments"].append(
@@ -212,7 +213,7 @@ async def test_one_unusable_target_does_not_withhold_the_other_video(fake_ctx: T
     )
     (fake_ctx.project_path / "storyboards").mkdir(parents=True, exist_ok=True)
     (fake_ctx.project_path / image).write_bytes(b"png")
-    out = await run_generate_videos(fake_ctx, _ALL)
+    out = await run_generate_videos(fake_ctx, target)
     members = {m.unit_id: m for m in out.value.members}
     assert members["E1S01"].task_id
     assert members["E1S02"].problem.code == code

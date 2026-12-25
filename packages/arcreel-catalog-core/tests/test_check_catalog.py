@@ -284,3 +284,9 @@ def test_agent_protocols_validation():
     non_text = catalog()
     non_text["builtin_providers"]["kling"]["models"][0]["agent_protocols"] = ["openai_chat"]
     assert ("builtin_providers.kling.models[0].agent_protocols", "agent_protocols_not_applicable") in _codes(non_text)
+
+
+def test_bad_resolution_map_reports_the_nested_field():
+    data = catalog()
+    data["entries"][1]["facts"]["duration_constraints"]["by_resolution"] = []
+    assert ("entries[1].facts.duration_constraints.by_resolution", "not_object") in _codes(data)

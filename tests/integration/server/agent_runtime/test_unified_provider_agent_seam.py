@@ -575,3 +575,16 @@ async def test_embedded_agent_auth_guards_block_provider_writes_but_allow_adapt_
             assert saved.json()["definition"] == definition
     finally:
         await engine.dispose()
+
+
+async def test_switch_reports_agent_deleted_during_option_lookup(db_session, monkeypatch):
+    from lib.agent import session_config
+
+    agent = await AgentRepository(db_session).create(display_name="DS", source_kind="provider", provider_id="deepseek")
+
+    async def empty_options(*args, **kwargs):
+        return session_config.AgentModelOptions(agents=(), provider_groups=())
+
+    monkeypatch.setattr(session_config, "list_agent_model_options", empty_options)
+    with pytest.raises(MissingAgentError):
+        await resolve_switch_target(db_session, AgentSessionConfig(), agent_id_provided=True, agent_id=agent.id)

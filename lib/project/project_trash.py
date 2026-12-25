@@ -15,7 +15,7 @@ import re
 import secrets
 import shutil
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -415,10 +415,11 @@ def land_files(
         if rel not in disk_rels and loc.stored is not None:
             check_restore_target(project_dir, rel)
     moved: list[tuple[Path, Path]] = []
+    created_dirs: list[Path] = []
     written_locators: list[str] = []
     with VersionManager(project_dir).history_transaction():
         try:
-            restored = [_land_file(project_dir, source, rel, obj, moved) for source, rel in files]
+            restored = [_land_file(project_dir, source, rel, obj, moved, created_dirs) for source, rel in files]
             for item in restored:
                 loc = locators.get(item.original)
                 if loc is not None and not item.as_history:
@@ -450,6 +451,9 @@ def land_files(
             for source, target in reversed(moved):
                 source.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(target, source)
+            for directory in reversed(created_dirs):
+                with suppress(OSError):
+                    directory.rmdir()
             raise
     return restored
 
@@ -710,8 +714,26 @@ def check_restore_target(project_dir: Path, rel: str) -> None:
         raise ConflictError("trash_restore_target_blocked", path=rel)
 
 
+def _ensure_restore_parent(parent: Path, created_dirs: list[Path]) -> None:
+    if parent.is_dir():
+        return
+    _ensure_restore_parent(parent.parent, created_dirs)
+    try:
+        parent.mkdir()
+    except FileExistsError:
+        if not parent.is_dir():
+            raise
+    else:
+        created_dirs.append(parent)
+
+
 def _land_file(
-    project_dir: Path, stored: Path, rel: str, obj: Mapping[str, Any], moved: list[tuple[Path, Path]]
+    project_dir: Path,
+    stored: Path,
+    rel: str,
+    obj: Mapping[str, Any],
+    moved: list[tuple[Path, Path]],
+    created_dirs: list[Path],
 ) -> RestoredFile:
     """加回一个文件；搬出记录的 ``(记录内位置, 落点)`` 追加到 ``moved``，供失败时搬回。"""
     target = project_dir / rel
@@ -729,7 +751,7 @@ def _land_file(
     from lib.material.project_media import project_media_path_occupied
 
     if not project_media_path_occupied(project_dir, rel):
-        target.parent.mkdir(parents=True, exist_ok=True)
+        _ensure_restore_parent(target.parent, created_dirs)
         track_write(stored, target)
         os.replace(stored, target)
         moved.append((stored, target))
@@ -748,6 +770,7 @@ def _land_file(
             stem = stem[: FILENAME_MAX_LENGTH - len(suffix)]
         candidate = path.with_name(f"{stem}{suffix}").as_posix()
         if not project_media_path_occupied(project_dir, candidate):
+            _ensure_restore_parent(target.parent, created_dirs)
             track_write(stored, project_dir / candidate)
             os.replace(stored, project_dir / candidate)
             moved.append((stored, project_dir / candidate))

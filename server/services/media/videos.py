@@ -1359,7 +1359,12 @@ async def _generate_selected(
         log=log,
     )
 
-    specs, spec_refused = await batch.build_specs(items=selected, skip_ids=already_done)
+    skip_ids = list(already_done)
+    if not force:
+        blocked = [state for state in states.values() if state.status == ArtifactStatus.BLOCKED]
+        refused.extend(artifact_state_tickets(blocked))
+        skip_ids.extend(state.unit_id for state in blocked)
+    specs, spec_refused = await batch.build_specs(items=selected, skip_ids=skip_ids)
     refused.extend(spec_refused)
     refused.extend(screen_refused)
 

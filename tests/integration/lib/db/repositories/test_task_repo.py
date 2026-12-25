@@ -599,7 +599,8 @@ class TestCancelRespectsScope:
         assert await seeder.get_cancel_all_preview("demo") == 2
         assert await ResourceScopedTaskRepository(db_session).get_cancel_all_preview("demo") == 1
 
-    async def test_cancel_all_queued_counts_task_claimed_before_update_as_skipped(self, db_session):
+    @pytest.mark.parametrize(("status", "skipped"), [("running", 1), ("cancelled", 0)])
+    async def test_cancel_all_queued_counts_only_own_transitions(self, db_session, status, skipped):
         repo = TaskRepository(db_session)
         claimed = await self._enqueue(repo, "E1S01")
         remaining = await self._enqueue(repo, "E1S02")
@@ -608,7 +609,7 @@ class TestCancelRespectsScope:
         def claim_before_update(orm_execute_state):
             if orm_execute_state.is_update and not fired:
                 fired.append(True)
-                orm_execute_state.session.execute(update(Task).where(Task.task_id == claimed).values(status="running"))
+                orm_execute_state.session.execute(update(Task).where(Task.task_id == claimed).values(status=status))
 
         event.listen(db_session.sync_session, "do_orm_execute", claim_before_update)
         try:
@@ -617,6 +618,7 @@ class TestCancelRespectsScope:
             event.remove(db_session.sync_session, "do_orm_execute", claim_before_update)
 
         assert fired == [True]
-        assert result == {"cancelled_count": 1, "skipped_running_count": 1}
-        assert (await repo.get(claimed))["status"] == "running"
+        assert result == {"cancelled_count": 1, "skipped_running_count": skipped}
+        assert [event["task_id"] for event in repo.terminal_events] == [remaining]
+        assert (await repo.get(claimed))["status"] == status
         assert (await repo.get(remaining))["status"] == "cancelled"

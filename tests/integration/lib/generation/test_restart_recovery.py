@@ -555,3 +555,30 @@ async def test_failed_recheck_waits_for_next_scan(staged_project, worker_db):
         await worker.stop()
     assert len(polls) == 1
     assert polls[0] > 1
+
+
+@pytest.mark.parametrize("task_type", ["video", "storyboard"])
+async def test_unresumable_task_settles_pending_call(worker_db, staged_project, task_type):
+    from lib.db.repositories.usage_repo import UsageRepository
+
+    task = _storyboard_orphan("broken")
+    task.update(
+        task_type=task_type,
+        execution_checkpoint_json=None,
+        provider_job_id=None if task_type == "storyboard" else "job",
+    )
+    await seed_running_task(worker_db, "broken", task_type=task_type, provider_job_id=task["provider_job_id"])
+    async with worker_db() as session:
+        call_id = await UsageRepository(session).start_call(
+            project_name="demo", call_type="video", model="m", provider="ark", task_id="broken"
+        )
+        await session.commit()
+    worker = GenerationWorker(
+        queue=db_queue(worker_db), executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
+    )
+    await worker._resume.run(task)
+    assert await task_status(worker_db, "broken") == "failed"
+    async with worker_db() as session:
+        call = await session.get(ApiCall, call_id)
+        assert call is not None
+        assert call.status == "failed"

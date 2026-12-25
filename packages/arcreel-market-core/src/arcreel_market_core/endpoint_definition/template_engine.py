@@ -286,8 +286,6 @@ def _render_node(
             continue
         if key == "$each":
             values = _each_values(value, context)
-            if not values:
-                return _DROP
             for index, item in enumerate(values):
                 scope = {**context, value["as"]: item, "index": index}
                 rendered_key = _render_string(value["key"], scope, enum_maps)
@@ -298,7 +296,7 @@ def _render_node(
         result = _render_node(value, context, enum_maps)
         if result is not _DROP:
             _put_unique(rendered_object, key, result)
-    return rendered_object
+    return _DROP if "$each" in node and not rendered_object else rendered_object
 
 
 def _put_unique(target: dict[str, object], key: str, value: object) -> None:

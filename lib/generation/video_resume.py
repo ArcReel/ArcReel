@@ -185,6 +185,7 @@ class VideoResumeRunner:
                     else {}
                 )
                 await run_noninterruptible_async(self._writes.failed(task_id, encode_failure(code, **params)))
+                await run_noninterruptible_async(self.settle_unresumable_call(task, failure=params.get("detail", code)))
                 await cleanup_video_staging(task)
                 return
 
@@ -193,6 +194,7 @@ class VideoResumeRunner:
             await run_noninterruptible_async(
                 self._writes.failed(task_id, encode_failure("restart_lost_resume_no_job_id"))
             )
+            await run_noninterruptible_async(self.settle_unresumable_call(task, failure="missing provider job id"))
             await cleanup_video_staging(task)
             return
 

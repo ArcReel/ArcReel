@@ -368,3 +368,15 @@ def test_object_each_with_fixed_key_still_carries_a_single_item():
     )
 
     assert request.body == {"image": "a"}
+
+
+@pytest.mark.parametrize("refs", [None, []])
+def test_empty_object_each_keeps_sibling_fields(refs):
+    body = {
+        "$each": {"in": "inputs.refs", "as": "ref", "key": "image_{{ index }}", "value": "{{ ref }}"},
+        "model": "wf",
+    }
+    request = render_request(
+        {"method": "POST", "url": "https://example.test", "body": body}, build_context({}, {"refs": refs})
+    )
+    assert request.body == {"model": "wf"}

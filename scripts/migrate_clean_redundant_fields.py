@@ -41,18 +41,15 @@ def migrate_project(project_dir: Path, dry_run: bool = False) -> dict:
 
         if "status" in project:
             stats["fields_removed"].append("project.json: status")
-            if not dry_run:
-                project.pop("status", None)
+            project.pop("status", None)
 
         for ep in project.get("episodes", []):
             if "scenes_count" in ep:
                 stats["fields_removed"].append(f"project.json: episodes[{ep.get('episode')}].scenes_count")
-                if not dry_run:
-                    ep.pop("scenes_count", None)
+                ep.pop("scenes_count", None)
             if "status" in ep:
                 stats["fields_removed"].append(f"project.json: episodes[{ep.get('episode')}].status")
-                if not dry_run:
-                    ep.pop("status", None)
+                ep.pop("status", None)
 
         if json.dumps(project) != original:
             stats["project_cleaned"] = True
@@ -71,28 +68,23 @@ def migrate_project(project_dir: Path, dry_run: bool = False) -> dict:
 
             if "characters_in_episode" in script:
                 stats["fields_removed"].append(f"{script_name}: characters_in_episode")
-                if not dry_run:
-                    script.pop("characters_in_episode", None)
+                script.pop("characters_in_episode", None)
 
             if "clues_in_episode" in script:
                 stats["fields_removed"].append(f"{script_name}: clues_in_episode")
-                if not dry_run:
-                    script.pop("clues_in_episode", None)
+                script.pop("clues_in_episode", None)
 
             if "duration_seconds" in script:
                 stats["fields_removed"].append(f"{script_name}: duration_seconds")
-                if not dry_run:
-                    script.pop("duration_seconds", None)
+                script.pop("duration_seconds", None)
 
             if "metadata" in script:
                 if "total_scenes" in script["metadata"]:
                     stats["fields_removed"].append(f"{script_name}: metadata.total_scenes")
-                    if not dry_run:
-                        script["metadata"].pop("total_scenes", None)
+                    script["metadata"].pop("total_scenes", None)
                 if "estimated_duration_seconds" in script["metadata"]:
                     stats["fields_removed"].append(f"{script_name}: metadata.estimated_duration_seconds")
-                    if not dry_run:
-                        script["metadata"].pop("estimated_duration_seconds", None)
+                    script["metadata"].pop("estimated_duration_seconds", None)
 
             if json.dumps(script) != original:
                 stats["scripts_cleaned"] += 1

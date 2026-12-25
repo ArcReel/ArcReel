@@ -525,13 +525,15 @@ class DataValidator:
                 )
                 if char_spec.supports_derivatives:
                     self._validate_derivatives(char_data, "character", char_name, errors)
+        else:
+            errors.append(_m("val_field_must_be_object", field="characters"))
 
         if project.get("clues") is not None:
             errors.append(_m("val_deprecated_clues"))
 
-        self._validate_project_catalog(project.get("scenes") or {}, errors, field_label="scenes")
-        self._validate_project_catalog(project.get("props") or {}, errors, field_label="props")
-        self._validate_project_catalog(project.get("products") or {}, errors, field_label="products")
+        self._validate_project_catalog(project.get("scenes", {}), errors, field_label="scenes")
+        self._validate_project_catalog(project.get("props", {}), errors, field_label="props")
+        self._validate_project_catalog(project.get("products", {}), errors, field_label="products")
 
     @staticmethod
     def _validate_asset_description(

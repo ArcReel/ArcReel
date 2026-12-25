@@ -554,7 +554,7 @@ async def _enqueue_sequentially(
                 queue=queue,
             )
         except TargetNoLongerMissing:
-            failures.append(BatchTaskResult(resource_id=spec.resource_id, task_id="", status="skipped"))
+            failures.append(BatchTaskResult(resource_id=spec.unit_id or spec.resource_id, task_id="", status="skipped"))
             continue
         except ActiveTaskRequestConflict as exc:
             from lib.generation.generation_queue import candidate_count
