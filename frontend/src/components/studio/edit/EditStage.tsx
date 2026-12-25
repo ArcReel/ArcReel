@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Loader2, Pause, Play, Plus, SkipBack, SkipForward } from "lucide-react";
@@ -20,6 +20,7 @@ import { EditTracks } from "./EditTracks";
 import { useEditSession, type EditView } from "./edit-session";
 import { subtitleLayout } from "./subtitle-layout";
 import { formatClock } from "./timeline-format";
+import { buildSubtitleIndex, findActiveSubtitle, findClipIndex } from "./timeline-search";
 import { usePreviewPlayer, type PreviewPlayer } from "./usePreviewPlayer";
 
 const InlinePromptOverlay = lazy(() => import("./InlinePromptOverlay"));
@@ -205,22 +206,11 @@ function ReadyStage({ view, aspect }: { view: EditView; aspect: PreviewAspect })
   const [mountedPrompt, setMountedPrompt] = useState<string | null>(null);
   if (prompt && mountedPrompt !== prompt) setMountedPrompt(prompt);
   const activePrompt = prompt ?? mountedPrompt;
-  const { pause } = player;
+  const { pause, clips, seek, getTime, subscribeTime } = player;
   useEffect(() => { if (prompt) pause(); }, [pause, prompt]);
   const { location, appLinkId } = useStudio();
   const { review, selection } = location;
   const clipId = selection?.kind === "clip" && selection.timeline_id === view.media.timeline_id ? selection.clip_id : null;
-  const { clips, seek } = player;
-  // 预解码静帧片段的图片，避免从视频片段切到分镜图片段时出现解码黑帧。
-  useEffect(() => {
-    for (const item of clips) {
-      if (item.isImage && item.url) {
-        const img = new Image();
-        img.decoding = "sync";
-        img.src = item.url;
-      }
-    }
-  }, [clips]);
   const handled = useRef<string | null>(null);
   useEffect(() => {
     // 同一次审片等待读回，只定位一次。开关会话或后台更新排程都不应拉回播放头。
@@ -234,8 +224,11 @@ function ReadyStage({ view, aspect }: { view: EditView; aspect: PreviewAspect })
     if (clip && (time === null || time < clip.start || time >= clip.end)) seek(clip.start, "clip");
     else if (time !== null) seek(time);
   }, [appLinkId, clipId, clips, review, seek, settled]);
-  const time = player.t;
-  useEffect(() => setPlayhead(time), [setPlayhead, time]);
+
+  useEffect(() => {
+    setPlayhead(getTime());
+    return subscribeTime(setPlayhead);
+  }, [getTime, setPlayhead, subscribeTime]);
   useEffect(() => () => setPlayhead(0), [setPlayhead]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -268,14 +261,82 @@ function ReadyStage({ view, aspect }: { view: EditView; aspect: PreviewAspect })
   );
 }
 
+/** 闪白/黑场转场遮罩：直接操作 DOM，播放期间零 React 重渲染。 */
+function FlashOverlay({ player }: { player: PreviewPlayer }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { getFlash, subscribeTime } = player;
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const sync = () => {
+      const flash = getFlash();
+      if (!flash) {
+        node.style.display = "none";
+        return;
+      }
+      node.style.display = "";
+      node.className = cn("pointer-events-none absolute inset-0", flash.white ? "bg-white" : "bg-black");
+      node.style.opacity = String(flash.opacity);
+    };
+    sync();
+    return subscribeTime(sync);
+  }, [getFlash, subscribeTime]);
+  return <div ref={ref} aria-hidden className="pointer-events-none absolute inset-0" style={{ display: "none" }} />;
+}
+
+/** 缺片尾段提示：仅在进出缺片区间时切换布尔状态。 */
+function StageGapOverlay({ player }: { player: PreviewPlayer }) {
+  const { t } = useTranslation("dashboard");
+  const gap = useSyncExternalStore(
+    player.subscribeTime,
+    () => {
+      const active = player.getActiveClip();
+      const at = player.getTime();
+      return !!(active && !active.isImage && (!active.key || at >= active.pictureEnd) && at < active.holdStart);
+    },
+  );
+  if (!gap) return null;
+  return <div className="absolute inset-0 flex items-center justify-center text-sm">{t("edit_view_stage_gap")}</div>;
+}
+
+/** 预览区字幕层：基于二分索引 O(log N) 查询，仅在活动字幕切换时重渲染。 */
+function ActiveSubtitleOverlay({
+  player,
+  subtitles,
+  aspect,
+}: {
+  player: PreviewPlayer;
+  subtitles: EditTimelinePreviewMedia["schedule"]["subtitles"];
+  aspect: PreviewAspect;
+}) {
+  const index = useMemo(() => buildSubtitleIndex(subtitles), [subtitles]);
+  const subtitle = useSyncExternalStore(
+    player.subscribeTime,
+    () => findActiveSubtitle(index, player.getTime()),
+  );
+  if (!subtitle) return null;
+  const layout = subtitleLayout(aspect);
+  return (
+    <p
+      data-testid="edit-player-subtitle"
+      className="pointer-events-none absolute top-(--subtitle-top) left-1/2 m-0 w-(--subtitle-width) -translate-x-1/2 -translate-y-1/2 text-center burned-subtitle"
+      style={
+        {
+          "--subtitle-top": `${layout.centerFromTopPercent}%`,
+          "--subtitle-width": `${layout.maxWidthPercent}%`,
+          "--subtitle-size": `${layout.fontSizePercentOfShortSide}cqmin`,
+        } as CSSProperties
+      }
+    >
+      {subtitle.text}
+    </p>
+  );
+}
+
 function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditView; aspect: PreviewAspect }) {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
-  // 先解构：attachStage 交给 ref，其余字段才是渲染用的状态。
-  const { active, attachStage, buffering } = player;
-  const gap = active && !active.isImage && (!active.key || player.t >= active.pictureEnd) && player.t < active.holdStart;
-  const subtitle = view.media.schedule.subtitles.find((item) => player.t >= item.start_us / 1e6 && player.t < (item.start_us + item.duration_us) / 1e6);
-  const layout = subtitleLayout(aspect);
+  const { attachStage, buffering } = player;
   return (
     <div className="@container-size relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/60 dark:bg-black/20">
       <PreviewCanvas
@@ -286,27 +347,10 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
       >
         <div className="absolute inset-0 isolate">
           <div ref={attachStage} className="absolute inset-0 isolate" />
-          {player.flash && <div className={cn("absolute inset-0", player.flash.white ? "bg-white" : "bg-black")}
-            style={{ opacity: player.flash.opacity }} />}
-          {gap ? (
-            <div className="absolute inset-0 flex items-center justify-center text-sm">{t("edit_view_stage_gap")}</div>
-          ) : null}
+          <FlashOverlay player={player} />
+          <StageGapOverlay player={player} />
         </div>
-        {subtitle ? (
-          <p
-            data-testid="edit-player-subtitle"
-            className="pointer-events-none absolute top-(--subtitle-top) left-1/2 m-0 w-(--subtitle-width) -translate-x-1/2 -translate-y-1/2 text-center burned-subtitle"
-            style={
-              {
-                "--subtitle-top": `${layout.centerFromTopPercent}%`,
-                "--subtitle-width": `${layout.maxWidthPercent}%`,
-                "--subtitle-size": `${layout.fontSizePercentOfShortSide}cqmin`,
-              } as CSSProperties
-            }
-          >
-            {subtitle.text}
-          </p>
-        ) : null}
+        <ActiveSubtitleOverlay player={player} subtitles={view.media.schedule.subtitles} aspect={aspect} />
         {buffering ? (
           <span role="status" className="pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-md glass-media px-1.5 py-0.5 text-xs">
             <Loader2 aria-hidden className="size-3 animate-spin" />
@@ -323,26 +367,76 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
   );
 }
 
-function Transport({ player }: { player: PreviewPlayer }) {
+/** 播放时间码：仅在 0.1s 显示文本实际变化时直写 textContent，零 React 重渲染。 */
+function PlaybackClock({ player }: { player: PreviewPlayer }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const { getTime, subscribeTime } = player;
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    let last = formatClock(getTime());
+    node.textContent = last;
+    return subscribeTime((at) => {
+      const next = formatClock(at);
+      if (next !== last) {
+        last = next;
+        node.textContent = next;
+      }
+    });
+  }, [getTime, subscribeTime]);
+  return <span ref={ref} data-testid="edit-playback-clock" />;
+}
+
+/** 上一段/下一段切换按钮：仅在跨越片段边界时重渲染。 */
+function ClipSkipButton({
+  player,
+  direction,
+}: {
+  player: PreviewPlayer;
+  direction: -1 | 1;
+}) {
+  const { t } = useTranslation("dashboard");
   const session = useEditSession();
-  const { active, clips } = player;
-  const index = active ? clips.indexOf(active) : clips.length;
-  const jump = (to: number) => {
-    const clip = clips[to];
+  const { clips } = player;
+  const index = useSyncExternalStore(
+    player.subscribeTime,
+    () => {
+      const idx = findClipIndex(clips, player.getTime());
+      return idx >= 0 ? idx : clips.length;
+    },
+  );
+  const target = index + direction;
+  const disabled = direction < 0 ? index <= 0 : target >= clips.length;
+  const jump = () => {
+    const clip = clips[target];
     if (!clip) return;
     player.seek(clip.start, "clip");
     session.select({ kind: "clip", id: clip.clipId });
   };
+  return (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      aria-label={t(direction < 0 ? "edit_prev" : "edit_next")}
+      disabled={disabled}
+      onClick={jump}
+    >
+      {direction < 0 ? <SkipBack /> : <SkipForward />}
+    </Button>
+  );
+}
+
+function Transport({ player }: { player: PreviewPlayer }) {
   const { t } = useTranslation("dashboard");
   return (
     <div className="@container flex shrink-0 flex-wrap items-center gap-1 border-t px-2 py-1.5">
-      <Button size="icon-sm" variant="ghost" aria-label={t("edit_prev")} disabled={index <= 0} onClick={() => jump(index - 1)}><SkipBack /></Button>
+      <ClipSkipButton player={player} direction={-1} />
       <Button size="icon-sm" onClick={player.toggle} disabled={!player.clips.length} aria-label={player.playing ? t("edit_view_pause") : t("edit_view_play")}>
         {player.playing ? <Pause aria-hidden /> : <Play aria-hidden />}
       </Button>
-      <Button size="icon-sm" variant="ghost" aria-label={t("edit_next")} disabled={index + 1 >= clips.length} onClick={() => jump(index + 1)}><SkipForward /></Button>
+      <ClipSkipButton player={player} direction={1} />
       <span className="mx-1 font-mono text-xs text-subtle-foreground tabular-nums">
-        <span data-testid="edit-playback-clock">{formatClock(player.t)}</span>{" "}
+        <PlaybackClock player={player} />{" "}
         <span className="text-muted-foreground">/ {formatClock(player.duration)}</span>
       </span>
       {player.blocked ? <span role="status" className="text-xs text-warn">{t("edit_view_playback_blocked")}</span> : null}

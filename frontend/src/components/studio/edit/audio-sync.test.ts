@@ -343,6 +343,23 @@ describe("preview player", () => {
     unmount();
   });
 
+  it("freezes the outgoing video while the incoming image buffers during a dissolve", () => {
+    vi.useFakeTimers();
+    const { stage, result, seek, unmount } = transitionPreview("dissolve", "U2.png");
+    const video = stage.querySelector("video")!;
+    seek(4);
+    act(() => result.current.play());
+    act(() => vi.advanceTimersByTime(64));
+    expect(result.current.buffering).toBe(true);
+    expect(video.paused).toBe(true);
+
+    stage.querySelector("img")!.dispatchEvent(new Event("load"));
+    act(() => vi.advanceTimersByTime(16));
+    expect(video.paused).toBe(false);
+    expect(result.current.t).toBeGreaterThan(4);
+    unmount();
+  });
+
   it("keeps a paused selected storyboard clean at the cut even after the previous video finishes seeking", () => {
     const { stage, result, seek, unmount } = transitionPreview("dissolve", "U2.png");
     const video = stage.querySelector("video")!;
@@ -380,7 +397,10 @@ describe("preview player", () => {
       clip_id: "a" + (i + 1), material_id: "tone", audio_path: "tone.wav", role, start_us: 0,
       duration_us: i === 1 ? 200000 : 3e6, volume: i ? 1 : 0.25, source_in_us: i * 1e6, fade_in_us: 0, fade_out_us: 0,
     })));
-    result.current.attachStage(document.createElement("div"));
+    const stage = document.createElement("div");
+    result.current.attachStage(stage);
+    seek(0);
+    stage.querySelector("img")!.dispatchEvent(new Event("load"));
     act(() => result.current.play());
     seek(0.1);
     expect(elements.filter(el => !el.paused)).toHaveLength(4);

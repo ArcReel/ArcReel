@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
 import { audioPreload, DRIFT_RESEEK, mediaWaiting, syncAudio, type AudioPlacement } from "./audio-sync";
+import { findClipIndex } from "./timeline-search";
 
 /**
  * 预览只播服务端的时间安排。音视频各缓存 POOL_LIMIT 个槽，按素材版本复用。
@@ -8,6 +9,7 @@ import { audioPreload, DRIFT_RESEEK, mediaWaiting, syncAudio, type AudioPlacemen
  */
 export const POOL_LIMIT = 4;
 const PRELOAD_AHEAD = 2;
+const IMAGE_PRELOAD_LOOKAHEAD = 3;
 const FRAME = 1 / 30;
 
 type ScheduleClip = EditTimelinePreviewMedia["schedule"]["clips"][number];
@@ -85,7 +87,32 @@ interface VideoSlot extends MediaSlot {
   used: number;
 }
 
-type PictureSlot = VideoSlot | { element: HTMLImageElement; key: string; used: number };
+interface ImageSlot {
+  element: HTMLImageElement;
+  key: string;
+  used: number;
+  pending: boolean;
+}
+
+type PictureSlot = VideoSlot | ImageSlot;
+
+function loadImage(key: string, url: string, active: boolean): ImageSlot {
+  const element = new Image();
+  const slot = { key, element, used: performance.now(), pending: true };
+  element.alt = "";
+  element.decoding = "async";
+  element.fetchPriority = active ? "high" : "low";
+  // 等加载完成再解码，避免取消预载后仍有挂起的解码请求。
+  const settle = () => { slot.pending = false; };
+  element.addEventListener("load", () => {
+    if (!element.hasAttribute("src")) return;
+    if (element.decode) void element.decode().then(settle, settle);
+    else settle();
+  }, { once: true });
+  element.addEventListener("error", settle, { once: true });
+  element.src = url;
+  return slot;
+}
 
 // 寻址时 readyState 会暂时回退，浏览器仍显示上一帧。槽只绑定一个素材版本，
 // 首帧解码后就可一直参与合成，避免两侧交替寻址时画面在全透明和全覆盖之间跳变。
@@ -104,7 +131,10 @@ function onPictureReady(slot: PictureSlot, paint: (() => void) | null) {
 function releasePicture(slot: PictureSlot) {
   onPictureReady(slot, null);
   if ("generation" in slot) release(slot);
-  else slot.element.remove();
+  else {
+    if (slot.pending) slot.element.removeAttribute("src");
+    slot.element.remove();
+  }
 }
 
 function transitionAt(list: PreviewClip[], index: number, at: number) {
@@ -120,7 +150,7 @@ function transitionAt(list: PreviewClip[], index: number, at: number) {
   return { outgoing, incoming, progress };
 }
 
-function alignPicture(slot: PictureSlot, clip: PreviewClip, at: number, running: boolean, explicit: boolean, audible: boolean, blocked: (value: boolean) => void) {
+function alignPicture(slot: PictureSlot, clip: PreviewClip, at: number, running: boolean, explicit: boolean, active: boolean, blocked: (value: boolean) => void) {
   if (!("generation" in slot)) return false;
   const video = slot.element;
   pictureReady(slot); // 改写 currentTime 前记录已有的画面。
@@ -132,27 +162,39 @@ function alignPicture(slot: PictureSlot, clip: PreviewClip, at: number, running:
   const target = moving ? source : source < 0 ? 0 : Math.max(0, limit - FRAME);
   const tolerance = explicit ? 0 : running && moving ? DRIFT_RESEEK : FRAME / 2;
   if (Math.abs(video.currentTime - target) > tolerance && (explicit || !video.seeking)) video.currentTime = target;
-  video.volume = audible ? Math.min(Math.max(clip.volume * fadeOpacity(clip, at), 0), 1) : 0;
+  video.volume = active ? Math.min(Math.max(clip.volume * fadeOpacity(clip, at), 0), 1) : 0;
   if (!running || !moving) {
     silence(slot);
     return false;
   }
-  start(slot, blocked, !audible);
-  return audible && mediaWaiting({ readyState: video.readyState, seeking: video.seeking, errored: !!video.error, ended: video.ended });
+  start(slot, blocked, !active);
+  return active && mediaWaiting({ readyState: video.readyState, seeking: video.seeking, errored: !!video.error, ended: video.ended });
 }
 
 interface AudioSlot extends MediaSlot {
   placementId: string;
 }
 
+export interface PreviewFlash {
+  white: boolean;
+  opacity: number;
+}
+
 export interface PreviewPlayer {
-  t: number;
+  /** 当前播放时刻（秒）；直读 ref，不触发 React 重渲染。高频 UI 请订阅 subscribeTime。 */
+  readonly t: number;
+  getTime: () => number;
+  subscribeTime: (listener: (t: number) => void) => () => void;
   duration: number;
   playing: boolean;
   buffering: boolean;
-  flash: { white: boolean; opacity: number } | null;
+  /** 当前闪白/黑场转场遮罩；直读 ref，高频 UI 请订阅 subscribeTime + getFlash。 */
+  readonly flash: PreviewFlash | null;
+  getFlash: () => PreviewFlash | null;
   blocked: boolean;
-  active: PreviewClip | null;
+  /** 当前时刻对应的片段；直读 ref，高频 UI 请订阅 subscribeTime + getActiveClip。 */
+  readonly active: PreviewClip | null;
+  getActiveClip: () => PreviewClip | null;
   clips: PreviewClip[];
   /** 挂到预览画面容器上；视频槽在其中按需创建。 */
   attachStage: (node: HTMLDivElement | null) => void;
@@ -269,17 +311,83 @@ export function usePreviewPlayer(
     stageRef.current = node;
   }, []);
   const pool = useRef(new Map<string, PictureSlot>());
+  const imagePreloadPool = useRef(new Map<string, ImageSlot>());
+  const preloadedWindowRef = useRef<{ clips: readonly PreviewClip[] | null; baseIndex: number }>({
+    clips: null,
+    baseIndex: -1,
+  });
   const audioPool = useRef<AudioSlot[]>([]);
   const context = useRef<AudioContext | null>(null);
   const clock = useRef({ t: 0, playing: false, inspecting: false, last: 0, frame: 0 });
-  const [t, setT] = useState(0);
-  const [flash, setFlash] = useState<PreviewPlayer["flash"]>(null);
+  const flashRef = useRef<PreviewFlash | null>(null);
+  const initialActiveIndex = findClipIndex(clips, 0);
+  const activeIndexRef = useRef(initialActiveIndex);
+  const activeClipRef = useRef<PreviewClip | null>(initialActiveIndex >= 0 ? clips[initialActiveIndex] : null);
+  const listenersRef = useRef(new Set<(t: number) => void>());
+
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [blocked, setBlocked] = useState(false);
+  const bufferingRef = useRef(false);
+  const blockedRef = useRef(false);
+
   const clipsRef = useRef(clips);
   const audioRef = useRef(audio);
   const durationRef = useRef(duration);
+
+  const updateBuffering = useCallback((next: boolean) => {
+    if (bufferingRef.current === next) return;
+    bufferingRef.current = next;
+    setBuffering(next);
+  }, []);
+
+  const updateBlocked = useCallback((next: boolean) => {
+    if (blockedRef.current === next) return;
+    blockedRef.current = next;
+    setBlocked(next);
+  }, []);
+
+  const getTime = useCallback(() => clock.current.t, []);
+  const getFlash = useCallback(() => flashRef.current, []);
+  const getActiveClip = useCallback(() => activeClipRef.current, []);
+
+  const subscribeTime = useCallback((listener: (t: number) => void) => {
+    listenersRef.current.add(listener);
+    return () => {
+      listenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const notifyTime = useCallback((at: number) => {
+    for (const listener of listenersRef.current) listener(at);
+  }, []);
+
+  const preloadLookaheadImages = useCallback((list: readonly PreviewClip[], index: number) => {
+    const baseIndex = index >= 0 ? index : 0;
+    const prev = preloadedWindowRef.current;
+    if (prev.clips === list && prev.baseIndex === baseIndex) return;
+    preloadedWindowRef.current = { clips: list, baseIndex };
+
+    const preloadMap = imagePreloadPool.current;
+    const end = Math.min(list.length - 1, baseIndex + IMAGE_PRELOAD_LOOKAHEAD);
+    const wanted = new Map<string, string>();
+    for (let i = baseIndex; i <= end; i++) {
+      const item = list[i];
+      if (item.isImage && item.key && item.url) wanted.set(item.key, item.url);
+    }
+    for (const [key, slot] of preloadMap) {
+      if (wanted.has(key)) continue;
+      releasePicture(slot);
+      preloadMap.delete(key);
+    }
+    // 当前片段排在窗口首位，已预载的图片直接提到高优先级。
+    for (const [key, url] of wanted) {
+      const active = key === list[index]?.key;
+      const slot = pool.current.get(key) ?? preloadMap.get(key);
+      if (!slot) preloadMap.set(key, loadImage(key, url, active));
+      else if (active && !("generation" in slot)) slot.element.fetchPriority = "high";
+    }
+  }, []);
 
   const slotFor = useCallback((clip: PreviewClip, protect: ReadonlySet<string>): PictureSlot | null => {
     if (!clip.key || !clip.url) return null;
@@ -297,17 +405,20 @@ export function usePreviewPlayer(
         pool.current.delete(victim.key);
       }
     }
-    const element = clip.isImage ? new Image() : document.createElement("video");
-    element.className = "invisible absolute inset-0 size-full object-contain bg-black";
-    element.src = clip.url;
-    stage.prepend(element);
-    if (element instanceof HTMLImageElement) {
-      element.alt = "";
-      element.decoding = "sync";
-      const slot = { key: clip.key, element, used: performance.now() };
+    const className = "invisible absolute inset-0 size-full object-contain bg-black";
+    if (clip.isImage) {
+      const slot = imagePreloadPool.current.get(clip.key) ?? loadImage(clip.key, clip.url, true);
+      imagePreloadPool.current.delete(clip.key);
+      slot.used = performance.now();
+      slot.element.className = className;
+      stage.prepend(slot.element);
       pool.current.set(clip.key, slot);
       return slot;
     }
+    const element = document.createElement("video");
+    element.className = className;
+    element.src = clip.url;
+    stage.prepend(element);
     element.playsInline = true;
     element.preload = "auto";
     element.muted = true;
@@ -321,30 +432,41 @@ export function usePreviewPlayer(
   const align = useCallback(
     (at: number, running: boolean, explicitSeek = false): boolean => {
       const list = clipsRef.current;
-      const index = list.findIndex((clip) => at >= clip.start && at < clip.end);
-      const current = list[index];
+      const index = findClipIndex(list, at, activeIndexRef.current);
+      activeIndexRef.current = index;
+      const current = index >= 0 ? list[index] : undefined;
+      activeClipRef.current = current ?? null;
+      preloadLookaheadImages(list, index);
+
       const cut = clock.current.inspecting && at === current?.start ? null : transitionAt(list, index, at);
       const transition = cut?.outgoing.transition;
-      setFlash(transition && transition !== "dissolve"
+      flashRef.current = transition && transition !== "dissolve" && current
         ? { white: transition === "fade_white" || transition === "flash_white", opacity: 1 - fadeOpacity(current, at) }
-        : null);
+        : null;
       const blend = cut?.outgoing.transition === "dissolve" && cut.outgoing.key && cut.incoming.key ? cut : null;
       const bottom = blend?.outgoing ?? current;
       const top = blend?.incoming;
-      const next = list[index + 1];
+      const next = index >= 0 ? list[index + 1] : undefined;
       const protect = new Set([bottom?.key, top?.key, next?.key].filter((key): key is string => !!key));
       const base = bottom && slotFor(bottom, protect);
       const overlay = top && slotFor(top, protect);
-      let waiting = false;
+      // 先判断当前图片是否就绪，让叠化另一侧的视频也停在同一帧。
+      const active = current === top ? overlay : base;
+      const imageWaiting = !!(running && active && "pending" in active && active.pending);
+      let waiting = imageWaiting;
       for (const slot of pool.current.values()) {
         const clip = slot === base ? bottom : slot === overlay ? top : null;
         onPictureReady(slot, null);
         slot.element.classList.toggle("invisible", !clip);
         if (!clip) {
           if ("generation" in slot && !slot.element.paused) silence(slot);
+          if (!("generation" in slot) && slot.pending && !protect.has(slot.key)) {
+            releasePicture(slot);
+            pool.current.delete(slot.key);
+          }
           continue;
         }
-        waiting = alignPicture(slot, clip, at, running, explicitSeek, clip === current, setBlocked) || waiting;
+        waiting = alignPicture(slot, clip, at, running && !imageWaiting, explicitSeek, clip === current, updateBlocked) || waiting;
       }
       if (base) {
         base.element.style.zIndex = "0";
@@ -373,15 +495,16 @@ export function usePreviewPlayer(
       alignAudio(audioPool.current, context.current, audioRef.current, audioUrl, at, running && !waiting, explicitSeek);
       return waiting;
     },
-    [audioUrl, slotFor],
+    [audioUrl, preloadLookaheadImages, slotFor, updateBlocked],
   );
 
   const stopLoop = useCallback(() => {
     cancelAnimationFrame(clock.current.frame);
+    clock.current.frame = 0;
     clock.current.playing = false;
     setPlaying(false);
-    setBuffering(false);
-  }, []);
+    updateBuffering(false);
+  }, [updateBuffering]);
 
   // 帧回调经 ref 自调度，始终用最新的 align。
   const step = useRef<() => void>(() => {});
@@ -394,42 +517,62 @@ export function usePreviewPlayer(
       const elapsed = (now - state.last) / 1000;
       state.last = now;
       const waiting = align(state.t, true);
-      setBuffering(waiting);
-      if (!waiting) state.t = Math.min(state.t + elapsed, durationRef.current);
-      setT(state.t);
+      updateBuffering(waiting);
+      if (!waiting) {
+        state.t = Math.min(state.t + elapsed, durationRef.current);
+        const list = clipsRef.current;
+        const nextIdx = findClipIndex(list, state.t, activeIndexRef.current);
+        activeIndexRef.current = nextIdx;
+        activeClipRef.current = nextIdx >= 0 ? list[nextIdx] : null;
+      }
       if (state.t >= durationRef.current) {
         stopLoop();
         align(state.t, false);
+        notifyTime(state.t);
         return;
       }
+      notifyTime(state.t);
       state.frame = requestAnimationFrame(loop);
     };
-  }, [align, loop, stopLoop]);
+  }, [align, loop, notifyTime, stopLoop, updateBuffering]);
 
   const ensureGainContext = useCallback(() => {
     if (typeof AudioContext !== "undefined" && audioRef.current.some(item => item.volume > 1)) {
       context.current ??= new AudioContext();
-      if (context.current.state === "suspended") void context.current.resume().catch(() => setBlocked(true));
+      if (context.current.state === "suspended") void context.current.resume().catch(() => updateBlocked(true));
     }
-  }, []);
+  }, [updateBlocked]);
 
   const play = useCallback(() => {
     const state = clock.current;
     if (state.playing || !clipsRef.current.length) return;
     ensureGainContext();
-    if (state.t >= durationRef.current) state.t = 0;
-    setBlocked(false);
+    if (state.t >= durationRef.current) {
+      state.t = 0;
+      const list = clipsRef.current;
+      const idx = findClipIndex(list, 0);
+      activeIndexRef.current = idx;
+      activeClipRef.current = idx >= 0 ? list[idx] : null;
+      notifyTime(0);
+    }
+    updateBlocked(false);
     state.inspecting = false;
     state.playing = true;
     state.last = performance.now();
     setPlaying(true);
     state.frame = requestAnimationFrame(loop);
-  }, [ensureGainContext, loop]);
+  }, [ensureGainContext, loop, notifyTime, updateBlocked]);
 
   const pause = useCallback(() => {
     stopLoop();
     align(clock.current.t, false);
-  }, [align, stopLoop]);
+    notifyTime(clock.current.t);
+  }, [align, notifyTime, stopLoop]);
+
+  const toggle = useCallback(() => {
+    if (clock.current.playing) pause();
+    else play();
+  }, [pause, play]);
 
   const seek = useCallback(
     (to: number, intent?: "clip") => {
@@ -437,10 +580,10 @@ export function usePreviewPlayer(
       state.inspecting = !state.playing && intent === "clip";
       state.t = Math.min(Math.max(to, 0), durationRef.current);
       state.last = performance.now();
-      setT(state.t);
       align(state.t, state.playing, true);
+      notifyTime(state.t);
     },
-    [align],
+    [align, notifyTime],
   );
 
   useEffect(() => {
@@ -463,39 +606,73 @@ export function usePreviewPlayer(
     }
     if (state.playing) ensureGainContext();
     align(state.t, state.playing);
-  }, [align, audio, audioUrl, clips, duration, ensureGainContext]);
+    notifyTime(state.t);
+  }, [align, audio, audioUrl, clips, duration, ensureGainContext, notifyTime]);
 
   useEffect(() => {
     const slots = pool.current;
+    const preloads = imagePreloadPool.current;
     const sounds = audioPool.current;
     const state = clock.current;
+    const listeners = listenersRef.current;
     return () => {
       cancelAnimationFrame(state.frame);
+      state.frame = 0;
       state.playing = false;
       for (const slot of slots.values()) releasePicture(slot);
       slots.clear();
+      for (const slot of preloads.values()) releasePicture(slot);
+      preloads.clear();
+      preloadedWindowRef.current = { clips: null, baseIndex: -1 };
       for (const slot of sounds) release(slot);
       sounds.length = 0;
+      listeners.clear();
       void context.current?.close();
       context.current = null;
     };
   }, []);
 
-  const index = clips.findIndex((clip) => t >= clip.start && t < clip.end);
-  const active = clips[index] ?? null;
-  return {
-    t,
-    flash,
-    duration,
-    playing,
-    buffering,
-    blocked,
-    active,
-    clips,
-    attachStage,
-    play,
-    pause,
-    toggle: () => (clock.current.playing ? pause() : play()),
-    seek,
-  };
+  return useMemo<PreviewPlayer>(
+    () => ({
+      get t() {
+        return getTime();
+      },
+      getTime,
+      subscribeTime,
+      get flash() {
+        return getFlash();
+      },
+      getFlash,
+      duration,
+      playing,
+      buffering,
+      blocked,
+      get active() {
+        return getActiveClip();
+      },
+      getActiveClip,
+      clips,
+      attachStage,
+      play,
+      pause,
+      toggle,
+      seek,
+    }),
+    [
+      attachStage,
+      blocked,
+      buffering,
+      clips,
+      duration,
+      getActiveClip,
+      getFlash,
+      getTime,
+      pause,
+      play,
+      playing,
+      seek,
+      subscribeTime,
+      toggle,
+    ],
+  );
 }
