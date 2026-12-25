@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 from array import array
 from fnmatch import fnmatchcase
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -110,6 +111,8 @@ def commands(tmp_path, monkeypatch):
     calls = []
 
     def run(argv, **kwargs):
+        if argv[0] == "git":
+            return subprocess.CompletedProcess(argv, 0)
         calls.append(argv)
         for arg in argv:
             if arg.startswith(("--junitxml=", "--outputFile.junit=")):
@@ -259,11 +262,11 @@ def test_quick_website_falls_back_when_doc_adds_new_category_subdir(
         raise subprocess.CalledProcessError(1, ("git", *args))
 
     monkeypatch.setattr(gate, "_vcs", fake_vcs)
-    assert gate.run_domains(["website"], [existing], set(), root=tmp_path, merge_base="a" * 40) == 0
+    assert gate.run_domains(["website"], [existing], set(), root=tmp_path, merge_base="a" * 40, cache=False) == 0
     assert commands == [("pnpm", "check:docs")]
 
     commands.clear()
-    assert gate.run_domains(["website"], [nested_new], set(), root=tmp_path, merge_base="a" * 40) == 0
+    assert gate.run_domains(["website"], [nested_new], set(), root=tmp_path, merge_base="a" * 40, cache=False) == 0
     assert commands == [("pnpm", "check")]
 
 
@@ -713,3 +716,236 @@ def test_ancestor_testmon_seed_rejected_when_intermediate_commit_changes_backend
     diff_paths[:] = ["server/ordinary.py", "docs/guide.md"]
     assert gate._restore_testmon_seed(tmp_path, merge_base, seed_dir) is True
     assert (tmp_path / ".testmondata").is_file()
+
+
+@pytest.fixture
+def gate_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setenv("ARCREEL_GATE_CACHE_DIR", str(tmp_path / "passes"))
+    monkeypatch.setattr(gate, "LOCK_PATH", tmp_path / "gate.lock")
+    for path in (
+        "server/app.py",
+        "frontend/src/types/workflow.ts",
+        "frontend/src/theme.ts",
+        "frontend/pnpm-lock.yaml",
+        "scripts/gate.py",
+        "pyproject.toml",
+        "uv.lock",
+    ):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_bytes(b"base")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "-f", "."], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "base"],
+        cwd=repo,
+        check=True,
+    )
+    return repo
+
+
+@pytest.fixture
+def gate_steps(monkeypatch: pytest.MonkeyPatch) -> list[gate.Step]:
+    steps: list[gate.Step] = []
+
+    def run(step: gate.Step, root: Path) -> int:
+        steps.append(step)
+        return 0
+
+    monkeypatch.setattr(gate, "_run", run)
+    return steps
+
+
+def test_repeat_pass_skips_static_tests_and_lock(gate_repo, gate_steps, capsys):
+    assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
+    assert gate_steps == list(DOMAINS["frontend"])
+    gate.LOCK_PATH.unlink()
+    gate_steps.clear()
+    assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
+    assert not gate_steps
+    assert not gate.LOCK_PATH.exists()
+    assert "[gate] frontend 输入未变，复用已通过结果" in capsys.readouterr().out
+
+
+def test_cache_tracks_staged_unstaged_deleted_and_untracked_bytes(gate_repo, gate_steps):
+    def expect_miss():
+        gate_steps.clear()
+        assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
+        assert gate_steps == list(DOMAINS["frontend"])
+
+    expect_miss()
+    source = gate_repo / "frontend/src/theme.ts"
+    source.write_bytes(b"staged")
+    subprocess.run(["git", "add", str(source)], cwd=gate_repo, check=True)
+    expect_miss()
+    source.write_bytes(b"unstaged")
+    expect_miss()
+    source.write_bytes(b"changed again")
+    expect_miss()
+    source.unlink()
+    expect_miss()
+    added = gate_repo / "frontend/src/新增 文件.ts"
+    added.write_bytes(b"first")
+    expect_miss()
+    added.write_bytes(b"second")
+    expect_miss()
+
+
+@pytest.mark.parametrize(
+    ("domain", "path"),
+    [
+        ("frontend", "frontend/pnpm-lock.yaml"),
+        ("backend", "pyproject.toml"),
+        ("backend", ".github/scripts/is-latest-stable.sh"),
+        ("backend", ".release-please-config.json"),
+        ("backend", "skills/demo/SKILL.md"),
+        ("website", "scripts/gate.py"),
+        ("market-core", "uv.lock"),
+        ("catalog-core", "pyproject.toml"),
+        ("workflows", ".github/hooks/uv.lock"),
+        ("desktop", "desktop/pnpm-lock.yaml"),
+        ("e2e-live", "frontend/src/theme.ts"),
+        ("e2e-live", "server/app.py"),
+    ],
+)
+def test_cache_includes_domain_inputs(domain, path, gate_repo, gate_steps):
+    assert gate.run_domains([domain], [], {domain}, gate_repo) == 0
+    gate_steps.clear()
+    assert gate.run_domains([domain], [], {domain}, gate_repo) == 0
+    assert not gate_steps
+    source = gate_repo / path
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(b"changed")
+    assert gate.run_domains([domain], [], {domain}, gate_repo) == 0
+    assert gate_steps == list(DOMAINS[domain])
+
+
+def test_cache_isolates_domains_except_shared_contract(gate_repo, gate_steps):
+    domains = ["backend", "frontend"]
+    assert gate.run_domains(domains, [], set(domains), gate_repo) == 0
+    for path, expected in [
+        ("server/app.py", ["backend"]),
+        ("frontend/src/theme.ts", ["frontend"]),
+        ("frontend/src/types/workflow.ts", domains),
+    ]:
+        (gate_repo / path).write_bytes(b"changed")
+        gate_steps.clear()
+        assert gate.run_domains(domains, [path], set(domains), gate_repo) == 0
+        assert {step for step in gate_steps if step.heavy} == {gate.FULL_SUITES[name] for name in expected}
+
+
+def test_quick_pass_depends_on_changed_paths_and_only_full_covers_both_modes(gate_repo, gate_steps):
+    paths = ["frontend/pnpm-lock.yaml"]
+    assert gate.run_domains(["frontend"], paths, set(), gate_repo) == 0
+    gate_steps.clear()
+    assert gate.run_domains(["frontend"], [*paths, "server/app.py"], set(), gate_repo) == 0
+    assert not gate_steps
+    assert gate.run_domains(["frontend"], ["frontend/src/types/workflow.ts"], set(), gate_repo) == 0
+    assert gate.FRONTEND_SUITE in gate_steps
+    gate_steps.clear()
+    assert gate.run_domains(["frontend"], paths, {"frontend"}, gate_repo) == 0
+    assert gate_steps == list(DOMAINS["frontend"])
+    gate_steps.clear()
+    assert gate.run_domains(["frontend"], ["frontend/src/theme.ts"], set(), gate_repo) == 0
+    assert not gate_steps
+
+
+@pytest.mark.parametrize("bypass", ["--no-cache", "CI"])
+def test_cache_bypass_skips_reads_and_writes(bypass, gate_repo, gate_steps, monkeypatch):
+    monkeypatch.setattr(gate, "run_domains", partial(gate.run_domains, root=gate_repo))
+    assert gate.main(["frontend"]) == 0
+    gate_steps.clear()
+    with monkeypatch.context() as patch:
+        args = ["frontend"]
+        if bypass == "CI":
+            patch.setenv("CI", "1")
+        else:
+            args.append("--no-cache")
+        assert gate.main(args) == 0
+        assert gate_steps == list(DOMAINS["frontend"])
+        (gate_repo / "frontend/src/theme.ts").write_bytes(b"not cached")
+        assert gate.main(args) == 0
+    gate_steps.clear()
+    assert gate.main(["frontend"]) == 0
+    assert gate_steps == list(DOMAINS["frontend"])
+
+
+@pytest.mark.parametrize("domain", ["frontend", "e2e-live"])
+def test_failed_test_after_static_pass_does_not_cache_domain(domain, gate_repo, gate_steps, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "_run", lambda step, root: 2 if step.heavy else 0)
+        assert gate.run_domains([domain], [], {domain}, gate_repo) == 2
+    assert gate.run_domains([domain], [], {domain}, gate_repo) == 0
+    assert gate_steps == list(DOMAINS[domain])
+
+
+def test_unknown_paths_and_environment_invalidate_pass(gate_repo, gate_steps, monkeypatch):
+    assert gate.run_domains(["backend"], [], {"backend"}, gate_repo) == 0
+    gate_steps.clear()
+    monkeypatch.setenv("ARCREEL_GATE_LOCK", "elsewhere")
+    assert gate.run_domains(["backend"], [], {"backend"}, gate_repo) == 0
+    assert not gate_steps
+    assert gate.run_domains(["backend"], ["new.config"], {"backend"}, gate_repo) == 0
+    assert gate_steps
+    for name in ("AUTH_ENABLED", "PYTEST_ADDOPTS", "DATABASE_URL", "FC_PROFILE", "E2E_PORT", "ARCREEL_DATA_DIR"):
+        gate_steps.clear()
+        monkeypatch.setenv(name, "changed")
+        assert gate.run_domains(["backend"], [], {"backend"}, gate_repo) == 0
+        assert gate_steps == list(DOMAINS["backend"])
+
+
+def test_quick_failure_keeps_only_completed_domain(gate_repo, gate_steps, monkeypatch):
+    paths = ["server/app.py", "frontend/src/theme.ts"]
+    domains = ["backend", "frontend"]
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "_run", lambda step, root: 1 if step.junit_runner == "vitest" else 0)
+        assert gate.run_domains(domains, paths, set(), gate_repo) == 1
+    assert gate.run_domains(domains, paths, set(), gate_repo) == 0
+    assert gate_steps
+    assert all(step.cwd == gate.FRONT for step in gate_steps)
+
+
+def test_inputs_changed_during_run_are_not_cached(gate_repo, gate_steps, monkeypatch):
+    source = gate_repo / "frontend/src/theme.ts"
+
+    def edit_during_tests(step, root):
+        if step.heavy:
+            source.write_bytes(b"changed while testing")
+        return 0
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "_run", edit_during_tests)
+        assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
+    for content in (b"changed while testing", b"base"):
+        source.write_bytes(content)
+        gate_steps.clear()
+        assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
+        assert gate_steps == list(DOMAINS["frontend"])
+
+
+def test_unreliable_index_and_missing_git_always_run(gate_repo, gate_steps):
+    subprocess.run(["git", "update-index", "--assume-unchanged", "server/app.py"], cwd=gate_repo, check=True)
+    for root in (gate_repo, gate_repo.parent):
+        for _ in range(2):
+            gate_steps.clear()
+            assert gate.run_domains(["backend"], [], {"backend"}, root) == 0
+            assert gate_steps == list(DOMAINS["backend"])
+
+
+def test_cache_prunes_oldest_verdict_only(gate_repo, gate_steps, tmp_path):
+    directory = tmp_path / "passes"
+    directory.mkdir()
+    for i in range(128):
+        verdict = directory / f"{i:064x}.pass"
+        verdict.write_bytes(f"{i:064x}".encode())
+        stamp = 1_700_000_000 + i
+        os.utime(verdict, (stamp, stamp))
+    unrelated = directory / "notes.txt"
+    unrelated.touch()
+    assert gate.run_domains(["website"], [], {"website"}, gate_repo) == 0
+    assert gate_steps == list(DOMAINS["website"])
+    assert len(list(directory.glob("*.pass"))) == 128
+    assert not (directory / f"{0:064x}.pass").exists()
+    assert unrelated.exists()
