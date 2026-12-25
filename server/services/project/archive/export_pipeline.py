@@ -837,6 +837,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                 source_path = current_path / filename
                 destination_path = destination_dir / filename
                 destination_path.parent.mkdir(parents=True, exist_ok=True)
+                before_stat = source_path.stat()
                 with source_path.open("rb") as source, destination_path.open("wb") as destination:
                     opened_stat = os.fstat(source.fileno())
 
@@ -847,11 +848,19 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
 
                     hexdigest, _size, _content = digest_stream(_copy_chunk)
                     completed_stat = os.fstat(source.fileno())
+                after_stat = source_path.stat()
                 shutil.copystat(source_path, destination_path, follow_symlinks=False)
                 rel_posix = (relative_dir / filename).as_posix()
-                opened_sig = _stat_signature(opened_stat)
-                if opened_sig == _stat_signature(completed_stat):
-                    copied_stats[rel_posix] = opened_sig
+                after_sig = _stat_signature(after_stat)
+                # Windows fstat and path.stat can report different device and inode IDs.
+                start = 2 if os.name == "nt" else 0
+                if (
+                    _stat_signature(before_stat) == after_sig
+                    and _stat_signature(opened_stat)[start:]
+                    == _stat_signature(completed_stat)[start:]
+                    == after_sig[start:]
+                ):
+                    copied_stats[rel_posix] = after_sig
                     copied_digests[rel_posix] = hexdigest
                     dest_stat = destination_path.stat()
                     if dest_stat.st_size == completed_stat.st_size:
