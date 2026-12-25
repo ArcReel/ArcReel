@@ -30,6 +30,7 @@ function makeProject(title: string, episodes: ProjectData["episodes"] = []): Pro
 function makeBaseState(): ProjectsState {
   return {
     projects: [],
+    projectsSessionVersion: null,
     projectsLoading: false,
     currentProjectName: null,
     currentProjectData: null,

@@ -7,9 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAppStore } from "@/stores/app-store";
+import { useAuthStore } from "@/stores/auth-store";
 import { selectActiveTasks, useTasksStore } from "@/stores/tasks-store";
 import type { LibraryItem, MaterialRecord } from "@/types/materials";
 import { errMsg } from "@/utils/async";
+import { galleryCache, invalidateGalleryCache } from "../navigation-cache";
 import { Gallery } from "./Gallery";
 import { MaterialActions, type Action } from "./MaterialActions";
 import { MaterialComposer, useComposer } from "./MaterialComposer";
@@ -38,13 +40,19 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
   const [menu, open] = useState("");
   const input = useRef<HTMLInputElement>(null);
   function done() {
+    const sessionVersion = useAuthStore.getState().sessionVersion;
+    if (action?.kind === "adopt") galleryCache.invalidatePrefix(`${sessionVersion}\0`);
+    else invalidateGalleryCache(sessionVersion, project);
     ask(undefined);
     choose(undefined);
     bump((n) => n + 1);
     useAppStore.getState().pushToast(t("common:success"), "success");
   }
-  function write(promise: Promise<unknown>) {
-    void promise.then(done, (e: unknown) => useAppStore.getState().pushToast(errMsg(e), "error"));
+  function write(promise: Promise<unknown>, crossScope = false) {
+    void promise.then(() => {
+      if (crossScope) invalidateGalleryCache(useAuthStore.getState().sessionVersion);
+      done();
+    }, (e: unknown) => useAppStore.getState().pushToast(errMsg(e), "error"));
   }
   const upload = () => input.current?.click();
   const navigation = project ? (
@@ -81,7 +89,10 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
             const failed = results.flatMap((r, i) =>
               r.status === "rejected" ? [`${files[i].name}: ${errMsg(r.reason)}`] : [],
             );
-            if (succeeded > 0) bump((n) => n + 1);
+            if (succeeded > 0) {
+              invalidateGalleryCache(useAuthStore.getState().sessionVersion, project);
+              bump((n) => n + 1);
+            }
             if (!failed.length) useAppStore.getState().pushToast(t("common:success"), "success");
             else useAppStore.getState().pushToast(failed.join("; "), "error");
           });
@@ -221,7 +232,7 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
                         <>
                           {project && image && button(t("mat_apply"), () => ask({ kind: "apply", item: owned }))}
                           {project
-                            ? button(t("mat_promote"), () => write(materialsApi.promote(project, owned.id)))
+                            ? button(t("mat_promote"), () => write(materialsApi.promote(project, owned.id), true))
                             : button(t("mat_adopt"), () => ask({ kind: "adopt", item: owned }))}
                           {button(t("mat_rename"), () => ask({ kind: "rename", item: owned }))}
                           {button(t("common:delete"), () => ask({ kind: "delete", items: [owned] }))}

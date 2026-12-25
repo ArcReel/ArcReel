@@ -21,7 +21,13 @@
   transition: opacity 220ms var(--sg-ease-out), transform 220ms var(--sg-ease-out);
 }
 .mat-frame[data-ready="false"] { opacity: 0; }
-.mat-skeleton-layer, .mat-failed { transition: opacity 180ms var(--sg-ease-out); }
+.mat-failed { transition: opacity 180ms var(--sg-ease-out); }
+.mat-skeleton-layer[data-loading="true"] {
+  animation: sg-skeleton-reveal 160ms var(--sg-ease-out, ease-out) 120ms backwards;
+}
+[data-sg-motion="reduce"] .mat-skeleton-layer[data-loading="true"] {
+  animation: sg-skeleton-reveal 0ms linear 120ms backwards;
+}
 .mat-skeleton-layer[data-loading="false"] { opacity: 0; }
 .mat-skeleton-layer::before {
   content: "";
@@ -50,7 +56,7 @@
 @media (prefers-reduced-motion: no-preference) {
   [data-sg-motion="full"] .mat-frame[data-ready="false"] { transform: scale(1.015); }
   [data-sg-motion="full"] .mat-skeleton-layer:not([data-loading="false"])::before {
-    animation: mat-breathe 1.4s ease-in-out infinite alternate;
+    animation: mat-breathe 1.4s ease-in-out 330ms infinite alternate;
   }
   [data-sg-motion="full"] .mat-generating-tile::before {
     animation: mat-aura 1.4s ease-in-out infinite alternate;
@@ -106,6 +112,7 @@
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
+  .mat-skeleton-layer[data-loading="true"] { animation: sg-skeleton-reveal 0ms linear 120ms backwards; }
   :is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) :is(.sg-seg-thumb, .mat-reveal, .sg-press) {
     transition: none;
     scale: none !important;

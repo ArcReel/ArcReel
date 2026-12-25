@@ -21,6 +21,8 @@ import { materialsApi, materialUrl } from "@/api/materials";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useAuthStore } from "@/stores/auth-store";
+import { galleryCache, invalidateGalleryCache } from "../navigation-cache";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { TaskItem } from "@/types";
 import type { LibraryItem, MediaType } from "@/types/materials";
@@ -269,10 +271,13 @@ export function Gallery({
     params.set("sort", sort);
   }
   const query = params.toString();
-  const scope = JSON.stringify([project, sources, picker]);
-  const key = JSON.stringify([scope, query]);
+  const scope = `${useAuthStore.getState().sessionVersion}\0${project ?? ""}\0${JSON.stringify([Boolean(sources), Boolean(picker)])}`;
+  const key = `${scope}\0${query}`;
   const [paging, more] = useState({ key, pages: 1 });
-  if (paging.key !== key) more({ key, pages: 1 });
+  function cachedGallery() {
+    const cached = galleryCache.get(key);
+    return cached && { ...cached, key, scope, request: "" };
+  }
   const region = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (region.current) region.current.scrollTop = 0;
@@ -287,11 +292,19 @@ export function Gallery({
     total: number;
     error?: string;
     pages: number;
-  }>();
+  } | undefined>(cachedGallery);
+  if (paging.key !== key) {
+    more({ key, pages: 1 });
+    // 同一画廊筛选时保留原卡片，切换项目或来源时只复用目标画廊。
+    if (data?.scope !== scope) set(cachedGallery());
+  }
   useEffect(() => {
     const eventName = project ? "project-materials-change" : "global-materials-change";
     const reload = (event: Event) => {
-      if (!project || (event instanceof CustomEvent && event.detail === project)) bump((n) => n + 1);
+      if (!project || (event instanceof CustomEvent && event.detail === project)) {
+        invalidateGalleryCache(useAuthStore.getState().sessionVersion, project);
+        bump((n) => n + 1);
+      }
     };
     window.addEventListener(eventName, reload);
     return () => window.removeEventListener(eventName, reload);
@@ -322,6 +335,7 @@ export function Gallery({
         }
         if (offset >= total || !result.items.length) break;
       }
+      galleryCache.set(key, { items, total, pages: paging.pages });
       set((previous) => {
         const known = previous?.key === key ? new Set(previous.items.map((i) => i.relative_path)) : null;
         const added = known && paging.pages === previous?.pages
@@ -521,7 +535,7 @@ export function Gallery({
           role={!current ? "status" : undefined}
           aria-label={!current ? t("common:loading") : undefined}
           aria-busy={!current || undefined}
-          data-refreshing={!!current && fetching}
+          data-refreshing={!!current?.request && fetching}
           className="mat-grid grid items-start gap-x-3.5"
           style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
         >
@@ -532,7 +546,7 @@ export function Gallery({
                   key={"skeleton:" + tile.skeleton}
                   aria-hidden
                   style={style}
-                  className="mat-skeleton-layer relative w-full rounded-2xl bg-foreground/[0.06] dark:bg-white/[0.05]"
+                  className="mat-skeleton-layer sg-skeleton-delayed relative w-full rounded-2xl bg-foreground/[0.06] dark:bg-white/[0.05]"
                 />
               );
             }

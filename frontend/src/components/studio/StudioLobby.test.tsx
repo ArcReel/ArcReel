@@ -8,6 +8,7 @@ import { API, ApiRequestError } from "@/api";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
+import { useProjectsStore } from "@/stores/projects-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import i18n from "@/test/i18n";
@@ -39,6 +40,7 @@ const summary = (name: string, title: string, episodes?: number[]): ProjectSumma
 });
 
 beforeEach(() => {
+  useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   useAssistantStore.setState(useAssistantStore.getInitialState(), true);
   useConfigStatusStore.setState({ initialized: true, isEmbeddedAgentConfigured: true });
   vi.spyOn(API, "listActiveAgentSessions").mockResolvedValue({ sessions: [] });
@@ -75,6 +77,21 @@ it("大厅首次加载时等译文就绪再显示标题", () => {
   loading.mockRestore();
   rerender(<StudioLobbySkeleton />);
   expect(screen.getByRole("heading", { name: "所有项目" })).toBeVisible();
+});
+
+it("返回大厅时立即显示上次的卡片，随后替换为新列表", async () => {
+  vi.spyOn(API, "listProjects")
+    .mockResolvedValueOnce({ projects: [summary("demo", "旧标题")] })
+    .mockResolvedValueOnce({ projects: [summary("demo", "新标题")] });
+  const lobby = <LeaveGuardProvider><StudioLobby /></LeaveGuardProvider>;
+  const first = render(lobby);
+  await screen.findByText("旧标题");
+  first.unmount();
+
+  render(lobby);
+  expect(screen.getByText("旧标题")).toBeVisible();
+  expect(screen.queryByRole("status", { name: "加载中…" })).not.toBeInTheDocument();
+  expect(await screen.findByText("新标题")).toBeVisible();
 });
 
 it("区分项目列表加载、失败和空列表，重试后清除失败信息", async () => {

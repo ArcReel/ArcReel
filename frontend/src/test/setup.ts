@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { clearAssetPagesCache, clearGalleryCache } from "@/components/studio/navigation-cache";
 
 // jsdom 默认不实现 ResizeObserver；Base UI 弹层定位（经 floating-ui 的 autoUpdate）、
 // Tabs 指示条与 TruncatedText 的截断检测都会调它跟踪尺寸变化。用空 stub 即可，
@@ -63,6 +64,8 @@ await import("./i18n");
 
 afterEach(() => {
   cleanup();
+  clearGalleryCache();
+  clearAssetPagesCache();
   vi.clearAllMocks();
   vi.clearAllTimers();
   vi.useRealTimers();

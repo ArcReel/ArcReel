@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { API } from "@/api";
+import { useAuthStore } from "@/stores/auth-store";
+import { assetPagesCache } from "../../navigation-cache";
 import { errMsg } from "@/utils/async";
 import type { Asset, AssetListPage, AssetType } from "@/types/assets/asset";
 
@@ -11,7 +13,8 @@ interface AssetQuery {
 }
 
 interface PagesState {
-  key: string | null;
+  key: string;
+  refreshing: boolean;
   query: AssetQuery | null;
   items: Asset[];
   total: number;
@@ -23,7 +26,8 @@ interface PagesState {
 }
 
 const INITIAL: PagesState = {
-  key: null,
+  key: "",
+  refreshing: false,
   query: null,
   items: [],
   total: 0,
@@ -47,6 +51,7 @@ export interface AssetPages {
   total: number;
   counts: AssetListPage["counts"] | null;
   loading: boolean;
+  refreshing: boolean;
   error: string | null;
   loadingMore: boolean;
   moreError: string | null;
@@ -59,13 +64,26 @@ export interface AssetPages {
 }
 
 export function useAssetPages({ type, q }: { type?: AssetType; q: string }): AssetPages {
-  const key = JSON.stringify([type ?? null, q]);
-  const [state, setState] = useState<PagesState>(INITIAL);
+  const sessionVersion = useAuthStore.getState().sessionVersion;
+  const key = `${sessionVersion}\0${JSON.stringify([type ?? null, q])}`;
+  function initialPage(): PagesState {
+    return { ...INITIAL, ...assetPagesCache.get(key), key, refreshing: true };
+  }
+  const [stored, setState] = useState(initialPage);
+  const state = stored.key === key ? stored : initialPage();
+  if (state !== stored) {
+    const sameSession = stored.key.startsWith(`${sessionVersion}\0`);
+    setState({ ...state, counts: state.counts ?? (sameSession ? stored.counts : null) });
+  }
   const [reloadToken, setReloadToken] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
   const firstRef = useRef<AbortController | null>(null);
   const moreRef = useRef<AbortController | null>(null);
-  const current = state.key === key;
+  // 只写入已提交的数据，翻页和本地编辑共用同一份快照。
+  useLayoutEffect(() => {
+    const { query, items, total, nextOffset, counts } = state;
+    if (query && counts) assetPagesCache.set(state.key, { query, items, total, nextOffset, counts });
+  }, [state]);
 
   const fetchPage = useCallback(
     (offset: number, signal: AbortSignal) =>
@@ -78,6 +96,7 @@ export function useAssetPages({ type, q }: { type?: AssetType; q: string }): Ass
     const controller = new AbortController();
     controllerRef.current = controller;
     firstRef.current = controller;
+    moreRef.current = null;
     fetchPage(0, controller.signal).then(
       (page) => {
         if (controller.signal.aborted) return;
@@ -93,7 +112,7 @@ export function useAssetPages({ type, q }: { type?: AssetType; q: string }): Ass
     return () => controller.abort();
   }, [fetchPage, key, type, q, reloadToken]);
 
-  const hasMore = current && !state.error && state.nextOffset < state.total;
+  const hasMore = !state.refreshing && !state.error && state.nextOffset < state.total;
 
   const loadMore = useCallback(() => {
     if (!hasMore || state.loadingMore || state.moreError) return;
@@ -128,9 +147,10 @@ export function useAssetPages({ type, q }: { type?: AssetType; q: string }): Ass
   }, [fetchPage, hasMore, state.nextOffset, state.loadingMore, state.moreError]);
 
   const settleLocalChange = useCallback((next: (prev: PagesState) => PagesState) => {
+    assetPagesCache.invalidatePrefix(`${sessionVersion}\0`);
     if (firstRef.current) {
+      firstRef.current.abort();
       setReloadToken((n) => n + 1);
-      return;
     }
     const pending = moreRef.current;
     moreRef.current = null;
@@ -139,14 +159,14 @@ export function useAssetPages({ type, q }: { type?: AssetType; q: string }): Ass
       const changed = next(prev);
       return pending ? { ...changed, loadingMore: false } : changed;
     });
-  }, []);
+  }, [sessionVersion]);
 
   const retry = useCallback(() => {
     if (state.moreError) {
       setState((prev) => ({ ...prev, moreError: null }));
       return;
     }
-    setState((prev) => ({ ...prev, key: null, error: null }));
+    setState((prev) => ({ ...prev, refreshing: true, error: null }));
     setReloadToken((n) => n + 1);
   }, [state.moreError]);
 
@@ -194,13 +214,14 @@ export function useAssetPages({ type, q }: { type?: AssetType; q: string }): Ass
   );
 
   return {
-    items: current ? state.items : [],
-    total: current ? state.total : 0,
+    items: state.items,
+    total: state.total,
     counts: state.counts,
-    loading: !current,
-    error: current ? state.error : null,
-    loadingMore: current && state.loadingMore,
-    moreError: current ? state.moreError : null,
+    loading: !state.query && !state.error,
+    refreshing: state.refreshing && !!state.query,
+    error: state.error,
+    loadingMore: state.loadingMore,
+    moreError: state.moreError,
     hasMore,
     loadMore,
     retry,

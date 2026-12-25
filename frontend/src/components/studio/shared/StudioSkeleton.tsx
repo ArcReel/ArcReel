@@ -21,11 +21,11 @@ function Skeleton({ className, children }: { className: string; children: ReactN
 }
 
 function Bar({ className = "h-3 w-full" }: { className?: string }) {
-  return <div aria-hidden className={`rounded-lg bg-foreground/10 in-data-[sg-motion=full]:animate-pulse ${className}`} />;
+  return <div aria-hidden className={`rounded-lg bg-foreground/10 sg-skeleton-delayed sg-skeleton-pulse ${className}`} />;
 }
 
 function Toolbar({ height, children }: { height: string; children?: ReactNode }) {
-  return <div className={`flex shrink-0 items-center justify-between gap-4 border-b px-4 ${height}`}>
+  return <div className={`${children ? "" : "sg-skeleton-delayed"} flex shrink-0 items-center justify-between gap-4 border-b px-4 ${height}`}>
     {children ?? <Bar className="h-4 w-32" />}<Bar className="h-8 w-24" />
   </div>;
 }
@@ -34,7 +34,7 @@ function Paragraphs() {
   return <div aria-hidden className="mx-auto max-w-[44rem] space-y-7">
     {["w-3/4", "w-1/3", "w-4/5", "w-1/2", "w-2/3", "w-1/4"].map((width, i) =>
       <div className="flex items-start gap-5" key={width}>
-        <span className="font-mono text-xs text-muted-foreground">0{i + 1}</span>
+        <span className="sg-skeleton-delayed font-mono text-xs text-muted-foreground">0{i + 1}</span>
         <div className="flex-1 space-y-4 pt-1">
           <Bar /><Bar className={`h-3 ${width}`} />
         </div>
@@ -45,7 +45,7 @@ function Paragraphs() {
 export function SkillsSkeleton() {
   return <Skeleton className="space-y-3">
     <Bar className="h-5 w-24" />
-    <div className="surface-island divide-y">
+    <div className="sg-skeleton-delayed surface-island divide-y">
       {[1, 2, 3, 4, 5, 6].map(row => (
         <div key={row} className="flex h-20 items-center gap-3 px-4">
           <Bar className="size-8" />
@@ -59,7 +59,7 @@ export function SkillsSkeleton() {
 
 export function MemorySkeleton() {
   return <Skeleton className="flex h-full flex-col gap-5 overflow-hidden">
-    <div className="surface-island flex items-center gap-4 p-5">
+    <div className="sg-skeleton-delayed surface-island flex items-center gap-4 p-5">
       <Bar className="size-10 shrink-0 rounded-xl" />
       <div className="flex-1 space-y-3"><Bar className="h-4 w-24" /><Bar className="h-3 w-3/4" /></div>
       <Bar className="h-5 w-9 rounded-full" />
@@ -68,7 +68,7 @@ export function MemorySkeleton() {
       <div className="flex gap-3"><Bar className="h-9 flex-1" /><Bar className="h-9 w-28" /></div>
       <Bar className="h-8 w-2/3" />
       {[1, 2, 3, 4].map(row => (
-        <div key={row} className="surface-island flex items-center gap-3 p-4">
+        <div key={row} className="sg-skeleton-delayed surface-island flex items-center gap-3 p-4">
           <Bar className="h-6 w-12" /><Bar className="h-4 w-1/2" /><Bar className="ml-auto h-7 w-24" />
         </div>
       ))}
@@ -87,7 +87,7 @@ function Desk({ status }: { status?: ReactNode }) {
   return <>
     <Toolbar height="h-[48px]">{status}</Toolbar>
     <div className="min-h-0 flex-1 overflow-hidden px-8 py-7"><Paragraphs /></div>
-    <div className="flex shrink-0 items-center gap-3 border-t px-4 py-3">
+    <div className="sg-skeleton-delayed flex shrink-0 items-center gap-3 border-t px-4 py-3">
       <Bar className="mr-auto h-3 w-1/3" /><Bar className="h-8 w-24" /><Bar className="h-8 w-32" />
     </div>
   </>;
@@ -100,7 +100,7 @@ export function SourceDeskSkeleton({ status }: { status?: ReactNode }) {
 export function InspectorSkeleton() {
   return <div aria-hidden className="space-y-4">
     <Bar className="h-4 w-24" /><Bar /><Bar /><Bar className="h-3 w-2/3" />
-    <div className="space-y-5 border-t pt-4">
+    <div className="sg-skeleton-delayed space-y-5 border-t pt-4">
       <Bar className="h-4 w-1/3" />
       {[1, 2, 3].map(row => <div key={row} className="space-y-3 px-2 py-2">
         <Bar className="h-3 w-1/2" /><Bar className="h-1 w-full" />
@@ -123,17 +123,17 @@ export function EditStageSkeleton({ header, portrait = false }: { header?: React
       <div className="@container-size flex min-h-0 flex-1 items-center justify-center bg-muted/60 dark:bg-black/20">
         <PreviewCanvas portrait={portrait} />
       </div>
-      <div className="flex shrink-0 items-center gap-3 border-t px-2 py-1.5">
+      <div className="sg-skeleton-delayed flex shrink-0 items-center gap-3 border-t px-2 py-1.5">
         <Bar className="h-7 w-24" /><Bar className="h-3 w-32" />
       </div>
     </div>
     <div className="surface-island min-h-0 overflow-hidden pb-1">
-      <div className="flex items-center justify-between border-b px-2 py-1.5">
+      <div className="sg-skeleton-delayed flex items-center justify-between border-b px-2 py-1.5">
         <Bar className="h-7 w-36" /><Bar className="h-3 w-24" />
       </div>
-      <div className="edit-ruler h-7 border-b" />
+      <div className="sg-skeleton-delayed edit-ruler h-7 border-b" />
       {["h-[76px]", "h-10", "h-9", "h-11"].map(height =>
-        <div key={height} className={`flex items-center gap-4 border-b px-2 py-1 ${height}`}>
+        <div key={height} className={`sg-skeleton-delayed flex items-center gap-4 border-b px-2 py-1 ${height}`}>
           <Bar className="h-3 w-20 shrink-0" /><Bar className="h-full w-2/5" /><Bar className="h-full w-1/3" />
         </div>)}
     </div>
@@ -157,7 +157,7 @@ function ShotsPlaceholder({ stagePx, projectName, status }: {
       <div className="mr-auto min-w-0 flex-1">{status ?? <Bar className="h-4 w-1/3" />}</div>
       <Bar className={reference ? "h-7 w-24" : "h-[calc(1.75rem+6px)] w-32 rounded-full"} />
     </div>
-    <div className="glass-surface mx-2.5 mb-2.5 flex shrink-0 items-center gap-1 rounded-2xl px-2">
+    <div className="sg-skeleton-delayed glass-surface mx-2.5 mb-2.5 flex shrink-0 items-center gap-1 rounded-2xl px-2">
       <Bar className="h-7 w-16" />
       <div style={stripStyle(size, stagePx, aspectValue(aspect))} className="flex min-w-0 flex-1 gap-2 overflow-hidden p-2">
         {[1, 2, 3, 4, 5, 6, 7, 8].map(id =>
@@ -229,7 +229,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
 
 function SettingsPlaceholder() {
   const nav = <div className="flex gap-0.5 overflow-hidden @3xl/settings:flex-col">
-    {[1, 2, 3, 4, 5, 6].map(id => <div key={id} className="flex h-9 shrink-0 items-center gap-2 rounded-lg px-2.5 first:bg-muted">
+    {[1, 2, 3, 4, 5, 6].map(id => <div key={id} className="sg-skeleton-delayed flex h-9 shrink-0 items-center gap-2 rounded-lg px-2.5 first:bg-muted">
       <Bar className="size-4" /><Bar className="h-3 w-16" />
     </div>)}
   </div>;
@@ -237,21 +237,21 @@ function SettingsPlaceholder() {
     <div className="min-h-0 flex-1 overflow-hidden [scrollbar-gutter:stable]">
       <div className="mx-auto flex max-w-3xl flex-col gap-3">
         <div className="flex h-9 items-center px-2 pt-2"><Bar className="h-5 w-16" /></div>
-        <div className="surface-island space-y-4 p-5">
+        <div className="sg-skeleton-delayed surface-island space-y-4 p-5">
           <Bar className="h-5 w-20" />
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
             <div className="space-y-2"><Bar className="h-4 w-16" /><div className="flex gap-2"><Bar className="h-10 w-24" /><Bar className="h-10 w-24" /></div></div>
             <div className="space-y-2"><Bar className="h-4 w-16" /><Bar className="h-4 w-32" /><Bar className="h-4 w-2/3" /></div>
           </div>
         </div>
-        <div className="surface-island space-y-4 p-5">
+        <div className="sg-skeleton-delayed surface-island space-y-4 p-5">
           <div className="space-y-1"><Bar className="h-5 w-20" /><Bar className="h-5 w-2/3" /></div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {[1, 2].map(id => <div key={id} className="space-y-1.5"><Bar className="h-4 w-12" /><Bar className="h-8" /></div>)}
             {[3, 4].map(id => <div key={id} className="space-y-1.5 sm:col-span-2"><Bar className="h-4 w-12" /><Bar className="h-14" /></div>)}
           </div>
         </div>
-        <div className="surface-island space-y-4 p-5">
+        <div className="sg-skeleton-delayed surface-island space-y-4 p-5">
           <Bar className="h-5 w-24" />
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             {[1, 2].map(id => <div key={id} className="space-y-1.5"><Bar className="h-4 w-28" /><Bar className="h-8 w-28" /><Bar className="h-4" /></div>)}
@@ -274,8 +274,8 @@ export function FileRowsSkeleton() {
 
 function LobbyCardPlaceholder({ resume = false }: { resume?: boolean }) {
   return <div className={resume
-    ? "surface-island grid grid-cols-1 overflow-hidden md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]"
-    : "surface-island overflow-hidden"}>
+    ? "sg-skeleton-delayed surface-island grid grid-cols-1 overflow-hidden md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]"
+    : "sg-skeleton-delayed surface-island overflow-hidden"}>
     <Bar className="aspect-video w-full rounded-none" />
     <div className={resume ? "flex min-w-0 flex-col justify-evenly gap-4 p-4 sm:px-8 sm:py-6" : "flex min-w-0 flex-1 flex-col gap-3 p-4"}>
       <div className="space-y-1">
@@ -326,7 +326,7 @@ export function AssetInspectorSkeleton() {
 
 export function AssetCatalogSkeleton() {
   return <Skeleton className="space-y-5 overflow-hidden p-5">
-    <div className="flex h-[76px] items-center gap-4 rounded-2xl border bg-card/60 px-4">
+    <div className="sg-skeleton-delayed flex h-[76px] items-center gap-4 rounded-2xl border bg-card/60 px-4">
       <Bar className="size-14 shrink-0 rounded-full" />
       <div className="mr-auto w-32 space-y-2"><Bar className="h-8" /><Bar /></div>
       <Bar className="h-9 w-40" />
@@ -380,7 +380,7 @@ function MaterialMasonrySkeleton() {
           <div
             key={index}
             style={style}
-            className="w-full rounded-2xl bg-foreground/[0.06] in-data-[sg-motion=full]:animate-pulse dark:bg-white/[0.05]"
+            className="w-full rounded-2xl bg-foreground/[0.06] sg-skeleton-delayed sg-skeleton-pulse dark:bg-white/[0.05]"
           />
         );
       })}
@@ -463,7 +463,7 @@ export function StudioLobbySkeleton({ assets, settings }: { assets?: boolean; se
 
 export function ScriptCardsSkeleton({ diff = false }: { diff?: boolean }) {
   return <Skeleton className="space-y-3">
-    {[1, 2, 3].map(row => <div key={row} className="space-y-4 rounded-xl bg-muted/35 p-4 ring-1 ring-border/50">
+    {[1, 2, 3].map(row => <div key={row} className="sg-skeleton-delayed space-y-4 rounded-xl bg-muted/35 p-4 ring-1 ring-border/50">
       <Bar className="h-4 w-24" />
       <div className={diff ? "grid grid-cols-2 gap-2" : ""}>
         <div className="space-y-3 p-2"><Bar /><Bar className="h-3 w-2/3" /></div>
@@ -476,7 +476,7 @@ export function ScriptCardsSkeleton({ diff = false }: { diff?: boolean }) {
 export function HistorySkeleton() {
   return <div className="flex min-h-0 flex-1 gap-3 px-4 pb-4 max-md:flex-col">
     <div className="w-[17rem] shrink-0 space-y-1.5 overflow-hidden p-1 max-md:max-h-1/4 max-md:w-full">
-      {[1, 2, 3, 4, 5].map(row => <div key={row} className="space-y-2 rounded-xl px-3 py-3 first:bg-card">
+      {[1, 2, 3, 4, 5].map(row => <div key={row} className="sg-skeleton-delayed space-y-2 rounded-xl px-3 py-3 first:bg-card">
         <Bar className="h-4 w-4/5" /><Bar className="h-3 w-1/2" />
       </div>)}
     </div>
@@ -491,7 +491,7 @@ export function AgentSettingsSkeleton() {
   return <Skeleton className="mx-auto flex w-full max-w-5xl flex-col gap-5">
     <div>
       <div className="mb-3 flex h-7 items-center"><Bar className="h-5 w-20" /></div>
-      <div className="surface-raised divide-y divide-border/60 ring-1 ring-border/60">
+      <div className="sg-skeleton-delayed surface-raised divide-y divide-border/60 ring-1 ring-border/60">
         {["h-8 w-48", "h-[calc(2.5rem+6px)] w-64"].map(size => (
           <div key={size} className="flex flex-col gap-3 p-4 @3xl/page:flex-row @3xl/page:items-center @3xl/page:justify-between">
             <div className="flex h-10 min-w-0 flex-col justify-center gap-2 @3xl/page:flex-1">
@@ -504,7 +504,7 @@ export function AgentSettingsSkeleton() {
     </div>
     <div className="flex items-center justify-between"><Bar className="h-5 w-28" /><Bar className="h-8 w-28" /></div>
     <div className="grid grid-cols-1 gap-4 @2xl/page:grid-cols-2">
-      {[0, 1].map(id => <div key={id} className="surface-raised space-y-4 p-4 ring-1 ring-border/60">
+      {[0, 1].map(id => <div key={id} className="sg-skeleton-delayed surface-raised space-y-4 p-4 ring-1 ring-border/60">
         <div className="flex h-11 items-center gap-3">
           <Bar className="size-9" />
           <div className="flex-1 space-y-2"><Bar className="h-4 w-1/3" /><Bar className="h-3 w-1/2" /></div>
@@ -516,7 +516,7 @@ export function AgentSettingsSkeleton() {
 }
 
 export function McpServersSkeleton() {
-  return <Skeleton className="surface-raised flex items-center justify-between gap-3 p-4 ring-1 ring-border/60">
+  return <Skeleton className="sg-skeleton-delayed surface-raised flex items-center justify-between gap-3 p-4 ring-1 ring-border/60">
     <div className="flex h-11.5 flex-1 flex-col justify-center gap-2">
       <Bar className="h-4 w-1/3" /><Bar className="h-3 w-2/3" />
     </div>
@@ -558,14 +558,14 @@ export function AssetRowsSkeleton({ rows = 3 }: { rows?: number }) {
 export function AssetGridSkeleton({ type = "character" }: { type?: AssetSheetType }) {
   return <Skeleton className={assetGrid[type]}>
     {[1, 2, 3, 4, 5, 6].map(card => <div key={card} className="space-y-3">
-      <div style={{ aspectRatio: assetAspect[type] }} className="rounded-2xl bg-foreground/10" />
+      <div style={{ aspectRatio: assetAspect[type] }} className="sg-skeleton-delayed rounded-2xl bg-foreground/10" />
       <Bar className="h-4 w-2/3" /><Bar className="h-3 w-1/3" />
     </div>)}
   </Skeleton>;
 }
 
 export function ProviderRowsSkeleton({ rows = 4 }: { rows?: number }) {
-  return <Skeleton className="divide-y divide-border/60">
+  return <Skeleton className="sg-skeleton-delayed divide-y divide-border/60">
     {Array.from({ length: rows }, (_, i) => (
       <div key={i} className="flex h-16 items-center gap-3 px-4">
         <Bar className="size-4" /><Bar className="h-4 w-7 rounded-full" />
@@ -594,7 +594,7 @@ export function ProviderModelsSkeleton({ actions, runningControls }: { actions?:
     {runningControls ?? <Bar className="h-11" />}
     <div className="flex flex-col gap-1">
       <div className="flex h-4 items-center px-1"><Bar className="h-3 w-14" /></div>
-      <div className="surface-raised overflow-hidden ring-1 ring-border/60"><ProviderRowsSkeleton /></div>
+      <div className="sg-skeleton-delayed surface-raised overflow-hidden ring-1 ring-border/60"><ProviderRowsSkeleton /></div>
     </div>
   </>;
 }
@@ -604,7 +604,7 @@ export function ProviderDetailSkeleton() {
     <div className="flex h-13.5 items-start gap-3">
       <Bar className="size-12" /><div className="w-1/2 space-y-2"><Bar className="h-6 w-2/3" /><Bar /></div>
     </div>
-    <div className="surface-raised overflow-hidden ring-1 ring-border/60">
+    <div className="sg-skeleton-delayed surface-raised overflow-hidden ring-1 ring-border/60">
       <div className="flex items-center justify-between border-b border-border/60 px-4 py-3.5">
         <div className="flex h-11 w-1/2 flex-col justify-between"><Bar className="h-5 w-24" /><Bar /></div>
         <Bar className="h-8 w-32" />
@@ -623,7 +623,7 @@ export function ProviderGallerySkeleton() {
     <div className="flex justify-between"><Bar className="h-9 w-1/3" /><Bar className="h-9 w-1/4" /></div>
     <Bar className="h-5 w-24" />
     <div className="grid gap-3 @xl/page:grid-cols-2 @4xl/page:grid-cols-3">
-      {Array.from({ length: 15 }, (_, i) => <div key={i} className="surface-raised flex items-center gap-3 p-4">
+      {Array.from({ length: 15 }, (_, i) => <div key={i} className="sg-skeleton-delayed surface-raised flex items-center gap-3 p-4">
         <Bar className="size-7" /><div className="w-2/3 space-y-2"><Bar className="h-4 w-3/4" /><Bar /></div>
       </div>)}
     </div>

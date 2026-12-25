@@ -107,6 +107,8 @@ export function SystemSettingsLayout() {
                 )}
                 <Link
                   href={settingsSectionPath(def.section)}
+                  onPointerEnter={id === "usage" ? UsageSettingsView.preload : undefined}
+                  onFocus={id === "usage" ? UsageSettingsView.preload : undefined}
                   onClick={active ? (event) => event.preventDefault() : undefined}
                   replace
                   aria-current={active ? "page" : undefined}

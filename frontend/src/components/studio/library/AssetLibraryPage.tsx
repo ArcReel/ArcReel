@@ -31,16 +31,10 @@ function isAssetType(value: string | null): value is AssetType {
 // 首屏优先解码，较慢的图片不能阻止分类切换。
 const EAGER_CARDS = 12;
 
-function useLibraryGrid(type: Category, q: string, { items, loading, error }: AssetPages) {
-  const [cache, setCache] = useState<{
-    q: string;
-    last: Category;
-    byType: Partial<Record<Category, Asset[]>>;
-  }>({ q, last: type, byType: {} });
-  const byType = cache.q === q ? cache.byType : {};
-  const cached = byType[type];
-  const previous = byType[cache.last];
-  const switching = !cached && !!previous?.length && !error;
+function useLibraryGrid(type: Category, q: string, { items, loading, refreshing, error }: AssetPages) {
+  // 分类数据由 useAssetPages 统一失效。这里只保留等待新图片解码时可见的上一屏。
+  const [previous, setPrevious] = useState({ q, type, items });
+  const switching = previous.q === q && previous.type !== type && previous.items.length > 0 && !refreshing && !error;
   const preparing = switching && !loading && items.length > 0;
 
   useEffect(() => {
@@ -56,7 +50,7 @@ function useLibraryGrid(type: Category, q: string, { items, loading, error }: As
     const reveal = () => {
       if (!active) return;
       active = false;
-      setCache((prev) => ({ q, last: type, byType: { ...prev.byType, [type]: items } }));
+      setPrevious({ q, type, items });
     };
     const timeout = window.setTimeout(reveal, 200);
     void Promise.allSettled(images).then(reveal);
@@ -66,11 +60,11 @@ function useLibraryGrid(type: Category, q: string, { items, loading, error }: As
     };
   }, [items, preparing, q, type]);
 
-  if (!loading && !error && !preparing && (cached !== items || cache.last !== type)) {
-    setCache({ q, last: type, byType: { ...byType, [type]: items } });
+  if (!loading && !error && !preparing && (previous.items !== items || previous.type !== type || previous.q !== q)) {
+    setPrevious({ q, type, items });
   }
-  if (switching && (loading || preparing)) return { type: cache.last, items: previous };
-  return { type, items: loading ? cached : items };
+  if (switching && (loading || preparing)) return previous;
+  return { type, items: loading ? undefined : items };
 }
 
 export function AssetLibraryPage({ leading }: { leading?: ReactNode }) {

@@ -1,6 +1,7 @@
 import { PreviewActions, PreviewActionsProvider } from "./shots/ShotPreviewLayout";
 import { useWindowChrome } from "@/desktop/host";
-import { lazy, Suspense, useContext, useState, type CSSProperties, type ReactNode } from "react";
+import { lazyNamed, preloadOnIdle } from "@/utils/lazy-component";
+import { Suspense, useContext, useEffect, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { ColumnResize } from "./layout/ColumnResize";
@@ -43,25 +44,20 @@ interface StageMount {
   bin?: () => ReactNode;
 }
 
-const StudioProjectSettings = lazy(() => import("./settings/StudioProjectSettings"));
-const loadSource = () => import("./StudioProjectSource");
-const LazySource = lazy(loadSource);
-let prefetchedSource: Awaited<ReturnType<typeof loadSource>> | undefined;
-
-export function warmProjectSource() {
-  // 即使模块已在浏览器缓存中，首次渲染 lazy 仍会挂起一次。
-  void loadSource().then(module => { prefetchedSource = module; }).catch(() => undefined);
-}
+const StudioProjectSettings = lazyNamed(() => import("./settings/StudioProjectSettings"), "default", {
+  reloadKey: "StudioProjectSettings",
+});
+const Source = lazyNamed(() => import("./StudioProjectSource"), "default", { reloadKey: "StudioProjectSource" });
+export const warmProjectSource = Source.preload;
+export const warmProjectSettings = StudioProjectSettings.preload;
 
 function StageLoading({ source = false }: { source?: boolean }) {
-  return <StageColumns stage={source ? <SourceDeskSkeleton /> : <ShotsStageSkeleton />} title={<div className="h-4 w-20 rounded-lg bg-foreground/10" />}
+  return <StageColumns stage={source ? <SourceDeskSkeleton /> : <ShotsStageSkeleton />} title={<div className="sg-skeleton-delayed sg-skeleton-pulse h-4 w-20 rounded-lg bg-foreground/10" />}
     inspector={<InspectorScroll><InspectorSkeleton /></InspectorScroll>} />;
 }
 
 function SourceWorkspace() {
   const { t } = useTranslation("dashboard");
-  // 本次挂载固定组件类型，避免稍后完成的预取重置编辑中的原文。
-  const [Source] = useState(() => prefetchedSource?.default ?? LazySource);
   return <Source>{(stage, inspector) => (
     <StageColumns stage={stage} title={<h2 className="flex-1 text-sm font-semibold">{t("project_overview")}</h2>}
       inspector={inspector && <InspectorScroll>{inspector}</InspectorScroll>} />
@@ -119,6 +115,10 @@ function InspectorScroll({ children }: { children: ReactNode }) {
 }
 
 export function StudioWorkArea() {
+  useEffect(() => preloadOnIdle(() => {
+    warmProjectSource();
+    warmProjectSettings();
+  }), []);
   const chrome = useWindowChrome();
   const { location } = useStudio();
   const mount = STAGE_MOUNTS[location.stage];
