@@ -131,3 +131,74 @@ async def test_real_loopback_http_roundtrip_including_unauthenticated_presigned_
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+@pytest.mark.local_port
+async def test_cached_client_recovers_after_server_drops_keepalive_connection(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """缓存客户端复用 HTTP/1.1 keep-alive 连接，并在对端意外断开空闲连接后自动重建恢复。"""
+    for env_key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(env_key, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+
+    payload = b"\x89PNG\r\n\x1a\nkeepalive-recovery-bytes"
+    state = {"conns": 0, "reqs": 0, "drop_after_first": True}
+    state_lock = threading.Lock()
+
+    class _KeepAliveHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self) -> None:
+            super().setup()
+            with state_lock:
+                state["conns"] += 1
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            with state_lock:
+                state["reqs"] += 1
+                drop_silently = state["drop_after_first"]
+                if drop_silently:
+                    state["drop_after_first"] = False
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Content-Type", "image/png")
+            self.end_headers()
+            self.wfile.write(payload)
+            self.wfile.flush()
+            if drop_silently:
+                # 响应头未声明 Connection: close，但服务端随即主动关闭连接模拟空闲连接被对端断开。
+                self.close_connection = True
+
+    class _Server(ThreadingHTTPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    try:
+        server = _Server(("127.0.0.1", 0), _KeepAliveHandler)
+    except OSError as exc:
+        pytest.skip(f"loopback bind unavailable: {exc}")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        cfg = ObjectStorageConfig(
+            "s3", "us-east-1", f"http://127.0.0.1:{port}", "local-bucket", AK, SK, addressing_style="path"
+        )
+        assert await ObjectStorageClient(cfg).get_bytes("a.png") == payload
+        # First connection was silently closed by server; cached client must transparently recover.
+        assert await ObjectStorageClient(cfg).get_bytes("a.png") == payload
+        # Subsequent requests reuse the recovered keep-alive connection.
+        for _ in range(5):
+            assert await ObjectStorageClient(cfg).get_bytes("a.png") == payload
+
+        assert state["reqs"] == 7
+        assert state["conns"] == 2
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

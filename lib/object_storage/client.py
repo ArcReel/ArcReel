@@ -7,9 +7,11 @@
 """
 
 import asyncio
+import threading
+from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, suppress
 from contextvars import copy_context
 from dataclasses import dataclass
 from functools import partial
@@ -201,7 +203,7 @@ class ObjectStorageClient:
 
     def _client(self) -> Any:
         if self._sdk is None:
-            self._sdk = create_sdk_client(self.config)
+            self._sdk = _get_cached_sdk_client(self.config)
         return self._sdk
 
     def _call(self, fn_name: str, /, **kwargs: Any) -> Any:
@@ -308,6 +310,47 @@ def create_sdk_client(config: ObjectStorageConfig) -> Any:
             response_checksum_validation="when_required",
             connect_timeout=10,
             read_timeout=30,
+            max_pool_connections=32,
             retries={"max_attempts": 2, "mode": "standard"},
         ),
     )
+
+
+_DEFAULT_CREATE_SDK_CLIENT = create_sdk_client
+_SDK_CLIENT_CACHE_MAXSIZE = 8
+_SDK_CLIENT_CACHE_LOCK = threading.Lock()
+_SDK_CLIENT_CACHE: OrderedDict[ObjectStorageConfig, Any] = OrderedDict()
+
+
+def _close_sdk_client(sdk: Any) -> None:
+    close = getattr(sdk, "close", None)
+    if callable(close):
+        with suppress(Exception):
+            close()
+
+
+def _get_cached_sdk_client(config: ObjectStorageConfig) -> Any:
+    if create_sdk_client is not _DEFAULT_CREATE_SDK_CLIENT:
+        return create_sdk_client(config)
+    evicted: Any = None
+    with _SDK_CLIENT_CACHE_LOCK:
+        cached = _SDK_CLIENT_CACHE.get(config)
+        if cached is not None:
+            _SDK_CLIENT_CACHE.move_to_end(config)
+            return cached
+        sdk = create_sdk_client(config)
+        _SDK_CLIENT_CACHE[config] = sdk
+        if len(_SDK_CLIENT_CACHE) > _SDK_CLIENT_CACHE_MAXSIZE:
+            _, evicted = _SDK_CLIENT_CACHE.popitem(last=False)
+    if evicted is not None:
+        _close_sdk_client(evicted)
+    return sdk
+
+
+def clear_sdk_client_cache() -> None:
+    """清空缓存的 S3 SDK 客户端并关闭底层连接池。"""
+    with _SDK_CLIENT_CACHE_LOCK:
+        clients = list(_SDK_CLIENT_CACHE.values())
+        _SDK_CLIENT_CACHE.clear()
+    for sdk in clients:
+        _close_sdk_client(sdk)
