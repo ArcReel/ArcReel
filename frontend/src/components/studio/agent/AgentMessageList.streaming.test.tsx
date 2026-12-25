@@ -1,0 +1,287 @@
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAssistantStore } from "@/stores/assistant-store";
+import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
+import type { TimelineEntry } from "@/types";
+import { StudioAgentContext, StudioContext, type StudioContextValue } from "../studio-context";
+import { planStudioLayout } from "../layout/plan-layout";
+
+const renderedTurnUuids: string[] = [];
+let headerRenders = 0;
+
+vi.mock("./MessageRow", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./MessageRow")>();
+  const React = await import("react");
+  const TrackedMessageRow = React.memo(function TrackedMessageRow(
+    props: React.ComponentProps<typeof actual.MessageRow>,
+  ) {
+    renderedTurnUuids.push(props.turn.uuid ?? "unknown");
+    return React.createElement(actual.MessageRow, props);
+  });
+  return { ...actual, MessageRow: TrackedMessageRow };
+});
+
+vi.mock("./AgentHeader", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./AgentHeader")>();
+  const React = await import("react");
+  return {
+    ...actual,
+    AgentHeader(props: React.ComponentProps<typeof actual.AgentHeader>) {
+      headerRenders += 1;
+      return React.createElement(actual.AgentHeader, props);
+    },
+  };
+});
+
+import { AgentMessageList } from "./AgentMessageList";
+import { StudioAgentPanel } from "../StudioAgentPanel";
+
+function makeConversationEntries(pairCount: number): TimelineEntry[] {
+  const entries: TimelineEntry[] = [];
+  for (let i = 0; i < pairCount; i += 1) {
+    entries.push({
+      seq: i * 2,
+      type: "user",
+      uuid: `u-${i}`,
+      content: [{ type: "text", text: `用户消息 ${i}` }],
+    });
+    entries.push({
+      seq: i * 2 + 1,
+      type: "assistant",
+      uuid: `a-${i}`,
+      message_id: `msg-${i}`,
+      content: [{ type: "text", text: `助手回复 ${i} **已完成**` }],
+    });
+  }
+  entries.push({
+    seq: pairCount * 2,
+    type: "user",
+    uuid: "u-last",
+    content: [{ type: "text", text: "请流式总结" }],
+  });
+  return entries;
+}
+
+describe("AgentMessageList streaming isolation and delegated observer", () => {
+  beforeEach(() => {
+    useAssistantStore.setState(useAssistantStore.getInitialState(), true);
+    renderedTurnUuids.length = 0;
+  });
+
+  it("causes 0 committed MessageRow re-renders during 30 streaming text_delta chunks", async () => {
+    await import("streamdown");
+    useAssistantStore.getState().setEntries(makeConversationEntries(40));
+
+    const view = render(<AgentMessageList />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Initial mount rendered all 81 committed turns.
+    expect(renderedTurnUuids).toHaveLength(81);
+    renderedTurnUuids.length = 0;
+
+    let rev = 1;
+    act(() => {
+      useAssistantStore.getState().applyDelta({
+        message_id: "draft-live",
+        delta_type: "block_start",
+        block_index: 0,
+        rev: rev++,
+        block: { type: "text", text: "" },
+      });
+    });
+
+    for (let i = 0; i < 30; i += 1) {
+      act(() => {
+        useAssistantStore.getState().applyDelta({
+          message_id: "draft-live",
+          delta_type: "text_delta",
+          block_index: 0,
+          rev: rev++,
+          text: `片段${i} `,
+        });
+      });
+    }
+
+    // Every single render during streaming belonged ONLY to the draft row — 0 committed MessageRows re-rendered!
+    const committedRerenders = renderedTurnUuids.filter((uuid) => uuid !== "draft-draft-live");
+    expect(committedRerenders).toEqual([]);
+    expect(renderedTurnUuids.length).toBeGreaterThanOrEqual(30);
+    expect(view.container).toHaveTextContent("片段29");
+    view.unmount();
+  });
+
+  it("delegates code-block focus preservation to a single container observer and restores focus on swap", async () => {
+    await import("streamdown");
+
+    let observeCalls = 0;
+    let activeObservers = 0;
+    let peakObservers = 0;
+    const OrigMO = globalThis.MutationObserver;
+    class CountingMO {
+      private inner: MutationObserver;
+      private observing = false;
+      constructor(cb: MutationCallback) {
+        this.inner = new OrigMO(cb);
+      }
+      observe(target: Node, options?: MutationObserverInit) {
+        observeCalls += 1;
+        if (!this.observing) {
+          this.observing = true;
+          activeObservers += 1;
+          if (activeObservers > peakObservers) peakObservers = activeObservers;
+        }
+        return this.inner.observe(target, options);
+      }
+      disconnect() {
+        if (this.observing) {
+          this.observing = false;
+          activeObservers -= 1;
+        }
+        return this.inner.disconnect();
+      }
+      takeRecords() {
+        return this.inner.takeRecords();
+      }
+    }
+    globalThis.MutationObserver = CountingMO as unknown as typeof MutationObserver;
+
+    try {
+      useAssistantStore.getState().setEntries(makeConversationEntries(25));
+      const view = render(<AgentMessageList />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // Only the message scroller's own observer (at most 1) is active when unfocused — NOT 25+ StreamMarkdown observers!
+      expect(peakObservers).toBeLessThanOrEqual(1);
+
+      const viewport = view.container.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
+      expect(viewport).not.toBeNull();
+
+      // Simulate a Streamdown code-block placeholder being focused and swapped by hydrated DOM.
+      const host = document.createElement("div");
+      const placeholder = document.createElement("div");
+      placeholder.setAttribute("data-streamdown", "code-block-body");
+      placeholder.tabIndex = 0;
+      host.appendChild(placeholder);
+      viewport.appendChild(host);
+
+      const beforeFocusObserveCalls = observeCalls;
+      fireEvent.focusIn(placeholder);
+      placeholder.focus();
+      expect(placeholder).toHaveFocus();
+      expect(observeCalls).toBe(beforeFocusObserveCalls + 1);
+
+      const hydrated = document.createElement("div");
+      hydrated.setAttribute("data-streamdown", "code-block-body");
+      hydrated.tabIndex = 0;
+      host.replaceChild(hydrated, placeholder);
+      document.body.focus();
+
+      await waitFor(() => {
+        expect(hydrated).toHaveFocus();
+      });
+
+      // Unmounting disconnects all observers cleanly (0 leaked observers).
+      view.unmount();
+      expect(activeObservers).toBe(0);
+    } finally {
+      globalThis.MutationObserver = OrigMO;
+    }
+  });
+
+  it("does not re-render StudioAgentPanel or committed MessageRows during streaming deltas", async () => {
+    await import("streamdown");
+    useAssistantStore.getState().setCurrentSessionId("s-1");
+    useAssistantStore.getState().setEntries(makeConversationEntries(10));
+
+    const studioCtx: StudioContextValue = {
+      location: {
+        project: "demo",
+        view: "workbench",
+        stage: "shots",
+        episode: 1,
+        selection: null,
+        session: "s-1",
+        approvalId: null,
+        settingsTab: null,
+      },
+      layout: planStudioLayout({
+        viewportWidth: 1600,
+        rootFontSize: 14,
+        stage: "shots",
+        inspectorKind: "none",
+        wideStage: false,
+        agentOpen: true,
+        sidebarPreference: "full",
+        inspectorDrawerOpen: false,
+      }),
+      go: vi.fn(),
+      openFocus: vi.fn(),
+      openNotification: vi.fn(),
+      canReturn: false,
+      returnToOrigin: vi.fn(),
+      dismissReturn: vi.fn(),
+      openSession: vi.fn(),
+      closeAgent: vi.fn(),
+    };
+    const agentApi: AssistantSessionApi = {
+      sendMessage: vi.fn(),
+      renameSession: vi.fn(),
+      rewriteMessage: vi.fn(),
+      branchFromSummary: vi.fn(),
+      answerQuestion: vi.fn(),
+      respondApproval: vi.fn(),
+      interrupt: vi.fn(),
+      createNewSession: vi.fn(),
+      retrySessionList: vi.fn(),
+      switchSession: vi.fn(),
+      deleteSession: vi.fn(),
+      updateQueuedMessage: vi.fn(),
+      updateSessionConfig: vi.fn(),
+    };
+
+    const view = render(
+      <StudioContext.Provider value={studioCtx}>
+        <StudioAgentContext.Provider value={agentApi}>
+          <StudioAgentPanel />
+        </StudioAgentContext.Provider>
+      </StudioContext.Provider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    headerRenders = 0;
+    renderedTurnUuids.length = 0;
+
+    let rev = 1;
+    act(() => {
+      useAssistantStore.getState().applyDelta({
+        message_id: "draft-panel",
+        delta_type: "block_start",
+        block_index: 0,
+        rev: rev++,
+        block: { type: "text", text: "" },
+      });
+    });
+    for (let i = 0; i < 30; i += 1) {
+      act(() => {
+        useAssistantStore.getState().applyDelta({
+          message_id: "draft-panel",
+          delta_type: "text_delta",
+          block_index: 0,
+          rev: rev++,
+          text: `t${i} `,
+        });
+      });
+    }
+
+    expect(headerRenders).toBe(0);
+    expect(renderedTurnUuids.filter((uuid) => uuid !== "draft-draft-panel")).toEqual([]);
+    expect(view.container).toHaveTextContent("t29");
+    view.unmount();
+  });
+});

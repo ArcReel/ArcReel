@@ -43,6 +43,25 @@ export interface AssistantStreamController {
   removeApproval: (id: string) => void;
 }
 
+type FrameHandle =
+  | { kind: "raf"; id: number }
+  | { kind: "timeout"; id: ReturnType<typeof setTimeout> };
+
+function scheduleFrame(callback: () => void): FrameHandle {
+  if (typeof globalThis.requestAnimationFrame === "function") {
+    return { kind: "raf", id: globalThis.requestAnimationFrame(() => callback()) };
+  }
+  return { kind: "timeout", id: setTimeout(callback, 0) };
+}
+
+function cancelFrame(handle: FrameHandle): void {
+  if (handle.kind === "raf") {
+    globalThis.cancelAnimationFrame(handle.id);
+  } else {
+    clearTimeout(handle.id);
+  }
+}
+
 export function createAssistantStreamController(deps: {
   store: AssistantStoreApi;
   onTerminalFromRunning: (projectName: string) => void;
@@ -55,6 +74,39 @@ export function createAssistantStreamController(deps: {
   let approvalReplay: Map<string, PendingApproval | null> | null = null;
   let status: SessionStatus = "idle";
   let statusCursor: StreamStatusCursor | null = null;
+  let pendingDeltas: DraftDeltaPayload[] = [];
+  let deltaFrame: FrameHandle | null = null;
+
+  const cancelPendingDeltas = () => {
+    if (deltaFrame !== null) {
+      cancelFrame(deltaFrame);
+      deltaFrame = null;
+    }
+    pendingDeltas = [];
+  };
+
+  const flushPendingDeltas = () => {
+    if (deltaFrame !== null) {
+      cancelFrame(deltaFrame);
+      deltaFrame = null;
+    }
+    if (pendingDeltas.length === 0) return;
+    const batch = pendingDeltas;
+    pendingDeltas = [];
+    if (streamSessionId && store.getState().currentSessionId === streamSessionId) {
+      store.getState().applyDeltas(batch);
+    }
+  };
+
+  const enqueueDelta = (payload: DraftDeltaPayload) => {
+    pendingDeltas.push(payload);
+    if (deltaFrame === null) {
+      deltaFrame = scheduleFrame(() => {
+        deltaFrame = null;
+        flushPendingDeltas();
+      });
+    }
+  };
 
   const syncPendingQuestion = (question: PendingQuestion | null) => {
     store.getState().setPendingQuestion(question);
@@ -72,6 +124,7 @@ export function createAssistantStreamController(deps: {
   };
 
   const close = () => {
+    flushPendingDeltas();
     if (stream) {
       stream.close();
       stream = null;
@@ -85,11 +138,13 @@ export function createAssistantStreamController(deps: {
     sessionId: string,
   ): Record<string, (payload: Record<string, unknown>) => void> => ({
     entry(entry) {
+      flushPendingDeltas();
       if (typeof entry.seq === "number" && typeof entry.type === "string") {
         store.getState().appendEntry(entry as unknown as TimelineEntry);
       }
     },
     draft(payload) {
+      cancelPendingDeltas();
       const draft = (payload.draft ?? null) as DraftState | null;
       const rev = typeof payload.rev === "number" ? payload.rev : 0;
       store.getState().setDraftSnapshot(draft, rev);
@@ -97,10 +152,11 @@ export function createAssistantStreamController(deps: {
     },
     delta(payload) {
       if (typeof payload.message_id === "string" && typeof payload.rev === "number") {
-        store.getState().applyDelta(payload as unknown as DraftDeltaPayload);
+        enqueueDelta(payload as unknown as DraftDeltaPayload);
       }
     },
     status(data) {
+      flushPendingDeltas();
       if (approvalReplay) {
         const pending = [...approvalReplay.values()].filter((approval) => approval !== null);
         approvalReplay = null;
@@ -217,7 +273,15 @@ export function createAssistantStreamController(deps: {
       sessionId,
       after,
       onOpen() {
-        if (stream === handle) approvalReplay = new Map();
+        if (stream === handle) {
+          flushPendingDeltas();
+          approvalReplay = new Map();
+        }
+      },
+      onError() {
+        if (stream === handle) {
+          flushPendingDeltas();
+        }
       },
       onEvent(event, payload) {
         const isActiveStream =

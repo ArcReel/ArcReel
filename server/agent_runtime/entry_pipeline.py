@@ -56,6 +56,17 @@ def _safe_json_parse(value: str) -> Any | None:
         return None
 
 
+def _join_chunks(chunks: list[str]) -> str:
+    """Join and compact a list of string chunks in place."""
+    if not chunks:
+        return ""
+    if len(chunks) == 1:
+        return chunks[0]
+    joined = "".join(chunks)
+    chunks[:] = [joined]
+    return joined
+
+
 class DraftAccumulator:
     """流式预览态：按 message_id 累积 content block，服务端内存态、不落盘。"""
 
@@ -63,7 +74,10 @@ class DraftAccumulator:
         self._message_id: str | None = None
         self._parent_tool_use_id: str | None = None
         self._blocks: dict[int, dict[str, Any]] = {}
-        self._tool_input_json: dict[int, str] = {}
+        self._text_chunks: dict[int, list[str]] = {}
+        self._thinking_chunks: dict[int, list[str]] = {}
+        self._tool_input_chunks: dict[int, list[str]] = {}
+        self._tool_input_dirty: set[int] = set()
         self._rev = 0
 
     @property
@@ -102,6 +116,7 @@ class DraftAccumulator:
                 content_block = {"type": "text", "text": ""}
             block = normalize_block(content_block)
             self._blocks[index] = block
+            self._clear_index_chunks(index)
             return self._delta_payload("block_start", index, {"block": copy.deepcopy(block)})
 
         if event_type == "content_block_delta":
@@ -117,7 +132,12 @@ class DraftAccumulator:
                 index = self._resolve_index(event)
                 block = self._ensure_block(index, "text")
                 block["type"] = "text"
-                block["text"] = f"{block.get('text', '')}{chunk}"
+                chunks = self._text_chunks.get(index)
+                if chunks is None:
+                    existing = block.get("text", "")
+                    chunks = [existing] if isinstance(existing, str) and existing else []
+                    self._text_chunks[index] = chunks
+                chunks.append(chunk)
                 return self._delta_payload("text_delta", index, {"text": chunk})
 
             if delta_type == "thinking_delta":
@@ -127,7 +147,12 @@ class DraftAccumulator:
                 index = self._resolve_index(event)
                 block = self._ensure_block(index, "thinking")
                 block["type"] = "thinking"
-                block["thinking"] = f"{block.get('thinking', '')}{chunk}"
+                chunks = self._thinking_chunks.get(index)
+                if chunks is None:
+                    existing = block.get("thinking", "")
+                    chunks = [existing] if isinstance(existing, str) and existing else []
+                    self._thinking_chunks[index] = chunks
+                chunks.append(chunk)
                 return self._delta_payload("thinking_delta", index, {"thinking": chunk})
 
             if delta_type == "input_json_delta":
@@ -139,11 +164,12 @@ class DraftAccumulator:
                 block["type"] = "tool_use"
                 if not isinstance(block.get("input"), dict):
                     block["input"] = {}
-                updated_json = f"{self._tool_input_json.get(index, '')}{chunk}"
-                self._tool_input_json[index] = updated_json
-                parsed = _safe_json_parse(updated_json)
-                if isinstance(parsed, dict):
-                    block["input"] = parsed
+                chunks = self._tool_input_chunks.get(index)
+                if chunks is None:
+                    chunks = []
+                    self._tool_input_chunks[index] = chunks
+                chunks.append(chunk)
+                self._tool_input_dirty.add(index)
                 return self._delta_payload("input_json_delta", index, {"partial_json": chunk})
 
         return None
@@ -171,18 +197,46 @@ class DraftAccumulator:
         """
         if self._message_id is None or not self._blocks:
             return None
+        for index, chunks in self._text_chunks.items():
+            block = self._blocks.get(index)
+            if block is not None and chunks:
+                block["text"] = _join_chunks(chunks)
+        for index, chunks in self._thinking_chunks.items():
+            block = self._blocks.get(index)
+            if block is not None and chunks:
+                block["thinking"] = _join_chunks(chunks)
+        tool_json: dict[int, str] = {}
+        for index, chunks in self._tool_input_chunks.items():
+            raw_json = _join_chunks(chunks)
+            tool_json[index] = raw_json
+            if index in self._tool_input_dirty:
+                self._tool_input_dirty.discard(index)
+                block = self._blocks.get(index)
+                if block is not None:
+                    parsed = _safe_json_parse(raw_json)
+                    if isinstance(parsed, dict):
+                        block["input"] = parsed
         ordered = [copy.deepcopy(self._blocks[index]) for index in sorted(self._blocks)]
         return {
             "message_id": self._message_id,
             "parent_tool_use_id": self._parent_tool_use_id,
             "content": ordered,
             "rev": self._rev,
-            "tool_json": dict(self._tool_input_json),
+            "tool_json": tool_json,
         }
+
+    def _clear_index_chunks(self, index: int) -> None:
+        self._text_chunks.pop(index, None)
+        self._thinking_chunks.pop(index, None)
+        self._tool_input_chunks.pop(index, None)
+        self._tool_input_dirty.discard(index)
 
     def _reset_blocks(self) -> None:
         self._blocks.clear()
-        self._tool_input_json.clear()
+        self._text_chunks.clear()
+        self._thinking_chunks.clear()
+        self._tool_input_chunks.clear()
+        self._tool_input_dirty.clear()
 
     def _resolve_index(self, event: dict[str, Any]) -> int:
         index = _coerce_index(event.get("index"))

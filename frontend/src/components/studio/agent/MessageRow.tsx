@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { AgentWorkGroup } from "./AgentWorkGroup";
 import { Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -28,7 +29,7 @@ interface MessageRowProps {
   onSubmitEdit?: (turnUuid: string, text: string, images: ImagePayload[]) => void;
 }
 
-export function MessageRow({
+export const MessageRow = memo(function MessageRow({
   turn,
   streaming = false,
   announce = false,
@@ -69,7 +70,7 @@ export function MessageRow({
     default:
       return null;
   }
-}
+});
 
 function UserMessage({ turn, onStartEdit }: { turn: Turn; onStartEdit?: (text: string) => void }) {
   const { t } = useTranslation("dashboard");
@@ -156,7 +157,13 @@ function AgentMessage({ turn, streaming }: { turn: Turn; streaming: boolean }) {
           if (work) return (
             <AgentWorkGroup key={key} items={items} streaming={streaming && items.at(-1)?.index === blocks.length - 1} />
           );
-          if (block.type === "text") return <div key={key} className="max-w-[40em]"><TextBlock text={block.text} /></div>;
+          if (block.type === "text") {
+            return (
+              <div key={key} className="max-w-[40em]">
+                <TextBlock text={block.text} streaming={streaming && index === blocks.length - 1} />
+              </div>
+            );
+          }
           return <ContentBlockRenderer key={key} block={block} index={index} streaming={streaming && index === blocks.length - 1} />;
         })}
         {!streaming && Boolean(text.trim()) && (

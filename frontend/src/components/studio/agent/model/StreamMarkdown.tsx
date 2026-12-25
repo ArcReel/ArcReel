@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import { parseAppLink } from "@/utils/app-link";
@@ -155,41 +155,63 @@ function buildRehypePlugins(defaults: Record<string, unknown>): unknown[] {
 // 代码块的焦点：Streamdown 的代码块主体按需加载，分块到达时整块替换先渲染的占位节点，
 // 此前聚焦在代码块上的焦点会落回 body。记下聚焦的是第几个代码块，节点被替换后把焦点
 // 交给同一位置的新节点；焦点已经移到别处时不抢回。
+// 在消息列表容器上统一委托单个监听，避免每条消息各挂一个 MutationObserver。
 
 const CODE_BLOCK_BODY = '[data-streamdown="code-block-body"]';
 
-function useKeepCodeBlockFocus(root: HTMLElement | null): void {
+export const CodeBlockFocusDelegatedContext = createContext(false);
+
+export function useKeepCodeBlockFocus(root: HTMLElement | null): void {
   useEffect(() => {
     if (!root) return;
     let focused: { node: HTMLElement; index: number } | null = null;
+    let observing = false;
     const codeBlocks = () => Array.from(root.querySelectorAll<HTMLElement>(CODE_BLOCK_BODY));
 
-    const onFocusIn = (event: FocusEvent) => {
-      const target = event.target;
-      focused = target instanceof HTMLElement && target.matches(CODE_BLOCK_BODY)
-        ? { node: target, index: codeBlocks().indexOf(target) }
-        : null;
+    const stopObserving = () => {
+      if (observing) {
+        observer.disconnect();
+        observing = false;
+      }
     };
-    const onFocusOut = () => {
-      queueMicrotask(() => {
-        if (focused?.node.isConnected) focused = null;
-      });
-    };
+
     const observer = new MutationObserver(() => {
       if (!focused || focused.node.isConnected) return;
       const { index } = focused;
       focused = null;
+      stopObserving();
       if (document.activeElement && document.activeElement !== document.body) return;
       codeBlocks()[index]?.focus({ preventScroll: true });
     });
 
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.matches(CODE_BLOCK_BODY)) {
+        focused = { node: target, index: codeBlocks().indexOf(target) };
+        if (!observing) {
+          observer.observe(root, { childList: true, subtree: true });
+          observing = true;
+        }
+      } else {
+        focused = null;
+        stopObserving();
+      }
+    };
+    const onFocusOut = () => {
+      queueMicrotask(() => {
+        if (focused?.node.isConnected) {
+          focused = null;
+          stopObserving();
+        }
+      });
+    };
+
     root.addEventListener("focusin", onFocusIn);
     root.addEventListener("focusout", onFocusOut);
-    observer.observe(root, { childList: true, subtree: true });
     return () => {
       root.removeEventListener("focusin", onFocusIn);
       root.removeEventListener("focusout", onFocusOut);
-      observer.disconnect();
+      stopObserving();
     };
   }, [root]);
 }
@@ -197,13 +219,19 @@ function useKeepCodeBlockFocus(root: HTMLElement | null): void {
 interface StreamMarkdownProps {
   content: string;
   size?: "default" | "compact";
+  streaming?: boolean;
 }
 
-export function StreamMarkdown({ content, size = "default" }: StreamMarkdownProps) {
+export const StreamMarkdown = memo(function StreamMarkdown({
+  content,
+  size = "default",
+  streaming = false,
+}: StreamMarkdownProps) {
   const { t, i18n } = useTranslation("dashboard");
+  const delegated = useContext(CodeBlockFocusDelegatedContext);
   const [streamdown, setStreamdown] = useState<LoadedStreamdown | null>(() => cachedStreamdown);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  useKeepCodeBlockFocus(root);
+  useKeepCodeBlockFocus(delegated ? null : root);
   const codeLabel = t("chat_code_block_label");
   const tableLabel = t("chat_table_label");
   const rehypePlugins = useMemo(
@@ -262,11 +290,11 @@ export function StreamMarkdown({ content, size = "default" }: StreamMarkdownProp
   }
 
   return (
-    <div ref={setRoot} className="contents">
+    <div ref={delegated ? undefined : setRoot} className="contents">
       <streamdown.Component
         key={i18n.resolvedLanguage}
         className={size === "compact" ? "markdown-body text-xs leading-5" : "markdown-body text-sm leading-6"}
-        parseIncompleteMarkdown={true}
+        parseIncompleteMarkdown={streaming}
         remarkPlugins={streamdown.remarkPlugins}
         rehypePlugins={rehypePlugins}
         allowedTags={ALLOWED_TAGS}
@@ -277,4 +305,4 @@ export function StreamMarkdown({ content, size = "default" }: StreamMarkdownProp
       </streamdown.Component>
     </div>
   );
-}
+});

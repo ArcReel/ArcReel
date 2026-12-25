@@ -314,13 +314,11 @@ def _credential_fingerprint(binding: UpstreamApiBinding | None) -> str | None:
     if binding is None:
         return None
     values = json.dumps((binding.api_key, binding.base_url, binding.billing_mode)).encode()
-    return hashlib.scrypt(values, salt=_CREDENTIAL_FINGERPRINT_SALT, n=16384, r=8, p=1).hex()
+    return hmac.new(_CREDENTIAL_FINGERPRINT_SALT, values, hashlib.sha256).hexdigest()
 
 
 async def credential_fingerprint_async(binding: UpstreamApiBinding | None) -> str | None:
-    if binding is None:
-        return None
-    return await asyncio.to_thread(_credential_fingerprint, binding)
+    return _credential_fingerprint(binding)
 
 
 def same_credential_fingerprint(left: str | None, right: str | None) -> bool:
