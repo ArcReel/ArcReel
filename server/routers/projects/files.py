@@ -520,7 +520,7 @@ async def upload_file(
         )
 
     try:
-        content = await file.read()
+        content = await file.read(spec.max_bytes + 1) if spec.max_bytes is not None else await file.read()
 
         if spec.max_bytes is not None and len(content) > spec.max_bytes:
             raise HTTPException(
