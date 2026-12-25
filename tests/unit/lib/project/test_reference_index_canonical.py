@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.project.reference_index import ReferenceIndex
+from lib.project.reference_index import FileRole, ReferenceIndex
 
 
 def _is_case_insensitive_dir(directory: Path) -> bool:
@@ -92,3 +92,16 @@ def test_canonical_resolves_case_variants_in_o1_without_restatting_directory(
     for i in range(50):
         assert index._canonical(f"storyboards/shot_{i:03d}.PNG") == f"storyboards/Shot_{i:03d}.png"
     assert lstat_calls == 0
+
+
+def test_zero_directory_entry_ids_preserve_case_variant_reference(tmp_path: Path, monkeypatch) -> None:
+    asset = tmp_path / "Hero.png"
+    asset.write_bytes(b"png")
+    (tmp_path / "project.json").write_text('{"style_image":"hero.PNG"}')
+    lstat = os.lstat
+    with monkeypatch.context() as patch:
+        patch.setattr(os.DirEntry, "stat", lambda *args, **kwargs: os.stat_result((0,) * 10))
+        patch.setattr(os, "lstat", lambda path, **kw: lstat(asset if path == tmp_path / "hero.PNG" else path, **kw))
+        index = ReferenceIndex.build(tmp_path)
+
+    assert index.role_of(asset.name) == FileRole.REFERENCED

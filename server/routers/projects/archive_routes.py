@@ -30,6 +30,7 @@ from lib.infra.async_thread import (
 )
 from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 from lib.material.formal_objects import formal_commit_on
+from lib.material.work_files import load_project_json
 from lib.project.project_manager import get_project_manager
 from server.http.auth import (
     DOWNLOAD_TOKEN_EXPIRY_SECONDS,
@@ -85,10 +86,25 @@ class _CleanupFileResponse(FileResponse):
 
 PREPARED_EXPORT_MAX_ENTRIES = 8
 
+_ProjectIdentity = tuple[int, int, str | None]
+
+
+def _project_identity(name: str) -> _ProjectIdentity:
+    manager = get_project_manager()
+    project_dir = manager.get_project_path(name)
+    if not (project_dir / manager.PROJECT_FILE).is_file():
+        raise FileNotFoundError(name)
+    directory = project_dir.stat()
+    # A deleted directory's inode can be reused immediately on recreation.
+    metadata = load_project_json(project_dir).get("metadata")
+    created = metadata.get("created_at") if isinstance(metadata, dict) else None
+    return directory.st_dev, directory.st_ino, created
+
 
 @dataclass
 class _PreparedExport:
     project_name: str
+    project_identity: _ProjectIdentity
     scope: str
     archive_path: Path
     download_name: str
@@ -127,6 +143,7 @@ class PreparedExportStore:
         download_token: str,
         *,
         project_name: str,
+        project_identity: _ProjectIdentity,
         scope: str,
         archive_path: Path,
         download_name: str,
@@ -140,6 +157,7 @@ class PreparedExportStore:
         now = time.monotonic()
         entry = _PreparedExport(
             project_name=project_name,
+            project_identity=project_identity,
             scope=scope,
             archive_path=archive_path,
             download_name=download_name,
@@ -168,7 +186,7 @@ class PreparedExportStore:
         for path in to_cleanup:
             _cleanup_temp_file(str(path))
 
-    def take(self, download_token: str, *, project_name: str, scope: str) -> tuple[Path, str] | None:
+    def take(self, download_token: str, *, project_name: str, scope: str) -> _PreparedExport | None:
         token_key = _hash_download_token(download_token)
         now = time.monotonic()
         to_cleanup: list[Path] = []
@@ -184,7 +202,7 @@ class PreparedExportStore:
             _cleanup_temp_file(str(path))
         if chosen is None or not chosen.archive_path.is_file():
             return None
-        return chosen.archive_path, chosen.download_name
+        return chosen
 
     def purge_expired(self) -> int:
         now = time.monotonic()
@@ -378,23 +396,26 @@ async def create_export_token(
 
     archive_paths: list[Path] = []
 
-    def _sync() -> tuple[Path, str, dict[str, list[dict]]]:
-        if not get_project_manager().project_exists(name):
-            raise HTTPException(status_code=404, detail=_t("project_not_found", name=name))
+    def _sync() -> tuple[Path, str, dict[str, list[dict]], _ProjectIdentity]:
+        try:
+            identity = _project_identity(name)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=_t("project_not_found", name=name)) from exc
         archive_path, download_name, exported = archive_service.export_project_with_diagnostics(name, scope=scope)
         archive_paths.append(archive_path)
-        return archive_path, download_name, exported.to_export_payload(_t)
+        return archive_path, download_name, exported.to_export_payload(_t), identity
 
     stored = False
     try:
         async with archive_service.export_materials_held(name, scope=scope):
-            archive_path, download_name, diagnostics = await run_sync_transaction(_sync)
+            archive_path, download_name, diagnostics, identity = await run_sync_transaction(_sync)
         username = current_user.sub
         download_token = create_download_token(username, name)
         await run_noninterruptible_sync(
             lambda: get_prepared_export_store().put(
                 download_token,
                 project_name=name,
+                project_identity=identity,
                 scope=scope,
                 archive_path=archive_path,
                 download_name=download_name,
@@ -442,7 +463,7 @@ async def export_project_archive(
         lambda: get_prepared_export_store().take(download_token, project_name=name, scope=scope)
     )
     if prepared is not None:
-        archive_paths.append(prepared[0])
+        archive_paths.append(prepared.archive_path)
 
     def _export() -> tuple[Path, str]:
         archive_path, download_name = archive_service.export_project(name, scope=scope)
@@ -452,10 +473,9 @@ async def export_project_archive(
     handed_off = False
     try:
         if prepared is not None:
-            project_manager = getattr(archive_service, "project_manager", None) or get_project_manager()
-            if not await run_sync_transaction(project_manager.project_exists, name):
+            if await run_sync_transaction(_project_identity, name) != prepared.project_identity:
                 raise FileNotFoundError(name)
-            archive_path, download_name = prepared
+            archive_path, download_name = prepared.archive_path, prepared.download_name
         else:
             async with archive_service.export_materials_held(name, scope=scope):
                 archive_path, download_name = await run_sync_transaction(_export)

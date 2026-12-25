@@ -610,7 +610,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
         for versions in batches:
             _, retained = self._current_export_versions(versions)
             keep.update(retained)
-            for bucket in versions.values():
+            for resource_type, bucket in versions.items():
                 if not isinstance(bucket, dict):
                     continue
                 for info in bucket.values():
@@ -624,12 +624,13 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                         if not isinstance(record, dict):
                             continue
                         file_rel = record.get("file")
-                        if not isinstance(file_rel, str):
+                        if not isinstance(file_rel, str) or not VersionManager.is_managed_snapshot_path(
+                            resource_type, file_rel
+                        ):
                             continue
-                        normalized = file_rel.replace("\\", "/")
-                        all_tracked.add(normalized)
+                        all_tracked.add(file_rel)
                         if current_ver is not None and record.get("version") == current_ver:
-                            keep.add(normalized)
+                            keep.add(file_rel)
         skippable = all_tracked - keep
         if not skippable:
             return frozenset()
@@ -757,10 +758,14 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                 rel_posix = (relative_dir / filename).as_posix()
                 if expected_stats is not None and expected_digests is not None:
                     expected_sig = expected_stats.get(rel_posix)
-                    if expected_sig is not None and _stat_signature(path.stat()) == expected_sig:
+                    current_stat = path.stat()
+                    if expected_sig is not None and _stat_signature(current_stat) == expected_sig:
+                        remember_file_digest(current_stat, expected_digests[rel_posix])
                         signature.append((rel_posix, expected_digests[rel_posix]))
                         continue
-                signature.append((rel_posix, sha256_file(path)))
+                # The digest cache omits ctime. A same-size rewrite can restore mtime.
+                with path.open("rb") as source:
+                    signature.append((rel_posix, digest_stream(source.read)[0]))
         return tuple(signature)
 
     def _iter_visible_tree(
@@ -846,7 +851,6 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                 rel_posix = (relative_dir / filename).as_posix()
                 opened_sig = _stat_signature(opened_stat)
                 if opened_sig == _stat_signature(completed_stat):
-                    remember_file_digest(opened_stat, hexdigest)
                     copied_stats[rel_posix] = opened_sig
                     copied_digests[rel_posix] = hexdigest
                     dest_stat = destination_path.stat()

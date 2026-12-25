@@ -33,7 +33,7 @@ from lib.infra.subprocess_deadline import (
 DEFAULT_PROBE_DEADLINE_SECONDS = 30.0
 MEDIA_PROBE_CACHE_CAPACITY = 4096
 
-MediaProbeCacheKey = tuple[str, FileIdentity]
+MediaProbeCacheKey = tuple[str, FileIdentity, int]
 
 _AV_PKT_FLAG_DISCARD = 0x0004
 _AV_NOPTS_VALUE = -(2**63)
@@ -135,7 +135,7 @@ def _stat_probe_key(path: Path) -> tuple[MediaProbeCacheKey, os.stat_result] | N
         return None
     if not stat.S_ISREG(file_stat.st_mode):
         return None
-    return (str(resolved), file_identity(file_stat)), file_stat
+    return (str(resolved), file_identity(file_stat), file_stat.st_ctime_ns), file_stat
 
 
 def _lookup_probe_cache(
@@ -160,8 +160,7 @@ def _remember_probe(
     after = _stat_probe_key(path)
     if after is None:
         return
-    after_key, after_stat = after
-    if after_key == before_key and after_stat.st_ctime_ns == before_stat.st_ctime_ns:
+    if after[0] == before_key:
         get_media_probe_cache().put(before_key, probe)
 
 

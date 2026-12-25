@@ -273,6 +273,9 @@ class ReferenceIndex:
                 for dirent in it:
                     try:
                         entry_stat = dirent.stat(follow_symlinks=False)
+                        if not entry_stat.st_ino or not entry_stat.st_dev:
+                            # Windows directory enumeration can omit file identity.
+                            entry_stat = os.stat(dirent.path, follow_symlinks=False)
                     except FileNotFoundError:
                         continue
                     inodes.setdefault((entry_stat.st_dev, entry_stat.st_ino), dirent.name)

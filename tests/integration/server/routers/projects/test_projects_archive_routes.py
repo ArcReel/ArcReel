@@ -455,8 +455,9 @@ class TestPreparedExportReuseAndCleanup:
             assert len(export_calls) == 2
             assert not created_zips[1].exists()
 
+    @pytest.mark.parametrize("recreate", [False, True])
     def test_scope_mismatch_and_deleted_project_do_not_serve_stale_prepared_zip(
-        self, tmp_path: Path, monkeypatch
+        self, tmp_path: Path, monkeypatch, recreate: bool
     ) -> None:
         from server.routers.projects.archive_routes import PreparedExportStore, bind_prepared_export_store
 
@@ -483,6 +484,8 @@ class TestPreparedExportReuseAndCleanup:
             from lib.infra.api_errors import NotFoundError
 
             shutil.rmtree(pm.get_project_path("demo"))
+            if recreate:
+                _create_demo_project(pm)
             with pytest.raises(NotFoundError):
                 client.get(
                     "/api/v1/projects/demo/export",
@@ -501,12 +504,12 @@ class TestPreparedExportReuseAndCleanup:
         for z in (z1, z2, z3, z_exp):
             z.write_bytes(b"zip")
 
+        project = {"project_name": "demo", "project_identity": (1, 2, None), "scope": "full"}
+
         # 1. TTL expiry timer unlinks without requiring another request.
         import time
 
-        store.put(
-            "tok-exp", project_name="demo", scope="full", archive_path=z_exp, download_name="a.zip", ttl_seconds=0.05
-        )
+        store.put("tok-exp", **project, archive_path=z_exp, download_name="a.zip", ttl_seconds=0.05)
         for _ in range(50):
             if not z_exp.exists():
                 break
@@ -515,9 +518,9 @@ class TestPreparedExportReuseAndCleanup:
         assert len(store) == 0
 
         # 2. LRU eviction unlinks oldest file when capacity exceeded.
-        store.put("tok-1", project_name="demo", scope="full", archive_path=z1, download_name="1.zip")
-        store.put("tok-2", project_name="demo", scope="full", archive_path=z2, download_name="2.zip")
-        store.put("tok-3", project_name="demo", scope="full", archive_path=z3, download_name="3.zip")
+        store.put("tok-1", **project, archive_path=z1, download_name="1.zip")
+        store.put("tok-2", **project, archive_path=z2, download_name="2.zip")
+        store.put("tok-3", **project, archive_path=z3, download_name="3.zip")
         assert not z1.exists()
         assert z2.exists()
         assert z3.exists()
