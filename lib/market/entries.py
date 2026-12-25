@@ -2,16 +2,20 @@
 
 import asyncio
 import hashlib
+import json
 import logging
+import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import quote
 
 import httpx2
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core import MAX_INDEX_BYTES
 from arcreel_market_core.market.fetch import (
@@ -41,6 +45,18 @@ from .sources import PROXY_PREFIX_SETTING
 logger = logging.getLogger(__name__)
 
 ICON_CACHE_SIZE = 256
+SNAPSHOT_CACHE_SIZE = 32
+
+
+@dataclass(frozen=True)
+class _ParsedSnapshot:
+    entries: tuple[MarketIndexEntry, ...]
+    by_slug: Mapping[str, MarketIndexEntry]
+
+
+_EMPTY_SNAPSHOT = _ParsedSnapshot(entries=(), by_slug=MappingProxyType({}))
+_snapshot_cache: OrderedDict[bytes, _ParsedSnapshot] = OrderedDict()
+_snapshot_cache_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -92,23 +108,53 @@ class MarketAssetInvalidError(Exception):
     """取回的条目资产不可用：定义不是 JSON，或 icon 未过格式把关。消息即原因。"""
 
 
+def _index_digest(document: object) -> bytes | None:
+    try:
+        encoded = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("ascii")
+    except TypeError, ValueError:
+        return None
+    return hashlib.blake2b(encoded, digest_size=32).digest()
+
+
+def _parse_snapshot(source: MarketSource) -> _ParsedSnapshot:
+    try:
+        entries = parse_index(source.cached_index).entries
+    except MarketIndexError:
+        logger.warning("market source %s has an unreadable cached index", source.id)
+        return _EMPTY_SNAPSHOT
+    unique: dict[str, MarketIndexEntry] = {}
+    for entry in entries:
+        unique.setdefault(entry.slug, entry)
+    return _ParsedSnapshot(entries=tuple(unique.values()), by_slug=MappingProxyType(unique))
+
+
+def _cached_snapshot(source: MarketSource) -> _ParsedSnapshot:
+    if source.cached_index is None:
+        return _EMPTY_SNAPSHOT
+    digest = _index_digest(source.cached_index)
+    if digest is None:
+        return _parse_snapshot(source)
+    with _snapshot_cache_lock:
+        cached = _snapshot_cache.get(digest)
+        if cached is not None:
+            _snapshot_cache.move_to_end(digest)
+            return cached
+    parsed = _parse_snapshot(source)
+    with _snapshot_cache_lock:
+        _snapshot_cache[digest] = parsed
+        _snapshot_cache.move_to_end(digest)
+        while len(_snapshot_cache) > SNAPSHOT_CACHE_SIZE:
+            _snapshot_cache.popitem(last=False)
+    return parsed
+
+
 def snapshot_entries(source: MarketSource) -> tuple[MarketIndexEntry, ...]:
     """市场源缓存快照里本客户端认识的条目；从未抓取或快照已读不懂时为空。
 
     条目在源内以 slug 寻址，客户端刷新不校验 slug 唯一（规则 ② 由市场源 CI 负责）；同 slug 只保留
     第一条，列表与按 slug 取详情、定义、icon 始终指向同一条。
     """
-    if source.cached_index is None:
-        return ()
-    try:
-        entries = parse_index(source.cached_index).entries
-    except MarketIndexError:
-        logger.warning("market source %s has an unreadable cached index", source.id)
-        return ()
-    unique: dict[str, MarketIndexEntry] = {}
-    for entry in entries:
-        unique.setdefault(entry.slug, entry)
-    return tuple(unique.values())
+    return _cached_snapshot(source).entries
 
 
 def merge_entries(sources: Iterable[MarketSource], *, entry_type: str = ENDPOINT_ENTRY_TYPE) -> list[SourcedEntry]:
@@ -124,7 +170,7 @@ def merge_entries(sources: Iterable[MarketSource], *, entry_type: str = ENDPOINT
 
 
 def find_entry(source: MarketSource, slug: str) -> MarketIndexEntry | None:
-    return next((entry for entry in snapshot_entries(source) if entry.slug == slug), None)
+    return _cached_snapshot(source).by_slug.get(slug)
 
 
 def entry_asset_url(index_url: str, relative_path: str) -> str:
@@ -203,7 +249,7 @@ class MarketEntryService:
             MarketAssetFetchError: 没有取回（含超过 64 KB）。
             MarketAssetInvalidError: 未过格式把关。
         """
-        index_url, entry, proxy_prefix = await self._locate(source_id, slug)
+        index_url, entry = await self._locate_entry(source_id, slug)
         if entry.icon is None:
             raise MarketEntryNotFoundError(MissingTarget.ICON)
         digest = None
@@ -219,6 +265,8 @@ class MarketEntryService:
         if icon_format is None:
             raise MarketAssetInvalidError(f"icon extension is not one of {', '.join(ICON_FORMATS)}")
         _raster_format, media_type = icon_format
+        async with self._session_factory() as session:
+            proxy_prefix = await SystemSettingRepository(session).get(PROXY_PREFIX_SETTING)
         content = await self._fetch(entry_asset_url(index_url, entry.icon), ICON_MAX_BYTES, proxy_prefix)
         if digest and hashlib.sha256(content).hexdigest() != digest:
             raise MarketAssetInvalidError(f"SHA-256 mismatch: {entry.icon}")
@@ -232,18 +280,26 @@ class MarketEntryService:
             self._icons.popitem(last=False)
         return icon
 
+    async def _locate_entry(self, source_id: int, slug: str) -> tuple[str, MarketIndexEntry]:
+        async with self._session_factory() as session:
+            return await self._locate_entry_in(session, source_id, slug)
+
+    async def _locate_entry_in(self, session: AsyncSession, source_id: int, slug: str) -> tuple[str, MarketIndexEntry]:
+        source = await MarketSourceRepository(session).get(source_id)
+        if source is None:
+            raise MarketEntryNotFoundError(MissingTarget.SOURCE)
+        entry = find_entry(source, slug)
+        if entry is None:
+            raise MarketEntryNotFoundError(MissingTarget.ENTRY)
+        if not source.is_enabled:
+            raise MarketSourceDisabledError(source_id)
+        return source.index_url, entry
+
     async def _locate(self, source_id: int, slug: str) -> tuple[str, MarketIndexEntry, str]:
         async with self._session_factory() as session:
-            source = await MarketSourceRepository(session).get(source_id)
-            if source is None:
-                raise MarketEntryNotFoundError(MissingTarget.SOURCE)
-            entry = find_entry(source, slug)
-            if entry is None:
-                raise MarketEntryNotFoundError(MissingTarget.ENTRY)
-            if not source.is_enabled:
-                raise MarketSourceDisabledError(source_id)
+            index_url, entry = await self._locate_entry_in(session, source_id, slug)
             proxy_prefix = await SystemSettingRepository(session).get(PROXY_PREFIX_SETTING)
-            return source.index_url, entry, proxy_prefix
+            return index_url, entry, proxy_prefix
 
     async def _fetch(self, url: str, max_bytes: int, proxy_prefix: str) -> bytes:
         try:
