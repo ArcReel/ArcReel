@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ChevronDown, Magnet, Minus, Plus, Redo2, Scissors, Trash2, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useEditSession } from "./edit-session";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { EditClip } from "@/types/edit-timeline";
+import { canSplit } from "./edit-operations";
 import { clipLabel } from "./timeline-format";
+import type { PreviewPlayer } from "./usePreviewPlayer";
 
 export const ZOOMS = [12, 24, 48, 96, 192];
 
@@ -31,10 +33,60 @@ function GapMenu({ locate }: { locate: (clip: EditClip) => void }) {
   </Popover>;
 }
 
-export function TimelineToolbar({ zoom, setZoom, snap, toggleSnap, split, remove, locate }: {
+/** 仅在播放头跨过所选片段可分割边界时才重渲染的分割按钮。 */
+function SplitButton({
+  player,
+  clip,
+  editable,
+  onSplit,
+}: {
+  player: PreviewPlayer;
+  clip: EditClip | undefined;
+  editable: boolean;
+  onSplit: () => void;
+}) {
+  const { t } = useTranslation("dashboard");
+  const enabled = useSyncExternalStore(
+    player.subscribeTime,
+    () => !!(editable && clip && canSplit(clip, player.getTime())),
+  );
+  const label = t("edit_split") + " (S)";
+  return (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      disabled={!enabled}
+      title={label}
+      aria-label={label}
+      onClick={enabled ? onSplit : undefined}
+    >
+      <Scissors aria-hidden />
+    </Button>
+  );
+}
+
+export function TimelineToolbar({
+  zoom,
+  setZoom,
+  snap,
+  toggleSnap,
+  player,
+  selectedClip,
+  editable,
+  onSplit,
+  remove,
+  locate,
+}: {
   locate: (clip: EditClip) => void;
-  zoom: number; setZoom: (zoom: number) => void; snap: boolean; toggleSnap: () => void;
-  split: (() => void) | null; remove: (() => void) | null;
+  zoom: number;
+  setZoom: (zoom: number) => void;
+  snap: boolean;
+  toggleSnap: () => void;
+  player: PreviewPlayer;
+  selectedClip: EditClip | undefined;
+  editable: boolean;
+  onSplit: () => void;
+  remove: (() => void) | null;
 }) {
   const { t } = useTranslation("dashboard");
   const { undo, redo } = useEditSession();
@@ -42,12 +94,14 @@ export function TimelineToolbar({ zoom, setZoom, snap, toggleSnap, split, remove
     {([
       [Undo2, t("script_action_undo"), undo],
       [Redo2, t("edit_redo"), redo],
-      [Scissors, t("edit_split") + " (S)", split],
-      [Trash2, t("edit_view_menu_delete"), remove],
     ] as const).map(([Icon, label, action]) =>
       <Button key={label} size="icon-sm" variant="ghost" disabled={!action} title={label} aria-label={label} onClick={action ?? undefined}>
         <Icon aria-hidden />
       </Button>)}
+    <SplitButton player={player} clip={selectedClip} editable={editable} onSplit={onSplit} />
+    <Button size="icon-sm" variant="ghost" disabled={!remove} title={t("edit_view_menu_delete")} aria-label={t("edit_view_menu_delete")} onClick={remove ?? undefined}>
+      <Trash2 aria-hidden />
+    </Button>
     <span className="mx-1 h-4 border-l" />
     <Button size="icon-sm" variant={snap ? "secondary" : "ghost"} aria-pressed={snap}
       aria-label={t("edit_snap")} title={t("edit_snap")} onClick={toggleSnap}><Magnet /></Button>
