@@ -470,12 +470,12 @@ describe("useTaskRowsByIds", () => {
   });
 
   it("相同轮询快照保留全部任务对象与集合引用，不触发任何订阅通知", async () => {
-    const t1 = task({
+    const t1 = makeTask({
       task_id: "t-1",
       status: "running",
       resource_ref: { episode_title: "E1", episode_position: 1, item_id: "S01", item_position: 1, item_excerpt: "a", item_thumbnail: null },
     });
-    const t2 = task({ task_id: "t-2", status: "succeeded", result: { output: "x.png" } });
+    const t2 = makeTask({ task_id: "t-2", status: "succeeded", result: { output: "x.png" } });
     const stats = { ...defaultTaskStats, running: 1, succeeded: 1, total: 2 };
     vi.spyOn(API, "getActiveTasks").mockImplementation(async () => ({ items: [{ ...t1, resource_ref: { ...t1.resource_ref! } }], truncated: false }));
     vi.spyOn(API, "listTasks").mockImplementation(async () => ({

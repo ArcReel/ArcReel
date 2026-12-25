@@ -1,4 +1,3 @@
-import { Profiler } from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
@@ -60,6 +59,14 @@ describe("StudioWorkbench root re-render isolation", () => {
     vi.spyOn(projectsApi, "getPendingItems").mockResolvedValue({ pending_items: [] });
     vi.spyOn(API, "openProjectEventStream").mockImplementation(() => new FakeSseStream());
     vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: [] });
+    vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
+    vi.spyOn(API, "batchesForTasks").mockResolvedValue([]);
+    vi.spyOn(API, "estimateGeneration").mockResolvedValue({
+      targets: [],
+      skipped: [],
+      estimated_cost: null,
+      unpriced_count: 0,
+    });
     vi.spyOn(API, "getWorkspace").mockResolvedValue(
       makeWorkspaceResponse({
         title: "Mega",
@@ -111,18 +118,11 @@ describe("StudioWorkbench root re-render isolation", () => {
     // useStudioLayout is called unconditionally on every render of root StudioProject.
     const rootLayoutSpy = vi.spyOn(studioLayout, "useStudioLayout");
 
-    const commits: Array<{ phase: string; actualDuration: number }> = [];
-    const onRender = (_id: string, phase: string, actualDuration: number) => {
-      commits.push({ phase, actualDuration });
-    };
-
     const router = memoryLocation({ path: "/app/studio/mega/episodes/1/shots", record: true });
     await act(async () => {
       render(
         <Router hook={router.hook} searchHook={router.searchHook}>
-          <Profiler id="studio-workbench-root" onRender={onRender}>
-            <StudioWorkbench />
-          </Profiler>
+          <StudioWorkbench />
         </Router>,
       );
     });
@@ -130,104 +130,115 @@ describe("StudioWorkbench root re-render isolation", () => {
     // Verify the real shots stage actually loaded its EpisodeScriptSnapshot and rendered all 20 shots
     expect(await screen.findByRole("button", { name: "E1S01" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "E1S20" })).toBeInTheDocument();
+    // Ensure initial task bootstrap poll has settled before measuring steady-state polls
+    await act(async () => {
+      await useTasksStore.getState().refreshTasks();
+    });
+    expect(useTasksStore.getState().connected).toBe(true);
+    expect(useTasksStore.getState().rowsById.size).toBe(200);
 
-    // 1) 3 identical 3s task polls -> 0 root renders & 0 subtree commits
+    // 1) 3 identical 3s task polls -> 0 store notifications & 0 root renders
     rootLayoutSpy.mockClear();
-    commits.length = 0;
-    for (let i = 0; i < 3; i++) {
+    const taskListener = vi.fn();
+    const unsubTasks = useTasksStore.subscribe(taskListener);
+    try {
+      for (let i = 0; i < 3; i++) {
+        await act(async () => {
+          await useTasksStore.getState().refreshTasks();
+        });
+      }
+      expect(taskListener).not.toHaveBeenCalled();
+      expect(rootLayoutSpy).not.toHaveBeenCalled();
+
+      // 2) 3 unrelated updateAssetFingerprints calls -> 0 root renders
+      rootLayoutSpy.mockClear();
+      for (let i = 0; i < 3; i++) {
+        act(() => {
+          useProjectsStore.getState().updateAssetFingerprints({ [`storyboards/E1S0${i + 1}.png`]: 1_000_000 + i });
+        });
+      }
+      expect(rootLayoutSpy).not.toHaveBeenCalled();
+
+      // 3) Open ShotGrid and run 3 real shot-search query keystrokes via shotsViewKey(1) -> 0 root renders while shots genuinely filter
+      const viewKey = shotsViewKey(1);
+      const gridView: ShotsView = {
+        query: "",
+        filter: "all",
+        grid: true,
+        selecting: false,
+        picked: [],
+        preview: "image",
+        viewing: false,
+      };
+      act(() => {
+        useStudioStore.getState().setViewState(viewKey, gridView);
+      });
+      const grid = within(await screen.findByTestId("shot-grid"));
+      expect(grid.getByRole("button", { name: "E1S01" })).toBeInTheDocument();
+      expect(grid.getByRole("button", { name: "E1S20" })).toBeInTheDocument();
+
+      rootLayoutSpy.mockClear();
+      for (const query of ["镜头", "镜头 2", "镜头 20"]) {
+        act(() => {
+          const current = (useStudioStore.getState().viewState[viewKey] as ShotsView | undefined) ?? gridView;
+          useStudioStore.getState().setViewState(viewKey, { ...current, query });
+        });
+      }
+      expect(rootLayoutSpy).not.toHaveBeenCalled();
+      expect(grid.getByRole("button", { name: "E1S20" })).toBeInTheDocument();
+      expect(grid.queryByRole("button", { name: "E1S01" })).not.toBeInTheDocument();
+
+      // 4) A task transitions from running -> failed -> failure notification fires with 0 root renders
+      rootLayoutSpy.mockClear();
+      const failedTask: TaskItem = {
+        ...initialTasks[0],
+        status: "failed",
+        error_message: "generation timeout",
+        updated_at: "2026-08-01T00:10:00Z",
+      };
+      const nextList = [failedTask, ...initialTasks.slice(1)];
+      const nextActive = nextList.filter((t) => t.status === "running");
+      vi.mocked(API.listTasks).mockResolvedValueOnce({
+        items: nextList,
+        total: nextList.length,
+        page: 1,
+        page_size: 200,
+      });
+      vi.mocked(API.getActiveTasks).mockResolvedValueOnce({ items: nextActive, truncated: false });
+      vi.mocked(API.getTaskStats).mockResolvedValueOnce({
+        stats: { ...defaultTaskStats, running: nextActive.length, succeeded: 195, failed: 1, total: 200 },
+      });
+
       await act(async () => {
         await useTasksStore.getState().refreshTasks();
       });
-    }
-    expect(rootLayoutSpy).not.toHaveBeenCalled();
-    expect(commits).toHaveLength(0);
+      expect(useAppStore.getState().workspaceNotifications).toHaveLength(1);
+      expect(useAppStore.getState().workspaceNotifications[0].tone).toBe("error");
+      expect(rootLayoutSpy).not.toHaveBeenCalled();
 
-    // 2) 3 unrelated updateAssetFingerprints calls -> 0 root renders
-    rootLayoutSpy.mockClear();
-    for (let i = 0; i < 3; i++) {
-      act(() => {
-        useProjectsStore.getState().updateAssetFingerprints({ [`storyboards/E1S0${i + 1}.png`]: 1_000_000 + i });
+      // 5) Subsequent identical poll after failure -> 0 store notifications & 0 root renders
+      rootLayoutSpy.mockClear();
+      taskListener.mockClear();
+      vi.mocked(API.listTasks).mockResolvedValueOnce({
+        items: nextList.map((t) => ({ ...t })),
+        total: nextList.length,
+        page: 1,
+        page_size: 200,
       });
-    }
-    expect(rootLayoutSpy).not.toHaveBeenCalled();
-
-    // 3) Open ShotGrid and run 3 real shot-search query keystrokes via shotsViewKey(1) -> 0 root renders while shots genuinely filter
-    const viewKey = shotsViewKey(1);
-    const gridView: ShotsView = {
-      query: "",
-      filter: "all",
-      grid: true,
-      selecting: false,
-      picked: [],
-      preview: "image",
-      viewing: false,
-    };
-    act(() => {
-      useStudioStore.getState().setViewState(viewKey, gridView);
-    });
-    const grid = within(await screen.findByTestId("shot-grid"));
-    expect(grid.getByRole("button", { name: "E1S01" })).toBeInTheDocument();
-    expect(grid.getByRole("button", { name: "E1S20" })).toBeInTheDocument();
-
-    rootLayoutSpy.mockClear();
-    for (const query of ["镜头", "镜头 2", "镜头 20"]) {
-      act(() => {
-        const current = (useStudioStore.getState().viewState[viewKey] as ShotsView | undefined) ?? gridView;
-        useStudioStore.getState().setViewState(viewKey, { ...current, query });
+      vi.mocked(API.getActiveTasks).mockResolvedValueOnce({
+        items: nextActive.map((t) => ({ ...t })),
+        truncated: false,
       });
+      vi.mocked(API.getTaskStats).mockResolvedValueOnce({
+        stats: { ...defaultTaskStats, running: nextActive.length, succeeded: 195, failed: 1, total: 200 },
+      });
+      await act(async () => {
+        await useTasksStore.getState().refreshTasks();
+      });
+      expect(taskListener).not.toHaveBeenCalled();
+      expect(rootLayoutSpy).not.toHaveBeenCalled();
+    } finally {
+      unsubTasks();
     }
-    expect(rootLayoutSpy).not.toHaveBeenCalled();
-    expect(grid.getByRole("button", { name: "E1S20" })).toBeInTheDocument();
-    expect(grid.queryByRole("button", { name: "E1S01" })).not.toBeInTheDocument();
-
-    // 4) A task transitions from running -> failed -> failure notification fires with 0 root renders
-    rootLayoutSpy.mockClear();
-    const failedTask: TaskItem = {
-      ...initialTasks[0],
-      status: "failed",
-      error_message: "generation timeout",
-      updated_at: "2026-08-01T00:10:00Z",
-    };
-    const nextList = [failedTask, ...initialTasks.slice(1)];
-    const nextActive = nextList.filter((t) => t.status === "running");
-    vi.mocked(API.listTasks).mockResolvedValueOnce({
-      items: nextList,
-      total: nextList.length,
-      page: 1,
-      page_size: 200,
-    });
-    vi.mocked(API.getActiveTasks).mockResolvedValueOnce({ items: nextActive, truncated: false });
-    vi.mocked(API.getTaskStats).mockResolvedValueOnce({
-      stats: { ...defaultTaskStats, running: nextActive.length, succeeded: 195, failed: 1, total: 200 },
-    });
-
-    await act(async () => {
-      await useTasksStore.getState().refreshTasks();
-    });
-    expect(useAppStore.getState().workspaceNotifications).toHaveLength(1);
-    expect(useAppStore.getState().workspaceNotifications[0].tone).toBe("error");
-    expect(rootLayoutSpy).not.toHaveBeenCalled();
-
-    // 5) Subsequent identical poll after failure -> 0 root renders & 0 subtree commits
-    rootLayoutSpy.mockClear();
-    commits.length = 0;
-    vi.mocked(API.listTasks).mockResolvedValueOnce({
-      items: nextList.map((t) => ({ ...t })),
-      total: nextList.length,
-      page: 1,
-      page_size: 200,
-    });
-    vi.mocked(API.getActiveTasks).mockResolvedValueOnce({
-      items: nextActive.map((t) => ({ ...t })),
-      truncated: false,
-    });
-    vi.mocked(API.getTaskStats).mockResolvedValueOnce({
-      stats: { ...defaultTaskStats, running: nextActive.length, succeeded: 195, failed: 1, total: 200 },
-    });
-    await act(async () => {
-      await useTasksStore.getState().refreshTasks();
-    });
-    expect(rootLayoutSpy).not.toHaveBeenCalled();
-    expect(commits).toHaveLength(0);
   });
 });
