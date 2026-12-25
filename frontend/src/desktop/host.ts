@@ -47,7 +47,9 @@ function useDesktopChromeInsets() {
     const measure = () => {
       const rect = overlay.getTitlebarAreaRect();
       setInsets(rect.width > 0 ? {
-        left: Math.max(0, rect.x), right: Math.max(0, window.innerWidth - rect.x - rect.width), height: rect.height,
+        left: Math.max(0, rect.x),
+        right: Math.max(0, window.innerWidth - rect.x - rect.width),
+        height: rect.height > 0 ? rect.height : host.window.getChromeInsets().height,
       } : host.window.getChromeInsets());
     };
     measure();
@@ -59,6 +61,10 @@ function useDesktopChromeInsets() {
     };
   }, [host, overlay]);
   return insets;
+}
+
+export function useDesktopChromeTop(): number {
+  return useDesktopChromeInsets().height;
 }
 
 export function useWindowChrome() {

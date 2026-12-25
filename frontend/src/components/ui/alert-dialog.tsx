@@ -5,6 +5,7 @@ import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
+import { useDesktopChromeTop } from "@/desktop/host"
 
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
@@ -40,6 +41,7 @@ function AlertDialogOverlay({
 
 function AlertDialogContent({
   className,
+  style,
   size = "default",
   initialFocus,
   ...props
@@ -47,12 +49,17 @@ function AlertDialogContent({
   size?: "default" | "sm" | "lg"
 }) {
   const popupRef = React.useRef<HTMLDivElement>(null)
+  const desktopTop = useDesktopChromeTop()
+  const chromeStyle = desktopTop > 0
+    ? { "--desktop-chrome-top": `${desktopTop}px` } as React.CSSProperties
+    : undefined
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Popup
         ref={popupRef}
         data-slot="alert-dialog-content"
+        style={chromeStyle ? { ...chromeStyle, ...style } : style}
         data-size={size}
         initialFocus={
           initialFocus ??
@@ -62,7 +69,7 @@ function AlertDialogContent({
             ) ?? true)
         }
         className={cn(
-          "group/alert-dialog-content fixed top-1/2 left-1/2 z-overlay flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-overlay ring-1 ring-foreground/10 duration-100 outline-none data-[size=default]:max-w-md data-[size=lg]:max-w-lg data-[size=sm]:max-w-xs data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "group/alert-dialog-content fixed top-[calc(50%+var(--desktop-chrome-top,0px)/2)] left-1/2 z-overlay flex max-h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-overlay ring-1 ring-foreground/10 duration-100 outline-none data-[size=default]:max-w-md data-[size=lg]:max-w-lg data-[size=sm]:max-w-xs data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
         {...props}

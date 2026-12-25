@@ -670,8 +670,8 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 .shot-seg button { height: 1.75rem; padding-inline: .55rem; font-size: .8rem; }
 .model-chip { height: 1.75rem; padding-inline: .625rem; border-radius: 999px; font-size: .75rem; }
 .shot-darkroom[data-size="viewer"] {
-    height: 100dvh;
-    max-height: 100dvh;
+    height: calc(100dvh - var(--desktop-chrome-top, 0px));
+    max-height: calc(100dvh - var(--desktop-chrome-top, 0px));
     background: rgb(11 12 14 / .96);
     --muted: rgb(255 255 255 / .12);
     --accent: rgb(255 255 255 / .1);
@@ -827,10 +827,10 @@ html:not([data-sg-motion="reduce"]) .sb-fold { transition: grid-template-rows 16
 .paper mark[aria-current] { background: var(--sg-warn); color: var(--sg-island); }
 /* Keep the exit endpoint through Base UI's final closed frame. */
 .sg-drawer { transition: transform 240ms var(--sg-ease-drawer, ease-out); }
-.sg-drawer:is([data-starting-style], [data-ending-style], [data-closed]) { transform: translateX(100%); }
+.sg-drawer:is([data-starting-style], [data-ending-style], [data-closed]) { transform: translateX(calc(100% + 1rem)); }
 .sg-drawer:is([data-ending-style], [data-closed]) { transition: transform 180ms var(--sg-ease-out, ease-out); }
 @starting-style {
-    .sg-drawer { transform: translateX(100%); }
+    .sg-drawer { transform: translateX(calc(100% + 1rem)); }
     [data-slot="sheet-overlay"] { opacity: 0; }
 }
 .sb-caret { display: inline-block; width: 2px; height: 1em; vertical-align: middle; background: var(--sg-brand); margin-left: .35rem; animation: sb-blink 1s steps(2) infinite; }

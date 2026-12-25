@@ -3,6 +3,7 @@ import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
+import { useDesktopChromeTop } from "@/desktop/host"
 import { XIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
@@ -37,6 +38,7 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
 
 function SheetContent({
   className,
+  style,
   children,
   side = "right",
   showCloseButton = true,
@@ -46,14 +48,37 @@ function SheetContent({
   showCloseButton?: boolean
 }) {
   const { t } = useTranslation("common")
+  const desktopTop = useDesktopChromeTop()
+  const chromeStyle = desktopTop > 0
+    ? { "--desktop-chrome-top": `${desktopTop}px` } as React.CSSProperties
+    : undefined
   return (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Popup
         data-slot="sheet-content"
+        style={chromeStyle ? { ...chromeStyle, ...style } : style}
         data-side={side}
+        data-desktop-inset={desktopTop > 0 ? "true" : undefined}
         className={cn(
-          "fixed z-overlay flex max-w-[calc(100%-3rem)] flex-col bg-popover bg-clip-padding text-sm text-popover-foreground shadow-overlay data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=bottom]:data-ending-style:translate-y-[2.5rem] data-[side=bottom]:data-starting-style:translate-y-[2.5rem] data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-md data-[side=left]:border-r data-[side=left]:data-ending-style:translate-x-[-2.5rem] data-[side=left]:data-starting-style:translate-x-[-2.5rem] data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-md data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=top]:data-ending-style:translate-y-[-2.5rem] data-[side=top]:data-starting-style:translate-y-[-2.5rem]",
+          "fixed z-overlay flex max-w-[calc(100%-3rem)] flex-col bg-popover bg-clip-padding text-sm text-popover-foreground shadow-overlay",
+          desktopTop > 0
+            ? [
+                "overflow-hidden",
+                "data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[calc(100dvh-var(--desktop-chrome-top)-1rem)] data-[side=bottom]:border-t",
+                "data-[side=left]:top-(--desktop-chrome-top) data-[side=left]:bottom-[8px] data-[side=left]:left-[8px] data-[side=left]:h-auto data-[side=left]:w-md data-[side=left]:rounded-2xl data-[side=left]:border",
+                "data-[side=right]:top-(--desktop-chrome-top) data-[side=right]:right-[8px] data-[side=right]:bottom-[8px] data-[side=right]:h-auto data-[side=right]:w-md data-[side=right]:rounded-2xl data-[side=right]:border",
+                "data-[side=top]:inset-x-[8px] data-[side=top]:top-(--desktop-chrome-top) data-[side=top]:h-auto data-[side=top]:rounded-2xl data-[side=top]:border",
+              ]
+            : [
+                "data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t",
+                "data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-md data-[side=left]:border-r",
+                "data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-md data-[side=right]:border-l",
+                "data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b",
+              ],
+          "data-[side=bottom]:data-ending-style:translate-y-[2.5rem] data-[side=bottom]:data-starting-style:translate-y-[2.5rem]",
+          "data-[side=left]:data-ending-style:translate-x-[-2.5rem] data-[side=left]:data-starting-style:translate-x-[-2.5rem]",
+          "data-[side=top]:data-ending-style:translate-y-[-2.5rem] data-[side=top]:data-starting-style:translate-y-[-2.5rem]",
           side === "right"
             ? "sg-drawer"
             : "transition duration-200 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0",
@@ -68,6 +93,7 @@ function SheetContent({
             render={
               <Button
                 variant="ghost"
+                title={t("close")}
                 className="absolute top-3 right-3"
                 size="icon-sm"
               />

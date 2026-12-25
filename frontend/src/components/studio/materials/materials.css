@@ -114,11 +114,11 @@
 }
 /* Keep the opaque scrim slightly ahead of the viewer so thumbnails never bleed through,
  * without introducing a pure-black void before the cached preview rises in. */
-.mat-darkroom.shot-darkroom[data-size="viewer"],
-[data-slot="dialog-overlay"]:has(~ .mat-darkroom.shot-darkroom) {
+.mat-darkroom.shot-darkroom[data-size="viewer"] {
   background: #0a0b0d;
 }
 [data-slot="dialog-overlay"]:has(~ .mat-darkroom.shot-darkroom) {
+  background: linear-gradient(to bottom, var(--scrim) 0 var(--desktop-chrome-top, 0px), #0a0b0d var(--desktop-chrome-top, 0px));
   transition-duration: 100ms;
 }
 .mat-darkroom.shot-darkroom.sg-popup[data-size="viewer"] {

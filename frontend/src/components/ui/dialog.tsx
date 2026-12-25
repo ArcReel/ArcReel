@@ -3,6 +3,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
+import { useDesktopChromeTop } from "@/desktop/host"
 import { XIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
@@ -40,6 +41,7 @@ function DialogOverlay({
 
 function DialogContent({
   className,
+  style,
   children,
   size = "default",
   showCloseButton = true,
@@ -49,14 +51,19 @@ function DialogContent({
   showCloseButton?: boolean
 }) {
   const { t } = useTranslation("common")
+  const desktopTop = useDesktopChromeTop()
+  const chromeStyle = desktopTop > 0
+    ? { "--desktop-chrome-top": `${desktopTop}px` } as React.CSSProperties
+    : undefined
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay style={chromeStyle} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
+        style={chromeStyle ? { ...chromeStyle, ...style } : style}
         data-size={size}
         className={cn(
-          "fixed top-1/2 left-1/2 z-overlay flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-overlay sg-popup origin-center outline-none data-[size=default]:max-w-lg data-[size=lg]:max-w-2xl data-[size=sm]:max-w-sm data-[size=xl]:max-w-4xl data-[size=wizard]:h-[min(760px,calc(100dvh-48px))] data-[size=wizard]:max-w-180 data-[size=viewer]:h-[calc(100dvh-2rem)]",
+          "fixed top-[calc(50%+var(--desktop-chrome-top,0px)/2)] left-1/2 z-overlay flex max-h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-overlay sg-popup origin-center outline-none data-[size=default]:max-w-lg data-[size=lg]:max-w-2xl data-[size=sm]:max-w-sm data-[size=xl]:max-w-4xl data-[size=wizard]:h-[min(760px,calc(100dvh-var(--desktop-chrome-top,0px)-48px))] data-[size=wizard]:max-w-180 data-[size=viewer]:h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)]",
           className
         )}
         {...props}
@@ -68,6 +75,7 @@ function DialogContent({
             render={
               <Button
                 variant="ghost"
+                title={t("close")}
                 className="absolute top-3 right-3"
                 size="icon-sm"
               />
