@@ -88,7 +88,7 @@ async def _read_upload(file: UploadFile, _t: Translator) -> tuple[bytes, str]:
     if ext not in ALLOWED_EXTS:
         raise HTTPException(status_code=415, detail=_t("asset_unsupported_format"))
 
-    data = await file.read()
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail=_t("asset_upload_too_large"))
     return data, ext
