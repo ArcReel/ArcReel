@@ -147,10 +147,7 @@ jobs:
           enable-cache: true
 
       - name: Install browser and backend dependencies
-        working-directory: frontend
-        run: |
-          node node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
-          uv sync --frozen
+        uses: ./.github/actions/setup-playwright
 
       - name: Run live business flows
         timeout-minutes: 10

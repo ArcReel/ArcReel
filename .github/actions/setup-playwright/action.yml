@@ -1,0 +1,31 @@
+name: Set up Playwright
+description: Cache the Chromium headless shell and install live test dependencies
+runs:
+  using: composite
+  steps:
+    - name: Read Playwright version
+      id: playwright
+      shell: bash
+      working-directory: frontend
+      run: |
+        echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Chromium headless shell
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+    - name: Install browser and backend dependencies
+      shell: bash
+      working-directory: frontend
+      env:
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        if [[ "$CACHE_HIT" == "true" ]]; then
+          node node_modules/@playwright/test/cli.js install-deps chromium-headless-shell
+        else
+          node node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
+        fi
+        uv sync --frozen
