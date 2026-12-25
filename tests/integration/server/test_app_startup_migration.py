@@ -250,8 +250,8 @@ async def test_lifespan_yields_immediately_and_cancels_inflight_slow_maintenance
         nonlocal cleanup_called
         cleanup_called = True
 
-    pm.sync_agent_profile = _slow_sync_one  # type: ignore[method-assign]
-    pm.sync_all_agent_profiles = _tracked_sync_all  # type: ignore[method-assign]
+    pm.sync_agent_profile = _slow_sync_one
+    pm.sync_all_agent_profiles = _tracked_sync_all
 
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     monkeypatch.setattr(app_module, "_STARTUP_MAINTENANCE_DELAY_SECONDS", 0.0)

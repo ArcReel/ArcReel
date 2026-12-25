@@ -104,7 +104,7 @@ def test_sync_all_agent_profiles_honors_stop_event_between_projects(tmp_path: Pa
             stop_event.set()
         return result
 
-    pm.sync_agent_profile = _stop_after_two  # type: ignore[method-assign]
+    pm.sync_agent_profile = _stop_after_two
     stats = pm.sync_all_agent_profiles(stop_event=stop_event)
 
     assert stats["aborted"] is False
