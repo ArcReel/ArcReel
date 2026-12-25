@@ -73,6 +73,7 @@ def validated_speech_rate(value: float, _t: Translator) -> float:
 
 class CreateProjectRequest(BaseModel):
     from_idea: bool = False
+    source_type: Literal["novel", "screenplay", "idea", "brief", "blank"] | None = None
     name: str | None = None
     title: str | None = None
     style: str | None = ""

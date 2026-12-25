@@ -9,6 +9,8 @@ import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
 import { useTaskRefresh } from "@/hooks/useTaskRefresh";
 import { useWorkspaceProjection } from "@/hooks/useWorkspaceProjection";
 import { useAssistantSession } from "@/hooks/useAssistantSession";
+import { takeFreshProject } from "@/onboarding/fresh-project";
+import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { FocusTarget } from "@/types";
 import { ColumnResize } from "./layout/ColumnResize";
@@ -16,7 +18,7 @@ import { useStudioLayout } from "./layout/useStudioLayout";
 import { BrandOrb } from "@/components/ui/orb";
 import { cancelAgentMorph, transitionAgentPanel } from "./agent/panel-morph";
 import { useAgentPanelShortcut } from "./agent/useAgentPanelShortcut";
-import { useStudioSessionRoute } from "./agent/useStudioSessionRoute";
+import { NEW_SESSION, useStudioSessionRoute } from "./agent/useStudioSessionRoute";
 import { StudioAgentPanel } from "./StudioAgentPanel";
 import { StudioAgentContext, StudioContext, type StudioContextValue } from "./studio-context";
 import { buildStudioPath, parseStudioLocation, resolveStudioFocus, switchEpisode, type StudioLocation } from "./studio-location";
@@ -195,6 +197,17 @@ function StudioProject({
     transitionAgentPanel("close", location.session, () => go({ ...location, session: null, approvalId: null }));
   }, [go, location]);
   useAgentPanelShortcut(location.session !== null, openSession, closeAgent);
+
+  // 刚从新建弹窗进入的空项目：Agent 已可用时自动展开一次面板，让预填的灵感或起步提示直接可见。
+  const agentKnown = useConfigStatusStore((s) => s.initialized);
+  const agentReady = useConfigStatusStore((s) => s.isEmbeddedAgentConfigured);
+  const sessionOpen = location.session !== null;
+  useEffect(() => {
+    if (!projectData || !agentKnown || rootRedirect) return;
+    if (sessionOpen || !agentReady || projectData.episodes.some((episode) => (episode.item_count ?? 0) > 0)) return;
+    if (!takeFreshProject(project)) return;
+    openSession(NEW_SESSION);
+  }, [agentKnown, agentReady, openSession, project, projectData, rootRedirect, sessionOpen]);
   const closeInspector = useCallback(() => useStudioStore.getState().setInspectorDrawerOpen(false), []);
   useDrawerEscape(layout.agent === "drawer", layout.inspector === "drawer" && inspectorDrawerOpen, closeAgent, closeInspector);
 

@@ -162,7 +162,7 @@ export function ProviderSection() {
           </TabsList>
         )}
       </div>
-      <TabsContent value={active} className="flex min-h-0 min-w-0 flex-col"
+      <TabsContent value={active} data-onboarding="provider-detail" className="flex min-h-0 min-w-0 flex-col"
         role={showPlans ? "tabpanel" : "group"} tabIndex={showPlans ? 0 : -1}>
         {detail}
       </TabsContent>

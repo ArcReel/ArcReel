@@ -23,6 +23,10 @@ from lib.telemetry.config import INSTANCE_HEADER, detect_runtime_mode, is_teleme
 type EventName = Literal[
     "instance_started",
     "onboarding_closed",
+    "onboarding_exposed",
+    "onboarding_step_started",
+    "onboarding_step_completed",
+    "onboarding_sample_opened",
     "provider_tested",
     "project_created",
     "batch_submitted",

@@ -434,3 +434,30 @@ class TestProjectsRouter:
 
         assert response.status_code == 400
         assert response.json()["detail"] == zh_errors.MESSAGES["invalid_project_name"].format(name="bad_name")
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ({"source_type": "novel"}, "novel"),
+        ({"source_type": "screenplay"}, "screenplay"),
+        ({"source_type": "blank"}, "blank"),
+        ({"source_type": "brief", "brief": "卖一杯咖啡", "content_mode": "ad"}, "brief"),
+        ({"from_idea": True}, "idea"),
+        ({}, "manual"),
+    ],
+)
+def test_create_project_reports_source_type(tmp_path, monkeypatch, extra, expected):
+    from lib.telemetry.client import telemetry
+
+    telemetry._enabled = True
+    telemetry._queue.clear()
+    try:
+        with build_projects_client(monkeypatch, ProjectManager(tmp_path)) as client:
+            body = {"title": "起点", "content_mode": "drama", "generation_mode": "storyboard", **extra}
+            assert client.post("/api/v1/projects", json=body).status_code == 200
+        created = [e["properties"] for e in telemetry._queue if e["event"] == "project_created"]
+        assert [p["source_type"] for p in created] == [expected]
+    finally:
+        telemetry._queue.clear()
+        telemetry._enabled = False

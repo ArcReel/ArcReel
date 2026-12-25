@@ -147,7 +147,7 @@ For a long-running or production instance, we recommend PostgreSQL. Follow the [
 
 ## 3. Complete the Initial Setup {#first-time-setup}
 
-The first time you enter the project lobby, the tour introduces the production workflow and ways to start a project. You can skip the tour and replay it later in **Settings → About**. To try writing a shot by hand, create a blank project. You can do this without configuring a model.
+The first time you enter the project lobby, a **Get started** checklist in the lower-right corner lists three milestones: connect an image or video provider, enable the creative Agent, and create a project and take the first creative step. Each item checks itself off once it is really done. Clicking an item first takes you to the right page, then walks you through it in two or three short steps. You can hide the checklist and reopen it later with **Reopen guide** in **Settings → About**. To see a finished result first, click **Open sample project** in the empty lobby: it is an editable short drama with a script, assets, storyboard images and an edit, and it costs nothing in API usage. To try writing a shot by hand, create a blank project. You can do this without configuring a model.
 
 Then open **Settings**.
 

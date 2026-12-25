@@ -119,6 +119,19 @@ export interface OnboardingStatus {
   seen: boolean;
 }
 
+export type OnboardingStep = "provider" | "agent" | "project";
+
+export interface OnboardingProgress {
+  sample_project: string | null;
+  first_project: string | null;
+  has_project: boolean;
+  first_creation: boolean;
+}
+
+export type OnboardingEvent =
+  | { event: "exposed" }
+  | { event: "step_started" | "step_completed"; step: OnboardingStep };
+
 export interface SystemConfigPatch {
   text_generation_model?: string;
   default_video_backend?: string;

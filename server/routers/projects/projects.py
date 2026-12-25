@@ -284,7 +284,7 @@ async def create_project(
                 "content_type": req.content_mode or "narration",
                 "generation_method": req.generation_mode,
                 "narration_delivery": req.narration_delivery,
-                "source_type": "idea" if req.from_idea else "brief" if req.brief else "manual",
+                "source_type": req.source_type or ("idea" if req.from_idea else "brief" if req.brief else "manual"),
             },
         )
         return result

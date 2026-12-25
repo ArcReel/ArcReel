@@ -8,6 +8,8 @@ import type {
   NarrationDefaultsResponse,
   TtsModelCapabilitiesResponse,
   ModelCandidatesResponse,
+  OnboardingEvent,
+  OnboardingProgress,
   OnboardingStatus,
   SystemConfigPatch,
   ApiKeyInfo,
@@ -31,6 +33,7 @@ import type {
   UsageRecordPage,
   UsageSummary,
 } from "@/types";
+import { ApiRequestError } from "./errors";
 import {
   API_BASE,
   throwIfNotOk,
@@ -90,10 +93,13 @@ export const systemApi = {
     return apiTransport.request("/system/version");
   },
 
+  /** 后台引导状态读取不触发 401 强制整页跳转，避免与登出或路由切换竞态中断导航。 */
   async getOnboardingStatus(
     options: { signal?: AbortSignal } = {}
   ): Promise<OnboardingStatus> {
-    return apiTransport.request("/onboarding/status", { signal: options.signal });
+    const response = await fetch(`${API_BASE}/onboarding/status`, withAuth({ signal: options.signal }));
+    if (!response.ok) throw new ApiRequestError(`HTTP ${response.status}`, undefined, response.status);
+    return (await response.json()) as OnboardingStatus;
   },
 
   async markOnboardingSeen(action?: "completed" | "skipped"): Promise<OnboardingStatus> {
@@ -101,6 +107,30 @@ export const systemApi = {
       method: "POST",
       body: action ? JSON.stringify({ action }) : undefined,
     });
+  },
+
+  /** 后台引导进度探测不触发 401 强制整页跳转，由页面主请求负责鉴权重定向。 */
+  async getOnboardingProgress(options: { signal?: AbortSignal } = {}): Promise<OnboardingProgress> {
+    const response = await fetch(`${API_BASE}/onboarding/progress`, withAuth({ signal: options.signal }));
+    if (!response.ok) throw new ApiRequestError(`HTTP ${response.status}`, undefined, response.status);
+    return (await response.json()) as OnboardingProgress;
+  },
+
+  /** 后台引导埋点上报不触发 401 强制整页跳转。 */
+  async recordOnboardingEvent(event: OnboardingEvent): Promise<void> {
+    const response = await fetch(
+      `${API_BASE}/onboarding/event`,
+      withAuth({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(event),
+      }),
+    );
+    if (!response.ok) throw new ApiRequestError(`HTTP ${response.status}`, undefined, response.status);
+  },
+
+  async openSampleProject(locale: string): Promise<{ name: string; created: boolean }> {
+    return apiTransport.request("/onboarding/sample-project", { method: "POST", body: JSON.stringify({ locale }) });
   },
 
   /** 是否启用登录（公开接口，无需令牌）。 */

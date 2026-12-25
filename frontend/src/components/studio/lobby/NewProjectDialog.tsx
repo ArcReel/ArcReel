@@ -21,6 +21,7 @@ import type { SourceKind } from "@/types/projects/episodes-view";
 import { errMsg } from "@/utils/async";
 import { formatNameList } from "@/utils/list-format";
 import { SOURCE_FILE_ACCEPT, SOURCE_FILE_EXTENSIONS, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
+import { markFreshProject } from "@/onboarding/fresh-project";
 import { NEW_SESSION } from "../agent/useStudioSessionRoute";
 import { buildStudioPath, studioProjectPath, type StudioLocation } from "../studio-location";
 
@@ -93,10 +94,9 @@ export function NewProjectDialog({
   const agentKnown = useConfigStatusStore((s) => s.initialized);
 
   const [start, setStart] = useState<ProjectStart>("novel");
-  const modeChosen = useRef(false);
   const [basics, setBasics] = useState<CreationBasicsValue>({
     title: "",
-    contentMode: "narration",
+    contentMode: "drama",
     aspectRatio: "9:16",
     generationRoute: "storyboard",
   });
@@ -161,15 +161,18 @@ export function NewProjectDialog({
       return { name: created.name, project };
     }
     const { contentMode, generationRoute } = basics;
+    const brief = contentMode === "ad" && start === "blank" && basics.brief?.trim();
     const resp = await API.createProject({
       title: basics.title.trim(),
       ...(start === "idea" && { from_idea: true }),
+      ...(start !== "backup" && { source_type: brief ? "brief" : start }),
       content_mode: contentMode,
       aspect_ratio: basics.aspectRatio,
       generation_mode: generationRoute,
       style_template_id: DEFAULT_TEMPLATE_ID,
-      ...(contentMode === "ad" && start === "blank" && basics.brief?.trim() ? { brief: basics.brief } : {}),
+      ...(brief ? { brief: basics.brief } : {}),
     });
+    markFreshProject(resp.name);
     const next = { name: resp.name, project: resp.project };
     setCreated(next);
     return next;
@@ -380,9 +383,6 @@ export function NewProjectDialog({
                         disabled={locked && !selected}
                         onChange={() => {
                           setStart(value);
-                          if (!modeChosen.current) {
-                            setBasics(prev => ({ ...prev, contentMode: value === "novel" ? "narration" : "drama" }));
-                          }
                           setFailure(null);
                         }}
                         className="sr-only"
@@ -432,10 +432,7 @@ export function NewProjectDialog({
                   <fieldset disabled={locked} className="min-w-0">
                     <CreationBasics
                       value={basics}
-                      onChange={(next) => {
-                        if (next.contentMode !== basics.contentMode) modeChosen.current = true;
-                        setBasics(next);
-                      }}
+                      onChange={setBasics}
                       titleRef={titleRef}
                       showBrief={start === "blank"}
                     />

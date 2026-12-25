@@ -32,6 +32,7 @@ from lib.infra.runtime_context import bind_runtime_containers, get_runtime_conta
 from lib.material.formal_objects import formal_commit_on
 from lib.material.work_files import load_project_json
 from lib.project.project_manager import get_project_manager
+from lib.telemetry.client import telemetry
 from server.http.auth import (
     DOWNLOAD_TOKEN_EXPIRY_SECONDS,
     CurrentUser,
@@ -321,6 +322,16 @@ async def import_project_archive(
             )
 
         result = await run_sync_transaction(_sync)
+        if result.conflict_resolution != "overwritten":
+            telemetry.record(
+                "project_created",
+                {
+                    "project_hash": telemetry.anon_ref(result.project_name),
+                    "source": "webui",
+                    "content_type": result.project.get("content_mode"),
+                    "source_type": "backup",
+                },
+            )
         return {
             "success": True,
             "project_name": result.project_name,

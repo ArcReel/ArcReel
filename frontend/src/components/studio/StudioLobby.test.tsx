@@ -7,10 +7,12 @@ import { memoryLocation } from "wouter/memory-location";
 import { API, ApiRequestError } from "@/api";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { useAppStore } from "@/stores/app-store";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
+import { useOnboardingStore } from "@/stores/onboarding-store";
 import i18n from "@/test/i18n";
 import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
@@ -311,9 +313,36 @@ it("原文导入失败后重试沿用已建项目，成功后落到整本原文"
   expect(within(dialog).getByRole("alert")).toHaveTextContent("项目已创建，但原文没有导入：请求过于频繁");
 
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "重试" })));
-  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content_mode: "narration", generation_mode: "storyboard" }));
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    content_mode: "drama", generation_mode: "storyboard", source_type: "novel",
+  }));
   expect(upload).toHaveBeenCalledTimes(2);
   expect(upload.mock.calls[1]?.slice(0, 2)).toEqual(["book", "source"]);
   expect(upload.mock.calls[1]?.[4]).toMatchObject({ sourceKind: "novel" });
   expect(router.history.at(-1)).toBe("/app/studio/book");
+});
+
+it("空大厅可直接打开零成本示例项目，失败时提示原因", async () => {
+  vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+  const open = vi.spyOn(API, "openSampleProject")
+    .mockRejectedValueOnce(new ApiRequestError("磁盘已满", undefined, 500))
+    .mockResolvedValue({ name: "arcreel-sample-zh", created: true });
+  vi.spyOn(API, "getOnboardingProgress").mockResolvedValue({ sample_project: "arcreel-sample-zh", first_project: null, has_project: false, first_creation: false });
+  const router = await openLobby();
+
+  const sample = await screen.findByRole("button", { name: "打开示例项目" });
+  await act(async () => fireEvent.click(sample));
+  expect(useAppStore.getState().toast).toMatchObject({ text: "示例项目打开失败：磁盘已满", tone: "error" });
+  await act(async () => fireEvent.click(sample));
+  expect(open).toHaveBeenLastCalledWith("zh");
+  expect(router.history.at(-1)).toBe("/app/studio/arcreel-sample-zh");
+});
+
+it("设置页请求新建首个项目时，大厅直接打开新建弹窗且默认剧情", async () => {
+  vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+  useOnboardingStore.setState({ newProjectRequested: true });
+  await openLobby();
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByRole("radio", { name: /剧情/ })).toBeChecked();
+  expect(useOnboardingStore.getState().newProjectRequested).toBe(false);
 });
