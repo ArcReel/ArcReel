@@ -46,9 +46,10 @@ from lib.artifacts.manifest_types import (
     same_entry_records,
     serialize_manifest,
 )
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.infra.content_digest import cached_file_digest, digest_stream, remember_file_digest
 from lib.infra.project_write_journal import has_sqlite_history, track_write
-from lib.material.work_files import absent_work_file_digest
+from lib.material.work_files import absent_work_file_digest, batch_remote_work_file_digests
 
 
 def _binary_open_flag() -> int:
@@ -146,41 +147,46 @@ class ProjectArtifactManifestAdapter:
 
     @contextlib.contextmanager
     def batch_inspect(self) -> Generator[None]:
-        """在单次只读快照内复用 POSIX ``O_NOFOLLOW`` 目录描述符，避免逐件产物重复打开父目录。
+        """在单次只读快照内复用 POSIX ``O_NOFOLLOW`` 目录描述符、SQLite 只读连接与远端工作文件摘要表。
 
         每个目录描述符均从已核验身份的项目根以 ``O_NOFOLLOW | O_DIRECTORY`` 打开，
-        保持对项目根的约束；不支持 ``O_NOFOLLOW`` 或非 POSIX 平台自动回退为逐件路径。
+        保持对项目根的约束；不支持 ``O_NOFOLLOW`` 或非 POSIX 平台自动回退为逐件路径，
+        但仍共享 SQLite 只读连接与远端工作文件摘要缓存。
         """
-        if os.name != "posix" or not self._nofollow_flag or self._batch_dir_fds is not None:
-            yield
-            return
-        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | self._nofollow_flag
-        try:
-            root_fd = os.open(self._project_dir, directory_flags)
-        except OSError:
-            yield
-            return
-        try:
-            self._assert_open_project_root_identity(root_fd)
-        except ArtifactManifestError:
-            with contextlib.suppress(OSError):
-                os.close(root_fd)
-            yield
-            return
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.close(root_fd)
-            raise
-        dir_fds: dict[tuple[str, ...], int | None] = {(): root_fd}
-        self._batch_dir_fds = dir_fds
-        try:
-            yield
-        finally:
-            self._batch_dir_fds = None
-            for fd in dir_fds.values():
-                if fd is not None:
-                    with contextlib.suppress(OSError):
-                        os.close(fd)
+        with (
+            SQLiteHistory(self._project_dir).read_session(),
+            batch_remote_work_file_digests(self._project_dir, history=self._legacy_history),
+        ):
+            if os.name != "posix" or not self._nofollow_flag or self._batch_dir_fds is not None:
+                yield
+                return
+            directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | self._nofollow_flag
+            try:
+                root_fd = os.open(self._project_dir, directory_flags)
+            except OSError:
+                yield
+                return
+            try:
+                self._assert_open_project_root_identity(root_fd)
+            except ArtifactManifestError:
+                with contextlib.suppress(OSError):
+                    os.close(root_fd)
+                yield
+                return
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.close(root_fd)
+                raise
+            dir_fds: dict[tuple[str, ...], int | None] = {(): root_fd}
+            self._batch_dir_fds = dir_fds
+            try:
+                yield
+            finally:
+                self._batch_dir_fds = None
+                for fd in dir_fds.values():
+                    if fd is not None:
+                        with contextlib.suppress(OSError):
+                            os.close(fd)
 
     def _resolve_batch_parent_fd(
         self,
@@ -793,12 +799,13 @@ class ProjectArtifactManifestAdapter:
         """
 
         encoded = encode_target_entries(entries)
-        for entry in encoded.values():
-            observation = self.inspect_artifact(entry.artifact_path)
-            if observation.blocker is not None:
-                raise ArtifactRegistrationError(observation.blocker.detail)
-            if not observation.present:
-                raise ArtifactRegistrationError(f"artifact is not present: {entry.artifact_path}")
+        with self.batch_inspect():
+            for entry in encoded.values():
+                observation = self.inspect_artifact(entry.artifact_path)
+                if observation.blocker is not None:
+                    raise ArtifactRegistrationError(observation.blocker.detail)
+                if not observation.present:
+                    raise ArtifactRegistrationError(f"artifact is not present: {entry.artifact_path}")
         new_bytes = serialize_manifest(encoded)
         with self._locked() as root_fd:
             _current, original_bytes = self._load_unlocked(root_fd)

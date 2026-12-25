@@ -28,13 +28,15 @@ from lib.artifacts.artifact_planner import (
     selected_media_record,
 )
 from lib.artifacts.sqlite_history import SQLiteHistory
-from lib.project.asset_types import resolve_asset_key
+from lib.project.asset_derivatives import derivative_artifact_id
+from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, asset_name_comparison_key, resolve_asset_key
 from lib.project.project_migration_failure import ProjectMigrationError
 from lib.project.project_schema import (
     CURRENT_PROJECT_SCHEMA_VERSION,
     parse_project_schema_version,
     project_schema_is_current,
 )
+from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 
 
 def read_artifact_content_digest(
@@ -149,12 +151,50 @@ class ArtifactCurrencyResolver:
         self._adapter = ProjectArtifactManifestAdapter(self._project_dir, legacy_history=self._runtime.history)
         self.manifest_snapshot = self._adapter.read_snapshot()
         if self._root is not None:
+            self._root.adapter = self._adapter
             self._root.manifest_snapshot = self.manifest_snapshot
             self._root.shared_observations = {}
         self._active: TargetStatePlanner | None = None
         history = SQLiteHistory(self._project_dir)
         self._history = history if history.path.is_file() else None
         self._manifest = ArtifactManifest(self._adapter)
+        self._all_sheets_preloaded = False
+
+    def batch_inspect(self) -> AbstractContextManager[None]:
+        return self._adapter.batch_inspect()
+
+    def _preload_all_project_sheets(self) -> None:
+        if self._all_sheets_preloaded or self._history is None:
+            return
+        self._all_sheets_preloaded = True
+        keys: set[tuple[str, str]] = set()
+        for spec in ASSET_SPECS.values():
+            bucket = self._project.get(spec.bucket_key)
+            if not isinstance(bucket, Mapping):
+                continue
+            for raw_name, raw_entry in bucket.items():
+                if not isinstance(raw_name, str) or not isinstance(raw_entry, Mapping):
+                    continue
+                name = asset_name_comparison_key(raw_name)
+                if not name:
+                    continue
+                if isinstance(raw_entry.get(spec.sheet_field), str) and raw_entry.get(spec.sheet_field):
+                    keys.add((spec.bucket_key, name))
+                if spec.supports_derivatives:
+                    table = raw_entry.get(DERIVATIVES_FIELD)
+                    if isinstance(table, Mapping):
+                        for raw_deriv, deriv_entry in table.items():
+                            if not isinstance(raw_deriv, str) or not isinstance(deriv_entry, Mapping):
+                                continue
+                            deriv_name = asset_name_comparison_key(raw_deriv)
+                            if (
+                                deriv_name
+                                and isinstance(deriv_entry.get(spec.sheet_field), str)
+                                and deriv_entry.get(spec.sheet_field)
+                            ):
+                                keys.add((CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_artifact_id(name, deriv_name)))
+        if keys:
+            self.preload_sheet_history(keys)
 
     def preload_sheet_history(self, keys: set[tuple[str, str]]) -> None:
         if self._history is not None and keys:
@@ -181,10 +221,12 @@ class ArtifactCurrencyResolver:
 
     def release_episode(self) -> None:
         self._active = None
+        self._runtime.clear_episode_history()
 
     def _planner_for(self, key: ArtifactKey) -> TargetStatePlanner:
         scope = episode_scope_for_key(key)
         if scope is None:
+            self._preload_all_project_sheets()
             if self._root is None:
                 self._root = TargetStatePlanner(
                     self._project_dir,
@@ -193,6 +235,7 @@ class ArtifactCurrencyResolver:
                     runtime=self._runtime,
                     manifest_snapshot=self.manifest_snapshot,
                     shared_observations={},
+                    adapter=self._adapter,
                 )
             return self._root
         if self._active is None or self._active.episode_scope != scope:
@@ -205,6 +248,7 @@ class ArtifactCurrencyResolver:
                 runtime=self._runtime,
                 manifest_snapshot=self.manifest_snapshot,
                 shared_observations={},
+                adapter=self._adapter,
             )
         return self._active
 

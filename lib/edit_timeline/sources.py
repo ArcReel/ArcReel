@@ -152,11 +152,15 @@ def load_episode_script_units(projects: ProjectManager, project_name: str, episo
 type PendingMedia = dict[ContentVersion, bool]
 
 
-def selected_snapshot(
-    versions: VersionManager, kind: str, key: str, *, pending: PendingMedia | None = None
+def resolve_selected_snapshot(
+    versions: VersionManager,
+    kind: str,
+    key: str,
+    record: dict[str, Any] | None,
+    *,
+    pending: PendingMedia | None = None,
 ) -> dict[str, Any]:
-    """提交补片时也会在事务内调用。只看登记和本地状态，回取与补测由异步入口完成。"""
-    record = versions.get_current_record(kind, key)
+    """根据已读取的当前版本记录检查本地与远端状态；供单条读取与批量读取共用。"""
     if not record:
         return {}
     root = versions.project_path
@@ -178,6 +182,13 @@ def selected_snapshot(
     return record if local else {}
 
 
+def selected_snapshot(
+    versions: VersionManager, kind: str, key: str, *, pending: PendingMedia | None = None
+) -> dict[str, Any]:
+    """提交补片时也会在事务内调用。只看登记和本地状态，回取与补测由异步入口完成。"""
+    return resolve_selected_snapshot(versions, kind, key, versions.get_current_record(kind, key), pending=pending)
+
+
 def episode_sources(
     projects: ProjectManager,
     project_name: str,
@@ -190,14 +201,18 @@ def episode_sources(
     project_path = projects.get_project_path(project_name)
     project = projects.load_project(project_name)
     versions = VersionManager(project_path)
+    target_ids = [unit.unit_id for unit in script.units if unit.unit_id in unit_ids]
+    video_type = script.video_resource_type
+    records = versions.get_current_records_bulk(
+        (res_type, key) for key in target_ids for res_type in (video_type, "audio")
+    )
     media = {}
-    for unit in script.units:
-        key = unit.unit_id
-        if key not in unit_ids:
-            continue
-        video = selected_snapshot(versions, script.video_resource_type, key, pending=pending)
+    for key in target_ids:
+        video = resolve_selected_snapshot(versions, video_type, key, records.get((video_type, key)), pending=pending)
         picture = version_media(video)
-        sound = version_media(selected_snapshot(versions, "audio", key, pending=pending))
+        sound = version_media(
+            resolve_selected_snapshot(versions, "audio", key, records.get(("audio", key)), pending=pending)
+        )
         media[key] = UnitMedia(
             video["version"] if video else None,
             picture.video_us if picture else None,
@@ -263,5 +278,6 @@ __all__ = [
     "load_episode_script_units",
     "load_episode_sources",
     "prepare_media",
+    "resolve_selected_snapshot",
     "selected_snapshot",
 ]

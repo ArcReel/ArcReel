@@ -1,5 +1,6 @@
 """资产设定图、分镜图与宫格图目标态规划。"""
 
+import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -42,7 +43,6 @@ from lib.artifacts.visual_artifact_provenance import (
     project_basis_records_asset_names,
     project_basis_style_description,
 )
-from lib.material.work_files import material_file_digest
 from lib.project.asset_derivatives import (
     DERIVATIVE_ASSET_TYPE,
     derivative_artifact_id,
@@ -79,11 +79,14 @@ class AssetAndGridPlannerMixin(PlannerBase):
         if not isinstance(style, str) or not isinstance(style_description, str):
             raise ValueError("project visual style fields must be strings")
         observation = PlannerInputObservation(self)
+        validated_buckets: list[tuple[str, AssetSpec, list[tuple[str, Mapping[str, Any]]]]] = []
+        asset_version_keys: list[tuple[str, str]] = []
         for asset_type, spec in ASSET_SPECS.items():
             bucket = self.project.get(spec.bucket_key, {})
             if not isinstance(bucket, Mapping):
                 raise ValueError(f"project asset bucket {spec.bucket_key} must be an object")
             normalized_names: set[str] = set()
+            entries: list[tuple[str, Mapping[str, Any]]] = []
             for raw_name, raw_entry in bucket.items():
                 if not isinstance(raw_name, str) or not isinstance(raw_entry, Mapping):
                     raise ValueError(f"project asset bucket {spec.bucket_key} is malformed")
@@ -91,9 +94,34 @@ class AssetAndGridPlannerMixin(PlannerBase):
                 if not name or name in normalized_names:
                     raise ValueError("project asset identities must be unique after normalization")
                 normalized_names.add(name)
-                self._plan_owner_sheet(asset_type, spec, name, raw_entry, observation, self.project)
+                entries.append((name, raw_entry))
+                artifact_path = raw_entry.get(spec.sheet_field)
+                if isinstance(artifact_path, str) and artifact_path:
+                    asset_version_keys.append((spec.bucket_key, name))
                 if spec.supports_derivatives:
-                    self._plan_asset_derivatives(spec, name, raw_entry, observation, self.project)
+                    table = raw_entry.get(DERIVATIVES_FIELD)
+                    if isinstance(table, Mapping):
+                        for raw_deriv_name, raw_derivative in table.items():
+                            if not isinstance(raw_deriv_name, str) or not isinstance(raw_derivative, Mapping):
+                                continue
+                            derivative_name = asset_name_comparison_key(raw_deriv_name)
+                            deriv_path = raw_derivative.get(spec.sheet_field)
+                            if derivative_name and isinstance(deriv_path, str) and deriv_path:
+                                asset_version_keys.append(
+                                    (CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_artifact_id(name, derivative_name))
+                                )
+            validated_buckets.append((asset_type, spec, entries))
+        self._preloaded_asset_versions = (
+            self._load_versions(asset_version_keys, equivalent=True, selected_only=True) if asset_version_keys else {}
+        )
+        try:
+            for asset_type, spec, entries in validated_buckets:
+                for name, raw_entry in entries:
+                    self._plan_owner_sheet(asset_type, spec, name, raw_entry, observation, self.project)
+                    if spec.supports_derivatives:
+                        self._plan_asset_derivatives(spec, name, raw_entry, observation, self.project)
+        finally:
+            self._preloaded_asset_versions = None
         self._planned.add("assets")
 
     def _plan_asset_key(self, key: ArtifactKey) -> None:
@@ -175,7 +203,12 @@ class AssetAndGridPlannerMixin(PlannerBase):
         ``_selected_upload_digest``。
         """
 
-        bucket = self._load_versions([(resource_type, resource_id)], equivalent=True).get(resource_type)
+        versions = (
+            self._preloaded_asset_versions
+            if self._preloaded_asset_versions is not None
+            else self._load_versions([(resource_type, resource_id)], equivalent=True, selected_only=True)
+        )
+        bucket = versions.get(resource_type)
         if not isinstance(bucket, Mapping):
             return None
         history_key = resolve_asset_key(bucket, resource_id)
@@ -196,21 +229,37 @@ class AssetAndGridPlannerMixin(PlannerBase):
         snapshot_rel = selected_manual_upload_snapshot(history, resource_type)
         if snapshot_rel is None:
             return None
-        artifact = self._safe_present_path(self._pending_source(artifact_path))
-        snapshot = self._safe_present_path(snapshot_rel)
-        if artifact is None or snapshot is None:
+        artifact_source = self._pending_source(artifact_path)
+        artifact_obs = self.adapter.inspect_artifact_content(artifact_source)
+        if self.runtime is None and artifact_obs.blocker is None and not artifact_obs.present:
+            self.absent_paths.add(self.project_dir / artifact_obs.artifact_path)
+        if artifact_obs.blocker is not None or not artifact_obs.present or artifact_obs.content_digest is None:
             return None
-        try:
-            if same_present_file(artifact, snapshot):
-                return None
-            artifact_digest = material_file_digest(artifact)
-            snapshot_digest = material_file_digest(snapshot)
-        except OSError:
+        snapshot_obs = self.adapter.inspect_artifact_content(snapshot_rel)
+        if self.runtime is None and snapshot_obs.blocker is None and not snapshot_obs.present:
+            self.absent_paths.add(self.project_dir / snapshot_obs.artifact_path)
+        if snapshot_obs.blocker is not None or not snapshot_obs.present or snapshot_obs.content_digest is None:
             return None
+        artifact = self.project_dir.joinpath(*Path(artifact_obs.artifact_path).parts)
+        snapshot = self.project_dir.joinpath(*Path(snapshot_obs.artifact_path).parts)
+        if (
+            artifact_obs.file_stat is not None
+            and snapshot_obs.file_stat is not None
+            and os.path.samestat(artifact_obs.file_stat, snapshot_obs.file_stat)
+        ):
+            return None
+        if artifact_obs.file_stat is None and snapshot_obs.file_stat is None and same_present_file(artifact, snapshot):
+            return None
+        artifact_digest = artifact_obs.content_digest
+        snapshot_digest = snapshot_obs.content_digest
         self._remember_dependency_digest(artifact, artifact_digest)
         self._remember_dependency_digest(snapshot, snapshot_digest)
         if artifact_digest != snapshot_digest:
             return None
+        self._proven_media_stats[artifact_path] = (artifact_digest, artifact_obs.file_stat)
+        if self.shared_observations is not None:
+            self.shared_observations[artifact_source] = artifact_obs
+            self.shared_observations[snapshot_rel] = snapshot_obs
         return artifact_digest
 
     def _plan_asset_derivatives(
@@ -317,7 +366,8 @@ class AssetAndGridPlannerMixin(PlannerBase):
             self.runtime.catalog = build_reference_catalog(self.project)
         catalog = self.runtime.catalog if self.runtime is not None else build_reference_catalog(self.project)
         raw_histories = self._load_versions(
-            [("storyboards", target)] if target is not None else self._episode_resources(("storyboards",))
+            [("storyboards", target)] if target is not None else self._episode_resources(("storyboards",)),
+            selected_only=True,
         ).get("storyboards")
         storyboard_histories: Mapping[str, Any] = raw_histories if isinstance(raw_histories, Mapping) else {}
         for episode in self.episodes:
