@@ -15,6 +15,7 @@ from lib.backends.video_backends.kling import KlingAudioVideoBackend, KlingProAu
 from lib.backends.video_backends.metering import video_usage
 from lib.backends.video_backends.openai import OpenAIVideoBackend
 from lib.backends.video_backends.vidu import Vidu2VideoBackend, ViduQ3TurboVideoBackend
+from lib.billing.metering import Priced, price_usage
 from lib.catalog import query as catalog
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 
@@ -136,6 +137,20 @@ class TestEntryBoundMetering:
         assert backend.metered_usage(self._OPAQUE, request, settled, entry=entry) == backend.metered_usage(
             official, request, settled
         )
+
+    def test_openai_explicit_size_keeps_legacy_pricing_tier(self) -> None:
+        entry = catalog.find_entry("sora-2-pro", media_type="video")
+        assert entry is not None
+        assert entry.price is not None
+        request = _request(duration_seconds=8, resolution="704x1280", aspect_ratio="9:16")
+
+        usage = OpenAIVideoBackend.metered_usage("sora-2-pro", request, entry=entry)
+        cost = price_usage(entry.price, usage, multiplier=1.0)
+
+        assert usage.dimensions["resolution"] == "720p"
+        assert isinstance(cost, Priced)
+        assert cost.amount == pytest.approx(2.4)
+        assert cost.currency == "USD"
 
     @pytest.mark.parametrize(("official", "generates_audio"), [("kling-v3", True), ("kling-v2-6", False)])
     def test_kling_default_tier_audio_follows_the_entry(self, official: str, generates_audio: bool) -> None:
