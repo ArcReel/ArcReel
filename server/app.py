@@ -513,7 +513,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         register_active_generation_worker(None)
 
         from lib.custom_provider.endpoint_test import shutdown_trial_runs
+        from server.routers.projects.archive_routes import shutdown_prepared_exports
 
+        shutdown_prepared_exports()
         await shutdown_trial_runs()
         errors = [result for result in results if isinstance(result, BaseException)]
         if sys.platform == "win32" and not errors:

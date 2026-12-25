@@ -18,6 +18,7 @@ import errno
 import json
 import os
 import re
+import stat
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -122,6 +123,17 @@ _ITEM_ARRAYS = (("segments", "segment_id"), ("scenes", "scene_id"), ("shots", "s
 _ASSET_TYPE_BY_BUCKET = {spec.bucket_key: asset_type for asset_type, spec in ASSET_SPECS.items()}
 _SEGMENT_RESOURCE_TYPES = frozenset({"storyboards", "videos", "audio", END_FRAME_RESOURCE_TYPE})
 _ASSET_RESOURCE_TYPES = frozenset({*_ASSET_TYPE_BY_BUCKET, CHARACTER_DERIVATIVE_RESOURCE_TYPE})
+_STORAGE_PREFIXES = tuple(
+    (prefix, PurePosixPath(prefix).parts)
+    for prefix in (
+        "source/raw",
+        "source",
+        ".agents",
+        ".claude",
+        f"{ARCREEL_DIRNAME}/{MEMORY_DIRNAME}",
+        f"{ARCREEL_DIRNAME}/skills",
+    )
+)
 
 
 def is_infrastructure_path(rel: str) -> bool:
@@ -166,7 +178,9 @@ class ReferenceIndex:
 
     def __init__(self, project_dir: Path) -> None:
         self._project_dir = project_dir
-        self._directory_entries: dict[Path, dict[str, Path]] = {}
+        self._directory_entries: dict[Path, dict[str, bool]] = {}
+        self._directory_inodes: dict[Path, dict[tuple[int, int], str]] = {}
+        self._canonical_cache: dict[str, str] = {}
         self._refs: dict[str, FileReference] = {}
         self._resources: set[tuple[str, str]] = set()
         self._item_episodes: dict[str, int] = {}
@@ -229,15 +243,7 @@ class ReferenceIndex:
     def _storage_path(self, rel: str) -> str:
         """存储目录用标准拼写识别；只接受文件系统确认属于同一目录的别名。"""
         parts = PurePosixPath(rel).parts
-        for prefix in (
-            "source/raw",
-            "source",
-            ".agents",
-            ".claude",
-            f"{ARCREEL_DIRNAME}/{MEMORY_DIRNAME}",
-            f"{ARCREEL_DIRNAME}/skills",
-        ):
-            expected = PurePosixPath(prefix).parts
+        for prefix, expected in _STORAGE_PREFIXES:
             if self._canonical(prefix) == "/".join(parts[: len(expected)]):
                 return "/".join((*expected, *parts[len(expected) :]))
         return rel
@@ -251,43 +257,76 @@ class ReferenceIndex:
             resource_id = normalize_asset_name(resource_id)
         return (resource_type, resource_id) in self._resources
 
+    def _get_directory_entries(self, directory: Path) -> dict[str, bool]:
+        entries = self._directory_entries.get(directory)
+        if entries is None:
+            with os.scandir(directory) as it:
+                entries = {dirent.name: dirent.is_symlink() for dirent in it}
+            self._directory_entries[directory] = entries
+        return entries
+
+    def _get_directory_inodes(self, directory: Path) -> dict[tuple[int, int], str]:
+        inodes = self._directory_inodes.get(directory)
+        if inodes is None:
+            inodes = {}
+            with os.scandir(directory) as it:
+                for dirent in it:
+                    try:
+                        entry_stat = dirent.stat(follow_symlinks=False)
+                        if not entry_stat.st_ino or not entry_stat.st_dev:
+                            # Windows directory enumeration can omit file identity.
+                            entry_stat = os.stat(dirent.path, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    inodes.setdefault((entry_stat.st_dev, entry_stat.st_ino), dirent.name)
+            self._directory_inodes[directory] = inodes
+        return inodes
+
     def _canonical(self, rel: str) -> str:
         """采用磁盘上的实际名称，统一大小写及 Unicode 别名，不合并独立存在的文件。"""
+        cached = self._canonical_cache.get(rel)
+        if cached is not None:
+            return cached
         normalized = _normalize(rel)
         if normalized is None:
+            self._canonical_cache[rel] = rel
             return rel
         directory = self._project_dir
         parts: list[str] = []
         try:
             for part in PurePosixPath(normalized).parts:
-                candidate = directory / part
-                if candidate.is_symlink():
-                    return rel
-                if directory not in self._directory_entries:
-                    self._directory_entries[directory] = {entry.name: entry for entry in directory.iterdir()}
-                entries = self._directory_entries[directory]
-                actual = entries.get(part)
-                if actual is None:
-                    identity = candidate.stat()
-                    actual = next(
-                        (
-                            entry
-                            for entry in entries.values()
-                            if os.path.samestat(entry.stat(follow_symlinks=False), identity)
-                        ),
-                        None,
+                entries = self._get_directory_entries(directory)
+                is_symlink = entries.get(part)
+                if is_symlink is not None:
+                    if is_symlink:
+                        self._canonical_cache[rel] = rel
+                        return rel
+                    actual_name = part
+                else:
+                    candidate = directory / part
+                    candidate_stat = os.lstat(candidate)
+                    if stat.S_ISLNK(candidate_stat.st_mode):
+                        self._canonical_cache[rel] = rel
+                        return rel
+                    actual_name = self._get_directory_inodes(directory).get(
+                        (candidate_stat.st_dev, candidate_stat.st_ino)
                     )
-                if actual is None:
-                    return rel
-                parts.append(actual.name)
-                directory = actual
+                    if actual_name is None:
+                        self._canonical_cache[rel] = rel
+                        return rel
+                parts.append(actual_name)
+                directory = directory / actual_name
         except FileNotFoundError, NotADirectoryError:
+            self._canonical_cache[rel] = rel
             return rel
         except OSError as exc:
             if exc.errno != errno.ENAMETOOLONG:
                 raise
+            self._canonical_cache[rel] = rel
             return rel
-        return "/".join(parts)
+        result = "/".join(parts)
+        self._canonical_cache[rel] = result
+        return result
 
     def _mark(self, rel: object, role: FileRole, owner: FileOwner | None = None, *, current: bool = False) -> None:
         path = _normalize(rel)

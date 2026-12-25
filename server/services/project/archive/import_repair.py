@@ -7,7 +7,7 @@ import shutil
 import stat
 import tempfile
 import zipfile
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NoReturn
@@ -208,7 +208,14 @@ class ProjectArchiveImportRepairer:
             )
             return diagnostics
 
-        basename_index = self._build_basename_index(project_dir)
+        basename_index_cache: dict[str, list[str]] | None = None
+
+        def get_basename_index() -> dict[str, list[str]]:
+            nonlocal basename_index_cache
+            if basename_index_cache is None:
+                basename_index_cache = self._build_basename_index(project_dir)
+            return basename_index_cache
+
         history = SQLiteHistory(project_dir)
         versions_payload = history if history.is_enabled() else self._load_versions_payload(project_dir)
         project_changed = False
@@ -286,7 +293,7 @@ class ProjectArchiveImportRepairer:
                         project_dir,
                         script_file,
                         default_dir="scripts",
-                        basename_index=basename_index,
+                        basename_index=get_basename_index,
                         preferred_prefix="scripts/",
                     )
                     if repaired_script and repaired_script != script_file.replace("\\", "/"):
@@ -994,7 +1001,7 @@ class ProjectArchiveImportRepairer:
         raw_value: str,
         *,
         default_dir: str,
-        basename_index: dict[str, list[str]],
+        basename_index: dict[str, list[str]] | Callable[[], dict[str, list[str]]],
         preferred_prefix: str | None = None,
     ) -> str | None:
         normalized = raw_value.strip().replace("\\", "/")
@@ -1009,17 +1016,17 @@ class ProjectArchiveImportRepairer:
         if resolved:
             return resolved
 
+        index = basename_index() if callable(basename_index) else basename_index
+
         if "/" not in normalized:
             basename = Path(normalized).name
             preferred_matches = [
-                candidate
-                for candidate in basename_index.get(basename, [])
-                if candidate.startswith(preferred_prefix or "")
+                candidate for candidate in index.get(basename, []) if candidate.startswith(preferred_prefix or "")
             ]
             if len(preferred_matches) == 1:
                 return preferred_matches[0]
 
-            all_matches = basename_index.get(basename, [])
+            all_matches = index.get(basename, [])
             if len(all_matches) == 1:
                 return all_matches[0]
 

@@ -402,3 +402,163 @@ async def test_export_cancelled_while_packing_leaves_no_archive(tmp_path, monkey
     assert await asyncio.to_thread(packed.wait, 5)
 
     assert not archive_path.exists()
+
+
+class TestPreparedExportReuseAndCleanup:
+    """POST /export/token 预打包复用，以及消费/过期/驱逐/断连/关闭时零临时文件残留。"""
+
+    def test_token_and_download_build_archive_once_and_clean_up(self, tmp_path: Path, monkeypatch) -> None:
+        from server.routers.projects.archive_routes import PreparedExportStore, bind_prepared_export_store
+        from server.services.project.project_archive import ProjectArchiveService
+
+        pm = ProjectManager(tmp_path / "projects")
+        _create_demo_project(pm)
+        monkeypatch.setenv("AUTH_TOKEN_SECRET", "test-secret-key-that-is-at-least-32-bytes")
+
+        export_calls: list[str] = []
+        created_zips: list[Path] = []
+        original_export = ProjectArchiveService.export_project_with_diagnostics
+
+        def _spy_export(self, project_name: str, *, scope: str = "full"):
+            export_calls.append(scope)
+            path, filename, diagnostics = original_export(self, project_name, scope=scope)
+            created_zips.append(path)
+            return path, filename, diagnostics
+
+        monkeypatch.setattr(ProjectArchiveService, "export_project_with_diagnostics", _spy_export)
+
+        with bind_prepared_export_store(PreparedExportStore()) as store, _client(monkeypatch, pm) as client:
+            tok = client.post("/api/v1/projects/demo/export/token", params={"scope": "full"})
+            assert tok.status_code == 200, tok.text
+            assert export_calls == ["full"]
+            assert len(store) == 1
+            assert created_zips[0].is_file()
+
+            dl = client.get(
+                "/api/v1/projects/demo/export",
+                params={"download_token": tok.json()["download_token"], "scope": "full"},
+            )
+            assert dl.status_code == 200
+            # Reused the prepared ZIP: export_project_with_diagnostics still called only ONCE.
+            assert export_calls == ["full"]
+            assert len(store) == 0
+            assert not created_zips[0].exists()
+            with zipfile.ZipFile(io.BytesIO(dl.content)) as zf:
+                assert "demo/project.json" in zf.namelist()
+
+            # Reusing the same token a second time falls back cleanly without failing.
+            dl2 = client.get(
+                "/api/v1/projects/demo/export",
+                params={"download_token": tok.json()["download_token"], "scope": "full"},
+            )
+            assert dl2.status_code == 200
+            assert len(export_calls) == 2
+            assert not created_zips[1].exists()
+
+    @pytest.mark.parametrize("recreate", [False, True])
+    def test_scope_mismatch_and_deleted_project_do_not_serve_stale_prepared_zip(
+        self, tmp_path: Path, monkeypatch, recreate: bool
+    ) -> None:
+        from server.routers.projects.archive_routes import PreparedExportStore, bind_prepared_export_store
+
+        pm = ProjectManager(tmp_path / "projects")
+        _create_demo_project(pm)
+        monkeypatch.setenv("AUTH_TOKEN_SECRET", "test-secret-key-that-is-at-least-32-bytes")
+
+        with bind_prepared_export_store(PreparedExportStore()) as store, _client(monkeypatch, pm) as client:
+            tok = client.post("/api/v1/projects/demo/export/token", params={"scope": "full"})
+            assert tok.status_code == 200
+            download_token = tok.json()["download_token"]
+
+            # Different scope bypasses full prepared archive and exports current scope.
+            dl_current = client.get(
+                "/api/v1/projects/demo/export",
+                params={"download_token": download_token, "scope": "current"},
+            )
+            assert dl_current.status_code == 200
+            with zipfile.ZipFile(io.BytesIO(dl_current.content)) as zf:
+                manifest = json.loads(zf.read("demo/arcreel-export.json"))
+                assert manifest["scope"] == "current"
+
+            # Deleting project after token issue rejects download with NotFoundError and cleans prepared zip.
+            from lib.infra.api_errors import NotFoundError
+
+            shutil.rmtree(pm.get_project_path("demo"))
+            if recreate:
+                _create_demo_project(pm)
+            with pytest.raises(NotFoundError):
+                client.get(
+                    "/api/v1/projects/demo/export",
+                    params={"download_token": download_token, "scope": "full"},
+                )
+            assert len(store) == 0
+
+    def test_prepared_export_store_cleans_on_expiry_eviction_and_shutdown(self, tmp_path: Path) -> None:
+        from server.routers.projects.archive_routes import PreparedExportStore, shutdown_prepared_exports
+
+        store = PreparedExportStore(max_entries=2, default_ttl_seconds=60.0)
+        z1 = tmp_path / "z1.zip"
+        z2 = tmp_path / "z2.zip"
+        z3 = tmp_path / "z3.zip"
+        z_exp = tmp_path / "z_exp.zip"
+        for z in (z1, z2, z3, z_exp):
+            z.write_bytes(b"zip")
+
+        project = {"project_name": "demo", "project_identity": (1, 2, None), "scope": "full"}
+
+        # 1. TTL expiry timer unlinks without requiring another request.
+        import time
+
+        store.put("tok-exp", **project, archive_path=z_exp, download_name="a.zip", ttl_seconds=0.05)
+        for _ in range(50):
+            if not z_exp.exists():
+                break
+            time.sleep(0.02)
+        assert not z_exp.exists()
+        assert len(store) == 0
+
+        # 2. LRU eviction unlinks oldest file when capacity exceeded.
+        store.put("tok-1", **project, archive_path=z1, download_name="1.zip")
+        store.put("tok-2", **project, archive_path=z2, download_name="2.zip")
+        store.put("tok-3", **project, archive_path=z3, download_name="3.zip")
+        assert not z1.exists()
+        assert z2.exists()
+        assert z3.exists()
+
+        # 3. Shutdown cleans all remaining temp archives.
+        shutdown_prepared_exports()
+        assert not z2.exists()
+        assert not z3.exists()
+        assert len(store) == 0
+
+    async def test_dropped_download_still_unlinks_temp_archive(self, tmp_path: Path) -> None:
+        from server.routers.projects.archive_routes import _CleanupFileResponse
+
+        archive_path = tmp_path / "dropped.zip"
+        archive_path.write_bytes(b"0123456789" * 10000)
+        response = _CleanupFileResponse(archive_path, filename="demo.zip")
+
+        sent_chunks = 0
+
+        async def _aborting_send(message):
+            nonlocal sent_chunks
+            sent_chunks += 1
+            if sent_chunks >= 2:
+                raise ConnectionResetError("client disconnected mid-stream")
+
+        async def _receive():
+            await asyncio.sleep(10)
+            return {"type": "http.disconnect"}
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1",
+            "method": "GET",
+            "path": "/api/v1/projects/demo/export",
+            "headers": [],
+        }
+
+        with pytest.raises(ConnectionResetError):
+            await response(scope, _receive, _aborting_send)
+        assert not archive_path.exists()
