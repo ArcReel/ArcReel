@@ -12,6 +12,7 @@ from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.edit_timeline import EditTimelineService
 from lib.generation.generation_queue import GenerationQueue
+from lib.generation.task_terminal_events import emit_task_terminal_events
 from lib.project.focus import WindowSource, WorkerSource
 from lib.project.project_change_hints import (
     change_origin,
@@ -42,12 +43,14 @@ class _ControlledReader:
 
     def __init__(self, pm: ProjectManager):
         self._pm = pm
+        self.calls = 0
         self.hook = None
 
     def __call__(self, project_name: str) -> ProjectState:
         def read() -> ProjectState:
             return read_project_state(self._pm, project_name)
 
+        self.calls += 1
         return read() if self.hook is None else self.hook(read)
 
 
@@ -61,7 +64,6 @@ def _pending_assets() -> dict:
 
 
 def _terminal_task_change(task_id: str) -> dict:
-    """任务终态事件：触发显式重建，且不描述任何文件侧实体变更。"""
     return {
         "entity_type": "task",
         "action": "task_succeeded",
@@ -170,13 +172,70 @@ async def test_timeline_creation_refreshes_project_events(tmp_path, db_factory, 
 
 
 class TestProjectEventService:
-    @pytest.mark.asyncio
-    async def test_emitted_batch_is_broadcast_without_waiting_for_snapshot_diff(self, tmp_path):
+    async def test_terminal_batches_reuse_unchanged_snapshot(self, tmp_path):
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo")
+        reader = _ControlledReader(pm)
+        service = ProjectEventService(tmp_path, poll_interval=30, read_state=reader)
+        await service.start()
+        try:
+            async with service.stream_events("demo") as stream:
+                _, initial = await anext(stream)
+                assert initial["fingerprint"]
+                for index in range(10):
+                    task_id = f"task-{index}"
+                    status = ("succeeded", "failed", "cancelled")[index % 3]
+                    emit_task_terminal_events(
+                        [{"project_name": "demo", "task_id": task_id, "task_type": "video", "status": status}]
+                    )
+                    name, payload = await _next_event(stream, timeout=2)
+                    assert name == "changes"
+                    assert payload["fingerprint"] == initial["fingerprint"]
+                    assert payload["source"] == "worker"
+                    assert payload["origin"] == {"kind": "worker", "task_id": task_id}
+                    assert payload["changes"] == [{**_terminal_task_change(task_id), "action": f"task_{status}"}]
+                assert reader.calls == 1
+        finally:
+            await service.shutdown()
+
+    async def test_terminal_batch_rebuilds_after_transient_stamp_failure(self, tmp_path, monkeypatch):
+        from server.services.project import project_events
+
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo")
+        reader = _ControlledReader(pm)
+        service = ProjectEventService(tmp_path, poll_interval=30, read_state=reader)
+        original_stamp = project_events.project_input_stamp
+
+        def fail_once(manager, name):
+            monkeypatch.setattr(project_events, "project_input_stamp", original_stamp)
+            raise FileNotFoundError
+
+        await service.start()
+        try:
+            async with service.stream_events("demo") as stream:
+                _, initial = await anext(stream)
+                monkeypatch.setattr(project_events, "project_input_stamp", fail_once)
+                change = _terminal_task_change("task-1")
+                emit_project_change_batch("demo", [change], source="worker")
+                name, payload = await _next_event(stream, timeout=2)
+                assert name == "changes"
+                assert payload["fingerprint"] == initial["fingerprint"]
+                assert payload["changes"] == [change]
+                assert reader.calls == 2
+        finally:
+            await service.shutdown()
+
+    @pytest.mark.parametrize("mixed", [False, True])
+    async def test_emitted_batch_is_broadcast_without_waiting_for_snapshot_diff(self, tmp_path, mixed):
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration")
 
-        service = ProjectEventService(tmp_path, poll_interval=1.0)
+        reader = _ControlledReader(pm)
+        service = ProjectEventService(tmp_path, poll_interval=30, read_state=reader)
         await service.start()
 
         async with service.stream_events("demo", idle_timeout=0.1) as stream:
@@ -184,25 +243,24 @@ class TestProjectEventService:
             assert event_name == "snapshot"
             assert snapshot["fingerprint"]
 
-            emit_project_change_batch(
-                "demo",
-                [
-                    {
-                        "entity_type": "segment",
-                        "action": "storyboard_ready",
-                        "entity_id": "E1S01",
-                        "label": "分镜「E1S01」",
-                        "important": True,
-                    }
-                ],
-                source="worker",
+            changes = [_terminal_task_change("task-1")] if mixed else []
+            changes.append(
+                {
+                    "entity_type": "segment",
+                    "action": "storyboard_ready",
+                    "entity_id": "E1S01",
+                    "label": "分镜「E1S01」",
+                    "important": True,
+                }
             )
+            emit_project_change_batch("demo", changes, source="worker")
 
             event_name, payload = await _next_event(stream, timeout=1.0)
             assert event_name == "changes"
             assert payload["source"] == "worker"
             assert payload["fingerprint"] == snapshot["fingerprint"]
-            assert payload["changes"][0]["action"] == "storyboard_ready"
+            assert [item["action"] for item in payload["changes"]] == [item["action"] for item in changes]
+            assert reader.calls == 2
 
         await service.shutdown()
 
@@ -247,11 +305,12 @@ class TestProjectEventService:
                     return result
 
                 reader.hook = _read_holding_first
+                project_json = pm.get_project_path("demo") / "project.json"
+                project_json.write_bytes(project_json.read_bytes() + b" ")
 
                 emit_project_change_batch("demo", [_terminal_task_change("task-1")], source="worker")
                 await asyncio.wait_for(first_read_done.wait(), timeout=5.0)
 
-                project_json = pm.get_project_path("demo") / "project.json"
                 data = json.loads(project_json.read_text(encoding="utf-8"))
                 data.setdefault("characters", {})["新角色"] = {"name": "新角色", "description": "d"}
                 project_json.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -500,7 +559,7 @@ class TestProjectEventService:
         def fail_once(read):
             reader.hook = None
             loop.call_soon_threadsafe(failed.set)
-            raise OSError("transient read failure")
+            raise FileNotFoundError("project.json")
 
         def emit_before_scan_returns(read):
             state = read()
@@ -568,6 +627,8 @@ class TestProjectEventService:
             async with service.stream_events("demo") as stream:
                 assert (await anext(stream))[0] == "snapshot"
                 reader.hook = fail_read
+                project_json = pm.get_project_path("demo") / "project.json"
+                project_json.write_bytes(project_json.read_bytes() + b" ")
                 emit_project_change_batch("demo", [_terminal_task_change("old")], source="worker")
                 await asyncio.wait_for(failed.wait(), timeout=2)
                 if delete_project:
@@ -671,9 +732,11 @@ class TestProjectEventService:
             release.set()
             await service.shutdown()
 
-    @pytest.mark.parametrize("edited_input", ["project_json", "existing_script", "new_script"])
-    async def test_polling_pushes_change_to_any_input_file(self, tmp_path, edited_input):
-        """首轮快照之后，任一输入文件在盘上变化（绕过 hint，只靠轮询比对输入标识发现）：照常推送。"""
+    @pytest.mark.parametrize(
+        ("edited_input", "trigger"),
+        [("project_json", "poll"), ("existing_script", "poll"), ("new_script", "poll"), ("existing_script", "task")],
+    )
+    async def test_unannounced_input_change_is_broadcast(self, tmp_path, edited_input, trigger):
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "drama")
@@ -711,20 +774,29 @@ class TestProjectEventService:
             "new_script": "episode",
         }[edited_input]
 
-        service = ProjectEventService(tmp_path, poll_interval=0.1)
+        service = ProjectEventService(tmp_path, poll_interval=30 if trigger == "task" else 0.1)
         await service.start()
         try:
             async with service.stream_events("demo", idle_timeout=0.1) as stream:
-                event_name, _snapshot = await anext(stream)
+                event_name, initial = await anext(stream)
                 assert event_name == "snapshot"
 
                 await asyncio.to_thread(edit_on_disk)
+                task = None
+                if trigger == "task":
+                    change = _terminal_task_change("task-1")
+                    emit_project_change_batch("demo", [change], source="worker")
+                    name, task = await _next_event(stream, timeout=2)
+                    assert name == "changes"
+                    assert task["changes"] == [change]
+                    assert task["fingerprint"] != initial["fingerprint"]
 
-                seen: set[str] = set()
-                while expected_entity_type not in seen:
-                    event_name, payload = await _next_event(stream, timeout=3.0)
-                    assert event_name == "changes"
-                    seen |= {change["entity_type"] for change in payload["changes"]}
+                event_name, payload = await _next_event(stream, timeout=3)
+                assert event_name == "changes"
+                assert expected_entity_type in {change["entity_type"] for change in payload["changes"]}
+                if task is not None:
+                    assert payload["fingerprint"] == task["fingerprint"]
+                    assert payload["origin"] == {"kind": "unknown"}
         finally:
             await service.shutdown()
 
