@@ -289,9 +289,10 @@ async def extract_video_frame_before(
     spawn: Spawner | None = None,
 ) -> Path | None:
     """
-    提取源时间 ``end_seconds`` 之前的最后一帧作为 PNG，即播放到这个出点时停留的画面。
+    提取源时间 ``end_seconds`` 之前的最后一帧，即播放到这个出点时停留的画面。
 
-    从出点前 1 秒处定位后顺序解码，丢掉起点不早于出点的帧，其余逐帧覆盖同一个输出文件，写到最后的就是出点前的最后一帧。
+    从出点前 1 秒处定位后顺序解码，丢掉起点不早于出点的帧，将这不超过 1 秒的窗口逆序后仅编码写出第 1 帧，
+    即出点前的最后一帧，避免对窗口内每一帧都做一次图片编码与覆盖写盘。
 
     Returns:
         输出路径（成功）或 None（失败 / 随包 ffmpeg 不可用）
@@ -307,24 +308,26 @@ async def extract_video_frame_before(
 
     await asyncio.to_thread(output_path.parent.mkdir, parents=True, exist_ok=True)
     seek = max(0.0, end_seconds - 1.0)
+    common_args = [
+        ffmpeg,
+        "-nostdin",
+        "-y",
+        "-ss",
+        f"{seek:.6f}",
+        *local_file_input(video_path),
+        "-map",
+        "0:v:0",
+    ]
+    trim = f"trim=end={end_seconds - seek:.6f}"
     try:
+        # 优先逆序后只编码写出第 1 帧；流内参数变化会触发滤镜重建导致 reverse 清空缓冲，此时回退逐帧覆盖。
         written = await _run_ffmpeg_to_output(
-            [
-                ffmpeg,
-                "-nostdin",
-                "-y",
-                "-ss",
-                f"{seek:.6f}",
-                *local_file_input(video_path),
-                "-map",
-                "0:v:0",
-                "-vf",
-                f"trim=end={end_seconds - seek:.6f}",
-                "-fps_mode",
-                "passthrough",
-                "-update",
-                "1",
-            ],
+            [*common_args, "-vf", f"{trim},reverse", "-fps_mode", "vfr", "-frames:v", "1", "-update", "1"],
+            output_path,
+            deadlines=deadlines,
+            spawn=spawn,
+        ) or await _run_ffmpeg_to_output(
+            [*common_args, "-vf", trim, "-fps_mode", "passthrough", "-update", "1"],
             output_path,
             deadlines=deadlines,
             spawn=spawn,
