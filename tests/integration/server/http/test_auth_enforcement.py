@@ -42,7 +42,6 @@ EXEMPT_OPERATIONS = PUBLIC_OPERATIONS | SELF_AUTH_OPERATIONS
 
 SSE_PATHS = (
     "/api/v1/projects/demo/assistant/sessions/s1/entries/stream",
-    "/api/v1/projects/demo/assistant/sessions/s1/stream",
     "/api/v1/projects/demo/events/stream",
     "/api/v1/events/stream",
 )

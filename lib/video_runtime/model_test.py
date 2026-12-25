@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, cast
+from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -98,7 +98,6 @@ def _elapsed_ms(started: float) -> int:
 def classify_model_test_exception(
     exc: BaseException,
     *,
-    media_type: Literal["text", "audio", "image", "video"] | None,
     _t: Callable[..., str],
 ) -> tuple[ConnectivityErrorCode, str]:
     """把模型连接测试异常映射为与凭证连通性一致的 ``ConnectivityErrorCode`` 与脱敏本地化提示。"""
@@ -255,7 +254,7 @@ async def _probe_text_model(
         )
     except Exception as exc:
         elapsed = _elapsed_ms(started)
-        error_code, message = classify_model_test_exception(exc, media_type="text", _t=_t)
+        error_code, message = classify_model_test_exception(exc, _t=_t)
         logger.warning(
             "文本模型连接测试失败 [%s/%s] code=%s elapsed_ms=%d: %s",
             provider_id,
@@ -407,7 +406,7 @@ async def _probe_audio_model(
             api_call_id = call.call_id
     except Exception as exc:
         elapsed = _elapsed_ms(started)
-        error_code, message = classify_model_test_exception(exc, media_type="audio", _t=_t)
+        error_code, message = classify_model_test_exception(exc, _t=_t)
         logger.warning(
             "音频模型连接测试失败 [%s/%s] code=%s elapsed_ms=%d: %s",
             provider_id,

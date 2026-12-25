@@ -9,7 +9,7 @@
 - VIDU_RETRYABLE_ERRORS — Vidu HTTPX 瞬态错误集合（仅 NetworkError / TimeoutException）
 - VIDU_MAX_BODY_BYTES / assert_vidu_body_size — 20MB 请求体上限校验
 - safe_body_for_log — 日志输出白名单视图（避免泄漏 base64 图片或意外字段）
-- test_vidu_connection — 连接测试（fork-only，从 providers router 抽出）
+- probe_vidu_connection — 连接测试
 """
 
 import json
@@ -170,8 +170,3 @@ def probe_vidu_connection(config: Mapping[str, str], *, timeout_seconds: float =
         raise ViduProbeStatusError(resp.status_code, f"HTTP {resp.status_code}: 凭证无效")
     body_preview = redact_diagnostic_text(resp.text)[:200]
     raise ViduProbeStatusError(resp.status_code, f"HTTP {resp.status_code}: 连接测试无法判定（{body_preview}）")
-
-
-def test_vidu_connection(config: Mapping[str, str]) -> None:
-    """兼容旧调用入口，委托给 :func:`probe_vidu_connection`。"""
-    probe_vidu_connection(config)

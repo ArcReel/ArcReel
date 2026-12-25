@@ -10,7 +10,7 @@ from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import tasks as tasks_router
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import bind_session_factory
+from tests.fakes import bind_session_factory, use_generation_queue
 
 
 def _make_app() -> FastAPI:
@@ -25,7 +25,7 @@ def _make_app() -> FastAPI:
 def task_queue(db_factory, monkeypatch) -> GenerationQueue:
     bind_session_factory(monkeypatch, db_factory)
     queue = GenerationQueue(session_factory=db_factory)
-    monkeypatch.setattr(tasks_router, "get_task_queue", lambda: queue)
+    use_generation_queue(monkeypatch, queue)
     return queue
 
 

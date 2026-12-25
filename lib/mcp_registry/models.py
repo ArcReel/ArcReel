@@ -366,12 +366,6 @@ class ResolvedMcpServer:
     has_oauth_client_secret: bool = False
 
 
-def build_relay_mcp_url(session_mcp_url: str, server_name: str) -> str:
-    """Reserved Phase-2 loopback URL helper for selective per-server HTTP OAuth reverse relay."""
-    base = session_mcp_url.rstrip("/")
-    return f"{base}/relay/{normalize_mcp_server_name(server_name)}"
-
-
 def _resolve_mapping(
     plain: Mapping[str, str] | None,
     encrypted: Mapping[str, str] | None,
@@ -695,7 +689,6 @@ __all__ = [
     "McpScope",
     "McpTransport",
     "ResolvedMcpServer",
-    "build_relay_mcp_url",
     "expand_env_references",
     "is_blocked_third_party_env_var",
     "is_env_var_reference",

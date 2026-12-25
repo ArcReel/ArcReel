@@ -39,7 +39,6 @@ dependencies = [
     "jsonschema>=4.26.0",
     "httpx2>=2.12.0",
     "grpcio>=1.83.0",
-    "numpy>=2.5.2",
     "arcreel-market-core",
     "arcreel-catalog-core",
     "arcreel-catalog-data",
@@ -54,7 +53,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.0.2",
-    "pytest-asyncio>=1.3.0",
+    "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.0.0",
     "ruff>=0.16.0",
     "python-docx>=1.2.0",
@@ -90,6 +89,7 @@ packages = ["lib", "server"]
 testpaths = ["tests", "packages/arcreel-catalog-core/tests/test_*_invariants.py"]
 addopts = "--strict-markers --durations=25"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "fixture-scope"
 timeout = 120
 # 由 pytest-timeout 按平台选择：有 SIGALRM 时用 signal，Windows 等无此信号的平台用 thread。
 # signal 法对 async 与 sync 用例均生效，超时表现为普通 failure（会话继续、teardown

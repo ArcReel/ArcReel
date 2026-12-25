@@ -115,7 +115,7 @@ async def test_web_path_delete_last_unit_then_add(
 async def test_agent_path_delete_last_unit_then_add(
     pm: ProjectManager, service: EditTimelineService, install_video: Callable[[str, float], None]
 ) -> None:
-    """Agent：patch_episode_script 的 remove 与 insert（insert 经 insert_segment → new_item_id 取号）。"""
+    """Agent：patch_episode_script 的 remove 与 insert（insert 经 new_item_id 取号）。"""
     timeline_id = await _timeline_with_trim_on_e1u3(service)
     ctx = ToolHarness(project_name="demo", data_root=pm.projects_dir, pm=pm)
 
