@@ -11,6 +11,7 @@ import { seedTasks } from "@/test/task-state";
 import { createDeferred } from "@/test/deferred";
 import type { FreeGenerationResponse, MaterialRecord, ProjectSourceItem } from "@/types/materials";
 import { useStudioStore } from "../studio-store";
+import { Gallery } from "./Gallery";
 import { MaterialLibrary } from "./MaterialLibrary";
 
 const photo: MaterialRecord = {
@@ -145,6 +146,34 @@ it("does not show the previous session's gallery during a new session's first re
   } finally {
     useAuthStore.setState({ sessionVersion });
   }
+});
+
+it("invalidates picker gallery cache after deleting a material in the library", async () => {
+  const pickerRefresh = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
+  vi.mocked(materialsApi.list)
+    .mockResolvedValueOnce(page(photo))
+    .mockResolvedValueOnce(page(photo))
+    .mockResolvedValueOnce(page<MaterialRecord>())
+    .mockReturnValueOnce(pickerRefresh.promise);
+  vi.spyOn(materialsApi, "remove").mockResolvedValueOnce(undefined);
+  const user = userEvent.setup();
+
+  const picker = render(<Gallery picker>{(_item, _items, card) => card}</Gallery>);
+  await screen.findByText("月色");
+  picker.unmount();
+
+  const library = render(<MaterialLibrary />);
+  await screen.findByText("月色");
+  await user.click(screen.getByRole("button", { name: "更多操作 · 月色" }));
+  await user.click(await screen.findByRole("button", { name: "删除" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "删除" })).getByRole("button", { name: "确认" }));
+  await screen.findByText("上传素材，或在下方生成图片和视频");
+  library.unmount();
+
+  render(<Gallery picker>{(_item, _items, card) => card}</Gallery>);
+  expect(screen.queryByText("月色")).not.toBeInTheDocument();
+  await act(async () => pickerRefresh.resolve(page<MaterialRecord>()));
+  expect(await screen.findByText("暂无匹配内容")).toBeVisible();
 });
 
 it("shows a masonry skeleton once and keeps shared cards through slow filtering and reordering", async () => {

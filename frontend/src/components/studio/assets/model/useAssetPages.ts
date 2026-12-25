@@ -147,7 +147,7 @@ export function useAssetPages({ type, q }: { type?: AssetType; q: string }): Ass
   }, [fetchPage, hasMore, state.nextOffset, state.loadingMore, state.moreError]);
 
   const settleLocalChange = useCallback((next: (prev: PagesState) => PagesState) => {
-    assetPagesCache.invalidateSiblings(sessionVersion, key);
+    assetPagesCache.invalidatePrefix(`${sessionVersion}\0`);
     if (firstRef.current) {
       firstRef.current.abort();
       setReloadToken((n) => n + 1);
@@ -159,7 +159,7 @@ export function useAssetPages({ type, q }: { type?: AssetType; q: string }): Ass
       const changed = next(prev);
       return pending ? { ...changed, loadingMore: false } : changed;
     });
-  }, [sessionVersion, key]);
+  }, [sessionVersion]);
 
   const retry = useCallback(() => {
     if (state.moreError) {

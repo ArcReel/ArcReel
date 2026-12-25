@@ -22,7 +22,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useAuthStore } from "@/stores/auth-store";
-import { galleryCache } from "../navigation-cache";
+import { galleryCache, invalidateGalleryCache } from "../navigation-cache";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { TaskItem } from "@/types";
 import type { LibraryItem, MediaType } from "@/types/materials";
@@ -271,7 +271,7 @@ export function Gallery({
     params.set("sort", sort);
   }
   const query = params.toString();
-  const scope = `${useAuthStore.getState().sessionVersion}\0${JSON.stringify([project, sources, picker])}`;
+  const scope = `${useAuthStore.getState().sessionVersion}\0${project ?? ""}\0${JSON.stringify([Boolean(sources), Boolean(picker)])}`;
   const key = `${scope}\0${query}`;
   const [paging, more] = useState({ key, pages: 1 });
   function cachedGallery() {
@@ -301,7 +301,10 @@ export function Gallery({
   useEffect(() => {
     const eventName = project ? "project-materials-change" : "global-materials-change";
     const reload = (event: Event) => {
-      if (!project || (event instanceof CustomEvent && event.detail === project)) bump((n) => n + 1);
+      if (!project || (event instanceof CustomEvent && event.detail === project)) {
+        invalidateGalleryCache(useAuthStore.getState().sessionVersion, project);
+        bump((n) => n + 1);
+      }
     };
     window.addEventListener(eventName, reload);
     return () => window.removeEventListener(eventName, reload);

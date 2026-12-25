@@ -32,35 +32,20 @@ function openSettings(overview: ProjectOverview) {
   const story = vi.spyOn(API, "updateOverview");
   const update = vi.spyOn(API, "updateProject");
   const context = { location: parseStudioLocation("/app/studio/demo/settings", "") } as StudioContextValue;
-  const mount = () => render(
+  render(
     <LeaveGuardProvider>
       <StudioContext.Provider value={context}>
         <StudioProjectSettings />
       </StudioContext.Provider>
     </LeaveGuardProvider>,
   );
-  return { project, read, story, update, mount, unmount: mount().unmount };
+  return { project, read, story, update };
 }
 
 afterEach(() => {
   vi.restoreAllMocks();
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   useAppStore.setState(useAppStore.getInitialState(), true);
-});
-
-it("返回项目设置时直接显示表单，后台刷新失败也保留输入", async () => {
-  const { mount, unmount } = openSettings({});
-  await screen.findByLabelText("梗概");
-  unmount();
-  const refresh = createDeferred<Awaited<ReturnType<typeof API.getSystemConfig>>>();
-  vi.mocked(API.getSystemConfig).mockReturnValueOnce(refresh.promise);
-
-  mount();
-  const synopsis = screen.getByLabelText("梗概");
-  expect(screen.queryByRole("status", { name: "加载中…" })).not.toBeInTheDocument();
-  fireEvent.change(synopsis, { target: { value: "新稿" } });
-  await act(async () => refresh.reject(new Error("离线")));
-  expect(screen.getByLabelText("梗概")).toHaveValue("新稿");
 });
 
 it("回读确认最后一笔梗概后结束保存，下一笔从确认值继续", async () => {

@@ -115,6 +115,28 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
     expect(await screen.findByText("还没有角色资产")).toBeVisible();
   });
 
+  it("evicts the current cache entry when a deletion settles after unmount", async () => {
+    const deletion = createDeferred<void>();
+    const refresh = createDeferred<AssetListPage>();
+    vi.spyOn(API, "listAssets")
+      .mockResolvedValueOnce(page([makeAsset()]))
+      .mockReturnValueOnce(refresh.promise);
+    vi.spyOn(API, "deleteAsset").mockReturnValueOnce(deletion.promise);
+    const user = userEvent.setup();
+    const first = renderPage();
+    await screen.findByText("王小明");
+    await user.click(await screen.findByRole("button", { name: "「王小明」的更多操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "删除" }));
+    await user.click(await screen.findByRole("button", { name: "删除" }));
+    first.unmount();
+
+    await act(async () => deletion.resolve(undefined));
+    renderPage();
+    expect(screen.queryByText("王小明")).not.toBeInTheDocument();
+    await act(async () => refresh.resolve(page([])));
+    expect(await screen.findByText("资产库还没有资产")).toBeVisible();
+  });
+
   it("finishes pagination after duplicate rows caused by a concurrent front insert", async () => {
     const initial = Array.from({ length: 60 }, (_, i) => makeAsset({ id: `a${i}`, name: `角色${i}` }));
     initial.push(makeAsset({ id: "s1", type: "scene", name: "山谷" }));

@@ -9,18 +9,17 @@ import { SkillWorkspace } from "../shared/skills/SkillWorkspace";
 import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { SettingsFrame } from "../shared/SettingsFrame";
 import { ProjectSettingsSkeleton } from "../shared/StudioSkeleton";
-import { cacheProjectSettingsContext, cachedProjectSettingsContext, type ProjectSettingsContext } from "./model/project-settings-context";
 import { deriveForm, isFormTab } from "./model/project-settings-form";
 import {
   loadProjectSettingsContext,
   projectSettingsFacts,
   useProjectSettingsEditor,
+  type ProjectSettingsContext,
 } from "./useProjectSettingsEditor";
 import { ShotPresence } from "../shots/ShotPresence";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useAuthStore } from "@/stores/auth-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectData } from "@/types";
 import { errMsg, voidCall } from "@/utils/async";
@@ -49,8 +48,7 @@ const TABS: Record<StudioSettingsTab, { labelKey: string; icon: LucideIcon }> = 
 export default function StudioProjectSettings() {
   const { t } = useTranslation(["dashboard", "common"]);
   const project = useStudioProject();
-  const sessionVersion = useAuthStore.getState().sessionVersion;
-  const [context, setContext] = useState(() => cachedProjectSettingsContext(sessionVersion));
+  const [context, setContext] = useState<ProjectSettingsContext | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -60,16 +58,14 @@ export default function StudioProjectSettings() {
       (async () => {
         try {
           const next = await loadProjectSettingsContext(controller.signal);
-          if (controller.signal.aborted) return;
-          cacheProjectSettingsContext(sessionVersion, next);
-          setContext(next);
+          if (!controller.signal.aborted) setContext(next);
         } catch (err) {
           if (!controller.signal.aborted) setError(errMsg(err));
         }
       })(),
     );
     return () => controller.abort();
-  }, [attempt, sessionVersion]);
+  }, [attempt]);
 
   if (context && project) return <LoadedSettings context={context} project={project} />;
   if (!error) return <ProjectSettingsSkeleton />;

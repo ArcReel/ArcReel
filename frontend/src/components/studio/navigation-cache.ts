@@ -10,9 +10,9 @@ function pageCache<T>(limit: number) {
       pages.set(key, value);
       if (pages.size > limit) pages.delete(pages.keys().next().value!);
     },
-    invalidateSiblings(sessionVersion: number, current: string) {
+    invalidatePrefix(prefix: string) {
       for (const key of pages.keys()) {
-        if (key !== current && key.startsWith(`${sessionVersion}\0`)) pages.delete(key);
+        if (key.startsWith(prefix)) pages.delete(key);
       }
     },
     clear: () => pages.clear(),
@@ -21,5 +21,8 @@ function pageCache<T>(limit: number) {
 
 export const galleryCache = pageCache<{ items: LibraryItem[]; total: number; pages: number }>(24);
 export const assetPagesCache = pageCache<AssetListPage & { query: { type?: AssetType; q: string }; nextOffset: number }>(16);
+export function invalidateGalleryCache(sessionVersion: number, project?: string) {
+  galleryCache.invalidatePrefix(`${sessionVersion}\0${project ?? ""}\0`);
+}
 export const clearGalleryCache = galleryCache.clear;
 export const clearAssetPagesCache = assetPagesCache.clear;
