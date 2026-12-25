@@ -151,6 +151,7 @@ class SessionTokenIssuer(Protocol):
         parent_session_id: str | None = None,
         parent_tool_call_id: str | None = None,
         permissions: SessionPermissions | None = None,
+        engine_kind: str = "unknown",
     ) -> IssuedTokenLike: ...
 
     def revoke(self, token: str) -> bool: ...
@@ -209,6 +210,7 @@ class DelegatedTaskOrchestrator:
         caller: CallerContext,
         parent_permissions: SessionPermissions | None = None,
         locale: str = DEFAULT_LOCALE,
+        engine_kind: str = "unknown",
     ) -> ToolOutcome[DelegateTaskResult]:
         if caller.parent_session_id is not None or caller.role != "main":
             return ToolOutcome(
@@ -254,6 +256,7 @@ class DelegatedTaskOrchestrator:
             locale=locale,
             parent_session_id=parent_session_id,
             parent_tool_call_id=parent_tool_call_id,
+            engine_kind=engine_kind,
         )
 
         partial_summary = ""

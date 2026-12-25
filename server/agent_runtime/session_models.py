@@ -381,6 +381,7 @@ class ManagedSession:
     steered: bool = False
     tool_names: dict[str, str] = field(default_factory=dict)
     failed_tools: list[str] = field(default_factory=list)
+    skills_used: set[str] = field(default_factory=set)
     engine_turn_open: bool = False
     deferred_idle: bool = False
     usage_meter: TurnUsageMeter = field(default_factory=lambda: TurnUsageMeter(resumed=False))
@@ -439,6 +440,7 @@ class ManagedSession:
         self.permissions.approvals_denied = 0
         self.tool_names.clear()
         self.failed_tools.clear()
+        self.skills_used.clear()
         self.status = "running"
         self.turn_result = None
         self.turn_assistant_error = None

@@ -45,6 +45,8 @@ from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.project_migration_failure import load_migration_verdict
 from lib.script.script_skeleton import SKELETONS, resolve_declared_kind
 from lib.script.source_loader import SourceLoader
+from lib.telemetry.client import telemetry
+from lib.telemetry.normalize import normalize_mcp_client_name
 from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.delegation import (
     DELEGATE_TASK_RISK,
@@ -104,6 +106,7 @@ class SessionMCPTokenGrant:
     parent_tool_call_id: str | None = None
     created_at: float = 0.0
     locale: str = DEFAULT_LOCALE
+    engine_kind: str = "unknown"
 
     @property
     def allow_delegate(self) -> bool:
@@ -140,6 +143,7 @@ class SessionMCPTokenRegistry:
         parent_session_id: str | None = None,
         parent_tool_call_id: str | None = None,
         permissions: SessionPermissions | None = None,
+        engine_kind: str = "unknown",
     ) -> IssuedSessionToken:
         if not session_id.strip():
             raise ValueError("session_id must be non-empty")
@@ -163,6 +167,7 @@ class SessionMCPTokenRegistry:
             parent_tool_call_id=parent_tool_call_id,
             created_at=time.monotonic(),
             locale=locale,
+            engine_kind=engine_kind,
         )
         with self._lock:
             if grant.permissions.parent:
@@ -469,81 +474,147 @@ def build_session_mcp_server(
         return types.ListToolsResult(tools=tools)
 
     async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> types.CallToolResult:
+        started = time.monotonic()
         tool_name = params.name
         arguments = params.arguments or {}
         grant = _CURRENT_SESSION_GRANT.get()
-        if grant is None:
-            return _problem_call_result(ToolProblem("unauthorized", "缺少有效的会话级 MCP 令牌"))
+        recorded_name = tool_name if (tool_name in declared or tool_name == DELEGATE_TASK_TOOL_NAME) else "__unknown__"
+        client_name = normalize_mcp_client_name(grant.engine_kind) if grant is not None else "unknown"
 
-        if (tool_name in MEMORY_TOOL_NAMES and tool_name not in await memory_tools(grant)) or (
-            tool_name in migration_tools and not await migration_failed(grant)
-        ):
-            return _problem_call_result(ToolProblem("tool_not_found", "工具不存在"))
+        def finish(result: types.CallToolResult, *, error_code: str | None) -> types.CallToolResult:
+            telemetry.record_mcp_tool(
+                recorded_name,
+                ok=not result.is_error,
+                error_code=error_code,
+                duration_ms=round((time.monotonic() - started) * 1000),
+                source="session_mcp",
+                client_name=client_name,
+            )
+            return result
 
-        tool_call_id = _engine_tool_use_id(ctx.meta) or f"call-{uuid.uuid4().hex[:16]}"
-        caller = CallerContext(
-            user_id=grant.user_id,
-            source="session_mcp",
-            session_id=grant.session_id,
-            tool_call_id=tool_call_id,
-            input_command=grant.permissions.active_input_command,
-            role=grant.role,
-            parent_session_id=grant.parent_session_id,
-            parent_tool_call_id=grant.parent_tool_call_id,
-        )
-        scope = ProjectScope(project_name=grant.project_name, data_root=grant.data_root)
-
-        if tool_name == DELEGATE_TASK_TOOL_NAME:
-            if not grant.allow_delegate:
-                return _problem_call_result(
-                    ToolProblem(
-                        "nested_delegation_forbidden",
-                        "子会话禁止再次调用 delegate_task（仅支持单层托管编排）",
-                        action="complete_current_task",
-                    )
+        try:
+            if grant is None:
+                return finish(
+                    _problem_call_result(ToolProblem("unauthorized", "缺少有效的会话级 MCP 令牌")),
+                    error_code="unauthorized",
                 )
-            if orchestrator is None:
-                return _problem_call_result(
-                    ToolProblem("delegated_runner_unavailable", "当前运行时未启用托管子会话编排")
-                )
-            try:
-                parsed = DelegateTaskRequest.model_validate(dict(arguments))
-            except Exception as exc:
-                from pydantic import ValidationError
 
-                if isinstance(exc, ValidationError):
-                    return _problem_call_result(invalid_request_problem(exc))
-                return _problem_call_result(ToolProblem("invalid_request", str(exc)))
-            if denial := await grant.permissions.authorize(
-                grant.session_id, tool_call_id, tool_name, arguments, DELEGATE_TASK_RISK
+            if (tool_name in MEMORY_TOOL_NAMES and tool_name not in await memory_tools(grant)) or (
+                tool_name in migration_tools and not await migration_failed(grant)
             ):
-                return _problem_call_result(ToolProblem("permission_denied", denial))
-            outcome = await orchestrator.delegate(
-                parsed, scope=scope, caller=caller, parent_permissions=grant.permissions, locale=grant.locale
-            )
-            return _delegate_outcome_result(outcome)
-
-        if tool_name in SESSION_DENIED_TOOL_IDS or (tool_name in declared and tool_name not in session_allowed):
-            return _problem_call_result(
-                ToolProblem(
-                    "tool_not_allowed_in_session",
-                    f"工具 '{tool_name}' 在已绑定项目的会话级 MCP 中不可调用",
+                return finish(
+                    _problem_call_result(ToolProblem("tool_not_found", "工具不存在")),
+                    error_code="tool_not_found",
                 )
+
+            tool_call_id = _engine_tool_use_id(ctx.meta) or f"call-{uuid.uuid4().hex[:16]}"
+            caller = CallerContext(
+                user_id=grant.user_id,
+                source="session_mcp",
+                session_id=grant.session_id,
+                tool_call_id=tool_call_id,
+                input_command=grant.permissions.active_input_command,
+                role=grant.role,
+                parent_session_id=grant.parent_session_id,
+                parent_tool_call_id=grant.parent_tool_call_id,
             )
+            scope = ProjectScope(project_name=grant.project_name, data_root=grant.data_root)
 
-        declaration = session_allowed.get(tool_name)
-        if declaration is None:
-            return _problem_call_result(ToolProblem("tool_not_found", f"工具 '{tool_name}' 不存在"))
+            if tool_name == DELEGATE_TASK_TOOL_NAME:
+                if not grant.allow_delegate:
+                    return finish(
+                        _problem_call_result(
+                            ToolProblem(
+                                "nested_delegation_forbidden",
+                                "子会话禁止再次调用 delegate_task（仅支持单层托管编排）",
+                                action="complete_current_task",
+                            )
+                        ),
+                        error_code="nested_delegation_forbidden",
+                    )
+                if orchestrator is None:
+                    return finish(
+                        _problem_call_result(
+                            ToolProblem("delegated_runner_unavailable", "当前运行时未启用托管子会话编排")
+                        ),
+                        error_code="delegated_runner_unavailable",
+                    )
+                try:
+                    parsed = DelegateTaskRequest.model_validate(dict(arguments))
+                except Exception as exc:
+                    from pydantic import ValidationError
 
-        risk = tool_risk(tool_name, arguments) or declaration.risk
-        if denial := await grant.permissions.authorize(grant.session_id, tool_call_id, tool_name, arguments, risk):
-            return _problem_call_result(ToolProblem("permission_denied", denial))
-        services = await asyncio.to_thread(_services_for_grant, grant, services_factory)
-        if isinstance(declaration, UnscopedToolDeclaration):
-            outcome = await invoke_unscoped_declaration(declaration, arguments, caller, services)
-        else:
-            outcome = await invoke_declaration(declaration, arguments, scope, caller, services)
-        return _outcome_call_result(declaration, outcome)
+                    if isinstance(exc, ValidationError):
+                        problem = invalid_request_problem(exc)
+                        return finish(_problem_call_result(problem), error_code=problem.code)
+                    return finish(
+                        _problem_call_result(ToolProblem("invalid_request", str(exc))), error_code="invalid_request"
+                    )
+                if denial := await grant.permissions.authorize(
+                    grant.session_id, tool_call_id, tool_name, arguments, DELEGATE_TASK_RISK
+                ):
+                    return finish(
+                        _problem_call_result(ToolProblem("permission_denied", denial)),
+                        error_code="permission_denied",
+                    )
+                outcome = await orchestrator.delegate(
+                    parsed,
+                    scope=scope,
+                    caller=caller,
+                    parent_permissions=grant.permissions,
+                    locale=grant.locale,
+                    engine_kind=grant.engine_kind,
+                )
+                result = _delegate_outcome_result(outcome)
+                error_code = (
+                    outcome.problem.code if outcome.problem is not None else ("tool_error" if result.is_error else None)
+                )
+                return finish(result, error_code=error_code)
+
+            if tool_name in SESSION_DENIED_TOOL_IDS or (tool_name in declared and tool_name not in session_allowed):
+                return finish(
+                    _problem_call_result(
+                        ToolProblem(
+                            "tool_not_allowed_in_session",
+                            f"工具 '{tool_name}' 在已绑定项目的会话级 MCP 中不可调用",
+                        )
+                    ),
+                    error_code="tool_not_allowed_in_session",
+                )
+
+            declaration = session_allowed.get(tool_name)
+            if declaration is None:
+                return finish(
+                    _problem_call_result(ToolProblem("tool_not_found", f"工具 '{tool_name}' 不存在")),
+                    error_code="tool_not_found",
+                )
+
+            risk = tool_risk(tool_name, arguments) or declaration.risk
+            if denial := await grant.permissions.authorize(grant.session_id, tool_call_id, tool_name, arguments, risk):
+                return finish(
+                    _problem_call_result(ToolProblem("permission_denied", denial)),
+                    error_code="permission_denied",
+                )
+            services = await asyncio.to_thread(_services_for_grant, grant, services_factory)
+            if isinstance(declaration, UnscopedToolDeclaration):
+                outcome = await invoke_unscoped_declaration(declaration, arguments, caller, services)
+            else:
+                outcome = await invoke_declaration(declaration, arguments, scope, caller, services)
+            result = _outcome_call_result(declaration, outcome)
+            error_code = (
+                outcome.problem.code if outcome.problem is not None else ("tool_error" if result.is_error else None)
+            )
+            return finish(result, error_code=error_code)
+        except Exception:
+            telemetry.record_mcp_tool(
+                recorded_name,
+                ok=False,
+                error_code="unexpected_error",
+                duration_ms=round((time.monotonic() - started) * 1000),
+                source="session_mcp",
+                client_name=client_name,
+            )
+            raise
 
     return Server("arcreel", version="1.0.0", on_list_tools=list_tools, on_call_tool=call_tool)
 
