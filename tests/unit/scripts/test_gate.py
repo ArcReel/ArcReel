@@ -274,8 +274,10 @@ def test_restore_seed_prefers_exact_then_nearest_first_parent(tmp_path, monkeypa
 
     def history(root, *args):
         assert expected != "a"
-        assert args == ("rev-list", "--first-parent", "-n", "64", base)
-        return "\n".join((base, parent, older))
+        if args == ("rev-list", "--first-parent", "-n", "64", base):
+            return "\n".join((base, parent, older))
+        assert args == ("diff", "--name-only", "--no-renames", "-z", parent, base)
+        return ""
 
     monkeypatch.setattr(gate, "_vcs", history)
     target = tmp_path / ".testmondata"
@@ -593,3 +595,46 @@ def test_testmon_seed_cache_retains_eight_baselines_and_prunes_ninth(
             assert len(remaining) == 8
             assert f"{merge_bases[0]}.testmondata" not in remaining
             assert f"{merge_bases[-1]}.testmondata" in remaining
+
+
+def test_skills_markdown_disables_testmon_seed_publish(tmp_path: Path) -> None:
+    for rel in ("server/ordinary.py", "skills/demo/SKILL.md"):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    (cold,) = gate.select_tests("backend", ["server/ordinary.py", "skills/demo/SKILL.md"], tmp_path)
+    assert cold.publish_testmon_seed is False
+
+
+def test_ancestor_testmon_seed_rejected_when_intermediate_commit_changes_backend_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_dir = tmp_path / "seeds"
+    seed_dir.mkdir()
+    ancestor = "a" * 40
+    merge_base = "b" * 40
+    _write_testmondata(seed_dir / f"{ancestor}.testmondata", "sha")
+
+    source = tmp_path / "server" / "ordinary.py"
+    source.parent.mkdir(parents=True)
+    source.touch()
+    contract = tmp_path / "frontend" / "src" / "test" / "contracts" / "sample.json"
+    contract.parent.mkdir(parents=True)
+    contract.touch()
+
+    diff_paths = ["frontend/src/test/contracts/sample.json"]
+
+    def fake_vcs(_root: Path, *args: str) -> str:
+        if args[:1] == ("rev-list",):
+            return f"{merge_base}\n{ancestor}\n"
+        if args[:1] == ("diff",):
+            return "\0".join(diff_paths)
+        raise AssertionError(f"unexpected git args: {args}")
+
+    monkeypatch.setattr(gate, "_vcs", fake_vcs)
+    assert gate._restore_testmon_seed(tmp_path, merge_base, seed_dir) is False
+    assert not (tmp_path / ".testmondata").exists()
+
+    diff_paths[:] = ["server/ordinary.py", "docs/guide.md"]
+    assert gate._restore_testmon_seed(tmp_path, merge_base, seed_dir) is True
+    assert (tmp_path / ".testmondata").is_file()

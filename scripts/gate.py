@@ -290,6 +290,18 @@ def _only_live_specs(paths: list[str], root: Path) -> bool:
     )
 
 
+def _is_backend_seed_safe_path(path: str, root: Path) -> bool:
+    if _unknown(path):
+        return False
+    if not _matches(path, TRIGGERS["backend"]):
+        return ((path.startswith("docs/") or path.endswith(".md")) and not path.startswith("skills/")) or _matches(
+            path, FRONTEND_LINT
+        )
+    if not (root / path).is_file():
+        return False
+    return _matches(path, BACKEND_TESTS) or (_matches(path, BACKEND_SOURCES) and not _matches(path, BACKEND_SHARED))
+
+
 def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
     """为已命中的前端或后端域选择定向测试，遇到共享边界返回完整套件。"""
     suite = FULL_SUITES[name]
@@ -303,9 +315,7 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
         if _unknown(path):
             return [suite]
         if not _matches(path, TRIGGERS[name]):
-            if name == "backend" and not (
-                path.startswith("docs/") or path.endswith(".md") or _matches(path, FRONTEND_LINT)
-            ):
+            if name == "backend" and not _is_backend_seed_safe_path(path, root):
                 all_backend_eligible = False
             continue
         if not (root / path).is_file():
@@ -461,9 +471,22 @@ def _restore_testmon_seed(root: Path, merge_base: str | None, seed_dir: Path) ->
         except subprocess.CalledProcessError, OSError:
             return False
         for sha in history.splitlines():
-            seed = _seed_path(seed_dir, sha)
-            if seed is not None and seed.is_file():
-                break
+            candidate = _seed_path(seed_dir, sha)
+            if candidate is None or not candidate.is_file():
+                continue
+            if sha != merge_base:
+                try:
+                    between = [
+                        p
+                        for p in _vcs(root, "diff", "--name-only", "--no-renames", "-z", sha, merge_base).split("\0")
+                        if p
+                    ]
+                except subprocess.CalledProcessError, OSError:
+                    return False
+                if not all(_is_backend_seed_safe_path(p, root) for p in between):
+                    return False
+            seed = candidate
+            break
         else:
             return False
     target = root / ".testmondata"
