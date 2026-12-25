@@ -499,7 +499,6 @@ async def test_embedded_agent_cannot_view_or_control_global_tasks(monkeypatch, t
     use_project_manager(monkeypatch, pm)
     queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
     use_generation_queue(monkeypatch, queue)
-    monkeypatch.setattr(tasks_router, "get_task_queue", lambda: queue)
 
     spec = GenerationSpec(
         scope_kind="global",

@@ -5,8 +5,6 @@ from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
 
-import portalocker
-
 from lib.agent.agent_profile import agent_profile_dir
 from lib.agent.profile_manifest import backup_project_skill, load_manifest, resolve_profile_files_for_mode
 from lib.agent.skill_files import (
@@ -15,6 +13,7 @@ from lib.agent.skill_files import (
     Scope,
     Skill,
     SkillLockEntry,
+    bump_global_skills_generation,
     catalog,
     checked_path,
     file_previews,
@@ -24,6 +23,7 @@ from lib.agent.skill_files import (
     read_lock,
     replace_folder,
     save_lock,
+    skill_management_lock,
     valid_name,
 )
 from lib.infra.api_errors import ConflictError, NotFoundError
@@ -173,8 +173,7 @@ class SkillManager:
         if action == "toggle" and enabled is None:
             raise ValueError("Missing enabled state")
         runtime = self.pm.layout.runtime_dir
-        runtime.mkdir(parents=True, exist_ok=True)
-        with portalocker.Lock(runtime / "skill-management.lock", mode="a", timeout=10):
+        with skill_management_lock(runtime):
             sources = self._catalog()
             lock = read_lock(self.root)
             disabled = set(lock.get("disabled", []))
@@ -235,34 +234,41 @@ class SkillManager:
                         _confirm(confirm_overwrite, name)
                         resets.setdefault(project, set()).add(name)
 
-            if action in {"install", "edit", "remove"}:
-                for name in names:
-                    target = checked_path(self.root, name)
-                    if target.exists():
-                        if self.project:
-                            backup_project_skill(self.project, target)
-                        else:
-                            trash = checked_path(self.root, ".trash", uuid4().hex)
-                            trash.mkdir(parents=True)
-                            replace_folder(trash / name, read_folder(target))
-                    if action == "remove":
-                        replace_folder(target, {})
-                        lock["skills"].pop(name, None)
-                        continue
-                    skill = updates[name]
-                    replace_folder(target, skill.files)
-                    now = datetime.now(UTC).isoformat()
-                    entry = skill.entry.copy()
-                    entry.setdefault("installedAt", now)
-                    entry.setdefault("source", name)
-                    entry.setdefault("sourceType", "local")
-                    if action != "edit" or entry.get("sourceType") == "local":
-                        entry.update(computedHash=skill.digest, ownHash=skill.digest)
-                    entry["updatedAt"] = now
-                    lock["skills"][name] = entry
-            if action != "reset":
-                lock["disabled"] = sorted(disabled)
-                save_lock(self.root, lock)
+            mutated = False
+            try:
+                if action in {"install", "edit", "remove"}:
+                    mutated = True
+                    for name in names:
+                        target = checked_path(self.root, name)
+                        if target.exists():
+                            if self.project:
+                                backup_project_skill(self.project, target)
+                            else:
+                                trash = checked_path(self.root, ".trash", uuid4().hex)
+                                trash.mkdir(parents=True)
+                                replace_folder(trash / name, read_folder(target))
+                        if action == "remove":
+                            replace_folder(target, {})
+                            lock["skills"].pop(name, None)
+                            continue
+                        skill = updates[name]
+                        replace_folder(target, skill.files)
+                        now = datetime.now(UTC).isoformat()
+                        entry = skill.entry.copy()
+                        entry.setdefault("installedAt", now)
+                        entry.setdefault("source", name)
+                        entry.setdefault("sourceType", "local")
+                        if action != "edit" or entry.get("sourceType") == "local":
+                            entry.update(computedHash=skill.digest, ownHash=skill.digest)
+                        entry["updatedAt"] = now
+                        lock["skills"][name] = entry
+                if action != "reset":
+                    mutated = True
+                    lock["disabled"] = sorted(disabled)
+                    save_lock(self.root, lock)
+            finally:
+                if mutated:
+                    bump_global_skills_generation()
             for project in projects:
                 self.pm.sync_agent_profile(project, reset_skills=resets.get(project))
             SkillManager.revision += 1

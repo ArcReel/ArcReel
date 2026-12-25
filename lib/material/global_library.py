@@ -49,7 +49,6 @@ from lib.material.formal_objects import (
     RemoteSaveFailedError,
     add_reference,
     formal_commit,
-    release_holder,
     remove_reference,
     stored_object_keys,
     stores_remotely,
@@ -282,11 +281,6 @@ async def forget_global_images(
             )
 
 
-async def release_library_entry(holder: ObjectHolder, *, session_factory: AsyncSessionFactory | None = None) -> None:
-    """库条目已删除：撤下它名下的全部引用，失去全部引用的对象按保留契约统一回收。"""
-    await release_holder(holder, session_factory=session_factory)
-
-
 def _delete_files(data_root: Path, rel_paths: Iterable[str]) -> None:
     for rel_path in rel_paths:
         try:
@@ -472,5 +466,4 @@ __all__ = [
     "global_image_commit",
     "library_entry_lock",
     "library_holder",
-    "release_library_entry",
 ]

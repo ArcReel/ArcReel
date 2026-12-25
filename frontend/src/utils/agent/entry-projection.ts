@@ -516,8 +516,91 @@ export function buildDraftTurn(draft: DraftState | null, replaced: boolean): Tur
   };
 }
 
+interface ToolJsonBalanceState {
+  depth: number;
+  started: boolean;
+  isObject: boolean;
+  inString: boolean;
+  escaped: boolean;
+  malformed: boolean;
+}
+
+function emptyJsonBalance(): ToolJsonBalanceState {
+  return {
+    depth: 0,
+    started: false,
+    isObject: false,
+    inString: false,
+    escaped: false,
+    malformed: false,
+  };
+}
+
+function isJsonWhitespace(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+}
+
+function isBalancedJsonObject(state: ToolJsonBalanceState): boolean {
+  return !state.malformed && state.started && state.isObject && !state.inString && state.depth === 0;
+}
+
+function advanceJsonBalance(prev: ToolJsonBalanceState, chunk: string): ToolJsonBalanceState {
+  if (prev.malformed || chunk.length === 0) return prev;
+  let { depth, started, isObject, inString, escaped } = prev;
+  let malformed = false;
+  for (let i = 0; i < chunk.length; i += 1) {
+    const code = chunk.charCodeAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (code === 0x5c) {
+        escaped = true;
+      } else if (code === 0x22) {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (!started) {
+      if (isJsonWhitespace(code)) continue;
+      started = true;
+      if (code === 0x7b) {
+        isObject = true;
+        depth = 1;
+      } else if (code === 0x5b) {
+        isObject = false;
+        depth = 1;
+      } else {
+        malformed = true;
+        break;
+      }
+      continue;
+    }
+
+    if (depth === 0) {
+      if (isJsonWhitespace(code)) continue;
+      malformed = true;
+      break;
+    }
+
+    if (code === 0x22) {
+      inString = true;
+    } else if (code === 0x7b || code === 0x5b) {
+      depth += 1;
+    } else if (code === 0x7d || code === 0x5d) {
+      depth -= 1;
+      if (depth < 0) {
+        malformed = true;
+        break;
+      }
+    }
+  }
+  return { depth, started, isObject, inString, escaped, malformed };
+}
+
 export interface DraftMirror extends DraftState {
   toolJson: Record<number, string>;
+  toolJsonBalance?: Record<number, ToolJsonBalanceState>;
 }
 
 export function applyDraftDelta(
@@ -526,17 +609,25 @@ export function applyDraftDelta(
 ): DraftMirror {
   const base: DraftMirror =
     draft && draft.message_id === payload.message_id
-      ? { ...draft, content: [...draft.content], toolJson: { ...draft.toolJson } }
+      ? {
+          ...draft,
+          content: [...draft.content],
+          toolJson: { ...draft.toolJson },
+          toolJsonBalance: { ...(draft.toolJsonBalance ?? {}) },
+        }
       : {
           message_id: payload.message_id,
           parent_tool_use_id: payload.parent_tool_use_id ?? null,
           content: [],
           toolJson: {},
+          toolJsonBalance: {},
         };
   const index = payload.block_index;
 
   if (payload.delta_type === "block_start") {
     base.content[index] = payload.block ? cloneBlock(payload.block) : { type: "text", text: "" };
+    delete base.toolJson[index];
+    if (base.toolJsonBalance) delete base.toolJsonBalance[index];
     return base;
   }
 
@@ -560,12 +651,22 @@ export function applyDraftDelta(
       base.content[index]?.type === "tool_use"
         ? { ...base.content[index] }
         : { type: "tool_use" as const, id: undefined, name: "", input: {} };
-    const updated = `${base.toolJson[index] ?? ""}${payload.partial_json ?? ""}`;
+    const prevRaw = base.toolJson[index] ?? "";
+    const chunk = payload.partial_json ?? "";
+    const balanceMap = (base.toolJsonBalance ??= {});
+    const prevBalance =
+      balanceMap[index] ?? (prevRaw.length > 0 ? advanceJsonBalance(emptyJsonBalance(), prevRaw) : emptyJsonBalance());
+    const nextBalance = advanceJsonBalance(prevBalance, chunk);
+    balanceMap[index] = nextBalance;
+
+    const updated = `${prevRaw}${chunk}`;
     base.toolJson[index] = updated;
-    // 未闭合 JSON 解析失败时继续累积后续 delta
-    const parsed = tryParseJson(updated);
-    if (parsed.ok && parsed.value && typeof parsed.value === "object" && !Array.isArray(parsed.value)) {
-      block.input = parsed.value as Record<string, unknown>;
+    // 仅在顶层 JSON 对象首次配平闭合时调用 JSON.parse，避免流式分片期间 O(L^2) 重复解析
+    if (!isBalancedJsonObject(prevBalance) && isBalancedJsonObject(nextBalance)) {
+      const parsed = tryParseJson(updated);
+      if (parsed.ok && parsed.value && typeof parsed.value === "object" && !Array.isArray(parsed.value)) {
+        block.input = parsed.value as Record<string, unknown>;
+      }
     }
     base.content[index] = block;
     return base;

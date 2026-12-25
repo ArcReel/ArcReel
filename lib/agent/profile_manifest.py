@@ -34,9 +34,11 @@ import portalocker
 from lib.agent.skill_files import (
     LOCK,
     SKILL_PREFIX,
+    SharedSkillSources,
     Skill,
     catalog,
     checked_path,
+    load_shared_skill_sources,
     own_hash,
     project_skills_dir,
     read_folder,
@@ -94,17 +96,43 @@ def _is_skippable_dest(rel: str) -> bool:
     return rel in (MANIFEST_FILENAME, LOCK_FILENAME)
 
 
-def _walk_files(root: Path, rel_to: Path) -> set[str]:
+def _walk_files(root: Path, rel_to: Path, *, skip_top_dirs: frozenset[str] = frozenset()) -> set[str]:
     out: set[str] = set()
     if not root.is_dir() or root.is_symlink():
         return out
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = [name for name in dirnames if not (Path(dirpath) / name).is_symlink()]
+        current = Path(dirpath)
+        dirnames[:] = [
+            name
+            for name in dirnames
+            if not (current == root and name in skip_top_dirs) and not (current / name).is_symlink()
+        ]
         for name in filenames:
-            path = Path(dirpath) / name
+            path = current / name
             if path.is_file() and not path.is_symlink():
                 out.add(path.relative_to(rel_to).as_posix())
     return out
+
+
+def _has_any_regular_file(root: Path) -> bool:
+    """Equivalent to ``bool(_walk_files(root, root))``, short-circuiting on the first regular file."""
+    if not root.is_dir() or root.is_symlink():
+        return False
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_file(follow_symlinks=False):
+                        return True
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(Path(entry.path))
+        except OSError:
+            continue
+    return False
 
 
 def _dir_sha256(root: Path) -> str:
@@ -234,7 +262,7 @@ def _normalize_profile_rel_path(rel: object) -> str:
     return out
 
 
-def enumerate_dest_files(project_dir: Path) -> set[str]:
+def enumerate_dest_files(project_dir: Path, *, exclude_skills: bool = False) -> set[str]:
     """项目内 ``.agents/**`` + ``AGENTS.md`` 集合，跳过 manifest、锁文件与符号链接。"""
     files: set[str] = set()
     dest_top = project_dir / _PROFILE_TOP_FILE
@@ -243,7 +271,10 @@ def enumerate_dest_files(project_dir: Path) -> set[str]:
     dest_tree = project_dir / _PROFILE_TREE_ROOT
     if dest_tree.is_symlink():
         raise ValueError(f"profile tree is a symlink, refusing to enumerate: {dest_tree}")
-    files |= {rel for rel in _walk_files(dest_tree, project_dir) if not _is_skippable_dest(rel)}
+    skip_dirs = frozenset({_SKILLS_SUBDIR}) if exclude_skills else frozenset()
+    files |= {
+        rel for rel in _walk_files(dest_tree, project_dir, skip_top_dirs=skip_dirs) if not _is_skippable_dest(rel)
+    }
     return files
 
 
@@ -389,7 +420,7 @@ def _canonical_skill_names(project_dir: Path) -> list[str]:
     return [
         child.name
         for child in sorted(skills_dir.iterdir())
-        if child.is_dir() and not child.is_symlink() and _walk_files(child, child)
+        if child.is_dir() and not child.is_symlink() and _has_any_regular_file(child)
     ]
 
 
@@ -908,6 +939,8 @@ def _apply_decision(
     m: dict | None,
     manifest: Manifest,
     stats: dict,
+    *,
+    p_meta: tuple[str, int] | None = None,
 ) -> None:
     if m is None:
         m_kind = "none"
@@ -918,8 +951,15 @@ def _apply_decision(
 
     p = profile_dir / source_rel
     d = project_dir / rel
-    p_hash = sha256_file(p) if p_exists else ""
-    p_size = p.stat().st_size if p_exists else 0
+    if p_exists:
+        if p_meta is not None:
+            p_hash, p_size = p_meta
+        else:
+            p_hash = sha256_file(p)
+            p_size = p.stat().st_size
+    else:
+        p_hash = ""
+        p_size = 0
     d_hash: str | None = sha256_file(d) if d_exists else None
     m_hash: str | None = m.get("sha256") if (m_kind == "active" and m is not None) else None
 
@@ -1213,6 +1253,42 @@ def _require_profile_mapping(profile_dir: Path, content_mode: ContentMode) -> di
     return mapping
 
 
+@dataclasses.dataclass(frozen=True)
+class PreparedProfile:
+    """Pre-resolved profile mapping, non-skill file digests/sizes, and shared skill catalog for one content_mode."""
+
+    profile_dir: Path
+    content_mode: ContentMode
+    global_skills_dir: Path
+    mapping: dict[str, str]
+    file_digests: dict[str, tuple[str, int]]
+    shared_skills: SharedSkillSources
+
+
+def prepare_profile_for_mode(
+    profile_dir: Path,
+    content_mode: ContentMode,
+    global_skills_dir: Path,
+) -> PreparedProfile:
+    """Resolve and hash built-in + global profile inputs once for reuse across projects with the same content_mode."""
+    mapping = _require_profile_mapping(profile_dir, content_mode)
+    file_digests: dict[str, tuple[str, int]] = {}
+    for rel, source_rel in mapping.items():
+        if rel.startswith(SKILL_PREFIX):
+            continue
+        source_path = profile_dir / source_rel
+        file_digests[rel] = (sha256_file(source_path), source_path.stat().st_size)
+    shared_skills = load_shared_skill_sources(profile_dir, mapping, global_skills_dir)
+    return PreparedProfile(
+        profile_dir=profile_dir,
+        content_mode=content_mode,
+        global_skills_dir=global_skills_dir,
+        mapping=mapping,
+        file_digests=file_digests,
+        shared_skills=shared_skills,
+    )
+
+
 def sync_profile_to_project(
     profile_dir: Path,
     project_dir: Path,
@@ -1220,9 +1296,24 @@ def sync_profile_to_project(
     *,
     reset_skills: set[str] | None = None,
     projection_adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
+    prepared: PreparedProfile | None = None,
 ) -> dict:
     """profile → project_dir 物化主入口（.agents/skills/ + AGENTS.md + Claude 投影）。"""
-    mapping = _require_profile_mapping(profile_dir, content_mode)
+    global_skills_dir = DataRootLayout.for_project_dir(project_dir).global_skills_dir
+    use_prepared = (
+        prepared is not None
+        and prepared.profile_dir == profile_dir
+        and prepared.content_mode == content_mode
+        and prepared.global_skills_dir == global_skills_dir
+    )
+    if use_prepared and prepared is not None:
+        mapping = prepared.mapping
+        shared_skills: SharedSkillSources | None = prepared.shared_skills
+        file_digests: dict[str, tuple[str, int]] = prepared.file_digests
+    else:
+        mapping = _require_profile_mapping(profile_dir, content_mode)
+        shared_skills = None
+        file_digests = {}
 
     project_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1235,11 +1326,9 @@ def sync_profile_to_project(
             original_bytes = None
 
         _reconcile_runtime_skills(project_dir, manifest, reset_skills)
-        sources = catalog(
-            profile_dir, mapping, DataRootLayout.for_project_dir(project_dir).global_skills_dir, project_dir
-        )
+        sources = catalog(profile_dir, mapping, global_skills_dir, project_dir, shared=shared_skills)
         _sync_skills(project_dir, manifest, sources.effective(), stats, reset_skills)
-        dest_files = enumerate_dest_files(project_dir)
+        dest_files = enumerate_dest_files(project_dir, exclude_skills=True)
         all_keys = {
             rel for rel in mapping.keys() | dest_files | manifest.entries.keys() if not rel.startswith(SKILL_PREFIX)
         }
@@ -1260,6 +1349,7 @@ def sync_profile_to_project(
                     m,
                     manifest,
                     stats,
+                    p_meta=file_digests.get(rel),
                 )
             except ValueError as e:
                 logger.warning("profile sync skip %s (escape guard): %s", rel, e)

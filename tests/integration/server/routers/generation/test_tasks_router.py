@@ -23,7 +23,6 @@ def _display_names(request: Request) -> DisplayNames:
 def _build_app(monkeypatch, queue: GenerationQueue, db_factory, *, worker=None) -> FastAPI:
     bind_session_factory(monkeypatch, db_factory)
     use_generation_queue(monkeypatch, queue)
-    monkeypatch.setattr(tasks_router, "get_task_queue", lambda: queue)
     app = FastAPI()
     app.state.generation_worker = worker
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")

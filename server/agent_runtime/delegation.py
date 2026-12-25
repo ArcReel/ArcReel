@@ -382,10 +382,6 @@ class DelegatedTaskOrchestrator:
     ) -> None:
         try:
             outcome = await runner.run_delegated_session(spec)
-        except asyncio.CancelledError:
-            self._token_registry.revoke(token)
-            self._token_registry.revoke_session(spec.delegated_session_id)
-            raise
         except Exception as exc:
             outcome = _runner_failure_outcome(exc)
             logger.error(

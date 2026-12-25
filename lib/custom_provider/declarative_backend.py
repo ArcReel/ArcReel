@@ -39,7 +39,6 @@ from arcreel_market_core.video_backend_contract import (
     ProviderResponseStage,
     ResumeExpiredError,
     VideoCapabilities,
-    VideoCapabilityError,
     VideoGenerationRequest,
     VideoGenerationResult,
 )
@@ -60,7 +59,6 @@ from lib.backends.backend_runtime import (
 )
 from lib.backends.external_image_inputs import is_definite_external_submit_rejection, on_submit_attempt_ambiguous
 from lib.backends.http_status_errors import ProviderTaskFailedError, redacted_status_error
-from lib.backends.image_errors import ImageCapabilityError
 from lib.backends.video_backends.metering import video_usage
 from lib.billing.metering import Usage
 from lib.config.url_utils import strip_base_url_version
@@ -490,27 +488,9 @@ class DeclarativeJobEngine[StateT: JobState]:
         assets: Mapping[str, AssetPaths],
         *,
         submitted_base_url: str | None = None,
-        require_declared_inputs: bool = False,
     ) -> dict[str, object]:
-        """构造模板上下文：凭证、域名与模型之外的变量和素材由组装方按媒体类型给出。
-
-        ``require_declared_inputs`` 只在提交路径为真：素材是提交的输入，续跑的请求本就不带
-        素材（校验器也禁止 poll / result 模板引用 inputs），在续跑上查必需项会把每一笔
-        「必需图输入」端点的已付费任务判死在第一次轮询之前。
-        """
+        """构造续跑上下文。必需素材只在提交时校验，轮询与结果模板不能引用 inputs。"""
         declarations = self._definition.get("inputs") or {}
-        if require_declared_inputs:
-            declared_sources = {declaration["source"] for declaration in declarations.values()}
-            if assets.get("reference_images") and "reference_images" not in declared_sources:
-                if definition_media_type(self._definition) == "image":
-                    raise ImageCapabilityError(
-                        "image_capability_missing_i2i", provider=self._provider, model=self._model
-                    )
-                raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
-            if assets.get("start_image") is not None and "start_image" not in declared_sources:
-                raise VideoCapabilityError("video_first_frame_unsupported", provider=self._provider, model=self._model)
-            if assets.get("end_image") is not None and "end_image" not in declared_sources:
-                raise VideoCapabilityError("video_last_frame_unsupported", provider=self._provider, model=self._model)
         try:
             references = assets.get("reference_images")
             paths = references if isinstance(references, list) else []
@@ -538,16 +518,6 @@ class DeclarativeJobEngine[StateT: JobState]:
                 else:
                     loaded[name] = None
             encoded = encode_inputs(declarations, loaded)
-            missing = (
-                [name for name, value in encoded.items() if declarations[name].get("required") and not value]
-                if require_declared_inputs
-                else []
-            )
-            if missing:
-                raise DeclarativeRuntimeError(
-                    "declarative_template_render_failed",
-                    detail=f"required inputs are missing: {', '.join(sorted(missing))}",
-                )
             return build_context(
                 {
                     "api_key": self._api_key,
@@ -987,9 +957,7 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
             task_id=request.task_id,
         )
 
-    def _request_context(
-        self, request: VideoGenerationRequest, *, require_declared_inputs: bool = False
-    ) -> dict[str, object]:
+    def _request_context(self, request: VideoGenerationRequest) -> dict[str, object]:
         return self._engine.request_context(
             {
                 "prompt": request.prompt,
@@ -1007,7 +975,6 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
                 "reference_audio_files": request.reference_audio_files,
             },
             submitted_base_url=request.submitted_base_url,
-            require_declared_inputs=require_declared_inputs,
         )
 
     async def _poll_download(

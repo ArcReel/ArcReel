@@ -139,13 +139,9 @@ class VideoResumeRunner:
     async def run(self, task: dict[str, Any]) -> None:
         """重启自愈入口：直接调续跑执行器，绕过常规执行流水线。
 
-        两种视频生成模式都在 worker 开始时按最新状态物化，并在 provider 提交前写入不可变
+        视频生成任务在 worker 开始时按最新状态物化，并在 provider 提交前写入不可变
         execution checkpoint。重启后只从 checkpoint 构造固定的解析请求，不从当前项目
         配置或 enqueue payload 重算执行身份。
-
-        非视频媒体退到把持久化的 ``task["provider_id"]`` 注入 payload 的 ``image_provider``
-        字段（只锁 provider、锁不住 model）。孤儿扫描只把 video 交到这里，image / audio 孤儿
-        在扫描期即落 ``[restart_lost]``，该分支因而只在 media_type 为脏数据时可达。
 
         续跑与常规执行一样在任务对项目的认领下进行，项目在续跑期间被删除时任务以
         ``project_deleted_during_task`` 失败。项目在重启前已删除时，任务挂在墓碑名下、解析不出
@@ -197,15 +193,6 @@ class VideoResumeRunner:
             await run_noninterruptible_async(self.settle_unresumable_call(task, failure="missing provider job id"))
             await cleanup_video_staging(task)
             return
-
-        persisted_provider_id = checkpoint.provider_id if checkpoint is not None else task.get("provider_id")
-        is_video = task.get("media_type") == "video" or task_type in ("video", "reference_video")
-        if persisted_provider_id and not is_video:
-            payload = task.get("payload")
-            if payload is None:
-                payload = {}
-                task["payload"] = payload
-            payload["image_provider"] = persisted_provider_id
 
         provider_id = checkpoint.provider_id if checkpoint is not None else await self._provider_projection(task)
         logger.info(

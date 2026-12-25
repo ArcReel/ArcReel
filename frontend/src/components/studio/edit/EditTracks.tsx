@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useProjectsStore } from "@/stores/projects-store";
 import { API } from "@/api";
@@ -6,7 +6,7 @@ import { cn } from "cn";
 import { TimelineToolbar, ZOOMS } from "./TimelineToolbar";
 import { CutTransition, TrackClipVideo, TRIM_TOP, useThumbnails } from "./TrackClipVideo";
 import { TrackClipAudio } from "./TrackClipAudio";
-import type { AudioClip, EditClip, TimelineOperation } from "@/types/edit-timeline";
+import type { AudioClip, EditClip, EditTimelinePreviewMedia, TimelineOperation } from "@/types/edit-timeline";
 import { MIN_PICTURE, canSplit, roundMs, sourceLimit, splitOperations } from "./edit-operations";
 import { useEditSession, type EditView } from "./edit-session";
 import { clipLabel, formatSeconds, rulerStep, timecode, unitHue } from "./timeline-format";
@@ -98,7 +98,33 @@ function moveDestination(gesture: Gesture) {
   return { gap, after: gap === 0 ? null : others[gap - 1].id, x: gap === 0 ? 0 : (others[gap - 1].start + others[gap - 1].duration) * pps };
 }
 
-export function EditTracks({ view, player }: {
+/** 播放头指针：订阅 player.subscribeTime 并直接写入 GPU 合成属性 translate3d，60fps 零 React 重渲染。 */
+const PlayheadOverlay = memo(function PlayheadOverlay({ player, pps }: { player: PreviewPlayer; pps: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const { getTime, subscribeTime } = player;
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const sync = (at: number) => {
+      node.style.transform = `translate3d(${at * pps}px, 0, 0)`;
+    };
+    sync(getTime());
+    return subscribeTime(sync);
+  }, [getTime, pps, subscribeTime]);
+
+  return (
+    <span
+      ref={ref}
+      aria-hidden
+      data-testid="edit-playhead"
+      className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-primary will-change-transform"
+    >
+      <span data-knob className="pointer-events-auto absolute top-3.5 left-1/2 h-3.5 w-3 -translate-x-1/2 cursor-ew-resize rounded-t-xs rounded-b-full bg-primary shadow-sm" />
+    </span>
+  );
+});
+
+export const EditTracks = memo(function EditTracks({ view, player }: {
   view: EditView; player: PreviewPlayer;
 }) {
   const thumbs = useThumbnails();
@@ -123,6 +149,8 @@ export function EditTracks({ view, player }: {
   }, []);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  const scrub = useRef<{ pointer: number; offset: number } | null>(null);
+  const pagingSuppressedRef = useRef(false);
   // 试排和松手都按手势开始时的顺序、区间和像素比例计算。SSE 重读仍在后台进行。
   const { readout, media } = gesture?.view ?? view;
   // 检查器有未保存输入时只换选中项（先询问保存或放弃），不开始拖动或快捷键编辑。
@@ -133,25 +161,47 @@ export function EditTracks({ view, player }: {
   const selected = session.selection;
   const scroller = useRef<HTMLDivElement>(null);
   const previousScale = useRef(pps);
+  const { getTime, subscribeTime, playing } = player;
+
+  // Keep the same time under the playhead while zooming.
   useLayoutEffect(() => {
     const node = scroller.current;
-    if (!node) return;
-    const x = player.t * pps;
-    const visible = node.clientWidth - (origin.current?.offsetLeft ?? 0);
-    // Keep the same time under the playhead while zooming, and page ahead during playback.
-    if (previousScale.current !== pps) {
-      node.scrollLeft += x - player.t * previousScale.current;
-      previousScale.current = pps;
-    } else if (!gestureRef.current && player.playing && (x < node.scrollLeft || x > node.scrollLeft + visible - 10)) {
-      node.scrollLeft = Math.max(0, x - visible / 4);
-    }
-  }, [player.t, player.playing, pps]);
+    if (!node || previousScale.current === pps) return;
+    const at = getTime();
+    node.scrollLeft += at * pps - at * previousScale.current;
+    previousScale.current = pps;
+  }, [getTime, pps]);
+
+  // Page ahead during playback without triggering React re-renders.
+  useEffect(() => {
+    if (!playing) return;
+    const pageAhead = (at: number) => {
+      const node = scroller.current;
+      if (!node || gestureRef.current || scrub.current || pagingSuppressedRef.current) return;
+      const x = at * pps;
+      const visible = node.clientWidth - (origin.current?.offsetLeft ?? 0);
+      if (x < node.scrollLeft || x > node.scrollLeft + visible - 10) {
+        node.scrollLeft = Math.max(0, x - visible / 4);
+      }
+    };
+    pageAhead(getTime());
+    return subscribeTime(pageAhead);
+  }, [getTime, playing, pps, subscribeTime]);
 
   const schedule = useMemo(() => new Map(media.schedule.clips.map((clip) => [clip.clip_id, clip])), [media]);
   const sounds = useMemo(() => new Map(media.schedule.audio_clips.map((clip) => [clip.clip_id, clip])), [media]);
+  const audioLanes = useMemo(() => {
+    const count = Math.max(0, ...readout.audio_clips.map((item) => item.lane)) + 1;
+    const buckets: AudioClip[][] = Array.from({ length: count }, () => []);
+    for (const item of readout.audio_clips) buckets[item.lane]?.push(item);
+    return buckets;
+  }, [readout.audio_clips]);
 
   // 拖动中的本地试排：被拖片段的新宽度，以及其后片段随之平移的量。
-  const draggedClip = gesture && (gesture.kind === "trim-in" || gesture.kind === "trim-out") ? readout.clips.find((clip) => clip.id === gesture.id) : null;
+  const draggedIndex = gesture && (gesture.kind === "trim-in" || gesture.kind === "trim-out")
+    ? readout.clips.findIndex((clip) => clip.id === gesture.id)
+    : -1;
+  const draggedClip = draggedIndex >= 0 ? readout.clips[draggedIndex] : null;
   const trimPreview = draggedClip && gesture ? trimmed(draggedClip, gesture.kind, gesture.dx / pps) : null;
   const trimShift = draggedClip?.trim && trimPreview
     ? trimPreview.source_out - trimPreview.source_in - (draggedClip.trim.source_out - draggedClip.trim.source_in)
@@ -163,29 +213,29 @@ export function EditTracks({ view, player }: {
 
   const moveTarget = gesture && Math.abs(gesture.dx) >= CLICK_SLOP && moveDestination(gesture);
 
-  const finish = async (done: Gesture) => {
-    const { readout } = done.view;
+  const finish = useCallback(async (done: Gesture) => {
+    const { readout: doneReadout } = done.view;
     const delta = done.dx / pixelsPerSecond(done.zoom);
-    const moveTarget = moveDestination(done);
+    const target = moveDestination(done);
     let summary = "";
     let operations: TimelineOperation[] = [];
-    if (done.kind === "move" && moveTarget) {
-      const index = readout.clips.findIndex((clip) => clip.id === done.id);
-      const before = index > 0 ? readout.clips[index - 1].id : null;
-      if (moveTarget.after !== before) {
-        operations = [{ op: "move", clip: done.id, after: moveTarget.after }];
-        summary = t("edit_summary_move", { clip: clipLabel(readout.clips[index], index) });
+    if (done.kind === "move" && target) {
+      const index = doneReadout.clips.findIndex((clip) => clip.id === done.id);
+      const before = index > 0 ? doneReadout.clips[index - 1].id : null;
+      if (target.after !== before) {
+        operations = [{ op: "move", clip: done.id, after: target.after }];
+        summary = t("edit_summary_move", { clip: clipLabel(doneReadout.clips[index], index) });
       }
     } else if (done.kind === "trim-in" || done.kind === "trim-out") {
-      const clip = readout.clips.find((item) => item.id === done.id);
+      const clip = doneReadout.clips.find((item) => item.id === done.id);
       const trim = clip && trimmed(clip, done.kind, delta);
       if (clip?.trim && trim && (trim.source_in !== clip.trim.source_in || trim.source_out !== clip.trim.source_out)) {
         operations = [{ op: "set_trim", clip: clip.id, trim }];
         summary = t("edit_summary_trim", { clip: clipLabel(clip), in: formatSeconds(trim.source_in), out: formatSeconds(trim.source_out) });
       }
     } else {
-      const item = readout.audio_clips.find((sound) => sound.id === done.id);
-      const patch = item && audioMoved(item, done.kind, delta, readout.duration);
+      const item = doneReadout.audio_clips.find((sound) => sound.id === done.id);
+      const patch = item && audioMoved(item, done.kind, delta, doneReadout.duration);
       if (item && patch) {
         operations = [{ op: "update_audio", clip: item.id, start: patch.start,
           trim: patch.source_in !== undefined || patch.source_out !== undefined
@@ -193,73 +243,141 @@ export function EditTracks({ view, player }: {
         summary = t("edit_summary_audio", { clip: item.name || t("edit_audio") });
       }
     }
-    if (operations.length) await session.commit(summary, operations, readout);
-  };
+    if (operations.length) await session.commit(summary, operations, doneReadout);
+  }, [session, t]);
 
-  const activate = (clip: EditClip, scroll = false) => {
+  const activate = useCallback((clip: EditClip, scroll = false) => {
     session.select({ kind: "clip", id: clip.id }, () => {
       player.seek(clip.start, "clip");
       if (scroll && scroller.current) scroller.current.scrollLeft = Math.max(0, clip.start * pps - 24);
     });
-  };
-  const begin = (kind: GestureKind, id: string) => (event: PointerEvent<HTMLElement>) => {
+  }, [player, pps, session]);
+
+  const interactionRef = useRef({
+    view,
+    readout,
+    zoom,
+    pps,
+    duration,
+    snap,
+    editable,
+    session,
+    player,
+    finish,
+    activate,
+  });
+  useLayoutEffect(() => {
+    interactionRef.current = {
+      view,
+      readout,
+      zoom,
+      pps,
+      duration,
+      snap,
+      editable,
+      session,
+      player,
+      finish,
+      activate,
+    };
+  });
+
+  const onActivateClip = useCallback((clip: EditClip) => {
+    interactionRef.current.activate(clip);
+  }, []);
+
+  const onSelectClip = useCallback((clipId: string) => {
+    interactionRef.current.session.select({ kind: "clip", id: clipId });
+  }, []);
+
+  const onSelectSubtitle = useCallback((clipId: string, index: number, source: string) => {
+    interactionRef.current.session.select({ kind: "subtitle", clipId, index, source });
+  }, []);
+
+  const onSelectAudio = useCallback((id: string) => {
+    interactionRef.current.session.select({ kind: "audio", id });
+  }, []);
+
+  const onBeginGesture = useCallback((kind: GestureKind, id: string, event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || gestureRef.current) return;
     event.stopPropagation();
-    if (kind === "move") {
-      const clip = readout.clips.find((item) => item.id === id);
-      if (clip) activate(clip);
-    }
-    if (kind.startsWith("audio")) session.select({ kind: "audio", id });
-    if (!editable) return;
+    const current = interactionRef.current;
     // 试排缩到阈值以下时手柄会卸载。由始终在场的片段按钮接收松手、取消和后续按键。
-    const block = event.currentTarget.closest("button");
-    if (!block) return;
-    block.focus({ preventScroll: true });
-    block.setPointerCapture(event.pointerId);
-    const next = { view, zoom, kind, id, originX: event.clientX, dx: 0, dragging: false, pointer: event.pointerId };
-    gestureRef.current = next;
-    setGesture(next);
-  };
-  const onMove = (event: PointerEvent<HTMLElement>) => {
+    const block = current.editable ? event.currentTarget.closest("button") : null;
+    if (block) pagingSuppressedRef.current = true;
+    try {
+      if (kind === "move") {
+        const clip = current.readout.clips.find((item) => item.id === id);
+        if (clip) current.activate(clip);
+      }
+      if (kind.startsWith("audio")) current.session.select({ kind: "audio", id });
+      if (!block) return;
+      block.focus({ preventScroll: true });
+      block.setPointerCapture(event.pointerId);
+      const next: Gesture = {
+        view: current.view,
+        zoom: current.zoom,
+        kind,
+        id,
+        originX: event.clientX,
+        dx: 0,
+        dragging: false,
+        pointer: event.pointerId,
+      };
+      gestureRef.current = next;
+      setGesture(next);
+    } finally {
+      pagingSuppressedRef.current = false;
+    }
+  }, []);
+
+  const onMove = useCallback((event: PointerEvent<HTMLElement>) => {
     const current = gestureRef.current;
     if (!current || current.pointer !== event.pointerId) return;
+    const ctx = interactionRef.current;
     let dx = event.clientX - current.originX;
     const reachedSlop = Math.abs(dx) >= CLICK_SLOP;
-    if (reachedSlop && !current.dragging) session.setTrial(true);
-    if (snap && !event.altKey && reachedSlop && current.kind !== "move") {
-      const clip = readout.clips.find((item) => item.id === current.id);
-      const item = readout.audio_clips.find((item) => item.id === current.id);
+    if (reachedSlop && !current.dragging) ctx.session.setTrial(true);
+    if (ctx.snap && !event.altKey && reachedSlop && current.kind !== "move") {
+      const clip = ctx.readout.clips.find((item) => item.id === current.id);
+      const item = ctx.readout.audio_clips.find((item) => item.id === current.id);
       const edge = clip ? clip.start + (current.kind === "trim-out" ? clip.duration - clip.hold : 0)
         : current.kind === "audio-out" ? item?.end : item?.start;
       if (edge !== undefined) {
-        const points = [player.t, duration, ...readout.clips.map((c) => c.start)];
-        const closest = points.map((p) => (p - edge) * pps).reduce((a, b) => Math.abs(a - dx) < Math.abs(b - dx) ? a : b);
+        const points = [ctx.player.getTime(), ctx.duration, ...ctx.readout.clips.map((c) => c.start)];
+        const closest = points.map((p) => (p - edge) * ctx.pps).reduce((a, b) => Math.abs(a - dx) < Math.abs(b - dx) ? a : b);
         if (Math.abs(closest - dx) < 5) dx = closest;
       }
     }
     const next = { ...current, dx, dragging: current.dragging || reachedSlop };
     gestureRef.current = next;
     setGesture(next);
-  };
-  const onUp = (event: PointerEvent<HTMLElement>) => {
+  }, []);
+
+  const onUp = useCallback((event: PointerEvent<HTMLElement>) => {
     const current = gestureRef.current;
     if (!current || current.pointer !== event.pointerId) return;
     gestureRef.current = null;
     setGesture(null);
-    session.setTrial(false);
-    if (Math.abs(current.dx) >= CLICK_SLOP) void finish(current);
-  };
-  const cancel = (event?: PointerEvent<HTMLElement>) => {
+    const ctx = interactionRef.current;
+    ctx.session.setTrial(false);
+    if (Math.abs(current.dx) >= CLICK_SLOP) void ctx.finish(current);
+  }, []);
+
+  const cancel = useCallback((event?: PointerEvent<HTMLElement>) => {
     if (event && event.pointerId !== gestureRef.current?.pointer) return;
     gestureRef.current = null;
     setGesture(null);
-    session.setTrial(false);
-  };
+    interactionRef.current.session.setTrial(false);
+  }, []);
+
   const { setTrial } = session;
   useEffect(() => () => setTrial(false), [setTrial]);
-  const gestureHandlers = { onPointerMove: onMove, onPointerUp: onUp, onPointerCancel: cancel, onLostPointerCapture: cancel };
+  const gestureHandlers = useMemo<Handlers>(
+    () => ({ onPointerMove: onMove, onPointerUp: onUp, onPointerCancel: cancel, onLostPointerCapture: cancel }),
+    [cancel, onMove, onUp],
+  );
 
-  const scrub = useRef<{ pointer: number; offset: number } | null>(null);
   const seekFrom = (event: PointerEvent<HTMLElement>) => {
     if (scrub.current?.pointer !== event.pointerId) return;
     player.seek((event.clientX - event.currentTarget.getBoundingClientRect().left - scrub.current.offset) / pps);
@@ -267,7 +385,7 @@ export function EditTracks({ view, player }: {
   const startScrub = (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || gestureRef.current || !(event.target instanceof Element) || event.target.closest("button")) return;
     const canvas = event.currentTarget;
-    const offset = event.target.closest("[data-knob]") ? event.clientX - canvas.getBoundingClientRect().left - player.t * pps : 0;
+    const offset = event.target.closest("[data-knob]") ? event.clientX - canvas.getBoundingClientRect().left - player.getTime() * pps : 0;
     scrub.current = { pointer: event.pointerId, offset };
     canvas.setPointerCapture(event.pointerId);
     canvas.closest<HTMLElement>('[data-testid="edit-tracks"]')?.focus({ preventScroll: true });
@@ -276,8 +394,12 @@ export function EditTracks({ view, player }: {
   };
 
   const selectedClip = selected?.kind === "clip" ? readout.clips.find((clip) => clip.id === selected.id) : undefined;
-  const split = editable && selectedClip && canSplit(selectedClip, player.t)
-    ? () => void session.commit(t("edit_summary_split", { clip: clipLabel(selectedClip) }), splitOperations(selectedClip, player.t)) : null;
+  const onSplit = useCallback(() => {
+    const at = player.getTime();
+    if (!editable || !selectedClip || !canSplit(selectedClip, at)) return;
+    void session.commit(t("edit_summary_split", { clip: clipLabel(selectedClip) }), splitOperations(selectedClip, at));
+  }, [editable, player, selectedClip, session, t]);
+
   const selectedAudio = selected?.kind === "audio" ? readout.audio_clips.find((item) => item.id === selected.id) : undefined;
   const remove = editable && selected && selected.kind !== "subtitle" &&
     (selectedClip || selectedAudio)
@@ -302,9 +424,9 @@ export function EditTracks({ view, player }: {
     if (!event.shiftKey && (event.key === "Delete" || event.key === "Backspace")) {
       event.preventDefault();
       remove?.();
-    } else if (event.key.toLowerCase() === "s" && split) {
+    } else if (event.key.toLowerCase() === "s" && selectedClip && canSplit(selectedClip, player.getTime())) {
       event.preventDefault();
-      split();
+      onSplit();
     }
   };
 
@@ -316,8 +438,18 @@ export function EditTracks({ view, player }: {
 
   return (
     <section aria-label={t("edit_tracks_aria")} className="surface-island @container flex min-h-0 flex-col overflow-hidden pb-1">
-      <TimelineToolbar zoom={zoom} setZoom={setManualZoom} snap={snap} toggleSnap={() => setSnap(!snap)} split={split} remove={remove}
-        locate={(clip) => activate(clip, true)} />
+      <TimelineToolbar
+        zoom={zoom}
+        setZoom={setManualZoom}
+        snap={snap}
+        toggleSnap={() => setSnap(!snap)}
+        player={player}
+        selectedClip={selectedClip}
+        editable={editable}
+        onSplit={onSplit}
+        remove={remove}
+        locate={(clip) => activate(clip, true)}
+      />
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Delete 与 S 只是快捷键，工具栏里有同名按钮 */}
       <div
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可滚动的轨道区需能用键盘聚焦
@@ -357,27 +489,26 @@ export function EditTracks({ view, player }: {
           </Lane>
           <Lane label={t("edit_view_track_video")} className="h-[76px]">
             {readout.clips.map((clip, index) => {
-              const shift = draggedClip && readout.clips.indexOf(draggedClip) < index ? trimShift : 0;
+              const shift = draggedIndex >= 0 && draggedIndex < index ? trimShift : 0;
               const width = clip.id === draggedClip?.id && trimPreview ? (trimPreview.source_out - trimPreview.source_in + clip.hold) * pps : clip.duration * pps;
               const moving = gesture?.kind === "move" && gesture.id === clip.id && Math.abs(gesture.dx) >= CLICK_SLOP;
+              const scheduled = schedule.get(clip.id);
               return (
                 <ClipBlock
                   key={clip.id}
                   clip={clip}
                   left={(clip.start + shift) * pps + (moving ? gesture.dx : 0)}
                   width={width}
-                  missing={(schedule.get(clip.id)?.missing_us ?? 0) / 1e6}
-                  thumbnail={clip.unit_id ? thumbs.get(clip.unit_id) : clip.media_type === "image" && schedule.get(clip.id)?.video_path
-                    ? API.getFileUrl(session.project, schedule.get(clip.id)!.video_path, clip.content_version_id, { width: 160 }) : null}
-                  image={!!schedule.get(clip.id)?.is_image}
+                  missing={(scheduled?.missing_us ?? 0) / 1e6}
+                  thumbnail={clip.unit_id ? thumbs.get(clip.unit_id) : clip.media_type === "image" && scheduled?.video_path
+                    ? API.getFileUrl(session.project, scheduled.video_path, clip.content_version_id, { width: 160 }) : null}
+                  image={!!scheduled?.is_image}
                   pps={pps}
                   selected={selected?.kind === "clip" && selected.id === clip.id}
                   moving={moving}
                   editable={editable}
-                  onActivate={() => activate(clip)}
-                  onBody={begin("move", clip.id)}
-                  onTrimIn={begin("trim-in", clip.id)}
-                  onTrimOut={begin("trim-out", clip.id)}
+                  onActivate={onActivateClip}
+                  onBegin={onBeginGesture}
                   handlers={gestureHandlers}
                 />
               );
@@ -391,42 +522,38 @@ export function EditTracks({ view, player }: {
             {moveTarget ? <span aria-hidden className="absolute inset-y-0 left-(--x) w-0.5 bg-primary" style={{ "--x": `${moveTarget.x}px` } as CSSProperties} /> : null}
           </Lane>
           <Lane label={t("edit_view_track_narration")} className="h-10">
-            {media.schedule.narrations.map((item) => (
-              <TrackItem
-                key={`n-${item.clip_id}`}
-                left={(item.start_us / 1e6) * pps}
-                width={(item.duration_us / 1e6) * pps}
-                selected={selected?.kind === "clip" && selected.id === item.clip_id}
-                label={t("edit_narration_item", { clip: timecode(item.start_us / 1e6) })}
-                onSelect={() => session.select({ kind: "clip", id: item.clip_id })}
-                className="bg-sky-500/20 text-sky-800 dark:text-sky-200"
-              >
-                <TrackClipAudio url={API.getFileUrl(session.project, item.audio_path, fingerprints[item.audio_path] ?? null)} duration={item.duration_us / 1e6} width={item.duration_us / 1e6 * pps} />
-              </TrackItem>
-            ))}
-          </Lane>
-          <Lane label={t("edit_view_track_subtitles")} className="h-9">
-            {media.schedule.subtitles.map((item) => {
-              const source = item.source_text ?? item.text;
-              const isSelected = selected?.kind === "subtitle" && selected.clipId === item.clip_id && selected.index === item.sentence;
+            {media.schedule.narrations.map((item) => {
+              const startSec = item.start_us / 1e6;
               return (
-                <TrackItem
-                  key={`s-${item.clip_id}-${item.sentence}`}
-                  left={(item.start_us / 1e6) * pps}
+                <NarrationTrackItem
+                  key={`n-${item.clip_id}`}
+                  clipId={item.clip_id}
+                  left={startSec * pps}
+                  duration={item.duration_us / 1e6}
                   width={(item.duration_us / 1e6) * pps}
-                  selected={isSelected}
-                  label={item.text}
-                  onSelect={() => session.select({ kind: "subtitle", clipId: item.clip_id, index: item.sentence, source })}
-                  className={item.source_text ? "border-primary bg-primary/15" : "bg-violet-500/15 text-violet-900 dark:text-violet-200"}
-                >
-                  {item.text}
-                </TrackItem>
+                  selected={selected?.kind === "clip" && selected.id === item.clip_id}
+                  label={t("edit_narration_item", { clip: timecode(startSec) })}
+                  audioUrl={API.getFileUrl(session.project, item.audio_path, fingerprints[item.audio_path] ?? null)}
+                  onSelect={onSelectClip}
+                />
               );
             })}
           </Lane>
-          {Array.from({ length: Math.max(0, ...readout.audio_clips.map(item => item.lane)) + 1 }, (_, lane) => (
+          <Lane label={t("edit_view_track_subtitles")} className="h-9">
+            {media.schedule.subtitles.map((item) => (
+              <SubtitleTrackItem
+                key={`s-${item.clip_id}-${item.sentence}`}
+                item={item}
+                left={(item.start_us / 1e6) * pps}
+                width={(item.duration_us / 1e6) * pps}
+                selected={selected?.kind === "subtitle" && selected.clipId === item.clip_id && selected.index === item.sentence}
+                onSelect={onSelectSubtitle}
+              />
+            ))}
+          </Lane>
+          {audioLanes.map((laneItems, lane) => (
           <Lane key={lane} label={t("edit_audio") + " " + (lane + 1)} className="h-11">
-            {readout.audio_clips.filter(item => item.lane === lane).map((item) => {
+            {laneItems.map((item) => {
               const active = gesture && gesture.id === item.id ? audioMoved(item, gesture.kind, gesture.dx / pps, duration) : null;
               const start = active?.start ?? item.start;
               const audio = sounds.get(item.id);
@@ -445,29 +572,20 @@ export function EditTracks({ view, player }: {
                   width={(end - start) * pps}
                   selected={selected?.kind === "audio" && selected.id === item.id}
                   editable={editable}
-                  onActivate={() => session.select({ kind: "audio", id: item.id })}
-                  onBody={begin("audio-move", item.id)}
-                  onTrimIn={begin("audio-in", item.id)}
-                  onTrimOut={begin("audio-out", item.id)}
+                  onActivate={onSelectAudio}
+                  onBegin={onBeginGesture}
                   handlers={gestureHandlers}
                 />
               );
             })}
           </Lane>))}
-          <span
-            aria-hidden
-            data-testid="edit-playhead"
-            className="pointer-events-none absolute inset-y-0 left-0 w-0.5 translate-x-(--x) bg-primary"
-            style={{ "--x": `${player.t * pps}px` } as CSSProperties}
-          >
-            <span data-knob className="pointer-events-auto absolute top-3.5 left-1/2 h-3.5 w-3 -translate-x-1/2 cursor-ew-resize rounded-t-xs rounded-b-full bg-primary shadow-sm" />
-          </span>
+          <PlayheadOverlay player={player} pps={pps} />
         </div>
         </div>
       </div>
     </section>
   );
-}
+});
 
 /** 一条轨道：左侧固定标签单行截断，完整名称见悬停提示。 */
 function Lane({ label, className, children }: {
@@ -484,7 +602,7 @@ function Lane({ label, className, children }: {
 type Handlers = Pick<HTMLAttributes<HTMLElement>, "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onLostPointerCapture">;
 
 // 指针在按下时选中，避免拖动结束的 click 再选一次。键盘和辅助技术通过 detail 为 0 的 click 选中。
-function ClipBlock({
+const ClipBlock = memo(function ClipBlock({
   clip,
   left,
   width,
@@ -494,9 +612,7 @@ function ClipBlock({
   moving,
   editable,
   onActivate,
-  onBody,
-  onTrimIn,
-  onTrimOut,
+  onBegin,
   handlers,
 }: {
   clip: EditClip;
@@ -507,10 +623,8 @@ function ClipBlock({
   selected: boolean;
   moving: boolean;
   editable: boolean;
-  onActivate: () => void;
-  onBody: (event: PointerEvent<HTMLElement>) => void;
-  onTrimIn: (event: PointerEvent<HTMLElement>) => void;
-  onTrimOut: (event: PointerEvent<HTMLElement>) => void;
+  onActivate: (clip: EditClip) => void;
+  onBegin: (kind: GestureKind, id: string, event: PointerEvent<HTMLElement>) => void;
   handlers: Handlers;
 }) {
   const { t } = useTranslation("dashboard");
@@ -524,13 +638,13 @@ function ClipBlock({
   return (
     <button
       type="button"
-      onClick={(event) => { if (event.detail === 0) onActivate(); }}
+      onClick={(event) => { if (event.detail === 0) onActivate(clip); }}
       aria-pressed={selected}
       aria-label={label}
       title={label}
       data-clip-id={clip.id}
       data-status={clip.status}
-      onPointerDown={onBody}
+      onPointerDown={(event) => onBegin("move", clip.id, event)}
       {...handlers}
       className={cn(
         "absolute top-(--trim-top) bottom-1 left-(--x) w-(--w) touch-none select-none overflow-hidden rounded-sm border text-left text-xs text-white",
@@ -559,31 +673,29 @@ function ClipBlock({
           {clip.media_type !== "image" && <span
             aria-hidden
             data-handle="in"
-            onPointerDown={onTrimIn}
+            onPointerDown={(event) => onBegin("trim-in", clip.id, event)}
             className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/60"
           />}
           <span
             aria-hidden
             data-handle="out"
-            onPointerDown={onTrimOut}
+            onPointerDown={(event) => onBegin("trim-out", clip.id, event)}
             className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-white/60"
           />
         </>
       ) : null}
     </button>
   );
-}
+});
 
-function AudioBlock({
+const AudioBlock = memo(function AudioBlock({
   item, url, sourceIn, fadeIn, fadeOut, duration,
   left,
   width,
   selected,
   editable,
   onActivate,
-  onBody,
-  onTrimIn,
-  onTrimOut,
+  onBegin,
   handlers,
 }: {
   item: AudioClip; url?: string; sourceIn: number; fadeIn: number; fadeOut: number; duration: number;
@@ -591,21 +703,19 @@ function AudioBlock({
   width: number;
   selected: boolean;
   editable: boolean;
-  onActivate: () => void;
-  onBody: (event: PointerEvent<HTMLElement>) => void;
-  onTrimIn: (event: PointerEvent<HTMLElement>) => void;
-  onTrimOut: (event: PointerEvent<HTMLElement>) => void;
+  onActivate: (id: string) => void;
+  onBegin: (kind: GestureKind, id: string, event: PointerEvent<HTMLElement>) => void;
   handlers: Handlers;
 }) {
   const { t } = useTranslation("dashboard");
   return (
     <button
       type="button"
-      onClick={(event) => { if (event.detail === 0) onActivate(); }}
+      onClick={(event) => { if (event.detail === 0) onActivate(item.id); }}
       aria-pressed={selected}
       aria-label={t("edit_audio_item", { clip: timecode(item.start), name: t(`edit_role_${item.role}`) + " · " + (item.name || t("edit_clip_status_missing")) })}
       data-audio-id={item.id} data-lane={item.lane} data-status={item.status}
-      onPointerDown={onBody}
+      onPointerDown={(event) => onBegin("audio-move", item.id, event)}
       {...handlers}
       className={cn(
         "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden flex items-center rounded-sm border border-border bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs",
@@ -620,30 +730,35 @@ function AudioBlock({
       <span className="pointer-events-none relative mx-2 min-w-0 truncate rounded bg-card/85 px-1.5"><b>{t(`edit_role_${item.role}`)}</b> · {item.name || t("edit_clip_status_missing")}</span>
       {editable && width >= HANDLE_THRESHOLD && item.source_duration !== null && item.source_duration > minAudio(item) ? (
         <>
-          <span aria-hidden onPointerDown={onTrimIn} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
-          <span aria-hidden onPointerDown={onTrimOut} className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
+          <span aria-hidden onPointerDown={(event) => onBegin("audio-in", item.id, event)} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
+          <span aria-hidden onPointerDown={(event) => onBegin("audio-out", item.id, event)} className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
         </>
       ) : null}
     </button>
   );
-}
+});
 
-function TrackItem({
+const TRACK_ITEM_BASE_CLASS =
+  "absolute inset-y-1 left-(--x) w-(--w) cursor-pointer truncate rounded-xs border border-border px-1 text-left text-xs leading-4 focus-visible:z-sticky";
+
+const NarrationTrackItem = memo(function NarrationTrackItem({
+  clipId,
   left,
   width,
+  duration,
   selected,
   label,
+  audioUrl,
   onSelect,
-  className,
-  children,
 }: {
+  clipId: string;
   left: number;
   width: number;
+  duration: number;
   selected: boolean;
   label: string;
-  onSelect: () => void;
-  className: string;
-  children: ReactNode;
+  audioUrl: string;
+  onSelect: (clipId: string) => void;
 }) {
   return (
     <button
@@ -651,16 +766,44 @@ function TrackItem({
       title={label}
       aria-label={label}
       aria-pressed={selected}
-      onClick={onSelect}
+      onClick={() => onSelect(clipId)}
+      className={cn(TRACK_ITEM_BASE_CLASS, selected && "ring-2 ring-primary", "bg-sky-500/20 text-sky-800 dark:text-sky-200")}
+      style={{ "--x": `${left}px`, "--w": `${Math.max(width - 1, 4)}px` } as CSSProperties}
+    >
+      <TrackClipAudio url={audioUrl} duration={duration} width={width} />
+    </button>
+  );
+});
+
+const SubtitleTrackItem = memo(function SubtitleTrackItem({
+  item,
+  left,
+  width,
+  selected,
+  onSelect,
+}: {
+  item: EditTimelinePreviewMedia["schedule"]["subtitles"][number];
+  left: number;
+  width: number;
+  selected: boolean;
+  onSelect: (clipId: string, index: number, source: string) => void;
+}) {
+  const source = item.source_text ?? item.text;
+  return (
+    <button
+      type="button"
+      title={item.text}
+      aria-label={item.text}
+      aria-pressed={selected}
+      onClick={() => onSelect(item.clip_id, item.sentence, source)}
       className={cn(
-        "absolute inset-y-1 left-(--x) w-(--w) cursor-pointer truncate rounded-xs border border-border px-1 text-left text-xs leading-4",
+        TRACK_ITEM_BASE_CLASS,
         selected && "ring-2 ring-primary",
-        "focus-visible:z-sticky",
-        className,
+        item.source_text ? "border-primary bg-primary/15" : "bg-violet-500/15 text-violet-900 dark:text-violet-200",
       )}
       style={{ "--x": `${left}px`, "--w": `${Math.max(width - 1, 4)}px` } as CSSProperties}
     >
-      {children}
+      {item.text}
     </button>
   );
-}
+});

@@ -589,7 +589,6 @@ class ScriptBatchEditor:
                     }
                     commit_manifest = self._prepare_manifest_commit(
                         project_dir=project_dir,
-                        project=project,
                         script=candidate,
                         script_file=resolved_script,
                         resource_ids=frozenset(final_ids),
@@ -680,7 +679,6 @@ class ScriptBatchEditor:
         self,
         *,
         project_dir: Path,
-        project: dict[str, Any],
         script: dict[str, Any],
         script_file: str,
         resource_ids: frozenset[str],

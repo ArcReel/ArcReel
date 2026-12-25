@@ -389,17 +389,13 @@ async def verify_api_key(token: str) -> dict | None:
     if expires_at:
         from datetime import datetime
 
-        try:
-            exp_dt = expires_at
-            if exp_dt.tzinfo is None:
-                exp_dt = exp_dt.replace(tzinfo=UTC)
-            if datetime.now(UTC) >= exp_dt:
-                _set_api_key_cache(key_hash, None)
-                return None
-            remaining_secs = (exp_dt - datetime.now(UTC)).total_seconds()
-            expires_at_monotonic = time.monotonic() + remaining_secs
-        except ValueError, TypeError:
-            logger.warning("API Key expires_at 值格式无法解析，忽略过期检查: %r", expires_at)
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        now = datetime.now(UTC)
+        if now >= expires_at:
+            _set_api_key_cache(key_hash, None)
+            return None
+        expires_at_monotonic = time.monotonic() + (expires_at - now).total_seconds()
 
     payload = {"sub": f"apikey:{row['name']}", "via": "apikey"}
     _set_api_key_cache(key_hash, payload, expires_at_ts=expires_at_monotonic)

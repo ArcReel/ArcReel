@@ -144,24 +144,6 @@ def new_item_id(script: dict[str, Any], *, floor: int = 0) -> str:
     return new_item_ids(script, 1, floor=floor)[0]
 
 
-def insert_segment(
-    script: dict[str, Any], after_id: str | None, new_item: dict[str, Any], *, floor: int = 0
-) -> dict[str, Any]:
-    """在 ``after_id`` 之后插入一个新条目；``after_id`` 为 ``None`` 时插到最前。
-
-    新条目的 id 字段一律由 ``new_item_id`` 分配，``generated_assets`` 与 ``end_frame_image`` 清空。
-    其余字段由调用方提供，结构是否合法由写盘统一入口校验。
-    """
-    items, id_field, _ = resolve_items(script)
-    idx = -1 if after_id is None else _find_index(items, id_field, after_id)
-    item = deepcopy(new_item)
-    item[id_field] = new_item_id(script, floor=floor)
-    item["generated_assets"] = {}
-    item.pop("end_frame_image", None)
-    items.insert(idx + 1, item)
-    return script
-
-
 def remove_segment(script: dict[str, Any], item_id: str) -> dict[str, Any]:
     """按 id 删除一个分镜。被删分镜的资产随之消失；不改动其余分镜的 id。"""
     items, id_field, _ = resolve_items(script)
@@ -186,8 +168,7 @@ def split_segment(
 ) -> dict[str, Any]:
     """把 ``item_id`` 分镜按 Agent 提供的各部分内容拆成多个。
 
-    首个部分保留原 id 且**保留** ``generated_assets`` 与 ``end_frame_image`` 不清空——视为
-    "锚点延续",与 ``insert_segment`` 的锚点资产不动语义对齐(同族结构操作,资产作废粒度统一)。
+    首个部分沿用原分镜的 id、``generated_assets`` 与 ``end_frame_image``。
     其余 parts 按新增条目的取号规则（:func:`new_item_ids`，``floor`` 同义）各取一个新主序号且清空 ``generated_assets`` 与
     ``end_frame_image``(身份变化,旧资产无归属,退回 pending 待重生)。Agent 想微调原分镜内容请用 ``patch_episode_script`` 改字段,
     用 split 时锚点资产被保留是为了避免误用一次 split 把已生成的图/视频全部失效。

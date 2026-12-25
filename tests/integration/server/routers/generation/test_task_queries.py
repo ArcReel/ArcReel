@@ -163,7 +163,7 @@ async def test_active_snapshot_and_lookup_respect_repository_visibility_scope(ta
 
 @pytest.mark.parametrize("legacy_timestamp", [None, "2026-01-02T11:04:05.123456+08:00"])
 async def test_retry_download_advances_updated_at_when_clock_equals_failure(
-    task_app, task_client, db_factory, monkeypatch, legacy_timestamp
+    task_app, task_client, db_factory, generation_queue, monkeypatch, legacy_timestamp
 ):
     with time_machine.travel(BASE_TIME, tick=False):
         async with db_factory() as session:
@@ -206,10 +206,9 @@ async def test_retry_download_advances_updated_at_when_clock_equals_failure(
         ):
             terminal.set()
 
-    queue = tasks.get_task_queue()
     bind_session_factory(monkeypatch, db_factory)
     task_app.state.generation_worker = GenerationWorker(
-        queue=queue,
+        queue=generation_queue,
         executor=stub_executors.execute,
         resume_executor=download_existing_artifact,
         capacity=capacity_table(),

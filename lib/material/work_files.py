@@ -566,13 +566,14 @@ def _install(project_path: Path, project_stat: os.stat_result, work_file: _WorkF
             handle.flush()
             os.fsync(handle.fileno())
         with contextlib.ExitStack() as locks:
+            # Profile sync can take the metadata lock while holding the directory move lock.
+            locks.enter_context(project_directory_move_lock(DataRootLayout.for_project_dir(project_path)))
             try:
                 if not os.path.samestat(project_stat, project_path.stat()):
                     return
                 locks.enter_context(project_metadata_lock(project_path, journal=False))
             except FileNotFoundError:
                 return
-            locks.enter_context(project_directory_move_lock(DataRootLayout.for_project_dir(project_path)))
             try:
                 if not os.path.samestat(project_stat, project_path.stat()):
                     return

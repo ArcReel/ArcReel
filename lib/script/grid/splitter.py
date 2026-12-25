@@ -1,6 +1,5 @@
 """Grid image splitter utilities."""
 
-import numpy as np
 from PIL import Image
 
 
@@ -32,32 +31,6 @@ def center_crop_to_ratio(img: Image.Image, target_ratio: str) -> Image.Image:
     new_h = int(w / target)
     top = (h - new_h) // 2
     return img.crop((0, top, w, top + new_h))
-
-
-def is_placeholder_cell(img: Image.Image) -> bool:
-    """Detect whether an image cell is a placeholder (solid gray/black).
-
-    Samples the center 50% of the image and checks if it has low variance
-    and low mean brightness.
-
-    Args:
-        img: PIL image to check.
-
-    Returns:
-        True if the cell appears to be a placeholder.
-    """
-    w, h = img.size
-    left = w // 4
-    top = h // 4
-    right = w - w // 4
-    bottom = h - h // 4
-    center = img.crop((left, top, right, bottom))
-
-    arr = np.array(center, dtype=np.float32)
-    std = float(arr.std())
-    mean = float(arr.mean())
-
-    return std < 15 and mean < 160
 
 
 def split_grid_image(
