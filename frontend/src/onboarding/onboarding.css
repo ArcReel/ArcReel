@@ -257,13 +257,18 @@
     font-family: inherit;
 }
 
-.sg-onboarding-popover .driver-popover-footer button:hover {
+.sg-onboarding-popover .driver-popover-footer button:not(.driver-popover-next-btn):hover {
     background: var(--sg-btn-soft-hover);
 }
 
 .sg-onboarding-popover .driver-popover-footer .driver-popover-next-btn {
     border-color: var(--sg-brand);
     background: var(--sg-brand);
+    color: var(--sg-brand-ink);
+}
+
+.sg-onboarding-popover .driver-popover-footer .driver-popover-next-btn:hover {
+    background: color-mix(in oklab, var(--sg-brand) 88%, var(--sg-ink));
     color: var(--sg-brand-ink);
 }
 

@@ -96,6 +96,7 @@ export function StudioLobby() {
       navigate(studioProjectPath(name));
     } catch (error) {
       useAppStore.getState().pushToast(t("onboarding:sample_failed", { message: errMsg(error) }), "error");
+    } finally {
       setOpeningSample(false);
     }
   }

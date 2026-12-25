@@ -100,7 +100,11 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     hereRef.current = { pathname: path, search, surface };
   });
   const listRef = useRef<Checklist | null>(null);
-  const tourRef = useRef<{ step: OnboardingStep; driver: Driver } | null>(null);
+  const tourRef = useRef<{
+    step: OnboardingStep;
+    scope: { kind: "settings"; section: string; custom?: boolean } | { kind: "lobby" } | { kind: "project"; project: string };
+    driver: Driver;
+  } | null>(null);
   const runRef = useRef<AbortController | null>(null);
   const suppressedRef = useRef(false);
 
@@ -182,7 +186,14 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
         listRef.current?.refresh();
       },
     });
-    tourRef.current = { step, driver: tour };
+    const scope = step === "provider"
+      ? { kind: "settings" as const, section: "providers" }
+      : step === "agent"
+        ? { kind: "settings" as const, section: "arcreel-agent" }
+        : latestProgress?.has_project && latestProgress.first_project
+          ? { kind: "project" as const, project: latestProgress.first_project }
+          : { kind: "lobby" as const };
+    tourRef.current = { step, scope, driver: tour };
     tour.drive();
   }, []);
 
@@ -315,35 +326,44 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     root?.classList.toggle("sg-onboarding-workbench", surface === "workbench");
     if (surface === "workbench") listRef.current?.close();
     const params = new URLSearchParams(search);
-    if (tourRef.current?.step === "provider") {
-      if (surface !== "settings") {
-        tourRef.current.driver.destroy();
-      } else if (params.get("custom") === "new") {
-        // 用户按引导点进了「+ 自定义供应商」：平滑切到表单内 2 步实操引导，而不是直接中断丢下用户。
-        tourRef.current.driver.destroy();
-        runRef.current?.abort();
-        const controller = new AbortController();
-        runRef.current = controller;
-        void waitForAnchor(['[data-onboarding="custom-provider-connect"]'], { signal: controller.signal }).then((el) => {
-          if (controller.signal.aborted || !el || hasBlockingDialog()) return;
-          const steps = customProviderSteps(tRef.current);
-          const tour = driver({
-            ...tourConfig(tRef.current, { animate: false, showProgress: steps.length > 1 }),
-            steps,
-            onDestroyed: () => {
-              if (tourRef.current?.driver === tour) tourRef.current = null;
-              listRef.current?.refresh();
-            },
+    const location = parseStudioLocation(path, search);
+    const activeTour = tourRef.current;
+    if (activeTour) {
+      const { scope } = activeTour;
+      if (scope.kind === "settings") {
+        const currentSection = params.get("section") ?? "providers";
+        if (surface !== "settings" || currentSection !== scope.section) {
+          activeTour.driver.destroy();
+        } else if (scope.section === "providers" && !scope.custom && params.get("custom") === "new") {
+          // 用户按引导点进了「+ 自定义供应商」：平滑切到表单内 2 步实操引导，而不是直接中断丢下用户。
+          activeTour.driver.destroy();
+          runRef.current?.abort();
+          const controller = new AbortController();
+          runRef.current = controller;
+          void waitForAnchor(['[data-onboarding="custom-provider-connect"]'], { signal: controller.signal }).then((el) => {
+            if (controller.signal.aborted || !el || hasBlockingDialog()) return;
+            const steps = customProviderSteps(tRef.current);
+            const tour = driver({
+              ...tourConfig(tRef.current, { animate: false, showProgress: steps.length > 1 }),
+              steps,
+              onDestroyed: () => {
+                if (tourRef.current?.driver === tour) tourRef.current = null;
+                listRef.current?.refresh();
+              },
+            });
+            tourRef.current = { step: "provider", scope: { kind: "settings", section: "providers", custom: true }, driver: tour };
+            tour.drive();
           });
-          tourRef.current = { step: "provider", driver: tour };
-          tour.drive();
-        });
-        return () => controller.abort();
-      } else if (params.has("custom")) {
-        tourRef.current.driver.destroy();
+          return () => controller.abort();
+        } else if (scope.section === "providers" && Boolean(scope.custom) !== params.has("custom")) {
+          activeTour.driver.destroy();
+        }
+      } else if (scope.kind === "lobby" && surface !== "lobby") {
+        activeTour.driver.destroy();
+      } else if (scope.kind === "project" && (!location || location.project !== scope.project)) {
+        activeTour.driver.destroy();
       }
     }
-    const location = parseStudioLocation(path, search);
     if (!location || location.view !== "workbench" || location.episode === null || !hasSampleTourPending(location.project)) return;
     runRef.current?.abort();
     tourRef.current?.driver.destroy();
@@ -361,7 +381,7 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
           listRef.current?.refresh();
         },
       });
-      tourRef.current = { step: "project", driver: tour };
+      tourRef.current = { step: "project", scope: { kind: "project", project: location.project }, driver: tour };
       tour.drive();
     });
     return () => controller.abort();

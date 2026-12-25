@@ -28,7 +28,7 @@ from lib.telemetry.client import EventName, telemetry
 from server.http.dependencies import get_config_service
 from server.services.system.onboarding_sample import (
     ensure_onboarding_sample_project,
-    find_live_sample_projects,
+    is_onboarding_sample_project,
 )
 
 router = APIRouter()
@@ -136,9 +136,17 @@ async def get_onboarding_progress(
     manager = get_project_manager()
 
     def _scan() -> tuple[str | None, list[str]]:
-        samples = set(find_live_sample_projects(manager))
-        sample_name = next(iter(sorted(samples)), None)
-        real_projects = [name for name in manager.list_projects() if name not in samples]
+        if not manager.projects_dir.exists():
+            return None, []
+        all_projects = manager.list_projects()
+        samples: list[str] = []
+        real_projects: list[str] = []
+        for name in all_projects:
+            if is_onboarding_sample_project(manager, name):
+                samples.append(name)
+            else:
+                real_projects.append(name)
+        sample_name = min(samples) if samples else None
         return sample_name, real_projects
 
     sample, projects = await asyncio.to_thread(_scan)

@@ -419,26 +419,31 @@ async def ensure_onboarding_sample_project(
         return SampleProjectResult(name=project_name, created=False)
 
     versions = VersionManager(project_dir)
-    with project_change_source("webui"):
-        for shot_id, png_bytes, orig_name in shot_pngs:
-            rel_path = f"storyboards/scene_{shot_id}.png"
-            current_image = project_dir / rel_path
-            staged = await run_sync_transaction(stage_uploaded_bytes, png_bytes, current_image)
-            await commit_manual_storyboard_upload(
-                project_name=project_name,
-                script_file="episode_1.json",
-                shot_id=shot_id,
-                asset_path=rel_path,
-                staged_image=staged,
-                current_image=current_image,
-                versions=versions,
-                original_filename=orig_name,
+    try:
+        with project_change_source("webui"):
+            for shot_id, png_bytes, orig_name in shot_pngs:
+                rel_path = f"storyboards/scene_{shot_id}.png"
+                current_image = project_dir / rel_path
+                staged = await run_sync_transaction(stage_uploaded_bytes, png_bytes, current_image)
+                await commit_manual_storyboard_upload(
+                    project_name=project_name,
+                    script_file="episode_1.json",
+                    shot_id=shot_id,
+                    asset_path=rel_path,
+                    staged_image=staged,
+                    current_image=current_image,
+                    versions=versions,
+                    original_filename=orig_name,
+                )
+            await EditTimelineService(manager).create_from_script(
+                project_name,
+                episode=1,
+                name=copy.timeline_name,
+                author=RevisionAuthor(kind="creator"),
             )
-        await EditTimelineService(manager).create_from_script(
-            project_name,
-            episode=1,
-            name=copy.timeline_name,
-            author=RevisionAuthor(kind="creator"),
-        )
+    except BaseException:
+        with suppress(Exception):
+            await run_sync_transaction(manager.delete_project_directory, project_name)
+        raise
 
     return SampleProjectResult(name=project_name, created=True)

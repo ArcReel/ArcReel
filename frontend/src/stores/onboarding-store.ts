@@ -22,6 +22,7 @@ interface OnboardingState {
 }
 
 export const useOnboardingStore = create<OnboardingState>((set, get) => {
+  let progressSeq = 0;
   const persistSeen = (action: "completed" | "skipped") => {
     if (get().seenConfirmed) return;
     void API.markOnboardingSeen(action)
@@ -54,9 +55,10 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => {
     },
 
     refreshProgress: async (options = {}) => {
+      const seq = ++progressSeq;
       try {
         const progress = await API.getOnboardingProgress({ signal: options.signal });
-        if (!options.signal?.aborted) set({ progress });
+        if (!options.signal?.aborted && seq === progressSeq) set({ progress });
       } catch (err) {
         if (!options.signal?.aborted) console.warn("[onboarding] progress fetch failed", err);
       }

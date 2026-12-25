@@ -322,7 +322,7 @@ async def import_project_archive(
             )
 
         result = await run_sync_transaction(_sync)
-        if conflict_policy != "overwrite":
+        if result.conflict_resolution != "overwritten":
             telemetry.record(
                 "project_created",
                 {

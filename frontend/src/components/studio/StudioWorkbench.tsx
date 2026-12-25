@@ -203,8 +203,9 @@ function StudioProject({
   const agentReady = useConfigStatusStore((s) => s.isEmbeddedAgentConfigured);
   const sessionOpen = location.session !== null;
   useEffect(() => {
-    if (!projectData || !agentKnown || rootRedirect || !takeFreshProject(project)) return;
+    if (!projectData || !agentKnown || rootRedirect) return;
     if (sessionOpen || !agentReady || projectData.episodes.some((episode) => (episode.item_count ?? 0) > 0)) return;
+    if (!takeFreshProject(project)) return;
     openSession(NEW_SESSION);
   }, [agentKnown, agentReady, openSession, project, projectData, rootRedirect, sessionOpen]);
   const closeInspector = useCallback(() => useStudioStore.getState().setInspectorDrawerOpen(false), []);
