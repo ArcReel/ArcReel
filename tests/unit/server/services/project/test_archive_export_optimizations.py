@@ -3,9 +3,9 @@
 import json
 import os
 import shutil
-import time
 import zipfile
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -14,6 +14,7 @@ from lib.artifacts.version_manager import VersionManager
 from lib.infra.content_digest import bind_file_digest_cache
 from lib.project.data_validator import DataValidator
 from lib.project.project_manager import ProjectManager
+from server.services.project.archive import export_pipeline
 from server.services.project.project_archive import ProjectArchiveService
 
 
@@ -105,12 +106,13 @@ def test_export_stores_compressed_media_deflates_text_and_round_trips(tmp_path: 
         archive_path.unlink(missing_ok=True)
 
 
+@pytest.mark.parametrize("windows_fstat", [False, True], ids=["native", "windows-whole-seconds"])
 def test_capture_stable_visible_tree_avoids_redundant_second_hash_pass(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows_fstat: bool
 ) -> None:
     pm = ProjectManager(tmp_path / "projects")
     root = _create_media_project(pm)
-    past = time.time() - 30.0
+    past = 1_600_000_000.25
     for path in root.rglob("*"):
         if path.is_file():
             os.utime(path, (past, past))
@@ -127,6 +129,22 @@ def test_capture_stable_visible_tree_avoids_redundant_second_hash_pass(
         return original_open(path, mode, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", count_reads)
+    if windows_fstat:
+
+        def whole_second_fstat(fd: int) -> os.stat_result:
+            st = os.fstat(fd)
+            return os.stat_result(
+                st,
+                {
+                    "st_mtime_ns": int(st.st_mtime) * 1_000_000_000,
+                    "st_ctime_ns": int(st.st_ctime) * 1_000_000_000,
+                },
+            )
+
+        windows_os = Mock(wraps=os)
+        windows_os.name = "nt"
+        windows_os.fstat = whole_second_fstat
+        monkeypatch.setattr(export_pipeline, "os", windows_os)
 
     with bind_file_digest_cache():
         snapshot_dir = tmp_path / "snap"

@@ -852,13 +852,15 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                 shutil.copystat(source_path, destination_path, follow_symlinks=False)
                 rel_posix = (relative_dir / filename).as_posix()
                 after_sig = _stat_signature(after_stat)
-                # Windows fstat and path.stat can report different device and inode IDs.
-                start = 2 if os.name == "nt" else 0
+                completed_sig = _stat_signature(completed_stat)
+                # Windows fstat can truncate timestamps to seconds and report different file IDs.
+                handle_matches_path = (
+                    completed_stat.st_size == after_stat.st_size if os.name == "nt" else completed_sig == after_sig
+                )
                 if (
                     _stat_signature(before_stat) == after_sig
-                    and _stat_signature(opened_stat)[start:]
-                    == _stat_signature(completed_stat)[start:]
-                    == after_sig[start:]
+                    and _stat_signature(opened_stat) == completed_sig
+                    and handle_matches_path
                 ):
                     copied_stats[rel_posix] = after_sig
                     copied_digests[rel_posix] = hexdigest
