@@ -263,9 +263,7 @@ async def load_display_names(session: AsyncSession, locale: str) -> DisplayNames
 
     live_agents = await _agent_provider_names(session)
     latest_ids = (
-        select(func.max(ApiCall.id))
-        .where(ApiCall.provider_display_name.is_not(None))
-        .group_by(ApiCall.provider)
+        select(func.max(ApiCall.id)).where(ApiCall.provider_display_name.is_not(None)).group_by(ApiCall.provider)
     )
     stmt = select(ApiCall.provider, ApiCall.provider_display_name).where(ApiCall.id.in_(latest_ids))
     historical_agents: dict[str, str] = {}

@@ -1201,7 +1201,10 @@ class UsageRepository(BaseRepository):
         for head in page:
             acc = totals[head.session_id]
             ordered_models = [
-                model for model, _first_seen in sorted(model_first_seen.get(head.session_id, {}).items(), key=lambda kv: (kv[1], kv[0]))
+                model
+                for model, _first_seen in sorted(
+                    model_first_seen.get(head.session_id, {}).items(), key=lambda kv: (kv[1], kv[0])
+                )
             ]
             items.append(
                 {
