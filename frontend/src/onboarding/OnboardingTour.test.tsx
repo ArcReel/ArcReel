@@ -48,9 +48,9 @@ it("首次进入大厅时展开三项真实里程碑清单，已就绪的里程�
   await vi.waitFor(() => expect(panel()).toBeVisible());
   const items = within(panel()!).getAllByRole("listitem");
   expect(items.map((item) => item.textContent)).toEqual([
-    expect.stringContaining("连接画图或视频模型"),
-    expect.stringContaining("接入 AI 编剧助手"),
-    expect.stringContaining("建第一部作品，跑出第一镜"),
+    expect.stringContaining("配置图像或视频供应商"),
+    expect.stringContaining("配置创作 Agent"),
+    expect.stringContaining("创建项目并开始首次创作"),
   ]);
   expect(items[0]).toHaveClass("driver-checklist-item-done");
   expect(items[1]).not.toHaveClass("driver-checklist-item-done");
@@ -77,15 +77,15 @@ it("从大厅点里程碑先跳到对应设置页，目标控件挂载后才开�
   const router = await mount("/app/studio", false);
   await vi.waitFor(() => expect(panel()).toBeVisible());
 
-  await userEvent.click(within(panel()!).getByRole("button", { name: /接入 AI 编剧助手/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /配置创作 Agent/ }));
   expect(router.history.at(-1)).toBe("/app/settings?section=arcreel-agent");
   expect(document.querySelector(".driver-popover")).toBeNull();
   expect(API.recordOnboardingEvent).toHaveBeenCalledWith({ event: "step_started", step: "agent" });
 
   await userEvent.click(within(document.querySelector<HTMLElement>(".driver-checklist")!).getByRole("button", { name: /快速上手/ }));
-  await userEvent.click(within(panel()!).getByRole("button", { name: /连接画图或视频模型/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /配置图像或视频供应商/ }));
   expect(router.history.at(-1)).toBe("/app/settings?section=providers&cap=image");
-  await vi.waitFor(() => expect(document.querySelector(".driver-popover-title")).toHaveTextContent("或直接选一家官方内置供应商"));
+  await vi.waitFor(() => expect(document.querySelector(".driver-popover-title")).toHaveTextContent("选择内置供应商"));
 });
 
 it("打开示例项目进入工作台后自动启动五步互动流程导览，真实点击项目资产与分集推进", async () => {
@@ -109,24 +109,24 @@ it("打开示例项目进入工作台后自动启动五步互动流程导览，�
   });
 
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("认识四步短片流水线"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("创作阶段"),
   );
   const nextBtn = () => within(document.querySelector<HTMLElement>(".driver-popover")!).getByRole("button", { name: "下一步" });
   await userEvent.click(nextBtn());
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("亲自看看「项目资产」"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("项目资产"),
   );
   await userEvent.click(screen.getByRole("button", { name: "项目资产" }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("设定图已就绪，去看分镜与剪辑"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("返回分集"),
   );
   await userEvent.click(screen.getByRole("button", { name: "第 1 集" }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("切到「分镜」与「剪辑」看效果"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("分镜与剪辑预览"),
   );
   await userEvent.click(nextBtn());
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("随时开始你的第一部作品"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("Agent 会话"),
   );
 });
 
@@ -134,7 +134,7 @@ it("业务弹窗打开时收起迷你引导和清单，关闭后恢复为收起�
   await mount("/app/settings?section=providers", false);
   await vi.waitFor(() => expect(document.querySelector(".driver-checklist-launcher")).toBeVisible());
   await userEvent.click(screen.getByRole("button", { name: /快速上手/ }));
-  await userEvent.click(within(panel()!).getByRole("button", { name: /连接画图或视频模型/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /配置图像或视频供应商/ }));
   await vi.waitFor(() => expect(document.querySelector(".driver-popover")).not.toBeNull());
 
   const dialog = document.createElement("div");
@@ -172,24 +172,24 @@ it("供应商引导中点进新建自定义供应商表单时无缝切入两步�
 
   await vi.waitFor(() => expect(document.querySelector(".driver-checklist-launcher")).toBeVisible());
   await userEvent.click(screen.getByRole("button", { name: /快速上手/ }));
-  await userEvent.click(within(panel()!).getByRole("button", { name: /连接画图或视频模型/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /配置图像或视频供应商/ }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("先配齐画图或视频模型"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("按能力筛选"),
   );
   await userEvent.click(within(document.querySelector<HTMLElement>(".driver-popover")!).getByRole("button", { name: "下一步" }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("用中转站或本地服务？点这里"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("自定义供应商"),
   );
 
   await act(async () => {
     router.navigate("/app/settings?section=providers&custom=new");
   });
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("填入站点地址与密钥"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("填写连接信息"),
   );
   await userEvent.click(within(document.querySelector<HTMLElement>(".driver-popover")!).getByRole("button", { name: "下一步" }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("一键同步模型并保存"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("同步模型并保存"),
   );
 });
 
@@ -212,12 +212,12 @@ it("Agent 引导优先推荐左侧订阅直连，其次再介绍右侧 API 密�
 
   await vi.waitFor(() => expect(document.querySelector(".driver-checklist-launcher")).toBeVisible());
   await userEvent.click(screen.getByRole("button", { name: /快速上手/ }));
-  await userEvent.click(within(panel()!).getByRole("button", { name: /接入 AI 编剧助手/ }));
+  await userEvent.click(within(panel()!).getByRole("button", { name: /配置创作 Agent/ }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("首选：直连已有订阅，更省钱"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("登录订阅账号或本地工具"),
   );
   await userEvent.click(within(document.querySelector<HTMLElement>(".driver-popover")!).getByRole("button", { name: "下一步" }));
   await vi.waitFor(() =>
-    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("没有订阅？用 API 密钥零安装启用"),
+    expect(document.querySelector(".driver-popover-title")).toHaveTextContent("使用 API 密钥"),
   );
 });
