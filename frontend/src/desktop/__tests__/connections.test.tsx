@@ -18,7 +18,8 @@ function remote() {
     switchToLocal: vi.fn(), switchToRemote: vi.fn(), remove: vi.fn(),
   };
   vi.stubGlobal("arcreelDesktop", {
-    bridgeVersion: 1, mode: "remote", capabilities: createRemoteCapabilities(),
+    bridgeVersion: 1, os: "win32", mode: "remote", capabilities: createRemoteCapabilities(),
+    window: { getChromeInsets: () => ({ left: 0, right: 138, height: 50 }) },
     target: { ...current, loopbackUrl: "http://127.0.0.1:12410" }, connections,
     app: {
       getVersions: async () => ({ releaseVersion: "1.0", engineVersion: "0.40" }),

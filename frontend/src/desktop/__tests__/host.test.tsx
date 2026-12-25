@@ -3,7 +3,7 @@ import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { setThemePreference } from "@/theme";
 import { GeneralSettingsView } from "@/components/studio/system-settings/GeneralSettingsView";
-import { getDesktopHost, useGlobalShellClass, useTopBarChrome } from "../host";
+import { getDesktopHost, useDesktopChromeTop, useGlobalShellClass, useTopBarChrome } from "../host";
 import { DesktopVersions, DataDirectory } from "../DesktopSettings";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -72,6 +72,7 @@ it("keeps inactive updates off the header", async () => {
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
 it("keeps web gutters and glass headers when native chrome is absent", () => {
+  expect(renderHook(useDesktopChromeTop).result.current).toBe(0);
   expect(renderHook(useGlobalShellClass).result.current).toBe("surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2");
   for (const shell of ["global", "studio"] as const) {
     expect(renderHook(() => useTopBarChrome(shell)).result.current).toEqual({
@@ -81,6 +82,7 @@ it("keeps web gutters and glass headers when native chrome is absent", () => {
 });
 it("reserves traffic lights in both global and studio headers", () => {
   install();
+  expect(renderHook(useDesktopChromeTop).result.current).toBe(50);
   expect(renderHook(useGlobalShellClass).result.current).toBe("surface-canvas flex h-dvh flex-col gap-0 overflow-hidden px-[8px] pb-[8px] pt-0");
   expect(renderHook(() => useTopBarChrome("global")).result.current).toEqual({
     "data-desktop-drag": true, className: "h-[50px] -mx-[8px]", style: { paddingLeft: 92, paddingRight: 16 },
@@ -88,6 +90,28 @@ it("reserves traffic lights in both global and studio headers", () => {
   expect(renderHook(() => useTopBarChrome("studio")).result.current).toEqual({
     "data-desktop-drag": true, className: "h-[50px] col-span-full -mx-(--studio-gap)", style: { paddingLeft: 92, paddingRight: 16 },
   });
+});
+it("reserves no titlebar when the desktop host disables window chrome", () => {
+  install().capabilities.windowChrome = false;
+  expect(renderHook(useDesktopChromeTop).result.current).toBe(0);
+});
+it("tracks the Windows titlebar height and falls back to native insets during empty measurements", () => {
+  const host = install();
+  host.os = "win32";
+  const rect = { x: 0, width: 0, height: 0 };
+  const overlay = Object.assign(new EventTarget(), { getTitlebarAreaRect: () => rect });
+  Object.defineProperty(navigator, "windowControlsOverlay", { value: overlay, configurable: true });
+  const { result } = renderHook(useDesktopChromeTop);
+  expect(result.current).toBe(50);
+
+  rect.width = window.innerWidth - 138;
+  rect.height = 56;
+  act(() => { overlay.dispatchEvent(new Event("geometrychange")); });
+  expect(result.current).toBe(56);
+
+  rect.height = 0;
+  act(() => { overlay.dispatchEvent(new Event("geometrychange")); });
+  expect(result.current).toBe(50);
 });
 it.each(["global", "studio"] as const)("tracks Windows controls in the %s header", shell => {
   const host = install();
