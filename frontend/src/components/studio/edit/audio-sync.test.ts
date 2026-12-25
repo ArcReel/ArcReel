@@ -380,7 +380,10 @@ describe("preview player", () => {
       clip_id: "a" + (i + 1), material_id: "tone", audio_path: "tone.wav", role, start_us: 0,
       duration_us: i === 1 ? 200000 : 3e6, volume: i ? 1 : 0.25, source_in_us: i * 1e6, fade_in_us: 0, fade_out_us: 0,
     })));
-    result.current.attachStage(document.createElement("div"));
+    const stage = document.createElement("div");
+    result.current.attachStage(stage);
+    seek(0);
+    stage.querySelector("img")!.dispatchEvent(new Event("load"));
     act(() => result.current.play());
     seek(0.1);
     expect(elements.filter(el => !el.paused)).toHaveLength(4);

@@ -87,7 +87,31 @@ interface VideoSlot extends MediaSlot {
   used: number;
 }
 
-type PictureSlot = VideoSlot | { element: HTMLImageElement; key: string; used: number };
+interface ImageSlot {
+  element: HTMLImageElement;
+  key: string;
+  used: number;
+  pending: boolean;
+}
+
+type PictureSlot = VideoSlot | ImageSlot;
+
+function loadImage(key: string, url: string, active: boolean): ImageSlot {
+  const element = new Image();
+  const slot = { key, element, used: performance.now(), pending: true };
+  element.alt = "";
+  element.decoding = "async";
+  element.fetchPriority = active ? "high" : "low";
+  element.src = url;
+  // 解码失败也要放行播放头，避免坏图卡住整条时间线。
+  const settle = () => { slot.pending = false; };
+  if (element.decode) void element.decode().then(settle, settle);
+  else {
+    element.addEventListener("load", settle, { once: true });
+    element.addEventListener("error", settle, { once: true });
+  }
+  return slot;
+}
 
 // 寻址时 readyState 会暂时回退，浏览器仍显示上一帧。槽只绑定一个素材版本，
 // 首帧解码后就可一直参与合成，避免两侧交替寻址时画面在全透明和全覆盖之间跳变。
@@ -106,7 +130,10 @@ function onPictureReady(slot: PictureSlot, paint: (() => void) | null) {
 function releasePicture(slot: PictureSlot) {
   onPictureReady(slot, null);
   if ("generation" in slot) release(slot);
-  else slot.element.remove();
+  else {
+    if (slot.pending) slot.element.removeAttribute("src");
+    slot.element.remove();
+  }
 }
 
 function transitionAt(list: PreviewClip[], index: number, at: number) {
@@ -122,8 +149,8 @@ function transitionAt(list: PreviewClip[], index: number, at: number) {
   return { outgoing, incoming, progress };
 }
 
-function alignPicture(slot: PictureSlot, clip: PreviewClip, at: number, running: boolean, explicit: boolean, audible: boolean, blocked: (value: boolean) => void) {
-  if (!("generation" in slot)) return false;
+function alignPicture(slot: PictureSlot, clip: PreviewClip, at: number, running: boolean, explicit: boolean, active: boolean, blocked: (value: boolean) => void) {
+  if (!("generation" in slot)) return running && active && slot.pending;
   const video = slot.element;
   pictureReady(slot); // 改写 currentTime 前记录已有的画面。
   // 与导出一致：叠化借用入点前和出点后的素材，越界或定格时延用边界帧。
@@ -134,13 +161,13 @@ function alignPicture(slot: PictureSlot, clip: PreviewClip, at: number, running:
   const target = moving ? source : source < 0 ? 0 : Math.max(0, limit - FRAME);
   const tolerance = explicit ? 0 : running && moving ? DRIFT_RESEEK : FRAME / 2;
   if (Math.abs(video.currentTime - target) > tolerance && (explicit || !video.seeking)) video.currentTime = target;
-  video.volume = audible ? Math.min(Math.max(clip.volume * fadeOpacity(clip, at), 0), 1) : 0;
+  video.volume = active ? Math.min(Math.max(clip.volume * fadeOpacity(clip, at), 0), 1) : 0;
   if (!running || !moving) {
     silence(slot);
     return false;
   }
-  start(slot, blocked, !audible);
-  return audible && mediaWaiting({ readyState: video.readyState, seeking: video.seeking, errored: !!video.error, ended: video.ended });
+  start(slot, blocked, !active);
+  return active && mediaWaiting({ readyState: video.readyState, seeking: video.seeking, errored: !!video.error, ended: video.ended });
 }
 
 interface AudioSlot extends MediaSlot {
@@ -283,7 +310,7 @@ export function usePreviewPlayer(
     stageRef.current = node;
   }, []);
   const pool = useRef(new Map<string, PictureSlot>());
-  const imagePreloadPool = useRef(new Map<string, HTMLImageElement>());
+  const imagePreloadPool = useRef(new Map<string, ImageSlot>());
   const preloadedWindowRef = useRef<{ clips: readonly PreviewClip[] | null; baseIndex: number }>({
     clips: null,
     baseIndex: -1,
@@ -342,21 +369,22 @@ export function usePreviewPlayer(
 
     const preloadMap = imagePreloadPool.current;
     const end = Math.min(list.length - 1, baseIndex + IMAGE_PRELOAD_LOOKAHEAD);
-    const wanted = new Set<string>();
+    const wanted = new Map<string, string>();
     for (let i = baseIndex; i <= end; i++) {
       const item = list[i];
-      if (item.isImage && item.url) wanted.add(item.url);
+      if (item.isImage && item.key && item.url) wanted.set(item.key, item.url);
     }
-    for (const url of preloadMap.keys()) {
-      if (!wanted.has(url)) preloadMap.delete(url);
+    for (const [key, slot] of preloadMap) {
+      if (wanted.has(key)) continue;
+      releasePicture(slot);
+      preloadMap.delete(key);
     }
-    for (const url of wanted) {
-      if (preloadMap.has(url)) continue;
-      const img = new Image();
-      img.decoding = "async";
-      img.src = url;
-      if (typeof img.decode === "function") void img.decode().catch(() => {});
-      preloadMap.set(url, img);
+    // 当前片段排在窗口首位，已预载的图片直接提到高优先级。
+    for (const [key, url] of wanted) {
+      const active = key === list[index]?.key;
+      const slot = pool.current.get(key) ?? preloadMap.get(key);
+      if (!slot) preloadMap.set(key, loadImage(key, url, active));
+      else if (active && !("generation" in slot)) slot.element.fetchPriority = "high";
     }
   }, []);
 
@@ -376,17 +404,20 @@ export function usePreviewPlayer(
         pool.current.delete(victim.key);
       }
     }
-    const element = clip.isImage ? new Image() : document.createElement("video");
-    element.className = "invisible absolute inset-0 size-full object-contain bg-black";
-    element.src = clip.url;
-    stage.prepend(element);
-    if (element instanceof HTMLImageElement) {
-      element.alt = "";
-      element.decoding = "async";
-      const slot = { key: clip.key, element, used: performance.now() };
+    const className = "invisible absolute inset-0 size-full object-contain bg-black";
+    if (clip.isImage) {
+      const slot = imagePreloadPool.current.get(clip.key) ?? loadImage(clip.key, clip.url, true);
+      imagePreloadPool.current.delete(clip.key);
+      slot.used = performance.now();
+      slot.element.className = className;
+      stage.prepend(slot.element);
       pool.current.set(clip.key, slot);
       return slot;
     }
+    const element = document.createElement("video");
+    element.className = className;
+    element.src = clip.url;
+    stage.prepend(element);
     element.playsInline = true;
     element.preload = "auto";
     element.muted = true;
@@ -425,6 +456,10 @@ export function usePreviewPlayer(
         slot.element.classList.toggle("invisible", !clip);
         if (!clip) {
           if ("generation" in slot && !slot.element.paused) silence(slot);
+          if (!("generation" in slot) && slot.pending && !protect.has(slot.key)) {
+            releasePicture(slot);
+            pool.current.delete(slot.key);
+          }
           continue;
         }
         waiting = alignPicture(slot, clip, at, running, explicitSeek, clip === current, updateBlocked) || waiting;
@@ -582,6 +617,7 @@ export function usePreviewPlayer(
       state.playing = false;
       for (const slot of slots.values()) releasePicture(slot);
       slots.clear();
+      for (const slot of preloads.values()) releasePicture(slot);
       preloads.clear();
       preloadedWindowRef.current = { clips: null, baseIndex: -1 };
       for (const slot of sounds) release(slot);

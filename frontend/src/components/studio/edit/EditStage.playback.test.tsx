@@ -1,5 +1,5 @@
 import { Profiler } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { stubMediaElementPlayback } from "@/test/media-element";
@@ -468,18 +468,39 @@ describe("EditStage 60fps playback isolation", () => {
     expect(playerRef!.getTime()).toBeCloseTo(4.2, 1);
   });
 
-  it("uses bounded async lookahead image preloading instead of eager sync decoding all clips", async () => {
+  it.each(["load", "error"])("holds a 200ms image after a seek until %s", (event) => {
+    const raf = createManualRaf();
+    const { media } = buildTimelineFixture({ clipCount: 10, clipDuration: 0.2, allImages: true });
+    const { result } = renderHook(() => usePreviewPlayer(media, (c) => c.video_path, [], () => null));
+    const stage = document.createElement("div");
+    result.current.attachStage(stage);
+    act(() => {
+      result.current.seek(1);
+      result.current.play();
+    });
+
+    raf.tick(500);
+    expect(result.current.buffering).toBe(true);
+    expect(result.current.t).toBe(1);
+    const image = stage.querySelector<HTMLImageElement>('[src="images/shot_6.png"]')!;
+    image.dispatchEvent(new Event(event));
+    raf.tick(50);
+    expect(result.current.buffering).toBe(false);
+    expect(result.current.t).toBeCloseTo(1.05);
+  });
+
+  it("bounds async image preloads and cancels stale requests on seek", async () => {
     setupMediaPlaybackStubs();
     createManualRaf();
     const fixture = buildTimelineFixture({ clipCount: 30, clipDuration: 2, allImages: true });
     mockTimelineApi(fixture);
 
     const OriginalImage = globalThis.Image;
-    let allocated = 0;
+    const allocated: HTMLImageElement[] = [];
     let syncDecodes = 0;
     const TrackedImage = function (this: HTMLImageElement, w?: number, h?: number) {
-      allocated++;
       const img = new OriginalImage(w, h);
+      allocated.push(img);
       let decodingVal: HTMLImageElement["decoding"] = img.decoding;
       Object.defineProperty(img, "decoding", {
         configurable: true,
@@ -509,9 +530,18 @@ describe("EditStage 60fps playback isolation", () => {
       );
 
       await screen.findByTestId("edit-tracks");
-      // Bounded lookahead (current + next 3 + active stage slot) << 30 total image clips
-      expect(allocated).toBeLessThanOrEqual(6);
+      // The active image and its lookahead should stay bounded on long timelines.
+      expect(allocated.length).toBeLessThanOrEqual(6);
       expect(syncDecodes).toBe(0);
+
+      const pending = allocated.filter((img) => !img.isConnected && !img.complete && img.src);
+      expect(pending.length).toBeGreaterThan(0);
+      const target = document.querySelector<HTMLElement>('[data-clip-id="c12"]')!;
+      target.setPointerCapture = vi.fn();
+      fireEvent.pointerDown(target, { pointerId: 1, button: 0, clientX: 480 });
+      expect(pending.every((img) => !img.getAttribute("src"))).toBe(true);
+      const activeImage = allocated.find((img) => img.src.includes("shot_12.png"));
+      expect(activeImage?.fetchPriority).toBe("high");
     } finally {
       globalThis.Image = OriginalImage;
     }
