@@ -10,7 +10,7 @@ import type { AgentComposerHandle } from "./agent/AgentComposer";
 import { AgentDock } from "./agent/AgentDock";
 import { voidCall } from "@/utils/async";
 import { composerDraftKey, useAssistantStore, type DraftRef } from "@/stores/assistant-store";
-import type { ContentBlock, Turn } from "@/types";
+import type { ContentBlock, ImagePayload, Turn } from "@/types";
 import { useStudio, useStudioAgent } from "./studio-context";
 import { NEW_SESSION } from "./agent/useStudioSessionRoute";
 import type { StudioLocation } from "./studio-location";
@@ -27,13 +27,19 @@ function isSubagentBlock(block: ContentBlock): boolean {
   return block.type === "tool_use" && (block.name === "Agent" || block.name === "Task" || Boolean(block.sub_turns));
 }
 
-function collectSubagents(turns: Turn[], draft: Turn | null): ContentBlock[] {
-  const found: ContentBlock[] = [];
-  for (const turn of draft ? [...turns, draft] : turns) {
+function findSubagentBlock(turns: Turn[], draft: Turn | null, id: string): ContentBlock | null {
+  for (const turn of turns) {
     if (turn.type !== "assistant" || !Array.isArray(turn.content)) continue;
-    for (const block of turn.content) if (block.id && isSubagentBlock(block)) found.push(block);
+    for (const block of turn.content) {
+      if (block.id === id && isSubagentBlock(block)) return block;
+    }
   }
-  return found;
+  if (draft && draft.type === "assistant" && Array.isArray(draft.content)) {
+    for (const block of draft.content) {
+      if (block.id === id && isSubagentBlock(block)) return block;
+    }
+  }
+  return null;
 }
 
 export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
@@ -47,16 +53,26 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
   const archived = useAssistantStore(s => s.sessionConfig?.archived_readonly);
   const retry = useAssistantStore((s) => s.startupFailureOrigin === "send");
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
-  const turns = useAssistantStore((s) => s.turns);
-  const draftTurn = useAssistantStore((s) => s.draftTurn);
-  const pendingApprovals = useAssistantStore((s) => s.pendingApprovals);
+  const [subagentId, setSubagentId] = useState<string | null>(null);
+  const [subagentSession, setSubagentSession] = useState(currentSessionId);
+  if (subagentSession !== currentSessionId) {
+    setSubagentSession(currentSessionId);
+    setSubagentId(null);
+  }
+  // 仅在打开子会话只读视图时按 id 精确订阅对应块；主会话流式 delta 期间返回稳定 null，不触发整面板重渲染。
+  const activeSubagentId = subagentSession === currentSessionId ? subagentId : null;
+  const openSubagent = useAssistantStore((s) =>
+    activeSubagentId ? findSubagentBlock(s.turns, s.draftTurn, activeSubagentId) : null,
+  );
+  const approvalPending = useAssistantStore(
+    (s) => location.approvalId !== null && s.pendingApprovals.some((item) => item.approval_id === location.approvalId),
+  );
   const drawerVars = drawer
     ? ({ "--studio-drawer-left": `${layout.sidebarPx + 2 * layout.gap}px`, "--studio-drawer-w": `${layout.agentDrawerPx}px` } as CSSProperties)
     : undefined;
 
   // 审批处理完后从地址上去掉它，刷新或后退不会再定位到已失效的卡片。
   const seenApproval = useRef<string | null>(null);
-  const approvalPending = location.approvalId !== null && pendingApprovals.some((item) => item.approval_id === location.approvalId);
   useEffect(() => {
     if (approvalPending) seenApproval.current = location.approvalId;
     else if (location.approvalId && seenApproval.current === location.approvalId) {
@@ -65,15 +81,12 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
     }
   }, [approvalPending, location, go]);
 
-  // 子会话：父会话里的 Agent/Task 调用，显示在消息流，点开后只读查看，可随时回到父会话。
-  const subagents = useMemo(() => collectSubagents(turns, draftTurn), [turns, draftTurn]);
-  const [subagentId, setSubagentId] = useState<string | null>(null);
-  const [subagentSession, setSubagentSession] = useState(currentSessionId);
-  if (subagentSession !== currentSessionId) {
-    setSubagentSession(currentSessionId);
-    setSubagentId(null);
-  }
-  const openSubagent = subagents.find((block) => block.id === subagentId) ?? null;
+  const { rewriteMessage } = agent;
+  const handleSubmitEdit = useCallback(
+    (id: string, text: string, images: ImagePayload[]) => voidCall(rewriteMessage(id, text, images)),
+    [rewriteMessage],
+  );
+  const handleRetryStartup = useCallback(() => composer.current?.send(), []);
   const currentRef = useMemo(() => refFromLocation(location), [location]);
   const draftKey = composerDraftKey(location.project, location.session === NEW_SESSION ? null : location.session);
   const opener = useRef<HTMLElement | null>(null);
@@ -132,8 +145,8 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
             <AgentMessageList
               key={currentSessionId ?? NEW_SESSION}
               ref={list}
-              onSubmitEdit={archived ? undefined : (id, text, images) => voidCall(agent.rewriteMessage(id, text, images))}
-              onRetryStartup={retry ? () => composer.current?.send() : undefined}
+              onSubmitEdit={archived ? undefined : handleSubmitEdit}
+              onRetryStartup={retry ? handleRetryStartup : undefined}
             />
           </div>
         </SubagentNavContext.Provider>

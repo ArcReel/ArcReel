@@ -1,11 +1,12 @@
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { createContext, useContext, useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
 import { useArrivedFailures } from "./arrived-failures";
 import { LeafContentBlockRenderer } from "./LeafContentBlockRenderer";
 import { TextBlock } from "./TextBlock";
+import { CodeBlockFocusDelegatedContext, useKeepCodeBlockFocus } from "./model/StreamMarkdown";
 import { WorkRow, useSessionDone } from "./WorkRow";
 import { SUBAGENT_ICON, segmentWorkBlocks, type WorkStatus } from "./model/work-label";
 
@@ -146,18 +147,26 @@ function SubTimeline({
 
 export function AgentSubagentView({ block, onBack }: { block: ContentBlock; onBack: () => void }) {
   const back = useRef<HTMLButtonElement>(null);
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  useKeepCodeBlockFocus(container);
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, [block.id]);
   const { t } = useTranslation("dashboard");
   const subBlocks = (block.sub_turns ?? []).flatMap((turn) => (Array.isArray(turn.content) ? turn.content : []));
   const conclusion = subagentConclusion(block);
   return (
     <>
-      <div data-testid="studio-agent-subagent" className="relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
-        {subBlocks.length > 0 || conclusion ? (
-          <SubagentBody subBlocks={subBlocks} announced={new Set()} conclusion={conclusion} />
-        ) : (
-          <p className="text-xs text-muted-foreground">{t("studio_agent_subagent_empty")}</p>
-        )}
+      <div
+        ref={setContainer}
+        data-testid="studio-agent-subagent"
+        className="relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3"
+      >
+        <CodeBlockFocusDelegatedContext.Provider value={true}>
+          {subBlocks.length > 0 || conclusion ? (
+            <SubagentBody subBlocks={subBlocks} announced={new Set()} conclusion={conclusion} />
+          ) : (
+            <p className="text-xs text-muted-foreground">{t("studio_agent_subagent_empty")}</p>
+          )}
+        </CodeBlockFocusDelegatedContext.Provider>
       </div>
       <div className="shrink-0 border-t p-3">
         <Button ref={back} variant="outline" className="w-full" onClick={onBack}>

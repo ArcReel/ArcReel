@@ -295,6 +295,121 @@ describe("applyDraftDelta", () => {
     draft = applyDraftDelta(draft, delta({ delta_type: "input_json_delta", partial_json: '.txt"}', rev: 2 }));
     expect(draft.content[0].input).toEqual({ path: "a.txt" });
   });
+
+  it("defers JSON.parse until balanced across nested objects, escaped quotes, braces in strings, and unicode", () => {
+    const complex = {
+      nested: [{ arr: [1, 2, { deep: 'quote " and \\" and \\\\ and braces { } [ ]' }] }],
+      unicode: "雨夜霓虹 🎬✨",
+    };
+    const raw = JSON.stringify(complex);
+    let parseCalls = 0;
+    const origParse = JSON.parse;
+    JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+      parseCalls += 1;
+      return origParse(...args);
+    }) as typeof JSON.parse;
+
+    try {
+      let draft: DraftMirror | null = applyDraftDelta(
+        null,
+        delta({
+          delta_type: "block_start",
+          rev: 1,
+          block: { type: "tool_use", id: "tu-1", name: "patch_episode_script", input: {} },
+        }),
+      );
+      // Stream 1 char at a time to exercise every escape/string/unicode split boundary.
+      for (let i = 0; i < raw.length - 1; i += 1) {
+        draft = applyDraftDelta(
+          draft,
+          delta({ delta_type: "input_json_delta", partial_json: raw[i], rev: i + 2 }),
+        );
+        expect(draft.content[0].input).toEqual({});
+      }
+      draft = applyDraftDelta(
+        draft,
+        delta({ delta_type: "input_json_delta", partial_json: raw[raw.length - 1], rev: raw.length + 1 }),
+      );
+      expect(parseCalls).toBe(1);
+      expect(draft.content[0].input).toEqual(complex);
+
+      // Trailing whitespace after balanced object does not re-parse.
+      draft = applyDraftDelta(draft, delta({ delta_type: "input_json_delta", partial_json: " \n", rev: raw.length + 2 }));
+      expect(parseCalls).toBe(1);
+    } finally {
+      JSON.parse = origParse;
+    }
+  });
+
+  it("handles malformed JSON inputs gracefully without throwing or repeated JSON.parse storms", () => {
+    const cases = [
+      ["not-json", " at all"],
+      ['{"a": [1}}'],
+      ['{"a": 1}', ' extra'],
+      ['[1, 2, 3]'],
+    ];
+    for (const chunks of cases) {
+      let parseCalls = 0;
+      const origParse = JSON.parse;
+      JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+        parseCalls += 1;
+        return origParse(...args);
+      }) as typeof JSON.parse;
+      try {
+        let draft: DraftMirror | null = null;
+        for (let idx = 0; idx < chunks.length; idx += 1) {
+          draft = applyDraftDelta(draft, delta({ delta_type: "input_json_delta", partial_json: chunks[idx], rev: idx + 1 }));
+        }
+        expect(parseCalls).toBeLessThanOrEqual(1);
+        expect(draft?.content[0].input).toEqual(chunks[0] === '{"a": 1}' ? { a: 1 } : {});
+      } finally {
+        JSON.parse = origParse;
+      }
+    }
+  });
+
+  it("initializes balance state lazily from reconnect snapshot prefix even when split mid-escape", () => {
+    const snapshotDraft: DraftMirror = {
+      message_id: "msg_1",
+      parent_tool_use_id: null,
+      content: [{ type: "tool_use", id: "tu-1", name: "Write", input: {} }],
+      toolJson: { 0: '{"text": "hello \\' },
+    };
+    let draft = applyDraftDelta(snapshotDraft, delta({ delta_type: "input_json_delta", partial_json: '"world}"', rev: 2 }));
+    expect(draft.content[0].input).toEqual({});
+    draft = applyDraftDelta(draft, delta({ delta_type: "input_json_delta", partial_json: "}", rev: 3 }));
+    expect(draft.content[0].input).toEqual({ text: 'hello "world}' });
+  });
+
+  it("parses a 110KB streamed tool call with exactly one JSON.parse call", () => {
+    const shots = Array.from({ length: 500 }, (_, i) => ({
+      shot_id: `E1S${i}`,
+      prompt: `Scene ${i}: "quoted {braces}" & 🎬`,
+    }));
+    const raw = JSON.stringify({ episode: 1, shots });
+    expect(raw.length).toBeGreaterThan(30_000);
+    let parseCalls = 0;
+    const origParse = JSON.parse;
+    JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+      parseCalls += 1;
+      return origParse(...args);
+    }) as typeof JSON.parse;
+
+    try {
+      let draft: DraftMirror | null = null;
+      let rev = 1;
+      for (let i = 0; i < raw.length; i += 40) {
+        draft = applyDraftDelta(
+          draft,
+          delta({ delta_type: "input_json_delta", partial_json: raw.slice(i, i + 40), rev: rev++ }),
+        );
+      }
+      expect(parseCalls).toBe(1);
+      expect(draft?.content[0].input).toEqual({ episode: 1, shots });
+    } finally {
+      JSON.parse = origParse;
+    }
+  });
 });
 
 describe("buildDraftTurn", () => {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ContentBlock, Turn } from "@/types";
-import { buildDisplayItems } from "./display-items";
+import {
+  buildDisplayItems,
+  buildTailDisplayItems,
+  draftContainsPlan,
+  splitCommittedDisplayItems,
+} from "./display-items";
 
 const user = (uuid: string, text: string): Turn => ({ type: "user", uuid, content: [{ type: "text", text }] });
 const assistant = (uuid: string, content: ContentBlock[], timestamp?: string): Turn => ({
@@ -129,5 +134,35 @@ describe("buildDisplayItems", () => {
 
     expect(items.map((item) => item.turn.type)).toEqual(["user", "assistant", "system"]);
     expect(items[1].turn.content).toEqual([text("已写"), text("写到一半")]);
+  });
+
+  it("splitCommittedDisplayItems + buildTailDisplayItems matches buildDisplayItems across all tail shapes", () => {
+    const planV1: ContentBlock = {
+      type: "tool_use",
+      id: "plan-1",
+      name: "TodoWrite",
+      input: { todos: [{ content: "step 1", activeForm: "doing 1", status: "in_progress" }] },
+    };
+    const planV2: ContentBlock = {
+      type: "tool_use",
+      id: "plan-2",
+      name: "TodoWrite",
+      input: { todos: [{ content: "step 1", activeForm: "doing 1", status: "completed" }] },
+    };
+    const cases: Array<[string, Turn[], Turn | null]> = [
+      ["empty with streaming thinking draft", [], assistant("draft-1", [signedThinking])],
+      ["user tail with fresh draft", [user("u-1", "hi"), assistant("a-1", [text("ok")]), user("u-2", "next")], assistant("draft-2", [text("streaming")])],
+      ["assistant tail merging with draft", [user("u-1", "hi"), assistant("a-1", [text("part 1")])], assistant("draft-2", [text("part 2")])],
+      ["interrupted assistant tail with draft", [user("u-1", "hi"), assistant("a-1", [text("已写")]), interrupt], assistant("draft-2", [text("写到一半")])],
+      ["user + interrupt with draft", [user("u-1", "hi"), interrupt], assistant("draft-2", [text("写到一半")])],
+      ["committed TodoWrite superseded by draft TodoWrite", [user("u-1", "hi"), assistant("a-1", [planV1, text("old")]), user("u-2", "next")], assistant("draft-2", [planV2, text("new")])],
+      ["committed TodoWrite only turn superseded by draft TodoWrite", [user("u-1", "hi"), assistant("a-1", [planV1])], assistant("draft-2", [planV2])],
+      ["no draft idle conversation", [user("u-1", "hi"), assistant("a-1", [text("done")])], null],
+    ];
+    for (const [, turns, draft] of cases) {
+      const split = splitCommittedDisplayItems(turns, draftContainsPlan(draft));
+      const combined = [...split.frozen, ...buildTailDisplayItems(split.tail, split.previousKey, draft)];
+      expect(combined).toEqual(buildDisplayItems(turns, draft));
+    }
   });
 });

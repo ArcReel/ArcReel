@@ -1,6 +1,7 @@
 """Session runtime errors, ManagedSession state, and driver launch helpers."""
 
 import asyncio
+import functools
 import hashlib
 import hmac
 import json
@@ -310,11 +311,16 @@ class PendingApproval:
 _CREDENTIAL_FINGERPRINT_SALT = secrets.token_bytes(16)
 
 
+@functools.lru_cache(maxsize=64)
+def _scrypt_credential_fingerprint(values: bytes) -> str:
+    return hashlib.scrypt(values, salt=_CREDENTIAL_FINGERPRINT_SALT, n=16384, r=8, p=1).hex()
+
+
 def _credential_fingerprint(binding: UpstreamApiBinding | None) -> str | None:
     if binding is None:
         return None
     values = json.dumps((binding.api_key, binding.base_url, binding.billing_mode)).encode()
-    return hashlib.scrypt(values, salt=_CREDENTIAL_FINGERPRINT_SALT, n=16384, r=8, p=1).hex()
+    return _scrypt_credential_fingerprint(values)
 
 
 async def credential_fingerprint_async(binding: UpstreamApiBinding | None) -> str | None:

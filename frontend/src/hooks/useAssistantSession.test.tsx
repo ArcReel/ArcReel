@@ -186,7 +186,9 @@ describe("useAssistantSession", () => {
         stream.emit("delta", { message_id: "msg_1", delta_type: "text_delta", block_index: 0, rev: 5, text: "重复" });
         stream.emit("delta", { message_id: "msg_1", delta_type: "text_delta", block_index: 0, rev: 6, text: "内容" });
       });
-      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("部分内容");
+      await waitFor(() => {
+        expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("部分内容");
+      });
 
       act(() => {
         stream.emit("entry", {

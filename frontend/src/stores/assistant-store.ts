@@ -99,6 +99,7 @@ interface AssistantState {
   appendEntry: (entry: TimelineEntry) => void;
   setDraftSnapshot: (draft: DraftState | null, rev: number) => void;
   applyDelta: (payload: DraftDeltaPayload) => void;
+  applyDeltas: (payloads: DraftDeltaPayload[]) => void;
   clearDraft: () => void;
   resetTimeline: () => void;
   setMessagesLoading: (loading: boolean) => void;
@@ -267,13 +268,25 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       });
     },
     applyDelta: (payload) => {
-      const { draft, draftRev } = get();
-      if (typeof payload.rev !== "number" || payload.rev <= draftRev) return;
-      const next = applyDraftDelta(draft, payload);
+      get().applyDeltas([payload]);
+    },
+    applyDeltas: (payloads) => {
+      if (payloads.length === 0) return;
+      const { draft, draftRev, entries } = get();
+      let nextDraft = draft;
+      let nextRev = draftRev;
+      let applied = false;
+      for (const payload of payloads) {
+        if (typeof payload.rev !== "number" || payload.rev <= nextRev) continue;
+        nextDraft = applyDraftDelta(nextDraft, payload);
+        nextRev = payload.rev;
+        applied = true;
+      }
+      if (!applied) return;
       set({
-        draft: next,
-        draftRev: payload.rev,
-        draftTurn: buildDraftTurn(next, isDraftReplaced(next, committedFor(get().entries))),
+        draft: nextDraft,
+        draftRev: nextRev,
+        draftTurn: buildDraftTurn(nextDraft, isDraftReplaced(nextDraft, committedFor(entries))),
       });
     },
     clearDraft: () => set({ draft: null, draftTurn: null }),
