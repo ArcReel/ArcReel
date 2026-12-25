@@ -1,0 +1,226 @@
+/* 首次使用引导：driver.js 清单与迷你引导统一换成 Studio Glass 语义色。浅色与深色主题都只引用令牌，
+   不写死颜色；正文与次要文字分别使用 --sg-ink / --sg-ink-2，满足 WCAG 2.2 AA 对比度。 */
+
+.sg-onboarding-checklist {
+    z-index: calc(var(--z-overlay) - 1);
+    font-family: var(--font-sans);
+    color: var(--sg-ink);
+    --driver-checklist-color: var(--sg-brand);
+}
+
+.sg-onboarding-checklist .driver-checklist-launcher {
+    min-height: 2.5rem;
+    padding: 0.5rem 0.9rem;
+    border: 1px solid var(--sg-brand-line);
+    border-radius: 999px;
+    background: var(--sg-brand);
+    color: var(--sg-brand-ink);
+    box-shadow: var(--sg-shadow-lift);
+    font-size: 0.875rem;
+    transition: background-color 160ms var(--sg-ease-out), transform 160ms var(--sg-ease-out);
+}
+
+.sg-onboarding-checklist .driver-checklist-launcher:hover {
+    background: color-mix(in oklab, var(--sg-brand) 88%, var(--sg-ink));
+}
+
+.sg-onboarding-checklist .driver-checklist-launcher:active {
+    transform: scale(0.97);
+}
+
+.sg-onboarding-checklist .driver-checklist-launcher-count {
+    color: color-mix(in oklab, var(--sg-brand-ink) 78%, transparent);
+    font-variant-numeric: tabular-nums;
+}
+
+.sg-onboarding-checklist .driver-checklist-launcher:focus-visible,
+.sg-onboarding-checklist .driver-checklist-check:focus-visible,
+.sg-onboarding-checklist .driver-checklist-item-trigger:focus-visible,
+.sg-onboarding-checklist .driver-checklist-close-btn:focus-visible,
+.sg-onboarding-dismiss:focus-visible {
+    outline: 3px solid color-mix(in oklab, var(--sg-brand) 55%, transparent);
+    outline-offset: 2px;
+}
+
+.sg-onboarding-checklist .driver-checklist-panel {
+    width: 21rem;
+    border: 0;
+    border-radius: var(--sg-radius-card);
+    background: var(--sg-island);
+    box-shadow: var(--sg-shadow-pop);
+    animation-duration: 180ms;
+    animation-timing-function: var(--sg-ease-out);
+}
+
+.sg-onboarding-checklist .driver-checklist-title {
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+.sg-onboarding-checklist .driver-checklist-description,
+.sg-onboarding-checklist .driver-checklist-item-description,
+.sg-onboarding-checklist .driver-checklist-progress-text {
+    color: var(--sg-ink-2);
+}
+
+.sg-onboarding-checklist .driver-checklist-description {
+    font-size: 0.8125rem;
+}
+
+.sg-onboarding-checklist .driver-checklist-close-btn {
+    color: var(--sg-ink-3);
+    border-radius: var(--sg-radius-control);
+}
+
+.sg-onboarding-checklist .driver-checklist-close-btn:hover {
+    color: var(--sg-ink);
+}
+
+.sg-onboarding-checklist .driver-checklist-progress-bar {
+    background: var(--sg-well-2);
+}
+
+.sg-onboarding-checklist .driver-checklist-item {
+    border-radius: var(--sg-radius-control);
+}
+
+.sg-onboarding-checklist .driver-checklist-item:has(.driver-checklist-item-trigger:hover, .driver-checklist-item-trigger:focus-visible) {
+    background: var(--sg-hover);
+}
+
+.sg-onboarding-checklist .driver-checklist-check {
+    border-color: var(--sg-input);
+}
+
+.sg-onboarding-checklist .driver-checklist-item-title {
+    font-size: 0.875rem;
+}
+
+.sg-onboarding-checklist .driver-checklist-item-done .driver-checklist-item-title {
+    color: var(--sg-ink-2);
+}
+
+.sg-onboarding-checklist .driver-checklist-item-done .driver-checklist-check {
+    background-color: var(--sg-ok);
+    border-color: var(--sg-ok);
+}
+
+.sg-onboarding-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 0 0.75rem 0.75rem;
+}
+
+.sg-onboarding-dismiss {
+    all: unset;
+    cursor: pointer;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--sg-radius-control);
+    color: var(--sg-ink-2);
+    font-size: 0.75rem;
+}
+
+.sg-onboarding-dismiss:hover {
+    background: var(--sg-hover);
+    color: var(--sg-ink);
+}
+
+.driver-popover.sg-onboarding-popover {
+    min-width: 16rem;
+    max-width: 20rem;
+    padding: 1rem 1rem 0.875rem;
+    border-radius: var(--sg-radius-card);
+    background: var(--sg-island);
+    color: var(--sg-ink);
+    box-shadow: var(--sg-shadow-pop);
+    font-family: var(--font-sans);
+    --driver-instruction-background: var(--sg-brand-soft);
+    --driver-instruction-color: var(--sg-ink);
+    --driver-instruction-indicator-color: var(--sg-brand);
+    --driver-instruction-done-background: var(--sg-ok-soft);
+    --driver-instruction-done-color: var(--sg-ok);
+    --driver-nudge-color: var(--sg-warn);
+    --driver-feedback-color: var(--sg-warn);
+}
+
+.sg-onboarding-popover .driver-popover-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+}
+
+.sg-onboarding-popover .driver-popover-description {
+    color: var(--sg-ink-2);
+    font-size: 0.8125rem;
+    line-height: 1.55;
+}
+
+.sg-onboarding-popover .driver-popover-instruction {
+    border-radius: var(--sg-radius-control);
+    font-size: 0.8125rem;
+}
+
+.sg-onboarding-popover .driver-popover-progress-text {
+    color: var(--sg-ink-3);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.sg-onboarding-popover .driver-popover-close-btn {
+    color: var(--sg-ink-3);
+}
+
+.sg-onboarding-popover .driver-popover-close-btn:hover,
+.sg-onboarding-popover .driver-popover-close-btn:focus-visible {
+    color: var(--sg-ink);
+}
+
+.sg-onboarding-popover .driver-popover-footer button {
+    min-height: 2rem;
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--sg-line-2);
+    border-radius: var(--sg-radius-control);
+    background: var(--sg-btn-soft);
+    color: var(--sg-ink);
+    text-shadow: none;
+    font-size: 0.8125rem;
+    font-family: inherit;
+}
+
+.sg-onboarding-popover .driver-popover-footer button:hover {
+    background: var(--sg-btn-soft-hover);
+}
+
+.sg-onboarding-popover .driver-popover-footer .driver-popover-next-btn {
+    border-color: var(--sg-brand);
+    background: var(--sg-brand);
+    color: var(--sg-brand-ink);
+}
+
+.sg-onboarding-popover .driver-popover-footer button:focus-visible {
+    outline: 3px solid color-mix(in oklab, var(--sg-brand) 55%, transparent);
+    outline-offset: 2px;
+}
+
+.sg-onboarding-popover .driver-popover-footer .driver-popover-btn-disabled[aria-disabled] {
+    background: var(--sg-well);
+    color: var(--sg-ink-3);
+}
+
+.sg-onboarding-popover .driver-popover-arrow-side-top { border-top-color: var(--sg-island); }
+.sg-onboarding-popover .driver-popover-arrow-side-bottom { border-bottom-color: var(--sg-island); }
+.sg-onboarding-popover .driver-popover-arrow-side-left { border-left-color: var(--sg-island); }
+.sg-onboarding-popover .driver-popover-arrow-side-right { border-right-color: var(--sg-island); }
+
+html[data-sg-motion="reduce"] .sg-onboarding-checklist .driver-checklist-panel,
+html[data-sg-motion="reduce"] .sg-onboarding-popover,
+html[data-sg-motion="reduce"] .sg-onboarding-popover .driver-popover-instruction-indicator {
+    animation: none;
+}
+
+html[data-sg-motion="reduce"] .sg-onboarding-checklist .driver-checklist-launcher,
+html[data-sg-motion="reduce"] .sg-onboarding-checklist .driver-checklist-progress-fill {
+    transition: none;
+}

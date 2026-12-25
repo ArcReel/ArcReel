@@ -8,6 +8,8 @@ import type {
   NarrationDefaultsResponse,
   TtsModelCapabilitiesResponse,
   ModelCandidatesResponse,
+  OnboardingEvent,
+  OnboardingProgress,
   OnboardingStatus,
   SystemConfigPatch,
   ApiKeyInfo,
@@ -101,6 +103,18 @@ export const systemApi = {
       method: "POST",
       body: action ? JSON.stringify({ action }) : undefined,
     });
+  },
+
+  async getOnboardingProgress(options: { signal?: AbortSignal } = {}): Promise<OnboardingProgress> {
+    return apiTransport.request("/onboarding/progress", { signal: options.signal });
+  },
+
+  async recordOnboardingEvent(event: OnboardingEvent): Promise<void> {
+    await apiTransport.request("/onboarding/event", { method: "POST", body: JSON.stringify(event) });
+  },
+
+  async openSampleProject(locale: string): Promise<{ name: string; created: boolean }> {
+    return apiTransport.request("/onboarding/sample-project", { method: "POST", body: JSON.stringify({ locale }) });
   },
 
   /** 是否启用登录（公开接口，无需令牌）。 */

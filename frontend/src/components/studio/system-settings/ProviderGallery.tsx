@@ -98,7 +98,7 @@ export function ProviderGallery({ vendors, sponsors: offered = [], cap, query, s
         { title: "provider_sponsors", items: sponsors },
         { title: "provider_available", items: available },
       ].map(({ title, items }) => items.length > 0 && (
-        <section key={title} className="flex flex-col gap-3">
+        <section key={title} data-onboarding="provider-gallery" className="flex flex-col gap-3">
           <div className="flex items-center gap-2">
             <h2 className="text-base font-semibold">{t(title)}</h2>
             {items === sponsors

@@ -215,6 +215,7 @@ export interface AgentProfileStatus {
 
 export interface CreateProjectPayload {
   from_idea?: boolean;
+  source_type?: "novel" | "screenplay" | "idea" | "brief" | "blank";
   title: string;
   name?: string;
   content_mode?: "narration" | "drama" | "ad";

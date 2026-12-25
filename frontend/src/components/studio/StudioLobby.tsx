@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Clapperboard, Plus, Search } from "lucide-react";
+import { Clapperboard, Film, Loader2, Plus, Search } from "lucide-react";
+import { useLocation } from "wouter";
+import { API } from "@/api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ResumeHeroIsland } from "./lobby/ResumeHeroIsland";
@@ -13,6 +15,8 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { useAuthStore } from "@/stores/auth-store";
+import { useAppStore } from "@/stores/app-store";
+import { useOnboardingStore } from "@/stores/onboarding-store";
 import { useProjectsStore, type RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
@@ -72,10 +76,23 @@ function useStudioProjects() {
  * 只按项目名搜索；新建项目的四种起点与从备份导入都在同一个新建弹窗里。
  */
 export function StudioLobby() {
-  const { t, ready } = useTranslation("dashboard");
+  const { t, i18n, ready } = useTranslation(["dashboard", "onboarding"]);
+  const [, navigate] = useLocation();
   const { state, refreshEpoch, retry } = useStudioProjects();
   const [query, setQuery] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(() => useOnboardingStore.getState().takeNewProjectRequest());
+  const [openingSample, setOpeningSample] = useState(false);
+  async function openSample() {
+    setOpeningSample(true);
+    try {
+      const { name } = await API.openSampleProject(i18n.resolvedLanguage ?? i18n.language);
+      void useOnboardingStore.getState().refreshProgress();
+      navigate(studioProjectPath(name));
+    } catch (error) {
+      useAppStore.getState().pushToast(t("onboarding:sample_failed", { message: errMsg(error) }), "error");
+      setOpeningSample(false);
+    }
+  }
   const cardActions = useProjectCardActions();
   const projectImport = useProjectImport({
     onPicked: () => setCreating(false),
@@ -131,10 +148,14 @@ export function StudioLobby() {
           <EmptyTitle>{t("lobby_empty_title")}</EmptyTitle>
           <EmptyDescription>{t("studio_lobby_empty_desc")}</EmptyDescription>
         </EmptyHeader>
-        <EmptyContent>
-          <Button onClick={() => setCreating(true)}>
+        <EmptyContent className="flex-row flex-wrap justify-center">
+          <Button data-onboarding="new-project" onClick={() => setCreating(true)}>
             <Plus aria-hidden data-icon="inline-start" />
             {t("lobby_new_project")}
+          </Button>
+          <Button data-onboarding="sample-project" variant="outline" disabled={openingSample} onClick={() => void openSample()}>
+            {openingSample ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Film aria-hidden data-icon="inline-start" />}
+            {t("onboarding:sample_open")}
           </Button>
         </EmptyContent>
       </Empty>
@@ -186,7 +207,7 @@ export function StudioLobby() {
                   />
                   <InputGroupAddon align="inline-end"><kbd aria-hidden>⌘K</kbd></InputGroupAddon>
                 </InputGroup>
-                <Button onClick={() => setCreating(true)}>
+                <Button data-onboarding="new-project" onClick={() => setCreating(true)}>
                   <Plus aria-hidden data-icon="inline-start" />
                   {t("lobby_new_project")}
                 </Button>
@@ -212,7 +233,7 @@ export function StudioLobby() {
               </SelectContent>
             </Select>
           </div>}
-          {hero && <ResumeHeroIsland {...cardProps(hero)} />}
+          {hero && <div data-onboarding="project-entry"><ResumeHeroIsland {...cardProps(hero)} /></div>}
           {content}
         </div>
       </main>

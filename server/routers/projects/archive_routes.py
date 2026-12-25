@@ -21,6 +21,7 @@ from lib.infra.async_thread import (
 )
 from lib.material.formal_objects import formal_commit_on
 from lib.project.project_manager import get_project_manager
+from lib.telemetry.client import telemetry
 from server.http.auth import CurrentUser, create_download_token, verify_download_token
 from server.http.i18n import Translator
 from server.services.project.project_archive import (
@@ -94,6 +95,16 @@ async def import_project_archive(
             )
 
         result = await run_sync_transaction(_sync)
+        if conflict_policy != "overwrite":
+            telemetry.record(
+                "project_created",
+                {
+                    "project_hash": telemetry.anon_ref(result.project_name),
+                    "source": "webui",
+                    "content_type": result.project.get("content_mode"),
+                    "source_type": "backup",
+                },
+            )
         return {
             "success": True,
             "project_name": result.project_name,

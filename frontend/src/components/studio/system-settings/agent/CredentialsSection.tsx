@@ -231,7 +231,7 @@ export function CredentialsSection() {
           {t("settings_arcreel_agent")}{" "}
           {agents.length > 0 && <span className="text-sm font-normal text-muted-foreground">· {agents.length}</span>}
         </h2>
-        <Button variant={agents.length ? "default" : "ghost"} disabled={busy}
+        <Button data-onboarding="agent-add" variant={agents.length ? "default" : "ghost"} disabled={busy}
           onClick={() => changeEditor(groups.length ? "provider" : "oauth")}><Plus aria-hidden />{t("add_credential")}</Button>
       </div>
       {agents.length === 0 ? (
@@ -429,7 +429,7 @@ function AgentWelcome({ hasProviders, onSelect, statuses }: Pick<SourceProps, "o
         )}
       </div>
       <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-4 @xl/page:grid-cols-2">
-        <div className={path}>
+        <div data-onboarding="agent-start" className={path}>
           <span className={tile}><KeyRound aria-hidden className="size-5" /></span>
           <h3 className="text-base font-semibold">{t("agent_start_provider_title")}</h3>
           <p className="mb-2 flex-1 text-sm leading-relaxed text-muted-foreground">{t("agent_start_setup")}</p>
@@ -437,7 +437,7 @@ function AgentWelcome({ hasProviders, onSelect, statuses }: Pick<SourceProps, "o
             ? <Button className={cta} onClick={() => onSelect("provider")}>{t("agent_start_provider")}</Button>
             : <Link className={buttonVariants({ className: cta })} href={textProviders}>{t("agent_start_key")}</Link>}
         </div>
-        <div className={path}>
+        <div data-onboarding="agent-direct" className={path}>
           <span className={tile}><Terminal aria-hidden className="size-5" /></span>
           <h3 className="text-base font-semibold">{t("agent_start_direct_title")}</h3>
           <p className="mb-2 flex-1 text-sm leading-relaxed text-muted-foreground">{t("agent_start_account")}</p>
