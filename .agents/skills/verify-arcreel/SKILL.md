@@ -85,7 +85,7 @@ agent-browser --session "$SESSION" snapshot -i
 - **Prefer stable handles:** use ARIA roles/names (`find role button click --name "新建项目"`), explicit `data-testid` (`[data-testid="studio-stage"]`, `[data-testid="studio-sidebar"]`, `[data-testid="lobby-topbar"]`), and URL routes over coordinates or CSS class chains.
 - **Test real SPA navigation:** once inside the app, switch tabs, stages, episodes, and settings by clicking real links/buttons. Do not substitute `open`/`page.goto()` reloads for in-app navigation — reloads trigger full document teardown and create false-positive white flashes.
 - **Dual themes:** test both light and dark themes (`--color-scheme dark` or the in-app theme switch).
-- **Automated multi-step or motion runs:** when driving complex drag/selection/SSE flows or running the existing regression suite, use Playwright from `frontend/` (`pnpm --dir frontend e2e:live`, passing `E2E_PORT=<free-port>` if the default port is busy).
+- **Automated multi-step or motion runs:** when driving complex drag/selection/SSE flows or running the existing regression suite, use Playwright from `frontend/` (`pnpm --dir frontend e2e:live`, with a separate backend and automatic port per worker).
 - **Feature recipes:** check [features/README.md](features/README.md) for concrete user journeys, exact selectors, and known gotchas.
 
 ## Evidence

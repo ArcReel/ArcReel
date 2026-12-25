@@ -37,7 +37,7 @@ def migration_revisions() -> Callable[[str], tuple[str, str]]:
 
 
 @pytest.fixture(scope="session")
-def _migration_snapshot_cache(tmp_path_factory: pytest.TempPathFactory) -> MigrationSnapshotCache:
+def migration_snapshot_cache(tmp_path_factory: pytest.TempPathFactory) -> MigrationSnapshotCache:
     """每个 pytest / xdist worker 独占的 Alembic 起点快照缓存。"""
     return MigrationSnapshotCache(tmp_path_factory.mktemp("alembic_snapshots"))
 
@@ -46,7 +46,7 @@ def _migration_snapshot_cache(tmp_path_factory: pytest.TempPathFactory) -> Migra
 def alembic_at(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    _migration_snapshot_cache: MigrationSnapshotCache,
+    migration_snapshot_cache: MigrationSnapshotCache,
 ) -> Callable[[str], tuple[Config, Path]]:
     """按目标 revision 返回独占临时 SQLite 库副本与指向它的 Alembic Config。
 
@@ -65,7 +65,7 @@ def alembic_at(
             )
         checked_out = True
         db_path = tmp_path / "test.db"
-        _migration_snapshot_cache.copy_to(target_revision, db_path)
+        migration_snapshot_cache.copy_to(target_revision, db_path)
         monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
         return make_alembic_config(), db_path
 

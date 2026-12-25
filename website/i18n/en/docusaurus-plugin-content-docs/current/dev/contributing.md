@@ -81,7 +81,7 @@ Site search is available in the built site. Run `pnpm serve` after building to p
 
 ## Testing {#testing}
 
-Run `uv run python scripts/gate.py --changed` during development. Add `--full` before pushing to run the complete checks for each affected domain. Incremental backend quick checks share `.testmondata` seeds across worktrees by current `merge-base` in a shared cache directory (defaults to `~/.cache/arcreel/testmon-seeds/`, overridable via `ARCREEL_TESTMON_SEED_DIR`): a single-file snapshot is published atomically only after a cold-start full collection passes (retaining the 8 most recent baselines), and new worktrees matching the same `merge-base` inherit it automatically to skip cold start. For domain and test selection, see "工具链与校验" (Toolchain and checks) in [`AGENTS.md`](https://github.com/ArcReel/ArcReel/blob/main/AGENTS.md) and [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md).
+Run `uv run python scripts/gate.py --changed` during development. Add `--full` before pushing to run the complete checks for each affected domain. Incremental backend quick checks share `.testmondata` seeds across worktrees by current `merge-base` in a shared cache directory (defaults to `~/.cache/arcreel/testmon-seeds/`, overridable via `ARCREEL_TESTMON_SEED_DIR`): a single-file snapshot is published atomically only after a cold-start full collection passes (retaining the 8 most recent baselines). New worktrees first try the current `merge-base` and then look for the nearest seed along its first-parent history, checking up to 64 commits including the `merge-base`. For domain and test selection, see "工具链与校验" (Toolchain and checks) in [`AGENTS.md`](https://github.com/ArcReel/ArcReel/blob/main/AGENTS.md) and [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md).
 
 Pull requests and pushes to `main` run CI checks for the affected domains. Frontend or backend changes require `e2e-live` to pass. Skipping this job fails `ci-required`. Nightly runs the full live E2E suite and reports the results of deep checks. Weekly and release-candidate runs cover all domains, including container health and database compatibility. After changing shared configuration, run **Weekly and release verification** manually in GitHub Actions to check it before the next scheduled run.
 
@@ -95,7 +95,9 @@ pnpm exec playwright install chromium
 pnpm e2e:live
 ```
 
-For parallel runs, set a separate port (`E2E_PORT`, default 4174) and output directory (`E2E_OUTPUT_DIR`, default `frontend/test-results`) for each suite. Failed tests retain a trace. With `CI=1`, set `PLAYWRIGHT_HTML_OUTPUT_DIR` to choose the HTML report directory. For visual and interactive verification, start an isolated instance with `scripts/local_instance.py start` and attach screenshots or a screen recording to the pull request.
+The suite defaults to three parallel workers locally and two in CI. Each worker starts its own backend on an automatically assigned port. Set `E2E_WORKERS` to change the worker count. Setting only `E2E_PORT` selects one worker and fixes the port for the standard backend. Parallel workers and the auth backend always use automatically assigned ports.
+
+For concurrent runs in the same checkout, give each suite its own output directory with `E2E_OUTPUT_DIR` (default `frontend/test-results`). Failed tests retain a trace. With `CI=1`, set `PLAYWRIGHT_HTML_OUTPUT_DIR` to choose the HTML report directory. For visual and interactive verification, start an isolated instance with `scripts/local_instance.py start` and attach screenshots or a screen recording to the pull request.
 
 ## Dependency Management {#dependency-management}
 

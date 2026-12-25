@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
-import { createParser, type EventSourceMessage } from "eventsource-parser";
+import { expect, test } from "./live-fixture.ts";
 import { post } from "./request.ts";
+import { createParser, type EventSourceMessage } from "eventsource-parser";
 
 const API = "/api/v1";
 

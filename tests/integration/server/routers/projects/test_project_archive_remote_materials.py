@@ -20,6 +20,7 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
+import aiosqlite
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -416,13 +417,25 @@ def _get_during_connection_read(monkeypatch, bucket, sessions):
     """Hold SDK reads until another download is executing its connection query, and require its cancellation."""
     engine = sessions.kw["bind"].sync_engine
     query_started, release_query = Event(), Event()
+    barrier_results: list[bool] = []
     invalidations = []
     reads = 0
 
     def pause_query():
         query_started.set()
-        assert release_query.wait(10), "connection query was not cancelled"
+        barrier_results.append(release_query.wait(10))
         return 1
+
+    execute = aiosqlite.Cursor.execute
+
+    async def execute_with_barrier(cursor, sql, parameters=None):
+        try:
+            return await execute(cursor, sql, parameters)
+        except asyncio.CancelledError:
+            if "archive_query_barrier()" in sql:
+                # SQLAlchemy closes the cursor on the blocked SQLite worker before invalidating the connection.
+                release_query.set()
+            raise
 
     def register_barrier(dbapi_connection, _record, _proxy):
         dbapi_connection.create_function("archive_query_barrier", 0, pause_query)
@@ -435,9 +448,8 @@ def _get_during_connection_read(monkeypatch, bucket, sessions):
                 statement += " AND archive_query_barrier() = 1"
         return statement, parameters
 
-    def release_on_invalidate(_connection, _record, error):
+    def record_invalidation(_connection, _record, error):
         invalidations.append(error)
-        release_query.set()
 
     get_object = bucket.get_object
 
@@ -447,18 +459,20 @@ def _get_during_connection_read(monkeypatch, bucket, sessions):
 
     event.listen(engine, "checkout", register_barrier)
     event.listen(engine, "before_cursor_execute", delay_second_read, retval=True)
-    event.listen(engine, "invalidate", release_on_invalidate)
+    event.listen(engine, "invalidate", record_invalidation)
     try:
         with monkeypatch.context() as patch:
+            patch.setattr(aiosqlite.Cursor, "execute", execute_with_barrier)
             patch.setattr(bucket, "get_object", get_after_query_started)
             yield
+        assert barrier_results == [True], "connection query was not cancelled before the barrier timed out"
         assert len(invalidations) == 1
         assert isinstance(invalidations[0], asyncio.CancelledError)
     finally:
         release_query.set()
         event.remove(engine, "checkout", register_barrier)
         event.remove(engine, "before_cursor_execute", delay_second_read)
-        event.remove(engine, "invalidate", release_on_invalidate)
+        event.remove(engine, "invalidate", record_invalidation)
 
 
 async def test_export_fails_without_partial_archive_when_remote_content_is_unreadable(

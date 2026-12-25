@@ -60,9 +60,10 @@ def _read_markers(db_path: Path) -> list[tuple[str, str]]:
         return list(con.execute("SELECT path, fsha FROM file ORDER BY id").fetchall())
 
 
-def test_new_worktree_inherits_matching_merge_base_seed_and_skips_cold_start(
+def test_new_worktree_inherits_exact_or_ancestor_seed_and_skips_cold_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("ARCREEL_GATE_CACHE_DIR", str(tmp_path / "passes"))
     repo = tmp_path / "repo"
     repo.mkdir()
     _init_repo(repo)
@@ -93,10 +94,13 @@ def test_new_worktree_inherits_matching_merge_base_seed_and_skips_cold_start(
 
     seed_dir = tmp_path / "seeds"
     calls: list[tuple[tuple[str, ...], Path]] = []
+    real_run = subprocess.run
 
     def fake_run(argv: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[str]:
         cwd = kwargs.get("cwd")
         assert isinstance(cwd, Path)
+        if argv[0] == "git":
+            return real_run(argv, cwd=cwd, capture_output=True, text=True, check=True)
         calls.append((argv, cwd))
         if "--testmon-noselect" in argv:
             env = kwargs.get("env")
@@ -136,6 +140,8 @@ def test_new_worktree_inherits_matching_merge_base_seed_and_skips_cold_start(
     calls.clear()
     lock3 = tmp_path / "lock3"
     assert run_domains(["backend"], paths3, set(), root=wt3, merge_base=mb3, seed_dir=seed_dir, lock_path=lock3) == 0
-    assert any("--testmon-noselect" in argv for argv, _ in calls)
+    assert not any("--testmon-noselect" in argv for argv, _ in calls)
+    assert any("--testmon" in argv for argv, _ in calls)
     assert all(cwd == wt3 for _, cwd in calls)
-    assert lock3.exists()
+    assert not lock3.exists()
+    assert _read_markers(wt3 / ".testmondata") == [("server/ordinary.py", "seed-from-wt1")]

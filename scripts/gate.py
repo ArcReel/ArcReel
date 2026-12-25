@@ -3,7 +3,7 @@
 
     uv run python scripts/gate.py --changed            # 开发快检
     uv run python scripts/gate.py --changed --full     # push 前完整闸门
-    uv run python scripts/gate.py backend frontend     # 点名的域总是完整运行
+    uv run python scripts/gate.py backend frontend     # 点名的域要求完整检查
     uv run python scripts/gate.py --list               # 触发路径与完整步骤
 
 全量 pytest / Vitest 和 e2e-live 测试跨 worktree 排队。ARCREEL_GATE_LOCK 可覆盖机器锁路径，
@@ -15,20 +15,18 @@ import contextlib
 import fnmatch
 import hashlib
 import os
-import shutil
-import sqlite3
+import stat
 import subprocess
 import sys
-import tempfile
 import time
-import xml.etree.ElementTree as ET
 from array import array
 from collections.abc import Generator, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import IO, Literal
+from typing import IO, TYPE_CHECKING, Literal
 
-import portalocker
+if TYPE_CHECKING:
+    import portalocker
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCK_PATH = Path(os.environ.get("ARCREEL_GATE_LOCK") or Path.home() / ".cache" / "arcreel" / "gate.lock")
@@ -132,6 +130,17 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     "website": ("website/*", "CONTRIBUTING.md", "README.md", "README.en.md"),
 }
 
+# 各 JS 域的目录通配已包含 pnpm-lock.yaml，workflows 的 .github/* 包含 hooks 的依赖文件。
+_BACKEND_CACHE_INPUTS = (*TRIGGERS["backend"], ".github/*", ".release-please-config.json", "skills/*")
+_CACHE_INPUTS = {
+    **TRIGGERS,
+    "backend": _BACKEND_CACHE_INPUTS,
+    "e2e-live": (*_BACKEND_CACHE_INPUTS, *TRIGGERS["frontend"]),
+    **{name: (*TRIGGERS[name], "pyproject.toml", "uv.lock") for name in ("market-core", "catalog-core")},
+}
+_CACHE_ENV = {"AUTH_ENABLED", "DATABASE_URL", "PYTEST_ADDOPTS", "HYPOTHESIS_PROFILE", "NODE_OPTIONS", "NODE_ENV"}
+_CACHE_EXCLUDED = {"ARCREEL_GATE_LOCK", "ARCREEL_TESTMON_SEED_DIR", "ARCREEL_GATE_CACHE_DIR"}
+
 
 def _matches(path: str, patterns: Iterable[str]) -> bool:
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
@@ -167,12 +176,10 @@ def _vcs(root: Path, *args: str) -> str:
         ("git", *args),  # noqa: S607 -- 开发者环境的 git 本就经 PATH 查找
         cwd=root,
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="surrogateescape",
         check=True,
     )
-    return completed.stdout or ""
+    # NUL 分隔的 Git 路径可含回车，不能用 text=True 归一化换行。
+    return os.fsdecode(completed.stdout or b"")
 
 
 def resolve_merge_base(base: str, root: Path = ROOT) -> str | None:
@@ -215,6 +222,8 @@ def _write_holder(handle: IO[str] | None, note: str) -> None:
 
 def _acquire_gate_lock(lock_path: Path = LOCK_PATH) -> portalocker.Lock:
     """拿到机器级锁后返回；别人持有时每秒重试，只在开始排队时打印一次。"""
+    import portalocker
+
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock = portalocker.Lock(lock_path, mode="a", encoding="utf-8")
     waited_from = time.monotonic()
@@ -284,9 +293,29 @@ FRONTEND_SHARED = (
 )
 
 
+def _only_live_specs(paths: list[str], root: Path) -> bool:
+    return bool(paths) and all(
+        fnmatch.fnmatchcase(p, "frontend/e2e/live/*.spec.ts") and (root / p).is_file() for p in paths
+    )
+
+
+def _is_backend_seed_safe_path(path: str, root: Path) -> bool:
+    if _unknown(path):
+        return False
+    if not _matches(path, TRIGGERS["backend"]):
+        return ((path.startswith("docs/") or path.endswith(".md")) and not path.startswith("skills/")) or _matches(
+            path, FRONTEND_LINT
+        )
+    if not (root / path).is_file():
+        return False
+    return _matches(path, BACKEND_TESTS) or (_matches(path, BACKEND_SOURCES) and not _matches(path, BACKEND_SHARED))
+
+
 def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
     """为已命中的前端或后端域选择定向测试，遇到共享边界返回完整套件。"""
     suite = FULL_SUITES[name]
+    if name == "frontend" and _only_live_specs([p for p in paths if name in select_domains([p])], root):
+        return []
     sources = []
     tests = []
     has_package_tests = False
@@ -295,7 +324,7 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
         if _unknown(path):
             return [suite]
         if not _matches(path, TRIGGERS[name]):
-            if name == "backend":
+            if name == "backend" and not _is_backend_seed_safe_path(path, root):
                 all_backend_eligible = False
             continue
         if not (root / path).is_file():
@@ -350,6 +379,8 @@ def _source_fshas(path: Path) -> set[str]:
 
 def _testmon_covers_current_sources(sources: Iterable[str], root: Path = ROOT) -> bool:
     """确认改动源码均已在 .testmondata 中以当前内容通过覆盖且库中无失败用例。"""
+    import sqlite3
+
     pending = set(sources)
     db_path = root / ".testmondata"
     if not pending or not db_path.is_file():
@@ -391,6 +422,8 @@ def _seed_path(seed_dir: Path, merge_base: str) -> Path | None:
 
 @contextlib.contextmanager
 def _atomic_destination(destination: Path) -> Generator[Path]:
+    import tempfile
+
     destination.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent)
     os.close(fd)
@@ -405,6 +438,8 @@ def _atomic_destination(destination: Path) -> Generator[Path]:
 
 
 def _snapshot_sqlite(source: Path, destination: Path) -> None:
+    import sqlite3
+
     with (
         _atomic_destination(destination) as tmp_path,
         contextlib.closing(sqlite3.connect(source)) as src_con,
@@ -414,6 +449,8 @@ def _snapshot_sqlite(source: Path, destination: Path) -> None:
 
 
 def _copy_atomic(source: Path, destination: Path) -> None:
+    import shutil
+
     with _atomic_destination(destination) as tmp_path:
         shutil.copyfile(source, tmp_path)
 
@@ -443,15 +480,39 @@ def _restore_testmon_seed(root: Path, merge_base: str | None, seed_dir: Path) ->
     if not merge_base:
         return False
     seed = _seed_path(seed_dir, merge_base)
-    if seed is None or not seed.is_file():
+    if seed is None or not seed_dir.is_dir():
         return False
+    if not seed.is_file():
+        try:
+            history = _vcs(root, "rev-list", "--first-parent", "-n", "64", merge_base)
+        except subprocess.CalledProcessError, OSError:
+            return False
+        for sha in history.splitlines():
+            candidate = _seed_path(seed_dir, sha)
+            if candidate is None or not candidate.is_file():
+                continue
+            if sha != merge_base:
+                try:
+                    between = [
+                        p
+                        for p in _vcs(root, "diff", "--name-only", "--no-renames", "-z", sha, merge_base).split("\0")
+                        if p
+                    ]
+                except subprocess.CalledProcessError, OSError:
+                    return False
+                if not all(_is_backend_seed_safe_path(p, root) for p in between):
+                    return False
+            seed = candidate
+            break
+        else:
+            return False
     target = root / ".testmondata"
     try:
         _copy_atomic(seed, target)
     except OSError as error:
         print(f"[gate] 继承增量测试种子失败，回退冷启动：{error}", flush=True)
         return False
-    print(f"[gate] 已从共享缓存继承 {merge_base[:12]} 增量测试种子", flush=True)
+    print(f"[gate] 已从共享缓存继承 {seed.stem[:12]} 增量测试种子", flush=True)
     return True
 
 
@@ -462,6 +523,8 @@ def _publish_testmon_seed(
     *,
     keep: int = TESTMON_SEED_KEEP,
 ) -> Path | None:
+    import sqlite3
+
     if not merge_base:
         return None
     source = root / ".testmondata"
@@ -480,6 +543,9 @@ def _publish_testmon_seed(
 
 def _run_selected(step: Step, root: Path = ROOT, *, lock_path: Path | None = None) -> tuple[int, bool]:
     """运行定向测试并返回 (退出码, 是否实际执行了至少一条用例)。"""
+    import tempfile
+    import xml.etree.ElementTree as ET
+
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "selected.xml"
         options = (
@@ -548,15 +614,129 @@ def _quick_static_steps(name: str, paths: list[str], root: Path) -> tuple[Step, 
     )
 
 
+def _website_doc_subdirs(path: str) -> tuple[str, ...]:
+    if path.startswith("website/docs/"):
+        base = "website/docs"
+        rel = path.removeprefix("website/docs/")
+    elif "/docusaurus-plugin-content-docs/current/" in path:
+        prefix, rel = path.split("/docusaurus-plugin-content-docs/current/", 1)
+        base = f"{prefix}/docusaurus-plugin-content-docs/current"
+    else:
+        return ()
+    parts = rel.split("/")[:-1]
+    return tuple("/".join((base, *parts[: i + 1])) for i in range(len(parts)))
+
+
+def _subdirs_exist_in_base(paths: Iterable[str], root: Path, merge_base: str | None) -> bool:
+    if not merge_base:
+        return True
+    subdirs = sorted({subdir for path in paths for subdir in _website_doc_subdirs(path)})
+    if not subdirs:
+        return True
+    for subdir in subdirs:
+        try:
+            _vcs(root, "cat-file", "-e", f"{merge_base}:{subdir}")
+        except subprocess.CalledProcessError, OSError:
+            return False
+    return True
+
+
+def _quick_website_steps(paths: list[str], root: Path, *, merge_base: str | None = None) -> tuple[Step, ...]:
+    docs = (
+        "website/docs/*.md",
+        "website/docs/*.mdx",
+        "website/i18n/*/docusaurus-plugin-content-docs/*.md",
+        "website/i18n/*/docusaurus-plugin-content-docs/*.mdx",
+        "website/i18n/translation.lock.json",
+    )
+    changed = [p for p in paths if "website" in select_domains([p])]
+    if (
+        changed
+        and all(_matches(p, docs) and (root / p).is_file() for p in changed)
+        and _subdirs_exist_in_base(changed, root, merge_base)
+    ):
+        return (Step(("pnpm", "check:docs"), ROOT / "website"),)
+    return DOMAINS["website"]
+
+
 def _quick_live_steps(paths: list[str], root: Path) -> tuple[Step, ...]:
     build, live = DOMAINS["e2e-live"]
     triggers = [p for p in paths if _matches(p, ("frontend/e2e/*", "frontend/playwright.config.ts")) or _unknown(p)]
     if not triggers:
         return ()
-    if all(fnmatch.fnmatchcase(p, "frontend/e2e/live/*.spec.ts") and (root / p).is_file() for p in triggers):
+    if _only_live_specs(triggers, root):
         specs = (p.removeprefix("frontend/") for p in triggers)
         live = replace(live, argv=(*live.argv, *specs))
     return build, live
+
+
+def _domain_fingerprint(domain: str, root: Path, *, full: bool, paths: list[str]) -> tuple[str, ...] | None:
+    """按复用优先级返回完整、快检的键。最后一个键用于记录本次通过结果。"""
+    if any(_unknown(path) for path in paths):
+        return None
+    patterns = (*_CACHE_INPUTS[domain], "scripts/gate.py")
+    env = sorted(
+        (k, v)
+        for k, v in os.environ.items()
+        if (k in _CACHE_ENV or k.startswith(("ARCREEL_", "E2E_", "FC_"))) and k not in _CACHE_EXCLUDED
+    )
+    digest = hashlib.sha256(repr(("gate-v1", domain, sys.version_info[:3], env)).encode())
+    try:
+        # -v 区分未跟踪文件 (?)，并暴露 assume-unchanged / skip-worktree 等不可信索引项。
+        listing = _vcs(root, "ls-files", "-sv", "-z", "--others", "--exclude-standard", "--", *patterns)
+        if not listing:
+            return None
+        dirty = set(_vcs(root, "diff", "--no-renames", "--name-only", "-z", "--", *patterns).split("\0"))
+        entries: dict[str, str] = {}
+        for entry in listing.split("\0"):
+            if not entry:
+                continue
+            if entry.startswith("? "):
+                dirty.add(entry[2:])
+                continue
+            metadata, path = entry.split("\t", 1)
+            if not metadata.startswith(("H 100644 ", "H 100755 ")) or not metadata.endswith(" 0"):
+                return None
+            entries[path] = metadata
+        for path in dirty - {""}:
+            file = root / path
+            try:
+                mode = file.lstat().st_mode
+            except FileNotFoundError:
+                entries[path] = "DELETED"
+                continue
+            if not stat.S_ISREG(mode):
+                return None
+            entries[path] = f"disk {mode} {hashlib.sha256(file.read_bytes()).hexdigest()}"
+    except subprocess.CalledProcessError, OSError, ValueError:
+        return None
+
+    for path, value in sorted(entries.items()):
+        digest.update(os.fsencode(path) + b"\0" + value.encode() + b"\0")
+    full_key = digest.hexdigest()
+    if full:
+        return (full_key,)
+    relevant = sorted(p for p in paths if domain in select_domains([p]))
+    digest.update(b"quick\0" + repr(relevant).encode())
+    return full_key, digest.hexdigest()
+
+
+def _cached_pass(directory: Path, keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        with contextlib.suppress(OSError):
+            if (directory / f"{key}.pass").read_bytes() == key.encode():
+                return key
+    return None
+
+
+def _record_pass(directory: Path, key: str) -> None:
+    # 缓存不可写或被另一个 worktree 清理时，保留本次门禁的真实退出码。
+    with contextlib.suppress(OSError):
+        with _atomic_destination(directory / f"{key}.pass") as tmp:
+            tmp.write_bytes(key.encode())
+        files = (p for p in directory.glob("*.pass") if _is_hex_sha(p.stem))
+        for stale in sorted(files, key=lambda p: p.stat().st_mtime_ns, reverse=True)[128:]:
+            stale.unlink(missing_ok=True)
 
 
 def run_domains(
@@ -568,27 +748,49 @@ def run_domains(
     merge_base: str | None = None,
     seed_dir: Path | None = None,
     lock_path: Path | None = None,
+    cache: bool = True,
 ) -> int:
     started = time.monotonic()
     ran = []
+    cache_dir = Path(os.environ.get("ARCREEL_GATE_CACHE_DIR") or Path.home() / ".cache" / "arcreel" / "gate-pass-cache")
+    cache = cache and not os.environ.get("CI")
+    # 定向测试也可能因零命中升级为全量，等所有域的静态检查通过后再选测。
+    pending: list[tuple[str, list[Step], tuple[str, ...] | None]] = []
     for name in domains:
         steps = DOMAINS[name]
-        if name == "e2e-live" and name not in complete:
+        if name == "website" and name not in complete:
+            steps = _quick_website_steps(paths, root, merge_base=merge_base)
+        elif name == "e2e-live" and name not in complete:
             steps = _quick_live_steps(paths, root)
             if not steps:
                 print("[gate] 快检跳过 e2e-live", flush=True)
                 continue
         ran.append(name)
+        keys = _domain_fingerprint(name, root, full=name in complete, paths=paths) if cache else None
+        if keys and (key := _cached_pass(cache_dir, keys)):
+            print(f"[gate] {name} 输入未变，复用已通过结果（{key[:12]}）", flush=True)
+            continue
         quick = name in FULL_SUITES and name not in complete
         if quick:
             steps = _quick_static_steps(name, paths, root)
+        deferred = []
         for step in steps:
+            if step.heavy or name == "e2e-live":
+                deferred.append(step)
+            elif code := _execute(step, root, lock_path=lock_path):
+                return code
+        pending.append((name, deferred, keys))
+    for name, deferred, keys in pending:
+        for step in deferred:
             if code := _execute(step, root, lock_path=lock_path):
                 return code
-        if quick and (
-            code := _run_quick_tests(name, paths, root, merge_base=merge_base, seed_dir=seed_dir, lock_path=lock_path)
-        ):
-            return code
+        if name in FULL_SUITES and name not in complete:
+            code = _run_quick_tests(name, paths, root, merge_base=merge_base, seed_dir=seed_dir, lock_path=lock_path)
+            if code:
+                return code
+        # 等锁或执行期间输入可能已变，不能给未经验证的版本签发通过结果。
+        if keys and keys == _domain_fingerprint(name, root, full=name in complete, paths=paths):
+            _record_pass(cache_dir, keys[-1])
     print(f"[gate] {' '.join(ran)} 全部通过，用时 {time.monotonic() - started:.0f}s", flush=True)
     return 0
 
@@ -605,6 +807,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--list", action="store_true", help="列出各域的触发路径与步骤后退出")
     parser.add_argument("--full", action="store_true", help="完整运行所有命中域")
+    parser.add_argument("--no-cache", action="store_true", help="不读取或写入域检查通过结果")
     args = parser.parse_args(argv)
     if args.list:
         for name, steps in DOMAINS.items():
@@ -625,13 +828,15 @@ def main(argv: list[str] | None = None) -> int:
         try:
             paths = changed_paths(args.changed)
         except subprocess.CalledProcessError as error:
-            parser.error(f"读取相对 {args.changed} 的改动失败：{error.stderr.strip()}")
+            parser.error(f"读取相对 {args.changed} 的改动失败：{os.fsdecode(error.stderr).strip()}")
         merge_base = resolve_merge_base(args.changed)
         picked = select_domains(paths)
         print(f"[gate] 相对 {args.changed} 改动 {len(paths)} 个文件，命中域：{' '.join(picked) or '无'}", flush=True)
         selected.update(picked)
     domains = [name for name in DOMAINS if name in selected]
-    return run_domains(domains, paths, selected if args.full else set(args.domains), merge_base=merge_base)
+    return run_domains(
+        domains, paths, selected if args.full else set(args.domains), merge_base=merge_base, cache=not args.no_cache
+    )
 
 
 if __name__ == "__main__":

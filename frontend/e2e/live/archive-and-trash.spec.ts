@@ -1,5 +1,6 @@
 import { createReadStream, readFileSync, statSync } from "node:fs";
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import type { APIRequestContext } from "@playwright/test";
+import { expect, test } from "./live-fixture.ts";
 import { post } from "./request.ts";
 
 const API = "/api/v1";

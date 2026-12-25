@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./live-fixture.ts";
 import { post } from "./request.ts";
 
 const API = "/api/v1";

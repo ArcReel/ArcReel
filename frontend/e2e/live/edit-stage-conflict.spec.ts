@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import type { APIRequestContext } from "@playwright/test";
+import { expect, test } from "./live-fixture.ts";
 import { post } from "./request.ts";
 
 async function seed(request: APIRequestContext, name: string) {
@@ -240,7 +241,8 @@ test("换片时补片提示跟随选中项，收起期间保留内容但不能�
     operations: [{ op: "insert", unit_id: "E1S01", after: "c1" }, { op: "insert", unit_id: "E1S01", after: "c2" }],
   });
   // 用两种缺口区分复用同一镜头的片段，第三段可播放。
-  await page.route(`**${timeline}`, async (route) => {
+  const detail = `**${timeline}`;
+  await page.route(detail, async (route) => {
     const response = await route.fetch();
     const json = await response.json() as { clips: { status: string }[] };
     json.clips[1].status = "video_unreadable";
@@ -248,7 +250,10 @@ test("换片时补片提示跟随选中项，收起期间保留内容但不能�
     await route.fulfill({ response, json });
   });
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
+  await Promise.all([
+    page.waitForResponse(detail),
+    page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`),
+  ]);
   const tracks = page.getByTestId("edit-tracks");
   const footer = page.getByTestId("studio-inspector").locator("footer");
   await expect(footer).toContainText("当前片段缺分镜图");
@@ -282,7 +287,7 @@ test("预览安排重试成功后才允许导出，并恢复旧审片链接的�
   const link = `/app/projects/${name}/episodes/1?view=edit&tl=${created.timeline.id}&clip=c2`;
   const preview = `**${timeline}/preview-media?*`;
   await page.route(preview, (route) => route.fulfill({ status: 503 }));
-  await page.goto(link);
+  await Promise.all([page.waitForResponse(preview), page.goto(link)]);
   const retry = page.getByTestId("studio-stage").getByRole("button", { name: "重试", exact: true });
   await expect(retry).toBeVisible();
   const exportButton = page.locator('[data-studio-mount="export"] button');

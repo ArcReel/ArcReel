@@ -72,7 +72,7 @@ pnpm build                 # 构建中英文版本并检查链接和锚点
 
 ## 测试
 
-开发时运行 `uv run python scripts/gate.py --changed`，push 前追加 `--full` 以完整验证受影响域。后端增量快检按当前 `merge-base` 在共享缓存目录（默认 `~/.cache/arcreel/testmon-seeds/`，可通过 `ARCREEL_TESTMON_SEED_DIR` 覆盖）复用 `.testmondata` 种子：仅在冷启动全量采集全部通过后原子发布单文件快照并保留最近 8 份基线，新 worktree 命中同 `merge-base` 种子时自动继承并跳过冷启动。选域与测试说明见 [`AGENTS.md`](https://github.com/ArcReel/ArcReel/blob/main/AGENTS.md) 的「工具链与校验」一节以及 [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md)。
+开发时运行 `uv run python scripts/gate.py --changed`，push 前追加 `--full` 以完整验证受影响域。后端增量快检按当前 `merge-base` 在共享缓存目录（默认 `~/.cache/arcreel/testmon-seeds/`，可通过 `ARCREEL_TESTMON_SEED_DIR` 覆盖）复用 `.testmondata` 种子：仅在冷启动全量采集全部通过后原子发布单文件快照并保留最近 8 份基线，新 worktree 优先继承当前 `merge-base` 的种子，未命中时沿第一父提交链查找最近的种子（含 `merge-base` 在内最多 64 个提交）。选域与测试说明见 [`AGENTS.md`](https://github.com/ArcReel/ArcReel/blob/main/AGENTS.md) 的「工具链与校验」一节以及 [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md)。
 
 PR 和 `main` 推送按改动选择 CI 检查。前端或后端域变更时，`e2e-live` 必须通过，跳过该作业会导致 `ci-required` 失败。Nightly 每次运行全部实机用例并汇总深度检查结果。每周巡检和发布候选运行全部域，包括容器健康检查与数据库兼容矩阵。共享配置变更后，可在 GitHub Actions 中手动运行 **Weekly and release verification** 提前验证。
 
@@ -86,7 +86,9 @@ pnpm exec playwright install chromium
 pnpm e2e:live
 ```
 
-并行运行多份套件时，用 `E2E_PORT` 区分端口（默认 4174），用 `E2E_OUTPUT_DIR` 区分测试产物目录（默认 `frontend/test-results`）。失败时保留 trace。`CI=1` 时可用 `PLAYWRIGHT_HTML_OUTPUT_DIR` 设置 HTML 报告目录。检查界面外观与交互时，可通过 `scripts/local_instance.py start` 拉起隔离实例进行真机核验，并在 PR 中附上截图或录屏。
+本地默认并行运行 3 个 worker，CI 默认运行 2 个，每个 worker 启动独立后端并自动分配端口。用 `E2E_WORKERS` 调整并行数。单独设置 `E2E_PORT` 时，套件以单个 worker 运行并固定普通后端端口。多个 worker 或认证后端始终自动分配端口。
+
+在同一工作目录并行运行多份套件时，用 `E2E_OUTPUT_DIR` 区分测试产物目录（默认 `frontend/test-results`）。失败时保留 trace。`CI=1` 时可用 `PLAYWRIGHT_HTML_OUTPUT_DIR` 设置 HTML 报告目录。检查界面外观与交互时，可通过 `scripts/local_instance.py start` 拉起隔离实例进行真机核验，并在 PR 中附上截图或录屏。
 
 ## 依赖管理
 

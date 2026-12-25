@@ -429,7 +429,13 @@ async def test_overlong_stderr_line_and_done_failed_task_drain_cleanly(tmp_path)
 
 
 async def test_close_with_interrupt_value_error_still_shuts_down_subprocess(monkeypatch, tmp_path):
-    proc = WaitingProcess()
+    class GracePeriodExpired(WaitingProcess):
+        async def wait(self):
+            if not self.exited.is_set():
+                raise TimeoutError
+            return await super().wait()
+
+    proc = GracePeriodExpired()
 
     spec = EngineSessionSpec(
         session_id="s-interrupt-err",
