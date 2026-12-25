@@ -19,7 +19,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from lib.project.asset_types import BUCKET_KEY, asset_name_comparison_key, normalize_asset_bucket
-from lib.references.reference_catalog import build_reference_catalog, split_derivative_reference
+from lib.references.reference_catalog import (
+    ReferenceCatalog,
+    build_reference_catalog,
+    split_derivative_reference,
+)
 from lib.script.reference_video.text_parser import (
     derive_references_from_text,
     speech_line_description,
@@ -27,7 +31,7 @@ from lib.script.reference_video.text_parser import (
     split_speech_line,
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
-from lib.script.script_models import Utterance
+from lib.script.script_models import ReferenceResource, Utterance
 
 _EXCERPT_LEN = 30
 
@@ -194,7 +198,16 @@ def derive_voice_bindings(
     return VoiceBindings(speakers=registered, audio_speakers=audio_speakers, warnings=warnings)
 
 
-def unit_lacks_scene_reference(text: str, project: dict) -> bool:
+def _lacks_scene_reference(project: dict, references: Collection[ReferenceResource]) -> bool:
+    return bool(project.get(BUCKET_KEY["scene"])) and not any(ref.type == "scene" for ref in references)
+
+
+def unit_lacks_scene_reference(
+    text: str,
+    project: dict,
+    *,
+    catalog: ReferenceCatalog | None = None,
+) -> bool:
     """该单元正文一个已登记场景资产都没引用（项目登记了场景时才成立）。
 
     未引用场景时画面地点由模型自由决定，室内外交替的相邻单元会各自发挥、对不上；项目一张
@@ -207,14 +220,16 @@ def unit_lacks_scene_reference(text: str, project: dict) -> bool:
     """
     if not (project.get(BUCKET_KEY["scene"]) or {}):
         return False
-    references, _missing = derive_references_from_text(text, project)
-    return not any(ref.type == "scene" for ref in references)
+    references, _missing = derive_references_from_text(text, project, catalog=catalog)
+    return _lacks_scene_reference(project, references)
 
 
 def build_script_preview(
     text: str,
     project: dict,
     settings: VoiceRenderSettings,
+    *,
+    catalog: ReferenceCatalog | None = None,
 ) -> ScriptPreview:
     """把视频单元正文派生成 utterances + 降级可见性 warning。
 
@@ -229,9 +244,11 @@ def build_script_preview(
     不进），未登记的事实要另行报出来，否则编辑器对它完全沉默。本体本身未登记时不在此重复：
     那条由 ``derive_voice_bindings`` 的未登记说话人 warning 报出。
     """
-    references, missing = derive_references_from_text(text, project)
+    if catalog is None:
+        catalog = build_reference_catalog(project)
+    references, missing = derive_references_from_text(text, project, catalog=catalog)
 
-    character_references = build_reference_catalog(project).reference_names("character")
+    character_references = catalog.reference_names("character")
     already_reported = set(missing)
     unknown_derivatives = [
         reference
@@ -244,7 +261,7 @@ def build_script_preview(
         and reference not in already_reported
     ]
     warnings = [_warning(WARN_UNREGISTERED_MENTION, name=name) for name in [*missing, *unknown_derivatives]]
-    if unit_lacks_scene_reference(text, project):
+    if _lacks_scene_reference(project, references):
         warnings.append(_warning(WARN_UNIT_WITHOUT_SCENE))
     utterances, syntax_warnings = derive_utterances(text)
     warnings.extend(syntax_warnings)

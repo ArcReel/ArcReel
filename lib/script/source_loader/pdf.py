@@ -36,12 +36,13 @@ class PdfOxideExtractor:
                 except Exception as exc:
                     raise CorruptFileError(filename=path.name, reason=f"PDF 解析失败: {exc}") from exc
                 pages_text.append(page_text)
-                try:
-                    chars = doc.extract_chars(idx) or []
-                    total_chars_via_chars_api += len(chars)
-                    chars_api_ok_pages += 1
-                except Exception as exc:
-                    logger.debug("PDF extract_chars unavailable file=%s page=%d: %s", path.name, idx, exc)
+                if total_chars_via_chars_api == 0:
+                    try:
+                        chars = doc.extract_chars(idx) or []
+                        total_chars_via_chars_api += len(chars)
+                        chars_api_ok_pages += 1
+                    except Exception as exc:
+                        logger.debug("PDF extract_chars unavailable file=%s page=%d: %s", path.name, idx, exc)
 
         full = "\n\n".join(pages_text).strip()
         page_count = max(page_count, 1)

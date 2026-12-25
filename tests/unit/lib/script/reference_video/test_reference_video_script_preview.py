@@ -278,3 +278,44 @@ def test_warning_messages_render_in_all_locales(locale: str, key: str):
     assert text != key
     for param in WARNING_PARAMS[key]:
         assert f"{{{param}}}" not in text
+
+
+def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
+    from lib.references.reference_catalog import build_reference_catalog
+    from lib.script.reference_video import script_preview, text_parser
+    from lib.script.reference_video.script_preview import unit_lacks_scene_reference
+
+    project = {
+        **PROJECT,
+        "characters": {
+            **PROJECT["characters"],
+            "张三": {"reference_audio": "assets/audio/zhangsan.wav", "derivatives": {"劲装": {}}},
+        },
+    }
+    text_with_scene = "@[酒馆] 里，@[张三/劲装] 与 @[未知] 碰面。\n@[张三/夜行衣]{我来了}\n@[李四]{你迟到了}"
+    text_without_scene = "@[张三] 推门。\n@[张三]{我来了}"
+    settings = VoiceRenderSettings(voice_consistency="native", max_reference_audio=3)
+    catalog = build_reference_catalog(project)
+
+    calls = 0
+
+    def _counting_build(proj):
+        nonlocal calls
+        calls += 1
+        return build_reference_catalog(proj)
+
+    monkeypatch.setattr(script_preview, "build_reference_catalog", _counting_build)
+    monkeypatch.setattr(text_parser, "build_reference_catalog", _counting_build)
+
+    default_with_scene = build_script_preview(text_with_scene, project, settings)
+    assert calls == 1
+    calls = 0
+    default_without_scene = build_script_preview(text_without_scene, project, settings)
+    assert calls == 1
+
+    calls = 0
+    assert build_script_preview(text_with_scene, project, settings, catalog=catalog) == default_with_scene
+    assert build_script_preview(text_without_scene, project, settings, catalog=catalog) == default_without_scene
+    assert unit_lacks_scene_reference(text_with_scene, project, catalog=catalog) is False
+    assert unit_lacks_scene_reference(text_without_scene, project, catalog=catalog) is True
+    assert calls == 0

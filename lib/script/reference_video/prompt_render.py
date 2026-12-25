@@ -30,7 +30,6 @@ from lib.script.reference_video.script_preview import (
 )
 from lib.script.reference_video.text_parser import (
     SpeechMark,
-    derive_references_from_text,
     extract_mentions,
     render_mentions_as_subjects,
     resolve_references,
@@ -83,6 +82,8 @@ def render_unit_prompt(
     project: dict,
     references: list[ReferenceResource],
     settings: VoiceRenderSettings,
+    *,
+    catalog: ReferenceCatalog | None = None,
 ) -> RenderedUnitPrompt:
     """把一个 unit 的书写文稿渲染成三段论 backend prompt。
 
@@ -110,19 +111,34 @@ def render_unit_prompt(
     商品高保真声明只在商品参考图实际随请求发出时注入——声明指向「商品参考图」，参考缺席时
     注入只会误导模型。
     """
+    return _render_unit_prompt(text, project, references, settings, catalog=catalog)
+
+
+def _render_unit_prompt(
+    text: str,
+    project: dict,
+    references: list[ReferenceResource] | None,
+    settings: VoiceRenderSettings,
+    *,
+    catalog: ReferenceCatalog | None = None,
+) -> RenderedUnitPrompt:
+    if catalog is None:
+        catalog = build_reference_catalog(project)
     mentions = extract_mentions(text)
     utterances, warnings = derive_utterances(text)
 
-    references = [ReferenceResource(type=ref.type, name=asset_name_comparison_key(ref.name)) for ref in references]
-
-    registered, missing = resolve_references(mentions, project)
+    registered, missing = resolve_references(mentions, project, catalog=catalog)
+    resolved_refs = (
+        registered
+        if references is None
+        else [ReferenceResource(type=ref.type, name=asset_name_comparison_key(ref.name)) for ref in references]
+    )
     warnings = [_warning_unregistered(name) for name in missing] + warnings
     subjects = {ref.name for ref in registered}
 
-    character_image_no = {ref.name: i for i, ref in enumerate(references, start=1) if ref.type == "character"}
+    character_image_no = {ref.name: i for i, ref in enumerate(resolved_refs, start=1) if ref.type == "character"}
 
     characters = _character_bucket(project)
-    catalog = build_reference_catalog(project)
     bindings = derive_voice_bindings(
         utterances,
         characters,
@@ -133,16 +149,21 @@ def render_unit_prompt(
 
     audio_no, audio_speaker_reference_index = _number_audio_speakers(bindings.audio_speakers, character_image_no)
 
-    request_character_forms = _character_forms_by_entity(references, catalog)
+    request_character_forms = _character_forms_by_entity(resolved_refs, catalog)
     co_present_characters = list(_character_forms_by_entity(registered, catalog))
     declarations = _render_segment_one(
-        [ref.name for ref in references], bindings.speakers, audio_no, characters, settings, request_character_forms
+        [ref.name for ref in resolved_refs],
+        bindings.speakers,
+        audio_no,
+        characters,
+        settings,
+        request_character_forms,
     )
     body = _render_segment_two(text, subjects, characters, catalog)
     lines = media_style_lines(project.get("style"), project.get("style_description"))
     lines.append(VIDEO_AVOID + ("、外形着装完全一致的分身或双胞胎" if len(co_present_characters) >= 2 else ""))
     parts = [declarations, body, "\n".join(lines)]
-    products = dict.fromkeys(ref.name for ref in references if ref.type == "product" and ref.name)
+    products = dict.fromkeys(ref.name for ref in resolved_refs if ref.type == "product" and ref.name)
     if products:
         labels = "".join(f"「{name}」" for name in products)
         parts.append(
@@ -163,6 +184,7 @@ def render_video_unit_prompt(
     settings: VoiceRenderSettings,
     *,
     request_references: list[ReferenceResource] | None = None,
+    catalog: ReferenceCatalog | None = None,
 ) -> RenderedUnitPrompt:
     """Render the exact reference-video prompt from one current projected unit."""
 
@@ -170,10 +192,7 @@ def render_video_unit_prompt(
     text = raw_text if isinstance(raw_text, str) else ""
     if not text.strip():
         raise ValueError("reference video unit prompt is empty: text is blank")
-    references = request_references
-    if references is None:
-        references, _missing = derive_references_from_text(text, project)
-    return render_unit_prompt(text, project, references, settings)
+    return _render_unit_prompt(text, project, request_references, settings, catalog=catalog)
 
 
 def _warning_unregistered(name: str) -> dict[str, Any]:

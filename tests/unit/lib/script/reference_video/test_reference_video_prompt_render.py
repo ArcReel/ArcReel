@@ -345,3 +345,40 @@ def test_unregistered_speaker_derivative_falls_back_to_the_ontology_mark():
     )
 
     assert "<张三>说 {今晚的酒，我请。}" in rendered.prompt
+
+
+def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
+    from lib.references.reference_catalog import build_reference_catalog
+    from lib.script.reference_video import prompt_render, text_parser
+    from lib.script.reference_video.prompt_render import render_video_unit_prompt
+
+    project = _project_with_derivatives()
+    unit = {"unit_id": "E1U001", "text": "@[酒馆] 里，@[张三] 与 @[张三/劲装] 对峙。\n@[张三]：{今晚的酒，我请。}"}
+    settings = VoiceRenderSettings(voice_consistency="native", max_reference_audio=3, model_id="doubao-seedance-2-0")
+    refs = _refs(("scene", "酒馆"), ("character", "张三"), ("character", "张三/劲装"))
+    catalog = build_reference_catalog(project)
+
+    calls = 0
+
+    def _counting_build(proj):
+        nonlocal calls
+        calls += 1
+        return build_reference_catalog(proj)
+
+    monkeypatch.setattr(prompt_render, "build_reference_catalog", _counting_build)
+    monkeypatch.setattr(text_parser, "build_reference_catalog", _counting_build)
+
+    default_unit = render_unit_prompt(unit["text"], project, refs, settings)
+    assert calls == 1
+    calls = 0
+    default_video = render_video_unit_prompt(unit, project, settings)
+    assert calls == 1
+
+    calls = 0
+    reused_unit = render_unit_prompt(unit["text"], project, refs, settings, catalog=catalog)
+    reused_video = render_video_unit_prompt(unit, project, settings, catalog=catalog)
+    reused_video_explicit = render_video_unit_prompt(unit, project, settings, request_references=refs, catalog=catalog)
+    assert calls == 0
+    assert reused_unit == default_unit
+    assert reused_video == default_video
+    assert reused_video_explicit == default_unit
