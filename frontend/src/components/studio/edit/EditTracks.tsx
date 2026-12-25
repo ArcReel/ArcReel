@@ -149,6 +149,8 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
   }, []);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  const scrub = useRef<{ pointer: number; offset: number } | null>(null);
+  const pagingSuppressedRef = useRef(false);
   // 试排和松手都按手势开始时的顺序、区间和像素比例计算。SSE 重读仍在后台进行。
   const { readout, media } = gesture?.view ?? view;
   // 检查器有未保存输入时只换选中项（先询问保存或放弃），不开始拖动或快捷键编辑。
@@ -175,7 +177,7 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
     if (!playing) return;
     const pageAhead = (at: number) => {
       const node = scroller.current;
-      if (!node || gestureRef.current) return;
+      if (!node || gestureRef.current || scrub.current || pagingSuppressedRef.current) return;
       const x = at * pps;
       const visible = node.clientWidth - (origin.current?.offsetLeft ?? 0);
       if (x < node.scrollLeft || x > node.scrollLeft + visible - 10) {
@@ -300,29 +302,33 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
     if (event.button !== 0 || gestureRef.current) return;
     event.stopPropagation();
     const current = interactionRef.current;
-    if (kind === "move") {
-      const clip = current.readout.clips.find((item) => item.id === id);
-      if (clip) current.activate(clip);
-    }
-    if (kind.startsWith("audio")) current.session.select({ kind: "audio", id });
-    if (!current.editable) return;
     // 试排缩到阈值以下时手柄会卸载。由始终在场的片段按钮接收松手、取消和后续按键。
-    const block = event.currentTarget.closest("button");
-    if (!block) return;
-    block.focus({ preventScroll: true });
-    block.setPointerCapture(event.pointerId);
-    const next: Gesture = {
-      view: current.view,
-      zoom: current.zoom,
-      kind,
-      id,
-      originX: event.clientX,
-      dx: 0,
-      dragging: false,
-      pointer: event.pointerId,
-    };
-    gestureRef.current = next;
-    setGesture(next);
+    const block = current.editable ? event.currentTarget.closest("button") : null;
+    if (block) pagingSuppressedRef.current = true;
+    try {
+      if (kind === "move") {
+        const clip = current.readout.clips.find((item) => item.id === id);
+        if (clip) current.activate(clip);
+      }
+      if (kind.startsWith("audio")) current.session.select({ kind: "audio", id });
+      if (!block) return;
+      block.focus({ preventScroll: true });
+      block.setPointerCapture(event.pointerId);
+      const next: Gesture = {
+        view: current.view,
+        zoom: current.zoom,
+        kind,
+        id,
+        originX: event.clientX,
+        dx: 0,
+        dragging: false,
+        pointer: event.pointerId,
+      };
+      gestureRef.current = next;
+      setGesture(next);
+    } finally {
+      pagingSuppressedRef.current = false;
+    }
   }, []);
 
   const onMove = useCallback((event: PointerEvent<HTMLElement>) => {
@@ -372,7 +378,6 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
     [cancel, onMove, onUp],
   );
 
-  const scrub = useRef<{ pointer: number; offset: number } | null>(null);
   const seekFrom = (event: PointerEvent<HTMLElement>) => {
     if (scrub.current?.pointer !== event.pointerId) return;
     player.seek((event.clientX - event.currentTarget.getBoundingClientRect().left - scrub.current.offset) / pps);

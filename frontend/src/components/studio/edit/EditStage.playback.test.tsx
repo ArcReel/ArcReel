@@ -562,4 +562,115 @@ describe("EditStage 60fps playback isolation", () => {
     unmount();
     expect(raf.pendingCount()).toBe(0);
   });
+
+  it("does not auto-page scrollLeft when starting ruler scrub near the right edge during playback", async () => {
+    setupMediaPlaybackStubs();
+    const raf = createManualRaf();
+    const fixture = buildTimelineFixture({ clipCount: 2, clipDuration: 15 });
+    mockTimelineApi(fixture);
+
+    const location = {
+      project: "demo",
+      episode: 1,
+      stage: "edit" as const,
+      selection: { kind: "clip" as const, timeline_id: fixture.timeline.id, clip_id: "c1" },
+    };
+    render(
+      <StudioContext.Provider value={{ location, go: vi.fn() } as unknown as StudioContextValue}>
+        <EditSessionProvider episode={1}>
+          <EditStageBody />
+        </EditSessionProvider>
+      </StudioContext.Provider>,
+    );
+
+    const scroller = await screen.findByTestId("edit-tracks");
+    const zoomInput = screen.getByTestId("edit-zoom");
+    // zoom=4 => pps = 192 px/s; visible = 1200 - 96 = 1104px
+    act(() => {
+      fireEvent.change(zoomInput, { target: { value: "4" } });
+    });
+    scroller.scrollLeft = 0;
+
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: /^(播放|Play)$/i }));
+    });
+    raf.tick(100);
+
+    const ruler = screen.getByTestId("edit-ruler");
+    const canvas = ruler.closest<HTMLElement>("[style*='--tracks-w']")!;
+    canvas.setPointerCapture = vi.fn();
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0, top: 0, right: 5760, bottom: 300, width: 5760, height: 300, x: 0, y: 0, toJSON: () => {},
+    });
+
+    // Click inside rightmost 10px edge (x = 1100 > visible - 10 = 1094) while playing
+    act(() => {
+      fireEvent.pointerDown(ruler, { pointerId: 3, button: 0, clientX: 1100 });
+    });
+    expect(scroller.scrollLeft).toBe(0);
+    expect(parsePlayheadX(screen.getByTestId("edit-playhead"))).toBeCloseTo(1100, 1);
+
+    act(() => {
+      fireEvent.lostPointerCapture(canvas, { pointerId: 3 });
+    });
+  });
+
+  it("does not auto-page scrollLeft when pressing an already-selected clip whose start is off-screen left during playback", async () => {
+    setupMediaPlaybackStubs();
+    const raf = createManualRaf();
+    const fixture = buildTimelineFixture({ clipCount: 2, clipDuration: 15 });
+    mockTimelineApi(fixture);
+
+    const location = {
+      project: "demo",
+      episode: 1,
+      stage: "edit" as const,
+      selection: { kind: "clip" as const, timeline_id: fixture.timeline.id, clip_id: "c1" },
+    };
+    const { container } = render(
+      <StudioContext.Provider value={{ location, go: vi.fn() } as unknown as StudioContextValue}>
+        <EditSessionProvider episode={1}>
+          <EditStageBody />
+        </EditSessionProvider>
+      </StudioContext.Provider>,
+    );
+
+    const scroller = await screen.findByTestId("edit-tracks");
+    const zoomInput = screen.getByTestId("edit-zoom");
+    // zoom=4 => pps = 192 px/s; c1 covers [0, 2880px]
+    act(() => {
+      fireEvent.change(zoomInput, { target: { value: "4" } });
+    });
+
+    // Start playing and advance to t = 5s (x = 960px), with scrollLeft = 500 so c1.start (0px) is off-screen left
+    const ruler = screen.getByTestId("edit-ruler");
+    const canvas = ruler.closest<HTMLElement>("[style*='--tracks-w']")!;
+    canvas.setPointerCapture = vi.fn();
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0, top: 0, right: 5760, bottom: 300, width: 5760, height: 300, x: 0, y: 0, toJSON: () => {},
+    });
+    act(() => {
+      fireEvent.pointerDown(ruler, { pointerId: 1, button: 0, clientX: 960 });
+      fireEvent.lostPointerCapture(canvas, { pointerId: 1 });
+    });
+    scroller.scrollLeft = 500;
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: /^(播放|Play)$/i }));
+    });
+    raf.tick(16.67);
+    expect(scroller.scrollLeft).toBe(500);
+
+    // Press already-selected c1 while playing: activate() seeks to c1.start (0s), must not auto-scroll back to 0
+    const clip1 = container.querySelector<HTMLElement>('[data-clip-id="c1"]')!;
+    clip1.setPointerCapture = vi.fn();
+    act(() => {
+      fireEvent.pointerDown(clip1, { pointerId: 7, button: 0, clientX: 460 });
+    });
+    expect(scroller.scrollLeft).toBe(500);
+    expect(parsePlayheadX(screen.getByTestId("edit-playhead"))).toBeCloseTo(0, 1);
+
+    act(() => {
+      fireEvent.pointerUp(clip1, { pointerId: 7, clientX: 460 });
+    });
+  });
 });
