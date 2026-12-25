@@ -25,7 +25,7 @@ from tests.http_capture import (
     request_form_fields,
     request_form_files,
 )
-from tests.unit.lib.backends.write_cancel_gate import GatedWritePath, WriteGate, cancel_during_write
+from tests.unit.lib.backends.write_cancel_gate import WriteGate, cancel_during_write
 
 _BASE = "https://relay-a.example.com/v1"
 _RELAY_B = "https://relay-b.example.com/v1"
@@ -153,7 +153,73 @@ class TestOutboundWireAndGeneration:
         assert result.duration_seconds == 6
 
 
+async def _interrupted_video():
+    yield b"x" * (1024 * 1024)
+    raise httpx2.ReadError("connection lost")
+
+
+def _download_files(directory: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in directory.iterdir()}
+
+
 class TestDownloadRetriesAndCancellation:
+    async def test_retry_discards_partial_download_and_streams_complete_video(self, tmp_path: Path):
+        output_path = tmp_path / "nested" / "out.mp4"
+
+        with capture_http() as router, bounded_poll_clock():
+            create, poll, content = _wire_completed(router)
+            content.mock(
+                side_effect=[
+                    httpx2.Response(200, content=_interrupted_video()),
+                    httpx2.Response(200, content=[b"head", b"body", b"tail"]),
+                ]
+            )
+            await _backend().generate(VideoGenerationRequest(prompt="test", output_path=output_path))
+
+        assert (create.call_count, poll.call_count, content.call_count) == (1, 1, 2)
+        assert await asyncio.to_thread(_download_files, output_path.parent) == {output_path: b"headbodytail"}
+
+    async def test_interrupted_download_preserves_previous_video(self, tmp_path: Path):
+        output_path = tmp_path / "out.mp4"
+        output_path.write_bytes(b"previous")
+
+        with capture_http() as router, bounded_poll_clock():
+            _, _, content = _wire_completed(router)
+            content.mock(side_effect=lambda _: httpx2.Response(200, content=_interrupted_video()))
+            with pytest.raises(ArtifactDownloadError):
+                await _backend().resume_video("vid_123", VideoGenerationRequest(prompt="test", output_path=output_path))
+
+        assert content.call_count == 10
+        assert await asyncio.to_thread(_download_files, tmp_path) == {output_path: b"previous"}
+
+    async def test_cancel_mid_stream_removes_partial_download(self, tmp_path: Path):
+        output_path = tmp_path / "out.mp4"
+        output_path.write_bytes(b"previous")
+        paused = asyncio.Event()
+        first = b"a" * (1024 * 1024)
+
+        async def body():
+            yield first
+            paused.set()
+            await asyncio.Event().wait()
+
+        with capture_http() as router, bounded_poll_clock():
+            _, _, content = _wire_completed(router)
+            content.respond(200, content=body())
+            request = VideoGenerationRequest(prompt="test", output_path=output_path)
+            task = asyncio.create_task(_backend().resume_video("vid_123", request))
+            try:
+                await asyncio.wait_for(paused.wait(), 5)
+                files = await asyncio.to_thread(_download_files, tmp_path)
+                assert files.pop(output_path) == b"previous"
+                assert list(files.values()) == [first]
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+        assert await asyncio.to_thread(_download_files, tmp_path) == {output_path: b"previous"}
+
     async def test_content_download_retries_502_without_recreating(self, tmp_path: Path):
         output_path = tmp_path / "output.mp4"
         with capture_http() as router, bounded_poll_clock():
@@ -192,12 +258,17 @@ class TestDownloadRetriesAndCancellation:
 
         assert create.call_count == 1
         assert content.call_count == attempts
-        assert not request.output_path.exists()
+        assert await asyncio.to_thread(_download_files, tmp_path) == {}
 
-    async def test_download_write_settles_through_cancellation(self, tmp_path: Path):
+    async def test_download_promotion_settles_through_cancellation(self, tmp_path: Path):
         gate = WriteGate()
-        written = tmp_path / "out.mp4"
-        output_path = GatedWritePath(written).attach(gate)
+
+        class GatedReplacePath(Path):
+            def replace(self, target):
+                gate.block()
+                return super().replace(target)
+
+        output_path = GatedReplacePath(tmp_path / "out.mp4")
 
         with capture_http() as router, bounded_poll_clock():
             router.get(f"{_BASE}/videos/vid_existing").respond(200, json=_video_json("vid_existing", "completed"))
@@ -209,7 +280,7 @@ class TestDownloadRetriesAndCancellation:
             steps = await cancel_during_write(lambda: _backend().resume_video("vid_existing", request), gate)
 
         assert steps == ["follow-up"]
-        assert written.read_bytes() == b"resumed-content"
+        assert output_path.read_bytes() == b"resumed-content"
 
 
 class TestResumeAndSubmittedBaseUrlReplay:

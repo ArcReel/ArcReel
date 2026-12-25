@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
+from contextlib import ExitStack
 from pathlib import Path
 from types import EllipsisType
 from typing import TYPE_CHECKING, ClassVar
+from uuid import uuid4
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.aspect_size import VIDEO_TIER_SHORT_EDGE, parse_aspect_ratio, resolution_to_short_edge
@@ -39,7 +41,7 @@ from lib.backends.video_backends.name_family import (
 from lib.backends.video_capabilities import VideoEndpointCapabilities
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import AudioProtocol, Endpoint
-from lib.infra.async_thread import run_noninterruptible_sync
+from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.logging_utils import format_kwargs_for_log
 
 if TYPE_CHECKING:
@@ -304,13 +306,11 @@ class OpenAIVideoBackend(
 
         # 兼容网关的 /content 可能暂回 400。保持单次 GET 失败即停，允许手动续取原任务。
         with classify_video_download_errors(BadRequestError):
-            content = await self._download_content_with_retry(client, final.id)
-
-        def _write():
-            request.output_path.parent.mkdir(parents=True, exist_ok=True)
-            request.output_path.write_bytes(content.content)
-
-        await run_noninterruptible_sync(_write)
+            await with_artifact_retry(
+                lambda: _download_content(client, final.id, request.output_path),
+                label="OpenAI",
+                retry_if=_should_retry_openai_poll,
+            )
         await faststart_video_artifact(request.output_path)
 
         logger.info("OpenAI 视频下载完成: %s", request.output_path)
@@ -357,16 +357,28 @@ class OpenAIVideoBackend(
             ),
         )
 
-    async def _download_content_with_retry(self, client: AsyncOpenAI, video_id: str):
-        """单独重试内容下载，避免因下载失败重新触发视频生成。
 
-        SDK 内建重试已关闭，由共用的产物下载预算按状态码与传输错误统一重试。
-        """
-        return await with_artifact_retry(
-            lambda: client.videos.download_content(video_id),  # pyright: ignore[reportDeprecated]  # 兼容网关仍提供 Videos API
-            label="OpenAI",
-            retry_if=_should_retry_openai_poll,
-        )
+async def _download_content(client: AsyncOpenAI, video_id: str, output_path: Path) -> None:
+    partial = output_path.with_name(f".{uuid4().hex}.part")
+    files = ExitStack()
+
+    def open_partial():
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        return files.enter_context(partial.open("xb"))
+
+    stream = client.videos.with_streaming_response.download_content(video_id)  # pyright: ignore[reportDeprecated]  # 兼容网关仍提供 Videos API
+    async with stream as response:
+        try:
+            try:
+                handle = await run_sync_transaction(open_partial)
+                async for chunk in response.iter_bytes():
+                    await run_sync_transaction(handle.write, chunk)
+            finally:
+                await run_sync_transaction(files.close)
+            await run_noninterruptible_sync(partial.replace, output_path)
+        except BaseException:
+            await run_noninterruptible_sync(partial.unlink, missing_ok=True)
+            raise
 
 
 def _should_retry_openai_poll(exc: Exception) -> bool:
