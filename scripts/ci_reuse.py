@@ -36,11 +36,11 @@ def required_job_ids(domains: dict[str, str], *, full: bool = False) -> set[str]
     if full:
         jobs.add("release-integrity")
     if enabled & {"backend", "frontend"}:
-        jobs.update({"frontend-static", "e2e-live"})
+        jobs.update({"browser-build", "e2e-live"})
     if "backend" in enabled:
         jobs.update({"backend-static", "postgres-compat", "backend-tests"})
     if "frontend" in enabled:
-        jobs.add("frontend-tests")
+        jobs.update({"frontend-static", "frontend-tests"})
     for domain, name in (("workflow", "workflow-static"), ("website", "website-checks"), ("docker", "docker-verify")):
         if domain in enabled:
             jobs.add(name)
@@ -58,15 +58,12 @@ def required_jobs(domains: dict[str, str]) -> set[str]:
     return names
 
 
-def optional_steps_for_job(job_name: str, domains: dict[str, str]) -> set[str]:
-    enabled = _enabled_domains(domains)
+def optional_steps_for_job(job_name: str) -> set[str]:
     optional = set(FAILURE_ONLY_OPTIONAL_STEPS)
     if job_name == "changes":
         optional.add("Verify equivalent PR checks")
     if job_name.startswith("Backend tests (") and job_name != "Backend tests (integration)":
         optional.add("Install system dependencies")
-    if job_name == "frontend-static" and "frontend" not in enabled:
-        optional.update({"Typecheck", "Lint", "Knip", "Dependency boundaries (dependency-cruiser)"})
     return optional
 
 
@@ -91,7 +88,7 @@ def successful_attempt(jobs: list[dict[str, Any]], domains: dict[str, str]) -> b
             return False
         if steps[0]["name"] != "Set up job" or steps[-1]["name"] != "Complete job":
             return False
-        optional = optional_steps_for_job(name, domains)
+        optional = optional_steps_for_job(name)
         for step in steps:
             if step["conclusion"] == "skipped" and step["name"] in optional:
                 continue

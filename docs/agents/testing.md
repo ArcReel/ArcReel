@@ -18,7 +18,7 @@
 | 跨层读写与任务流全栈实机（E2E） | 修改跨前后端的写入持久化、任务入队与收尾、脚本编辑与冲突处理、SSE 推送或项目迁移时，运行 `uv run python scripts/gate.py e2e-live`（单点调试可在 `frontend/` 下跑 `pnpm e2e:live <spec>`）。多 worktree 并行时用 `E2E_PORT` 指定空闲端口。失败时在 `frontend/test-results/` 查 `trace.zip`，CI 另归档 `e2e-live-diagnostics`。 |
 | 真机交互与视觉验证 | 需要拉起隔离本地实例、用真实浏览器核验交互与视觉效果时，调用 [`verify-arcreel`](../../.agents/skills/verify-arcreel/SKILL.md)（通过 `uv run python scripts/local_instance.py start` 启动实例）。 |
 
-本地运行 `pnpm e2e:live` 时，Playwright 会在启动服务前构建前端；`gate.py e2e-live` 先构建一次 `frontend/dist` 再以 `E2E_PREBUILT=1` 复用。CI 浏览器作业统一通过 [restore-browser-build](../../.github/actions/restore-browser-build/action.yml) 校验并恢复同次运行的构建产物。PR 中由 `frontend-static` 构建，Nightly 中由 `browser-build` 构建。
+本地运行 `pnpm e2e:live` 时，Playwright 会在启动服务前构建前端；`gate.py e2e-live` 先构建一次 `frontend/dist` 再以 `E2E_PREBUILT=1` 复用。CI 浏览器作业统一通过 [restore-browser-build](../../.github/actions/restore-browser-build/action.yml) 校验并恢复同次运行的构建产物。PR 和 Nightly 均由 `browser-build` 构建。
 
 ## 属性测试与反例重放
 
