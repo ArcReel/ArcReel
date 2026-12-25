@@ -936,7 +936,8 @@ class GenerationQueue:
             result = await _enqueue()
         result.pop("_existing_payload", None)
         if not result.get("deduped"):
-            self._notify_enqueued()
+            if result["status"] == "queued":
+                self._notify_enqueued()
             logger.info("任务入队 task_id=%s type=%s", result["task_id"], task_type)
         else:
             logger.debug("任务去重 task_id=%s", result["task_id"])

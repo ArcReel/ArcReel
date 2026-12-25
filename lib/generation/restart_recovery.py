@@ -257,15 +257,15 @@ class RestartRecovery:
                 )
                 if not still_running:
                     continue
-                if task.get("task_type") in (
-                    "free_image",
-                    "free_video",
-                    "video",
-                    "reference_video",
-                ) and await self._restore_committed(task):
+                try:
+                    if await self._restore_committed(task):
+                        continue
+                    outcome = await self._classify_orphan_outcome(task)
+                except Exception:
+                    logger.exception("检查孤儿任务失败 task_id=%s", task_id)
+                    self._request_rescan()
                     continue
 
-                outcome = await self._classify_orphan_outcome(task)
                 kind = outcome[0]
                 if kind == "resume":
                     provider = outcome[1]

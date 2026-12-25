@@ -557,12 +557,34 @@ class TaskRepository(BaseRepository):
         else:
             if new_task_guard is not None:
                 await new_task_guard(self.session, task_id)
-            status = "queued"
+            if dependency_task_id:
+                # SQLite 已在 flush 时取得写锁。PG 持有上游行的共享锁至提交，避免与终态级联互相漏读。
+                parent = (
+                    await self.session.execute(
+                        select(Task.status, Task.error_message)
+                        .where(
+                            Task.task_id == dependency_task_id,
+                            Task.project_name == project_name,
+                            Task.user_id == user_id,
+                        )
+                        .with_for_update(read=True)
+                    )
+                ).one_or_none()
+                if parent and parent.status in ("failed", "cancelled"):
+                    task.status = parent.status
+                    task.finished_at = task.updated_at = utc_now()
+                    if parent.status == "failed":
+                        task.error_message = _encode_bounded_cascade_failure(
+                            dependency_task_id=dependency_task_id, reason=parent.error_message or ""
+                        )
+                    else:
+                        task.cancelled_by = "cascade"
+            status = task.status
 
         receipt = None
         ids = [task_id]
+        candidates = [task]
         if group and not deduped:
-            candidates = [task]
             for index in range(1, count):
                 values = {
                     col.name: getattr(task, col.name)
@@ -574,6 +596,9 @@ class TaskRepository(BaseRepository):
             self.session.add_all(candidates[1:])
             await self.session.flush()
             receipt = _receipt(candidates, False)
+        if not deduped and status in TERMINAL_TASK_STATUSES:
+            for candidate in candidates:
+                self._record_terminal_event(candidate, status)
         if batch_id is not None:
             self.session.add_all(
                 BatchTask(
@@ -1379,16 +1404,16 @@ class TaskRepository(BaseRepository):
                 if max_member_updated is None or upd_utc > max_member_updated:
                     max_member_updated = upd_utc
 
-        queued_ids = [tid for tid, status in initial.items() if status == "queued"]
+        active_ids = [tid for tid, status in initial.items() if status in ACTIVE_TASK_STATUSES]
         newly_cancelled_ids: list[str] = []
         visited_cancelled: set[str] = set()
         now = utc_now()
         if max_member_updated is not None and max_member_updated >= now:
             now = max_member_updated + timedelta(microseconds=1)
 
-        if queued_ids:
-            for start in range(0, len(queued_ids), _SQL_IN_CHUNK):
-                chunk = queued_ids[start : start + _SQL_IN_CHUNK]
+        if active_ids:
+            for start in range(0, len(active_ids), _SQL_IN_CHUNK):
+                chunk = active_ids[start : start + _SQL_IN_CHUNK]
                 res = await self.session.execute(
                     update(Task)
                     .where(Task.task_id.in_(chunk), Task.status == "queued")
@@ -1459,18 +1484,14 @@ class TaskRepository(BaseRepository):
                     for cancelled_task in refreshed.scalars().all():
                         self._record_terminal_event(cancelled_task, "cancelled")
 
-        remaining_ids = [
-            tid
-            for tid, status in initial.items()
-            if status not in TERMINAL_TASK_STATUSES and tid not in visited_cancelled
-        ]
+        remaining_ids = [tid for tid in active_ids if tid not in visited_cancelled]
         current_statuses: dict[str, str] = dict.fromkeys(visited_cancelled, "cancelled")
         for start in range(0, len(remaining_ids), _SQL_IN_CHUNK):
             chunk = remaining_ids[start : start + _SQL_IN_CHUNK]
             rows = await self.session.execute(select(Task.task_id, Task.status).where(Task.task_id.in_(chunk)))
             current_statuses.update(rows.all())
 
-        if queued_ids:
+        if active_ids:
             await self.session.commit()
 
         cancelled: list[str] = []
@@ -1481,7 +1502,8 @@ class TaskRepository(BaseRepository):
                 skipped_terminal.append(task_id)
             elif current_statuses.get(task_id) == "cancelled":
                 cancelled.append(task_id)
-            elif current_statuses.get(task_id) == "running":
+            elif current_statuses.get(task_id) in ACTIVE_TASK_STATUSES:
+                # UPDATE 时仍在运行的成员可能在回读前又被 worker 放回队列。
                 skipped_running.append(task_id)
             else:
                 skipped_terminal.append(task_id)

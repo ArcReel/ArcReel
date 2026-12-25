@@ -86,7 +86,7 @@ export function openSseStream(options: SseStreamOptions): SseStreamHandle {
     if (closed) return;
     const baseDelay = Math.min(retryDelayMs * 2 ** attempt, maxRetryDelayMs);
     const jitterFactor = 0.75 + Math.random() * 0.5;
-    const delay = Math.round(baseDelay * jitterFactor);
+    const delay = Math.min(maxRetryDelayMs, Math.round(baseDelay * jitterFactor));
     attempt += 1;
     retryTimer = setTimeout(() => {
       retryTimer = null;

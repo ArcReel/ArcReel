@@ -320,7 +320,7 @@ async def test_cancel_generation_batch_bulk_cascades_dependents_and_emits_single
 
 
 async def test_handle_orphans_bulk_fails_non_resumable_cascades_and_preserves_resumable(
-    concurrent_session_factory, staged_project, monkeypatch
+    concurrent_session_factory, tmp_path, monkeypatch
 ) -> None:
     import lib.generation.generation_queue as gq_mod
 
@@ -345,6 +345,14 @@ async def test_handle_orphans_bulk_fails_non_resumable_cascades_and_preserves_re
         resource_id="DEP_VID",
         dependency_task_id="orphan-img-0",
     )
+
+    # A corrupt material index must not discard pending failures or block later video resumes.
+    pm = ProjectManager(tmp_path)
+    use_project_manager(monkeypatch, pm)
+    index = pm.create_project("demo") / "materials" / "index.json"
+    index.parent.mkdir(exist_ok=True)
+    index.write_text("{", encoding="utf-8")
+    await seed_running_task(worker_db, "corrupt", task_type="free_image", media_type="image", resource_id="free")
 
     async with worker_db() as s:
         s.add_all(User(id=f"resume-u{i}", username=f"resume-u{i}") for i in range(2))
