@@ -47,6 +47,7 @@ from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE, DerivativeSheetS
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_key, validate_asset_name
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager, is_reference_video_project
+from lib.prompts.prompt_builders import build_character_derivative_prompt
 from lib.script.script_editor import resolve_items
 from lib.script.script_models import get_generated_assets, is_pending_authoring
 from lib.script.script_skeleton import resolve_script_kind
@@ -72,7 +73,6 @@ from server.services.admission.image_references import (
 from server.services.admission.reference_admission import require_admitted_storyboard_references
 from server.services.assets.voice_samples import install_voice_sample
 from server.services.media.batch_submission import submit_web_task, submit_web_tasks
-from server.services.tasks.derivative_sheet_tasks import build_derivative_sheet_instruction
 from server.services.tasks.generation_context import AudioLaneRequest, resolve_generation_context
 from server.services.tasks.image_edit_tasks import (
     EDITABLE_RESOURCE_TYPES,
@@ -162,7 +162,7 @@ async def generate_storyboard(
         pm_local = get_project_manager()
         project = pm_local.load_project(project_name)
         script = pm_local.load_script(project_name, req.script_file)
-        episode = _resolve_request_artifact_episode(project, script, req.script_file)
+        _resolve_request_artifact_episode(project, script, req.script_file)
         items, id_field, _, _, _ = get_storyboard_items(script)
         resolved = find_storyboard_item(items, id_field, segment_id)
         if resolved is None:
@@ -174,11 +174,10 @@ async def generate_storyboard(
         return (
             resolve_target_settings(project, resolved[0]),
             script,
-            episode,
             pm_local.get_project_path(project_name),
         )
 
-    project, script, episode, path = await run_sync_transaction(_sync)
+    project, script, path = await run_sync_transaction(_sync)
     queue = get_generation_queue()
     maximum, model = await reference_image_limit(project_name, project, path)
 
@@ -188,7 +187,6 @@ async def generate_storyboard(
             project,
             script,
             path,
-            episode=episode,
             resource_id=segment_id,
             limit=(maximum, model),
         )
@@ -759,7 +757,7 @@ async def generate_character_derivative(
         task_type=DERIVATIVE_TASK_TYPE,
         media_type="image",
         resource_id=source.target.artifact_id,
-        prompt=build_derivative_sheet_instruction(source.description),
+        prompt=build_character_derivative_prompt(source.description),
     )
     result = await submit_web_task(
         get_generation_queue(), project_name, user.id, spec, provider_id=provider_id, count=req.count if req else 1

@@ -7,7 +7,6 @@
 """
 
 import asyncio
-import base64
 import logging
 import re
 from pathlib import Path
@@ -24,11 +23,11 @@ from lib.backends.image_backends.base import (
     ImageRequestFacts,
     download_image_to_path,
     per_image_usage,
+    write_base64_image,
 )
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
-from lib.infra.async_thread import run_noninterruptible_sync
 
 logger = logging.getLogger(__name__)
 
@@ -68,12 +67,7 @@ async def _save_image(url: str, output_path: Path) -> None:
         await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="Chat Completions 图像")
         return
 
-    def _decode_and_save() -> None:
-        _, _, payload = url.partition(",")
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(base64.b64decode(payload))
-
-    await run_noninterruptible_sync(_decode_and_save)
+    await write_base64_image(url, output_path)
 
 
 class OpenAIChatImageBackend(UrlImageInputMixin):

@@ -18,8 +18,8 @@ from lib.backends.text_backends.base import (
     TextCapability,
     TextGenerationRequest,
     TextGenerationResult,
-    check_truncation,
     resolve_schema,
+    warn_if_truncated,
 )
 from lib.backends.text_backends.openai import DEFAULT_MODEL
 from lib.backends.text_backends.reasoning import encode_openai_responses_reasoning, validate_reasoning_effort
@@ -164,12 +164,11 @@ class OpenAIResponsesTextBackend:
                             for part in item.content
                         ):
                             raise RuntimeError("Responses generation refused")
-                        truncated = check_truncation(
+                        truncated = warn_if_truncated(
                             reason,
                             provider=self.name,
                             model=self.model,
                             output_tokens=tokens.output_tokens,
-                            structured=False,
                             truncation_values=("max_output_tokens",),
                         )
                         result = TextGenerationResult(

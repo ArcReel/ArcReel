@@ -45,9 +45,6 @@ class EndpointTestAssets:
     by_source: Mapping[str, AssetData | Sequence[AssetData] | None] = field(default_factory=dict)
     filenames: Mapping[str, Sequence[str]] = field(default_factory=dict)
 
-    def get(self, source: str) -> AssetData | Sequence[AssetData] | None:
-        return self.by_source.get(source)
-
     def items(self, source: str) -> list[AssetData]:
         """列表型来源的素材；缺席或单值来源取空列表。"""
         value = self.by_source.get(source)

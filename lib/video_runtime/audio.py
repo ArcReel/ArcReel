@@ -16,17 +16,15 @@ from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import get_provider_spec
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelDiscontinuedError
-from lib.config.resolver import ConfigResolver, NoAvailableProviderError, ProviderModel
-from lib.custom_provider import is_custom_provider, make_provider_id, parse_provider_id
+from lib.config.resolver import ConfigResolver, ProviderModel
+from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.backends import CustomAudioBackend
-from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.custom_provider.endpoints import BackendBuilder, ProviderConnectionSnapshot
-from lib.custom_provider.model_facts import model_entry
 from lib.custom_provider.path_overrides import PathOverrides, effective_path_overrides
 from lib.db.models.custom_provider import CustomProviderModel
-from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.video_runtime.builtin import build_builtin_audio
+from lib.video_runtime.custom_models import automatic_model_spec, resolve_model_row
 
 
 @dataclass(frozen=True)
@@ -65,15 +63,12 @@ class AudioRuntime:
         self.resolver = resolver
         self.capture_generation = capture_generation
 
-    async def resolve(self, project: dict | None, payload: dict | None = None) -> AudioTarget:
-        return await self._read(project=project, payload=payload)
-
     async def read_identity(self, project: dict | None, payload: dict | None = None) -> ProviderModel:
         async with self.resolver.session() as resolver:
             selected = await resolver.configured_audio_identity(project, payload)
             if selected is None:
                 async with resolver._open_session() as (session, _):
-                    spec = await _automatic_audio_spec(session)
+                    spec = await automatic_model_spec(session, "audio", _row_audio_spec)
                 return ProviderModel(spec.provider_id, spec.model_id)
             if not is_custom_provider(selected.provider_id):
                 return selected
@@ -86,24 +81,13 @@ class AudioRuntime:
                 return selected
             return ProviderModel(spec.provider_id, spec.model_id)
 
-    async def for_identity(self, identity: ProviderModel) -> AudioTarget:
-        if not identity or not identity.provider_id or not identity.model_id:
-            raise ValueError("expected an audio provider and model")
-        return await self._read(identity=identity)
-
-    async def _read(
-        self,
-        *,
-        project: dict | None = None,
-        payload: dict | None = None,
-        identity: ProviderModel | None = None,
-    ) -> AudioTarget:
+    async def resolve(self, project: dict | None, payload: dict | None = None) -> AudioTarget:
         generation = self.capture_generation()
         async with self.resolver.session() as resolver:
-            selected = identity or await resolver.configured_audio_identity(project, payload)
+            selected = await resolver.configured_audio_identity(project, payload)
             if selected is None:
                 async with resolver._open_session() as (session, _):
-                    spec: AudioAssemblySpec = await _automatic_audio_spec(session)
+                    spec: AudioAssemblySpec = await automatic_model_spec(session, "audio", _row_audio_spec)
             elif is_custom_provider(selected.provider_id):
                 async with resolver._open_session() as (session, _):
                     spec = await _custom_audio_spec(session, selected)
@@ -135,20 +119,10 @@ async def _builtin_audio_spec(resolver: ConfigResolver, selected: ProviderModel)
 
 
 async def _row_audio_spec(session: AsyncSession, provider_id: str, row: CustomProviderModel) -> CustomAudioSpec | None:
-    try:
-        endpoint = await resolve_endpoint_spec(row.endpoint, CustomEndpointRepository(session).get)
-    except ValueError:
+    resolved = await resolve_model_row(session, provider_id, row, "audio")
+    if resolved is None:
         return None
-    if endpoint.media_type != "audio":
-        return None
-    entry = model_entry(row.model_id, "audio", row.entry_binding)
-    if entry is not None:
-        catalog.reject_discontinued_entry(provider_id, row.model_id, "audio", entry)
-    if not row.is_enabled:
-        return None
-    provider = await CustomProviderRepository(session).get_provider(row.provider_id)
-    if provider is None:
-        return None
+    provider, endpoint, _entry = resolved
     connection = ProviderConnectionSnapshot(provider.id, provider_id, provider.base_url, provider.api_key)
     return CustomAudioSpec(
         provider_id,
@@ -184,22 +158,6 @@ async def _custom_audio_spec(
     if len(candidates) == 1:
         return candidates[0]
     raise ValueError(f"custom model not found: {provider_id}/{selected.model_id}")
-
-
-async def _automatic_audio_spec(session: AsyncSession) -> CustomAudioSpec:
-    for row in await CustomProviderRepository(session).list_enabled_models_by_media_type("audio"):
-        if not row.is_default:
-            continue
-        try:
-            spec = await _row_audio_spec(session, make_provider_id(row.provider_id), row)
-        except ModelDiscontinuedError:
-            continue
-        if spec is not None:
-            return spec
-    raise NoAvailableProviderError(
-        "没有设置 audio 默认模型。请在「全局设置 → 默认模型」中选择，或先在「全局设置 → 供应商」配置供应商。",
-        media_type="audio",
-    )
 
 
 def _build_audio(spec: AudioAssemblySpec) -> AudioBackend:

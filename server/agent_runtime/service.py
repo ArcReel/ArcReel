@@ -109,10 +109,6 @@ class SessionSupersededError(MessageRewriteError):
     """Session has already been superseded by a newer branch."""
 
 
-class RewriteUnavailableError(MessageRewriteError):
-    """Engine does not support native fork/rewrite for this session."""
-
-
 class InterruptSettleTimeoutError(MessageRewriteError):
     """Timed out waiting for a running turn to settle after interrupt."""
 
@@ -1630,7 +1626,7 @@ class AssistantService:
                 if msg_type == "ask_user_question":
                     yield self._sse_event(
                         "question",
-                        await self._with_session_metadata(copy.deepcopy(message), session_id=session_id),
+                        {**copy.deepcopy(message), "session_id": session_id},
                     )
                     continue
 
@@ -1735,17 +1731,6 @@ class AssistantService:
         if api_error_status is not None:
             payload["api_error_status"] = api_error_status
         return payload
-
-    async def _with_session_metadata(
-        self,
-        payload: dict[str, Any],
-        *,
-        session_id: str,
-    ) -> dict[str, Any]:
-        normalized = dict(payload)
-        normalized["session_id"] = session_id
-        normalized.pop("sdk_session_id", None)
-        return normalized
 
     async def shutdown(self) -> None:
         await self.wakeup_coordinator.stop()

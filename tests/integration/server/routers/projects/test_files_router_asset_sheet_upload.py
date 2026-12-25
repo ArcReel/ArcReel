@@ -88,7 +88,6 @@ def test_sheet_uploaded_without_description_is_claimed_and_usable_as_a_reference
     assembled = storyboard_image_input(
         pm.load_project("demo"),
         script,
-        episode=1,
         resource_id="E1S01",
         observation=project_input_observation(project_dir),
     )
@@ -118,7 +117,7 @@ async def test_generating_after_upload_returns_the_sheet_to_its_generation_basis
         _upload(client, solid_png_bytes((10, 10, 200)))
     _serve_generation(monkeypatch, pm, SheetGenerator(project_dir, solid_png_bytes((90, 90, 90))))
 
-    result = await generation_tasks.execute_character_task("demo", "Alice", {})
+    result = await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
 
     sheet_path = result["file_path"]
     assert pm.load_project("demo")["characters"]["Alice"]["character_sheet"] == sheet_path
@@ -134,7 +133,7 @@ async def test_generating_a_sheet_without_description_is_still_refused_after_an_
     _serve_generation(monkeypatch, pm, SheetGenerator(project_dir, solid_png_bytes((90, 90, 90))))
 
     with pytest.raises(BadRequestError) as excinfo:
-        await generation_tasks.execute_character_task("demo", "Alice", {})
+        await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
 
     assert excinfo.value.key == "asset_description_required"
     assert _status(project_dir, sheet_path) is ArtifactStatus.CURRENT
@@ -157,7 +156,7 @@ async def test_restoring_the_uploaded_version_claims_it_by_the_upload_again(tmp_
     with client:
         _upload(client, uploaded)
     _serve_generation(monkeypatch, pm, SheetGenerator(project_dir, solid_png_bytes((90, 90, 90))))
-    await generation_tasks.execute_character_task("demo", "Alice", {})
+    await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
     use_project_manager(monkeypatch, pm)
     [upload_version] = [
         record["version"]
@@ -198,7 +197,7 @@ async def test_switching_back_to_an_uploaded_sheet_keeps_its_content_version(tmp
         _upload(client, uploaded)
     [upload_record] = _history(project_dir)["versions"]
     _serve_generation(monkeypatch, pm, SheetGenerator(project_dir, solid_png_bytes((90, 90, 90))))
-    await generation_tasks.execute_character_task("demo", "Alice", {})
+    await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
     use_project_manager(monkeypatch, pm)
     generated_record = next(record for record in _history(project_dir)["versions"] if record["is_current"])
 

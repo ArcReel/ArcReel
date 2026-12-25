@@ -28,8 +28,6 @@ logger = logging.getLogger(__name__)
 DASHSCOPE_BASE_URL = "https://dashscope.aliyuncs.com"
 
 
-DASHSCOPE_STATUS_PENDING = "PENDING"
-DASHSCOPE_STATUS_RUNNING = "RUNNING"
 DASHSCOPE_STATUS_SUCCEEDED = "SUCCEEDED"
 DASHSCOPE_STATUS_FAILED = "FAILED"
 DASHSCOPE_STATUS_CANCELED = "CANCELED"
@@ -72,8 +70,6 @@ def inspect_local_image_metadata(path: Path) -> tuple[str, int, int, int] | None
         with Image.open(source) as image:
             return (image.format or "").upper(), *image.size, size_bytes
 
-
-DASHSCOPE_POLL_INTERVAL_SECONDS = 15.0
 
 _KNOWN_SUFFIXES = ("/compatible-mode/v1", "/api/v1")
 
@@ -130,10 +126,6 @@ def _as_dict(value: object) -> dict:
 
 def _task_status(payload: dict) -> str | None:
     return _as_dict(payload.get("output")).get("task_status")
-
-
-def is_dashscope_succeeded(payload: dict) -> bool:
-    return _task_status(payload) == DASHSCOPE_STATUS_SUCCEEDED
 
 
 def is_dashscope_terminal(payload: dict) -> bool:

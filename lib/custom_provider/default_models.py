@@ -16,7 +16,6 @@
 from typing import TYPE_CHECKING
 
 from lib.backends.generation_type_buckets import (
-    BUCKETS_BY_MEDIA_TYPE,
     GenerationTypeBucket,
     custom_model_buckets,
 )
@@ -55,21 +54,6 @@ async def model_buckets(session: AsyncSession, model: CustomProviderModel) -> fr
         endpoint_spec=endpoint_spec,
         entry_binding=model.entry_binding,
     )
-
-
-_MEDIA_TYPE_BY_BUCKET: dict[str, str] = {
-    bucket: media_type for media_type, buckets in BUCKETS_BY_MEDIA_TYPE.items() for bucket in buckets
-}
-
-
-async def lacks_bucket(session: AsyncSession, model: CustomProviderModel, generation_type: str) -> bool:
-    """模型行确实产该媒体、但不具备该桶 —— 解析期能力闸的判据。
-
-    端点解析不出、或端点已改成别的媒体类型时返回 False：那是引用失效，由默认回退接手，不是能力缺失。
-    """
-    buckets = await model_buckets(session, model)
-    same_media = BUCKETS_BY_MEDIA_TYPE.get(_MEDIA_TYPE_BY_BUCKET.get(generation_type, ""), ())
-    return bool(buckets & frozenset(same_media)) and generation_type not in buckets
 
 
 async def filter_by_bucket(

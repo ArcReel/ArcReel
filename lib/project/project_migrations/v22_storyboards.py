@@ -117,7 +117,7 @@ def current_storyboards(
             if previous is None and not isinstance(item.get("image_prompt"), dict):
                 continue
             assembled = storyboard_image_input(
-                project, script, episode=episode, resource_id=item[field], observation=observation, item_index=index
+                project, script, resource_id=item[field], observation=observation, item_index=index
             )
             if _legacy_basis(assembled, previous).digest != entry.basis_digest:
                 continue

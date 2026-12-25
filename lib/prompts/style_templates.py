@@ -38,7 +38,6 @@ _STYLES = {
     "anim_itojunji": "惊悚诡异风、线条锐利，参考伊藤润二动画，数字漫画笔触、轻微颗粒感、哑光质感，惊悚压抑、悬疑感",
     "anim_90s_retro": "参考渡边信一郎作品风格，参考神山健治作品，90年代日本复古动漫风格，上世纪九十年代日漫风格的动漫，层次感，线条清晰，迷人氛围",
 }
-_CATEGORIES = ("live", "anim")
 
 
 def list_template_ids() -> list[str]:
@@ -51,13 +50,3 @@ def resolve_template_prompt(template_id: str) -> str:
 
 def is_known_template(template_id: str) -> bool:
     return template_id in _STYLES
-
-
-def list_templates_by_category() -> dict[str, list[dict]]:
-    """按 category 分组，返回列表保持定义顺序。
-    每项形如 {'id': 'live_xxx', 'prompt': '...'}。"""
-    grouped: dict[str, list[dict]] = {category: [] for category in _CATEGORIES}
-    for template_id in list_template_ids():
-        category = template_id.split("_", 1)[0]
-        grouped[category].append({"id": template_id, "prompt": resolve_template_prompt(template_id)})
-    return grouped

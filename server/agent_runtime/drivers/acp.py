@@ -39,7 +39,7 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
-from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
+from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -54,10 +54,12 @@ from server.agent_runtime.driver import (
     EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
-    OAuthInteraction,
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.base import (
+    CLI_STDOUT_BUFFER_LIMIT,
+    OAuthDriverBase,
+    OAuthLoginProcess,
     SubprocessSessionHandleBase,
     cancel_and_drain_tasks,
     fail_pending_futures,
@@ -83,7 +85,6 @@ ISOLATED_SESSION_MCP_BRIDGE_ARGS: tuple[str, ...] = (
     "from server.mcp.session_mcp_stdio_bridge import main; raise SystemExit(main())",
 )
 
-_CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _RPC_INIT_TIMEOUT_S = 30.0
 _RPC_CONTROL_TIMEOUT_S = 30.0
 _CANCEL_REPLY_TIMEOUT_S = 1.0
@@ -515,21 +516,6 @@ def build_acp_mcp_servers(
     return servers
 
 
-def resolve_acp_cli_path(
-    explicit_path: str | None = None,
-    *,
-    data_root: Path | None = None,
-    project_cwd: Path | None = None,
-) -> str | None:
-    """Resolve Antigravity / ACP binary: explicit path > ArcReel managed dir > login shell PATH."""
-    return resolve_cli_executable(
-        "acp",
-        explicit_path=explicit_path,
-        data_root=data_root,
-        project_cwd=project_cwd,
-    ).executable_path
-
-
 def _resolve_acp_launch_argv(
     spec: EngineSessionSpec,
     *,
@@ -547,7 +533,6 @@ def _resolve_acp_launch_argv(
             executable, literal_args = validate_literal_argv(
                 [conn_cli_path, *(conn_cli_args or [])],
                 data_root=spec.data_root,
-                project_cwd=spec.project_cwd,
                 require_exists=True,
             )
         except CliPathInvalidError as exc:
@@ -559,7 +544,6 @@ def _resolve_acp_launch_argv(
             "acp",
             explicit_path=fallback_explicit,
             data_root=spec.data_root,
-            project_cwd=spec.project_cwd,
         )
         if not resolved.executable_path:
             raise EngineCLINotFoundError(
@@ -818,9 +802,6 @@ def _derive_acp_account_ref(
     return None, None
 
 
-_terminate_process = terminate_subprocess
-
-
 @dataclass
 class _TurnAccumulator:
     message_uuid: str
@@ -846,11 +827,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         *,
         spec: EngineSessionSpec,
         default_cli_path: str | None = None,
-        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._spec = spec
         self._default_cli_path = default_cli_path
-        self._cli_manager = cli_manager if cli_manager is not None else get_cli_lifecycle_manager()
         self._process: asyncio.subprocess.Process | None = None
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
@@ -936,27 +915,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             return env
 
         env = await asyncio.to_thread(build_env)
-        try:
-            proc = await spawn_cli(
-                executable,
-                *literal_args,
-                engine="acp",
-                spec=self._spec,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(self._spec.project_cwd),
-                env=env,
-                limit=_CLI_STDOUT_BUFFER_LIMIT,
-            )
-        except FileNotFoundError as exc:
-            raise EngineCLINotFoundError(f"ACP executable not found at {executable!r}") from exc
-        except (OSError, NotImplementedError) as exc:
-            raise EngineConnectionError(f"Failed to spawn ACP process: {exc}") from exc
-
-        self._process = proc
-        self._stdout_task = asyncio.create_task(self._read_stdout(), name=f"acp-stdout-{self._spec.session_id}")
-        self._stderr_task = asyncio.create_task(self._read_stderr(), name=f"acp-stderr-{self._spec.session_id}")
+        await self._spawn_and_attach("acp", self._spawned_argv, env)
 
         init_result = await self._send_rpc(
             "initialize",
@@ -1122,23 +1081,20 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self._fail_pending_rpc(exc)
+            fail_pending_futures(self._pending_rpc, exc)
             self._event_queue.put_nowait(exc)
         finally:
             rc = await proc.wait()
             if rc not in (0, None) and not self._closed:
                 err = EngineProcessError(f"ACP agent exited with code {rc}", exit_code=rc)
-                self._fail_pending_rpc(err)
+                fail_pending_futures(self._pending_rpc, err)
                 self._event_queue.put_nowait(err)
             elif not self._closed:
-                self._fail_pending_rpc(EngineConnectionError("ACP agent closed stdout"))
+                fail_pending_futures(self._pending_rpc, EngineConnectionError("ACP agent closed stdout"))
             self._event_queue.put_nowait(None)
 
     def _forget_incoming(self, key: str, _task: asyncio.Task[None]) -> None:
         self._incoming_tasks.pop(key, None)
-
-    def _fail_pending_rpc(self, exc: BaseException) -> None:
-        fail_pending_futures(self._pending_rpc, exc)
 
     def _handle_rpc_response(self, frame: dict[str, Any]) -> None:
         req_id = frame.get("id")
@@ -1701,31 +1657,13 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                     await shutdown_subprocess(self._process, close_stdin_wait=2.0, terminate_grace=2.0)
                     await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
             finally:
-                self._fail_pending_rpc(EngineConnectionError("ACP session closed"))
+                fail_pending_futures(self._pending_rpc, EngineConnectionError("ACP session closed"))
                 self._event_queue.put_nowait(None)
 
         await self._run_close_once(_do_close)
 
 
-@dataclass
-class _AcpOAuthLoginProcess:
-    login_id: str
-    mode: Literal["browser", "remote_callback"]
-    cli_path: str
-    state_dir: str | None
-    process: asyncio.subprocess.Process | None = None
-    status: Literal["pending", "verifying", "completed", "failed"] = "pending"
-    interaction_kind: Literal["paste_code", "paste_callback_url", "browser_only"] | None = None
-    status_message: str | None = None
-    authorize_url: str | None = None
-    error: str | None = None
-    account_ref: str | None = None
-    account_label: str | None = None
-    plan_tier: str | None = None
-    reader_task: asyncio.Task[None] | None = None
-
-
-class AcpEngineDriver:
+class AcpEngineDriver(OAuthDriverBase[OAuthLoginProcess]):
     """Shared ``AgentEngineDriver`` for Antigravity and custom local ACP agents."""
 
     def __init__(
@@ -1741,11 +1679,7 @@ class AcpEngineDriver:
         self._oauth_timeout = oauth_timeout
         self._oauth_retention = oauth_retention
         self._antigravity_fast_probe_timeout_s = antigravity_fast_probe_timeout_s
-        self._cli_manager = cli_manager
-        self._oauth_logins: dict[str, _AcpOAuthLoginProcess] = {}
-
-    def _active_cli_manager(self) -> CliLifecycleManager:
-        return self._cli_manager if self._cli_manager is not None else get_cli_lifecycle_manager()
+        self._oauth_logins = {}
 
     @property
     def engine_kind(self) -> str:
@@ -1759,7 +1693,6 @@ class AcpEngineDriver:
         return AcpSessionHandle(
             spec=spec,
             default_cli_path=self._default_cli_path,
-            cli_manager=self._active_cli_manager(),
         )
 
     async def probe_auth(
@@ -1831,7 +1764,7 @@ class AcpEngineDriver:
                     stderr=asyncio.subprocess.DEVNULL,
                     cwd=tmp_dir,
                     env=env,
-                    limit=_CLI_STDOUT_BUFFER_LIMIT,
+                    limit=CLI_STDOUT_BUFFER_LIMIT,
                 )
             except OSError:
                 return EngineAuthProbe(
@@ -1920,7 +1853,7 @@ class AcpEngineDriver:
                     state_dir=state_dir,
                 )
             finally:
-                await _terminate_process(proc)
+                await terminate_subprocess(proc)
         finally:
             await run_sync_transaction(_cleanup_probe_dir)
 
@@ -1982,7 +1915,7 @@ class AcpEngineDriver:
             env=env,
         )
         login_id = f"acp-oauth-{uuid.uuid4().hex[:12]}"
-        state = _AcpOAuthLoginProcess(
+        state = OAuthLoginProcess(
             interaction_kind="browser_only" if mode == "browser" else "paste_code",
             login_id=login_id,
             mode=mode,
@@ -1994,66 +1927,46 @@ class AcpEngineDriver:
         url_ready = asyncio.Event()
 
         async def _monitor() -> None:
-            try:
-                async with asyncio.timeout(self._oauth_timeout):
-                    assert proc.stdout is not None
-                    while True:
-                        raw = await proc.stdout.readline()
-                        if not raw:
-                            break
-                        text = raw.decode("utf-8", errors="replace").strip()
-                        if text:
-                            match = _URL_RE.search(text)
-                            if match and state.authorize_url is None:
-                                state.authorize_url = match.group(0).rstrip(").,]")
-                                if mode == "browser":
-                                    state.interaction_kind = "browser_only"
-                                elif has_loopback_callback(state.authorize_url):
-                                    state.interaction_kind = "paste_callback_url"
-                                else:
-                                    state.interaction_kind = "paste_code"
-                                url_ready.set()
-                    rc = await proc.wait()
-                    if rc != 0:
-                        state.status = "failed"
-                        state.error = f"Antigravity login exited with code {rc}"
-                        return
-                    probe = await self.probe_auth(cli_path=state.cli_path, state_dir=state_dir, fast_probe=False)
-                    if probe.logged_in:
-                        state.status = "completed"
-                        state.account_ref = probe.account_ref
-                        state.account_label = probe.account_label
-                        state.plan_tier = probe.plan_tier
-                    else:
-                        state.status = "failed"
-                        state.error = (
-                            "Antigravity login finished but account verification timed out"
-                            if probe.auth_status == "unchecked"
-                            else "Antigravity login finished but account verification failed"
-                        )
-            except TimeoutError:
-                state.status = "failed"
-                state.error = "OAuth login expired"
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                state.status = "failed"
-                state.error = redact_diagnostic_text(exc)
-            finally:
-                await _terminate_process(proc)
-                state.process = None
-                url_ready.set()
-                asyncio.get_running_loop().call_later(self._oauth_retention, self._oauth_logins.pop, login_id, None)
+            async with self._monitor_login(state, url_ready):
+                assert proc.stdout is not None
+                while True:
+                    raw = await proc.stdout.readline()
+                    if not raw:
+                        break
+                    text = raw.decode("utf-8", errors="replace").strip()
+                    if text:
+                        match = _URL_RE.search(text)
+                        if match and state.authorize_url is None:
+                            state.authorize_url = match.group(0).rstrip(").,]")
+                            if mode == "browser":
+                                state.interaction_kind = "browser_only"
+                            elif has_loopback_callback(state.authorize_url):
+                                state.interaction_kind = "paste_callback_url"
+                            else:
+                                state.interaction_kind = "paste_code"
+                            url_ready.set()
+                rc = await proc.wait()
+                if rc != 0:
+                    state.status = "failed"
+                    state.error = f"Antigravity login exited with code {rc}"
+                    return
+                probe = await self.probe_auth(cli_path=state.cli_path, state_dir=state_dir, fast_probe=False)
+                if probe.logged_in:
+                    state.status = "completed"
+                    state.account_ref = probe.account_ref
+                    state.account_label = probe.account_label
+                    state.plan_tier = probe.plan_tier
+                else:
+                    state.status = "failed"
+                    state.error = (
+                        "Antigravity login finished but account verification timed out"
+                        if probe.auth_status == "unchecked"
+                        else "Antigravity login finished but account verification failed"
+                    )
 
         state.reader_task = asyncio.create_task(_monitor(), name=f"acp-oauth-{login_id}")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(url_ready.wait(), timeout=5.0)
-        return self._to_oauth_response(state)
-
-    async def poll_oauth_login(self, login_id: str) -> OAuthLoginStart:
-        state = self._oauth_logins.get(login_id)
-        if state is None:
-            raise KeyError(f"oauth login session not found: {login_id}")
         return self._to_oauth_response(state)
 
     async def complete_oauth_callback(
@@ -2097,24 +2010,6 @@ class AcpEngineDriver:
         del account_ref, cli_path, state_dir
         return []
 
-    @staticmethod
-    def _to_oauth_response(state: _AcpOAuthLoginProcess) -> OAuthLoginStart:
-        return OAuthLoginStart(
-            login_id=state.login_id,
-            engine_kind="acp",
-            mode=state.mode,
-            status=state.status,
-            status_message=state.status_message if state.status in ("pending", "verifying") else None,
-            interaction=OAuthInteraction(kind=state.interaction_kind, authorize_url=state.authorize_url)
-            if state.interaction_kind is not None
-            else None,
-            authorize_url=state.authorize_url,
-            account_ref=state.account_ref,
-            account_label=state.account_label,
-            plan_tier=state.plan_tier,
-            error=state.error,
-        )
-
 
 __all__ = [
     "ACP_BASE_CAPABILITIES",
@@ -2125,5 +2020,4 @@ __all__ = [
     "PermissionModeUnsupportedError",
     "build_acp_mcp_servers",
     "negotiate_acp_capabilities",
-    "resolve_acp_cli_path",
 ]

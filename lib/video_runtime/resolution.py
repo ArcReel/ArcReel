@@ -23,7 +23,6 @@ from lib.catalog import query as catalog
 from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.config.resolver import (
     ConfigResolver,
-    NoAvailableProviderError,
     ProviderModel,
     VideoBucketCapabilityError,
     VideoGenerationType,
@@ -32,16 +31,13 @@ from lib.config.resolver import (
     video_bucket_capability_missing,
     video_bucket_reference_unavailable,
 )
-from lib.custom_provider import is_custom_provider, make_provider_id, parse_provider_id
+from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.capabilities import custom_video_snapshot_from_entry
 from lib.custom_provider.definition_capabilities import decode_definition
-from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.custom_provider.endpoints import EndpointSpec, ProviderConnectionSnapshot
-from lib.custom_provider.model_facts import model_entry
 from lib.custom_provider.path_overrides import effective_path_overrides, endpoint_guard
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
-from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.video_request_facts import (
     ResolutionOverride,
@@ -53,6 +49,7 @@ from lib.generation.video_request_facts import (
 )
 from lib.video_runtime.assembly import BuiltinVideoSpec, CustomVideoSpec, VideoAssemblySpec
 from lib.video_runtime.builtin import declarative_definition
+from lib.video_runtime.custom_models import automatic_model_spec, resolve_model_row
 
 
 @dataclass(frozen=True)
@@ -224,9 +221,7 @@ async def builtin_video_spec(
     snapshot, builtin, definition, entry = _builtin_video_snapshot(selected, submitted=submitted, bucket=bucket)
     config = await load_builtin_config(resolver, selected.provider_id, rate_limiter)
     prefer_image_url = False
-    if hasattr(resolver, "_open_session") and builtin_endpoint_supports_image_url(
-        selected.provider_id, "video", builtin.endpoint
-    ):
+    if builtin_endpoint_supports_image_url(selected.provider_id, "video", builtin.endpoint):
         async with resolver._open_session() as (session, _):
             state_row = await BuiltinProviderModelRepository(session).get(selected.provider_id, selected.model_id)
             prefer_image_url = state_row is not None and state_row.image_input_mode == "url"
@@ -354,20 +349,10 @@ async def _custom_spec(
 async def _row_spec(
     session: AsyncSession, provider_id: str, row: CustomProviderModel, *, submitted: bool = False
 ) -> CustomVideoSpec | None:
-    try:
-        endpoint = await resolve_endpoint_spec(row.endpoint, CustomEndpointRepository(session).get)
-    except ValueError:
+    resolved = await resolve_model_row(session, provider_id, row, "video", submitted=submitted)
+    if resolved is None:
         return None
-    if endpoint.media_type != "video":
-        return None
-    entry = None if endpoint.kind == "comfyui" else model_entry(row.model_id, "video", row.entry_binding)
-    if not submitted and entry is not None:
-        catalog.reject_discontinued_entry(provider_id, row.model_id, "video", entry)
-    if not submitted and not row.is_enabled:
-        return None
-    provider = await CustomProviderRepository(session).get_provider(row.provider_id)
-    if provider is None:
-        return None
+    provider, endpoint, entry = resolved
     return custom_video_spec(provider, row, endpoint, entry)
 
 
@@ -402,16 +387,6 @@ def custom_video_spec(
 
 
 async def _automatic_spec(session: AsyncSession, bucket: VideoGenerationType | None) -> CustomVideoSpec:
-    for row in await CustomProviderRepository(session).list_enabled_models_by_media_type("video"):
-        if not row.is_default:
-            continue
-        try:
-            spec = await _row_spec(session, make_provider_id(row.provider_id), row)
-        except ModelDiscontinuedError:
-            continue
-        if spec and (bucket is None or bucket not in bucket_fit("video", spec.snapshot)):
-            return spec
-    raise NoAvailableProviderError(
-        "没有设置 video 默认模型。请在「全局设置 → 默认模型」中选择，或先在「全局设置 → 供应商」配置供应商。",
-        media_type="video",
+    return await automatic_model_spec(
+        session, "video", _row_spec, lambda spec: bucket is None or bucket not in bucket_fit("video", spec.snapshot)
     )

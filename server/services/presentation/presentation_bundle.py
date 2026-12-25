@@ -6,7 +6,6 @@ import shutil
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Protocol
 
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, safe_join
@@ -19,20 +18,6 @@ from server.services.presentation.presentation_read_model import (
 )
 
 
-class UnitPresentationReader(Protocol):
-    async def materialize_unit(
-        self,
-        *,
-        project_name: str,
-        resource_type: str,
-        resource_id: str,
-        variant: RenditionVariant,
-        video_version: int | None = None,
-        audio_version: int | None = None,
-    ) -> MaterializedPresentation:
-        raise NotImplementedError
-
-
 class PresentationBundleService:
     """Package unchanged selected media plus editable model/subtitle files."""
 
@@ -40,7 +25,7 @@ class PresentationBundleService:
         self,
         project_manager: ProjectManager,
         *,
-        presentation_reader: UnitPresentationReader | None = None,
+        presentation_reader: PresentationReadModelService | None = None,
     ) -> None:
         self._project_manager = project_manager
         self._reader = presentation_reader or PresentationReadModelService(project_manager)
@@ -117,4 +102,4 @@ def _selected_path(project_path: Path, relative_path: str) -> Path:
         raise PresentationUnavailableError("selected presentation media is unavailable") from exc
 
 
-__all__ = ["PresentationBundleService", "UnitPresentationReader"]
+__all__ = ["PresentationBundleService"]

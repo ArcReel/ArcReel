@@ -36,7 +36,6 @@ from lib.generation.generation_queue import (
 from lib.generation.request_identity import video_request_components
 from lib.generation.spec import resolve_target_settings
 from lib.generation.video_request_facts import (
-    DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestFacts,
     VideoRequestFactsFailure,
 )
@@ -80,7 +79,7 @@ from lib.script.reference_video.request_projection import (
 from lib.script.reference_video.units import reference_video_bucket
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_editor import ScriptEditError
-from lib.script.script_models import ReferenceResource, is_pending_authoring
+from lib.script.script_models import is_pending_authoring
 from lib.speech.character_voice import character_voice_binding
 from lib.speech.speech_artifact_provenance import build_video_duration_basis, with_staged_reference_audio
 from lib.speech.speech_composition import admit_script_unit, video_unit_replan_problems
@@ -94,9 +93,6 @@ from server.services.tasks.generation_context import VideoLaneRequest, resolve_g
 logger = logging.getLogger(__name__)
 
 
-ResolvedReferenceImage = ResolvedReferenceAsset
-
-
 async def _stage_provider_media_for_task(
     project_path: Path,
     task_id: str,
@@ -105,51 +101,6 @@ async def _stage_provider_media_for_task(
     """Bind the shared cancellation-safe staging operation to this module's patchable sync seam."""
 
     return await stage_provider_media_for_task(project_path, task_id, inputs, stage=stage_provider_media)
-
-
-def _render_unit_prompt(
-    unit: dict,
-    project: dict,
-    settings: VoiceRenderSettings,
-    *,
-    request_references: list[ReferenceResource] | None = None,
-) -> RenderedUnitPrompt:
-    """把 unit 的书写文稿渲染成三段论 backend prompt（见 ``lib.script.reference_video.prompt_render``）。
-
-    负向约束由 ``reference_video/unit`` 模版第三段的 ``Avoid`` 行承担，本路径不追加反向尾词；
-    ``storyboard/video`` 模版的 ``Avoid`` 行只服务图生视频路径。
-
-    空提示词的*结构校验*已上移到入队守卫点（``TaskSpec.from_request``），两条入队路径
-    （WebUI / SDK）在入队时即拒绝空提示词。此处保留一道防御性空检查，因为参考生视频的
-    提示词源是*可变*的 script 文件且执行期从新读取（队列 dedup 不看 payload，无法靠入队
-    快照兜底）：若提示词在入队后被改空、或在途遗留任务漏过守卫，这道检查避免空提示词被
-    机器生成的第一/三段撑成非空文本绕过 backend 的空值保护、白白消耗付费配额。检查落在
-    *引用语法文本*而非渲染结果上——三段论渲染恒产出非空第三段，渲染后已无从判别。
-
-    """
-    return render_video_unit_prompt(
-        unit,
-        project,
-        settings,
-        request_references=request_references,
-    )
-
-
-def default_unit_duration(request_facts: VideoRequestFactsResult, project: dict) -> int:
-    """新建 unit 的默认时长（秒）：项目偏好 > 收窄后的最短档位 > 兜底。
-
-    档位取视频请求事实收窄后的 ``allowed_durations``，使新建单元拿到的秒数落在它真正被生成时
-    能申请到的档位内。项目偏好不是当前档位成员时（换模型后配置漂移）不采信，退到最短档；事实
-    解析不出或时长由端点固定（没有档位可取）时退到共享规划基准，与执行层读不到
-    unit 时长时的兜底值同源。
-    """
-    if isinstance(request_facts, VideoRequestFactsFailure) or not request_facts.allowed_durations:
-        return DEFAULT_PLANNED_DURATION_SECONDS
-    durations = request_facts.allowed_durations
-    preferred = project.get("default_duration")
-    if isinstance(preferred, int) and not isinstance(preferred, bool) and preferred in durations:
-        return preferred
-    return min(durations)
 
 
 def _build_reference_audio_wiring(
@@ -446,7 +397,7 @@ async def execute_reference_video_task(
 
     audio_paths = await asyncio.to_thread(resolve_reference_audio_paths, project, project_path)
     voice_settings = VoiceRenderSettings.from_request_facts(request_facts, audio_ready=audio_paths)
-    rendered = _render_unit_prompt(
+    rendered = render_video_unit_prompt(
         unit,
         project,
         voice_settings,

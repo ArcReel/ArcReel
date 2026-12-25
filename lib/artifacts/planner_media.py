@@ -20,6 +20,7 @@ from lib.artifacts.artifact_version_provenance import (
     uploaded_video_version_basis,
 )
 from lib.artifacts.media_artifact_currency import (
+    build_current_audio_artifact_basis,
     build_current_video_artifact_basis,
 )
 from lib.artifacts.planner_assets import AssetAndGridPlannerMixin
@@ -34,11 +35,10 @@ from lib.artifacts.version_manager import VersionManager, selected_manual_upload
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.artifacts.visual_artifact_provenance import (
     UPLOADED_VIDEO_BASIS_KIND,
-    visual_file_digest,
 )
 from lib.bgm.library import bgm_basis, bgm_key, read_bgm_library
 from lib.edit_timeline.materials import project_sources
-from lib.infra.content_digest import unprefixed
+from lib.infra.content_digest import prefixed_sha256_file, unprefixed
 from lib.jianying_draft.basis import (
     DraftNarration,
     DraftUnitBasis,
@@ -47,6 +47,7 @@ from lib.jianying_draft.basis import (
     effective_unit_variant,
     jianying_draft_artifact_path,
 )
+from lib.material.work_files import material_file_digest
 from lib.project.project_schema import (
     parse_project_schema_version,
 )
@@ -59,7 +60,6 @@ from lib.speech.speech_artifact_provenance import (
     build_blocked_subtitle_basis,
     build_legacy_transition_presentation_basis,
     build_presentation_basis,
-    media_content_digest,
 )
 from lib.speech.speech_composition import (
     SpeechComposition,
@@ -163,7 +163,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
             self.entries[key] = self._media_entry(artifact_path, basis.digest, uploaded)
             return
         try:
-            target = parse_typed_media_version_target(resource_type, record, read_audio=self.audio_rules.read)
+            target = parse_typed_media_version_target(resource_type, record)
         except TypeError, ValueError:
             self._skip(
                 key,
@@ -190,8 +190,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                 return
         try:
             if resource_type == "audio":
-                current_basis = self.audio_rules.project(
-                    project=self.project,
+                current_basis = build_current_audio_artifact_basis(
                     item=item,
                     skeleton_kind=episode.kind,
                     version_record=record,
@@ -205,8 +204,6 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                     resource_type=resource_type,
                     resource_id=resource_id,
                     version_metadata=record,
-                    duration_override=self.duration_override,
-                    legacy_audio_entries=self._legacy_audio_entries(),
                 )
         except KeyError, OSError, TypeError, ValueError:
             self._skip(key, artifact_path, "current basis cannot be projected from the script")
@@ -239,12 +236,12 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
             if artifact.samefile(snapshot):
                 self._skip(key, artifact_path, "current media file is the version snapshot itself")
                 return None
-            artifact_digest = visual_file_digest(artifact)
+            artifact_digest = material_file_digest(artifact)
         except OSError:
             self._skip(key, artifact_path, "current media file cannot be read", category="unreadable")
             return None
         try:
-            snapshot_digest = visual_file_digest(snapshot)
+            snapshot_digest = material_file_digest(snapshot)
         except OSError:
             self._skip(key, artifact_path, "selected version snapshot cannot be read", category="unreadable")
             return None
@@ -801,9 +798,9 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         if snapshot is None or (not unselected and artifact is None):
             return None
         try:
-            content_digest = media_content_digest(snapshot)
+            content_digest = prefixed_sha256_file(snapshot)
             if artifact is not None and (
-                snapshot.samefile(artifact) or media_content_digest(artifact) != content_digest
+                snapshot.samefile(artifact) or prefixed_sha256_file(artifact) != content_digest
             ):
                 return None
             embedded_basis = ArtifactBasisDescriptor.from_dict(raw.get("basis"))
@@ -812,7 +809,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                     uploaded_video_version_basis(record, snapshot_digest=unprefixed(content_digest))
                 )
             else:
-                target = parse_typed_media_version_target(resource_type, record, read_audio=self.audio_rules.read)
+                target = parse_typed_media_version_target(resource_type, record)
                 if (
                     target.episode != episode.episode
                     or normalize_script_binding(target.script_file) != episode.script_file

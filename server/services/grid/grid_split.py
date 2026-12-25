@@ -31,30 +31,18 @@ from lib.artifacts.visual_artifact_provenance import (
     project_basis_records_asset_names,
     project_basis_style_description,
     snapshot_visual_references,
-    visual_file_digest,
     visual_references_match_snapshot,
 )
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.content_digest import digest_stream
 from lib.infra.path_safety import safe_join
 from lib.material.formal_objects import formal_commit
-from lib.material.work_files import local_work_files
+from lib.material.work_files import local_work_files, material_file_digest
 from lib.project.project_manager import get_project_manager
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
 
 logger = logging.getLogger(__name__)
-
-
-def _register_split_entries_atomically(
-    project_path: Path,
-    *,
-    entries: Mapping[ArtifactKey, ArtifactManifestEntry | None],
-    expected_entries: Mapping[ArtifactKey, ArtifactManifestEntry | None],
-) -> None:
-    """Registration boundary for all cells selected by one split."""
-
-    register_artifact_entries_atomically(project_path, entries, expected_entries=expected_entries)
 
 
 class GridImageNotReadyError(Exception):
@@ -209,8 +197,6 @@ async def _apply_grid_split(
             cell_assignments: list[tuple[int, str, str]] = []
 
             for cell, frame in zip(cells, grid.frame_chain, strict=True):
-                if frame.frame_type == "placeholder":
-                    continue
                 if frame.frame_type not in ("first", "transition"):
                     continue
                 if not frame.next_scene_id:
@@ -374,7 +360,7 @@ async def _apply_grid_split(
             def _register() -> None:
                 if source_key is not None and source_status is not None:
                     try:
-                        source_unchanged = visual_file_digest(grid_image_file) == composite_digest
+                        source_unchanged = material_file_digest(grid_image_file) == composite_digest
                     except OSError:
                         source_unchanged = False
                     if expected_sha256 is not None and not source_unchanged:
@@ -398,7 +384,7 @@ async def _apply_grid_split(
                 expected_entries = (
                     {source_key: source_entry} if source_key is not None and source_entry is not None else {}
                 )
-                register = register_entries or _register_split_entries_atomically
+                register = register_entries or register_artifact_entries_atomically
                 register(
                     project_path,
                     entries=manifest_entries,

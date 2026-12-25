@@ -29,7 +29,7 @@ from lib.db.models.agent import Agent
 from lib.infra.data_root_layout import DataRootLayout
 from server.agent_runtime.cli_installer import CliJob, install_cli, prune_pi_releases, supports_install
 from server.agent_runtime.cli_updates import CliUpdateChecker, CliUpdateInfo, CliUpdateStatus, compute_update_status
-from server.agent_runtime.process_env import build_agent_cli_env, build_claude_cli_env
+from server.agent_runtime.process_env import build_agent_cli_env
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ async def _probe_cli_version(
     *,
     engine_kind: str,
 ) -> str | None:
-    env = await asyncio.to_thread(build_claude_cli_env if engine_kind == "claude_code" else build_agent_cli_env)
+    env = await asyncio.to_thread(build_agent_cli_env)
     # Drivers import this manager while loading the package.
     from server.agent_runtime.drivers.base import probe_cli_version
 
@@ -273,16 +273,10 @@ def get_cli_lifecycle_manager() -> CliLifecycleManager:
     return _default_cli_manager
 
 
-def set_cli_lifecycle_manager(manager: CliLifecycleManager | None) -> None:
-    global _default_cli_manager
-    _default_cli_manager = manager
-
-
 __all__ = [
     "CliEngineStatus",
     "CliLifecycleManager",
     "cleanup_windows_pi",
     "get_cli_lifecycle_manager",
     "get_explicit_cli_paths_from_settings",
-    "set_cli_lifecycle_manager",
 ]

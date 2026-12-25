@@ -44,18 +44,6 @@ from lib.video_runtime.resolution import VideoRuntime, read_video_request_facts
 logger = logging.getLogger(__name__)
 
 
-async def storyboard_request_facts(
-    project: dict, config_resolver: ConfigResolver | None = None
-) -> VideoRequestFacts | VideoRequestFactsFailure:
-    """分镜路线读侧的视频请求事实：按项目生成模式定桶，消费单次解析能力快照与纯同步求值。"""
-    return await read_video_request_facts(
-        project,
-        route="storyboard",
-        generation_type=video_bucket_for_generation_mode(caps_generation_mode(project)),
-        resolver=config_resolver or ConfigResolver(async_session_factory),
-    )
-
-
 async def resolve_project_video_capabilities_and_facts(
     project: dict | None,
     *,
@@ -172,10 +160,6 @@ def reference_script_units(projects: ProjectManager, project_name: str, project:
     return units
 
 
-def video_facts_problem(failure: VideoRequestFactsFailure) -> dict:
-    return failure.problem_payload()
-
-
 def facts_duration_endpoint_fixed(result: VideoRequestFacts | VideoRequestFactsFailure) -> bool:
     """该桶的时长是否由端点固定；求值失败时为 False（未知不谎报）。"""
     return isinstance(result, VideoRequestFacts) and result.duration_endpoint_fixed
@@ -231,7 +215,7 @@ async def annotate_reference_unit_tiers(
         "excluded": (
             dict(without_ref_facts.excluded_durations) if isinstance(without_ref_facts, VideoRequestFacts) else None
         ),
-        "problem": None if isinstance(without_ref_facts, VideoRequestFacts) else video_facts_problem(without_ref_facts),
+        "problem": None if isinstance(without_ref_facts, VideoRequestFacts) else without_ref_facts.problem_payload(),
         "units": unit_capabilities,
     }
 

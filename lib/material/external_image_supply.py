@@ -46,16 +46,12 @@ from lib.infra.api_errors import ConflictError, UnprocessableError
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction, settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.material.formal_objects import (
-    EXTERNAL_FETCH_HOLDER_PREFIXES,
     INGEST_HOLDER_PREFIX,
     REF_ACTIVE,
     TASK_HOLDER_PREFIX,
-    TRIAL_RUN_HOLDER_PREFIX,
     ObjectStorageRelocatingError,
     collect_unreferenced_objects,
     connection_change_lock,
-    is_external_fetch_holder,
-    is_external_fetch_holder_expr,
     object_key_lock,
     same_connection,
 )
@@ -1011,11 +1007,6 @@ async def mark_lease_outcome(
         return int(getattr(result, "rowcount", 0) or 0)
 
 
-def lease_deletable_at(lease: ExternalImageLease, link: ProviderAssetLink | None = None) -> datetime:
-    """统一外部取图租约的最早可清理时间（见 ADR 0028）。"""
-    return external_lease_deletable_at(lease, link)
-
-
 async def _load_ingest_link(session: AsyncSession, lease: ExternalImageLease) -> ProviderAssetLink | None:
     if lease.holder_kind != "ingest" or not lease.holder_id.isdigit():
         return None
@@ -1046,7 +1037,7 @@ async def _sweep_public_relay_leases(
             if lease.next_attempt_at is not None and _aware(lease.next_attempt_at) > now:
                 continue
             link = await _load_ingest_link(session, lease)
-            if lease_deletable_at(lease, link) <= now:
+            if external_lease_deletable_at(lease, link) <= now:
                 due_ids.append(lease.id)
 
     deleted = 0
@@ -1056,7 +1047,7 @@ async def _sweep_public_relay_leases(
             if lease is None or lease.mode != "public_relay" or lease.state not in _ACTIVE_LEASE_STATES:
                 continue
             link = await _load_ingest_link(session, lease)
-            if lease_deletable_at(lease, link) > now:
+            if external_lease_deletable_at(lease, link) > now:
                 continue
             relpath = lease.local_relpath
             other_active = 0
@@ -1118,7 +1109,7 @@ async def _sweep_formal_object_leases(
             if lease.next_attempt_at is not None and _aware(lease.next_attempt_at) > now:
                 continue
             link = await _load_ingest_link(session, lease)
-            if lease_deletable_at(lease, link) <= now:
+            if external_lease_deletable_at(lease, link) <= now:
                 due_ids.append(lease.id)
 
     refs_released = 0
@@ -1137,7 +1128,7 @@ async def _sweep_formal_object_leases(
                 if lease is None or lease.mode != "formal_object" or lease.state not in _ACTIVE_LEASE_STATES:
                     continue
                 link = await _load_ingest_link(session, lease)
-                if lease_deletable_at(lease, link) > now:
+                if external_lease_deletable_at(lease, link) > now:
                     continue
                 if lease.connection_id is not None and lease.bucket and lease.object_key:
                     holder_key = lease.holder_key
@@ -1198,7 +1189,7 @@ async def _sweep_formal_object_leases(
                 if lease is None or lease.mode != "formal_object" or lease.state not in _ACTIVE_LEASE_STATES:
                     continue
                 link = await _load_ingest_link(session, lease)
-                if lease_deletable_at(lease, link) > now:
+                if external_lease_deletable_at(lease, link) > now:
                     continue
                 lease.state = "cleaned"
                 lease.cleaned_at = now
@@ -1419,7 +1410,6 @@ _register_declarative_supply_adapter()
 
 
 __all__ = [
-    "EXTERNAL_FETCH_HOLDER_PREFIXES",
     "HOLDER_KINDS",
     "INGEST_HOLDER_PREFIX",
     "PUBLIC_BASE_URL_SETTING",
@@ -1427,7 +1417,6 @@ __all__ = [
     "PUBLIC_RELAY_ROUTE_PREFIX",
     "PURPOSE_BY_HOLDER_KIND",
     "TASK_HOLDER_PREFIX",
-    "TRIAL_RUN_HOLDER_PREFIX",
     "VALID_LEASE_PURPOSES",
     "ExternalImageConnectionChangedError",
     "ExternalImageContentMismatchError",
@@ -1447,10 +1436,7 @@ __all__ = [
     "format_holder_key",
     "get_external_image_supply_status",
     "get_public_base_url",
-    "is_external_fetch_holder",
-    "is_external_fetch_holder_expr",
     "issue_external_image_url",
-    "lease_deletable_at",
     "mark_lease_outcome",
     "normalize_optional_public_base_url",
     "normalize_public_base_url",

@@ -9,7 +9,6 @@
 """
 
 import asyncio
-import logging
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
@@ -26,8 +25,6 @@ from server.services.currency.upload_finalize import (
     resolve_derivative_upload_target,
     validate_upload,
 )
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 

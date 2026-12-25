@@ -19,7 +19,6 @@ from urllib.parse import urlsplit
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, VIDEO_TIER_SHORT_EDGE, short_edge_to_resolution
 from arcreel_market_core.endpoint_definition.kinds import COMFYUI_KIND
 from arcreel_market_core.endpoint_definition.media_type import definition_media_type
-from arcreel_market_core.video_backend_contract import VideoCapabilities
 from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 from lib.backends.audio_backends.dashscope_speech_synthesizer import (
     SPEECH_SYNTHESIZER_PATH,
@@ -46,7 +45,7 @@ from lib.backends.image_backends.kling_model_path import KlingModelPathImageBack
 from lib.backends.image_backends.minimax import H3_EDITS_PATH as MINIMAX_H3_EDITS_PATH
 from lib.backends.image_backends.minimax import H3_GENERATIONS_PATH as MINIMAX_H3_GENERATIONS_PATH
 from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend, MiniMaxImageBackend
-from lib.backends.image_backends.openai import OpenAIImageBackend
+from lib.backends.image_backends.openai import ImageBackendMode, OpenAIImageBackend
 from lib.backends.image_backends.openai_chat import OpenAIChatImageBackend
 from lib.backends.image_backends.openrouter import IMAGES_PATH as OPENROUTER_IMAGES_PATH
 from lib.backends.image_backends.openrouter import MODELS_PATH as OPENROUTER_MODELS_PATH
@@ -70,7 +69,6 @@ from lib.backends.video_backends.kling import KLING_BACKENDS
 from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
 from lib.backends.video_backends.openai import OpenAIVideoBackend
 from lib.backends.video_backends.vidu import VIDU_BACKENDS
-from lib.backends.video_capabilities import channel_projection, video_endpoint
 from lib.capabilities.kernel import Endpoint, EndpointDurations, FixedDuration
 from lib.config.url_utils import (
     ANTHROPIC_MESSAGES_PATH,
@@ -175,9 +173,7 @@ class EndpointSpec:
     build_backend: BackendBuilder
     source: Literal["builtin", "custom"] = "builtin"
     image_capabilities: frozenset[ImageCapability] | None = None
-    describe_text: Endpoint | None = None
     describe_image: Endpoint | None = None
-    video_max_reference_images: int | None = None
     describe_video: Callable[[str, CatalogEntry | None], Endpoint] | None = None
     definition: Mapping[str, Any] | None = None
     requests: tuple[EndpointRequest, ...] = ()
@@ -186,8 +182,6 @@ class EndpointSpec:
     def text_description(self) -> Endpoint:
         if self.media_type != "text":
             raise ValueError(f"endpoint {self.key!r} is {self.media_type}, not text")
-        if self.describe_text is not None:
-            return self.describe_text
         return text_endpoint(self.key)
 
     def image_description(self) -> Endpoint:
@@ -208,15 +202,7 @@ class EndpointSpec:
             raise ValueError(f"endpoint {self.key!r} is {self.media_type}, not video")
         if self.describe_video is not None:
             return self.describe_video(model_id, entry)
-        if self.video_max_reference_images is None or self.video_max_reference_images < 0:
-            raise ValueError(f"invalid video capability declaration for {self.key!r}")
-        return video_endpoint(VideoCapabilities(max_reference_images=self.video_max_reference_images))
-
-    @property
-    def video_caps_for_model(self) -> Callable[[str, CatalogEntry | None], VideoCapabilities] | None:
-        if self.describe_video is None:
-            return None
-        return lambda model, entry=None: channel_projection(self.video_description(model, entry))
+        raise ValueError(f"invalid video capability declaration for {self.key!r}")
 
     @property
     def end_image_capable(self) -> bool:
@@ -248,19 +234,6 @@ class EndpointSpec:
         return "python" if self.definition is None else str(self.definition["kind"])
 
     @property
-    def duration_tier_optional(self) -> bool:
-        """该端点的 ``supported_durations`` 允不允许是空集。
-
-        ComfyUI 端点的时长可以整维不由 ArcReel 驱动（ADR 0014）：``frames`` 未绑定或读不到
-        帧率来源时，这份 workflow 出它自己那一档，档位空集是如实的声明而非缺失。其余端点照 ADR 0015
-        办——空集即配置缺陷，解析期 fail loud 把用户引回配置页。
-
-        判据挂在 spec 上而不是留给各消费方比 ``kind``：能力解析在 ``lib.config`` 层，那一层按分层
-        契约够不到 ``kind`` 常量所在的模块，取一个已解析好的 spec 上的属性则无需 import。
-        """
-        return self.kind == COMFYUI_KIND
-
-    @property
     def size_fixed(self) -> bool:
         """尺寸这一维是不是由端点固定、比例与分辨率选择对它无效。
 
@@ -274,9 +247,7 @@ class EndpointSpec:
     def duration_fixed(self) -> bool:
         """时长这一维是不是由端点固定：ComfyUI 端点上 ``frames`` 未绑定即为真。
 
-        与 :attr:`duration_tier_optional` 是两件事：后者说的是「档位允不允许是空集」，本属性说的
-        是「用户能不能编辑档位」。绑了 ``frames`` 却读不到帧率来源时档位同样是空集，但那是一份
-        可修的定义（补一个 ``fps`` 绑定或手填帧率），不是这份 workflow 的时长天生固定。
+        绑定了 ``frames`` 却读不到帧率时，档位也为空，但可通过补充 ``fps`` 绑定或手填帧率修复。
         """
         if self.media_type == "video" and self.kind == COMFYUI_KIND:
             return self.video_description("").duration == FixedDuration("no_frames")
@@ -418,48 +389,20 @@ def _build_anthropic_messages(
 
 
 def _build_openai_images(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, mode: ImageBackendMode = "both"
 ) -> CustomImageBackend:
+    requests = {
+        "both": (_OPENAI_IMAGES_GENERATE, _OPENAI_IMAGES_EDIT),
+        "generations_only": (_OPENAI_IMAGES_GENERATE,),
+        "edits_only": (_OPENAI_IMAGES_EDIT,),
+    }[mode]
     base_url = ensure_openai_base_url(provider.base_url)
     delegate = OpenAIImageBackend(
         api_key=provider.api_key,
         base_url=base_url,
         model=model_id,
-        transport_layer=path_override_layer(
-            (_OPENAI_IMAGES_GENERATE, _OPENAI_IMAGES_EDIT), path_overrides, provider.base_url, base_url, model_id
-        ),
-    )
-    return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_openai_images_generations(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-) -> CustomImageBackend:
-    base_url = ensure_openai_base_url(provider.base_url)
-    delegate = OpenAIImageBackend(
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        mode="generations_only",
-        transport_layer=path_override_layer(
-            (_OPENAI_IMAGES_GENERATE,), path_overrides, provider.base_url, base_url, model_id
-        ),
-    )
-    return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_openai_images_edits(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-) -> CustomImageBackend:
-    base_url = ensure_openai_base_url(provider.base_url)
-    delegate = OpenAIImageBackend(
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        mode="edits_only",
-        transport_layer=path_override_layer(
-            (_OPENAI_IMAGES_EDIT,), path_overrides, provider.base_url, base_url, model_id
-        ),
+        mode=mode,
+        transport_layer=path_override_layer(requests, path_overrides, provider.base_url, base_url, model_id),
     )
     return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
@@ -1035,7 +978,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         request_method="POST",
         request_path_template="/v1/images/generations",
         image_capabilities=frozenset({ImageCapability.TEXT_TO_IMAGE}),
-        build_backend=_build_openai_images_generations,
+        build_backend=partial(_build_openai_images, mode="generations_only"),
         requests=(_OPENAI_IMAGES_GENERATE,),
         metering_backend=OpenAIImageBackend,
     ),
@@ -1047,7 +990,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         request_method="POST",
         request_path_template="/v1/images/edits",
         image_capabilities=frozenset({ImageCapability.IMAGE_TO_IMAGE}),
-        build_backend=_build_openai_images_edits,
+        build_backend=partial(_build_openai_images, mode="edits_only"),
         requests=(_OPENAI_IMAGES_EDIT,),
         metering_backend=OpenAIImageBackend,
     ),
@@ -1353,37 +1296,12 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
 
 
 def validate_video_caps_declaration(spec: EndpointSpec) -> None:
-    """校验单条 spec 的参考图上限来源：caps_fn 若声明必须可调用；video endpoint 必须「int cap」
-    XOR「caps_fn 非 None」恰一、且 int cap 非负；非 video endpoint 两者皆 None。misconfig（caps_fn
-    填成非 callable、多 model 共享端点漏配 caps_fn、同时声明二者、或声明负数 cap）在构造处
-    fail-fast，而非等到 request 期 resolver 才抛。
-
-    内置注册表在 import 期逐条过此校验；声明式端点在 declarative_endpoint_spec 里构造完即过这里
-    ——各来源的 spec 走同一条不变式，能力判定层因此不必区分 spec 从哪来。
-    """
-    key = spec.key
-    cap = spec.video_max_reference_images
-    caps_fn = spec.describe_video
-    has_int = cap is not None
-    if caps_fn is not None and not callable(caps_fn):
-        raise ValueError(f"endpoint {key!r} declares non-callable video_caps_for_model: {caps_fn!r}")
-    has_fn = callable(caps_fn)
+    """视频端点必须提供能力描述函数，其他端点不得声明视频能力。"""
     if spec.media_type == "video":
-        if has_int == has_fn:
-            raise ValueError(
-                f"video endpoint {key!r} must declare exactly one of video_max_reference_images "
-                f"(int) or video_caps_for_model (callable), got "
-                f"video_max_reference_images={cap!r}, "
-                f"describe_video={caps_fn!r}"
-            )
-        if cap is not None and cap < 0:
-            raise ValueError(f"video endpoint {key!r} declares negative video_max_reference_images: {cap}")
-    elif has_int or has_fn:
-        raise ValueError(
-            f"non-video endpoint {key!r} must not declare video caps, got "
-            f"video_max_reference_images={cap!r}, "
-            f"describe_video={caps_fn!r}"
-        )
+        if not callable(spec.describe_video):
+            raise ValueError(f"video endpoint {spec.key!r} must declare callable describe_video")
+    elif spec.describe_video is not None:
+        raise ValueError(f"non-video endpoint {spec.key!r} must not declare video caps")
 
 
 _BASE_URL_PLACEHOLDER = re.compile(r"\{\{\s*base_url\s*\}\}")
@@ -1513,9 +1431,8 @@ def declarative_endpoint_spec(
     媒体类型经 :func:`definition_media_type` 读，与市场索引、镜像列同一读法，并决定 backend 走
     图片还是视频通道。
 
-    能力由定义显式全量声明，与 model 无关。视频走 video_caps_for_model 这条「四字段全量声明」的
-    通路（返回同一份常量），而不是只能表达参考图上限的 video_max_reference_images；图片的能力
-    与 backend 共读 :func:`image_capabilities_from_definition`，生成前的闸门与这里投影的不会分叉。
+    能力由定义显式声明，与 model 无关。视频通过 describe_video 返回同一份能力描述。
+    图片与 backend 共读 :func:`image_capabilities_from_definition`。
     """
     media_type = definition_media_type(definition)
     is_video = media_type == "video"
@@ -1702,36 +1619,8 @@ def static_media_type(endpoint: str) -> str:
     return endpoint_to_media_type(endpoint)
 
 
-def endpoint_to_image_capabilities(endpoint: str) -> frozenset[ImageCapability]:
-    """返回 image 类 endpoint 的 capability 集合。非 image 类抛 ValueError。"""
-    spec = get_endpoint_spec(endpoint)
-    if spec.image_capabilities is None:
-        raise ValueError(f"endpoint {endpoint!r} is not an image endpoint")
-    return spec.image_capabilities
-
-
-def endpoint_reference_image_limit(spec: EndpointSpec) -> int | None:
-    """图片端点静态声明的参考图上限（通道事实），与端点单一能力描述同源。"""
-    if spec.media_type != "image":
-        return None
-    description = spec.image_description()
-    limit = description.limits.get("max_reference_images")
-    if limit is None:
-        limit = description.defaults.get("max_reference_images")
-    return int(limit) if isinstance(limit, int) and limit > 0 else None
-
-
-def endpoint_accepts_explicit_quality(spec: EndpointSpec) -> bool:
-    """图片端点是否接受显式画质（通道事实），与端点单一能力描述同源。"""
-    return spec.media_type == "image" and "explicit_quality" in spec.image_description().slots
-
-
-def list_endpoints_by_media_type(media_type: str) -> list[EndpointSpec]:
-    return [ENDPOINT_REGISTRY[k] for k in ENDPOINT_KEYS_BY_MEDIA_TYPE.get(media_type, ())]
-
-
 _ENDPOINT_SPEC_EXCLUDED_FIELDS = frozenset(
-    {"build_backend", "describe_text", "describe_image", "describe_video", "metering_backend", "definition"}
+    {"build_backend", "describe_image", "describe_video", "metering_backend", "definition"}
 )
 
 

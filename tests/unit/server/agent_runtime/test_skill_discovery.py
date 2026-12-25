@@ -88,7 +88,7 @@ async def test_acp_before_turn_and_pi_commands_are_isolated(workspace, tmp_path)
     assert {r["name"] for r in rows if r["scope"] == "engine"} == {"early", "state", "shared"}
     pi = Agent(id=2, engine_kind="pi")
     spec.connection = pi
-    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle = PiSessionHandle(spec=spec, cli_path=None)
     proc = CliProcess(())
     handle._process = proc
     commands = [
@@ -178,7 +178,7 @@ async def test_claude_init_filters_tui_and_preserves_skills(workspace, tmp_path,
     agent = Agent(id=5, engine_kind="claude_code", state_dir=str(tmp_path / "state"))
     write_skill(project / ".claude/skills", "inspect")
     spec = EngineSessionSpec("s", "demo", project, tmp_path, "default", connection=agent)
-    handle = ClaudeCodeSessionHandle(spec=spec, cli_path=None, limits_cache={}, cli_manager=object())
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path=None, limits_cache={})
     proc = CliProcess(())
     handle._process = proc
     await discovery.snapshot("demo", agent)

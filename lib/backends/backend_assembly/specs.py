@@ -8,7 +8,6 @@ from lib.backends.builtin_endpoints import PROVIDER_ENDPOINTS, builtin_model_end
 from lib.backends.providers import video_audio_always_billed
 from lib.backends.video_capabilities import (
     VideoEndpointCapabilities,
-    channel_projection,
     effective_video_capabilities,
     entry_video_facts,
     projected_video_capabilities,
@@ -215,11 +214,6 @@ def _validate_provider_specs() -> None:
 
 _validate_provider_specs()
 
-PROVIDER_SPEC_REGISTRY: dict[tuple[str, str], ProviderSpec] = {
-    key: PROVIDER_ENDPOINT_SPECS[(declared.provider_id, declared.default)]
-    for key, declared in PROVIDER_ENDPOINTS.items()
-}
-
 
 def get_provider_spec(provider_id: str, media_type: str, endpoint: str | None = None) -> ProviderSpec:
     """内置供应商经 ``endpoint`` 调用时的构造规格；不给端点时取默认端点。端点不在可选端点里时抛 ``ValueError``。"""
@@ -354,17 +348,6 @@ def builtin_video_snapshot_from_view(
     )
 
 
-def two_sided_builtin_video_capabilities(
-    channel: VideoCapabilities, provider_id: str, model_id: str
-) -> VideoCapabilities:
-    """调用通道给出的能力与模型条目两侧求值，不含能力覆盖；设置页的原值就是它。
-
-    条目取供应商模型对应的那个：官方收录的取清单所引的条目，用户添加的取条目绑定或按名字现查的结果。
-    """
-    entry = catalog.provider_model_entry(provider_id, model_id, "video")
-    return effective_video_capabilities(channel, entry_video_facts(entry))
-
-
 def effective_builtin_video_capabilities(
     channel: VideoCapabilities, provider_id: str, model_id: str
 ) -> VideoCapabilities:
@@ -384,17 +367,6 @@ def _builtin_video_spec(provider_id: str, model_id: str, endpoint: str | None) -
     if endpoint is not None:
         return get_provider_spec(provider_id, "video", endpoint)
     return builtin_model_spec(provider_id, "video", model_id)
-
-
-def declared_builtin_video_capabilities(
-    provider_id: str, model_id: str, *, endpoint: str | None = None
-) -> VideoCapabilities:
-    """内置视频调用通道的声明（通道事实），不含模型条目与用户的能力覆盖；声明式端点从随版定义读，其余沿用 backend registry。
-
-    通道取模型挂接的端点（:func:`builtin_model_endpoint`）；``endpoint`` 给出时按它求值，供保存前核对换端点后的能力覆盖。
-    """
-    entry = catalog.provider_model_entry(provider_id, model_id, "video")
-    return channel_projection(_builtin_video_description(provider_id, model_id, endpoint, entry))
 
 
 def _builtin_video_description(

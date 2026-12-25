@@ -10,7 +10,6 @@ import asyncio
 import logging
 import random
 import re
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -899,11 +898,9 @@ class EventLogService:
     async def list_entries(
         self,
         session_id: str,
-        project_cwd: Path | str | None = None,
         *,
         after_seq: int = -1,
     ) -> list[dict[str, Any]]:
-        _ = project_cwd
         return await self._store.list_after(session_id, after_seq)
 
     async def resolve_prefix_anchor(self, session_id: str, prefix: list[dict[str, Any]]) -> str | None:
@@ -944,8 +941,6 @@ class EventLogService:
         self,
         session_id: str,
         entry_uuid: str,
-        project_cwd: Path | str | None = None,
     ) -> str | None:
         """把事件日志里的用户条目 uuid 解析为引擎线程内的锚点 uuid。"""
-        _ = project_cwd
         return await self._store.find_user_message_link(session_id, entry_uuid)

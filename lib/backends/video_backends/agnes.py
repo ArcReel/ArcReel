@@ -497,8 +497,6 @@ class AgnesVideoBackend(
         client: httpx2.AsyncClient,
         video_id: str,
         request: VideoGenerationRequest,
-        *,
-        record: bool = True,
     ) -> dict:
         """按 ``video_id`` 查询成片任务；2.5 同时携带 ``model_name``。
 
@@ -509,7 +507,7 @@ class AgnesVideoBackend(
         async def fetch() -> dict:
             return await self._query_video_once(client, video_id)
 
-        attempt = recording_poll(fetch, request, stage="result") if record else fetch
+        attempt = recording_poll(fetch, request, stage="result")
         return await with_artifact_retry(
             attempt,
             label="Agnes",
@@ -580,7 +578,7 @@ class AgnesVideoBackend(
 
         video_url, queried = await self._resolve_video_url(client, final, request)
 
-        await self._download_with_retry(video_url, request.output_path)
+        await download_resumable_video(video_url, request.output_path, label="Agnes")
         logger.info("Agnes 视频下载完成: %s", request.output_path)
 
         return VideoGenerationResult(
@@ -593,11 +591,6 @@ class AgnesVideoBackend(
             seed=request.seed,
             generate_audio=self.endpoint.v25,
         )
-
-    @staticmethod
-    async def _download_with_retry(video_url: str, output_path: Path) -> None:
-        """下载成片 URL（幂等 GET），走共用的产物下载预算，不回退到重跑生成 POST。"""
-        await download_resumable_video(video_url, output_path, label="Agnes")
 
 
 class Agnes25VideoBackend(AgnesVideoBackend):

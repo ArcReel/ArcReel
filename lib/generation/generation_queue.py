@@ -887,9 +887,7 @@ class GenerationQueue:
         elif commit_guard is not None and task_type in {"video", "reference_video"} and script_file:
             while True:
                 try:
-                    async with generation_admission_lock(
-                        project_name=project_name, script_file=script_file, resource_id=resource_id
-                    ):
+                    async with generation_admission_lock(project_name=project_name, resource_id=resource_id):
                         result = await _enqueue()
                     break
                 except portalocker.AlreadyLocked:
@@ -898,7 +896,6 @@ class GenerationQueue:
         elif task_type in {"tts", "video", "reference_video", "storyboard", "image_edit"} and script_file:
             async with generation_admission_lock(
                 project_name=project_name,
-                script_file=script_file,
                 resource_id=resource_id,
             ):
                 # 重画与指令编辑写入同一分镜图，但数据库的活动键包含任务类型。
@@ -1378,11 +1375,6 @@ class GenerationQueue:
 
         async with self._task_repo() as repo:
             return await repo.is_worker_online(name=name)
-
-    async def get_worker_lease(self, *, name: str = "default") -> dict[str, Any] | None:
-
-        async with self._task_repo() as repo:
-            return await repo.get_worker_lease(name=name)
 
 
 def get_generation_queue() -> GenerationQueue:

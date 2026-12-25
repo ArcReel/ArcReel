@@ -42,13 +42,6 @@ router = APIRouter()
 
 AssetType = Literal["character", "scene", "prop", "product"]
 
-_NOT_FOUND_KEYS: dict[str, str] = {
-    "character": "character_not_found",
-    "scene": "project_scene_not_found",
-    "prop": "prop_not_found",
-    "product": "product_not_found",
-}
-
 
 class AssetSheetBatchRequest(BaseModel):
     """批量生成的范围：``asset_type``（画廊类型页）与 ``episode_id``（集层）二选一。"""

@@ -439,64 +439,6 @@ async def submit_sdk[T](
     )
 
 
-def _dig(payload: object, path: tuple[str | int, ...]) -> object | None:
-    """按 path 逐层走 dict key / list 下标（int 段表 list 下标），任一层缺失返回 None。"""
-    cur: object = payload
-    for seg in path:
-        if isinstance(seg, int):
-            if not isinstance(cur, list) or seg >= len(cur):
-                return None
-            cur = cur[seg]
-        else:
-            if not isinstance(cur, dict) or seg not in cur:
-                return None
-            cur = cur[seg]
-    return cur
-
-
-def first_str_by_paths(payload: object, paths: tuple[tuple[str | int, ...], ...]) -> str | None:
-    """按优先级逐个试取第一个非空字符串值（int 容忍并 str 化）。
-
-    各家回包结构不一致时，用一张按优先级排序的路径表容错取值，而不是为每种形状写一条分支。
-    """
-    for path in paths:
-        val = _dig(payload, path)
-        if isinstance(val, str) and val.strip():
-            return val.strip()
-        if isinstance(val, int) and not isinstance(val, bool):
-            return str(val)
-    return None
-
-
-def first_mapping_by_paths(payload: object, paths: tuple[tuple[str | int, ...], ...]) -> dict | None:
-    """按优先级逐个试取第一个 dict 值；取不到返回 None。
-
-    同 ``first_str_by_paths``，用于回包里成组的子结构（如 metadata）——形状随部署变化时
-    与状态、视频地址走同一张优先级表，不各写一套形状分支。
-    """
-    for path in paths:
-        val = _dig(payload, path)
-        if isinstance(val, dict):
-            return val
-    return None
-
-
-_ERROR_PATHS: tuple[tuple[str | int, ...], ...] = (("error",), ("data", "error"))
-
-
-def extract_provider_error_message(state: object) -> str:
-    """从回包里尽力取供应商错误描述（dict 取 message/name，或直接是字符串）；取不到返回 unknown。"""
-    for path in _ERROR_PATHS:
-        err = _dig(state, path)
-        if isinstance(err, dict):
-            for value in (err.get("message"), err.get("name")):
-                if isinstance(value, str) and value.strip():
-                    return value.strip()
-        elif isinstance(err, str) and err.strip():
-            return err.strip()
-    return "unknown"
-
-
 on_poll_started = ContextVar[Callable[[], None] | None]("on_poll_started", default=None)
 
 

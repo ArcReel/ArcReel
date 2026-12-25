@@ -732,7 +732,7 @@ async def test_codex_hot_model_switch_bills_each_model_only_its_own_thread_usage
         model="model-a",
         resume_thread_id="thread-prior" if resumed else None,
     )
-    handle = CodexSessionHandle(spec=spec, cli_path=None, limits_cache={}, cli_manager=object())
+    handle = CodexSessionHandle(spec=spec, cli_path=None, limits_cache={})
     meter = TurnUsageMeter(resumed=resumed)
     prior = 1000 if resumed else 0
 
@@ -771,7 +771,7 @@ async def test_pi_interrupt_withdraws_pending_approval_before_abort(tmp_path: Pa
         permission_mode="approval-required",
         on_approval=_on_approval,
     )
-    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle = PiSessionHandle(spec=spec, cli_path=None)
     written: list[dict[str, Any]] = []
     commands: list[dict[str, Any]] = []
 
@@ -809,7 +809,7 @@ def _codex_handle_with_rpc(tmp_path: Path, rpc: Any) -> CodexSessionHandle:
         model="gpt-5.4",
         resume_thread_id="thread-1",
     )
-    handle = CodexSessionHandle(spec=spec, cli_path=None, limits_cache={}, cli_manager=object())
+    handle = CodexSessionHandle(spec=spec, cli_path=None, limits_cache={})
     handle._rpc_call = rpc
     return handle
 
@@ -865,7 +865,7 @@ async def test_pi_queued_input_settles_when_pi_dequeues_it(tmp_path: Path) -> No
     spec = EngineSessionSpec(
         session_id="sess-pi-queue", project_name="demo", project_cwd=tmp_path, data_root=tmp_path, user_id="default"
     )
-    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle = PiSessionHandle(spec=spec, cli_path=None)
     sent: list[dict[str, Any]] = []
 
     async def _rpc(payload: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
@@ -1340,7 +1340,7 @@ async def test_pi_compact_while_streaming_waits_for_idle(tmp_path, monkeypatch, 
         handle._write_json_line = write
 
     monkeypatch.setattr(PiSessionHandle, "start", start)
-    engine, _, service, _, _ = await _make_env(tmp_path, PiDriver(cli_manager=object()))
+    engine, _, service, _, _ = await _make_env(tmp_path, PiDriver())
     try:
         async with asyncio.timeout(5):
             sid = (await service.send_or_create("demo", "first"))["session_id"]
@@ -1373,7 +1373,7 @@ async def test_pi_compact_closed_stdin_rejects_before_start(tmp_path):
     from tests.unit.server.agent_runtime.cli_process_support import CliProcess
 
     spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default")
-    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle = PiSessionHandle(spec=spec, cli_path=None)
     handle._process = proc = CliProcess(())
     proc.stdin.close()
     with pytest.raises(EngineInputNotSentError):
@@ -1407,7 +1407,7 @@ def _pi_compact_process(*, cancel_on_abort=False):
 
 async def test_pi_clean_exit_before_compact_reply_reports_error_before_eof(tmp_path):
     spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default")
-    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle = PiSessionHandle(spec=spec, cli_path=None)
     handle._process = proc = _pi_compact_process()
     try:
         async with asyncio.timeout(3):
@@ -1426,7 +1426,7 @@ async def test_pi_clean_exit_before_compact_reply_reports_error_before_eof(tmp_p
 @pytest.mark.parametrize("delayed_exit", [False, True])
 async def test_pi_compact_timeout_reaches_consumer_before_stdout_closes(tmp_path, monkeypatch, delayed_exit):
     spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default")
-    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle = PiSessionHandle(spec=spec, cli_path=None)
     handle._process = proc = _pi_compact_process()
     monkeypatch.setattr("server.agent_runtime.drivers.pi._COMPACT_TIMEOUT_S", 0.01)
     if delayed_exit:
@@ -1454,7 +1454,7 @@ async def test_pi_compact_timeout_reaches_consumer_before_stdout_closes(tmp_path
 @pytest.mark.parametrize(("abort", "summary"), [(True, None), (False, " done "), (False, None)])
 async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort, summary):
     spec = EngineSessionSpec("s", "demo", tmp_path, tmp_path, "default", resume_thread_id="pi-session")
-    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    handle = PiSessionHandle(spec=spec, cli_path=None)
     handle._process = proc = _pi_compact_process(cancel_on_abort=True)
     reader = asyncio.create_task(handle._read_stdout())
     try:

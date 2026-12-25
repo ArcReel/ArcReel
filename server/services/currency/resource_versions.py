@@ -18,8 +18,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
+from lib.artifacts.artifact_version_provenance import is_typed_media_resource
 from lib.artifacts.version_manager import VersionManager
-from lib.generation.asset_admission import AssetResourceBusy
+from lib.db.base import DEFAULT_USER_ID
 from lib.i18n import DEFAULT_LOCALE
 from lib.i18n import _ as translate
 from lib.infra.api_errors import ApiError, NotFoundError
@@ -262,6 +263,63 @@ async def _list_video_versions(
     )
 
 
+async def _restore_version(
+    scope: ProjectScope,
+    services: Services,
+    versions: VersionManager,
+    *,
+    resource_type: str,
+    storage_type: str,
+    resource_id: str,
+    version: int,
+    user_id: str = DEFAULT_USER_ID,
+) -> ToolOutcome[ResourceVersionRestoreResult]:
+    """资源适配器先定位规范 ID，再按存储类型执行恢复并统一返回版本信息。"""
+    try:
+        if is_typed_media_resource(storage_type):
+            restored = await restore_typed_media_resource(
+                project_manager=services.projects,
+                versions=versions,
+                project_name=scope.project_name,
+                resource_type=storage_type,
+                resource_id=resource_id,
+                version=version,
+            )
+        else:
+            restored = await restore_non_typed_media_resource(
+                project_manager=services.projects,
+                project_name=scope.project_name,
+                resource_type=storage_type,
+                resource_id=resource_id,
+                version=version,
+                change_source="worker",
+                session_factory=services.sessions,
+                queue=services.queue if storage_type == "grids" else None,
+                user_id=user_id,
+            )
+    except ApiError as exc:
+        return await asyncio.to_thread(
+            _api_restore_problem,
+            exc,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            versions=versions,
+            storage_type=storage_type,
+            storage_id=resource_id,
+        )
+    prompt = restored.get("prompt")
+    return ToolOutcome(
+        value=ResourceVersionRestoreResult(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            current_version=int(restored["current_version"]),
+            restored_version=version,
+            file_path=str(restored["file_path"]),
+            prompt=prompt if isinstance(prompt, str) else None,
+        )
+    )
+
+
 async def _restore_video_version(
     resource_id: str,
     version: int,
@@ -285,34 +343,14 @@ async def _restore_video_version(
             action="check_episode_script",
         )
 
-    try:
-        restored = await restore_typed_media_resource(
-            project_manager=services.projects,
-            versions=versions,
-            project_name=scope.project_name,
-            resource_type=storage_type,
-            resource_id=resource_id,
-            version=version,
-        )
-    except ApiError as exc:
-        return await asyncio.to_thread(
-            _api_restore_problem,
-            exc,
-            resource_type="video",
-            resource_id=resource_id,
-            versions=versions,
-            storage_type=storage_type,
-            storage_id=resource_id,
-        )
-    return ToolOutcome(
-        value=ResourceVersionRestoreResult(
-            resource_type="video",
-            resource_id=resource_id,
-            current_version=int(restored["current_version"]),
-            restored_version=version,
-            file_path=str(restored["file_path"]),
-            prompt=restored.get("prompt") if isinstance(restored.get("prompt"), str) else None,
-        )
+    return await _restore_version(
+        scope,
+        services,
+        versions,
+        resource_type="video",
+        storage_type=storage_type,
+        resource_id=resource_id,
+        version=version,
     )
 
 
@@ -372,35 +410,14 @@ def _make_asset_adapter(asset_type: str) -> ResourceVersionAdapter:
                 hint="请先调用 get_project_context 核对资产名称",
                 action="get_project_context",
             )
-        try:
-            restored = await restore_non_typed_media_resource(
-                project_manager=services.projects,
-                project_name=scope.project_name,
-                resource_type=spec.bucket_key,
-                resource_id=canonical_id,
-                version=version,
-                change_source="worker",
-                session_factory=services.sessions,
-            )
-        except (ApiError, AssetResourceBusy) as exc:
-            return await asyncio.to_thread(
-                _api_restore_problem,
-                exc,
-                resource_type=asset_type,
-                resource_id=canonical_id,
-                versions=versions,
-                storage_type=spec.bucket_key,
-                storage_id=canonical_id,
-            )
-        return ToolOutcome(
-            value=ResourceVersionRestoreResult(
-                resource_type=asset_type,
-                resource_id=canonical_id,
-                current_version=int(restored["current_version"]),
-                restored_version=version,
-                file_path=str(restored["file_path"]),
-                prompt=restored.get("prompt") if isinstance(restored.get("prompt"), str) else None,
-            )
+        return await _restore_version(
+            scope,
+            services,
+            versions,
+            resource_type=asset_type,
+            storage_type=spec.bucket_key,
+            resource_id=canonical_id,
+            version=version,
         )
 
     return ResourceVersionAdapter(list_versions=_list, restore_version=_restore)
@@ -484,35 +501,14 @@ async def _restore_character_derivative_version(
             hint="请先调用 get_asset_sheet_status 核对角色与衍生名",
             action="get_asset_sheet_status",
         )
-    try:
-        restored = await restore_non_typed_media_resource(
-            project_manager=services.projects,
-            project_name=scope.project_name,
-            resource_type=CHARACTER_DERIVATIVE_RESOURCE_TYPE,
-            resource_id=canonical_id,
-            version=version,
-            change_source="worker",
-            session_factory=services.sessions,
-        )
-    except (ApiError, AssetResourceBusy) as exc:
-        return await asyncio.to_thread(
-            _api_restore_problem,
-            exc,
-            resource_type="character_derivative",
-            resource_id=canonical_id,
-            versions=versions,
-            storage_type=CHARACTER_DERIVATIVE_RESOURCE_TYPE,
-            storage_id=canonical_id,
-        )
-    return ToolOutcome(
-        value=ResourceVersionRestoreResult(
-            resource_type="character_derivative",
-            resource_id=canonical_id,
-            current_version=int(restored["current_version"]),
-            restored_version=version,
-            file_path=str(restored["file_path"]),
-            prompt=restored.get("prompt") if isinstance(restored.get("prompt"), str) else None,
-        )
+    return await _restore_version(
+        scope,
+        services,
+        versions,
+        resource_type="character_derivative",
+        storage_type=CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+        resource_id=canonical_id,
+        version=version,
     )
 
 
@@ -573,35 +569,14 @@ async def _restore_storyboard_version(
             hint="请先调用 get_episode_script 核对分镜 ID（参考生视频项目无分镜图）",
             action="check_episode_script",
         )
-    try:
-        restored = await restore_non_typed_media_resource(
-            project_manager=services.projects,
-            project_name=scope.project_name,
-            resource_type="storyboards",
-            resource_id=resource_id,
-            version=version,
-            change_source="worker",
-            session_factory=services.sessions,
-        )
-    except (ApiError, AssetResourceBusy) as exc:
-        return await asyncio.to_thread(
-            _api_restore_problem,
-            exc,
-            resource_type="storyboard",
-            resource_id=resource_id,
-            versions=versions,
-            storage_type="storyboards",
-            storage_id=resource_id,
-        )
-    return ToolOutcome(
-        value=ResourceVersionRestoreResult(
-            resource_type="storyboard",
-            resource_id=resource_id,
-            current_version=int(restored["current_version"]),
-            restored_version=version,
-            file_path=str(restored["file_path"]),
-            prompt=restored.get("prompt") if isinstance(restored.get("prompt"), str) else None,
-        )
+    return await _restore_version(
+        scope,
+        services,
+        versions,
+        resource_type="storyboard",
+        storage_type="storyboards",
+        resource_id=resource_id,
+        version=version,
     )
 
 
@@ -668,37 +643,15 @@ async def _restore_grid_version(
             hint="请先调用 list_grids 核对项目的 grid_id",
             action="list_grids",
         )
-    try:
-        restored = await restore_non_typed_media_resource(
-            project_manager=services.projects,
-            project_name=scope.project_name,
-            resource_type="grids",
-            resource_id=resource_id,
-            version=version,
-            change_source="worker",
-            session_factory=services.sessions,
-            queue=services.queue,
-            user_id=user_id,
-        )
-    except (ApiError, AssetResourceBusy) as exc:
-        return await asyncio.to_thread(
-            _api_restore_problem,
-            exc,
-            resource_type="grid",
-            resource_id=resource_id,
-            versions=versions,
-            storage_type="grids",
-            storage_id=resource_id,
-        )
-    return ToolOutcome(
-        value=ResourceVersionRestoreResult(
-            resource_type="grid",
-            resource_id=resource_id,
-            current_version=int(restored["current_version"]),
-            restored_version=version,
-            file_path=str(restored["file_path"]),
-            prompt=restored.get("prompt") if isinstance(restored.get("prompt"), str) else None,
-        )
+    return await _restore_version(
+        scope,
+        services,
+        versions,
+        resource_type="grid",
+        storage_type="grids",
+        resource_id=resource_id,
+        version=version,
+        user_id=user_id,
     )
 
 
@@ -753,34 +706,14 @@ async def _restore_narration_audio_version(
             hint="请先调用 get_episode_script 核对本集分镜/单元 ID",
             action="check_episode_script",
         )
-    try:
-        restored = await restore_typed_media_resource(
-            project_manager=services.projects,
-            versions=versions,
-            project_name=scope.project_name,
-            resource_type="audio",
-            resource_id=resource_id,
-            version=version,
-        )
-    except ApiError as exc:
-        return await asyncio.to_thread(
-            _api_restore_problem,
-            exc,
-            resource_type="narration_audio",
-            resource_id=resource_id,
-            versions=versions,
-            storage_type="audio",
-            storage_id=resource_id,
-        )
-    return ToolOutcome(
-        value=ResourceVersionRestoreResult(
-            resource_type="narration_audio",
-            resource_id=resource_id,
-            current_version=int(restored["current_version"]),
-            restored_version=version,
-            file_path=str(restored["file_path"]),
-            prompt=restored.get("prompt") if isinstance(restored.get("prompt"), str) else None,
-        )
+    return await _restore_version(
+        scope,
+        services,
+        versions,
+        resource_type="narration_audio",
+        storage_type="audio",
+        resource_id=resource_id,
+        version=version,
     )
 
 
@@ -817,13 +750,7 @@ async def list_resource_versions(
 ) -> ToolOutcome[ResourceVersionListResult]:
     value = request.value
     try:
-        adapter = RESOURCE_VERSION_ADAPTERS.get(value.resource_type)
-        if adapter is None:
-            return tool_problem(
-                f"不支持的资源版本类型: {value.resource_type}",
-                code="unsupported_resource_type",
-                params={"supported_resource_types": sorted(RESOURCE_VERSION_ADAPTERS)},
-            )
+        adapter = RESOURCE_VERSION_ADAPTERS[value.resource_type]
         return await adapter.list_versions(value.resource_id, scope, services)
     except Exception as exc:
         return tool_error("list_resource_versions", exc)
@@ -837,13 +764,7 @@ async def restore_resource_version(
 ) -> ToolOutcome[ResourceVersionRestoreResult]:
     value = request.value
     try:
-        adapter = RESOURCE_VERSION_ADAPTERS.get(value.resource_type)
-        if adapter is None:
-            return tool_problem(
-                f"不支持的资源版本类型: {value.resource_type}",
-                code="unsupported_resource_type",
-                params={"supported_resource_types": sorted(RESOURCE_VERSION_ADAPTERS)},
-            )
+        adapter = RESOURCE_VERSION_ADAPTERS[value.resource_type]
         return await adapter.restore_version(value.resource_id, value.version, scope, services, _caller.user_id)
     except Exception as exc:
         return tool_error("restore_resource_version", exc)

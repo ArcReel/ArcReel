@@ -16,8 +16,8 @@ from lib.backends.text_backends.base import (
     TextCapability,
     TextGenerationRequest,
     TextGenerationResult,
-    check_truncation,
     resolve_schema,
+    warn_if_truncated,
 )
 from lib.backends.text_backends.reasoning import encode_grok_reasoning_effort, validate_reasoning_effort
 from lib.backends.text_backends.streaming import (
@@ -138,12 +138,11 @@ class GrokTextBackend:
                 return
             if response.finish_reason not in _TRUNCATION_REASONS and response.finish_reason != "REASON_STOP":
                 raise RuntimeError(f"Grok generation stopped ({response.finish_reason})")
-            truncated = check_truncation(
+            truncated = warn_if_truncated(
                 response.finish_reason,
                 provider=self.name,
                 model=self.model,
                 output_tokens=pending.output_tokens,
-                structured=False,
                 truncation_values=_TRUNCATION_REASONS,
             )
             result = TextGenerationResult(

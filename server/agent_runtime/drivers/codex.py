@@ -30,7 +30,6 @@ from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
-from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -43,10 +42,12 @@ from server.agent_runtime.driver import (
     EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
-    OAuthInteraction,
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.base import (
+    CLI_STDOUT_BUFFER_LIMIT,
+    OAuthDriverBase,
+    OAuthLoginProcess,
     SubprocessSessionHandleBase,
     cancel_and_drain_tasks,
     close_subprocess_stdin,
@@ -64,7 +65,6 @@ from server.agent_runtime.slash_commands import is_non_steerable_command, parse_
 
 logger = logging.getLogger(__name__)
 
-_CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _RPC_TIMEOUT_S = 60.0
 _PROBE_TIMEOUT_S = 15.0
 _DEVICE_CODE_UNAVAILABLE = re.compile(
@@ -191,29 +191,13 @@ def map_codex_policies(
     )
 
 
-def resolve_codex_cli_path(
-    explicit_path: str | None = None,
-    *,
-    data_root: Path | None = None,
-    project_cwd: Path | None = None,
-) -> str | None:
-    """Resolve Codex CLI binary: explicit path > ArcReel managed dir > login shell PATH."""
-    return resolve_cli_executable(
-        "codex",
-        explicit_path=explicit_path,
-        data_root=data_root,
-        project_cwd=project_cwd,
-    ).executable_path
-
-
 def _require_codex_cli_path(
     explicit_path: str | None,
     *,
     data_root: Path | None = None,
-    project_cwd: Path | None = None,
 ) -> str:
     try:
-        path = resolve_codex_cli_path(explicit_path, data_root=data_root, project_cwd=project_cwd)
+        path = resolve_cli_executable("codex", explicit_path=explicit_path, data_root=data_root).executable_path
     except CliPathInvalidError as exc:
         raise EngineConnectionError(str(exc)) from exc
     if not path:
@@ -511,31 +495,9 @@ def _codex_tool_result_text(item: Mapping[str, Any]) -> tuple[str, bool]:
     return json.dumps(item, ensure_ascii=False), is_error
 
 
-_terminate_process = terminate_subprocess
-
-
-async def _probe_version(cli_path: str, env: dict[str, str]) -> str | None:
-    return await probe_cli_version(cli_path, env, timeout_seconds=5.0)
-
-
 @dataclass
-class _CodexOAuthLoginProcess:
-    login_id: str
-    codex_login_id: str | None
-    mode: Literal["browser", "remote_callback"]
-    cli_path: str
-    state_dir: str | None
-    process: asyncio.subprocess.Process | None = None
-    status: Literal["pending", "verifying", "completed", "failed"] = "pending"
-    interaction_kind: Literal["device_code", "paste_callback_url", "browser_only"] | None = None
-    status_message: str | None = None
-    authorize_url: str | None = None
-    user_code: str | None = None
-    error: str | None = None
-    account_ref: str | None = None
-    account_label: str | None = None
-    plan_tier: str | None = None
-    reader_task: asyncio.Task[None] | None = None
+class _CodexOAuthLoginProcess(OAuthLoginProcess):
+    codex_login_id: str | None = None
 
 
 class CodexSessionHandle(SubprocessSessionHandleBase):
@@ -550,12 +512,10 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         spec: EngineSessionSpec,
         cli_path: str | None,
         limits_cache: dict[str, list[AccountLimitWindow]],
-        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._spec = spec
         self._cli_path = cli_path
         self._limits_cache = limits_cache
-        self._cli_manager = cli_manager if cli_manager is not None else get_cli_lifecycle_manager()
         self._process: asyncio.subprocess.Process | None = None
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
@@ -756,32 +716,12 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             _require_codex_cli_path,
             self._cli_path,
             data_root=self._spec.data_root,
-            project_cwd=self._spec.project_cwd,
         )
 
         config_overrides, env = await run_sync_transaction(self._build_config_overrides_and_env)
         cmd = [cli_path, "app-server", "--stdio", *config_overrides]
 
-        try:
-            proc = await spawn_cli(
-                *cmd,
-                engine="codex",
-                spec=self._spec,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(self._spec.project_cwd),
-                env=env,
-                limit=_CLI_STDOUT_BUFFER_LIMIT,
-            )
-        except FileNotFoundError as exc:
-            raise EngineCLINotFoundError(f"Codex CLI not found at {cli_path!r}") from exc
-        except (OSError, NotImplementedError) as exc:
-            raise EngineConnectionError(f"Failed to spawn Codex CLI: {exc}") from exc
-
-        self._process = proc
-        self._stdout_task = asyncio.create_task(self._read_stdout(), name=f"codex-stdout-{self._spec.session_id}")
-        self._stderr_task = asyncio.create_task(self._read_stderr(), name=f"codex-stderr-{self._spec.session_id}")
+        await self._spawn_and_attach("codex", cmd, env)
 
         await self._rpc_call(
             "initialize",
@@ -1516,7 +1456,7 @@ async def _codex_probe_session(cli_path: str, env: dict[str, str], deadline_seco
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
         env=env,
-        limit=_CLI_STDOUT_BUFFER_LIMIT,
+        limit=CLI_STDOUT_BUFFER_LIMIT,
     )
     try:
         async with asyncio.timeout(deadline_seconds):
@@ -1559,7 +1499,7 @@ async def _codex_probe_session(cli_path: str, env: dict[str, str], deadline_seco
             yield send, wait_id, init_res
     finally:
         close_subprocess_stdin(proc)
-        await _terminate_process(proc)
+        await terminate_subprocess(proc)
 
 
 async def list_codex_skills(cli_path: str, env: dict[str, str], project: Path, fresh: bool) -> dict[str, Any]:
@@ -1593,7 +1533,7 @@ async def _run_codex_rpc_probe(
         return acct_res, limits_res, codex_home
 
 
-class CodexDriver:
+class CodexDriver(OAuthDriverBase[_CodexOAuthLoginProcess]):
     """``AgentEngineDriver`` implementation backed directly by the official ``codex`` CLI."""
 
     def __init__(
@@ -1602,17 +1542,12 @@ class CodexDriver:
         default_cli_path: str | None = None,
         oauth_timeout: float = 600,
         oauth_retention: float = 300,
-        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._default_cli_path = default_cli_path
         self._oauth_timeout = oauth_timeout
         self._oauth_retention = oauth_retention
-        self._cli_manager = cli_manager
         self._limits_cache: dict[str, list[AccountLimitWindow]] = {}
-        self._oauth_logins: dict[str, _CodexOAuthLoginProcess] = {}
-
-    def _active_cli_manager(self) -> CliLifecycleManager:
-        return self._cli_manager if self._cli_manager is not None else get_cli_lifecycle_manager()
+        self._oauth_logins = {}
 
     @property
     def engine_kind(self) -> str:
@@ -1635,7 +1570,6 @@ class CodexDriver:
             spec=spec,
             cli_path=explicit or self._default_cli_path,
             limits_cache=self._limits_cache,
-            cli_manager=self._active_cli_manager(),
         )
 
     async def probe_auth(
@@ -1645,7 +1579,11 @@ class CodexDriver:
         state_dir: str | None = None,
     ) -> EngineAuthProbe:
         try:
-            resolved = await asyncio.to_thread(resolve_codex_cli_path, cli_path or self._default_cli_path)
+            resolved = (
+                await asyncio.to_thread(
+                    resolve_cli_executable, "codex", explicit_path=cli_path or self._default_cli_path
+                )
+            ).executable_path
         except CliPathInvalidError:
             return EngineAuthProbe(engine_kind="codex", cli_installed=False)
         if not resolved:
@@ -1654,7 +1592,7 @@ class CodexDriver:
         codex_home = await asyncio.to_thread(_oauth_codex_home, state_dir)
         if codex_home is not None and not await asyncio.to_thread(codex_home.is_dir):
             env = await asyncio.to_thread(_codex_env, None)
-            cli_version = await _probe_version(resolved, env)
+            cli_version = await probe_cli_version(resolved, env, timeout_seconds=5.0)
             return EngineAuthProbe(
                 engine_kind="codex",
                 cli_installed=True,
@@ -1665,7 +1603,7 @@ class CodexDriver:
             )
 
         env = await asyncio.to_thread(_codex_env, codex_home)
-        cli_version = await _probe_version(resolved, env)
+        cli_version = await probe_cli_version(resolved, env, timeout_seconds=5.0)
         try:
             acct_res, limits_res, reported_home = await _run_codex_rpc_probe(resolved, env=env)
         except (OSError, TimeoutError, EngineError, ValueError, RuntimeError) as exc:
@@ -1721,7 +1659,7 @@ class CodexDriver:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
             env=env,
-            limit=_CLI_STDOUT_BUFFER_LIMIT,
+            limit=CLI_STDOUT_BUFFER_LIMIT,
         )
         login_id = f"codex-oauth-{uuid.uuid4().hex[:12]}"
         state = _CodexOAuthLoginProcess(
@@ -1751,136 +1689,114 @@ class CodexDriver:
             )
 
         async def _monitor() -> None:
-            try:
-                async with asyncio.timeout(self._oauth_timeout):
-                    assert proc.stdout is not None
-                    await _send_rpc(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": 1,
-                            "method": "initialize",
-                            "params": {
-                                "clientInfo": {"name": "arcreel", "version": "1.0.0"},
-                                "capabilities": {"experimentalApi": True},
-                            },
-                        }
-                    )
-                    login_request_id: int | None = None
-                    device_login = mode == "remote_callback"
-                    while True:
-                        raw = await proc.stdout.readline()
-                        if not raw:
-                            break
-                        line = raw.decode("utf-8", errors="replace").strip()
-                        if not line.startswith("{"):
-                            continue
-                        try:
-                            frame = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if not isinstance(frame, dict):
-                            continue
+            async with self._monitor_login(state, ready):
+                assert proc.stdout is not None
+                await _send_rpc(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "clientInfo": {"name": "arcreel", "version": "1.0.0"},
+                            "capabilities": {"experimentalApi": True},
+                        },
+                    }
+                )
+                login_request_id: int | None = None
+                device_login = mode == "remote_callback"
+                while True:
+                    raw = await proc.stdout.readline()
+                    if not raw:
+                        break
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("{"):
+                        continue
+                    try:
+                        frame = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(frame, dict):
+                        continue
 
-                        if frame.get("id") == 1 and login_request_id is None:
-                            login_request_id = 2
-                            await _send_rpc({"jsonrpc": "2.0", "method": "initialized", "params": {}})
-                            await _request_login(login_request_id, "chatgptDeviceCode" if device_login else "chatgpt")
-                            continue
+                    if frame.get("id") == 1 and login_request_id is None:
+                        login_request_id = 2
+                        await _send_rpc({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+                        await _request_login(login_request_id, "chatgptDeviceCode" if device_login else "chatgpt")
+                        continue
 
-                        if login_request_id is not None and frame.get("id") == login_request_id:
-                            if err := frame.get("error"):
-                                message = redact_diagnostic_text(
-                                    err.get("message") if isinstance(err, Mapping) else err
-                                )
-                                if device_login and _DEVICE_CODE_UNAVAILABLE.search(message):
-                                    device_login = False
-                                    login_request_id = 3
-                                    state.status_message = f"Device login unavailable ({message}). Use browser sign-in."
-                                    await _request_login(login_request_id, "chatgpt")
-                                    continue
-                                state.status = "failed"
-                                state.error = message
-                                ready.set()
-                                return
-                            res = frame.get("result")
-                            if not isinstance(res, Mapping):
-                                raise EngineConnectionError("Invalid Codex login response")
-                            state.codex_login_id = str(res.get("loginId") or "") or None
-                            if device_login:
-                                user_code = res.get("userCode") or res.get("user_code")
-                                if not isinstance(user_code, str) or not user_code.strip():
-                                    raise EngineConnectionError("Codex device login response missing user code")
-                                state.user_code = user_code.strip()
-                                auth_url = (
-                                    res.get("verificationUrl")
-                                    or res.get("verificationUri")
-                                    or res.get("authUrl")
-                                    or "https://auth.openai.com/codex/device"
-                                )
-                                state.interaction_kind = "device_code"
-                            else:
-                                auth_url = res.get("authUrl") or res.get("verificationUrl")
-                                state.interaction_kind = "browser_only" if mode == "browser" else "paste_callback_url"
-                            if not isinstance(auth_url, str) or not auth_url.strip():
-                                raise EngineConnectionError("Codex login response missing authorization URL")
-                            state.authorize_url = auth_url.strip()
-                            if mode == "browser":
-                                with contextlib.suppress(OSError, webbrowser.Error):
-                                    await asyncio.to_thread(webbrowser.open, state.authorize_url)
-                            ready.set()
-                            continue
-
-                        if frame.get("method") == "account/login/completed":
-                            params = frame.get("params")
-                            if isinstance(params, Mapping) and params.get("success") is True:
-                                probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
-                                if probe.logged_in:
-                                    state.status = "completed"
-                                    state.account_ref = probe.account_ref
-                                    state.account_label = probe.account_label
-                                    state.plan_tier = probe.plan_tier
-                                else:
-                                    state.status = "failed"
-                                    state.error = "Codex login finished but account verification failed"
-                            else:
-                                err_text = params.get("error") if isinstance(params, Mapping) else None
-                                state.status = "failed"
-                                state.error = redact_diagnostic_text(err_text or "Codex OAuth login failed")
-                            return
-
-                    if state.status in ("pending", "verifying"):
-                        probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
-                        if probe.logged_in:
-                            state.status = "completed"
-                            state.account_ref = probe.account_ref
-                            state.account_label = probe.account_label
-                            state.plan_tier = probe.plan_tier
-                        else:
+                    if login_request_id is not None and frame.get("id") == login_request_id:
+                        if err := frame.get("error"):
+                            message = redact_diagnostic_text(err.get("message") if isinstance(err, Mapping) else err)
+                            if device_login and _DEVICE_CODE_UNAVAILABLE.search(message):
+                                device_login = False
+                                login_request_id = 3
+                                state.status_message = f"Device login unavailable ({message}). Use browser sign-in."
+                                await _request_login(login_request_id, "chatgpt")
+                                continue
                             state.status = "failed"
-                            state.error = "Codex OAuth login process exited before completion"
-            except TimeoutError:
-                state.status = "failed"
-                state.error = "OAuth login expired"
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                state.status = "failed"
-                state.error = redact_diagnostic_text(exc)
-            finally:
-                await _terminate_process(proc)
-                state.process = None
-                ready.set()
-                asyncio.get_running_loop().call_later(self._oauth_retention, self._oauth_logins.pop, login_id, None)
+                            state.error = message
+                            ready.set()
+                            return
+                        res = frame.get("result")
+                        if not isinstance(res, Mapping):
+                            raise EngineConnectionError("Invalid Codex login response")
+                        state.codex_login_id = str(res.get("loginId") or "") or None
+                        if device_login:
+                            user_code = res.get("userCode") or res.get("user_code")
+                            if not isinstance(user_code, str) or not user_code.strip():
+                                raise EngineConnectionError("Codex device login response missing user code")
+                            state.user_code = user_code.strip()
+                            auth_url = (
+                                res.get("verificationUrl")
+                                or res.get("verificationUri")
+                                or res.get("authUrl")
+                                or "https://auth.openai.com/codex/device"
+                            )
+                            state.interaction_kind = "device_code"
+                        else:
+                            auth_url = res.get("authUrl") or res.get("verificationUrl")
+                            state.interaction_kind = "browser_only" if mode == "browser" else "paste_callback_url"
+                        if not isinstance(auth_url, str) or not auth_url.strip():
+                            raise EngineConnectionError("Codex login response missing authorization URL")
+                        state.authorize_url = auth_url.strip()
+                        if mode == "browser":
+                            with contextlib.suppress(OSError, webbrowser.Error):
+                                await asyncio.to_thread(webbrowser.open, state.authorize_url)
+                        ready.set()
+                        continue
+
+                    if frame.get("method") == "account/login/completed":
+                        params = frame.get("params")
+                        if isinstance(params, Mapping) and params.get("success") is True:
+                            probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
+                            if probe.logged_in:
+                                state.status = "completed"
+                                state.account_ref = probe.account_ref
+                                state.account_label = probe.account_label
+                                state.plan_tier = probe.plan_tier
+                            else:
+                                state.status = "failed"
+                                state.error = "Codex login finished but account verification failed"
+                        else:
+                            err_text = params.get("error") if isinstance(params, Mapping) else None
+                            state.status = "failed"
+                            state.error = redact_diagnostic_text(err_text or "Codex OAuth login failed")
+                        return
+
+                if state.status in ("pending", "verifying"):
+                    probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
+                    if probe.logged_in:
+                        state.status = "completed"
+                        state.account_ref = probe.account_ref
+                        state.account_label = probe.account_label
+                        state.plan_tier = probe.plan_tier
+                    else:
+                        state.status = "failed"
+                        state.error = "Codex OAuth login process exited before completion"
 
         state.reader_task = asyncio.create_task(_monitor(), name=f"codex-oauth-{login_id}")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(ready.wait(), timeout=10.0)
-        return self._to_oauth_response(state)
-
-    async def poll_oauth_login(self, login_id: str) -> OAuthLoginStart:
-        state = self._oauth_logins.get(login_id)
-        if state is None:
-            raise KeyError(f"oauth login session not found: {login_id}")
         return self._to_oauth_response(state)
 
     async def complete_oauth_callback(
@@ -1928,27 +1844,6 @@ class CodexDriver:
             window.model_copy(update={"account_ref": account_ref}) for window in self._limits_cache.get(account_ref, [])
         ]
 
-    @staticmethod
-    def _to_oauth_response(state: _CodexOAuthLoginProcess) -> OAuthLoginStart:
-        return OAuthLoginStart(
-            login_id=state.login_id,
-            engine_kind="codex",
-            mode=state.mode,
-            status=state.status,
-            status_message=state.status_message if state.status in ("pending", "verifying") else None,
-            interaction=OAuthInteraction(
-                kind=state.interaction_kind, authorize_url=state.authorize_url, user_code=state.user_code
-            )
-            if state.interaction_kind is not None
-            else None,
-            authorize_url=state.authorize_url,
-            user_code=state.user_code,
-            account_ref=state.account_ref,
-            account_label=state.account_label,
-            plan_tier=state.plan_tier,
-            error=state.error,
-        )
-
 
 __all__ = [
     "CODEX_CAPABILITIES",
@@ -1956,5 +1851,4 @@ __all__ = [
     "CodexPolicyMapping",
     "CodexSessionHandle",
     "map_codex_policies",
-    "resolve_codex_cli_path",
 ]

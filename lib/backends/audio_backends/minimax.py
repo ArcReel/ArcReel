@@ -7,7 +7,6 @@
 """
 
 import logging
-from pathlib import Path
 
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.audio_backends.base import (
@@ -15,6 +14,7 @@ from lib.backends.audio_backends.base import (
     AudioSynthesisRequest,
     AudioSynthesisResult,
     VoiceOption,
+    audio_format_for,
 )
 from lib.backends.audio_profiles import endpoint_profile
 from lib.backends.backend_runtime import SYNC_SUBMIT_TIMEOUT_SECONDS, submit_post
@@ -28,12 +28,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_MODEL = "speech-2.8-hd"
 
 _SUPPORTED_FORMATS = frozenset({"mp3", "wav", "flac", "pcm"})
-_FALLBACK_FORMAT = "wav"
-
-
-def _format_for(output_path: Path) -> str:
-    suffix = output_path.suffix.lstrip(".").lower()
-    return suffix if suffix in _SUPPORTED_FORMATS else _FALLBACK_FORMAT
 
 
 def _decode_audio(payload: object) -> bytes:
@@ -112,7 +106,7 @@ class MiniMaxAudioBackend:
             "stream": False,
             "output_format": "hex",
             "voice_setting": voice_setting,
-            "audio_setting": {"format": _format_for(request.output_path)},
+            "audio_setting": {"format": audio_format_for(request.output_path, _SUPPORTED_FORMATS)},
         }
         logger.info(
             "调用 %s 语音合成 API model=%s voice=%s format=%s chars=%d",

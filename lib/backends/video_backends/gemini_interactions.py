@@ -45,14 +45,6 @@ _RUNNING_STATUSES = frozenset({"in_progress", "queued"})
 _VIDEO_TOKENS_PER_SECOND = {"360p": 1931, "720p": 5792, "1080p": 8688, "4k": 17376}
 _DEFAULT_RESOLUTION = "720p"
 
-_IMAGE_MIME_TYPES = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-}
-
 
 class GeminiInteractionsVideoBackend(GeminiVideoBackend):
     """经 Interactions API 调用 Gemini Omni 生成视频（AI Studio 凭证）。

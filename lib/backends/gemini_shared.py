@@ -6,9 +6,8 @@ providers / media_generator 等模块复用，避免循环依赖。
 
 包含：
 - VERTEX_SCOPES — Vertex AI OAuth scopes
-- RETRYABLE_ERRORS — Gemini 专用可重试错误类型（扩展自 BASE_RETRYABLE_ERRORS）
 - RateLimiter — 多模型滑动窗口限流器
-- _rate_limiter_limits_from_env / get_shared_rate_limiter / refresh_shared_rate_limiter
+- _rate_limiter_limits_from_env / get_shared_rate_limiter
 - load_vertex_credentials — Vertex 服务账号凭证加载
 - gemini_http_options — 统一关闭 SDK 内建重试的 http_options（含 base_url 与 transport 注入）
 - create_gemini_client — google-genai 客户端统一工厂（AI Studio 与 Vertex 共用）
@@ -42,7 +41,6 @@ __all__ = [
     "GEMINI_DEFAULT_IMAGE_MODEL",
     "GEMINI_DEFAULT_VIDEO_MODEL",
     "OFFICIAL_GOOGLE_AISTUDIO_BASE_URL",
-    "RETRYABLE_ERRORS",
     "VERTEX_SCOPES",
     "RateLimiter",
     "VertexCredentialsError",
@@ -51,7 +49,6 @@ __all__ = [
     "gemini_http_options",
     "get_shared_rate_limiter",
     "load_vertex_credentials",
-    "refresh_shared_rate_limiter",
     "resolve_google_vertex_base_url",
 ]
 
@@ -65,20 +62,6 @@ VERTEX_SCOPES = [
 ]
 
 GEMINI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
-
-if TYPE_CHECKING:
-    RETRYABLE_ERRORS: tuple[type[Exception], ...]
-
-
-def __getattr__(name: str) -> tuple[type[Exception], ...]:
-    # Preserve the public error tuple without loading the SDK for rate limiting or config.
-    if name != "RETRYABLE_ERRORS":
-        raise AttributeError(name)
-    try:
-        from google.genai.errors import ClientError, ServerError
-    except ImportError:
-        return BASE_RETRYABLE_ERRORS
-    return (*BASE_RETRYABLE_ERRORS, ClientError, ServerError)
 
 
 try:
@@ -104,45 +87,6 @@ class RateLimiter:
         self.request_gap = request_gap
         self.request_logs: dict[str, deque] = {}
         self.lock = threading.Lock()
-
-    def acquire(self, model_name: str):
-        """
-        阻塞直到获得令牌
-        """
-        if model_name not in self.limits:
-            return
-
-        limit = self.limits[model_name]
-        if limit <= 0:
-            return
-
-        with self.lock:
-            if model_name not in self.request_logs:
-                self.request_logs[model_name] = deque()
-
-            log = self.request_logs[model_name]
-
-            while True:
-                now = time.time()
-
-                while log and now - log[0] > 60:
-                    log.popleft()
-
-                min_gap = self.request_gap
-                if log:
-                    last_request = log[-1]
-                    gap = time.time() - last_request
-                    if gap < min_gap:
-                        time.sleep(min_gap - gap)
-                        continue
-
-                if len(log) < limit:
-                    log.append(time.time())
-                    return
-
-                wait_time = 60 - (now - log[0]) + 0.1
-                if wait_time > 0:
-                    time.sleep(wait_time)
 
     async def acquire_async(self, model_name: str):
         """
@@ -474,32 +418,3 @@ def get_shared_rate_limiter(
             request_gap = 3.1
         _shared_rate_limiter = RateLimiter(limits, request_gap=request_gap)
         return _shared_rate_limiter
-
-
-def refresh_shared_rate_limiter(
-    *,
-    image_rpm: int | None = None,
-    video_rpm: int | None = None,
-    image_model: str | None = None,
-    video_model: str | None = None,
-    request_gap: float | None = None,
-) -> RateLimiter:
-    """
-    Refresh the process-wide shared RateLimiter in-place.
-
-    Updates model keys and request_gap. Parameters default to env vars when None.
-    """
-    limiter = get_shared_rate_limiter()
-    new_limits = _rate_limiter_limits_from_env(
-        image_rpm=image_rpm,
-        video_rpm=video_rpm,
-        image_model=image_model,
-        video_model=video_model,
-    )
-
-    with limiter.lock:
-        limiter.limits = new_limits
-        if request_gap is not None:
-            limiter.request_gap = request_gap
-
-    return limiter

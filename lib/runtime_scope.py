@@ -7,10 +7,10 @@ observe another scope's containers or corrupt teardown when exiting out of order
 """
 
 import contextlib
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from lib.app_version import AppVersionStore, get_app_version_store
 from lib.artifacts.manifest_read_cache import ManifestReadCache
@@ -22,8 +22,6 @@ from lib.infra.env_init import EnvFileState
 from lib.infra.ffmpeg import FfmpegRuntime, get_ffmpeg_runtime
 from lib.infra.runtime_context import bind_runtime_containers
 from lib.project.project_store import ProjectManagerStore
-
-R = TypeVar("R")
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,43 +95,3 @@ class LibRuntimeScope:
         """Atomically bind all 9 ``lib`` containers in the current execution context."""
         with bind_runtime_containers(self.as_mapping()):
             yield self
-
-    def run(self, fn: Callable[..., R], *args: Any, **kwargs: Any) -> R:
-        """Execute *fn* inside this runtime scope (for explicit propagation to worker threads)."""
-        with self.bind():
-            return fn(*args, **kwargs)
-
-
-@contextlib.contextmanager
-def bind_lib_runtime(
-    *,
-    data_dir: Path | None = None,
-    app_data_dir_store: AppDataDirStore | None = None,
-    file_digest_cache: FileDigestCache | None = None,
-    env_file_state: EnvFileState | None = None,
-    catalog_runtime: CatalogRuntime | None = None,
-    official_sync_state: OfficialSyncState | None = None,
-    app_version_store: AppVersionStore | None = None,
-    isolate_app_version: bool = False,
-    ffmpeg_runtime: FfmpegRuntime | None = None,
-    isolate_ffmpeg: bool = False,
-    project_manager_store: ProjectManagerStore | None = None,
-    manifest_read_cache: ManifestReadCache | None = None,
-) -> Generator[LibRuntimeScope]:
-    """Atomically bind fresh lifecycle-owned ``lib`` containers in this execution context."""
-    scope = LibRuntimeScope.create(
-        data_dir=data_dir,
-        app_data_dir_store=app_data_dir_store,
-        file_digest_cache=file_digest_cache,
-        env_file_state=env_file_state,
-        catalog_runtime=catalog_runtime,
-        official_sync_state=official_sync_state,
-        app_version_store=app_version_store,
-        isolate_app_version=isolate_app_version,
-        ffmpeg_runtime=ffmpeg_runtime,
-        isolate_ffmpeg=isolate_ffmpeg,
-        project_manager_store=project_manager_store,
-        manifest_read_cache=manifest_read_cache,
-    )
-    with scope.bind():
-        yield scope

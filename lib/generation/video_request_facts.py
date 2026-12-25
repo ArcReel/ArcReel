@@ -4,7 +4,6 @@
 不访问数据库，也不回查配置解析器。
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -28,24 +27,6 @@ from lib.episode.episode_target_duration import project_episode_target_duration
 from lib.speech.character_voice import character_voice_binding
 
 VideoRoute = Literal["storyboard", "reference_video"]
-
-
-def plan_capability_inputs(project: Mapping[str, object]) -> tuple[object, ...]:
-    return tuple(
-        project.get(key)
-        for key in (
-            "content_mode",
-            "generation_mode",
-            "video_backend",
-            "video_provider_i2v",
-            "video_provider_r2v",
-            "model_settings",
-            "video_model_settings",
-            "video_generate_audio",
-            "default_duration",
-            "character_voice_binding",
-        )
-    )
 
 
 CONFIGURE_VIDEO_MODEL_ACTION = "configure_video_model"
@@ -471,30 +452,6 @@ def project_video_capabilities_with_facts(
         "end_frame_unit_durations": end_frame_unit_durations_payload(facts, with_end_frame),
     }
     return payload, facts
-
-
-def project_video_capabilities(
-    snapshot: CapabilitySnapshot,
-    project: dict | None,
-    *,
-    generation_type: VideoGenerationType,
-    requested_audio: bool,
-    resolution_override: ResolutionOverride | None = None,
-    service_tier: str = "default",
-    route: VideoRoute | None = None,
-    include_planning: bool = False,
-) -> dict[str, Any]:
-    payload, _ = project_video_capabilities_with_facts(
-        snapshot,
-        project,
-        generation_type=generation_type,
-        requested_audio=requested_audio,
-        resolution_override=resolution_override,
-        service_tier=service_tier,
-        route=route,
-        include_planning=include_planning,
-    )
-    return payload
 
 
 def _request_durations(

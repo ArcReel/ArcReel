@@ -9,7 +9,7 @@ from lib.backends.text_backends.reasoning import (
     validate_reasoning_effort,
 )
 from lib.capabilities.kernel import InvalidOverrides, resolve
-from lib.custom_provider.capability_view import OverrideRejected, validate_text_overrides
+from lib.custom_provider.capability_view import OverrideRejected, validate_snapshot_overrides
 from lib.custom_provider.model_facts import text_capability_snapshot
 
 
@@ -80,7 +80,7 @@ def test_text_overrides_enforce_endpoint_protocol_boundary_and_carried_drop():
     assert gemini_snap.validate_overrides({"reasoning_efforts": []}) == {"reasoning_efforts": []}
 
     with pytest.raises(OverrideRejected) as exc_info:
-        validate_text_overrides(
+        validate_snapshot_overrides(
             gemini_snap,
             {"reasoning_efforts": ["xhigh", "low"]},
             model_id="my-gemini",
@@ -89,7 +89,7 @@ def test_text_overrides_enforce_endpoint_protocol_boundary_and_carried_drop():
     assert exc_info.value.code == "capability_override_reasoning_effort_unsupported"
 
     with pytest.raises(OverrideRejected) as bad_val:
-        validate_text_overrides(
+        validate_snapshot_overrides(
             gemini_snap,
             {"reasoning_efforts": ["minimal"]},
             model_id="my-gemini",

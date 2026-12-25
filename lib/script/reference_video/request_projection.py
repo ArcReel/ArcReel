@@ -367,17 +367,6 @@ def hydrate_unit_references(
     )
 
 
-def unit_reference_admission(project: dict, unit: dict) -> ReferenceAdmission:
-    """本单元正文的引用准入结论——与分镜路线共用 :mod:`lib.references.reference_admission` 的判定。
-
-    单条生成与整批准入都经本投影器，两者因此不会对同一份正文给出相反的答复。
-    """
-
-    catalog = build_reference_catalog(project)
-    references, unregistered = derive_references_from_text(_unit_text(unit), project, catalog=catalog)
-    return _admit_unit_references(catalog, references, unregistered)
-
-
 def _admit_unit_references(
     catalog: ReferenceCatalog, references: Sequence[ReferenceResource], unregistered: Sequence[str]
 ) -> ReferenceAdmission:

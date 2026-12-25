@@ -1,11 +1,9 @@
 """Project-local artifact identity, provenance, and manifest storage facade."""
 
-import json
 import os
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from pathlib import Path
 
 from lib.artifacts.manifest_read_cache import (
     MANIFEST_READ_CACHE_PROJECT_LIMIT,
@@ -506,7 +504,6 @@ __all__ = [
     "ArtifactStatus",
     "InMemoryArtifactManifestAdapter",
     "ManifestReadCache",
-    "Path",
     "ProjectArtifactManifestAdapter",
     "bind_manifest_read_cache",
     "compose_video_artifact_basis",
@@ -515,7 +512,6 @@ __all__ = [
     "encode_artifact_key_parts",
     "encode_artifact_manifest_payload",
     "get_manifest_read_cache",
-    "json",
     "normalize_artifact_path",
     "observe_registered_artifact",
     "os",

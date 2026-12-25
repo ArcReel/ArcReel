@@ -43,7 +43,6 @@ from lib.project.asset_derivatives import (
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, resolve_asset_key
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
-from lib.prompts.prompt_builders import build_character_derivative_prompt
 from server.services.admission.reference_admission import input_refusal_error
 from server.services.tasks.formal_image_commit import (
     ContentVersionCommitHook,
@@ -58,11 +57,6 @@ from server.services.tasks.formal_image_commit import (
 from server.services.tasks.generation_context import ImageLaneRequest, resolve_generation_context
 
 _SPEC = ASSET_SPECS[DERIVATIVE_ASSET_TYPE]
-
-
-def build_derivative_sheet_instruction(description: str) -> str:
-    """把衍生的外观变化描述包成发往图像模型的编辑指令。"""
-    return build_character_derivative_prompt(description)
 
 
 def _locate_derivative(project: Mapping[str, Any], owner_name: str, derivative_name: str) -> dict[str, Any]:
@@ -304,7 +298,6 @@ async def execute_character_derivative_task(
 
 
 __all__ = [
-    "build_derivative_sheet_instruction",
     "derivative_sheet_commit_callback",
     "execute_character_derivative_task",
     "point_derivative_at_sheet",

@@ -10,7 +10,6 @@ from server.agent_toolset.asset_library import ASSET_LIBRARY_TOOLS
 from server.agent_toolset.content_read import CONTENT_READ_TOOLS
 from server.agent_toolset.declaration import (
     AgentToolDeclaration,
-    Blocked,
     ToolDeclaration,
     ToolRisk,
 )
@@ -69,13 +68,6 @@ def tool_risk(name: str, arguments: Mapping[str, Any] | None = None) -> ToolRisk
     return declaration.request_risk(request)
 
 
-MIGRATION_BLOCKED_TOOL_IDS: frozenset[str] = frozenset(
-    declaration.name
-    for declaration in AGENT_TOOLSET
-    if isinstance(declaration, ToolDeclaration) and isinstance(declaration.migration, Blocked)
-)
-
-
 def is_session_allowed(declaration: AgentToolDeclaration) -> bool:
     """会话允许的工具上限；迁移重试还要按当前项目裁决。"""
     return declaration.session_policy != "deny"
@@ -102,7 +94,6 @@ if any(isinstance(d, ToolDeclaration) and d.long_task and d.risk is ToolRisk.REA
 __all__ = [
     "AGENT_TOOLSET",
     "ARCREEL_MCP_TOOL_IDS",
-    "MIGRATION_BLOCKED_TOOL_IDS",
     "READ_ONLY_TOOL_IDS",
     "SESSION_ALLOWED_TOOL_IDS",
     "SESSION_DENIED_TOOL_IDS",

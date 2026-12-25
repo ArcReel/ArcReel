@@ -46,7 +46,6 @@ class TestGenerationQueue:
             asyncio.TaskGroup() as tasks,
             generation_admission_lock(
                 project_name="admission-demo",
-                script_file="scripts/episode_01.json",
                 resource_id="E1S01",
             ),
         ):

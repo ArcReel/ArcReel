@@ -10,23 +10,20 @@ from lib.backends.providers import (
     PROVIDER_ARK,
     PROVIDER_GEMINI,
     PROVIDER_GROK,
-    PROVIDER_NEWAPI,
     PROVIDER_OPENAI,
 )
-from lib.backends.video_backends.registry import create_backend, get_registered_backends, register_backend
+from lib.backends.video_backends.registry import create_backend, register_backend
 
 __all__ = [
     "PROVIDER_ARK",
     "PROVIDER_GEMINI",
     "PROVIDER_GROK",
-    "PROVIDER_NEWAPI",
     "PROVIDER_OPENAI",
     "ReferenceAudioMode",
     "VideoBackend",
     "VideoGenerationRequest",
     "VideoGenerationResult",
     "create_backend",
-    "get_registered_backends",
     "register_backend",
 ]
 

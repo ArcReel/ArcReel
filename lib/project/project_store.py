@@ -16,7 +16,7 @@ from collections.abc import AsyncGenerator, Callable, Generator, Mapping, Sequen
 from contextlib import AbstractAsyncContextManager, ExitStack, asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, Self
+from typing import TYPE_CHECKING, BinaryIO, ClassVar, Self
 
 import portalocker
 
@@ -307,70 +307,6 @@ class ProjectStore(AgentProfileSync):
         except PathTraversalError as exc:
             raise ValueError(f"非法文件名: '{filename}'") from exc
 
-    def get_project_status(self, name: str) -> dict[str, Any]:
-        """
-        获取项目状态
-
-        Returns:
-            包含各阶段完成情况的字典
-        """
-        project_dir = self.get_project_path(name)
-
-        status = {
-            "name": name,
-            "path": str(project_dir),
-            "source_files": [],
-            "scripts": [],
-            "characters": [],
-            "scenes": [],
-            "props": [],
-            "products": [],
-            "storyboards": [],
-            "videos": [],
-            "outputs": [],
-            "current_stage": "empty",
-        }
-
-        for subdir in self.SUBDIRS:
-            subdir_path = project_dir / subdir
-            if subdir_path.exists():
-                files = list(subdir_path.glob("*"))
-                if subdir == "source":
-                    status["source_files"] = [f.name for f in files if f.is_file()]
-                elif subdir == "scripts":
-                    status["scripts"] = [f.name for f in files if f.suffix == ".json"]
-                elif subdir == "characters":
-                    status["characters"] = [f.name for f in files if f.suffix in [".png", ".jpg", ".jpeg"]]
-                elif subdir == "scenes":
-                    status["scenes"] = [f.name for f in files if f.suffix in [".png", ".jpg", ".jpeg"]]
-                elif subdir == "props":
-                    status["props"] = [f.name for f in files if f.suffix in [".png", ".jpg", ".jpeg"]]
-                elif subdir == "products":
-                    status["products"] = [f.name for f in files if f.suffix in [".png", ".jpg", ".jpeg"]]
-                elif subdir == "storyboards":
-                    status["storyboards"] = [f.name for f in files if f.suffix in [".png", ".jpg", ".jpeg"]]
-                elif subdir == "videos":
-                    status["videos"] = [f.name for f in files if f.suffix in [".mp4", ".webm"]]
-                elif subdir == "output":
-                    status["outputs"] = [f.name for f in files if f.suffix in [".mp4", ".webm"]]
-
-        if status["outputs"]:
-            status["current_stage"] = "completed"
-        elif status["videos"]:
-            status["current_stage"] = "videos_generated"
-        elif status["storyboards"]:
-            status["current_stage"] = "storyboards_generated"
-        elif status["characters"]:
-            status["current_stage"] = "characters_generated"
-        elif status["scripts"]:
-            status["current_stage"] = "script_created"
-        elif status["source_files"]:
-            status["current_stage"] = "source_ready"
-        else:
-            status["current_stage"] = "empty"
-
-        return status
-
     @staticmethod
     def normalize_script_filename(script_filename: str) -> str:
         """剥离 `scripts/` 前缀并折叠 `./` 片段，归一到与 `_script_lock`/`_safe_subpath` 一致的身份。
@@ -399,22 +335,6 @@ class ProjectStore(AgentProfileSync):
         project_file = self._get_project_file_path(project_name)
         with open(project_file, encoding="utf-8") as f:
             return json.load(f)
-
-    def get_source_path(self, project_name: str, filename: str) -> Path:
-        """获取源文件路径"""
-        return self.get_project_path(project_name) / "source" / filename
-
-    def get_storyboard_path(self, project_name: str, filename: str) -> Path:
-        """获取分镜图片路径"""
-        return self.get_project_path(project_name) / "storyboards" / filename
-
-    def get_video_path(self, project_name: str, filename: str) -> Path:
-        """获取视频路径"""
-        return self.get_project_path(project_name) / "videos" / filename
-
-    def get_output_path(self, project_name: str, filename: str) -> Path:
-        """获取输出路径"""
-        return self.get_project_path(project_name) / "output" / filename
 
     def _get_project_file_path(self, project_name: str) -> Path:
         """获取项目元数据文件路径"""
@@ -988,30 +908,6 @@ class ProjectStore(AgentProfileSync):
             self.save_project(project_name, project)
             undo.pop_all()
         return project
-
-    def sync_project_status(self, project_name: str) -> dict:
-        """
-        [已废弃] 同步项目状态
-
-        此方法已废弃。status、progress、item_count 等统计字段
-        由项目摘要读时计算，不存储在 JSON 文件中。
-
-        保留此方法仅为向后兼容，实际不执行任何写入操作。
-
-        Args:
-            project_name: 项目名称
-
-        Returns:
-            项目元数据（不含统计字段，统计字段由项目摘要注入）
-        """
-        import warnings
-
-        warnings.warn(
-            "sync_project_status() 已废弃。status 等统计字段现由项目摘要读时计算。",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.load_project(project_name)
 
     _LEGACY_ASSET_FIELDS = frozenset({"type", "importance"})
 

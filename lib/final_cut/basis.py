@@ -174,15 +174,6 @@ def provider_audio_recorded(record: Mapping[str, Any]) -> bool:
     return record.get("source") == MANUAL_UPLOAD_VERSION_SOURCE or record.get("execution_generate_audio") is not False
 
 
-def version_snapshot(
-    project_dir: Path, versions: VersionManager, resource_type: str, unit_id: str, version: int
-) -> tuple[Path, Mapping[str, Any]] | None:
-    """指定视频版本的快照文件与版本记录；没有该版本、快照路径不受管或文件不在时为 None。"""
-    return _record_snapshot(
-        project_dir, resource_type, versions.get_versions(resource_type, unit_id).get("versions"), version
-    )
-
-
 def _record_snapshot(
     project_dir: Path, resource_type: str, records: object, version: int
 ) -> tuple[Path, Mapping[str, Any]] | None:
@@ -329,6 +320,5 @@ __all__ = [
     "output_profile_for_project",
     "resolve_final_cut_inputs",
     "resolve_final_cut_variant",
-    "version_snapshot",
     "video_resource_type_for",
 ]

@@ -30,7 +30,7 @@ from lib.backends.image_backends.kling import KlingImageBackend, KlingSingleImag
 from lib.backends.image_capabilities import gate_image_request
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.custom_provider.backends import CustomImageBackend
-from lib.custom_provider.endpoints import endpoint_reference_image_limit, get_endpoint_spec
+from lib.custom_provider.endpoints import get_endpoint_spec
 from lib.video_runtime.builtin import build_builtin_backend
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock
@@ -271,7 +271,11 @@ async def test_endpoint_request_shape_and_input_metering(
     assert result.usage.quantities == {"output_images": 1, "input_images": int(with_reference)}
     expected_limit = 1 if endpoint == "kling-image-single" else None
     assert await backend.reference_image_limit() == expected_limit
-    assert endpoint_reference_image_limit(get_endpoint_spec(endpoint)) == expected_limit
+    description = get_endpoint_spec(endpoint).image_description()
+    assert (
+        description.limits.get("max_reference_images", description.defaults.get("max_reference_images"))
+        == expected_limit
+    )
 
 
 async def test_single_image_rejects_multiple_references_before_submit(tmp_path: Path):

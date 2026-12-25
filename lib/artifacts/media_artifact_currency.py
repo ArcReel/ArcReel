@@ -7,19 +7,16 @@ whichever provider configuration happens to be active later.
 """
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from lib.artifacts.artifact_manifest import (
     ArtifactBasis,
     ArtifactBasisDescriptor,
-    ArtifactKey,
-    ArtifactManifestEntry,
     compose_video_artifact_basis,
 )
 from lib.artifacts.artifact_version_provenance import (
-    TypedMediaVersionTarget,
     read_audio_target,
 )
 from lib.artifacts.generation_input import PROMPT_PENDING_CODE
@@ -69,7 +66,6 @@ DURATION_INVALID_CODE = "video_duration_invalid"
 
 def build_current_audio_artifact_basis(
     *,
-    project: Mapping[str, Any],
     item: Mapping[str, Any],
     skeleton_kind: str,
     version_record: Mapping[str, Any],
@@ -80,27 +76,6 @@ def build_current_audio_artifact_basis(
         return ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(preparation))
     except TypeError, ValueError:
         return None
-
-
-class AudioBasisRules(Protocol):
-    def read(self, record: Mapping[str, Any]) -> TypedMediaVersionTarget: ...
-
-    def project(
-        self,
-        *,
-        project: Mapping[str, Any],
-        item: Mapping[str, Any],
-        skeleton_kind: str,
-        version_record: Mapping[str, Any],
-    ) -> ArtifactBasisDescriptor | None: ...
-
-
-class _CurrentAudioBasisRules:
-    read = staticmethod(read_audio_target)
-    project = staticmethod(build_current_audio_artifact_basis)
-
-
-CURRENT_AUDIO_RULES: AudioBasisRules = _CurrentAudioBasisRules()
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,22 +277,6 @@ def _can_open(path: Path) -> bool:
         return False
 
 
-class VideoDurationOverride(Protocol):
-    def __call__(
-        self,
-        *,
-        project_path: Path,
-        project: Mapping[str, Any],
-        item: Mapping[str, Any],
-        skeleton_kind: str,
-        resource_id: str,
-        episode: int,
-        record: Mapping[str, Any],
-        tiers: tuple[int, ...],
-        audio_entries: Mapping[ArtifactKey, ArtifactManifestEntry] | None,
-    ) -> ArtifactBasis | None: ...
-
-
 def build_current_video_artifact_basis(
     *,
     project_path: Path,
@@ -327,8 +286,6 @@ def build_current_video_artifact_basis(
     resource_id: str,
     version_metadata: Mapping[str, Any],
     item_index: int | None = None,
-    duration_override: VideoDurationOverride | None = None,
-    legacy_audio_entries: Mapping[ArtifactKey, ArtifactManifestEntry] | None = None,
 ) -> ArtifactBasisDescriptor | None:
     """Rebuild current video inputs using only frozen execution dependency shape."""
 
@@ -376,20 +333,6 @@ def build_current_video_artifact_basis(
             shape=shape,
             record_gaps=project_basis_records_gaps(project),
         )
-        if duration_override is not None:
-            legacy_duration = duration_override(
-                project_path=project_path,
-                project=project,
-                item=item,
-                skeleton_kind=kind,
-                resource_id=resource_id,
-                episode=episode,
-                record=version_metadata,
-                tiers=shape.duration_tiers,
-                audio_entries=legacy_audio_entries,
-            )
-            if legacy_duration is not None:
-                components = replace(components, duration=legacy_duration)
     except KeyError, OSError, TypeError, ValueError:
         return None
     return ArtifactBasisDescriptor.from_basis(components.compose())
@@ -446,8 +389,6 @@ def _execution_reference_audio_speakers(value: object) -> tuple[str, ...] | None
 
 
 __all__ = [
-    "CURRENT_AUDIO_RULES",
-    "AudioBasisRules",
     "VideoBasisComponents",
     "VideoExecutionShape",
     "build_current_audio_artifact_basis",

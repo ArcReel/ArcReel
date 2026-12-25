@@ -43,7 +43,6 @@ from lib.project.asset_types import (
     ensure_project_asset_name_available,
     ensure_project_asset_namespace,
     find_project_asset_name,
-    normalize_asset_bucket,
     normalize_asset_name,
     record_asset_aliases,
     rekey_equivalent_entries,
@@ -293,7 +292,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         from lib.project.asset_derivatives import merge_agent_derivatives, normalize_agent_derivatives
         from lib.project.data_validator import DataValidator
 
-        asset_type = self._resolve_asset_type(table)
+        asset_type = resolve_asset_type(table)
         if not is_shape(entries, dict):
             raise ValueError(f"entries 必须是对象（dict），当前为 {type(entries).__name__}")
         if not entries:
@@ -372,7 +371,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                     bucket[key].update(body_attrs)
                     merged.append(name)
                 else:
-                    bucket[key] = self._build_asset_entry(asset_type, body_attrs.get("description", ""), body_attrs)
+                    bucket[key] = build_asset_entry(asset_type, body_attrs.get("description", ""), body_attrs)
                     added.append(name)
                 if derivatives:
                     merge_agent_derivatives(bucket[key], derivatives)
@@ -399,7 +398,7 @@ class ProjectAssetOperations(ProjectScriptStore):
 
         from lib.project import asset_trash
 
-        asset_type = self._resolve_asset_type(table)
+        asset_type = resolve_asset_type(table)
         spec = ASSET_SPECS[asset_type]
         project_dir = self.get_project_path(project_name)
         deleted_name: str | None = None
@@ -439,7 +438,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             FileNotFoundError: 项目不存在。
             KeyError: 资产不存在。
         """
-        asset_type = self._resolve_asset_type(table)
+        asset_type = resolve_asset_type(table)
         spec = ASSET_SPECS[asset_type]
         if not self.project_exists(project_name):
             raise FileNotFoundError(f"项目不存在: {project_name}")
@@ -492,11 +491,6 @@ class ProjectAssetOperations(ProjectScriptStore):
                 for episode, count in sorted(by_episode.items())
             ),
         )
-
-    @classmethod
-    def _resolve_asset_type(cls, table: str) -> str:
-        """bucket_key → 资产类型；未知表名抛 ValueError（message 列出合法取值）。"""
-        return resolve_asset_type(table)
 
     @classmethod
     def _strip_legacy_asset_fields(cls, attrs: dict) -> dict:
@@ -564,7 +558,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         )
         from lib.project.data_validator import DataValidator
 
-        asset_type = self._resolve_asset_type(table)
+        asset_type = resolve_asset_type(table)
         spec = ASSET_SPECS[asset_type]
         new_clean = validate_asset_name(new_name)
         if not self.project_exists(project_name):
@@ -928,7 +922,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         )
         from lib.project.data_validator import DataValidator
 
-        asset_type = self._resolve_asset_type(table)
+        asset_type = resolve_asset_type(table)
         if asset_type not in MERGEABLE_ASSET_TYPES:
             raise AssetMergeRejectedError("type_not_mergeable", f"{table} 不支持合并")
         spec = ASSET_SPECS[asset_type]
@@ -1191,21 +1185,6 @@ class ProjectAssetOperations(ProjectScriptStore):
         )
         return project
 
-    def _get_asset(self, asset_type: str, project_name: str, name: str) -> dict:
-        """获取资产定义。不存在抛 KeyError。"""
-        spec = ASSET_SPECS[asset_type]
-        project = self.load_project(project_name)
-        bucket = project.get(spec.bucket_key)
-        key = resolve_asset_key(bucket, name)
-        if not isinstance(bucket, dict) or key is None:
-            raise KeyError(f"{spec.label_zh} '{name}' 不存在")
-        return bucket[key]
-
-    def _get_asset_path(self, asset_type: str, project_name: str, filename: str) -> Path:
-        """获取资产文件在项目目录下的绝对路径。"""
-        spec = ASSET_SPECS[asset_type]
-        return self.get_project_path(project_name) / spec.subdir / filename
-
     def add_project_character(
         self,
         project_name: str,
@@ -1235,7 +1214,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             if match is not None and not match.is_entry("character", name):
                 raise ProjectAssetNameConflictError(name, match, "character")
             key = match.name if match is not None else name
-            entry = self._build_asset_entry(
+            entry = build_asset_entry(
                 "character",
                 description,
                 {"voice_style": voice_style or "", "character_sheet": character_sheet or ""},
@@ -1387,49 +1366,17 @@ class ProjectAssetOperations(ProjectScriptStore):
             on_commit=lambda _file: self._trash_stale_reference_audio(project_dir, *stale[0]) if stale else None,
         )
 
-    def get_project_character(self, project_name: str, name: str) -> dict:
-        """获取项目级角色定义"""
-        return self._get_asset("character", project_name, name)
-
-    def get_character_path(self, project_name: str, filename: str) -> Path:
-        """获取角色资产图路径"""
-        return self._get_asset_path("character", project_name, filename)
-
     def update_scene_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
         """更新场景资产图路径"""
         return self._update_asset_sheet("scene", project_name, name, sheet_path)
-
-    def get_scene(self, project_name: str, name: str) -> dict:
-        """获取场景定义"""
-        return self._get_asset("scene", project_name, name)
-
-    def get_scene_path(self, project_name: str, filename: str) -> Path:
-        """获取场景资产图路径"""
-        return self._get_asset_path("scene", project_name, filename)
 
     def update_prop_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
         """更新道具资产图路径"""
         return self._update_asset_sheet("prop", project_name, name, sheet_path)
 
-    def get_prop(self, project_name: str, name: str) -> dict:
-        """获取道具定义"""
-        return self._get_asset("prop", project_name, name)
-
-    def get_prop_path(self, project_name: str, filename: str) -> Path:
-        """获取道具资产图路径"""
-        return self._get_asset_path("prop", project_name, filename)
-
     def update_product_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
         """更新商品标准参考图（product sheet）路径"""
         return self._update_asset_sheet("product", project_name, name, sheet_path)
-
-    def get_product(self, project_name: str, name: str) -> dict:
-        """获取商品定义"""
-        return self._get_asset("product", project_name, name)
-
-    def get_product_path(self, project_name: str, filename: str) -> Path:
-        """获取商品图片路径"""
-        return self._get_asset_path("product", project_name, filename)
 
     def add_product_reference_image(self, project_name: str, product_name: str, ref_path: str) -> dict:
         """向商品的 reference_images 列表追加一张原图路径（已存在则不重复追加）。
@@ -1452,88 +1399,34 @@ class ProjectAssetOperations(ProjectScriptStore):
 
         return self.update_project(project_name, _mutate)
 
-    @staticmethod
-    def _build_asset_entry(asset_type: str, description: str, source: dict | None = None) -> dict:
-        """按 ASSET_SPECS 构造新条目，见 :func:`lib.project.asset_types.build_asset_entry`。"""
-        return build_asset_entry(asset_type, description, source)
-
     def add_character(self, project_name: str, name: str, description: str, voice_style: str = "") -> bool:
         """直接添加角色到 project.json；同类型已存在返回 False，跨类型冲突则抛错。"""
-        entry = self._build_asset_entry("character", description, {"voice_style": voice_style})
+        entry = build_asset_entry("character", description, {"voice_style": voice_style})
         return self._add_asset("character", project_name, name, entry)
 
     def add_project_scene(self, project_name: str, name: str, description: str) -> bool:
         """直接添加场景到 project.json；同类型已存在返回 False，跨类型冲突则抛错。"""
-        entry = self._build_asset_entry("scene", description)
+        entry = build_asset_entry("scene", description)
         return self._add_asset("scene", project_name, name, entry)
 
     def add_prop(self, project_name: str, name: str, description: str) -> bool:
         """直接添加道具到 project.json；同类型已存在返回 False，跨类型冲突则抛错。"""
-        entry = self._build_asset_entry("prop", description)
+        entry = build_asset_entry("prop", description)
         return self._add_asset("prop", project_name, name, entry)
 
     def add_product(self, project_name: str, name: str, description: str, brand: str = "") -> bool:
         """直接添加商品到 project.json；同类型已存在返回 False，跨类型冲突则抛错。"""
-        entry = self._build_asset_entry("product", description, {"brand": brand})
+        entry = build_asset_entry("product", description, {"brand": brand})
         return self._add_asset("product", project_name, name, entry)
 
     def add_characters_batch(self, project_name: str, characters: dict[str, dict]) -> int:
         """批量添加角色；同类型已存在的跳过，跨类型冲突时整批不落盘。"""
         entries = {
-            name: self._build_asset_entry("character", data.get("description", ""), data)
-            for name, data in characters.items()
+            name: build_asset_entry("character", data.get("description", ""), data) for name, data in characters.items()
         }
         return self._add_assets_batch("character", project_name, entries)
 
     def add_scenes_batch(self, project_name: str, scenes: dict[str, dict]) -> int:
         """批量添加场景；同类型已存在的跳过，跨类型冲突时整批不落盘。"""
-        entries = {
-            name: self._build_asset_entry("scene", data.get("description", ""), data) for name, data in scenes.items()
-        }
+        entries = {name: build_asset_entry("scene", data.get("description", ""), data) for name, data in scenes.items()}
         return self._add_assets_batch("scene", project_name, entries)
-
-    def add_props_batch(self, project_name: str, props: dict[str, dict]) -> int:
-        """批量添加道具；同类型已存在的跳过，跨类型冲突时整批不落盘。"""
-        entries = {
-            name: self._build_asset_entry("prop", data.get("description", ""), data) for name, data in props.items()
-        }
-        return self._add_assets_batch("prop", project_name, entries)
-
-    def collect_reference_images(self, project_name: str, scene: dict) -> list[Path]:
-        """
-        收集场景所需的所有参考图
-
-        Args:
-            project_name: 项目名称
-            scene: 场景字典
-
-        Returns:
-            参考图路径列表
-
-        剧本里的资产名与资产桶 key 可能是 NFC/NFD 中的任一形态（登记闸口落 NFC，存量剧本
-        与桶均无需迁移），索引前按 ``lib.project.asset_types`` 的比对坐标系归一。
-        """
-        project = self.load_project(project_name)
-        project_dir = self.get_project_path(project_name)
-        refs = []
-
-        characters = normalize_asset_bucket(project.get("characters"))
-        props = normalize_asset_bucket(project.get("props"))
-
-        for char in scene.get("characters_in_scene", []):
-            char_data = characters.get(normalize_asset_name(char), {})
-            sheet = char_data.get("character_sheet")
-            if sheet:
-                sheet_path = project_dir / sheet
-                if sheet_path.exists():
-                    refs.append(sheet_path)
-
-        for prop in scene.get("props_in_scene", []):
-            prop_data = props.get(normalize_asset_name(prop), {})
-            sheet = prop_data.get("prop_sheet")
-            if sheet:
-                sheet_path = project_dir / sheet
-                if sheet_path.exists():
-                    refs.append(sheet_path)
-
-        return refs

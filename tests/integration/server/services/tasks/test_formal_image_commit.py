@@ -476,7 +476,7 @@ class TestGenerationTasks:
         skip_artifact_registration(monkeypatch)
 
         with pytest.raises(RuntimeError, match="creation timestamp"):
-            await generation_tasks.execute_character_task("demo", "Alice", {})
+            await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
 
     async def test_storyboard_registers_generation_frozen_basis_when_script_changes_in_flight(
         self, tmp_path, monkeypatch
@@ -565,7 +565,7 @@ class TestGenerationTasks:
 
         monkeypatch.setattr(formal_image_commit, "register_task_current_resource_artifact", _register)
 
-        await generation_tasks.execute_character_task("demo", "Alice", {}, task_id="character-task")
+        await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {}, task_id="character-task")
 
         references = (
             VisualReference(
@@ -626,7 +626,7 @@ class TestGenerationTasks:
         use_generation_context(monkeypatch, fake_resolve_ctx(_Generator()))
         skip_artifact_registration(monkeypatch)
 
-        result = await generation_tasks.execute_character_task("demo", "Alice", {})
+        result = await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
 
         record = next(
             item
@@ -681,7 +681,7 @@ class TestGenerationTasks:
         )
 
         with pytest.raises(RuntimeError, match="manifest commit failed"):
-            await generation_tasks.execute_character_task("demo", "Alice", {}, task_id="character-task")
+            await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {}, task_id="character-task")
 
         assert current.read_bytes() == b"old-sheet"
         assert versions.get_current_version("characters", "Alice") == old_version

@@ -350,7 +350,6 @@ class AcpRegistryResponse(BaseModel):
 
 class AcpRegistryInstallRequest(BaseModel):
     confirmed: bool = False
-    version: str | None = None
 
 
 class AcpRegistryInstallResponse(BaseModel):
@@ -436,7 +435,6 @@ async def list_acp_registry(cli_paths: InstanceCliPaths, refresh: bool = False) 
 async def install_acp_registry_entry(
     entry_id: str,
     body: AcpRegistryInstallRequest,
-    _t: Translator,
 ) -> AcpRegistryInstallResponse:
     data_root = (await asyncio.to_thread(DataRootLayout.current)).root
     entry = await asyncio.to_thread(get_acp_registry_entry, entry_id, data_root=data_root, load_from_disk=True)
@@ -972,7 +970,6 @@ class StartOAuthLoginRequest(BaseModel):
     engine_kind: str = "claude_code"
     mode: Literal["browser", "remote_callback"] = "remote_callback"
     cli_path: str | None = None
-    cli_args: list[str] | None = None
     state_dir: str | None = None
 
 

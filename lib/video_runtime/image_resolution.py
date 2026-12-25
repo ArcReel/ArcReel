@@ -14,8 +14,8 @@ from lib.backends.image_capabilities import builtin_image_snapshot_from_view
 from lib.capabilities.kernel import CapabilitySnapshot, bucket_fit
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
-from lib.config.resolver import ConfigResolver, ImageBucketCapabilityError, NoAvailableProviderError, ProviderModel
-from lib.custom_provider import is_custom_provider, make_provider_id, parse_provider_id
+from lib.config.resolver import ConfigResolver, ImageBucketCapabilityError, ProviderModel
+from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.capabilities import custom_image_snapshot_from_entry
 from lib.custom_provider.default_models import resolve_default_model
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
@@ -26,6 +26,7 @@ from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.video_runtime.custom_models import automatic_model_spec, resolve_model_row
 from lib.video_runtime.image_assembly import BuiltinImageSpec, CustomImageSpec, ImageAssemblySpec
 
 ImageGenerationType = Literal["t2i", "i2i"]
@@ -221,32 +222,15 @@ async def _custom_image_spec(
     return custom_image_spec(provider, default_row, default_endpoint, default_entry)
 
 
+async def _row_image_spec(session: AsyncSession, provider_id: str, row: CustomProviderModel) -> CustomImageSpec | None:
+    resolved = await resolve_model_row(session, provider_id, row, "image")
+    if resolved is None:
+        return None
+    provider, endpoint, entry = resolved
+    return custom_image_spec(provider, row, endpoint, entry)
+
+
 async def automatic_image_spec(session: AsyncSession, bucket: ImageGenerationType) -> CustomImageSpec:
-    repo = CustomProviderRepository(session)
-    endpoint_repo = CustomEndpointRepository(session)
-    for row in await repo.list_enabled_models_by_media_type("image"):
-        if not row.is_default:
-            continue
-        provider_id = make_provider_id(row.provider_id)
-        try:
-            endpoint = await resolve_endpoint_spec(row.endpoint, endpoint_repo.get)
-        except ValueError:
-            continue
-        if endpoint.media_type != "image":
-            continue
-        entry = None if endpoint.kind == "comfyui" else model_entry(row.model_id, "image", row.entry_binding)
-        if entry is not None:
-            try:
-                catalog.reject_discontinued_entry(provider_id, row.model_id, "image", entry)
-            except ModelDiscontinuedError:
-                continue
-        provider = await repo.get_provider(row.provider_id)
-        if provider is None:
-            continue
-        spec = custom_image_spec(provider, row, endpoint, entry)
-        if bucket not in bucket_fit("image", spec.snapshot):
-            return spec
-    raise NoAvailableProviderError(
-        "没有设置 image 默认模型。请在「全局设置 → 默认模型」中选择，或先在「全局设置 → 供应商」配置供应商。",
-        media_type="image",
+    return await automatic_model_spec(
+        session, "image", _row_image_spec, lambda spec: bucket not in bucket_fit("image", spec.snapshot)
     )

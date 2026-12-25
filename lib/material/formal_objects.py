@@ -40,7 +40,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 
-from sqlalchemy import case, exists, func, or_, select
+from sqlalchemy import case, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.config.repository import SystemSettingRepository
@@ -73,13 +73,7 @@ MATERIAL_STORAGE_TARGET_SETTING = "material_storage_target"
 NewContentTarget = Literal["local", "object_storage"]
 INGEST_HOLDER_PREFIX = "ingest:"
 TASK_HOLDER_PREFIX = "task:"
-TRIAL_RUN_HOLDER_PREFIX = "trial_run:"
 FREEZE_REF_PREFIX = "freeze:"
-EXTERNAL_FETCH_HOLDER_PREFIXES: tuple[str, ...] = (
-    INGEST_HOLDER_PREFIX,
-    TASK_HOLDER_PREFIX,
-    TRIAL_RUN_HOLDER_PREFIX,
-)
 
 
 type HolderKind = Literal["project", "deleted_project", "asset_library", "global_material", "task"]
@@ -125,16 +119,6 @@ def relocation_key():
         (FormalObjectRef.holder_kind == "global_material", "global-material:" + FormalObjectRef.holder_id),
         else_=FormalObjectRef.holder_id,
     )
-
-
-def is_external_fetch_holder(holder: str) -> bool:
-    """判断引用方键是否属于外部取图持有方（素材入库、生成任务或端点试跑）。"""
-    return holder.startswith(EXTERNAL_FETCH_HOLDER_PREFIXES)
-
-
-def is_external_fetch_holder_expr(column: Any) -> Any:
-    """SQLAlchemy 过滤表达式：命中 ``ingest:``、``task:`` 或 ``trial_run:`` 任一外部取图持有方。"""
-    return or_(*(column.startswith(prefix) for prefix in EXTERNAL_FETCH_HOLDER_PREFIXES))
 
 
 _RETRY_BASE = timedelta(minutes=5)
@@ -1487,7 +1471,6 @@ def formal_commit_on(
 
 
 __all__ = [
-    "EXTERNAL_FETCH_HOLDER_PREFIXES",
     "FORMAL_PREFIX",
     "FREEZE_REF_PREFIX",
     "INGEST_HOLDER_PREFIX",
@@ -1496,7 +1479,6 @@ __all__ = [
     "REF_PENDING",
     "REF_TRASHED",
     "TASK_HOLDER_PREFIX",
-    "TRIAL_RUN_HOLDER_PREFIX",
     "AcquiredFreezeRef",
     "HolderKind",
     "NewContentTarget",
@@ -1520,8 +1502,6 @@ __all__ = [
     "has_live_freeze_references",
     "holding_object_count",
     "in_flight_upload_count",
-    "is_external_fetch_holder",
-    "is_external_fetch_holder_expr",
     "iter_version_records",
     "new_content_target",
     "object_key_lock",

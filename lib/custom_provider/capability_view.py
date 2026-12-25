@@ -259,7 +259,6 @@ def custom_capability_view(
         return CapabilityView(media_type)
 
     base: dict[str, object] = {}
-    editable = set(overridable_keys(media_type))
     match media_type:
         case "text":
             snapshot = text_capability_snapshot(
@@ -444,36 +443,6 @@ def validate_snapshot_overrides(
         ) from exc
 
 
-def validate_video_overrides(
-    snapshot: CapabilitySnapshot,
-    overrides: Mapping[str, object],
-    *,
-    model_id: str,
-    endpoint: str,
-    carried: Mapping[str, object] | None = None,
-    explicit: bool = True,
-) -> dict[str, object] | None:
-    """用纯能力快照校验视频模型能力覆盖，失败时抛出带具体本地化原因的 :class:`OverrideRejected`。"""
-    return validate_snapshot_overrides(
-        snapshot, overrides, model_id=model_id, endpoint=endpoint, carried=carried, explicit=explicit
-    )
-
-
-def validate_text_overrides(
-    snapshot: CapabilitySnapshot,
-    overrides: Mapping[str, object],
-    *,
-    model_id: str,
-    endpoint: str,
-    carried: Mapping[str, object] | None = None,
-    explicit: bool = True,
-) -> dict[str, object] | None:
-    """用纯能力快照校验文本模型能力覆盖，失败时抛出带具体本地化原因的 :class:`OverrideRejected`。"""
-    return validate_snapshot_overrides(
-        snapshot, overrides, model_id=model_id, endpoint=endpoint, carried=carried, explicit=explicit
-    )
-
-
 def _override_rejected_from_invalid(
     exc: InvalidOverrides, *, model_id: str, endpoint: str, media_type: str = "video"
 ) -> OverrideRejected:
@@ -570,7 +539,7 @@ def check_user_added_overrides(
                 media_type=media_type,
                 capability=str(exc),
             ) from exc
-        return validate_text_overrides(
+        return validate_snapshot_overrides(
             snapshot,
             overrides,
             model_id=model_id,

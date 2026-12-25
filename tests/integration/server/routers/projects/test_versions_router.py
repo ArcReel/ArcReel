@@ -227,11 +227,14 @@ def test_restore_rolls_back_media_pointer_metadata_and_holds_lock_on_manifest_fa
             raise OSError("manifest commit failed")
         return real_replace(src, dst, **kwargs)
 
-    use_project_manager(monkeypatch, pm)
+    from server.services.currency.non_typed_media_restore import restore_non_typed_version
+
     monkeypatch.setattr(os, "replace", _fail_manifest_replace)
 
     def _restore() -> None:
-        versions._restore_non_typed_version(
+        restore_non_typed_version(
+            project_manager=pm,
+            change_source="webui",
             versions=vm,
             resource_type="storyboards",
             project_name="demo",

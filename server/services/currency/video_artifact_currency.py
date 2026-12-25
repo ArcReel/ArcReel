@@ -124,7 +124,6 @@ class VideoArtifactCommitter:
                 raise RuntimeError("video artifact selection guard was already acquired")
             guard = generation_admission_lock(
                 project_name=self._project_name,
-                script_file=script_file,
                 resource_id=self._resource_id,
             )
             await run_noninterruptible_async(guard.__aenter__())
@@ -298,7 +297,6 @@ class VideoArtifactCommitter:
             if self._admission_guard is not None
             else generation_admission_lock_sync(
                 project_name=self._project_name,
-                script_file=script_file,
                 resource_id=self._resource_id,
             )
         )

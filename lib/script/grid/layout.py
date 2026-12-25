@@ -6,8 +6,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-_BASE_WIDTH = 1920
-
 
 @dataclass(frozen=True)
 class GridLayout:
@@ -19,19 +17,6 @@ class GridLayout:
     grid_aspect_ratio: str
     cell_count: int
     placeholder_count: int
-
-    def pixel_dimensions(self) -> tuple[int, int]:
-        """Return (width, height) in pixels based on grid_aspect_ratio."""
-        w_str, h_str = self.grid_aspect_ratio.split(":")
-        w_ratio = int(w_str)
-        h_ratio = int(h_str)
-        if w_ratio >= h_ratio:
-            width = _BASE_WIDTH
-            height = round(_BASE_WIDTH * h_ratio / w_ratio)
-        else:
-            height = _BASE_WIDTH
-            width = round(_BASE_WIDTH * w_ratio / h_ratio)
-        return width, height
 
 
 GRID_FALLBACK_RESOLUTION = "2K"

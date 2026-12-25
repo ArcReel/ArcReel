@@ -137,12 +137,6 @@ async def probe_existing_video_duration_seconds(path: Path) -> float | None:
     return video.duration_seconds if video is not None else None
 
 
-async def probe_existing_audio_duration_seconds(path: Path) -> float | None:
-    """探测正式音频时长；保留音频调用方的语义化入口。"""
-
-    return await probe_existing_media_duration_seconds(path)
-
-
 async def probe_reference_audio_total_seconds(paths: list[Path]) -> float | None:
     """探测多段参考音频文件的总时长（秒），供请求期总时长能力校验使用。
 
@@ -151,7 +145,7 @@ async def probe_reference_audio_total_seconds(paths: list[Path]) -> float | None
     """
     total = 0.0
     for path in paths:
-        duration = await probe_existing_audio_duration_seconds(path)
+        duration = await probe_existing_media_duration_seconds(path)
         if duration is None:
             return None
         total += duration

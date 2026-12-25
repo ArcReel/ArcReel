@@ -4,7 +4,6 @@ Mount prefix: /api/v1/projects/{project_name}/reference-videos
 """
 
 import asyncio
-import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -84,8 +83,6 @@ from server.services.tasks.video_caps import (
     reference_request_facts_lookup,
     reference_unit_capabilities,
 )
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/projects/{project_name}/reference-videos",
@@ -335,10 +332,6 @@ def _find_unit(script: dict, unit_id: str, _t: Translator) -> dict:
         if u.get("unit_id") == unit_id:
             return u
     raise HTTPException(status_code=404, detail=_t("ref_unit_not_found", unit_id=unit_id))
-
-
-def _find_unit_for_project(_project: dict, script: dict, unit_id: str, _t: Translator) -> dict:
-    return _find_unit(script, unit_id, _t)
 
 
 @router.patch("/episodes/{episode}/units/{unit_id}")
@@ -607,9 +600,7 @@ async def _admit_units_batch(
     currency = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
 
     def _resolve_targets() -> tuple[list[dict[str, Any]], GenerationSelection]:
-        artifact_episode = (
-            resolve_artifact_episode(project=project, script=script, script_filename=script_file) or episode
-        )
+        artifact_episode = resolve_artifact_episode(project=project, script=script, script_filename=script_file)
         targets, selection, _states = resolve_reference_batch_targets(
             units=units,
             requested_ids=requested_ids,
@@ -769,8 +760,8 @@ async def upload_unit_video(
         relative_path = resource_relative_path("reference_videos", unit_id)
 
         def _validate_unit() -> tuple[Path, VersionManager, str]:
-            project, script, script_file = _load_episode_script(project_name, episode, _t)
-            _find_unit_for_project(project, script, unit_id, _t)
+            _, script, script_file = _load_episode_script(project_name, episode, _t)
+            _find_unit(script, unit_id, _t)
             project_path = get_project_manager().get_project_path(project_name)
             try:
                 safe_join(project_path, relative_path)
@@ -785,8 +776,8 @@ async def upload_unit_video(
             staged_video = await stage_uploaded_video_stream(file.file, target, max_bytes=max_bytes)
 
             def _recheck_binding() -> str:
-                project2, script2, script_file2 = _load_episode_script(project_name, episode, _t)
-                _find_unit_for_project(project2, script2, unit_id, _t)
+                _, script2, script_file2 = _load_episode_script(project_name, episode, _t)
+                _find_unit(script2, unit_id, _t)
                 return script_file2
 
             try:

@@ -5,7 +5,6 @@ schema 依据 docs/api-docs/endpoints/grok-tts.md 所列官方文档。只服务
 """
 
 import logging
-from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -16,6 +15,7 @@ from lib.backends.audio_backends.base import (
     AudioSynthesisRequest,
     AudioSynthesisResult,
     VoiceOption,
+    audio_format_for,
 )
 from lib.backends.audio_profiles import endpoint_profile
 from lib.backends.backend_runtime import submit_post
@@ -33,7 +33,6 @@ _HTTP_TIMEOUT_SECONDS = 900.0
 
 
 _SUPPORTED_CODECS = frozenset({"mp3", "wav", "pcm"})
-_FALLBACK_CODEC = "wav"
 
 _LANGUAGE_CODES = {
     "english": "en",
@@ -45,11 +44,6 @@ _LANGUAGE_CODES = {
     "italian": "it",
 }
 _AUTO_LANGUAGE = "auto"
-
-
-def _codec_for(output_path: Path) -> str:
-    suffix = output_path.suffix.lstrip(".").lower()
-    return suffix if suffix in _SUPPORTED_CODECS else _FALLBACK_CODEC
 
 
 def _language_for(request: AudioSynthesisRequest) -> str:
@@ -107,7 +101,7 @@ class GrokAudioBackend:
             "text": request.text,
             "voice_id": request.voice,
             "language": _language_for(request),
-            "output_format": {"codec": _codec_for(request.output_path)},
+            "output_format": {"codec": audio_format_for(request.output_path, _SUPPORTED_CODECS)},
         }
         if request.speed is not None:
             payload["speed"] = request.speed

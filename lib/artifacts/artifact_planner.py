@@ -12,11 +12,6 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifestError,
 )
 from lib.artifacts.input_gap import GAP_TOLERANT_BASIS_SCHEMA_VERSION
-from lib.artifacts.media_artifact_currency import (
-    CURRENT_AUDIO_RULES,
-    AudioBasisRules,
-    VideoDurationOverride,
-)
 from lib.artifacts.planner_context import (
     ACTIVATION_SCHEMA_VERSIONS,
     ARTIFACT_MANIFEST_SCHEMA_VERSION,
@@ -31,7 +26,6 @@ from lib.artifacts.planner_context import (
     selected_media_record,
 )
 from lib.artifacts.planner_media import MediaAndPresentationPlannerMixin
-from lib.artifacts.visual_artifact_provenance import visual_file_digest
 from lib.project.project_migration_failure import ProjectMigrationError
 from lib.project.project_schema import parse_project_schema_version, project_schema_is_current
 
@@ -139,8 +133,6 @@ class TargetStatePlanner(MediaAndPresentationPlannerMixin):
 def plan_artifact_target_state(
     project_dir: Path,
     *,
-    audio_rules: AudioBasisRules = CURRENT_AUDIO_RULES,
-    duration_override: VideoDurationOverride | None = None,
     pending_renames: Mapping[str, str] | None = None,
 ) -> ArtifactTargetStatePlan:
     """Perform the complete read-only activation preflight.
@@ -150,9 +142,7 @@ def plan_artifact_target_state(
     里的依赖路径与产物路径因此都是提交时刻的事实，激活的稳定性闸门可直接复用。
     """
 
-    return TargetStatePlanner(
-        project_dir, audio_rules=audio_rules, duration_override=duration_override, pending_renames=pending_renames
-    ).plan()
+    return TargetStatePlanner(project_dir, pending_renames=pending_renames).plan()
 
 
 def plan_artifact_target_state_by_gap_rule(
@@ -160,7 +150,6 @@ def plan_artifact_target_state_by_gap_rule(
     project: Mapping[str, Any],
     *,
     record_gaps: bool,
-    audio_rules: AudioBasisRules = CURRENT_AUDIO_RULES,
 ) -> ArtifactTargetStatePlan:
     """按指定的缺口口径规划一次完整目标态，不必先落盘。
 
@@ -171,7 +160,7 @@ def plan_artifact_target_state_by_gap_rule(
 
     schema_version = GAP_TOLERANT_BASIS_SCHEMA_VERSION - (0 if record_gaps else 1)
     project_bytes = json.dumps({**project, "schema_version": schema_version}, ensure_ascii=False).encode("utf-8")
-    return TargetStatePlanner(project_dir, audio_rules=audio_rules, project_bytes=project_bytes).plan()
+    return TargetStatePlanner(project_dir, project_bytes=project_bytes).plan()
 
 
 def gap_backfill_entries(
@@ -202,5 +191,4 @@ __all__ = [
     "plan_artifact_target_state",
     "plan_artifact_target_state_by_gap_rule",
     "selected_media_record",
-    "visual_file_digest",
 ]

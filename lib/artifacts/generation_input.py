@@ -321,7 +321,6 @@ def storyboard_image_input(
     project: Mapping[str, Any],
     script: dict[str, Any],
     *,
-    episode: int,
     resource_id: str,
     observation: InputObservation,
     item_index: int | None = None,

@@ -846,12 +846,6 @@ class GenerationResultBuilder:
     def recorded_ids(self) -> frozenset[str]:
         return frozenset(self._seen)
 
-    @property
-    def has_failures(self) -> bool:
-        """Whether any recorded unit ran and failed (blocked units never ran)."""
-
-        return any(item.state is GenerationItemState.FAILED for item in self._items)
-
     def skip(self, state: GenerationTargetState) -> None:
         self.skip_unit(
             state.unit_id,

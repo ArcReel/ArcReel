@@ -23,7 +23,7 @@ from lib.script.reference_video.execution_checkpoint import (
     checkpoint_version_metadata,
     classify_video_resume_state,
     cleanup_staged_provider_media,
-    load_task_reference_checkpoint,
+    load_task_video_checkpoint,
     stage_provider_media,
 )
 from lib.speech.speech_artifact_provenance import build_video_duration_basis
@@ -251,14 +251,14 @@ def test_checkpoint_round_trip_is_versioned_strict_and_self_authenticating(tmp_p
     assert "narration" not in json.loads(checkpoint.to_json())
     assert "execution_narration" not in checkpoint_version_metadata(restored)
     assert restored.artifact_visual_basis == artifact_visual_basis
-    assert restored.artifact_speech_basis is not None
-    assert restored.artifact_duration_basis is not None
-    assert restored.artifact_video_basis is not None
-    assert restored.artifact_episode == 1
-    assert restored.artifact_voice_style_speakers == ("Alice",)
-    assert restored.artifact_duration_tiers == (4, 8, 12)
-    assert restored.artifact_reference_image_limit == 3
     assert restored.artifact_currency is not None
+    assert restored.artifact_currency.speech_descriptor is not None
+    assert restored.artifact_currency.duration_descriptor is not None
+    assert restored.artifact_currency.video_descriptor is not None
+    assert restored.artifact_currency.episode == 1
+    assert restored.artifact_currency.voice_style_speakers == ("Alice",)
+    assert restored.artifact_currency.duration_tiers == (4, 8, 12)
+    assert restored.artifact_currency.reference_image_limit == 3
     assert checkpoint_version_metadata(restored)["artifact_video_currency"] == restored.artifact_currency.to_dict()
     assert not (tmp_path / "demo" / MANIFEST_FILENAME).exists()
 
@@ -379,7 +379,7 @@ def test_checkpoint_rejects_noncanonical_staged_locator_and_wrong_identity(tmp_p
         )
 
     with pytest.raises(ReferenceExecutionIdentityError, match="script_file"):
-        load_task_reference_checkpoint(
+        load_task_video_checkpoint(
             {
                 "task_id": checkpoint.task_id,
                 "project_name": checkpoint.project_name,

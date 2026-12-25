@@ -22,9 +22,7 @@ from lib.db.models.config import SystemSetting
 from lib.i18n import DEFAULT_LOCALE, MESSAGES
 from lib.infra.api_errors import ApiError, BadGatewayError, ConflictError
 from lib.infra.httpx_shared import get_http_client
-from lib.telemetry.config import DEFAULT_OFFICIAL_SERVICE_URL as DEFAULT_OFFICIAL_SERVICE_URL
 from lib.telemetry.config import INSTANCE_HEADER, INSTANCE_ID_SEED_ENV, is_telemetry_enabled, official_service_url
-from lib.telemetry.config import OFFICIAL_SERVICE_URL_ENV as OFFICIAL_SERVICE_URL_ENV
 
 logger = logging.getLogger(__name__)
 

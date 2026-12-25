@@ -1,9 +1,8 @@
 """ArcReel 的应用版本：取自仓库根的 ``pyproject.toml``（release-please 维护）。"""
 
-import contextlib
 import threading
 import tomllib
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from pathlib import Path
 
 PYPROJECT_PATH = Path(__file__).resolve().parents[1] / "pyproject.toml"
@@ -50,7 +49,7 @@ class AppVersionStore:
             return resolved
 
 
-from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+from lib.infra.runtime_context import get_runtime_container
 
 _APP_VERSION_SLOT = "app_version"
 
@@ -58,26 +57,6 @@ _APP_VERSION_SLOT = "app_version"
 def get_app_version_store() -> AppVersionStore:
     """Return the active :class:`AppVersionStore` container."""
     return get_runtime_container(_APP_VERSION_SLOT, AppVersionStore)
-
-
-def set_app_version_store(store: AppVersionStore) -> AppVersionStore:
-    """Install *store* as the active version owner and return the previous one."""
-    return set_runtime_container(_APP_VERSION_SLOT, store, AppVersionStore)
-
-
-@contextlib.contextmanager
-def bind_app_version(
-    version: str | None = None,
-    *,
-    pyproject_path: Path | None = None,
-    store: AppVersionStore | None = None,
-) -> Generator[AppVersionStore]:
-    """Bind an isolated :class:`AppVersionStore` for the duration of the block."""
-    if store is not None and (version is not None or pyproject_path is not None):
-        raise ValueError("Pass either store or version/pyproject_path, not both")
-    next_store = store if store is not None else AppVersionStore(version=version, pyproject_path=pyproject_path)
-    with bind_runtime_containers({_APP_VERSION_SLOT: next_store}):
-        yield next_store
 
 
 def app_version() -> str:

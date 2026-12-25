@@ -183,7 +183,7 @@ def tts_env(monkeypatch, tmp_path):
     async def _duration(_path: Path) -> float:
         return 5.25
 
-    monkeypatch.setattr(generation_tasks, "probe_existing_audio_duration_seconds", _duration)
+    monkeypatch.setattr(generation_tasks, "probe_existing_media_duration_seconds", _duration)
     return pm, project_path, gen
 
 
@@ -536,7 +536,7 @@ class TestExecuteTtsTask:
         async def _unmeasurable(_path: Path) -> float | None:
             return measured_duration
 
-        monkeypatch.setattr(generation_tasks, "probe_existing_audio_duration_seconds", _unmeasurable)
+        monkeypatch.setattr(generation_tasks, "probe_existing_media_duration_seconds", _unmeasurable)
 
         with pytest.raises(RuntimeError, match="duration is unavailable"):
             await generation_tasks.execute_tts_task(

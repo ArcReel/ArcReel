@@ -230,7 +230,6 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "server.agent_toolset",
-    "server.http.episode_params",
     "server.services",
 ]
 forbidden_modules = ["mcp", "anthropic", "openai", "claude_agent_sdk"]

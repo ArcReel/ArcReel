@@ -6,14 +6,12 @@
 因此不会退化成对自身标注的同义反复。
 """
 
-from collections.abc import Mapping
 from math import isfinite
 
 __all__ = [
     "is_bool",
     "is_finite_number",
     "is_int",
-    "is_mapping",
     "is_shape",
     "is_str",
 ]
@@ -39,10 +37,6 @@ def is_bool(value: object) -> bool:
 
 def is_str(value: object) -> bool:
     return isinstance(value, str)
-
-
-def is_mapping(value: object) -> bool:
-    return isinstance(value, Mapping)
 
 
 def is_shape(value: object, expected: type | tuple[type, ...]) -> bool:

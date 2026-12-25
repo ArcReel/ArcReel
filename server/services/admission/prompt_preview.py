@@ -159,7 +159,7 @@ async def preview_item_prompts(
     voice_characters = await resolve_voice_context(project, content_mode)
 
     def _assemble() -> StoryboardImageInput:
-        script_input = resolve_usable_episode_script_input(
+        resolve_usable_episode_script_input(
             project_path=project_path,
             project=project,
             script=script,
@@ -168,7 +168,6 @@ async def preview_item_prompts(
         return storyboard_image_input(
             project,
             script,
-            episode=script_input.episode,
             resource_id=item_id,
             observation=project_input_observation(project_path),
         )

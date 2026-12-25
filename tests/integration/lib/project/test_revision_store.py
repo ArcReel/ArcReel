@@ -54,7 +54,7 @@ def test_retention_preserves_real_numbers_across_restore_and_task_lifetimes(tmp_
     edit(8)
     store.pin(8, "render-a")
     store.pin(8, "render-b")
-    store.restore(6, author=author, summary="恢复初始入点", changed_ids=["c1"])
+    store.append(store.read(6).content, restored_from=6, author=author, summary="恢复初始入点", changed_ids=["c1"])
     for frame in range(10, 210):
         edit(frame)
 
@@ -68,7 +68,9 @@ def test_retention_preserves_real_numbers_across_restore_and_task_lifetimes(tmp_
     reopened.release(8, "render-b")
     with pytest.raises(KeyError):
         reopened.read(8)
-    restored = reopened.restore(6, author=author, summary="再恢复", changed_ids=["c1"])
+    restored = reopened.append(
+        reopened.read(6).content, restored_from=6, author=author, summary="再恢复", changed_ids=["c1"]
+    )
     assert (restored.number, restored.restored_from) == (210, 6)
     assert reopened.read(210).content == {"clips": [{"id": "c1", "in": 6}]}
     assert edit(211).number == 211

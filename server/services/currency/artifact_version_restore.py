@@ -33,17 +33,13 @@ _TYPED_MEDIA_ARTIFACT_KEYS: dict[str, Callable[[int, str], ArtifactKey]] = {
 }
 
 
-def is_typed_media_restore_resource(resource_type: str) -> bool:
-    return is_typed_media_resource(resource_type)
-
-
 def is_typed_media_version_restorable(resource_type: str, record: Mapping[str, Any]) -> bool:
     """Whether the version has a supported restore source."""
 
-    if not is_typed_media_restore_resource(resource_type) or is_uploaded_video_version(resource_type, record):
+    if not is_typed_media_resource(resource_type) or is_uploaded_video_version(resource_type, record):
         return True
     try:
-        parse_typed_media_version_record(resource_type, record)
+        parse_typed_media_version_target(resource_type, record)
     except TypeError, ValueError:
         return False
     return True
@@ -70,7 +66,7 @@ def get_typed_media_restore_target(
 ) -> TypedMediaRestoreTarget | UploadedVideoRestoreTarget:
     """Resolve the admission identity for an uploaded or generated media version."""
 
-    if not is_typed_media_restore_resource(resource_type):
+    if not is_typed_media_resource(resource_type):
         raise ValueError(f"resource type does not carry typed artifact restore metadata: {resource_type}")
     records = versions.get_versions(resource_type, resource_id).get("versions", [])
     record = next(
@@ -89,7 +85,7 @@ def get_typed_media_restore_target(
         )
         created_at = record.get("created_at")
         return UploadedVideoRestoreTarget(episode, script_file, created_at if isinstance(created_at, str) else None)
-    return parse_typed_media_version_record(resource_type, record)
+    return parse_typed_media_version_target(resource_type, record)
 
 
 def restore_typed_media_version(
@@ -146,7 +142,7 @@ def restore_typed_media_version(
                     uploaded_video_version_basis(record, snapshot_digest=sha256_file(current_file))
                 )
             else:
-                committed_target = parse_typed_media_version_record(resource_type, record)
+                committed_target = parse_typed_media_version_target(resource_type, record)
                 if committed_target != resolved:
                     raise RuntimeError("typed artifact version metadata changed during restore")
                 basis = resolved.basis
@@ -186,19 +182,6 @@ def restore_typed_media_version(
     if not restored:
         raise RuntimeError("typed artifact restore completed without selecting a version")
     return restored[0]
-
-
-def parse_typed_media_version_record(
-    resource_type: str,
-    record: Mapping[str, Any],
-) -> TypedMediaRestoreTarget:
-    """Validate typed provenance carried by a media version record.
-
-    Restore and presentation adapters share this parser so neither can accept a
-    history record that the other considers unverifiable.
-    """
-
-    return parse_typed_media_version_target(resource_type, record)
 
 
 def _apply_restored_asset(
@@ -248,8 +231,6 @@ __all__ = [
     "TypedMediaRestoreTarget",
     "UploadedVideoRestoreTarget",
     "get_typed_media_restore_target",
-    "is_typed_media_restore_resource",
     "is_typed_media_version_restorable",
-    "parse_typed_media_version_record",
     "restore_typed_media_version",
 ]

@@ -147,10 +147,6 @@ class EditTimelineStore:
     def _episode_dirs(self, episode: int | None = None) -> list[tuple[int, Path]]:
         return episode_timeline_dirs(self._project_dir, episode)
 
-    @staticmethod
-    def _parse(path: Path) -> EditTimelineDocument:
-        return _parse_document(path)
-
     def list_documents(
         self,
         episode: int | None = None,
@@ -173,7 +169,7 @@ class EditTimelineStore:
                 if not is_timeline_id(path.stem):
                     continue
                 try:
-                    document = self._parse(path)
+                    document = _parse_document(path)
                 except EditTimelineError:
                     if strict:
                         raise
@@ -199,7 +195,7 @@ class EditTimelineStore:
             for number, directory in self._episode_dirs():
                 path = directory / f"{timeline_id}.json"
                 if path.is_file():
-                    document = self._parse(path)
+                    document = _parse_document(path)
                     if document.episode != number:
                         raise EditTimelineError(
                             "timeline_invalid", f"剪辑时间线文件与所在集不一致：{path.name}", file=path.name

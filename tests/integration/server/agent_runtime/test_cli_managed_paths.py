@@ -6,7 +6,7 @@ import pytest
 
 from lib.agent import cli_lifecycle
 from server.agent_runtime.cli_manager import CliLifecycleManager
-from server.agent_runtime.process_env import build_claude_cli_env, build_third_party_mcp_env
+from server.agent_runtime.process_env import build_agent_cli_env, build_third_party_mcp_env
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX env shebang")
@@ -35,7 +35,7 @@ async def test_login_shell_node_available_to_claude_version_probe(tmp_path, monk
             status = await CliLifecycleManager(data_root=tmp_path / "data").get_engine_status("claude_code")
             assert status.resolved_path == str(cli)
             assert status.version == "fixture version"
-            assert build_claude_cli_env()["PATH"].split(os.pathsep) == [str(service), str(login)]
+            assert build_agent_cli_env()["PATH"].split(os.pathsep) == [str(service), str(login)]
             assert build_third_party_mcp_env()["PATH"] == str(service)
     finally:
         await asyncio.to_thread(cli_lifecycle.get_login_shell_path, force_refresh=True)

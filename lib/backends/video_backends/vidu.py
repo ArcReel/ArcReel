@@ -290,7 +290,7 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
                 final_credits = final.get("credits")
                 actual_credits = final_credits if final_credits is not None else credits
 
-            await self._download_video(url, request.output_path)
+            await download_video(url, request.output_path, label="Vidu")
 
         logger.info("Vidu 视频下载完成: %s", request.output_path)
 
@@ -333,7 +333,7 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
         return endpoint, body
 
     def _build_request_skeleton(self, request: VideoGenerationRequest) -> tuple[str, dict, list[Path]]:
-        endpoint = self._select_endpoint(request)
+        endpoint = _endpoint_for(request)
 
         profile = self.endpoint
         audio_files = [Path(p) for p in request.reference_audio_files or []]
@@ -435,9 +435,6 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
 
         return endpoint, body
 
-    def _select_endpoint(self, request: VideoGenerationRequest) -> str:
-        return _endpoint_for(request)
-
     @classmethod
     def metered_usage(
         cls,
@@ -479,14 +476,6 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
         if not data.get("task_id"):
             raise RuntimeError(f"Vidu 视频任务创建响应缺少 task_id: {data}")
         return data
-
-    async def _download_video(self, url: str, output_path: Path) -> None:
-        """下载 CDN 上的成片，重试走共用的产物下载预算。
-
-        取件是普通 URL GET（不是 SDK 调用），抛的就是 ``HTTPStatusError``，故用共用谓词：
-        终态刚签发的地址可能尚未在 CDN 侧传播，403/404 要重试而不是判死一条已付费的成片。
-        """
-        await download_video(url, output_path, label="Vidu")
 
 
 def _endpoint_for(request: VideoGenerationRequest) -> str:

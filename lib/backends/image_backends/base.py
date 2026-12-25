@@ -30,6 +30,23 @@ async def download_image_to_path(url: str, output_path: Path, *, timeout: int = 
         await stream_to_file(client, url, output_path, max_bytes=IMAGE_ARTIFACT_MAX_BYTES, timeout=timeout)
 
 
+async def write_base64_image(b64: str | bytes, output_path: Path) -> None:
+    """解码 base64 图片并写盘（解码 + 写盘 offload 到线程）。
+
+    容忍少数中转返回 data URI（``data:image/...;base64,<payload>``）：剥前缀后再解码。
+    """
+
+    def _decode_and_save() -> None:
+        payload = b64
+        if isinstance(payload, str) and payload.startswith("data:") and "," in payload:
+            payload = payload.split(",", 1)[1]
+        image_bytes = base64.b64decode(payload)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(image_bytes)
+
+    await run_noninterruptible_sync(_decode_and_save)
+
+
 async def save_image_from_response_item(item, output_path: Path) -> None:
     """从 OpenAI 兼容响应的 ``response.data[i]`` 提取图片并写入本地路径。
 
@@ -41,13 +58,7 @@ async def save_image_from_response_item(item, output_path: Path) -> None:
     """
     b64 = item.get("b64_json") if isinstance(item, dict) else getattr(item, "b64_json", None)
     if b64:
-
-        def _decode_and_save() -> None:
-            image_bytes = base64.b64decode(b64)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_bytes(image_bytes)
-
-        await run_noninterruptible_sync(_decode_and_save)
+        await write_base64_image(b64, output_path)
         return
     url = item.get("url") if isinstance(item, dict) else getattr(item, "url", None)
     if url:

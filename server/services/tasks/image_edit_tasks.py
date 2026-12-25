@@ -6,7 +6,7 @@
 
 支持的资源：character / scene / prop / product 四类资产图 + 角色衍生资产图 + storyboard 分镜图。
 「当前图路径解析」与「按资源类型写回」复用生成链路的既有口径（资产 sheet 字段 /
-剧本 generated_assets），由 :func:`resolve_current_image_rel` 统一提供给路由
+剧本 generated_assets），由 :func:`resolve_current_image_pointer` 统一提供给路由
 （入队前校验）与 executor（执行时读取），两侧口径不分叉。
 """
 
@@ -115,25 +115,6 @@ def edit_version_resource_type(resource_type: str) -> str:
     if resource_type == DERIVATIVE_TASK_TYPE:
         return CHARACTER_DERIVATIVE_RESOURCE_TYPE
     return ASSET_SPECS[resource_type].bucket_key
-
-
-def resolve_current_image_rel(
-    project: dict[str, Any],
-    resource_type: str,
-    resource_id: str,
-    script: dict[str, Any] | None = None,
-) -> str | None:
-    """解析资源当前图的项目相对路径（只解析登记指针，可用性由 Artifact Manifest 判定）。
-
-    - 资产（character / scene / prop / product）：读 project.json 对应 bucket 的 sheet
-      字段；资产不存在抛 ``KeyError``，sheet 未设置返回 ``None``。
-    - 角色衍生：``resource_id`` 是 ``本体名/衍生名``，读本体条目衍生表内那一行的 sheet
-      字段；本体或衍生不存在抛 ``KeyError``，尚未生成时返回 ``None``。
-    - storyboard：读剧本条目的 ``generated_assets.storyboard_image``（宫格项目可能
-      指向 ``scene_{id}_first.png``）；没有登记指针即没有产物，不按同名文件推断
-      current；条目不存在抛 ``KeyError``。
-    """
-    return resolve_current_image_pointer(project, resource_type, resource_id, script)[1]
 
 
 def resolve_current_image_pointer(

@@ -23,14 +23,13 @@ from lib.catalog import query as catalog
 from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.backends import CustomTextBackend
-from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.custom_provider.endpoints import BackendBuilder, ProviderConnectionSnapshot
-from lib.custom_provider.model_facts import builtin_text_snapshot_from_view, model_entry, text_capability_snapshot
+from lib.custom_provider.model_facts import builtin_text_snapshot_from_view, text_capability_snapshot
 from lib.custom_provider.path_overrides import PathOverrides, effective_path_overrides
 from lib.db.models.custom_provider import CustomProviderModel
-from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.video_runtime.builtin import build_builtin_text
+from lib.video_runtime.custom_models import resolve_model_row
 
 if TYPE_CHECKING:
     from lib.billing.ledger import Ledger
@@ -183,20 +182,10 @@ async def _builtin_text_spec(resolver: ConfigResolver, selected: ProviderModel) 
 
 
 async def _row_text_spec(session: AsyncSession, provider_id: str, row: CustomProviderModel) -> CustomTextSpec | None:
-    try:
-        endpoint = await resolve_endpoint_spec(row.endpoint, CustomEndpointRepository(session).get)
-    except ValueError:
+    resolved = await resolve_model_row(session, provider_id, row, "text")
+    if resolved is None:
         return None
-    if endpoint.media_type != "text":
-        return None
-    entry = model_entry(row.model_id, "text", row.entry_binding)
-    if entry is not None:
-        catalog.reject_discontinued_entry(provider_id, row.model_id, "text", entry)
-    if not row.is_enabled:
-        return None
-    provider = await CustomProviderRepository(session).get_provider(row.provider_id)
-    if provider is None:
-        return None
+    provider, endpoint, entry = resolved
     snapshot = text_capability_snapshot(
         row.model_id,
         row.capability_overrides,

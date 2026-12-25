@@ -74,11 +74,6 @@ def _issue_ping_challenge_pair() -> tuple[str, str]:
     return challenge, proof
 
 
-def issue_ping_challenge() -> str:
-    challenge, _proof = _issue_ping_challenge_pair()
-    return challenge
-
-
 def revoke_ping_challenge(challenge: str) -> None:
     _ACTIVE_CHALLENGES.pop(challenge, None)
 
@@ -264,7 +259,6 @@ __all__ = [
     "PING_TIMEOUT_SECONDS",
     "PublicBaseUrlProbeErrorKind",
     "PublicBaseUrlProbeResult",
-    "issue_ping_challenge",
     "probe_public_base_url",
     "revoke_ping_challenge",
     "verify_ping_challenge",

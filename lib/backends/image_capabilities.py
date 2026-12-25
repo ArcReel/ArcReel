@@ -17,7 +17,7 @@ ComfyUI 端点的能力只从节点绑定推导（ADR 0014）：模型行的名�
 图生图的路径仍须调用通道实现。任务类型桶的候选、执行时的校验、编排层的准入与设置页都读这一个结果。
 ComfyUI 端点的上限只来自节点绑定的参考图槽位数，不读条目。
 
-画质同样两侧求值（:func:`image_quality_options`）：条目记模型接受哪些画质取值（``facts.qualities``），调用通道声明
+画质同样两侧求值：条目记模型接受哪些画质取值（``facts.qualities``），调用通道声明
 是否接受显式画质；接受时有效可选值就是条目的取值，否则为空。不接受能力覆盖。设置接口读有效可选值，执行与预估都经
 :func:`effective_image_quality` 把项目存值换成生效的画质，为空时调用通道沿用按分辨率档位推出 ``quality`` 的既有做法。
 """
@@ -25,15 +25,13 @@ ComfyUI 端点的上限只来自节点绑定的参考图槽位数，不读条目
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from arcreel_catalog_core import ImageFacts
 from arcreel_market_core.endpoint_definition import COMFYUI_KIND
 from lib.backends.backend_assembly.specs import builtin_model_spec, get_provider_spec
 from lib.backends.image_backends.base import ImageCapability, ImageCapabilityError
 from lib.backends.image_backends.registry import (
-    channel_capabilities,
-    channel_reference_limit,
     describe_image_backend_class,
     describe_image_endpoint,
 )
@@ -44,31 +42,9 @@ from lib.custom_provider import is_custom_provider
 from lib.custom_provider.model_facts import image_model_facts, model_entry, model_fact_overrides
 
 if TYPE_CHECKING:
-    from arcreel_catalog_core import CatalogEntry
     from lib.backends.backend_assembly.specs import ProviderSpec
     from lib.backends.image_backends.base import ImageBackend
     from lib.custom_provider.endpoints import EndpointSpec
-
-
-def image_endpoint(
-    capabilities: Iterable[ImageCapability],
-    *,
-    reference_limit: int | None = None,
-    hard_reference_limit: int | None = None,
-    accepts_explicit_quality: bool = False,
-) -> Endpoint:
-    """构造图片端点的单一协议能力描述。"""
-    slots = {cap.value for cap in capabilities}
-    if accepts_explicit_quality:
-        slots.add("explicit_quality")
-    limits: dict[str, int | float] = {}
-    defaults: dict[str, Any] = {}
-    if "image_to_image" in slots:
-        if hard_reference_limit is not None:
-            limits["max_reference_images"] = hard_reference_limit
-        elif reference_limit is not None:
-            defaults["max_reference_images"] = reference_limit
-    return Endpoint("image", frozenset(slots), limits=limits, defaults=defaults)
 
 
 def image_facts_dict(facts: ImageFacts | Mapping[str, object] | None) -> dict[str, object]:
@@ -194,24 +170,6 @@ def _builtin_image_spec(provider_id: str, model_id: str, endpoint: str | None) -
     return builtin_model_spec(provider_id, "image", model_id)
 
 
-def builtin_channel_capabilities(
-    provider_id: str, model_id: str, *, endpoint: str | None = None
-) -> frozenset[ImageCapability]:
-    """内置供应商模型挂接的图片调用端点实现了文生图还是图生图（通道事实）；供应商没有图片调用通道时抛 ``ValueError``。
-
-    ``endpoint`` 给出时按它求值，供保存前核对换端点后的能力覆盖。
-    """
-    return channel_capabilities(_builtin_image_spec(provider_id, model_id, endpoint).registry_backend)
-
-
-def builtin_channel_reference_limit(provider_id: str, model_id: str) -> int | None:
-    """内置供应商模型挂接的图片调用端点静态声明的参考图上限（通道事实），``None`` 为通道不限张数。
-
-    供应商没有图片调用通道时抛 ``ValueError``。
-    """
-    return channel_reference_limit(builtin_model_spec(provider_id, "image", model_id).registry_backend)
-
-
 def image_model_capabilities(
     model_id: str,
     *,
@@ -237,15 +195,6 @@ def image_model_capabilities(
     if all(value is None for value in declared.values()):
         return None
     return frozenset(cap for cap, supported in declared.items() if supported is not False)
-
-
-def custom_image_model_capabilities(
-    model_id: str, *, overrides: object | None, endpoint_kind: str, entry_binding: str | None = None
-) -> frozenset[ImageCapability] | None:
-    """自定义供应商图片模型的模型事实一侧；ComfyUI 端点只看节点绑定，恒为 ``None``（不加约束）。"""
-    if endpoint_kind == COMFYUI_KIND:
-        return None
-    return image_model_capabilities(model_id, builtin_provider=None, overrides=overrides, entry_binding=entry_binding)
 
 
 def intersect_image_capabilities(
@@ -414,16 +363,6 @@ async def gate_image_request(
         )
 
 
-def image_quality_options(entry: CatalogEntry | None, *, channel_accepts: bool) -> tuple[str, ...]:
-    """有效画质可选值：调用通道接受显式画质时取条目的 ``qualities``（按数据里的顺序），否则为空。
-
-    对应不上条目、不是图片条目或条目未收录画质取值时同样为空。
-    """
-    if not channel_accepts or entry is None or not isinstance(entry.facts, ImageFacts):
-        return ()
-    return entry.facts.qualities
-
-
 def builtin_image_quality_options(provider_id: str, model_id: str) -> tuple[str, ...]:
     """内置供应商模型的有效画质可选值；供应商没有图片调用通道时抛 ``ValueError``。"""
     return tuple(builtin_image_snapshot(provider_id, model_id).effective["qualities"])
@@ -443,20 +382,6 @@ def custom_image_quality_options(
             entry_binding=entry_binding,
         ).effective["qualities"]
     )
-
-
-def backend_image_quality_options(backend: ImageBackend, *, provider_id: str) -> tuple[str, ...]:
-    """一个已构造的图片后端的有效画质可选值。自定义供应商的包装后端带着工厂按模型行注入的值；其余按 ``provider_id`` 取。"""
-    from lib.custom_provider.backends import CustomImageBackend
-
-    if isinstance(backend, CustomImageBackend):
-        return backend.quality_options
-    if is_custom_provider(provider_id):
-        return ()
-    try:
-        return builtin_image_quality_options(provider_id, backend.model)
-    except ValueError:
-        return ()
 
 
 def effective_image_quality(stored: str | None, options: tuple[str, ...]) -> str | None:

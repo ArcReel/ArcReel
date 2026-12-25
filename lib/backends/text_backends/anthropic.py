@@ -18,8 +18,8 @@ from lib.backends.text_backends.base import (
     TextCapability,
     TextGenerationRequest,
     TextGenerationResult,
-    check_truncation,
     resolve_schema,
+    warn_if_truncated,
 )
 from lib.backends.text_backends.reasoning import encode_anthropic_reasoning, validate_reasoning_effort
 from lib.backends.text_backends.streaming import (
@@ -174,12 +174,11 @@ class AnthropicTextBackend:
                             text="".join(block.text for block in snapshot.content if block.type == "text").strip(),
                             provider=self.name,
                             model=self.model,
-                            truncated=check_truncation(
+                            truncated=warn_if_truncated(
                                 snapshot.stop_reason,
                                 provider=self.name,
                                 model=self.model,
                                 output_tokens=tokens.output_tokens,
-                                structured=False,
                             ),
                             **asdict(tokens),
                         )

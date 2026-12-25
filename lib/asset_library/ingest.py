@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -194,7 +194,6 @@ LocalFailureCode = Literal[
     "content_changed",
     "relay_upload_failed",
 ]
-LOCAL_FAILURE_CODES: frozenset[str] = frozenset(get_args(LocalFailureCode))
 
 
 async def _fail(

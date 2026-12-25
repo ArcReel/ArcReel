@@ -52,11 +52,6 @@ def set_runtime_container[T](slot: str, value: T, default_factory: Callable[[], 
         return previous
 
 
-def current_scoped_containers() -> Mapping[str, Any] | None:
-    """Return the current context's bound container map, or ``None`` if using process defaults."""
-    return _scope_var.get()
-
-
 @contextlib.contextmanager
 def bind_runtime_containers(updates: Mapping[str, Any]) -> Generator[None]:
     """Atomically bind *updates* into this context's single ContextVar map and reset on exit."""

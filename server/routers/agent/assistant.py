@@ -1,7 +1,8 @@
 """Assistant session APIs."""
 
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator
+from contextlib import contextmanager
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -40,7 +41,6 @@ from server.agent_runtime.service import (
     PendingQuestionError,
     QueuedMessagesPendingError,
     RewriteAnchorError,
-    RewriteUnavailableError,
     SessionSupersededError,
 )
 from server.agent_runtime.session_branch import SessionBranchError
@@ -210,6 +210,60 @@ class RespondApprovalRequest(BaseModel):
     feedback: str | None = Field(default=None, max_length=2000)
 
 
+@contextmanager
+def _session_errors(
+    project_name: str,
+    session_id: str | None,
+    _t: Translator,
+    action: Literal["send", "config", "rewrite", "branch", "queue"],
+) -> Generator[None]:
+    """会话操作共用的领域错误映射，保留配置切换和队列的独立错误语义。"""
+    try:
+        yield
+    except SessionArchivedError as exc:
+        raise ConflictError("agent_session_archived_readonly") from exc
+    except SessionBusyError as exc:
+        if action == "config":
+            raise ConflictError("agent_session_busy_switch_blocked") from exc
+        raise ConflictError("agent_session_busy_credential_rotated") from exc
+    except MissingAgentError as exc:
+        if action == "config":
+            raise NotFoundError("agent_connection_not_found") from exc
+        raise ConflictError("agent_session_connection_deleted") from exc
+    except EngineAccountMismatchError as exc:
+        raise _account_conflict(exc) from exc
+    except CrossEngineSwitchUnsupportedError as exc:
+        if action == "branch":
+            raise
+        raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
+    except PermissionModeUnsupportedError as exc:
+        if action not in ("config", "send", "branch"):
+            raise
+        raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
+    except CapabilityUnsupportedError as exc:
+        raise _capability_unsupported(exc) from exc
+    except SessionSupersededError as exc:
+        if action not in ("config", "send", "rewrite"):
+            raise
+        raise ConflictError("session_already_superseded") from exc
+    except SessionCapacityError as exc:
+        raise ServiceUnavailableError("session_capacity_exceeded") from exc
+    except FileNotFoundError as exc:
+        if action in ("config", "queue"):
+            raise NotFoundError("session_not_found", session_id=session_id) from exc
+        raise NotFoundError("session_or_project_not_found") from exc
+    except AgentStartupError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=agent_startup_failure_detail(
+                exc,
+                project_name=project_name,
+                session_id=session_id,
+                title=_t("agent_startup_failed_title"),
+            ),
+        ) from exc
+
+
 @router.post("/sessions/send")
 async def send_message(
     project_name: str,
@@ -218,78 +272,49 @@ async def send_message(
     _t: Translator,
 ):
     try:
-        service = get_assistant_service()
-        kwargs: dict = {
-            "session_id": req.session_id,
-            "images": req.images,
-            "locale": get_locale(request),
-            "client_key": req.client_key,
-        }
-        if req.title is not None:
-            kwargs["title"] = req.title
-        if req.references:
-            kwargs["references"] = req.references
-            episodes = {ref.episode_id for ref in req.references if isinstance(ref, EpisodeTarget | ShotTarget)}
-            if len(episodes) == 1:
-                kwargs["episode_id"] = episodes.pop()
-        if "agent_id" in req.model_fields_set:
-            kwargs["agent_id_provided"] = True
-            kwargs["agent_id"] = req.agent_id
-        if "model" in req.model_fields_set:
-            kwargs["model_provided"] = True
-            kwargs["model"] = req.model
-        if "reasoning_effort" in req.model_fields_set:
-            kwargs["reasoning_effort_provided"] = True
-            kwargs["reasoning_effort"] = req.reasoning_effort
-        if "permission_mode" in req.model_fields_set:
-            kwargs["permission_mode_provided"] = True
-            kwargs["permission_mode"] = req.permission_mode
-        return await service.send_or_create(project_name, req.content, **kwargs)
-    except SessionArchivedError as exc:
-        raise ConflictError("agent_session_archived_readonly") from exc
-    except SessionBusyError as exc:
-        raise ConflictError("agent_session_busy_credential_rotated") from exc
-    except MissingAgentError as exc:
-        raise ConflictError("agent_session_connection_deleted") from exc
-    except EngineAccountMismatchError as exc:
-        raise _account_conflict(exc) from exc
+        with _session_errors(project_name, req.session_id, _t, "send"):
+            service = get_assistant_service()
+            kwargs: dict = {
+                "session_id": req.session_id,
+                "images": req.images,
+                "locale": get_locale(request),
+                "client_key": req.client_key,
+            }
+            if req.title is not None:
+                kwargs["title"] = req.title
+            if req.references:
+                kwargs["references"] = req.references
+                episodes = {ref.episode_id for ref in req.references if isinstance(ref, EpisodeTarget | ShotTarget)}
+                if len(episodes) == 1:
+                    kwargs["episode_id"] = episodes.pop()
+            if "agent_id" in req.model_fields_set:
+                kwargs["agent_id_provided"] = True
+                kwargs["agent_id"] = req.agent_id
+            if "model" in req.model_fields_set:
+                kwargs["model_provided"] = True
+                kwargs["model"] = req.model
+            if "reasoning_effort" in req.model_fields_set:
+                kwargs["reasoning_effort_provided"] = True
+                kwargs["reasoning_effort"] = req.reasoning_effort
+            if "permission_mode" in req.model_fields_set:
+                kwargs["permission_mode_provided"] = True
+                kwargs["permission_mode"] = req.permission_mode
+            return await service.send_or_create(project_name, req.content, **kwargs)
     except InvalidPermissionModeError as exc:
         raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
-    except PermissionModeUnsupportedError as exc:
-        raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
-    except CapabilityUnsupportedError as exc:
-        raise _capability_unsupported(exc) from exc
     except InvalidAgentSelectionError as exc:
         raise UnprocessableError("request_invalid") from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
     except UnsupportedAgentReasoningEffortError as exc:
         raise_unsupported_agent_effort(exc)
-    except CrossEngineSwitchUnsupportedError as exc:
-        raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
-    except SessionSupersededError as exc:
-        raise ConflictError("session_already_superseded") from exc
     except UnrecordedMessageError as exc:
         raise ConflictError("message_accepted_but_unrecorded") from exc
-    except SessionCapacityError as exc:
-        raise ServiceUnavailableError("session_capacity_exceeded") from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("session_or_project_not_found") from exc
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail=_t("sdk_session_timeout")) from exc
     except ValueError as exc:
         logger.warning("会话发送请求非法: %s", exc)
         raise BadRequestError("request_invalid") from exc
-    except AgentStartupError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=agent_startup_failure_detail(
-                exc,
-                project_name=project_name,
-                session_id=req.session_id,
-                title=_t("agent_startup_failed_title"),
-            ),
-        ) from exc
 
 
 @router.patch("/sessions/{session_id}/title")
@@ -311,48 +336,29 @@ async def update_session_config(
     _t: Translator,
 ):
     try:
-        service = get_assistant_service()
-        return await service.update_session_config(
-            project_name,
-            session_id,
-            agent_id_provided="agent_id" in req.model_fields_set,
-            agent_id=req.agent_id,
-            model_provided="model" in req.model_fields_set,
-            model=req.model,
-            reasoning_effort_provided="reasoning_effort" in req.model_fields_set,
-            reasoning_effort=req.reasoning_effort,
-            permission_mode_provided="permission_mode" in req.model_fields_set,
-            permission_mode=req.permission_mode,
-            locale=get_locale(request),
-        )
-    except SessionArchivedError as exc:
-        raise ConflictError("agent_session_archived_readonly") from exc
-    except SessionBusyError as exc:
-        raise ConflictError("agent_session_busy_switch_blocked") from exc
-    except MissingAgentError as exc:
-        raise NotFoundError("agent_connection_not_found") from exc
-    except EngineAccountMismatchError as exc:
-        raise _account_conflict(exc) from exc
-    except CrossEngineSwitchUnsupportedError as exc:
-        raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
+        with _session_errors(project_name, session_id, _t, "config"):
+            service = get_assistant_service()
+            return await service.update_session_config(
+                project_name,
+                session_id,
+                agent_id_provided="agent_id" in req.model_fields_set,
+                agent_id=req.agent_id,
+                model_provided="model" in req.model_fields_set,
+                model=req.model,
+                reasoning_effort_provided="reasoning_effort" in req.model_fields_set,
+                reasoning_effort=req.reasoning_effort,
+                permission_mode_provided="permission_mode" in req.model_fields_set,
+                permission_mode=req.permission_mode,
+                locale=get_locale(request),
+            )
     except InvalidPermissionModeError as exc:
         raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
-    except PermissionModeUnsupportedError as exc:
-        raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
-    except CapabilityUnsupportedError as exc:
-        raise _capability_unsupported(exc) from exc
     except InvalidAgentSelectionError as exc:
         raise BadRequestError("request_invalid") from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
     except UnsupportedAgentReasoningEffortError as exc:
         raise_unsupported_agent_effort(exc)
-    except SessionSupersededError as exc:
-        raise ConflictError("session_already_superseded") from exc
-    except SessionCapacityError as exc:
-        raise ServiceUnavailableError("session_capacity_exceeded") from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("session_not_found", session_id=session_id) from exc
     except SessionTranscriptTransferError as exc:
         raise ConflictError("agent_session_history_transfer_unavailable") from exc
     except SessionConfigSwitchError as exc:
@@ -360,16 +366,6 @@ async def update_session_config(
         raise HTTPException(
             status_code=502,
             detail={"code": code, "message": _t(code), "raw_detail": redact_diagnostic_text(exc) or None},
-        ) from exc
-    except AgentStartupError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=agent_startup_failure_detail(
-                exc,
-                project_name=project_name,
-                session_id=session_id,
-                title=_t("agent_startup_failed_title"),
-            ),
         ) from exc
 
 
@@ -382,62 +378,33 @@ async def rewrite_message(
     _t: Translator,
 ):
     try:
-        service = get_assistant_service()
-        return await service.rewrite_message(
-            project_name,
-            session_id,
-            anchor_entry_uuid=req.anchor_entry_uuid,
-            content=req.content,
-            images=req.images,
-            locale=get_locale(request),
-            client_key=req.client_key,
-        )
-    except SessionArchivedError as exc:
-        raise ConflictError("agent_session_archived_readonly") from exc
-    except SessionBusyError as exc:
-        raise ConflictError("agent_session_busy_credential_rotated") from exc
-    except MissingAgentError as exc:
-        raise ConflictError("agent_session_connection_deleted") from exc
-    except EngineAccountMismatchError as exc:
-        raise _account_conflict(exc) from exc
+        with _session_errors(project_name, session_id, _t, "rewrite"):
+            service = get_assistant_service()
+            return await service.rewrite_message(
+                project_name,
+                session_id,
+                anchor_entry_uuid=req.anchor_entry_uuid,
+                content=req.content,
+                images=req.images,
+                locale=get_locale(request),
+                client_key=req.client_key,
+            )
     except RewriteAnchorError as exc:
         raise BadRequestError("rewrite_anchor_invalid") from exc
     except PendingQuestionError as exc:
         raise ConflictError("rewrite_blocked_by_question") from exc
     except QueuedMessagesPendingError as exc:
         raise ConflictError("rewrite_blocked_by_queued_messages") from exc
-    except SessionSupersededError as exc:
-        raise ConflictError("session_already_superseded") from exc
-    except CapabilityUnsupportedError as exc:
-        raise _capability_unsupported(exc) from exc
-    except CrossEngineSwitchUnsupportedError as exc:
-        raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
-    except RewriteUnavailableError as exc:
-        raise ServiceUnavailableError("rewrite_unavailable") from exc
     except InterruptSettleTimeoutError as exc:
         raise HTTPException(status_code=504, detail=_t("rewrite_interrupt_timeout")) from exc
     except SessionBranchError as exc:
         logger.warning("分支会话建立失败: %s", exc)
         raise HTTPException(status_code=500, detail=_t("rewrite_failed")) from exc
-    except SessionCapacityError as exc:
-        raise ServiceUnavailableError("session_capacity_exceeded") from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("session_or_project_not_found") from exc
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail=_t("sdk_session_timeout")) from exc
     except ValueError as exc:
         logger.warning("会话改写请求非法: %s", exc)
         raise BadRequestError("request_invalid") from exc
-    except AgentStartupError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=agent_startup_failure_detail(
-                exc,
-                project_name=project_name,
-                session_id=session_id,
-                title=_t("agent_startup_failed_title"),
-            ),
-        ) from exc
 
 
 @router.post("/sessions/{session_id}/branch-from-summary")
@@ -449,46 +416,21 @@ async def branch_from_summary(
     _t: Translator,
 ):
     try:
-        service = get_assistant_service()
-        return await service.branch_session_from_summary(
-            project_name,
-            session_id,
-            content=req.content,
-            anchor_entry_uuid=req.anchor_entry_uuid,
-            images=req.images,
-            locale=get_locale(request),
-            client_key=req.client_key,
-        )
-    except SessionArchivedError as exc:
-        raise ConflictError("agent_session_archived_readonly") from exc
-    except SessionBusyError as exc:
-        raise ConflictError("agent_session_busy_credential_rotated") from exc
-    except MissingAgentError as exc:
-        raise ConflictError("agent_session_connection_deleted") from exc
-    except EngineAccountMismatchError as exc:
-        raise _account_conflict(exc) from exc
+        with _session_errors(project_name, session_id, _t, "branch"):
+            service = get_assistant_service()
+            return await service.branch_session_from_summary(
+                project_name,
+                session_id,
+                content=req.content,
+                anchor_entry_uuid=req.anchor_entry_uuid,
+                images=req.images,
+                locale=get_locale(request),
+                client_key=req.client_key,
+            )
     except RewriteAnchorError as exc:
         raise BadRequestError("summary_branch_anchor_invalid") from exc
-    except PermissionModeUnsupportedError as exc:
-        raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
-    except CapabilityUnsupportedError as exc:
-        raise _capability_unsupported(exc) from exc
-    except SessionCapacityError as exc:
-        raise ServiceUnavailableError("session_capacity_exceeded") from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("session_or_project_not_found") from exc
     except ValueError as exc:
         raise BadRequestError("request_invalid") from exc
-    except AgentStartupError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=agent_startup_failure_detail(
-                exc,
-                project_name=project_name,
-                session_id=session_id,
-                title=_t("agent_startup_failed_title"),
-            ),
-        ) from exc
 
 
 @router.get("/sessions")
@@ -607,37 +549,12 @@ async def _act_on_queued_message(
     project_name: str, session_id: str, action: Callable[[AssistantService], Awaitable[dict]], _t: Translator
 ) -> dict:
     try:
-        return await action(get_assistant_service())
-    except SessionArchivedError as exc:
-        raise ConflictError("agent_session_archived_readonly") from exc
-    except SessionBusyError as exc:
-        raise ConflictError("agent_session_busy_credential_rotated") from exc
-    except MissingAgentError as exc:
-        raise ConflictError("agent_session_connection_deleted") from exc
-    except EngineAccountMismatchError as exc:
-        raise _account_conflict(exc) from exc
-    except CrossEngineSwitchUnsupportedError as exc:
-        raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
+        with _session_errors(project_name, session_id, _t, "queue"):
+            return await action(get_assistant_service())
     except QueuedMessageNotFoundError as exc:
         raise NotFoundError("queued_message_not_found") from exc
     except ValueError as exc:
         raise BadRequestError("request_invalid") from exc
-    except CapabilityUnsupportedError as exc:
-        raise _capability_unsupported(exc) from exc
-    except SessionCapacityError as exc:
-        raise ServiceUnavailableError("session_capacity_exceeded") from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("session_not_found", session_id=session_id) from exc
-    except AgentStartupError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=agent_startup_failure_detail(
-                exc,
-                project_name=project_name,
-                session_id=session_id,
-                title=_t("agent_startup_failed_title"),
-            ),
-        ) from exc
 
 
 class QueuedMessageChange(ImageRequest):

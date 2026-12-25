@@ -20,7 +20,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from arcreel_market_core.endpoint_definition import DefinitionIssue, validate_definition
-from arcreel_market_core.video_backend_contract import VideoCapabilities
 from lib.capabilities.kernel import Endpoint
 from lib.custom_provider import CUSTOM_ENDPOINT_KEY_PREFIX
 from lib.custom_provider.definition_capabilities import decode_definition
@@ -109,10 +108,3 @@ def declarative_request_path(definition: Mapping[str, Any]) -> str:
 @cache
 def builtin_video_description(endpoint: str) -> Endpoint:
     return decode_definition(builtin_definitions()[endpoint])
-
-
-def declarative_video_capabilities(definition: Mapping[str, Any]) -> VideoCapabilities:
-    """声明式能力投影的公开兼容名；实现集中在能力合成模块。"""
-    from lib.custom_provider.capabilities import video_capabilities_from_definition
-
-    return video_capabilities_from_definition(definition)

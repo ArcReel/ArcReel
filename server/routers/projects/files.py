@@ -196,8 +196,6 @@ Naming = Literal["stable_png", "keep_ext", "sequenced", "delegated"]
 
 ContentCheck = Literal["normalize_image", "validate_image", "audio", "delegated"]
 
-MetadataSetter = Callable[[ProjectManager, str, str, str], object]
-
 
 @dataclass(frozen=True)
 class UploadSpec:
@@ -216,7 +214,6 @@ class UploadSpec:
     content_check: ContentCheck
     unsupported_ext_key: str = "unsupported_image_type"
     max_bytes: int | None = None
-    metadata_setter: MetadataSetter | None = None
     host_bucket: str | None = None
     host_not_found_key: str = ""
     tracks_stale_audio: bool = False
@@ -240,14 +237,12 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
         subdir=(ASSET_SPECS["character"].subdir,),
         naming="stable_png",
         content_check="normalize_image",
-        metadata_setter=ProjectManager.update_project_character_sheet,
     ),
     "character_ref": UploadSpec(
         allowed_exts=_IMAGE_EXTS,
         subdir=(ASSET_SPECS["character"].subdir, "refs"),
         naming="stable_png",
         content_check="normalize_image",
-        metadata_setter=ProjectManager.update_character_reference_image,
     ),
     "character_audio_ref": UploadSpec(
         allowed_exts=(".wav", ".mp3"),
@@ -256,7 +251,6 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
         content_check="audio",
         unsupported_ext_key="unsupported_audio_type",
         max_bytes=AUDIO_REFERENCE_MAX_BYTES,
-        metadata_setter=ProjectManager.update_character_reference_audio,
         host_bucket=ASSET_SPECS["character"].bucket_key,
         host_not_found_key="character_not_found",
         tracks_stale_audio=True,
@@ -266,21 +260,18 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
         subdir=(ASSET_SPECS["scene"].subdir,),
         naming="stable_png",
         content_check="normalize_image",
-        metadata_setter=ProjectManager.update_scene_sheet,
     ),
     "prop": UploadSpec(
         allowed_exts=_IMAGE_EXTS,
         subdir=(ASSET_SPECS["prop"].subdir,),
         naming="stable_png",
         content_check="normalize_image",
-        metadata_setter=ProjectManager.update_prop_sheet,
     ),
     "product": UploadSpec(
         allowed_exts=_IMAGE_EXTS,
         subdir=(ASSET_SPECS["product"].subdir,),
         naming="stable_png",
         content_check="normalize_image",
-        metadata_setter=ProjectManager.update_product_sheet,
     ),
     "bgm": UploadSpec(
         allowed_exts=BGM_EXTENSIONS,
@@ -295,7 +286,6 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
         subdir=(ASSET_SPECS["product"].subdir, "refs"),
         naming="sequenced",
         content_check="validate_image",
-        metadata_setter=ProjectManager.add_product_reference_image,
         host_bucket=ASSET_SPECS["product"].bucket_key,
         host_not_found_key="product_not_found",
     ),
@@ -303,8 +293,6 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
 
 _FORMAL_SHEET_UPLOAD_TYPES = frozenset(ASSET_SPECS)
 _UNVERSIONED_IMAGE_UPLOAD_TYPES = frozenset({"character_ref", "product_ref"})
-
-ALLOWED_EXTENSIONS = {upload_type: list(spec.allowed_exts) for upload_type, spec in UPLOAD_SPECS.items()}
 
 
 async def _media_work_files() -> AsyncIterator[ExitStack]:
@@ -685,17 +673,6 @@ async def upload_file(
                 else:
                     with open(target_path, "wb") as f:
                         f.write(content)
-
-                    if spec.metadata_setter is not None and name:
-                        try:
-                            with project_change_source("webui"):
-                                spec.metadata_setter(manager, project_name, name, relative_path)
-                        except KeyError as exc:
-                            if spec.host_bucket is not None:
-                                target_path.unlink(missing_ok=True)
-                                raise HTTPException(
-                                    status_code=404, detail=_t(spec.host_not_found_key, name=name)
-                                ) from exc
 
             return {
                 "success": True,

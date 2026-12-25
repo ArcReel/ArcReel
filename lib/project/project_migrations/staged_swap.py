@@ -21,15 +21,6 @@ _STAGING_INFIX = ".v6-"
 _SUFFIX_CHARS = "0123456789abcdef"
 _SUFFIX_LENGTH = 32
 
-_HEADROOM_PERCENT = 10
-_MIN_HEADROOM_BYTES = 32 * 1024 * 1024
-
-
-class MigrationDiskSpaceError(OSError):
-    """迁移前磁盘容量预检不通过。项目目录未被改写。
-
-    继承 ``OSError`` 与迁移期间真实的 ENOSPC 归为一类，导入路径既有的迁移失败处理无需分叉。"""
-
 
 def new_rollback_dir(project_dir: Path) -> Path:
     """为一次交换生成唯一的 rollback 目录路径（不创建）。"""
@@ -138,30 +129,8 @@ def tree_size(root: Path) -> int:
     return total
 
 
-def ensure_disk_headroom(project_dir: Path) -> None:
-    """迁移前预检：父目录可用空间须容得下整树副本，不足则失败且一个字节都不写。"""
-    try:
-        free = shutil.disk_usage(project_dir.parent).free
-    except OSError:
-        logger.warning("无法读取 %s 的磁盘可用空间，跳过迁移前容量预检", project_dir.parent, exc_info=True)
-        return
-    size = tree_size(project_dir)
-    required = size + max(size * _HEADROOM_PERCENT // 100, _MIN_HEADROOM_BYTES)
-    if free >= required:
-        return
-    megabyte = 1024 * 1024
-    raise MigrationDiskSpaceError(
-        f"磁盘空间不足，无法迁移项目 {project_dir.name}："
-        f"迁移需在 {project_dir.parent} 复制整个项目目录，"
-        f"至少需要 {required // megabyte} MiB，当前可用 {free // megabyte} MiB。"
-        "请清理磁盘后重试，项目目录未被改动。"
-    )
-
-
 __all__ = [
-    "MigrationDiskSpaceError",
     "cleanup_completed_swap_dirs",
-    "ensure_disk_headroom",
     "new_rollback_dir",
     "new_staging_dir",
     "rollback_project_name",
