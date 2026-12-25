@@ -29,7 +29,7 @@ STATE_JSON="$(uv run python scripts/local_instance.py start)"
 echo "$STATE_JSON" > "$EVIDENCE_DIR/instance.json"
 BASE_URL="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["base_url"])' "$STATE_JSON")"
 DATA_DIR="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data_dir"])' "$STATE_JSON")"
-# Dismiss onboarding by default so the div.fixed.inset-0 overlay does not intercept clicks (skip only when testing onboarding itself).
+# Dismiss onboarding by default on unauthenticated instances so the div.fixed.inset-0 overlay does not intercept clicks (skip only when testing onboarding itself; on --auth instances pass -H "Authorization: Bearer $TOKEN" after login or click skip in UI).
 curl -sf -X POST "$BASE_URL/api/v1/onboarding/seen" > /dev/null
 ```
 
@@ -48,7 +48,7 @@ Set-Content -Encoding utf8 (Join-Path $EVIDENCE_DIR "instance.json") $STATE_JSON
 $STATE = $STATE_JSON | ConvertFrom-Json
 $BASE_URL = $STATE.base_url
 $DATA_DIR = $STATE.data_dir
-# Dismiss onboarding by default so the div.fixed.inset-0 overlay does not intercept clicks (skip only when testing onboarding itself).
+# Dismiss onboarding by default on unauthenticated instances (on --auth instances pass Authorization: Bearer <token> after login or click skip in UI).
 curl.exe -sf -X POST "$BASE_URL/api/v1/onboarding/seen" | Out-Null
 ```
 

@@ -2,7 +2,7 @@
 
 开发期间运行 `uv run python scripts/gate.py --changed [BASE]`（也可用 `--base <REF>` 显式指定对比基线，默认 `origin/main`）按相对共同祖先的改动选域快检；push 前运行 `uv run python scripts/gate.py --changed --full`。各域的触发路径与执行步骤通过 `uv run python scripts/gate.py --list` 查看。门禁先完成所有命中域的静态检查，再为全量后端测试、全量前端测试和 `e2e-live` 的 Playwright 步骤申请跨 worktree 的机器锁；多 worktree 并行时可传 `--no-wait`（锁被占用时立即退出）或 `--lock-timeout <秒>` 限制等锁时长，避免长时间阻塞。
 
-运行 `scripts/gate.py` 前，先对改动文件执行本地格式化与静态检查，避免因格式或类型告警反复重跑完整门禁：Python 改动执行 `uv run ruff format` 与 `uv run basedpyright --warnings <改动文件>`；前端改动执行 `pnpm --dir frontend lint:fix` 与 `pnpm --dir frontend typecheck`（完整前端静态检查为 `pnpm --dir frontend check:static`）。
+运行 `scripts/gate.py` 前，先对改动文件执行本地格式化与静态检查，避免因格式或类型告警反复重跑完整门禁：Python 改动执行 `uv run ruff format <改动文件>` 与 `uv run basedpyright --warnings <改动文件>`；前端改动执行 `pnpm --dir frontend exec eslint --fix <改动文件>` 与 `pnpm --dir frontend typecheck`（完整前端静态检查为 `pnpm --dir frontend check:static`）。
 
 本地门禁按域缓存通过结果。域内文件（含未暂存和未跟踪的非忽略文件）、依赖锁文件、门禁脚本及相关环境变量未变时，命中缓存的域跳过检查和排队。完整检查结果可供快检复用，快检结果仅适用于改动路径相同的快检。设置了非空 `CI` 或传入 `--no-cache` 时不读写通过结果。默认目录为 `~/.cache/arcreel/gate-pass-cache/`，可用 `ARCREEL_GATE_CACHE_DIR` 覆盖，最多保留 128 份。
 

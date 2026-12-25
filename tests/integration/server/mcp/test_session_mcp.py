@@ -1062,3 +1062,29 @@ async def test_delegated_driver_records_failure_on_parent_timeline(authorized_ho
     [failure] = [entry for entry in entries if entry.get("subtype") == ENTRY_SUBTYPE_AGENT_TURN_FAILURE]
     assert failure["delegated_session_id"] == child["delegated_session_id"]
     assert failure["failure"]["summary"]["status"] == 503
+
+
+async def test_delegated_driver_flushes_pending_assistant_error_when_stream_ends_before_result(authorized_host):
+    service, driver, host, _ = authorized_host
+    sid = await service.session_manager.send_new_session("work", "first", permission_mode="full-access")
+    await _wait_idle(service, sid)
+
+    async def partial_error(ctx):
+        ctx.emit(
+            {
+                "type": "assistant",
+                "error": "rate_limit",
+                "content": [{"type": "text", "text": "upstream 429 before result"}],
+            }
+        )
+
+    driver.turn_handler = partial_error
+    async with host.run(), _tools(host, driver.opened_specs[-1]) as session:
+        response = await session.call_tool("delegate_task", {"task": "write", "mode": "wait", "timeout_seconds": 0.2})
+    problem = response.structured_content["problem"]
+    assert problem["code"] == "delegated_task_timeout"
+    entries = await service.event_log_store.list_after(sid)
+    failures = [entry for entry in entries if entry.get("subtype") == ENTRY_SUBTYPE_AGENT_TURN_FAILURE]
+    assert len(failures) == 1
+    assert failures[0]["delegated_session_id"] == problem["params"]["delegated_session_id"]
+    assert "429" in str(failures[0])

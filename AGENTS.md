@@ -14,7 +14,7 @@ uv run python scripts/gate.py --changed --full     # push 前完整运行受影�
 uv run python scripts/gate.py backend frontend     # 或直接点名域；各域规则见 --list
 ```
 
-运行 `scripts/gate.py` 前，先对改动文件执行格式化与增量检查（Python 跑 `uv run ruff format` 与 `uv run basedpyright --warnings <文件>`；前端跑 `pnpm --dir frontend lint:fix` 与 `pnpm --dir frontend typecheck`）；多 worktree 并行时可加 `--no-wait` 或 `--lock-timeout <秒>`，避免阻塞在其他 worktree 的门禁锁上。
+运行 `scripts/gate.py` 前，先对改动文件执行格式化与增量检查（Python 跑 `uv run ruff format <改动文件>` 与 `uv run basedpyright --warnings <改动文件>`；前端跑 `pnpm --dir frontend exec eslint --fix <改动文件>` 与 `pnpm --dir frontend typecheck`）；多 worktree 并行时可加 `--no-wait` 或 `--lock-timeout <秒>`，避免阻塞在其他 worktree 的门禁锁上。
 
 请在独立分支或 worktree 中开发，避免直接修改存在未提交改动的 `main`。新增或升级依赖见 `docs/agents/dependencies.md`；开发服务器、数据库迁移、分支与提交规范见 `CONTRIBUTING.md`。
 

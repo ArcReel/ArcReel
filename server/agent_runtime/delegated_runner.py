@@ -168,6 +168,19 @@ class DriverDelegatedSessionRunner:
                         result_text = raw_res.strip()
                     break
         finally:
+            if not result_seen:
+                for pending_entry in normalizer.flush_pending_failures(
+                    project_name=spec.project_name,
+                    session_id=spec.parent_session_id,
+                ):
+                    try:
+                        await spec.emit_event(pending_entry)
+                    except Exception:
+                        logger.debug(
+                            "flushing pending delegated failure failed delegated_session_id=%s",
+                            spec.delegated_session_id,
+                            exc_info=True,
+                        )
             try:
                 await handle.close()
             except EngineError, OSError, TimeoutError, RuntimeError:

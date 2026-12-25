@@ -24,9 +24,12 @@ function checkDocTranslations() {
     frontmatter: "译文的非翻译元数据与源文不一致",
     anchors: "译文的章节锚点与源文不一致",
   };
+  const cwd = resolve(process.cwd());
+  const inRepo = cwd === repoRoot || cwd.startsWith(`${repoRoot}${sep}`);
+  const lockDir = inRepo ? toPosix(relative(cwd, resolve(websiteDir, "scripts"))) : "website/scripts";
+  const lockPrefix = lockDir ? `${lockDir}/` : "";
   return translationStatus(repoRoot).map(({ source, target, state }) => {
-    const hint =
-      state === "stale" ? `（核对译文后执行：node website/scripts/translation-lock.mjs record ${source}）` : "";
+    const hint = state === "stale" ? `（核对译文后执行：node ${lockPrefix}translation-lock.mjs record ${source}）` : "";
     return `${labels[state]}：${[source, target].filter(Boolean).join(" ⇄ ")}${hint}`;
   });
 }

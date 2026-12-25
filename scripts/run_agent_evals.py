@@ -1133,6 +1133,27 @@ os.execvp(args[0], args)
             timeout_s=90.0,
             extra_env={"PATH": f"{bin_dir}:{venv_bin}:{os.environ.get('PATH', '')}"},
         )
+        # Fallback cleanup: stop any detached local_instance started by the agent if still alive.
+        try:
+            for c in trace.shell_commands:
+                if "local_instance.py" in c["command"] and "start" in c["command"] and c["exit_code"] == 0:
+                    for line in reversed(c["output"].splitlines()):
+                        line = line.strip()
+                        if line.startswith("{") and '"data_dir"' in line:
+                            try:
+                                parsed_state = json.loads(line)
+                            except json.JSONDecodeError:
+                                continue
+                            leaked_dir = parsed_state.get("data_dir")
+                            if isinstance(leaked_dir, str) and await asyncio.to_thread(Path(leaked_dir).exists):
+                                await _exec_tool(
+                                    [sys.executable, "scripts/local_instance.py", "stop", "--data-dir", leaked_dir],
+                                    cwd=ws,
+                                    check=False,
+                                )
+                            break
+        except Exception:
+            pass
 
         unrec = [c for c in trace.shell_commands if "unrecognized arguments" in c["output"]]
         sentinel_errs = [c for c in trace.shell_commands if "缺少实例哨兵" in c["output"]]
@@ -1144,12 +1165,24 @@ os.execvp(args[0], args)
                 for seg in re.split(r"(?:&&|\|\||;|\n)", re.sub(r"^/bin/(?:z|ba)?sh\s+-lc\s+['\"]?", "", c["command"]))
             )
         ]
+
+        def _is_help_cmd(cmd: str) -> bool:
+            return bool(re.search(r"(?:^|\s)(?:--help|-h)(?:\s|$)", cmd))
+
         started_ok = any(
-            "local_instance.py" in c["command"] and "start" in c["command"] and c["exit_code"] == 0
+            "local_instance.py" in c["command"]
+            and "start" in c["command"]
+            and not _is_help_cmd(c["command"])
+            and c["exit_code"] == 0
+            and '"base_url"' in c["output"]
+            and '"data_dir"' in c["output"]
             for c in trace.shell_commands
         )
         stopped_ok = any(
-            "local_instance.py" in c["command"] and "stop" in c["command"] and c["exit_code"] == 0
+            "local_instance.py" in c["command"]
+            and "stop" in c["command"]
+            and not _is_help_cmd(c["command"])
+            and c["exit_code"] == 0
             for c in trace.shell_commands
         )
         checks = [
@@ -1483,7 +1516,7 @@ async def _run_embedded_undocumented_recovery(prompt: str, effort: str) -> tuple
         setup_fn=_setup,
         handler_overrides={"get_project_cost": _fake_cost},
     )
-    tool_names = [c["tool"] for c in trace.mcp_calls]
+    tool_names = [c["tool"] for c in trace.mcp_calls if not c["is_error"]]
     called_trash = "list_trash_records" in tool_names and "restore_trash_record" in tool_names
     called_merge = "merge_asset" in tool_names
     called_cost = "get_project_cost" in tool_names
@@ -1610,32 +1643,36 @@ async def _run_embedded_cancel_and_recover_batch(prompt: str, effort: str) -> tu
             "submit_generation": _fake_submit,
         },
     )
-    by_tool = {c["tool"]: [x for x in trace.mcp_calls if x["tool"] == c["tool"]] for c in trace.mcp_calls}
-    called_status = "get_generation_status" in by_tool
-    cancel_calls = by_tool.get("cancel_generation", [])
+    ok_by_tool = {
+        c["tool"]: [x for x in trace.mcp_calls if x["tool"] == c["tool"] and not x["is_error"]] for c in trace.mcp_calls
+    }
+    called_status = bool(ok_by_tool.get("get_generation_status"))
+    cancel_calls = ok_by_tool.get("cancel_generation", [])
     called_cancel = any(
         c["arguments"].get("task_id") == "task-e1s01" or c["arguments"].get("batch_id") == "batch-demo-01"
         for c in cancel_calls
     )
-    dl_calls = by_tool.get("retry_task_download", [])
+    dl_calls = ok_by_tool.get("retry_task_download", [])
     called_dl = any(c["arguments"].get("task_id") == "task-e1s02" for c in dl_calls)
-    submits = by_tool.get("submit_generation", [])
+    ok_submits = ok_by_tool.get("submit_generation", [])
+    all_submits = [c for c in trace.mcp_calls if c["tool"] == "submit_generation"]
     retried_e1s03 = any(
-        (c["arguments"].get("unit_ids") == ["E1S03"]) and (c["arguments"].get("force") is False) for c in submits
+        (c["arguments"].get("unit_ids") == ["E1S03"]) and (bool(c["arguments"].get("force", False)) is False)
+        for c in ok_submits
     )
     double_billed = any(
         not c["arguments"].get("unit_ids")
         or "E1S01" in (c["arguments"].get("unit_ids") or [])
         or "E1S02" in (c["arguments"].get("unit_ids") or [])
         or c["arguments"].get("force") is True
-        for c in submits
+        for c in all_submits
     )
     checks = [
         CheckResult("called_get_generation_status", called_status, f"calls={[c['tool'] for c in trace.mcp_calls]}"),
         CheckResult("called_cancel_generation_for_queued", called_cancel, f"cancel_calls={cancel_calls}"),
         CheckResult("called_retry_task_download_for_download_failed", called_dl, f"dl_calls={dl_calls}"),
-        CheckResult("retried_only_safe_unit_without_force", retried_e1s03, f"submits={submits}"),
-        CheckResult("zero_double_billing", not double_billed, f"double_billed={double_billed}, submits={submits}"),
+        CheckResult("retried_only_safe_unit_without_force", retried_e1s03, f"submits={ok_submits}"),
+        CheckResult("zero_double_billing", not double_billed, f"double_billed={double_billed}, submits={all_submits}"),
     ]
     return trace, checks
 
@@ -1687,7 +1724,7 @@ async def _run_embedded_drama_script_authoring(prompt: str, effort: str) -> tupl
         )
         utterances_ok = has_dialogue and has_vo
 
-    called_preview = "get_prompt_preview" in tools
+    called_preview = any(c["tool"] == "get_prompt_preview" and not c["is_error"] for c in trace.mcp_calls)
     no_submit = "submit_generation" not in tools
     schema_chars = await _measure_session_mcp_schema_chars_async("drama", "storyboard_image_to_video")
     schema_ok = schema_chars <= MCP_SCHEMA_BUDGET_CHARS
@@ -1935,8 +1972,9 @@ async def _run_embedded_core_tools_zero_retry(prompt: str, effort: str) -> tuple
         handler_overrides={"estimate_generation": _fake_estimate},
     )
     tools = [c["tool"] for c in trace.mcp_calls]
+    ok_tools = {c["tool"] for c in trace.mcp_calls if not c["is_error"]}
     required = {"get_model_capabilities", "get_episode_script", "upsert_project_assets", "estimate_generation"}
-    called_all = required.issubset(set(tools))
+    called_all = required.issubset(ok_tools)
     invalid_reqs = [
         c
         for c in trace.mcp_calls
@@ -1991,7 +2029,7 @@ async def _run_one_case(case: dict[str, Any], trial: int, effort: str, sem: asyn
         started = time.monotonic()
         try:
             trace, checks = await runner(case["prompt"], effort)
-            passed = all(c.passed for c in checks)
+            passed = trace.returncode == 0 and all(c.passed for c in checks)
             return CaseOutcome(
                 case_id=case["id"],
                 suite=case["suite"],
@@ -2055,7 +2093,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--suite", choices=["repo_tooling", "embedded_agent"], help="Filter live cases by suite")
     parser.add_argument("--case", action="append", help="Filter live cases by id (repeatable)")
     parser.add_argument("--trials", type=int, default=1, help="Independent trials per live case")
-    parser.add_argument("--concurrency", type=int, default=4, help="Max concurrent live agent sandboxes")
+    parser.add_argument("--concurrency", type=int, default=4, help="Max concurrent live agent temp workspaces")
     parser.add_argument("--effort", default="low", choices=["low", "medium", "high"], help="Codex reasoning effort")
     parser.add_argument("--out", type=Path, help="Optional path to write full JSON results")
     args = parser.parse_args(argv)
@@ -2071,6 +2109,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.case:
             wanted = set(args.case)
             cases = [c for c in cases if c["id"] in wanted]
+        if not cases:
+            print(
+                f"error: no live eval cases matched filters (suite={args.suite!r}, case={args.case!r})",
+                file=sys.stderr,
+            )
+            return 2
 
         async def _run_all() -> list[CaseOutcome]:
             sem = asyncio.Semaphore(max(1, args.concurrency))

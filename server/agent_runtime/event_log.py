@@ -271,6 +271,27 @@ class SdkMessageNormalizer:
         self.question_tool_use_ids: set[str] = set()
         self._pending_turn_failures: dict[str | None, dict[str, Any]] = {}
 
+    def flush_pending_failures(
+        self,
+        *,
+        project_name: str | None = None,
+        session_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if not self._capture_failures or not self._pending_turn_failures:
+            self._pending_turn_failures.clear()
+            return []
+        pending = list(self._pending_turn_failures.values())
+        self._pending_turn_failures.clear()
+        return [
+            _build_turn_failure_entry(
+                assistant_message=assistant,
+                result_message={},
+                project_name=project_name,
+                session_id=session_id,
+            )
+            for assistant in pending
+        ]
+
     def normalize(
         self,
         message: Any,
