@@ -193,9 +193,11 @@ export const agentApi = {
     clientKey?: string,
     sessionConfig?: AgentSessionConfigPatch,
     references?: DraftRef[],
+    title?: string,
   ): Promise<AcceptedMessageResponse> {
     const body: Record<string, unknown> = {
       content,
+      title,
       references: references?.length ? references : undefined,
       session_id: sessionId || undefined,
       images: images || [],
@@ -211,6 +213,17 @@ export const agentApi = {
       method: "POST",
       body: JSON.stringify(body),
     });
+  },
+
+  async updateAssistantSessionTitle(
+    projectName: string,
+    sessionId: string,
+    title: string,
+  ): Promise<{ session_id: string; title: string }> {
+    return apiTransport.request(
+      `${assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/title`,
+      { method: "PATCH", body: JSON.stringify({ title }) },
+    );
   },
 
   async updateAssistantSessionConfig(

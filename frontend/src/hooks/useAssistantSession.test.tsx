@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { AgentFailureError, API } from "@/api";
+import { apiTransport } from "@/api/transport";
 import { AgentComposer } from "@/components/studio/agent/AgentComposer";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type {
@@ -126,6 +127,21 @@ describe("useAssistantSession", () => {
       expect(send.mock.calls[0][6]).toEqual([{ kind: "episode", episode_id: 2 }]);
       act(() => FakeSseStream.instances.at(-1)!.emit("session_title", { session_id: "session-1", title: "雨夜" }));
       expect(useAssistantStore.getState().sessions[0].title).toBe("雨夜");
+    });
+
+    it("uses the preset title immediately when sending an authoring request", async () => {
+      mockIdleSession();
+      const { result } = await openSession();
+      const request = vi.spyOn(apiTransport, "request").mockResolvedValue({
+        status: "accepted", session_id: "new-id", entry: userEntry(0, "请切分"), queued_message: null,
+      });
+      await act(async () => {
+        result.current.createNewSession();
+        await result.current.sendMessage("请切分", undefined, undefined, undefined, "切分剩余原文");
+      });
+      const options = request.mock.calls.find(([path]) => path === "/projects/demo/assistant/sessions/send")?.[1];
+      expect(JSON.parse(String(options?.body))).toMatchObject({ content: "请切分", title: "切分剩余原文" });
+      expect(useAssistantStore.getState().sessions[0]).toMatchObject({ id: "new-id", title: "切分剩余原文" });
     });
 
     it("keeps a streamed title when an earlier list refresh returns", async () => {

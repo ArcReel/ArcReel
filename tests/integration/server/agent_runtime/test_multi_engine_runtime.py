@@ -4,7 +4,9 @@ import asyncio
 from datetime import UTC
 from pathlib import Path
 
+import httpx2
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -37,6 +39,11 @@ from server.agent_runtime.wakeup_delivery import (
     ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT,
     WakeupDeliveryCoordinator,
 )
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.agent import assistant
+from server.services.auxiliary_text import AuxiliaryTextService
+from tests.fakes import bind_session_factory
 
 
 async def _make_env(tmp_path: Path, driver: AgentEngineDriver, *, admission_locks: KeyedLocks | None = None):
@@ -699,15 +706,78 @@ async def test_queued_run_blocks_reconfiguration_between_results(queued_run) -> 
         await service.update_session_config("demo", sid, reasoning_effort_provided=True, reasoning_effort="high")
 
 
+@pytest.fixture
+async def title_client(tmp_path, monkeypatch):
+    engine, factory, service, _, _ = await _make_env(tmp_path, FakeEngineDriver())
+    try:
+        async with factory() as db:
+            agent = await AgentRepository(db).create(display_name="Primary", engine_kind="claude_code")
+            await AgentRepository(db).set_default(agent.id)
+            await db.commit()
+        bind_session_factory(monkeypatch, factory)
+        monkeypatch.setattr(assistant, "assistant_service", service)
+        app = FastAPI()
+        app.include_router(assistant.router, prefix="/{project_name}/assistant")
+        app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="admin", role="admin")
+        register_error_handlers(app)
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+            yield client, service
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_preset_session_title_skips_generation_and_preserves_existing_title(title_client, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    client, service = title_client
+    generate = AsyncMock(return_value="不相关的剧情")
+    monkeypatch.setattr(AuxiliaryTextService, "generate", generate)
+    response = await client.post(
+        "/demo/assistant/sessions/send", json={"content": "请按剧情切分", "title": "  切分  剩余原文  "}
+    )
+    assert response.status_code == 200, response.text
+    sid = response.json()["session_id"]
+    await _wait_idle(service, sid)
+    assert (await service.meta_store.get(sid)).title == "切分 剩余原文"
+    await service.send_or_create("demo", "继续", session_id=sid, title="其他操作")
+    await _wait_idle(service, sid)
+    assert (await service.meta_store.get(sid)).title == "切分 剩余原文"
+    await service.meta_store.update_title(sid, "")
+    await service.send_or_create("demo", "拆分镜头", session_id=sid, title=" 第 2 集拆分镜头 ")
+    await _wait_idle(service, sid)
+    assert (await service.meta_store.get(sid)).title == "第 2 集拆分镜头"
+    generate.assert_not_awaited()
+
+
+async def test_rename_rejects_blank_or_unowned_session(title_client):
+    client, service = title_client
+    await service.meta_store.create("demo", "one", title="原名")
+    await asyncio.to_thread(service.pm.create_project, "other")
+    for project, sid, title, status in [
+        ("demo", "one", "", 400),
+        ("demo", "one", "  ", 400),
+        ("other", "one", "新名", 404),
+        ("demo", "missing", "新名", 404),
+        ("missing", "one", "新名", 404),
+    ]:
+        response = await client.patch(f"/{project}/assistant/sessions/{sid}/title", json={"title": title})
+        assert response.status_code == status, response.text
+    assert (await service.meta_store.get("one")).title == "原名"
+
+
 @pytest.mark.parametrize(("rename", "detach"), [(False, False), (True, False), (False, True)])
-async def test_first_turn_title_and_episode_survive_reload(tmp_path, monkeypatch, rename, detach):
-    from server.services.auxiliary_text import AuxiliaryTextService
+async def test_first_turn_title_and_episode_survive_reload(title_client, monkeypatch, rename, detach):
+    client, service = title_client
 
     waiting = asyncio.Event()
     release = asyncio.Event()
     tasks = []
 
-    async def title(*args, **kwargs):
+    prompts = []
+
+    async def title(self, project_name, prompt, *args, **kwargs):
+        prompts.append(prompt)
         tasks.append(asyncio.current_task())
         waiting.set()
         await release.wait()
@@ -715,42 +785,39 @@ async def test_first_turn_title_and_episode_survive_reload(tmp_path, monkeypatch
 
     monkeypatch.setattr(AuxiliaryTextService, "generate", title)
     updates = []
-    engine, factory, service, _, _ = await _make_env(tmp_path, FakeEngineDriver())
+    service.session_manager.set_activity_listener(lambda project, payload: updates.append(payload))
     try:
-        async with factory() as db:
-            agent = await AgentRepository(db).create(display_name="Primary", engine_kind="claude_code")
-            await db.commit()
-        service.session_manager.set_activity_listener(lambda project, payload: updates.append(payload))
         async with asyncio.timeout(5):
-            result = await service.send_or_create(
-                "demo", "写一段雨夜追逐戏", episode_id=2, agent_id_provided=True, agent_id=agent.id
-            )
+            result = await service.send_or_create("demo", "写一段雨夜追逐戏", episode_id=2)
             sid = result["session_id"]
             await waiting.wait()
-            store = SessionMetaStore(session_factory=factory)
+            assert "<message>\n写一段雨夜追逐戏\n</message>" in prompts[0]
+            assert "never invent episode numbers, story titles, or names" in prompts[0].lower()
+            store = service.meta_store
             meta = await store.get(sid)
             assert meta.episode_id == 2
             assert meta.title == "写一段雨夜追逐戏"
-            if rename:
-                await store.update_title(sid, "我的标题")
             await _wait_idle(service, sid)
+            expected = "我的 标题" if rename else "雨夜追逐"
             async with service.session_manager.stream_messages(sid) as stream:
+                if rename:
+                    response = await client.patch(
+                        f"/demo/assistant/sessions/{sid}/title", json={"title": " 我的  标题 "}
+                    )
+                    assert response.status_code == 200, response.text
+                    assert response.json() == {"session_id": sid, "title": expected}
                 if detach:
                     await service.session_manager.close_session(sid)
                 release.set()
                 await asyncio.gather(*tasks)
-                if not rename:
-                    async for item in stream:
-                        if isinstance(item, LiveMessage) and item.message.get("type") == "session_title":
-                            assert item.message["title"] == "雨夜追逐"
-                            break
-                    else:
-                        pytest.fail("Missing title event")
-            assert (await store.get(sid)).title == ("我的标题" if rename else "雨夜追逐")
+                async for item in stream:
+                    if isinstance(item, LiveMessage) and item.message.get("type") == "session_title":
+                        assert item.message["title"] == expected
+                        break
+                else:
+                    pytest.fail("Missing title event")
+            assert (await store.get(sid)).title == expected
             assert (await store.list("demo"))[0].episode_id == 2
-            assert [event["title"] for event in updates if "title" in event] == ([] if rename else ["雨夜追逐"])
-            await _wait_idle(service, sid)
+            assert [event["title"] for event in updates if "title" in event] == [expected]
     finally:
         release.set()
-        await service.shutdown()
-        await engine.dispose()

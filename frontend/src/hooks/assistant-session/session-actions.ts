@@ -35,6 +35,13 @@ export interface AssistantSessionActions {
     images?: AttachedImage[],
     draftKey?: string,
     episodeId?: number,
+    title?: string,
+  ) => Promise<boolean>;
+  renameSession: (
+    projectName: string | null,
+    sessionId: string,
+    title: string,
+    t: TFunction<"dashboard">,
   ) => Promise<boolean>;
   rewriteMessage: (
     projectName: string | null,
@@ -102,6 +109,7 @@ export function createAssistantSessionActions(deps: {
     images?: AttachedImage[],
     draftKey?: string,
     episodeId?: number,
+    title?: string,
   ): Promise<boolean> => {
     if ((!content.trim() && (!images || images.length === 0)) || store.getState().sending) {
       return false;
@@ -122,7 +130,7 @@ export function createAssistantSessionActions(deps: {
     store.getState().setStartupFailure(null);
 
     const imagePayload = toImagePayloads(images);
-    const signature = JSON.stringify([projectName, sessionId, content.trim(), imagePayload ?? [], references]);
+    const signature = JSON.stringify([projectName, sessionId, content.trim(), imagePayload ?? [], references, title]);
     const clientKey = failedSend?.signature === signature ? failedSend.clientKey : uid();
 
     const draftConfig = !sessionId ? store.getState().sessionConfig : null;
@@ -130,7 +138,7 @@ export function createAssistantSessionActions(deps: {
 
     try {
       const result = await API.sendAssistantMessage(
-        projectName, content, sessionId, imagePayload, clientKey, sessionConfigArg, references,
+        projectName, content, sessionId, imagePayload, clientKey, sessionConfigArg, references, title,
       );
 
       if (!operation.isCurrent(sessionId)) return false;
@@ -155,6 +163,8 @@ export function createAssistantSessionActions(deps: {
           content,
           draftConfig,
           t("image_message_session_title"),
+          undefined,
+          title,
         );
         newSession.episode_id = episodeId ?? null;
         store.getState().setCurrentSessionId(returnedSessionId);
@@ -216,6 +226,18 @@ export function createAssistantSessionActions(deps: {
         store.getState().setError(errMsg(err, "发送失败"));
       }
       store.getState().setSending(false);
+      return false;
+    }
+  };
+
+  const renameSession: AssistantSessionActions["renameSession"] = async (projectName, sessionId, title, t) => {
+    if (!projectName) return false;
+    try {
+      const result = await API.updateAssistantSessionTitle(projectName, sessionId, title);
+      store.getState().applySessionTitle(sessionId, result.title);
+      return true;
+    } catch (error) {
+      useAppStore.getState().pushToast(t("session_title_update_failed", { message: errMsg(error) }), "error");
       return false;
     }
   };
@@ -518,6 +540,7 @@ export function createAssistantSessionActions(deps: {
 
   return {
     sendMessage,
+    renameSession,
     rewriteMessage,
     branchFromSummary,
     answerQuestion,

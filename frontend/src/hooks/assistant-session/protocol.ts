@@ -217,11 +217,12 @@ export function buildOptimisticNewSession(
   draftConfig: AgentSessionConfig | null,
   imageFallbackTitle: string,
   now = new Date().toISOString(),
+  title?: string,
 ): SessionMeta {
   return {
     id: sessionId,
     project_name: projectName,
-    title: content.trim().slice(0, 30) || imageFallbackTitle,
+    title: title?.trim().replace(/\s+/g, " ") || content.trim().slice(0, 30) || imageFallbackTitle,
     status: "running",
     source_kind: draftConfig?.source_kind,
     engine_kind: draftConfig?.engine_kind,

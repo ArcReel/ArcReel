@@ -99,7 +99,7 @@ function DraftActions() {
 
 function EmptyScript() {
   const { t } = useTranslation("dashboard");
-  const { read, meta, canEdit, author, changeView, begin, sourceDirty } = useScript();
+  const { read, meta, episode, canEdit, author, changeView, begin, sourceDirty } = useScript();
   const project = useStudioProject();
   if (read.status === "loading") return <ScriptCardsSkeleton />;
   if (!canEdit) return <ScriptStatus {...read} />;
@@ -113,7 +113,9 @@ function EmptyScript() {
       <button className="flex min-h-28 min-w-44 flex-1 flex-col items-center justify-center gap-3 rounded-xl border hover:bg-muted"
         disabled={sourceDirty} onClick={() => void begin(null)}><PenLine className="text-primary" />{t("script_first")}</button>
     </div>
-    {missing && <Button size="sm" variant="ghost" disabled={author.pending || sourceDirty} onClick={() => author.send(t("idea_to_script", { episode: meta?.episode }))}>{t("script_agent")}</Button>}
+    {missing && <Button size="sm" variant="ghost" disabled={author.pending || sourceDirty} onClick={() => author.send(
+      t("idea_to_script", { episode }), t("idea_to_script_session_title", { episode }),
+    )}>{t("script_agent")}</Button>}
   </div>;
 }
 
@@ -144,7 +146,9 @@ function ScriptToolbar() {
           <DropdownMenuItem disabled={author.pending} onClick={() => askAgent()}>{t("writing_continue")}</DropdownMenuItem>
           <DropdownMenuSeparator />
         </>}
-        <DropdownMenuItem variant="destructive" disabled={author.pending} onClick={() => author.send(t("redo_request", { episode }))}>{t("writing_redo")}…</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" disabled={author.pending} onClick={() => author.send(
+          t("redo_request", { episode }), t("redo_session_title", { episode }),
+        )}>{t("writing_redo")}…</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>}
   </>;

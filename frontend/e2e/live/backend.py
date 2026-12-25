@@ -355,6 +355,8 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
                 reply_text = "蓝灰色水彩"
             elif prompt.startswith("Summarize the following story"):
                 reply_text = json.dumps({"synopsis": "雨夜古城停电。"})
+            elif "<message>\n" in prompt and prompt.endswith("\n</message>"):
+                reply_text = prompt.split("<message>\n", 1)[1].removesuffix("\n</message>").strip()
             else:
                 reply_text = prompt.rsplit("\n", 1)[-1]
 

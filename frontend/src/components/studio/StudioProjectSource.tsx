@@ -216,7 +216,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
             </span> : t("source_tail")}
           </p>
           <div className="ml-auto flex flex-wrap justify-end gap-2">
-            <Button variant="outline" disabled={author.pending} onClick={() => author.send(t("cut_request"))}>
+            <Button variant="outline" disabled={author.pending} onClick={() => author.send(t("cut_request"), t("cut_session_title"))}>
               <Sparkles />{t("source_assist")}
             </Button>
             <Button disabled={!end} onClick={split}>{t("source_cut", { next })}</Button>
