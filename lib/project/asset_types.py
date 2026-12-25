@@ -404,11 +404,18 @@ def resolve_asset_key(bucket: object, name: str) -> str | None:
     if not isinstance(bucket, dict):
         return None
     target = normalize_asset_name(name)
-    found: str | None = None
-    for key in bucket:
-        if isinstance(key, str) and normalize_asset_name(key) == target:
-            found = key
-    return found
+    if target.isascii():
+        return target if target in bucket else None
+    for key in reversed(bucket):
+        if not isinstance(key, str):
+            continue
+        if key == target:
+            return key
+        if key.isascii():
+            continue
+        if normalize_asset_name(key) == target:
+            return key
+    return None
 
 
 def rekey_equivalent_entries[T](bucket: dict[str, T], old_name: str, new_name: str) -> T | None:

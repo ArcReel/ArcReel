@@ -920,6 +920,71 @@ class UsageRepository(BaseRepository):
         """供应商 id → 目录里的显示名；目录查不到的回退 id 本身，查不到的 Agent 供应商给泛称。"""
         return await provider_display_names(self.session, provider_ids, locale=locale)
 
+    async def fetch_usage_totals(self, *, filters: UsageFilters | None = None) -> dict[str, Any]:
+        """在 SQL 侧按币种一次聚出终态调用的计数与费用，供项目费用摘要等只取总计的场景使用。
+
+        口径与 ``aggregate_usage(fetch_summary_rows(...)).to_dict()`` 一致：
+        排除 ``status = 'pending'``，订阅调用不计入现金成本与未定价计数，只汇总正数金额。
+        """
+        currency_col = func.coalesce(ApiCall.currency, "USD").label("currency")
+        is_sub = ApiCall.billing_mode == "subscription"
+        not_sub = or_(ApiCall.billing_mode.is_(None), ~is_sub)
+        unpriced = and_(not_sub, ApiCall.cost_amount.is_(None))
+        metered_positive_cost = case((and_(not_sub, ApiCall.cost_amount > 0), ApiCall.cost_amount), else_=0.0)
+        sub_positive_equiv = case(
+            (and_(is_sub, ApiCall.api_equivalent_cost > 0), ApiCall.api_equivalent_cost), else_=0.0
+        )
+
+        stmt = (
+            select(
+                currency_col,
+                func.sum(case((ApiCall.status == CallStatus.SUCCESS, 1), else_=0)).label("success"),
+                func.sum(case((ApiCall.status == CallStatus.FAILED, 1), else_=0)).label("failed"),
+                func.sum(case((ApiCall.status == CallStatus.CANCELLED, 1), else_=0)).label("cancelled"),
+                func.sum(case((unpriced, 1), else_=0)).label("unpriced_calls"),
+                func.sum(case((is_sub, 1), else_=0)).label("subscription_calls"),
+                func.sum(metered_positive_cost).label("cost_amount"),
+                func.sum(sub_positive_equiv).label("api_equivalent_cost"),
+            )
+            .where(ApiCall.status != CallStatus.PENDING, *usage_filter_clauses(filters or UsageFilters()))
+            .group_by(currency_col)
+        )
+        rows = (await self.session.execute(self._scope_query(stmt, ApiCall))).all()
+
+        success = 0
+        failed = 0
+        cancelled = 0
+        unpriced_calls = 0
+        subscription_calls = 0
+        cost: dict[str, float] = {}
+        equivalent_cost: dict[str, float] = {}
+        for row in rows:
+            success += int(row.success or 0)
+            failed += int(row.failed or 0)
+            cancelled += int(row.cancelled or 0)
+            unpriced_calls += int(row.unpriced_calls or 0)
+            subscription_calls += int(row.subscription_calls or 0)
+            currency = str(row.currency or "USD")
+            cost_val = float(row.cost_amount or 0.0)
+            if cost_val > 0:
+                cost[currency] = cost.get(currency, 0.0) + cost_val
+            equiv_val = float(row.api_equivalent_cost or 0.0)
+            if equiv_val > 0:
+                equivalent_cost[currency] = equivalent_cost.get(currency, 0.0) + equiv_val
+
+        decided = success + failed
+        return {
+            "calls": success + failed + cancelled,
+            "success": success,
+            "failed": failed,
+            "cancelled": cancelled,
+            "unpriced_calls": unpriced_calls,
+            "subscription_calls": subscription_calls,
+            "success_rate": round(success / decided, 6) if decided else None,
+            "cost": {currency: round(amount, 6) for currency, amount in sorted(cost.items())},
+            "api_equivalent_cost": {currency: round(amount, 6) for currency, amount in sorted(equivalent_cost.items())},
+        }
+
     async def fetch_summary_rows(self, *, filters: UsageFilters | None = None) -> list[UsageSummaryRow]:
         """期间内可聚合的调用行（轻投影）；pending 行不参与任何汇总口径。"""
         stmt = select(
@@ -1014,22 +1079,41 @@ class UsageRepository(BaseRepository):
             ApiCall.status != CallStatus.PENDING,
         ]
         last_started = func.max(ApiCall.started_at)
-        grouped = select(ApiCall.session_id.label("session_id"), last_started.label("last_started_at")).where(*clauses)
-        grouped = self._scope_query(grouped, ApiCall).group_by(ApiCall.session_id)
-
-        count_stmt = select(func.count()).select_from(grouped.subquery())
-        total = (await self.session.execute(count_stmt)).scalar() or 0
-
-        page_stmt = grouped
-        if cursor is not None:
-            page_stmt = page_stmt.having(
-                or_(
-                    last_started < cursor.last_started_at,
-                    and_(last_started == cursor.last_started_at, ApiCall.session_id < cursor.session_id),
+        if cursor is None:
+            page_stmt = (
+                select(
+                    ApiCall.session_id.label("session_id"),
+                    last_started.label("last_started_at"),
+                    func.count().over().label("total_sessions"),
                 )
+                .where(*clauses)
+                .group_by(ApiCall.session_id)
+                .order_by(last_started.desc(), ApiCall.session_id.desc())
+                .limit(limit + 1)
             )
-        page_stmt = page_stmt.order_by(last_started.desc(), ApiCall.session_id.desc()).limit(limit + 1)
-        heads = (await self.session.execute(page_stmt)).all()
+            heads = (await self.session.execute(self._scope_query(page_stmt, ApiCall))).all()
+            total = int(heads[0].total_sessions) if heads else 0
+        else:
+            count_stmt = self._scope_query(
+                select(func.count(func.distinct(ApiCall.session_id))).where(*clauses),
+                ApiCall,
+            )
+            total = (await self.session.execute(count_stmt)).scalar() or 0
+            page_stmt = (
+                select(ApiCall.session_id.label("session_id"), last_started.label("last_started_at"))
+                .where(*clauses)
+                .group_by(ApiCall.session_id)
+                .having(
+                    or_(
+                        last_started < cursor.last_started_at,
+                        and_(last_started == cursor.last_started_at, ApiCall.session_id < cursor.session_id),
+                    )
+                )
+                .order_by(last_started.desc(), ApiCall.session_id.desc())
+                .limit(limit + 1)
+            )
+            heads = (await self.session.execute(self._scope_query(page_stmt, ApiCall))).all()
+
         page = heads[:limit]
         if not page:
             return {"items": [], "next_cursor": None, "total": total}
@@ -1042,10 +1126,17 @@ class UsageRepository(BaseRepository):
         session_ids = [row.session_id for row in page]
         in_page = [*clauses, ApiCall.session_id.in_(session_ids)]
         is_sub = ApiCall.billing_mode == "subscription"
-        unpriced = and_(ApiCall.cost_amount.is_(None), or_(ApiCall.billing_mode.is_(None), ~is_sub))
-        totals_stmt = (
+        not_sub = or_(ApiCall.billing_mode.is_(None), ~is_sub)
+        unpriced = and_(ApiCall.cost_amount.is_(None), not_sub)
+        metered_cost_expr = case((and_(not_sub, ApiCall.cost_amount.is_not(None)), ApiCall.cost_amount), else_=None)
+        sub_equiv_expr = case(
+            (and_(is_sub, ApiCall.api_equivalent_cost.is_not(None)), ApiCall.api_equivalent_cost), else_=None
+        )
+        page_agg_stmt = (
             select(
                 ApiCall.session_id,
+                ApiCall.currency,
+                ApiCall.model,
                 func.min(ApiCall.project_name).label("project_name"),
                 func.count().label("calls"),
                 func.coalesce(func.sum(ApiCall.input_tokens), 0).label("input_tokens"),
@@ -1053,65 +1144,84 @@ class UsageRepository(BaseRepository):
                 func.min(ApiCall.started_at).label("first_started_at"),
                 func.sum(case((unpriced, 1), else_=0)).label("unpriced_calls"),
                 func.sum(case((is_sub, 1), else_=0)).label("subscription_calls"),
+                func.sum(metered_cost_expr).label("metered_cost"),
+                func.sum(sub_equiv_expr).label("equiv_cost"),
             )
             .where(*in_page)
-            .group_by(ApiCall.session_id)
+            .group_by(ApiCall.session_id, ApiCall.currency, ApiCall.model)
         )
-        totals = {row.session_id: row for row in (await self.session.execute(self._scope_query(totals_stmt, ApiCall)))}
 
-        costs_stmt = (
-            select(ApiCall.session_id, ApiCall.currency, func.sum(ApiCall.cost_amount))
-            .where(
-                *in_page,
-                ApiCall.cost_amount.is_not(None),
-                or_(ApiCall.billing_mode.is_(None), ApiCall.billing_mode != "subscription"),
-            )
-            .group_by(ApiCall.session_id, ApiCall.currency)
-        )
+        totals: dict[str, dict[str, Any]] = {}
         costs: dict[str, dict[str, float]] = {}
-        for session_id, currency, amount in (await self.session.execute(self._scope_query(costs_stmt, ApiCall))).all():
-            costs.setdefault(session_id, {})[currency or "USD"] = float(amount or 0.0)
-
-        equiv_stmt = (
-            select(ApiCall.session_id, ApiCall.currency, func.sum(ApiCall.api_equivalent_cost))
-            .where(*in_page, ApiCall.billing_mode == "subscription", ApiCall.api_equivalent_cost.is_not(None))
-            .group_by(ApiCall.session_id, ApiCall.currency)
-        )
         equiv_costs: dict[str, dict[str, float]] = {}
-        for session_id, currency, amount in (await self.session.execute(self._scope_query(equiv_stmt, ApiCall))).all():
-            equiv_costs.setdefault(session_id, {})[currency or "USD"] = float(amount or 0.0)
+        model_first_seen: dict[str, dict[str, datetime]] = {}
+        for row in (await self.session.execute(self._scope_query(page_agg_stmt, ApiCall))).all():
+            sid = row.session_id
+            acc = totals.get(sid)
+            first_seen_utc = as_utc(row.first_started_at)
+            if acc is None:
+                acc = {
+                    "project_name": row.project_name,
+                    "calls": 0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "first_started_at": first_seen_utc,
+                    "unpriced_calls": 0,
+                    "subscription_calls": 0,
+                }
+                totals[sid] = acc
+            else:
+                if row.project_name is not None and (
+                    acc["project_name"] is None or row.project_name < acc["project_name"]
+                ):
+                    acc["project_name"] = row.project_name
+                if first_seen_utc < acc["first_started_at"]:
+                    acc["first_started_at"] = first_seen_utc
+            acc["calls"] += int(row.calls or 0)
+            acc["input_tokens"] += int(row.input_tokens or 0)
+            acc["output_tokens"] += int(row.output_tokens or 0)
+            acc["unpriced_calls"] += int(row.unpriced_calls or 0)
+            acc["subscription_calls"] += int(row.subscription_calls or 0)
 
-        models_stmt = (
-            select(ApiCall.session_id, ApiCall.model, func.min(ApiCall.started_at).label("first_seen"))
-            .where(*in_page)
-            .group_by(ApiCall.session_id, ApiCall.model)
-            .order_by("first_seen", ApiCall.model)
-        )
-        models: dict[str, list[str]] = {}
-        for session_id, model, _first_seen in (
-            await self.session.execute(self._scope_query(models_stmt, ApiCall))
-        ).all():
-            models.setdefault(session_id, []).append(model)
+            currency = row.currency or "USD"
+            if row.metered_cost is not None:
+                session_costs = costs.setdefault(sid, {})
+                session_costs[currency] = session_costs.get(currency, 0.0) + float(row.metered_cost)
+            if row.equiv_cost is not None:
+                session_equiv = equiv_costs.setdefault(sid, {})
+                session_equiv[currency] = session_equiv.get(currency, 0.0) + float(row.equiv_cost)
+
+            seen = model_first_seen.setdefault(sid, {})
+            prev = seen.get(row.model)
+            if prev is None or first_seen_utc < prev:
+                seen[row.model] = first_seen_utc
 
         titles = await self._session_titles(session_ids)
         items = []
         for head in page:
-            row = totals[head.session_id]
+            acc = totals[head.session_id]
+            ordered_models = [
+                model
+                for model, _first_seen in sorted(
+                    model_first_seen.get(head.session_id, {}).items(),
+                    key=lambda kv: (kv[1], kv[0] or ""),
+                )
+            ]
             items.append(
                 {
                     "session_id": head.session_id,
                     "title": titles.get(head.session_id),
                     "session_deleted": head.session_id not in titles,
-                    "project_name": row.project_name,
-                    "models": models.get(head.session_id, []),
-                    "calls": row.calls,
-                    "input_tokens": int(row.input_tokens),
-                    "output_tokens": int(row.output_tokens),
+                    "project_name": acc["project_name"],
+                    "models": ordered_models,
+                    "calls": acc["calls"],
+                    "input_tokens": acc["input_tokens"],
+                    "output_tokens": acc["output_tokens"],
                     "cost": costs.get(head.session_id, {}),
                     "api_equivalent_cost": equiv_costs.get(head.session_id, {}),
-                    "subscription_calls": int(row.subscription_calls or 0),
-                    "unpriced_calls": int(row.unpriced_calls),
-                    "first_started_at": _record_iso(row.first_started_at),
+                    "subscription_calls": acc["subscription_calls"],
+                    "unpriced_calls": acc["unpriced_calls"],
+                    "first_started_at": _record_iso(acc["first_started_at"]),
                     "last_started_at": _record_iso(head.last_started_at),
                 }
             )

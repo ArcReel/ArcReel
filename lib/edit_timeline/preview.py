@@ -14,7 +14,7 @@ from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.version_media import version_media
 from lib.edit_timeline.materials import duration_us, project_sources, resolve
 from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision
-from lib.edit_timeline.sources import PendingMedia, selected_snapshot
+from lib.edit_timeline.sources import PendingMedia, resolve_selected_snapshot
 from lib.edit_timeline.subtitles import subtitle_bounds, timed_subtitles
 from lib.final_cut.basis import output_profile_for_project, provider_audio_recorded, video_resource_type_for
 from lib.final_cut.render_plan import OutputProfile
@@ -83,14 +83,21 @@ def preview_media(
     versions = VersionManager(root)
     content = target.content
     bounds = subtitle_bounds(content)
+    unit_ids = list(draft_unit_ids(content, items))
+    video_type = video_resource_type_for(kind)
+    records = versions.get_current_records_bulk(
+        (res_type, key) for key in unit_ids for res_type in (video_type, "storyboards", "audio")
+    )
     units = {}
-    for key in draft_unit_ids(content, items):
-        video = selected_snapshot(versions, video_resource_type_for(kind), key, pending=pending)
-        picture = ({} if images_only else video) or selected_snapshot(versions, "storyboards", key)
+    for key in unit_ids:
+        video = resolve_selected_snapshot(versions, video_type, key, records.get((video_type, key)), pending=pending)
+        picture = ({} if images_only else video) or resolve_selected_snapshot(
+            versions, "storyboards", key, records.get(("storyboards", key))
+        )
         info = version_media(video)
         duration = info.video_us if info else None
         admission = admit_script_unit(kind, items[key])
-        audio = selected_snapshot(versions, "audio", key, pending=pending)
+        audio = resolve_selected_snapshot(versions, "audio", key, records.get(("audio", key)), pending=pending)
         sound = version_media(audio)
         variant = effective_unit_variant(narration, admission.mode, has_narration_audio=bool(sound and sound.audio_us))
         voice = sound.audio_us if sound and variant == USE_TTS else None

@@ -55,7 +55,10 @@ def prepare_data_dir(data_dir: Path | None = None) -> Path:
     sentinel = target / SENTINEL_NAME
     if not sentinel.is_file():
         if any(target.iterdir()):
-            raise RuntimeError(f"数据目录 {target} 非空且缺少实例哨兵 {SENTINEL_NAME}，拒绝使用")
+            raise RuntimeError(
+                f"数据目录 {target} 非空且缺少实例哨兵 {SENTINEL_NAME}，拒绝使用；"
+                "请省略 --data-dir 让脚本自动创建临时目录，或传入不存在的空目录（证据文件请放在数据目录之外）"
+            )
         sentinel.write_text("arcreel-local-instance\n", encoding="utf-8")
     return target
 
@@ -429,7 +432,13 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--auth", action="store_true", help="开启登录认证（默认关闭认证）")
     start.add_argument("--username", default="admin", help="开启认证时的登录用户名（默认 admin）")
     start.add_argument("--password", help="开启认证时的登录密码（默认 arcreel-local-verify）")
-    start.add_argument("--skip-build", action="store_true", help="复用现有 frontend/dist，跳过 Vite 构建")
+    start.add_argument(
+        "--skip-build",
+        "--no-build",
+        dest="skip_build",
+        action="store_true",
+        help="复用现有 frontend/dist，跳过 Vite 构建",
+    )
     start.add_argument(
         "--wait-timeout",
         type=float,

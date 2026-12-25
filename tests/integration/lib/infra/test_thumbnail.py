@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from lib.infra.thumbnail import extract_video_last_frame, extract_video_thumbnail
+from lib.infra.thumbnail import extract_video_frame_before, extract_video_last_frame, extract_video_thumbnail
 from tests.factories import run_bundled_ffmpeg
 
 
@@ -90,3 +90,63 @@ class TestExtractVideoLastFrame:
         bad_video.write_text("not a video", encoding="utf-8")
         result = await extract_video_last_frame(bad_video, tmp_path / "last.png")
         assert result is None
+
+
+class TestExtractVideoFrameBefore:
+    @pytest.mark.parametrize(
+        ("end_seconds", "suffix", "expected_color", "expected_format"),
+        [
+            (0.5, ".png", "red", "PNG"),
+            (1.0, ".png", "red", "PNG"),
+            (1.5, ".png", "blue", "PNG"),
+            (1.5, ".jpg", "blue", "JPEG"),
+            (2.5, ".png", "blue", "PNG"),
+        ],
+    )
+    async def test_extracts_last_frame_before_end_timestamp(
+        self,
+        tmp_path: Path,
+        red_then_blue_video: Path,
+        end_seconds: float,
+        suffix: str,
+        expected_color: str,
+        expected_format: str,
+    ):
+        out = tmp_path / "sub" / f"frame_{end_seconds}{suffix}"
+
+        result = await extract_video_frame_before(red_then_blue_video, out, end_seconds)
+
+        assert result == out
+        assert _dominant_channel(out) == expected_color
+        with Image.open(out) as image:
+            assert image.format == expected_format
+
+    async def test_returns_none_for_non_positive_timestamp_missing_or_corrupt_video(
+        self, tmp_path: Path, red_then_blue_video: Path
+    ):
+        assert await extract_video_frame_before(red_then_blue_video, tmp_path / "zero.png", 0.0) is None
+        assert await extract_video_frame_before(tmp_path / "missing.mp4", tmp_path / "missing.png", 1.0) is None
+
+        bad_video = tmp_path / "bad.mp4"
+        bad_video.write_text("not a video", encoding="utf-8")
+        assert await extract_video_frame_before(bad_video, tmp_path / "bad.png", 1.0) is None
+
+    async def test_falls_back_when_mid_stream_resolution_changes(self, tmp_path: Path):
+        part1 = tmp_path / "part1.mp4"
+        part2 = tmp_path / "part2.mp4"
+        concat_list = tmp_path / "concat.txt"
+        combined = tmp_path / "combined.mp4"
+        run_bundled_ffmpeg(
+            "-f", "lavfi", "-i", "color=c=red:s=160x90:d=1:r=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(part1)
+        )
+        run_bundled_ffmpeg(
+            "-f", "lavfi", "-i", "color=c=blue:s=320x180:d=1:r=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(part2)
+        )
+        concat_list.write_text(f"file '{part1.name}'\nfile '{part2.name}'\n", encoding="utf-8")
+        run_bundled_ffmpeg("-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(combined))
+
+        out = tmp_path / "before_resolution_change.png"
+        result = await extract_video_frame_before(combined, out, 1.0)
+
+        assert result == out
+        assert _dominant_channel(out) == "red"

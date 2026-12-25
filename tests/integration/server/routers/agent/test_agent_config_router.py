@@ -1121,3 +1121,41 @@ async def test_callback_error_classification(agent_config_app, agent_config_clie
     assert "OAuth callback failed" in caplog.text
     assert "secret" not in response.text + caplog.text
     assert "private-code" not in response.text + caplog.text
+
+
+@pytest.mark.asyncio
+async def test_list_agents_skips_model_option_enumeration_when_empty(
+    agent_config_client, db_factory, monkeypatch
+) -> None:
+    calls = 0
+    original = agent_config.list_agent_model_options
+
+    async def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(agent_config, "list_agent_model_options", counted)
+
+    empty_resp = await agent_config_client.get("/api/v1/agent/agents")
+    assert empty_resp.status_code == 200
+    assert empty_resp.json() == {"agents": []}
+    assert calls == 0
+
+    from lib.db.repositories.agent_repo import AgentRepository
+
+    async with db_factory() as session:
+        await AgentRepository(session).create(
+            display_name="Direct Claude",
+            engine_kind="claude_code",
+            source_kind="oauth",
+            billing_mode="subscription",
+        )
+        await session.commit()
+
+    populated_resp = await agent_config_client.get("/api/v1/agent/agents")
+    assert populated_resp.status_code == 200
+    body = populated_resp.json()
+    assert len(body["agents"]) == 1
+    assert body["agents"][0]["display_name"] == "Direct Claude"
+    assert calls == 1

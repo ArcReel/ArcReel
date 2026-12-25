@@ -188,40 +188,57 @@ def ensure_imported_artifact_target_state(
         if set(preserved_entries) != set(preserved_content_digests):
             raise ValueError("archive Artifact Manifest content evidence does not cover every formal claim")
         with project_metadata_lock(project_dir):
-            plan = _plan_preserved_artifact_target_state(project_dir)
-            gaps_refused = plan_artifact_target_state_by_gap_rule(project_dir, project, record_gaps=False)
-            gaps_recorded = plan_artifact_target_state_by_gap_rule(project_dir, project, record_gaps=True)
-            rebased = _rebase_preserved_artifact_entries(plan, preserved_entries)
-            invalid = [key.encode() for key, archived in preserved_entries.items() if rebased[key] != archived]
-            if invalid:
-                raise ValueError(f"archive Artifact Manifest contains unprovable formal claims: {sorted(invalid)}")
-            assert_artifact_target_state_plan_unchanged(project_dir, plan)
             adapter = ProjectArtifactManifestAdapter(project_dir)
-            restored: dict[ArtifactKey, ArtifactManifestEntry] = {}
-            replaced: list[str] = []
-            for key, entry in preserved_entries.items():
-                evidence = _archived_content_evidence(adapter, entry.artifact_path, preserved_content_digests[key])
-                if evidence == "exact":
-                    projected = plan.entries.get(key)
-                    content = projected.content if projected is not None else None
-                    restored[key] = (
-                        replace(entry, content=content)
-                        if content is not None and content.digest == preserved_content_digests[key]
-                        else entry
-                    )
-                elif evidence == "text_mode":
-                    projected = plan.entries.get(key)
-                    if projected is not None:
-                        restored[key] = projected
-                else:
-                    replaced.append(key.encode())
-            if replaced:
-                raise ValueError(
-                    f"archive Artifact Manifest formal artifact content does not match its claims: {sorted(replaced)}"
+            with adapter.batch_inspect():
+                plan = _plan_preserved_artifact_target_state(project_dir, adapter=adapter)
+                rebased = _rebase_preserved_artifact_entries(plan, preserved_entries)
+                invalid = [key.encode() for key, archived in preserved_entries.items() if rebased[key] != archived]
+                if invalid:
+                    raise ValueError(f"archive Artifact Manifest contains unprovable formal claims: {sorted(invalid)}")
+                needs_gap_backfill = bool(plan.entries.keys() - preserved_entries.keys())
+                gaps_refused = (
+                    plan_artifact_target_state_by_gap_rule(project_dir, project, record_gaps=False)
+                    if needs_gap_backfill
+                    else None
                 )
-            restored.update(gap_backfill_entries(preserved_entries, gaps_refused.entries, gaps_recorded.entries))
-            for checked in (plan, gaps_refused, gaps_recorded):
-                assert_artifact_target_state_plan_unchanged(project_dir, checked, expected_project_bytes=raw)
+                gaps_recorded = (
+                    plan_artifact_target_state_by_gap_rule(project_dir, project, record_gaps=True)
+                    if needs_gap_backfill
+                    else None
+                )
+                restored: dict[ArtifactKey, ArtifactManifestEntry] = {}
+                replaced: list[str] = []
+                for key, entry in preserved_entries.items():
+                    evidence = _archived_content_evidence(adapter, entry.artifact_path, preserved_content_digests[key])
+                    if evidence == "exact":
+                        projected = plan.entries.get(key)
+                        content = projected.content if projected is not None else None
+                        restored[key] = (
+                            replace(entry, content=content)
+                            if content is not None and content.digest == preserved_content_digests[key]
+                            else entry
+                        )
+                    elif evidence == "text_mode":
+                        projected = plan.entries.get(key)
+                        if projected is not None:
+                            restored[key] = projected
+                    else:
+                        replaced.append(key.encode())
+                if replaced:
+                    raise ValueError(
+                        f"archive Artifact Manifest formal artifact content does not match its claims: {sorted(replaced)}"
+                    )
+                if gaps_refused is not None and gaps_recorded is not None:
+                    restored.update(
+                        gap_backfill_entries(preserved_entries, gaps_refused.entries, gaps_recorded.entries)
+                    )
+            # TOCTOU 复核须在 batch_inspect 作用域之外执行，确保连远端工作文件摘要也重新核验实时状态。
+            if gaps_refused is not None and gaps_recorded is not None:
+                _assert_artifact_target_state_plans_unchanged(
+                    project_dir, (plan, gaps_refused, gaps_recorded), expected_project_bytes=raw
+                )
+            else:
+                assert_artifact_target_state_plan_unchanged(project_dir, plan, expected_project_bytes=raw)
             adapter.replace_entries_atomically(restored)
             registered = {skipped_artifact_identity(key) for key in restored}
             return tuple(item for item in plan.skipped if item.identity not in registered)
@@ -264,25 +281,26 @@ def verified_legacy_json_claims(
         raise ValueError("archive Artifact Manifest content evidence does not cover every formal claim")
     adapter = ProjectArtifactManifestAdapter(project_dir)
     verified = set()
-    for key, entry in preserved.entries.items():
-        if current and key.kind is not ArtifactKind.EPISODE_SCRIPT:
-            continue
-        if key.kind not in {
-            ArtifactKind.EPISODE_SCRIPT,
-            ArtifactKind.EPISODE_SUBTITLE,
-            ArtifactKind.EPISODE_PRESENTATION,
-        }:
-            continue
-        observed = adapter.inspect_artifact(entry.artifact_path)
-        if not observed.present:
-            continue
-        evidence = _archived_content_evidence(adapter, entry.artifact_path, preserved.content_digests[key])
-        if evidence == "mismatch":
-            raise ValueError(
-                f"archive Artifact Manifest formal artifact content does not match its claim: {key.encode()}"
-            )
-        if evidence == "exact":
-            verified.add(key)
+    with adapter.batch_inspect():
+        for key, entry in preserved.entries.items():
+            if current and key.kind is not ArtifactKind.EPISODE_SCRIPT:
+                continue
+            if key.kind not in {
+                ArtifactKind.EPISODE_SCRIPT,
+                ArtifactKind.EPISODE_SUBTITLE,
+                ArtifactKind.EPISODE_PRESENTATION,
+            }:
+                continue
+            observed = adapter.inspect_artifact(entry.artifact_path)
+            if not observed.present:
+                continue
+            evidence = _archived_content_evidence(adapter, entry.artifact_path, preserved.content_digests[key])
+            if evidence == "mismatch":
+                raise ValueError(
+                    f"archive Artifact Manifest formal artifact content does not match its claim: {key.encode()}"
+                )
+            if evidence == "exact":
+                verified.add(key)
     return frozenset(verified)
 
 
@@ -335,15 +353,15 @@ def snapshot_preserved_artifact_manifest(
     """
 
     with project_metadata_lock(project_dir):
-        plan = _plan_preserved_artifact_target_state(project_dir)
-        rebased = _rebase_preserved_artifact_entries(
-            plan, preserved_entries, keep_unselected_media_claims=ships_unselected_versions
-        )
-        assert_artifact_target_state_plan_unchanged(project_dir, plan)
         adapter = ProjectArtifactManifestAdapter(project_dir)
-        content_digests = {
-            key: read_artifact_content_digest(adapter, entry.artifact_path) for key, entry in rebased.items()
-        }
+        with adapter.batch_inspect():
+            plan = _plan_preserved_artifact_target_state(project_dir, adapter=adapter)
+            rebased = _rebase_preserved_artifact_entries(
+                plan, preserved_entries, keep_unselected_media_claims=ships_unselected_versions
+            )
+            content_digests = {
+                key: read_artifact_content_digest(adapter, entry.artifact_path) for key, entry in rebased.items()
+            }
         assert_artifact_target_state_plan_unchanged(project_dir, plan)
     return ArtifactManifestArchiveSnapshot(entries=rebased, content_digests=content_digests)
 
@@ -367,10 +385,12 @@ def _archived_content_evidence(
     return "text_mode" if text_mode.hexdigest() == archived_digest else "mismatch"
 
 
-def _plan_preserved_artifact_target_state(project_dir: Path) -> ArtifactTargetStatePlan:
+def _plan_preserved_artifact_target_state(
+    project_dir: Path, *, adapter: ProjectArtifactManifestAdapter | None = None
+) -> ArtifactTargetStatePlan:
     """Prove canonical paths while leaving preserved generation digests immutable."""
 
-    return TargetStatePlanner(project_dir, allow_stale_formal_targets=True).plan()
+    return TargetStatePlanner(project_dir, allow_stale_formal_targets=True, adapter=adapter).plan()
 
 
 def _rebase_preserved_artifact_entries(
@@ -575,6 +595,67 @@ def prepare_episode_script_manifest_commit(
     return commit
 
 
+def _assert_artifact_target_state_plans_unchanged(
+    project_dir: Path,
+    plans: Sequence[ArtifactTargetStatePlan],
+    *,
+    expected_project_bytes: bytes | None = None,
+) -> None:
+    """Verify multiple plans in one deduplicated pass so shared dependencies are hashed once."""
+    if not plans:
+        return
+    _assert_project_unchanged(
+        project_dir,
+        plans[0].project_bytes if expected_project_bytes is None else expected_project_bytes,
+    )
+    from lib.artifacts.sqlite_history import SQLiteHistory
+
+    history = SQLiteHistory(project_dir.resolve(strict=True))
+    history_resolved = history.path.resolve(strict=False)
+    checked_absent: set[Path] = set()
+    script_records_actual: frozenset[str] | None = None
+    grid_records_actual: frozenset[str] | None = None
+    actual_bytes: dict[Path, bytes] = {}
+    actual_digests: dict[Path, str] = {}
+    for plan in plans:
+        if expected_project_bytes is None and plan.project_bytes != plans[0].project_bytes:
+            _assert_project_unchanged(project_dir, plan.project_bytes)
+        for path in plan.absent_paths:
+            if path in checked_absent:
+                continue
+            if path.exists() or path.is_symlink():
+                raise RuntimeError(f"artifact activation dependency appeared after preflight: {path}")
+            checked_absent.add(path)
+        if plan.script_records is not None:
+            if script_records_actual is None:
+                script_records_actual = control_file_names(project_dir / "scripts")
+            if script_records_actual != plan.script_records:
+                raise RuntimeError("script files changed after artifact activation preflight")
+        if plan.grid_records is not None:
+            if grid_records_actual is None:
+                grid_records_actual = control_file_names(project_dir / "grids")
+            if grid_records_actual != plan.grid_records:
+                raise RuntimeError("grid records changed after artifact activation preflight")
+        for path, expected in plan.dependency_bytes.items():
+            if path not in actual_bytes:
+                try:
+                    actual_bytes[path] = (
+                        history.revision() if path.resolve(strict=False) == history_resolved else path.read_bytes()
+                    )
+                except OSError as exc:
+                    raise RuntimeError(f"artifact activation dependency changed after preflight: {path}") from exc
+            if actual_bytes[path] != expected:
+                raise RuntimeError(f"artifact activation dependency changed after preflight: {path}")
+        for path, expected in plan.dependency_digests.items():
+            if path not in actual_digests:
+                try:
+                    actual_digests[path] = material_file_digest(path)
+                except OSError as exc:
+                    raise RuntimeError(f"artifact activation dependency changed after preflight: {path}") from exc
+            if actual_digests[path] != expected:
+                raise RuntimeError(f"artifact activation dependency changed after preflight: {path}")
+
+
 def assert_artifact_target_state_plan_unchanged(
     project_dir: Path,
     plan: ArtifactTargetStatePlan,
@@ -582,38 +663,7 @@ def assert_artifact_target_state_plan_unchanged(
     expected_project_bytes: bytes | None = None,
 ) -> None:
     """Reject a target-state plan when any project input has drifted since planning."""
-    _assert_project_unchanged(
-        project_dir,
-        plan.project_bytes if expected_project_bytes is None else expected_project_bytes,
-    )
-    from lib.artifacts.sqlite_history import SQLiteHistory
-
-    history = SQLiteHistory(project_dir.resolve(strict=True))
-    for path in plan.absent_paths:
-        if path.exists() or path.is_symlink():
-            raise RuntimeError(f"artifact activation dependency appeared after preflight: {path}")
-    if plan.script_records is not None and control_file_names(project_dir / "scripts") != plan.script_records:
-        raise RuntimeError("script files changed after artifact activation preflight")
-    if plan.grid_records is not None and control_file_names(project_dir / "grids") != plan.grid_records:
-        raise RuntimeError("grid records changed after artifact activation preflight")
-    for path, expected in plan.dependency_bytes.items():
-        try:
-            current = (
-                history.revision()
-                if path.resolve(strict=False) == history.path.resolve(strict=False)
-                else path.read_bytes()
-            )
-        except OSError as exc:
-            raise RuntimeError(f"artifact activation dependency changed after preflight: {path}") from exc
-        if current != expected:
-            raise RuntimeError(f"artifact activation dependency changed after preflight: {path}")
-    for path, expected in plan.dependency_digests.items():
-        try:
-            current = material_file_digest(path)
-        except OSError as exc:
-            raise RuntimeError(f"artifact activation dependency changed after preflight: {path}") from exc
-        if current != expected:
-            raise RuntimeError(f"artifact activation dependency changed after preflight: {path}")
+    _assert_artifact_target_state_plans_unchanged(project_dir, (plan,), expected_project_bytes=expected_project_bytes)
 
 
 def _assert_project_unchanged(project_dir: Path, expected: bytes) -> None:

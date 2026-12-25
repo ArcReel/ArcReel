@@ -1,0 +1,42 @@
+[
+  {
+    "query": "我有一家新的视频生成供应商 API 文档，是 JSON 提交后轮询任务状态的协议，帮我接入 ArcReel",
+    "should_trigger": true
+  },
+  {
+    "query": "这是我写好的自定义生图端点定义 JSON，帮我校验一下格式、核对示例响应并预览实际请求",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我用这份自定义视频端点配置跑一次试生成，确认返回结果正常后再保存成新端点",
+    "should_trigger": true
+  },
+  {
+    "query": "之前保存的自定义端点 ce-demo123 供应商升级了轮询字段，帮我改好定义验证后覆盖保存",
+    "should_trigger": true
+  },
+  {
+    "query": "看看这份第三方图生视频接口文档能不能做成 ArcReel 的声明式自定义端点，只做验证和请求预览",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我用当前项目已配置好的模型给第1集生成分镜图和视频",
+    "should_trigger": false
+  },
+  {
+    "query": "帮我把这段小说改编成3集悬疑短剧脚本",
+    "should_trigger": false
+  },
+  {
+    "query": "帮我把刚才接入供应商后的排查步骤整理成一个新的技能包 SKILL.md",
+    "should_trigger": false
+  },
+  {
+    "query": "给这个项目换一个默认的视频模型配置，顺便查一下项目花费",
+    "should_trigger": false
+  },
+  {
+    "query": "在 server/api/ 里帮我新增一个 FastAPI 路由，用来批量导出项目列表",
+    "should_trigger": false
+  }
+]

@@ -554,3 +554,36 @@ class TestCustomDiscoveryConfigValidation:
             await discover_custom_provider_models(db_session, provider.id, lambda key, **_kw: key)
         assert exc_info.value.status_code == 422
         assert exc_info.value.detail == "connectivity_error_invalid_endpoint"
+
+
+def test_list_custom_providers_response_model_matches_jsonable_encoder_parity(
+    provider_client: TestClient,
+):
+    from fastapi.encoders import jsonable_encoder
+
+    from server.routers.providers.custom_providers import CustomProvidersListResponse
+
+    created = provider_client.post(
+        "/api/v1/custom-providers",
+        json={
+            "display_name": "Parity Relay",
+            "discovery_format": "openai",
+            "base_url": "https://relay.example.com/v1",
+            "api_key": "sk-parity-12345678",
+            "models": [
+                {"model_id": "gpt-4o", "display_name": "GPT-4o", "endpoint": "openai-chat", "is_default": True},
+                {"model_id": "gpt-image-1", "display_name": "Image", "endpoint": "openai-images", "is_default": True},
+                {"model_id": "sora-2", "display_name": "Video", "endpoint": "openai-video", "is_default": True},
+                {"model_id": "tts-1", "display_name": "Audio", "endpoint": "openai-tts", "is_default": True},
+            ],
+        },
+    )
+    assert created.status_code == 201
+
+    listed = provider_client.get("/api/v1/custom-providers")
+    assert listed.status_code == 200
+    payload = listed.json()
+    validated = CustomProvidersListResponse.model_validate(payload)
+    assert payload == jsonable_encoder(validated)
+    assert len(payload["providers"]) == 1
+    assert len(payload["providers"][0]["models"]) == 4

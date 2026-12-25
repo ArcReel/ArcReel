@@ -19,6 +19,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from lib.artifacts.artifact_activation import (
     ArtifactCurrencyResolver,
     active_artifact_currency_resolver,
@@ -76,7 +78,14 @@ from lib.script.script_models import get_generated_assets, is_pending_authoring
 from lib.script.storyboard_sequence import StoryboardImageUnavailable
 from lib.speech.speech_composition import SpeechAdmission, SpeechAdmissionError, require_script_unit_admitted
 from lib.video_runtime.resolution import read_video_facts_pair, read_video_request_facts
-from server.services.admission.cost_estimation import quote_video_request
+from server.services.admission.cost_estimation import (
+    VideoPriceSource,
+    load_video_price_source,
+    quote_video_request,
+    quote_video_request_from_price,
+)
+
+_DEFAULT_QUOTE_VIDEO_REQUEST = quote_video_request
 from server.services.admission.reference_admission import prompt_pending_problem, reference_admission_problems
 from server.services.tasks.video_caps import (
     AudioSwitchConflict,
@@ -511,11 +520,44 @@ def active_task_problem(task: Mapping[str, Any]) -> GenerationProblem:
     )
 
 
-async def _quote_for_display(cost: VideoRequestCostFacts | None) -> dict[str, object] | None:
+async def _quote_for_display(
+    cost: VideoRequestCostFacts | None,
+    *,
+    price_sources: dict[tuple[str, str], VideoPriceSource | None] | None = None,
+) -> dict[str, object] | None:
     if cost is None:
         return None
-    quote = await quote_video_request(cost, async_session_factory)
-    return quote.to_payload() if quote is not None else None
+    if price_sources is None or quote_video_request is not _DEFAULT_QUOTE_VIDEO_REQUEST:
+        quote = await quote_video_request(cost, async_session_factory)
+        return quote.to_payload() if quote is not None else None
+    key = (cost.provider_id, cost.model_id)
+    if key not in price_sources:
+        try:
+            async with async_session_factory() as session:
+                price_sources[key] = await load_video_price_source(session, cost.provider_id, cost.model_id)
+        except SQLAlchemyError:
+            logging.getLogger(__name__).warning(
+                "无法为 current video request 读取价格来源 provider=%s model=%s",
+                cost.provider_id,
+                cost.model_id,
+                exc_info=True,
+            )
+            price_sources[key] = None
+    source = price_sources[key]
+    if source is None:
+        return None
+    try:
+        quote = quote_video_request_from_price(cost, source)
+    except ValueError:
+        logging.getLogger(__name__).warning(
+            "无法为 current video request 计算精确费用 provider=%s model=%s duration=%s",
+            cost.provider_id,
+            cost.model_id,
+            cost.duration_seconds,
+            exc_info=True,
+        )
+        return None
+    return quote.to_payload()
 
 
 async def _active_conflicts(
@@ -611,6 +653,7 @@ async def admit_reference_video_batch(
     tickets: list[UnitAdmissionTicket] = list(extra_tickets)
     seen_ids: set[str] = set()
     expansion = None
+    price_sources: dict[tuple[str, str], VideoPriceSource | None] = {}
 
     @functools.cache
     def shared_assets() -> MemoizedReferenceAssets:
@@ -698,7 +741,7 @@ async def admit_reference_video_batch(
                 )
             )
             continue
-        tickets.append(await _reference_ticket(projection, preview=preview))
+        tickets.append(await _reference_ticket(projection, preview=preview, price_sources=price_sources))
 
     return BatchAdmission(
         operation=operation,
@@ -707,11 +750,16 @@ async def admit_reference_video_batch(
     )
 
 
-async def _reference_ticket(projection: ReferenceUnitRequestProjection, *, preview: bool) -> UnitAdmissionTicket:
+async def _reference_ticket(
+    projection: ReferenceUnitRequestProjection,
+    *,
+    preview: bool,
+    price_sources: dict[tuple[str, str], VideoPriceSource | None] | None = None,
+) -> UnitAdmissionTicket:
     unit_id = projection.unit_id
     payload = projection.to_advisory_payload()
     request_duration = projection.request_duration.seconds if projection.request_duration is not None else None
-    cost_payload = await _quote_for_display(projection.cost) if preview else None
+    cost_payload = await _quote_for_display(projection.cost, price_sources=price_sources) if preview else None
     problems = [_generation_problem(problem, unit_id=unit_id) for problem in projection.blocking_problems]
     if cost_payload is not None:
         payload["request_cost"] = cost_payload

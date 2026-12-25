@@ -140,7 +140,7 @@ class GenerationRequest(BaseModel):
             "timeline_missing_videos": "video",
         }.get(target, target)
         if data.get("action", action) != action:
-            raise ValueError("target/action mismatch")
+            raise ValueError("target 与 action 冲突：传 target 时请省略 action")
         scope = data.get("scope", "export" if target == "timeline_missing_videos" else "batch")
         if (scope == "export") != (target == "timeline_missing_videos"):
             raise ValueError("target/scope mismatch")
@@ -188,7 +188,7 @@ class GenerationRequest(BaseModel):
         if self.action == "narration_audio" and (self.references or self.aspect_ratio or self.resolution):
             raise ValueError("unsupported narration options")
         if not self.action:
-            raise ValueError("target required")
+            raise ValueError("缺少 target（如 asset_sheets/storyboards/videos/free_image）")
         if self.action in ("free_image", "free_video"):
             if (
                 not self.prompt

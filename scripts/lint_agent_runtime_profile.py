@@ -28,6 +28,7 @@ from server.agent_toolset.toolset import SESSION_ALLOWED_TOOL_IDS
 
 _MCP_RE = re.compile(r"mcp__arcreel__([a-zA-Z0-9_*.-]+)")
 _MCP_SENTENCE_PUNCTUATION = ".,;:!?"
+_TRIGGER_EVAL_SUFFIX = "-trigger-eval.json"
 _URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _ROOT_POINTER_RE = re.compile(r"(?<![\w/])(\.(?:agents|claude)/[A-Za-z0-9_./-]+\.md)")
 _MARKDOWN_INLINE_LINK_RE = re.compile(
@@ -149,6 +150,38 @@ def _validate_eval_targets(label: str, record: dict[str, object], skills: set[st
     return errors
 
 
+def _validate_trigger_evals(label: Path, filename: str, payload: object, skills: set[str]) -> list[str]:
+    """校验 *-trigger-eval.json：目标 skill 存在、根节点非空列表、每项含非空 query 与 bool should_trigger 且正负例俱全。"""
+    errors: list[str] = []
+    target_skill = filename.removesuffix(_TRIGGER_EVAL_SUFFIX)
+    if target_skill not in skills:
+        errors.append(f"{label}: unknown trigger-eval target skill {target_skill!r}")
+    if not isinstance(payload, list) or not payload:
+        errors.append(f"{label}: trigger-eval root must be a non-empty list")
+        return errors
+    items = cast(list[object], payload)
+    has_true = False
+    has_false = False
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            errors.append(f"{label}: trigger-eval item[{index}] must be an object")
+            continue
+        entry = cast(dict[object, object], item)
+        query = entry.get("query")
+        if not isinstance(query, str) or not query.strip():
+            errors.append(f"{label}: trigger-eval item[{index}] query must be a non-empty string")
+        should_trigger = entry.get("should_trigger")
+        if type(should_trigger) is not bool:
+            errors.append(f"{label}: trigger-eval item[{index}] should_trigger must be a bool")
+        elif should_trigger:
+            has_true = True
+        else:
+            has_false = True
+    if not (has_true and has_false):
+        errors.append(f"{label}: trigger-eval must include at least one true and one false query")
+    return errors
+
+
 def _validate_evals(profile_dir: Path, registered_tools: set[str], errors: list[str]) -> None:
     seen: dict[object, Path] = {}
     skills = _skill_names(profile_dir)
@@ -161,6 +194,9 @@ def _validate_evals(profile_dir: Path, registered_tools: set[str], errors: list[
             payload = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
         except (OSError, UnicodeError, ValueError) as exc:
             errors.append(f"{label}: invalid eval JSON: {exc}")
+            continue
+        if path.name.endswith(_TRIGGER_EVAL_SUFFIX):
+            errors.extend(_validate_trigger_evals(label, path.name, payload, skills))
             continue
         records: list[object]
         if isinstance(payload, list):

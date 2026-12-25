@@ -163,3 +163,51 @@ class TestTaskErrorLocalization:
             ]
             assert [row["task_id"] for row in proj] == [t_audio]
             assert proj[0]["error_message"].startswith("The audio task was interrupted")
+
+
+class TestTaskPollingEtag:
+    async def test_tasks_endpoints_return_etag_and_304_until_mutated(self, monkeypatch, db_factory):
+        queue = GenerationQueue(session_factory=db_factory)
+        await queue.enqueue_task(
+            project_name="demo",
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S01",
+            user_id="default",
+        )
+        app = _build_app(monkeypatch, queue, db_factory)
+
+        endpoints = [
+            "/api/v1/tasks?project_name=demo&page_size=200",
+            "/api/v1/tasks/active?project_name=demo",
+            "/api/v1/projects/demo/tasks?page_size=200",
+            "/api/v1/projects/demo/tasks/active",
+            "/api/v1/tasks/stats?project_name=demo",
+        ]
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            etags: dict[str, str] = {}
+            for url in endpoints:
+                r1 = await client.get(url)
+                assert r1.status_code == 200
+                etag = r1.headers.get("etag")
+                assert etag is not None, f"missing ETag on {url}"
+                assert r1.headers.get("cache-control") == "no-cache"
+                etags[url] = etag
+
+                r304 = await client.get(url, headers={"If-None-Match": etag})
+                assert r304.status_code == 304, f"expected 304 on {url}"
+                assert r304.content == b""
+
+            # Enqueue a second task -> every endpoint must return 200 with a fresh ETag
+            await queue.enqueue_task(
+                project_name="demo",
+                task_type="storyboard",
+                media_type="image",
+                resource_id="E1S02",
+                user_id="default",
+            )
+            for url in endpoints:
+                r_after = await client.get(url, headers={"If-None-Match": etags[url]})
+                assert r_after.status_code == 200, f"expected 200 after mutation on {url}"
+                assert r_after.headers["etag"] != etags[url]

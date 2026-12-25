@@ -39,8 +39,12 @@ if __name__ == "__main__" and not __package__:
     raise SystemExit(0)
 
 import asyncio
+import contextlib
+import contextvars
+import functools
 import logging
 import os
+import threading
 import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
@@ -179,6 +183,120 @@ def _log_profile_sync_outcome(stats: dict, *, log: logging.Logger = logger) -> N
         log.info("agent_runtime profile 物化完成: %s", stats)
 
 
+_STARTUP_MAINTENANCE_DELAY_SECONDS = 2.0
+_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS = 3.0
+
+
+async def _run_cancellable_thread[T](
+    fn: Callable[..., T],
+    *args: Any,
+    stop_event: threading.Event,
+    pass_stop_event: bool = True,
+    **kwargs: Any,
+) -> T:
+    """Run ``fn`` in the default executor with caller contextvars and drain it cleanly on cancel."""
+    bound = (
+        functools.partial(fn, *args, stop_event=stop_event, **kwargs)
+        if pass_stop_event
+        else functools.partial(fn, *args, **kwargs)
+    )
+    ctx = contextvars.copy_context()
+    future = asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, bound))
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        stop_event.set()
+        with contextlib.suppress(Exception):
+            await future
+        raise
+
+
+class _StartupMaintenance:
+    """Post-yield background maintenance for ffmpeg probe, profile sync, and stale backup cleanup."""
+
+    def __init__(
+        self,
+        *,
+        projects_dir: Path,
+        check_ffmpeg: bool,
+        initial_delay: float = _STARTUP_MAINTENANCE_DELAY_SECONDS,
+        backup_cleanup_delay: float = _STARTUP_BACKUP_CLEANUP_DELAY_SECONDS,
+    ) -> None:
+        self._projects_dir = projects_dir
+        self._check_ffmpeg = check_ffmpeg
+        self._initial_delay = max(0.0, initial_delay)
+        self._backup_cleanup_delay = max(0.0, backup_cleanup_delay)
+        self._stop_event = threading.Event()
+        self._task: asyncio.Task[None] | None = None
+
+    @property
+    def task(self) -> asyncio.Task[None] | None:
+        return self._task
+
+    async def _run(self) -> None:
+        if self._initial_delay > 0:
+            await asyncio.sleep(self._initial_delay)
+
+        if self._check_ffmpeg and not self._stop_event.is_set():
+            try:
+                await _run_cancellable_thread(
+                    log_ffmpeg_status,
+                    stop_event=self._stop_event,
+                    pass_stop_event=False,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("后台 ffmpeg 自检失败（非致命）", exc_info=True)
+
+        if not self._stop_event.is_set():
+            try:
+                from lib.project.project_manager import get_project_manager
+
+                def _sync_profiles(*, stop_event: threading.Event) -> dict:
+                    return get_project_manager().sync_all_agent_profiles(stop_event=stop_event)
+
+                stats = await _run_cancellable_thread(
+                    _sync_profiles,
+                    stop_event=self._stop_event,
+                )
+                if not self._stop_event.is_set():
+                    _log_profile_sync_outcome(stats)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("后台 agent_runtime profile 物化失败（非致命）", exc_info=True)
+
+        if self._backup_cleanup_delay > 0 and not self._stop_event.is_set():
+            await asyncio.sleep(self._backup_cleanup_delay)
+
+        if not self._stop_event.is_set():
+            try:
+                await _run_cancellable_thread(
+                    cleanup_stale_backups,
+                    self._projects_dir,
+                    7,
+                    stop_event=self._stop_event,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("后台清理过期迁移备份失败（非致命）", exc_info=True)
+
+    def start(self) -> asyncio.Task[None]:
+        self._task = asyncio.get_running_loop().create_task(self._run(), name="startup-maintenance")
+        return self._task
+
+    async def stop(self) -> None:
+        self._stop_event.set()
+        if self._task is None:
+            return
+        self._task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await self._task
+        self._task = None
+
+
 async def _migrate_source_encoding_on_startup(
     projects_dir: Path,
     *,
@@ -224,8 +342,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     assert_no_provider_secrets_in_environ()
 
     report: Callable[[str], None] | None = getattr(app.state, "desktop_boot_reporter", None)
-    if report is None:
-        await asyncio.to_thread(log_ffmpeg_status)
 
     if os.environ.get("ARCREEL_SKIP_LEGACY_LOG_MIGRATION") != "1":
         await asyncio.to_thread(migrate_legacy_log_dir)
@@ -298,7 +414,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             len(migration_summary.skipped),
             migration_summary.failed,
         )
-    await asyncio.to_thread(cleanup_stale_backups, layout.projects_dir, 7)
 
     try:
         from lib.config.recommended_models import freeze_effective_defaults
@@ -315,12 +430,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             await seed_official_source(session)
     except Exception as exc:
         logger.warning("official market source seed failed (non-fatal): %s", exc)
-
-    from lib.project.project_manager import get_project_manager
-
-    _pm = get_project_manager()
-    _profile_sync_stats = await asyncio.to_thread(_pm.sync_all_agent_profiles)
-    _log_profile_sync_outcome(_profile_sync_stats)
 
     if report is not None:
         report("starting_workers")
@@ -364,11 +473,20 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     material_maintenance = start_material_maintenance(
         async_session_factory, layout.projects_dir, layout.deleted_projects_dir, data_root=layout.root
     )
+    startup_maintenance = _StartupMaintenance(
+        projects_dir=layout.projects_dir,
+        check_ffmpeg=report is None,
+        initial_delay=_STARTUP_MAINTENANCE_DELAY_SECONDS,
+        backup_cleanup_delay=_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS,
+    )
+    app.state.startup_maintenance_task = startup_maintenance.start()
     try:
         async with remote_mcp_host.run(), start_session_mcp_loopback(app):
             await assistant.assistant_service.startup()
             yield
     finally:
+        await startup_maintenance.stop()
+        app.state.startup_maintenance_task = None
         from server.services.auxiliary_text import shutdown_auxiliary_tasks
 
         await shutdown_auxiliary_tasks()
@@ -395,7 +513,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         register_active_generation_worker(None)
 
         from lib.custom_provider.endpoint_test import shutdown_trial_runs
+        from server.routers.projects.archive_routes import shutdown_prepared_exports
 
+        shutdown_prepared_exports()
         await shutdown_trial_runs()
         errors = [result for result in results if isinstance(result, BaseException)]
         if sys.platform == "win32" and not errors:

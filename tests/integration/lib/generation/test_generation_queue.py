@@ -297,6 +297,35 @@ class TestGenerationQueue:
         assert second_task["error_message"] == expected_second
         assert third_task["error_message"] == expected_third
 
+    @pytest.mark.parametrize("outcome", ["failed", "cancelled"])
+    async def test_late_dependent_inherits_upstream_outcome(self, queue, outcome):
+        parent = await queue.enqueue_task(
+            project_name="demo", task_type="storyboard", media_type="image", resource_id="E1S01"
+        )
+        parent_id = parent["task_id"]
+        if outcome == "failed":
+            await queue.claim_next_task("image")
+            await queue.mark_task_failed(parent_id, "boom")
+        else:
+            await queue.cancel_task(parent_id)
+
+        child = await queue.enqueue_task(
+            project_name="demo",
+            task_type="video",
+            media_type="video",
+            resource_id="E1S01",
+            dependency_task_id=parent_id,
+        )
+        row = await queue.get_task(child["task_id"])
+        assert row is not None
+        assert row["status"] == child["status"] == outcome
+        if outcome == "failed":
+            assert row["error_message"] == encode_failure(
+                "cascade_blocked_dependency", dependency_task_id=parent_id, reason="boom"
+            )
+        else:
+            assert row["cancelled_by"] == "cascade"
+
     async def test_requeue_running_tasks(self, queue):
         task = await queue.enqueue_task(
             project_name="demo",

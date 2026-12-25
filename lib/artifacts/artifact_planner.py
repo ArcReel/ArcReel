@@ -41,21 +41,27 @@ class TargetStatePlanner(MediaAndPresentationPlannerMixin):
             )
 
         self._activation_mode = True
+        previous_observations = self.shared_observations
+        if previous_observations is None:
+            self.shared_observations = {}
         try:
-            self.adapter.get_entry(ArtifactKey.episode_script(1))
-            script_records = control_file_names(self.project_dir / "scripts")
-            self.load_episodes()
-            self._plan_assets()
-            self._plan_structured_content()
-            self._plan_grids()
-            self._plan_storyboards()
-            self._plan_typed_media()
-            self._plan_persisted_presentations()
-            self._plan_bgm()
+            with self.adapter.batch_inspect():
+                self.adapter.get_entry(ArtifactKey.episode_script(1))
+                script_records = control_file_names(self.project_dir / "scripts")
+                self.load_episodes()
+                self._plan_assets()
+                self._plan_structured_content()
+                self._plan_grids()
+                self._plan_storyboards()
+                self._plan_typed_media()
+                self._plan_persisted_presentations()
+                self._plan_bgm()
         except ProjectMigrationError:
             raise
         except (ArtifactManifestError, ValueError) as exc:
             raise ProjectMigrationError(str(exc), file="project.json") from exc
+        finally:
+            self.shared_observations = previous_observations
         return ArtifactTargetStatePlan(
             entries=dict(self.entries),
             formal_paths=dict(self.formal_paths),

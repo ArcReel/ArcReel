@@ -76,6 +76,119 @@ class TestSummaryKpi:
             "subscription_calls": 0,
         }
 
+    async def test_fetch_usage_totals_sql_matches_python_aggregate_usage(self, db_factory):
+        """SQL GROUP BY totals match aggregate_usage(fetch_summary_rows) across currencies, zeros, nulls, and billing modes."""
+        from sqlalchemy import null
+
+        from lib.billing.usage_summary import aggregate_usage
+        from lib.db.repositories.usage_repo import UsageFilters
+
+        async with db_factory() as session:
+            session.add_all(
+                [
+                    ApiCall(
+                        project_name="alpha",
+                        call_type="image",
+                        model="m1",
+                        provider="gemini",
+                        status=CallStatus.SUCCESS,
+                        started_at=DAY,
+                        cost_amount=1.25,
+                        currency="USD",
+                        billing_mode="metered",
+                    ),
+                    ApiCall(
+                        project_name="alpha",
+                        call_type="video",
+                        model="m2",
+                        provider="ark",
+                        status=CallStatus.FAILED,
+                        started_at=DAY,
+                        cost_amount=3.5,
+                        currency="CNY",
+                        billing_mode="metered",
+                    ),
+                    ApiCall(
+                        project_name="alpha",
+                        call_type="image",
+                        model="m1",
+                        provider="gemini",
+                        status=CallStatus.SUCCESS,
+                        started_at=DAY,
+                        cost_amount=0.0,
+                        currency="EUR",
+                        billing_mode="metered",
+                    ),
+                    ApiCall(
+                        project_name="alpha",
+                        call_type="image",
+                        model="m1",
+                        provider="gemini",
+                        status=CallStatus.CANCELLED,
+                        started_at=DAY,
+                        cost_amount=null(),
+                        currency="USD",
+                        billing_mode="metered",
+                    ),
+                    ApiCall(
+                        project_name="alpha",
+                        call_type="text",
+                        model="claude",
+                        provider="agent-1",
+                        status=CallStatus.SUCCESS,
+                        started_at=DAY,
+                        cost_amount=null(),
+                        api_equivalent_cost=0.42,
+                        currency="USD",
+                        billing_mode="subscription",
+                    ),
+                    ApiCall(
+                        project_name="alpha",
+                        call_type="image",
+                        model="m1",
+                        provider="gemini",
+                        status=CallStatus.PENDING,
+                        started_at=DAY,
+                        cost_amount=99.0,
+                        currency="USD",
+                        billing_mode="metered",
+                    ),
+                    ApiCall(
+                        project_name="other",
+                        call_type="image",
+                        model="m1",
+                        provider="gemini",
+                        status=CallStatus.SUCCESS,
+                        started_at=DAY,
+                        cost_amount=50.0,
+                        currency="USD",
+                        billing_mode="metered",
+                    ),
+                ]
+            )
+            await session.commit()
+
+        async with db_factory() as session:
+            repo = UsageRepository(session)
+            flt = UsageFilters(project_name="alpha")
+            sql_totals = await repo.fetch_usage_totals(filters=flt)
+            py_totals = aggregate_usage(await repo.fetch_summary_rows(filters=flt)).to_dict()
+            assert sql_totals == py_totals
+            assert sql_totals == {
+                "calls": 5,
+                "success": 3,
+                "failed": 1,
+                "cancelled": 1,
+                "unpriced_calls": 1,
+                "subscription_calls": 1,
+                "success_rate": 0.75,
+                "cost": {"CNY": 3.5, "USD": 1.25},
+                "api_equivalent_cost": {"USD": 0.42},
+            }
+
+            empty_totals = await repo.fetch_usage_totals(filters=UsageFilters(project_name="nonexistent"))
+            assert empty_totals == aggregate_usage([]).to_dict()
+
 
 class TestSummaryDailyBuckets:
     @pytest.mark.parametrize(

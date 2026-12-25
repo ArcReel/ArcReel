@@ -18,7 +18,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 WakeupDispatchOutcome = Literal["acknowledged", "queued_unconfirmed", "blocked", "unconfirmed"]
 
 _STRANDED_SUBMITTING_AGE_SECONDS = 60.0
+_WAKEUP_RETRY_DELAYS = (0.05, 0.1)
 
 
 class WakeupBlockedError(RuntimeError):
@@ -149,6 +150,12 @@ def _currency_resolver(projects: ProjectManager | None, project_name: str) -> Ar
         return None
 
 
+@dataclass
+class _BatchEvalSlot:
+    dirty: bool = False
+    waiters: list[asyncio.Future[list[str]]] = field(default_factory=list)
+
+
 class WakeupDeliveryCoordinator:
     """Drives persistent completion wakeup deliveries with strict per-session serialization."""
 
@@ -178,6 +185,10 @@ class WakeupDeliveryCoordinator:
         self._held_by_engine = held_by_engine
         self._unsubscribers: list[Callable[[], None]] = []
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._batch_eval_in_flight: dict[str, _BatchEvalSlot] = {}
+        self._scheduled_batch_ids: set[str] = set()
+        self._pending_terminal_task_ids: set[str] = set()
+        self._terminal_flush_task: asyncio.Task[Any] | None = None
         self._stopped = False
 
     def attach(self, *, global_queue: bool = False) -> None:
@@ -190,6 +201,9 @@ class WakeupDeliveryCoordinator:
     async def stop(self) -> None:
         """Unsubscribe listeners and cancel/await any background evaluation tasks."""
         self._stopped = True
+        self._pending_terminal_task_ids.clear()
+        self._scheduled_batch_ids.clear()
+        self._terminal_flush_task = None
         for unsub in self._unsubscribers:
             unsub()
         self._unsubscribers.clear()
@@ -207,32 +221,72 @@ class WakeupDeliveryCoordinator:
             batch = list(self._tasks)
             await asyncio.gather(*batch, return_exceptions=True)
 
-    def _schedule(self, coro: Any, *, name: str) -> None:
+    def _schedule(self, coro: Any, *, name: str) -> asyncio.Task[Any] | None:
         if self._stopped:
             coro.close()
-            return
+            return None
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             coro.close()
-            return
+            return None
         task = loop.create_task(coro, name=name)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
+
+    def _schedule_batch_evaluation(self, batch_id: str) -> None:
+        if self._stopped:
+            return
+        slot = self._batch_eval_in_flight.get(batch_id)
+        if slot is not None:
+            slot.dirty = True
+            return
+        if batch_id in self._scheduled_batch_ids:
+            return
+        self._scheduled_batch_ids.add(batch_id)
+        task = self._schedule(
+            self._evaluate_batch_safe(batch_id),
+            name=f"wakeup-batch-{batch_id}",
+        )
+        if task is None:
+            self._scheduled_batch_ids.discard(batch_id)
 
     def _on_batch_event(self, event: BatchLifecycleEvent) -> None:
         if self._stopped:
             return
         if event.kind == "batch_submitted" and event.batch_id:
-            self._schedule(
-                self._evaluate_batch_safe(event.batch_id),
-                name=f"wakeup-batch-{event.batch_id}",
-            )
+            self._schedule_batch_evaluation(event.batch_id)
         elif event.kind == "tasks_terminal" and event.task_ids:
-            self._schedule(
-                self._on_tasks_terminal_safe(event.task_ids),
-                name="wakeup-tasks-terminal",
-            )
+            self._pending_terminal_task_ids.update(event.task_ids)
+            if self._terminal_flush_task is None or self._terminal_flush_task.done():
+                self._terminal_flush_task = self._schedule(
+                    self._flush_pending_terminal_tasks_safe(),
+                    name="wakeup-tasks-terminal",
+                )
+
+    async def _flush_pending_terminal_tasks_safe(self) -> None:
+        failures = 0
+        while self._pending_terminal_task_ids and not self._stopped:
+            task_ids = tuple(self._pending_terminal_task_ids)
+            try:
+                batch_ids = await self._queue.list_batch_ids_for_tasks(task_ids)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("任务终态唤醒批次查询失败 task_ids=%s", task_ids)
+                if failures == len(_WAKEUP_RETRY_DELAYS):
+                    # Keep the IDs for the next notification. New arrivals still need their own attempt.
+                    if not self._pending_terminal_task_ids.difference(task_ids):
+                        return
+                    failures = 0
+                await asyncio.sleep(_WAKEUP_RETRY_DELAYS[failures])
+                failures += 1
+                continue
+            failures = 0
+            self._pending_terminal_task_ids.difference_update(task_ids)
+            for batch_id in batch_ids:
+                self._schedule_batch_evaluation(batch_id)
 
     async def _evaluate_batch_safe(self, batch_id: str) -> None:
         try:
@@ -241,14 +295,8 @@ class WakeupDeliveryCoordinator:
             raise
         except Exception:
             logger.exception("批次完成唤醒评估失败 batch_id=%s", batch_id)
-
-    async def _on_tasks_terminal_safe(self, task_ids: Collection[str]) -> None:
-        try:
-            await self.on_tasks_terminal(task_ids)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("任务终态唤醒评估失败 task_ids=%s", tuple(task_ids))
+        finally:
+            self._scheduled_batch_ids.discard(batch_id)
 
     async def on_tasks_terminal(self, task_ids: Collection[str]) -> list[str]:
         batch_ids = await self._queue.list_batch_ids_for_tasks(task_ids)
@@ -257,7 +305,62 @@ class WakeupDeliveryCoordinator:
         return batch_ids
 
     async def evaluate_batch(self, batch_id: str) -> list[str]:
-        """Evaluate one batch and drive wakeup delivery if ``submitted`` and ``done``."""
+        """Evaluate one batch and drive wakeup delivery if ``submitted`` and ``done``.
+
+        Concurrent calls for the same ``batch_id`` coalesce: a single runner evaluates the batch
+        and re-runs once more if additional notifications arrived while an evaluation was in flight,
+        so no terminal transition is ever dropped while avoiding redundant DB/Pydantic work.
+        """
+        self._scheduled_batch_ids.discard(batch_id)
+        slot = self._batch_eval_in_flight.get(batch_id)
+        if slot is not None:
+            slot.dirty = True
+            fut: asyncio.Future[list[str]] = asyncio.get_running_loop().create_future()
+            slot.waiters.append(fut)
+            try:
+                return await fut
+            finally:
+                if fut in slot.waiters:
+                    slot.waiters.remove(fut)
+
+        slot = _BatchEvalSlot()
+        self._batch_eval_in_flight[batch_id] = slot
+        outcomes: list[str] = []
+        failures = 0
+        try:
+            while True:
+                slot.dirty = False
+                try:
+                    outcomes.extend(await self._evaluate_batch_once(batch_id))
+                except Exception:
+                    # Keep the slot and its waiters until the coalesced notification has been evaluated.
+                    if self._stopped or failures == len(_WAKEUP_RETRY_DELAYS) or (not failures and not slot.dirty):
+                        raise
+                    logger.warning("重试批次完成唤醒评估 batch_id=%s", batch_id, exc_info=True)
+                    await asyncio.sleep(_WAKEUP_RETRY_DELAYS[failures])
+                    failures += 1
+                    continue
+                failures = 0
+                if not slot.dirty:
+                    for fut in slot.waiters:
+                        if not fut.done():
+                            fut.set_result(list(outcomes))
+                    slot.waiters.clear()
+                    return outcomes
+        except BaseException as exc:
+            for fut in slot.waiters:
+                if not fut.done():
+                    if isinstance(exc, asyncio.CancelledError):
+                        fut.cancel()
+                    else:
+                        fut.set_exception(exc)
+            slot.waiters.clear()
+            raise
+        finally:
+            if self._batch_eval_in_flight.get(batch_id) is slot:
+                del self._batch_eval_in_flight[batch_id]
+
+    async def _evaluate_batch_once(self, batch_id: str) -> list[str]:
         async with self._session_factory() as db:
             deliveries = await WakeupDeliveryRepository(db).list_by_batch(batch_id)
         outcomes: list[str] = []
@@ -479,6 +582,19 @@ class WakeupDeliveryCoordinator:
     ) -> GenerationBatchReadModel | None:
         if not delivery.batch_id:
             return None
+        readiness = await self._queue.get_generation_batch_wakeup_readiness(
+            project_name=delivery.project_name,
+            batch_id=delivery.batch_id,
+            user_id=delivery.user_id,
+        )
+        if readiness is None:
+            return None
+        submission_state, has_active_tasks = readiness
+        if submission_state == "submitted" and has_active_tasks:
+            return None
+        if submission_state != "submitted" and not recover_stranded:
+            return None
+
         resolver = await asyncio.to_thread(_currency_resolver, self._projects, delivery.project_name)
         try:
             batch = await self._queue.get_generation_batch(

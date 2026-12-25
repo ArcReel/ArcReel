@@ -13,6 +13,7 @@ Covers:
 """
 
 import asyncio
+import json
 import logging
 import os
 import signal
@@ -24,6 +25,7 @@ from typing import Any
 import anyio
 import httpx2
 import pytest
+from jsonschema import Draft202012Validator
 from mcp import Client, ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client as spawn_stdio_client
 from mcp.client.streamable_http import streamable_http_client
@@ -42,7 +44,11 @@ from server.agent_runtime.delegation import (
     DelegatedTaskOrchestrator,
 )
 from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution
-from server.agent_runtime.event_log import ENTRY_SUBTYPE_SUBAGENT_OUTCOME, EventLogStore
+from server.agent_runtime.event_log import (
+    ENTRY_SUBTYPE_AGENT_TURN_FAILURE,
+    ENTRY_SUBTYPE_SUBAGENT_OUTCOME,
+    EventLogStore,
+)
 from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.session_store import SessionMetaStore
@@ -237,6 +243,39 @@ def test_session_bearer_token_is_automatically_redacted_in_diagnostic_logs(
     assert issued_value not in rendered
 
 
+async def test_session_script_schema_tracks_project_modes_and_falls_back(tmp_path: Path) -> None:
+    project = ProjectManager(tmp_path).create_project("demo") / "project.json"
+    host = SessionMCPHost()
+    issued = host.registry.issue(session_id="sess-modes", project_name="demo", data_root=tmp_path)
+    cases = [
+        ("drama", "storyboard_image_to_video", {"characters_in_scene": []}),
+        ("narration", "storyboard", {"characters_in_segment": [], "novel_text": "雨停了"}),
+        ("ad", "storyboard", {"section": "hook", "voiceover_text": "新品"}),
+        ("drama", "reference_video", {"text": "雨停了"}),
+    ]
+    async with (
+        host.run(),
+        await _connect_session_mcp(host, issued.token) as client,
+        Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
+    ):
+        for content, generation, expected in [*cases, (None, None, None)]:
+            metadata = json.dumps({"content_mode": content, "generation_mode": generation}) if content else "{"
+            await asyncio.to_thread(project.write_text, metadata)
+            tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+            schema = tools["patch_episode_script"].input_schema
+            validator = Draft202012Validator(schema)
+            for _, _, shot in cases:
+                for operation in (
+                    {"op": "append", "items": [shot]},
+                    {"op": "replace", "items": [shot]},
+                    {"op": "insert", "item": shot},
+                    {"op": "split", "id": "E1S01", "parts": [shot, shot]},
+                    {"op": "update", "id": "E1S01", "fields": shot},
+                ):
+                    request = {"script": "episode_1.json", "base_revision": 1, "operations": [operation]}
+                    assert validator.is_valid(request) == (expected is None or shot == expected), operation
+
+
 async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_async_batches(
     tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch, video_request_facts
 ) -> None:
@@ -262,6 +301,13 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
         assert SESSION_DENIED_TOOL_IDS.isdisjoint(listed)
         assert "list_global_assets" in listed
         assert all("project" not in tool.input_schema["properties"] for tool in listed.values())
+        timeline = Draft202012Validator(listed["edit_timeline"].input_schema)
+        assert timeline.is_valid(_EDIT)
+        assert not timeline.is_valid({**_EDIT, "operations": [{"op": "move"}]})
+        for name in ("estimate_generation", "submit_generation"):
+            generation = Draft202012Validator(listed[name].input_schema)
+            assert generation.is_valid({**_GENERATE, "duration_seconds": None})
+            assert not generation.is_valid({**_GENERATE, "duration_seconds": 0})
 
         denied = await session.call_tool("create_project", {"name": "sneaky"})
         assert denied.is_error is True
@@ -593,6 +639,41 @@ async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: 
             tg.cancel_scope.cancel()
 
 
+async def test_wait_timeout_preserves_recent_assistant_text_in_problem_and_timeline(tmp_path: Path, db_factory):
+    from server.agent_runtime.delegation import DelegateTaskRequest
+    from server.services.runtime import CallerContext, ProjectScope
+
+    class TimedOutRunner:
+        async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
+            await spec.emit_event({"type": "assistant", "content": [{"type": "text", "text": "早" * 2100}]})
+            await spec.emit_event({"type": "assistant", "message": {"content": "已写完第一段"}})
+            await spec.emit_event({"type": "assistant", "content": [{"type": "thinking", "thinking": "内部"}]})
+            await spec.emit_event({"type": "user", "content": "用户输入"})
+            raise TimeoutError
+
+    await SessionMetaStore(session_factory=db_factory).create("demo", "sess-main")
+    store = EventLogStore(session_factory=db_factory)
+    orchestrator = DelegatedTaskOrchestrator(
+        token_registry=SessionMCPTokenRegistry(),
+        mcp_url_provider=lambda: "http://127.0.0.1:1/mcp",
+        runner=TimedOutRunner(),
+        event_log_store=store,
+    )
+    outcome = await orchestrator.delegate(
+        DelegateTaskRequest(task="写剧本", mode="wait"),
+        scope=ProjectScope(project_name="demo", data_root=tmp_path),
+        caller=CallerContext(user_id="u1", source="session_mcp", session_id="sess-main"),
+    )
+    assert outcome.problem is not None
+    assert outcome.problem.code == "delegated_task_timeout"
+    assert outcome.problem.params is not None
+    summary = outcome.problem.params["partial_summary"]
+    assert summary == ("早" * 2100 + "\n已写完第一段")[-2000:]
+    terminal = (await store.list_after("sess-main"))[-1]
+    assert terminal["task_status"] == "timeout"
+    assert terminal["summary"] == summary
+
+
 async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -712,6 +793,7 @@ async def authorized_host(tmp_path):
         DelegatedTaskOrchestrator(
             token_registry=host.registry,
             mcp_url_provider=lambda: "http://127.0.0.1/mcp",
+            event_log_store=service.event_log_store,
             runner=DriverDelegatedSessionRunner(
                 drivers=manager.drivers, meta_store=service.meta_store, session_factory=factory
             ),
@@ -961,3 +1043,48 @@ async def test_delegated_generation_needs_parent_approval_even_after_delegate_al
         assert prompt["parent_tool_use_id"] == "task-1"
         assert result["summary"] == "permission_denied"
         assert not effects
+
+
+async def test_delegated_driver_records_failure_on_parent_timeline(authorized_host):
+    service, driver, host, _ = authorized_host
+    sid = await service.session_manager.send_new_session("work", "first", permission_mode="full-access")
+    await _wait_idle(service, sid)
+
+    async def fail(ctx):
+        ctx.emit({"type": "result", "is_error": True, "api_error_status": 503, "result": "unavailable"})
+
+    driver.turn_handler = fail
+    async with host.run(), _tools(host, driver.opened_specs[-1]) as session:
+        response = await session.call_tool("delegate_task", {"task": "write", "mode": "wait"})
+    child = response.structured_content["delegated_task"]
+    assert child["status"] == "failed"
+    entries = await service.event_log_store.list_after(sid)
+    [failure] = [entry for entry in entries if entry.get("subtype") == ENTRY_SUBTYPE_AGENT_TURN_FAILURE]
+    assert failure["delegated_session_id"] == child["delegated_session_id"]
+    assert failure["failure"]["summary"]["status"] == 503
+
+
+async def test_delegated_driver_flushes_pending_assistant_error_when_stream_ends_before_result(authorized_host):
+    service, driver, host, _ = authorized_host
+    sid = await service.session_manager.send_new_session("work", "first", permission_mode="full-access")
+    await _wait_idle(service, sid)
+
+    async def partial_error(ctx):
+        ctx.emit(
+            {
+                "type": "assistant",
+                "error": "rate_limit",
+                "content": [{"type": "text", "text": "upstream 429 before result"}],
+            }
+        )
+
+    driver.turn_handler = partial_error
+    async with host.run(), _tools(host, driver.opened_specs[-1]) as session:
+        response = await session.call_tool("delegate_task", {"task": "write", "mode": "wait", "timeout_seconds": 0.2})
+    problem = response.structured_content["problem"]
+    assert problem["code"] == "delegated_task_timeout"
+    entries = await service.event_log_store.list_after(sid)
+    failures = [entry for entry in entries if entry.get("subtype") == ENTRY_SUBTYPE_AGENT_TURN_FAILURE]
+    assert len(failures) == 1
+    assert failures[0]["delegated_session_id"] == problem["params"]["delegated_session_id"]
+    assert "429" in str(failures[0])

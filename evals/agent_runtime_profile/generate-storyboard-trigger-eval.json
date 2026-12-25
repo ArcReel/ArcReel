@@ -1,0 +1,42 @@
+[
+  {
+    "query": "第1集脚本和资产图都准备好了，先按宫格方式预览一下分镜分组方案，确认没问题再出图",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我单独重新生成第2集 E2S03 和 E2S07 的分镜图，另外给 E2S05 选一张合适的尾帧",
+    "should_trigger": true
+  },
+  {
+    "query": "把第1集通过审核的分镜图都提交生成视频，先抽看前两镜效果没问题再继续",
+    "should_trigger": true
+  },
+  {
+    "query": "刚才的批次 batch-01 中断了：还在排队的 E1S01 帮我取消掉，下载失败的补取一下，别重复扣费",
+    "should_trigger": true
+  },
+  {
+    "query": "这集走参考生视频，先帮我检查一下各镜头的参考图引用和时长档位，再提交生成",
+    "should_trigger": true
+  },
+  {
+    "query": "把第1集高潮那段对峙的台词和动作重写一遍，不要提交出图",
+    "should_trigger": false
+  },
+  {
+    "query": "给新登场的反派登记一下角色设定并画一张三视图，顺便做个声音样例",
+    "should_trigger": false
+  },
+  {
+    "query": "第1集视频都生成完了，帮我裁掉片头黑帧、配上背景音乐并导出剪映草稿",
+    "should_trigger": false
+  },
+  {
+    "query": "把刚才的宫格审图流程整理成一个可以复用的 SKILL.md 技能包",
+    "should_trigger": false
+  },
+  {
+    "query": "帮我把这家新图生视频供应商的 JSON 轮询接口接入 ArcReel",
+    "should_trigger": false
+  }
+]

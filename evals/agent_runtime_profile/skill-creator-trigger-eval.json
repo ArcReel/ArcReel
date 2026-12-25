@@ -1,0 +1,42 @@
+[
+  {
+    "query": "把刚才我们反复用的古风悬疑分镜检查流程做成一个新的技能包，方便以后复用",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我写一个专门用于漫剧快节奏打戏写稿的 SKILL.md，放在项目技能目录里",
+    "should_trigger": true
+  },
+  {
+    "query": "我自定义的分镜润色技能老是误触发，帮我改一下它的触发描述并验证正反例",
+    "should_trigger": true
+  },
+  {
+    "query": "把项目里已有的 ad-copy 技能升级一下，补上 references 参考模板和一个校验脚本",
+    "should_trigger": true
+  },
+  {
+    "query": "上次那个台词去重脚本挺好用的，帮我封装成一个带 scripts 的可复用技能",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我按照现在的悬疑风格直接把第1集脚本写完",
+    "should_trigger": false
+  },
+  {
+    "query": "按项目设定给新角色生成三视图和声音样例",
+    "should_trigger": false
+  },
+  {
+    "query": "把第2集的分镜图用宫格方式生成出来并切分",
+    "should_trigger": false
+  },
+  {
+    "query": "把第1集视频剪成成片并加上字幕和配乐",
+    "should_trigger": false
+  },
+  {
+    "query": "帮我把这家新视频供应商的异步轮询接口接入自定义端点",
+    "should_trigger": false
+  }
+]

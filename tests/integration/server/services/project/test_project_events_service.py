@@ -1032,3 +1032,69 @@ async def test_task_terminal_batch_rebuilds_incomplete_snapshot_even_when_stamp_
             ]
     finally:
         await service.shutdown()
+
+
+async def test_incremental_script_cache_reads_only_changed_script_and_handles_deletes(tmp_path):
+    """逐剧本缓存：改 10 个剧本中的 1 个只重读该剧本，删除剧本后准确同步快照。"""
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    for ep in range(1, 11):
+        script = {
+            "episode": ep,
+            "title": f"第{ep}集",
+            "content_mode": "narration",
+            "segments": [
+                {
+                    "segment_id": f"E{ep}S01",
+                    "narration_text": f"台词 {ep}",
+                    "image_prompt": "p",
+                    "video_prompt": "v",
+                    "characters_in_scene": [],
+                    "scenes": [],
+                    "props": [],
+                    "generated_assets": _pending_assets(),
+                }
+            ],
+        }
+        with project_change_source("filesystem"):
+            pm.save_script("demo", script, f"episode_{ep}.json", validate=False)
+
+    service = ProjectEventService(tmp_path, poll_interval=30.0)
+    read_files: list[str] = []
+    orig_readonly = service.pm.load_script_readonly
+
+    def tracked_readonly(project_name: str, filename: str):
+        read_files.append(filename)
+        return orig_readonly(project_name, filename)
+
+    service.pm.load_script_readonly = tracked_readonly
+    await service.start()
+    try:
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            assert (await anext(stream))[0] == "snapshot"
+            assert len(read_files) == 10
+            read_files.clear()
+
+            # Edit only episode_3.json
+            ep3_path = pm.get_project_path("demo") / "scripts" / "episode_3.json"
+            ep3 = json.loads(ep3_path.read_text(encoding="utf-8"))
+            ep3["segments"][0]["narration_text"] = "修改后的第三集台词，长度发生变化"
+            ep3_path.write_text(json.dumps(ep3, ensure_ascii=False), encoding="utf-8")
+
+            emit_project_change_hint("demo", source="webui")
+            ename, payload = await _next_event(stream, timeout=2.0)
+            assert ename == "changes"
+            assert read_files == ["episode_3.json"]
+            assert any(ch["entity_id"] == "E3S01" and ch["action"] == "updated" for ch in payload["changes"])
+
+            # Delete episode_10.json: zero script reloads for the remaining 9 scripts
+            read_files.clear()
+            (pm.get_project_path("demo") / "scripts" / "episode_10.json").unlink()
+            emit_project_change_hint("demo", source="webui")
+            ename, payload = await _next_event(stream, timeout=2.0)
+            assert ename == "changes"
+            assert read_files == []
+            assert any(ch["entity_type"] == "episode" and ch["entity_id"] == "10" for ch in payload["changes"])
+    finally:
+        await service.shutdown()

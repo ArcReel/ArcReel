@@ -55,3 +55,35 @@ def test_request_rejects_ambiguous_or_cross_domain_writes(name, arguments):
     tool = next(tool for tool in AGENT_TOOLSET if tool.name == name)
     with pytest.raises(ValidationError):
         tool.request_model.model_validate(arguments)
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "expected_hint"),
+    [
+        (
+            "upsert_project_assets",
+            {"table": "props", "entries": {"灯": {"voice_style": "低沉"}}},
+            "该表仅支持",
+        ),
+        (
+            "get_model_capabilities",
+            {"media_type": "image", "episode": 1, "script": "episode_1.json"},
+            "省略 episode 与 script",
+        ),
+        (
+            "estimate_generation",
+            {"target": "storyboards", "action": "asset"},
+            "请省略 action",
+        ),
+        (
+            "estimate_generation",
+            {},
+            "缺少 target",
+        ),
+    ],
+)
+def test_top_failing_tool_validation_messages_guide_recovery(name, arguments, expected_hint):
+    tool = next(tool for tool in AGENT_TOOLSET if tool.name == name)
+    with pytest.raises(ValidationError) as exc_info:
+        tool.request_model.model_validate(arguments)
+    assert expected_hint in str(exc_info.value)

@@ -295,6 +295,10 @@ class ProviderResponse(BaseModel):
     audio_max_workers: int | None = None
 
 
+class CustomProvidersListResponse(BaseModel):
+    providers: list[ProviderResponse]
+
+
 class DiscoverResponse(BaseModel):
     models: list[dict] = []
     not_applicable: bool = False
@@ -1214,16 +1218,16 @@ async def custom_model_settings(session: AsyncSession, row: CustomProviderModel)
     )
 
 
-@router.get("")
+@router.get("", response_model=CustomProvidersListResponse)
 async def list_providers(
     session: AsyncSession = Depends(get_async_session),
-):
+) -> CustomProvidersListResponse:
     """列出所有自定义供应商（含模型列表）。"""
     repo = CustomProviderRepository(session)
     pairs = await repo.list_providers_with_models()
     endpoint_specs = await _read_endpoint_specs(session, [model for _, models in pairs for model in models])
-    return {
-        "providers": [
+    return CustomProvidersListResponse(
+        providers=[
             _provider_to_response(
                 p,
                 models,
@@ -1231,7 +1235,7 @@ async def list_providers(
             )
             for p, models in pairs
         ]
-    }
+    )
 
 
 # /endpoints 必须先于 /{provider_id} 注册，否则 FastAPI 会把字符串 "endpoints" 当作 provider_id。
@@ -1269,13 +1273,13 @@ async def get_endpoint_definition(endpoint_key: str, _t: Translator) -> dict[str
     return dict(spec.definition)
 
 
-@router.post("", status_code=201, dependencies=[Depends(reject_embedded_agent)])
+@router.post("", status_code=201, response_model=ProviderResponse, dependencies=[Depends(reject_embedded_agent)])
 async def create_provider(
     body: CreateProviderRequest,
     request: Request,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
-):
+) -> ProviderResponse:
     """创建自定义供应商，可同时创建模型列表。"""
     specs: dict[str, EndpointSpec] = {}
     if body.models:
@@ -1311,12 +1315,12 @@ async def create_provider(
     )
 
 
-@router.get("/{provider_id}")
+@router.get("/{provider_id}", response_model=ProviderResponse)
 async def get_provider(
     provider_id: int,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
-):
+) -> ProviderResponse:
     """获取单个自定义供应商详情。"""
     repo = CustomProviderRepository(session)
     provider = await repo.get_provider(provider_id)
@@ -1330,14 +1334,14 @@ async def get_provider(
     )
 
 
-@router.patch("/{provider_id}", dependencies=[Depends(reject_embedded_agent)])
+@router.patch("/{provider_id}", response_model=ProviderResponse, dependencies=[Depends(reject_embedded_agent)])
 async def update_provider(
     provider_id: int,
     body: UpdateProviderRequest,
     request: Request,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
-):
+) -> ProviderResponse:
     """更新自定义供应商配置。"""
     repo = CustomProviderRepository(session)
     kwargs = {}
@@ -1369,14 +1373,14 @@ async def update_provider(
     )
 
 
-@router.put("/{provider_id}", dependencies=[Depends(reject_embedded_agent)])
+@router.put("/{provider_id}", response_model=ProviderResponse, dependencies=[Depends(reject_embedded_agent)])
 async def full_update_provider(
     provider_id: int,
     body: FullUpdateProviderRequest,
     request: Request,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
-):
+) -> ProviderResponse:
     """原子更新供应商元数据与模型列表（单一事务），并清理全局默认中指向被删模型的引用。
 
     ``models`` 不传时只更新元数据与并发上限，模型原样不动。
@@ -1456,11 +1460,11 @@ async def delete_provider(
     await run_sync_transaction(_cleanup_project_refs, prefix, _PROJECT_BACKEND_KEYS)
 
 
-@router.post("/discover", dependencies=[Depends(reject_embedded_agent)])
+@router.post("/discover", response_model=DiscoverResponse, dependencies=[Depends(reject_embedded_agent)])
 async def discover_models_endpoint(
     body: ConnectivityCheckRequest,
     _t: Translator,
-):
+) -> DiscoverResponse:
     """模型发现：根据 discovery_format + base_url + api_key 查询可用模型。"""
     return await _run_discover(body.discovery_format, body.base_url, body.api_key, _t)
 

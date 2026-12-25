@@ -14,6 +14,7 @@ import argparse
 import contextlib
 import fnmatch
 import hashlib
+import math
 import os
 import stat
 import subprocess
@@ -220,7 +221,11 @@ def _write_holder(handle: IO[str] | None, note: str) -> None:
     handle.flush()
 
 
-def _acquire_gate_lock(lock_path: Path = LOCK_PATH) -> portalocker.Lock:
+class GateLockTimeoutError(TimeoutError):
+    """在指定时间内未能拿到机器级锁。"""
+
+
+def _acquire_gate_lock(lock_path: Path = LOCK_PATH, *, timeout: float | None = None) -> portalocker.Lock:
     """拿到机器级锁后返回；别人持有时每秒重试，只在开始排队时打印一次。"""
     import portalocker
 
@@ -232,10 +237,15 @@ def _acquire_gate_lock(lock_path: Path = LOCK_PATH) -> portalocker.Lock:
         try:
             lock.acquire(timeout=0, fail_when_locked=True)
         except portalocker.AlreadyLocked:
+            remaining = timeout - (time.monotonic() - waited_from) if timeout is not None else None
+            if remaining is not None and remaining <= 0:
+                raise GateLockTimeoutError(
+                    f"[gate] 锁已被占用 {lock_path} {_holder_note(lock_path)}，等待超时（{timeout:g}s）"
+                ) from None
             if not announced:
                 print(f"[gate] 另一份闸门正在运行，排队等待 {lock_path} {_holder_note(lock_path)}", flush=True)
                 announced = True
-            time.sleep(1.0)
+            time.sleep(1.0 if remaining is None else min(1.0, remaining))
             continue
         if announced:
             print(f"[gate] 等待 {time.monotonic() - waited_from:.0f}s 后拿到锁", flush=True)
@@ -247,15 +257,19 @@ def _run(step: Step, root: Path = ROOT) -> int:
     print(f"\n$ {step.describe()}", flush=True)
     env = {**os.environ, "TESTMON_DATAFILE": str(root / ".testmondata")} if "--testmon" in step.argv else None
     cwd = root / step.cwd.relative_to(ROOT) if step.cwd.is_relative_to(ROOT) else step.cwd
+    if "pnpm" in step.argv and not (cwd / "node_modules").is_dir():
+        rel = cwd.relative_to(root)
+        print(f"[gate] 缺少 {rel}/node_modules，请先运行：pnpm --dir {rel} install --frozen-lockfile", file=sys.stderr)
+        return 1
     code = subprocess.run(step.argv, cwd=cwd, env=env, check=False).returncode
     print(f"[gate] {'ok' if code == 0 else f'exit {code}'} in {time.monotonic() - started:.0f}s", flush=True)
     return code
 
 
-def _execute(step: Step, root: Path = ROOT, *, lock_path: Path | None = None) -> int:
+def _execute(step: Step, root: Path = ROOT, *, lock_path: Path | None = None, lock_timeout: float | None = None) -> int:
     if not step.heavy:
         return _run(step, root)
-    lock = _acquire_gate_lock(LOCK_PATH if lock_path is None else lock_path)
+    lock = _acquire_gate_lock(LOCK_PATH if lock_path is None else lock_path, timeout=lock_timeout)
     try:
         _write_holder(lock.fh, f"pid {os.getpid()} · {root} · {step.describe()}")
         return _run(step, root)
@@ -541,7 +555,7 @@ def _publish_testmon_seed(
     return seed
 
 
-def _run_selected(step: Step, root: Path = ROOT, *, lock_path: Path | None = None) -> tuple[int, bool]:
+def _run_selected(step: Step, root: Path = ROOT) -> tuple[int, bool]:
     """运行定向测试并返回 (退出码, 是否实际执行了至少一条用例)。"""
     import tempfile
     import xml.etree.ElementTree as ET
@@ -553,7 +567,7 @@ def _run_selected(step: Step, root: Path = ROOT, *, lock_path: Path | None = Non
             if step.junit_runner == "vitest"
             else (f"--junitxml={report}",)
         )
-        code = _execute(replace(step, argv=(*step.argv, *options)), root, lock_path=lock_path)
+        code = _run(replace(step, argv=(*step.argv, *options)), root)
         if code:
             return code, False
         ran_tests = report.is_file() and ET.parse(report).find(".//testcase") is not None
@@ -568,6 +582,7 @@ def _run_quick_tests(
     merge_base: str | None = None,
     seed_dir: Path | None = None,
     lock_path: Path | None = None,
+    lock_timeout: float | None = None,
 ) -> int:
     effective_seed_dir = TESTMON_SEED_DIR if seed_dir is None else seed_dir
     steps = select_tests(name, paths, root)
@@ -579,11 +594,11 @@ def _run_quick_tests(
         steps = select_tests(name, paths, root)
     for step in steps:
         if step.heavy:
-            code = _execute(step, root, lock_path=lock_path)
+            code = _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout)
             if code == 0 and step.publish_testmon_seed:
                 _publish_testmon_seed(root, merge_base, effective_seed_dir)
             return code
-        code, ran_tests = _run_selected(step, root, lock_path=lock_path)
+        code, ran_tests = _run_selected(step, root)
         if code == 0 and ran_tests:
             continue
         if code == 0 and step.testmon_sources and _testmon_covers_current_sources(step.testmon_sources, root):
@@ -591,7 +606,7 @@ def _run_quick_tests(
             continue
         if code in {0, _PYTEST_NO_TESTS_COLLECTED}:
             print(f"[gate] {name} 零命中，运行完整测试", flush=True)
-            return _execute(FULL_SUITES[name], root, lock_path=lock_path)
+            return _execute(FULL_SUITES[name], root, lock_path=lock_path, lock_timeout=lock_timeout)
         return code
     return 0
 
@@ -748,6 +763,7 @@ def run_domains(
     merge_base: str | None = None,
     seed_dir: Path | None = None,
     lock_path: Path | None = None,
+    lock_timeout: float | None = None,
     cache: bool = True,
 ) -> int:
     started = time.monotonic()
@@ -777,15 +793,23 @@ def run_domains(
         for step in steps:
             if step.heavy or name == "e2e-live":
                 deferred.append(step)
-            elif code := _execute(step, root, lock_path=lock_path):
+            elif code := _run(step, root):
                 return code
         pending.append((name, deferred, keys))
     for name, deferred, keys in pending:
         for step in deferred:
-            if code := _execute(step, root, lock_path=lock_path):
+            if code := _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout):
                 return code
         if name in FULL_SUITES and name not in complete:
-            code = _run_quick_tests(name, paths, root, merge_base=merge_base, seed_dir=seed_dir, lock_path=lock_path)
+            code = _run_quick_tests(
+                name,
+                paths,
+                root,
+                merge_base=merge_base,
+                seed_dir=seed_dir,
+                lock_path=lock_path,
+                lock_timeout=lock_timeout,
+            )
             if code:
                 return code
         # 等锁或执行期间输入可能已变，不能给未经验证的版本签发通过结果。
@@ -805,10 +829,18 @@ def main(argv: list[str] | None = None) -> int:
         metavar="BASE",
         help="按相对 BASE（默认 origin/main）的改动选域，可与点名的域合并",
     )
+    parser.add_argument("--base", metavar="REF", help="指定 --changed 的比较基准，单独使用时也按改动选域")
+    wait = parser.add_mutually_exclusive_group()
+    wait.add_argument("--lock-timeout", type=float, metavar="SECONDS", help="等待机器锁的秒数（默认一直等待）")
+    wait.add_argument("--no-wait", action="store_true", help="锁被占用时立即退出，等同于 --lock-timeout 0")
     parser.add_argument("--list", action="store_true", help="列出各域的触发路径与步骤后退出")
     parser.add_argument("--full", action="store_true", help="完整运行所有命中域")
     parser.add_argument("--no-cache", action="store_true", help="不读取或写入域检查通过结果")
     args = parser.parse_args(argv)
+    if args.lock_timeout is not None and (not math.isfinite(args.lock_timeout) or args.lock_timeout < 0):
+        parser.error("--lock-timeout 必须是非负有限秒数")
+    if args.base is not None:
+        args.changed = args.base
     if args.list:
         for name, steps in DOMAINS.items():
             triggers = TRIGGERS.get(name)
@@ -834,9 +866,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[gate] 相对 {args.changed} 改动 {len(paths)} 个文件，命中域：{' '.join(picked) or '无'}", flush=True)
         selected.update(picked)
     domains = [name for name in DOMAINS if name in selected]
-    return run_domains(
-        domains, paths, selected if args.full else set(args.domains), merge_base=merge_base, cache=not args.no_cache
-    )
+    try:
+        return run_domains(
+            domains,
+            paths,
+            selected if args.full else set(args.domains),
+            merge_base=merge_base,
+            lock_timeout=0.0 if args.no_wait else args.lock_timeout,
+            cache=not args.no_cache,
+        )
+    except GateLockTimeoutError as error:
+        print(error, file=sys.stderr)
+        return 75
 
 
 if __name__ == "__main__":

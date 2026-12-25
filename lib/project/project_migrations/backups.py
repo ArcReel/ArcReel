@@ -7,9 +7,10 @@ for the same starting version is not written again, so a migration that keeps
 failing on an unchanged project leaves one backup, not one per attempt.
 """
 
+import os
 import re
 import time
-from collections.abc import Generator
+from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -47,15 +48,60 @@ def versioned_backup_name(base_name: str, from_version: int, ts: int) -> str:
     return f"{base_name}.bak.v{from_version}-{ts}"
 
 
+def parse_versioned_backup_name(name: str) -> tuple[str, str] | None:
+    """Split ``<base>.bak.v<version>-<digits>`` into ``(base, version_str)``."""
+    if ".bak.v" not in name:
+        return None
+    base, _, tail = name.rpartition(".bak.v")
+    ver_str, dash, ts_str = tail.partition("-")
+    if not dash or not ver_str or not ts_str.isdigit():
+        return None
+    return base, ver_str
+
+
+def scan_versioned_backup_entries(
+    directory: Path,
+    allowed_by_base: Mapping[str, Collection[str]],
+) -> list[tuple[os.DirEntry[str], str, str]]:
+    """Single-pass ``os.scandir`` returning ``(entry, base_name, version_str)`` for matching backups."""
+    if not allowed_by_base:
+        return []
+    matched: list[tuple[os.DirEntry[str], str, str]] = []
+    try:
+        with os.scandir(directory) as it:
+            for entry in it:
+                name = entry.name
+                if ".bak.v" not in name:
+                    continue
+                parsed = parse_versioned_backup_name(name)
+                if parsed is None:
+                    continue
+                base, ver_str = parsed
+                allowed = allowed_by_base.get(base)
+                if allowed is not None and ver_str in allowed:
+                    matched.append((entry, base, ver_str))
+    except OSError:
+        return []
+    return matched
+
+
 def versioned_backup_candidates(source: Path, versions: tuple[int, ...]) -> list[Path]:
     """Enumerate only backup names emitted for one migration-owned source."""
-
+    if not versions:
+        return []
+    allowed_versions = frozenset(str(version) for version in versions)
+    parent = source.parent
+    entries = scan_versioned_backup_entries(parent, {source.name: allowed_versions})
+    if not entries:
+        return []
+    by_version: dict[str, list[Path]] = {}
+    for entry, _, ver_str in entries:
+        by_version.setdefault(ver_str, []).append(parent / entry.name)
     candidates: list[Path] = []
     for version in versions:
-        prefix = f"{source.name}.bak.v{version}-"
-        candidates.extend(
-            candidate for candidate in source.parent.glob(f"{prefix}*") if candidate.name.removeprefix(prefix).isdigit()
-        )
+        matched = by_version.get(str(version))
+        if matched:
+            candidates.extend(matched)
     return candidates
 
 
@@ -137,6 +183,8 @@ __all__ = [
     "is_migration_copy_name",
     "is_versioned_backup_name",
     "kept_copy_name",
+    "parse_versioned_backup_name",
+    "scan_versioned_backup_entries",
     "set_aside_as_kept_copy",
     "versioned_backup_candidates",
     "versioned_backup_name",

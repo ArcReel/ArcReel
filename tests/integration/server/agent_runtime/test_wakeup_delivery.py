@@ -554,3 +554,402 @@ async def test_crash_after_dispatch_presents_terminal_result_and_never_replays_p
     crash_entries = await event_log_store.list_after("sess-crash")
     assert any(e.get("batch_id") == stranded_batch_id for e in crash_entries)
     assert len((await queue.list_tasks(project_name="demo"))["items"]) == 1
+
+
+async def test_burst_concurrent_completions_partial_failures_and_duplicate_notifications_coalesce_cleanly(
+    file_db_factory,
+) -> None:
+    """Harsh-condition proof: rapid concurrent completions + mixed succeeded/failed/cancelled + duplicate triggers.
+
+    Verifies:
+    1. Lightweight SQL readiness check skips full ``get_generation_batch`` for intermediate non-ready tasks.
+    2. Concurrent ``evaluate_batch`` and ``tasks_terminal`` bursts coalesce without dropping or double-delivering.
+    3. Partial failures and cancellations settle into one exact terminal wakeup once the final task finishes.
+    4. Duplicate terminal notifications after acknowledgement never re-dispatch.
+    """
+    queue = GenerationQueue(session_factory=file_db_factory)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    meta_store = SessionMetaStore(session_factory=file_db_factory)
+    event_log_store = EventLogStore(session_factory=file_db_factory)
+    dispatcher = _RecordingDispatcher()
+    await _seed_session(meta_store, "sess-burst")
+
+    full_batch_loads = 0
+    original_get_batch = queue.get_generation_batch
+
+    async def _counting_get_batch(*args: Any, **kwargs: Any):
+        nonlocal full_batch_loads
+        full_batch_loads += 1
+        return await original_get_batch(*args, **kwargs)
+
+    queue.get_generation_batch = _counting_get_batch
+
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=dispatcher,
+        session_factory=file_db_factory,
+    )
+    coordinator.attach()
+    try:
+        total_tasks = 24
+        specs = [
+            TaskSpec(task_type="storyboard", media_type="image", resource_id=f"B{i:02d}", unit_id=f"B{i:02d}")
+            for i in range(total_tasks)
+        ]
+        batch, enqueued, _ = await submit_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.EXPLICIT,
+                requested=[GenerationBatchRequestedItem(unit_id=f"B{i:02d}") for i in range(total_tasks)],
+            ),
+            blocked=[],
+            specs=specs,
+            source="session_mcp",
+            origin_session_id="sess-burst",
+            origin_tool_call_id="call-burst",
+            queue=queue,
+        )
+        # submit_generation_batch calls get_generation_batch once; reset counter after submission
+        await coordinator.drain()
+        full_batch_loads = 0
+        assert dispatcher.envelopes == []
+
+        # Cancel 4 queued tasks, claim the remaining 20
+        for item in enqueued[:4]:
+            await queue.cancel_task(item.task_id)
+        claimed_ids: list[str] = []
+        for _ in range(total_tasks - 4):
+            claimed = await queue.claim_next_task("image")
+            assert claimed is not None
+            claimed_ids.append(claimed["task_id"])
+
+        # Complete first 19 concurrently (mix of succeeded and failed) while last task is still running
+        async def _finish(idx: int, tid: str) -> None:
+            if idx % 5 == 0:
+                await queue.mark_task_failed(tid, "transient upstream error")
+            else:
+                await queue.mark_task_succeeded(tid, {"file_path": f"storyboards/{tid}.png"})
+
+        await asyncio.gather(*(_finish(i, tid) for i, tid in enumerate(claimed_ids[:-1])))
+        await coordinator.drain()
+        assert dispatcher.envelopes == []
+        # Readiness gate must have prevented full_batch_loads while the last task was still running!
+        assert full_batch_loads == 0
+
+        # Finish the final task and fire concurrent duplicate evaluate_batch + on_tasks_terminal calls
+        await queue.mark_task_succeeded(claimed_ids[-1], {"file_path": "storyboards/last.png"})
+        await asyncio.gather(
+            coordinator.evaluate_batch(batch.batch_id),
+            coordinator.evaluate_batch(batch.batch_id),
+            coordinator.on_tasks_terminal(claimed_ids[-3:]),
+            coordinator.drain(),
+        )
+        assert len(dispatcher.envelopes) == 1
+        assert full_batch_loads == 1
+        batch_read_model = dispatcher.envelopes[0].batch_read_model
+        assert batch_read_model is not None
+        delivered_counts = batch_read_model["counts"]
+        assert delivered_counts["total"] == total_tasks
+        assert delivered_counts["cancelled"] == 4
+        assert delivered_counts["failed"] == 4
+        assert delivered_counts["succeeded"] == 16
+
+        # Duplicate notifications after acknowledgement must be no-ops
+        assert await coordinator.evaluate_batch(batch.batch_id) == []
+        assert await coordinator.on_tasks_terminal([claimed_ids[-1]]) == [batch.batch_id]
+        assert len(dispatcher.envelopes) == 1
+        assert full_batch_loads == 1
+    finally:
+        await coordinator.stop()
+
+
+async def test_restart_recovery_delivers_batch_that_completed_while_coordinator_stopped(db_factory) -> None:
+    """Tasks finishing while the coordinator is stopped are recovered cleanly once on startup."""
+    queue = GenerationQueue(session_factory=db_factory)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    event_log_store = EventLogStore(session_factory=db_factory)
+    await _seed_session(meta_store, "sess-offline")
+
+    first_dispatcher = _RecordingDispatcher()
+    first_coord = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=first_dispatcher,
+        session_factory=db_factory,
+    )
+    first_coord.attach()
+    batch, enqueued, _ = await submit_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=GenerationBatchRequestSnapshot(
+            selection=GenerationSelectionMode.EXPLICIT,
+            requested=[GenerationBatchRequestedItem(unit_id="OFF-1"), GenerationBatchRequestedItem(unit_id="OFF-2")],
+        ),
+        blocked=[],
+        specs=[
+            TaskSpec(task_type="storyboard", media_type="image", resource_id="OFF-1", unit_id="OFF-1"),
+            TaskSpec(task_type="storyboard", media_type="image", resource_id="OFF-2", unit_id="OFF-2"),
+        ],
+        source="session_mcp",
+        origin_session_id="sess-offline",
+        origin_tool_call_id="call-offline",
+        queue=queue,
+    )
+    # Task 1 completes before restart, Task 2 completes while coordinator is stopped
+    c1 = await queue.claim_next_task("image")
+    assert c1 is not None
+    await queue.mark_task_succeeded(c1["task_id"], {"file_path": "storyboards/off1.png"})
+    await first_coord.drain()
+    assert first_dispatcher.envelopes == []
+    await first_coord.stop()
+
+    c2 = await queue.claim_next_task("image")
+    assert c2 is not None
+    await queue.mark_task_succeeded(c2["task_id"], {"file_path": "storyboards/off2.png"})
+
+    second_dispatcher = _RecordingDispatcher()
+    second_coord = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=second_dispatcher,
+        session_factory=db_factory,
+    )
+    counts = await second_coord.reconcile_on_startup()
+    assert counts["acknowledged"] == 1
+    assert len(second_dispatcher.envelopes) == 1
+    assert second_dispatcher.envelopes[0].batch_id == batch.batch_id
+    assert len(enqueued) == 2
+
+
+async def test_concurrent_submission_flip_and_final_task_completion_never_drops_wakeup(file_db_factory) -> None:
+    """Race proof: ``submission_state -> submitted`` concurrent with final task completion delivers exactly once."""
+    queue = GenerationQueue(session_factory=file_db_factory)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    meta_store = SessionMetaStore(session_factory=file_db_factory)
+    event_log_store = EventLogStore(session_factory=file_db_factory)
+    dispatcher = _RecordingDispatcher()
+    await _seed_session(meta_store, "sess-race")
+
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=dispatcher,
+        session_factory=file_db_factory,
+    )
+    coordinator.attach()
+    try:
+        # Exercise both interleavings repeatedly:
+        # (a) final task completes BEFORE mark_generation_batch_submitted flips state
+        # (b) final task completes CONCURRENTLY with mark_generation_batch_submitted
+        for idx in range(6):
+            unit_ids = (f"R{idx}-A", f"R{idx}-B")
+            batch_id = await queue.create_generation_batch(
+                project_name="demo",
+                operation="generate_storyboards",
+                requested=GenerationBatchRequestSnapshot(
+                    selection=GenerationSelectionMode.EXPLICIT,
+                    requested=[GenerationBatchRequestedItem(unit_id=u) for u in unit_ids],
+                ),
+                blocked=[],
+                source="session_mcp",
+                origin_session_id="sess-race",
+                origin_tool_call_id=f"call-race-{idx}",
+                submission_state="submitting",
+            )
+            tids: list[str] = []
+            for u in unit_ids:
+                res = await queue.enqueue_task(
+                    project_name="demo",
+                    task_type="storyboard",
+                    media_type="image",
+                    resource_id=u,
+                    batch_id=batch_id,
+                    batch_unit_id=u,
+                )
+                tids.append(res["task_id"])
+            claimed = [await queue.claim_next_task("image") for _ in unit_ids]
+            assert all(c is not None for c in claimed)
+
+            if idx % 2 == 0:
+                # Tasks finish while still submitting, then submission_state flips to submitted
+                await asyncio.gather(
+                    *(queue.mark_task_succeeded(tid, {"file_path": f"storyboards/{tid}.png"}) for tid in tids)
+                )
+                await queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
+            else:
+                # Both tasks finish concurrently with mark_generation_batch_submitted
+                await asyncio.gather(
+                    queue.mark_task_succeeded(tids[0], {"file_path": f"storyboards/{tids[0]}.png"}),
+                    queue.mark_task_succeeded(tids[1], {"file_path": f"storyboards/{tids[1]}.png"}),
+                    queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id),
+                )
+            await coordinator.drain()
+
+        assert len(dispatcher.envelopes) == 6
+        assert len({env.batch_id for env in dispatcher.envelopes}) == 6
+    finally:
+        await coordinator.stop()
+
+
+async def test_blocked_session_does_not_head_of_line_block_other_session_wakeup(file_db_factory) -> None:
+    """A wakeup waiting on Session A's lock must not stall Session B's batch wakeup."""
+    queue = GenerationQueue(session_factory=file_db_factory)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    meta_store = SessionMetaStore(session_factory=file_db_factory)
+    event_log_store = EventLogStore(session_factory=file_db_factory)
+    shared_locks = KeyedLocks()
+    await _seed_session(meta_store, "sess-blocked")
+    await _seed_session(meta_store, "sess-fast")
+
+    fast_delivered = asyncio.Event()
+
+    async def _on_dispatch(env: WakeupDeliveryEnvelope) -> None:
+        if env.origin_session_id == "sess-fast":
+            fast_delivered.set()
+
+    dispatcher = _RecordingDispatcher(on_dispatch=_on_dispatch)
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=shared_locks,
+        event_log_store=event_log_store,
+        dispatcher=dispatcher,
+        session_factory=file_db_factory,
+    )
+    coordinator.attach()
+    try:
+        _b1, eq1, _ = await submit_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.EXPLICIT,
+                requested=[GenerationBatchRequestedItem(unit_id="HOL-1")],
+            ),
+            blocked=[],
+            specs=[TaskSpec(task_type="storyboard", media_type="image", resource_id="HOL-1", unit_id="HOL-1")],
+            source="session_mcp",
+            origin_session_id="sess-blocked",
+            origin_tool_call_id="call-hol-1",
+            queue=queue,
+        )
+        _b2, eq2, _ = await submit_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.EXPLICIT,
+                requested=[GenerationBatchRequestedItem(unit_id="HOL-2")],
+            ),
+            blocked=[],
+            specs=[TaskSpec(task_type="storyboard", media_type="image", resource_id="HOL-2", unit_id="HOL-2")],
+            source="session_mcp",
+            origin_session_id="sess-fast",
+            origin_tool_call_id="call-hol-2",
+            queue=queue,
+        )
+        c1 = await queue.claim_next_task("image")
+        c2 = await queue.claim_next_task("image")
+        assert c1 is not None
+        assert c2 is not None
+
+        # Hold sess-blocked's lock while both batches finish
+        async with shared_locks.lock_for("sess-blocked"):
+            await queue.mark_task_succeeded(eq1[0].task_id, {"file_path": "storyboards/hol1.png"})
+            await queue.mark_task_succeeded(eq2[0].task_id, {"file_path": "storyboards/hol2.png"})
+            await asyncio.wait_for(fast_delivered.wait(), timeout=2.0)
+            assert [env.origin_session_id for env in dispatcher.envelopes] == ["sess-fast"]
+
+        await coordinator.drain()
+        assert {env.origin_session_id for env in dispatcher.envelopes} == {"sess-fast", "sess-blocked"}
+    finally:
+        await coordinator.stop()
+
+
+async def test_submission_during_transient_evaluation_failure_keeps_wakeup(session_factory, monkeypatch) -> None:
+    queue = GenerationQueue(session_factory=session_factory)
+    meta = SessionMetaStore(session_factory=session_factory)
+    await _seed_session(meta, "sess-retry")
+    dispatcher = _RecordingDispatcher()
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta,
+        session_locks=KeyedLocks(),
+        event_log_store=EventLogStore(session_factory=session_factory),
+        dispatcher=dispatcher,
+    )
+    batch_id = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=GenerationBatchRequestSnapshot(selection=GenerationSelectionMode.MISSING_ONLY, requested=[]),
+        blocked=[],
+        source="session_mcp",
+        origin_session_id="sess-retry",
+        origin_tool_call_id="call-retry",
+    )
+    readiness = queue.get_generation_batch_wakeup_readiness
+
+    async def submit_then_fail(**kwargs):
+        monkeypatch.setattr(queue, "get_generation_batch_wakeup_readiness", readiness)
+        await queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
+        raise TimeoutError("transient readiness failure")
+
+    monkeypatch.setattr(queue, "get_generation_batch_wakeup_readiness", submit_then_fail)
+    coordinator.attach()
+    try:
+        assert await coordinator.evaluate_batch(batch_id) == ["acknowledged"]
+        await coordinator.drain()
+        assert [env.batch_id for env in dispatcher.envelopes] == [batch_id]
+    finally:
+        await coordinator.stop()
+
+
+async def test_transient_bulk_lookup_failure_retries_both_sessions(concurrent_session_factory, monkeypatch) -> None:
+    queue = GenerationQueue(session_factory=concurrent_session_factory)
+    meta = SessionMetaStore(session_factory=concurrent_session_factory)
+    dispatcher = _RecordingDispatcher()
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta,
+        session_locks=KeyedLocks(),
+        event_log_store=EventLogStore(session_factory=concurrent_session_factory),
+        dispatcher=dispatcher,
+    )
+    for sid in ("sess-a", "sess-b"):
+        await _seed_session(meta, sid)
+        await submit_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.EXPLICIT, requested=[GenerationBatchRequestedItem(unit_id=sid)]
+            ),
+            blocked=[],
+            specs=[TaskSpec(task_type="storyboard", media_type="image", resource_id=sid, unit_id=sid)],
+            source="session_mcp",
+            origin_session_id=sid,
+            origin_tool_call_id=f"call-{sid}",
+            queue=queue,
+        )
+    lookup = queue.list_batch_ids_for_tasks
+
+    async def fail_once(task_ids):
+        monkeypatch.setattr(queue, "list_batch_ids_for_tasks", lookup)
+        raise TimeoutError("transient bulk lookup failure")
+
+    monkeypatch.setattr(queue, "list_batch_ids_for_tasks", fail_once)
+    coordinator.attach()
+    try:
+        await queue.cancel_all_queued("demo")
+        await coordinator.drain()
+        assert sorted(env.origin_session_id for env in dispatcher.envelopes) == ["sess-a", "sess-b"]
+    finally:
+        await coordinator.stop()

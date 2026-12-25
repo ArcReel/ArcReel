@@ -1558,6 +1558,7 @@ class DataValidator:
 
         episodes = project.get("episodes", [])
         if isinstance(episodes, list):
+            reference_catalog = build_reference_catalog(project) if episodes else None
             for index, episode_meta in enumerate(episodes):
                 if not isinstance(episode_meta, dict):
                     continue
@@ -1590,6 +1591,7 @@ class DataValidator:
                     episode,
                     episode_errors,
                     episode_warnings,
+                    reference_catalog=reference_catalog,
                 )
                 errors.extend(episode_errors)
                 warnings.extend(episode_warnings)

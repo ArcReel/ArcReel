@@ -109,3 +109,78 @@ async def test_silent_vfr_reports_presentation_packet_span(tmp_path: Path):
     assert probe.streams[0].packet_count == 21
     assert probe.streams[0].duration_seconds == pytest.approx(2.0, abs=1e-6)
     assert probe.duration_seconds == pytest.approx(2.0, abs=1e-6)
+
+
+async def test_probe_media_lru_cache_hit_invalidation_and_racy_window(tmp_path: Path):
+    """Settled media hits the LRU cache across sync/async; edits, replacements, and fresh files invalidate safely."""
+    import os
+    import subprocess
+    import time
+
+    from lib.infra.media_probe import (
+        MediaProbeCache,
+        bind_media_probe_cache,
+        probe_media_sync,
+    )
+
+    clip_a = _sine(tmp_path / "tone_a.wav", 1.0, "-c:a", "pcm_s16le")
+    clip_b = _sine(tmp_path / "tone_b.wav", 2.0, "-c:a", "pcm_s16le")
+    clip_c = _sine(tmp_path / "tone_c.wav", 1.5, "-c:a", "pcm_s16le")
+    replacement = _sine(tmp_path / "tone_replace.wav", 2.5, "-c:a", "pcm_s16le")
+
+    with bind_media_probe_cache(MediaProbeCache(capacity=2)) as cache:
+        sync_calls = 0
+        async_calls = 0
+        orig_run = subprocess.run
+        orig_exec = asyncio.create_subprocess_exec
+
+        def _spy_run(*args, **kwargs):
+            nonlocal sync_calls
+            sync_calls += 1
+            return orig_run(*args, **kwargs)
+
+        async def _spy_exec(*args, **kwargs):
+            nonlocal async_calls
+            async_calls += 1
+            return await orig_exec(*args, **kwargs)
+
+        with (
+            patch("lib.infra.media_probe.subprocess.run", side_effect=_spy_run),
+            patch("lib.infra.subprocess_deadline.asyncio.create_subprocess_exec", side_effect=_spy_exec),
+        ):
+            # 1. Racy-window safety: freshly written file is NOT cached.
+            p1 = probe_media_sync(clip_a)
+            p2 = probe_media_sync(clip_a)
+            assert p1 == p2
+            assert sync_calls == 2
+            assert len(cache) == 0
+
+            # 2. Settled file (>3s old) populates cache and hits across both sync and async.
+            past = time.time() - 30.0
+            os.utime(clip_a, (past, past))
+            p3 = probe_media_sync(clip_a)
+            p4 = probe_media_sync(clip_a)
+            p5 = await probe_media(clip_a)
+            assert p3 == p4 == p5
+            assert sync_calls == 3
+            assert async_calls == 0
+            assert len(cache) == 1
+
+            # 3. Modification / atomic replacement invalidates cache cleanly.
+            os.utime(replacement, (past - 10.0, past - 10.0))
+            os.replace(replacement, clip_a)
+            p6 = await probe_media(clip_a)
+            assert p6.duration_seconds == pytest.approx(2.5, abs=1e-6)
+            assert async_calls == 1
+            # Subsequent hit on the replaced settled file uses cache.
+            p7 = probe_media_sync(clip_a)
+            assert p7 == p6
+            assert sync_calls == 3
+
+            # 4. Bounded LRU capacity (2) evicts oldest entry.
+            os.utime(clip_b, (past, past))
+            probe_media_sync(clip_b)
+            assert len(cache) == 2
+            os.utime(clip_c, (past, past))
+            probe_media_sync(clip_c)
+            assert len(cache) == 2

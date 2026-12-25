@@ -373,3 +373,30 @@ def test_auxiliary_text_config_round_trip(make_client):
         assert client.get(url).json()["settings"]["text_generation_model"] == choice["value"]
         assert client.patch(url, json={"text_generation_model": "agent:1:gpt-6"}).status_code == 200
         assert client.patch(url, json={"text_generation_model": "agent:bad"}).status_code == 422
+
+
+async def test_get_all_providers_status_include_models_false_parity(session_factory_and_engine):
+    from dataclasses import replace
+
+    from lib.config.service import ConfigService
+    from server.services.model_candidates import enumerate_candidates
+
+    factory, _ = session_factory_and_engine
+    async with factory() as session:
+        await CredentialRepository(session).create(provider="dashscope", name="default", api_key="sk-test")
+        await session.commit()
+
+    async with factory() as session:
+        svc = ConfigService(session)
+        full = await svc.get_all_providers_status(include_models=True)
+        slim = await svc.get_all_providers_status(include_models=False)
+
+        assert len(full) == len(slim)
+        for f, s in zip(full, slim, strict=True):
+            assert f.models is not None
+            assert s.models is None
+            assert replace(f, models=None) == s
+
+        candidates, provider_names = await enumerate_candidates(svc, session)
+        assert any(c.option == DS_I2V_ONLY for c in candidates)
+        assert "dashscope" in provider_names

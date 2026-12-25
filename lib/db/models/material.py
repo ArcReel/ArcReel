@@ -12,6 +12,8 @@ class GlobalMaterial(TimestampMixin, Base):
         Index("ix_global_materials_media_type_created_at", "media_type", "created_at"),
         Index("ix_global_materials_favorite_created_at", "favorite", "created_at"),
         Index("ix_global_materials_source_kind", "source_kind"),
+        Index("idx_global_materials_created_id", "created_at", "id"),
+        Index("idx_global_materials_updated_id", "updated_at", "id"),
     )
     id: Mapped[str] = mapped_column(String, primary_key=True)
     media_type: Mapped[str] = mapped_column(String, nullable=False)

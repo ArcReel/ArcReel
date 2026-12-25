@@ -6,9 +6,11 @@ import { openSseStream, SseStreamError, type SseMessage } from "./sse-stream";
 describe("openSseStream", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     Reflect.deleteProperty(document, "visibilityState");
   });
@@ -327,5 +329,66 @@ describe("openSseStream", () => {
 
     expect(received).toEqual(["status"]);
     expect(fake.connections).toHaveLength(1);
+  });
+
+  it("applies ±25% random jitter to retry backoff delays", async () => {
+    const randomSpy = vi.spyOn(Math, "random");
+
+    // Lower bound: random = 0 => 0.75 * 1000 = 750ms
+    randomSpy.mockReturnValue(0);
+    const fakeLow = stubSseFetch();
+    const lowHandle = openSseStream({ url: "/api/v1/stream-low", onMessage: () => {} });
+    await flushStream();
+    fakeLow.latest.end();
+    await flushStream();
+
+    await vi.advanceTimersByTimeAsync(749);
+    expect(fakeLow.connections).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushStream();
+    expect(fakeLow.connections).toHaveLength(2);
+    lowHandle.close();
+
+    // Upper bound: random = 1 (exclusive, 0.9999) => ~1.25 * 1000 = 1250ms
+    randomSpy.mockReturnValue(0.9999);
+    const fakeHigh = stubSseFetch();
+    const highHandle = openSseStream({ url: "/api/v1/stream-high", onMessage: () => {} });
+    await flushStream();
+    fakeHigh.latest.end();
+    await flushStream();
+
+    await vi.advanceTimersByTimeAsync(1249);
+    expect(fakeHigh.connections).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushStream();
+    expect(fakeHigh.connections).toHaveLength(2);
+    highHandle.close();
+  });
+
+  it("spreads concurrent reconnects across the ±25% jitter window during reconnect storms", async () => {
+    vi.restoreAllMocks();
+    const scheduledDelays: number[] = [];
+    const origSetTimeout = globalThis.setTimeout;
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      fn: TimerHandler,
+      delay?: number,
+      ...args: unknown[]
+    ) => {
+      if (typeof delay === "number") scheduledDelays.push(delay);
+      return origSetTimeout(fn, delay, ...args);
+    }) as typeof setTimeout);
+
+    const fake = stubSseFetch(503);
+    const handles = Array.from({ length: 24 }, (_, idx) =>
+      openSseStream({ url: `/api/v1/stream-${idx}`, onMessage: () => {} }),
+    );
+    await flushStream();
+    for (const h of handles) h.close();
+    setTimeoutSpy.mockRestore();
+
+    expect(fake.connections).toHaveLength(24);
+    expect(scheduledDelays).toHaveLength(24);
+    expect(scheduledDelays.every((d) => d >= 750 && d <= 1250)).toBe(true);
+    expect(new Set(scheduledDelays).size).toBeGreaterThan(10);
   });
 });

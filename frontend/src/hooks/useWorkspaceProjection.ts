@@ -15,7 +15,8 @@ import { errMsg } from "@/utils/async";
  * - overview 为 true 且没有当前集时走首页轻量快照（`include_episodes=false`）。
  */
 export function useWorkspaceProjection(projectName: string | null, routeEpisode: number | null, isOverviewRoute: boolean) {
-  const { setCurrentProject, setProjectDetailLoading } = useProjectsStore();
+  const setCurrentProject = useProjectsStore((s) => s.setCurrentProject);
+  const setProjectDetailLoading = useProjectsStore((s) => s.setProjectDetailLoading);
   const currentProjectData = useProjectsStore((s) => s.currentProjectName === projectName ? s.currentProjectData : null);
   const retryEpisodeProjection = useProjectsStore((s) => s.currentProjectName === projectName && s.currentProjectData !== null && !s.currentProjectData.status && !s.projectDetailLoading);
   const { t } = useTranslation("dashboard");

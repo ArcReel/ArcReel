@@ -458,6 +458,34 @@ class VersionManager:
                 None,
             )
 
+    def get_current_records_bulk(self, keys: Iterable[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+        """批量读取多个资源的当前选中版本记录，避免逐条打开 SQLite 或重复解析 versions.json。"""
+        unique_keys = list(dict.fromkeys(keys))
+        if not unique_keys:
+            return {}
+        with self._read_lock():
+            if self.sqlite.is_enabled():
+                return self.sqlite.current_records(unique_keys)
+            data = self._load_versions()
+            result: dict[tuple[str, str], dict[str, Any]] = {}
+            for kind, name in unique_keys:
+                bucket = data.get(kind)
+                history = bucket.get(name) if isinstance(bucket, dict) else None
+                if not isinstance(history, dict):
+                    continue
+                current_version = history.get("current_version")
+                record = next(
+                    (
+                        r
+                        for r in history.get("versions", [])
+                        if isinstance(r, dict) and r.get("version") == current_version
+                    ),
+                    None,
+                )
+                if record is not None:
+                    result[kind, name] = record
+            return result
+
     def _legacy_snapshot(self) -> bytes | None:
         if self.sqlite.path.is_file() or not self.versions_file.is_file():
             return None
