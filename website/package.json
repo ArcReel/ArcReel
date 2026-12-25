@@ -19,6 +19,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && node --test scripts/*.test.mjs && pnpm check-consistency",
+    "check:docs": "node scripts/check-consistency.mjs --docs-only",
     "write-translations": "docusaurus write-translations"
   },
   "browserslist": {

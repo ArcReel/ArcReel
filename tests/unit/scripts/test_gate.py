@@ -192,6 +192,81 @@ def test_cli_depth_for_changed_test(args, full, monkeypatch, commands):
     assert gate.DOMAINS["backend"][0].argv in commands
 
 
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["--changed"], "check:docs"),
+        (["--changed", "--full"], "check"),
+        (["website"], "check"),
+        (["website", "--changed"], "check"),
+    ],
+)
+def test_website_cli_depth_for_docs(args, expected, monkeypatch, commands):
+    monkeypatch.setattr(gate, "changed_paths", lambda base: ["website/docs/index.mdx"])
+    assert gate.main(args) == 0
+    assert [argv for argv in commands if argv[0] == "pnpm"] == [("pnpm", expected)]
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ("lib/foo.py", "check:docs"),
+        ("website/i18n/en/docusaurus-plugin-content-docs/current/guide/start.md", "check:docs"),
+        ("website/i18n/fr/docusaurus-plugin-content-docs/current/index.mdx", "check:docs"),
+        ("website/i18n/translation.lock.json", "check:docs"),
+        ("website/docs/deleted.md", "check"),
+        ("website/docs/guide/_category_.json", "check"),
+        ("website/src/index.tsx", "check"),
+        ("website/scripts/check-consistency.mjs", "check"),
+        ("website/i18n/en/code.json", "check"),
+        ("website/i18n/en/docusaurus-plugin-content-docs/current.json", "check"),
+        ("website/docusaurus.config.ts", "check"),
+        ("website/sidebars.ts", "check"),
+        ("website/package.json", "check"),
+        ("CONTRIBUTING.md", "check"),
+        ("README.md", "check"),
+        ("README.en.md", "check"),
+        (".github/workflows/test.yml", "check"),
+    ],
+)
+def test_quick_website_requires_only_existing_docs(extra, expected, tmp_path, commands):
+    paths = ["website/docs/guide/start.md", extra]
+    for path in paths:
+        if path != "website/docs/deleted.md":
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / path).touch()
+    assert gate.run_domains(["website"], paths, set(), root=tmp_path) == 0
+    assert commands == [("pnpm", expected)]
+
+
+def test_quick_website_falls_back_when_doc_adds_new_category_subdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, commands
+) -> None:
+    existing = "website/docs/guide/start.md"
+    nested_new = "website/docs/new-cat/sub/page.md"
+    for rel in (existing, nested_new):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    existing_dirs = {"website/docs/guide"}
+
+    def fake_vcs(_root: Path, *args: str) -> str:
+        assert args[:2] == ("cat-file", "-e")
+        _, rel_dir = args[2].split(":", 1)
+        if rel_dir in existing_dirs:
+            return ""
+        raise subprocess.CalledProcessError(1, ("git", *args))
+
+    monkeypatch.setattr(gate, "_vcs", fake_vcs)
+    assert gate.run_domains(["website"], [existing], set(), root=tmp_path, merge_base="a" * 40) == 0
+    assert commands == [("pnpm", "check:docs")]
+
+    commands.clear()
+    assert gate.run_domains(["website"], [nested_new], set(), root=tmp_path, merge_base="a" * 40) == 0
+    assert commands == [("pnpm", "check")]
+
+
 @pytest.mark.parametrize(("code", "expected", "full"), [(0, 0, True), (5, 0, True), (1, 1, False)])
 def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp_path, monkeypatch):
     commands = []

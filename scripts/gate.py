@@ -548,6 +548,51 @@ def _quick_static_steps(name: str, paths: list[str], root: Path) -> tuple[Step, 
     )
 
 
+def _website_doc_subdirs(path: str) -> tuple[str, ...]:
+    if path.startswith("website/docs/"):
+        base = "website/docs"
+        rel = path.removeprefix("website/docs/")
+    elif "/docusaurus-plugin-content-docs/current/" in path:
+        prefix, rel = path.split("/docusaurus-plugin-content-docs/current/", 1)
+        base = f"{prefix}/docusaurus-plugin-content-docs/current"
+    else:
+        return ()
+    parts = rel.split("/")[:-1]
+    return tuple("/".join((base, *parts[: i + 1])) for i in range(len(parts)))
+
+
+def _subdirs_exist_in_base(paths: Iterable[str], root: Path, merge_base: str | None) -> bool:
+    if not merge_base:
+        return True
+    subdirs = sorted({subdir for path in paths for subdir in _website_doc_subdirs(path)})
+    if not subdirs:
+        return True
+    for subdir in subdirs:
+        try:
+            _vcs(root, "cat-file", "-e", f"{merge_base}:{subdir}")
+        except subprocess.CalledProcessError, OSError:
+            return False
+    return True
+
+
+def _quick_website_steps(paths: list[str], root: Path, *, merge_base: str | None = None) -> tuple[Step, ...]:
+    docs = (
+        "website/docs/*.md",
+        "website/docs/*.mdx",
+        "website/i18n/*/docusaurus-plugin-content-docs/*.md",
+        "website/i18n/*/docusaurus-plugin-content-docs/*.mdx",
+        "website/i18n/translation.lock.json",
+    )
+    changed = [p for p in paths if "website" in select_domains([p])]
+    if (
+        changed
+        and all(_matches(p, docs) and (root / p).is_file() for p in changed)
+        and _subdirs_exist_in_base(changed, root, merge_base)
+    ):
+        return (Step(("pnpm", "check:docs"), ROOT / "website"),)
+    return DOMAINS["website"]
+
+
 def _quick_live_steps(paths: list[str], root: Path) -> tuple[Step, ...]:
     build, live = DOMAINS["e2e-live"]
     triggers = [p for p in paths if _matches(p, ("frontend/e2e/*", "frontend/playwright.config.ts")) or _unknown(p)]
@@ -573,7 +618,9 @@ def run_domains(
     ran = []
     for name in domains:
         steps = DOMAINS[name]
-        if name == "e2e-live" and name not in complete:
+        if name == "website" and name not in complete:
+            steps = _quick_website_steps(paths, root, merge_base=merge_base)
+        elif name == "e2e-live" and name not in complete:
             steps = _quick_live_steps(paths, root)
             if not steps:
                 print("[gate] 快检跳过 e2e-live", flush=True)
