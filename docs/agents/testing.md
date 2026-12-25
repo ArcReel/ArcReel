@@ -15,6 +15,7 @@
 | 后端源码或单测 | 改测试传给 `uv run python -m pytest <文件>`；改源码跑 `uv run python -m pytest --testmon`。`.testmondata` 不跟踪子进程执行的代码，改动子进程入口需显式跑对应测试；传入 `::`、`-k`、`-m` 会关闭 testmon 筛选。 |
 | 市场或目录子包 | 在 `packages/<子包>/` 下跑 `uv run python -m pytest`，再补跑主仓调用方；消息键变化另跑 `tests/unit/lib/i18n/`。 |
 | 前端源码或组件测试 | 在 `frontend/` 下跑变更的测试文件或 `pnpm exec vitest related --run <源文件>`；改 TypeScript 源码补跑 `pnpm typecheck`。 |
+| 文档站 | 触发 `website` 的改动仅涉及仍存在的站点 Markdown、MDX 或翻译锁时，快检运行 `pnpm --dir website check:docs`，检查译文、锚点和英文界面消息中的中文。其他情况、`--full` 或点名 `website` 时运行 `pnpm --dir website check`，包括界面翻译键检查。 |
 | 跨层读写与任务流全栈实机（E2E） | 修改跨前后端的写入持久化、任务入队与收尾、脚本编辑与冲突处理、SSE 推送或项目迁移时，运行 `uv run python scripts/gate.py e2e-live`（单点调试可在 `frontend/` 下跑 `pnpm e2e:live <spec>`）。多 worktree 并行时用 `E2E_PORT` 指定空闲端口。失败时在 `frontend/test-results/` 查 `trace.zip`，CI 另归档 `e2e-live-diagnostics`。 |
 | 真机交互与视觉验证 | 需要拉起隔离本地实例、用真实浏览器核验交互与视觉效果时，调用 [`verify-arcreel`](../../.agents/skills/verify-arcreel/SKILL.md)（通过 `uv run python scripts/local_instance.py start` 启动实例）。 |
 

@@ -192,6 +192,53 @@ def test_cli_depth_for_changed_test(args, full, monkeypatch, commands):
     assert gate.DOMAINS["backend"][0].argv in commands
 
 
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["--changed"], "check:docs"),
+        (["--changed", "--full"], "check"),
+        (["website"], "check"),
+        (["website", "--changed"], "check"),
+    ],
+)
+def test_website_cli_depth_for_docs(args, expected, monkeypatch, commands):
+    monkeypatch.setattr(gate, "changed_paths", lambda base: ["website/docs/index.mdx"])
+    assert gate.main(args) == 0
+    assert [argv for argv in commands if argv[0] == "pnpm"] == [("pnpm", expected)]
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ("lib/foo.py", "check:docs"),
+        ("website/i18n/en/docusaurus-plugin-content-docs/current/guide/start.md", "check:docs"),
+        ("website/i18n/fr/docusaurus-plugin-content-docs/current/index.mdx", "check:docs"),
+        ("website/i18n/translation.lock.json", "check:docs"),
+        ("website/docs/deleted.md", "check"),
+        ("website/docs/guide/_category_.json", "check"),
+        ("website/src/index.tsx", "check"),
+        ("website/scripts/check-consistency.mjs", "check"),
+        ("website/i18n/en/code.json", "check"),
+        ("website/i18n/en/docusaurus-plugin-content-docs/current.json", "check"),
+        ("website/docusaurus.config.ts", "check"),
+        ("website/sidebars.ts", "check"),
+        ("website/package.json", "check"),
+        ("CONTRIBUTING.md", "check"),
+        ("README.md", "check"),
+        ("README.en.md", "check"),
+        (".github/workflows/test.yml", "check"),
+    ],
+)
+def test_quick_website_requires_only_existing_docs(extra, expected, tmp_path, commands):
+    paths = ["website/docs/guide/start.md", extra]
+    for path in paths:
+        if path != "website/docs/deleted.md":
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / path).touch()
+    assert gate.run_domains(["website"], paths, set(), root=tmp_path) == 0
+    assert commands == [("pnpm", expected)]
+
+
 @pytest.mark.parametrize(("code", "expected", "full"), [(0, 0, True), (5, 0, True), (1, 1, False)])
 def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp_path, monkeypatch):
     commands = []

@@ -160,10 +160,11 @@ function checkUiJsonKeys() {
   return problems;
 }
 
+const docsOnly = process.argv.includes("--docs-only");
 const problems = [
   ...checkDocTranslations(),
   ...checkAnchors(),
-  ...checkUiJsonKeys(),
+  ...(docsOnly ? [] : checkUiJsonKeys()),
   ...untranslatedMessages(repoRoot).map((entry) => `英文站点界面消息含中文：${entry}`),
 ];
 
@@ -171,6 +172,8 @@ if (problems.length > 0) {
   console.error("一致性检查未通过：");
   for (const problem of problems) console.error(`  - ${problem}`);
   process.exitCode = 1;
+} else if (docsOnly) {
+  console.log("文档一致性检查通过：译文已同步，标题锚点齐全且唯一，英文站点界面消息不含中文。");
 } else {
   console.log("一致性检查通过：文档译文已同步，标题锚点齐全且唯一，英文站点界面文案齐全。");
 }

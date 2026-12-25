@@ -548,6 +548,20 @@ def _quick_static_steps(name: str, paths: list[str], root: Path) -> tuple[Step, 
     )
 
 
+def _quick_website_steps(paths: list[str], root: Path) -> tuple[Step, ...]:
+    docs = (
+        "website/docs/*.md",
+        "website/docs/*.mdx",
+        "website/i18n/*/docusaurus-plugin-content-docs/*.md",
+        "website/i18n/*/docusaurus-plugin-content-docs/*.mdx",
+        "website/i18n/translation.lock.json",
+    )
+    changed = [p for p in paths if "website" in select_domains([p])]
+    if changed and all(_matches(p, docs) and (root / p).is_file() for p in changed):
+        return (Step(("pnpm", "check:docs"), ROOT / "website"),)
+    return DOMAINS["website"]
+
+
 def _quick_live_steps(paths: list[str], root: Path) -> tuple[Step, ...]:
     build, live = DOMAINS["e2e-live"]
     triggers = [p for p in paths if _matches(p, ("frontend/e2e/*", "frontend/playwright.config.ts")) or _unknown(p)]
@@ -573,7 +587,9 @@ def run_domains(
     ran = []
     for name in domains:
         steps = DOMAINS[name]
-        if name == "e2e-live" and name not in complete:
+        if name == "website" and name not in complete:
+            steps = _quick_website_steps(paths, root)
+        elif name == "e2e-live" and name not in complete:
             steps = _quick_live_steps(paths, root)
             if not steps:
                 print("[gate] 快检跳过 e2e-live", flush=True)
