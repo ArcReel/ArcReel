@@ -174,7 +174,7 @@ export function useBatchNotifications(
       const before = pending.size;
       if (next.terminalSubmissions !== prev.terminalSubmissions) next.terminalSubmissions.forEach(recheck);
       // 复用回执仍为运行中时，任务退出活动表才确认结束，此时早先的批次查询可能已过期。
-      if (next.rowsById !== prev.rowsById) {
+      if (next.activeTaskIds !== prev.activeTaskIds) {
         for (const id of prev.activeTaskIds) {
           if (!next.activeTaskIds.has(id) && prev.rowsById.get(id)?.project_name === projectName) recheck(id);
         }

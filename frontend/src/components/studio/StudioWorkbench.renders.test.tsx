@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
-import { episodesApi } from "@/api/episodes";
 import { projectsApi } from "@/api/projects";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -86,7 +85,7 @@ describe("StudioWorkbench root re-render isolation", () => {
       },
       revision: 1,
     });
-    vi.spyOn(episodesApi, "getEpisodeShotStatus").mockResolvedValue({
+    vi.spyOn(API, "getEpisodeShotStatus").mockResolvedValue({
       episode: 1,
       shots: {},
     });

@@ -40,6 +40,14 @@ beforeEach(() => {
   useTasksStore.getState().setRefreshScope({ projectName: "proj" });
 });
 
+it("任务行保持不变时，退出活动列表仍会通知批次完成", async () => {
+  seedTasks([{ ...grid, status: "running" }]);
+  vi.spyOn(API, "batchesForTasks").mockResolvedValue([batch({ ...grid, status: "succeeded" }, "first", "E1S1")]);
+  renderHook(() => useBatchNotifications("proj", vi.fn(), vi.fn()));
+  await act(async () => seedTaskState({ activeTaskIds: new Set() }));
+  expect(notifications()).toMatchObject([{ target: { shot_id: "E1S1" } }]);
+});
+
 it("首个快照只补发本次提交和挂载时已在运行的任务，复用同一任务的两批分别通知", async () => {
   const active = makeTask({ task_id: "a", task_type: "scene", media_type: "image", resource_id: "车站", status: "running" });
   const failed = { ...active, status: "failed" as const };
