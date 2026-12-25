@@ -52,7 +52,7 @@ export default tseslint.config(
   },
 
   {
-    files: ["e2e/**/*.mjs", "scripts/**/*.mjs"],
+    files: ["e2e/**/*.mjs"],
     ...tseslint.configs.disableTypeChecked,
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
