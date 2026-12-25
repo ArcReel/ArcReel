@@ -491,6 +491,7 @@ class ProjectEventService:
                 stamp = None
                 if (
                     snapshot is not None
+                    and not snapshot.missing_scripts
                     and channel.input_stamp is not None
                     and not covered_sources
                     and origin.kind == "worker"

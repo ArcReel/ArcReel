@@ -984,3 +984,51 @@ async def test_shutdown_ends_first_snapshot_wait_and_late_project_stream(tmp_pat
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
             await service.shutdown()
+
+
+async def test_task_terminal_batch_rebuilds_incomplete_snapshot_even_when_stamp_matches(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "drama")
+    scene = {
+        "scene_id": "E1S01",
+        "duration_seconds": 8,
+        "utterances": [{"kind": "dialogue", "speaker": "甲", "text": "台词"}],
+        "generated_assets": _pending_assets(),
+    }
+    script = {"episode": 1, "title": "第一集", "content_mode": "drama", "scenes": [scene]}
+    with project_change_source("filesystem"):
+        pm.save_script("demo", script, "episode_1.json", validate=False)
+
+    full_state = read_project_state(pm, "demo")
+    reads = 0
+
+    def read(project_name: str):
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            return ProjectState(project=full_state.project, scripts={})
+        return full_state
+
+    service = ProjectEventService(tmp_path, poll_interval=30, read_state=read)
+    await service.start()
+    try:
+        async with service.stream_events("demo", idle_timeout=0.1) as stream:
+            event_name, initial = await anext(stream)
+            assert event_name == "snapshot"
+            assert service.locate_items("demo", ["E1S01"]) == [
+                {"status": "unloaded", "episode": 1, "item_id": "E1S01", "position": None}
+            ]
+
+            change = _terminal_task_change("task-1")
+            emit_project_change_batch("demo", [change], source="worker")
+            name, payload = await _next_event(stream, timeout=2)
+            assert name == "changes"
+            assert payload["changes"] == [change]
+            assert payload["fingerprint"] != initial["fingerprint"]
+            assert reads == 2
+            assert service.locate_items("demo", ["E1S01"]) == [
+                {"status": "found", "episode": 1, "item_id": "E1S01", "position": 1}
+            ]
+    finally:
+        await service.shutdown()
