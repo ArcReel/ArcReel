@@ -109,6 +109,10 @@ def test_generation_channels_read_reference_images_through_the_shared_boundary()
             "write: open(target, 'wb')",
             "_fetch_uri: open(target, 'wb')",
         },
+        "backends/video_backends/openai.py": {
+            "_download_content: partial.open('xb')",
+            "open_partial: partial.open('xb')",
+        },
         "backends/image_backends/openrouter.py": {"_ensure_png: output_path.read_bytes()"},
         "backends/video_backends/dashscope.py": {"_read_reference_audio_or_none: file_to_data_uri(path, mime)"},
         "custom_provider/declarative_backend.py": {"_audio_assets: path.read_bytes()"},
