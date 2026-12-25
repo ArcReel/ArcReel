@@ -6,7 +6,7 @@
 
 from collections.abc import Mapping
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.backends.providers import PROVIDER_ANTHROPIC, PROVIDER_GEMINI
@@ -42,20 +42,17 @@ async def _agent_provider_names(session: AsyncSession) -> dict[str, str]:
     }
 
 
-async def _historical_api_call_provider_names(session: AsyncSession, provider_ids: set[str]) -> dict[str, str]:
-    """查询历史 ``api_calls`` 上回填的非敏感供应商显示名（用于已迁出/删除的历史 ``agent-<id>``）。"""
-    if not provider_ids:
-        return {}
-    stmt = (
-        select(ApiCall.provider, ApiCall.provider_display_name)
-        .where(ApiCall.provider.in_(provider_ids), ApiCall.provider_display_name.is_not(None))
-        .order_by(ApiCall.id.desc())
+async def _historical_api_call_provider_names(
+    session: AsyncSession, provider_ids: set[str] | None = None
+) -> dict[str, str]:
+    """按供应商取最近一次回填的非敏感显示名，供已迁出或删除的智能体接入使用。"""
+    latest_ids = (
+        select(func.max(ApiCall.id)).where(ApiCall.provider_display_name.is_not(None)).group_by(ApiCall.provider)
     )
-    names: dict[str, str] = {}
-    for provider_id, label in (await session.execute(stmt)).all():
-        if provider_id not in names and isinstance(label, str) and label.strip():
-            names[provider_id] = label.strip()
-    return names
+    if provider_ids is not None:
+        latest_ids = latest_ids.where(ApiCall.provider.in_(provider_ids))
+    stmt = select(ApiCall.provider, ApiCall.provider_display_name).where(ApiCall.id.in_(latest_ids))
+    return {pid: label.strip() for pid, label in await session.execute(stmt) if label and label.strip()}
 
 
 async def provider_display_names(
@@ -133,15 +130,7 @@ async def load_display_names(session: AsyncSession, locale: str) -> DisplayNames
             custom_models[(provider_id, model.model_id)] = model.display_name
 
     live_agents = await _agent_provider_names(session)
-    stmt = (
-        select(ApiCall.provider, ApiCall.provider_display_name)
-        .where(ApiCall.provider_display_name.is_not(None))
-        .order_by(ApiCall.id.desc())
-    )
-    historical_agents: dict[str, str] = {}
-    for pid, label in (await session.execute(stmt)).all():
-        if pid not in live_agents and pid not in historical_agents and isinstance(label, str) and label.strip():
-            historical_agents[pid] = label.strip()
+    historical_agents = await _historical_api_call_provider_names(session)
 
     return build_display_names(
         locale,

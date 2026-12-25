@@ -47,6 +47,9 @@ class Task(UserOwnedMixin, Base):
         Index("idx_tasks_scope_user_updated", "scope_kind", "user_id", "updated_at"),
         Index("idx_tasks_status_queued_at", "status", "queued_at"),
         Index("idx_tasks_project_updated_at", "project_name", "updated_at"),
+        Index("idx_tasks_project_status_updated", "project_name", "status", "updated_at"),
+        Index("idx_tasks_updated_queued", "updated_at", "queued_at"),
+        Index("idx_tasks_status_media_queued", "status", "media_type", "queued_at"),
         Index("idx_tasks_dependency_task_id", "dependency_task_id"),
         Index("idx_tasks_status_provider_queued", "status", "provider_id", "queued_at"),
         Index(
@@ -112,7 +115,10 @@ class BatchTask(Base):
     candidate_index: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     deduped: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
-    __table_args__ = (UniqueConstraint("batch_id", "unit_id", "candidate_index", name="uq_batch_tasks_batch_unit"),)
+    __table_args__ = (
+        UniqueConstraint("batch_id", "unit_id", "candidate_index", name="uq_batch_tasks_batch_unit"),
+        Index("idx_batch_tasks_task_id", "task_id", "batch_id"),
+    )
 
 
 class WorkerLease(Base):

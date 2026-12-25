@@ -34,3 +34,36 @@ async def test_catalog_query_failure_falls_back_to_builtin_names(tmp_path):
         assert response.json()["builtin"] != _("deleted_provider_display_name", locale="en")
     finally:
         await engine.dispose()
+
+
+async def test_display_names_follow_autoflush_and_rollback(session_factory):
+    from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+    from lib.db.repositories.display_names import load_display_names
+
+    async with session_factory() as db:
+        provider = await CustomProviderRepository(db).create_provider(
+            display_name="Studio Alpha", discovery_format="openai", base_url="https://example.com", api_key="k"
+        )
+        await db.commit()
+        tag = provider.provider_id
+        assert (await load_display_names(db, "zh")).provider(tag) == "Studio Alpha"
+        provider.display_name = "Uncommitted"
+        assert (await load_display_names(db, "zh")).provider(tag) == "Uncommitted"
+        await db.rollback()
+
+    async with session_factory() as db:
+        assert (await load_display_names(db, "zh")).provider(tag) == "Studio Alpha"
+
+
+async def test_display_names_use_latest_historical_label_per_deleted_agent(session_factory):
+    from lib.db.base import utc_now
+    from lib.db.models.api_call import ApiCall
+    from lib.db.repositories.display_names import load_display_names, provider_display_names
+
+    async with session_factory() as db:
+        for tag, name in [("agent-1", "Old"), ("agent-2", "Other"), ("agent-1", "Latest"), ("agent-1", None)]:
+            db.add(ApiCall(provider=tag, provider_display_name=name, call_type="text", model="m", started_at=utc_now()))
+        names = await load_display_names(db, "zh")
+        assert names.provider("agent-1") == "Latest"
+        assert names.provider("agent-2") == "Other"
+        assert await provider_display_names(db, {"agent-1"}) == {"agent-1": "Latest"}

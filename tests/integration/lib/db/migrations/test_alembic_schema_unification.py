@@ -645,6 +645,7 @@ def test_sqlite_parity_guard_catches_injected_schema_regressions(
             )
             conn.execute(text("CREATE INDEX ix_asset_type ON assets (type)"))
             conn.execute(text("CREATE INDEX ix_asset_name ON assets (name)"))
+            conn.execute(text("CREATE INDEX idx_assets_updated_id ON assets (updated_at, id)"))
         with eng_varchar.connect() as conn, pytest.raises(AssertionError, match=r"assets\.name.*VARCHAR\(32\)"):
             assert_strict_orm_parity(conn)
     finally:

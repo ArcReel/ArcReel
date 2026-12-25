@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, Index, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import Base, TimestampMixin, UserOwnedMixin
@@ -61,4 +61,29 @@ class ApiCall(TimestampMixin, UserOwnedMixin, Base):
         Index("idx_api_calls_status", "status"),
         Index("idx_api_calls_started_at", "started_at"),
         Index("idx_api_calls_task_id", "task_id"),
+        Index(
+            "idx_api_calls_task_started_id",
+            "task_id",
+            "started_at",
+            "id",
+            sqlite_where=text("task_id IS NOT NULL"),
+            postgresql_where=text("task_id IS NOT NULL"),
+        ),
+        Index(
+            "idx_api_calls_session_started",
+            "session_id",
+            "started_at",
+            "id",
+            sqlite_where=text("session_id IS NOT NULL"),
+            postgresql_where=text("session_id IS NOT NULL"),
+        ),
+        Index("idx_api_calls_project_started_id", "project_name", "started_at", "id"),
+        Index("idx_api_calls_filter_opts", "provider", "model", "purpose"),
+        Index(
+            "idx_api_calls_provider_display_name",
+            "provider",
+            "id",
+            sqlite_where=text("provider_display_name IS NOT NULL"),
+            postgresql_where=text("provider_display_name IS NOT NULL"),
+        ),
     )

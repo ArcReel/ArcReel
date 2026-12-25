@@ -1038,6 +1038,20 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             return await repo.list_batch_ids_for_tasks(task_ids)
 
+    async def get_generation_batch_wakeup_readiness(
+        self,
+        *,
+        project_name: str | None,
+        batch_id: str,
+        user_id: str = DEFAULT_USER_ID,
+    ) -> tuple[str, bool] | None:
+        async with self._task_repo() as repo:
+            return await repo.get_batch_wakeup_readiness(
+                project_name=project_name,
+                batch_id=batch_id,
+                user_id=user_id,
+            )
+
     async def save_generation_batch_snapshot(
         self,
         *,

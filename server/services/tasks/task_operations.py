@@ -9,7 +9,6 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from lib.billing.usage_summary import aggregate_usage
 from lib.db.repositories.display_names import build_display_names
 from lib.db.repositories.task_repo import TaskNotCancellableError
 from lib.db.repositories.usage_repo import UsageCursor, UsageCursorError, UsageFilters, UsageRepository
@@ -387,10 +386,9 @@ async def get_project_cost(
             if not await asyncio.to_thread(services.projects.project_exists, scope.project_name):
                 raise FileNotFoundError(scope.project_name)
             async with services.sessions() as session:
-                rows = await UsageRepository(session).fetch_summary_rows(
+                totals = await UsageRepository(session).fetch_usage_totals(
                     filters=UsageFilters(project_name=scope.project_name)
                 )
-            totals = aggregate_usage(rows).to_dict()
             totals.pop("api_equivalent_cost", None)  # 订阅调用只计次数。
             return ToolOutcome(value=ProjectCostResult(view="summary", summary=totals))
 
