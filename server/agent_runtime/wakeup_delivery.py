@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 WakeupDispatchOutcome = Literal["acknowledged", "queued_unconfirmed", "blocked", "unconfirmed"]
 
 _STRANDED_SUBMITTING_AGE_SECONDS = 60.0
+_WAKEUP_RETRY_DELAYS = (0.05, 0.1)
 
 
 class WakeupBlockedError(RuntimeError):
@@ -265,16 +266,25 @@ class WakeupDeliveryCoordinator:
                 )
 
     async def _flush_pending_terminal_tasks_safe(self) -> None:
+        failures = 0
         while self._pending_terminal_task_ids and not self._stopped:
             task_ids = tuple(self._pending_terminal_task_ids)
-            self._pending_terminal_task_ids.clear()
             try:
                 batch_ids = await self._queue.list_batch_ids_for_tasks(task_ids)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("任务终态唤醒批次查询失败 task_ids=%s", task_ids)
+                if failures == len(_WAKEUP_RETRY_DELAYS):
+                    # Keep the IDs for the next notification. New arrivals still need their own attempt.
+                    if not self._pending_terminal_task_ids.difference(task_ids):
+                        return
+                    failures = 0
+                await asyncio.sleep(_WAKEUP_RETRY_DELAYS[failures])
+                failures += 1
                 continue
+            failures = 0
+            self._pending_terminal_task_ids.difference_update(task_ids)
             for batch_id in batch_ids:
                 self._schedule_batch_evaluation(batch_id)
 
@@ -316,10 +326,21 @@ class WakeupDeliveryCoordinator:
         slot = _BatchEvalSlot()
         self._batch_eval_in_flight[batch_id] = slot
         outcomes: list[str] = []
+        failures = 0
         try:
             while True:
                 slot.dirty = False
-                outcomes.extend(await self._evaluate_batch_once(batch_id))
+                try:
+                    outcomes.extend(await self._evaluate_batch_once(batch_id))
+                except Exception:
+                    # Keep the slot and its waiters until the coalesced notification has been evaluated.
+                    if self._stopped or failures == len(_WAKEUP_RETRY_DELAYS) or (not failures and not slot.dirty):
+                        raise
+                    logger.warning("重试批次完成唤醒评估 batch_id=%s", batch_id, exc_info=True)
+                    await asyncio.sleep(_WAKEUP_RETRY_DELAYS[failures])
+                    failures += 1
+                    continue
+                failures = 0
                 if not slot.dirty:
                     for fut in slot.waiters:
                         if not fut.done():

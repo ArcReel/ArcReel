@@ -873,3 +873,83 @@ async def test_blocked_session_does_not_head_of_line_block_other_session_wakeup(
         assert {env.origin_session_id for env in dispatcher.envelopes} == {"sess-fast", "sess-blocked"}
     finally:
         await coordinator.stop()
+
+
+async def test_submission_during_transient_evaluation_failure_keeps_wakeup(session_factory, monkeypatch) -> None:
+    queue = GenerationQueue(session_factory=session_factory)
+    meta = SessionMetaStore(session_factory=session_factory)
+    await _seed_session(meta, "sess-retry")
+    dispatcher = _RecordingDispatcher()
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta,
+        session_locks=KeyedLocks(),
+        event_log_store=EventLogStore(session_factory=session_factory),
+        dispatcher=dispatcher,
+    )
+    batch_id = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=GenerationBatchRequestSnapshot(selection=GenerationSelectionMode.MISSING_ONLY, requested=[]),
+        blocked=[],
+        source="session_mcp",
+        origin_session_id="sess-retry",
+        origin_tool_call_id="call-retry",
+    )
+    readiness = queue.get_generation_batch_wakeup_readiness
+
+    async def submit_then_fail(**kwargs):
+        monkeypatch.setattr(queue, "get_generation_batch_wakeup_readiness", readiness)
+        await queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
+        raise TimeoutError("transient readiness failure")
+
+    monkeypatch.setattr(queue, "get_generation_batch_wakeup_readiness", submit_then_fail)
+    coordinator.attach()
+    try:
+        assert await coordinator.evaluate_batch(batch_id) == ["acknowledged"]
+        await coordinator.drain()
+        assert [env.batch_id for env in dispatcher.envelopes] == [batch_id]
+    finally:
+        await coordinator.stop()
+
+
+async def test_transient_bulk_lookup_failure_retries_both_sessions(concurrent_session_factory, monkeypatch) -> None:
+    queue = GenerationQueue(session_factory=concurrent_session_factory)
+    meta = SessionMetaStore(session_factory=concurrent_session_factory)
+    dispatcher = _RecordingDispatcher()
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta,
+        session_locks=KeyedLocks(),
+        event_log_store=EventLogStore(session_factory=concurrent_session_factory),
+        dispatcher=dispatcher,
+    )
+    for sid in ("sess-a", "sess-b"):
+        await _seed_session(meta, sid)
+        await submit_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.EXPLICIT, requested=[GenerationBatchRequestedItem(unit_id=sid)]
+            ),
+            blocked=[],
+            specs=[TaskSpec(task_type="storyboard", media_type="image", resource_id=sid, unit_id=sid)],
+            source="session_mcp",
+            origin_session_id=sid,
+            origin_tool_call_id=f"call-{sid}",
+            queue=queue,
+        )
+    lookup = queue.list_batch_ids_for_tasks
+
+    async def fail_once(task_ids):
+        monkeypatch.setattr(queue, "list_batch_ids_for_tasks", lookup)
+        raise TimeoutError("transient bulk lookup failure")
+
+    monkeypatch.setattr(queue, "list_batch_ids_for_tasks", fail_once)
+    coordinator.attach()
+    try:
+        await queue.cancel_all_queued("demo")
+        await coordinator.drain()
+        assert sorted(env.origin_session_id for env in dispatcher.envelopes) == ["sess-a", "sess-b"]
+    finally:
+        await coordinator.stop()
