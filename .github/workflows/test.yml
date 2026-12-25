@@ -249,7 +249,7 @@ jobs:
 
   frontend-static:
     needs: changes
-    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.backend == 'true'
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -272,24 +272,44 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
-        if: needs.changes.outputs.frontend == 'true'
         working-directory: frontend
         run: pnpm typecheck
 
       - name: Lint
-        if: needs.changes.outputs.frontend == 'true'
         working-directory: frontend
         run: pnpm lint
 
       - name: Knip
-        if: needs.changes.outputs.frontend == 'true'
         working-directory: frontend
         run: pnpm knip
 
       - name: Dependency boundaries (dependency-cruiser)
-        if: needs.changes.outputs.frontend == 'true'
         working-directory: frontend
         run: pnpm lint:deps
+
+  browser-build:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
 
       - name: Build
         working-directory: frontend
@@ -336,7 +356,7 @@ jobs:
         run: pnpm test
 
   e2e-live:
-    needs: [changes, frontend-static]
+    needs: [changes, browser-build]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -503,6 +523,7 @@ jobs:
         backend-tests,
         postgres-compat,
         frontend-static,
+        browser-build,
         frontend-tests,
         e2e-live,
         docker-verify,
