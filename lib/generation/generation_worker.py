@@ -479,6 +479,8 @@ class GenerationWorker:
         self.poll_interval = max(0.1, float(TASK_POLL_INTERVAL_SEC))
 
         self._main_task: asyncio.Task | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._enqueue_unsubscribe: Callable[[], None] | None = None
         self._reload_lock = asyncio.Lock()
         self._stop_event = asyncio.Event()
         self._wake_event = asyncio.Event()
@@ -509,6 +511,7 @@ class GenerationWorker:
             provider_projection=provider_projection,
             resume=self._resume,
             settle_interrupted_calls=settle_interrupted_calls or self._settle_interrupted_calls_via_ledger,
+            on_slot_released=self.wake,
         )
 
     async def reload_limits(self) -> None:
@@ -534,7 +537,13 @@ class GenerationWorker:
         if self._main_task and not self._main_task.done():
             return
         await self.reload_limits()
+        self._loop = asyncio.get_running_loop()
         self._wake_event.clear()
+        add_listener: Callable[[Callable[[], None]], Callable[[], None]] | None = getattr(
+            self.queue, "add_enqueue_listener", None
+        )
+        if callable(add_listener) and self._enqueue_unsubscribe is None:
+            self._enqueue_unsubscribe = add_listener(self.wake)
         self._main_task = asyncio.create_task(self._run_loop(), name="generation-worker")
 
     def stop_admission(self) -> None:
@@ -554,6 +563,15 @@ class GenerationWorker:
 
     def wake(self) -> None:
         """Wake the local worker without changing cross-process polling."""
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is not loop:
+                loop.call_soon_threadsafe(self._wake_event.set)
+                return
         self._wake_event.set()
 
     async def _wait_for_wake(self, timeout: float) -> None:  # noqa: ASYNC109 -- 本地唤醒的等待上限，由 asyncio.wait_for 实现；仓库无 trio/anyio cancel scope
@@ -574,6 +592,10 @@ class GenerationWorker:
 
             await self._wait_inflight_completion()
         finally:
+            if self._enqueue_unsubscribe is not None:
+                self._enqueue_unsubscribe()
+                self._enqueue_unsubscribe = None
+            self._loop = None
             if self._owns_lease:
                 await self.queue.release_worker_lease(name=self.lease_name, owner_id=self.owner_id)
             self._owns_lease = False
@@ -627,7 +649,7 @@ class GenerationWorker:
         if self._stop_event.is_set():
             return
         if claimed_any:
-            await asyncio.sleep(0.05)
+            await self._wait_for_wake(0.05)
         else:
             await self._wait_for_wake(self.poll_interval)
 
@@ -737,6 +759,7 @@ class GenerationWorker:
         lease.release()
         if not task.cancelled() and task.exception() is not None:
             self._request_rescan()
+        self.wake()
 
     async def _slot_provider(self, task: dict[str, Any], media_type: str) -> tuple[str, bool]:
         """任务的槽位归属：返回 ``(provider_id, 任务行是否已记录该 provider)``。

@@ -1,7 +1,8 @@
 """Cross-process admission guard for generation and media selection."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Generator
+import contextlib
+from collections.abc import AsyncGenerator, Generator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import BinaryIO
@@ -71,6 +72,45 @@ async def admission_file_lock(*key: str) -> AsyncGenerator[None]:
             handle.close()
 
 
+@asynccontextmanager
+async def admission_file_locks(keys: Sequence[tuple[str, ...]]) -> AsyncGenerator[None]:
+    """Acquire multiple admission file locks in deterministic sorted order to avoid deadlocks."""
+    unique_keys = sorted(set(keys))
+    if not unique_keys:
+        yield
+        return
+
+    def _open_all() -> list[BinaryIO]:
+        opened: list[BinaryIO] = []
+        try:
+            opened.extend(_lock_path(*key).open("a+b") for key in unique_keys)
+            return opened
+        except BaseException:
+            for handle in opened:
+                handle.close()
+            raise
+
+    handles = await run_sync_transaction(_open_all)
+    acquired: list[BinaryIO] = []
+    try:
+        for handle in handles:
+            while True:
+                try:
+                    portalocker.lock(handle, portalocker.LOCK_EX | portalocker.LOCK_NB)
+                    acquired.append(handle)
+                    break
+                except portalocker.AlreadyLocked:
+                    await asyncio.sleep(_POLL_SECONDS)
+        yield
+    finally:
+        for handle in reversed(acquired):
+            with contextlib.suppress(Exception):
+                portalocker.unlock(handle)
+        for handle in handles:
+            with contextlib.suppress(Exception):
+                handle.close()
+
+
 @contextmanager
 def generation_admission_lock_sync(
     *,
@@ -95,4 +135,4 @@ def generation_admission_lock_sync(
             handle.close()
 
 
-__all__ = ["generation_admission_lock", "generation_admission_lock_sync"]
+__all__ = ["admission_file_lock", "admission_file_locks", "generation_admission_lock", "generation_admission_lock_sync"]

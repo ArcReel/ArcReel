@@ -1032,3 +1032,193 @@ async def test_task_terminal_batch_rebuilds_incomplete_snapshot_even_when_stamp_
             ]
     finally:
         await service.shutdown()
+
+
+async def test_unthrottled_burst_coalesces_without_dropping_subscriber(tmp_path):
+    """超过 _PROJECT_QUEUE_SIZE(100) 的非限流任务终态突发经合并后零断连且不丢任务 ID。"""
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+
+    service = ProjectEventService(tmp_path, poll_interval=30.0)
+    await service.start()
+    try:
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            event_name, _initial = await anext(stream)
+            assert event_name == "snapshot"
+
+            for i in range(150):
+                emit_task_terminal_events(
+                    [
+                        {
+                            "project_name": "demo",
+                            "task_id": f"burst-{i}",
+                            "task_type": "storyboard",
+                            "status": "succeeded",
+                        }
+                    ]
+                )
+            await asyncio.sleep(0.05)
+
+            received_ids: set[str] = set()
+            broadcast_frames = 0
+            async with asyncio.timeout(5.0):
+                async for item in stream:
+                    if isinstance(item, dict):
+                        if len(received_ids) >= 150:
+                            break
+                        continue
+                    ename, payload = item
+                    if ename == "changes":
+                        broadcast_frames += 1
+                        for ch in payload["changes"]:
+                            if ch.get("entity_type") == "task":
+                                received_ids.add(ch["entity_id"])
+                        if len(received_ids) >= 150:
+                            break
+                else:
+                    raise AssertionError("subscriber was unexpectedly dropped during 150-task burst")
+
+            assert len(received_ids) == 150
+            assert broadcast_frames < 10
+    finally:
+        await service.shutdown()
+
+
+async def test_incremental_script_cache_reads_only_changed_script_and_handles_deletes(tmp_path):
+    """逐剧本缓存：改 10 个剧本中的 1 个只重读该剧本，删除剧本后准确同步快照。"""
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    for ep in range(1, 11):
+        script = {
+            "episode": ep,
+            "title": f"第{ep}集",
+            "content_mode": "narration",
+            "segments": [
+                {
+                    "segment_id": f"E{ep}S01",
+                    "narration_text": f"台词 {ep}",
+                    "image_prompt": "p",
+                    "video_prompt": "v",
+                    "characters_in_scene": [],
+                    "scenes": [],
+                    "props": [],
+                    "generated_assets": _pending_assets(),
+                }
+            ],
+        }
+        with project_change_source("filesystem"):
+            pm.save_script("demo", script, f"episode_{ep}.json", validate=False)
+
+    service = ProjectEventService(tmp_path, poll_interval=30.0)
+    read_files: list[str] = []
+    orig_readonly = service.pm.load_script_readonly
+
+    def tracked_readonly(project_name: str, filename: str):
+        read_files.append(filename)
+        return orig_readonly(project_name, filename)
+
+    service.pm.load_script_readonly = tracked_readonly  # type: ignore[method-assign]
+    await service.start()
+    try:
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            assert (await anext(stream))[0] == "snapshot"
+            assert len(read_files) == 10
+            read_files.clear()
+
+            # Edit only episode_3.json
+            ep3_path = pm.get_project_path("demo") / "scripts" / "episode_3.json"
+            ep3 = json.loads(ep3_path.read_text(encoding="utf-8"))
+            ep3["segments"][0]["narration_text"] = "修改后的第三集台词，长度发生变化"
+            ep3_path.write_text(json.dumps(ep3, ensure_ascii=False), encoding="utf-8")
+
+            emit_project_change_hint("demo", source="webui")
+            ename, payload = await _next_event(stream, timeout=2.0)
+            assert ename == "changes"
+            assert read_files == ["episode_3.json"]
+            assert any(ch["entity_id"] == "E3S01" and ch["action"] == "updated" for ch in payload["changes"])
+
+            # Delete episode_10.json: zero script reloads for the remaining 9 scripts
+            read_files.clear()
+            (pm.get_project_path("demo") / "scripts" / "episode_10.json").unlink()
+            emit_project_change_hint("demo", source="webui")
+            ename, payload = await _next_event(stream, timeout=2.0)
+            assert ename == "changes"
+            assert read_files == []
+            assert any(ch["entity_type"] == "episode" and ch["entity_id"] == "10" for ch in payload["changes"])
+    finally:
+        await service.shutdown()
+
+
+async def test_idle_channel_ttl_reuses_snapshot_on_reconnect_and_evicts_after_expiry(tmp_path):
+    """末订阅者断开后在空闲 TTL 内重连零重读复用快照；文件变更只增量重读；过期后自动淘汰。"""
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    for ep in range(1, 6):
+        script = {
+            "episode": ep,
+            "title": f"第{ep}集",
+            "content_mode": "narration",
+            "segments": [
+                {
+                    "segment_id": f"E{ep}S01",
+                    "narration_text": f"台词 {ep}",
+                    "image_prompt": "p",
+                    "video_prompt": "v",
+                    "characters_in_scene": [],
+                    "scenes": [],
+                    "props": [],
+                    "generated_assets": _pending_assets(),
+                }
+            ],
+        }
+        with project_change_source("filesystem"):
+            pm.save_script("demo", script, f"episode_{ep}.json", validate=False)
+
+    service = ProjectEventService(tmp_path, poll_interval=30.0, channel_idle_ttl=0.15)
+    read_files: list[str] = []
+    orig_readonly = service.pm.load_script_readonly
+
+    def tracked_readonly(project_name: str, filename: str):
+        read_files.append(filename)
+        return orig_readonly(project_name, filename)
+
+    service.pm.load_script_readonly = tracked_readonly  # type: ignore[method-assign]
+    await service.start()
+    try:
+        # 1. Initial subscribe populates snapshot
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            _, first_snap = await anext(stream)
+            assert len(read_files) == 5
+
+        # 2. Immediate reconnect within TTL reuses snapshot with 0 script reads
+        read_files.clear()
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            _, second_snap = await anext(stream)
+            assert second_snap["fingerprint"] == first_snap["fingerprint"]
+            assert read_files == []
+
+        # 3. Edit 1 script while disconnected; reconnect reads only that 1 script and gives fresh snapshot
+        read_files.clear()
+        ep2_path = pm.get_project_path("demo") / "scripts" / "episode_2.json"
+        ep2 = json.loads(ep2_path.read_text(encoding="utf-8"))
+        ep2["segments"][0]["narration_text"] = "离线期间更新的第二集台词"
+        ep2_path.write_text(json.dumps(ep2, ensure_ascii=False), encoding="utf-8")
+
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            _, third_snap = await anext(stream)
+            assert third_snap["fingerprint"] != first_snap["fingerprint"]
+            assert read_files == ["episode_2.json"]
+
+        # 4. After TTL expires, idle cache is evicted and reconnect performs a full load
+        await asyncio.sleep(0.22)
+        assert "demo" not in service._idle_snapshots
+        read_files.clear()
+        async with service.stream_events("demo", idle_timeout=0.05) as stream:
+            _, fourth_snap = await anext(stream)
+            assert fourth_snap["fingerprint"] == third_snap["fingerprint"]
+            assert len(read_files) == 5
+    finally:
+        await service.shutdown()
