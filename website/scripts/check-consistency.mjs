@@ -24,9 +24,14 @@ function checkDocTranslations() {
     frontmatter: "译文的非翻译元数据与源文不一致",
     anchors: "译文的章节锚点与源文不一致",
   };
-  return translationStatus(repoRoot).map(
-    ({ source, target, state }) => `${labels[state]}：${[source, target].filter(Boolean).join(" ⇄ ")}`,
-  );
+  const cwd = resolve(process.cwd());
+  const inRepo = cwd === repoRoot || cwd.startsWith(`${repoRoot}${sep}`);
+  const lockDir = inRepo ? toPosix(relative(cwd, resolve(websiteDir, "scripts"))) : "website/scripts";
+  const lockPrefix = lockDir ? `${lockDir}/` : "";
+  return translationStatus(repoRoot).map(({ source, target, state }) => {
+    const hint = state === "stale" ? `（核对译文后执行：node ${lockPrefix}translation-lock.mjs record ${source}）` : "";
+    return `${labels[state]}：${[source, target].filter(Boolean).join(" ⇄ ")}${hint}`;
+  });
 }
 
 // index.mdx 的首页卡片标题是 JSX `<h2>`，`{#id}` 语法在 JSX 里不生效，无法补锚点。这里显式登记

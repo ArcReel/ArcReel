@@ -8,7 +8,7 @@ description: 登记角色、造型、场景、道具与商品，复用、生成�
 
 ## 写镜头前先定基准
 
-用 `mcp__arcreel__get_project_context` 读取项目资产和故事设定。按原文或创意列出反复出现的对象，先查同名、别名和已有造型。可复用全局资产时用 `mcp__arcreel__list_global_assets` 查找，核对重名处理后用 `mcp__arcreel__apply_global_assets` 引入。用 `mcp__arcreel__upsert_project_assets` 登记缺少的资产和造型，再让各集引用同一登记名。
+用 `mcp__arcreel__get_project_context` 读取项目资产和故事设定。按原文或创意列出反复出现的对象，先查同名、别名和已有造型。可复用全局资产时用 `mcp__arcreel__list_global_assets` 查找，核对重名处理后用 `mcp__arcreel__apply_global_assets` 引入。用 `mcp__arcreel__upsert_project_assets` 登记缺少的资产和造型，再让各集引用同一登记名。整理已有资产时，用 `mcp__arcreel__rename_asset` 统一改名并同步脚本引用，用 `mcp__arcreel__merge_asset` 合并重复资产，用 `mcp__arcreel__delete_asset` 移入回收站；查看或导入项目素材库文件用 `mcp__arcreel__list_materials` / `mcp__arcreel__import_material`。
 
 每条描述都要让画师能据此复原对象。写清可辨认、能跨镜复用的特征。
 

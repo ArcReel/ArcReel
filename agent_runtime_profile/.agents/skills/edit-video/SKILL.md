@@ -6,7 +6,7 @@ description: 审看素材、挑选版本、剪辑时间线，调整配音、配�
 
 # 剪辑与交付
 
-用 `mcp__arcreel__get_timeline` 找到目标剪辑时间线，读取详情、修订号和 `issues`。首次装配用 `mcp__arcreel__create_timeline` 按脚本建立，另剪一版时复制已有时间线。只改字幕、音量或导出就限定在该任务内。整集首剪先看素材，再定切点。
+用 `mcp__arcreel__get_timeline` 找到目标剪辑时间线，读取详情、修订号和 `issues`。首次装配用 `mcp__arcreel__create_timeline` 按脚本建立，另剪一版时复制已有时间线；重命名或删除时间线用 `mcp__arcreel__rename_timeline` / `mcp__arcreel__delete_timeline`（删除进入回收站，可用 `mcp__arcreel__restore_trash_record` 恢复）。只改字幕、音量或导出就限定在该任务内。整集首剪先看素材，再定切点。
 
 ## 审片与选版
 

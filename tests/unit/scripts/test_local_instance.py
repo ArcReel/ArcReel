@@ -31,3 +31,17 @@ def test_status_writes_utf8_to_legacy_pipes(monkeypatch: pytest.MonkeyPatch) -> 
     assert local_instance.main(["status", "--data-dir", "项目"]) == 0
     assert "项目" in output.getvalue().decode("utf-8")
     assert err.encoding == "utf-8"
+
+
+@pytest.mark.parametrize("flag", ["--skip-build", "--no-build"])
+def test_start_reuses_dist(flag):
+    assert local_instance.build_parser().parse_args(["start", flag]).skip_build is True
+
+
+def test_nonempty_data_dir_preserves_evidence_and_suggests_temporary_dir(tmp_path):
+    evidence = tmp_path / "note.txt"
+    evidence.write_text("keep", encoding="utf-8")
+    with pytest.raises(RuntimeError, match=r"省略 --data-dir.*空目录.*证据文件请放在数据目录之外"):
+        local_instance.prepare_data_dir(tmp_path)
+    assert evidence.read_text(encoding="utf-8") == "keep"
+    assert not (tmp_path / local_instance.SENTINEL_NAME).exists()

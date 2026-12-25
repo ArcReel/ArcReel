@@ -33,6 +33,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ARCREEL_MCP_TOOL = re.compile(r"mcp__arcreel__[a-z0-9_]{1,48}")
+_BUILTIN_SKILLS = frozenset(
+    {
+        "adapt-custom-endpoint",
+        "edit-video",
+        "generate-assets",
+        "generate-script",
+        "generate-storyboard",
+        "skill-creator",
+    }
+)
+_SKILL_PATH_RE = re.compile(r"(?:^|[\\/])\.agents[\\/]skills[\\/]([a-z0-9][a-z0-9_-]{0,63})[\\/]SKILL\.md$", re.I)
 _BUILTIN_TOOLS = frozenset(
     {
         "agent",
@@ -73,6 +84,25 @@ def _bucket_tool_name(raw: str) -> str:
     return raw if raw.lower() in _BUILTIN_TOOLS else "custom_tool"
 
 
+def _observe_skill_usage(managed: ManagedSession, raw_name: str, tool_input: object) -> None:
+    if not isinstance(tool_input, dict):
+        return
+    lower = raw_name.lower()
+    candidate: str | None = None
+    if lower == "skill":
+        raw_skill = tool_input.get("skill") or tool_input.get("name")
+        if isinstance(raw_skill, str) and raw_skill.strip():
+            candidate = raw_skill.strip().lower()
+    elif lower in ("read", "read_file"):
+        raw_path = tool_input.get("file_path") or tool_input.get("path")
+        if isinstance(raw_path, str):
+            match = _SKILL_PATH_RE.search(raw_path.strip())
+            if match:
+                candidate = match.group(1).lower()
+    if candidate:
+        managed.skills_used.add(candidate if candidate in _BUILTIN_SKILLS else "custom")
+
+
 def _record_turn(
     managed: ManagedSession, status: SessionStatus, result: dict[str, Any] | None, *, exc: BaseException | None = None
 ) -> None:
@@ -92,12 +122,16 @@ def _record_turn(
             "failure_key": telemetry_turn_failure_key(managed.turn_assistant_error, result, exc)
             if status == "error"
             else None,
+            "error_stage": ("before_first_tool" if not managed.tool_names else "mid_turn")
+            if status == "error"
+            else None,
             "duration_ms": round((time.monotonic() - managed.turn_started_at) * 1000),
             "steered": managed.steered,
             "approvals_denied": managed.permissions.approvals_denied,
             "tool_calls": len(managed.tool_names),
             "used_tools": sorted(set(managed.tool_names.values())),
             "failed_tools": managed.failed_tools,
+            "skills_used": sorted(managed.skills_used),
         },
     )
 
@@ -108,7 +142,9 @@ def _observe_tools(managed: ManagedSession, frame: dict[str, Any]) -> None:
         if isinstance(event, dict) and event.get("type") == "content_block_start":
             block = event.get("content_block")
             if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("id"), str):
-                managed.tool_names[block["id"]] = _bucket_tool_name(str(block.get("name") or ""))
+                raw_name = str(block.get("name") or "")
+                managed.tool_names[block["id"]] = _bucket_tool_name(raw_name)
+                _observe_skill_usage(managed, raw_name, block.get("input"))
         return
     content = frame.get("content")
     if not isinstance(content, list):
@@ -117,7 +153,9 @@ def _observe_tools(managed: ManagedSession, frame: dict[str, Any]) -> None:
         if not isinstance(block, dict):
             continue
         if block.get("type") == "tool_use" and isinstance(block.get("id"), str):
-            managed.tool_names[block["id"]] = _bucket_tool_name(str(block.get("name") or ""))
+            raw_name = str(block.get("name") or "")
+            managed.tool_names[block["id"]] = _bucket_tool_name(raw_name)
+            _observe_skill_usage(managed, raw_name, block.get("input"))
         elif block.get("type") == "tool_result" and block.get("is_error") and isinstance(block.get("tool_use_id"), str):
             name = managed.tool_names.get(block.get("tool_use_id", ""))
             if name and name not in managed.failed_tools and len(managed.failed_tools) < 10:

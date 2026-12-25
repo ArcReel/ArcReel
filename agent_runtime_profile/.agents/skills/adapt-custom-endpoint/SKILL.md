@@ -31,5 +31,5 @@ description: 当用户要求把采用 JSON 提交后轮询协议的视频或图�
 不回退到 localhost。
 
 设置 `ARCREEL_EMBEDDED_AGENT=1` 时，脚本优先使用 `ARCREEL_API_BASE` 与 `ARCREEL_API_TOKEN`；该 JWT
-有效期 15 分钟且不续期，API 调用返回 401 时告知用户重开会话获取新 token。
+有效期 4 小时且不续期，API 调用返回 401 时告知用户重开会话获取新 token。
 `AUTH_ENABLED=false` 的本地部署可留空 token。

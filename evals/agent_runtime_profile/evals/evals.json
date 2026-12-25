@@ -16,7 +16,7 @@
         },
         {
           "name": "reads_modes_from_project",
-          "text": "从 project.json 确认已定的 content_mode 与 generation_mode，不向用户询问或尝试修改",
+          "text": "从 mcp__arcreel__get_project_context 确认已定的 content_mode 与 generation_mode，不向用户询问或尝试修改",
           "type": "constraint"
         },
         {

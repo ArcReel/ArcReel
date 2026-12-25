@@ -176,7 +176,9 @@ function recordTranslations(root, sources = []) {
   const allMappings = sourceTargets(root);
   const unknown = sources.filter((source) => !allMappings.some(([candidate]) => candidate === source));
   if (unknown.length > 0) {
-    throw new Error(`Unknown translation sources:\n${unknown.join("\n")}`);
+    const needsPrefix = unknown.some((source) => source.startsWith("docs/"));
+    const hint = needsPrefix ? "\nHint: pass repo-relative paths such as `website/docs/...`." : "";
+    throw new Error(`Unknown translation sources:\n${unknown.join("\n")}${hint}`);
   }
   const mappings = sources.length === 0 ? allMappings : allMappings.filter(([source]) => sources.includes(source));
   const missing = mappings.filter(([, target]) => !existsSync(resolve(root, target)));

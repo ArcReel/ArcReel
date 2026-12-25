@@ -906,3 +906,145 @@ async def test_transport_error_fallback_populates_telemetry_without_mutating_db(
         telemetry._queue.clear()
         telemetry._usage.drain(force=True)
         telemetry._enabled = False
+
+
+async def test_session_mcp_records_tool_rollups_with_engine_and_error_codes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mcp import types
+
+    from lib.project.project_manager import ProjectManager
+    from lib.telemetry.client import telemetry
+    from server.mcp.session_mcp import (
+        _CURRENT_SESSION_GRANT,
+        SessionMCPTokenRegistry,
+        build_session_mcp_server,
+    )
+    from server.services.runtime import Services
+
+    projects = ProjectManager(tmp_path)
+    projects.create_project("demo")
+    services = Services.defaults(projects)
+    registry = SessionMCPTokenRegistry()
+    issued = registry.issue(
+        session_id="sess-telemetry-1",
+        project_name="demo",
+        data_root=tmp_path,
+        engine_kind="claude_code",
+    )
+    server = build_session_mcp_server(services_factory=lambda _grant: services)
+    entry = server.get_request_handler("tools/call")
+    assert entry is not None
+    call_handler = entry.handler
+
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    telemetry._enabled = True
+    telemetry._queue.clear()
+    telemetry._mcp.drain(force=True)
+    ctx_token = _CURRENT_SESSION_GRANT.set(issued.grant)
+    req_ctx = SimpleNamespace(meta=None)
+    try:
+        ok_res = await call_handler(req_ctx, types.CallToolRequestParams(name="get_project_context", arguments={}))
+        missing_res = await call_handler(
+            req_ctx, types.CallToolRequestParams(name="get_episode_script", arguments={"script": "episode_99.json"})
+        )
+        bad_path_res = await call_handler(
+            req_ctx,
+            types.CallToolRequestParams(name="get_episode_script", arguments={"script": "scripts/episode_1.json"}),
+        )
+        unknown_res = await call_handler(req_ctx, types.CallToolRequestParams(name="secret_custom_tool", arguments={}))
+        assert not ok_res.is_error
+        assert missing_res.is_error
+        assert bad_path_res.is_error
+        assert unknown_res.is_error
+
+        rollups = telemetry._mcp.drain(force=True)
+        by_key = {(r["source"], r["client_name"], r["tool_name"], r["ok"], r["error_code"]): r for r in rollups}
+        assert ("session_mcp", "claude-code", "get_project_context", True, None) in by_key
+        assert ("session_mcp", "claude-code", "get_episode_script", False, "file_not_found") in by_key
+        assert ("session_mcp", "claude-code", "get_episode_script", False, "invalid_request") in by_key
+        assert ("session_mcp", "claude-code", "__unknown__", False, "tool_not_found") in by_key
+        assert "secret_custom_tool" not in str(rollups)
+    finally:
+        _CURRENT_SESSION_GRANT.reset(ctx_token)
+        telemetry._queue.clear()
+        telemetry._mcp.drain(force=True)
+        telemetry._enabled = False
+
+
+async def test_agent_turn_records_error_stage_and_allowlisted_skills(monkeypatch):
+    from types import SimpleNamespace
+
+    from lib.telemetry.client import telemetry
+    from server.agent_runtime.driver import EngineCapabilities
+    from server.agent_runtime.session_event_loop import SessionEventLoop
+    from server.agent_runtime.session_models import ManagedSession
+
+    async def _noop(*_args, **_kwargs):
+        return None
+
+    handle = SimpleNamespace(capabilities=EngineCapabilities(engine_kind="pi", supports_context_usage=False))
+    managed = ManagedSession(
+        session_id="sess-skill-stage",
+        handle=handle,
+        engine_kind="pi",
+        project_name="demo",
+    )
+    host = SimpleNamespace(
+        sessions={"sess-skill-stage": managed},
+        _unrecorded_wakeups={},
+        persist_status=_noop,
+        reconcile_inputs=_noop,
+        config_revision=lambda _sid: 0,
+        _queue_ops=SimpleNamespace(pump=_noop),
+    )
+    loop = SessionEventLoop(host)
+
+    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
+    telemetry._enabled = True
+    telemetry._queue.clear()
+    try:
+        # Turn 1: instant failure before any tool call
+        await loop.handle_engine_frame(
+            managed, {"type": "system", "subtype": "session_state_changed", "state": "running"}
+        )
+        await loop.handle_engine_frame(
+            managed, {"type": "result", "subtype": "error_during_execution", "is_error": True}
+        )
+        await loop.handle_engine_frame(managed, {"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+        # Turn 2: invokes built-in skill via Skill, built-in skill via Read, and custom skill, then errors mid-turn
+        await loop.handle_engine_frame(
+            managed, {"type": "system", "subtype": "session_state_changed", "state": "running"}
+        )
+        await loop.handle_engine_frame(
+            managed,
+            {
+                "type": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "generate-script"}},
+                    {
+                        "type": "tool_use",
+                        "id": "s2",
+                        "name": "read",
+                        "input": {"path": ".agents/skills/generate-storyboard/SKILL.md"},
+                    },
+                    {"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "my-private-secret-skill"}},
+                ],
+            },
+        )
+        await loop.handle_engine_frame(
+            managed, {"type": "result", "subtype": "error_during_execution", "is_error": True}
+        )
+        await loop.handle_engine_frame(managed, {"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+        turns = [e["properties"] for e in telemetry._queue if e["event"] == "agent_turn_finished"]
+        assert len(turns) == 2
+        assert turns[0]["error_stage"] == "before_first_tool"
+        assert turns[0]["skills_used"] == []
+        assert turns[1]["error_stage"] == "mid_turn"
+        assert turns[1]["skills_used"] == ["custom", "generate-script", "generate-storyboard"]
+        assert "my-private-secret-skill" not in str(turns)
+    finally:
+        telemetry._queue.clear()
+        telemetry._enabled = False
