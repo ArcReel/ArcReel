@@ -239,6 +239,34 @@ def test_quick_website_requires_only_existing_docs(extra, expected, tmp_path, co
     assert commands == [("pnpm", expected)]
 
 
+def test_quick_website_falls_back_when_doc_adds_new_category_subdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, commands
+) -> None:
+    existing = "website/docs/guide/start.md"
+    nested_new = "website/docs/new-cat/sub/page.md"
+    for rel in (existing, nested_new):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    existing_dirs = {"website/docs/guide"}
+
+    def fake_vcs(_root: Path, *args: str) -> str:
+        assert args[:2] == ("cat-file", "-e")
+        _, rel_dir = args[2].split(":", 1)
+        if rel_dir in existing_dirs:
+            return ""
+        raise subprocess.CalledProcessError(1, ("git", *args))
+
+    monkeypatch.setattr(gate, "_vcs", fake_vcs)
+    assert gate.run_domains(["website"], [existing], set(), root=tmp_path, merge_base="a" * 40) == 0
+    assert commands == [("pnpm", "check:docs")]
+
+    commands.clear()
+    assert gate.run_domains(["website"], [nested_new], set(), root=tmp_path, merge_base="a" * 40) == 0
+    assert commands == [("pnpm", "check")]
+
+
 @pytest.mark.parametrize(("code", "expected", "full"), [(0, 0, True), (5, 0, True), (1, 1, False)])
 def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp_path, monkeypatch):
     commands = []
