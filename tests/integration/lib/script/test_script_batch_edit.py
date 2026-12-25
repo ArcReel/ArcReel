@@ -858,3 +858,22 @@ def test_legacy_revision_extras_do_not_change_undo_or_survive_next_write(editor)
     assert undone.success
     assert pm.load_script("demo", "episode_1.json")["segments"][0].get("note") != "later"
     assert "legacy_group" not in index.read_text()
+
+
+def test_missing_history_snapshot_is_a_revision_conflict(editor):
+    pm, service, root = editor
+    changed = service.execute("demo", _command(pm, [{"op": "update", "id": "E1S01", "fields": {"novel_text": "new"}}]))
+    store = RevisionStore(root, "script", "1")
+    (store.directory / f"{changed.before_revision}.json").unlink()
+    result = service.execute("demo", _command(pm, [{"op": "undo", "revision": changed.revision}]))
+    assert result.problems[0].code == "revision_conflict"
+    assert pm.load_script("demo", "episode_1.json")["segments"][0]["novel_text"] == "new"
+
+
+def test_invalid_move_anchor_leaves_script_unchanged():
+    from lib.script.script_editor import ScriptEditError, move_segment
+
+    script = _script()
+    with pytest.raises(ScriptEditError):
+        move_segment(script, "E1S01", "missing")
+    assert script == _script()

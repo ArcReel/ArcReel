@@ -1393,7 +1393,7 @@ class TaskRepository(BaseRepository):
         """取消项目中所有 queued 任务；``exclude_media_types`` 里的媒体类型不取消。"""
         queued_result = await self.session.execute(
             self._scope_query(
-                select(Task).where(
+                select(Task.task_id).where(
                     Task.project_name == project_name,
                     Task.status == "queued",
                     Task.media_type.not_in(exclude_media_types),
@@ -1401,7 +1401,7 @@ class TaskRepository(BaseRepository):
                 Task,
             )
         )
-        task_ids = [t.task_id for t in queued_result.scalars().all()]
+        task_ids = queued_result.scalars().all()
         if not task_ids:
             return {"cancelled_count": 0, "skipped_running_count": 0}
 
@@ -1415,23 +1415,22 @@ class TaskRepository(BaseRepository):
                 finished_at=now,
                 updated_at=now,
             )
+            .returning(Task)
         )
-        result = await self.session.execute(stmt)
-        cancelled_count = rowcount(result)
-
-        await self.session.flush()
-        refreshed = await self.session.execute(
-            select(Task).where(Task.task_id.in_(task_ids), Task.status == "cancelled")
-        )
-        for updated_task in refreshed.scalars().all():
+        cancelled = (await self.session.scalars(stmt)).all()
+        for updated_task in cancelled:
             self._record_terminal_event(updated_task, "cancelled")
 
+        skipped = 0
+        if len(cancelled) < len(task_ids):
+            skipped = (
+                await self.session.scalar(
+                    select(func.count()).select_from(Task).where(Task.task_id.in_(task_ids), Task.status == "running")
+                )
+                or 0
+            )
         await self.session.commit()
-        skipped = len(task_ids) - cancelled_count
-        return {
-            "cancelled_count": cancelled_count,
-            "skipped_running_count": max(0, skipped),
-        }
+        return {"cancelled_count": len(cancelled), "skipped_running_count": skipped}
 
     async def requeue_running(self, *, limit: int = 1000) -> int:
         """救援扳手：批量把 running 任务回队（保留供 ops 手动执行）。

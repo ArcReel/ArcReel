@@ -1517,3 +1517,99 @@ async def test_413_after_submit_attempt(tmp_path, db_factory, channel, mode):
                 with pytest.raises((httpx2.HTTPStatusError, APIStatusError)):
                     await run
         assert post.call_count == 2
+
+
+@pytest.mark.parametrize("channel", ["kling-model-path", "vidu"])
+async def test_image_terminal_poll_settles_lease_before_download(tmp_path, db_factory, channel):
+    from lib.backends.image_backends.kling_model_path import KlingModelPathImageBackend
+    from lib.backends.image_backends.vidu import ViduImageBackend
+
+    async with db_factory() as session:
+        await set_public_base_url(session, PUBLIC_BASE_URL)
+        await session.commit()
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(PNG_BYTES)
+    url = "https://cdn.test/out.png"
+    with (
+        external_image_lease_context(
+            holder_kind="task", holder_id="download", session_factory=db_factory, data_root=tmp_path
+        ),
+        capture_http() as router,
+    ):
+        if channel == "vidu":
+            backend = ViduImageBackend(api_key="key", model="viduq2", base_url="https://vidu.test/ent/v2")
+            router.post("https://vidu.test/ent/v2/reference2image").respond(json={"task_id": "job"})
+            router.get("https://vidu.test/ent/v2/tasks/job/creations").respond(
+                json={"state": "success", "creations": [{"url": url}]}
+            )
+        else:
+            backend = KlingModelPathImageBackend(api_key="key", model="kling-4.0", base_url="https://kling.test")
+            router.post("https://kling.test/image-generation/kling-4.0").respond(
+                json={"code": 0, "data": {"id": "job", "status": "submitted"}}
+            )
+            router.get("https://kling.test/tasks").respond(
+                json={
+                    "code": 0,
+                    "data": [{"id": "job", "status": "succeeded", "outputs": [{"type": "image", "url": url}]}],
+                }
+            )
+        download = router.get(url).mock(return_value=httpx2.Response(400))
+        with pytest.raises(httpx2.HTTPStatusError):
+            await backend.with_prefer_image_url(True).generate(
+                ImageGenerationRequest(
+                    prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
+                )
+            )
+        assert download.call_count == 1
+    async with db_factory() as session:
+        assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "settled"
+
+
+@pytest.mark.parametrize("media", ["video", "image"])
+async def test_declarative_terminal_failure_settles_input_lease(tmp_path, db_factory, media):
+    from lib.backends.http_status_errors import ProviderTaskFailedError
+    from lib.custom_provider.declarative_image_backend import DeclarativeImageBackend
+    from tests.factories import custom_endpoint_definition, image_endpoint_definition
+
+    async with db_factory() as session:
+        await set_public_base_url(session, PUBLIC_BASE_URL)
+        await session.commit()
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(PNG_BYTES)
+    with (
+        external_image_lease_context(
+            holder_kind="task", holder_id="failed", session_factory=db_factory, data_root=tmp_path
+        ),
+        capture_http() as router,
+    ):
+        if media == "video":
+            definition = custom_endpoint_definition(
+                inputs={"first_frame": {"source": "start_image", "encoding": "url"}}
+            )
+            router.post("https://relay.test/v1/video/create").respond(json={"task_id": "job"})
+            router.get("https://relay.test/v1/video/fetch/job").respond(json={"status": "failed", "error": "failed"})
+            with pytest.raises(ProviderTaskFailedError):
+                await DeclarativeVideoBackend(
+                    api_key="key", base_url="https://relay.test", model="m", definition=definition, provider="custom-1"
+                ).generate(
+                    VideoGenerationRequest(
+                        prompt="p", output_path=tmp_path / "out.mp4", start_image=ref, duration_seconds=5
+                    )
+                )
+        else:
+            definition = image_endpoint_definition(inputs={"refs": {"source": "reference_images", "encoding": "url"}})
+            definition["submit"]["body"]["refs"] = "{{ inputs.refs }}"
+            router.post("https://relay.test/v1/images/generations").respond(json={"data": [{"task_id": "job"}]})
+            router.get("https://relay.test/v1/tasks/job").respond(
+                json={"data": {"status": "failed", "error": {"message": "failed"}}}
+            )
+            with pytest.raises(ProviderTaskFailedError):
+                await DeclarativeImageBackend(
+                    api_key="key", base_url="https://relay.test", model="m", definition=definition, provider="custom-1"
+                ).generate(
+                    ImageGenerationRequest(
+                        prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
+                    )
+                )
+    async with db_factory() as session:
+        assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "settled"

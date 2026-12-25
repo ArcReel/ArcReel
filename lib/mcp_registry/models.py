@@ -535,6 +535,10 @@ def resolve_effective_mcp_servers(
                     or stdio_target_changed
                     or (row.url and existing.url and not _same_http_origin(row.url, existing.url))
                 ):
+                    existing.command = None
+                    existing.args.clear()
+                    existing.cwd = None
+                    existing.url = None
                     existing.plain_headers.clear()
                     existing.secret_headers.clear()
                     existing.plain_env.clear()

@@ -1393,3 +1393,32 @@ def test_import_rejects_case_colliding_project_json_variants_before_extraction(t
 
     assert any(err.key == "arch_multiple_project_json" for err in exc_info.value.errors)
     assert pm.list_projects() == []
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_repair_rejects_script_outside_staging_before_editing_it(tmp_path, absolute):
+    staging = tmp_path / "staging"
+    other = tmp_path / "other.json"
+    _write_json(other, {"content_mode": "narration", "characters_in_episode": []})
+    original = other.read_bytes()
+    _write_json(staging / "project.json", {"episodes": [{"script_file": str(other) if absolute else "../other.json"}]})
+
+    with pytest.raises(ProjectArchiveValidationError):
+        ProjectArchiveService(ProjectManager(tmp_path))._repair_project_tree(staging)
+    assert other.read_bytes() == original
+
+
+def test_repair_confines_restoration_target_even_with_valid_snapshot(tmp_path):
+    staging = tmp_path / "staging"
+    name = "../../other"
+    _write_json(staging / "project.json", {"characters": {name: {"character_sheet": "missing.png"}}})
+    snapshot = "versions/characters/sheet_v1.png"
+    _write_bytes(staging / snapshot, b"sheet")
+    _write_json(
+        staging / "versions/versions.json",
+        {"characters": {name: {"current_version": 1, "versions": [{"version": 1, "file": snapshot}]}}},
+    )
+
+    with pytest.raises(ProjectArchiveValidationError):
+        ProjectArchiveService(ProjectManager(tmp_path))._repair_project_tree(staging)
+    assert not (tmp_path / "other.png").exists()

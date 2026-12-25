@@ -1133,7 +1133,9 @@ async def resolve_switch_target(
         if agent and agent.provider_id == provider_id and (agent_id_provided or model_provided):
             if not target_model:
                 options = await list_agent_model_options(session, enabled_drivers=enabled_drivers)
-                choices = next(o.eligible_models for o in options.agents if o.agent.id == agent.id)
+                choices = next((o.eligible_models for o in options.agents if o.agent.id == agent.id), None)
+                if choices is None:
+                    raise MissingAgentError(agent.id)
                 if not choices:
                     raise InvalidAgentSelectionError("no eligible models")
                 target_model = choices[0]

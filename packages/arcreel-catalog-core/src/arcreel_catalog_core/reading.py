@@ -479,7 +479,9 @@ class CatalogReader:
         data = {} if raw is None else self.obj(raw, path)
         self.known_fields(data, path, _CONSTRAINT_FIELDS)
         by_resolution: dict[str, tuple[int, ...]] = {}
-        resolution_map = {} if data.get("by_resolution") is None else self.obj(data["by_resolution"], path)
+        resolution_map = (
+            {} if data.get("by_resolution") is None else self.obj(data["by_resolution"], _at(path, "by_resolution"))
+        )
         for resolution, allowed in resolution_map.items():
             item_path = _at(path, f"by_resolution.{resolution}")
             if resolution not in resolutions:

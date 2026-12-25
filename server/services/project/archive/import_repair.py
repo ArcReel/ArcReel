@@ -182,6 +182,16 @@ class ProjectArchiveImportRepairer:
             diagnostics=diagnostics,
         ) from cause
 
+    @staticmethod
+    def _repair_path(project_dir: Path, relative: str) -> Path:
+        path = try_safe_join(project_dir, relative.replace("\\", "/"))
+        if path is None:
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                errors=[ValidationMessage("arch_extract_path_traversal", {"path": relative})],
+            )
+        return path
+
     def _repair_project_tree(self, project_dir: Path) -> ArchiveDiagnostics:
         diagnostics = ArchiveDiagnostics()
         project_path = project_dir / self.project_manager.PROJECT_FILE
@@ -376,7 +386,7 @@ class ProjectArchiveImportRepairer:
                 if not script_path_rel:
                     continue
 
-                script_path = project_dir / script_path_rel
+                script_path = self._repair_path(project_dir, script_path_rel)
                 if not script_path.exists():
                     if parse_positive_episode_num(episode_meta.get("episode")) is not None:
                         diagnostics.add(
@@ -914,7 +924,7 @@ class ProjectArchiveImportRepairer:
             return False
 
         normalized_value = raw_value.strip().replace("\\", "/")
-        canonical_path = project_dir / canonical_rel
+        canonical_path = self._repair_path(project_dir, canonical_rel)
         resolved_raw = self._resolve_existing_relative(project_dir, normalized_value)
 
         if canonical_path.exists():

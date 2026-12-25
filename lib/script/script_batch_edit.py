@@ -415,15 +415,18 @@ class ScriptBatchEditor:
                         change.writing_base = 0
                     for index, requested in enumerate(command.operations):
                         if isinstance(requested, HistoryOperation):
-                            apply_history(
-                                store,
-                                history,
-                                candidate,
-                                change,
-                                action=requested.op,
-                                number=requested.revision,
-                                base=base_revision,
-                            )
+                            try:
+                                apply_history(
+                                    store,
+                                    history,
+                                    candidate,
+                                    change,
+                                    action=requested.op,
+                                    number=requested.revision,
+                                    base=base_revision,
+                                )
+                            except FileNotFoundError as exc:
+                                raise HistoryConflict from exc
                             if requested.op != "restore" and not change.changed_ids:
                                 raise _AbortEdit(
                                     self._failure(

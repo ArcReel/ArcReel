@@ -245,7 +245,11 @@ def build_asset_router(
                 if entry.get("reference_audio"):
                     entry["voice_updated_at"] = datetime.now(UTC).isoformat()
                 for field in spec.extra_list_fields:
-                    entry[field] = list(extras.get(field) or [])
+                    if field == ALIASES_FIELD:
+                        entry[field] = []
+                        record_asset_aliases(entry, extras.get(field) or [], asset_name=name)
+                    else:
+                        entry[field] = list(extras.get(field) or [])
                 if spec.supports_derivatives:
                     entry[DERIVATIVES_FIELD] = {}
                 with project_change_source("webui"):

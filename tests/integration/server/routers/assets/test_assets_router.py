@@ -640,3 +640,14 @@ class TestDerivativesThroughTheLibrary:
         assert response.json()["succeeded"] == [{"id": created["id"], "name": "王"}]
         entry = pm.load_project("target")["characters"]["王"]
         assert entry[DERIVATIVES_FIELD] == {"战斗装": {"description": "黑甲", "character_sheet": ""}}
+
+
+def test_from_project_missing_source_reports_project_not_found(assets_env):
+    response = assets_env["client"].post(
+        "/api/v1/assets/from-project",
+        json={"project_name": "missing", "resource_type": "character", "resource_id": "Alice"},
+    )
+    assert response.status_code == 404
+    from lib.i18n import _
+
+    assert response.json()["detail"] == _("project_not_found", name="missing")

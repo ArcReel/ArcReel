@@ -9,6 +9,7 @@
 
 import argparse
 import json
+import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,18 +75,10 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
         novel_info = script.get("novel", {})
         scenes_count = len(script.get("scenes", []))
 
-        episode_num = 1
-        filename_lower = script_file.stem.lower()
-        for i in range(1, 100):
-            if f"episode_{i:02d}" in filename_lower or f"episode{i}" in filename_lower:
-                episode_num = i
-                break
-            if f"chapter_{i:02d}" in filename_lower or f"chapter{i}" in filename_lower:
-                episode_num = i
-                break
-            if f"_{i:02d}_" in filename_lower or f"_{i}_" in filename_lower:
-                episode_num = i
-                break
+        match = re.search(r"(?:episode|chapter)_?([0-9]+)", script_file.stem, re.IGNORECASE)
+        if not match:
+            match = re.search(r"_([0-9]+)_", script_file.stem)
+        episode_num = max(1, int(match.group(1))) if match else 1
 
         episodes.append(
             {

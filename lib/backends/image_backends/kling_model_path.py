@@ -284,6 +284,7 @@ class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
                     poll_interval=_POLL_INTERVAL_SECONDS,
                     max_wait=_POLL_MAX_WAIT_SECONDS,
                 )
+                url_session.mark_settled()
 
             urls = kling_model_path_image_urls(final)
             if not urls:

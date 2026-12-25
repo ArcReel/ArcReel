@@ -59,7 +59,7 @@ from lib.backends.backend_runtime import (
     with_artifact_retry,
 )
 from lib.backends.external_image_inputs import is_definite_external_submit_rejection, on_submit_attempt_ambiguous
-from lib.backends.http_status_errors import redacted_status_error
+from lib.backends.http_status_errors import ProviderTaskFailedError, redacted_status_error
 from lib.backends.image_errors import ImageCapabilityError
 from lib.backends.video_backends.metering import video_usage
 from lib.billing.metering import Usage
@@ -948,10 +948,9 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
                 if submit_ambiguous:
                     outcome = "ambiguous"
                 elif submitted:
-                    is_terminal = isinstance(exc, DeclarativeRuntimeError) and exc.code in {
-                        "declarative_job_failed",
-                        "artifact_download_failed",
-                    }
+                    is_terminal = isinstance(exc, ProviderTaskFailedError) or (
+                        isinstance(exc, DeclarativeRuntimeError) and exc.code == "artifact_download_failed"
+                    )
                     outcome = "settled" if is_terminal else "ambiguous"
                 else:
                     outcome = "rejected" if is_definite_external_submit_rejection(exc) else "ambiguous"

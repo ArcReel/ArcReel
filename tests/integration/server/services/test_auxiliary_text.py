@@ -202,3 +202,27 @@ async def test_rejected_acp_probe_falls_back_without_relaxing_permissions(db_fac
     assert [probe.model for probe in blocked.opened_specs] == ["mini-1"]
     assert all(probe.permission_mode == "approval-required" for probe in blocked.opened_specs)
     assert claude.opened_specs[0].model == "claude-haiku-5-5"
+
+
+async def test_style_image_removed_during_analysis_is_an_input_conflict(tmp_path, monkeypatch):
+    import asyncio
+
+    from lib.infra.api_errors import ConflictError
+    from lib.project.project_manager import ProjectManager
+    from server.services.project.style_reference import AuxiliaryTextService, describe_style
+
+    manager = ProjectManager(tmp_path)
+    root = manager.create_project("demo")
+    manager.create_project_metadata("demo", "Demo")
+    image = root / "style_reference.png"
+    image.write_bytes(b"original")
+    manager.update_project("demo", lambda project: project.update(style_image=image.name))
+
+    async def remove_image(*args, **kwargs):
+        await asyncio.to_thread(image.unlink)
+        return "description"
+
+    monkeypatch.setattr(AuxiliaryTextService, "generate", remove_image)
+    with pytest.raises(ConflictError) as caught:
+        await describe_style(manager, "demo")
+    assert caught.value.key == "auxiliary_input_changed"

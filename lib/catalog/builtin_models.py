@@ -6,7 +6,7 @@
 （``server.routers.providers.provider_models.reload_user_added_models``）。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -142,7 +142,7 @@ async def set_builtin_model_enabled(
     """启用或停用一个供应商模型，立即生效。"""
     item = _find_item(await list_builtin_models(session, provider_id), model_id)
     await BuiltinProviderModelRepository(session).set_enabled(provider_id, model_id, enabled)
-    return BuiltinModelItem(item.view, enabled)
+    return replace(item, enabled=enabled)
 
 
 def _media_types_of(views: list[catalog.ProviderModelView]) -> set[str]:

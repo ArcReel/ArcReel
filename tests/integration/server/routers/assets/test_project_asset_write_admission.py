@@ -304,3 +304,12 @@ async def test_product_reference_upload_can_append_during_generation(asset_write
     entry = updated.json()["product"]
     assert (entry["brand"], entry["selling_points"]) == ("Example", ["compact"])
     assert entry["reference_images"] == [old.json()["path"], new.json()["path"]]
+
+
+async def test_create_character_normalizes_aliases(asset_writes):
+    client, manager, _ = asset_writes
+    response = await client.post(
+        "characters", json={"name": "Dana", "description": "guide", "aliases": [" Dana ", " ", " Guide ", "Guide"]}
+    )
+    assert response.status_code == 200, response.text
+    assert manager.load_project("demo")["characters"]["Dana"]["aliases"] == ["Guide"]

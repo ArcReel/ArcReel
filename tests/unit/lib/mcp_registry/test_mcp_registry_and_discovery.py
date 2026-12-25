@@ -411,6 +411,7 @@ def test_stdio_target_controls_credential_inheritance(mode, command, args, inher
         override_mode="define",
         command="tool",
         args_json=["docs"],
+        cwd="/base",
         secret_env_json=store.encrypt_mapping({"BASE_TOKEN": "base"}),
     )
     project = McpServer(
@@ -431,6 +432,7 @@ def test_stdio_target_controls_credential_inheritance(mode, command, args, inher
     if mode == "define":
         expected["PROJECT_TOKEN"] = "project"
     assert effective.env == expected
+    assert effective.cwd == ("/base" if inherited else None)
 
 
 def test_third_party_mcp_omits_host_ssh_agent():
@@ -461,3 +463,27 @@ def test_discovery_classifies_embedded_defaults(tmp_path, template, empty_value)
     assert set(candidate.stripped_secret_keys) == {"Authorization", "X-Private", "X-Literal"}
     assert expand_env_references(template, host_env={}) == "prefix-offline-suffix"
     assert expand_env_references(template, host_env={"MODE": ""}) == empty_value
+
+
+@pytest.mark.parametrize("to_http", [True, False])
+def test_transport_override_discards_previous_target(to_http):
+    stdio = McpServer(
+        name="docs",
+        transport="stdio",
+        enabled=True,
+        override_mode="define",
+        command="tool",
+        args_json=["docs"],
+        cwd="/base",
+    )
+    http = McpServer(name="docs", transport="http", enabled=True, override_mode="define", url="https://docs.test")
+    base, override = (stdio, http) if to_http else (http, stdio)
+    [effective] = resolve_effective_mcp_servers(
+        instance_rows=[base], project_rows=[override], secret_store=SecretStore(master_key="registry-test")
+    )
+    if to_http:
+        assert not effective.command
+        assert not effective.args
+        assert not effective.cwd
+    else:
+        assert not effective.url

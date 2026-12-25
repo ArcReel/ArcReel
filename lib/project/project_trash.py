@@ -748,6 +748,7 @@ def _land_file(
             stem = stem[: FILENAME_MAX_LENGTH - len(suffix)]
         candidate = path.with_name(f"{stem}{suffix}").as_posix()
         if not project_media_path_occupied(project_dir, candidate):
+            target.parent.mkdir(parents=True, exist_ok=True)
             track_write(stored, project_dir / candidate)
             os.replace(stored, project_dir / candidate)
             moved.append((stored, project_dir / candidate))

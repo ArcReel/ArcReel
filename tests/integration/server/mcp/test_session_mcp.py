@@ -322,8 +322,9 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
     assert deliveries[0].status == "pending"
 
 
+@pytest.mark.parametrize("transient_outage", [False, True])
 async def test_delegate_task_blocks_nesting_and_rejects_source_overrides(
-    tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch, transient_outage
 ) -> None:
     bind_session_factory(monkeypatch, db_factory)
     pm = _seed_project(tmp_path)
@@ -405,6 +406,19 @@ async def test_delegate_task_blocks_nesting_and_rejects_source_overrides(
             assert rejected.is_error
         completed = await session.call_tool(DELEGATE_TASK_TOOL_NAME, {"task": "test", "mode": "wait"})
         assert completed.structured_content["delegated_task"]["status"] == "completed"
+
+        if transient_outage:
+            save = WakeupDeliveryRepository.save_terminal_payload
+            failures = 4
+
+            async def recover_after_fallback(repo, delivery_id, payload):
+                nonlocal failures
+                if failures:
+                    failures -= 1
+                    raise OSError("database temporarily unavailable")
+                return await save(repo, delivery_id, payload)
+
+            monkeypatch.setattr(WakeupDeliveryRepository, "save_terminal_payload", recover_after_fallback)
 
         general_res = await session.call_tool(
             DELEGATE_TASK_TOOL_NAME,
