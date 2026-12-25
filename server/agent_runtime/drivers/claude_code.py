@@ -11,7 +11,6 @@ import shutil
 import struct
 import tempfile
 import uuid
-from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
@@ -27,9 +26,7 @@ from lib.agent.protocols import validate_state_namespace
 from lib.agent.session_config import claude_reasoning_cli_args
 from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
-from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -43,10 +40,11 @@ from server.agent_runtime.driver import (
     EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
-    OAuthInteraction,
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.base import (
+    OAuthDriverBase,
+    OAuthLoginProcess,
     SubprocessSessionHandleBase,
     cancel_and_drain_tasks,
     fail_pending_futures,
@@ -57,13 +55,12 @@ from server.agent_runtime.drivers.base import (
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.oauth_callback import forward_callback, has_loopback_callback
-from server.agent_runtime.process_env import build_claude_cli_env
+from server.agent_runtime.process_env import build_agent_cli_env
 from server.agent_runtime.skill_discovery import record_commands
 from server.agent_runtime.slash_commands import is_non_steerable_command, translate_skill_command
 
 logger = logging.getLogger(__name__)
 
-_CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _INITIALIZE_TIMEOUT_S = 60.0
 _CONTROL_REQUEST_TIMEOUT_S = 30.0
 _URL_RE = re.compile(r"https://[^\s\"'<>]+")
@@ -114,14 +111,12 @@ def resolve_claude_cli_path(
     explicit_path: str | None = None,
     *,
     data_root: Path | None = None,
-    project_cwd: Path | None = None,
 ) -> str | None:
     """Resolve Claude Code CLI binary: explicit path > ArcReel managed dir > login shell PATH."""
     return resolve_cli_executable(
         "claude_code",
         explicit_path=explicit_path,
         data_root=data_root,
-        project_cwd=project_cwd,
     ).executable_path
 
 
@@ -129,9 +124,8 @@ def _require_claude_cli_path(
     explicit_path: str | None,
     *,
     data_root: Path | None = None,
-    project_cwd: Path | None = None,
 ) -> str:
-    path = resolve_claude_cli_path(explicit_path, data_root=data_root, project_cwd=project_cwd)
+    path = resolve_claude_cli_path(explicit_path, data_root=data_root)
     if not path:
         raise EngineCLINotFoundError(
             "Claude Code CLI not found. Install Claude Code in the ArcReel runtime environment "
@@ -156,7 +150,7 @@ def _account_ref_from_auth(
 
 
 def _cli_env(config_dir: Path | None, overrides: dict[str, str] | None = None) -> dict[str, str]:
-    env = build_claude_cli_env()
+    env = build_agent_cli_env()
     if overrides:
         env.update(overrides)
     env.pop("CLAUDE_CONFIG_DIR", None)
@@ -353,24 +347,6 @@ def _parse_rate_limit_windows(frame: dict[str, Any]) -> list[AccountLimitWindow]
     return windows
 
 
-@dataclass
-class _OAuthLoginProcess:
-    login_id: str
-    mode: Literal["browser", "remote_callback"]
-    cli_path: str
-    state_dir: str | None
-    process: asyncio.subprocess.Process | None = None
-    status: Literal["pending", "verifying", "completed", "failed"] = "pending"
-    interaction_kind: Literal["paste_code", "paste_callback_url", "browser_only"] | None = None
-    status_message: str | None = None
-    authorize_url: str | None = None
-    error: str | None = None
-    account_ref: str | None = None
-    account_label: str | None = None
-    plan_tier: str | None = None
-    reader_task: asyncio.Task[None] | None = None
-
-
 class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
     """Live bidirectional stream-json session driving one ``claude`` CLI subprocess."""
 
@@ -383,12 +359,10 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         spec: EngineSessionSpec,
         cli_path: str | None,
         limits_cache: dict[str, list[AccountLimitWindow]],
-        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._spec = spec
         self._cli_path = cli_path
         self._limits_cache = limits_cache
-        self._cli_manager = cli_manager if cli_manager is not None else get_cli_lifecycle_manager()
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
         self._mcp_env_vars: dict[str, str] = {}
@@ -562,7 +536,6 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             _require_claude_cli_path,
             self._cli_path,
             data_root=self._spec.data_root,
-            project_cwd=self._spec.project_cwd,
         )
         mcp_path = await run_sync_transaction(self._prepare_temp_mcp_config)
         env = await run_sync_transaction(self._build_env)
@@ -595,28 +568,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             self._effort_rejected = True
 
     async def _initialize(self, cmd: list[str], env: dict[str, str]) -> None:
-        try:
-            proc = await spawn_cli(
-                *cmd,
-                engine="claude_code",
-                spec=self._spec,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(self._spec.project_cwd),
-                env=env,
-                limit=_CLI_STDOUT_BUFFER_LIMIT,
-            )
-        except FileNotFoundError as exc:
-            raise EngineCLINotFoundError(f"Claude Code CLI not found at {cmd[0]!r}") from exc
-        except (OSError, NotImplementedError) as exc:
-            raise EngineConnectionError(f"Failed to spawn Claude Code CLI: {exc}") from exc
-
-        self._process = proc
-        self._stdout_task = asyncio.create_task(self._read_stdout(), name=f"claude-stdout-{self._spec.session_id}")
-        self._stderr_task = asyncio.create_task(
-            self._read_stderr(self._observe_stderr), name=f"claude-stderr-{self._spec.session_id}"
-        )
+        await self._spawn_and_attach("claude_code", cmd, env, observe=self._observe_stderr)
 
         try:
             async with asyncio.timeout(_INITIALIZE_TIMEOUT_S):
@@ -715,23 +667,18 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self._fail_pending_controls(exc)
+            fail_pending_futures(self._pending_controls, exc)
             self._event_queue.put_nowait(exc)
         finally:
             rc = await proc.wait()
             if rc not in (0, None) and not self._closed:
                 err = EngineProcessError(f"Claude Code CLI exited with code {rc}", exit_code=rc)
-                self._fail_pending_controls(err)
+                fail_pending_futures(self._pending_controls, err)
                 self._event_queue.put_nowait(err)
             self._event_queue.put_nowait(None)
 
     def _forget_control(self, request_id: str, _task: asyncio.Task[None]) -> None:
         self._control_tasks.pop(request_id, None)
-
-    def _fail_pending_controls(self, exc: BaseException) -> None:
-        for fut in list(self._pending_controls.values()):
-            if not fut.done():
-                fut.set_exception(exc)
 
     def _handle_control_response(self, frame: dict[str, Any]) -> None:
         response = frame.get("response")
@@ -904,9 +851,6 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         await self._run_close_once(_do_close)
 
 
-_terminate_process = terminate_subprocess
-
-
 async def _probe_output(*cmd: str, env: dict[str, str], deadline_seconds: float) -> bytes:
     proc = await spawn_cli(
         *cmd, engine="claude_code", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
@@ -916,10 +860,10 @@ async def _probe_output(*cmd: str, env: dict[str, str], deadline_seconds: float)
             stdout, _ = await proc.communicate()
         return stdout
     finally:
-        await _terminate_process(proc)
+        await terminate_subprocess(proc)
 
 
-class ClaudeCodeDriver:
+class ClaudeCodeDriver(OAuthDriverBase[OAuthLoginProcess]):
     """``AgentEngineDriver`` implementation backed directly by the local ``claude`` CLI."""
 
     def __init__(
@@ -928,17 +872,12 @@ class ClaudeCodeDriver:
         default_cli_path: str | None = None,
         oauth_timeout: float = 600,
         oauth_retention: float = 300,
-        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._oauth_timeout = oauth_timeout
         self._oauth_retention = oauth_retention
         self._default_cli_path = default_cli_path
-        self._cli_manager = cli_manager
         self._limits_cache: dict[str, list[AccountLimitWindow]] = {}
-        self._oauth_logins: dict[str, _OAuthLoginProcess] = {}
-
-    def _active_cli_manager(self) -> CliLifecycleManager:
-        return self._cli_manager if self._cli_manager is not None else get_cli_lifecycle_manager()
+        self._oauth_logins = {}
 
     @property
     def engine_kind(self) -> str:
@@ -961,7 +900,6 @@ class ClaudeCodeDriver:
             spec=spec,
             cli_path=explicit or self._default_cli_path,
             limits_cache=self._limits_cache,
-            cli_manager=self._active_cli_manager(),
         )
 
     async def probe_auth(
@@ -1070,7 +1008,7 @@ class ClaudeCodeDriver:
             env=env,
         )
         login_id = f"oauth-{uuid.uuid4().hex[:12]}"
-        state = _OAuthLoginProcess(
+        state = OAuthLoginProcess(
             login_id=login_id,
             mode=mode,
             cli_path=resolved,
@@ -1081,58 +1019,38 @@ class ClaudeCodeDriver:
         url_ready = asyncio.Event()
 
         async def _monitor() -> None:
-            try:
-                async with asyncio.timeout(self._oauth_timeout):
-                    assert proc.stdout is not None
-                    while True:
-                        raw = await proc.stdout.readline()
-                        if not raw:
-                            break
-                        text = raw.decode("utf-8", errors="replace").strip()
-                        if text:
-                            match = _URL_RE.search(text)
-                            if match and state.authorize_url is None:
-                                state.authorize_url = match.group(0).rstrip(").,]")
-                                if mode == "browser":
-                                    state.interaction_kind = "browser_only"
-                                elif has_loopback_callback(state.authorize_url):
-                                    state.interaction_kind = "paste_callback_url"
-                                else:
-                                    state.interaction_kind = "paste_code"
-                                url_ready.set()
-                    rc = await proc.wait()
-                    probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
-                    if rc == 0 and probe.logged_in:
-                        state.status = "completed"
-                        state.account_ref = probe.account_ref
-                        state.account_label = probe.account_label
-                        state.plan_tier = probe.plan_tier
-                    else:
-                        state.status = "failed"
-                        state.error = f"claude auth login exited with code {rc}"
-            except TimeoutError:
-                state.status = "failed"
-                state.error = "OAuth login expired"
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                state.status = "failed"
-                state.error = redact_diagnostic_text(exc)
-            finally:
-                await _terminate_process(proc)
-                state.process = None
-                url_ready.set()
-                asyncio.get_running_loop().call_later(self._oauth_retention, self._oauth_logins.pop, login_id, None)
+            async with self._monitor_login(state, url_ready):
+                assert proc.stdout is not None
+                while True:
+                    raw = await proc.stdout.readline()
+                    if not raw:
+                        break
+                    text = raw.decode("utf-8", errors="replace").strip()
+                    if text:
+                        match = _URL_RE.search(text)
+                        if match and state.authorize_url is None:
+                            state.authorize_url = match.group(0).rstrip(").,]")
+                            if mode == "browser":
+                                state.interaction_kind = "browser_only"
+                            elif has_loopback_callback(state.authorize_url):
+                                state.interaction_kind = "paste_callback_url"
+                            else:
+                                state.interaction_kind = "paste_code"
+                            url_ready.set()
+                rc = await proc.wait()
+                probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
+                if rc == 0 and probe.logged_in:
+                    state.status = "completed"
+                    state.account_ref = probe.account_ref
+                    state.account_label = probe.account_label
+                    state.plan_tier = probe.plan_tier
+                else:
+                    state.status = "failed"
+                    state.error = f"claude auth login exited with code {rc}"
 
         state.reader_task = asyncio.create_task(_monitor(), name=f"claude-oauth-{login_id}")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(url_ready.wait(), timeout=3.0)
-        return self._to_oauth_response(state)
-
-    async def poll_oauth_login(self, login_id: str) -> OAuthLoginStart:
-        state = self._oauth_logins.get(login_id)
-        if state is None:
-            raise KeyError(f"oauth login session not found: {login_id}")
         return self._to_oauth_response(state)
 
     async def complete_oauth_callback(
@@ -1184,24 +1102,6 @@ class ClaudeCodeDriver:
         return [
             window.model_copy(update={"account_ref": account_ref}) for window in self._limits_cache.get(account_ref, [])
         ]
-
-    @staticmethod
-    def _to_oauth_response(state: _OAuthLoginProcess) -> OAuthLoginStart:
-        return OAuthLoginStart(
-            login_id=state.login_id,
-            engine_kind="claude_code",
-            mode=state.mode,
-            status=state.status,
-            status_message=state.status_message if state.status in ("pending", "verifying") else None,
-            interaction=OAuthInteraction(kind=state.interaction_kind, authorize_url=state.authorize_url)
-            if state.interaction_kind is not None
-            else None,
-            authorize_url=state.authorize_url,
-            account_ref=state.account_ref,
-            account_label=state.account_label,
-            plan_tier=state.plan_tier,
-            error=state.error,
-        )
 
 
 __all__ = ["CLAUDE_CODE_CAPABILITIES", "ClaudeCodeDriver", "ClaudeCodeSessionHandle", "resolve_claude_cli_path"]

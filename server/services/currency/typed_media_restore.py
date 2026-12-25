@@ -143,7 +143,6 @@ async def restore_typed_media_resource(
             prepared = await run_sync_transaction(versions.prepare_media, content, retry=True)
             async with generation_admission_lock(
                 project_name=project_name,
-                script_file=target.script_file,
                 resource_id=resource_id,
             ):
                 if resource_type == "audio":

@@ -20,8 +20,8 @@ from lib.artifacts.visual_artifact_provenance import (
     build_grid_composite_visual_basis,
     project_basis_records_asset_names,
     project_basis_style_description,
-    visual_file_digest,
 )
+from lib.material.work_files import material_file_digest
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE, split_derivative_artifact_id
 from lib.project.asset_types import ASSET_SPECS, normalize_asset_bucket
 from lib.project.project_manager import ProjectManager, get_project_manager
@@ -62,7 +62,7 @@ def request_input(
     if editing:
         image = path / resource_relative_path(resource, resource_id)
         try:
-            return visual_file_digest(image), True
+            return material_file_digest(image), True
         except FileNotFoundError:
             return None, True
     if task_type == "storyboard" and script_file:
@@ -70,7 +70,6 @@ def request_input(
         image_input = storyboard_image_input(
             projects.load_project(project_name),
             script,
-            episode=script["episode"],
             resource_id=resource_id,
             observation=project_input_observation(path),
         )

@@ -8,19 +8,25 @@ import os
 import platform
 import shutil
 import subprocess
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
+from abc import ABC, abstractmethod
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.cli_lifecycle import windows_npm_command
 from lib.infra.async_thread import run_noninterruptible_async, settle_transaction
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.driver import (
+    EngineCLINotFoundError,
+    EngineConnectionError,
     EngineError,
     EngineInputNotSentError,
     EngineSessionHandle,
     EngineSessionSpec,
+    OAuthInteraction,
+    OAuthLoginStart,
 )
 from server.agent_runtime.process_registry import register_process, terminate_group
 
@@ -192,6 +198,85 @@ async def probe_cli_version(
     return text.splitlines()[0].strip() if text else None
 
 
+CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
+
+
+@dataclass
+class OAuthLoginProcess:
+    login_id: str
+    mode: Literal["browser", "remote_callback"]
+    cli_path: str
+    state_dir: str | None
+    process: asyncio.subprocess.Process | None = None
+    status: Literal["pending", "verifying", "completed", "failed"] = "pending"
+    interaction_kind: Literal["device_code", "paste_code", "paste_callback_url", "browser_only"] | None = None
+    status_message: str | None = None
+    authorize_url: str | None = None
+    error: str | None = None
+    account_ref: str | None = None
+    account_label: str | None = None
+    plan_tier: str | None = None
+    reader_task: asyncio.Task[None] | None = None
+    user_code: str | None = None
+
+
+class OAuthDriverBase[LoginT: OAuthLoginProcess](ABC):
+    """Shared login state, timeout handling and process cleanup for CLI drivers."""
+
+    _oauth_logins: dict[str, LoginT]
+    _oauth_timeout: float
+    _oauth_retention: float
+
+    @property
+    @abstractmethod
+    def engine_kind(self) -> str: ...
+
+    @contextlib.asynccontextmanager
+    async def _monitor_login(self, state: LoginT, ready: asyncio.Event) -> AsyncGenerator[None]:
+        proc = state.process
+        assert proc is not None
+        try:
+            async with asyncio.timeout(self._oauth_timeout):
+                yield
+        except TimeoutError:
+            state.status = "failed"
+            state.error = "OAuth login expired"
+        except Exception as exc:
+            state.status = "failed"
+            state.error = redact_diagnostic_text(exc)
+        finally:
+            await terminate_subprocess(proc)
+            state.process = None
+            ready.set()
+            asyncio.get_running_loop().call_later(self._oauth_retention, self._oauth_logins.pop, state.login_id, None)
+
+    async def poll_oauth_login(self, login_id: str) -> OAuthLoginStart:
+        state = self._oauth_logins.get(login_id)
+        if state is None:
+            raise KeyError(f"oauth login session not found: {login_id}")
+        return self._to_oauth_response(state)
+
+    def _to_oauth_response(self, state: LoginT) -> OAuthLoginStart:
+        return OAuthLoginStart(
+            login_id=state.login_id,
+            engine_kind=self.engine_kind,
+            mode=state.mode,
+            status=state.status,
+            status_message=state.status_message if state.status in ("pending", "verifying") else None,
+            interaction=OAuthInteraction(
+                kind=state.interaction_kind, authorize_url=state.authorize_url, user_code=state.user_code
+            )
+            if state.interaction_kind is not None
+            else None,
+            authorize_url=state.authorize_url,
+            user_code=state.user_code,
+            account_ref=state.account_ref,
+            account_label=state.account_label,
+            plan_tier=state.plan_tier,
+            error=state.error,
+        )
+
+
 class SubprocessSessionHandleBase(EngineSessionHandle):
     """Common JSON-line subprocess transport and shutdown helpers for CLI-backed session handles."""
 
@@ -243,6 +328,38 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
                 raise EngineInputNotSentError(f"{self.engine_label} CLI stdin rejected input") from exc
             await proc.stdin.drain()
 
+    @abstractmethod
+    async def _read_stdout(self) -> None: ...
+
+    async def _spawn_and_attach(
+        self, engine: str, cmd: Sequence[str], env: dict[str, str], *, observe: Callable[[str], None] | None = None
+    ) -> None:
+        try:
+            self._process = await spawn_cli(
+                *cmd,
+                engine=engine,
+                spec=self._spec,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=str(self._spec.project_cwd),
+                env=env,
+                limit=CLI_STDOUT_BUFFER_LIMIT,
+            )
+        except FileNotFoundError as exc:
+            label = "ACP executable" if engine == "acp" else f"{self.engine_label} CLI"
+            raise EngineCLINotFoundError(f"{label} not found at {cmd[0]!r}") from exc
+        except (OSError, NotImplementedError) as exc:
+            label = "ACP process" if engine == "acp" else f"{self.engine_label} CLI"
+            raise EngineConnectionError(f"Failed to spawn {label}: {exc}") from exc
+
+        self._stdout_task = asyncio.create_task(
+            self._read_stdout(), name=f"{self.stderr_log_prefix}-stdout-{self._spec.session_id}"
+        )
+        self._stderr_task = asyncio.create_task(
+            self._read_stderr(observe), name=f"{self.stderr_log_prefix}-stderr-{self._spec.session_id}"
+        )
+
     async def _read_stderr(self, observe: Callable[[str], None] | None = None) -> None:
         proc = self._process
         if proc is None or proc.stderr is None:
@@ -289,6 +406,9 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
 
 
 __all__ = [
+    "CLI_STDOUT_BUFFER_LIMIT",
+    "OAuthDriverBase",
+    "OAuthLoginProcess",
     "SubprocessSessionHandleBase",
     "cancel_and_drain_tasks",
     "close_subprocess_stdin",

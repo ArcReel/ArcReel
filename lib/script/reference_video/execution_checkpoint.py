@@ -53,7 +53,6 @@ ReferenceGenerationType = Literal["i2v", "r2v"]
 _SCHEMA_VERSION = 7
 _AUDIO_TRACK_SCHEMA_VERSION = 6
 _PROVIDER_ASSET_SCHEMA_VERSION = 5
-CHECKPOINT_SCHEMA_VERSION = _SCHEMA_VERSION
 _NO_NARRATION_SCHEMA_VERSION = 4
 _NARRATION_CURRENCY_SCHEMA_VERSION = 3
 _VISUAL_BASIS_SCHEMA_VERSION = 2
@@ -768,38 +767,10 @@ class _VideoSubmissionCheckpoint:
     _FIELDS = _PROVIDER_ASSET_FIELDS | {"audio_track"}
 
     @property
-    def artifact_episode(self) -> int | None:
-        return self.artifact_currency.episode if self.artifact_currency is not None else None
-
-    @property
     def artifact_visual_basis(self) -> ArtifactBasisDescriptor | None:
         if self.artifact_currency is not None:
             return self.artifact_currency.visual_descriptor
         return self.legacy_artifact_visual_basis
-
-    @property
-    def artifact_speech_basis(self) -> ArtifactBasisDescriptor | None:
-        return self.artifact_currency.speech_descriptor if self.artifact_currency is not None else None
-
-    @property
-    def artifact_duration_basis(self) -> ArtifactBasisDescriptor | None:
-        return self.artifact_currency.duration_descriptor if self.artifact_currency is not None else None
-
-    @property
-    def artifact_video_basis(self) -> ArtifactBasisDescriptor | None:
-        return self.artifact_currency.video_descriptor if self.artifact_currency is not None else None
-
-    @property
-    def artifact_voice_style_speakers(self) -> tuple[str, ...]:
-        return self.artifact_currency.voice_style_speakers if self.artifact_currency is not None else ()
-
-    @property
-    def artifact_duration_tiers(self) -> tuple[int, ...]:
-        return self.artifact_currency.duration_tiers if self.artifact_currency is not None else ()
-
-    @property
-    def artifact_reference_image_limit(self) -> int | None:
-        return self.artifact_currency.reference_image_limit if self.artifact_currency is not None else None
 
     def __post_init__(self) -> None:
         if (
@@ -1289,13 +1260,6 @@ def load_task_video_checkpoint(task: dict[str, Any]) -> VideoSubmissionCheckpoin
     return checkpoint
 
 
-def load_task_reference_checkpoint(task: dict[str, Any]) -> ReferenceSubmissionCheckpoint:
-    checkpoint = load_task_video_checkpoint(task)
-    if not isinstance(checkpoint, ReferenceSubmissionCheckpoint):
-        raise ReferenceExecutionIdentityError("task does not contain a reference-video checkpoint")
-    return checkpoint
-
-
 def classify_video_resume_state(
     task: dict[str, Any],
 ) -> tuple[VideoResumeState, VideoSubmissionCheckpoint | None]:
@@ -1319,7 +1283,6 @@ def classify_video_resume_state(
 
 
 __all__ = [
-    "CHECKPOINT_SCHEMA_VERSION",
     "CURRENCY_CHECKPOINT_SCHEMA_VERSIONS",
     "FormalVideoSubmissionCheckpoint",
     "FreeVideoSubmissionCheckpoint",
@@ -1336,7 +1299,6 @@ __all__ = [
     "cleanup_staged_provider_media",
     "cleanup_staged_provider_media_async",
     "free_staging_path",
-    "load_task_reference_checkpoint",
     "load_task_video_checkpoint",
     "stage_provider_media",
     "stage_provider_media_for_task",

@@ -22,8 +22,8 @@ from .base import (
     TextCapability,
     TextGenerationRequest,
     TextGenerationResult,
-    check_truncation,
     resolve_schema,
+    warn_if_truncated,
 )
 from .reasoning import encode_gemini_thinking_config, validate_reasoning_effort
 from .streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute_stream, is_native_schema_rejection
@@ -284,11 +284,10 @@ class GeminiTextBackend:
                             text="".join(text).strip(),
                             provider=self.name,
                             model=self.model,
-                            truncated=check_truncation(
+                            truncated=warn_if_truncated(
                                 candidate.finish_reason.value,
                                 provider=self.name,
                                 model=self.model,
-                                structured=False,
                                 truncation_values=("MAX_TOKENS", "CONTINUATION"),
                                 output_tokens=tokens.output_tokens,
                             ),

@@ -370,7 +370,7 @@ async def update_endpoint(
     if current is None:
         raise NotFoundError("custom_endpoint_not_found")
     if mirror.kind != current.kind:
-        await _check_kind_change_keeps_attachments(repo, endpoint_id, mirror.kind, _t)
+        await _check_kind_change_keeps_attachments(repo, endpoint_id, mirror.kind)
     if mirror.media_type != current.media_type:
         await _check_media_type_change_has_no_attachments(repo, endpoint_id, mirror.media_type)
     row = await repo.update(
@@ -402,7 +402,6 @@ async def _check_kind_change_keeps_attachments(
     repo: CustomEndpointRepository,
     endpoint_id: int,
     new_kind: str,
-    _t: Callable[..., str],
 ) -> None:
     """换了容器类型的定义不得把在用的挂接弄坏。
 

@@ -32,11 +32,6 @@ def create_backend(name: str, **kwargs: Any) -> VideoBackend:
     return _BACKEND_FACTORIES[name](**kwargs)
 
 
-def get_registered_backends() -> list[str]:
-    """返回所有已注册的后端名称。"""
-    return list(_BACKEND_FACTORIES.keys())
-
-
 def video_capabilities_for_model(name: str, model_id: str, entry: CatalogEntry | None = None) -> VideoCapabilities:
     """读某后端对某 model 声明的视频能力 —— 纯查表，不构造实例（无需 api_key）。
 

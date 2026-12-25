@@ -131,7 +131,6 @@ class _Fixture:
         return storyboard_image_input(
             self.project,
             self.script,
-            episode=1,
             resource_id=resource_id,
             observation=self.observation(),
         )

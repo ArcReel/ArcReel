@@ -8,6 +8,7 @@ import logging
 import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -121,7 +122,7 @@ from lib.speech.audio_utils import (
     AUDIO_REFERENCE_MAX_SECONDS,
     AUDIO_REFERENCE_MIN_SECONDS,
     probe_audio_duration_seconds,
-    probe_existing_audio_duration_seconds,
+    probe_existing_media_duration_seconds,
 )
 from lib.speech.narration_config import (
     USE_TTS,
@@ -431,7 +432,6 @@ async def execute_storyboard_task(
         _generation_input = storyboard_image_input(
             _project,
             _script,
-            episode=_script_input.episode,
             resource_id=resource_id,
             observation=project_input_observation(_project_path),
         )
@@ -644,7 +644,7 @@ async def execute_tts_task(
     async def _measure_staged(staged_path: Path) -> None:
         nonlocal duration_seconds
         try:
-            measured_duration = await probe_existing_audio_duration_seconds(staged_path)
+            measured_duration = await probe_existing_media_duration_seconds(staged_path)
         except (Exception, asyncio.CancelledError) as exc:
             tts_selection_errors.append(exc)
             return
@@ -1509,86 +1509,6 @@ def _originals_have_no_claims(
     return ()
 
 
-async def execute_character_task(
-    project_name: str,
-    resource_id: str,
-    payload: dict[str, Any],
-    *,
-    user_id: str = DEFAULT_USER_ID,
-    task_id: str | None = None,
-    claimed_provider_id: str | None = None,
-) -> dict[str, Any]:
-    return await execute_asset_sheet_task(
-        "character",
-        project_name,
-        resource_id,
-        payload,
-        user_id=user_id,
-        task_id=task_id,
-        claimed_provider_id=claimed_provider_id,
-    )
-
-
-async def execute_scene_task(
-    project_name: str,
-    resource_id: str,
-    payload: dict[str, Any],
-    *,
-    user_id: str = DEFAULT_USER_ID,
-    task_id: str | None = None,
-    claimed_provider_id: str | None = None,
-) -> dict[str, Any]:
-    return await execute_asset_sheet_task(
-        "scene",
-        project_name,
-        resource_id,
-        payload,
-        user_id=user_id,
-        task_id=task_id,
-        claimed_provider_id=claimed_provider_id,
-    )
-
-
-async def execute_prop_task(
-    project_name: str,
-    resource_id: str,
-    payload: dict[str, Any],
-    *,
-    user_id: str = DEFAULT_USER_ID,
-    task_id: str | None = None,
-    claimed_provider_id: str | None = None,
-) -> dict[str, Any]:
-    return await execute_asset_sheet_task(
-        "prop",
-        project_name,
-        resource_id,
-        payload,
-        user_id=user_id,
-        task_id=task_id,
-        claimed_provider_id=claimed_provider_id,
-    )
-
-
-async def execute_product_task(
-    project_name: str,
-    resource_id: str,
-    payload: dict[str, Any],
-    *,
-    user_id: str = DEFAULT_USER_ID,
-    task_id: str | None = None,
-    claimed_provider_id: str | None = None,
-) -> dict[str, Any]:
-    return await execute_asset_sheet_task(
-        "product",
-        project_name,
-        resource_id,
-        payload,
-        user_id=user_id,
-        task_id=task_id,
-        claimed_provider_id=claimed_provider_id,
-    )
-
-
 async def execute_grid_task(
     project_name: str,
     resource_id: str,
@@ -1894,10 +1814,10 @@ _TASK_EXECUTORS = {
     "video": execute_video_task,
     "tts": execute_tts_task,
     "voice_sample": execute_character_voice_sample_task,
-    "character": execute_character_task,
-    "scene": execute_scene_task,
-    "prop": execute_prop_task,
-    "product": execute_product_task,
+    "character": partial(execute_asset_sheet_task, "character"),
+    "scene": partial(execute_asset_sheet_task, "scene"),
+    "prop": partial(execute_asset_sheet_task, "prop"),
+    "product": partial(execute_asset_sheet_task, "product"),
     "grid": execute_grid_task,
     "reference_video": execute_reference_video_task,
     "image_edit": execute_image_edit_task,

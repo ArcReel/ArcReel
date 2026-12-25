@@ -35,7 +35,6 @@ class DataRootMigrationContext:
 
     layout: DataRootLayout
     session_factory: AsyncSessionFactory
-    sdk_config_dir: Path | None = None
 
 
 MigrationStep = Callable[[DataRootMigrationContext], Awaitable[None]]
@@ -423,14 +422,13 @@ async def migrate_data_root_layout(
     data_root: Path,
     *,
     session_factory: AsyncSessionFactory,
-    sdk_config_dir: Path | None = None,
 ) -> None:
     """把 ``data_root`` 迁到当前布局；完成标记已在时什么都不做。"""
     layout = DataRootLayout(data_root)
     marker = layout.layout_migration_marker_path
     if await asyncio.to_thread(marker.is_file):
         return
-    context = DataRootMigrationContext(layout=layout, session_factory=session_factory, sdk_config_dir=sdk_config_dir)
+    context = DataRootMigrationContext(layout=layout, session_factory=session_factory)
     for step in _STEPS:
         name = getattr(step, "__name__", repr(step))
         logger.info("数据根布局迁移：执行 %s", name)

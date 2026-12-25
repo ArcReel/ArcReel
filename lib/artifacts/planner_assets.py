@@ -41,8 +41,8 @@ from lib.artifacts.visual_artifact_provenance import (
     build_uploaded_storyboard_basis,
     project_basis_records_asset_names,
     project_basis_style_description,
-    visual_file_digest,
 )
+from lib.material.work_files import material_file_digest
 from lib.project.asset_derivatives import (
     DERIVATIVE_ASSET_TYPE,
     derivative_artifact_id,
@@ -203,8 +203,8 @@ class AssetAndGridPlannerMixin(PlannerBase):
         try:
             if same_present_file(artifact, snapshot):
                 return None
-            artifact_digest = visual_file_digest(artifact)
-            snapshot_digest = visual_file_digest(snapshot)
+            artifact_digest = material_file_digest(artifact)
+            snapshot_digest = material_file_digest(snapshot)
         except OSError:
             return None
         self._remember_dependency_digest(artifact, artifact_digest)
@@ -356,7 +356,6 @@ class AssetAndGridPlannerMixin(PlannerBase):
                     lambda episode=episode, resource_id=resource_id: storyboard_image_input(
                         self.project,
                         episode.script,
-                        episode=episode.episode,
                         resource_id=resource_id,
                         observation=observation,
                         catalog=catalog,

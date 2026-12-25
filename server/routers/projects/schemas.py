@@ -1,12 +1,9 @@
 """项目管理路由的请求与响应模型及字段校验器。"""
 
-import logging
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import HTTPException
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
-
-logger = logging.getLogger(__name__)
 
 from lib.agent.profile_manifest import ContentMode
 from lib.episode.episode_target_duration import (
@@ -26,8 +23,6 @@ from lib.speech.narration_config import (
 )
 from lib.speech.speech_rate import MAX_SPEECH_RATE_UPS, MIN_SPEECH_RATE_UPS, is_valid_speech_rate
 from server.http.i18n import Translator
-
-router = APIRouter()
 
 
 def _reject_bool_speech_rate(value: object) -> object:

@@ -12,8 +12,8 @@ from lib.backends.text_backends.base import (
     TextGenerationResult,
     TokenParam,
     chat_completion_result,
-    check_truncation,
     resolve_schema,
+    warn_if_truncated,
 )
 from lib.backends.text_backends.reasoning import (
     encode_openai_chat_reasoning,
@@ -174,12 +174,11 @@ class OpenAITextBackend:
                         yield TextDelta(content)
             if finish_reason is not None:
                 result = chat_completion_result(text="".join(parts), provider=self.name, model=self.model, usage=usage)
-                result.truncated = check_truncation(
+                result.truncated = warn_if_truncated(
                     finish_reason,
                     provider=self.name,
                     model=self.model,
                     output_tokens=result.output_tokens,
-                    structured=False,
                 )
                 delivered = True
                 yield result

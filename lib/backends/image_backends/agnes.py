@@ -6,7 +6,6 @@ URL 或 base64，立即落地为本地资产。T2I 与 I2I 共用同一端点，
 """
 
 import asyncio
-import base64
 import logging
 from pathlib import Path
 from typing import ClassVar
@@ -30,10 +29,10 @@ from lib.backends.image_backends.base import (
     ImageRequestFacts,
     download_image_to_path,
     per_image_usage,
+    write_base64_image,
 )
 from lib.backends.providers import PROVIDER_AGNES
 from lib.billing.metering import Usage
-from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
 
 logger = logging.getLogger(__name__)
@@ -219,7 +218,7 @@ class AgnesImageBackend(UrlImageInputMixin):
                 logger.warning("Agnes 结果 URL 下载失败，改用响应内 b64_json 落盘")
 
         if b64:
-            await _write_base64_image(b64, output_path)
+            await write_base64_image(b64, output_path)
             return None
 
         data_items = data.get("data")
@@ -237,23 +236,6 @@ class AgnesImageBackend(UrlImageInputMixin):
         可重试：终态刚签发的产物地址可能尚未在对象存储侧传播。其余 4xx 确定性失败。
         """
         await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="Agnes 图像")
-
-
-async def _write_base64_image(b64: str, output_path: Path) -> None:
-    """解码 base64 图片并写盘（解码 + 写盘 offload 到线程）。
-
-    容忍少数中转返回 data URI（``data:image/...;base64,<payload>``）：剥前缀后再解码。
-    """
-    payload = b64
-    if payload.startswith("data:") and "," in payload:
-        payload = payload.split(",", 1)[1]
-
-    def _decode_and_save() -> None:
-        image_bytes = base64.b64decode(payload)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(image_bytes)
-
-    await run_noninterruptible_sync(_decode_and_save)
 
 
 class AgnesTierImageBackend(AgnesImageBackend):

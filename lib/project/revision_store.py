@@ -183,23 +183,6 @@ class RevisionStore:
             )
             return self._write(entries, info, content)
 
-    def restore(
-        self, number: int, *, author: RevisionAuthor, summary: str, changed_ids: Sequence[str | int]
-    ) -> RevisionInfo:
-        """恢复来源永久保留，即使本次操作产生的新修订将来被清理。"""
-        with self._locked() as entries:
-            index = self._find(entries, number)
-            source = entries[index]
-            entries[index] = source.model_copy(update={"was_restored": True})
-            info = RevisionInfo(
-                number=entries[-1].number + 1,
-                author=author,
-                summary=summary,
-                changed_ids=tuple(changed_ids),
-                restored_from=source.number,
-            )
-            return self._write(entries, info, load_json(self._path(source.number)))
-
     def import_history(self, revisions: Sequence[Revision]) -> None:
         """在迁移写日志内一次发布完整历史，不覆盖已有修订。"""
         with self._locked(create=True) as entries:

@@ -299,9 +299,6 @@ def build(
     activate_artifact_target_state(path, bump_schema=False)
 
 
-CONTENT_FACT_FIELDS = ("content_digest", "content_size", "content_mtime_ns")
-
-
 def prepare_exchange_history() -> None:
     """将当前 v22 项目的 SQLite 版本历史导出为逻辑 ``versions/versions.json`` 并移除数据库文件，供启动迁移激活基准测量。"""
 

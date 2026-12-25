@@ -1204,6 +1204,15 @@ def backup_project_skill(project: Path, path: Path) -> None:
             project_trash.record_deletion(project, {"kind": "agent_profile", "path": relative}, files)
 
 
+def _require_profile_mapping(profile_dir: Path, content_mode: ContentMode) -> dict[str, str]:
+    if not profile_dir.exists():
+        raise ProfileMissingError(f"Profile dir not found: {profile_dir}")
+    mapping = resolve_profile_files_for_mode(profile_dir, content_mode)
+    if not mapping:
+        raise ProfileEmptyError(f"Profile dir empty, likely deploy misconfig: {profile_dir}")
+    return mapping
+
+
 def sync_profile_to_project(
     profile_dir: Path,
     project_dir: Path,
@@ -1213,11 +1222,7 @@ def sync_profile_to_project(
     projection_adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
 ) -> dict:
     """profile → project_dir 物化主入口（.agents/skills/ + AGENTS.md + Claude 投影）。"""
-    if not profile_dir.exists():
-        raise ProfileMissingError(f"Profile dir not found: {profile_dir}")
-    mapping = resolve_profile_files_for_mode(profile_dir, content_mode)
-    if not mapping:
-        raise ProfileEmptyError(f"Profile dir empty, likely deploy misconfig: {profile_dir}")
+    mapping = _require_profile_mapping(profile_dir, content_mode)
 
     project_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1275,11 +1280,7 @@ def get_profile_status(
     content_mode: ContentMode,
 ) -> dict[str, object]:
     """Return project-local files that a full built-in reset would discard."""
-    if not profile_dir.exists():
-        raise ProfileMissingError(f"Profile dir not found: {profile_dir}")
-    mapping = resolve_profile_files_for_mode(profile_dir, content_mode)
-    if not mapping:
-        raise ProfileEmptyError(f"Profile dir empty, likely deploy misconfig: {profile_dir}")
+    mapping = _require_profile_mapping(profile_dir, content_mode)
 
     loaded = load_manifest(project_dir)
     dest_files = enumerate_dest_files(project_dir)
@@ -1331,11 +1332,7 @@ def force_resync_profile(
     projection_adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
 ) -> dict:
     """强制按 P 覆盖 D 并更新 manifest 与投影，清除 tombstone。"""
-    if not profile_dir.exists():
-        raise ProfileMissingError(f"Profile dir not found: {profile_dir}")
-    mapping = resolve_profile_files_for_mode(profile_dir, content_mode)
-    if not mapping:
-        raise ProfileEmptyError(f"Profile dir empty, likely deploy misconfig: {profile_dir}")
+    mapping = _require_profile_mapping(profile_dir, content_mode)
 
     target = {_normalize_profile_rel_path(rel) for rel in paths} if paths is not None else set(mapping)
 

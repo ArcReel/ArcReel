@@ -19,7 +19,7 @@ from arcreel_market_core.endpoint_definition import (
     render_request,
 )
 from lib.backends.video_frame_slots import resolve_first_frame_aspect_ratio
-from lib.custom_provider.builtin_definitions import declarative_video_capabilities
+from lib.custom_provider.capabilities import video_capabilities_from_definition
 from lib.custom_provider.declarative_backend import (
     OVERRIDE_BASE_URL,
     apply_path_overrides,
@@ -124,7 +124,7 @@ def _video_variables(
 ) -> dict[str, object]:
     """视频定义的生成参数变量。"""
     aspect_ratio = resolve_first_frame_aspect_ratio(
-        caps=declarative_video_capabilities(definition),
+        caps=video_capabilities_from_definition(definition),
         aspect_ratio=parameters.aspect_ratio,
         has_first_frame=any(
             inputs.get(name) is not None

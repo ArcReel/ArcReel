@@ -56,7 +56,7 @@ class VisualReference:
 
         evidence: dict[str, object] = {
             "role": self.role,
-            "sha256": self.content_digest or visual_file_digest(self.path),
+            "sha256": self.content_digest or material_file_digest(self.path),
         }
         if self.logical_type is not None:
             evidence["logical_identity"] = {
@@ -91,7 +91,7 @@ def snapshot_visual_references(references: Sequence[VisualReference]) -> tuple[V
     return tuple(
         replace(
             reference,
-            content_digest=reference.content_digest or visual_file_digest(reference.path),
+            content_digest=reference.content_digest or material_file_digest(reference.path),
         )
         for reference in references
     )
@@ -104,7 +104,7 @@ def visual_references_match_snapshot(references: Sequence[VisualReference]) -> b
         if reference.content_digest is None:
             raise ValueError("visual reference comparison requires frozen snapshots")
         try:
-            current_digest = visual_file_digest(reference.path)
+            current_digest = material_file_digest(reference.path)
         except OSError:
             return False
         if current_digest != reference.content_digest:
@@ -431,7 +431,7 @@ def build_storyboard_video_artifact_visual_basis(
                 "sha256": (
                     _require_sha256("storyboard_image_digest", storyboard_image_digest)
                     if storyboard_image_digest is not None
-                    else visual_file_digest(storyboard_image)
+                    else material_file_digest(storyboard_image)
                 ),
             }
         )
@@ -442,7 +442,7 @@ def build_storyboard_video_artifact_visual_basis(
                 "sha256": (
                     _require_sha256("end_frame_image_digest", end_frame_image_digest)
                     if end_frame_image_digest is not None
-                    else visual_file_digest(end_frame_image)
+                    else material_file_digest(end_frame_image)
                 ),
             }
         )
@@ -686,20 +686,9 @@ def _composite_evidence(composite_image: Path, source_composite_digest: str | No
         "sha256": (
             _require_sha256("source_composite_digest", source_composite_digest)
             if source_composite_digest is not None
-            else visual_file_digest(composite_image)
+            else material_file_digest(composite_image)
         )
     }
-
-
-def visual_file_digest(path: Path) -> str:
-    """Hash one visual input without loading the whole file into memory.
-
-    A remote content version whose local work file was evicted keeps its recorded digest: a cache miss is
-    not a missing formal image (``lib.material.work_files.material_file_digest``).  Readers of the bytes
-    fetch the work file first.
-    """
-
-    return material_file_digest(path)
 
 
 def _require_sha256(field: str, value: object) -> str:
@@ -742,7 +731,6 @@ __all__ = [
     "build_uploaded_video_basis",
     "project_basis_records_asset_names",
     "snapshot_visual_references",
-    "visual_file_digest",
     "visual_references_match_snapshot",
     "without_asset_names",
 ]

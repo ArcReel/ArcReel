@@ -51,7 +51,6 @@ async def test_storyboard_admission_reserves_every_image_in_the_later_submit(
                 project,
                 script,
                 root,
-                episode=1,
                 resource_id="E1S02",
                 limit=(limit, "vidu"),
                 observation=ManifestInputObservation(root, adapter),
@@ -66,7 +65,7 @@ async def test_storyboard_admission_reserves_every_image_in_the_later_submit(
             adapter = InMemoryArtifactManifestAdapter(artifacts={previous_path, *images})
             adapter.put_entry(ArtifactKey.episode_storyboard(1, "E1S01"), ArtifactManifestEntry(previous_path, "basis"))
         assembled = storyboard_image_input(
-            project, script, episode=1, resource_id="E1S02", observation=ManifestInputObservation(root, adapter)
+            project, script, resource_id="E1S02", observation=ManifestInputObservation(root, adapter)
         )
         assert not assembled.gaps
         backend = ViduImageBackend(api_key="test", base_url="https://api.vidu.com")

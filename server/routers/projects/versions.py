@@ -13,6 +13,7 @@ from fastapi import APIRouter
 
 logger = logging.getLogger(__name__)
 
+from lib.artifacts.artifact_version_provenance import is_typed_media_resource
 from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, VersionManager
 from lib.generation.asset_admission import AssetTarget, asset_admission_locks, check_asset_write
 from lib.generation.generation_queue import get_generation_queue
@@ -26,7 +27,6 @@ from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.grid.grid_access import ensure_grid_writable
 from lib.telemetry.client import telemetry
 from server.services.currency.artifact_version_restore import (
-    is_typed_media_restore_resource,
     is_typed_media_version_restorable,
 )
 from server.services.currency.non_typed_media_restore import restore_non_typed_version
@@ -75,32 +75,6 @@ _RESOURCE_TO_ASSET_TYPE: dict[str, str] = {
     "props": "prop",
     "products": "product",
 }
-
-
-def _restore_non_typed_version(
-    *,
-    versions: VersionManager,
-    resource_type: str,
-    project_name: str,
-    resource_id: str,
-    version: int,
-    current_file: Path,
-    file_path: str,
-    project_path: Path,
-) -> dict[str, Any]:
-    """Delegate the locked restore transaction while retaining Web admission semantics."""
-    return restore_non_typed_version(
-        project_manager=get_project_manager(),
-        versions=versions,
-        resource_type=resource_type,
-        project_name=project_name,
-        resource_id=resource_id,
-        version=version,
-        current_file=current_file,
-        file_path=file_path,
-        project_path=project_path,
-        change_source="webui",
-    )
 
 
 @router.get("/projects/{project_name}/versions/{resource_type}/{resource_id}")
@@ -237,7 +211,7 @@ async def restore_resource_version(
         return response
 
     try:
-        if is_typed_media_restore_resource(resource_type):
+        if is_typed_media_resource(resource_type):
             vm = await asyncio.to_thread(get_version_manager, project_name)
             with project_change_source("webui"):
                 return restored(
@@ -259,7 +233,9 @@ async def restore_resource_version(
             project_path = get_project_manager().get_project_path(project_name)
             current_file, file_path = _resolve_resource_path(resource_type, resource_id, project_path)
 
-            result = _restore_non_typed_version(
+            result = restore_non_typed_version(
+                project_manager=get_project_manager(),
+                change_source="webui",
                 versions=vm,
                 resource_type=resource_type,
                 project_name=project_name,

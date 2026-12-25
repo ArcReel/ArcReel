@@ -51,32 +51,16 @@ from server.routers.projects import (
 from server.routers.projects.archive_routes import export_project_archive, get_archive_service
 from server.routers.projects.schemas import (
     CreateProjectRequest,
-    EpisodePatch,
-    InsertScriptItemRequest,
-    MoveScriptItemRequest,
-    RegisteredCount,
-    UpdateEpisodeRequest,
-    UpdateOverviewRequest,
     UpdateProjectRequest,
-    UpdateSceneRequest,
-    UpdateSegmentRequest,
-    UpdateShotRequest,
-    WorkspaceEpisode,
-    WorkspaceResponse,
-    WorkspaceSummary,
     validated_episode_target_duration,
     validated_speech_rate,
 )
 from server.routers.projects.script_routes import (
-    get_script_batch_editor,
     get_script_batch_editor_factory,
-    preview_script_item_prompts,
-    script_revision,
 )
 from server.routers.projects.workspace_routes import (
     ProjectSummaryServiceDep,
     get_project_summary_service,
-    get_video_capabilities,
     merge_episode_summaries,
     project_status_payload,
 )
@@ -447,28 +431,12 @@ router.include_router(source_overview_routes.router)
 
 __all__ = [
     "CreateProjectRequest",
-    "EpisodePatch",
-    "InsertScriptItemRequest",
-    "MoveScriptItemRequest",
-    "RegisteredCount",
-    "UpdateEpisodeRequest",
-    "UpdateOverviewRequest",
     "UpdateProjectRequest",
-    "UpdateSceneRequest",
-    "UpdateSegmentRequest",
-    "UpdateShotRequest",
-    "WorkspaceEpisode",
-    "WorkspaceResponse",
-    "WorkspaceSummary",
     "export_project_archive",
     "get_archive_service",
     "get_project_summary_service",
-    "get_script_batch_editor",
     "get_script_batch_editor_factory",
-    "get_video_capabilities",
-    "preview_script_item_prompts",
     "purge_deleted_project",
     "router",
-    "script_revision",
     "self_auth_router",
 ]

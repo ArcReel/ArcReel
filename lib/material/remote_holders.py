@@ -9,7 +9,7 @@
 - :class:`GlobalAssetLibraryHolder`：全局资产库主图与角色衍生图（在条目锁内复核并清除远端定位）。
 
 后续无版本项目媒体（Spec 3：尾帧、角色/商品原图、风格参考图）可实现 :class:`RemoteContentHolder` 并通过
-:func:`register_remote_content_holder_factory` 或 ``extra_holders`` 接入，无需改写收敛编排器。
+``extra_holders`` 接入，无需改写收敛编排器。
 """
 
 import asyncio
@@ -19,7 +19,7 @@ import json
 import logging
 import os
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -137,20 +137,6 @@ class RemoteContentHolder(Protocol):
     ) -> None:
         """持有方转正后同步撤下其已不再使用的正式对象引用（不主动触发远端删除）。"""
         ...
-
-
-type RemoteHolderFactory = Callable[
-    [DataRootLayout, AsyncSessionFactory],
-    RemoteContentHolder,
-]
-
-_EXTRA_HOLDER_FACTORIES: list[RemoteHolderFactory] = []
-
-
-def register_remote_content_holder_factory(factory: RemoteHolderFactory) -> None:
-    """为后续无版本项目媒体（Spec 3）预留的持有方扩展注册入口。"""
-    if factory not in _EXTRA_HOLDER_FACTORIES:
-        _EXTRA_HOLDER_FACTORIES.append(factory)
 
 
 def _matches_connection(locator: ObjectLocator | None, connection_id: int, bucket: str) -> bool:
@@ -1447,7 +1433,6 @@ def default_remote_holders(
         DeletedProjectsHolder(layout),
         GlobalAssetLibraryHolder(layout, session_factory),
     ]
-    holders.extend(factory(layout, session_factory) for factory in _EXTRA_HOLDER_FACTORIES)
     holders.extend(extra_holders)
     return holders
 
@@ -1514,10 +1499,8 @@ __all__ = [
     "PromoteResult",
     "RemoteContentHolder",
     "RemoteContentItem",
-    "RemoteHolderFactory",
     "build_local_digest_index",
     "default_remote_holders",
     "read_verified_local",
-    "register_remote_content_holder_factory",
     "verify_and_read_local",
 ]

@@ -232,7 +232,7 @@ async def _native(
         state = await asyncio.to_thread(codex._session_codex_home, agent, binding, data_root)
         try:
             binary = await asyncio.to_thread(
-                codex._require_codex_cli_path, agent.cli_path or cli_path, data_root=data_root, project_cwd=project
+                codex._require_codex_cli_path, agent.cli_path or cli_path, data_root=data_root
             )
             env = await asyncio.to_thread(codex._codex_env, state)
             result = await codex.list_codex_skills(binary, env, project, fresh)

@@ -108,13 +108,11 @@ def validate_audio_target(
 def parse_typed_media_version_target(
     resource_type: str,
     record: Mapping[str, Any],
-    *,
-    read_audio: Callable[[Mapping[str, Any]], TypedMediaVersionTarget] = read_audio_target,
 ) -> TypedMediaVersionTarget:
     """Validate a version record without consulting mutable runtime config."""
 
     if resource_type == "audio":
-        return read_audio(record)
+        return read_audio_target(record)
     if not is_typed_media_resource(resource_type):
         raise ValueError(f"resource type does not carry typed artifact metadata: {resource_type}")
     script_file = record.get("execution_script_file")

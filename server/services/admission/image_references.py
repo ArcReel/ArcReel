@@ -211,14 +211,12 @@ def storyboard_reference_images(
     script: dict[str, Any],
     project_path: Path,
     *,
-    episode: int,
     resource_id: str,
     observation: InputObservation | None = None,
 ) -> list[VisualReference]:
     assembled = storyboard_image_input(
         project,
         script,
-        episode=episode,
         resource_id=resource_id,
         observation=observation if observation is not None else project_input_observation(project_path),
     )
@@ -230,7 +228,6 @@ def check_storyboard_image_limit(
     script: dict[str, Any],
     project_path: Path,
     *,
-    episode: int,
     resource_id: str,
     limit: tuple[int | None, str],
     observation: InputObservation | None = None,
@@ -240,7 +237,6 @@ def check_storyboard_image_limit(
         project,
         script,
         project_path,
-        episode=episode,
         resource_id=resource_id,
         observation=observation,
     )

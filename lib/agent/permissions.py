@@ -18,17 +18,6 @@ ApprovalCategory = Literal[
     "command", "file_read", "file_write", "mcp_elicitation", "generic", "read_only", "edit", "generate", "destructive"
 ]
 SESSION_ALLOWABLE_CATEGORIES: frozenset[ApprovalCategory] = frozenset({"edit", "file_write"})
-APPROVAL_CATEGORIES: tuple[ApprovalCategory, ...] = (
-    "command",
-    "file_read",
-    "file_write",
-    "mcp_elicitation",
-    "generic",
-    "read_only",
-    "edit",
-    "generate",
-    "destructive",
-)
 
 ApprovalDecision = Literal[
     "allow_once",
@@ -36,12 +25,6 @@ ApprovalDecision = Literal[
     "deny",
     "deny_with_feedback",
 ]
-APPROVAL_DECISIONS: tuple[ApprovalDecision, ...] = (
-    "allow_once",
-    "allow_session",
-    "deny",
-    "deny_with_feedback",
-)
 
 
 class InvalidPermissionModeError(ValueError):
@@ -154,8 +137,6 @@ def classify_tool_approval_category(tool_name: str) -> ApprovalCategory:
 
 
 __all__ = [
-    "APPROVAL_CATEGORIES",
-    "APPROVAL_DECISIONS",
     "DEFAULT_PERMISSION_MODE",
     "PERMISSION_MODES",
     "SESSION_ALLOWABLE_CATEGORIES",

@@ -39,7 +39,7 @@ from lib.backends.image_errors import ImageCapabilityError
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.catalog.lifecycle import entry_lifecycle
-from lib.config.registry import PROVIDER_REGISTRY, ProviderMeta
+from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.comfyui.failures import ComfyuiError
@@ -525,11 +525,6 @@ def _run_response(run: TrialRun, translate: Translator, names: DisplayNames) -> 
     return TrialRunResponse(**payload)
 
 
-def _has_usable_credentials(meta: ProviderMeta, config: Mapping[str, str | None]) -> bool:
-    """凭证够不够装配用。"""
-    return has_usable_builtin_credentials(meta, config)
-
-
 async def _model_ref_target(
     model_ref: ModelRefInput,
     session: AsyncSession,
@@ -581,7 +576,7 @@ async def _model_ref_target(
             except ModelNotInCatalogError as exc:
                 raise BadRequestError("endpoint_test_model_unavailable") from exc
             config = builtin.config.credentials
-            if not _has_usable_credentials(PROVIDER_REGISTRY[model_ref.provider_id], config):
+            if not has_usable_builtin_credentials(PROVIDER_REGISTRY[model_ref.provider_id], config):
                 raise BadRequestError("missing_credentials")
             definition = None
             credentials = None
@@ -596,7 +591,7 @@ async def _model_ref_target(
             except (ModelNotInCatalogError, ValueError) as exc:
                 raise BadRequestError("endpoint_test_model_unavailable") from exc
             config = builtin_img.config.credentials
-            if not _has_usable_credentials(PROVIDER_REGISTRY[model_ref.provider_id], config):
+            if not has_usable_builtin_credentials(PROVIDER_REGISTRY[model_ref.provider_id], config):
                 raise BadRequestError("missing_credentials")
             entry = view.entry
 

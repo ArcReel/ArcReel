@@ -47,7 +47,6 @@ from server.services.runtime import (
     unexpected_problem,
 )
 
-ASSET_TABLES = tuple(spec.bucket_key for spec in ASSET_SPECS.values())
 MERGEABLE_ASSET_TABLES = tuple(ASSET_SPECS[asset_type].bucket_key for asset_type in MERGEABLE_ASSET_TYPES)
 ProjectAssetType = Literal["character", "scene", "prop", "product"]
 
@@ -548,7 +547,6 @@ def delete_asset_summary(value: DeleteAssetResult) -> str:
 
 
 __all__ = [
-    "ASSET_TABLES",
     "MERGEABLE_ASSET_TABLES",
     "DeleteAssetEpisodeRef",
     "DeleteAssetRequest",

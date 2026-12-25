@@ -107,7 +107,6 @@ def _candidates(
     kind: str,
     *,
     episode: int,
-    resolver: ArtifactCurrencyResolver,
     explicit: bool,
 ) -> tuple[list[GenerationCandidate], dict[str, GenerationProblem]]:
     """Build the addressable TTS units plus the reasons some cannot be generated.
@@ -200,7 +199,6 @@ async def generate_narration_audio(
                 id_field,
                 kind,
                 episode=episode,
-                resolver=resolver,
                 explicit=segment_ids is not None,
             )
             selection = select_generation_targets(

@@ -98,9 +98,6 @@ def _remove_task_staging_path(path: Path) -> None:
         path.unlink()
 
 
-_remove_task_video_staging_path = _remove_task_staging_path
-
-
 def cleanup_staged_video_output(
     project_path: Path,
     resource_type: str,
@@ -110,7 +107,7 @@ def cleanup_staged_video_output(
     """Remove the deterministic interrupted output owned by one video task."""
 
     output_path = safe_join(project_path, resource_relative_path(resource_type, resource_id))
-    _remove_task_video_staging_path(task_video_staging_path(output_path, task_id))
+    _remove_task_staging_path(task_video_staging_path(output_path, task_id))
 
 
 async def _discard_staged_output(path: Path | None) -> None:
@@ -352,7 +349,7 @@ class MediaGenerator:
             raise ValueError("formal video output requires a task_id")
         staged_output_path = task_video_staging_path(output_path, task_id)
         if clear_existing:
-            _remove_task_video_staging_path(staged_output_path)
+            _remove_task_staging_path(staged_output_path)
         return staged_output_path, staged_output_path
 
     @staticmethod
@@ -1466,7 +1463,7 @@ class MediaGenerator:
                     if checkpoint_metadata is not None:
                         version_metadata.update(checkpoint_metadata)
                 if staged_output_path is not None and not staged_output_owned:
-                    await run_sync_transaction(_remove_task_video_staging_path, staged_output_path)
+                    await run_sync_transaction(_remove_task_staging_path, staged_output_path)
                     staged_output_owned = True
 
             from lib.backends.external_image_inputs import resolve_external_image_session_factory

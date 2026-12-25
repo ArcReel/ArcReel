@@ -12,7 +12,6 @@ from typing import Any
 PROVIDER_PARAMS = ("provider", "provider_id", "claimed_provider_id", "actual_provider_id")
 MODEL_PARAM = "model"
 SUCCESSOR_PARAM = "successor"
-DISPLAY_NAME_PARAMS = frozenset((*PROVIDER_PARAMS, MODEL_PARAM))
 
 
 AGENT_PROVIDER_PREFIX = "agent-"

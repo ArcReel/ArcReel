@@ -34,8 +34,7 @@ def warn_if_truncated(
     """检测模型响应是否因 token 上限被截断，若是则 logger.warning。
 
     返回 True 表示被截断（供调用方用于进一步处理）。自由文本（无 response_schema）
-    的截断只告警不抛错，由结果的 ``truncated`` 标记带给调用方；结构化输出的截断须走
-    :func:`check_truncation` 升级为硬错误。
+    的截断只告警不抛错，由结果的 ``truncated`` 标记带给调用方；结构化输出的截断由流式执行层升级为硬错误。
     """
     if finish_reason is None:
         return False
@@ -176,37 +175,6 @@ def strip_json_code_fence(text: str) -> str:
 
 
 DEFAULT_MAX_OUTPUT_TOKENS = 64000
-
-
-def check_truncation(
-    finish_reason: str | None,
-    *,
-    provider: str,
-    model: str,
-    structured: bool,
-    output_tokens: int | None = None,
-    truncation_values: tuple[str, ...] = ("length", "MAX_TOKENS", "max_tokens"),
-) -> bool:
-    """检测输出截断：结构化输出（``structured=True``）截断是硬错误，自由文本告警并返回 True。
-
-    ``structured`` 由调用方按本次 ``generate()`` 的原始请求是否带 response_schema 传入——
-    判断口径是"这次生成诉求"而非"这次具体 wire 调用是否真的带了 schema 参数"，故内部降级
-    路径即使为兜底策略（如把 schema 写进 prompt）临时清空了 response_schema，仍应把
-    ``structured=True`` 显式传下来。
-
-    截断即抛 :class:`TextOutputTruncatedError`，天然短路调用方的校验重试循环——重发同一份
-    必然再截断的请求没有意义。
-    """
-    truncated = warn_if_truncated(
-        finish_reason,
-        provider=provider,
-        model=model,
-        output_tokens=output_tokens,
-        truncation_values=truncation_values,
-    )
-    if truncated and structured:
-        raise TextOutputTruncatedError(provider=provider, model=model, output_tokens=output_tokens)
-    return truncated
 
 
 class TextCapability(StrEnum):

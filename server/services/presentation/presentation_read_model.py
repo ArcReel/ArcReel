@@ -13,12 +13,16 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifestEntry,
     ProjectArtifactManifestAdapter,
 )
-from lib.artifacts.artifact_version_provenance import is_uploaded_video_version, uploaded_video_version_basis
+from lib.artifacts.artifact_version_provenance import (
+    is_uploaded_video_version,
+    parse_typed_media_version_target,
+    uploaded_video_version_basis,
+)
 from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager
 from lib.artifacts.version_media import version_media
 from lib.generation.generation_admission import generation_admission_lock
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.content_digest import unprefixed
+from lib.infra.content_digest import prefixed_sha256_file, unprefixed
 from lib.infra.json_io import atomic_write_bytes, serialize_json_bytes
 from lib.infra.path_safety import safe_join
 from lib.project.project_manager import ProjectManager
@@ -30,7 +34,7 @@ from lib.speech.narration_delivery import (
     USE_TTS,
     build_narration_audio_basis,
 )
-from lib.speech.speech_artifact_provenance import RenditionVariant, SelectedMediaEvidence, media_content_digest
+from lib.speech.speech_artifact_provenance import RenditionVariant, SelectedMediaEvidence
 from lib.speech.speech_composition import SpeechMode, admit_script_unit
 from lib.speech.speech_presentation import (
     MediaCurrency,
@@ -42,7 +46,6 @@ from lib.speech.speech_presentation import (
 )
 from server.services.currency.artifact_version_restore import (
     TypedMediaRestoreTarget,
-    parse_typed_media_version_record,
 )
 from server.services.currency.video_artifact_currency import build_current_video_artifact_basis
 
@@ -119,7 +122,7 @@ class PresentationReadModelService:
         project_manager: ProjectManager,
         *,
         duration_probe: DurationProbe | None = None,
-        content_digest: ContentDigest = media_content_digest,
+        content_digest: ContentDigest = prefixed_sha256_file,
     ) -> None:
         self._project_manager = project_manager
         self._duration_probe = duration_probe
@@ -138,7 +141,6 @@ class PresentationReadModelService:
         for attempt in range(2):
             async with generation_admission_lock(
                 project_name=project_name,
-                script_file="",
                 resource_id=resource_id,
             ):
                 try:
@@ -345,7 +347,6 @@ class PresentationReadModelService:
                 continue
             async with generation_admission_lock(
                 project_name=project_name,
-                script_file=snapshot.script_file,
                 resource_id=resource_id,
             ):
                 audio_version = await asyncio.to_thread(versions.get_current_version, "audio", resource_id)
@@ -785,7 +786,7 @@ def _presentation_restore_target(
 ) -> TypedMediaRestoreTarget | None:
     if is_uploaded_video_version(resource_type, record):
         return None
-    return parse_typed_media_version_record(resource_type, record)
+    return parse_typed_media_version_target(resource_type, record)
 
 
 def _restore_file_if_changed(path: Path, snapshot: bytes | None) -> None:

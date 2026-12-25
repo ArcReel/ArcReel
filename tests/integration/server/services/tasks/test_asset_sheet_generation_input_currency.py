@@ -49,7 +49,7 @@ async def test_missing_original_is_refused_before_the_provider_is_resolved(tmp_p
     _patch(monkeypatch, pm, generator, lanes)
 
     with pytest.raises(BadRequestError) as refused:
-        await generation_tasks.execute_character_task("demo", "Alice", {})
+        await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
 
     assert refused.value.key == "asset_original_missing"
     stored = encode_task_failure_message(refused.value)

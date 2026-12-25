@@ -124,14 +124,6 @@ def resolve_sqlite_target(url: str | URL) -> SqliteTarget | None:
     return SqliteTarget(path=Path(raw_target), is_memory=False)
 
 
-def extract_sqlite_file_path(url: str | URL) -> Path | None:
-    """Return the on-disk SQLite file path for *url*, or ``None`` for non-SQLite or in-memory URLs."""
-    target = resolve_sqlite_target(url)
-    if target is None or target.is_memory:
-        return None
-    return target.path
-
-
 def peek_sqlite_target_without_adoption(url: str | URL | None = None) -> SqliteTarget | None:
     """Resolve the active SQLite target without renaming legacy ``.arcreel.db``."""
     if url is not None:
@@ -152,14 +144,6 @@ def peek_sqlite_target_without_adoption(url: str | URL | None = None) -> SqliteT
         effective_wal = legacy_wal if legacy_wal.exists() else (adopted_wal if adopted_wal.exists() else None)
         return SqliteTarget(path=legacy, wal_path=effective_wal)
     return SqliteTarget(path=db_path)
-
-
-def peek_sqlite_file_path_without_adoption(url: str | URL | None = None) -> Path | None:
-    """Return the active SQLite file path without renaming legacy ``.arcreel.db``."""
-    target = peek_sqlite_target_without_adoption(url)
-    if target is None or target.is_memory:
-        return None
-    return target.path
 
 
 def get_database_url() -> str:
@@ -467,14 +451,12 @@ __all__ = [
     "check_default_database_access",
     "close_db",
     "dispose_pool",
-    "extract_sqlite_file_path",
     "get_async_engine",
     "get_async_session",
     "get_async_session_factory",
     "get_database_url",
     "get_runtime_database_binding",
     "is_sqlite_backend",
-    "peek_sqlite_file_path_without_adoption",
     "peek_sqlite_target_without_adoption",
     "register_sqlite_functions",
     "resolve_sqlite_target",

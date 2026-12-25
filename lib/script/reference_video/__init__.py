@@ -2,7 +2,6 @@ from lib.script.reference_video.duration_migration import (
     migrate_script_unit_durations,
     migrate_unit_durations,
 )
-from lib.script.reference_video.errors import ProviderUnsupportedFeatureError
 from lib.script.reference_video.prompt_render import (
     RenderedUnitPrompt,
     render_unit_prompt,
@@ -28,7 +27,6 @@ from lib.script.reference_video.units import (
 )
 
 __all__ = [
-    "ProviderUnsupportedFeatureError",
     "RenderedUnitPrompt",
     "ScriptPreview",
     "VoiceBindings",

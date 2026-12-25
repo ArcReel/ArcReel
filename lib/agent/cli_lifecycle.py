@@ -273,12 +273,9 @@ def _find_in_search_path(
 def validate_explicit_cli_path(
     raw_path: str,
     *,
-    data_root: Path | None = None,
-    project_cwd: Path | None = None,
     require_exists: bool = True,
 ) -> tuple[Path, Path]:
     """Validate an explicit CLI path for absoluteness and optional existence."""
-    del data_root, project_cwd
     cleaned = raw_path.strip()
     if not cleaned or "\x00" in cleaned:
         raise CliPathInvalidError("CLI path must be a non-empty absolute path", message_key="cli_path_absolute")
@@ -307,14 +304,12 @@ def validate_literal_argv(
     argv: Sequence[str],
     *,
     data_root: Path | None = None,
-    project_cwd: Path | None = None,
     require_exists: bool = False,
     search_path: str | None = None,
     home_dir: Path | None = None,
     include_login_shell: bool = True,
 ) -> tuple[str, list[str]]:
     """Validate a literal ``argv`` array (executable + literal args, never shell-expanded)."""
-    del project_cwd
     if not argv:
         raise CliPathInvalidError("ACP command argv must not be empty", message_key="acp_command_required")
     cleaned_args: list[str] = []
@@ -359,14 +354,12 @@ def resolve_cli_executable(
     *,
     explicit_path: str | None = None,
     data_root: Path | None = None,
-    project_cwd: Path | None = None,
     search_path: str | None = None,
     home_dir: Path | None = None,
     include_login_shell: bool = True,
     env: Mapping[str, str] | None = None,
 ) -> ResolvedCli:
     """Resolve an agent CLI: explicit path / env override > managed CLI > Desktop bundle > host PATH + login shell."""
-    del project_cwd
     spec = get_engine_cli_spec(engine_kind)
     env_map = env if env is not None else os.environ
 

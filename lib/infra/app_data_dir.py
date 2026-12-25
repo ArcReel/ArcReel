@@ -46,7 +46,6 @@ class AppDataDirStore:
 
     def __init__(self, explicit_dir: Path | None = None, *, project_root: Path | None = None) -> None:
         self._lock = threading.RLock()
-        self._explicit_dir = explicit_dir
         self._cached_path: Path | None = None
         if explicit_dir is not None:
             root = PROJECT_ROOT if project_root is None else project_root
@@ -59,10 +58,7 @@ class AppDataDirStore:
         with self._lock:
             if self._cached_path is not None:
                 return self._cached_path
-            if self._explicit_dir is not None:
-                path = self._explicit_dir if self._explicit_dir.is_absolute() else root / self._explicit_dir
-            else:
-                path = _configured_path_from_env(root)
+            path = _configured_path_from_env(root)
             if not create:
                 return path
             path.mkdir(parents=True, exist_ok=True)
@@ -70,7 +66,6 @@ class AppDataDirStore:
             return self._cached_path
 
 
-_state_lock = threading.RLock()
 from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 
 _APP_DATA_DIR_SLOT = "app_data_dir"

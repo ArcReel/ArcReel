@@ -45,8 +45,6 @@ AssetType = Literal["character", "scene", "prop", "product"]
 if get_args(AssetType) != ALL_TYPES:
     raise RuntimeError("AssetType 须与 ASSET_SPECS 的资产类型逐项一致")
 
-_EPISODE_ID_DESCRIPTION = "集 ID；仅覆盖该集正式脚本引用的资产（含衍生及其本体）"
-
 
 class AssetSheetStatusRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)

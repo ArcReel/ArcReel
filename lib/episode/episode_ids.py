@@ -9,15 +9,13 @@
 任何写入路径登记的集 ID 都被它覆盖。
 """
 
-import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any
 
 from lib.episode.source_text import parse_positive_episode_num
 from lib.project.asset_types import ASSET_SPECS
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 
 EPISODE_ID_HIGH_WATER_KEY = "episode_id_high_water"
 _EPISODE_RESOURCE_ID_PREFIX = "episode-"
@@ -91,16 +89,6 @@ def find_ledger_entry(project: Mapping[str, Any], episode_id: int) -> Mapping[st
     return None
 
 
-def following_ledger_entry(project: Mapping[str, Any], episode_id: int) -> Mapping[str, Any] | None:
-    """播出顺序中紧接 ``episode_id`` 的那一集；它是末集或不在账本里时返回 None。"""
-
-    entries = [entry for entry in _ledger_entries(project) if parse_positive_episode_num(entry.get("episode"))]
-    for index, entry in enumerate(entries[:-1]):
-        if parse_positive_episode_num(entry.get("episode")) == episode_id:
-            return entries[index + 1]
-    return None
-
-
 def episode_title(project: Mapping[str, Any], episode_id: int) -> str:
     entry = find_ledger_entry(project, episode_id)
     title = entry.get("title") if entry is not None else None
@@ -156,39 +144,14 @@ def item_id_episode(item_id: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def episode_resource_id(episode: int) -> str:
-    """分集级任务与工作流占用的规范资源 ID（``episode-<正整数>``）。"""
-    if type(episode) is not int or episode < 1:
-        raise ValueError(f"episode must be a positive int, got {episode!r}")
-    return f"{_EPISODE_RESOURCE_ID_PREFIX}{episode}"
-
-
 def parse_episode_resource_id(resource_id: str) -> int | None:
-    """解析 :func:`episode_resource_id` 产出的资源 ID；不匹配时返回 ``None``。"""
+    """解析形如 ``episode-1`` 的资源 ID；不匹配时返回 ``None``。"""
     if not resource_id.startswith(_EPISODE_RESOURCE_ID_PREFIX):
         return None
     suffix = resource_id.removeprefix(_EPISODE_RESOURCE_ID_PREFIX)
     if not suffix or not suffix.isascii() or not suffix.isdigit() or suffix.startswith("0"):
         return None
     return int(suffix)
-
-
-def episode_item_ref(project: Mapping[str, Any], item_id: str) -> dict[str, Any] | None:
-    """集页面之外指称条目所需的结构：所属集的标题与播出位置、集内 ID（``S01``）。
-
-    界面按用户语言拼成「标题 · S01」，标题为空时用播出位置。ID 不带集前缀、或所属集已不在账本里
-    时返回 None，Web 调用方以未命名集与集内 ID 兜底。
-    """
-
-    episode_id = item_id_episode(item_id)
-    position = episode_position(project, episode_id) if episode_id is not None else None
-    if episode_id is None or position is None:
-        return None
-    return {
-        "episode_title": episode_title(project, episode_id),
-        "episode_position": position,
-        "item_id": item_id_within_episode(item_id),
-    }
 
 
 def _is_asset_path(name: str) -> bool:
@@ -230,32 +193,6 @@ def episode_ids_in_record(value: object) -> set[int]:
     return found
 
 
-def episode_ids_on_disk(project_dir: Path) -> set[int]:
-    """项目目录里仍带集 ID 的文件与目录名（剧本、草稿目录、源文留底、媒体名前缀等）。
-
-    资产图、资产版本快照与版本历史里的资产类记录不算。
-    """
-
-    project_dir = Path(project_dir)
-    found = episode_ids_in_names(
-        path.name for path in project_dir.rglob("*") if not _is_asset_path(path.relative_to(project_dir).as_posix())
-    )
-    for directory in (project_dir / "versions", project_dir / "grids"):
-        for path in directory.rglob("*.json"):
-            try:
-                record = json.loads(path.read_text(encoding="utf-8"))
-            except OSError, ValueError:
-                continue
-            if isinstance(record, dict) and directory.name == "versions":
-                record = {key: value for key, value in record.items() if not _is_asset_resource_type(key)}
-            found.update(episode_ids_in_record(record))
-    return found
-
-
-def _is_asset_resource_type(resource_type: object) -> bool:
-    return resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE or resource_type in _ASSET_DIRS
-
-
 __all__ = [
     "EPISODE_ID_HIGH_WATER_KEY",
     "allocate_episode_ids",
@@ -265,13 +202,9 @@ __all__ = [
     "episode_id_high_water",
     "episode_ids_in_names",
     "episode_ids_in_record",
-    "episode_ids_on_disk",
-    "episode_item_ref",
     "episode_position",
-    "episode_resource_id",
     "episode_title",
     "find_ledger_entry",
-    "following_ledger_entry",
     "item_id_episode",
     "item_id_within_episode",
     "ledger_episode_ids",

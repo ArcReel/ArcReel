@@ -282,8 +282,6 @@ class ArtifactBasis:
         """Return the complete canonical basis together with its verified digest."""
 
         payload = json.loads(self._normalized)
-        if not isinstance(payload, dict):  # pragma: no cover - constructor invariant
-            raise RuntimeError("canonical artifact basis is not an object")
         return {**payload, "digest": self.digest}
 
     @classmethod
@@ -357,9 +355,9 @@ def compose_video_artifact_basis(
     rather than parallel visual/speech/duration artifact states.
     """
 
-    visual_descriptor = _coerce_artifact_basis_descriptor("visual", visual)
-    speech_descriptor = _coerce_optional_artifact_basis_descriptor("speech", speech)
-    duration_descriptor = _coerce_optional_artifact_basis_descriptor("duration", duration)
+    visual_descriptor = _coerce_artifact_basis_descriptor(visual)
+    speech_descriptor = _coerce_optional_artifact_basis_descriptor(speech)
+    duration_descriptor = _coerce_optional_artifact_basis_descriptor(duration)
     return ArtifactBasis.build(
         "artifact-components/video",
         kind_version=1,
@@ -374,7 +372,6 @@ def compose_video_artifact_basis(
 
 
 def _coerce_artifact_basis_descriptor(
-    field: str,
     value: ArtifactBasis | ArtifactBasisDescriptor,
 ) -> ArtifactBasisDescriptor:
     if isinstance(value, ArtifactBasis):
@@ -383,12 +380,11 @@ def _coerce_artifact_basis_descriptor(
 
 
 def _coerce_optional_artifact_basis_descriptor(
-    field: str,
     value: ArtifactBasis | ArtifactBasisDescriptor | None,
 ) -> ArtifactBasisDescriptor | None:
     if value is None:
         return None
-    return _coerce_artifact_basis_descriptor(field, value)
+    return _coerce_artifact_basis_descriptor(value)
 
 
 def encode_artifact_key_parts(kind: str, components: Sequence[object]) -> str:
@@ -712,8 +708,6 @@ def _normalize_artifact_path(value: str) -> str:
     ):
         raise ValueError(f"artifact path must be a canonical project-relative POSIX path: {value!r}")
     normalized = path.as_posix()
-    if normalized in {".", ""}:
-        raise ValueError(f"artifact path must name a file: {value!r}")
     windows_alias = normalized.rstrip(" .").casefold()
     if normalized in _RESERVED_ARTIFACT_PATHS or (
         len(path.parts) == 1 and windows_alias in _WINDOWS_RESERVED_ARTIFACT_PATHS
@@ -842,29 +836,17 @@ def encode_artifact_manifest_payload(
 def decode_artifact_manifest_payload(payload: object) -> ArtifactManifestArchiveSnapshot:
     """Strictly decode claims and formal-byte evidence from an archive envelope."""
 
-    try:
-        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    except RecursionError as exc:
-        raise ArtifactManifestError("archive artifact manifest payload exceeds the JSON nesting limit") from exc
-    except (TypeError, ValueError, UnicodeError) as exc:
-        raise ArtifactManifestError(f"artifact manifest payload is not JSON: {exc}") from exc
-    try:
-        decoded = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise ArtifactManifestError(f"archive artifact manifest is not valid UTF-8 JSON: {exc}") from exc
-    except RecursionError as exc:
-        raise ArtifactManifestError("archive artifact manifest exceeds the JSON nesting limit") from exc
-    if not isinstance(decoded, dict) or set(decoded) != {"entries", "hash_algorithm", "schema_version"}:
+    if not isinstance(payload, dict) or set(payload) != {"entries", "hash_algorithm", "schema_version"}:
         raise ArtifactManifestError("archive artifact manifest has an invalid top-level schema")
-    if type(decoded["schema_version"]) is not int or decoded["schema_version"] != ARCHIVE_MANIFEST_SCHEMA_VERSION:
+    if type(payload["schema_version"]) is not int or payload["schema_version"] != ARCHIVE_MANIFEST_SCHEMA_VERSION:
         raise ArtifactManifestError(
-            f"unsupported archive artifact manifest schema_version: {decoded['schema_version']!r}"
+            f"unsupported archive artifact manifest schema_version: {payload['schema_version']!r}"
         )
-    if decoded["hash_algorithm"] != HASH_ALGORITHM:
+    if payload["hash_algorithm"] != HASH_ALGORITHM:
         raise ArtifactManifestError(
-            f"unsupported archive artifact manifest hash_algorithm: {decoded['hash_algorithm']!r}"
+            f"unsupported archive artifact manifest hash_algorithm: {payload['hash_algorithm']!r}"
         )
-    raw_entries = decoded["entries"]
+    raw_entries = payload["entries"]
     if not isinstance(raw_entries, dict):
         raise ArtifactManifestError("archive artifact manifest entries must be an object")
 

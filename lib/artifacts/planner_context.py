@@ -27,16 +27,11 @@ from lib.artifacts.generation_input import (
 )
 from lib.artifacts.input_gap import project_basis_records_gaps
 from lib.artifacts.legacy_history_index import LegacyHistoryIndex
-from lib.artifacts.media_artifact_currency import (
-    CURRENT_AUDIO_RULES,
-    AudioBasisRules,
-    VideoDurationOverride,
-)
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.visual_artifact_provenance import (
     VisualReference,
-    visual_file_digest,
 )
+from lib.material.work_files import material_file_digest
 from lib.project.asset_types import (
     ASSET_SPECS,
     DERIVATIVES_FIELD,
@@ -365,9 +360,6 @@ class PlannerBase:
         allow_stale_formal_targets: bool = False,
         pending_renames: Mapping[str, str] | None = None,
         pending_entries: Mapping[ArtifactKey, ArtifactManifestEntry | None] | None = None,
-        audio_rules: AudioBasisRules = CURRENT_AUDIO_RULES,
-        duration_override: VideoDurationOverride | None = None,
-        legacy_audio_entries: Mapping[ArtifactKey, ArtifactManifestEntry] | None = None,
         shared_versions: SharedVersionMetadata | None = None,
         runtime: RuntimePlanningContext | None = None,
         parsed_project: dict[str, Any] | None = None,
@@ -384,9 +376,6 @@ class PlannerBase:
         self.project_path = self.project_dir / "project.json"
         self.pending_renames = dict(pending_renames or {})
         self.pending_entries = dict(pending_entries or {})
-        self.audio_rules = audio_rules
-        self.duration_override = duration_override
-        self.legacy_audio_entries = legacy_audio_entries
         self.manifest_snapshot = manifest_snapshot
         self.shared_observations = shared_observations
         if episode_scope is not None and (type(episode_scope) is not int or episode_scope < 1):
@@ -429,15 +418,6 @@ class PlannerBase:
         self._grid_members: dict[
             tuple[int, str | None], dict[tuple[str, int, str], tuple[ArtifactKey, ArtifactBasis]]
         ] = {}
-
-    def _legacy_audio_entries(self) -> Mapping[ArtifactKey, ArtifactManifestEntry] | None:
-        """Audio claims for legacy narrated durations; ``None`` reads them from storage."""
-
-        if self.legacy_audio_entries is not None:
-            return self.legacy_audio_entries
-        if self._activation_mode:
-            return self.entries
-        return None if self.manifest_snapshot is None else self.manifest_snapshot.entries
 
     def load_episode_bindings(self) -> None:
         if self._bindings_loaded:
@@ -625,7 +605,7 @@ class PlannerBase:
 
     def _track_dependency_digest(self, path: Path) -> str:
         try:
-            digest = visual_file_digest(path)
+            digest = material_file_digest(path)
         except OSError as exc:
             raise ValueError(f"cannot read artifact activation dependency: {path}") from exc
         self._remember_dependency_digest(path, digest)

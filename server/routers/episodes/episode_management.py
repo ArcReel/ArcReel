@@ -1,6 +1,5 @@
 """集管理的 Web 入口：新建一集、调序与删除一集。"""
 
-import logging
 from collections.abc import Callable
 from typing import Annotated, Any
 
@@ -20,8 +19,6 @@ from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import Translator
 from server.routers.episodes._episode_source_errors import episode_source_http_error
 from server.services.tasks.episode_activity import episode_has_active_tasks as episode_tasks_active
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -94,11 +91,6 @@ async def move_episode_endpoint(name: str, episode: int, req: MoveEpisodeRequest
     return {"success": True}
 
 
-async def episode_has_active_tasks(project_name: str, episode: int) -> bool:
-    """这一集及其剪辑时间线是否有排队或执行中的任务。"""
-    return await episode_tasks_active(get_generation_queue(), project_name, episode, projects=get_project_manager())
-
-
 @router.post("/projects/{name}/episodes/{episode}/delete", dependencies=[Depends(require_project_migration_ok)])
 async def delete_episode_endpoint(name: str, episode: int, req: DeleteEpisodeRequest, _t: Translator) -> dict[str, Any]:
     """删除一集（硬删除）。
@@ -107,7 +99,9 @@ async def delete_episode_endpoint(name: str, episode: int, req: DeleteEpisodeReq
     创作者确认后带上 ``impact.revision`` 重新提交。清单在两次调用之间变了时再次返回确认，不删除。
     """
 
-    if req.revision is not None and await episode_has_active_tasks(name, episode):
+    if req.revision is not None and await episode_tasks_active(
+        get_generation_queue(), name, episode, projects=get_project_manager()
+    ):
         raise HTTPException(status_code=409, detail=_t("episode_manage_tasks_active"))
 
     def _delete(manager: ProjectManager) -> dict[str, Any]:

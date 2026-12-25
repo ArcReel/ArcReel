@@ -59,10 +59,6 @@ class BucketFit:
     def buckets(self) -> frozenset[GenerationTypeBucket]:
         return frozenset(b for b in BUCKETS_BY_MEDIA_TYPE.get(self.media_type, ()) if b not in self.unmet)
 
-    @classmethod
-    def undetermined(cls, media_type: str) -> BucketFit:
-        return cls(media_type, dict.fromkeys(BUCKETS_BY_MEDIA_TYPE.get(media_type, ()), ()))
-
 
 def _image_fit(snapshot: CapabilitySnapshot | None) -> BucketFit:
     return BucketFit(

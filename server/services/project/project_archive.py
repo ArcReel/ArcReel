@@ -7,7 +7,7 @@ import shutil
 import tempfile
 import zipfile
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -25,7 +25,6 @@ from lib.artifacts.artifact_manifest import (
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.infra.api_errors import BadGatewayError
 from lib.material.formal_objects import (
-    ObjectContentStorage,
     RemoteSaveFailedError,
 )
 from lib.project.project_change_hints import emit_project_change_hint
@@ -42,10 +41,6 @@ from lib.project.project_schema import (
     project_schema_uses_sqlite_history,
 )
 from lib.script.source_loader.migration import migrate_project_source_encoding
-
-FormalCommit = Callable[[str], AbstractContextManager[ObjectContentStorage | None]]
-
-
 from server.services.project.archive.export_pipeline import ProjectArchiveExporter
 from server.services.project.archive.models import (
     ARCHIVE_FORMAT_VERSION,

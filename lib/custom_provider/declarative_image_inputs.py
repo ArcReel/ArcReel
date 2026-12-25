@@ -33,13 +33,7 @@ from lib.backends.external_image_inputs import (
     ExternalImageHolderKind as ExternalImageHolderKind,
 )
 from lib.backends.external_image_inputs import (
-    ExternalImageLeaseContext as ExternalImageLeaseContext,
-)
-from lib.backends.external_image_inputs import (
     ExternalImageLeaseOutcome as ExternalImageLeaseOutcome,
-)
-from lib.backends.external_image_inputs import (
-    ExternalImageSupplyAdapter as ExternalImageSupplyAdapter,
 )
 from lib.backends.external_image_inputs import (
     active_external_image_lease_context as active_external_image_lease_context,
@@ -52,9 +46,6 @@ from lib.backends.external_image_inputs import (
 )
 from lib.backends.external_image_inputs import (
     finalize_external_image_leases,
-)
-from lib.backends.external_image_inputs import (
-    install_external_image_supply_adapter as install_external_image_supply_adapter,
 )
 from lib.backends.external_image_inputs import (
     require_external_image_supply_adapter as _require_supply_adapter,

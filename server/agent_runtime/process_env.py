@@ -26,10 +26,6 @@ def build_agent_cli_env() -> dict[str, str]:
     return env
 
 
-def build_claude_cli_env() -> dict[str, str]:
-    return build_agent_cli_env()
-
-
 def build_third_party_mcp_env(
     configured_env: Mapping[str, str] | None = None,
     *,
@@ -52,7 +48,6 @@ def build_third_party_mcp_env(
 
 __all__ = [
     "build_agent_cli_env",
-    "build_claude_cli_env",
     "build_sanitized_host_env",
     "build_third_party_mcp_env",
 ]

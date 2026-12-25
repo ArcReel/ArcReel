@@ -73,12 +73,6 @@ async def _updated_at(session_factory: async_sessionmaker[AsyncSession], asset_i
         return stamps
 
 
-async def _migrate(projects: ProjectManager, session_factory: async_sessionmaker[AsyncSession], tmp_path: Path) -> None:
-    await migrate_data_root_layout(
-        projects.data_root, session_factory=session_factory, sdk_config_dir=tmp_path / "claude-config"
-    )
-
-
 def _assert_readable_from_global_library(projects: ProjectManager, stored_paths: list[str]) -> None:
     library = projects.get_global_assets_root()
     for stored in stored_paths:
@@ -88,12 +82,12 @@ def _assert_readable_from_global_library(projects: ProjectManager, stored_paths:
 
 
 async def test_legacy_global_assets_are_readable_from_library_after_migration(
-    tmp_path: Path, projects: ProjectManager, session_factory: async_sessionmaker[AsyncSession]
+    projects: ProjectManager, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     _write_legacy_files(projects)
     asset_ids = await _seed_legacy_records(session_factory)
 
-    await _migrate(projects, session_factory, tmp_path)
+    await migrate_data_root_layout(projects.data_root, session_factory=session_factory)
 
     stored_paths = await _stored_paths(session_factory, asset_ids)
     assert len(stored_paths) == len(_LEGACY_FILES)
@@ -102,16 +96,16 @@ async def test_legacy_global_assets_are_readable_from_library_after_migration(
 
 
 async def test_rerunning_migration_leaves_global_assets_unchanged(
-    tmp_path: Path, projects: ProjectManager, session_factory: async_sessionmaker[AsyncSession]
+    projects: ProjectManager, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     _write_legacy_files(projects)
     asset_ids = await _seed_legacy_records(session_factory)
 
-    await _migrate(projects, session_factory, tmp_path)
+    await migrate_data_root_layout(projects.data_root, session_factory=session_factory)
     paths_after_first = await _stored_paths(session_factory, asset_ids)
     stamps_after_first = await _updated_at(session_factory, asset_ids)
     DataRootLayout(projects.data_root).layout_migration_marker_path.unlink()
-    await _migrate(projects, session_factory, tmp_path)
+    await migrate_data_root_layout(projects.data_root, session_factory=session_factory)
 
     assert await _stored_paths(session_factory, asset_ids) == paths_after_first
     assert await _updated_at(session_factory, asset_ids) == stamps_after_first
@@ -119,14 +113,14 @@ async def test_rerunning_migration_leaves_global_assets_unchanged(
 
 
 async def test_legacy_files_join_a_library_created_before_migration(
-    tmp_path: Path, projects: ProjectManager, session_factory: async_sessionmaker[AsyncSession]
+    projects: ProjectManager, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     _write_legacy_files(projects)
     asset_ids = await _seed_legacy_records(session_factory)
     existing = projects.get_global_assets_root() / "prop" / "lamp.png"
     existing.write_bytes(b"lamp")
 
-    await _migrate(projects, session_factory, tmp_path)
+    await migrate_data_root_layout(projects.data_root, session_factory=session_factory)
 
     _assert_readable_from_global_library(projects, await _stored_paths(session_factory, asset_ids))
     assert existing.read_bytes() == b"lamp"
@@ -142,14 +136,14 @@ async def test_symlinked_legacy_library_is_renamed_as_link(
     _write_legacy_files(projects)
     asset_ids = await _seed_legacy_records(session_factory)
 
-    await _migrate(projects, session_factory, tmp_path)
+    await migrate_data_root_layout(projects.data_root, session_factory=session_factory)
 
     assert projects.get_global_assets_root().is_symlink()
     _assert_readable_from_global_library(projects, await _stored_paths(session_factory, asset_ids))
 
 
 async def test_conflicting_legacy_file_keeps_its_legacy_record(
-    tmp_path: Path, projects: ProjectManager, session_factory: async_sessionmaker[AsyncSession]
+    projects: ProjectManager, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     _write_legacy_files(projects)
     asset_ids = await _seed_legacy_records(session_factory)
@@ -157,7 +151,7 @@ async def test_conflicting_legacy_file_keeps_its_legacy_record(
     occupant.parent.mkdir(parents=True, exist_ok=True)
     occupant.write_bytes(b"occupant")
 
-    await _migrate(projects, session_factory, tmp_path)
+    await migrate_data_root_layout(projects.data_root, session_factory=session_factory)
 
     stored_paths = await _stored_paths(session_factory, asset_ids)
     assert "_global_assets/scene/palace.png" in stored_paths

@@ -27,7 +27,6 @@ async def test_admission_guard_serializes_one_resource_across_script_rebinds(tmp
     async def _acquire_rebound_binding() -> None:
         async with generation_admission.generation_admission_lock(
             project_name="demo",
-            script_file="rebound_episode_01.json",
             resource_id="E1S01",
         ):
             acquired.set()
@@ -36,7 +35,6 @@ async def test_admission_guard_serializes_one_resource_across_script_rebinds(tmp
         asyncio.TaskGroup() as tasks,
         generation_admission.generation_admission_lock(
             project_name="demo",
-            script_file="episode_01.json",
             resource_id="E1S01",
         ),
     ):
@@ -53,7 +51,6 @@ async def test_sync_compensation_guard_shares_the_async_resource_lock(tmp_path, 
     def acquire_for_compensation(*, blocking: bool) -> None:
         with generation_admission.generation_admission_lock_sync(
             project_name="demo",
-            script_file="rebound_episode_01.json",
             resource_id="E1S01",
             blocking=blocking,
         ):
@@ -61,7 +58,6 @@ async def test_sync_compensation_guard_shares_the_async_resource_lock(tmp_path, 
 
     async with generation_admission.generation_admission_lock(
         project_name="demo",
-        script_file="episode_01.json",
         resource_id="E1S01",
     ):
         with pytest.raises(portalocker.AlreadyLocked):

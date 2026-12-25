@@ -172,7 +172,6 @@ class _LayeredBackendKeys:
     project_default_key: str | None = None
     global_bucket_key: str | None = None
     global_default_key: str | None = None
-    generation_type: str | None = None
 
 
 _IMAGE_LAYERED_KEYS: dict[str, _LayeredBackendKeys] = {
@@ -182,7 +181,6 @@ _IMAGE_LAYERED_KEYS: dict[str, _LayeredBackendKeys] = {
         project_default_key="default_image_backend",
         global_bucket_key=f"default_image_backend_{generation_type}",
         global_default_key="default_image_backend",
-        generation_type=generation_type,
     )
     for generation_type in ("t2i", "i2i")
 }
@@ -393,9 +391,7 @@ def project_resolution(project: dict, provider_id: str, model_id: str, media_typ
     """project.model_settings（``provider/model`` 复合 key）> legacy video_model_settings > None。
 
     逐层用 ``_safe_dict`` 防御非 dict 中间层（见 ``_safe_dict`` docstring）；叶子值同样按
-    非空字符串收口并去空白——下游 ``constrain_durations`` 对它做 ``.strip().lower()``，手改
-    project.json 或历史脏数据留下的 int / list / dict 会在那里抛 ``AttributeError``。非字符串
-    与空白串一律按「未配置」继续回退，与写入侧的档位语义一致。
+    非空字符串收口并去空白。非字符串与空白串一律按「未配置」继续回退，与写入侧的档位语义一致。
     """
     if override := project.get(f"_target_{media_type}_resolution"):
         return override
@@ -430,41 +426,6 @@ def _clean_resolution(value: object, *, field: str, setting: str = "resolution")
         logger.warning("project %s is %s, expected str; treating %s as unset", field, type(value).__name__, setting)
         return None
     return value.strip() or None
-
-
-def constrain_durations(
-    provider_id: str | None,
-    model_id: str | None,
-    durations: list[int],
-    *,
-    resolution: str | None = None,
-    uses_reference_images: bool = False,
-    uses_end_frame: bool = False,
-) -> list[int]:
-    """按内置型号在目录上声明的「分辨率↔时长」「参考图↔时长」「尾帧↔时长」约束收窄候选。
-
-    型号不在目录中时返回原候选。自定义供应商的约束经 :meth:`ConfigResolver.video_duration_constraints`
-    取得后交给 :func:`apply_duration_constraints`。
-    """
-    return apply_duration_constraints(
-        durations,
-        builtin_duration_constraints(provider_id, model_id),
-        resolution=resolution,
-        uses_reference_images=uses_reference_images,
-        uses_end_frame=uses_end_frame,
-    )
-
-
-def builtin_duration_constraints(provider_id: str | None, model_id: str | None) -> DurationConstraints | None:
-    """内置型号在目录上声明的时长联动约束；型号不在目录中时为 None。"""
-    model_info = catalog.get_model(provider_id, model_id) if provider_id and model_id else None
-    if model_info is None:
-        return None
-    return DurationConstraints(
-        by_resolution={res: tuple(allowed) for res, allowed in model_info.duration_resolution_constraints.items()},
-        with_reference_images=tuple(model_info.reference_image_durations),
-        with_end_frame=tuple(model_info.end_frame_durations),
-    )
 
 
 def apply_duration_constraints(

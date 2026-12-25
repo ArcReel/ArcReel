@@ -186,6 +186,25 @@ def _get_versions_file_lock(versions_file: Path) -> threading.RLock:
         return lock
 
 
+def _restore_current_files(states: Sequence[tuple[Path, bool, Path | None]]) -> list[OSError]:
+    errors: list[OSError] = []
+    for current_file, existed, backup in reversed(states):
+        try:
+            if backup is not None:
+                os.replace(backup, current_file)
+            elif not existed:
+                current_file.unlink(missing_ok=True)
+        except OSError as exc:
+            errors.append(exc)
+    return errors
+
+
+def _check_rollback(failure: BaseException, operation: str, errors: list[OSError]) -> None:
+    if errors:
+        errors[0].__cause__ = failure
+        raise RuntimeError(f"{operation} failed and durable rollback was incomplete") from errors[0]
+
+
 def _unlink_paths(*paths: Path | None) -> list[tuple[Path, OSError]]:
     """Attempt every unlink and return failures without masking an active operation."""
 
@@ -444,6 +463,22 @@ class VersionManager:
             return None
         return self.versions_file.read_bytes()
 
+    def _rollback_version(
+        self,
+        failure: BaseException,
+        operation: str,
+        states: Sequence[tuple[Path, bool, Path | None]],
+        versions_snapshot: bytes | None,
+        created_snapshots: Sequence[Path] = (),
+    ) -> None:
+        errors = _restore_current_files(states)
+        try:
+            self._restore_legacy_snapshot(versions_snapshot)
+        except OSError as exc:
+            errors.append(exc)
+        errors.extend(exc for _, exc in _unlink_paths(*created_snapshots))
+        _check_rollback(failure, operation, errors)
+
     def _restore_legacy_snapshot(self, snapshot: bytes | None) -> None:
         if self.sqlite.path.is_file():
             return
@@ -670,29 +705,13 @@ class VersionManager:
                 record_project_activity(self.project_path)
                 return new_version
             except BaseException as failure:
-                rollback_errors: list[OSError] = []
-                try:
-                    if current_backup is None:
-                        if not current_existed:
-                            current_file.unlink(missing_ok=True)
-                    else:
-                        os.replace(current_backup, current_file)
-                except OSError as exc:
-                    rollback_errors.append(exc)
-                try:
-                    self._restore_legacy_snapshot(versions_snapshot)
-                except OSError as exc:
-                    rollback_errors.append(exc)
-                for path in created_snapshots:
-                    try:
-                        path.unlink(missing_ok=True)
-                    except OSError as exc:
-                        rollback_errors.append(exc)
-                if rollback_errors:
-                    rollback_errors[0].__cause__ = failure
-                    raise RuntimeError(
-                        "version activation failed and durable rollback was incomplete"
-                    ) from rollback_errors[0]
+                self._rollback_version(
+                    failure,
+                    "version activation",
+                    [(current_file, current_existed, current_backup)],
+                    versions_snapshot,
+                    created_snapshots,
+                )
                 raise
             finally:
                 if activation_succeeded:
@@ -960,30 +979,9 @@ class VersionManager:
                 record_project_activity(self.project_path)
                 return result
             except BaseException as failure:
-                rollback_errors: list[OSError] = []
-                for current_file, current_existed, backup in reversed(current_states):
-                    try:
-                        if backup is None:
-                            if not current_existed:
-                                current_file.unlink(missing_ok=True)
-                        else:
-                            os.replace(backup, current_file)
-                    except OSError as exc:
-                        rollback_errors.append(exc)
-                try:
-                    self._restore_legacy_snapshot(versions_snapshot)
-                except OSError as exc:
-                    rollback_errors.append(exc)
-                for path in created_snapshots:
-                    try:
-                        path.unlink(missing_ok=True)
-                    except OSError as exc:
-                        rollback_errors.append(exc)
-                if rollback_errors:
-                    rollback_errors[0].__cause__ = failure
-                    raise RuntimeError(
-                        "batch version activation failed and durable rollback was incomplete"
-                    ) from rollback_errors[0]
+                self._rollback_version(
+                    failure, "batch version activation", current_states, versions_snapshot, created_snapshots
+                )
                 raise
             finally:
                 if activation_succeeded:
@@ -1156,15 +1154,7 @@ class VersionManager:
                 selection_succeeded = True
                 return PaidVersionCommit(version=version, selected=True)
             except BaseException as failure:
-                selection_rollback_errors: list[OSError] = []
-                try:
-                    if current_backup is None:
-                        if not current_existed:
-                            current_file.unlink(missing_ok=True)
-                    else:
-                        os.replace(current_backup, current_file)
-                except OSError as exc:
-                    selection_rollback_errors.append(exc)
+                selection_rollback_errors = _restore_current_files([(current_file, current_existed, current_backup)])
                 resource_data["current_version"] = prior_current
                 records[-1].pop("group_auto_selected", None)
                 if sink and added_auto_group:
@@ -1177,11 +1167,7 @@ class VersionManager:
                     self._save_versions(data)
                 except OSError as exc:
                     selection_rollback_errors.append(exc)
-                if selection_rollback_errors:
-                    selection_rollback_errors[0].__cause__ = failure
-                    raise RuntimeError(
-                        "paid version selection failed and durable rollback was incomplete"
-                    ) from selection_rollback_errors[0]
+                _check_rollback(failure, "paid version selection", selection_rollback_errors)
                 raise
             finally:
                 cleanup_failures = _unlink_paths(staged_file, current_backup if selection_succeeded else None)
@@ -1292,24 +1278,9 @@ class VersionManager:
                     record_project_activity(self.project_path)
                 return True
             except BaseException as failure:
-                rollback_errors: list[OSError] = []
-                try:
-                    if current_backup is None:
-                        if not current_existed:
-                            current_file.unlink(missing_ok=True)
-                    else:
-                        os.replace(current_backup, current_file)
-                except OSError as exc:
-                    rollback_errors.append(exc)
-                try:
-                    self._restore_legacy_snapshot(versions_snapshot)
-                except OSError as exc:
-                    rollback_errors.append(exc)
-                if rollback_errors:
-                    rollback_errors[0].__cause__ = failure
-                    raise RuntimeError(
-                        "version rejection failed and durable rollback was incomplete"
-                    ) from rollback_errors[0]
+                self._rollback_version(
+                    failure, "version rejection", [(current_file, current_existed, current_backup)], versions_snapshot
+                )
                 raise
             finally:
                 cleanup_failures = _unlink_paths(current_backup if rejection_succeeded else None)
@@ -1412,32 +1383,6 @@ class VersionManager:
             self._save_versions(data)
             record_project_activity(self.project_path)
             return len(versions)
-
-    def backup_current(
-        self, resource_type: str, resource_id: str, current_file: Path, prompt: str, **metadata
-    ) -> int | None:
-        """
-        将当前文件备份到版本目录
-
-        如果当前文件不存在，不执行任何操作。
-
-        Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            current_file: 当前文件路径
-            prompt: 当前版本的 prompt
-            **metadata: 额外的元数据
-
-        Returns:
-            备份的版本号，如果未备份则返回 None
-        """
-        current_file = Path(current_file)
-        if not current_file.exists():
-            return None
-
-        return self.add_version(
-            resource_type=resource_type, resource_id=resource_id, prompt=prompt, source_file=current_file, **metadata
-        )
 
     def ensure_current_tracked(
         self, resource_type: str, resource_id: str, current_file: Path, prompt: str, **metadata
@@ -1606,7 +1551,6 @@ class VersionManager:
                                 admission.enter_context(
                                     generation_admission_lock_sync(
                                         project_name=self.project_path.name,
-                                        script_file="",
                                         resource_id=resource_id,
                                         blocking=False,
                                     )
@@ -1795,24 +1739,9 @@ class VersionManager:
                 restore_succeeded = True
                 record_project_activity(self.project_path)
             except BaseException as failure:
-                rollback_errors: list[OSError] = []
-                try:
-                    if current_backup is None:
-                        if not current_existed:
-                            current_file.unlink(missing_ok=True)
-                    else:
-                        os.replace(current_backup, current_file)
-                except OSError as exc:
-                    rollback_errors.append(exc)
-                try:
-                    self._restore_legacy_snapshot(versions_snapshot)
-                except OSError as exc:
-                    rollback_errors.append(exc)
-                if rollback_errors:
-                    rollback_errors[0].__cause__ = failure
-                    raise RuntimeError(
-                        "version restore failed and durable rollback was incomplete"
-                    ) from rollback_errors[0]
+                self._rollback_version(
+                    failure, "version restore", [(current_file, current_existed, current_backup)], versions_snapshot
+                )
                 raise
             finally:
                 if restore_succeeded:
@@ -1990,60 +1919,6 @@ class VersionManager:
             if v["version"] == version:
                 return v.get(key)
         return None
-
-    def get_version_file_url(self, resource_type: str, resource_id: str, version: int) -> str | None:
-        """
-        获取指定版本的文件 URL
-
-        Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            version: 版本号
-
-        Returns:
-            文件 URL，不存在时返回 None
-        """
-        info = self.get_versions(resource_type, resource_id)
-        for v in info["versions"]:
-            if v["version"] == version:
-                return v.get("file_url")
-        return None
-
-    def get_version_prompt(self, resource_type: str, resource_id: str, version: int) -> str | None:
-        """
-        获取指定版本的 prompt
-
-        Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            version: 版本号
-
-        Returns:
-            prompt 文本，不存在时返回 None
-        """
-        info = self.get_versions(resource_type, resource_id)
-        for v in info["versions"]:
-            if v["version"] == version:
-                return v.get("prompt")
-        return None
-
-    def get_version_created_at(self, resource_type: str, resource_id: str, version: int) -> str | None:
-        """
-        获取指定版本的入库时间（ISO8601）
-
-        还原历史版本时用于把该版本的原始生成时间写回 generated_assets，而不是戳成
-        「现在」——还原回来的是旧内容，声音等派生判定须按旧时间成立。
-
-        Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            version: 版本号
-
-        Returns:
-            ISO8601 时间戳，不存在时返回 None
-        """
-        value = self.get_version_metadata(resource_type, resource_id, version, "created_at")
-        return value if isinstance(value, str) else None
 
     def has_versions(self, resource_type: str, resource_id: str) -> bool:
         """

@@ -83,8 +83,6 @@ SIGNAL_WEIGHTS: Mapping[BindingSignal, int] = {
     BindingSignal.TITLE_POLARITY: 1,
 }
 
-WEAKEST_GRADED_WEIGHT = SIGNAL_WEIGHTS[BindingSignal.LINK_TRACE]
-
 
 class InferenceNote(StrEnum):
     """推断给出的提示：不拦保存，但有它用户才知道某个形态会怎么表现。"""

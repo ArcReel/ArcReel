@@ -490,7 +490,7 @@ class KlingVideoBackend(
         final = await self._poll_until_terminal(gated_poll, max_wait=request.poll_timeout_seconds)
 
         download_url = extract_kling_video_url(final)
-        await self._download_with_retry(download_url, request.output_path)
+        await download_resumable_video(download_url, request.output_path, label="Kling")
         logger.info("Kling 视频下载完成: %s", request.output_path)
 
         return VideoGenerationResult(
@@ -502,10 +502,6 @@ class KlingVideoBackend(
             task_id=task_id,
             generate_audio=generate_audio,
         )
-
-    @staticmethod
-    async def _download_with_retry(download_url: str, output_path: Path) -> None:
-        await download_resumable_video(download_url, output_path, label="Kling")
 
 
 class KlingProSilentVideoBackend(KlingVideoBackend):

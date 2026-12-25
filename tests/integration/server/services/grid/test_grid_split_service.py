@@ -375,11 +375,11 @@ async def test_split_rolls_back_sidecars_on_manifest_failure_and_mid_flight_clai
 
     # Source claim deleted just before batch registration rolls back via ArtifactManifestError
     source_key = ArtifactKey.episode_grid(1, grid_with_image.id)
-    original_register = grid_split_module._register_split_entries_atomically
+    from lib.artifacts.artifact_registration import register_artifact_entries_atomically
 
     def _revoke_then_register(project_path, *, entries, expected_entries):
         assert ProjectArtifactManifestAdapter(project_path).delete_entry(source_key)
-        original_register(project_path, entries=entries, expected_entries=expected_entries)
+        register_artifact_entries_atomically(project_path, entries=entries, expected_entries=expected_entries)
 
     with pytest.raises(ArtifactManifestError, match="changed during batch registration"):
         await apply_grid_split("test-project", grid_with_image, register_entries=_revoke_then_register)

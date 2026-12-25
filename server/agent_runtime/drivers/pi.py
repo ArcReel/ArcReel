@@ -30,7 +30,6 @@ from lib.agent.protocols import validate_state_namespace
 from lib.catalog import query as catalog
 from lib.infra.async_thread import run_sync_transaction
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
-from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -53,8 +52,6 @@ from server.agent_runtime.drivers.base import (
     fail_pending_futures,
     probe_cli_version,
     shutdown_subprocess,
-    spawn_cli,
-    terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
@@ -63,7 +60,6 @@ from server.agent_runtime.slash_commands import is_non_steerable_command, parse_
 
 logger = logging.getLogger(__name__)
 
-_CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _RPC_TIMEOUT_S = 30.0
 _COMPACT_TIMEOUT_S = 600.0
 _STARTUP_VERIFY_TIMEOUT_S = 15.0
@@ -100,29 +96,13 @@ _WIRE_PROTOCOL_TO_PI_API: dict[str, str] = {
 }
 
 
-def resolve_pi_cli_path(
-    explicit_path: str | None = None,
-    *,
-    data_root: Path | None = None,
-    project_cwd: Path | None = None,
-) -> str | None:
-    """Resolve Pi CLI binary: explicit path > ArcReel managed dir > Desktop bundle > login shell PATH."""
-    return resolve_cli_executable(
-        "pi",
-        explicit_path=explicit_path,
-        data_root=data_root,
-        project_cwd=project_cwd,
-    ).executable_path
-
-
 def _require_pi_cli_path(
     explicit_path: str | None,
     *,
     data_root: Path | None = None,
-    project_cwd: Path | None = None,
 ) -> str:
     try:
-        path = resolve_pi_cli_path(explicit_path, data_root=data_root, project_cwd=project_cwd)
+        path = resolve_cli_executable("pi", explicit_path=explicit_path, data_root=data_root).executable_path
     except CliPathInvalidError as exc:
         raise EngineConnectionError(str(exc)) from exc
     if not path:
@@ -355,13 +335,6 @@ def _normalize_pi_tool_result_content(raw_content: Any) -> str:
     return json.dumps(raw_content, ensure_ascii=False)
 
 
-_terminate_process = terminate_subprocess
-
-
-async def _probe_version(cli_path: str, env: dict[str, str]) -> str | None:
-    return await probe_cli_version(cli_path, env, timeout_seconds=5.0)
-
-
 class PiSessionHandle(SubprocessSessionHandleBase):
     """Live JSONL RPC session driving one ``pi --mode rpc`` subprocess with runtime extension."""
 
@@ -373,12 +346,10 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         *,
         spec: EngineSessionSpec,
         cli_path: str | None,
-        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._spec = spec
         self._cli_path = cli_path
         self._explicit_key_ref = False
-        self._cli_manager = cli_manager if cli_manager is not None else get_cli_lifecycle_manager()
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
         self._agent_dir: Path | None = None
@@ -569,11 +540,12 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             _require_pi_cli_path,
             self._cli_path,
             data_root=self._spec.data_root,
-            project_cwd=self._spec.project_cwd,
         )
 
         if self._spec.api_binding is not None and self._spec.api_binding.api_key.strip():
-            version = await _probe_version(cli_path, await asyncio.to_thread(build_agent_cli_env))
+            version = await probe_cli_version(
+                cli_path, await asyncio.to_thread(build_agent_cli_env), timeout_seconds=5.0
+            )
             match = re.search(r"\bv?([0-9]+)[.]([0-9]+)[.][0-9]+\b", version or "")
             if match:
                 # Pi 0.77 introduced explicit environment variable references.
@@ -587,26 +559,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         cli_args, env = await run_sync_transaction(self._prepare_runtime_files_and_env)
         cmd = [cli_path, *cli_args]
 
-        try:
-            proc = await spawn_cli(
-                *cmd,
-                engine="pi",
-                spec=self._spec,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(self._spec.project_cwd),
-                env=env,
-                limit=_CLI_STDOUT_BUFFER_LIMIT,
-            )
-        except FileNotFoundError as exc:
-            raise EngineCLINotFoundError(f"Pi CLI not found at {cli_path!r}") from exc
-        except (OSError, NotImplementedError) as exc:
-            raise EngineConnectionError(f"Failed to spawn Pi CLI: {exc}") from exc
-
-        self._process = proc
-        self._stdout_task = asyncio.create_task(self._read_stdout(), name=f"pi-stdout-{self._spec.session_id}")
-        self._stderr_task = asyncio.create_task(self._read_stderr(), name=f"pi-stderr-{self._spec.session_id}")
+        await self._spawn_and_attach("pi", cmd, env)
 
         if self._spec.fork_from_thread_id and self._spec.fork_anchor_uuid:
             await self._rpc_command({"type": "fork", "entryId": self._spec.fork_anchor_uuid})
@@ -1216,13 +1169,8 @@ class PiDriver:
         self,
         *,
         default_cli_path: str | None = None,
-        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._default_cli_path = default_cli_path
-        self._cli_manager = cli_manager
-
-    def _active_cli_manager(self) -> CliLifecycleManager:
-        return self._cli_manager if self._cli_manager is not None else get_cli_lifecycle_manager()
 
     @property
     def engine_kind(self) -> str:
@@ -1241,7 +1189,6 @@ class PiDriver:
         return PiSessionHandle(
             spec=spec,
             cli_path=explicit or self._default_cli_path,
-            cli_manager=self._active_cli_manager(),
         )
 
     async def probe_auth(
@@ -1251,13 +1198,15 @@ class PiDriver:
         state_dir: str | None = None,
     ) -> EngineAuthProbe:
         try:
-            resolved = await asyncio.to_thread(resolve_pi_cli_path, cli_path or self._default_cli_path)
+            resolved = (
+                await asyncio.to_thread(resolve_cli_executable, "pi", explicit_path=cli_path or self._default_cli_path)
+            ).executable_path
         except CliPathInvalidError:
             return EngineAuthProbe(engine_kind="pi", cli_installed=False)
         if not resolved:
             return EngineAuthProbe(engine_kind="pi", cli_installed=False)
         env = await asyncio.to_thread(build_agent_cli_env)
-        cli_version = await _probe_version(resolved, env)
+        cli_version = await probe_cli_version(resolved, env, timeout_seconds=5.0)
         return EngineAuthProbe(
             engine_kind="pi",
             cli_installed=True,
@@ -1308,6 +1257,5 @@ __all__ = [
     "build_pi_models_config",
     "detect_local_arcreel_mcp_shadows",
     "pi_api_type_for_protocol",
-    "resolve_pi_cli_path",
     "verify_arcreel_mcp_binding",
 ]

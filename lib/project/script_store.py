@@ -22,7 +22,7 @@ from lib.infra.data_root_layout import PROJECT_NAME_PATTERN, is_project_dir
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json, load_json_or_none
 from lib.infra.project_write_journal import active_journal
 from lib.infra.validation_messages import default_translate
-from lib.project.asset_types import ensure_project_asset_namespace, resolve_asset_key
+from lib.project.asset_types import ensure_project_asset_namespace
 from lib.project.project_change_hints import emit_project_change_hint
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.project_store import ProjectStore
@@ -126,28 +126,6 @@ def is_reference_video_project(project: Mapping[str, Any]) -> bool:
     ，只看剧本判不出参考生视频。
     """
     return project.get("generation_mode") == "reference_video"
-
-
-def _resolve_items_or_warn(script: dict, *, script_filename: str | None = None) -> list[Any]:
-    """读取路径的脏数据降级：基于 `resolve_items` 判别三种剧本结构，
-    脏数据（键存在但值非 list）下 log warning + 返回 []。
-
-    与写入路径（`update_scene_asset` / `batch_update_scene_assets`）共用 `resolve_items` 判别
-    保证三种剧本结构的读写判别一致，避免参考生视频静默落到 drama 兜底返回 []。
-    写入侧应该 fail-loud（让 ScriptEditError 上冒，worker 显式失败，
-    上层 API 5xx 告知数据损坏）；读取侧在脏数据下返回 [] 不阻塞 UI 渲染，但 warning 给运维
-    可观测信号去人工修复，不让降级变隐形。
-    """
-    try:
-        items, _id_field, _kind = resolve_items(script)
-        return items
-    except ScriptEditError as e:
-        logger.warning(
-            "剧本 %s 数据损坏（%s），读取降级为空列表——请人工修复",
-            script_filename or "<unknown>",
-            e,
-        )
-        return []
 
 
 class EpisodeScriptReboundError(RuntimeError):
@@ -1006,15 +984,6 @@ class ProjectScriptStore(ProjectStore):
         if changed:
             emit_project_change_hint(project_name, changed_paths=changed)
 
-    def update_character_sheet(self, project_name: str, script_filename: str, name: str, sheet_path: str) -> dict:
-        """更新角色资产图路径"""
-        with self.locked_script(project_name, script_filename, validate=False) as script:
-            key = resolve_asset_key(script.get("characters"), name)
-            if key is None:
-                raise KeyError(f"角色 '{name}' 不存在")
-            script["characters"][key]["character_sheet"] = sheet_path
-        return script
-
     @staticmethod
     def create_generated_assets(content_mode: str = "narration") -> dict:
         """
@@ -1036,89 +1005,6 @@ class ProjectScriptStore(ProjectStore):
             "status": "pending",
             "video_generated_at": None,
         }
-
-    @staticmethod
-    def create_scene_template(scene_id: str, duration_seconds: int = 8) -> dict:
-        """
-        创建标准场景对象模板
-
-        Args:
-            scene_id: 分镜 ID（如 "E1S01"），集号已编码在 ID 中
-            duration_seconds: 分镜时长（秒）
-
-        Returns:
-            标准的场景字典
-        """
-        return {
-            "scene_id": scene_id,
-            "duration_seconds": duration_seconds,
-            "characters_in_scene": [],
-            "scenes": [],
-            "props": [],
-            "visual": {
-                "description": "",
-                "shot_type": "medium shot",
-                "camera_movement": "static",
-                "lighting": "",
-                "mood": "",
-            },
-            "action": "",
-            "dialogue": {"speaker": "", "text": "", "emotion": "neutral"},
-            "audio": {"dialogue": [], "narration": "", "sound_effects": []},
-            "generated_assets": ProjectScriptStore.create_generated_assets(),
-        }
-
-    def normalize_scene(self, scene: dict) -> dict:
-        """
-        补全单个场景中缺失的字段
-
-        Args:
-            scene: 场景字典
-
-        Returns:
-            补全后的场景字典
-        """
-        template = self.create_scene_template(
-            scene_id=scene.get("scene_id", "000"),
-            duration_seconds=scene.get("duration_seconds", 8),
-        )
-
-        if "visual" not in scene:
-            scene["visual"] = template["visual"]
-        else:
-            for key in template["visual"]:
-                if key not in scene["visual"]:
-                    scene["visual"][key] = template["visual"][key]
-
-        if "audio" not in scene:
-            scene["audio"] = template["audio"]
-        else:
-            for key in template["audio"]:
-                if key not in scene["audio"]:
-                    scene["audio"][key] = template["audio"][key]
-
-        assets = get_generated_assets(scene)
-        assets_template = self.create_generated_assets()
-        for key in assets_template:
-            if key not in assets:
-                assets[key] = assets_template[key]
-        scene["generated_assets"] = assets
-
-        top_level_defaults = {
-            "characters_in_scene": [],
-            "scenes": [],
-            "props": [],
-            "action": "",
-            "dialogue": template["dialogue"],
-        }
-
-        for key, default_value in top_level_defaults.items():
-            if key not in scene:
-                scene[key] = default_value
-
-        self.update_scene_status(scene)
-
-        return scene
 
     def update_scene_status(self, scene: dict) -> str:
         """
@@ -1358,47 +1244,6 @@ class ProjectScriptStore(ProjectStore):
             if missing:
                 raise KeyError(f"批量回写命中失败：以下分镜不存在 {sorted(set(missing))}")
         return script
-
-    def get_pending_scenes(self, project_name: str, script_filename: str, asset_type: str) -> list[dict]:
-        """
-        获取待处理的分镜列表
-
-        Args:
-            project_name: 项目名称
-            script_filename: 剧本文件名
-            asset_type: 资源类型
-
-        Returns:
-            待处理分镜列表
-        """
-        script = self.load_script(project_name, script_filename)
-
-        items = _resolve_items_or_warn(script, script_filename=script_filename)
-
-        def _missing(item: dict) -> bool:
-            return not get_generated_assets(item).get(asset_type)
-
-        return [item for item in items if isinstance(item, dict) and _missing(item)]
-
-    def get_scenes_needing_storyboard(self, project_name: str, script_filename: str) -> list[dict]:
-        """
-        获取需要生成分镜图的分镜列表（两种模式统一逻辑）
-
-        Args:
-            project_name: 项目名称
-            script_filename: 剧本文件名
-
-        Returns:
-            需要生成分镜图的分镜列表
-        """
-        script = self.load_script(project_name, script_filename)
-
-        items = _resolve_items_or_warn(script, script_filename=script_filename)
-
-        def _missing_storyboard(item: dict) -> bool:
-            return not get_generated_assets(item).get("storyboard_image")
-
-        return [item for item in items if isinstance(item, dict) and _missing_storyboard(item)]
 
     def update_project_reconciling_episode_bindings(
         self,

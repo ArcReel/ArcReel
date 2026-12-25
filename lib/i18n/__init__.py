@@ -6,7 +6,6 @@ from lib.project.asset_types import ASSET_TYPES, localize_asset_type
 
 from .display_names import DisplayNames
 from .en import assets as en_assets
-from .en import emails as en_emails
 from .en import errors as en_errors
 from .en import events as en_events
 from .en import providers as en_providers
@@ -14,7 +13,6 @@ from .en import system as en_system
 from .en import templates as en_templates
 from .en import validation as en_validation
 from .ru import assets as ru_assets
-from .ru import emails as ru_emails
 from .ru import errors as ru_errors
 from .ru import events as ru_events
 from .ru import providers as ru_providers
@@ -22,7 +20,6 @@ from .ru import system as ru_system
 from .ru import templates as ru_templates
 from .ru import validation as ru_validation
 from .vi import assets as vi_assets
-from .vi import emails as vi_emails
 from .vi import errors as vi_errors
 from .vi import events as vi_events
 from .vi import providers as vi_providers
@@ -30,7 +27,6 @@ from .vi import system as vi_system
 from .vi import templates as vi_templates
 from .vi import validation as vi_validation
 from .zh import assets as zh_assets
-from .zh import emails as zh_emails
 from .zh import errors as zh_errors
 from .zh import events as zh_events
 from .zh import providers as zh_providers
@@ -43,19 +39,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_LOCALE = "zh"
 SUPPORTED_LOCALES = ["zh", "en", "vi", "ru"]
 
-LOCALE_LANGUAGE_MAP: dict[str, str] = {
-    "zh": "中文",
-    "en": "English",
-    "vi": "Tiếng Việt",
-    "ru": "Русский",
-}
 
 MESSAGES: dict[str, dict[str, str]] = {
     "zh": {
         **zh_errors.MESSAGES,
         **zh_events.MESSAGES,
         **zh_system.MESSAGES,
-        **zh_emails.MESSAGES,
         **zh_providers.MESSAGES,
         **zh_templates.MESSAGES,
         **zh_assets.MESSAGES,
@@ -65,7 +54,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         **en_errors.MESSAGES,
         **en_events.MESSAGES,
         **en_system.MESSAGES,
-        **en_emails.MESSAGES,
         **en_providers.MESSAGES,
         **en_templates.MESSAGES,
         **en_assets.MESSAGES,
@@ -75,7 +63,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         **vi_errors.MESSAGES,
         **vi_events.MESSAGES,
         **vi_system.MESSAGES,
-        **vi_emails.MESSAGES,
         **vi_providers.MESSAGES,
         **vi_templates.MESSAGES,
         **vi_assets.MESSAGES,
@@ -85,7 +72,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         **ru_errors.MESSAGES,
         **ru_events.MESSAGES,
         **ru_system.MESSAGES,
-        **ru_emails.MESSAGES,
         **ru_providers.MESSAGES,
         **ru_templates.MESSAGES,
         **ru_assets.MESSAGES,

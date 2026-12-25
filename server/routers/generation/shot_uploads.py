@@ -11,7 +11,6 @@ upload_finalize.validate_upload。
 """
 
 import asyncio
-import logging
 from pathlib import Path
 from typing import Literal
 
@@ -39,8 +38,6 @@ from server.services.currency.upload_finalize import (
     validate_upload,
 )
 from server.services.tasks.generation_tasks import emit_generation_success_batch
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 

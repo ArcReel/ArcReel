@@ -19,30 +19,21 @@ https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list 、
 https://help.aliyun.com/zh/model-studio/regions 。
 """
 
-import logging
 from typing import Any
 
-from lib.backends.audio_backends.base import AudioCapability, AudioSynthesisRequest, VoiceOption
+from lib.backends.audio_backends.base import AudioCapability, AudioSynthesisRequest, VoiceOption, audio_format_for
 from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 from lib.backends.audio_profiles import endpoint_profile
 from lib.backends.audio_profiles import voices_for_model as voices_for_model
 from lib.backends.backend_runtime import SYNC_SUBMIT_TIMEOUT_SECONDS
 from lib.backends.transport_layer import TransportLayer
 
-logger = logging.getLogger(__name__)
-
 DEFAULT_MODEL = "qwen-audio-3.1-tts-flash"
 
 SPEECH_SYNTHESIZER_PATH = "/services/audio/tts/SpeechSynthesizer"
 
 _SUPPORTED_FORMATS = frozenset({"mp3", "pcm", "wav", "opus"})
-_FALLBACK_FORMAT = "wav"
 _SAMPLE_RATE = 24000
-
-
-def _format_for(request: AudioSynthesisRequest) -> str:
-    suffix = request.output_path.suffix.lstrip(".").lower()
-    return suffix if suffix in _SUPPORTED_FORMATS else _FALLBACK_FORMAT
 
 
 def _token_count(value: object) -> int | None:
@@ -85,7 +76,7 @@ class DashScopeSpeechSynthesizerBackend(DashScopeAudioBackend):
         body: dict[str, Any] = {
             "text": request.text,
             "voice": request.voice,
-            "format": _format_for(request),
+            "format": audio_format_for(request.output_path, _SUPPORTED_FORMATS),
             "sample_rate": _SAMPLE_RATE,
         }
         endpoint_profile("dashscope-speech-synthesizer", self._model).validate(request.voice, request.speed)

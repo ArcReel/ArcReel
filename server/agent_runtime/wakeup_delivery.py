@@ -180,12 +180,6 @@ class WakeupDeliveryCoordinator:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._stopped = False
 
-    def set_on_presented(self, callback: Callable[[str, dict[str, Any]], None] | None) -> None:
-        self._on_presented = callback
-
-    def set_dispatcher(self, dispatcher: WakeupDispatcher) -> None:
-        self._dispatcher = dispatcher
-
     def attach(self, *, global_queue: bool = False) -> None:
         """Subscribe to post-commit batch submission and task terminal events."""
         self._stopped = False
@@ -295,11 +289,6 @@ class WakeupDeliveryCoordinator:
         if delivery is None or delivery.status != "pending":
             return delivery.status if delivery is not None else "missing"
         return await self._deliver_pending(delivery, terminal_payload=terminal_payload, batch_read_model=None)
-
-    async def suppress_session_deliveries(self, session_id: str, *, reason: str) -> int:
-        """Suppress pending deliveries for a deleted or superseded session under the session lock."""
-        async with self._session_locks.lock_for(session_id), self._session_factory() as db:
-            return await WakeupDeliveryRepository(db).suppress_for_session(session_id, reason=reason)
 
     async def reconcile_on_startup(self) -> dict[str, int]:
         """Reconcile all unconsumed ``pending`` and stranded ``dispatched`` deliveries at startup."""

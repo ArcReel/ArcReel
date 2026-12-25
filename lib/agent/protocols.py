@@ -5,7 +5,6 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from arcreel_catalog_core import AGENT_WIRE_PROTOCOLS as VALID_WIRE_PROTOCOLS
 from arcreel_catalog_core import AgentWireProtocol as WireProtocol
 from lib.config.registry import VALID_BILLING_MODES, BillingMode
 
@@ -15,8 +14,6 @@ AgentSourceKind = Literal["provider", "direct"]
 AgentCredentialType = Literal["builtin", "custom"]
 
 VALID_AUTH_MODES: frozenset[str] = frozenset({"oauth", "local_acp"})
-VALID_SOURCE_KINDS: frozenset[str] = frozenset({"provider", "direct"})
-VALID_CREDENTIAL_TYPES: frozenset[str] = frozenset({"builtin", "custom"})
 VALID_OAUTH_ENGINE_KINDS: frozenset[str] = frozenset({"claude_code", "codex", "acp"})
 
 _STATE_NAMESPACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
@@ -52,10 +49,6 @@ PROTOCOL_ROUTES: dict[WireProtocol, ProtocolRouteSpec] = {
         default_engine_kind="pi",
         supported_engine_kinds=("pi",),
     ),
-}
-
-DEFAULT_ENGINE_FOR_PROTOCOL: dict[WireProtocol, EngineKind] = {
-    proto: spec.default_engine_kind for proto, spec in PROTOCOL_ROUTES.items()
 }
 
 
@@ -131,34 +124,11 @@ def resolve_engine_for_direct_connection(
     return cast(EngineKind, chosen)
 
 
-def resolve_engine_for_protocol(
-    *,
-    protocol: str,
-    engine_kind: str | None = None,
-    enabled_drivers: Collection[str] | None = None,
-) -> tuple[WireProtocol, EngineKind]:
-    """Validate and resolve ``(wire_protocol, engine_kind)`` for an API provider route."""
-    resolved_protocol = normalize_wire_protocol(protocol)
-    supported = available_engines_for_protocol(resolved_protocol, enabled_drivers)
-    if not supported:
-        raise ValueError(f"no enabled engine supports protocol {resolved_protocol!r}")
-    if not engine_kind or not engine_kind.strip():
-        return resolved_protocol, supported[0]
-    chosen = engine_kind.strip().lower()
-    if chosen not in supported:
-        raise ValueError(f"protocol {resolved_protocol!r} does not support engine {chosen!r}")
-    return resolved_protocol, cast(EngineKind, chosen)
-
-
 __all__ = [
-    "DEFAULT_ENGINE_FOR_PROTOCOL",
     "PROTOCOL_ROUTES",
     "VALID_AUTH_MODES",
     "VALID_BILLING_MODES",
-    "VALID_CREDENTIAL_TYPES",
     "VALID_OAUTH_ENGINE_KINDS",
-    "VALID_SOURCE_KINDS",
-    "VALID_WIRE_PROTOCOLS",
     "AgentCredentialType",
     "AgentSourceKind",
     "AuthMode",
@@ -171,7 +141,6 @@ __all__ = [
     "normalize_billing_mode",
     "normalize_wire_protocol",
     "resolve_engine_for_direct_connection",
-    "resolve_engine_for_protocol",
     "state_namespace_for_credential",
     "validate_state_namespace",
 ]

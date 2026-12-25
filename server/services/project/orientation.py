@@ -284,15 +284,7 @@ async def get_prompt_preview(
     try:
         if problem := await migration_gate(scope, services):
             return ToolOutcome(problem=problem)
-        handler = PROMPT_PREVIEW_HANDLERS.get(request.value.target_type)
-        if handler is None:
-            return ToolOutcome(
-                problem=ToolProblem(
-                    "unsupported_target_type",
-                    f"不支持的提示词预览目标类型: {request.value.target_type}",
-                    params={"supported_target_types": sorted(PROMPT_PREVIEW_HANDLERS)},
-                )
-            )
+        handler = PROMPT_PREVIEW_HANDLERS[request.value.target_type]
         return await handler(request.value, scope, services)
     except Exception as exc:
         return ToolOutcome(problem=ToolProblem("internal_error", f"get_prompt_preview 失败: {exc}"))

@@ -230,9 +230,6 @@ def is_definite_external_submit_rejection(exc: BaseException) -> bool:
     return False
 
 
-_is_definite_rejection = is_definite_external_submit_rejection
-
-
 class UrlImageInputMixin:
     """内置图片/视频调用通道的外部图片 URL 输入偏好混入。
 

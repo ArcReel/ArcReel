@@ -227,7 +227,6 @@ async def plan_storyboard_image_batch(
                     project,
                     script,
                     project_path,
-                    episode=episode,
                     resource_id=state.unit_id,
                     observation=observation,
                 )

@@ -305,7 +305,7 @@ def storyboard_reference_signature(
 def storyboard_reference_identities(project_dir: Path, project: dict[str, Any], asset_type: str) -> dict[str, str]:
     """已登记且可用的资产参考图：引用名 → 内容身份；没有图的引用不在映射里。"""
     from lib.artifacts.generation_input import project_input_observation
-    from lib.artifacts.visual_artifact_provenance import visual_file_digest
+    from lib.material.work_files import material_file_digest
 
     observation = project_input_observation(project_dir)
     catalog = build_reference_catalog(project)
@@ -321,7 +321,7 @@ def storyboard_reference_identities(project_dir: Path, project: dict[str, Any], 
         observed = observation.observe(sheet)
         if observed is not None:
             try:
-                identities[name] = f"sha256:{visual_file_digest(observed.path)}"
+                identities[name] = f"sha256:{material_file_digest(observed.path)}"
             except OSError:
                 continue
     return identities

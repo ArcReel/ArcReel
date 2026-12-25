@@ -8,7 +8,7 @@ media probing, browser playback, and editor serialization remain adapters.
 import base64
 import math
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal
 
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactBasisDescriptor
 from lib.speech.narration_delivery import POST_PRODUCTION, USE_TTS
@@ -87,22 +87,6 @@ class SubtitleCue:
             "owner": self.owner.value,
             "speaker": self.speaker,
         }
-
-
-class SubtitleTimingPolicy(Protocol):
-    """Replaceable timing policy that does not own speech or artifact identity."""
-
-    @property
-    def basis_identity(self) -> dict[str, object]:
-        raise NotImplementedError
-
-    def distribute(
-        self,
-        utterances: tuple[SubtitleUtteranceEvidence, ...],
-        *,
-        boundary_microseconds: int,
-    ) -> tuple[SubtitleCue, ...]:
-        raise NotImplementedError
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,7 +232,7 @@ def materialize_speech_presentation(
     video: PresentationMedia,
     provider_audio_enabled: bool,
     narration_audio: PresentationMedia | None = None,
-    timing: SubtitleTimingPolicy | None = None,
+    timing: MechanicalSubtitleTiming | None = None,
     subtitle_sentences_prepared: bool = False,
 ) -> SpeechPresentation:
     """Materialize one validated presentation from selected real media."""
@@ -376,7 +360,6 @@ __all__ = [
     "PresentationMedia",
     "SpeechPresentation",
     "SubtitleCue",
-    "SubtitleTimingPolicy",
     "VideoPresentationTrack",
     "materialize_speech_presentation",
     "presentation_artifact_paths",

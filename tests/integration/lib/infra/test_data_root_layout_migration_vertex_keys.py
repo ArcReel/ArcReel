@@ -62,12 +62,6 @@ async def _loaded_credential(session_factory: async_sessionmaker[AsyncSession]) 
     return path, _project_id_in(path)
 
 
-async def _migrate(deployed_data_root: Path, session_factory: async_sessionmaker[AsyncSession], tmp_path: Path) -> None:
-    await migrate_data_root_layout(
-        deployed_data_root, session_factory=session_factory, sdk_config_dir=tmp_path / "claude"
-    )
-
-
 @pytest.mark.parametrize(
     "recorded_in",
     [
@@ -88,7 +82,7 @@ async def test_existing_credential_loads_from_data_root_after_migration(
     )
     _write_service_account(legacy_keys_dir / f"vertex_cred_{cred_id}.json", "existing")
 
-    await _migrate(deployed_data_root, session_factory, tmp_path)
+    await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
 
     path, project_id = await _loaded_credential(session_factory)
     assert project_id == "existing"
@@ -103,7 +97,7 @@ async def test_credential_recorded_outside_legacy_dir_is_copied_into_data_root_a
     await _stored_vertex_credential(session_factory, recorded_name="service-account.json", recorded_dir=elsewhere)
     _write_service_account(elsewhere / "service-account.json", "elsewhere")
 
-    await _migrate(deployed_data_root, session_factory, tmp_path)
+    await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
 
     path, project_id = await _loaded_credential(session_factory)
     assert project_id == "elsewhere"
@@ -119,7 +113,7 @@ async def test_legacy_file_sharing_a_name_with_a_recorded_file_elsewhere_moves_i
     _write_service_account(elsewhere / "service-account.json", "recorded")
     _write_service_account(legacy_keys_dir / "service-account.json", "unregistered")
 
-    await _migrate(deployed_data_root, session_factory, tmp_path)
+    await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
 
     assert (await _loaded_credential(session_factory))[1] == "recorded"
     assert _project_id_in(DataRootLayout(deployed_data_root).vertex_keys_dir / "service-account.json") == "unregistered"
@@ -127,11 +121,11 @@ async def test_legacy_file_sharing_a_name_with_a_recorded_file_elsewhere_moves_i
 
 
 async def test_unregistered_key_files_in_legacy_dir_move_into_data_root(
-    tmp_path: Path, deployed_data_root: Path, legacy_keys_dir: Path, session_factory: async_sessionmaker[AsyncSession]
+    deployed_data_root: Path, legacy_keys_dir: Path, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     _write_service_account(legacy_keys_dir / "vertex_credentials.json", "dropped-in")
 
-    await _migrate(deployed_data_root, session_factory, tmp_path)
+    await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
 
     found = resolve_vertex_credentials_path()
     assert found is not None
@@ -141,23 +135,23 @@ async def test_unregistered_key_files_in_legacy_dir_move_into_data_root(
 
 
 async def test_rerunning_migration_keeps_credential_loadable(
-    tmp_path: Path, deployed_data_root: Path, legacy_keys_dir: Path, session_factory: async_sessionmaker[AsyncSession]
+    deployed_data_root: Path, legacy_keys_dir: Path, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     cred_id = await _stored_vertex_credential(
         session_factory, recorded_name="vertex_cred_{id}.json", recorded_dir=legacy_keys_dir
     )
     _write_service_account(legacy_keys_dir / f"vertex_cred_{cred_id}.json", "existing")
 
-    await _migrate(deployed_data_root, session_factory, tmp_path)
+    await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
     first = await _loaded_credential(session_factory)
     DataRootLayout(deployed_data_root).layout_migration_marker_path.unlink()
-    await _migrate(deployed_data_root, session_factory, tmp_path)
+    await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
 
     assert await _loaded_credential(session_factory) == first
 
 
 async def test_resumes_after_file_was_copied_but_source_and_record_were_not_cleared(
-    tmp_path: Path, deployed_data_root: Path, legacy_keys_dir: Path, session_factory: async_sessionmaker[AsyncSession]
+    deployed_data_root: Path, legacy_keys_dir: Path, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     cred_id = await _stored_vertex_credential(
         session_factory, recorded_name="vertex_cred_{id}.json", recorded_dir=legacy_keys_dir
@@ -165,7 +159,7 @@ async def test_resumes_after_file_was_copied_but_source_and_record_were_not_clea
     _write_service_account(legacy_keys_dir / f"vertex_cred_{cred_id}.json", "existing")
     _write_service_account(DataRootLayout(deployed_data_root).vertex_credential_path(cred_id), "existing")
 
-    await _migrate(deployed_data_root, session_factory, tmp_path)
+    await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
 
     path, project_id = await _loaded_credential(session_factory)
     assert project_id == "existing"
@@ -181,7 +175,7 @@ async def test_credential_whose_file_is_missing_stays_loadable_from_its_record_o
         session_factory, recorded_name="vertex_cred_{id}.json", recorded_dir=unmounted
     )
 
-    await _migrate(deployed_data_root, session_factory, tmp_path)
+    await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
     recorded = unmounted / f"vertex_cred_{cred_id}.json"
     _write_service_account(recorded, "remounted")
 
@@ -189,7 +183,7 @@ async def test_credential_whose_file_is_missing_stays_loadable_from_its_record_o
 
 
 async def test_credentials_sharing_one_file_all_stay_loadable(
-    tmp_path: Path, deployed_data_root: Path, legacy_keys_dir: Path, session_factory: async_sessionmaker[AsyncSession]
+    deployed_data_root: Path, legacy_keys_dir: Path, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     first = await _stored_vertex_credential(
         session_factory, recorded_name="vertex_credentials.json", recorded_dir=legacy_keys_dir
@@ -199,7 +193,7 @@ async def test_credentials_sharing_one_file_all_stay_loadable(
     )
     _write_service_account(legacy_keys_dir / "vertex_credentials.json", "shared")
 
-    await _migrate(deployed_data_root, session_factory, tmp_path)
+    await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
 
     for cred_id in (first, second):
         async with session_factory() as session:
@@ -212,7 +206,7 @@ async def test_credentials_sharing_one_file_all_stay_loadable(
 
 
 async def test_read_only_legacy_dir_does_not_block_migration(
-    tmp_path: Path, deployed_data_root: Path, legacy_keys_dir: Path, session_factory: async_sessionmaker[AsyncSession]
+    deployed_data_root: Path, legacy_keys_dir: Path, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     if os.name != "posix" or os.geteuid() == 0:
         pytest.skip("需要 POSIX 权限位且非 root 才能让旧目录删不掉文件")
@@ -224,9 +218,9 @@ async def test_read_only_legacy_dir_does_not_block_migration(
     os.chmod(legacy_keys_dir, 0o555)
 
     try:
-        await _migrate(deployed_data_root, session_factory, tmp_path)
+        await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
         DataRootLayout(deployed_data_root).layout_migration_marker_path.unlink()
-        await _migrate(deployed_data_root, session_factory, tmp_path)
+        await migrate_data_root_layout(deployed_data_root, session_factory=session_factory)
     finally:
         os.chmod(legacy_keys_dir, 0o755)
 

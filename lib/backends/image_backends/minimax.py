@@ -10,7 +10,6 @@
 """
 
 import asyncio
-import base64
 import logging
 from pathlib import Path
 from typing import ClassVar
@@ -41,6 +40,7 @@ from lib.backends.image_backends.base import (
     ImageRequestFacts,
     download_image_to_path,
     per_image_usage,
+    write_base64_image,
 )
 from lib.backends.input_limits import excess_image_names
 from lib.backends.minimax_shared import (
@@ -55,7 +55,6 @@ from lib.backends.minimax_shared import (
 from lib.backends.providers import PROVIDER_MINIMAX
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
-from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
 
 logger = logging.getLogger(__name__)
@@ -249,7 +248,7 @@ class MiniMaxImageBackend(UrlImageInputMixin):
 
         b64 = extract_image_base64(data)
         if b64:
-            await _write_base64_image(b64, output_path)
+            await write_base64_image(b64, output_path)
             return None
 
         logger.error("MiniMax 图像响应缺少 image_urls/image_base64: %s", data)
@@ -282,14 +281,6 @@ _H3_MIN_PIXELS = 655_360
 _H3_MAX_PIXELS = 20_000_000
 _H3_SIZE_ROUND_TO = 8
 _H3_OUTPUT_FORMATS: dict[str, str] = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp"}
-_H3_REFERENCE_MIME_TYPES: dict[str, str] = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
-    ".heic": "image/heic",
-    ".heif": "image/heif",
-}
 
 
 def _h3_aspect_ratio(aspect_ratio: str, model: str) -> tuple[int, int]:
@@ -584,7 +575,7 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
             return url
         b64 = first.get("b64_json")
         if isinstance(b64, str) and b64:
-            await _write_base64_image(b64, output_path)
+            await write_base64_image(b64, output_path)
             return None
         error = first.get("error")
         error = error if isinstance(error, dict) else {}
@@ -597,20 +588,3 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
 
 
 MINIMAX_IMAGE_BACKENDS: dict[str, type[MiniMaxH3ImageBackend]] = {H3_ENDPOINT: MiniMaxH3ImageBackend}
-
-
-async def _write_base64_image(b64: str, output_path: Path) -> None:
-    """解码 base64 图片并写盘（解码 + 写盘 offload 到线程，避免事件循环内做 CPU 密集解码）。
-
-    容忍少数中转返回 data URI（``data:image/...;base64,<payload>``）：剥前缀后再解码。
-    """
-    payload = b64
-    if payload.startswith("data:") and "," in payload:
-        payload = payload.split(",", 1)[1]
-
-    def _decode_and_save() -> None:
-        image_bytes = base64.b64decode(payload)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(image_bytes)
-
-    await run_noninterruptible_sync(_decode_and_save)

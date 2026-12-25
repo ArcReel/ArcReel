@@ -26,7 +26,6 @@ def _lock_path(*key: str) -> Path:
 async def generation_admission_lock(
     *,
     project_name: str,
-    script_file: str,
     resource_id: str,
 ) -> AsyncGenerator[None]:
     """Serialize task admission with guarded media selection for one unit.
@@ -76,7 +75,6 @@ async def admission_file_lock(*key: str) -> AsyncGenerator[None]:
 def generation_admission_lock_sync(
     *,
     project_name: str,
-    script_file: str,
     resource_id: str,
     blocking: bool = True,
 ) -> Generator[None]:

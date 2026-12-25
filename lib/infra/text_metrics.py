@@ -49,20 +49,3 @@ def reading_unit_noun(language: str | None) -> str:
     「词 / 字」映射而与实际计数口径漂移（prompt 里「N 词 / 秒」「N 字一集」等描述据此取名）。
     """
     return "词" if _pattern_for(language) is _LATIN_WORD_PATTERN else "字"
-
-
-def find_reading_unit_offset(text: str, target_units: int, language: str | None) -> int:
-    """返回第 ``target_units`` 个阅读单位末尾的字符偏移（含尾）。
-
-    与 ``count_reading_units`` 共用度量口径。按原文顺序累计扫描，避免全局比例换算
-    在 ASCII/数字分布不均（en/vi/ru 或 zh 混排）时把目标单位映射到错误位置。
-
-    - ``target_units <= 0`` 或 ``text`` 为空 → 返回 0
-    - text 中阅读单位数 < target_units → 返回 ``len(text)``
-    """
-    if target_units <= 0 or not text:
-        return 0
-    for count, match in enumerate(_pattern_for(language).finditer(text), start=1):
-        if count >= target_units:
-            return match.end()
-    return len(text)

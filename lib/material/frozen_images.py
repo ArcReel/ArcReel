@@ -365,18 +365,6 @@ def freeze_observed_image_sync(
     )
 
 
-def freeze_image_entry_sync(
-    source: Path,
-    *,
-    local_target: Callable[[Path], Path],
-    session: FreezeProtectionSession | None = None,
-) -> FrozenImageObservation:
-    """在工作线程里冻结单张图片（本地文件或远端正式对象），不触发远端回源下载。"""
-    with hold_work_file(source):
-        initial = inspect_image_source_sync(source)
-        return freeze_observed_image_sync(initial, local_target=local_target, session=session)
-
-
 def freeze_direct_images_sync(
     sources: Sequence[Path],
     *,
@@ -549,7 +537,6 @@ __all__ = [
     "bind_freeze_protection_session",
     "format_freeze_holder_key",
     "freeze_direct_images_sync",
-    "freeze_image_entry_sync",
     "freeze_observed_image_sync",
     "freeze_protection_scope",
     "frozen_image_descriptors",

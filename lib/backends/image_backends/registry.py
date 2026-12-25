@@ -24,29 +24,6 @@ def get_registered_backends() -> list[str]:
     return list(_BACKEND_FACTORIES.keys())
 
 
-def channel_capabilities(name: str) -> frozenset[ImageCapability]:
-    """读某个内置调用通道声明实现了的文生图 / 图生图（类属性 ``CHANNEL_CAPABILITIES``），不构造实例。"""
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown image backend: {name}")
-    declared = getattr(factory, "CHANNEL_CAPABILITIES", None)
-    if not isinstance(declared, frozenset):
-        raise ValueError(f"image backend {name!r} does not declare CHANNEL_CAPABILITIES")
-    return declared
-
-
-def channel_reference_limit(name: str) -> int | None:
-    """读某个内置调用通道静态声明的参考图上限（类属性 ``CHANNEL_REFERENCE_LIMIT``），不构造实例。
-
-    ``None`` 表示通道本身不限张数，上限由条目给出。按模型运行时查询的通道（OpenRouter）在这里给出端点的静态上限，
-    运行时再按模型收窄。
-    """
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown image backend: {name}")
-    return reference_limit_of(factory)
-
-
 def reference_limit_of(backend_class: object) -> int | None:
     """调用通道类上的 ``CHANNEL_REFERENCE_LIMIT``；没有声明时抛 ``ValueError``。"""
     declared = getattr(backend_class, "CHANNEL_REFERENCE_LIMIT", _UNDECLARED)
@@ -55,14 +32,6 @@ def reference_limit_of(backend_class: object) -> int | None:
     if declared is not None and (not isinstance(declared, int) or isinstance(declared, bool) or declared <= 0):
         raise ValueError(f"image backend {backend_class!r} declares invalid CHANNEL_REFERENCE_LIMIT {declared!r}")
     return declared
-
-
-def channel_accepts_explicit_quality(name: str) -> bool:
-    """某个内置调用通道是否接受显式画质（类属性 ``CHANNEL_ACCEPTS_QUALITY``），不构造实例；没有声明时为不接受。"""
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown image backend: {name}")
-    return accepts_explicit_quality_of(factory)
 
 
 def accepts_explicit_quality_of(backend_class: object) -> bool:

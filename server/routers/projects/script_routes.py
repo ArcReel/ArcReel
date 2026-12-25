@@ -1,14 +1,11 @@
 """剧本读取、批量编辑、提示词预览与分镜/镜头/片段编辑路由。"""
 
 import asyncio
-import logging
 from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-
-logger = logging.getLogger(__name__)
 
 from lib.i18n import render_generation_input_error, render_message
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, UnprocessableError

@@ -95,8 +95,3 @@ def is_secret_env_name(name: str) -> bool:
     """按名字片段判断宿主环境变量是否属于密钥类。"""
     upper = name.upper()
     return any(pattern in upper for pattern in SECRET_ENV_NAME_PATTERNS)
-
-
-def is_provider_env_key(name: str) -> bool:
-    """判断给定 env key 是否属于 provider 相关。"""
-    return name in ANTHROPIC_ENV_KEYS or name in OTHER_PROVIDER_ENV_KEYS

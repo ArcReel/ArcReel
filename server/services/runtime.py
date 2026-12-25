@@ -22,14 +22,12 @@ from lib.generation.asset_admission import AssetResourceBusy
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.generation.generation_queue_client import BatchTaskResult
 from lib.generation.generation_result import GenerationAction, migration_problem
-from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.i18n import _ as translate
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.infra.schema_guards import is_str
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.project_migration_failure import MigrationFailureRecord
 from lib.project.project_migration_guard import project_migration_failure
-from server.services.admission.video_batch_admission import generation_action_for
 from server.services.tasks.worker_runtime import ArtifactDownloadRetrier, get_active_generation_worker
 
 PositiveEpisode = Annotated[int, Field(strict=True, ge=1)]
@@ -239,16 +237,6 @@ def model_not_in_catalog_problem(exc: ModelNotInCatalogError) -> ToolProblem:
     )
 
 
-def video_facts_problem(failure: VideoRequestFactsFailure, detail: str) -> ToolProblem:
-    """视频请求事实解析不出：问题码与参数原样透出，修复指引与批量准入同一映射（多为配置供应商）。"""
-    return ToolProblem(
-        failure.code,
-        detail,
-        action=generation_action_for(failure.action),
-        params=failure.parameters(),
-    )
-
-
 def validate_script_filename(value: str) -> str:
     """Reject any agent-provided ``script`` arg that is not a bare basename."""
     if not is_str(value) or not value:
@@ -288,5 +276,4 @@ __all__ = [
     "tool_problem",
     "unexpected_problem",
     "validate_script_filename",
-    "video_facts_problem",
 ]

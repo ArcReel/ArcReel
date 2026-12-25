@@ -214,24 +214,6 @@ class TestGridAspectRatioFor:
         assert grid_aspect_ratio_for(2, 4, "16:9") == "16:9"
 
 
-class TestGridLayoutPixelDimensions:
-    def test_16_9_pixel_dimensions(self):
-        layout = calculate_grid_layout(4, "16:9")
-        assert layout is not None
-        width, height = layout.pixel_dimensions()
-        assert width > 0
-        assert height > 0
-        assert abs(width / height - 16 / 9) < 0.01
-
-    def test_9_16_pixel_dimensions(self):
-        layout = calculate_grid_layout(4, "9:16")
-        assert layout is not None
-        width, height = layout.pixel_dimensions()
-        assert width > 0
-        assert height > 0
-        assert abs(width / height - 9 / 16) < 0.01
-
-
 class TestBuildFrameChain:
     def test_4_scenes_grid_4(self):
         chain = build_frame_chain(["E1S01", "E1S02", "E1S03", "E1S04"], rows=2, cols=2)

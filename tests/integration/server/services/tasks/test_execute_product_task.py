@@ -1,4 +1,4 @@
-"""Tests for execute_product_task."""
+"""Product sheet generation through the shared asset executor."""
 
 import pytest
 
@@ -38,7 +38,7 @@ class TestGenerationTasks:
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator, seen_lane_requests=lanes))
 
         with pytest.raises(BadRequestError) as excinfo:
-            await generation_tasks.execute_product_task("demo", "保温杯", {})
+            await generation_tasks.execute_asset_sheet_task("product", "demo", "保温杯", {})
 
         assert excinfo.value.key == "asset_original_missing"
         assert excinfo.value.params["gaps"] == [
@@ -63,7 +63,7 @@ class TestGenerationTasks:
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator, image_max_reference_images=1))
 
         with pytest.raises(ImageCapabilityError) as exc:
-            await generation_tasks.execute_product_task("demo", "保温杯", {})
+            await generation_tasks.execute_asset_sheet_task("product", "demo", "保温杯", {})
         assert exc.value.code == "image_reference_images_exceeded"
         assert exc.value.params["count"] == 2
         assert not fake_generator.image_calls

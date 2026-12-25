@@ -29,7 +29,6 @@ from lib.agent.agent_memory_index import (
     WIKI_INDEX_FILENAME,
     WIKI_LOG_FILENAME,
     memory_index_stats,
-    truncate_memory_index,
 )
 from lib.agent.agent_memory_paths import project_memory_dir
 from lib.artifacts.formal_write import project_metadata_lock
@@ -149,27 +148,6 @@ class AgentMemoryStore:
     def for_project(cls, project_dir: Path) -> AgentMemoryStore:
         """项目记忆的读写门面。"""
         return cls(project_memory_dir(project_dir), project_dir=project_dir)
-
-    def active_index_filename(self) -> str | None:
-        """Return ``index.md`` when present, otherwise legacy ``MEMORY.md`` when present."""
-        visible = {path.name for path in self._visible_paths()}
-        if WIKI_INDEX_FILENAME in visible:
-            return WIKI_INDEX_FILENAME
-        if LEGACY_INDEX_FILENAME in visible:
-            return LEGACY_INDEX_FILENAME
-        return None
-
-    def read_index_preview(self) -> tuple[str | None, str]:
-        """Return ``(active_index_filename, truncated_index_text)``."""
-        filename = self.active_index_filename()
-        if filename is None:
-            return None, ""
-        text = _read_text_or_empty(self.directory / filename)
-        return filename, truncate_memory_index(text, filename=filename)
-
-    def visible_paths(self) -> list[Path]:
-        """Sorted list of valid, safe top-level Markdown files in this memory scope."""
-        return self._visible_paths()
 
     def overview(self) -> dict[str, Any]:
         """列表响应：目录路径、主索引（index.md 优先，兼容 MEMORY.md）、log.md 状态与主题页面。"""

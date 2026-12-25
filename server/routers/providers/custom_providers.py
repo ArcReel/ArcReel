@@ -6,7 +6,7 @@
 
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Annotated, Any, Literal
 
@@ -36,7 +36,6 @@ from lib.custom_provider import is_custom_endpoint, make_provider_id
 from lib.custom_provider.capabilities import (
     custom_image_snapshot,
     custom_video_snapshot,
-    filter_valid_overrides,
 )
 from lib.custom_provider.capability_view import (
     CapabilityView,
@@ -44,7 +43,6 @@ from lib.custom_provider.capability_view import (
     custom_capability_view,
     overridable_keys,
     validate_snapshot_overrides,
-    validate_text_overrides,
 )
 from lib.custom_provider.discovery_formats import endpoint_attachment_holds, is_comfyui_protocol
 from lib.custom_provider.endpoint_resolution import endpoint_spec_from_row, resolve_endpoint_spec
@@ -94,12 +92,6 @@ ImageInputMode = Literal["default", "url"]
 MaxWorkers = Annotated[int | None, Field(default=None, ge=1)]
 
 CAPABILITY_OVERRIDE_ALLOWLIST = frozenset().union(*OVERRIDE_KEYS.values(), LEGACY_AUDIO_KEYS)
-
-
-_IMAGE_CAPABILITY_BY_OVERRIDE_KEY: dict[str, ImageCapability] = {
-    "text_to_image": ImageCapability.TEXT_TO_IMAGE,
-    "image_to_image": ImageCapability.IMAGE_TO_IMAGE,
-}
 
 
 def _comfyui_override_keys(media_type: str) -> frozenset[str]:
@@ -349,17 +341,6 @@ def _effective_overrides_for_response(
         except ValueError:
             return None
     media_type = endpoint_spec.media_type
-    if media_type == "video":
-        return (
-            filter_valid_overrides(
-                endpoint=endpoint,
-                model_id=model_id,
-                overrides=overrides,
-                endpoint_spec=endpoint_spec,
-                entry_binding=entry_binding,
-            )
-            or None
-        )
     if media_type == "image":
         try:
             snapshot = custom_image_snapshot(
@@ -693,7 +674,7 @@ def _check_capability_overrides(
                 entry_binding=entry_binding,
                 pending=pending,
             )
-            return validate_text_overrides(
+            return validate_snapshot_overrides(
                 snapshot,
                 overrides,
                 model_id=model_id,
@@ -733,18 +714,6 @@ def _check_capability_overrides(
                     expected=model_fact_type_name(key),
                 ),
             )
-        if key in _IMAGE_CAPABILITY_BY_OVERRIDE_KEY and value is True:
-            implemented = resolved_spec.image_capabilities or frozenset()
-            if _IMAGE_CAPABILITY_BY_OVERRIDE_KEY[key] not in implemented:
-                raise HTTPException(
-                    status_code=422,
-                    detail=_t(
-                        "capability_override_image_unsupported",
-                        model_id=model_id,
-                        endpoint=endpoint,
-                        capability=key,
-                    ),
-                )
     return overrides
 
 
@@ -1543,8 +1512,6 @@ async def _run_discover(
     base_url: str | None,
     api_key: str,
     _t: Callable[..., str],
-    *,
-    discover_models_fn: Callable[..., Awaitable[list[dict]]] | None = None,
 ) -> DiscoverResponse:
     """共用的模型发现逻辑（明文凭证 / 已存储凭证两条入口共用）。"""
     from lib.backends.probe_clients import ProbeConfigError
@@ -1556,8 +1523,7 @@ async def _run_discover(
     started = time.monotonic()
     ok = False
     try:
-        discover = discover_models_fn or discover_models
-        models = await discover(
+        models = await discover_models(
             discovery_format=discovery_format,
             base_url=base_url or None,
             api_key=api_key,

@@ -1,8 +1,6 @@
 """媒体生成与全项目资产图状态工具的声明。"""
 
-from pydantic import BaseModel
-
-from server.agent_toolset.declaration import BLOCKED, READ_CHECK, ScopedHandler, ToolDeclaration, ToolRisk
+from server.agent_toolset.declaration import BLOCKED, READ_CHECK, ToolDeclaration, ToolRisk
 from server.services.assets.asset_sheets import (
     AssetSheetStatusRequest,
     KeepAssetSheetRequest,
@@ -11,7 +9,6 @@ from server.services.assets.asset_sheets import (
     keep_sheet,
 )
 from server.services.media.batch_submission import (
-    GenerationToolValue,
     generation_is_error,
     generation_structured,
     generation_summary,
@@ -22,30 +19,6 @@ from server.services.media.storyboards import (
     manage_end_frame,
     manage_end_frame_summary,
 )
-
-
-def generation_tool[RequestT: BaseModel](
-    *,
-    name: str,
-    description: str,
-    request_model: type[RequestT],
-    handler: ScopedHandler[RequestT, GenerationToolValue],
-) -> ToolDeclaration[RequestT, GenerationToolValue]:
-    """生成类长任务的声明：入口阻断迁移失败的项目，结果缺省按生成结果钩子投影。"""
-    return ToolDeclaration(
-        name=name,
-        risk=ToolRisk.GENERATE,
-        description=description,
-        request_model=request_model,
-        migration=BLOCKED,
-        domain_key="generation_result",
-        handler=handler,
-        long_task=True,
-        summary=generation_summary,
-        projection=generation_structured,
-        is_error=generation_is_error,
-    )
-
 
 GET_ASSET_SHEET_STATUS = ToolDeclaration(
     name="get_asset_sheet_status",
@@ -96,7 +69,14 @@ ESTIMATE_GENERATION = ToolDeclaration(
     projection=generation_structured,
 )
 
-SUBMIT_GENERATION = generation_tool(
+SUBMIT_GENERATION = ToolDeclaration(
+    risk=ToolRisk.GENERATE,
+    migration=BLOCKED,
+    domain_key="generation_result",
+    long_task=True,
+    summary=generation_summary,
+    projection=generation_structured,
+    is_error=generation_is_error,
     name="submit_generation",
     description="提交付费生成。可直接传入 estimate_generation 返回的 submit_arguments 中的字段。free_image/free_video 进入当前项目素材库。按目标返回任务和提交回执。force 只用于点名重做。批量出图用 storyboard_method=grid 生成联合图，经审阅后用 split_grids 切分。",
     request_model=GenerationRequest,
@@ -111,4 +91,4 @@ MEDIA_GENERATION_TOOLS = (
     MANAGE_END_FRAME,
 )
 
-__all__ = ["GET_ASSET_SHEET_STATUS", "MANAGE_END_FRAME", "MEDIA_GENERATION_TOOLS", "generation_tool"]
+__all__ = ["GET_ASSET_SHEET_STATUS", "MANAGE_END_FRAME", "MEDIA_GENERATION_TOOLS"]

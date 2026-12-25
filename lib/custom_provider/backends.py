@@ -110,25 +110,6 @@ class CustomImageBackend:
             return tuple(self._snapshot.effective.get("qualities", ()))
         return self._quality_options
 
-    def with_model_facts(
-        self,
-        model_capabilities: frozenset[ImageCapability] | None,
-        *,
-        entry_reference_limit: int | None,
-        reference_limit_override: int | None = None,
-        quality_options: tuple[str, ...] = (),
-    ) -> CustomImageBackend:
-        """返回注入了模型事实一侧的新实例：文生图 / 图生图、参考图上限与有效画质可选值（工厂按模型行的条目与能力覆盖算出）。"""
-        return CustomImageBackend(
-            provider_id=self._provider_id,
-            delegate=self._delegate,
-            model=self._model,
-            model_capabilities=model_capabilities,
-            entry_reference_limit=entry_reference_limit,
-            reference_limit_override=reference_limit_override,
-            quality_options=quality_options,
-        )
-
     @property
     def name(self) -> str:
         return self._provider_id
@@ -140,10 +121,6 @@ class CustomImageBackend:
     @property
     def capabilities(self) -> set[ImageCapability]:
         return self._delegate.capabilities
-
-    @property
-    def model_capabilities(self) -> frozenset[ImageCapability] | None:
-        return self._model_capabilities
 
     @property
     def entry_reference_limit(self) -> int | None:
@@ -278,32 +255,6 @@ class CustomVideoBackend:
         backend._snapshot = snapshot
         backend._video_capabilities = projected_video_capabilities(snapshot)
         return backend
-
-    def with_video_capabilities(
-        self,
-        capabilities: VideoCapabilities,
-        *,
-        overrides: dict[str, object] | None = None,
-        entry_facts: VideoFacts | None = None,
-    ) -> CustomVideoBackend:
-        """返回注入生效能力的新实例（不就地改写，包装器保持构造后不可变）。
-
-        ``overrides`` 是过滤后的稀疏用户覆盖（`filter_valid_overrides` 的返回值），``entry_facts`` 是模型对应条目
-        上的视频事实（ComfyUI 端点不读条目，为 ``None``），两者供 `video_capabilities_for_tier` 在档位感知基底上
-        按同一规则求值；与 ``capabilities``（两侧求值 ⊕ 覆盖的完整合成结果，供 context-free 的
-        `video_capabilities` 属性使用）分开传递——两者不能合一，否则档位查询会短路回完整合成结果，见
-        `video_capabilities_for_tier`。
-        """
-        return CustomVideoBackend(
-            provider_id=self._provider_id,
-            delegate=self._delegate,
-            model=self._model,
-            video_capabilities=capabilities,
-            capability_overrides=overrides,
-            entry_facts=entry_facts,
-            endpoint=self._endpoint,
-            path_overrides=self._path_overrides,
-        )
 
     def with_endpoint(self, endpoint: str, *, path_overrides: PathOverrides = NO_PATH_OVERRIDES) -> CustomVideoBackend:
         """返回记住构造 endpoint 与路径覆盖的新实例（不就地改写，包装器保持构造后不可变）。"""

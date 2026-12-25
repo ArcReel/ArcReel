@@ -91,12 +91,6 @@ async def generate_character_voice_sample(
     voice = value.voice.strip()
     if not text:
         return tool_problem("试听台词文本不能为空", code="prompt_text_empty")
-    if len(text) > VOICE_SAMPLE_TEXT_MAX_LENGTH:
-        return tool_problem(
-            f"试听台词文本过长（最多 {VOICE_SAMPLE_TEXT_MAX_LENGTH} 字符）",
-            code="voice_sample_text_too_long",
-            params={"max_length": VOICE_SAMPLE_TEXT_MAX_LENGTH},
-        )
     if not voice:
         return tool_problem(
             "音色 ID 不能为空；请先调用 get_model_capabilities(media_type='audio') 查询可用音色",

@@ -14,11 +14,9 @@
   ``outputs[type=video|image].url`` 与计费时长 ``usage.output_duration``。
 """
 
-import base64
 import time
 from collections.abc import Callable, Mapping
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from pathlib import Path
 from typing import Literal
 
 import jwt
@@ -132,11 +130,6 @@ def kling_auth_mode(credentials: Mapping[str, str | None]) -> Literal["bearer", 
     """
     api_key = credentials.get("api_key")
     return "bearer" if api_key and api_key.strip() else "jwt"
-
-
-def image_to_base64(image_path: Path) -> str:
-    """本地图片 → 纯 base64 字符串（可灵 image / image_tail 接受 URL 或 base64，无 data URI 前缀）。"""
-    return base64.b64encode(image_path.read_bytes()).decode("ascii")
 
 
 def _as_dict(value: object) -> dict:

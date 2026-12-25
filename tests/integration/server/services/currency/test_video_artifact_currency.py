@@ -220,7 +220,7 @@ async def test_video_admission_guard_spans_selection_and_finalize(
     )
 
     assert result["selected_current"] is True
-    assert guard_calls == [{"project_name": "demo", "script_file": "episode_1.json", "resource_id": "E1S01"}]
+    assert guard_calls == [{"project_name": "demo", "resource_id": "E1S01"}]
     assert not guard_active
 
 
@@ -296,7 +296,6 @@ def test_selected_video_compensation_restores_media_manifest_and_only_video_asse
         nonlocal compensation_guard_entries
         assert identity == {
             "project_name": "demo",
-            "script_file": "episode_1.json",
             "resource_id": "E1S01",
         }
         compensation_guard_entries += 1

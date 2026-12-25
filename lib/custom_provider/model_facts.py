@@ -9,9 +9,7 @@
 :mod:`lib.custom_provider.capabilities` 与调用通道声明合成，不在本模块。两类维度共用
 ``CustomProviderModel.capability_overrides`` 这一个稀疏字典，图片与视频的参考图上限共用键名，按媒体类型校验。
 
-ComfyUI 端点的能力只从节点绑定推导（ADR 0014），不经过本模块：调用方按端点形态分流。唯一的例外是
-ComfyUI 视频模型行的可选时长，它是用户在 workflow 原生时长之外增删的偏好，存为 ``durations`` 覆盖，经
-:func:`comfyui_duration_override` 读取。
+ComfyUI 端点的能力从节点绑定推导（ADR 0014），不经过本模块。
 """
 
 import logging
@@ -305,19 +303,6 @@ def video_model_facts(model_id: str, overrides: object | None, *, entry_binding:
 
 
 COMFYUI_VIDEO_OVERRIDE_KEYS: frozenset[str] = frozenset({"durations"})
-
-
-def comfyui_duration_override(overrides: object | None, *, model_id: str = "") -> list[int] | None:
-    """ComfyUI 视频模型行上用户设置的可选时长；没有设置或值不合法时为 ``None``（取端点从节点绑定推导的档位）。"""
-    if not isinstance(overrides, Mapping):
-        return None
-    value = overrides.get("durations")
-    if value is None:
-        return None
-    if not isinstance(value, list) or not model_fact_value_matches("durations", value):
-        logger.warning("忽略 %s 的可选时长覆盖 %r：值不合法，回到端点推导的档位", model_id, value)
-        return None
-    return sorted({int(d) for d in value})
 
 
 def _bool_fact(applied: Mapping[str, object], key: str, entry_value: bool | None) -> bool | None:

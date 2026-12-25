@@ -8,7 +8,6 @@
 绕过快照复制、重新引入悬空引用与越界路径。
 """
 
-import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 
@@ -30,8 +29,6 @@ from server.services.project.end_frame import (
     set_end_frame_from_bytes,
     set_end_frame_from_project_image,
 )
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 

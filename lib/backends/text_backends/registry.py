@@ -18,8 +18,3 @@ def create_backend(name: str, **kwargs: Any) -> TextBackend:
     if name not in _BACKEND_FACTORIES:
         raise ValueError(f"Unknown text backend: {name}")
     return _BACKEND_FACTORIES[name](**kwargs)
-
-
-def get_registered_backends() -> list[str]:
-    """返回所有已注册的后端名称。"""
-    return list(_BACKEND_FACTORIES.keys())

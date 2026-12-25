@@ -7,7 +7,6 @@ import pytest
 from lib.episode.episode_ids import (
     episode_display_name,
     episode_file_label,
-    episode_resource_id,
     parse_episode_resource_id,
 )
 from lib.i18n import _
@@ -47,15 +46,9 @@ def test_file_label_derives_an_empty_title_in_the_user_language(locale: str, exp
     assert episode_file_label(project, 9, partial(_, locale=locale)) is None
 
 
-def test_episode_resource_id_round_trips_positive_int_and_rejects_non_canonical_values() -> None:
+def test_parse_episode_resource_id_accepts_positive_int_and_rejects_non_canonical_values() -> None:
     for episode in (1, 2, 42):
-        encoded = episode_resource_id(episode)
-        assert encoded == f"episode-{episode}"
-        assert parse_episode_resource_id(encoded) == episode
-
-    for invalid_int in (0, -1, True):
-        with pytest.raises(ValueError, match="positive int"):
-            episode_resource_id(invalid_int)
+        assert parse_episode_resource_id(f"episode-{episode}") == episode
 
     for invalid_str in ("", "episode-", "episode-0", "episode-01", "episode-planning", "episode-1a", "E1S01"):
         assert parse_episode_resource_id(invalid_str) is None

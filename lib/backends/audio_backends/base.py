@@ -8,6 +8,12 @@ from typing import Protocol
 from lib.backends.audio_profiles import VoiceOption as VoiceOption
 
 
+def audio_format_for(output_path: Path, supported: frozenset[str]) -> str:
+    """按文件扩展名选择供应商支持的格式，未知扩展名使用 WAV。"""
+    suffix = output_path.suffix.lstrip(".").lower()
+    return suffix if suffix in supported else "wav"
+
+
 class AudioCapability(StrEnum):
     """音频后端支持的能力枚举。"""
 

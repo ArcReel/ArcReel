@@ -8,7 +8,6 @@
 
 import logging
 from contextlib import AsyncExitStack
-from pathlib import Path
 
 from lib.backends.artifact_download_guard import AUDIO_ARTIFACT_MAX_BYTES, read_body_capped
 from lib.backends.audio_backends.base import (
@@ -16,6 +15,7 @@ from lib.backends.audio_backends.base import (
     AudioSynthesisRequest,
     AudioSynthesisResult,
     VoiceOption,
+    audio_format_for,
 )
 from lib.backends.audio_profiles import AudioProfile, endpoint_profile
 from lib.backends.backend_runtime import submit_sdk
@@ -27,13 +27,6 @@ from lib.infra.async_thread import run_noninterruptible_sync
 logger = logging.getLogger(__name__)
 
 _SUPPORTED_RESPONSE_FORMATS = frozenset({"mp3", "opus", "aac", "flac", "wav", "pcm"})
-_FALLBACK_RESPONSE_FORMAT = "wav"
-
-
-def _response_format_for(output_path: Path) -> str:
-    """按落盘扩展名选输出格式，保证文件内容与扩展名一致（资源路径约定 .wav）。"""
-    suffix = output_path.suffix.lstrip(".").lower()
-    return suffix if suffix in _SUPPORTED_RESPONSE_FORMATS else _FALLBACK_RESPONSE_FORMAT
 
 
 class OpenAIAudioBackend:
@@ -95,7 +88,7 @@ class OpenAIAudioBackend:
             "model": self._model,
             "input": request.text,
             "voice": request.voice,
-            "response_format": _response_format_for(request.output_path),
+            "response_format": audio_format_for(request.output_path, _SUPPORTED_RESPONSE_FORMATS),
         }
         if request.speed is not None:
             kwargs["speed"] = request.speed

@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import zipfile
 from collections.abc import AsyncGenerator, Callable, Iterator
-from contextlib import AbstractContextManager, asynccontextmanager
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -39,7 +39,6 @@ from lib.infra.content_digest import digest_stream, sha256_file
 from lib.infra.path_safety import try_safe_join
 from lib.infra.project_write_journal import is_history_database_name
 from lib.material.formal_objects import (
-    ObjectContentStorage,
     iter_version_records,
 )
 from lib.material.storage import (
@@ -61,10 +60,6 @@ from lib.project.project_schema import (
     project_schema_is_current,
 )
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path, version_snapshot_dir
-
-FormalCommit = Callable[[str], AbstractContextManager[ObjectContentStorage | None]]
-
-
 from server.services.project.archive.import_repair import ProjectArchiveImportRepairer
 from server.services.project.archive.models import (
     ARCHIVE_FORMAT_VERSION,

@@ -52,7 +52,7 @@ class CharacterVoiceEvidence:
             "speaker": self.speaker,
             "voice_style": self.voice_style,
             "reference_audio_digest": (
-                media_content_digest(self.reference_audio) if self.reference_audio is not None else None
+                prefixed_sha256_file(self.reference_audio) if self.reference_audio is not None else None
             ),
         }
 
@@ -85,7 +85,7 @@ class SelectedMediaEvidence:
     ) -> SelectedMediaEvidence:
         return cls(
             basis=_basis_descriptor(basis),
-            content_digest=media_content_digest(path),
+            content_digest=prefixed_sha256_file(path),
             actual_duration_seconds=actual_duration_seconds,
         )
 
@@ -471,12 +471,6 @@ def _canonical_text(value: object) -> str:
     return unicodedata.normalize("NFC", value.replace("\r\n", "\n").replace("\r", "\n")).strip()
 
 
-def media_content_digest(path: Path) -> str:
-    """Return the canonical content identity used by presentation media."""
-
-    return prefixed_sha256_file(path)
-
-
 __all__ = [
     "PRESENTATION_WITHOUT_TRANSITION_SCHEMA_VERSION",
     "CharacterVoiceEvidence",
@@ -490,7 +484,6 @@ __all__ = [
     "build_presentation_basis",
     "build_video_duration_basis",
     "build_video_speech_basis",
-    "media_content_digest",
     "project_character_voice_evidence",
     "project_subtitle_utterances",
     "speech_preparation_gaps",

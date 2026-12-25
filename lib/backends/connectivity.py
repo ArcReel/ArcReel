@@ -151,9 +151,6 @@ def safe_error_summary(exc: BaseException) -> str:
     return cleaned
 
 
-_safe_error_summary = safe_error_summary
-
-
 def _operation_label(operation: ConnectivityOperation | None, _t: Callable[..., str]) -> str:
     if operation is None:
         return _t("connectivity_op_unknown")
@@ -284,7 +281,7 @@ def classify_probe_exception(
             )
         if exc.is_auth_code:
             return "auth_failed", _t("connectivity_error_auth_failed")
-        return "unknown", _t("connectivity_check_failed", err_msg=_safe_error_summary(exc))
+        return "unknown", _t("connectivity_check_failed", err_msg=safe_error_summary(exc))
 
     status = _extract_status_code(exc)
     if status == 401:
@@ -301,7 +298,7 @@ def classify_probe_exception(
     if _is_network_exception(exc):
         return "network_error", _t("connectivity_error_network")
 
-    return "unknown", _t("connectivity_check_failed", err_msg=_safe_error_summary(exc))
+    return "unknown", _t("connectivity_check_failed", err_msg=safe_error_summary(exc))
 
 
 def _probe_gemini_aistudio(config: Mapping[str, str], timeout: float) -> str | None:
@@ -485,7 +482,7 @@ async def run_builtin_connectivity_check(
             spec.operation,
             error_code,
             elapsed,
-            _safe_error_summary(exc),
+            safe_error_summary(exc),
         )
         return ConnectivityResult(
             success=False,
@@ -628,7 +625,7 @@ async def run_custom_connectivity_check(
             operation,
             error_code,
             elapsed,
-            _safe_error_summary(exc),
+            safe_error_summary(exc),
         )
         return ConnectivityResult(
             success=False,

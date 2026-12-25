@@ -46,7 +46,6 @@ from lib.project.asset_derivatives import (
     DERIVATIVE_TASK_TYPE,
     derivative_artifact_id,
     derivative_artifact_key,
-    derivative_sheet_relative_path,
     derivative_table,
     split_derivative_artifact_id,
 )
@@ -132,15 +131,6 @@ class AssetSheetUnit:
     @property
     def owner_unit_id(self) -> str | None:
         return asset_unit_id(self.asset_type, self.owner) if self.owner is not None else None
-
-    @property
-    def default_sheet_path(self) -> str:
-        """这张资产图的规范落盘路径，供任务结果缺路径时回填。"""
-
-        if self.owner is not None:
-            owner, derivative = split_derivative_artifact_id(self.name)
-            return derivative_sheet_relative_path(owner, derivative)
-        return f"{ASSET_SPECS[self.asset_type].subdir}/{self.name}.png"
 
     @property
     def image_to_image(self) -> bool:
@@ -250,14 +240,6 @@ class AssetSheetBatchPlan:
         """会新建付费任务的目标：扣掉已在生成中的。"""
 
         return [unit_id for unit_id in self.target_ids if unit_id not in self.generating]
-
-    @property
-    def missing_description_ids(self) -> list[str]:
-        return [
-            item.unit_id
-            for item in self.preflight.items
-            if item.problem is not None and item.problem.code in DESCRIPTION_REQUIRED_CODES
-        ]
 
     def task_specs(self, *, source: str) -> list[TaskSpec]:
         specs: list[TaskSpec] = []

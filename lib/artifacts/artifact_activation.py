@@ -77,11 +77,9 @@ from lib.artifacts.artifact_registration import (
     resolve_current_resource_artifact_basis,
 )
 from lib.artifacts.formal_write import project_metadata_lock
-from lib.artifacts.visual_artifact_provenance import (
-    visual_file_digest,
-)
 from lib.infra.content_digest import TextModeDigest
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
+from lib.material.work_files import material_file_digest
 from lib.project.project_migration_report import MigrationSkippedArtifact, skipped_artifact_identity
 from lib.project.project_schema import needs_storyboard_upgrade, parse_project_schema_version, project_schema_is_current
 
@@ -100,14 +98,11 @@ def activate_artifact_target_state(
     project_dir: Path,
     *,
     bump_schema: bool,
-    backup_file: Callable[[Path, int], None] | None = None,
-    commit_schema: Callable[[Path, Mapping[str, Any]], None] | None = None,
     plan: ArtifactTargetStatePlan | None = None,
     target_schema_version: int = ARTIFACT_MANIFEST_SCHEMA_VERSION,
 ) -> bool:
     """Commit one complete target state, optionally advancing schema last.
 
-    ``backup_file`` 与 ``commit_schema`` 是临界区内两个落盘步骤的注入点，缺省即生产实现。
     ``plan`` 供调用方把只读预检提到自身写盘段之前完成；缺省即在此就地预检。传入的计划仍要
     过 ``assert_artifact_target_state_plan_unchanged``，它对着盘上事实自证，晚于预检的改动一律拒绝。
     ``target_schema_version`` 是 ``bump_schema`` 时提交的版本：项目必须正停在它的前一版，
@@ -128,7 +123,7 @@ def activate_artifact_target_state(
     if bump_schema:
         with project_metadata_lock(project_dir):
             assert_artifact_target_state_plan_unchanged(project_dir, plan)
-            _backup_activation_inputs(project_dir, plan, backup_file=backup_file, from_version=from_version)
+            _backup_activation_inputs(project_dir, plan, from_version=from_version)
             previous_entries = adapter.snapshot_entries()
             changed = adapter.replace_entries_atomically(plan.entries)
             try:
@@ -150,10 +145,7 @@ def activate_artifact_target_state(
                             "artifact activation dependency drifted and Manifest rollback was incomplete"
                         ) from rollback_error
                 raise
-            if commit_schema is None:
-                _commit_schema_version(project_dir, plan.project, target_schema_version)
-            else:
-                commit_schema(project_dir, plan.project)
+            _commit_schema_version(project_dir, plan.project, target_schema_version)
             return True
     return adapter.replace_entries_atomically(plan.entries)
 
@@ -617,7 +609,7 @@ def assert_artifact_target_state_plan_unchanged(
             raise RuntimeError(f"artifact activation dependency changed after preflight: {path}")
     for path, expected in plan.dependency_digests.items():
         try:
-            current = visual_file_digest(path)
+            current = material_file_digest(path)
         except OSError as exc:
             raise RuntimeError(f"artifact activation dependency changed after preflight: {path}") from exc
         if current != expected:
@@ -637,7 +629,6 @@ def _backup_activation_inputs(
     project_dir: Path,
     plan: ArtifactTargetStatePlan,
     *,
-    backup_file: Callable[[Path, int], None] | None = None,
     from_version: int = ARTIFACT_MANIFEST_SCHEMA_VERSION - 1,
 ) -> None:
     candidates = [project_dir / "project.json", *plan.script_paths]
@@ -646,10 +637,7 @@ def _backup_activation_inputs(
         candidates.append(manifest)
     stamp = time.time_ns()
     for source in candidates:
-        if backup_file is None:
-            _ensure_activation_backup(source, stamp=stamp, from_version=from_version)
-        else:
-            backup_file(source, stamp)
+        _ensure_activation_backup(source, stamp=stamp, from_version=from_version)
 
 
 def _ensure_activation_backup(source: Path, *, stamp: int, from_version: int) -> None:

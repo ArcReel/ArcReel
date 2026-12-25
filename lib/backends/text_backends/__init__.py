@@ -8,7 +8,7 @@ from lib.backends.text_backends.base import (
     TextGenerationResult,
 )
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
-from lib.backends.text_backends.registry import create_backend, get_registered_backends, register_backend
+from lib.backends.text_backends.registry import create_backend, register_backend
 
 __all__ = [
     "ImageInput",
@@ -18,7 +18,6 @@ __all__ = [
     "TextGenerationResult",
     "UnsupportedReasoningEffortError",
     "create_backend",
-    "get_registered_backends",
     "register_backend",
 ]
 

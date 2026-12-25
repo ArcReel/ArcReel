@@ -382,16 +382,13 @@ class GeminiVideoBackend(
     def _download_video(self, video_ref, output_path: Path, *, deadline: float) -> None:
         """下载视频到本地文件 — 提取自 GeminiClient。
 
-        三条落盘路径都经 ``write_atomically``：先写同目录 ``.part``，成功后原子改名，
+        两条网络落盘路径都经 ``write_atomically``：先写同目录 ``.part``，成功后原子改名，
         失败时 output_path 上不会出现被当作成品的残片（已有的旧成片也保持原样）。
         两条网络路径都设 I/O 超时并逐块比对 ``deadline``（``time.monotonic()`` 时刻），
         到期抛 ``TimeoutError``，线程不会比取件预算活得更久。
         """
         if self._backend_type == "vertex":
-            if video_ref and hasattr(video_ref, "video_bytes") and video_ref.video_bytes:
-                video_bytes = video_ref.video_bytes
-                write_atomically(output_path, lambda target: target.write_bytes(video_bytes))
-            elif video_ref and hasattr(video_ref, "uri") and video_ref.uri:
+            if video_ref and hasattr(video_ref, "uri") and video_ref.uri:
                 uri = video_ref.uri
                 write_atomically(output_path, lambda target: _fetch_uri(uri, target, deadline))
             else:

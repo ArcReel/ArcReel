@@ -91,7 +91,7 @@ from lib.backends.video_frame_slots import gate_video_request
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import Endpoint
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.speech.audio_utils import probe_existing_audio_duration_seconds
+from lib.speech.audio_utils import probe_existing_media_duration_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -667,7 +667,7 @@ class DashScopeVideoBackend(
             raise RuntimeError(f"DashScope task expired during generate: {task_id}")
 
         video_url = extract_video_url(final)
-        await self._download_with_retry(video_url, request.output_path)
+        await download_resumable_video(video_url, request.output_path, label="DashScope")
         logger.info("DashScope 视频下载完成: %s", request.output_path)
 
         output_seconds = extract_output_video_seconds(final) if self.endpoint.output_seconds_only else None
@@ -686,10 +686,6 @@ class DashScopeVideoBackend(
             .audio_track_for_route("r2v" if request.reference_images else "i2v")
             .output_audio(request.generate_audio),
         )
-
-    @staticmethod
-    async def _download_with_retry(video_url: str, output_path: Path) -> None:
-        await download_resumable_video(video_url, output_path, label="DashScope")
 
 
 class DashScopeAlwaysOnVideoBackend(DashScopeVideoBackend):
@@ -764,7 +760,7 @@ class DashScopeHappyWanVideoBackend(DashScopeVideoBackend):
         total = 0.0
         known = True
         for path in request.reference_audio_files or ():
-            duration = await probe_existing_audio_duration_seconds(Path(path))
+            duration = await probe_existing_media_duration_seconds(Path(path))
             if duration is None:
                 known = False
             else:

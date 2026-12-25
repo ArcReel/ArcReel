@@ -142,7 +142,6 @@ def _executor_input(project_dir: Path) -> StoryboardImageInput:
     generation_input = storyboard_image_input(
         _read_json(project_dir / "project.json"),
         _read_json(project_dir / "scripts" / "episode_1.json"),
-        episode=1,
         resource_id="E1S02",
         observation=project_input_observation(project_dir),
     )
@@ -208,7 +207,6 @@ def _executor_input_refusal(project_dir: Path) -> tuple[str, ...]:
     refusal = storyboard_image_input(
         _read_json(project_dir / "project.json"),
         _read_json(project_dir / "scripts" / "episode_1.json"),
-        episode=1,
         resource_id="E1S02",
         observation=project_input_observation(project_dir),
     ).refusal
