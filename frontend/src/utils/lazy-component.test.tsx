@@ -171,6 +171,19 @@ describe("lazyNamed", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it("renders a preloaded module without rendering the Suspense fallback", async () => {
+    const module = Promise.resolve({ Greeting });
+    const LazyGreeting = lazyNamed(() => module, "Greeting");
+    const Fallback = vi.fn(() => <p>loading</p>);
+
+    LazyGreeting.preload();
+    await module;
+    render(<Suspense fallback={<Fallback />}><LazyGreeting name="arc" /></Suspense>);
+
+    expect(Fallback).not.toHaveBeenCalled();
+    expect(screen.getByText("hello arc")).toBeVisible();
+  });
+
   it("shares one request between preload and render", async () => {
     const load = vi.fn(async () => ({ Greeting }));
     const LazyGreeting = lazyNamed(load, "Greeting");

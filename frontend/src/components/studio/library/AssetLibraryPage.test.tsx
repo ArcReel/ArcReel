@@ -56,14 +56,14 @@ async function reachBottomWhenArmed() {
 
 function renderPage(path = "/app/assets") {
   const location = memoryLocation({ path, record: true });
-  render(
+  const { unmount } = render(
     <Router hook={location.hook} searchHook={location.searchHook}>
       <LeaveGuardProvider>
         <AssetLibraryPage />
       </LeaveGuardProvider>
     </Router>,
   );
-  return location;
+  return { ...location, unmount };
 }
 
 // 每条用例要渲染一到两页（60–121 张）卡片，jsdom 里单次渲染就要数百毫秒到数秒，
@@ -77,6 +77,42 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("restores the asset grid immediately and refreshes it on return", async () => {
+    vi.spyOn(API, "listAssets")
+      .mockResolvedValueOnce(page([makeAsset()]))
+      .mockResolvedValueOnce(page([makeAsset({ name: "小明" })]));
+    const first = renderPage();
+    await screen.findByRole("button", { name: "王小明" });
+    first.unmount();
+
+    renderPage();
+    expect(screen.getByRole("button", { name: "王小明" })).toBeVisible();
+    expect(screen.queryByRole("status", { name: "加载中…" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "小明" })).toBeVisible();
+  });
+
+  it("does not bring a deleted asset back when switching to a previously loaded tab", async () => {
+    const refresh = createDeferred<AssetListPage>();
+    vi.spyOn(API, "listAssets")
+      .mockResolvedValueOnce(page([makeAsset()]))
+      .mockResolvedValueOnce(page([makeAsset()]))
+      .mockReturnValueOnce(refresh.promise);
+    vi.spyOn(API, "deleteAsset").mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderPage("/app/assets?tab=character");
+    await screen.findByText("王小明");
+    await user.click(screen.getByRole("button", { name: "全部" }));
+    await user.click(await screen.findByRole("button", { name: "「王小明」的更多操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "删除" }));
+    await user.click(await screen.findByRole("button", { name: "删除" }));
+    await screen.findByText("资产库还没有资产");
+
+    await user.click(screen.getByRole("button", { name: "角色" }));
+    expect(screen.queryByText("王小明")).not.toBeInTheDocument();
+    await act(async () => refresh.resolve(page([])));
+    expect(await screen.findByText("还没有角色资产")).toBeVisible();
   });
 
   it("finishes pagination after duplicate rows caused by a concurrent front insert", async () => {

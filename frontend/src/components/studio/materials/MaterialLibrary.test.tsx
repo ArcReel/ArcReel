@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { materialsApi, materialUrl } from "@/api/materials";
+import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import { makeTask } from "@/test/factories";
@@ -112,6 +113,39 @@ it("guides users to Settings without estimating an unconfigured image or video m
 function filterBy(label: string) {
   fireEvent.click(within(screen.getByRole("group", { name: "全部类型" })).getByRole("button", { name: label }));
 }
+
+it.each([
+  { items: [photo], label: "月色" },
+  { items: [], label: "上传素材，或在下方生成图片和视频" },
+])("restores $label immediately while refreshing the gallery", async ({ items, label }) => {
+  vi.mocked(materialsApi.list).mockResolvedValueOnce(page(...items)).mockResolvedValueOnce(page({ ...photo, name: "新图" }));
+  const first = render(<MaterialLibrary />);
+  await screen.findByText(label);
+  first.unmount();
+
+  render(<MaterialLibrary />);
+  const gallery = within(screen.getByRole("region", { name: "素材" }));
+  expect(gallery.getByText(label)).toBeInTheDocument();
+  expect(gallery.queryByRole("status")).not.toBeInTheDocument();
+  expect(await gallery.findByText("新图")).toBeInTheDocument();
+});
+
+it("does not show the previous session's gallery during a new session's first request", async () => {
+  const first = render(<MaterialLibrary />);
+  await screen.findByText("月色");
+  first.unmount();
+
+  const { sessionVersion } = useAuthStore.getState();
+  try {
+    useAuthStore.setState({ sessionVersion: sessionVersion + 1 });
+    vi.mocked(materialsApi.list).mockResolvedValueOnce(page<MaterialRecord>());
+    render(<MaterialLibrary />);
+    expect(screen.queryByText("月色")).not.toBeInTheDocument();
+    expect(await screen.findByText("上传素材，或在下方生成图片和视频")).toBeVisible();
+  } finally {
+    useAuthStore.setState({ sessionVersion });
+  }
+});
 
 it("shows a masonry skeleton once and keeps shared cards through slow filtering and reordering", async () => {
   const first = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
