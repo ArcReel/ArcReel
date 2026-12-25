@@ -109,6 +109,30 @@ describe("EndpointsSection", () => {
     expect(body()).toBeValid();
   });
 
+  it("preserves incomplete JSON when a save returns an equivalent request body", async () => {
+    const write = createDeferred<typeof MINE>();
+    const update = vi.spyOn(API, "updateCustomEndpoint").mockReturnValue(write.promise);
+    renderSection("section=endpoints&endpoint=ce-7");
+    const body = () => screen.getByRole("textbox", { name: "请求体（JSON）" });
+    await screen.findByDisplayValue("Example Video API");
+    fireEvent.change(body(), { target: { value: '{"model":"saved"}' } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    const definition = makeDefinition();
+    definition.submit.body = { model: "saved" };
+    expect(update).toHaveBeenCalledWith(7, definition);
+    fireEvent.change(body(), { target: { value: "{" } });
+    const saved = { ...MINE, definition };
+    vi.mocked(API.listCustomEndpoints).mockResolvedValue({ endpoints: [saved] });
+    await act(async () => write.resolve(saved));
+
+    expect(body()).toHaveValue("{");
+    expect(body()).toBeInvalid();
+    fireEvent.change(screen.getByDisplayValue("Example Video API"), { target: { value: "Draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(body()).toHaveValue(JSON.stringify({ model: "saved" }, null, 2));
+    expect(body()).toBeValid();
+  });
+
   it("surfaces validation errors on the diagnostics card and blocks saving", async () => {
     const update = vi.spyOn(API, "updateCustomEndpoint").mockResolvedValue(MINE);
     vi.spyOn(API, "validateCustomEndpoint").mockResolvedValue(

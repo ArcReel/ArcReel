@@ -2,6 +2,10 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Textarea } from "@/components/ui/textarea";
 
+function formatJson(value: unknown): string {
+  return JSON.stringify(value ?? {}, null, 2);
+}
+
 export function JsonBodyEditor({
   value,
   onChange,
@@ -17,14 +21,15 @@ export function JsonBodyEditor({
 }) {
   const { t } = useTranslation("dashboard");
   const [edit, setEdit] = useState<{ value: unknown; text: string; invalid: boolean } | null>(null);
-  if (edit && !Object.is(edit.value, value)) setEdit(null);
+  // 保存回执可能只换了对象引用，保留提交后继续输入的原文。显式放弃由 formEpoch 重置。
+  if (edit && !Object.is(edit.value, value) && formatJson(edit.value) !== formatJson(value)) setEdit(null);
   const invalid = edit?.invalid;
 
   return (
     <div>
       <Textarea
         mono
-        value={edit?.text ?? JSON.stringify(value ?? {}, null, 2)}
+        value={edit?.text ?? formatJson(value)}
         readOnly={readOnly}
         aria-label={ariaLabel}
         aria-invalid={invalid || undefined}

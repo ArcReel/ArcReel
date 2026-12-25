@@ -125,7 +125,6 @@ export function ProviderCapabilityOverrides({ capabilities, value, onChange, onV
             </div>
             {overridden && (
               <CapabilityValueEditor
-                key={JSON.stringify(capabilities.overrides[key])}
                 dimension={key}
                 label={label}
                 value={value[key]}
