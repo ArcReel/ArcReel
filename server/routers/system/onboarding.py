@@ -23,21 +23,21 @@ from lib.db import get_async_session
 from lib.db.models import Agent, CustomProvider, ProviderCredential
 from lib.db.models.session import AgentSession
 from lib.db.models.task import Task
-from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import get_project_manager
 from lib.telemetry.client import EventName, telemetry
 from server.http.dependencies import get_config_service
-from server.http.i18n import Translator
-from server.routers.projects.archive_routes import ArchiveServiceDep
-from server.services.system.onboarding_sample import sample_archive
+from server.services.system.onboarding_sample import (
+    ensure_onboarding_sample_project,
+    find_live_sample_projects,
+)
 
 router = APIRouter()
 
 ONBOARDING_SEEN_KEY = "onboarding_seen"
-ONBOARDING_SAMPLE_KEY = "onboarding_sample_project"
 ONBOARDING_RECORDED_KEY = "onboarding_recorded_events"
 
 _sample_lock = asyncio.Lock()
+_event_lock = asyncio.Lock()
 
 _EVENT_NAMES: dict[str, EventName] = {
     "exposed": "onboarding_exposed",
@@ -56,6 +56,7 @@ class MarkOnboardingSeenRequest(BaseModel):
 
 class OnboardingProgressResponse(BaseModel):
     sample_project: str | None
+    first_project: str | None
     has_project: bool
     first_creation: bool
 
@@ -89,14 +90,6 @@ class SampleProjectResponse(BaseModel):
 
 async def _read_seen(svc: ConfigService) -> bool:
     return await svc.get_setting(ONBOARDING_SEEN_KEY) == "true"
-
-
-async def _live_sample(svc: ConfigService) -> str | None:
-    name = await svc.get_setting(ONBOARDING_SAMPLE_KEY)
-    if not name:
-        return None
-    exists = await asyncio.to_thread(get_project_manager().project_exists, name)
-    return name if exists else None
 
 
 @router.get("/onboarding/status", response_model=OnboardingStatusResponse)
@@ -137,22 +130,42 @@ async def mark_onboarding_seen(
 
 @router.get("/onboarding/progress", response_model=OnboardingProgressResponse)
 async def get_onboarding_progress(
-    svc: Annotated[ConfigService, Depends(get_config_service)],
     session: AsyncSession = Depends(get_async_session),
 ) -> OnboardingProgressResponse:
-    """第三个里程碑的服务端事实：示例项目之外是否已有真实项目，以及其中是否已有 Agent 会话或生成任务。"""
-    sample = await _live_sample(svc)
-    projects = [name for name in await asyncio.to_thread(get_project_manager().list_projects) if name != sample]
+    """第三个里程碑的服务端事实：按项目元数据区分示例与真实项目，并核验首次创作动作。"""
+    manager = get_project_manager()
+
+    def _scan() -> tuple[str | None, list[str]]:
+        samples = set(find_live_sample_projects(manager))
+        sample_name = next(iter(sorted(samples)), None)
+        real_projects = [name for name in manager.list_projects() if name not in samples]
+        return sample_name, real_projects
+
+    sample, projects = await asyncio.to_thread(_scan)
     first_creation = False
     if projects:
-        task = await session.scalar(select(Task.task_id).where(Task.project_name.in_(projects)).limit(1))
+        task = await session.scalar(
+            select(Task.task_id)
+            .where(
+                Task.project_name.in_(projects),
+                Task.scope_kind == "project",
+                Task.task_type != "voice_sample",
+                ~Task.task_type.startswith("render_"),
+            )
+            .limit(1)
+        )
         agent_session = None
         if task is None:
             agent_session = await session.scalar(
                 select(AgentSession.id).where(AgentSession.project_name.in_(projects)).limit(1)
             )
         first_creation = task is not None or agent_session is not None
-    return OnboardingProgressResponse(sample_project=sample, has_project=bool(projects), first_creation=first_creation)
+    return OnboardingProgressResponse(
+        sample_project=sample,
+        first_project=projects[0] if projects else None,
+        has_project=bool(projects),
+        first_creation=first_creation,
+    )
 
 
 @router.post("/onboarding/event", status_code=204)
@@ -167,43 +180,29 @@ async def record_onboarding_event(
         telemetry.record(name, {"step": req.step})
         return Response(status_code=204)
     key = req.event if req.step is None else f"{req.event}:{req.step}"
-    raw = await svc.get_setting(ONBOARDING_RECORDED_KEY)
-    try:
-        recorded = set(json.loads(raw)) if raw else set()
-    except ValueError:
-        recorded = set()
-    if key in recorded:
-        return Response(status_code=204)
-    await svc.set_setting(ONBOARDING_RECORDED_KEY, json.dumps(sorted(recorded | {key})))
-    await session.commit()
+    async with _event_lock:
+        raw = await svc.get_setting(ONBOARDING_RECORDED_KEY)
+        try:
+            recorded = set(json.loads(raw)) if raw else set()
+        except ValueError:
+            recorded = set()
+        if key in recorded:
+            return Response(status_code=204)
+        await svc.set_setting(ONBOARDING_RECORDED_KEY, json.dumps(sorted(recorded | {key})))
+        await session.commit()
     telemetry.record(name, {"step": req.step} if req.step else {})
     return Response(status_code=204)
 
 
 @router.post("/onboarding/sample-project", response_model=SampleProjectResponse)
 async def open_sample_project(
-    svc: Annotated[ConfigService, Depends(get_config_service)],
-    archive_service: ArchiveServiceDep,
-    _t: Translator,
-    session: AsyncSession = Depends(get_async_session),
     body: Annotated[SampleProjectRequest | None, Body()] = None,
 ) -> SampleProjectResponse:
-    """打开示例项目。已导入且未删除时复用；否则从随包归档导入一个可编辑的真实项目，不调用任何模型。"""
+    """打开示例项目。已存在且带示例标记时复用；否则以四语零成本模板创建真实可编辑项目。"""
     async with _sample_lock:
-        name = await _live_sample(svc)
-        created = name is None
-        if name is None:
-            archive = sample_archive((body or SampleProjectRequest()).locale)
-            result = await run_sync_transaction(
-                archive_service.import_project_archive,
-                archive,
-                uploaded_filename=archive.name,
-                conflict_policy="rename",
-                confirm_report=True,
-                translate=_t,
-            )
-            name = result.project_name
-            await svc.set_setting(ONBOARDING_SAMPLE_KEY, name)
-            await session.commit()
-    telemetry.record("onboarding_sample_opened", {"created": created})
-    return SampleProjectResponse(name=name, created=created)
+        result = await ensure_onboarding_sample_project(
+            get_project_manager(),
+            locale=(body or SampleProjectRequest()).locale,
+        )
+    telemetry.record("onboarding_sample_opened", {"created": result.created})
+    return SampleProjectResponse(name=result.name, created=result.created)

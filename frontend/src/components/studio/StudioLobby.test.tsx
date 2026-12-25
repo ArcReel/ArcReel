@@ -327,7 +327,7 @@ it("空大厅可直接打开零成本示例项目，失败时提示原因", asyn
   const open = vi.spyOn(API, "openSampleProject")
     .mockRejectedValueOnce(new ApiRequestError("磁盘已满", undefined, 500))
     .mockResolvedValue({ name: "arcreel-sample-zh", created: true });
-  vi.spyOn(API, "getOnboardingProgress").mockResolvedValue({ sample_project: "arcreel-sample-zh", has_project: false, first_creation: false });
+  vi.spyOn(API, "getOnboardingProgress").mockResolvedValue({ sample_project: "arcreel-sample-zh", first_project: null, has_project: false, first_creation: false });
   const router = await openLobby();
 
   const sample = await screen.findByRole("button", { name: "打开示例项目" });

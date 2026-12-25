@@ -1,4 +1,5 @@
 import { ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO, settingsSectionPath } from "@/app-routes";
+import { studioProjectPath } from "@/components/studio/studio-location";
 import type { OnboardingProgress, OnboardingStep } from "@/types";
 
 export const MILESTONES: readonly OnboardingStep[] = ["provider", "agent", "project"];
@@ -42,6 +43,12 @@ export function planMilestone(step: OnboardingStep, progress: OnboardingProgress
     case "agent":
       return { path: settingsSectionPath("arcreel-agent"), anchors: [anchor("agent-start"), anchor("agent-add")] };
     case "project":
+      if (progress?.has_project && progress.first_project) {
+        return {
+          path: studioProjectPath(progress.first_project),
+          anchors: ['[data-testid="studio-session-new"]', "[data-agent-composer]"],
+        };
+      }
       return {
         path: ROUTE_APP_STUDIO,
         anchors: progress?.has_project ? [anchor("project-entry"), anchor("new-project")] : [anchor("new-project")],
@@ -51,7 +58,13 @@ export function planMilestone(step: OnboardingStep, progress: OnboardingProgress
 
 export function isAtPlan(plan: MilestonePlan, location: { pathname: string; search: string }): boolean {
   const target = new URL(plan.path, "http://local");
-  if (target.pathname !== location.pathname.replace(/\/+$/, "")) return false;
+  const currentPath = location.pathname.replace(/\/+$/, "");
+  if (target.pathname !== currentPath) {
+    if (target.pathname.startsWith(`${ROUTE_APP_STUDIO}/`) && currentPath.startsWith(`${target.pathname}/`)) {
+      return true;
+    }
+    return false;
+  }
   const current = new URLSearchParams(location.search);
   return [...current.keys()].every((key) => target.searchParams.has(key)) &&
     [...target.searchParams].every(([key, value]) => current.get(key) === value);
@@ -66,10 +79,15 @@ export function resolveAnchor(anchors: readonly string[], root: ParentNode = doc
 }
 
 const BLOCKING_DIALOG = '[role="dialog"],[role="alertdialog"]';
+const DRIVER_CONTAINER = ".driver-checklist, .driver-popover, .driver-layer";
 
-/** Base UI 弹窗不是原生 dialog，引导层叠在上面会留下孤立遮罩，只要有业务弹窗就让引导让位。 */
+/** Base UI 弹窗不是原生 dialog，引导层叠在上面会留下孤立遮罩，只要有可见业务弹窗就让引导让位。 */
 export function hasBlockingDialog(root: ParentNode = document): boolean {
-  return [...root.querySelectorAll(BLOCKING_DIALOG)].some((element) => !element.closest(".driver-checklist, .driver-popover"));
+  return [...root.querySelectorAll(BLOCKING_DIALOG)].some((element) => (
+    !element.closest(DRIVER_CONTAINER)
+    && !element.hasAttribute("hidden")
+    && element.getAttribute("aria-hidden") !== "true"
+  ));
 }
 
 export function waitForAnchor(

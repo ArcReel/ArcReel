@@ -8,9 +8,12 @@ import type { TFunction } from "i18next";
 import { useLocation, useSearch } from "wouter";
 import { driver, type Config, type Driver } from "driver.js";
 import { checklist, type Checklist, type ChecklistEvent } from "driver.js/checklist";
+import { useAssistantStore } from "@/stores/assistant-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useOnboardingStore } from "@/stores/onboarding-store";
+import { useProjectsStore } from "@/stores/projects-store";
+import { useTasksStore } from "@/stores/tasks-store";
 import type { OnboardingStep } from "@/types";
 import { safeSessionStorageGet, safeSessionStorageSet } from "@/utils/storage";
 import {
@@ -112,6 +115,46 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     return () => document.removeEventListener("visibilitychange", refresh);
   }, []);
 
+  // 同页提交首镜生成、发起 Agent 对话或新建项目时，立即刷新服务端里程碑事实，不依赖切页。
+  useEffect(() => {
+    let lastTasks = useTasksStore.getState().rowsById.size;
+    let lastSessions = useAssistantStore.getState().sessions.length;
+    let lastProjects = useProjectsStore.getState().projects.length;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      if (useOnboardingStore.getState().progress?.first_creation) return;
+      if (timer !== null) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void useOnboardingStore.getState().refreshProgress();
+      }, 250);
+    };
+    const unsubs = [
+      useTasksStore.subscribe((state) => {
+        if (state.rowsById.size !== lastTasks) {
+          lastTasks = state.rowsById.size;
+          schedule();
+        }
+      }),
+      useAssistantStore.subscribe((state) => {
+        if (state.sessions.length !== lastSessions) {
+          lastSessions = state.sessions.length;
+          schedule();
+        }
+      }),
+      useProjectsStore.subscribe((state) => {
+        if (state.projects.length !== lastProjects) {
+          lastProjects = state.projects.length;
+          schedule();
+        }
+      }),
+    ];
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      unsubs.forEach((stop) => stop());
+    };
+  }, []);
+
   const run = useCallback(async (step: OnboardingStep) => {
     runRef.current?.abort();
     tourRef.current?.driver.destroy();
@@ -208,7 +251,19 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     const observer = new MutationObserver(() => {
       frame ||= requestAnimationFrame(sync);
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["role", "hidden", "aria-hidden", "data-open"],
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && hasBlockingDialog()) {
+        runRef.current?.abort();
+        tourRef.current?.driver.destroy();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
 
     suppressedRef.current = hasBlockingDialog();
     if (!suppressedRef.current) show();
@@ -223,6 +278,7 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     }
 
     return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
       observer.disconnect();
       cancelAnimationFrame(frame);
       runRef.current?.abort();

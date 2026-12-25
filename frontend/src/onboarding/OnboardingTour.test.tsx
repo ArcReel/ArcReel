@@ -14,7 +14,7 @@ beforeEach(() => {
   useOnboardingStore.setState(useOnboardingStore.getInitialState(), true);
   useAuthStore.setState({ isAuthenticated: true });
   useConfigStatusStore.setState({ initialized: true, availableMediaTypes: ["image"], isEmbeddedAgentConfigured: false });
-  vi.spyOn(API, "getOnboardingProgress").mockResolvedValue({ sample_project: null, has_project: false, first_creation: false });
+  vi.spyOn(API, "getOnboardingProgress").mockResolvedValue({ sample_project: null, first_project: null, has_project: false, first_creation: false });
   vi.spyOn(API, "recordOnboardingEvent").mockResolvedValue();
 });
 

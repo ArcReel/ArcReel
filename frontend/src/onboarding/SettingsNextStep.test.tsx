@@ -9,7 +9,7 @@ import { useOnboardingStore } from "@/stores/onboarding-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { SettingsNextStep } from "./SettingsNextStep";
 
-const noProject = { sample_project: null, has_project: false, first_creation: false };
+const noProject = { sample_project: null, first_project: null, has_project: false, first_creation: false };
 
 beforeEach(() => {
   sessionStorage.clear();

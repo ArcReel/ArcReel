@@ -123,6 +123,7 @@ export type OnboardingStep = "provider" | "agent" | "project";
 
 export interface OnboardingProgress {
   sample_project: string | null;
+  first_project: string | null;
   has_project: boolean;
   first_creation: boolean;
 }

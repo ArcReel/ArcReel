@@ -167,8 +167,8 @@ def project_manager(tmp_path, monkeypatch, bound_db_factory):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("locale", ["zh", "en"])
-async def test_sample_project_imports_bundled_archive_once_without_project_created(
+@pytest.mark.parametrize("locale", ["zh", "en", "ru", "vi"])
+async def test_sample_project_seeds_valid_editable_project_and_preserves_edits(
     onboarding_client, project_manager, locale
 ) -> None:
     from lib.telemetry.client import telemetry
@@ -182,13 +182,20 @@ async def test_sample_project_imports_bundled_archive_once_without_project_creat
         assert first.json()["created"] is True
         project = project_manager.load_project(name)
         assert project["content_mode"] == "drama"
-        script = project_manager.load_script(name, project["episodes"][0]["script_file"].removeprefix("scripts/"))
-        assert len(script["scenes"]) == 4
+        assert project["is_onboarding_sample"] is True
+        script_file = project["episodes"][0]["script_file"].removeprefix("scripts/")
+        script = project_manager.load_script(name, script_file)
+        assert len(script["scenes"]) == 3
         assert all(scene["generated_assets"]["storyboard_image"] for scene in script["scenes"])
+
+        script["scenes"][0]["utterances"][0]["text"] = "Edited sample line"
+        project_manager.save_script(name, script, script_file)
 
         again = await onboarding_client.post("/api/v1/onboarding/sample-project", json={"locale": locale})
         assert again.json() == {"name": name, "created": False}
         assert project_manager.list_projects() == [name]
+        reloaded = project_manager.load_script(name, script_file)
+        assert reloaded["scenes"][0]["utterances"][0]["text"] == "Edited sample line"
         assert [e["event"] for e in telemetry._queue] == ["onboarding_sample_opened", "onboarding_sample_opened"]
     finally:
         telemetry._queue.clear()
@@ -196,36 +203,73 @@ async def test_sample_project_imports_bundled_archive_once_without_project_creat
 
 
 @pytest.mark.asyncio
-async def test_progress_excludes_sample_and_counts_first_creative_action(
+async def test_sample_project_name_collision_and_delete_recreate_stay_isolated(
+    onboarding_client, project_manager
+) -> None:
+    project_manager.create_project("arcreel-sample")
+
+    created = await onboarding_client.post("/api/v1/onboarding/sample-project", json={"locale": "zh"})
+    assert created.status_code == 200
+    assert created.json() == {"name": "arcreel-sample-2", "created": True}
+
+    progress = await onboarding_client.get("/api/v1/onboarding/progress")
+    assert progress.json() == {
+        "sample_project": "arcreel-sample-2",
+        "first_project": "arcreel-sample",
+        "has_project": True,
+        "first_creation": False,
+    }
+
+
+@pytest.mark.asyncio
+async def test_progress_excludes_sample_and_counts_qualifying_creative_action(
     onboarding_client, project_manager, db_factory
 ) -> None:
     empty = await onboarding_client.get("/api/v1/onboarding/progress")
-    assert empty.json() == {"sample_project": None, "has_project": False, "first_creation": False}
+    assert empty.json() == {
+        "sample_project": None,
+        "first_project": None,
+        "has_project": False,
+        "first_creation": False,
+    }
 
     sample = (await onboarding_client.post("/api/v1/onboarding/sample-project")).json()["name"]
     async with db_factory() as session:
-        session.add(_task("sample-task", sample))
+        session.add(_task("sample-task", sample, task_type="storyboard"))
         await session.commit()
     only_sample = await onboarding_client.get("/api/v1/onboarding/progress")
-    assert only_sample.json() == {"sample_project": sample, "has_project": False, "first_creation": False}
+    assert only_sample.json() == {
+        "sample_project": sample,
+        "first_project": None,
+        "has_project": False,
+        "first_creation": False,
+    }
 
     project_manager.create_project("mine")
+    async with db_factory() as session:
+        session.add(_task("render-only", "mine", task_type="render_final_cut"))
+        await session.commit()
     created = await onboarding_client.get("/api/v1/onboarding/progress")
-    assert created.json() == {"sample_project": sample, "has_project": True, "first_creation": False}
+    assert created.json() == {
+        "sample_project": sample,
+        "first_project": "mine",
+        "has_project": True,
+        "first_creation": False,
+    }
 
     async with db_factory() as session:
-        session.add(_task("real-task", "mine"))
+        session.add(_task("real-task", "mine", task_type="storyboard"))
         await session.commit()
     acted = await onboarding_client.get("/api/v1/onboarding/progress")
     assert acted.json()["first_creation"] is True
 
 
-def _task(task_id: str, project_name: str) -> Task:
+def _task(task_id: str, project_name: str, *, task_type: str = "storyboard") -> Task:
     now = datetime.now(UTC)
     return Task(
         task_id=task_id,
         project_name=project_name,
-        task_type="storyboard",
+        task_type=task_type,
         media_type="image",
         resource_id="E1S01",
         status="queued",
