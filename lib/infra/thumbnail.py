@@ -289,9 +289,10 @@ async def extract_video_frame_before(
     spawn: Spawner | None = None,
 ) -> Path | None:
     """
-    提取源时间 ``end_seconds`` 之前的最后一帧作为 PNG，即播放到这个出点时停留的画面。
+    提取源时间 ``end_seconds`` 之前的最后一帧，即播放到这个出点时停留的画面。
 
-    从出点前 1 秒处定位后顺序解码，丢掉起点不早于出点的帧，其余逐帧覆盖同一个输出文件，写到最后的就是出点前的最后一帧。
+    从出点前 1 秒处定位后顺序解码，丢掉起点不早于出点的帧，将这不超过 1 秒的窗口逆序后仅编码写出第 1 帧，
+    即出点前的最后一帧，避免对窗口内每一帧都做一次图片编码与覆盖写盘。
 
     Returns:
         输出路径（成功）或 None（失败 / 随包 ffmpeg 不可用）
@@ -319,9 +320,11 @@ async def extract_video_frame_before(
                 "-map",
                 "0:v:0",
                 "-vf",
-                f"trim=end={end_seconds - seek:.6f}",
+                f"trim=end={end_seconds - seek:.6f},reverse",
                 "-fps_mode",
-                "passthrough",
+                "vfr",
+                "-frames:v",
+                "1",
                 "-update",
                 "1",
             ],

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from PIL import Image
 
 from lib.artifacts.artifact_currency import active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactStatus
@@ -20,7 +21,7 @@ from lib.artifacts.rendered_artifact import commit_rendered_artifact
 from lib.artifacts.version_manager import VersionManager
 from lib.bgm.service import BgmLibraryService
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
-from lib.edit_timeline.model import EditTimelineContent, TimelineRevision
+from lib.edit_timeline.model import EditTimelineContent, TimelineRevision, Transition
 from lib.edit_timeline.operations import (
     AddAudio,
     SetTransition,
@@ -32,7 +33,7 @@ from lib.edit_timeline.operations import (
 from lib.edit_timeline.store import EditTimelineStore
 from lib.final_cut.basis import FinalCutVariant, final_cut_key
 from lib.final_cut.errors import FinalCutError
-from lib.final_cut.ffmpeg_render import render_plan_to_file
+from lib.final_cut.ffmpeg_render import accept_final_cut, render_plan_to_file
 from lib.final_cut.render_plan import OutputProfile, plan_render
 from lib.final_cut.service import FinalCutService
 from lib.infra.ffmpeg import ffmpeg_executable
@@ -366,3 +367,90 @@ async def test_a_high_gain_bgm_over_source_audio_is_limited_below_full_scale(ren
 
     output = render_project.get_project_path("demo") / result.artifact_path
     assert 0.5 < _float_peak(output) <= 1.0
+
+
+async def test_still_image_clips_render_across_formats_with_transitions_and_exact_frame_count(
+    tmp_path: Path,
+) -> None:
+    png_path = tmp_path / "shot1.png"
+    webp_path = tmp_path / "shot2.webp"
+    jpg_path = tmp_path / "shot3.jpg"
+    Image.new("RGB", (120, 90), (220, 40, 40)).save(png_path, format="PNG")
+    Image.new("RGB", (90, 120), (40, 200, 60)).save(webp_path, format="WEBP")
+    Image.new("RGB", (160, 90), (40, 80, 220)).save(jpg_path, format="JPEG")
+    video_path = tmp_path / "shot4.mp4"
+    make_test_clip(video_path, size="160x90", fps=30, seconds=1.2, tone=False)
+
+    clips = [
+        PlacedClip(
+            clip_id="c1",
+            unit_id="E1U1",
+            video_path=str(png_path),
+            start_us=0,
+            source_in_us=0,
+            source_duration_us=1_000_000,
+            hold_us=0,
+            volume=0,
+            transition_to_next=Transition(type="dissolve", duration_us=400_000),
+            media_duration_us=0,
+            fade_out_us=200_000,
+            is_image=True,
+        ),
+        PlacedClip(
+            clip_id="c2",
+            unit_id="E1U2",
+            video_path=str(webp_path),
+            start_us=1_000_000,
+            source_in_us=0,
+            source_duration_us=1_000_000,
+            hold_us=0,
+            volume=0,
+            transition_to_next=Transition(type="fade_black", duration_us=400_000),
+            media_duration_us=0,
+            fade_out_us=200_000,
+            is_image=True,
+        ),
+        PlacedClip(
+            clip_id="c3",
+            unit_id="E1U3",
+            video_path=str(jpg_path),
+            start_us=2_000_000,
+            source_in_us=0,
+            source_duration_us=1_000_000,
+            hold_us=0,
+            volume=0,
+            transition_to_next=Transition(type="dissolve", duration_us=400_000),
+            media_duration_us=0,
+            fade_out_us=200_000,
+            is_image=True,
+        ),
+        PlacedClip(
+            clip_id="c4",
+            unit_id="E1U4",
+            video_path=str(video_path),
+            start_us=3_000_000,
+            source_in_us=200_000,
+            source_duration_us=800_000,
+            hold_us=0,
+            volume=0,
+            transition_to_next=None,
+            media_duration_us=1_200_000,
+            is_image=False,
+        ),
+    ]
+    plan = plan_render(clips, OutputProfile(width=160, height=90, fps=30))
+    assert plan.segments[0].clips[1].lead.freeze_frames > 0
+    assert plan.segments[0].clips[1].fade_out is not None
+    assert plan.segments[1].clips[0].fade_in is not None
+
+    output = tmp_path / "still_final_cut.mp4"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    await render_plan_to_file(ffmpeg_executable(), plan, output, workspace)
+
+    acceptance = await accept_final_cut(output, plan)
+    probe = await probe_media(output)
+    video = probe.first_stream("video")
+    assert video is not None
+    assert video.packet_count == plan.total_frames
+    assert acceptance.video_duration == pytest.approx(plan.duration_seconds, abs=0.05)

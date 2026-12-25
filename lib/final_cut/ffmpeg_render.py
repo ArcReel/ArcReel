@@ -79,19 +79,32 @@ def _clip_chain(index: int, planned: PlannedClip, plan: RenderPlan) -> str:
     """一个片段的画面滤镜链：规整画布与帧率，截出所需源画面，两端用边缘帧定格补齐，再加淡入淡出。"""
     profile = plan.profile
     width, height = profile.width, profile.height
-    source_frames = planned.lead.source_frames + planned.source_frames + planned.trail.source_frames
-    filters = [
-        f"fps={profile.fps}",
+    scale_and_pad = [
         f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black",
         "setsar=1",
         "format=yuv420p",
-        f"trim=end_frame={max(source_frames, 1)}",
-        f"tpad=start_mode=clone:start={planned.lead.freeze_frames}:stop_mode=clone:stop=-1",
-        # tpad 的输出不声明帧率，xfade 要求输入是恒定帧率；在无尽的补帧流上重新声明，再按帧数截止。
-        f"fps={profile.fps}",
-        f"trim=end_frame={planned.stream_frames}",
     ]
+    if planned.clip.is_image:
+        # 静帧只解码并缩放一帧，再由 tpad 克隆补足所需帧数，避免对同一张图重复做缩放与色彩转换。
+        filters = [
+            "trim=end_frame=1",
+            *scale_and_pad,
+            "tpad=stop_mode=clone:stop=-1",
+            f"fps={profile.fps}",
+            f"trim=end_frame={planned.stream_frames}",
+        ]
+    else:
+        source_frames = planned.lead.source_frames + planned.source_frames + planned.trail.source_frames
+        filters = [
+            f"fps={profile.fps}",
+            *scale_and_pad,
+            f"trim=end_frame={max(source_frames, 1)}",
+            f"tpad=start_mode=clone:start={planned.lead.freeze_frames}:stop_mode=clone:stop=-1",
+            # tpad 的输出不声明帧率，xfade 要求输入是恒定帧率；在无尽的补帧流上重新声明，再按帧数截止。
+            f"fps={profile.fps}",
+            f"trim=end_frame={planned.stream_frames}",
+        ]
     if planned.fade_in is not None:
         filters.append(f"fade=t=in:s=0:n={planned.fade_in.frames}:c={planned.fade_in.color}")
     if planned.fade_out is not None:
@@ -151,15 +164,10 @@ def segment_args(
     inputs: list[str] = []
     chains: list[str] = []
     for index, planned in enumerate(segment.clips):
-        lead_us = planned.lead.source_frames * 1_000_000 // fps
-        inputs += [
-            *(
-                ["-loop", "1", "-framerate", str(fps)]
-                if planned.clip.is_image
-                else ["-ss", _seconds(max(planned.clip.source_in_us - lead_us, 0))]
-            ),
-            *local_file_input(Path(planned.clip.video_path)),
-        ]
+        if not planned.clip.is_image:
+            lead_us = planned.lead.source_frames * 1_000_000 // fps
+            inputs += ["-ss", _seconds(max(planned.clip.source_in_us - lead_us, 0))]
+        inputs += local_file_input(Path(planned.clip.video_path))
         chains.append(_clip_chain(index, planned, plan))
     label = "[v0]"
     for index, crossfade in enumerate(segment.crossfades, start=1):
