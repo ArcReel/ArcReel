@@ -17,7 +17,7 @@ export function ShotSummary({ kind, shot }: { kind: Kind; shot?: Shot }) {
           </p>
         ) : null,
       )}
-      {(["source_text", "image_prompt", "video_prompt", "section", "note"] as const).map((key) =>
+      {(["source_text", "image_prompt", "video_prompt", "voiceover", "section", "note"] as const).map((key) =>
         shot[key] ? (
           <p className="text-muted-foreground" key={key}>
             {t(`script_${key}`)} · {String(shot[key])}

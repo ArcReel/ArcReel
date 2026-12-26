@@ -42,6 +42,7 @@ function ChangedFields({ before, after, kind }: { before: Shot; after: Shot; kin
   const fields = [
     { key: shapes[kind].body, label: "script_" + shapes[kind].body },
     { key: "duration_seconds", label: "script_seconds" },
+    { key: "voiceover", label: "script_voiceover" },
     { key: "utterances", label: "script_line" },
     ...shotAssetFields(kind),
     ...["source_text", "image_prompt", "video_prompt", "section", "note"].map(key => ({ key, label: "script_" + key })),

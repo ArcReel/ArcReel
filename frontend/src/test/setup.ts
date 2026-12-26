@@ -20,6 +20,43 @@ if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !=
   Element.prototype.scrollIntoView = () => {};
 }
 
+// jsdom 不实现 Range/Text 的几何矩形与 document.elementFromPoint；ProseMirror 在选区更新与点击时调用它们。
+const emptyDomRect = (): DOMRect => ({
+  x: 0,
+  y: 0,
+  top: 0,
+  bottom: 0,
+  left: 0,
+  right: 0,
+  width: 0,
+  height: 0,
+  toJSON: () => ({}),
+});
+const emptyDomRectList = (): DOMRectList => Object.assign([] as DOMRect[], { item: () => null });
+if (typeof Range !== "undefined") {
+  if (typeof Range.prototype.getBoundingClientRect !== "function") {
+    Range.prototype.getBoundingClientRect = emptyDomRect;
+  }
+  if (typeof Range.prototype.getClientRects !== "function") {
+    Range.prototype.getClientRects = emptyDomRectList;
+  }
+}
+if (typeof Text !== "undefined") {
+  const textProto = Text.prototype as unknown as {
+    getClientRects?: () => DOMRectList;
+    getBoundingClientRect?: () => DOMRect;
+  };
+  if (typeof textProto.getClientRects !== "function") {
+    textProto.getClientRects = emptyDomRectList;
+  }
+  if (typeof textProto.getBoundingClientRect !== "function") {
+    textProto.getBoundingClientRect = emptyDomRect;
+  }
+}
+if (typeof Document !== "undefined" && typeof Document.prototype.elementFromPoint !== "function") {
+  Document.prototype.elementFromPoint = () => null;
+}
+
 if (
   typeof window !== "undefined"
   && (

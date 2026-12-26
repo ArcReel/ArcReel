@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import fc from "fast-check";
+import { Fragment, type Node as PMNode } from "prosemirror-model";
+import {
+  collectDocMentions,
+  collectSaySpans,
+  createMentionNode,
+  createSayMark,
+  extractLegacyVoiceoverFromPrompt,
+  parsePromptToDoc,
+  promptRichTextSchema,
+  serializeDocToPrompt,
+} from "./prompt-richtext-doc";
+import { extractMentions, lineSpeechMarks } from "./reference-mentions";
+
+const plainNoAtArb = fc
+  .string({ minLength: 1, maxLength: 24 })
+  .map((s) => s.replace(/[@\r\n{}]/g, "x").normalize("NFC"))
+  .filter((s) => s.length > 0);
+
+const plainWithSpecialXmlArb = fc
+  .array(
+    fc.oneof(
+      plainNoAtArb,
+      fc.constant("<say who=\"假标签\">正文</say>"),
+      fc.constant("</say>"),
+      fc.constant("&lt;say&gt; &amp; &quot; ' < >"),
+      fc.constant("镜头 1 < 2 & 3 > 0"),
+    ),
+    { minLength: 1, maxLength: 4 },
+  )
+  .map((parts) => parts.join(" "));
+
+const assetNameArb = fc.constantFrom(
+  "主角",
+  "主角/劲装",
+  "林晓",
+  "角色甲（成年）",
+  "酒馆",
+  "地点甲·版本A",
+  "磁吸支架 Pro",
+);
+
+const spokenLineArb = fc
+  .array(
+    fc.oneof(
+      fc.constantFrom("快跑！", "别回头", "1 < 2 & 3 > 0", "他说\"走\" & '留'", "</say> 也不是标签", "&lt;原样实体&gt;"),
+      plainNoAtArb,
+    ),
+    { minLength: 1, maxLength: 3 },
+  )
+  .map((parts) => parts.join(" "))
+  .filter((s) => s.trim().length > 0);
+
+describe("prompt-richtext-doc property and legacy tests", () => {
+  it("round-trips arbitrary plain text with XML special chars and literal <say> substrings (parseMentions=false)", () => {
+    fc.assert(
+      fc.property(fc.array(plainWithSpecialXmlArb, { minLength: 1, maxLength: 4 }), (lines) => {
+        const paragraphs = lines.map((line) =>
+          promptRichTextSchema.nodes.paragraph.create(
+            null,
+            line ? [promptRichTextSchema.text(line)] : [],
+          ),
+        );
+        const doc = promptRichTextSchema.nodes.doc.create(null, Fragment.fromArray(paragraphs));
+        const serialized = serializeDocToPrompt(doc);
+        const reparsed = parsePromptToDoc(serialized, { parseMentions: false });
+        expect(reparsed.toJSON()).toEqual(doc.toJSON());
+      }),
+      { numRuns: 120 },
+    );
+  });
+
+  it("round-trips mixed mention pills, plain text with XML specials, and <say> marks without semantic drift", () => {
+    const inlinePieceArb = fc.oneof(
+      plainWithSpecialXmlArb.map((text) => ({ kind: "plain" as const, text })),
+      assetNameArb.map((name) => ({ kind: "mention" as const, name })),
+      fc.record({ kind: fc.constant("say" as const), who: assetNameArb, text: spokenLineArb }),
+    );
+
+    fc.assert(
+      fc.property(fc.array(fc.array(inlinePieceArb, { minLength: 1, maxLength: 6 }), { minLength: 1, maxLength: 3 }), (rows) => {
+        const paragraphs = rows.map((pieces) => {
+          const nodes: PMNode[] = [];
+          for (const [idx, piece] of pieces.entries()) {
+            const prev = idx > 0 ? pieces[idx - 1] : null;
+            if (prev?.kind === "say" && piece.kind === "say" && prev.who === piece.who) {
+              nodes.push(promptRichTextSchema.text("，"));
+            }
+            if (piece.kind === "plain") {
+              nodes.push(promptRichTextSchema.text(piece.text));
+            } else if (piece.kind === "mention") {
+              nodes.push(createMentionNode(piece.name));
+            } else {
+              nodes.push(promptRichTextSchema.text(piece.text, [createSayMark(piece.who)]));
+            }
+          }
+          return promptRichTextSchema.nodes.paragraph.create(null, Fragment.fromArray(nodes));
+        });
+
+        const doc = promptRichTextSchema.nodes.doc.create(null, Fragment.fromArray(paragraphs));
+        const serialized = serializeDocToPrompt(doc);
+        const reparsed = parsePromptToDoc(serialized, { parseMentions: true });
+
+        expect(serializeDocToPrompt(reparsed)).toBe(serialized);
+        expect(collectDocMentions(reparsed)).toEqual(extractMentions(serialized));
+
+        const expectedSay = collectSaySpans(doc).map((s) => ({ who: s.who, text: s.text }));
+        const parsedMarks = serialized
+          .split("\n")
+          .flatMap((line) => lineSpeechMarks(line))
+          .map((m) => ({ who: m.derivative ? `${m.speaker}/${m.derivative}` : m.speaker, text: m.text }));
+        expect(parsedMarks).toEqual(expectedSay);
+      }),
+      { numRuns: 150 },
+    );
+  });
+
+  it("drops whitespace-only say marks during serialization so empty <say> residue never reaches backend", () => {
+    const p = promptRichTextSchema.nodes.paragraph.create(null, [
+      promptRichTextSchema.text("推近"),
+      promptRichTextSchema.text("   ", [createSayMark("林晓")]),
+      promptRichTextSchema.text("停住"),
+    ]);
+    const doc = promptRichTextSchema.nodes.doc.create(null, [p]);
+    expect(serializeDocToPrompt(doc)).toBe("推近   停住");
+  });
+
+  it("parses legacy @[角色]：{台词} into say marks and upgrades cleanly on serialize", () => {
+    const doc = parsePromptToDoc("@[酒馆]里，@[主角/劲装]：{到家了}", { parseMentions: true });
+    expect(collectDocMentions(doc)).toEqual(["酒馆"]);
+    const spans = collectSaySpans(doc);
+    expect(spans).toEqual([{ from: expect.any(Number), to: expect.any(Number), who: "主角/劲装", text: "到家了" }]);
+    expect(serializeDocToPrompt(doc)).toBe('@[酒馆]里，<say who="主角/劲装">到家了</say>');
+  });
+
+  it("preserves legacy bare {旁白} untouched until explicitly extracted to dedicated voiceover field", () => {
+    const raw = "@[酒馆]外雨声渐紧。\n旁白：{那年冬天格外漫长。}";
+    const doc = parsePromptToDoc(raw, { parseMentions: true });
+    expect(serializeDocToPrompt(doc)).toBe(raw);
+    expect(extractLegacyVoiceoverFromPrompt(raw)).toEqual({
+      cleanedPrompt: "@[酒馆]外雨声渐紧。",
+      voiceover: "那年冬天格外漫长。",
+    });
+  });
+});

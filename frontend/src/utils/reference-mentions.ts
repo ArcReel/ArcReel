@@ -5,8 +5,56 @@ export const MENTION_RE = /(?<!\w)@(?:\[([^\]\r\n]+)\]|([\w\u4e00-\u9fff]+))/g;
 
 const BOM_RE = /\uFEFF/gu;
 
+const XML_ENTITIES: Record<string, string> = {
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  amp: "&",
+};
+
+const XML_ENTITY_RE = /&(lt|gt|quot|apos|amp);/g;
+const PLAIN_ENTITY_ESCAPE_RE = /&(?=(?:lt|gt|quot|apos|amp);)/g;
+const PLAIN_SAY_ESCAPE_RE = /<(?=\/?say\b)/gi;
+const SAY_TAG_RE = /<say\s+who\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>((?:(?!<\/?say\b)[^\r\n])*?)<\/say\s*>/gi;
+const SAY_TOKEN_CHECK_RE = /<\/?say(?:\b|>|\/)|＜\/?say/i;
+
 function normalizeSource(text: string): string {
   return text.replace(BOM_RE, "").normalize("NFC");
+}
+
+export function unescapeSpeechXml(value: string): string {
+  if (!value.includes("&")) return value;
+  return value.replace(XML_ENTITY_RE, (_, name: string) => XML_ENTITIES[name] ?? `&${name};`);
+}
+
+export function escapeSpeechAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+export function escapeSpeechBody(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+export function escapePlainPromptText(value: string): string {
+  return value
+    .replace(PLAIN_ENTITY_ESCAPE_RE, "&amp;")
+    .replace(PLAIN_SAY_ESCAPE_RE, "&lt;");
+}
+
+export function formatSayTag(who: string, text: string): string {
+  return `<say who="${escapeSpeechAttr(who)}">${escapeSpeechBody(text)}</say>`;
+}
+
+export function hasSayTag(text: string): boolean {
+  return SAY_TOKEN_CHECK_RE.test(text);
 }
 
 export function mentionNameFromMatch(match: RegExpMatchArray): string {
@@ -24,21 +72,21 @@ export function splitDerivativeReference(name: string): [string, string] {
   return at < 0 ? [name, ""] : [name.slice(0, at), name.slice(at + 1)];
 }
 
+export type SpeechSyntax = "say" | "legacy";
+
 export interface SpeechMark {
   speaker: string;
   text: string;
   raw: string;
   derivative: string;
+  syntax: SpeechSyntax;
 }
 
-/**
- * mention 与 `{` 之间允许的行内空白。JS 的 `\s` 不含 U+001F 而 Python 的 `str.isspace()` 含，
- * 少这一个字符会让 `@[张三]<U+001F>{我来了}` 在后端绑说话人、在前端派生成参考图。
- */
 // eslint-disable-next-line no-control-regex -- 须显式匹配 U+001F，对齐 Python str.isspace()
 const INLINE_SPACE_RE = /[\s\x1f]/u;
 
 const SPEAKER_SEPARATORS = "：:";
+const LEGACY_NARRATOR_LABELS = new Set(["旁白", "画外音"]);
 
 export type SpeechPart = string | SpeechMark;
 
@@ -46,21 +94,26 @@ export function isSpeechMark(part: SpeechPart): part is SpeechMark {
   return typeof part !== "string";
 }
 
-export function splitSpeechLine(line: string): SpeechPart[] {
-  const mentions = [...line.matchAll(MENTION_RE)].map((m) => ({
-    start: m.index ?? 0,
-    end: (m.index ?? 0) + m[0].length,
-    name: normalizeAssetName(mentionNameFromMatch(m)),
-  }));
-  const parts: SpeechPart[] = [];
-  let cursor = 0;
-  let scan = 0;
+interface MentionSpan {
+  start: number;
+  end: number;
+  name: string;
+}
+
+function findLegacyBraceMark(
+  text: string,
+  mentions: MentionSpan[],
+  cursor: number,
+  initialScan: number,
+  limit: number,
+): { start: number; end: number; mark: SpeechMark } | null {
+  let scan = initialScan;
   for (;;) {
-    const open = line.indexOf("{", scan);
-    if (open < 0) break;
-    const close = line.indexOf("}", open + 1);
-    if (close < 0) break;
-    const inner = line.slice(open + 1, close);
+    const open = text.indexOf("{", scan);
+    if (open < 0 || open >= limit) return null;
+    const close = text.indexOf("}", open + 1);
+    if (close < 0 || close >= limit) return null;
+    const inner = text.slice(open + 1, close);
     if (inner.includes("{")) {
       scan = open + 1;
       continue;
@@ -71,12 +124,12 @@ export function splitSpeechLine(line: string): SpeechPart[] {
     }
 
     let head = open;
-    while (head > cursor && INLINE_SPACE_RE.test(line[head - 1])) head -= 1;
+    while (head > cursor && INLINE_SPACE_RE.test(text[head - 1])) head -= 1;
     let separatorColon = false;
-    if (head > cursor && SPEAKER_SEPARATORS.includes(line[head - 1])) {
+    if (head > cursor && SPEAKER_SEPARATORS.includes(text[head - 1])) {
       head -= 1;
       separatorColon = true;
-      while (head > cursor && INLINE_SPACE_RE.test(line[head - 1])) head -= 1;
+      while (head > cursor && INLINE_SPACE_RE.test(text[head - 1])) head -= 1;
     }
 
     let speaker = "";
@@ -90,25 +143,95 @@ export function splitSpeechLine(line: string): SpeechPart[] {
         continue;
       }
       start = mention.start;
-    } else if (
-      head > cursor &&
-      (line[head - 1] === "]" || (separatorColon && SPEAKER_SEPARATORS.includes(line[head - 1])))
-    ) {
-      scan = close + 1;
-      continue;
+    } else if (separatorColon || (head > cursor && text[head - 1] === "]")) {
+      const prefix = text.slice(cursor, head).trim();
+      const hasEarlierMention = mentions.some((m) => m.start >= cursor && m.end <= head);
+      if (!(separatorColon && !hasEarlierMention && LEGACY_NARRATOR_LABELS.has(prefix))) {
+        scan = close + 1;
+        continue;
+      }
     }
 
-    if (start > cursor) parts.push(line.slice(cursor, start));
-    parts.push({ speaker, text: inner, raw: line.slice(start, close + 1), derivative });
-    cursor = close + 1;
-    scan = cursor;
+    return {
+      start,
+      end: close + 1,
+      mark: {
+        speaker,
+        text: inner,
+        raw: text.slice(start, close + 1),
+        derivative,
+        syntax: "legacy",
+      },
+    };
   }
-  if (cursor < line.length) parts.push(line.slice(cursor));
+}
+
+export function splitSpeechLine(rawLine: string): SpeechPart[] {
+  const line = normalizeSource(rawLine);
+  const mentions: MentionSpan[] = [...line.matchAll(MENTION_RE)].map((m) => ({
+    start: m.index ?? 0,
+    end: (m.index ?? 0) + m[0].length,
+    name: normalizeAssetName(mentionNameFromMatch(m)),
+  }));
+  const parts: SpeechPart[] = [];
+  let cursor = 0;
+  let scan = 0;
+  const n = line.length;
+
+  while (scan < n) {
+    SAY_TAG_RE.lastIndex = scan;
+    const sayMatch = SAY_TAG_RE.exec(line);
+    const sayLimit = sayMatch ? sayMatch.index : n;
+    const legacy = findLegacyBraceMark(line, mentions, cursor, scan, sayLimit);
+    if (legacy) {
+      if (legacy.start > cursor) parts.push(line.slice(cursor, legacy.start));
+      parts.push(legacy.mark);
+      cursor = legacy.end;
+      scan = legacy.end;
+      continue;
+    }
+    if (!sayMatch) break;
+    const rawWho = unescapeSpeechXml(sayMatch[1] ?? sayMatch[2] ?? "");
+    const [speaker, derivative] = splitDerivativeReference(normalizeAssetName(rawWho));
+    const spoken = unescapeSpeechXml(sayMatch[3] ?? "");
+    const start = sayMatch.index;
+    const end = start + sayMatch[0].length;
+    if (!speaker || !hasSpokenText(spoken)) {
+      scan = end;
+      continue;
+    }
+    if (start > cursor) parts.push(line.slice(cursor, start));
+    parts.push({
+      speaker,
+      derivative,
+      text: spoken,
+      raw: line.slice(start, end),
+      syntax: "say",
+    });
+    cursor = end;
+    scan = end;
+  }
+
+  if (cursor < n) parts.push(line.slice(cursor));
   return parts;
+}
+
+export function speakerReferenceOf(mark: Pick<SpeechMark, "speaker" | "derivative">): string {
+  return mark.derivative ? `${mark.speaker}${DERIVATIVE_SEPARATOR}${mark.derivative}` : mark.speaker;
 }
 
 export function lineSpeechMarks(line: string): SpeechMark[] {
   return splitSpeechLine(line).filter(isSpeechMark);
+}
+
+export function promptHasCharacterSpeech(text: string | null | undefined): boolean {
+  if (!text) return false;
+  for (const line of splitScriptLines(text)) {
+    for (const mark of lineSpeechMarks(line)) {
+      if (mark.speaker) return true;
+    }
+  }
+  return false;
 }
 
 export function stripSpeechMarks(line: string): string {
@@ -131,12 +254,14 @@ export function extractMentions(text: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of splitScriptLines(text)) {
-    const line = stripSpeechMarks(raw);
-    for (const m of line.matchAll(MENTION_RE)) {
-      const name = normalizeAssetName(mentionNameFromMatch(m));
-      if (!seen.has(name)) {
-        seen.add(name);
-        out.push(name);
+    for (const part of splitSpeechLine(raw)) {
+      if (isSpeechMark(part)) continue;
+      for (const m of part.matchAll(MENTION_RE)) {
+        const name = normalizeAssetName(mentionNameFromMatch(m));
+        if (!seen.has(name)) {
+          seen.add(name);
+          out.push(name);
+        }
       }
     }
   }

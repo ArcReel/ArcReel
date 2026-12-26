@@ -97,23 +97,47 @@ describe("ShotReferencePromptEditor", () => {
   });
 
   it("first Backspace next to a mention selects it; second deletes the whole chip", async () => {
+    const onChange = vi.fn();
     const user = userEvent.setup();
     const unit = mkUnit({ text: "hi @主角" });
-    render(<ControlledCard unit={unit} />);
-    const ta = screen.getByRole("combobox") as HTMLTextAreaElement;
-    expect(ta.value.endsWith("@主角")).toBe(true);
-    ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
+    render(<ControlledCard unit={unit} onChange={onChange} />);
+    const editor = screen.getByRole("combobox");
+    const pill = screen.getByTestId("mention-pill-主角");
+    expect(pill).toHaveTextContent("@主角");
+
+    editor.focus();
 
     await user.keyboard("{Backspace}");
-    expect(ta.value.endsWith("@主角")).toBe(true);
-    expect(ta.selectionStart).toBeLessThan(ta.selectionEnd);
-    const selected = ta.value.slice(ta.selectionStart, ta.selectionEnd);
-    expect(selected).toBe("@主角");
+    expect(screen.getByTestId("mention-pill-主角")).toHaveClass("ProseMirror-selectednode");
+    expect(onChange).not.toHaveBeenCalled();
 
     await user.keyboard("{Backspace}");
-    expect(ta.value.endsWith("@主角")).toBe(false);
-    expect(ta.value).toMatch(/hi\s*$/);
+    expect(screen.queryByTestId("mention-pill-主角")).not.toBeInTheDocument();
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("hi ");
+  });
+
+  it("inserts inline <say> speech via @ picker '说台词', switches speaker via badge, and unwraps cleanly", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<ControlledCard unit={mkUnit({ text: "" })} onChange={onChange} />);
+    const editor = screen.getByRole("combobox");
+    await user.type(editor, "@张");
+    const sayButton = await screen.findByTestId("picker-say-张三");
+    fireEvent.click(sayButton);
+
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe('<say who="张三">台词</say>');
+    expect(screen.queryByRole("region", { name: "当前参考图" })).not.toBeInTheDocument();
+
+    const badge = screen.getByTestId("say-speaker-badge");
+    expect(badge).toHaveTextContent("张三");
+    fireEvent.click(badge);
+    fireEvent.click(await screen.findByTestId("speaker-option-主角"));
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe('<say who="主角">台词</say>');
+
+    fireEvent.click(screen.getByTestId("say-speaker-badge"));
+    fireEvent.click(await screen.findByTestId("rich-prompt-unwrap-say"));
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("台词");
+    expect(screen.queryByTestId("say-speaker-badge")).not.toBeInTheDocument();
   });
 });
 

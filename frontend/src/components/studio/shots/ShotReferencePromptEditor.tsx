@@ -1,16 +1,15 @@
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { AlertTriangle, ImageOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { MENTION_PICKER_DEFAULT_ID, MentionPicker, type MentionCandidate } from "./ShotMentionPicker";
+import { type MentionCandidate } from "./ShotMentionPicker";
+import { RichPromptEditor } from "./RichPromptEditor";
 import { ASSET_COLORS, assetColor } from "@/utils/asset-colors";
-import { useUnitPromptHighlight, type Token } from "@/hooks/useUnitPromptHighlight";
 import {
   buildMentionLookup,
   characterReferenceForms,
   extractMentions,
   formatReferenceName,
-  MENTION_RE,
   normalizeAssetName,
 } from "@/utils/reference-mentions";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -24,72 +23,6 @@ import {
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import type { AssetKind, ReferenceVideoUnit } from "@/types/generation/reference-video";
 
-const MENTION_SPAN_CLASS = "rounded-sm";
-
-const EDITOR_LAYER_CLASS = "p-3 font-sans text-sm leading-6 [scrollbar-gutter:stable]";
-
-function renderHighlightedTokens(
-  tokens: Token[],
-  caretOffset: number | null,
-  setAnchorEl: (el: HTMLSpanElement | null) => void,
-  voiceoverLabel: string,
-): ReactNode {
-  const out: ReactNode[] = [];
-  let acc = 0;
-  const anchorEl = caretOffset !== null ? (
-    <span
-      key="__caret_anchor__"
-      ref={setAnchorEl}
-      aria-hidden="true"
-      className="inline-block h-[1em] w-0 align-baseline"
-    />
-  ) : null;
-
-  const renderPiece = (tk: Token, sliceText: string, key: string): ReactNode => {
-    if (sliceText.length === 0) return null;
-    if (tk.kind === "mention") {
-      const palette = assetColor(tk.assetKind);
-      return (
-        <span key={key} className={`${MENTION_SPAN_CLASS} ${palette.textClass} ${palette.bgClass}`}>
-          {sliceText}
-        </span>
-      );
-    }
-    if (tk.kind === "speech") {
-      const palette = assetColor(tk.speakerKind);
-      return (
-        <span
-          key={key}
-          className={`${MENTION_SPAN_CLASS} bg-foreground/5 ${tk.speaker ? palette.textClass : ""}`}
-          title={tk.speaker || voiceoverLabel}
-        >
-          {sliceText}
-        </span>
-      );
-    }
-    return <span key={key}>{sliceText}</span>;
-  };
-
-  let inserted = false;
-  tokens.forEach((tk, i) => {
-    const nextAcc = acc + tk.text.length;
-    if (!inserted && caretOffset !== null && caretOffset >= acc && caretOffset <= nextAcc) {
-      const local = caretOffset - acc;
-      out.push(<Fragment key={`pre-${i}`}>{renderPiece(tk, tk.text.slice(0, local), `pre-${i}`)}</Fragment>);
-      if (anchorEl) out.push(anchorEl);
-      out.push(<Fragment key={`post-${i}`}>{renderPiece(tk, tk.text.slice(local), `post-${i}`)}</Fragment>);
-      inserted = true;
-    } else {
-      out.push(<Fragment key={`t-${i}`}>{renderPiece(tk, tk.text, `t-${i}`)}</Fragment>);
-    }
-    acc = nextAcc;
-  });
-  if (!inserted && anchorEl && caretOffset !== null && caretOffset >= acc) {
-    out.push(anchorEl);
-  }
-  return out;
-}
-
 export interface ShotReferencePromptEditorProps {
   unit: Pick<ReferenceVideoUnit, "unit_id" | "source_text" | "pending_authoring"> & { duration_seconds?: number | null };
   label?: string;
@@ -100,6 +33,7 @@ export interface ShotReferencePromptEditorProps {
   beforePreview?: () => Promise<boolean>;
   dirty?: boolean;
   saving?: boolean;
+  disabled?: boolean;
 }
 
 function ReferencePreviewImage({ projectName, path, name }: { projectName: string; path: string; name: string }) {
@@ -320,53 +254,27 @@ export function ShotReferencePromptEditor({
   beforePreview,
   dirty,
   saving,
+  disabled = false,
 }: ShotReferencePromptEditorProps) {
   const { t } = useTranslation("dashboard");
-  const taRef = useRef<HTMLTextAreaElement>(null);
-  const preRef = useRef<HTMLPreElement>(null);
-  const [anchorEl, setAnchorEl] = useState<HTMLSpanElement | null>(null);
-
   const currentText = value;
-
   const project = useProjectsStore((s) => s.currentProjectData);
-
   const lookup = useMemo(() => buildMentionLookup(project), [project]);
 
-  const tokens = useUnitPromptHighlight(currentText, lookup);
-
-  const voiceoverLabel = t("script_highlight_voiceover");
-
-  const staticHighlightedNodes = useMemo(
-    () => renderHighlightedTokens(tokens, null, () => {}, voiceoverLabel),
-    [tokens, voiceoverLabel],
-  );
-
-  const unknownMentions = useMemo(() => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const tk of tokens) {
-      if (tk.kind === "mention" && tk.assetKind === "unknown" && !seen.has(tk.name)) {
-        seen.add(tk.name);
-        out.push(tk.name);
-      }
-    }
-    return out;
-  }, [tokens]);
-
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerQuery, setPickerQuery] = useState("");
-  const [activeOptionId, setActiveOptionId] = useState<string | null>(null);
-  const [atStart, setAtStart] = useState<number | null>(null);
-  const mentionPreviewOpenRef = useRef(false);
-
   const candidates: Record<AssetKind, MentionCandidate[]> = useMemo(() => {
-    const product = Object.entries(project?.products ?? {}).map(([name, product]) => ({
+    const product = Object.entries(project?.products ?? {}).map(([name, item]) => ({
       name,
-      imagePath: product.product_sheet || product.reference_images?.[0] || null,
-      originals: product.product_sheet ? undefined : product.reference_images,
+      imagePath: item.product_sheet || item.reference_images?.[0] || null,
+      originals: item.product_sheet ? undefined : item.reference_images,
     }));
-    const scene = Object.entries(project?.scenes ?? {}).map(([name, scene]) => ({ name, imagePath: scene.scene_sheet || null }));
-    const prop = Object.entries(project?.props ?? {}).map(([name, prop]) => ({ name, imagePath: prop.prop_sheet || null }));
+    const scene = Object.entries(project?.scenes ?? {}).map(([name, item]) => ({
+      name,
+      imagePath: item.scene_sheet || null,
+    }));
+    const prop = Object.entries(project?.props ?? {}).map(([name, item]) => ({
+      name,
+      imagePath: item.prop_sheet || null,
+    }));
     const character = characterReferenceForms(project?.characters).map((form) => ({
       name: form.name,
       imagePath: form.asset.character_sheet ?? null,
@@ -374,147 +282,29 @@ export function ShotReferencePromptEditor({
     return { product, character, scene, prop };
   }, [project?.products, project?.characters, project?.scenes, project?.props]);
 
+  const mentionedNames = useMemo(() => extractMentions(currentText), [currentText]);
+
+  const unknownMentions = useMemo(
+    () => mentionedNames.filter((name) => Boolean(name) && !Object.hasOwn(lookup, name)),
+    [lookup, mentionedNames],
+  );
+
   const currentReferences: DerivedReferenceItem[] = useMemo(() => {
-    const names = extractMentions(currentText);
-    if (names.length === 0) return [];
+    if (mentionedNames.length === 0) return [];
     const items: DerivedReferenceItem[] = [];
-    for (const name of names) {
+    for (const name of mentionedNames) {
       const kind = Object.hasOwn(lookup, name) ? lookup[name] : "unknown";
-      const candidate = kind === "unknown" ? undefined : candidates[kind].find((item) => normalizeAssetName(item.name) === name);
-      // 商品没有设定图时，每张原图在请求中各占一个位置。
+      const candidate =
+        kind === "unknown"
+          ? undefined
+          : candidates[kind].find((item) => normalizeAssetName(item.name) === name);
       const paths = candidate?.originals?.length ? candidate.originals : [candidate?.imagePath ?? null];
       for (const imagePath of paths) {
         items.push({ index: items.length + 1, name, displayName: formatReferenceName(name), kind, imagePath });
       }
     }
     return items;
-  }, [currentText, candidates, lookup]);
-
-  const updatePickerFromCursor = useCallback((nextValue: string, cursor: number) => {
-    let i = cursor - 1;
-    while (i >= 0) {
-      const ch = nextValue[i];
-      if (ch === "@") {
-        const prev = nextValue[i - 1];
-        if (i === 0 || !/\w/.test(prev ?? "")) {
-          const rawQuery = nextValue.slice(i + 1, cursor);
-          const isWrapped = rawQuery.startsWith("[");
-          if (!isWrapped && !/^[\p{L}\p{M}\p{N}_/]*$/u.test(rawQuery)) break;
-          setAtStart(i);
-          setPickerQuery(isWrapped ? rawQuery.slice(1) : rawQuery);
-          setPickerOpen(true);
-          return;
-        }
-        break;
-      }
-      if (ch === "]" || /\s/.test(ch)) break;
-      i--;
-    }
-    setAtStart(null);
-    setPickerOpen(false);
-    setPickerQuery("");
-  }, []);
-
-  const composing = useRef(false);
-  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const next = e.target.value;
-    onChange(next);
-    if (!composing.current) updatePickerFromCursor(next, e.target.selectionStart ?? next.length);
-  };
-
-  const handleCursorUpdate = (e: React.SyntheticEvent<HTMLTextAreaElement>) => {
-    if (composing.current || ("key" in e && e.key === "Escape")) return;
-    const ta = e.currentTarget;
-    updatePickerFromCursor(ta.value, ta.selectionStart ?? ta.value.length);
-  };
-
-  const handleTextareaBlur = useCallback(() => {
-    if (mentionPreviewOpenRef.current) return;
-    setPickerOpen(false);
-    setPickerQuery("");
-    setAtStart(null);
-    setActiveOptionId(null);
-  }, []);
-
-  const handleMentionPreviewOpenChange = useCallback((isOpen: boolean) => {
-    if (isOpen) {
-      mentionPreviewOpenRef.current = true;
-      return;
-    }
-    taRef.current?.focus();
-    queueMicrotask(() => {
-      taRef.current?.focus();
-      mentionPreviewOpenRef.current = false;
-    });
-  }, []);
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || composing.current) return;
-    if (pickerOpen && e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      handleTextareaBlur();
-      return;
-    }
-    if (e.key !== "Backspace") return;
-    const ta = e.currentTarget;
-    const start = ta.selectionStart ?? 0;
-    const end = ta.selectionEnd ?? 0;
-    if (start !== end) return;
-    const text = ta.value;
-    const scanFrom = Math.max(0, start - 64);
-    const slice = text.slice(scanFrom, start);
-    for (const m of slice.matchAll(MENTION_RE)) {
-      const localIdx = m.index ?? 0;
-      const absoluteStart = scanFrom + localIdx;
-      const absoluteEnd = absoluteStart + m[0].length;
-      if (absoluteEnd === start) {
-        e.preventDefault();
-        ta.setSelectionRange(absoluteStart, absoluteEnd);
-        return;
-      }
-    }
-  }, [handleTextareaBlur, pickerOpen]);
-
-  // 受控文稿写回 DOM 后立即放好光标。等到下一帧会把作者紧接着输入的字移到光标后面。
-  const insertionEnd = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const pos = insertionEnd.current;
-    if (pos === null) return;
-    insertionEnd.current = null;
-    taRef.current?.focus();
-    taRef.current?.setSelectionRange(pos, pos);
-  }, [currentText, pickerOpen]);
-
-  const handlePickerSelect = useCallback(
-    (ref: { type: AssetKind; name: string }) => {
-      const ta = taRef.current;
-      const start = atStart;
-      if (!ta || start === null) {
-        setPickerOpen(false);
-        return;
-      }
-      const before = currentText.slice(0, start);
-      const cursor = ta.selectionStart ?? currentText.length;
-      const after = currentText.slice(cursor);
-      const insert = `@[${ref.name}] `;
-      const next = before + insert + after;
-      insertionEnd.current = before.length + insert.length;
-      onChange(next);
-      setPickerOpen(false);
-      setPickerQuery("");
-      setAtStart(null);
-      setActiveOptionId(null);
-    },
-    [currentText, atStart, onChange],
-  );
-
-  const onScroll = () => {
-    if (preRef.current && taRef.current) {
-      preRef.current.scrollTop = taRef.current.scrollTop;
-      preRef.current.scrollLeft = taRef.current.scrollLeft;
-    }
-  };
+  }, [mentionedNames, candidates, lookup]);
 
   return (
     <div className="flex flex-1 flex-col">
@@ -533,9 +323,13 @@ export function ShotReferencePromptEditor({
               ) : null
             }
           />
-          {unit.duration_seconds !== undefined && <span className="tabular-nums">
-            {unit.duration_seconds == null ? t("script_untimed") : t("reference_editor_unit_meta", { duration: unit.duration_seconds })}
-          </span>}
+          {unit.duration_seconds !== undefined && (
+            <span className="tabular-nums">
+              {unit.duration_seconds == null
+                ? t("script_untimed")
+                : t("reference_editor_unit_meta", { duration: unit.duration_seconds })}
+            </span>
+          )}
         </div>
       </div>
 
@@ -547,73 +341,27 @@ export function ShotReferencePromptEditor({
 
       <CurrentReferencesStrip items={currentReferences} projectName={projectName} />
 
-      <div className="relative min-h-56 flex-1 rounded-xl border border-input bg-muted/50 transition-colors duration-fast focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
-        <pre
-          ref={preRef}
-          aria-hidden
-          data-overflow-ok="与输入框同步滚动的着色镜像层"
-          className={`pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre-wrap break-words ${EDITOR_LAYER_CLASS}`}
-        >
-          {pickerOpen
-            ? renderHighlightedTokens(tokens, atStart, setAnchorEl, voiceoverLabel)
-            : staticHighlightedNodes}
-          {currentText.endsWith("\n") ? "\u200b" : null}
-        </pre>
+      <RichPromptEditor
+        value={currentText}
+        onChange={onChange}
+        lookup={lookup}
+        candidates={candidates}
+        enableMentions
+        projectName={projectName}
+        placeholder={t(label ? "shots_manuscript_hint" : "reference_editor_placeholder")}
+        ariaLabel={label ?? t("reference_editor_aria_name")}
+        ariaDescribedBy={unknownMentions.length > 0 ? "reference-editor-unknown-desc" : undefined}
+        disabled={disabled}
+      />
 
-        <textarea
-          ref={taRef}
-          value={currentText}
-          onChange={handleChange}
-          onCompositionStart={() => {
-            composing.current = true;
-            setPickerOpen(false);
-          }}
-          onCompositionEnd={(e) => {
-            composing.current = false;
-            handleCursorUpdate(e);
-          }}
-          onKeyUp={handleCursorUpdate}
-          onKeyDown={handleKeyDown}
-          onClick={handleCursorUpdate}
-          onBlur={handleTextareaBlur}
-          onScroll={onScroll}
-          role="combobox"
-          aria-expanded={pickerOpen}
-          aria-controls={MENTION_PICKER_DEFAULT_ID}
-          aria-autocomplete="list"
-          aria-activedescendant={pickerOpen && activeOptionId ? activeOptionId : undefined}
-          aria-describedby={unknownMentions.length > 0 ? "reference-editor-unknown-desc" : undefined}
-          placeholder={t(label ? "shots_manuscript_hint" : "reference_editor_placeholder")}
-          aria-label={label ?? t("reference_editor_aria_name")}
-          spellCheck={false}
-          className={`absolute inset-0 h-full w-full resize-none bg-transparent ${EDITOR_LAYER_CLASS} text-transparent caret-foreground placeholder:text-muted-foreground focus:outline-none`}
-        />
-
-        {pickerOpen && anchorEl && (
-          <MentionPicker
-            open
-            query={pickerQuery}
-            candidates={candidates}
-            projectName={projectName}
-            anchorElement={anchorEl}
-            returnFocusRef={taRef}
-            onPreviewOpenChange={handleMentionPreviewOpenChange}
-            onSelect={handlePickerSelect}
-            onClose={() => {
-              setPickerOpen(false);
-              setPickerQuery("");
-              setAtStart(null);
-              setActiveOptionId(null);
-            }}
-            onActiveChange={setActiveOptionId}
-          />
-        )}
-      </div>
-
-      {unit.source_text && <details className="mt-3 text-xs text-muted-foreground">
-        <summary className="cursor-pointer font-medium">{t("detail_section_source_text")} · {t("detail_source_text_readonly_hint")}</summary>
-        <p className="mt-2 border-l-2 pl-3 leading-relaxed whitespace-pre-wrap">{unit.source_text}</p>
-      </details>}
+      {unit.source_text && (
+        <details className="mt-3 text-xs text-muted-foreground">
+          <summary className="cursor-pointer font-medium">
+            {t("detail_section_source_text")} · {t("detail_source_text_readonly_hint")}
+          </summary>
+          <p className="mt-2 border-l-2 pl-3 leading-relaxed whitespace-pre-wrap">{unit.source_text}</p>
+        </details>
+      )}
 
       {unknownMentions.length > 0 && (
         <div

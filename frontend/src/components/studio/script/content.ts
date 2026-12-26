@@ -1,4 +1,4 @@
-import { lineSpeechMarks } from "@/utils/reference-mentions";
+import { formatSayTag, lineSpeechMarks, speakerReferenceOf, splitScriptLines } from "@/utils/reference-mentions";
 import type { SourceAnchor } from "@/types/projects/script-shared";
 import type { EpisodeScript, ProjectData, Utterance } from "@/types";
 
@@ -6,6 +6,7 @@ export type Kind = "segments" | "scenes" | "shots" | "video_units";
 export type Shot = Record<string, unknown> & {
   duration_seconds?: number | null;
   utterances?: Utterance[];
+  voiceover?: string | null;
   end_frame_image?: string | null;
   section?: string;
   note?: string | null;
@@ -75,9 +76,19 @@ export function blank(kind: Kind, excerpt = ""): Shot {
 }
 
 export function textFor(shot: Shot, kind: Kind): string {
+  const inlineVideoLines =
+    kind !== "video_units" && shot.video_prompt
+      ? splitScriptLines(shot.video_prompt).flatMap((line) =>
+          lineSpeechMarks(line)
+            .filter((mark) => Boolean(mark.speaker))
+            .map((mark) => `${speakerReferenceOf(mark)} · ${mark.text}`),
+        )
+      : [];
   return (
     [
       shot[shapes[kind].body],
+      shot.voiceover,
+      ...inlineVideoLines,
       ...(shot.utterances ?? []).map((line) => (line.speaker ? line.speaker + " · " + line.text : line.text)),
     ]
       .filter(Boolean)
@@ -111,6 +122,12 @@ function splitReference(text: string) {
     return [text.slice(0, at), text.slice(at)];
   }
   const [a, b] = halve(mark.text);
+  if (mark.syntax === "say" && mark.speaker) {
+    const who = speakerReferenceOf(mark);
+    const first = a.trim() ? formatSayTag(who, a) : a;
+    const second = b.trim() ? formatSayTag(who, b) : b;
+    return [text.slice(0, start) + first, second + text.slice(start + mark.raw.length)];
+  }
   const prefix = mark.raw.slice(0, mark.raw.indexOf("{") + 1);
   return [text.slice(0, start) + prefix + a + "}", prefix + b + "}" + text.slice(start + mark.raw.length)];
 }
@@ -126,6 +143,11 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
   const parts: Shot[] = [0, 1].map((i) => ({ ...shot, duration_seconds: splitDuration(shot.duration_seconds, i) }));
   const lines = shot.utterances ?? [];
   const text = shot[body] ?? "";
+  if (shot.voiceover?.trim()) {
+    const [voFirst, voSecond] = halve(shot.voiceover);
+    parts[0].voiceover = voFirst || null;
+    parts[1].voiceover = voSecond || null;
+  }
   if (lines.length > 1) {
     const at = Math.ceil(lines.length / 2);
     parts[0].utterances = lines.slice(0, at);
@@ -138,6 +160,11 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
     if (body !== "scene_description") parts[1][body] = "";
   } else {
     [parts[0][body], parts[1][body]] = kind === "video_units" ? splitReference(text) : halve(text);
+    if (kind !== "video_units" && shot.video_prompt && lineSpeechMarks(shot.video_prompt).length > 0) {
+      const [vp0, vp1] = splitReference(shot.video_prompt);
+      parts[0].video_prompt = vp0 || null;
+      parts[1].video_prompt = vp1 || null;
+    }
     if (lines.length) parts[1].utterances = [];
   }
   return parts;

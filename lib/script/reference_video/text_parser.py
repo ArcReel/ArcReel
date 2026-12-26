@@ -21,6 +21,7 @@ from lib.script.script_models import ReferenceResource
 _BOM = "\ufeff"
 
 _SPEAKER_SEPARATORS = "：:"
+_LEGACY_NARRATOR_LABELS = ("旁白", "画外音")
 
 _XML_ENTITIES: dict[str, str] = {
     "lt": "<",
@@ -214,8 +215,11 @@ def _find_legacy_brace_mark(
                 continue
             start = mention[0]
         elif separator_colon or (head > cursor and text[head - 1] == "]"):
-            scan = close_index + 1
-            continue
+            prefix = text[cursor:head].strip()
+            has_earlier_mention = any(m[0] >= cursor and m[1] <= head for m in mentions)
+            if not (separator_colon and not has_earlier_mention and prefix in _LEGACY_NARRATOR_LABELS):
+                scan = close_index + 1
+                continue
 
         return (
             start,
@@ -361,12 +365,14 @@ def extract_mentions(text: str) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
     for raw_line in text.splitlines():
-        line = strip_speech_marks(raw_line)
-        for _start, _end, raw_name in _iter_mentions(line):
-            name = asset_name_comparison_key(raw_name)
-            if name not in seen:
-                seen.add(name)
-                result.append(name)
+        for part in split_speech_line(raw_line):
+            if isinstance(part, SpeechMark):
+                continue
+            for _start, _end, raw_name in _iter_mentions(part):
+                name = asset_name_comparison_key(raw_name)
+                if name not in seen:
+                    seen.add(name)
+                    result.append(name)
     return result
 
 

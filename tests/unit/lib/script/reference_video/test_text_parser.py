@@ -333,6 +333,10 @@ def test_email_like_prefix_is_not_a_speaker():
     assert _marks("a@b{我来了}") == [("", "我来了")]
 
 
+def test_extract_mentions_does_not_fuse_ascii_prefix_across_speech_mark():
+    assert extract_mentions('0<say who="主角">!</say>@[主角]') == ["主角"]
+
+
 def _proj_with_derivatives(**by_character: list[str]) -> dict:
     return _proj(
         characters={

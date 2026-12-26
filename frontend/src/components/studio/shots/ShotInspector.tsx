@@ -9,7 +9,7 @@ import type { MaterialRecord } from "@/types/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
 import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Plus, Scissors, Settings2, Trash2, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Scissors, Settings2, Trash2, X } from "lucide-react";
 import { cn } from "cn";
 import { API } from "@/api";
 import { enqueueGeneration } from "@/actions/generation";
@@ -24,7 +24,15 @@ import { useShotOrder } from "./ShotFilmstripDock";
 import { TargetCatalog, TargetOverrideControls } from "../shared/TargetOverrideControls";
 import { CandidateCount } from "../shared/CandidateControls";
 import { Button } from "@/components/ui/button";
+import { RichPromptEditor } from "./RichPromptEditor";
 import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
+import { extractLegacyVoiceoverFromPrompt } from "@/utils/prompt-richtext-doc";
+import {
+  buildMentionLookup,
+  characterReferenceForms,
+  formatSayTag,
+  promptHasCharacterSpeech,
+} from "@/utils/reference-mentions";
 import { ShotEstimateFacts, NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
 import { useModelCapabilities, type ModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -120,7 +128,47 @@ export function ShotInspectorTitle() {
 }
 
 // 这些字段只影响视频，不应清空分镜图报价或改变分镜图操作。
-const videoOnlyFields = new Set(["duration_seconds", "video_prompt", "utterances", "end_frame_image", "video_model", "video_resolution"]);
+const videoOnlyFields = new Set(["duration_seconds", "video_prompt", "voiceover", "utterances", "end_frame_image", "video_model", "video_resolution"]);
+
+function MixedSpeechAlert() {
+  const { t } = useTranslation("dashboard");
+  return (
+    <div
+      role="alert"
+      data-testid="mixed-speech-alert"
+      className="flex items-start gap-2 rounded-xl border border-warn/35 bg-warn/10 px-3 py-2 text-xs leading-relaxed text-warn"
+    >
+      <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span>{t("shots_mixed_speech_warning")}</span>
+    </div>
+  );
+}
+
+function VoiceoverField({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  disabled?: boolean;
+  onChange: (next: string | null) => void;
+}) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
+      <span>{t("shots_voiceover_label")}</span>
+      <Textarea
+        aria-label={t("script_voiceover")}
+        placeholder={t("shots_voiceover_placeholder")}
+        rows={2}
+        disabled={disabled}
+        className="min-h-14 rounded-xl border border-border/50 bg-background/85 text-sm leading-relaxed focus-visible:border-primary/50 dark:bg-background/85"
+        value={value}
+        onChange={(e) => onChange(e.target.value || null)}
+      />
+    </label>
+  );
+}
 
 export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const { t } = useTranslation("dashboard");
@@ -156,6 +204,19 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
     projectName: location.project, videoBackend: value.video_model ?? null, videoResolution: value.video_resolution, enabled: !!shot && checkVideo,
     usesReferenceImages: reference, usesEndFrame: !!value.end_frame_image,
   });
+  const lookup = useMemo(() => buildMentionLookup(project), [project]);
+  const characterOptions = useMemo(
+    () =>
+      characterReferenceForms(project?.characters).map((form) => ({
+        name: form.name,
+        imagePath: form.asset.character_sheet ?? null,
+      })),
+    [project?.characters],
+  );
+  const legacyRefVoiceover = useMemo(
+    () => (reference ? extractLegacyVoiceoverFromPrompt(value.text ?? "") : null),
+    [reference, value.text],
+  );
 
   if (read.status === "missing") {
     return (
@@ -186,19 +247,48 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const fields = { kind: read.kind, value, patch, caps };
   const needsBoard = !reference && !shot.video && (!shot.image || shot.status?.storyboard_status === "stale");
   const prompt = needsBoard ? "image_prompt" : "video_prompt";
+  const referenceMixedSpeech =
+    reference &&
+    promptHasCharacterSpeech(value.text) &&
+    (Boolean((value.voiceover ?? "").trim()) || Boolean(legacyRefVoiceover));
+
   const referenceEditor = (
-    <ShotReferencePromptEditor
-      key={shotDraftKey(target)}
-      unit={{ unit_id: shot.id, source_text: value.source_text, pending_authoring: value.pending_authoring === true }}
-      projectName={target.project}
-      episode={target.episode}
-      value={value.text ?? ""}
-      onChange={(text) => patch({ text })}
-      label={t("reference_editor_view_script")}
-      dirty={dirty}
-      saving={pending}
-      beforePreview={() => saveShotDraft(target)}
-    />
+    <div className="space-y-3">
+      <ShotReferencePromptEditor
+        key={shotDraftKey(target)}
+        unit={{ unit_id: shot.id, source_text: value.source_text, pending_authoring: value.pending_authoring === true }}
+        projectName={target.project}
+        episode={target.episode}
+        value={value.text ?? ""}
+        onChange={(text) => patch({ text })}
+        label={t("reference_editor_view_script")}
+        dirty={dirty}
+        saving={pending}
+        disabled={readOnly || draft?.saving === "split"}
+        beforePreview={() => saveShotDraft(target)}
+      />
+      {legacyRefVoiceover && (
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={readOnly || pending}
+          data-testid="extract-legacy-voiceover"
+          onClick={() => {
+            const combinedVo = [value.voiceover?.trim(), legacyRefVoiceover.voiceover].filter(Boolean).join("\n");
+            patch({ text: legacyRefVoiceover.cleanedPrompt, voiceover: combinedVo || null });
+          }}
+        >
+          {t("shots_extract_legacy_voiceover")}
+        </Button>
+      )}
+      <VoiceoverField
+        value={value.voiceover ?? ""}
+        disabled={readOnly || pending}
+        onChange={(voiceover) => patch({ voiceover })}
+      />
+      {referenceMixedSpeech && <MixedSpeechAlert />}
+    </div>
   );
   const modelMeta: ModelProps = {
     options,
@@ -263,12 +353,28 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             <fieldset disabled={readOnly || pending} className="min-w-0">
               {reference ? (
                 referenceEditor
-              ) : (
+              ) : needsBoard ? (
                 <label className="grid gap-2 text-sm font-medium">
-                  {t(needsBoard ? "script_image_prompt" : "script_video_prompt")}
+                  {t("script_image_prompt")}
                   <Textarea className="min-h-36 leading-relaxed" value={value[prompt] ?? ""}
                     onChange={(event) => patch({ [prompt]: event.target.value || null })} />
                 </label>
+              ) : (
+                <div className="grid gap-2">
+                  <span className="text-sm font-medium">{t("script_video_prompt")}</span>
+                  <RichPromptEditor
+                    value={value.video_prompt ?? ""}
+                    onChange={(next) => patch({ video_prompt: next || null })}
+                    lookup={lookup}
+                    characterOptions={characterOptions}
+                    enableMentions={false}
+                    projectName={target.project}
+                    placeholder={t("script_video_prompt")}
+                    ariaLabel={t("script_video_prompt")}
+                    disabled={readOnly || pending}
+                    compact
+                  />
+                </div>
               )}
             </fieldset>
             <MediaActionDock {...modelMeta} media={needsBoard ? "image" : "video"} shot={shot} value={value} patch={patch}
@@ -372,14 +478,54 @@ function StoryboardFields({
   const defaultImage = extraIds.length
     ? defaultMediaModel("image", modelMeta.project, modelMeta.settings, false, true) : modelMeta.defaultImage;
   const dock = { ...modelMeta, defaultImage, value, patch, shot, disabled, videoReady, capsLoading };
+  const lookup = useMemo(() => buildMentionLookup(modelMeta.project), [modelMeta.project]);
+  const characterOptions = useMemo(
+    () =>
+      characterReferenceForms(modelMeta.project?.characters).map((form) => ({
+        name: form.name,
+        imagePath: form.asset.character_sheet ?? null,
+      })),
+    [modelMeta.project?.characters],
+  );
   const bodyText = value[body] ?? "";
+  const hasInlineDialogue =
+    promptHasCharacterSpeech(value.video_prompt) || lines.some((line) => line.kind === "dialogue");
+  const hasSceneVoiceover =
+    Boolean((value.voiceover ?? "").trim()) || lines.some((line) => line.kind === "voiceover");
+  const hasNarratorVoiceover =
+    (kind === "segments" && Boolean(bodyText.trim())) ||
+    (kind === "shots" && Boolean(bodyText.trim())) ||
+    hasSceneVoiceover;
+  const storyboardMixedSpeech = hasInlineDialogue && hasNarratorVoiceover;
   const speech = [
     kind === "segments" && bodyText.trim() && t("shots_narration"),
     kind === "shots" && bodyText.trim() && t("script_voiceover_text"),
-    lines.some(line => line.kind === "voiceover") && t("script_voiceover"),
-    lines.some(line => line.kind === "dialogue") && t("script_line"),
+    hasSceneVoiceover && t("script_voiceover"),
+    hasInlineDialogue && t("script_line"),
   ].filter(Boolean).join(" · ");
   const contextPreview = (bodyText || value.source_text || "").replace(/\s+/g, " ").trim();
+
+  const migrateLegacyUtterances = () => {
+    const dialogueTags = lines
+      .filter(
+        (line): line is Extract<Utterance, { kind: "dialogue" }> =>
+          line.kind === "dialogue" && Boolean(line.speaker.trim()) && Boolean(line.text.trim()),
+      )
+      .map((line) => formatSayTag(line.speaker.trim(), line.text.trim()));
+    const voiceoverLines = lines
+      .filter((line) => line.kind === "voiceover" && line.text.trim())
+      .map((line) => line.text.trim());
+    const nextVideoPrompt = [value.video_prompt?.trim(), ...dialogueTags].filter(Boolean).join(" ") || null;
+    const nextFields: Shot = { video_prompt: nextVideoPrompt, utterances: [] };
+    if (voiceoverLines.length > 0) {
+      if (kind === "scenes") {
+        nextFields.voiceover = [value.voiceover?.trim(), ...voiceoverLines].filter(Boolean).join("\n") || null;
+      } else {
+        nextFields[body] = [bodyText.trim(), ...voiceoverLines].filter(Boolean).join("\n");
+      }
+    }
+    patch(nextFields);
+  };
   return <div className="space-y-3.5 text-sm">
     <ModelSetupStrip image={modelSetup(value.image_model || defaultImage, modelMeta.options?.image_backends)} video={dock.videoSetup} />
     <section className={cardClass} aria-label={t("shots_preview_image")}>
@@ -425,25 +571,39 @@ function StoryboardFields({
         <Film aria-hidden className="size-4" />{t("shots_preview_video")}
       </h3>
       <fieldset disabled={disabled} className="min-w-0 space-y-3">
-        <Textarea aria-label={t("script_video_prompt")} placeholder={t("script_video_prompt")} className={`${well} min-h-[4.25rem]`}
-          value={value.video_prompt ?? ""} onChange={(e) => patch({ video_prompt: e.target.value || null })} />
-        <div className="space-y-2 border-t border-border/50 pt-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-x-1 text-xs text-muted-foreground">
-            <span className="font-medium">{speech || t("shots_no_lines")}</span>
-            <div className="flex items-center">
-              <Button size="xs" variant="ghost" className="h-6 rounded-full px-2 text-xs"
-                onClick={() => setLines([...lines, { kind: "dialogue", speaker: "", text: "" }])}>
-                <Plus className="size-3" />{t("shots_dialogue")}
+        <RichPromptEditor
+          value={value.video_prompt ?? ""}
+          onChange={(next) => patch({ video_prompt: next || null })}
+          lookup={lookup}
+          characterOptions={characterOptions}
+          enableMentions={false}
+          projectName={project}
+          placeholder={t("script_video_prompt")}
+          ariaLabel={t("script_video_prompt")}
+          disabled={disabled}
+          compact
+        />
+        {kind === "scenes" && (
+          <VoiceoverField
+            value={value.voiceover ?? ""}
+            disabled={disabled}
+            onChange={(voiceover) => patch({ voiceover })}
+          />
+        )}
+        {lines.length > 0 && (
+          <div className="space-y-2 border-t border-border/50 pt-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+              <span className="font-medium">{speech || t("shots_no_lines")}</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="migrate-legacy-utterances"
+                onClick={migrateLegacyUtterances}
+              >
+                {t("shots_migrate_legacy_utterances")}
               </Button>
-              {kind === "scenes" && (
-                <Button size="xs" variant="ghost" className="h-6 rounded-full px-2 text-xs"
-                  onClick={() => setLines([...lines, { kind: "voiceover", speaker: null, text: "" }])}>
-                  <Plus className="size-3" />{t("script_voiceover")}
-                </Button>
-              )}
             </div>
-          </div>
-          {lines.length > 0 && (
             <div className="space-y-1.5">
               {lines.map((line, i) => (
                 <div key={i} className="flex items-start gap-1.5 rounded-xl bg-background/70 p-1.5 ring-1 ring-border/40">
@@ -462,8 +622,9 @@ function StoryboardFields({
                 </div>
               ))}
             </div>
-          )}
-        </div>
+          </div>
+        )}
+        {storyboardMixedSpeech && <MixedSpeechAlert />}
         <div className="border-t border-border/50 pt-2.5">
           <Duration kind={kind} value={value} patch={patch} caps={caps} speech={speech} />
         </div>

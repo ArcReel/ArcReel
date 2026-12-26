@@ -236,6 +236,7 @@ describe("inline speech marks", () => {
 
   it("keeps speaker slots out of mentions across lines", () => {
     expect(extractMentions("@酒馆 内景。\n@张三：{我来了}")).toEqual(["酒馆"]);
+    expect(extractMentions('0<say who="主角">!</say>@[主角]')).toEqual(["主角"]);
   });
 
   it("does not treat a blank speaker slot as a speech mark", () => {
@@ -318,8 +319,22 @@ describe("@[角色/衍生]", () => {
 
   it("binds the speaker slot to the base character and keeps the derivative", () => {
     expect(lineSpeechMarks("@[阿岚/战斗装]{我来了}")).toEqual([
-      { speaker: "阿岚", derivative: "战斗装", text: "我来了", raw: "@[阿岚/战斗装]{我来了}" },
+      { speaker: "阿岚", derivative: "战斗装", text: "我来了", raw: "@[阿岚/战斗装]{我来了}", syntax: "legacy" },
     ]);
+    expect(lineSpeechMarks('<say who="阿岚/战斗装">我来了 &amp; 拔刀</say>')).toEqual([
+      {
+        speaker: "阿岚",
+        derivative: "战斗装",
+        text: "我来了 & 拔刀",
+        raw: '<say who="阿岚/战斗装">我来了 &amp; 拔刀</say>',
+        syntax: "say",
+      },
+    ]);
+  });
+
+  it("never silently downgrades colon-separated delivery before braces into voiceover", () => {
+    expect(marks("@[阿岚]（焦急）：{快跑！}")).toEqual([]);
+    expect(marks("阿岚：{快跑！}")).toEqual([]);
   });
 
   it("does not treat a speaker slot without a base name as a mark", () => {

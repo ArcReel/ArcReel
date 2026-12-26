@@ -28,6 +28,7 @@ export interface MentionPickerProps {
   query: string;
   candidates: Partial<Record<AssetKind, MentionCandidate[]>>;
   onSelect: (ref: { type: AssetKind; name: string }) => void;
+  onSelectSpeech?: (name: string) => void;
   onClose: () => void;
   projectName?: string;
   className?: string;
@@ -62,6 +63,7 @@ interface MentionOptionRowProps {
   onPointerMove: (x: number, y: number) => void;
   onPointerEnter: (x: number, y: number) => void;
   onSelect: () => void;
+  onSelectSpeech?: () => void;
 }
 
 function MentionOptionRow({
@@ -73,6 +75,7 @@ function MentionOptionRow({
   onPointerMove,
   onPointerEnter,
   onSelect,
+  onSelectSpeech,
 }: MentionOptionRowProps) {
   const { t } = useTranslation("dashboard");
   const palette = assetColor(kind);
@@ -151,6 +154,25 @@ function MentionOptionRow({
           </span>
         )}
       </span>
+      {onSelectSpeech && (
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid={`picker-say-${item.name}`}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onSelectSpeech();
+          }}
+          className="shrink-0 rounded-md border border-border/70 bg-background/85 px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-primary"
+        >
+          {t("rich_prompt_speak_action")}
+        </button>
+      )}
     </div>
   );
 }
@@ -160,6 +182,7 @@ export function MentionPicker({
   query,
   candidates,
   onSelect,
+  onSelectSpeech,
   onClose,
   projectName,
   className,
@@ -382,6 +405,9 @@ export function MentionPicker({
                             if (clampedActive !== globalIndex) setActiveIndex(globalIndex);
                           }}
                           onSelect={() => onSelect({ type: kind, name: item.name })}
+                          onSelectSpeech={
+                            kind === "character" && onSelectSpeech ? () => onSelectSpeech(item.name) : undefined
+                          }
                         />
                       );
                     })}
