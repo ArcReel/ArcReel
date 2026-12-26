@@ -16,7 +16,7 @@ from typing import Annotated, Any, Literal, TypedDict
 from urllib.parse import urlsplit
 
 import httpx2
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,6 +56,7 @@ from server.http.dependencies import get_config_service
 from server.http.i18n import Locale, Translator
 from server.routers._validators import validate_backend_value
 from server.services.auxiliary_text import TextTarget, auxiliary_targets
+from server.services.decision_service import resolve_decision
 from server.services.model_candidates import ModelCandidate, enumerate_candidates
 from server.services.project.model_references import project_model_references
 
@@ -368,6 +369,7 @@ class SystemConfigPatchRequest(BaseModel):
     default_image_backend_t2i: str | None = None
     default_image_backend_i2i: str | None = None
     default_audio_backend: str | None = None
+    default_decision_backend: str | None = None
     narration_voice: str | None = None
     narration_speed: float | None = None
     market_github_proxy_prefix: str | None = None
@@ -411,6 +413,7 @@ async def get_system_config(
         "default_image_backend_t2i": all_s.get("default_image_backend_t2i", ""),
         "default_image_backend_i2i": all_s.get("default_image_backend_i2i", ""),
         "default_audio_backend": all_s.get("default_audio_backend", ""),
+        "default_decision_backend": all_s.get("default_decision_backend", ""),
         "narration_voice": all_s.get("narration_voice", "") if all_s.get("default_audio_backend") else "",
         "narration_speed": narration_speed if all_s.get("default_audio_backend") else None,
         "video_generate_audio": video_generate_audio,
@@ -422,7 +425,8 @@ async def get_system_config(
         "market_github_proxy_prefix": all_s.get(PROXY_PREFIX_SETTING) or "",
     }
 
-    return {"settings": settings, "options": options}
+    decision, _ = await resolve_decision(session, settings["default_decision_backend"])
+    return {"settings": settings, "options": {**options, "decision": decision}}
 
 
 @router.get("/system/config/model-candidates", response_model=ModelCandidatesResponse)
@@ -771,6 +775,7 @@ def _is_valid_proxy_prefix(prefix: str) -> bool:
 @router.patch("/system/config")
 async def patch_system_config(
     req: SystemConfigPatchRequest,
+    request: Request,
     svc: Annotated[ConfigService, Depends(get_config_service)],
     _t: Translator,
     locale: Locale,
@@ -783,6 +788,13 @@ async def patch_system_config(
     if patch.get("default_audio_backend"):
         validate_backend_value(patch["default_audio_backend"].strip(), "default_audio_backend")
     await patch_global_tts(svc, session, patch)
+    if "default_decision_backend" in patch:
+        value = str(patch["default_decision_backend"] or "").strip()
+        if value not in ("", "off"):
+            validate_backend_value(value, "default_decision_backend")
+            if not value.partition("/")[2].strip():
+                raise UnprocessableError("invalid_backend_format")
+        await svc.set_setting("default_decision_backend", value)
 
     for backend_key in (
         "default_video_backend",
@@ -817,5 +829,7 @@ async def patch_system_config(
             raise HTTPException(status_code=422, detail=_t("video_poll_timeout_minimum")) from exc
 
     await session.commit()
+    if service := getattr(request.app.state, "decision_service", None):
+        service.invalidate()
 
     return await get_system_config(svc=svc, locale=locale, session=session)
