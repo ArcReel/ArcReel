@@ -58,7 +58,7 @@ export const AssetCard = memo(function AssetCard({
           </h3>
           <DropdownMenu>
             <DropdownMenuTrigger
-              render={<Button variant="ghost" size="icon-sm" className="relative -mr-1.5 shrink-0" />}
+              render={<Button variant="ghost" size="icon-sm" className="relative -mr-1.5 shrink-0 max-md:mr-0 max-md:size-10" />}
               aria-label={t("asset_menu_label", { name: asset.name })}
             >
               <MoreHorizontal aria-hidden />
@@ -82,7 +82,7 @@ export const AssetCard = memo(function AssetCard({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <p className="line-clamp-2 text-sm text-subtle-foreground">
+        <p className="line-clamp-2 max-md:wrap-anywhere text-sm text-subtle-foreground">
           {asset.description || <span className="text-muted-foreground">{t("no_description")}</span>}
         </p>
         {derivativeCount > 0 && (

@@ -91,7 +91,7 @@ export function LibraryInspector({
 
   const busy = uploading || unit.status === "saving";
   return (
-    <aside aria-label={asset.name} className="glass-surface relative flex w-full flex-col overflow-hidden rounded-2xl shadow-overlay">
+    <aside aria-label={asset.name} className="glass-surface relative flex w-full flex-col overflow-hidden max-md:min-h-0 max-md:flex-1 rounded-2xl shadow-overlay">
       <header className="flex items-center gap-2 px-4 pt-3">
         <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <Label className="sr-only" htmlFor={nameId}>{t("field.name")}</Label>
@@ -100,7 +100,7 @@ export function LibraryInspector({
             const name = event.target.value;
             unit.setValue(prev => ({ ...prev, name }));
           }} />
-        <Button variant="ghost" size="icon-sm" aria-label={t("dashboard:studio_inspector_close")}
+        <Button variant="ghost" size="icon-sm" className="max-md:size-11" aria-label={t("dashboard:studio_inspector_close")}
           onClick={() => confirmLeave(onClose)}><X aria-hidden /></Button>
       </header>
       <div className="min-h-0 overflow-y-auto p-4" role="region" aria-label={t("details_label", { name: asset.name })}>

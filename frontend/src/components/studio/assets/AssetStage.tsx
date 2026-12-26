@@ -230,7 +230,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
       next.selection.asset_type === type && splitDerivativeReference(next.selection.asset_id)[0] === owner;
   };
   const catalog = (
-    <div ref={scroll} className="relative min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+    <div ref={scroll} className="relative min-h-0 flex-1 space-y-5 overflow-y-auto p-5 max-md:p-3">
       {retry && <div role="alert" className="flex items-center gap-2 text-sm">
         {t("common:load_failed")}<Button size="sm" variant="outline" onClick={retry}>{t("retry")}</Button>
       </div>}
@@ -242,7 +242,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
               value: kind, label: t(`dashboard:studio_agent_ref_type_${kind}`), meta: Object.keys(assetsOf(project, kind)).length,
             }))]} />
         </div>
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2 max-md:w-full max-md:flex-wrap">
           <div className="max-w-40 shrink-0">
             <AssetFilter label={t("sheet_filter_label")} value={status} onChange={setStatus} items={[
               { value: "", label: t("sheet_filter_all") },
@@ -253,7 +253,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
             ]} />
           </div>
           <Input type="search" value={query} aria-label={t("search_label")} placeholder={t("search_placeholder")}
-            className="w-48 max-w-full" onChange={event => setQuery(event.target.value)} />
+            className="w-48 max-w-full max-md:min-w-32 max-md:flex-1" onChange={event => setQuery(event.target.value)} />
         </div>
       </div>
       {groups.map(({ kind, items }) => (

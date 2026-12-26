@@ -23,7 +23,7 @@ export function SettingsBlock({
   children: ReactNode;
 }) {
   return (
-    <section className="surface-island flex flex-col gap-4 p-5">
+    <section className="surface-island flex flex-col gap-4 p-5 max-md:p-3 max-md:wrap-anywhere">
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <h3 id={titleId} className="text-sm font-medium text-foreground">

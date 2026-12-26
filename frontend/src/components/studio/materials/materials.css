@@ -3,6 +3,20 @@
   padding-bottom: var(--gallery-clearance);
   scroll-padding-bottom: var(--gallery-clearance);
 }
+@media (width < 48rem) {
+  .mat-library .mat-gallery { --gallery-clearance: calc(var(--dock-height, 5rem) + .5rem); }
+  .mat-library header :has(> input[type="search"]) { flex-basis: 50%; }
+  .mat-actions button { width: 40px; height: 40px; }
+  .mat-library .mat-tile:has(.mat-actions) .mat-caption { padding-right: 6.75rem; }
+  .mat-library .mat-tile:has(.mat-actions > :nth-child(3)) .mat-caption { padding-right: 9.75rem; }
+  .mat-darkroom.shot-darkroom[data-size="viewer"] {
+    height: 100dvh;
+    max-height: 100dvh;
+    padding-block: calc(var(--safe-top) + .5rem) calc(var(--safe-bottom) + .5rem);
+    padding-inline: calc(var(--safe-left) + .75rem) calc(var(--safe-right) + .75rem);
+  }
+  .mat-darkroom button { min-height: 44px; min-width: 44px; }
+}
 .mat-tile {
   box-shadow: 0 0 0 1px rgb(0 0 0 / .06);
 }

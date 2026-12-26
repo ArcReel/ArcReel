@@ -5,6 +5,8 @@ import { Plus, Shapes } from "lucide-react";
 import { cn } from "cn";
 import { assetColor } from "@/utils/asset-colors";
 import { API } from "@/api";
+import { MobileSheet } from "@/components/studio/mobile/MobileSheet";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { ApplyToProjectDialog } from "./ApplyToProjectDialog";
 import { AssetCard, type AssetCardAction } from "./AssetCard";
 import { AssetCreateDialog } from "./AssetCreateDialog";
@@ -70,6 +72,7 @@ function useLibraryGrid(type: Category, q: string, { items, loading, refreshing,
 export function AssetLibraryPage({ leading }: { leading?: ReactNode }) {
   const { t } = useTranslation("assets");
   const confirmLeave = useConfirmLeave();
+  const mobile = useIsMobile();
   const [pathname, navigate] = useLocation();
   const search = useSearch();
 
@@ -116,7 +119,7 @@ export function AssetLibraryPage({ leading }: { leading?: ReactNode }) {
   // 后台刷新只返回首页，未出现在该页的资产仍可能有未保存的编辑。
   const detailAsset = detail && (grid.items?.find((asset) => asset.id === detail.id) ?? detail);
   if (detailAsset !== detail) setDetail(detailAsset);
-  const { panel, shown, closing } = useInspectorPresence<Asset, HTMLDivElement>(detailAsset);
+  const { panel, shown, closing, onOpenChangeComplete } = useInspectorPresence<Asset, HTMLDivElement>(detailAsset, mobile);
   const handleChanged = useCallback((saved: Asset) => {
     update(saved);
     setDetail(current => current?.id === saved.id ? saved : current);
@@ -129,6 +132,17 @@ export function AssetLibraryPage({ leading }: { leading?: ReactNode }) {
       else setDeleteTarget(asset);
     });
   }, [confirmLeave]);
+
+  const inspector = shown && (
+    <LibraryInspector key={shown.id}
+      asset={shown}
+      closing={closing}
+      onClose={() => setDetail(null)}
+      onApply={setApplyTarget}
+      onDelete={setDeleteTarget}
+      onChanged={handleChanged}
+    />
+  );
 
   const createButton = (
     <Button className="h-9 rounded-full px-4" variant={detailAsset ? "outline" : "default"} onClick={() => confirmLeave(() => setCreatingType(activeTab))}>
@@ -153,21 +167,20 @@ export function AssetLibraryPage({ leading }: { leading?: ReactNode }) {
               value: type, label: t(`type.${type}`), meta: pages.counts?.[type],
             }))]} />
         </LibraryHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-6 md:px-7">
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2 pb-6 md:px-7">
           <LibraryPanel type={grid.type} items={grid.items} pending={grid.type !== activeTab} pages={pages} searchTerm={searchTerm}
             onCardAction={handleCardAction} selected={detailAsset?.id} />
         </div>
       </main>
-      {shown && <div ref={panel} className="sg-inspector-slide absolute inset-y-2 right-2 z-10 flex w-[25rem] max-w-[calc(100%-1rem)] md:top-20"
+      {mobile ? (
+        <MobileSheet onOpenChangeComplete={onOpenChangeComplete} side="bottom" height="tall" className="h-[88dvh]" keepMounted
+          open={!!detailAsset} onOpenChange={open => { if (!open) confirmLeave(() => setDetail(null)); }}
+          aria-label={shown ? t("details_label", { name: shown.name }) : t("library_title")}>
+          {inspector}
+        </MobileSheet>
+      ) : shown && <div ref={panel} className="sg-inspector-slide absolute inset-y-2 right-2 z-10 flex w-[25rem] max-w-[calc(100%-1rem)] md:top-20"
         inert={closing} aria-hidden={closing || undefined} data-closing={closing || undefined}>
-        <LibraryInspector key={shown.id}
-          asset={shown}
-          closing={closing}
-          onClose={() => setDetail(null)}
-          onApply={setApplyTarget}
-          onDelete={setDeleteTarget}
-          onChanged={handleChanged}
-        />
+        {inspector}
       </div>}
       <AssetCreateDialog type={creatingType} onClose={() => setCreatingType(null)} onCreated={add} />
       <ApplyToProjectDialog asset={applyTarget} onClose={() => setApplyTarget(null)} />

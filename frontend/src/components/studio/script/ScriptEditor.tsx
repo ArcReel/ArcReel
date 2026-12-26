@@ -167,10 +167,10 @@ export function ScriptEditor() {
   };
   return <div ref={editor} className="sb-editor flex min-h-0 flex-1 flex-col">
     <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <nav className="relative z-10 flex h-[48px] shrink-0 items-center gap-1 border-b px-3">
+      <nav className="relative z-10 flex h-[48px] shrink-0 items-center gap-1 border-b px-3 max-md:h-auto max-md:min-h-12 max-md:flex-wrap max-md:gap-0.5 max-md:px-2 max-md:py-1 max-md:[&>button]:min-h-10">
         {meta && <>
-          <div className="mr-auto" onMouseEnter={warmSource} onFocus={warmSource}>
-            <SegmentedControl label={t("studio_stage_script")} value={view} onChange={changeView}
+          <div className="mr-auto max-md:max-w-full" onMouseEnter={warmSource} onFocus={warmSource}>
+            <SegmentedControl className="max-md:max-w-full max-md:overflow-x-auto max-md:[&>button]:h-9 max-md:[&>button]:px-2" label={t("studio_stage_script")} value={view} onChange={changeView}
               options={groupViews.map(value => ({ value, label: t(`source_${value}`) }))} />
           </div>
           <ScriptToolbar key={draft || sourceDirty ? "draft" : view} />
@@ -203,7 +203,7 @@ function HistoryDrawer({ file }: { file: string }) {
   const { history, setHistory, busy } = useScript();
   const [cache] = useState(() => new Map<number, EpisodeScriptSnapshot>());
   return <Sheet open={!!history} onOpenChange={open => { if (!busy) setHistory(open); }}>
-    <SheetContent className="sb-history surface-canvas bg-background data-[side=right]:w-[min(66rem,94vw)]">
+    <SheetContent className="sb-history surface-canvas bg-background data-[side=right]:w-[min(66rem,94vw)] max-md:data-[side=right]:w-full max-md:data-[side=right]:max-w-full max-md:pb-safe max-md:pt-safe">
       <Suspense fallback={<>
         <SheetHeader className="border-0 px-5 pt-4 pb-3"><SheetTitle>{t("script_history")}</SheetTitle></SheetHeader>
         <HistorySkeleton />

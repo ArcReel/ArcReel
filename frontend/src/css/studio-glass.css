@@ -825,6 +825,22 @@ html:not([data-sg-motion="reduce"]) .sb-fold { transition: grid-template-rows 16
 .paper.project-paper small { color: var(--sg-ink-2); }
 .paper mark { background: var(--sg-warn-soft); color: inherit; }
 .paper mark[aria-current] { background: var(--sg-warn); color: var(--sg-island); }
+@media (width < 48rem) {
+    @container (max-width: 34rem) {
+        .sb-manuscript { padding: .75rem .55rem 3rem; }
+        .sb-panes[data-view="compare"] .sb-manuscript { padding-top: .75rem; }
+        .sb-card { padding: .75rem; }
+        .sb-field { grid-template-columns: minmax(0, 1fr); gap: .18rem; margin-block: .4rem; }
+        .sb-lines .sb-utterance { grid-template-columns: minmax(0, 1fr) auto; row-gap: .18rem; }
+        .sb-lines .sb-line { grid-column: 1 / -1; grid-row: 2; }
+        .sb-lines .sb-speaker { font-size: 1rem; }
+        .sb-actions button, .sb-utterance button { min-width: 40px; min-height: 40px; }
+        .sb-id { max-width: 100%; overflow-wrap: anywhere; }
+        .paper { padding-inline: .5rem; }
+        .paper [data-par] { padding-left: 2.1rem; margin-bottom: .9rem; }
+        .paper small { font-size: .7rem; }
+    }
+}
 /* 手势释放后由 CSS 从当前位置继续，关闭时保留终点直到 Base UI 卸载。 */
 .sg-mobile-sheet { --sg-closed-transform: translate3d(0, 100%, 0); }
 .sg-mobile-drawer-left { --sg-closed-transform: translate3d(-100%, 0, 0); }

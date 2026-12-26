@@ -154,7 +154,7 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
         </button>
         <div className="flex min-h-6 items-center justify-between text-xs text-muted-foreground tabular-nums">
           v{v.version}
-          {!v.is_current && <div className="transition-opacity [@media(hover:hover)]:opacity-0 group-hover/version:opacity-100 group-focus-within/version:opacity-100">
+          {!v.is_current && <div className="transition-opacity md:[@media(hover:hover)]:opacity-0 max-md:[&>button]:size-10 group-hover/version:opacity-100 group-focus-within/version:opacity-100">
             <VersionDeleteButton version={v.version} blocked={!!busy || writing || !v.file}
               deleting={writing} onConfirm={() => track(write(v, "delete"))} />
           </div>}

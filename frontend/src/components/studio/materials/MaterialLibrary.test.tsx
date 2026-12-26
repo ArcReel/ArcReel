@@ -1,3 +1,4 @@
+import * as viewport from "@/hooks/useIsMobile";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -88,6 +89,28 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   localStorage.clear();
+});
+
+it("keeps the mobile composer collapsed until opened and restores the draft when attaching references", async () => {
+  vi.spyOn(viewport, "useIsMobile").mockReturnValue(true);
+  const user = userEvent.setup();
+  render(<MaterialLibrary projectName="demo" />);
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /描述想生成的画面.*开始生成/ }));
+  const sheet = within(await screen.findByRole("dialog", { name: "开始生成" }));
+  await user.type(sheet.getByRole("textbox"), "雨夜");
+  await user.click(sheet.getByRole("button", { name: "关闭" }));
+  await user.click(await screen.findByRole("button", { name: "用作参考" }));
+  const reopened = within(await screen.findByRole("dialog", { name: "开始生成" }));
+  expect(reopened.getByRole("textbox")).toHaveValue("雨夜");
+  expect(reopened.getByRole("button", { name: /参考图 · 月色/ })).toBeVisible();
+  await user.click(reopened.getByRole("button", { name: "关闭" }));
+  expect(await screen.findByRole("button", { name: /雨夜.*参考图\s*1.*开始生成/ })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /更多操作 · 月色/ }));
+  await user.click(await screen.findByRole("button", { name: "生成视频" }));
+  const video = within(await screen.findByRole("dialog", { name: "开始生成" }));
+  expect(video.getByRole("button", { name: /首帧 · 月色/ })).toBeVisible();
+  expect(video.getByRole("button", { name: "视频" })).toHaveAttribute("aria-pressed", "true");
 });
 
 it("guides users to Settings without estimating an unconfigured image or video model", async () => {

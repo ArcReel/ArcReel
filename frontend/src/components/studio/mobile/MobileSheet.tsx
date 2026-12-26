@@ -7,6 +7,7 @@ type MobileSheetProps = {
   onOpenChange: (open: boolean) => void;
   "aria-label": string;
   "data-testid"?: string;
+  onOpenChangeComplete?: (open: boolean) => void;
   keepMounted?: boolean;
   scrollable?: boolean;
   className?: string;
@@ -36,6 +37,7 @@ export function MobileSheet({
   onOpenChange,
   side,
   height = "auto",
+  onOpenChangeComplete,
   keepMounted,
   scrollable = false,
   className,
@@ -117,7 +119,7 @@ export function MobileSheet({
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open={open} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
       <Dialog.Portal keepMounted={keepMounted}>
         <Dialog.Backdrop ref={scrim} className="sg-mobile-scrim fixed inset-0 z-overlay bg-scrim" />
         <Dialog.Popup
