@@ -35,7 +35,7 @@ from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime
-from typing import Any, assert_never
+from typing import TYPE_CHECKING, Any, assert_never
 
 from arcreel_catalog_core import CJK_DOUBLE_METER
 from lib.agent.pricing import AgentPricing
@@ -47,6 +47,9 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.usage_repo import AgentModelCall, SettlementInput, UsageRepository
 from lib.project.project_change_hints import emit_project_change_batch
 from lib.telemetry.normalize import classify_transport_error
+
+if TYPE_CHECKING:
+    from lib.backends.decision_backends import DecisionUsage
 
 logger = logging.getLogger(__name__)
 
@@ -158,11 +161,25 @@ class LedgerCall:
     def __init__(self, call_id: int, *, call_type: CallType) -> None:
         self.call_id = call_id
         self._call_type: CallType = call_type
+        self._decision_requests: list[DecisionUsage] = []
         self._text_requests: list[RequestTokens] = []
         self._settlement: SettlementInput | None = None
 
     def record_request(self, tokens: RequestTokens) -> None:
         self._text_requests.append(tokens)
+
+    def record_decision_request(self, usage: DecisionUsage) -> None:
+        self._decision_requests.append(usage)
+
+    def _failed_settlement(self) -> SettlementInput:
+        if self._decision_requests:
+            return SettlementInput(
+                input_tokens=sum(u.input_tokens for u in self._decision_requests),
+                output_tokens=0,
+                cache_read_tokens=sum(u.cache_read_tokens for u in self._decision_requests),
+                usage=tuple(request for u in self._decision_requests for request in u.requests),
+            )
+        return _text_settlement(self._text_requests) if self._text_requests else SettlementInput()
 
     def success(self, result: Any, *, usage: Usage | None = None) -> None:
         """声明成功并递交 backend 结果对象；union 分发在此完成，结算在括号退出时执行。
@@ -245,7 +262,7 @@ class Ledger:
                 self._emit_recorded(project_name, call_id, CallStatus.CANCELLED)
             raise
         except Exception as exc:
-            if await self._finish_failed(call_id, exc, call._text_requests):
+            if await self._finish_failed(call, exc):
                 self._emit_recorded(project_name, call_id, CallStatus.FAILED)
             raise
         else:
@@ -257,7 +274,7 @@ class Ledger:
                 self._emit_recorded(project_name, call_id, CallStatus.SUCCESS)
                 raise
             except Exception as exc:
-                if await self._finish_failed(call_id, exc, call._text_requests):
+                if await self._finish_failed(call, exc):
                     self._emit_recorded(project_name, call_id, CallStatus.FAILED)
                 raise
             self._emit_recorded(project_name, call_id, CallStatus.SUCCESS)
@@ -414,12 +431,13 @@ class Ledger:
                 call_id, status=CallStatus.SUCCESS, settlement=settlement, output_path=output_path
             )
 
-    async def _finish_failed(self, call_id: int, exc: BaseException, requests: Sequence[RequestTokens]) -> bool:
+    async def _finish_failed(self, call: LedgerCall, exc: BaseException) -> bool:
         """翻 failed；返回是否真的写进去了（写失败时不发事件）。
 
         记账失败不吞原异常：写入失败仅记日志，原异常继续冒泡。分类也在 try 内：它读的是异常
         自身的属性，真抛出来也只该跟写入失败同样处理，不该顶替原异常冒出去。
         """
+        call_id = call.call_id
         try:
             failure = classify_call_failure(exc)
             fallback_code = classify_transport_error(exc) if failure.error_code is None else None
@@ -427,7 +445,7 @@ class Ledger:
                 self._write_failed(
                     call_id,
                     failure,
-                    _text_settlement(requests) if requests else SettlementInput(),
+                    call._failed_settlement(),
                     telemetry_error_code=fallback_code,
                 )
             )

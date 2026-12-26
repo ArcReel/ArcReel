@@ -250,9 +250,12 @@ class DecisionBackend(ABC):
                         url, headers={**headers, "Content-Type": "application/json"}, content=content
                     )
                     try:
-                        return self.parse(response, batch)
+                        parsed = self.parse(response, batch)
                     except (KeyError, ValueError, TypeError, AttributeError) as exc:
                         raise InvalidProviderResponseError("Invalid decision response") from exc
+
+                    call.record_decision_request(parsed.usage)
+                    return parsed
 
                 tasks = [asyncio.create_task(send(batch)) for batch in batches]
                 try:

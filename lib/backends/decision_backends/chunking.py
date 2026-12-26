@@ -68,19 +68,24 @@ def _combine(parts: list[tuple[Answer, int]]) -> Answer:
     total = sum(weight for _, weight in parts)
     if isinstance(first, BinaryAnswer):
         return BinaryAnswer(sum(a.probability * w for a, w in parts if isinstance(a, BinaryAnswer)) / total)
-    probabilities: dict[str, float] = defaultdict(float)
+    weights: dict[str, float] = defaultdict(float)
+    complete = True
     for answer, weight in parts:
         if isinstance(answer, ChoiceAnswer | ScoreAnswer):
             values = answer.probabilities
             if not values and isinstance(answer, ChoiceAnswer):
-                values = {answer.choice: 1.0}
+                complete = False
+                weights[answer.choice] += weight / total
+                continue
             for name, probability in values.items():
-                probabilities[name] += probability * weight / total
+                weights[name] += probability * weight / total
     if isinstance(first, ChoiceAnswer):
-        winner = max(probabilities, key=probabilities.__getitem__)
-        return ChoiceAnswer(winner, probabilities[winner], dict(probabilities))
+        winner = max(weights, key=weights.__getitem__)
+        if not complete:
+            return ChoiceAnswer(winner)
+        return ChoiceAnswer(winner, weights[winner], dict(weights))
     return ScoreAnswer(
-        sum(a.score * w for a, w in parts if isinstance(a, ScoreAnswer)) / total, probabilities=dict(probabilities)
+        sum(a.score * w for a, w in parts if isinstance(a, ScoreAnswer)) / total, probabilities=dict(weights)
     )
 
 
