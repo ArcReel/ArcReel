@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -120,10 +121,16 @@ def parse_answer(question: Question, raw: dict[str, Any]) -> Answer:
     if isinstance(probabilities, list):
         probabilities = {str(p["value"]): p["probability"] for p in probabilities}
     confidence = raw.get("confidence")
+    if not isinstance(probabilities, dict) or any(not 0 <= p <= 1 for p in probabilities.values()):
+        raise ValueError("invalid probabilities")
+    if confidence is not None and not 0 <= confidence <= 1:
+        raise ValueError("invalid confidence")
     if isinstance(question, ChoiceQuestion):
         if raw["choice"] not in question.choices:
             raise ValueError("unknown choice")
         return ChoiceAnswer(raw["choice"], confidence, probabilities)
+    if not math.isfinite(raw["score"]):
+        raise ValueError("invalid score")
     return ScoreAnswer(float(raw["score"]), confidence, probabilities)
 
 
@@ -150,7 +157,6 @@ def keyed_questions(request: DecisionRequest, *, assets: bool) -> dict[str, Any]
 class DecisionBackend(ABC):
     default_facts: ClassVar[DecisionFacts]
     default_provider: ClassVar[str]
-    default_base_url: ClassVar[str]
     path: ClassVar[str]
 
     def __init__(
@@ -165,13 +171,13 @@ class DecisionBackend(ABC):
     ) -> None:
         self.model = model
         self.provider_id = provider_id or self.default_provider
-        self.base_url = (base_url or self.default_base_url).rstrip("/")
+        self.base_url = (base_url or "").rstrip("/")
         self._api_key = api_key
         self.facts = facts or self.default_facts
         self.transport_layer = transport_layer
 
-    async def destination(self) -> tuple[str, dict[str, str]]:
-        return self.base_url + self.path, {"Authorization": f"Bearer {self._api_key}"}
+    @abstractmethod
+    async def destination(self) -> tuple[str, dict[str, str]]: ...
 
     @abstractmethod
     def payload(self, request: DecisionRequest) -> dict[str, Any]: ...
@@ -221,13 +227,12 @@ class DecisionBackend(ABC):
         from .chunking import merge_responses, split_request
 
         batches = split_request(request, self.facts)
+        scope = "project" if project_name else "global"
+        if purpose == CallPurpose.ENDPOINT_TRIAL:
+            scope = "endpoint_trial"
         async with ledger.record(
             project_name=project_name,
-            scope_kind="project"
-            if project_name
-            else "endpoint_trial"
-            if purpose == CallPurpose.ENDPOINT_TRIAL
-            else "global",
+            scope_kind=scope,
             user_id=user_id,
             segment_id=segment_id,
             call_type="decision",
@@ -249,7 +254,13 @@ class DecisionBackend(ABC):
                     except (KeyError, ValueError, TypeError, AttributeError) as exc:
                         raise InvalidProviderResponseError("Invalid decision response") from exc
 
-                responses = await asyncio.gather(*(send(batch) for batch in batches))
+                tasks = [asyncio.create_task(send(batch)) for batch in batches]
+                try:
+                    responses = await asyncio.gather(*tasks)
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
             result = merge_responses(batches, responses)
             call.success(result)
             return result
