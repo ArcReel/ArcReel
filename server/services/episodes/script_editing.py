@@ -5,6 +5,8 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
+from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.infra.async_thread import run_sync_transaction
 from lib.script.patch_operations import (
     AdShotInput,
@@ -28,6 +30,8 @@ from lib.script.script_batch_edit import (
     ScriptBatchEditResult,
 )
 from lib.script.script_models import get_generated_assets
+from lib.script.script_skeleton import resolve_kind_items
+from server.services.currency.asset_sheet_keep import keep_selected_image
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 
 REVISION_HINT = "base_revision 请传入 get_episode_script 返回的整数 revision，不能传文件哈希。"
@@ -57,6 +61,9 @@ class PatchEpisodeScriptRequest(BaseModel):
     script: str = Field(min_length=1, description="单集正式脚本的文件名，如 episode_1.json")
     base_revision: int = Field(
         default=0, ge=0, strict=True, description=REVISION_HINT + "仅无正式稿的首次 append 可以省略或传 0。"
+    )
+    keep_existing_images: bool = Field(
+        default=False, strict=True, description="沿用本次修改的镜头已有的分镜图，不影响视频。"
     )
     operations: list[AuthoringOperation] = Field(
         min_length=1,
@@ -143,15 +150,42 @@ async def patch_episode_script(
     services: Services,
 ) -> ToolOutcome[ScriptPatchResult]:
     command = request.value.command()
+    kept: set[str] = set()
+
+    def keep(original: dict[str, Any], candidate: dict[str, Any], affected: frozenset[str]) -> None:
+        items, field, kind = resolve_kind_items(candidate)
+        before = {row[field]: row for row in original.get(kind, [])}
+        directory = services.projects.get_project_path(scope.project_name)
+        resolver = ArtifactCurrencyResolver(directory)
+        for item in items:
+            uid = item[field]
+            previous = before.get(uid)
+            if uid not in affected or not previous or previous == item:
+                continue
+            path = get_generated_assets(item).get("storyboard_image")
+            if not path or path != get_generated_assets(previous).get("storyboard_image"):
+                continue
+            key = ArtifactKey.episode_storyboard(candidate["episode"], uid)
+            accepted = keep_selected_image(directory, resolver, key, "storyboards", uid, path)
+            if accepted and item.get("video_prompt") == previous.get("video_prompt"):
+                kept.add(uid)
+
     try:
         result = await run_sync_transaction(
             ScriptBatchEditor(services.projects).execute,
             scope.project_name,
             command,
+            on_commit=keep if request.value.keep_existing_images else None,
         )
     except FileNotFoundError:
         return ToolOutcome(problem=ToolProblem("script_not_found", f"剧本不存在: {request.value.script}"))
     if result.problems and result.problems[0].code == "revision_conflict":
         problem = result.problems[0].model_copy(update={"action": REVISION_HINT + "请重新读取并核对修改。"})
         result = result.model_copy(update={"problems": (problem,)})
+    if kept:
+        result = result.model_copy(
+            update={
+                "regeneration_required_ids": tuple(uid for uid in result.regeneration_required_ids if uid not in kept)
+            }
+        )
     return ToolOutcome(value=ScriptPatchResult(**dict(result), preview=_shot_preview(result)))

@@ -117,7 +117,7 @@ def keep_selected_image(
         return False
     current = resolver.resolve_basis(key)
     assert current is not None
-    return VersionManager(directory).commit_sheet_keep(
+    committed = VersionManager(directory).commit_sheet_keep(
         resource_type,
         name,
         snapshot=diff.snapshot,
@@ -126,3 +126,6 @@ def keep_selected_image(
             expected={key: entry}, replacements={key: replace(entry, basis_digest=current.digest)}
         ),
     )
+    if not committed and keep_token is None:
+        raise ArtifactManifestError(f"Image changed during edit: {key.encode()}")
+    return committed

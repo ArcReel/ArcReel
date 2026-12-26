@@ -12,10 +12,12 @@ from lib.i18n import _ as i18n_message
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
 from lib.material.formal_objects import reconcile_and_collect
+from lib.project.asset_derivatives import derivative_artifact_id
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_type
 from lib.project.project_migration_failure import load_migration_failure
 from lib.project.project_migrations import migrate_project_with_verdict
 from lib.speech.narration_config import NarrationConfigError
+from server.services.assets.asset_sheets import keep_edited_sheets
 from server.services.project.entry import NARRATION_CONFIG_PROBLEMS
 from server.services.project.project_settings_patch import (
     AGENT_PROJECT_SETTINGS as PROJECT_SETTINGS,
@@ -99,6 +101,9 @@ class AssetEntry(BaseModel):
 class UpsertProjectAssetsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    keep_existing_images: bool = Field(
+        default=False, strict=True, description="同步沿用本次填写描述的资产和造型的现有设定图。"
+    )
     table: Literal["characters", "scenes", "props", "products"] = Field(
         description="本批要登记或更新的资产表，分别对应角色、场景、道具、商品。角色造型写在本体的 derivatives 中。"
     )
@@ -168,8 +173,25 @@ async def upsert_project_assets(
 ) -> ToolOutcome[PatchProjectResult]:
     value = request.value
     entries = {name: entry.model_dump(exclude_unset=True) for name, entry in value.entries.items()}
+
+    def keep(_project_file: Path) -> None:
+        names = {name for name, fields in entries.items() if "description" in fields}
+        names.update(
+            derivative_artifact_id(name.strip(), look.strip())
+            for name, fields in entries.items()
+            for look in fields.get("derivatives", {})
+        )
+        if names:
+            keep_edited_sheets(services.projects, scope.project_name, resolve_asset_type(value.table), names)
+
     try:
-        changes = await run_sync_transaction(services.projects.upsert_assets, scope.project_name, value.table, entries)
+        changes = await run_sync_transaction(
+            services.projects.upsert_assets,
+            scope.project_name,
+            value.table,
+            entries,
+            on_commit=keep if value.keep_existing_images else None,
+        )
     except ApiError as exc:
         return ToolOutcome(problem=ToolProblem("invalid_request", _zh(exc.key, **exc.params)))
     except ValueError as exc:

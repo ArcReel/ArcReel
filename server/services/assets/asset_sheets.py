@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
+from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
+from lib.artifacts.formal_write import formal_write_transaction
+from lib.artifacts.version_manager import VersionManager
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch
@@ -177,6 +180,20 @@ def asset_sheet_status_summary(result: AssetSheetStatusResult) -> str:
         f"（就绪 {s.current}、过期 {s.stale}、缺图 {s.missing}、受阻 {s.blocked}、生成中 {s.generating}、"
         f"缺描述 {s.description_missing}）{pending_note}"
     )
+
+
+def keep_edited_sheets(projects: ProjectManager, project_name: str, asset_type: str, names: set[str]) -> None:
+    project = projects.load_project(project_name)
+    directory = projects.get_project_path(project_name)
+    resolver = active_artifact_currency_resolver(directory, project)
+    targets = {asset_name_comparison_key(name) for name in names}
+    with formal_write_transaction(directory / MANIFEST_FILENAME, VersionManager(directory).versions_file):
+        for unit in project_asset_sheet_units(project, asset_type):
+            if asset_name_comparison_key(unit.name) not in targets or not unit.candidate.artifact_path:
+                continue
+            key = unit.candidate.artifact_key
+            assert key is not None
+            keep_selected_image(directory, resolver, key, unit.resource_type, unit.name, unit.candidate.artifact_path)
 
 
 class KeepAssetSheetRequest(BaseModel):
