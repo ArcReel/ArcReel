@@ -236,7 +236,7 @@ async def test_episode_sheet_selection_prices_each_call_and_never_adds_unchecked
     }
 
 
-async def test_keep_acknowledges_only_seen_description_for_selected_version(sheet_client, sheet_projects, tmp_path):
+async def test_keep_acknowledges_full_basis_for_selected_version(sheet_client, sheet_projects, tmp_path):
     from lib.artifacts.version_manager import VersionManager
     from server.services.tasks.formal_image_commit import asset_sheet_formal_image_callback
 
@@ -267,19 +267,26 @@ async def test_keep_acknowledges_only_seen_description_for_selected_version(shee
 
     original_basis = versions.get_version_metadata("characters", "Alice", 1, "artifact_image_basis")
     assert original_basis["inputs"]["asset"]["description"] == "白裙"
-    original_style = pm.load_project(PROJECT)["style"]
     pm.update_project(PROJECT, lambda p: p.update(style="watercolor"))
-    assert "keep_token" not in await status()
+    style = await status()
+    assert style["reasons"] == ["style_changed"]
+    assert style["keep_token"]
     pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="红裙"))
     body = {"unit_id": "character/Alice", "keep_token": (await status())["keep_token"]}
     pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="蓝裙"))
     assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 409
-    body["keep_token"] = (await status())["keep_token"]
+    changed = await status()
+    assert changed["reasons"] == ["description_changed", "style_changed"]
+    assert changed["previous_text"] == "白裙"
+    assert changed["current_text"] == "蓝裙"
+    body["keep_token"] = changed["keep_token"]
+    (root / path).write_bytes(b"changed")
+    assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 409
+    (root / path).write_bytes(b"image one")
     assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 200
     after = await status()
-    assert after["status"] == "stale"
+    assert after["status"] == "current"
     assert "keep_token" not in after
-    pm.update_project(PROJECT, lambda p: p.update(style=original_style))
     assert (await status())["status"] == "current"
     assert (root / path).read_bytes() == b"image one"
     assert versions.get_current_version("characters", "Alice") == 1
@@ -301,6 +308,8 @@ async def test_keep_acknowledges_only_seen_description_for_selected_version(shee
     assert "keep_token" not in restored
     pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="绿裙"))
     assert (await status())["keep_token"]
+    pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description=""))
+    assert not (await status()).get("keep_token")
 
 
 async def test_malformed_script_leaves_appearances_unknown(sheet_client, sheet_projects):
@@ -310,3 +319,32 @@ async def test_malformed_script_leaves_appearances_unknown(sheet_client, sheet_p
     script.write_text('{"video_units": null}', encoding="utf-8")
     status = await sheet_client.get(f"/api/v1/projects/{PROJECT}/asset-sheets/status?include=appearances")
     assert status.json()["assets"][0]["appearances"] is None
+
+
+def test_keep_derivative_after_owner_sheet_changes(tmp_path, monkeypatch, bound_db_factory):
+    from server.services.admission.asset_sheet_batch import collect_asset_sheet_statuses
+    from server.services.assets.asset_sheets import KeepAssetSheetRequest, keep_asset_sheet
+    from tests.integration.server.derivative_sheet_support import (
+        run_derivative_generation,
+        seed_derivative_project,
+        solid_png_bytes,
+    )
+
+    pm, root = seed_derivative_project(tmp_path)
+    run_derivative_generation(pm, root, monkeypatch)
+
+    def derivative():
+        return collect_asset_sheet_statuses(pm, PROJECT)[1][1]
+
+    owner = root / "characters/阿岚.png"
+    owner.write_bytes(solid_png_bytes((15, 20, 25)))
+    changed = derivative()
+    assert changed["reasons"] == ("reference_changed",)
+    assert changed["previous_text"] == changed["current_text"] == "换上黑色重甲"
+    request = KeepAssetSheetRequest(unit_id=changed["unit_id"], keep_token=changed["keep_token"])
+    owner.write_bytes(solid_png_bytes((25, 30, 35)))
+    assert not keep_asset_sheet(pm, PROJECT, request)
+    assert keep_asset_sheet(pm, PROJECT, request.model_copy(update={"keep_token": derivative()["keep_token"]}))
+    assert derivative()["status"] == "current"
+    owner.unlink()
+    assert not derivative().get("keep_token")

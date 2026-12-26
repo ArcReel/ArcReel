@@ -488,8 +488,8 @@ def test_shot_currency_keep_and_restore(tmp_path, monkeypatch, db_factory):
         stale = status()["E1S01"]
         assert stale["storyboard_status"] == "stale"
         diff = stale["storyboard_stale_diff"]
-        assert diff["generated_prompt"] == "雨天"
-        assert diff["current_prompt"] == "晴天"
+        assert diff["previous_text"] == "雨天"
+        assert diff["current_text"] == "晴天"
         assert diff["reasons"] == ["prompt_changed"]
         assert diff["prompt_changed"]
         assert diff["snapshot"]
@@ -514,7 +514,10 @@ def test_shot_currency_keep_and_restore(tmp_path, monkeypatch, db_factory):
         pm.update_project("demo", lambda project: project.update(style="watercolor"))
         drift = status()["E1S01"]["storyboard_stale_diff"]
         assert "style_changed" in drift["reasons"]
-        assert drift["keep_token"] is None
+        body["keep_token"] = drift["keep_token"]
+        assert client.post(keep, json=body).is_success
+        assert status()["E1S01"]["storyboard_status"] == "current"
+        assert vm.get_version_metadata("storyboards", "E1S01", 1, "artifact_image_basis") == basis.to_evidence_dict()
         (root / MANIFEST_FILENAME).write_text("{")
         assert status()["E1S01"]["storyboard_status"] == "blocked"
 
