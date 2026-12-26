@@ -40,8 +40,9 @@ Keep implementation internals out of the map.
 
 ## Features
 
+- [First-run onboarding and sample project](./onboarding-and-sample.md) covers the bottom-right first-run checklist, editable sample project launch with interactive workbench tour, dismissal persistence, and Settings → About replay.
 - [Project lobby and archive](./project-lobby-and-archive.md) covers creating projects from the lobby, exporting/importing ZIP backups, and soft-delete recovery.
 - [Source intake and episode manuscript](./source-and-manuscript.md) covers blank-project welcome canvas, source import/episode slicing, manual shot authoring, revision history, and source anchors.
-- [Global and project asset library](./asset-library.md) covers managing global assets, inspector editing across reload, and applying assets to a project.
+- [Global and project asset library](./asset-library.md) covers the unified `/app/assets` library (`素材` / `资产` switch), managing global assets, inspector editing across reload, and applying assets to a project.
 - [My Agents, providers, and remote MCP](./my-agents-and-mcp.md) covers cold-start Agent settings, default session controls, access token minting, and authenticated `/mcp` calls.
 - [Auth login gate](./auth-gate.md) covers `AUTH_ENABLED=true` 401 gating, `/login` redirect flow, JWT persistence, and API key enforcement.
