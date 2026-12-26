@@ -681,6 +681,7 @@ async def set_provider_model_enabled(
     if body.enabled:
         await seed_starter_agent(session, provider_id)
     await session.commit()
+    await invalidate_provider_caches(request)
     return await _one_builtin_item(session, provider_id, body.model_id, _t)
 
 
@@ -745,6 +746,7 @@ async def add_provider_model(
         raise _raise_for(exc, _t) from exc
     await session.commit()
     await reload_user_added_models(session)
+    await invalidate_provider_caches(request)
     await _seed_after_add(session, provider_id)
     return AddProviderModelResponse(
         model=await _one_builtin_item(session, provider_id, added.model_id, _t), official=added.official
@@ -971,7 +973,7 @@ async def run_provider_model_test(
     resolver: ConfigResolver = Depends(get_model_test_config_resolver),
     ledger: Ledger = Depends(get_model_test_ledger),
 ) -> ProviderModelTestResponse:
-    """对已保存的单个模型执行连接测试（文本轻量探测、音频轻量探测与不支持兜底）。"""
+    """对已保存的文本、音频或决策模型执行连接测试。"""
     result = await run_saved_model_test(
         provider_id,
         body.model_id.strip(),
