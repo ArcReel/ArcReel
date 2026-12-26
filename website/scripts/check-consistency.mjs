@@ -2,9 +2,10 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, relative, resolve, sep } from "node:path";
+import { dirname, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { documents, locales, publishedDocs, REDIRECTS, redirectsFor, route, validDescription } from "./doc-pages.mjs";
 import { scanMarkdownLines, walkMarkdownFiles } from "./markdown-scan.mjs";
 import { translationStatus } from "./translation-lock.mjs";
 import { untranslatedMessages } from "./ui-messages.mjs";
@@ -111,6 +112,96 @@ function checkAnchors() {
   return problems;
 }
 
+function checkDescriptions() {
+  return locales.flatMap((locale) =>
+    documents(repoRoot, locale)
+      .filter(({ fields }) => !validDescription(fields.description))
+      .map(({ file }) => `${locale.directory}/${file} 缺少有效的 description，摘要不能为空或含锚点残片`),
+  );
+}
+
+function filesUnder(dir, pattern) {
+  const base = resolve(repoRoot, dir);
+  if (!existsSync(base)) return [];
+  return readdirSync(base, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && pattern.test(entry.name))
+    .map((entry) => toPosix(relative(repoRoot, resolve(entry.parentPath, entry.name))))
+    .sort();
+}
+
+function* repoInboundLinks() {
+  function* both(path, consumer) {
+    for (const { prefix } of locales) yield { url: prefix + "/" + path.replace(/^\/+/, ""), consumer };
+  }
+  for (const file of filesUnder("frontend/src", /\.[jt]sx?$/)) {
+    if (/\.(?:test|spec)\./.test(file)) continue;
+    const source = readFileSync(resolve(repoRoot, file), "utf8");
+    for (const [, , path] of source.matchAll(/\bgetDocsPageUrl\s*\([^,]+,\s*(["'`])([^"'`]+)\1/g)) {
+      yield* both(path, file);
+    }
+  }
+  for (const file of ["README.md", "README.en.md", "docs/dockerhub-README.md"]) {
+    if (!existsSync(resolve(repoRoot, file))) continue;
+    const source = readFileSync(resolve(repoRoot, file), "utf8");
+    for (const [, url] of source.matchAll(/https:\/\/docs\.arc-reel\.com(\/[\w./%#?=&~-]*)/g)) {
+      yield { url: url.replace(/[.]$/, ""), consumer: file };
+    }
+  }
+  const routes = new Map(publishedDocs(repoRoot, locales[0]).map((doc) => [doc.file, doc.htmlPath]));
+  for (const file of filesUnder("docs/agents", /\.md$/)) {
+    const source = readFileSync(resolve(repoRoot, file), "utf8");
+    for (const [, link, anchor = ""] of source.matchAll(/\]\(<?((?:\.\.?\/)*website\/docs\/[^\s)#>]*)(#[^\s)>]+)?/g)) {
+      const path = posix.join(posix.dirname(file), link);
+      const key = path.replace(/^website\/docs\//, "");
+      const url = key === "" ? "/" : (routes.get(key) ?? "/" + key.replace(/\.mdx?$/, ""));
+      yield { url: url + anchor, consumer: file };
+    }
+  }
+}
+
+function checkRepoDocLinks() {
+  const anchorsByRoute = new Map();
+  for (const locale of locales) {
+    for (const { htmlPath, raw } of publishedDocs(repoRoot, locale)) {
+      anchorsByRoute.set(
+        route(htmlPath),
+        new Set(Array.from(scanMarkdownLines(raw), (line) => line.anchor).filter(Boolean)),
+      );
+    }
+  }
+  const redirects = new Map();
+  const problems = new Set();
+  const verify = (url, consumer) => {
+    const [path, hash] = url.split("#");
+    const anchors = anchorsByRoute.get(route(path.split("?")[0]));
+    if (!anchors || (hash && !anchors.has(hash))) problems.add(`${consumer} 引用的文档或锚点不存在：${url}`);
+  };
+  for (const locale of locales) {
+    for (const redirect of redirectsFor(REDIRECTS, locale)) {
+      redirects.set(redirect.from, redirect);
+      if (anchorsByRoute.size > 0 && anchorsByRoute.has(redirect.from)) {
+        problems.add(`redirects 路径冲突：${redirect.from}`);
+      }
+    }
+  }
+  for (const { url, consumer } of repoInboundLinks()) {
+    const [path, hash] = url.split("#");
+    const redirect = redirects.get(route(path.split("?")[0]));
+    if (!redirect) {
+      verify(url, consumer);
+    } else {
+      const { to, hashOverrides } = redirect;
+      const target = !hash
+        ? to
+        : Object.hasOwn(hashOverrides, hash)
+          ? hashOverrides[hash]
+          : to.split("#")[0] + "#" + hash;
+      verify(target, `${consumer}（${url}）`);
+    }
+  }
+  return [...problems];
+}
+
 // footer.json 的 `copyright` 键会把 write-translations 运行那一刻的年份写死进英文译文，
 // 而站点配置按当前年份动态求值版权文案——两者逐年错开。故意不提交该键，让其在渲染期
 // 回退到源语言的动态求值，不计入完整性校验。
@@ -169,6 +260,8 @@ const docsOnly = process.argv.includes("--docs-only");
 const problems = [
   ...checkDocTranslations(),
   ...checkAnchors(),
+  ...checkDescriptions(),
+  ...checkRepoDocLinks(),
   ...(docsOnly ? [] : checkUiJsonKeys()),
   ...untranslatedMessages(repoRoot).map((entry) => `英文站点界面消息含中文：${entry}`),
 ];
@@ -178,7 +271,7 @@ if (problems.length > 0) {
   for (const problem of problems) console.error(`  - ${problem}`);
   process.exitCode = 1;
 } else if (docsOnly) {
-  console.log("文档一致性检查通过：译文已同步，标题锚点齐全且唯一，英文站点界面消息不含中文。");
+  console.log("文档一致性检查通过：译文已同步，标题锚点、摘要与仓库入链完整，英文站点界面消息不含中文。");
 } else {
-  console.log("一致性检查通过：文档译文已同步，标题锚点齐全且唯一，英文站点界面文案齐全。");
+  console.log("一致性检查通过：文档译文已同步，标题锚点、摘要与仓库入链完整，英文站点界面文案齐全。");
 }
