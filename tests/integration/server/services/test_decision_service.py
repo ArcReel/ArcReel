@@ -1,7 +1,11 @@
+from datetime import date
+
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from arcreel_catalog_core import CatalogEntry, DecisionFacts
 from lib.backends.decision_backends import BinaryQuestion, DecisionRequest
 from lib.catalog import query as catalog
 from lib.config.service import ConfigService
@@ -12,6 +16,7 @@ from server.routers.providers import provider_models
 from server.routers.system import system_config
 from server.services.decision_service import DecisionService
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
+from tests.catalog_support import catalog_of, install_catalog, set_catalog_today
 from tests.http_capture import capture_http
 
 
@@ -32,6 +37,21 @@ async def test_decision_service_auto_and_pin(db_factory: async_sessionmaker[Asyn
                 ]
             ],
         )
+        broken = await CustomProviderRepository(session).create_provider(
+            "Broken",
+            "openai",
+            "https://[",
+            "test-key",
+            [
+                {
+                    "model_id": "bad",
+                    "display_name": "Bad",
+                    "endpoint": "systemone",
+                    "path_overrides": {"generate": "/judge"},
+                }
+            ],
+        )
+        broken_pair = f"{broken.provider_id}/bad"
         pid = provider.provider_id
         await session.commit()
     service = DecisionService(db_factory)
@@ -65,6 +85,12 @@ async def test_decision_service_auto_and_pin(db_factory: async_sessionmaker[Asyn
             response = client.put(f"/providers/{pid}/models/enabled", json={"model_id": model, "enabled": False})
             assert response.status_code == 200, response.text
 
+        unavailable = choose(broken_pair)
+        assert unavailable["status"] == "unavailable"
+        assert unavailable["target"] is None
+        assert await service.current_target() is None
+        assert (await service.current_selection()).status == "unavailable"
+        choose("")
         disable("all")
         second = await service.current_target()
         assert second
@@ -119,3 +145,31 @@ async def test_decision_service_missing_credentials_never_falls_back(db_factory:
             result = await service.decide(request)
         assert result
         assert "ok" in result.answers
+
+
+async def test_decision_service_expires_pinned_model_at_utc_sunset(
+    db_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+):
+    shutdown = date(2027, 1, 1)
+    entry = CatalogEntry("openai", "judge", "decision", "Judge", DecisionFacts(), shutdown_date=shutdown)
+    install_catalog(monkeypatch, catalog_of((entry,), {}))
+    set_catalog_today(monkeypatch, date(2026, 12, 31))
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            "Relay",
+            "openai",
+            "https://relay.test/v1",
+            "test-key",
+            [{"model_id": name, "display_name": name, "endpoint": "systemone"} for name in ("judge", "other")],
+        )
+        await ConfigService(session).set_setting("default_decision_backend", f"{provider.provider_id}/judge")
+        await session.commit()
+    service = DecisionService(db_factory)
+    target = await service.current_target()
+    assert target and target.model_id == "judge"
+    set_catalog_today(monkeypatch, shutdown)
+    assert await service.current_target() is None
+    selection = await service.current_selection()
+    assert selection.status == "unavailable"
+    assert selection.target is None
+    assert selection.automatic and selection.automatic.model_id == "other"

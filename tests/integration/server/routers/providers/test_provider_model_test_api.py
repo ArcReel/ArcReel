@@ -209,6 +209,27 @@ async def _seed_builtin_credential(
         await session.commit()
 
 
+async def test_decision_probe_without_binary_support(
+    model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession]
+):
+    pid = await _seed_custom_provider(
+        model_test_session_factory,
+        models=[
+            {
+                "model_id": "judge",
+                "display_name": "Judge",
+                "endpoint": "systemone",
+                "capability_overrides": {"question_kinds": ["score"]},
+            }
+        ],
+    )
+    response = model_test_client.post(f"/api/v1/providers/{pid}/models/test", json={"model_id": "judge"})
+    assert response.status_code == 200
+    assert response.json()["success"] is False
+    assert response.json()["error_code"] == "unsupported"
+    assert await _list_api_calls(model_test_session_factory) == []
+
+
 @pytest.mark.parametrize("valid", [True, False])
 async def test_decision_endpoint_test_sends_one_question_and_records_trial(
     model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession], valid: bool
@@ -219,6 +240,19 @@ async def test_decision_endpoint_test_sends_one_question_and_records_trial(
             {
                 "model_id": "judge",
                 "display_name": "Judge",
+                "endpoint": "systemone",
+                "path_overrides": {"generate": "/judge"},
+            }
+        ],
+    )
+    await _seed_custom_provider(
+        model_test_session_factory,
+        name="Broken",
+        base_url="https://[",
+        models=[
+            {
+                "model_id": "bad",
+                "display_name": "Bad",
                 "endpoint": "systemone",
                 "path_overrides": {"generate": "/judge"},
             }
