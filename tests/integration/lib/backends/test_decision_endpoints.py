@@ -100,8 +100,9 @@ def test_decision_catalog_version_gate(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.parametrize("endpoint", ["systemone", "openai-decisions", "gemini-decisions"])
 async def test_custom_decision_paths(endpoint: str, db_factory: async_sessionmaker):
+    base = "https://gateway.example/proxy/v1.5" if endpoint == "gemini-decisions" else "http://127.0.0.1/proxy/v1"
     provider = ProviderConnectionSnapshot(
-        9, "custom-9", "http://127.0.0.1/proxy/v1", "key", capability_overrides={"max_questions_per_request": 7}
+        9, "custom-9", base, "key", capability_overrides={"max_questions_per_request": 7}
     )
     spec = get_endpoint_spec(endpoint)
     backend = spec.build_backend(provider, "judge", {"generate": "/run/{{ model }}"})

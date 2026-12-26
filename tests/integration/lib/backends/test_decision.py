@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from arcreel_catalog_core import parse_entry
 from lib.backends.decision_backends import (
     BinaryAnswer,
     BinaryQuestion,
@@ -16,6 +17,8 @@ from lib.backends.decision_backends import (
     ChoiceQuestion,
     DecisionMediaSlot,
     DecisionRequest,
+    DecisionResponse,
+    DecisionUsage,
     GeminiDecisionBackend,
     OpenAIDecisionBackend,
     ScoreAnswer,
@@ -23,9 +26,11 @@ from lib.backends.decision_backends import (
     SystemOneBackend,
     VertexDecisionBackend,
 )
+from lib.backends.decision_backends.chunking import merge_responses, split_request
 from lib.backends.http_status_errors import InvalidProviderResponseError
 from lib.billing.ledger import Ledger
 from lib.db.models.api_call import ApiCall
+from tests.catalog_support import catalog_of, install_catalog
 from tests.http_capture import capture_http
 
 BASE = "http://127.0.0.1"
@@ -192,3 +197,71 @@ async def test_decision_malformed_is_not_a_safety_block(status: int, db_factory:
     async with db_factory() as session:
         row = (await session.scalars(select(ApiCall))).one()
     assert row.status == "failed"
+
+
+@pytest.mark.parametrize("fail_second", [True, False])
+async def test_systemone_decision_bills_completed_batches(
+    fail_second: bool, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
+):
+    entry = parse_entry(
+        {
+            "maker": "alibaba",
+            "name": "judge",
+            "display_name": "Judge",
+            "media_type": "decision",
+            "facts": {},
+            "price": {
+                "currency": "USD",
+                "meters": [
+                    {"meter": "uncached_input_tokens", "rows": [{"price": 1.0}]},
+                    {"meter": "requests", "rows": [{"price": 0.01}]},
+                ],
+            },
+        }
+    )
+    install_catalog(monkeypatch, catalog_of((entry,), {"dashscope": (entry.key.ref,)}))
+    first = asyncio.Event()
+
+    async def handle(request: httpx2.Request):
+        if "img_0" in json.loads(request.content)["assets"]:
+            first.set()
+            tokens = 11
+        else:
+            await asyncio.wait_for(first.wait(), timeout=3)
+            if fail_second:
+                return httpx2.Response(500)
+            tokens = 17
+        return httpx2.Response(200, json={"answers": {"q": {"noul": 0.5}}, "usage": {"input_tokens": tokens}})
+
+    with capture_http() as router:
+        router.post(BASE + "/compatible-mode/v1/systemone").mock(side_effect=handle)
+        backend = SystemOneBackend(model="judge", api_key="key", base_url=BASE)
+        decision = backend.decide(replace(REQUEST, media_slots=SLOTS), ledger=Ledger(session_factory=db_factory))
+        if fail_second:
+            with pytest.raises(httpx2.HTTPStatusError):
+                await decision
+        else:
+            await decision
+    async with db_factory() as session:
+        row = (await session.scalars(select(ApiCall))).one()
+    assert row.status == ("failed" if fail_second else "success")
+    assert row.input_tokens == (11 if fail_second else 28)
+    assert row.cost_amount == pytest.approx(0.010011 if fail_second else 0.020028)
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_decision_choice_confidence_requires_all_distributions(complete: bool):
+    request = DecisionRequest(SLOTS, "state", {"q": ChoiceQuestion("Color?", {"red": "Red", "blue": "Blue"})})
+    batches = split_request(request, SystemOneBackend.default_facts)
+    red = ChoiceAnswer("red", 0.9, {"red": 0.9, "blue": 0.1} if complete else {})
+    blue = ChoiceAnswer("blue", 0.8, {"red": 0.2, "blue": 0.8})
+    result = merge_responses(batches, [DecisionResponse({"q": a}, DecisionUsage()) for a in (red, blue)])
+    answer = result.answers["q"]
+    assert isinstance(answer, ChoiceAnswer)
+    assert answer.choice == "red"
+    if complete:
+        assert answer.probabilities == pytest.approx({"red": 2 / 3, "blue": 1 / 3})
+        assert answer.confidence == pytest.approx(2 / 3)
+    else:
+        assert answer.probabilities == {}
+        assert answer.confidence is None
