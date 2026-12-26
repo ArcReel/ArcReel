@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, get_args
 
 from arcreel_catalog_core import METERS, MediaType, PriceTable
 
@@ -11,7 +11,11 @@ _SUMMARY_METERS: Final[Mapping[MediaType, tuple[str, ...]]] = {
     "image": ("output_images", "image_output_tokens", "uncached_input_tokens", "output_tokens"),
     "video": ("output_seconds", "video_tokens"),
     "audio": ("characters", "audio_output_tokens", "uncached_input_tokens"),
+    "decision": ("uncached_input_tokens", "video_tokens", "audio_input_tokens", "input_images"),
 }
+if set(_SUMMARY_METERS) != set(get_args(MediaType)):
+    raise RuntimeError("价格摘要计费项必须覆盖所有且仅限已定义的媒体类型")
+
 _FALLBACK_METER: Final = "requests"
 _MAX_ITEMS: Final = 2
 

@@ -1166,3 +1166,31 @@ def test_first_decision_model_requires_a_declared_endpoint(models_client: TestCl
     assert model.decision.max_images_per_question == 2
     resp = models_client.post("/api/v1/providers/ark/models", json={"model_id": "judge", "media_type": "decision"})
     assert resp.status_code == 422
+
+
+def test_add_and_list_priced_decision_model(models_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from arcreel_catalog_core import CatalogEntry, DecisionFacts, Meter, PriceRow, PriceTable
+    from tests.catalog_support import catalog_of
+
+    entry = CatalogEntry(
+        maker="google",
+        name="gemini-judge",
+        media_type="decision",
+        display_name="Gemini Judge",
+        facts=DecisionFacts(image_input=True),
+        price=PriceTable(
+            currency="USD",
+            meters=(Meter(meter="input_images", dims=(), rows=(PriceRow(when={}, price=0.01),)),),
+        ),
+    )
+    install_catalog(monkeypatch, catalog_of((entry,), {"gemini-aistudio": ("google/gemini-judge",)}))
+    response = models_client.post(
+        "/api/v1/providers/gemini-aistudio/models", json={"model_id": "gemini-judge", "media_type": "decision"}
+    )
+    assert response.status_code == 201
+    expected = {
+        "currency": "USD",
+        "items": [{"meter": "input_images", "min_price": 0.01, "max_price": 0.01, "per": 1}],
+    }
+    assert response.json()["model"]["price"] == expected
+    assert _models(models_client, "gemini-aistudio")["gemini-judge"]["price"] == expected
