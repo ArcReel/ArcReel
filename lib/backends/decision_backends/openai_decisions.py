@@ -8,13 +8,12 @@ from .base import BinaryQuestion, ChoiceQuestion, DecisionBackend, DecisionReque
 
 class OpenAIDecisionBackend(DecisionBackend):
     default_provider = "openai"
-    default_base_url = OFFICIAL_OPENAI_BASE_URL
     path = "/decisions"
     default_facts = OPENAI_DECISION_FACTS
 
     async def destination(self) -> tuple[str, dict[str, str]]:
-        _, headers = await super().destination()
-        return f"{ensure_openai_base_url(self.base_url)}{self.path}", headers
+        url = (ensure_openai_base_url(self.base_url) or OFFICIAL_OPENAI_BASE_URL) + self.path
+        return url, {"Authorization": f"Bearer {self._api_key}"}
 
     def payload(self, request: DecisionRequest) -> dict[str, Any]:
         images = {}

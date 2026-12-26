@@ -17,12 +17,13 @@ from .base import DecisionBackend, DecisionRequest, keyed_questions
 
 class GeminiDecisionBackend(DecisionBackend):
     default_provider = "gemini-aistudio"
-    default_base_url = OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
     path = "/v1beta/decisions"
     default_facts = GEMINI_DECISION_FACTS
 
     async def destination(self) -> tuple[str, dict[str, str]]:
-        return strip_base_url_version(self.base_url) + self.path, {"x-goog-api-key": self._api_key}
+        return strip_base_url_version(self.base_url or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL.rstrip("/")) + self.path, {
+            "x-goog-api-key": self._api_key
+        }
 
     def payload(self, request: DecisionRequest) -> dict[str, Any]:
         parts = [{"type": "text", "text": request.shared_text}] if request.shared_text else []
@@ -53,7 +54,6 @@ class GeminiDecisionBackend(DecisionBackend):
 
 class VertexDecisionBackend(GeminiDecisionBackend):
     default_provider = "gemini-vertex"
-    default_base_url = resolve_google_vertex_base_url()
 
     def __init__(
         self,
@@ -71,13 +71,18 @@ class VertexDecisionBackend(GeminiDecisionBackend):
 
         project, credentials = await asyncio.to_thread(load_vertex_credentials, self.credentials_path)
         await asyncio.to_thread(credentials.refresh, Request())
-        url = f"{self.base_url}/v1beta1/projects/{project}/locations/global/decisions"
+        base_url = self.base_url or resolve_google_vertex_base_url().rstrip("/")
+        url = f"{base_url}/v1beta1/projects/{project}/locations/global/decisions"
         return url, {"Authorization": f"Bearer {credentials.token}"}
 
     def blocked_reason(self, response: httpx2.Response) -> str | None:
-        if response.status_code == 200:
-            body = response.json()
-            if not body.get("answers"):
-                feedback = body.get("prompt_feedback") or body.get("promptFeedback") or {}
-                return str(feedback.get("block_reason") or feedback.get("blockReason") or "safety").lower()
+        if response.status_code != 200:
+            return None
+        body = response.json()
+        if body.get("answers"):
+            return None
+        feedback = body.get("prompt_feedback") or body.get("promptFeedback") or {}
+        reason = feedback.get("block_reason") or feedback.get("blockReason")
+        if reason or body.get("answers") in ({}, []):
+            return str(reason or "safety").lower()
         return None

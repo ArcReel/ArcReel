@@ -5,7 +5,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from arcreel_catalog_core import DecisionFacts
-from lib.backends.decision_backends import BinaryQuestion, DecisionBackend, DecisionRequest
+from lib.backends.backend_assembly.specs import get_provider_spec
+from lib.backends.decision_backends import BinaryQuestion, DecisionBackend, DecisionRequest, create_backend
 from lib.backends.endpoint_prefill import infer_builtin_endpoint
 from lib.billing.ledger import Ledger
 from lib.catalog import query
@@ -99,10 +100,13 @@ def test_decision_catalog_version_gate(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.parametrize("endpoint", ["systemone", "openai-decisions", "gemini-decisions"])
 async def test_custom_decision_paths(endpoint: str, db_factory: async_sessionmaker):
-    provider = ProviderConnectionSnapshot(9, "custom-9", "http://127.0.0.1/proxy/v1", "key")
+    provider = ProviderConnectionSnapshot(
+        9, "custom-9", "http://127.0.0.1/proxy/v1", "key", capability_overrides={"max_questions_per_request": 7}
+    )
     spec = get_endpoint_spec(endpoint)
     backend = spec.build_backend(provider, "judge", {"generate": "/run/{{ model }}"})
     assert isinstance(backend, DecisionBackend)
+    assert backend.facts.max_questions_per_request == 7
     with capture_http() as router:
         route = router.post(provider.base_url + "/run/judge").respond(
             json={"answers": {"ok": {"noul": 1}}, "usage": {"input_tokens": 15}}
@@ -114,3 +118,16 @@ async def test_custom_decision_paths(endpoint: str, db_factory: async_sessionmak
     async with db_factory() as session:
         row = (await session.scalars(select(ApiCall))).one()
     assert row.provider == "custom-9"
+
+
+async def test_agnes_decision_uses_its_own_default_host(db_factory: async_sessionmaker):
+    spec = get_provider_spec("agnes", "decision")
+    backend = create_backend(spec.registry_backend, provider_id=spec.provider_id, model="agnes-sys1-1.0", api_key="key")
+    with capture_http() as router:
+        route = router.post("https://apihub.agnes-ai.com/v1/systemone").respond(
+            json={"answers": {"ok": {"noul": 1}}, "usage": {"input_tokens": 15}}
+        )
+        await backend.decide(
+            DecisionRequest((), "test", {"ok": BinaryQuestion("ok?")}), ledger=Ledger(session_factory=db_factory)
+        )
+    assert route.call_count == 1

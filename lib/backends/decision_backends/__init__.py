@@ -1,3 +1,5 @@
+from typing import Any
+
 from .base import (
     BinaryAnswer,
     BinaryQuestion,
@@ -31,4 +33,18 @@ __all__ = [
     "ScoreQuestion",
     "SystemOneBackend",
     "VertexDecisionBackend",
+    "create_backend",
 ]
+
+_BACKENDS: dict[str, type[DecisionBackend]] = {
+    "gemini-decisions": GeminiDecisionBackend,
+    "gemini-vertex-decisions": VertexDecisionBackend,
+    "openai-decisions": OpenAIDecisionBackend,
+    "systemone": SystemOneBackend,
+}
+
+
+def create_backend(name: str, **kwargs: Any) -> DecisionBackend:
+    if name not in _BACKENDS:
+        raise ValueError(f"Unknown decision backend: {name}")
+    return _BACKENDS[name](**kwargs)

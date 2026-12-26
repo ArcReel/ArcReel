@@ -153,6 +153,8 @@ class ProviderConnectionSnapshot:
     provider_id: str
     base_url: str
     api_key: str = field(repr=False)
+    entry_binding: str | None = None
+    capability_overrides: Mapping[str, object] | None = None
 
 
 class BackendBuilder(Protocol):
@@ -936,7 +938,12 @@ def _decision_spec(key: str, family: str, backend: type[DecisionBackend], rule: 
             provider_id=provider.provider_id,
             api_key=provider.api_key,
             base_url=base,
-            facts=decision_model_facts(model_id, None, endpoint=key),
+            facts=decision_model_facts(
+                model_id,
+                getattr(provider, "capability_overrides", None),
+                endpoint=key,
+                entry_binding=getattr(provider, "entry_binding", None),
+            ),
             transport_layer=path_override_layer(routes, path_overrides, base, normalized, model_id),
         )
 
