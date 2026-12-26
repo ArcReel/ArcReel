@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
@@ -10,7 +12,10 @@ from server.routers.projects.versions import shot_evaluations
 from tests.fakes import use_project_manager
 
 
-async def test_trim_rescue_preserves_source_and_existing_in_point(pm, service, install_video, monkeypatch):
+@pytest.mark.parametrize("dismiss_fails", [False, True])
+async def test_trim_rescue_preserves_source_and_existing_in_point(
+    pm, service, install_video, monkeypatch, dismiss_fails
+):
     use_project_manager(monkeypatch, pm)
     install_video("E1U1", 5.0)
     vm = VersionManager(pm.get_project_path("demo"))
@@ -38,6 +43,8 @@ async def test_trim_rescue_preserves_source_and_existing_in_point(pm, service, i
     with pytest.raises(ApiError):
         await trim_rescue("demo", tid, body, service, user)
     assert shot_evaluations("demo", 1)
+    if dismiss_fails:
+        monkeypatch.setattr(VersionManager, "dismiss_evaluation", Mock(side_effect=OSError("disk full")))
     await trim_rescue("demo", tid, body.model_copy(update={"base_revision": 2}), service, user)
     current = await service.read("demo", tid)
     clip = current.clips[0]
@@ -45,4 +52,4 @@ async def test_trim_rescue_preserves_source_and_existing_in_point(pm, service, i
     assert (clip.trim.source_in, clip.trim.source_out) == (1, 4)
     assert clip.source_duration == 5
     assert (await service.read("demo", tid, revision=2)).clips[0].duration == 4
-    assert not shot_evaluations("demo", 1)
+    assert bool(shot_evaluations("demo", 1)) is dismiss_fails

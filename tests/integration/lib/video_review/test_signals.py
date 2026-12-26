@@ -7,6 +7,7 @@ import pytest
 from lib.infra.media_probe import probe_video_frame_times
 from lib.video_review.contact_sheet import build_contact_sheets
 from lib.video_review.signals import TAG_BLACK, TAG_CUT, TAG_FREEZE, VideoSignals, detect_signals, signals_for
+from server.services.media_evaluation.trim_rescue import recommended_out
 from tests.factories import make_signal_clip
 
 
@@ -131,7 +132,13 @@ async def test_without_signals_the_sheet_is_unmarked(clip: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("audio", "end"), [("sine=duration=3.6", 3.6), ("anullsrc=d=5", None), ("sine=duration=5", 5.0)]
+    ("audio", "end"),
+    [
+        ("sine=duration=3.6", 3.6),
+        ("anullsrc=d=5", None),
+        ("sine=duration=5", 5.0),
+        ("aevalsrc='sin(2*PI*440*t)*not(between(t,2,4.9))':d=5", 5.0),
+    ],
 )
 async def test_last_speech_end(clip: Path, audio: str, end: float | None) -> None:
     import asyncio
@@ -168,3 +175,5 @@ async def test_last_speech_end(clip: Path, audio: str, end: float | None) -> Non
     signals = await _signals(video)
     assert signals.last_speech_end_seconds == end
     assert VideoSignals.from_json(signals.to_json()) == signals
+    if end == 5.0:
+        assert recommended_out(signals, 4.0, has_dialogue=True) is None

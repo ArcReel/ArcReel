@@ -10,6 +10,7 @@ from lib.backends.decision_backends import ChoiceAnswer, DecisionResponse, Decis
 from lib.db.models.task import Task
 from lib.generation.generation_queue import claimed_media_task
 from lib.generation.result_sink import CandidatePick, SelectionSuperseded, candidate_pick
+from lib.project.project_change_hints import register_project_change_batch_listener
 from lib.telemetry.client import TelemetryClient
 from lib.video_review.signals import VideoSignals
 from lib.video_runtime.decision import EffectiveDecisionTarget
@@ -78,8 +79,8 @@ async def test_video_adapts_to_the_target_and_supplies_local_measurements(tmp_pa
         assert request.media_slots[0].data.startswith(b"\xff\xd8")
 
 
-@pytest.mark.parametrize("failure", ["blocked", "timeout", "500", "off"])
-async def test_saved_image_survives_decision_failure(tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("failure", [None, "blocked", "timeout", "500", "off"])
+async def test_saved_image_broadcasts_only_persisted_evaluations(tmp_path, monkeypatch, failure):
     pm, root = seed_real_task_project(tmp_path, seed_files=False)
     use_project_manager(monkeypatch, pm)
     vm = VersionManager(root)
@@ -90,7 +91,9 @@ async def test_saved_image_survives_decision_failure(tmp_path, monkeypatch, fail
     service.current_target.return_value = (
         None if failure == "off" else EffectiveDecisionTarget("p", "m", "e", DecisionFacts(image_input=True))
     )
-    if failure == "blocked":
+    if failure is None:
+        service.decide.return_value = response("visual_defect")
+    elif failure == "blocked":
         service.decide.return_value = DecisionResponse({}, DecisionUsage(), "blocked")
     elif failure == "timeout":
 
@@ -101,9 +104,25 @@ async def test_saved_image_survives_decision_failure(tmp_path, monkeypatch, fail
     else:
         service.decide.side_effect = RuntimeError("500")
     result = {"version": version, "resource_type": "storyboards", "resource_id": "E1S01"}
-    await evaluate_saved(service, {"project_name": "demo"}, result)
+    events = []
+
+    def on_change(project, source, changes):
+        events.extend((project, source, change["entity_type"], change["action"]) for change in changes)
+
+    unregister = register_project_change_batch_listener(on_change)
+    try:
+        await evaluate_saved(service, {"project_name": "demo"}, result)
+    finally:
+        unregister()
     assert service.decide.await_count == (0 if failure == "off" else 1)
-    assert vm.get_evaluation("storyboards", "E1S01", version) is None
+    evaluation = vm.get_evaluation("storyboards", "E1S01", version)
+    if failure is None:
+        assert evaluation
+        assert evaluation.verdict == "defect"
+        assert events == [("demo", "worker", "project", "updated")]
+    else:
+        assert evaluation is None
+        assert not events
     snapshot = vm.get_current_record("storyboards", "E1S01")
     assert snapshot
     assert (root / snapshot["file"]).read_bytes() == path.read_bytes()
