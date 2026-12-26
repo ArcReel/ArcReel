@@ -51,7 +51,7 @@ from lib.script.grid.grid_access import ensure_grid_writable
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
 from server.services.grid.grid_error import present_grid_for_agent, sanitize_grid_error_message
-from server.services.grid.grid_split import GridImageNotReadyError, apply_grid_split
+from server.services.grid.grid_split import GridImageNotReadyError, GridReviewConflictError, apply_grid_split
 from server.services.grid.grid_submission import (
     GridChunkAction,
     GridSubmissionPlan,
@@ -377,6 +377,7 @@ def _report_in_flight_in_refused_batch(
 class SplitGridsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    scene_ids: RequestedIds | None = Field(default=None, description="仅切分所选镜号，省略时切分全部画格")
     grid_ids: RequestedIds = Field(description="要切分落格的宫格 ID（如 grid_a1b2c3d4e5f6）")
 
 
@@ -403,6 +404,7 @@ async def split_grids(
                 scope.project_name,
                 gm,
                 grid_id,
+                scene_ids=request.value.scene_ids,
                 queue=services.queue,
                 user_id=_caller.user_id,
             )
@@ -427,6 +429,7 @@ async def _split_one(
     gm: GridManager,
     grid_id: str,
     *,
+    scene_ids: list[str] | None,
     queue: GenerationQueue,
     user_id: str,
 ) -> dict[str, Any]:
@@ -449,7 +452,9 @@ async def _split_one(
             }
         try:
             with project_change_source("worker"):
-                split = await apply_grid_split(project_name, grid)
+                split = await apply_grid_split(project_name, grid, scene_ids=scene_ids)
+        except GridReviewConflictError:
+            return {"grid_id": grid_id, "status": "not_ready", "detail": "所选画格已无可写入的镜头"}
         except GridImageNotReadyError:
             return {"grid_id": grid_id, "status": "not_ready", "detail": "尚无可用的联合图，先生成或在面板上传"}
         except Exception:

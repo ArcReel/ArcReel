@@ -78,20 +78,14 @@ async def apply_grid_split(
     *,
     register_entries: Callable[..., None] | None = None,
     expected_sha256: str | None = None,
+    scene_ids: list[str] | None = None,
 ) -> GridSplitResult:
-    """按 ``grid`` 当前联合图切割并覆写各分镜格。
-
-    - 传 ``expected_sha256`` 时只切调用方确认过的那份字节。已切分或全部成员已删除时拒绝写入；
-
-    - 每格覆写前旧文件先补登版本、覆写后登记新版本（source="grid_split"）；
-    - frame_chain 中已不在剧本内的 scene id 跳过并告警；
-    - 完成后写 ``grid.split_at`` 并广播项目变更事件（含逐格指纹供前端 cache-bust）。
-    - 联合图与生成时的参考资产图是缓存已清理的远端内容版本时先取回，参考依据照常记进切出的分镜图；
-      切出的分镜图按新内容版本的全局保存位置写入。
-    """
-    # 同号重新生成、上传或还原都会重置 split_at，即使新旧图片的字节完全相同。
-    if expected_sha256 is not None and grid.split_at is not None:
-        raise GridReviewConflictError
+    """只为选中的在册镜头写入分镜图版本。带预览摘要的请求不能重复落格。"""
+    if expected_sha256 is not None:
+        if scene_ids is None:
+            scene_ids = list(grid.unsplit_scene_ids)
+        if not scene_ids or set(scene_ids).intersection(grid.split_scene_ids):
+            raise GridReviewConflictError
     grid_image_path = grid.grid_image_path
     if not grid_image_path:
         raise GridImageNotReadyError(f"grid {grid.id} has no grid image to split")
@@ -99,7 +93,12 @@ async def apply_grid_split(
     reads = [grid_image_path, *(ref.path for ref in grid.reference_images or [])]
     async with local_work_files(project_path, reads), formal_commit(project_name):
         return await _apply_grid_split(
-            project_name, grid, grid_image_path, register_entries=register_entries, expected_sha256=expected_sha256
+            project_name,
+            grid,
+            grid_image_path,
+            register_entries=register_entries,
+            expected_sha256=expected_sha256,
+            scene_ids=scene_ids,
         )
 
 
@@ -110,6 +109,7 @@ async def _apply_grid_split(
     *,
     register_entries: Callable[..., None] | None,
     expected_sha256: str | None = None,
+    scene_ids: list[str] | None = None,
 ) -> GridSplitResult:
     from PIL import Image
 
@@ -203,6 +203,8 @@ async def _apply_grid_split(
                     continue
 
                 resource_id = str(frame.next_scene_id)
+                if scene_ids is not None and resource_id not in scene_ids:
+                    continue
                 if resource_id not in valid_ids:
                     missing_ids.append(resource_id)
                     continue
@@ -242,7 +244,7 @@ async def _apply_grid_split(
                     script_file,
                     sorted(set(missing_ids)),
                 )
-            if expected_sha256 is not None and not updated_ids:
+            if not updated_ids:
                 raise GridReviewConflictError
 
             manifest_entries: dict[ArtifactKey, ArtifactManifestEntry | None] = {}
@@ -291,7 +293,6 @@ async def _apply_grid_split(
                         GridStoryboardVisual(
                             resource_id=resource_id,
                             image_prompt=item_by_id[resource_id].get("image_prompt"),
-                            video_prompt=item_by_id[resource_id].get("video_prompt"),
                         )
                         for resource_id in grid.scene_ids
                     )
@@ -396,43 +397,41 @@ async def _apply_grid_split(
 
                 def _mutate(current: GridGeneration) -> None:
                     if current.to_dict() != initial_grid:
-                        raise RuntimeError("grid changed while its composite was being split")
+                        raise GridReviewConflictError
                     for frame in current.frame_chain:
                         if frame.index in assignment_by_index:
                             frame.image_path = assignment_by_index[frame.index]
                     current.split_at = split_at
+                    current.split_scene_ids = tuple(dict.fromkeys((*current.split_scene_ids, *updated_ids)))
 
                 committed = grid_manager.update(grid.id, _mutate, on_commit=_register)
                 if committed is None:
                     raise RuntimeError(f"grid disappeared while being split: {grid.id}")
                 committed_grid_box.append(committed)
 
-            if staged_commits:
+            def _activate_versions(_script_path: Path) -> None:
+                versions.commit_staged_versions(staged_commits, on_commit=_commit_grid)
 
-                def _activate_versions(_script_path: Path) -> None:
-                    versions.commit_staged_versions(staged_commits, on_commit=_commit_grid)
-
-                def _prepare_versions(current_script: dict[str, Any]) -> Callable[[Path], None]:
-                    _prepare_manifest_state(
-                        pm.load_project(project_name),
-                        current_script,
-                    )
-                    return _activate_versions
-
-                pm.batch_update_scene_assets(
-                    project_name=project_name,
-                    script_filename=script_file,
-                    updates=asset_updates,
-                    prepare_on_commit=_prepare_versions,
+            def _prepare_versions(current_script: dict[str, Any]) -> Callable[[Path], None]:
+                _prepare_manifest_state(
+                    pm.load_project(project_name),
+                    current_script,
                 )
-            else:
-                _commit_grid()
+                return _activate_versions
+
+            pm.batch_update_scene_assets(
+                project_name=project_name,
+                script_filename=script_file,
+                updates=asset_updates,
+                prepare_on_commit=_prepare_versions,
+            )
 
             if len(committed_grid_box) != 1:
                 raise RuntimeError("grid split transaction skipped its grid record commit")
             committed_grid = committed_grid_box[0]
             grid.frame_chain = committed_grid.frame_chain
             grid.split_at = committed_grid.split_at
+            grid.split_scene_ids = committed_grid.split_scene_ids
             return updated_ids, missing_ids
         finally:
             for staged_path in staged_paths:

@@ -478,7 +478,7 @@ class _ImageSettings:
 
 def grid_ready_for_review(grid: GridGeneration, resolver: ArtifactCurrencyResolver) -> bool:
     """正式删镜会撤销相关联合图的清单登记，不能只根据图片和完成状态判断。"""
-    if grid.status != "completed" or grid.split_at is not None or not grid.grid_image_path:
+    if grid.status != "completed" or not grid.unsplit_scene_ids or not grid.grid_image_path:
         return False
     key = grid_artifact_key(grid.episode, grid.id)
     return resolver.compare(key, artifact_path=grid.grid_image_path).usable
@@ -569,7 +569,7 @@ class _Planner:
         if missing_only:
             for record in self._latest.values():
                 if grid_ready_for_review(record, self._resolver):
-                    for sid in record.scene_ids:
+                    for sid in record.unsplit_scene_ids:
                         if sid not in in_flight_scenes:
                             unsplit_by_scene[sid] = record
 

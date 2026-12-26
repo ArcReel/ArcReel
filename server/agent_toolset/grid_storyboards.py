@@ -13,7 +13,7 @@ LIST_GRIDS = ToolDeclaration(
     name="list_grids",
     risk=ToolRisk.READ_ONLY,
     description=(
-        "只读查询项目宫格联合图明细列表（含 grid_id、episode、scene_ids、布局、状态、联合图路径与 split_at）；"
+        "只读查询项目宫格联合图明细列表（含 grid_id、episode、scene_ids、布局、状态、联合图路径、split_at 与 split_scene_ids）；"
         "支持按 episode / script / grid_id 筛选。"
     ),
     request_model=ListGridsRequest,
@@ -28,7 +28,7 @@ SPLIT_GRIDS = ToolDeclaration(
     risk=ToolRisk.EDIT,
     description=(
         "将已就绪的宫格联合图切分落格为对应分镜图（旧分镜图保留在版本历史）。"
-        "grid_id 取自 submit_generation 或 list_grids 结果。"
+        "可用 scene_ids 指定要落格的镜头。grid_id 取自 submit_generation 或 list_grids 结果。"
     ),
     request_model=SplitGridsRequest,
     migration=BLOCKED,
