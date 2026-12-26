@@ -32,6 +32,7 @@ const MEDIA_LABEL_KEY: Record<MediaType, string> = {
   image: "media_type_image",
   video: "media_type_video",
   audio: "media_type_audio",
+  decision: "media_type_decision",
 };
 const MEDIA_ORDER = Object.keys(MEDIA_LABEL_KEY) as MediaType[];
 
@@ -217,16 +218,18 @@ export function ModelTable({
                       <TruncatedText text={endpointLabel(row.endpoint)} className="text-subtle-foreground" />
                     </TableCell>
                     <TableCell>
-                      <Toggle
-                        variant="outline"
-                        size="sm"
-                        pressed={row.is_default}
-                        onPressedChange={() => onToggleDefault(row.key)}
-                        aria-label={t("cp_model_default_named", { model: name })}
-                      >
-                        {row.is_default && <Check data-icon="inline-start" aria-hidden />}
-                        {t("default_label")}
-                      </Toggle>
+                      {media !== "decision" && (
+                        <Toggle
+                          variant="outline"
+                          size="sm"
+                          pressed={row.is_default}
+                          onPressedChange={() => onToggleDefault(row.key)}
+                          aria-label={t("cp_model_default_named", { model: name })}
+                        >
+                          {row.is_default && <Check data-icon="inline-start" aria-hidden />}
+                          {t("default_label")}
+                        </Toggle>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Button

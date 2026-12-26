@@ -1,3 +1,4 @@
+import { MODEL_MEDIA_TYPES as MEDIA_ORDER } from "@/types/providers/custom-provider";
 import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
@@ -12,8 +13,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import type { ProviderModelItem } from "@/types";
 import { MEDIA_LABEL_KEY } from "./providerModelDisplay";
-
-const MEDIA_ORDER = ["text", "image", "video", "audio"] as const;
 
 interface Props {
   targets: readonly ProviderModelItem[] | null;
@@ -45,7 +44,7 @@ export function ModelTestConfirmDialog({ targets, hasUnsavedChanges = false, onC
         <AlertDialogBody tabIndex={0} role="region" aria-label={title}>
           <div className="flex flex-col gap-3 text-sm">
             <AlertDialogDescription>
-              {t("pm_test_confirm_description", { count: list.length })}
+              {t(list.some((model) => model.media_type === "decision") ? "pm_test_confirm_decision" : "pm_test_confirm_description", { count: list.length })}
             </AlertDialogDescription>
             {breakdown.length > 0 && (
               <div className="rounded-md border border-border bg-muted/40 px-3 py-2">

@@ -32,6 +32,7 @@ from lib.billing.multipliers import (
     set_provider_multiplier,
 )
 from lib.catalog import query as catalog
+from lib.catalog.builtin_models import endpoint_options
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.recommended_models import seed_provider_recommendations
 from lib.config.registry import (
@@ -64,6 +65,7 @@ from server.http.auth import reject_embedded_agent
 from server.http.i18n import Locale, Translator, load_display_names_or_builtin
 from server.routers._validators import split_video_backend_query
 from server.routers.providers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
+from server.routers.providers.custom_providers import invalidate_provider_caches
 from server.services.tasks.video_caps import resolve_project_video_capabilities
 
 if TYPE_CHECKING:
@@ -394,15 +396,6 @@ def _vendor_metadata(provider_id: str, locale: Locale, *, fallback_name: str | N
     }
 
 
-async def _invalidate_caches(request: Request) -> None:
-    from server.services.tasks.generation_context import invalidate_backend_cache
-
-    invalidate_backend_cache()
-    worker = getattr(request.app.state, "generation_worker", None)
-    if worker:
-        await worker.reload_limits()
-
-
 def _build_field(
     key: str,
     required: bool,
@@ -628,7 +621,10 @@ async def get_provider_config(
         display_name=translate_or(f"provider_name_{provider_id}", meta.display_name, locale),
         description=_t(f"provider_desc_{provider_id}"),
         status=status,
-        media_types=catalog.provider_media_types(provider_id),
+        media_types=sorted(
+            set(catalog.provider_media_types(provider_id))
+            | ({"decision"} if endpoint_options(provider_id, "decision") else set())
+        ),
         fields=fields,
         supports_base_url="base_url" in meta.optional_keys,
         secret_fields=secret_fields,
@@ -670,7 +666,7 @@ async def patch_provider_config(
     await seed_starter_agent(session, provider_id)
     await session.commit()
 
-    await _invalidate_caches(request)
+    await invalidate_provider_caches(request)
 
     return Response(status_code=204)
 
@@ -769,7 +765,7 @@ async def create_credential(
         await seed_provider_recommendations(session, provider_id)
     await seed_starter_agent(session, provider_id)
     await session.commit()
-    await _invalidate_caches(request)
+    await invalidate_provider_caches(request)
     return _cred_to_response(cred)
 
 
@@ -812,7 +808,7 @@ async def update_credential(
         await seed_starter_agent(session, provider_id)
         await session.commit()
         if cred.is_active:
-            await _invalidate_caches(request)
+            await invalidate_provider_caches(request)
     return Response(status_code=204)
 
 
@@ -830,7 +826,7 @@ async def delete_credential(
     cred_path = cred.credentials_file()
     await repo.delete(cred_id)
     await session.commit()
-    await _invalidate_caches(request)
+    await invalidate_provider_caches(request)
     if cred_path:
         cred_file = Path(cred_path)
         if cred_file.is_file():  # noqa: ASYNC240 -- 凭证文件存在性检查，本地元数据
@@ -860,7 +856,7 @@ async def activate_credential(
     await repo.activate(cred_id, provider_id)
     await seed_starter_agent(session, provider_id)
     await session.commit()
-    await _invalidate_caches(request)
+    await invalidate_provider_caches(request)
     return Response(status_code=204)
 
 
@@ -927,7 +923,7 @@ async def upload_vertex_credential(
         await seed_provider_recommendations(session, "gemini-vertex")
 
     await session.commit()
-    await _invalidate_caches(request)
+    await invalidate_provider_caches(request)
 
     await session.refresh(cred)
     return await asyncio.to_thread(_cred_to_response, cred)

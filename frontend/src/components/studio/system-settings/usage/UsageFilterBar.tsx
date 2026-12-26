@@ -1,3 +1,4 @@
+import { CALL_TYPES as MEDIA_TYPES } from "@/types/providers/provider";
 import { RefreshCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -27,8 +28,6 @@ const RANGES: { value: UsageTimeRange; labelKey: string }[] = [
   { value: "90d", labelKey: "usage_range_90d" },
   { value: "all", labelKey: "all" },
 ];
-
-const MEDIA_TYPES: CallType[] = ["image", "video", "text", "audio"];
 
 interface FilterOption {
   value: string;

@@ -3,7 +3,8 @@ import type { BillingMode, ImageInputMode, VoiceConsistencyTier } from "./shared
 
 export type EndpointKey = string;
 
-export type MediaType = "text" | "image" | "video" | "audio";
+export const MODEL_MEDIA_TYPES = ["text", "image", "video", "audio", "decision"] as const;
+export type MediaType = (typeof MODEL_MEDIA_TYPES)[number];
 
 export type ImageCap = "text_to_image" | "image_to_image";
 
@@ -127,6 +128,14 @@ export interface VideoChannelFactOverrides extends VideoCapabilityFlags {
 export interface ModelFactOverrides {
   reasoning_efforts: ReasoningEffort[];
   image_input: boolean;
+  video_input: boolean;
+  audio_input: boolean;
+  document_input: boolean;
+  score_confidence: boolean;
+  question_kinds: string[];
+  max_questions_per_request: number;
+  max_images_per_request: number;
+  max_images_per_question: number;
   structured_output: boolean;
   max_output_tokens: number;
   text_to_image: boolean;

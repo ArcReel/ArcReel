@@ -101,6 +101,7 @@ describe("series", () => {
       "audio",
       "video",
       "text",
+      "decision",
     ]);
   });
 });
