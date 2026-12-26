@@ -28,6 +28,7 @@ import { lazyNamed } from "@/utils/lazy-component";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { SettingsNextStep } from "@/onboarding/SettingsNextStep";
 import { FileRowsSkeleton } from "../shared/StudioSkeleton";
+import { useRevealSettingsLink } from "./useRevealSettingsLink";
 import { AboutSettingsView } from "./AboutSettingsView";
 import { AgentSettingsView } from "./AgentSettingsView";
 import { GeneralSettingsView, StorageSettingsView } from "./GeneralSettingsView";
@@ -69,6 +70,7 @@ export function SystemSettingsLayout() {
   const search = useSearch();
   const section = parseSettingsSection(search);
   const page = settingsPageOf(section);
+  const reveal = useRevealSettingsLink();
 
   const inUseUpdates = useInUseHarnessUpdates();
   const configIssues = useSectionConfigIssues();
@@ -80,17 +82,17 @@ export function SystemSettingsLayout() {
   const issuePages = useMemo(() => new Set(configIssues.map((issue) => settingsPageOf(issue.section))), [configIssues]);
 
   return (
-    <div className="flex min-h-0 flex-1 gap-2">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 md:flex-row">
       <nav
         aria-label={t("common:settings")}
-        className="surface-island relative flex w-14 shrink-0 flex-col gap-1 overflow-y-auto p-1.5 min-[1180px]:w-[224px] min-[1180px]:p-2"
+        className="surface-island relative flex w-14 shrink-0 flex-col gap-1 overflow-y-auto p-1.5 max-md:w-full max-md:flex-row max-md:overflow-visible min-[1180px]:w-[224px] min-[1180px]:p-2"
       >
         <SettingsBackButton />
         <div className="hidden flex-col gap-0.5 px-2 pt-2 pb-1 min-[1180px]:flex">
           <h1 className="text-lg font-semibold tracking-tight">{t("common:settings")}</h1>
           <p className="text-xs text-muted-foreground">{t("dashboard:settings_nav_scope")}</p>
         </div>
-        <ul className="flex flex-col gap-0.5 border-t border-border pt-1 min-[1180px]:border-t-0 min-[1180px]:pt-0">
+        <ul className="flex min-w-0 flex-col gap-0.5 border-t border-border pt-1 max-md:flex-row max-md:overflow-x-auto max-md:overscroll-x-contain max-md:border-t-0 max-md:pt-0 max-md:[scrollbar-width:none] min-[1180px]:border-t-0 min-[1180px]:pt-0">
           {SETTINGS_PAGES.map((id) => {
             const def = PAGES[id];
             const label = t(`dashboard:${def.labelKey}`);
@@ -98,8 +100,9 @@ export function SystemSettingsLayout() {
             const Icon = def.icon;
             return (
               <li key={id} className={cn(
+                "max-md:shrink-0",
                 id === "providers" && "min-[1180px]:mt-3",
-                (id === "usage" || id === "general") && "mt-2 min-[1180px]:mt-3",
+                (id === "usage" || id === "general") && "mt-2 max-md:mt-0 min-[1180px]:mt-3",
               )}>
                 {def.group && (
                   <h2 className="hidden px-2 pb-1.5 text-xs font-semibold tracking-wide text-subtle-foreground min-[1180px]:block">
@@ -107,6 +110,7 @@ export function SystemSettingsLayout() {
                   </h2>
                 )}
                 <Link
+                  ref={active ? reveal : undefined}
                   href={settingsSectionPath(def.section)}
                   onPointerEnter={id === "usage" ? UsageSettingsView.preload : undefined}
                   onFocus={id === "usage" ? UsageSettingsView.preload : undefined}
@@ -115,19 +119,19 @@ export function SystemSettingsLayout() {
                   aria-current={active ? "page" : undefined}
                   title={label}
                   className={cn(
-                    "sg-press relative flex min-h-9 items-center justify-center gap-2 rounded-lg text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 min-[1180px]:justify-start min-[1180px]:px-2 min-[1180px]:py-1.5",
+                    "sg-press relative flex max-md:h-[44px] max-md:rounded-full max-md:px-3 md:min-h-9 items-center justify-center gap-2 md:rounded-lg text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 min-[1180px]:justify-start min-[1180px]:px-2 min-[1180px]:py-1.5",
                     active ? "bg-primary/10 font-medium text-foreground shadow-[inset_0_0_0_1px_var(--sg-brand-soft-2)]" : "text-subtle-foreground hover:bg-muted hover:text-foreground",
                   )}
                 >
                   <Icon aria-hidden className={cn("size-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
-                  <span className="sr-only min-[1180px]:not-sr-only min-[1180px]:min-w-0 min-[1180px]:flex-1 min-[1180px]:wrap-anywhere">
+                  <span className="sr-only max-md:not-sr-only max-md:whitespace-nowrap min-[1180px]:not-sr-only min-[1180px]:min-w-0 min-[1180px]:flex-1 min-[1180px]:wrap-anywhere">
                     {label}
                   </span>
                   {issuePages.has(id) ? (
                     <span
                       role="img"
                       aria-label={t("dashboard:config_incomplete")}
-                      className="absolute top-1 right-1 text-warn min-[1180px]:static"
+                      className="absolute max-md:static top-1 right-1 text-warn min-[1180px]:static"
                     >
                       <AlertTriangle aria-hidden className="size-3.5" />
                     </span>
@@ -135,7 +139,7 @@ export function SystemSettingsLayout() {
                     <span
                       role="img"
                       aria-label={t("dashboard:agent_cli_updates_available", { count: inUseUpdates.length })}
-                      className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary min-[1180px]:static"
+                      className="absolute max-md:static top-1.5 right-1.5 size-2 rounded-full bg-primary min-[1180px]:static"
                     />
                   )}
                 </Link>
@@ -243,7 +247,7 @@ function BackLink({ label, onClick, children }: { label: string; onClick: () => 
       onClick={onClick}
       className={cn(
         buttonVariants({ variant: "ghost", size: "sm" }),
-        "h-9 w-full min-w-0 justify-center min-[1180px]:justify-start",
+        "h-9 w-full max-md:size-[44px] min-w-0 justify-center min-[1180px]:justify-start",
       )}
     >
       {children}

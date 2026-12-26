@@ -94,7 +94,10 @@ export function LoginPage() {
     <main
       data-testid="login-page"
       className="relative isolate flex min-h-dvh flex-col items-center justify-center"
-      style={{ padding: "4.875rem 1.125rem clamp(1.875rem, 6vh, 3.625rem)", color: "light-dark(#112f37, #eefbfc)" }}
+      style={{
+        padding: "calc(4.875rem + var(--safe-top)) 1.125rem calc(clamp(1.875rem, 6vh, 3.625rem) + var(--safe-bottom))",
+        color: "light-dark(#112f37, #eefbfc)",
+      }}
     >
       <DesktopDragStrip />
       <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden" style={{ zIndex: -1 }}>
@@ -108,7 +111,10 @@ export function LoginPage() {
         <div className="absolute inset-0" style={{ background: "url(/login-grain.webp) 0 0 / 80px", opacity: 0.055 }} />
       </div>
 
-      <div className="absolute flex gap-3" style={{ top: chrome ? "52px" : "min(4vw, 1.625rem)", right: "min(4vw, 2rem)" }}>
+      <div className="absolute flex gap-3" style={{
+        top: chrome ? "52px" : "calc(var(--safe-top) + min(4vw, 1.625rem))",
+        right: "calc(var(--safe-right) + min(4vw, 2rem))",
+      }}>
         <Button
           type="button"
           variant="ghost"

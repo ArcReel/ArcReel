@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { cn } from "cn";
 
 import { settingsSectionPath, type SettingsSection } from "@/app-routes";
+import { useRevealSettingsLink } from "./useRevealSettingsLink";
 import { ConfigIssueNotice } from "./ConfigIssueNotice";
 import { SettingsBody, type ContainerTier } from "@/components/studio/system-settings/SettingsBody";
 import { useSegmentThumb } from "@/components/ui/segmented-control";
@@ -37,6 +38,7 @@ export function SubnavPage({
   const { t } = useTranslation("dashboard");
   const current = items.find((item) => item.section === active) ?? items[0];
   const { group, thumb } = useSegmentThumb<HTMLElement>(current.section, items.length);
+  const reveal = useRevealSettingsLink();
   const allIssues = useSectionConfigIssues();
   const activeIssues = allIssues.filter((issue) => issue.section === current.section);
   const flagged = new Set(allIssues.map((issue) => issue.section));
@@ -44,7 +46,7 @@ export function SubnavPage({
 
   return (
     <>
-      <div className="shrink-0 overflow-x-auto border-b px-3 py-2">
+      <div className="min-w-0 shrink-0 overflow-x-auto border-b px-4 py-2 max-md:[scrollbar-width:none] sm:px-6 md:px-3">
         <nav ref={group} aria-label={label} className="sg-seg relative inline-flex items-center gap-0.5 rounded-full bg-accent p-[3px]">
           <span ref={thumb} aria-hidden className="sg-seg-thumb" />
           {items.map((item, index) => {
@@ -55,6 +57,7 @@ export function SubnavPage({
                   <span aria-hidden className="mx-1 h-4 border-l border-border/80" />
                 )}
                 <Link
+                  ref={selected ? reveal : undefined}
                   href={settingsSectionPath(item.section)}
                   onClick={selected ? (event) => event.preventDefault() : undefined}
                   replace
@@ -80,7 +83,7 @@ export function SubnavPage({
         </nav>
       </div>
       {current.tier === "bleed" && current.section !== "providers" && activeIssues.length > 0 && (
-        <div className="shrink-0 px-6 pt-4">
+        <div className="shrink-0 px-4 pt-4 sm:px-6">
           <ConfigIssueNotice issues={activeIssues} />
         </div>
       )}
