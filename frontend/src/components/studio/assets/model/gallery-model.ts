@@ -39,7 +39,7 @@ export type GalleryMarker = "description" | "generating" | "no-description" | "m
 
 export function markerOf(asset: GalleryAsset, row: AssetSheetStatusRow | undefined, generating: boolean): GalleryMarker {
   if (generating) return "generating";
-  if (row?.keep_token) return "description";
+  if (row?.reasons?.includes("description_changed") && row.keep_token) return "description";
   if (!asset.description.trim()) return "no-description";
   return row?.status ?? "blocked";
 }

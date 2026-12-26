@@ -159,7 +159,7 @@ export function CharacterDerivativeRow({
   const imageAlt = t("assets:library_derivative_thumb", { name: resourceId });
   const describable = hasUsableDescription(unit.value);
   const marker: GalleryMarker = generating ? "generating"
-    : studioRow?.keep_token ? "description"
+    : studioRow?.reasons?.includes("description_changed") && studioRow.keep_token ? "description"
     : !hasUsableDescription(derivative.description) ? "no-description"
     : studioRow?.status ?? "blocked";
 
@@ -442,8 +442,8 @@ export function CharacterDerivativeRow({
           size="sm"
           variant="outline"
         />
-        {studioRow?.keep_token && (
-          <KeepSheet project={projectName} row={studioRow} disabled={rowBusy || unit.dirty || !imageUrl || unit.value.trim() !== studioRow.description}/>
+        {studioRow?.reasons && (
+          <KeepSheet project={projectName} row={studioRow} disabled={rowBusy || generating || unit.dirty || !imageUrl || unit.value.trim() !== studioRow.current_text}/>
         )}
         <PromptPreview
           title={t("assets:prompt_preview_title", { name: resourceId })}

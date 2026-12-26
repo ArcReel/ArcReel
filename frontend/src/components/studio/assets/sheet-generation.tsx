@@ -1,10 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { enqueueGeneration } from "@/actions/generation";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import { StaleImageNotice } from "../shots/ShotStaleNotice";
 import { useGenerationEstimate, type EstimateState } from "@/hooks/useGenerationEstimate";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
@@ -94,20 +93,10 @@ interface KeepSheetProps {
   disabled: boolean;
 }
 
-export function KeepSheet(props: KeepSheetProps) {
-  const { project, row } = props;
-  if (!row.keep_token || !row.snapshot || row.description === undefined) return null;
-  return <KeepSheetReview key={JSON.stringify([project, row.unit_id, row.keep_token, row.snapshot])}
-    {...props} token={row.keep_token} snapshot={row.snapshot} />;
-}
-
-function KeepSheetReview({ project, row, disabled, token, snapshot }: KeepSheetProps & { token: string; snapshot: string }) {
+export function KeepSheet({ project, row, disabled }: KeepSheetProps) {
   const { t } = useTranslation("assets");
   const track = useTrackWrite();
-  const [open, setOpen] = useState(false);
-  const [preview, setPreview] = useState<"loading" | "loaded" | "failed">("loading");
-  const keep = async () => {
-    if (preview !== "loaded" || disabled) return;
+  const keep = async (token: string) => {
     const dimension = row.derivative ? "derivative_image" : "image";
     if (rejectIfAssetBusy(dimension, row.asset_type, project, row.unit_id.slice(row.asset_type.length + 1), t)) return;
     try {
@@ -115,33 +104,11 @@ function KeepSheetReview({ project, row, disabled, token, snapshot }: KeepSheetP
     } catch (error) {
       useAppStore.getState().pushToast(errMsg(error), "error");
     }
-    setOpen(false);
     await refreshAfterWrite(project, t);
   };
   return (
-    <>
-      <Button variant="outline" size="sm" disabled={disabled} onClick={() => { setPreview("loading"); setOpen(true); }}>{t("sheet_keep")}</Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>{t("sheet_keep")} · {row.derivative ?? row.name}</DialogTitle></DialogHeader>
-          <DialogBody>
-            {preview === "failed" ? (
-              <div className="flex flex-col items-center gap-2">
-                <p role="alert" className="text-sm text-destructive">{t("sheet_preview_failed")}</p>
-                <Button variant="outline" onClick={() => setPreview("loading")}>{t("common:reload_page")}</Button>
-              </div>
-            ) : (
-              <img className="aspect-video w-full rounded-lg object-contain" src={API.getFileUrl(project, snapshot, token)}
-                alt={row.name} onLoad={() => setPreview("loaded")} onError={() => setPreview("failed")} />
-            )}
-            <p className="mt-3 whitespace-pre-wrap wrap-anywhere">{row.description || t("no_description")}</p>
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>{t("common:cancel")}</Button>
-            <Button disabled={disabled || preview !== "loaded"} onClick={() => void track(keep())}>{t("sheet_keep")}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
+    <StaleImageNotice key={JSON.stringify([project, row.unit_id, row.keep_token])}
+      project={project} name={row.derivative ?? row.name} diff={row} disabled={disabled}
+      onKeep={(token) => track(keep(token))} sheet />
   );
 }

@@ -110,7 +110,7 @@ export const assetsApi = {
     projectName: string,
     charName: string,
     derivativeName: string,
-    description: string | { image_model?: string | null; image_resolution?: string | null }
+    description: string | { description?: string; keep_existing_images?: boolean; image_model?: string | null; image_resolution?: string | null }
   ): Promise<SuccessResponse> {
     return apiTransport.request(
       `${derivativesPath(projectName, charName)}/${encodeURIComponent(derivativeName)}`,

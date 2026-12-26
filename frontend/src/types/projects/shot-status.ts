@@ -1,10 +1,9 @@
 type Currency = "current" | "stale" | "missing" | "blocked";
 
-export interface ShotStaleDiff {
-  generated_prompt: string | null;
-  current_prompt: string | null;
-  prompt_changed: boolean;
-  reasons: ("prompt_changed" | "reference_changed" | "style_changed" | "other")[];
+export interface StaleBasisDiff {
+  previous_text: string | null;
+  current_text: string | null;
+  reasons: ("description_changed" | "prompt_changed" | "reference_changed" | "style_changed" | "other")[];
   keep_token: string | null;
   snapshot: string | null;
 }
@@ -15,7 +14,7 @@ export interface ShotArtifactStatus {
   storyboard_version_count: number;
   video_version_count: number;
   kept_from_older_prompt: boolean;
-  storyboard_stale_diff: ShotStaleDiff | null;
+  storyboard_stale_diff: StaleBasisDiff | null;
 }
 
 export interface EpisodeShotStatusResponse {
