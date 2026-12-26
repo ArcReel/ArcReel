@@ -30,7 +30,7 @@ Preconditions:
 
 - Never reuse an unauthenticated instance (`AUTH_ENABLED=false`) to verify login behavior; start a separate `--auth` instance so `doctor.py` confirms `checks.auth_status_matches.ok == true` and `checks.auth_status_matches.actual_enabled == true`.
 - `local_instance.py start --auth` defaults to username `admin` and password `arcreel-local-verify` unless overridden.
-- Remote `/mcp` always enforces an `arc-` API key (rejecting both anonymous requests and JWTs with `401`, even when `AUTH_ENABLED=false`), whereas `/api/v1/api-keys` requires a creator JWT and rejects `arc-` keys with `403`.
-- Public `/api/v1/*` exemptions include `GET /api/v1/auth/status`, `POST /api/v1/auth/token`, whitelisted static media under `/api/v1/files/`, `/api/v1/global-assets/*`, and `/api/v1/global-materials/*`; download/relay endpoints authenticate via signed query tokens.
+- Remote `/mcp` always enforces an `arc-` API key (rejecting both anonymous requests and JWTs with `401`, even when `AUTH_ENABLED=false`), whereas `/api/v1/api-keys` requires a creator JWT when `AUTH_ENABLED=true` and rejects `arc-` keys with `403`.
+- Public `/api/v1/*` exemptions include `GET /api/v1/auth/status`, `POST /api/v1/auth/token`, whitelisted static media under `/api/v1/files/`, `/api/v1/global-assets/*`, and `/api/v1/global-materials/*`; download and external-image-relay endpoints authenticate via per-request query tokens.
 - Unmatched `/app/<unknown>` routes render `NotFoundPage` without redirecting to `/login`.
-- The UI detects browser locale (`fallbackLng: 'zh'`); on an `en-*` browser with empty `localStorage`, switch `界面语言` on `/login` if matching Chinese labels.
+- The UI detects browser locale (`fallbackLng: 'zh'`); on an `en-*` browser with empty `localStorage`, switch `Interface language` (`界面语言`) on `/login` if matching Chinese labels.
