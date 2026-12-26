@@ -109,9 +109,7 @@ async def _fetch_from_client(
     *,
     no_proxy: str = "",
     direct_client: httpx2.AsyncClient | None = None,
-    request_timeout: float | None = None,
 ) -> str | None:
-    limit = _TIMEOUT if request_timeout is None else request_timeout
     for source in _SOURCES.get(engine_kind, ()):
         base_url = source.url.format(platform=_antigravity_platform()) if engine_kind == "acp" else source.url
         for url in _candidate_source_urls(base_url, prefix):
@@ -121,9 +119,9 @@ async def _fetch_from_client(
                 if host and should_bypass_proxy(host, no_proxy):
                     active_client = direct_client
             try:
-                async with asyncio.timeout(limit):
+                async with asyncio.timeout(_TIMEOUT):
                     response = await active_client.get(
-                        url, headers={"User-Agent": "ArcReel"}, timeout=limit, follow_redirects=True
+                        url, headers={"User-Agent": "ArcReel"}, timeout=_TIMEOUT, follow_redirects=True
                     )
                 if not response.is_success:
                     continue
@@ -162,14 +160,13 @@ async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
                 if from_system_proxy:
                     version = None
                     with contextlib.suppress(TimeoutError):
-                        async with asyncio.timeout(_TIMEOUT):
+                        async with asyncio.timeout(2 * _TIMEOUT):
                             version = await _fetch_from_client(
                                 proxy_client,
                                 engine_kind,
                                 prefix,
                                 no_proxy=no_proxy,
                                 direct_client=get_http_client(),
-                                request_timeout=_TIMEOUT / 3,
                             )
                 else:
                     version = await _fetch_from_client(
@@ -216,7 +213,7 @@ class CliUpdateChecker:
 
     async def _refresh(self, kind: str, state: _UpdateState, proxy_prefix: str) -> CliUpdateInfo:
         try:
-            async with asyncio.timeout(2 * _TIMEOUT):
+            async with asyncio.timeout(3 * _TIMEOUT):
                 latest = await self._fetcher(kind, proxy_prefix)
         except Exception:
             logger.debug("Cannot check for %s updates", kind, exc_info=True)
