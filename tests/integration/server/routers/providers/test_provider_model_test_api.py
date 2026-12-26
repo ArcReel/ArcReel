@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Generator
+from dataclasses import replace
 from typing import Any
 
 import httpx2
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
+from lib.catalog.user_entries import new_entry
 from lib.config.resolver import ConfigResolver
 from lib.custom_provider import make_provider_id
 from lib.custom_provider.endpoint_test import TrialRunManager
@@ -20,6 +22,7 @@ from lib.db import get_async_session
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.i18n import _
 from server.http.error_handlers import register_error_handlers
 from server.routers.providers import custom_endpoints, provider_models
 from server.routers.providers.endpoint_tests import get_config_resolver, get_model_test_ledger, get_trial_run_manager
@@ -207,6 +210,45 @@ async def _seed_builtin_credential(
             base_url=base_url,
         )
         await session.commit()
+
+
+@pytest.mark.parametrize(
+    ("discontinued", "base_url", "error_code", "message_key"),
+    [
+        (True, "https://relay.test/v1", "unsupported", "model_test_model_discontinued"),
+        (False, "   ", "invalid_config", "endpoint_test_provider_base_url_required"),
+    ],
+)
+async def test_decision_probe_reports_custom_model_unavailability(
+    model_test_client: TestClient,
+    model_test_session_factory: async_sessionmaker[AsyncSession],
+    discontinued: bool,
+    base_url: str,
+    error_code: str,
+    message_key: str,
+):
+    entry = new_entry(maker="sample", name="inspector", media_type="decision")
+    catalog.install_user_entries([replace(entry, discontinued=discontinued)], [entry.key])
+    pid = await _seed_custom_provider(
+        model_test_session_factory,
+        base_url=base_url,
+        models=[
+            {
+                "model_id": "judge",
+                "display_name": "Judge",
+                "endpoint": "systemone",
+                "entry_binding": "sample/inspector",
+            }
+        ],
+    )
+    response = model_test_client.post(f"/api/v1/providers/{pid}/models/test", json={"model_id": "judge"})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["success"] is False
+    assert result["media_type"] == "decision"
+    assert result["latency_ms"] is None
+    assert (result["error_code"], result["message"]) == (error_code, _(message_key))
+    assert await _list_api_calls(model_test_session_factory) == []
 
 
 async def test_decision_probe_without_binary_support(

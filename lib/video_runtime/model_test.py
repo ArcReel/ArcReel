@@ -41,6 +41,7 @@ from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.config.registry import PROVIDER_REGISTRY, ProviderMeta
 from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.custom_provider import is_custom_provider, parse_provider_id
+from lib.custom_provider.default_models import model_lifecycle
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
@@ -494,6 +495,13 @@ async def run_saved_model_test(
                 error_code="invalid_config",
                 message=_t("model_test_model_disabled"),
             )
+        if media_type == "decision":
+            if model_lifecycle(row, media_type).discontinued:
+                return ModelTestResult(False, media_type, None, "unsupported", _t("model_test_model_discontinued"))
+            if not (provider.base_url or "").strip():
+                return ModelTestResult(
+                    False, media_type, None, "invalid_config", _t("endpoint_test_provider_base_url_required")
+                )
     else:
         if provider_id not in PROVIDER_REGISTRY:
             raise NotFoundError("provider_not_found")
