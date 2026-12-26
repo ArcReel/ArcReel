@@ -9,6 +9,8 @@ import { Columns2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { mediaModelLabel, useMediaModelConfig } from "../shared/useMediaModelConfig";
 import { StudioSelect } from "../shared/StudioSelect";
+import { EvaluationTags } from "../shared/CandidateVersions";
+import { useVersions } from "../shared/versions";
 import { durationLabel } from "./Gallery";
 
 export function MaterialDarkroomModal({
@@ -36,6 +38,9 @@ export function MaterialDarkroomModal({
   const src = materialUrl(project, item);
   const preview = materialUrl(project, item, 640);
   const params = "id" in item ? item.generation_params : null;
+  const source = "resource_type" in item ? item : null;
+  const history = useVersions(project ?? "", source?.resource_type ?? "", source?.resource_id ?? null, !!project && !!source?.version);
+  const evaluation = params?.evaluation ?? history.list?.find(v => v.version === source?.version)?.evaluation;
   const group = params?.candidate_group_id;
   const [siblings, update] = useState<MaterialRecord[]>([]);
   const [refresh, bump] = useState(0);
@@ -94,11 +99,13 @@ export function MaterialDarkroomModal({
   const other = others.find((i) => i.id === compare);
   const second = other && materialUrl(project, other);
   const previewB = other && materialUrl(project, other, 640);
+  const labelA = <>A <EvaluationTags evaluation={evaluation} /></>;
+  const labelB = <>B <EvaluationTags evaluation={other?.generation_params?.evaluation} /></>;
   const pane = (url: string, previewSrc?: string) => (
     <div className="surface-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl">
       {second && (
         <span className="glass-media pointer-events-none absolute top-3 left-3 z-10 rounded-lg px-2 py-1 text-xs">
-          {url === src ? "A" : "B"}
+          {url === src ? labelA : labelB}
         </span>
       )}
       {item.media_type === "image" ? (
@@ -192,7 +199,7 @@ export function MaterialDarkroomModal({
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
             <div className="flex min-h-0 flex-1 gap-1 overflow-hidden rounded-2xl">
               {second && wipe && item.media_type === "image" ? (
-                <Slider a={src} b={second} previewA={preview} previewB={previewB} labelA="A" labelB="B" view={zoom} onView={setZoom} />
+                <Slider a={src} b={second} previewA={preview} previewB={previewB} labelA={labelA} labelB={labelB} view={zoom} onView={setZoom} />
               ) : (
                 <>
                   {pane(src, preview)}
@@ -235,6 +242,7 @@ export function MaterialDarkroomModal({
             )}
           </div>
           <aside className="glass-surface flex max-h-[32dvh] shrink-0 flex-col gap-4 overflow-y-auto rounded-2xl p-4 md:max-h-full md:w-72 md:self-start">
+            {!second && <EvaluationTags evaluation={evaluation} />}
             {"id" in item ? (
               <>
                 <div className="flex flex-wrap gap-1.5 text-xs tabular-nums">

@@ -14,14 +14,15 @@ from fastapi import APIRouter
 logger = logging.getLogger(__name__)
 
 from lib.artifacts.artifact_version_provenance import is_typed_media_resource
-from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, VersionManager
+from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, MediaEvaluationRecord, VersionManager
+from lib.edit_timeline.sources import load_episode_script_units
 from lib.generation.asset_admission import AssetTarget, asset_admission_locks, check_asset_write
 from lib.generation.generation_queue import get_generation_queue
-from lib.infra.api_errors import BadRequestError
+from lib.infra.api_errors import BadRequestError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.work_files import local_work_files
 from lib.project.asset_derivatives import derivative_artifact_id, split_derivative_artifact_id
-from lib.project.project_change_hints import project_change_source
+from lib.project.project_change_hints import emit_project_change_hint, project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.grid.grid_access import ensure_grid_writable
@@ -75,6 +76,32 @@ _RESOURCE_TO_ASSET_TYPE: dict[str, str] = {
     "props": "prop",
     "products": "product",
 }
+
+
+@router.get("/projects/{project_name}/episodes/{episode}/media-evaluations")
+def shot_evaluations(project_name: str, episode: int) -> dict[str, list[dict[str, Any]]]:
+    script = load_episode_script_units(get_project_manager(), project_name, episode)
+    kinds = (script.video_resource_type,) if script.kind == "video_units" else ("videos", "storyboards")
+    current = get_version_manager(project_name).get_current_records_bulk(
+        (kind, unit.unit_id) for unit in script.units for kind in kinds
+    )
+    flags: dict[str, list[dict[str, Any]]] = {}
+    for (kind, key), row in current.items():
+        if raw := row.get("evaluation"):
+            evaluation = MediaEvaluationRecord.model_validate(raw)
+            if not evaluation.dismissed and evaluation.verdict != "pass":
+                flags.setdefault(key, []).append(
+                    {"resource_type": kind, "version": row["version"], **evaluation.model_dump()}
+                )
+    return flags
+
+
+@router.post("/projects/{project_name}/versions/{resource_type}/{resource_id}/evaluation/{version}/dismiss")
+def dismiss_evaluation(project_name: str, resource_type: str, resource_id: str, version: int) -> dict[str, bool]:
+    if not get_version_manager(project_name).dismiss_evaluation(resource_type, resource_id, version):
+        raise NotFoundError("version_not_found", version=version)
+    emit_project_change_hint(project_name, source="webui")
+    return {"success": True}
 
 
 @router.get("/projects/{project_name}/versions/{resource_type}/{resource_id}")
@@ -206,7 +233,28 @@ async def restore_resource_version(
 ) -> dict[str, Any]:
     """版本还原的实现。资源 id 带层级（角色衍生）的路由不能走单段路径参数，共用此函数。"""
 
-    def restored(response: dict[str, Any]) -> dict[str, Any]:
+    async def restored(response: dict[str, Any]) -> dict[str, Any]:
+        if telemetry.enabled:
+
+            def feedback() -> None:
+                history = get_version_manager(project_name).get_versions(resource_type, resource_id)["versions"]
+                selected = next((row for row in history if row["version"] == version), None)
+                if selected and (evaluation := selected.get("evaluation")):
+                    group = selected.get("candidate_group_id")
+                    ranked = group and any(
+                        row.get("candidate_group_id") == group and (row.get("evaluation") or {}).get("auto_selected")
+                        for row in history
+                    )
+                    telemetry.media_evaluation(
+                        auto_pick_kept=bool(evaluation.get("auto_selected")) if ranked else None,
+                        eval_flagged_picked=evaluation["verdict"] != "pass",
+                    )
+
+            try:
+                await asyncio.to_thread(feedback)
+            except Exception:
+                logger.warning("Evaluation feedback unavailable")
+
         telemetry.rework("version_rollback", project_name, resource_id, resource_type=resource_type)
         return response
 
@@ -214,7 +262,7 @@ async def restore_resource_version(
         if is_typed_media_resource(resource_type):
             vm = await asyncio.to_thread(get_version_manager, project_name)
             with project_change_source("webui"):
-                return restored(
+                return await restored(
                     await restore_typed_media_resource(
                         project_manager=get_project_manager(),
                         versions=vm,
@@ -270,7 +318,7 @@ async def restore_resource_version(
             if targets:
                 await check_asset_write(project_name, *targets, restoring_group=group)
             async with local_work_files(project_path, [file] if file is not None else []):
-                return restored(await run_sync_transaction(_sync))
+                return await restored(await run_sync_transaction(_sync))
 
     except ValueError as e:
         logger.warning("版本还原请求非法: %s", e)

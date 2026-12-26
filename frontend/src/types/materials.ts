@@ -41,6 +41,7 @@ interface ParametersSnapshot
   references: ReferenceInput[];
   candidate_group_id?: string;
   candidate_index?: number;
+  evaluation?: import("./media-evaluation").MediaEvaluation;
 }
 export interface FreeGenerationEstimateResponse {
   target_count: number;
