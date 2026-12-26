@@ -61,8 +61,8 @@ ArcReel 当前仅支持单一可信操作员的本机部署或受保护的私有
    ```
 
    目标是 Windows 时追加 `--exclude "*/.claude/skills"`。Linux 遇到 `Permission denied` 时用 `sudo` 重跑。
-4. 若本机已用过桌面版，先在「本地数据目录」确认原路径，退出桌面版并将其改名留存。将归档解压到空的目标数据目录（macOS 默认 `~/Library/Application Support/ArcReel/data`，Windows 默认 `%LOCALAPPDATA%\ArcReel\data`），确认 `arcreel.db` 直接位于该目录顶层。
-5. 启动桌面版，在「本地数据目录」核对路径，打开项目检查素材与版本历史。确认无误后删除各处临时归档，因为其中包含供应商密钥。
+4. 若本机已用过桌面版，先在「本地数据目录」确认原路径，退出桌面版并将其改名留存。将归档解压到空的目标数据目录（若原先使用自定义路径请解压回该路径，或在下一步通过「更改目录」指向解压目录；默认路径为 macOS `~/Library/Application Support/ArcReel/data`、Windows `%LOCALAPPDATA%\ArcReel\data`），确认 `arcreel.db` 直接位于该目录顶层。
+5. 启动桌面版，在「本地数据目录」核对或切换到解压路径，打开项目检查素材与版本历史。确认无误后删除各处临时归档，因为其中包含供应商密钥。
 
 如果源码部署与桌面版在同一台电脑上，也可停止源码服务后直接在桌面版「本地数据目录」点「更改目录」指向原数据根，但不要同时运行两个进程。
 

@@ -95,7 +95,7 @@ Open **Global settings**, **Usage & cost** to filter by project, model, and date
 
 ### How do I fix Windows long-path render errors or missing Jianying drafts? {#export-troubleshooting}
 
-For Windows path-length errors during final cut rendering, wait for active tasks to finish, quit the app, move your data folder to a shorter path such as `C:\ArcData`, update **Local data folder** under **Global settings**, **Storage & Trash** (or `ARCREEL_DATA_DIR`), and render again. For missing Jianying drafts or clips, see [Jianying draft export](./jianying-export.md).
+For Windows path-length errors during final cut rendering, wait for active tasks to finish, quit the app, copy your data folder to a shorter path such as `C:\ArcData`, reopen the app, and point **Local data folder** under **Global settings**, **Storage & Trash** to the new path (for source deployments, update `ARCREEL_DATA_DIR`, and also update `DATABASE_URL` if it explicitly points to the old SQLite file, then restart). Remove the old folder after verifying your projects, then render again. For missing Jianying drafts or clips, see [Jianying draft export](./jianying-export.md).
 
 ## Licensing and support {#license-and-support}
 

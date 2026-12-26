@@ -59,7 +59,7 @@ C:\Users\<用户名>\AppData\Local\JianyingPro\User Data\Projects\com.lveditor.d
 | 草稿目录路径 | 填入第 1 步确认的剪映草稿目录，首次填写后自动记住 |
 | 剪映版本 | 选择「剪映 6.0 及以上」或「剪映 5.x」，须与本机版本一致 |
 
-点击下载获取 ZIP 归档。
+在桌面版中，点击「安装草稿」即可直接写入所选剪映草稿目录，无需手动解压（直接跳到第 6 步）。在浏览器版中，点击下载获取 ZIP 归档后按第 5 步解压。
 
 ### 5. 解压到草稿目录 {#unzip-to-draft-directory}
 

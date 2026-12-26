@@ -15,13 +15,13 @@ sidebar_position: 5
 
 ArcReel 1.x 直接兼容从 **`v0.40.0`**（项目结构 `v22`，Alembic 数据库基线 `e9a1c3f4d812`）原地升级。
 
-- **不兼容版本零破坏拒绝**：数据库停留在 `v0.40.0` 之前、未纳入 Alembic 管理，或项目结构低于 `v22`（含缺失 `schema_version`）时，启动预检与 ZIP 导入会在修改任何磁盘文件前直接拒绝，原数据库、项目目录与 ZIP 压缩包均保持原状。
+- **不兼容版本的拒绝范围**：数据库早于 `v0.40.0` 或未纳入 Alembic 管理时，启动预检会在写入前直接拒绝；ZIP 导入遇到 `< v22`（含缺失 `schema_version`）归档也会在落盘前拒绝。若数据库已在 `v0.40.0` 基线但数据根中混有 `< v22` 项目，启动会先将数据库升至 head（不可 `alembic downgrade`，故务必先备份），再单独拒绝该旧项目并写入迁移失败记录，其余项目与服务继续启动。
 - **当前版本低于 `v0.40.0` 的在线实例**：必须分两步升级，先升级并启动一次 `v0.40.0` 完成数据根布局和 `v22` 迁移，再升级到 1.x。
 - **离线旧项目 ZIP（`< v22`）**：切勿手改包内 `project.json` 的 `schema_version`，请通过下文的隔离临时 `v0.40.0` 实例中转导出。
 
 ## 升级前检查清单 {#pre-upgrade-checklist}
 
-1. 按[备份与升级](./backup-and-upgrade.md)完成全站备份（含数据根、数据库、`.env`、旧 `./logs` 与 `./vertex_keys` 卷及对象存储对象）。
+1. 按[备份与升级](./backup-and-upgrade.md)完成全站备份（含数据根、数据库、`.env` 与对象存储对象）；若旧部署独立挂载了 `./logs` 或 `./vertex_keys`，在停写期间一并打包保留以备回退。
 2. 若旧部署曾用 `CLAUDE_CONFIG_DIR` 指定自定义 Claude 目录，升级期间继续保留该变量与挂载，以便历史会话正常回填。
 3. Docker 部署请对照最新版 `deploy/docker-compose.yml`（或 `deploy/production/docker-compose.yml`）：补充 `claude_data`、`codex_data`、`gemini_data`、`pi_data` 四个 Harness 状态卷，并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置（1.x 已移除 `bwrap`）。
 

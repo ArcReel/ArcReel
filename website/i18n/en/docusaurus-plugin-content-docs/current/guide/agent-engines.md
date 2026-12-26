@@ -63,7 +63,7 @@ Your prompt defines how far the Agent should go, and the permission tier control
 | **Auto** (default) | Defers to the Harness's native check; otherwise only delete and overwrite ask for approval. |
 | **Full access** | Every action runs automatically, including paid generation, deletion, and overwrite. |
 
-- **Effective tier and child sessions.** If a Harness does not support the selected tier, ArcReel falls back to the closest stricter tier and explains why. Child sessions inherit the parent session's upper bound and cannot delegate again.
+- **Effective tier and child sessions.** If a Harness does not support the selected tier, ArcReel falls back to the closest stricter tier and explains why; if no stricter supported tier exists, the session refuses to start with an error rather than weakening permissions. Child sessions inherit the parent session's upper bound and cannot delegate again.
 - **Allow for this session.** Approval cards offer **Allow for this session** only for project edits and file writes, and tightening the tier resets those grants. Paid generation, deletion or overwrite, shell execution, and third-party MCP elicitations always require individual confirmation when not auto-allowed by the active tier.
 - **Container boundaries.** The official Docker image runs as a non-root user by default so Claude Code supports all four tiers. If a custom runtime restricts **Full access** for Claude Code, switch to a non-root user per [Deployment and operations](../ops/deployment.md) or switch the Agent Harness to Codex or Pi.
 

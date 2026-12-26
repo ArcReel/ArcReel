@@ -95,7 +95,7 @@ docker compose up -d --force-recreate
 
 ### Windows 渲染成片提示路径过长，或剪映草稿看不到怎么办？ {#export-troubleshooting}
 
-遇到 Windows 路径过长错误时，等任务结束并退出应用，将数据目录移到较短路径（如 `C:\ArcData`），然后在「全局设置 → 存储与回收站 → 本地数据目录」点「更改目录」（或更新 `ARCREEL_DATA_DIR`）后重新渲染。剪映草稿不可见或缺少片段见[剪映草稿导出](./jianying-export.md)。
+遇到 Windows 路径过长错误时，等任务结束并退出应用，将数据目录复制到较短路径（如 `C:\ArcData`），重新打开应用在「全局设置 → 存储与回收站 → 本地数据目录」点「更改目录」指向新路径（源码部署同时更新 `ARCREEL_DATA_DIR`，若显式设置了指向旧目录的 SQLite `DATABASE_URL` 也一并更新并重启），确认项目正常后再删除旧目录并重新渲染。剪映草稿不可见或缺少片段见[剪映草稿导出](./jianying-export.md)。
 
 ## 许可与排障求助 {#license-and-support}
 

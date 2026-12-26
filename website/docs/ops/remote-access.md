@@ -48,7 +48,7 @@ services:
       - "127.0.0.1:1241:1241"
 ```
 
-当反向代理运行在同宿主机 Docker 网络或另一台内网主机时，直接删除 `ports:` 配置，改用容器内部网络或主机防火墙限制只有代理能访问 `1241`。
+当反向代理运行在同宿主机同一 Docker 网络时，可直接删除 `ports:` 改由容器内部网络转发；当代理位于另一台内网主机时，改绑内网地址（如 `<私网 IP>:1241:1241`）并用宿主机防火墙限定仅放行代理来源。修改或删除 `ports:` 后，回到 Compose 目录执行 `docker compose up -d` 重建容器使端口映射生效。
 
 ArcReel 不校验 HTTP `Host` 头，请务必在反向代理上限定允许的域名（如 Nginx 的 `server_name`）。如果将 `CORS_ORIGINS` 从默认通配符收紧为域名白名单，请一并列入需要直连 `/mcp` 的浏览器型 MCP 客户端来源。
 
@@ -62,6 +62,12 @@ ArcReel 不校验 HTTP `Host` 头，请务必在反向代理上限定允许的�
 4. **原样透传缓存头**。ArcReel 已按资源类型输出 `Cache-Control`（带版本指纹的媒体与前端构建产物为 `immutable`，入口 HTML 为 `no-store`），代理不要用 `expires` 或 `add_header Cache-Control` 覆盖。
 
 ### Nginx 示例 {#nginx-config}
+
+:::warning
+
+HTTPS 仅负责传输加密，ArcReel 的项目媒体路径不经过 Web 登录校验。切勿将以下配置直接暴露在无访问控制的公网 `443` 端口；请将代理监听在 VPN/私网地址，或在代理层叠加独立访问控制（如 Basic Auth、mTLS 或 Zero Trust 鉴权）。
+
+:::
 
 下面的配置将只读媒体路径与 SSE/API 路径分开：媒体路径开启代理缓冲以尽早释放后端连接，其余路径关闭缓冲确保 SSE 实时到达。
 

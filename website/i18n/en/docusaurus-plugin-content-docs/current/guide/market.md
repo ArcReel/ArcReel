@@ -98,7 +98,7 @@ Market status and **Locally modified** are tracked independently. You can edit i
 
 The official service provides install counts, 1-to-5-star ratings, and sharing submissions for official market entries. It is not required for browsing or installation, and all requests are proxied through your local server.
 
-- **What is reported.** On the first install of an official market entry, your server sends the source, entry type, slug, entry version, and app version with a locally generated random UUIDv4 instance ID (the service stores only its hash). Updates, installs into extra projects, uninstalls, and third-party entries are not reported. Reading install counts and ratings does not send the instance ID.
+- **Market events and default telemetry.** On the first install of an official market entry, your server sends the source, entry type, slug, entry version, and app version with a locally generated random UUIDv4 instance ID (the service stores only its hash). Updates, installs into extra projects, uninstalls, and third-party entries are not reported, and reading install counts or ratings does not send the instance ID. Default deployments also send anonymous usage telemetry (with the instance ID), which can be disabled via `ARCREEL_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1`.
 - **Disable official service and telemetry.** Set `ARCREEL_OFFICIAL_SERVICE_URL` to an empty string and restart ArcReel to stop official service requests and disable telemetry at the same time. See [Environment variables](../ops/deployment.md#env-vars). Browsing, installing, and exporting submission ZIPs continue working normally.
 
 ### Share to the official market {#share-to-official-market}

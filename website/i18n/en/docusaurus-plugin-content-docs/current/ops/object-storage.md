@@ -51,10 +51,11 @@ Grant the Access Key these bucket and object permissions:
 Remote images keep a local working cache for previews, generation, and image processing. If a cached file is removed, ArcReel fetches it again from the bucket on demand.
 
 - **Automatic cleanup.** A background task runs every hour and removes remote cache files idle for more than 24 hours once their remote copy is confirmed. Local images, files in active use, and bucket objects are untouched.
-- **Manual space reclamation.** There is no separate UI button for cache eviction. Administrators can call the maintenance endpoint with valid authentication:
+- **Manual space reclamation.** There is no separate UI button for cache eviction. With authentication enabled (the default), obtain a token from `POST /api/v1/auth/login` (or reuse an active login token) and call the maintenance endpoint with `Authorization: Bearer`:
 
   ```bash
   curl -X POST http://127.0.0.1:1241/api/v1/object-storage/work-cache/cleanup \
+    -H "Authorization: Bearer <TOKEN>" \
     -H "Content-Type: application/json" \
     -d '{"min_idle_seconds": 0}'
   ```

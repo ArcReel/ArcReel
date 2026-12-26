@@ -111,7 +111,7 @@ Each episode can hold multiple independent timelines. Timeline writes validate t
 
 ## Access control and trust boundaries {#sandbox-and-security}
 
-The web workbench authenticates with username/password login and JWT cookies, while external Agents call `/mcp` with revocable `arc-` access tokens. Embedded sessions expose four permission levels based on server-declared tool risks, and delegated child sessions cannot exceed their parent's ceiling. See [ADR 0001](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0001-project-write-boundary.md), [threat-model.md](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md), and [Session permissions](../guide/agent-engines.md#permissions).
+The web workbench authenticates with username/password login and JWT Bearer tokens (`Authorization: Bearer`), while external Agents call `/mcp` with revocable `arc-` access tokens. Embedded sessions expose four permission levels based on server-declared tool risks, and delegated child sessions cannot exceed their parent's ceiling. See [ADR 0001](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0001-project-write-boundary.md), [threat-model.md](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md), and [Session permissions](../guide/agent-engines.md#permissions).
 
 ## Extension points {#related-docs}
 

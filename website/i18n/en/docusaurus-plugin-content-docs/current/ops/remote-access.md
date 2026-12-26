@@ -48,7 +48,7 @@ services:
       - "127.0.0.1:1241:1241"
 ```
 
-When the proxy runs on a shared Docker network or another private host, remove the `ports:` block and use the container network or host firewall so only the proxy can reach port `1241`.
+When the proxy shares a Docker network on the same host, remove the `ports:` block and route over the container network. When the proxy runs on another private host, bind port `1241` to a private LAN address (such as `<private-ip>:1241:1241`) and restrict access with the host firewall. After editing or removing `ports:`, run `docker compose up -d` in the Compose directory to recreate the container with the updated binding.
 
 ArcReel does not validate the HTTP `Host` header. Restrict accepted hostnames on your reverse proxy (for example with Nginx `server_name`). If you tighten `CORS_ORIGINS` from the default wildcard to an explicit allowlist, include the origins of any browser-based MCP clients you use.
 
@@ -62,6 +62,12 @@ Your reverse proxy must meet four requirements:
 4. **Preserve upstream cache headers.** ArcReel sets `Cache-Control` per route (`immutable` for fingerprinted media and frontend assets, `no-store` for HTML entry points). Do not overwrite these headers with `expires` or `add_header Cache-Control`.
 
 ### Nginx example {#nginx-config}
+
+:::warning
+
+HTTPS encrypts traffic in transit, and ArcReel media routes are not gated by web login. Never expose these examples directly on a public `:443` listener without independent access control. Bind the proxy to a VPN or private network, or enforce proxy-layer authentication (such as Basic Auth, mTLS, or a Zero Trust gate).
+
+:::
 
 This configuration buffers read-only media routes so backend workers release connections early, while keeping buffering disabled for SSE and API routes.
 

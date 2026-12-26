@@ -142,7 +142,7 @@ chore: 升级前端构建依赖
 
 ## 发版流程
 
-`main` 为 1.x 开发主干。0.x 紧急修复提交到维护分支 `release/0.40`。只有仓库中版本号最高的稳定版标签会更新 Docker 的 `latest` 标签并触发公开技能镜像 `ArcReel/skills` 自动同步。
+`main` 为 1.x 开发主干。0.x 紧急修复提交到维护分支 `release/0.40`。`main` 上的发布工作流仅在当前标签为仓库最高稳定版本时更新 Docker 的 `latest` 标签并同步公开技能镜像 `ArcReel/skills`；在 `release/0.40` 发布 0.x 补丁前，须先将 `scripts/is-latest-stable.sh` 与 `docker-release.yml` 中的 `version_guard` 逻辑移植到维护分支，避免旧版本覆盖 `latest`。
 
 版本号与 `CHANGELOG.md` 由 [release-please](https://github.com/googleapis/release-please) 自动维护（配置见 `.release-please-config.json` 与 `.github/workflows/release-please.yml`），**贡献者不要手动修改 `pyproject.toml` 或 `frontend/package.json` 中的版本号**。
 

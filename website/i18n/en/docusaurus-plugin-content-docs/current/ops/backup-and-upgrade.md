@@ -42,7 +42,7 @@ curl -f http://127.0.0.1:1241/health
 
 **Expected outcome.** The container reports `healthy`, `/health` returns HTTP 200, and the `commit` field reflects the new release. For PostgreSQL deployments, check `docker compose logs --tail=100 arcreel` to confirm Alembic migrations succeeded.
 
-**Graceful shutdown and in-flight jobs.** Compose sets `stop_grace_period: 60s`. On shutdown, ArcReel stops claiming queued jobs, closes SSE streams so browsers reconnect to the new container, and waits for short tasks and Agent sessions to exit. Running video jobs that already recorded a provider job ID resume polling after restart without double billing. Increase `stop_grace_period` in Compose if you need a longer window for local renders.
+**Graceful shutdown and in-flight jobs.** Compose sets `stop_grace_period: 60s`. On shutdown, ArcReel stops claiming queued jobs, closes SSE streams so browsers reconnect to the new container, and waits for short tasks and Agent sessions to exit. Running video jobs resume polling after restart only when they have a valid checkpoint on a resume-capable provider (providers such as Grok and Vidu do not support resume and mark interrupted jobs failed). Increase `stop_grace_period` in Compose if you need a longer window for local renders.
 
 ## Full-site backup {#full-site-backup}
 
@@ -78,14 +78,23 @@ Run these commands from your Compose directory (`deploy/` or `deploy/production/
      mkdir -p backups
      chmod 700 backups
 
-     # Runs only for PostgreSQL deployments; skipped for SQLite
-     if docker compose ps --services --status running | grep -qx postgres; then
+     # PostgreSQL deployments: fail loudly if the defined postgres service is not running
+     if docker compose config --services | grep -qx postgres; then
+       docker compose ps --services --status running | grep -qx postgres || {
+         echo "Error: postgres service is not running; aborting backup" >&2
+         exit 1
+       }
        docker compose exec -T postgres sh -c \
          'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
          > "backups/arcreel-db-${backup_stamp}.sql"
      fi
 
      config_items=(docker-compose.yml .env)
+     for override in docker-compose.override.yml compose.override.yml; do
+       if [ -f "${override}" ]; then
+         config_items+=("${override}")
+       fi
+     done
      for state_dir in claude_data codex_data gemini_data pi_data; do
        if [ -d "${state_dir}" ]; then
          config_items+=("${state_dir}")
@@ -129,7 +138,7 @@ for state_dir in claude_data codex_data gemini_data pi_data; do
 done
 ```
 
-If your Compose file uses custom absolute bind mounts, update `${restore_dir}/docker-compose.yml` to point at the new paths and run `docker compose config` inside `${restore_dir}` to verify. If object storage is enabled, verify that bucket objects from the same point in time are present.
+If your Compose file uses custom absolute bind mounts, update `${restore_dir}/docker-compose.yml` to point at the new paths. When rolling back a deployment that used `:latest`, pin `image:` in `${restore_dir}/docker-compose.yml` to the exact pre-upgrade version tag or digest you recorded so you do not start the newer image against old data. Run `docker compose config` inside `${restore_dir}` to verify mounts, image tag, and database settings. If object storage is enabled, verify that bucket objects from the same point in time are present.
 
 ### 2. Switch over and start the restored stack {#start-restored-instance}
 

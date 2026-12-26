@@ -59,7 +59,7 @@ ArcReel substitutes the draft directory path and Jianying version only when pack
 | Draft directory path | Enter the local Jianying draft folder from Step 1. ArcReel remembers it after the first entry. |
 | Jianying version | Select **Jianying 6.0 and above** or **Jianying 5.x** to match your installed app. |
 
-Click **Download** to save the ZIP archive.
+In the desktop app, click **Install draft** to write the draft directly into your selected Jianying draft folder and skip Step 5. In the browser version, click **Download** to save the ZIP archive and continue to Step 5.
 
 ### 5. Extract to the draft directory {#unzip-to-draft-directory}
 

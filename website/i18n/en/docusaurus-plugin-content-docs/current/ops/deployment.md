@@ -61,8 +61,8 @@ Copying the data root only works when `arcreel.db` lives at the top level of the
    ```
 
    When moving to Windows, also add `--exclude "*/.claude/skills"`. If Linux reports `Permission denied`, rerun with `sudo`.
-4. If you already used the desktop app on the target computer, check its path under **Local data folder**, quit the app, and rename that folder to keep a backup. Extract the archive into an empty target folder (default `~/Library/Application Support/ArcReel/data` on macOS or `%LOCALAPPDATA%\ArcReel\data` on Windows) so `arcreel.db` sits directly inside it.
-5. Launch the desktop app, confirm the path in **Local data folder**, and verify your projects, media, and version history. Delete every temporary archive after verification because it contains provider secrets.
+4. If you already used the desktop app on the target computer, check its path under **Local data folder**, quit the app, and rename that folder to keep a backup. Extract the archive into an empty target folder (extract to that same custom path if you configured one, or select the extracted folder via **Change folder** in the next step; defaults are `~/Library/Application Support/ArcReel/data` on macOS and `%LOCALAPPDATA%\ArcReel\data` on Windows) so `arcreel.db` sits directly inside it.
+5. Launch the desktop app, verify or switch to the extracted folder under **Local data folder**, and check your projects, media, and version history. Delete every temporary archive after verification because it contains provider secrets.
 
 If your source deployment and desktop app are on the same machine, stop the source backend and point **Local data folder** at the existing data root instead of copying it. Never run both processes against the same folder.
 

@@ -94,7 +94,7 @@ Follow [`docs/agents/dependencies.md`](https://github.com/ArcReel/ArcReel/blob/m
 
 ## Documentation maintenance {#docs-maintenance}
 
-The [documentation site](https://docs.arc-reel.com/) publishes Chinese source files from `website/docs/` and English translations from `website/i18n/en/`. Root `CONTRIBUTING.md` syncs automatically into `website/docs/dev/contributing.md` via `website/scripts/sync-contributing.mjs` during preview and build. When editing public docs, README files, this guide, or site UI strings, update both locales in the same PR and run `pnpm --dir website check`.
+The [documentation site](https://docs.arc-reel.com/en/) publishes Chinese source files from `website/docs/` and English translations from `website/i18n/en/`. Root `CONTRIBUTING.md` syncs automatically into `website/docs/dev/contributing.md` via `website/scripts/sync-contributing.mjs` during preview and build. When editing public docs, README files, this guide, or site UI strings, update both locales in the same PR and run `pnpm --dir website check`.
 
 ### Page responsibilities {#page-responsibilities}
 
@@ -150,7 +150,7 @@ chore: upgrade frontend build dependencies
 
 ## Release process {#release-process}
 
-`main` is the 1.x development trunk. Emergency 0.x patches go to the `release/0.40` maintenance branch. Only the highest stable version tag updates the Docker `latest` tag and triggers automatic syncing to the public `ArcReel/skills` mirror.
+`main` is the 1.x development trunk. Emergency 0.x patches go to the `release/0.40` maintenance branch. On `main`, the release workflow updates the Docker `latest` tag and syncs the public `ArcReel/skills` mirror only for the highest stable version; before cutting a 0.x patch from `release/0.40`, backport `scripts/is-latest-stable.sh` and the `version_guard` checks in `docker-release.yml` so the patch does not overwrite `latest`.
 
 Versions and `CHANGELOG.md` are managed automatically by [release-please](https://github.com/googleapis/release-please) (configured in `.release-please-config.json` and `.github/workflows/release-please.yml`). **Do not edit version numbers in `pyproject.toml` or `frontend/package.json` manually.**
 

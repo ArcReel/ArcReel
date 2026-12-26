@@ -42,7 +42,7 @@ curl -f http://127.0.0.1:1241/health
 
 **预期结果**：容器状态为 `healthy`，`/health` 返回 HTTP 200 且响应中的 `commit` 字段更新为新版本提交号。PostgreSQL 部署可同时检查 `docker compose logs --tail=100 arcreel` 确认 Alembic 迁移完成。
 
-**停机宽限与在途任务**：Compose 默认配置 `stop_grace_period: 60s`。容器收到停机信号后，服务停止领取新任务、断开浏览器 SSE 连接（新实例就绪后自动重连），并等待短时任务和 Agent 会话退出。超出宽限期仍在运行且已记录供应商任务号的视频任务，重启后会自动续查并取回结果，不会重复计费。如需更长的本地渲染收尾时间，可在 Compose 文件中调高 `stop_grace_period`。
+**停机宽限与在途任务**：Compose 默认配置 `stop_grace_period: 60s`。容器收到停机信号后，服务停止领取新任务、断开浏览器 SSE 连接（新实例就绪后自动重连），并等待短时任务和 Agent 会话退出。超出宽限期仍在运行的视频任务，仅当具备有效检查点且供应商支持续查时（Grok、Vidu 等不支持续查的供应商会直接标记失败），重启后才会自动续查并取回结果。如需更长的本地渲染收尾时间，可在 Compose 文件中调高 `stop_grace_period`。
 
 ## 全站备份 {#full-site-backup}
 
@@ -78,14 +78,23 @@ curl -f http://127.0.0.1:1241/health
      mkdir -p backups
      chmod 700 backups
 
-     # 仅 PostgreSQL 部署执行此段，SQLite 部署跳过
-     if docker compose ps --services --status running | grep -qx postgres; then
+     # 仅 PostgreSQL 部署执行此段：若 Compose 定义了 postgres 服务则强制要求运行并转储
+     if docker compose config --services | grep -qx postgres; then
+       docker compose ps --services --status running | grep -qx postgres || {
+         echo "错误：postgres 服务未运行，已中止备份" >&2
+         exit 1
+       }
        docker compose exec -T postgres sh -c \
          'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
          > "backups/arcreel-db-${backup_stamp}.sql"
      fi
 
      config_items=(docker-compose.yml .env)
+     for override in docker-compose.override.yml compose.override.yml; do
+       if [ -f "${override}" ]; then
+         config_items+=("${override}")
+       fi
+     done
      for state_dir in claude_data codex_data gemini_data pi_data; do
        if [ -d "${state_dir}" ]; then
          config_items+=("${state_dir}")
@@ -129,7 +138,7 @@ for state_dir in claude_data codex_data gemini_data pi_data; do
 done
 ```
 
-如果原 Compose 文件包含指向绝对路径的自定义挂载，先编辑 `${restore_dir}/docker-compose.yml` 指向新位置，再在 `${restore_dir}` 运行 `docker compose config` 核对挂载与数据库配置。如启用了对象存储，确认同一时间点的桶对象已就位。
+如果原 Compose 文件包含指向绝对路径的自定义挂载，先编辑 `${restore_dir}/docker-compose.yml` 指向新位置；如回滚前使用的是 `latest` 标签，请先将 `${restore_dir}/docker-compose.yml` 中的镜像固定为升级前记录的精确版本标签或摘要（否则会用新镜像启动旧数据）。随后在 `${restore_dir}` 运行 `docker compose config` 核对挂载、镜像与数据库配置。如启用了对象存储，确认同一时间点的桶对象已就位。
 
 ### 2. 切换并启动恢复实例 {#start-restored-instance}
 

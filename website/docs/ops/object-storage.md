@@ -51,10 +51,11 @@ Access Key 必须对目标存储桶具备以下权限：
 远端图片会在本地保存一份工作缓存，供预览、生成与图像处理使用。本地缓存被清理后，再次访问图片时会自动从对象存储重新拉取。
 
 - **自动清理**：后台每小时扫描一次，自动删除闲置超过 24 小时且已确认在远端保存的缓存文件。本地图片、正在使用的文件与桶内对象不受影响。
-- **手动立即释放空间**：目前无单独的界面清理按钮，管理员可携带登录态或有效凭据调用运维接口：
+- **手动立即释放空间**：目前无单独的界面清理按钮。默认开启认证时，先通过 `POST /api/v1/auth/login` 获取访问令牌（或复用当前登录令牌），再携带 `Authorization: Bearer` 请求头调用运维接口：
 
   ```bash
   curl -X POST http://127.0.0.1:1241/api/v1/object-storage/work-cache/cleanup \
+    -H "Authorization: Bearer <TOKEN>" \
     -H "Content-Type: application/json" \
     -d '{"min_idle_seconds": 0}'
   ```

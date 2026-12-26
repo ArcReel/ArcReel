@@ -15,13 +15,13 @@ Before upgrading, note that **the upgrade discards unconfirmed script plans and 
 
 ArcReel 1.x upgrades directly from **`v0.40.0`** (project schema `v22`, Alembic revision `e9a1c3f4d812`).
 
-- **Zero-mutation rejection.** If a database is older than `v0.40.0`, is not managed by Alembic, or contains projects older than `v22` (or missing `schema_version`), startup checks and ZIP imports reject it before writing anything to disk. Original databases, project folders, and ZIP archives remain untouched.
+- **Rejection scope for incompatible versions.** If a database is older than `v0.40.0` or not managed by Alembic, startup checks reject it before writing anything; ZIP imports also reject `< v22` archives (or missing `schema_version`) before writing. If the database is already at the `v0.40.0` baseline while a `< v22` project exists in the data root, startup upgrades the database to head first (Alembic downgrade is not supported, so back up first), then rejects that project with a migration failure record while starting the rest of the service.
 - **Online instances older than `v0.40.0`.** Upgrade in two steps. First upgrade to `v0.40.0` and start it once so data-root layout and `v22` migrations finish, then upgrade to 1.x.
 - **Offline legacy ZIP archives (`< v22`).** Never edit `schema_version` in `project.json` by hand. Convert the archive through a throwaway `v0.40.0` instance using the steps below.
 
 ## Pre-upgrade checklist {#pre-upgrade-checklist}
 
-1. Take a full backup following [Backup and upgrade](./backup-and-upgrade.md), including the data root, database, `.env`, legacy `./logs` and `./vertex_keys` volumes, and any object-storage bucket objects.
+1. Take a full backup following [Backup and upgrade](./backup-and-upgrade.md), including the data root, database, `.env`, and any object-storage bucket objects; if your old deployment mounts separate `./logs` or `./vertex_keys` directories, archive them while writes are paused as well.
 2. If your previous deployment used a custom `CLAUDE_CONFIG_DIR`, keep that variable and host mount in place during the upgrade so legacy session transcripts can backfill.
 3. For Docker deployments, update your `docker-compose.yml` against the latest template. Add the `claude_data`, `codex_data`, `gemini_data`, and `pi_data` mounts, and remove obsolete `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN` options (1.x no longer ships `bwrap`).
 
