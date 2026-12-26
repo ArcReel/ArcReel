@@ -134,6 +134,33 @@ def parse_answer(question: Question, raw: dict[str, Any]) -> Answer:
     return ScoreAnswer(float(raw["score"]), confidence, probabilities)
 
 
+def _parse_usage(body: dict[str, Any], request: DecisionRequest, blocked: str | None) -> DecisionUsage:
+    usage = body.get("usage", {}) if blocked else body["usage"]
+    tokens = usage.get("total_input_tokens", usage.get("input_tokens"))
+    if tokens is None and not blocked:
+        raise ValueError("missing input tokens")
+    cached = usage.get("input_tokens_details", {}).get("cached_tokens", 0)
+    if type(cached) is not int or type(tokens) not in (int, type(None)) or not 0 <= cached <= (tokens or 0):
+        raise ValueError("invalid input tokens")
+    quantities: dict[str, float] = {
+        "requests": 1,
+        "input_images": sum(s.kind == "image" for s in request.media_slots),
+    }
+    if tokens is not None:
+        quantities.update(uncached_input_tokens=tokens - cached, cache_read_tokens=cached)
+    dimensions = {"resolution": request.resolution} if request.resolution else {}
+    return DecisionUsage(tokens or 0, cached, (Usage(quantities, dimensions),))
+
+
+def _parse_answers(body: dict[str, Any], request: DecisionRequest, metered: DecisionUsage) -> DecisionResponse:
+    answers = body["answers"]
+    if isinstance(answers, list):
+        if any(item["type"] == "refusal" for item in answers):
+            return DecisionResponse({}, metered, "refusal")
+        answers = {item["name"]: item for item in answers}
+    return DecisionResponse({key: parse_answer(q, answers[key]) for key, q in request.questions.items()}, metered)
+
+
 def keyed_questions(request: DecisionRequest, *, assets: bool) -> dict[str, Any]:
     questions = {}
     for key, question in request.questions.items():
@@ -185,35 +212,6 @@ class DecisionBackend(ABC):
     def blocked_reason(self, response: httpx2.Response) -> str | None:
         return None
 
-    def parse(self, response: httpx2.Response, request: DecisionRequest) -> DecisionResponse:
-        blocked = self.blocked_reason(response)
-        if not blocked:
-            raise_for_status_redacted(response)
-        body = response.json()
-        usage = body.get("usage", {}) if blocked else body["usage"]
-        tokens = usage.get("total_input_tokens", usage.get("input_tokens"))
-        if tokens is None and not blocked:
-            raise ValueError("missing input tokens")
-        cached = usage.get("input_tokens_details", {}).get("cached_tokens", 0)
-        if type(cached) is not int or type(tokens) not in (int, type(None)) or not 0 <= cached <= (tokens or 0):
-            raise ValueError("invalid input tokens")
-        quantities: dict[str, float] = {
-            "requests": 1,
-            "input_images": sum(s.kind == "image" for s in request.media_slots),
-        }
-        if tokens is not None:
-            quantities.update(uncached_input_tokens=tokens - cached, cache_read_tokens=cached)
-        dimensions = {"resolution": request.resolution} if request.resolution else {}
-        metered = DecisionUsage(tokens or 0, cached, (Usage(quantities, dimensions),))
-        if blocked:
-            return DecisionResponse({}, metered, blocked)
-        answers = body["answers"]
-        if isinstance(answers, list):
-            if any(item["type"] == "refusal" for item in answers):
-                return DecisionResponse({}, metered, "refusal")
-            answers = {item["name"]: item for item in answers}
-        return DecisionResponse({key: parse_answer(q, answers[key]) for key, q in request.questions.items()}, metered)
-
     async def decide(
         self,
         request: DecisionRequest,
@@ -250,12 +248,17 @@ class DecisionBackend(ABC):
                         url, headers={**headers, "Content-Type": "application/json"}, content=content
                     )
                     try:
-                        parsed = self.parse(response, batch)
+                        blocked = self.blocked_reason(response)
+                        if not blocked:
+                            raise_for_status_redacted(response)
+                        body = response.json()
+                        usage = _parse_usage(body, batch, blocked)
+                        call.record_decision_request(usage)
+                        if blocked:
+                            return DecisionResponse({}, usage, blocked)
+                        return _parse_answers(body, batch, usage)
                     except (KeyError, ValueError, TypeError, AttributeError) as exc:
                         raise InvalidProviderResponseError("Invalid decision response") from exc
-
-                    call.record_decision_request(parsed.usage)
-                    return parsed
 
                 tasks = [asyncio.create_task(send(batch)) for batch in batches]
                 try:
