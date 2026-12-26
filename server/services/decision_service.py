@@ -63,6 +63,7 @@ class DecisionService:
         if self._snapshot is not None and self._snapshot_date == lifecycle.utc_today():
             return self._snapshot
         async with self._lock:
+            target_changed = False
             while self._snapshot is None or self._snapshot_date != lifecycle.utc_today():
                 today = lifecycle.utc_today()
                 generation = self._generation
@@ -70,9 +71,13 @@ class DecisionService:
                     setting = await ConfigService(session).get_setting("default_decision_backend")
                     snapshot = await resolve_decision(session, setting)
                 if generation == self._generation:
+                    target_changed = self._snapshot is not None and self._snapshot[0].target != snapshot[0].target
                     self._snapshot = snapshot
                     self._snapshot_date = today
-            return self._snapshot
+            current = self._snapshot
+        if target_changed and self._on_change:
+            self._on_change()
+        return current
 
     async def current_target(self) -> EffectiveDecisionTarget | None:
         return (await self._current())[0].target

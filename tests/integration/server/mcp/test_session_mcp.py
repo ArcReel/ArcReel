@@ -19,6 +19,7 @@ import os
 import signal
 import sys
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,11 @@ from jsonschema import Draft202012Validator
 from mcp import Client, ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client as spawn_stdio_client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.subscriptions import ToolsListChanged
 
+from arcreel_catalog_core import CatalogEntry, DecisionFacts
+from lib.config.service import ConfigService
+from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.infra.logging_config import setup_logging
@@ -58,6 +63,7 @@ from server.agent_toolset.toolset import (
     SESSION_DENIED_TOOL_IDS,
 )
 from server.http.auth import create_token
+from server.mcp.remote_mcp import notify_tools_changed
 from server.mcp.session_mcp import (
     SESSION_MCP_PATH,
     SessionMCPHost,
@@ -70,7 +76,9 @@ from server.mcp.session_mcp_stdio_bridge import (
     build_stdio_bridge_server,
     validate_loopback_mcp_url,
 )
+from server.services import decision_service
 from server.services.runtime import Services
+from tests.catalog_support import catalog_of, install_catalog, set_catalog_today
 from tests.factories import register_project_sources
 from tests.fakes import FakeConfigResolver, bind_session_factory
 from tests.integration.server.agent_runtime.test_acp_protocol import _antigravity_mcp
@@ -512,6 +520,40 @@ def test_stdio_bridge_url_validation_rejects_non_loopback_and_embedded_secrets()
     ):
         with pytest.raises(ValueError, match="session MCP"):
             validate_loopback_mcp_url(bad_url)
+
+
+@pytest.mark.local_port
+async def test_decision_model_sunset_notifies_subscribed_clients(tmp_path, db_factory, monkeypatch):
+    shutdown = date(2027, 1, 1)
+    entry = CatalogEntry("openai", "judge", "decision", "Judge", DecisionFacts(), shutdown_date=shutdown)
+    install_catalog(monkeypatch, catalog_of((entry,), {}))
+    set_catalog_today(monkeypatch, date(2026, 12, 31))
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            "Relay",
+            "openai",
+            "https://relay.test/v1",
+            "test-key",
+            [{"model_id": "judge", "display_name": "Judge", "endpoint": "systemone"}],
+        )
+        await ConfigService(session).set_setting("default_decision_backend", f"{provider.provider_id}/judge")
+        await session.commit()
+    service = decision_service.DecisionService(db_factory, on_change=notify_tools_changed)
+    assert await service.current_target()
+    monkeypatch.setattr(decision_service, "active", service)
+    host = SessionMCPHost()
+    token = host.registry.issue(session_id="sunset", project_name="demo", data_root=tmp_path)
+    async with (
+        SessionMCPLoopbackServer(host).run() as loopback,
+        httpx2.AsyncClient(headers={"Authorization": f"Bearer {token.token}"}, trust_env=False) as http,
+        Client(streamable_http_client(loopback.url, http_client=http)) as client,
+        client.listen(tools_list_changed=True) as events,
+    ):
+        assert "evaluate_media" in {tool.name for tool in (await client.list_tools()).tools}
+        set_catalog_today(monkeypatch, shutdown)
+        assert await service.current_target() is None
+        assert isinstance(await asyncio.wait_for(anext(events), 5), ToolsListChanged)
+        assert "evaluate_media" not in {tool.name for tool in (await client.list_tools()).tools}
 
 
 @pytest.mark.local_port
