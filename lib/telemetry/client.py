@@ -3,6 +3,7 @@
 import asyncio
 import locale
 import math
+import os
 import platform
 import re
 import sys
@@ -18,7 +19,13 @@ from uuid import uuid4
 from lib.app_version import app_version
 from lib.catalog import query
 from lib.infra.httpx_shared import get_http_client
-from lib.telemetry.config import INSTANCE_HEADER, detect_runtime_mode, is_telemetry_enabled, official_service_url
+from lib.telemetry.config import (
+    INSTANCE_HEADER,
+    detect_runtime_mode,
+    detect_telemetry_env,
+    is_telemetry_enabled,
+    official_service_url,
+)
 
 type EventName = Literal[
     "instance_started",
@@ -64,14 +71,47 @@ def _properties(values: Mapping[str, object]) -> dict[str, object]:
     return result
 
 
+_LOCALE_TAG = re.compile(r"[A-Za-z]{2,3}(?:[_-][A-Za-z0-9]{2,8}){0,2}")
+_GENERIC_LOCALES = frozenset({"c", "posix", "utf-8", "utf8"})
+
+type FaultOrigin = Literal[
+    "upstream_provider",
+    "user_environment",
+    "agent_contract",
+    "arcreel_bug",
+    "unknown",
+]
+
+
+def _clean_locale_tag(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    token = raw.strip().split(".", 1)[0].split("@", 1)[0].strip()
+    if not token or token.lower() in _GENERIC_LOCALES:
+        return None
+    return token if _LOCALE_TAG.fullmatch(token) else None
+
+
+def _detect_locale(env: Mapping[str, str] | None = None) -> str:
+    with suppress(Exception):
+        if current := _clean_locale_tag(locale.getlocale()[0]):
+            return current
+    source = os.environ if env is None else env
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        if candidate := _clean_locale_tag(source.get(key)):
+            return candidate
+    return "unknown"
+
+
 def _base_properties() -> dict[str, object]:
     query.catalog_data()
     return {
         "app_version": app_version(),
         "runtime_mode": detect_runtime_mode(),
+        "telemetry_env": detect_telemetry_env(),
         "os": sys.platform,
         "arch": platform.machine().lower(),
-        "locale": locale.getlocale()[0] or "unknown",
+        "locale": _detect_locale(),
     }
 
 
@@ -83,6 +123,7 @@ class FailureFacts:
     http_status: int | None = None
     node_type: str | None = None
     exception_type: str | None = None
+    failure_origin: FaultOrigin = "unknown"
 
     def properties(self) -> dict[str, object]:
         return asdict(self)

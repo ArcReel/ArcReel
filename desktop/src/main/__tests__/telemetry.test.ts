@@ -102,7 +102,14 @@ it("honors opt-outs before sending a local boot", async ({
       headers: expect.objectContaining({
         "X-ArcReel-Instance": config.ensureInstanceId(),
       }),
-      body: expect.stringContaining('"event":"desktop_boot"'),
+      body: expect.stringContaining('"telemetry_env":"prod"'),
+    }),
+  );
+  await send({ ARCREEL_TELEMETRY_ENV: "qa" });
+  expect(post).toHaveBeenLastCalledWith(
+    "https://arc-reel.com/api/v1/telemetry/batch",
+    expect.objectContaining({
+      body: expect.stringContaining('"telemetry_env":"qa"'),
     }),
   );
 });

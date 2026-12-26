@@ -21,7 +21,7 @@ import httpx2
 
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.data_uri import image_to_data_uri as _image_to_data_uri
-from lib.backends.http_status_errors import raise_for_status_redacted
+from lib.backends.http_status_errors import InvalidProviderResponseError, raise_for_status_redacted
 from lib.backends.transport_layer import TransportLayer
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.infra.retry import BASE_RETRYABLE_ERRORS
@@ -132,10 +132,10 @@ def extract_vidu_url(payload: dict) -> str:
     """从 success 响应中提取生成物 URL。"""
     creations = payload.get("creations") or []
     if not creations:
-        raise RuntimeError(f"Vidu 任务无 creations: task_id={payload.get('id')}")
+        raise InvalidProviderResponseError(f"Vidu 任务无 creations: task_id={payload.get('id')}", body=payload)
     url = creations[0].get("url")
     if not url:
-        raise RuntimeError(f"Vidu creations[0].url 为空: task_id={payload.get('id')}")
+        raise InvalidProviderResponseError(f"Vidu creations[0].url 为空: task_id={payload.get('id')}", body=payload)
     return url
 
 

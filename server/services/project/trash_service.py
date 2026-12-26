@@ -50,7 +50,7 @@ class RestoreTrashRecordRequest(BaseModel):
     )
 
 
-async def _run(operation: str, write: bool, func: Callable[[], Any]) -> ToolOutcome[Any]:
+async def _run(operation: str, write: bool, func: Callable[[], Any], *, project_name: str = "") -> ToolOutcome[Any]:
     """在线程里执行回收站操作；领域异常按默认语言转述，问题码沿用异常的 i18n key。"""
 
     def guarded() -> Any:
@@ -62,7 +62,13 @@ async def _run(operation: str, write: bool, func: Callable[[], Any]) -> ToolOutc
     except ApiError as exc:
         return _problem(exc)
     except UnsupportedProjectSchemaError as exc:
-        return _problem(ConflictError(MIGRATION_FAILURE_CODE, name=exc.project_name or "", reason=exc.violation))
+        return _problem(
+            ConflictError(MIGRATION_FAILURE_CODE, name=exc.project_name or project_name, reason=exc.violation)
+        )
+    except FileNotFoundError, NotADirectoryError:
+        return _problem(NotFoundError("project_not_found", name=project_name))
+    except ValueError as exc:
+        return tool_problem(str(exc), code="invalid_input")
     except OSError:
         logger.exception("回收站操作 I/O 失败 operation=%s", operation)
         return tool_problem(translate("internal_server_error", DEFAULT_LOCALE), code="internal_error")
@@ -86,6 +92,8 @@ async def delete_project_file(
         project_dir = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
     except FileNotFoundError, NotADirectoryError:
         return _problem(NotFoundError("file_not_found", path=path))
+    except ValueError as exc:
+        return tool_problem(str(exc), code="invalid_input")
     except OSError:
         logger.exception("回收站操作 I/O 失败 operation=delete_project_file")
         return tool_problem(translate("internal_server_error", DEFAULT_LOCALE), code="internal_error")
@@ -116,7 +124,7 @@ async def delete_project_file(
         return _problem(NotFoundError("file_not_found", path=path))
     try:
         async with local_file(project_dir, path, deleting=True):
-            return await _run("delete_project_file", True, delete)
+            return await _run("delete_project_file", True, delete, project_name=scope.project_name)
     except ApiError as exc:
         return _problem(exc)
 
@@ -135,7 +143,7 @@ async def list_trash_records(
             "retention_days": project_trash.RETENTION.days,
         }
 
-    return await _run("list_trash_records", False, list_all)
+    return await _run("list_trash_records", False, list_all, project_name=scope.project_name)
 
 
 async def restore_trash_record(
@@ -152,7 +160,7 @@ async def restore_trash_record(
         result = project_trash.restore(project_dir, record_id).to_dict()
         return {**result, "original_object": original}
 
-    return await _run("restore_trash_record", True, restore)
+    return await _run("restore_trash_record", True, restore, project_name=scope.project_name)
 
 
 def delete_project_file_summary(value: dict[str, Any]) -> str:

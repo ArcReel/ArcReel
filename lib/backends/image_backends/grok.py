@@ -8,6 +8,7 @@ from typing import ClassVar
 from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.grok_shared import create_grok_client
+from lib.backends.http_status_errors import ProviderTaskFailedError
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -131,7 +132,7 @@ class GrokImageBackend(UrlImageInputMixin):
             url_session.mark_settled()
 
             if not response.respect_moderation:
-                raise RuntimeError("Grok 图片生成被内容审核拒绝")
+                raise ProviderTaskFailedError("Grok 图片生成被内容审核拒绝", provider_code="moderation_blocked")
 
             await with_artifact_retry(
                 lambda: download_image_to_path(response.url, request.output_path),

@@ -32,6 +32,7 @@ from lib.backends.data_uri import file_to_data_uri, image_mime_from_bytes
 from lib.backends.external_image_inputs import note_external_submit_attempt_failure
 from lib.backends.http_status_errors import (
     ArtifactDownloadError,
+    PollTimeoutError,
     ProviderTaskFailedError,
     provider_http_status_code,
     provider_rejected_error,
@@ -526,7 +527,7 @@ async def poll_with_retry[T](
 
         remaining = max_wait - (active_clock.monotonic() - start)
         if remaining <= 0:
-            raise TimeoutError(f"{prefix}任务超时（{max_wait:.0f}秒）")
+            raise PollTimeoutError(f"{prefix}任务超时（{max_wait:.0f}秒）")
         await active_clock.sleep(min(wait_time, remaining))
 
 
