@@ -9,7 +9,7 @@
 | 跨模块决策及其取舍 | [ADR](../adr/)中与任务相关的记录，按下方决策地图定位主题 |
 | 供应商协议或限制 | [供应商](../api-docs/providers/README.md)与[调用端点](../api-docs/endpoints/README.md)索引中的官方资料 |
 | 调研证据、验证边界和历史观察 | [研究索引](../research/README.md) |
-| 未交付需求和验收条款 | [GitHub 议题](issue-tracker.md)中的 Spec 与 ticket |
+| 开放议题、分流与探索记录 | [GitHub 议题](issue-tracker.md)与[分流标签](triage-labels.md) |
 | 用户如何完成任务 | [文档站](../../website/docs/)对应指南。开发入口见[贡献指南](../../CONTRIBUTING.md) |
 
 ## 决策地图
