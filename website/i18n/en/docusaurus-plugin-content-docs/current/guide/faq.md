@@ -64,9 +64,17 @@ The default Docker data root is `projects/` under the Compose directory. The sam
 
 ## Initial configuration and the Agent {#setup-and-assistant}
 
-### Which credentials do I need to configure before starting production? {#required-credentials}
+### Which credentials do I need before starting production? What does "Configuration incomplete" check? {#required-credentials}
 
-Configure API keys under Settings → Providers & Models ([Unified Providers](./providers.md#media-and-text-providers)) to cover text, image, video, narration, and ArcReel Agent from one place. If you prefer to drive the Agent with an official OAuth subscription or a local ACP command, configure a [direct Agent connection](./providers.md#assistant-providers) under Settings → Agent. If generation fails, first check which model Project Settings actually selects.
+Configure API keys under Settings → Providers & Models ([Unified Providers](./providers.md#media-and-text-providers)) to cover text, image, video, narration, and ArcReel Agent from one place. If you prefer to drive the Agent with an official OAuth subscription or a local ACP command, configure a [direct Agent connection](./providers.md#assistant-providers) under Settings → Agent.
+
+The **Configuration incomplete** notice checks three core areas:
+
+1. **Image generation**: at least one ready image provider. You can leave automatic selection in place when it already covers your image tasks (text-to-image and image-to-image); only pick a default image model manually under Settings → Providers & Models → Default models (used for asset sheets and storyboards) when auto-selection does not cover a needed task or you want to pin a specific model.
+2. **Video generation**: at least one ready video provider. You can also keep automatic selection when it already covers your video tasks (Storyboard to Video and Reference to Video), and only select a default video model manually under Default models when auto-selection does not cover a needed task or you want to pin a specific model.
+3. **ArcReel Agent**: when no Agent exists yet, enabling at least one supported text model on a compatible provider automatically creates a default Agent; you can also configure an official OAuth subscription or local ACP connection under Settings → Agent → My Agents. If an existing Agent's bound provider becomes unavailable, enabling a text model on another provider will not repair it automatically—go to Settings → Agent → My Agents to rebind the provider Agent to a ready compatible provider (direct Agents cannot be rebound; delete and recreate them, or add a new ready Agent).
+
+Voice-over (TTS) is optional for the basic configuration check, but an audio provider is still required for narration projects that use TTS voice-over or when generating character reference audio (voice reference samples) with TTS. Text, image, video, and voice-over can each use different providers—they do not need to come from the same platform. Click a capability chip (such as Image or Video) inside the **Configuration incomplete** notice to filter providers by that missing capability. If generation fails, first check which model Project Settings actually selects.
 
 ### Can I use ArcReel Agent with only an OpenAI-compatible endpoint? {#openai-compatible-agent}
 
@@ -143,9 +151,11 @@ If the response is `404 page not found`, usually you should verify:
 2. Whether the Base URL points to the correct region and API root path.
 3. Whether the service actually implements the corresponding model-list and generation endpoints.
 
-### How do I connect a custom provider? {#custom-provider-setup}
+### How do I connect a custom provider? Why does a relay video model say "Does not accept reference images"? {#custom-provider-setup}
 
-Follow [Custom Providers](./providers.md#custom-providers) to add the base URL, credential, and model. After fetching the model list, check the media type and call endpoint for the model you will use to generate.
+Connect API keys from third-party relays or aggregators as a [custom provider](./providers.md#custom-providers) (or through a Sponsors preset card) with the platform's base URL, credential, and models. Do not paste a relay or third-party key into a built-in vendor card—built-in providers send requests to the vendor's official address, so mismatched keys return 401/403 errors. After fetching the model list, check the media type and call endpoint in Model Settings for each model you plan to use.
+
+When a relay video model appears as **Does not accept reference images** in the selector, the chosen call endpoint does not declare reference-image inputs. For example, **NewAPI Video** (`POST /v1/video/generations`) supports text-to-video and first-frame image-to-video only and cannot be used for Reference to Video. For Reference to Video, switch to an endpoint matching a protocol your relay supports with reference images (such as a native vendor endpoint or **V2 Video Generations** at `POST /v2/video/generations`), search the [Market](./market.md), or create a declarative definition under Call Endpoints. See [Relay and aggregator video APIs](./providers.md#custom-providers).
 
 ### What should I do if model discovery fails or I see `model_not_found`? {#model-list-failure}
 
@@ -172,7 +182,7 @@ First confirm the provider and model the project actually uses, then inspect the
 
 ### What should I do about 401/403, 429, or a network timeout? {#auth-rate-limit-timeout}
 
-- **401/403**: Check whether the API Key is valid, matches the Base URL and region, and has access to the target model.
+- **401/403**: Check whether the API Key is valid, matches the Base URL, region, and platform (do not paste a relay or third-party key into a built-in vendor card), and has access to the target model.
 - **429**: Check the balance, plan quota, RPM, and concurrency limits. Reduce concurrency for the corresponding image, video, or audio channel, then retry after the quota window resets.
 - **Network errors or timeouts**: Check DNS, TLS, proxy configuration, and API-domain connectivity from the server running ArcReel. Browser access does not prove that the server container can connect.
 

@@ -64,9 +64,17 @@ docker compose up -d --force-recreate
 
 ## 首次配置与 Agent {#setup-and-assistant}
 
-### 开始制作前需要配置哪些凭据？ {#required-credentials}
+### 开始制作前需要配置哪些凭据？遇到「配置不完整」怎么办？ {#required-credentials}
 
-在「设置 → 供应商与模型」配置[统一供应商](./providers.md#media-and-text-providers)的 API 密钥即可同时满足文本、图片、视频、配音与 ArcReel Agent 所需；若希望使用官方订阅 OAuth 账号或本地 ACP 命令驱动 Agent，也可在「设置 → Agent」单独配置[智能体直连](./providers.md#assistant-providers)。如果生成失败，请先检查项目设置中实际选用的模型。
+在「设置 → 供应商与模型」配置[统一供应商](./providers.md#media-and-text-providers)的 API 密钥即可同时满足文本、图片、视频、配音与 ArcReel Agent 所需；若希望使用官方订阅 OAuth 账号或本地 ACP 命令驱动 Agent，也可在「设置 → Agent」单独配置[智能体直连](./providers.md#assistant-providers)。
+
+设置页的「配置不完整」提示检查三项基础能力：
+
+1. **图片生成**：至少配置一个可用的图片供应商；当自动选择已覆盖所需生图用途（文生图、图生图）时可保持自动选择，仅在自动选择无法覆盖或需要固定特定模型时，再到「设置 → 供应商与模型 → 默认模型」手动选定默认图片模型（用于资产图与分镜图）。
+2. **视频生成**：至少配置一个可用的视频供应商；同样可保留自动选择，仅在自动选择未覆盖对应用途（分镜图生视频、参考生视频）或需要指定特定模型时，再到「默认模型」手动选定默认视频模型。
+3. **ArcReel Agent**：尚无任何 Agent 时，在供应商中启用至少一个受支持的文本模型会自动创建默认 Agent，也可在「设置 → Agent → 我的 Agent」配置官方订阅 OAuth 或本地 ACP 直连。若已有 Agent 但其绑定的供应商已失效，仅在另一供应商启用文本模型不会自动修复已有 Agent——请前往「设置 → Agent → 我的 Agent」将供应商 Agent 改绑到可用的合格供应商（直连 Agent 不支持改绑，需要删除后重新创建或新建一个可用 Agent）。
+
+语音配音（TTS）对基础配置检查为可选项，但在需要 TTS 配音的旁白/解说项目，或希望用 TTS 为角色生成参考音频（语音参考样本）时仍需配置音频供应商。文本、图片、视频与配音可以分别使用不同供应商，无需来自同一平台；点击「配置不完整」提示中的能力标签（如「图片」「视频」）可直接按缺失能力筛选供应商。如果生成失败，请先检查项目设置中实际选用的模型。
 
 ### 只有 OpenAI 兼容接口，能用 ArcReel Agent 吗？ {#openai-compatible-agent}
 
@@ -143,9 +151,11 @@ uv run uvicorn server.app:app --port 1241
 2. Base URL 是否指向正确区域和 API 根路径。
 3. 服务端是否真的实现了对应的模型列表和生成端点。
 
-### 怎样接入自定义供应商？ {#custom-provider-setup}
+### 怎样接入自定义供应商？中转视频模型提示「不接受参考图」怎么办？ {#custom-provider-setup}
 
-按[自定义供应商](./providers.md#custom-providers)添加接口地址、凭证和模型。获取到模型列表后，为实际生成所用的模型核对媒体类型和调用端点。
+第三方中转站或聚合平台的 API Key 请按[自定义供应商](./providers.md#custom-providers)（或「赞助商」预设卡片）添加接口地址、凭证和模型，不要把中转站或其他平台的密钥填进内置厂商卡片（内置供应商默认请求官方地址，混用密钥会触发 401/403）。获取到模型列表后，在「模型设置」为实际生成所用的模型核对媒体类型和调用端点。
+
+通过中转站添加视频模型时，下拉提示「不接受参考图」通常是因为所选调用端点不声明参考图输入。例如「NewAPI Video」（`POST /v1/video/generations`）仅支持文生视频和首帧图生视频，不能用于参考生视频。需要参考生视频时，请按中转站实际支持的协议切换调用端点（如对应的原生视频端点，或支持多参考图的「V2 Video Generations」`POST /v2/video/generations`），或在[市场](./market.md)查找、在「调用端点」适配自定义声明式端点，详见[中转站与聚合视频接口](./providers.md#custom-providers)。
 
 ### 获取模型列表失败，或者出现 `model_not_found` 怎么办？ {#model-list-failure}
 
@@ -172,7 +182,7 @@ uv run uvicorn server.app:app --port 1241
 
 ### 遇到 401/403、429 或网络超时怎么办？ {#auth-rate-limit-timeout}
 
-- **401/403**：检查 API Key 是否有效、是否与 Base URL/区域匹配，以及账号是否开通目标模型。
+- **401/403**：检查 API Key 是否有效、是否与 Base URL、账号区域及所属平台匹配（不要把中转站或其他平台的密钥填进内置厂商卡片），以及账号是否开通目标模型。
 - **429**：检查余额、套餐额度、RPM 和并发限制；降低对应图片、视频或语音通道的并发，等待额度窗口恢复后再试。
 - **网络或超时**：从部署 ArcReel 的服务器检查 DNS、TLS、代理和 API 域名连通性。浏览器能访问不代表服务器容器可以访问。
 
