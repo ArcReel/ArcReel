@@ -54,6 +54,7 @@ import {
 } from "./shot-draft";
 import { ShotPresence } from "./ShotPresence";
 import { ShotGridSplit } from "./ShotGridSplit";
+import { ShotEvaluationNotice } from "./ShotEvaluationNotice";
 import { ShotStaleNotice } from "./ShotStaleNotice";
 
 function useCurrentShot(inlineId?: string) {
@@ -228,6 +229,8 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             </div>
           </div>
         )}
+        {!inlineId && shot.flags?.map(flag => <ShotEvaluationNotice key={`${shot.id}-${flag.resource_type}-${flag.version}`}
+          project={target.project} episode={target.episode} id={shot.id} flag={flag} disabled={readOnly || pending} refresh={read.retryStatus} />)}
         {!inlineId && !reference && project?.content_mode !== "ad" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
         {draft?.notice && (
           <div role="alert" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm wrap-anywhere">

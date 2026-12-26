@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { shotEvaluations } from "@/api/versions";
+import type { ShotEvaluation } from "@/types/media-evaluation";
 import { API } from "@/api";
 import type { EpisodeShotStatusResponse, ShotArtifactStatus, TaskItem } from "@/types";
 import { useLatestTasksByResource } from "@/stores/tasks-store";
@@ -36,6 +38,7 @@ export interface ShotFacts {
   searchText: string;
   status?: ShotArtifactStatus;
   task?: TaskItem;
+  flags?: ShotEvaluation[];
   reference: boolean;
 }
 
@@ -113,6 +116,7 @@ export function useShotRead() {
 export function useEpisodeShotStatus(project: string, episode: number | null, enabled: boolean) {
   const snapshot = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
   const revision = useProjectsStore((s) => s.activeEpisodeScript.revision);
+  const [evaluations, setEvaluations] = useState<{ project: string; episode: number; data: Record<string, ShotEvaluation[]> }>();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<
     | { project: string; episode: number; ok: true; data: EpisodeShotStatusResponse }
@@ -121,6 +125,11 @@ export function useEpisodeShotStatus(project: string, episode: number | null, en
   useEffect(() => {
     if (!enabled || episode === null) return;
     const controller = new AbortController();
+    void shotEvaluations(project, episode, controller.signal).then(data => {
+      if (!controller.signal.aborted) setEvaluations({ project, episode, data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setEvaluations(undefined);
+    });
     void API.getEpisodeShotStatus(project, episode, { signal: controller.signal })
       .then((data) => { if (!controller.signal.aborted) setResult({ project, episode, ok: true, data }); })
       .catch(() => { if (!controller.signal.aborted) setResult({ project, episode, ok: false }); });
@@ -129,6 +138,7 @@ export function useEpisodeShotStatus(project: string, episode: number | null, en
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const matched = enabled && episode !== null && result?.project === project && result.episode === episode ? result : undefined;
   return {
+    flags: evaluations?.project === project && evaluations.episode === episode ? evaluations.data : undefined,
     shots: matched?.ok ? matched.data.shots : undefined,
     failed: matched ? !matched.ok : false,
     retry,
@@ -146,8 +156,8 @@ export function useShotStageRead(inline = false): EpisodeScriptRead {
     const tasks = [images.get(shot.id), videos.get(shot.id)].filter((task): task is TaskItem => !!task);
     const task = tasks.find((row) => row.status === "running") ?? tasks.find((row) => row.status === "queued")
       ?? tasks.sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
-    return { ...shot, status: status.shots?.[shot.id], task };
-  }), [read.shots, images, videos, status.shots]);
+    return { ...shot, status: status.shots?.[shot.id], flags: status.flags?.[shot.id], task };
+  }), [read.shots, images, videos, status.shots, status.flags]);
   return enabled ? { ...read, shots, statusFailed: status.failed, retryStatus: status.retry } : read;
 }
 
@@ -212,7 +222,7 @@ export function isFiltered(view: Pick<ShotsView, "query" | "filter">) {
 export function matchesShot(shot: ShotFacts, view: Pick<ShotsView, "query" | "filter">) {
   const missingImage = !shot.image || shot.status?.storyboard_status === "missing";
   const missingVideo = !shot.video || shot.status?.video_status === "missing";
-  if (view.filter === "attention" && shot.task?.status !== "failed" && shot.status?.storyboard_status !== "stale"
+  if (view.filter === "attention" && !shot.flags?.some(flag => !flag.dismissed && flag.verdict !== "pass") && shot.task?.status !== "failed" && shot.status?.storyboard_status !== "stale"
     && !(shot.reference ? missingVideo : missingImage)) return false;
   if (view.filter === "no_image" && !missingImage) return false;
   if (view.filter === "no_video" && !missingVideo) return false;
