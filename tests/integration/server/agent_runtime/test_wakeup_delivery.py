@@ -19,6 +19,8 @@ import pytest
 from sqlalchemy import event as sa_event
 from sqlalchemy import exc as sa_exc
 
+from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
+from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactStatus
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_batch import (
@@ -978,7 +980,12 @@ async def _completed_video_batch(projects, db_factory, count, session_id="eval")
         project_name="demo",
         operation="generate_videos",
         requested=GenerationBatchRequestSnapshot(
-            selection=GenerationSelectionMode.EXPLICIT, requested=[GenerationBatchRequestedItem(unit_id="E1S01")]
+            selection=GenerationSelectionMode.EXPLICIT,
+            requested=[
+                GenerationBatchRequestedItem(
+                    unit_id="E1S01", artifact_key=ArtifactKey.episode_video(1, "E1S01").encode()
+                )
+            ],
         ),
         blocked=[],
         specs=[
@@ -997,7 +1004,13 @@ async def _completed_video_batch(projects, db_factory, count, session_id="eval")
         assert task is not None
         task_ids.append(task["task_id"])
         await queue.mark_task_succeeded(
-            task["task_id"], {"version": version, "resource_type": "videos", "resource_id": "E1S01"}
+            task["task_id"],
+            {
+                "version": version,
+                "file_path": f"videos/v{version}.mp4",
+                "resource_type": "videos",
+                "resource_id": "E1S01",
+            },
         )
     return coordinator, dispatcher, batch, task_ids
 
@@ -1034,10 +1047,17 @@ async def test_wakeup_does_not_block_on_unrelated_or_stalled_picks(
     assert finished.is_set()
 
 
+@pytest.mark.parametrize("dismissed", [False, True])
 @pytest.mark.parametrize(("count", "current", "expected"), [(1, 2, 1), (2, 2, 2), (2, 3, 1)])
 async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_result(
-    tmp_path, db_factory, count, current, expected
+    tmp_path, db_factory, count, current, expected, dismissed, monkeypatch
 ):
+    def compare(self, key, *, artifact_path):
+        assert key == ArtifactKey.episode_video(1, "E1S01")
+        status = ArtifactStatus.CURRENT if artifact_path == "videos/v2.mp4" else ArtifactStatus.MISSING
+        return ArtifactComparison(status=status, artifact_path=artifact_path)
+
+    monkeypatch.setattr(ArtifactCurrencyResolver, "compare", compare)
     projects, root = seed_real_task_project(tmp_path, seed_files=False)
     versions = VersionManager(root)
     clip = root / "source.mp4"
@@ -1051,6 +1071,7 @@ async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_resu
         tags=("tail_decay",),
         recommended_out_sec=4.0,
         auto_selected=True,
+        dismissed=dismissed,
     )
     assert versions.set_evaluation("videos", "E1S01", expected, record)
     coordinator, dispatcher, batch, task_ids = await _completed_video_batch(projects, db_factory, count)
@@ -1059,12 +1080,14 @@ async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_resu
     assert "[Async Generation Batch Completed]" in envelope.summary_text
     [item] = envelope.terminal_payload["generation_result"]["items"]
     assert item["task_id"] == task_ids[expected - 1]
+    assert item["artifact_path"] == f"videos/v{expected}.mp4"
+    assert item["artifact_status"] == ("current" if expected == 2 else "missing")
     assert item["evaluation"] == {
         "version": expected,
         "verdict": "trim_recoverable",
         "score": 4,
         "tags": ["tail_decay"],
-        "recommended_out_sec": 4.0,
+        **({"dismissed": True} if dismissed else {"recommended_out_sec": 4.0}),
         "auto_selected": True,
     }
     async with db_factory() as db:
