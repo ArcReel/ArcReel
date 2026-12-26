@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactBasisDescriptor, compose_video_artifact_basis
-from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE
+from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, MANUAL_UPLOAD_VERSION_SOURCE
 from lib.artifacts.video_artifact_facts import VIDEO_ARTIFACT_RESTORE_BLOCKER_FIELD, VideoArtifactCurrencyFacts
 from lib.artifacts.visual_artifact_provenance import build_uploaded_video_basis
 from lib.project.asset_derivatives import DERIVATIVE_ASSET_TYPE
@@ -162,7 +162,8 @@ def parse_image_version_basis(
         basis = ArtifactBasis.from_evidence_dict(raw)
     except (TypeError, ValueError) as exc:
         raise ValueError("version does not contain complete image artifact metadata") from exc
-    if basis.kind not in allowed_kinds or basis.kind_version != 1 or not isinstance(raw, Mapping):
+    versions = (1, 2) if basis.kind in {"artifact-visual/grid-composite", "artifact-visual/grid-member"} else (1,)
+    if basis.kind not in allowed_kinds or basis.kind_version not in versions or not isinstance(raw, Mapping):
         raise ValueError("version does not contain complete image artifact metadata")
     inputs = raw.get("inputs")
     if not isinstance(inputs, Mapping) or not _image_basis_matches_resource(
@@ -173,6 +174,46 @@ def parse_image_version_basis(
     ):
         raise ValueError("image artifact metadata does not match the selected resource")
     return basis
+
+
+def matching_grid_basis(
+    target: ArtifactBasis, resource_type: str, resource_id: str, record: Mapping[str, Any]
+) -> ArtifactBasis:
+    """Match v1 generation or kept-prompt evidence without comparing retired transitions."""
+    try:
+        saved = parse_image_version_basis(resource_type, resource_id, record)
+    except ValueError:
+        return target
+    if saved.kind_version != 1 or saved.kind != target.kind:
+        return target
+    inputs = saved.to_evidence_dict()["inputs"]
+    assert isinstance(inputs, dict)
+    cells = inputs.get("cells") if resource_type == "grids" else [inputs.get("cell")]
+    if not isinstance(cells, list):
+        return target
+    for cell in cells:
+        if not isinstance(cell, dict):
+            return target
+        cell.pop("transition", None)
+    if ArtifactBasis.build(saved.kind, kind_version=2, inputs=inputs) == target:
+        return saved
+
+    kept_digest = record.get(KEPT_SHEET_BASIS_DIGEST)
+    if saved.kind != "artifact-visual/grid-member" or not isinstance(kept_digest, str) or not kept_digest:
+        return target
+    target_inputs = target.to_evidence_dict()["inputs"]
+    assert isinstance(target_inputs, dict)
+    prompt = target_inputs["cell"]["image_prompt"]
+    inputs["cell"]["image_prompt"] = prompt
+    if ArtifactBasis.build(saved.kind, kind_version=2, inputs=inputs) != target:
+        return target
+
+    # The kept digest includes the transition frozen at generation time.
+    original = saved.to_evidence_dict()["inputs"]
+    assert isinstance(original, dict)
+    original["cell"]["image_prompt"] = prompt
+    kept = ArtifactBasis.build(saved.kind, kind_version=1, inputs=original)
+    return kept if kept.digest == kept_digest else target
 
 
 @dataclass(frozen=True, slots=True)

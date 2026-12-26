@@ -277,7 +277,7 @@ export const generationApi = {
   async splitGrid(
     projectName: string,
     gridId: string,
-    options?: { expectedSha256: string },
+    options?: { expectedSha256?: string; sceneIds?: string[] },
   ): Promise<{
     success: boolean;
     split_at: string | null;
@@ -288,7 +288,7 @@ export const generationApi = {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/grids/${encodeURIComponent(gridId)}/split`,
       options
-        ? { method: "POST", body: JSON.stringify({ expected_sha256: options.expectedSha256 }) }
+        ? { method: "POST", body: JSON.stringify({ expected_sha256: options.expectedSha256, scene_ids: options.sceneIds }) }
         : { method: "POST" }
     );
   },

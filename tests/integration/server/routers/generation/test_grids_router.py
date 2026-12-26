@@ -998,3 +998,49 @@ def test_grid_scene_transitions_apply_only_to_automatic_groups(monkeypatch, tmp_
     assert response.status_code == 200, response.text
     tasks = [_get_task(queue, task_id) for task_id in response.json()["task_ids"]]
     assert [task["payload"]["scene_ids"] for task in tasks if task] == ([ids] if explicit else groups)
+
+
+def test_partial_grid_split_can_resume_without_rewriting_reviewed_cells(monkeypatch, tmp_path, bound_db_factory):
+    _, project, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project)
+    assert register_current_resource_artifact(project, resource_type="grids", resource_id=grid.id)
+    versions = VersionManager(project)
+    url = "/api/v1/projects/demo/grids"
+    image = f"{url}/{grid.id}"
+    selected = ["E1S01", "E1S02", "E1S04"]
+    with client:
+        digest = client.get(f"{image}/preview").headers["X-ArcReel-SHA256"]
+        request = {"expected_sha256": digest, "scene_ids": selected}
+        result = client.post(f"{image}/split", json=request)
+        assert result.json()["updated_scene_ids"] == selected
+        assert not versions.get_versions("storyboards", "E1S03")["versions"]
+        assert not (project / "storyboards/scene_E1S03.png").exists()
+        assert client.get(f"{url}?review_episode=1").json()[0]["split_scene_ids"] == selected
+        assert client.post(f"{image}/split", json=request).status_code == 409
+        remaining = {"scene_ids": ["E1S03"], "expected_sha256": "0" * 64}
+        assert client.post(f"{image}/split", json=remaining).status_code == 409
+        assert not versions.get_versions("storyboards", "E1S03")["versions"]
+        remaining["expected_sha256"] = digest
+        result = client.post(f"{image}/split", json=remaining)
+        assert result.json()["updated_scene_ids"] == ["E1S03"]
+        assert client.get(f"{url}?review_episode=1").json() == []
+        record = client.get(image).json()
+        assert set(record["split_scene_ids"]) == set(grid.scene_ids)
+        for sid in grid.scene_ids:
+            assert len(versions.get_versions("storyboards", sid)["versions"]) == 1
+        del record["split_scene_ids"]
+        assert GridGeneration.from_dict(record).split_scene_ids == tuple(grid.scene_ids)
+        assert client.post(f"{image}/upload", files={"file": ("grid.png", _png_bytes(), "image/png")}).is_success
+        assert client.get(image).json()["split_scene_ids"] == []
+
+
+async def test_split_grids_tool_writes_only_selected_members(monkeypatch, tmp_path, bound_db_factory):
+    from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+
+    pm, project, queue, _ = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project)
+    assert register_current_resource_artifact(project, resource_type="grids", resource_id=grid.id)
+    ctx = ToolHarness("demo", tmp_path, pm, queue=queue)
+    result = await run_declared_tool("split_grids", ctx, {"grid_ids": [grid.id], "scene_ids": ["E1S02"]})
+    assert result.value["results"][0]["updated_scene_ids"] == ["E1S02"]
+    assert not VersionManager(project).get_versions("storyboards", "E1S01")["versions"]

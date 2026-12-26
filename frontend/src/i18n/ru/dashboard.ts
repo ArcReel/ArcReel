@@ -826,6 +826,7 @@ export default {
   "shots_grid_split_few": "Разделить на {{count}} кадра",
   "shots_grid_split_many": "Разделить на {{count}} кадров",
   "shots_grid_split_other": "Разделить на {{count}} кадра",
+  "shots_grid_member_split": "Уже разделено",
   "shots_grid_split_done": "Разделено на {{ids}}",
   "shots_id_separator": ", ",
   "shots_grid_open": "Все кадры",

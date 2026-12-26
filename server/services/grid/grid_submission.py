@@ -393,6 +393,7 @@ def commit_grid_submission(plan: GridSubmissionPlan, project_path: Path) -> tupl
         group_scene_ids.setdefault(planned.group_index, set()).update(planned.scene_ids)
     gm = GridManager(project_path)
     tasks: list[GridSubmissionTask] = []
+    preserved_grid_ids = set(plan.unsplit_grid_ids)
     for chunk in plan.submitting:
         layout = chunk.layout
         prompt = build_grid_prompt(
@@ -415,6 +416,7 @@ def commit_grid_submission(plan: GridSubmissionPlan, project_path: Path) -> tupl
                 group_scene_ids[chunk.group_index],
                 regenerated=set(chunk.scene_ids),
                 abandoned=plan.abandoned_grid_ids,
+                preserved_grid_ids=preserved_grid_ids,
             )
             grid = GridGeneration.create(
                 episode=plan.episode,
@@ -478,7 +480,7 @@ class _ImageSettings:
 
 def grid_ready_for_review(grid: GridGeneration, resolver: ArtifactCurrencyResolver) -> bool:
     """正式删镜会撤销相关联合图的清单登记，不能只根据图片和完成状态判断。"""
-    if grid.status != "completed" or grid.split_at is not None or not grid.grid_image_path:
+    if grid.status != "completed" or not grid.unsplit_scene_ids or not grid.grid_image_path:
         return False
     key = grid_artifact_key(grid.episode, grid.id)
     return resolver.compare(key, artifact_path=grid.grid_image_path).usable
@@ -569,7 +571,7 @@ class _Planner:
         if missing_only:
             for record in self._latest.values():
                 if grid_ready_for_review(record, self._resolver):
-                    for sid in record.scene_ids:
+                    for sid in record.unsplit_scene_ids:
                         if sid not in in_flight_scenes:
                             unsplit_by_scene[sid] = record
 

@@ -2,7 +2,7 @@
 
 import json
 import logging
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -11,11 +11,14 @@ from PIL import Image
 
 from lib.artifacts.artifact_activation import (
     ArtifactCurrencyResolver,
+    register_artifact_entries_atomically,
     register_current_artifact,
     register_current_resource_artifact,
 )
 from lib.artifacts.artifact_manifest import (
+    ArtifactBasis,
     ArtifactKey,
+    ArtifactManifestEntry,
     ArtifactManifestError,
     ArtifactStatus,
     ProjectArtifactManifestAdapter,
@@ -31,6 +34,7 @@ from server.routers.episodes import shot_status
 from server.routers.projects import versions as versions_router
 from server.services.grid import grid_split as grid_split_module
 from server.services.grid.grid_split import GridImageNotReadyError, apply_grid_split
+from server.services.grid.grid_submission import commit_grid_submission, grid_submission_section, plan_grid_submission
 from server.services.tasks.generation_tasks import execute_storyboard_task
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, stage_and_commit, use_generation_context, use_project_manager
@@ -38,7 +42,7 @@ from tests.integration.server.services.tasks.generation_tasks_support import fak
 
 
 @pytest.fixture
-def project_with_script(tmp_path, db_factory, monkeypatch):
+def project_with_script(tmp_path, db_factory, monkeypatch, request):
     bind_session_factory(monkeypatch, db_factory)
     p = tmp_path / "projects" / "test-project"
     for d in ("storyboards", "grids", "scripts"):
@@ -73,7 +77,7 @@ def project_with_script(tmp_path, db_factory, monkeypatch):
                         "video_prompt": f"action {i}",
                         "generated_assets": {"storyboard_image": None, "video_clip": None, "status": "pending"},
                     }
-                    for i in range(1, 4)
+                    for i in range(1, getattr(request, "param", 3) + 1)
                 ],
             }
         ),
@@ -88,7 +92,10 @@ def grid_with_image(project_with_script):
     grid = GridGeneration.create(
         episode=1,
         script_file="episode_1.json",
-        scene_ids=["E1S01", "E1S02", "E1S03"],
+        scene_ids=[
+            item["segment_id"]
+            for item in json.loads((project_with_script / "scripts/episode_1.json").read_text())["segments"]
+        ],
         rows=2,
         cols=2,
         grid_size="2K",
@@ -175,6 +182,47 @@ async def test_split_writes_cells_versions_script_manifest_and_supports_restore(
             ).status
             is ArtifactStatus.CURRENT
         )
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_grid_currency_ignores_video_edits_but_tracks_image_edits(project_with_script, grid_with_image, legacy):
+    root, grid = project_with_script, grid_with_image
+    _register_grid(root, grid)
+    await apply_grid_split("test-project", grid)
+    keys = {
+        ArtifactKey.episode_grid(1, grid.id): ("grids", grid.id, grid.grid_image_path),
+        ArtifactKey.episode_storyboard(1, "E1S02"): ("storyboards", "E1S02", "storyboards/scene_E1S02.png"),
+    }
+    if legacy:
+        resolver = ArtifactCurrencyResolver(root)
+        versions = VersionManager(root)
+        for key, (bucket, resource_id, path) in keys.items():
+            basis = resolver.resolve_basis(key)
+            assert basis is not None
+            inputs = basis.to_evidence_dict()["inputs"]
+            assert isinstance(inputs, dict)
+            for cell in inputs["cells"] if "cells" in inputs else [inputs["cell"]]:
+                index = cell["cell_index"]
+                cell["transition"] = (
+                    {"from_resource_id": grid.scene_ids[index - 1], "action": f"action {index}"} if index else None
+                )
+            old = ArtifactBasis.build(basis.kind, kind_version=1, inputs=inputs)
+            versions.add_version(bucket, resource_id, "", root / path, artifact_image_basis=old.to_evidence_dict())
+            register_artifact_entries_atomically(
+                root, {key: ArtifactManifestEntry(artifact_path=path, basis_digest=old.digest)}
+            )
+
+    script_path = root / "scripts" / grid.script_file
+    script = json.loads(script_path.read_text())
+    for field, index, status in [
+        ("video_prompt", 0, ArtifactStatus.CURRENT),
+        ("image_prompt", 1, ArtifactStatus.STALE),
+    ]:
+        script["segments"][index][field] = "changed"
+        script_path.write_text(json.dumps(script))
+        resolver = ArtifactCurrencyResolver(root)
+        for key, (_, _, path) in keys.items():
+            assert resolver.compare(key, artifact_path=path).status is status
 
 
 @pytest.fixture
@@ -504,3 +552,48 @@ async def test_split_uses_frozen_grid_ratio_and_falls_back_to_project_ratio(
     else:
         assert height > width
         assert abs(height / width - 16 / 9) < 0.05
+
+
+@pytest.mark.parametrize("project_with_script", [4], indirect=True)
+async def test_missing_split_storyboard_preserves_remaining_grid(project_with_script, grid_with_image):
+    root, grid = project_with_script, grid_with_image
+    _register_grid(root, grid)
+    await apply_grid_split("test-project", grid, scene_ids=["E1S01"])
+    (root / "storyboards/scene_E1S01.png").unlink()
+
+    async with grid_submission_section("test-project") as section:
+        plan = await plan_grid_submission(
+            project=json.loads((root / "project.json").read_text()),
+            project_path=root,
+            script=json.loads((root / "scripts" / grid.script_file).read_text()),
+            script_file=grid.script_file,
+            episode=1,
+            scene_ids=None,
+            missing_only=True,
+            section=section,
+            active_grid_tasks=AsyncMock(return_value=set()),
+        )
+        assert plan.unsplit_grid_ids == [grid.id]
+        tasks = commit_grid_submission(plan, root)
+    assert [task.grid.scene_ids for task in tasks] == [["E1S01"]]
+    remaining = GridManager(root).get(grid.id)
+    assert remaining is not None
+    result = await apply_grid_split("test-project", remaining, scene_ids=list(remaining.unsplit_scene_ids))
+    assert result.updated_scene_ids == ["E1S02", "E1S03", "E1S04"]
+
+
+@pytest.mark.parametrize("project_with_script", [4], indirect=True)
+async def test_resume_partial_grid_preserves_replaced_storyboard(project_with_script, grid_with_image):
+    grid = grid_with_image
+    _register_grid(project_with_script, grid)
+    await apply_grid_split("test-project", grid, scene_ids=["E1S01", "E1S02"])
+    replacement = project_with_script / "storyboards/scene_E1S01.png"
+    Image.new("RGB", (90, 160), "red").save(replacement)
+    original = replacement.read_bytes()
+
+    result = await apply_grid_split("test-project", grid)
+
+    assert result.updated_scene_ids == ["E1S03", "E1S04"]
+    assert replacement.read_bytes() == original
+    for scene_id in result.updated_scene_ids:
+        assert (project_with_script / f"storyboards/scene_{scene_id}.png").is_file()

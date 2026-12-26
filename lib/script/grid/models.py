@@ -134,6 +134,11 @@ class GridGeneration:
     reference_images: list[ReferenceImage] | None = None
     split_at: str | None = None
     video_aspect_ratio: str | None = None
+    split_scene_ids: tuple[str, ...] = ()
+
+    @property
+    def unsplit_scene_ids(self) -> tuple[str, ...]:
+        return tuple(sid for sid in self.scene_ids if sid not in self.split_scene_ids)
 
     def to_dict(self) -> dict:
         return {
@@ -155,6 +160,7 @@ class GridGeneration:
             "error_message": self.error_message,
             "reference_images": [r.to_dict() for r in self.reference_images] if self.reference_images else None,
             "split_at": self.split_at,
+            "split_scene_ids": list(self.split_scene_ids) if self.split_at else [],
             "video_aspect_ratio": self.video_aspect_ratio,
         }
 
@@ -184,6 +190,7 @@ class GridGeneration:
             if data.get("reference_images")
             else None,
             split_at=split_at,
+            split_scene_ids=tuple(data.get("split_scene_ids", data["scene_ids"])) if split_at else (),
             video_aspect_ratio=data.get("video_aspect_ratio"),
         )
 
@@ -199,6 +206,7 @@ class GridGeneration:
         """
         self.grid_image_path = f"grids/{self.id}.png"
         self.split_at = None
+        self.split_scene_ids = ()
         if self.status not in ("pending", "generating"):
             self.status = "completed"
             self.error_message = None
