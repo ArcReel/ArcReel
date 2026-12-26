@@ -2,8 +2,6 @@
 
 本仓库使用 GitHub Issues 管理议题，并通过 `gh` CLI 操作。标签含义见[分流标签](triage-labels.md)。
 
-常规规划与实施走 `poteto-mode`；需求与取舍澄清走 `grill-with-docs`，未知项繁多的探索走 `wayfinder`。仅在用户显式调用 `wayfinder`、`to-spec` 或 `to-tickets` 时才创建对应议题结构，常规任务与 `poteto-mode` 不创建 `Spec` 议题。运行 `triage`、`wayfinder`、`to-spec` 或 `to-tickets` 时，本文的仓库约定优先于 skill 的通用模板。
-
 ## 议题操作
 
 - 使用 gh 2.94 或更新版本。
@@ -21,7 +19,7 @@
 
 ## Wayfinding operations
 
-本节仅在用户显式调用 `wayfinder` 时适用。
+仅在显式运行 `wayfinder` 时适用，优先于 skill 的通用模板。
 
 - Map 是带 `wayfinder:map` 的 issue，正文记录 Notes、Decisions-so-far 和 Fog。各 ticket 按上述原生父子关系挂接，标签为 `wayfinder:<type>`（`research`、`prototype`、`grilling`、`task`）。
 - 查找下一项时，从 map 的开放子议题中筛出未认领且无开放 blocker 的项，再按 map 顺序选择。GitHub 汇总字段 `issue_dependencies_summary.blocked_by` 只计开放 blocker。
@@ -29,7 +27,7 @@
 
 ## Spec 与 ticket
 
-本节仅在用户显式调用 `to-spec` 或 `to-tickets` 时适用。
+仅在显式运行 `to-spec` 或 `to-tickets` 时适用，优先于 skill 的通用模板。
 
 | 类型 | 标题与标签 | 归属关系 |
 | --- | --- | --- |
