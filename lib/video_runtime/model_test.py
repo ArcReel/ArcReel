@@ -535,6 +535,8 @@ async def run_saved_model_test(
         )
         if backend is None:
             return ModelTestResult(False, media_type, None, "invalid_config", _t("missing_credentials"))
+        if "binary" not in backend.facts.question_kinds:
+            return ModelTestResult(False, media_type, None, "unsupported", _t("model_test_binary_required"))
         probe = DecisionRequest((), "2 + 2 = 4", {"ok": BinaryQuestion("Is this equation correct?")})
         started = time.perf_counter()
         try:

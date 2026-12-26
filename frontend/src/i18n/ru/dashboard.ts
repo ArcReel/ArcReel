@@ -2120,6 +2120,7 @@ export default {
   'media_type_decision': 'Решения',
   'endpoint_openai_decisions_display': 'OpenAI Decisions',
   'endpoint_gemini_decisions_display': 'Gemini Decisions',
+  'endpoint_gemini_vertex_decisions_display': 'Vertex AI Decisions',
   'endpoint_systemone_display': 'SystemOne',
   'pm_cap_video_input': 'Ввод видео',
   'pm_cap_audio_input': 'Ввод аудио',

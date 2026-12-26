@@ -166,10 +166,12 @@ async def test_decision_service_expires_pinned_model_at_utc_sunset(
         await session.commit()
     service = DecisionService(db_factory)
     target = await service.current_target()
-    assert target and target.model_id == "judge"
+    assert target
+    assert target.model_id == "judge"
     set_catalog_today(monkeypatch, shutdown)
     assert await service.current_target() is None
     selection = await service.current_selection()
     assert selection.status == "unavailable"
     assert selection.target is None
-    assert selection.automatic and selection.automatic.model_id == "other"
+    assert selection.automatic
+    assert selection.automatic.model_id == "other"
