@@ -1,7 +1,7 @@
 [project]
 name = "arcreel"
 # managed by release-please — do not bump manually
-version = "1.1.0"
+version = "1.1.1"
 description = "AI video generation workspace"
 readme = "README.md"
 requires-python = ">=3.14"
