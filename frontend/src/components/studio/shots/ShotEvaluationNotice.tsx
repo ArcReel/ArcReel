@@ -17,6 +17,7 @@ export function ShotEvaluationNotice({ project, episode, id, flag, disabled, ref
   const { t } = useTranslation("dashboard");
   const [busy, setBusy] = useState(false);
   const [timelines, setTimelines] = useState<EditTimelineSummary[]>();
+  const [attempt, retry] = useState(0);
   const [choice, choose] = useState("");
   const seconds = flag.verdict === "trim_recoverable" ? flag.recommended_out_sec?.toFixed(1) : null;
   const timeline = timelines?.find(item => item.id === choice) ?? timelines?.[0];
@@ -28,7 +29,7 @@ export function ShotEvaluationNotice({ project, episode, id, flag, disabled, ref
       if (!controller.signal.aborted) setTimelines([...timelines].sort((a, b) => b.updated_at.localeCompare(a.updated_at)));
     }).catch(error => { if (!controller.signal.aborted) toast(errMsg(error), "error"); });
     return () => controller.abort();
-  }, [project, episode, seconds, toast]);
+  }, [project, episode, seconds, toast, attempt]);
   async function apply(trim: boolean) {
     setBusy(true);
     try {
@@ -40,6 +41,10 @@ export function ShotEvaluationNotice({ project, episode, id, flag, disabled, ref
       }
       refresh?.();
     } catch (error) {
+      if (trim) {
+        setTimelines(undefined);
+        retry(n => n + 1);
+      }
       toast(errMsg(error), "error");
     } finally {
       setBusy(false);
