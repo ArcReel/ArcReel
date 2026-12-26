@@ -85,7 +85,7 @@ export function AgentHeader({ child, onBack, onClose }: {
   const [deepLink] = useState(!!location.approvalId);
   useEffect(() => { if (!deepLink) heading.current?.focus({ preventScroll: true }); }, [deepLink]);
   return (
-    <header className="flex h-12 shrink-0 items-center gap-1 px-3">
+    <header className="flex h-12 min-w-0 shrink-0 items-center gap-1 px-3 max-md:px-2">
       <MessageSquare aria-hidden className="mr-1 size-4 shrink-0 text-muted-foreground" />
       <h2 ref={heading} tabIndex={-1} title={title} aria-label={title} className="min-w-0 flex-1 truncate text-sm font-semibold outline-none">
         {!child && session && location.session !== NEW_SESSION
@@ -101,7 +101,7 @@ export function AgentHeader({ child, onBack, onClose }: {
       )}
       {!child && badge && <span role="status" className={badgeClass}>{badge}</span>}
       {!child && <ContextUsage key={location.session} />}
-      <Button variant="ghost" size="icon-sm" aria-label={t("studio_agent_close")} onClick={onClose}><X aria-hidden /></Button>
+      <Button variant="ghost" size="icon-sm" className="max-md:size-10" aria-label={t("studio_agent_close")} onClick={onClose}><X aria-hidden /></Button>
     </header>
   );
 }

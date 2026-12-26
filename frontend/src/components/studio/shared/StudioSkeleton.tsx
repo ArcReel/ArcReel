@@ -187,14 +187,14 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
   const chrome = useWindowChrome();
   const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
   const body = <>
-    <div style={{ width: layout.sidebarPx }}
+    {layout.sidebar !== "sheet" && <div style={{ width: layout.sidebarPx }}
       className="surface-island shrink-0 space-y-6 overflow-hidden p-3">
       <Bar className="h-10 w-full" />
       {["w-3/4", "w-1/2", "w-2/3", "w-4/5", "w-1/3"].map(width =>
         <div key={width} className="flex items-center gap-3">
           <Bar className="size-5 shrink-0" />{layout.sidebar === "full" && <Bar className={`h-3 ${width}`} />}
         </div>)}
-    </div>
+    </div>}
     {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
     <div className={`flex min-w-0 flex-1 flex-col ${chrome ? "gap-0" : "gap-(--studio-gap)"}`}>
       {chrome === null && <TopBar />}

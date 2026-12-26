@@ -45,7 +45,7 @@ export function EditableTitle({ value, heading, label, maxLength, onSave }: {
       className="group flex max-w-full items-center gap-1 rounded-md text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
       onClick={() => { focusInput.current = true; setDraft({ base: value, text: value }); }}>
       <span className="truncate">{heading}</span>
-      <Pencil aria-hidden className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+      <Pencil aria-hidden className="size-3.5 shrink-0 text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
     </button>
   ) : (
     <input aria-label={label} maxLength={maxLength} value={draft.text} className="w-full rounded-lg bg-card px-2 py-1 outline-none ring-2 ring-inset ring-primary"

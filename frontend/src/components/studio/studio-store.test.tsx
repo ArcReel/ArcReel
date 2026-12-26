@@ -38,6 +38,26 @@ afterEach(() => {
   HTMLElement.prototype.scrollTo = originalScrollTo;
 });
 
+it("移动面板互斥，检查器的两个入口同步，换项目后全部收起", () => {
+  const { enterProject, setInspectorDrawerOpen, setMobileOverlay } = useStudioStore.getState();
+  enterProject("demo");
+  setMobileOverlay("inspector");
+  expect(useStudioStore.getState().inspectorDrawerOpen).toBe(true);
+  for (const overlay of ["sidebar", "bin", "none"] as const) {
+    setMobileOverlay(overlay);
+    expect(useStudioStore.getState().inspectorDrawerOpen).toBe(false);
+    setInspectorDrawerOpen(false);
+    expect(useStudioStore.getState().mobileOverlay).toBe(overlay);
+    setInspectorDrawerOpen(true);
+    expect(useStudioStore.getState().mobileOverlay).toBe("inspector");
+  }
+  setInspectorDrawerOpen(false);
+  expect(useStudioStore.getState().mobileOverlay).toBe("none");
+  setMobileOverlay("inspector");
+  enterProject(null);
+  expect(useStudioStore.getState()).toMatchObject({ mobileOverlay: "none", inspectorDrawerOpen: false });
+});
+
 describe("返回原处恢复滚动位置", () => {
   it("定位离开后列表卸载，返回时重新挂载的列表回到原位置", () => {
     useStudioStore.getState().enterProject("demo");
@@ -101,6 +121,13 @@ async function openShotNotification(shotId: string) {
 }
 
 describe("工作台定位", () => {
+  beforeEach(() => {
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1024);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("查看筛选外的镜头再返回，恢复原筛选；已删除的镜头不改变位置", async () => {
     const router = renderWorkbench("episodes/1/shots?shot=E1S3");
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));

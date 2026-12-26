@@ -4,6 +4,7 @@ import { lazyNamed, preloadOnIdle } from "@/utils/lazy-component";
 import { Suspense, useContext, useEffect, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
+import { MobileSheet } from "./mobile/MobileSheet";
 import { ColumnResize } from "./layout/ColumnResize";
 import { MaterialLibrary } from "./materials/MaterialLibrary";
 import { AssetStage } from "./assets/AssetStage";
@@ -33,7 +34,7 @@ import { EditStageBody } from "./edit/EditStage";
  * - STAGE_MOUNTS[stage].inspector  检查器内容，自行安排滚动区与底部固定区（InspectorScroll 为只需滚动的内容）。
  *                                  资产详情与网格一起挂载；分镜草稿存在检查器之外，展开或收起 Agent 时保留。
  * - STAGE_MOUNTS[stage].title      检查器标题，缺省为「检查器」。
- * - STAGE_MOUNTS.edit.bin          剪辑素材库，按 layout.bin 的 full / narrow 两种宽度排版
+ * - STAGE_MOUNTS.edit.bin          剪辑素材库，按 layout.bin 选择列宽或底部面板
  * - data-studio-mount             剪辑舞台的预览与导出
  * - StudioProjectSettings          项目设置（导航岛与内容岛，自行排版）
  */
@@ -120,11 +121,12 @@ export function StudioWorkArea() {
     warmProjectSettings();
   }), []);
   const chrome = useWindowChrome();
-  const { location } = useStudio();
+  const { location, layout } = useStudio();
+  const mobile = layout.mode === "mobile";
   const mount = STAGE_MOUNTS[location.stage];
   return (
-    <div data-testid="studio-workarea" className={`relative flex min-h-0 min-w-0 flex-col ${chrome ? "gap-0" : "gap-(--studio-gap)"}`}>
-      {chrome === null && <StudioTopBar />}
+    <div data-testid="studio-workarea" className={`relative flex min-h-0 min-w-0 flex-col ${mobile ? "flex-1" : chrome ? "gap-0" : "gap-(--studio-gap)"}`}>
+      {(mobile || chrome === null) && <StudioTopBar />}
       {location.view === "settings" ? (
         <Suspense fallback={<ProjectSettingsSkeleton />}><StudioProjectSettings key={location.project} /></Suspense>
       ) : location.view === "source" ? (
@@ -152,6 +154,16 @@ function StageColumns({ stage, title, inspector, bin }: {
   const { location, layout } = useStudio();
   const canvas = (location.view === "workbench" && location.stage === "edit") ||
     (location.view === "source" && inspector === null);
+  if (layout.mode === "mobile") {
+    return <>
+      <main data-testid="studio-stage" data-stage-content={location.view === "workbench" ? location.stage : location.view}
+        className={`flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden ${canvas ? "" : "bg-card"}`}>
+        {stage}
+      </main>
+      {layout.inspector !== "off" && <InspectorOverlay title={title}>{inspector}</InspectorOverlay>}
+      {layout.bin === "sheet" && bin && <MobileBin>{bin}</MobileBin>}
+    </>;
+  }
   const inspectorVisible = layout.inspectorPx > 0;
   const innerVars = {
     "--studio-inner": [layout.binPx ? `${layout.binPx}px` : null, "minmax(0,1fr)", inspectorVisible ? `${layout.inspectorPx}px` : null]
@@ -181,16 +193,36 @@ function StageColumns({ stage, title, inspector, bin }: {
   );
 }
 
+function MobileBin({ children }: { children: ReactNode }) {
+  const { t } = useTranslation("dashboard");
+  const { location } = useStudio();
+  const open = useStudioStore(s => s.mobileOverlay === "bin");
+  const setOverlay = useStudioStore(s => s.setMobileOverlay);
+  return (
+    <MobileSheet side="bottom" height="tall" className="h-[88dvh]" open={open && location.session === null}
+      onOpenChange={next => setOverlay(next ? "bin" : "none")} aria-label={t("studio_bin")} data-testid="studio-bin-sheet">
+      <div className="flex h-12 shrink-0 items-center border-b border-border px-3">
+        <h2 className="flex-1 font-semibold">{t("studio_bin")}</h2>
+        <Button variant="ghost" size="icon" className="size-10" aria-label={t("common:close")} onClick={() => setOverlay("none")}>
+          <X aria-hidden />
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">{children}</div>
+    </MobileSheet>
+  );
+}
+
 function InspectorHeader({ closable, title }: { closable: boolean; title?: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
   return (
-    <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-3">
+    <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-3 max-md:h-12">
       {title ?? <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("studio_inspector")}</h2>}
       {closable ? (
         <Button
           variant="ghost"
           size="icon-sm"
+          className="max-md:size-10"
           aria-label={t("studio_inspector_close")}
           title={t("studio_inspector_close")}
           onClick={() => setDrawerOpen(false)}
@@ -207,12 +239,25 @@ function InspectorOverlay({ children, title }: { children: ReactNode; title?: Re
   const { layout, location } = useStudio();
   const isAsset = location.view === "assets";
   const open = useStudioStore(s => s.inspectorDrawerOpen);
-  const overlay = layout.mode === "drawers";
-  const closed = layout.inspector === "drawer" && !open;
-  const { panel, shown, closing } = useInspectorPresence<boolean, HTMLElement>(closed ? null : true);
+  const setOverlay = useStudioStore(s => s.setMobileOverlay);
   const preview = useContext(PreviewActions);
   // 收起抽屉时保留资产草稿和取景框正在使用的生成操作。
-  if (!shown && !isAsset && !preview?.image && !preview?.video) return null;
+  const keepMounted = isAsset || Boolean(preview?.image || preview?.video);
+  const mobile = layout.mode === "mobile";
+  const overlay = layout.mode === "drawers";
+  const closed = layout.inspector === "drawer" && !open;
+  const { panel, shown, closing } = useInspectorPresence<boolean, HTMLElement>(mobile || closed ? null : true);
+  if (mobile) {
+    return (
+      <MobileSheet side="bottom" height="tall" className="h-[88dvh]" keepMounted={keepMounted}
+        open={open && location.session === null} onOpenChange={next => setOverlay(next ? "inspector" : "none")}
+        aria-label={t("studio_inspector")} data-testid="studio-inspector">
+        <InspectorHeader closable title={title} />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+      </MobileSheet>
+    );
+  }
+  if (!shown && !keepMounted) return null;
   return (
     <aside
       ref={panel}
