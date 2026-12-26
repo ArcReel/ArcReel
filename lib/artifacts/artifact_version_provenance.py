@@ -162,7 +162,8 @@ def parse_image_version_basis(
         basis = ArtifactBasis.from_evidence_dict(raw)
     except (TypeError, ValueError) as exc:
         raise ValueError("version does not contain complete image artifact metadata") from exc
-    if basis.kind not in allowed_kinds or basis.kind_version != 1 or not isinstance(raw, Mapping):
+    versions = (1, 2) if basis.kind in {"artifact-visual/grid-composite", "artifact-visual/grid-member"} else (1,)
+    if basis.kind not in allowed_kinds or basis.kind_version not in versions or not isinstance(raw, Mapping):
         raise ValueError("version does not contain complete image artifact metadata")
     inputs = raw.get("inputs")
     if not isinstance(inputs, Mapping) or not _image_basis_matches_resource(
@@ -173,6 +174,28 @@ def parse_image_version_basis(
     ):
         raise ValueError("image artifact metadata does not match the selected resource")
     return basis
+
+
+def matching_grid_basis(
+    target: ArtifactBasis, resource_type: str, resource_id: str, record: Mapping[str, Any]
+) -> ArtifactBasis:
+    """Keep the selected v1 digest when only the retired transition differs."""
+    try:
+        saved = parse_image_version_basis(resource_type, resource_id, record)
+    except ValueError:
+        return target
+    if saved.kind_version != 1 or saved.kind != target.kind:
+        return target
+    inputs = saved.to_evidence_dict()["inputs"]
+    assert isinstance(inputs, dict)
+    cells = inputs.get("cells") if resource_type == "grids" else [inputs.get("cell")]
+    if not isinstance(cells, list):
+        return target
+    for cell in cells:
+        if not isinstance(cell, dict):
+            return target
+        cell.pop("transition", None)
+    return saved if ArtifactBasis.build(saved.kind, kind_version=2, inputs=inputs) == target else target
 
 
 @dataclass(frozen=True, slots=True)

@@ -7,7 +7,7 @@ Artifact Manifest currency inputs.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import InitVar, dataclass, field, replace
 from pathlib import Path
 
 from lib.artifacts.artifact_manifest import ArtifactBasis
@@ -74,9 +74,9 @@ class GridStoryboardVisual:
 
     resource_id: str
     image_prompt: object
-    video_prompt: object
+    video_prompt: InitVar[object] = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, video_prompt: object) -> None:
         _require_non_empty("grid member resource_id", self.resource_id)
 
 
@@ -550,7 +550,7 @@ def project_basis_records_asset_names(project: Mapping[str, object]) -> bool:
 def _build_image_basis(kind: str, inputs: dict[str, object], *, asset_names: bool) -> ArtifactBasis:
     return ArtifactBasis.build(
         kind,
-        kind_version=1,
+        kind_version=2 if kind in {_GRID_COMPOSITE_KIND, _GRID_MEMBER_KIND} else 1,
         inputs=inputs if asset_names else without_asset_names(kind, inputs),
     )
 
@@ -651,28 +651,14 @@ def _validate_grid_members(
 
 
 def _project_grid_cells(members: Sequence[GridStoryboardVisual]) -> list[dict[str, object]]:
-    cells: list[dict[str, object]] = []
-    for index, member in enumerate(members):
-        transition: dict[str, object] | None = None
-        if index:
-            previous = members[index - 1]
-            transition = {
-                "from_resource_id": previous.resource_id,
-                "action": _project_grid_action(previous.video_prompt),
-            }
-        cells.append(
-            {
-                "cell_index": index,
-                "resource_id": member.resource_id,
-                "image_prompt": project_grid_image_prompt(member.image_prompt),
-                "transition": transition,
-            }
-        )
-    return cells
-
-
-def _project_grid_action(video_prompt: object) -> str:
-    return video_prompt if isinstance(video_prompt, str) else ""
+    return [
+        {
+            "cell_index": index,
+            "resource_id": member.resource_id,
+            "image_prompt": project_grid_image_prompt(member.image_prompt),
+        }
+        for index, member in enumerate(members)
+    ]
 
 
 def _reference_evidence(references: Sequence[VisualReference]) -> list[dict[str, object]]:

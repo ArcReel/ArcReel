@@ -35,11 +35,6 @@ def _extract_image_desc(scene: dict, references: Sequence[ReferenceImageSlot] = 
     return render_reference_mentions(project_grid_image_prompt(scene.get("image_prompt", "")), references)
 
 
-def _extract_action(scene: dict) -> str:
-    prompt = scene.get("video_prompt")
-    return prompt if isinstance(prompt, str) else ""
-
-
 def _compute_panel_aspect(grid_aspect_ratio: str, rows: int, cols: int) -> str:
     """从整体宫格比例推算单格比例。
 
@@ -64,29 +59,13 @@ def build_grid_prompt(
     grid_aspect_ratio: str | None = None,
     references: Sequence[ReferenceImageSlot] = (),
 ) -> str:
-    """Render the grid image prompt with first-last frame chain structure.
-
-    Args:
-        scenes: List of scene dicts with image_prompt and video_prompt fields.
-        id_field: Key in each scene dict for the scene ID.
-        rows: Number of rows in the grid.
-        cols: Number of columns in the grid.
-        style: Project style.
-        style_description: Project style description.
-        aspect_ratio: Aspect ratio for each cell (default "16:9").
-        references: The reference images sent with the request, in array order; they are
-            declared as 图N on the first line and addressed as such in the cell texts.
-
-    Returns:
-        The complete grid prompt.
-    """
+    """Render each shot's opening image in row-major order."""
     total = rows * cols
     n_scenes = len(scenes)
     if n_scenes > total:
         raise ValueError(f"分镜数 {n_scenes} 超过 {rows}×{cols} 宫格的画格数 {total}，分组应先切块再构建 prompt")
 
     effective_grid_ar = grid_aspect_ratio or aspect_ratio
-    first = scenes[0]
     panel_aspect_ratio = _compute_panel_aspect(effective_grid_ar, rows, cols)
     parts = []
     if declaration := reference_images_declaration(references):
@@ -97,29 +76,20 @@ def build_grid_prompt(
 - 恰好 {rows} 行 {cols} 列，共 {total} 个画格，阅读顺序：从左到右，从上到下
 - 整体图片比例：{effective_grid_ar}
 - 每个画格比例：{panel_aspect_ratio}，所有画格大小完全相同
-- 画格之间无边框、无间隙、无留白，紧密排列
+- 各格只画本镜的起始画面，相邻画格之间用等宽、同色的细实线分隔，分隔线贯穿整行或整列
 - 不得合并画格、不得遗漏画格、不得错位排列
 - 所有画格保持一致的角色外观、光线和色彩风格""")
-    chain = ["【帧链节奏】", "本宫格采用首尾帧链式结构：", "- 格0 是第一个场景的开场画面"]
-    if n_scenes > 1:
-        chain.append(f"- 格1~格{n_scenes - 1} 是相邻场景的过渡帧（前一场景的结束 = 后一场景的开始）")
-    chain.append("- 相邻格之间应体现画面的自然过渡和动作延续")
-    parts.append("\n".join(chain))
-    cells = [
-        "【各格内容】",
-        f"格0（row1 col1）— {first.get(id_field, '')}开场：",
-        f"  {_extract_image_desc(first, references)}",
-    ]
-    for index in range(1, total):
-        label = f"格{index}（row{index // cols + 1} col{index % cols + 1}）— "
+    cells = ["【各格内容】"]
+    for index in range(total):
+        label = f"格{index}（row{index // cols + 1} col{index % cols + 1}）"
         if index >= n_scenes:
             cells.append(label + "空占位：纯灰色背景，无任何内容")
         else:
-            prev, current = scenes[index - 1], scenes[index]
-            cells.append(f"{label}{prev.get(id_field, '')}→{current.get(id_field, '')}过渡：")
-            cells.append(f"  {_extract_action(prev)}，过渡到 {_extract_image_desc(current, references)}")
+            scene = scenes[index]
+            cells.append(f"{label}{scene.get(id_field, '')}：")
+            cells.append(f"  {_extract_image_desc(scene, references)}")
     parts.append("\n".join(cells))
     if lines := media_style_lines(style, style_description):
         parts.append("\n".join(lines))
-    parts.append(f"Avoid: {IMAGE_EXCLUSIONS}、边框、画格间隙或留白、合并 / 缺失 / 错位的画格、连续全景（非分格）")
+    parts.append(f"Avoid: {IMAGE_EXCLUSIONS}、外边框、宽分隔带、合并 / 缺失 / 错位的画格、连续全景（非分格）")
     return "\n\n".join(parts)

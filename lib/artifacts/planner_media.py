@@ -17,6 +17,7 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.artifacts.artifact_version_provenance import (
     is_uploaded_video_version,
+    matching_grid_basis,
     parse_typed_media_version_target,
     uploaded_video_version_basis,
 )
@@ -79,6 +80,19 @@ from lib.speech.speech_presentation import (
 
 class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
     """规划音频/视频、持久化呈现、成片、BGM 与剪映草稿的目标态条目。"""
+
+    def _add_if_present(self, key: ArtifactKey, artifact_path: str, basis: ArtifactBasis) -> None:
+        if basis.kind in {"artifact-visual/grid-composite", "artifact-visual/grid-member"}:
+            entry = self.manifest_snapshot.entries.get(key) if self.manifest_snapshot else None
+            if entry is not None and entry.basis_digest != basis.digest:
+                bucket = "grids" if basis.kind == "artifact-visual/grid-composite" else "storyboards"
+                resource_id = str(key.components[1])
+                histories = self._load_versions([(bucket, resource_id)], selected_only=True).get(bucket)
+                history = histories.get(resource_id) if isinstance(histories, Mapping) else None
+                record = selected_media_record(history) if isinstance(history, Mapping) else None
+                if record is not None:
+                    basis = matching_grid_basis(basis, bucket, resource_id, record)
+        super()._add_if_present(key, artifact_path, basis)
 
     def _plan_typed_media(self, target: str | None = None, kind: str | None = None) -> None:
         if "typed-media" in self._planned:
