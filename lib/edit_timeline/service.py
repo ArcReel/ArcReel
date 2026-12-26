@@ -495,6 +495,7 @@ class EditTimelineService:
         summary: str,
         operations: Sequence[TimelineOperation],
         author: RevisionAuthor,
+        expected_video: tuple[str, str, int] | None = None,
     ) -> EditTimelineWriteResult:
         """在单条时间线写锁内检查基线，再原子应用整批操作。"""
         normalized_summary = summary.strip()
@@ -524,6 +525,7 @@ class EditTimelineService:
             sources,
             unit_ids,
             author,
+            expected_video,
         )
         await self.reconcile_render_pins(project_name, timeline_id)
         return self._write_result(sources, written)
@@ -555,6 +557,7 @@ class EditTimelineService:
         sources: EpisodeSources,
         unit_ids: set[str],
         author: RevisionAuthor,
+        expected_video: tuple[str, str, int] | None,
     ) -> tuple[_Written, EpisodeSources]:
         store = self._store(project_name)
         with store.locked_timeline(timeline_id) as document, ExitStack() as locks:
@@ -576,7 +579,7 @@ class EditTimelineService:
                     latest_revision=latest.number,
                     action="correct_operations",
                 )
-            if any(
+            if expected_video or any(
                 isinstance(operation, SetSubtitle) or getattr(operation, "material_id", None)
                 for operation in operations
             ):
@@ -588,6 +591,11 @@ class EditTimelineService:
                     mid for operation in operations if isinstance(mid := getattr(operation, "material_id", None), str)
                 }
                 sources = episode_sources(self._projects, project_name, script, unit_ids, material_ids=material_ids)
+            if expected_video:
+                kind, unit_id, version = expected_video
+                media = sources.media.get(unit_id)
+                if sources.script.video_resource_type != kind or not media or media.video_version != version:
+                    raise EditTimelineError("operation_invalid", "视频版本已变更")
             try:
                 applied = apply_operations(
                     latest.content,

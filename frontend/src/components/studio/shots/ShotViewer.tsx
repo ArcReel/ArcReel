@@ -398,7 +398,9 @@ function useComparison(list: VersionInfo[], key: string, groupId?: string) {
     .sort((a, b) => (a.candidate_index ?? 0) - (b.candidate_index ?? 0)) : [];
   const versions = group.length >= 2 ? group : list;
   const a = versions.find(v => key === picks.key && v.version === picks.a) ?? versions.find(v => v.is_current) ?? versions[0];
-  const b = versions.find(v => key === picks.key && v.version === picks.b && v !== a) ?? versions.find(v => v !== a);
+  const b = versions.find(v => key === picks.key && v.version === picks.b && v !== a)
+    ?? versions.find(v => v !== a && v.candidate_group_id === a?.candidate_group_id && v.evaluation?.verdict === "defect" && !v.evaluation.dismissed)
+    ?? versions.find(v => v !== a);
   const pick = (slot: "a" | "b", version: number) => setPicks({
     key, a: slot === "b" && version === a.version ? b?.version : a.version,
     b: slot === "a" && version === b?.version ? a.version : b?.version, [slot]: version,
