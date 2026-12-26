@@ -1,5 +1,6 @@
 """集生命周期管理服务（HTTP 路由与 Agent MCP 共用）。"""
 
+import json
 import logging
 from typing import Annotated, Any, Literal, Self
 
@@ -14,7 +15,9 @@ from lib.episode.episode_management import move_episode as move_episode_entry
 from lib.episode.episode_source_commands import EpisodeSourceError
 from lib.episode.source_kinds import SourceKind
 from lib.i18n import _ as i18n_message
+from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_sync_transaction
+from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE, UnsupportedProjectSchemaError
 from lib.script.blank_script import BlankScriptError, start_blank_script
 from server.services.runtime import (
     CallerContext,
@@ -313,6 +316,28 @@ def _patch_episode_meta_sync(
     try:
         with services.projects.locked_script(scope.project_name, value.script) as script:
             script[value.field] = value.value
+    except FileNotFoundError, NotADirectoryError:
+        return ToolOutcome(
+            problem=ToolProblem(
+                "file_not_found",
+                _zh("script_not_found", name=value.script),
+                action="get_project_context",
+                params={"path": value.script},
+            )
+        )
+    except UnsupportedProjectSchemaError as exc:
+        return ToolOutcome(
+            problem=ToolProblem(
+                MIGRATION_FAILURE_CODE,
+                _zh(MIGRATION_FAILURE_CODE, name=exc.project_name or scope.project_name, reason=exc.violation),
+            )
+        )
+    except ApiError as exc:
+        return ToolOutcome(problem=ToolProblem(exc.key, _zh(exc.key, **exc.params), params=exc.params or None))
+    except json.JSONDecodeError as exc:
+        return ToolOutcome(problem=unexpected_problem("patch_episode_meta", exc))
+    except ValueError as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_input", str(exc)))
     except Exception as exc:
         return ToolOutcome(problem=unexpected_problem("patch_episode_meta", exc))
     return ToolOutcome(

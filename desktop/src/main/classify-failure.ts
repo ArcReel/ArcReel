@@ -6,11 +6,13 @@ type Cause =
   | "missing_module"
   | "port_in_use"
   | "db_locked"
+  | "db_corrupt"
+  | "migration_failed"
   | "stall_timeout"
   | "blocked_spawn";
 const causes: [RegExp, Cause, Kind, string, string][] = [
   [
-    /Data directory:/i,
+    /Data directory:|readonly database|attempt to write a readonly database/i,
     "data_dir",
     "persistent",
     "无法写入本地数据目录，请确认该文件夹具备写入权限与足够空间。",
@@ -50,6 +52,20 @@ const causes: [RegExp, Cause, Kind, string, string][] = [
     "transient",
     "工作空间正被另一个 ArcReel 进程占用，请先关闭其他窗口后再重试。",
     "Your workspace is in use by another ArcReel process. Close other windows and try again.",
+  ],
+  [
+    /database disk image is malformed|file is not a database|sqlite3\.DatabaseError/i,
+    "db_corrupt",
+    "persistent",
+    "本地数据库文件已损坏或与当前版本不兼容。请先备份数据目录，再复制诊断信息联系支持。",
+    "The local database file is damaged or incompatible. Back up your data folder, then copy diagnostics for support.",
+  ],
+  [
+    /\balembic\b|migration failed|OperationalError:.*(?:no such table|no such column|duplicate column)/i,
+    "migration_failed",
+    "persistent",
+    "本地数据库结构升级失败。请确认数据目录未被云盘同步锁定后点击「重新启动」，或复制诊断信息提交反馈。",
+    "Local database schema upgrade failed. Make sure cloud sync is not locking your data folder and click Restart, or copy diagnostics to report.",
   ],
   [
     /stall timeout|ETIMEDOUT|EAGAIN/i,
@@ -96,7 +112,7 @@ export function classifyFailure(message: string, exitedBeforeBoot = false) {
   )?.[1];
   const syscall = message.match(/, (mkdir|stat|open|unlink)\b/)?.[1];
   const op =
-    cause === "data_dir"
+    cause === "data_dir" && /Data directory:/i.test(message)
       ? syscall === "mkdir"
         ? "mkdir"
         : "probe"

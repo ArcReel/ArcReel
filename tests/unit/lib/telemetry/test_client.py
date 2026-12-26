@@ -1048,3 +1048,27 @@ async def test_agent_turn_records_error_stage_and_allowlisted_skills(monkeypatch
     finally:
         telemetry._queue.clear()
         telemetry._enabled = False
+
+
+def test_event_names_match_product_event_format() -> None:
+    import re
+    from typing import get_args
+
+    from lib.telemetry.client import EventName
+
+    pattern = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
+    events = (*tuple(str(item) for item in get_args(EventName.__value__)), "desktop_boot")
+    assert len(events) >= 16
+    for name in events:
+        assert len(name) <= 48, name
+        assert not name.startswith(("web_", "docs_")), name
+        assert pattern.fullmatch(name), name
+
+
+def test_detect_locale_falls_back_from_c_locale_to_posix_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    from lib.telemetry import client as client_mod
+
+    monkeypatch.setattr(client_mod.locale, "getlocale", lambda: ("C", "UTF-8"))
+    assert client_mod._detect_locale({"LANG": "zh_CN.UTF-8"}) == "zh_CN"
+    assert client_mod._detect_locale({"LC_ALL": "C.UTF-8", "LANG": "en_US.UTF-8@euro"}) == "en_US"
+    assert client_mod._detect_locale({"LANG": "C"}) == "unknown"

@@ -5,24 +5,119 @@
 （记账层的失败分类）同理——它按异常类型认出「下载失败」，而记账层在 backend 层之下。
 """
 
+import re
+
 import httpx2
 
+from lib.infra.api_errors import ApiError
 from lib.infra.retry import NonRetryableError
+
+_UPSTREAM_CODE_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{1,63}")
+_MINIMAX_STATUS_CODES: dict[int, str] = {
+    1002: "rate_limit_exceeded",
+    1004: "authentication_error",
+    1008: "insufficient_balance",
+    1013: "insufficient_balance",
+    1026: "content_filter",
+    1027: "content_filter",
+    2013: "invalid_parameter",
+}
+
+
+def extract_upstream_error_code(body: object) -> str | None:
+    """从供应商结构化响应体或 SDK 错误对象提取有界机器错误码，绝不返回自由文本。"""
+    if body is None:
+        return None
+    if isinstance(body, dict):
+        base_resp = body.get("base_resp")
+        if isinstance(base_resp, dict):
+            mm_code = base_resp.get("status_code")
+            if isinstance(mm_code, int) and not isinstance(mm_code, bool) and mm_code in _MINIMAX_STATUS_CODES:
+                return _MINIMAX_STATUS_CODES[mm_code]
+        candidates: list[object] = []
+        error = body.get("error")
+        if isinstance(error, dict):
+            candidates.extend((error.get("code"), error.get("type"), error.get("status")))
+        errors = body.get("errors")
+        if isinstance(errors, list | tuple):
+            for entry in errors[:5]:
+                if isinstance(entry, dict):
+                    candidates.extend((entry.get("code"), entry.get("type"), entry.get("status")))
+        output = body.get("output")
+        if isinstance(output, dict):
+            candidates.extend((output.get("code"), output.get("err_code")))
+        data = body.get("data")
+        if isinstance(data, dict):
+            candidates.extend((data.get("err_code"), data.get("error_code"), data.get("code")))
+        candidates.extend(
+            (
+                body.get("err_code"),
+                body.get("error_code"),
+                body.get("code"),
+                body.get("fail_reason"),
+                body.get("failure_reason"),
+                body.get("status_reason"),
+            )
+        )
+        for item in candidates:
+            if isinstance(item, str) and _UPSTREAM_CODE_TOKEN.fullmatch(item.strip()):
+                return item.strip()
+        return None
+
+    obj_candidates: list[object] = [
+        getattr(getattr(body, "error", None), "code", None),
+        getattr(getattr(body, "error", None), "type", None),
+        getattr(getattr(body, "error", None), "status", None),
+    ]
+    obj_errors = getattr(body, "errors", None)
+    if isinstance(obj_errors, list | tuple):
+        for entry in obj_errors[:5]:
+            if isinstance(entry, dict):
+                obj_candidates.extend((entry.get("code"), entry.get("type"), entry.get("status")))
+            else:
+                obj_candidates.extend(
+                    (getattr(entry, "code", None), getattr(entry, "type", None), getattr(entry, "status", None))
+                )
+    obj_candidates.extend(
+        (
+            getattr(body, "err_code", None),
+            getattr(body, "error_code", None),
+            getattr(body, "code", None),
+        )
+    )
+    for candidate in obj_candidates:
+        if isinstance(candidate, str) and _UPSTREAM_CODE_TOKEN.fullmatch(candidate.strip()):
+            return candidate.strip()
+    return None
 
 
 class ProviderResponseError(RuntimeError):
     """响应中的错误码只用于本地分类，不保留整个供应商响应。"""
 
-    def __init__(self, message: str, *, body: object = None, status_code: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        body: object = None,
+        status_code: int | None = None,
+        provider_code: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
-        error = body.get("error") if isinstance(body, dict) else None
-        code = error.get("code") if isinstance(error, dict) else None
-        self.provider_code = code if isinstance(code, str) else None
+        explicit = (
+            provider_code.strip()
+            if isinstance(provider_code, str) and _UPSTREAM_CODE_TOKEN.fullmatch(provider_code.strip())
+            else None
+        )
+        self.provider_code = explicit or extract_upstream_error_code(body)
 
 
 class ProviderTaskFailedError(ProviderResponseError):
     """上游异步任务进入失败终态。"""
+
+
+class PollTimeoutError(TimeoutError):
+    """异步轮询超出本地最大等待时间预算。"""
 
 
 class InvalidProviderResponseError(ProviderResponseError):
@@ -110,7 +205,9 @@ def raise_for_status_redacted(response: httpx2.Response) -> None:
 
 
 def provider_http_status_code(exc: BaseException) -> int | None:
-    """提取 HTTP / SDK 状态异常携带的 HTTP 状态码（100～599）；非状态异常返回 None。"""
+    """提取 HTTP / SDK 状态异常携带的 HTTP 状态码（100～599）；本地领域异常与非状态异常返回 None。"""
+    if isinstance(exc, ApiError) or type(exc).__module__.startswith("lib.agent."):
+        return None
     if isinstance(exc, httpx2.HTTPStatusError):
         return exc.response.status_code
     response = getattr(exc, "response", None)

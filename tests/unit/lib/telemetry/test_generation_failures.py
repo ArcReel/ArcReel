@@ -185,3 +185,82 @@ def test_transfer_failure_keeps_stage_and_transport_category(cause, category):
         assert facts == committed
         assert (facts.failure_code, facts.failure_stage, facts.failure_category) == (exc.code, stage, category)
         assert "private" not in repr(facts)
+
+
+def test_poll_timeout_and_multi_vendor_poll_bodies_classify_with_upstream_origin():
+    from lib.backends.http_status_errors import PollTimeoutError, ProviderTaskFailedError
+
+    timed_out = observe_failure(PollTimeoutError("private_task_id"), submitted=True)
+    assert (
+        timed_out.failure_code,
+        timed_out.failure_stage,
+        timed_out.failure_category,
+        timed_out.failure_origin,
+    ) == ("poll_timeout", "poll", "timeout", "upstream_provider")
+
+    cases = [
+        ({"state": "failed", "err_code": "ModerationBlocked"}, "content_policy"),
+        ({"output": {"task_status": "FAILED", "code": "DataInspectionFailed"}}, "content_policy"),
+        ({"error": {"code": "OutputVideoSensitiveContentDetected"}}, "content_policy"),
+        ({"base_resp": {"status_code": 1008, "status_msg": "private"}}, "quota_exceeded"),
+        ({"output": {"code": "Throttling.RateQuota"}}, "rate_limited"),
+        ({"err_code": "BadRequest"}, "invalid_parameter"),
+        ({"errors": [{"code": "safety", "message": "private"}]}, "content_policy"),
+    ]
+    for body, expected_code in cases:
+        exc = ProviderTaskFailedError("private_upstream_msg", body=body)
+        facts = observe_failure(exc, submitted=True)
+        assert facts.failure_code == expected_code
+        assert facts.failure_category == expected_code
+        assert facts.failure_stage == "poll"
+        assert facts.failure_origin == "upstream_provider"
+        assert "private" not in repr(facts).lower()
+
+    from lib.backends.http_status_errors import ProviderResponseError
+
+    sync_rejected = observe_failure(
+        ProviderResponseError("private_sync_reject", provider_code="moderation_blocked"), submitted=False
+    )
+    assert (sync_rejected.failure_code, sync_rejected.failure_stage, sync_rejected.failure_origin) == (
+        "content_policy",
+        "submit",
+        "upstream_provider",
+    )
+
+
+def test_local_api_errors_do_not_leak_http_status_and_unwrapped_exceptions_mark_arcreel_bug():
+    from lib.agent.cli_lifecycle import CliPathInvalidError
+    from lib.backends.http_status_errors import provider_http_status_code
+    from lib.infra.api_errors import NotFoundError
+
+    api_err = NotFoundError("file_not_found", path="/Users/private/file.png")
+    cli_err = CliPathInvalidError("bad path", path="/Users/private/cli")
+    assert provider_http_status_code(api_err) is None
+    assert provider_http_status_code(cli_err) is None
+
+    bug_facts = observe_failure(KeyError("private_field_value"), submitted=False)
+    assert bug_facts.failure_origin == "arcreel_bug"
+    assert bug_facts.exception_type == "KeyError"
+    assert bug_facts.http_status is None
+    assert "private" not in repr(bug_facts).lower()
+
+    import errno
+
+    from lib.backends.http_status_errors import ArtifactDownloadError
+
+    disk_full = ArtifactDownloadError(detail="private_output_path")
+    disk_full.__cause__ = OSError(errno.ENOSPC, "No space left on device")
+    disk_facts = observe_failure(disk_full, submitted=True)
+    assert (disk_facts.failure_code, disk_facts.failure_category, disk_facts.failure_origin) == (
+        "artifact_download_failed",
+        "local_storage",
+        "user_environment",
+    )
+    assert "private" not in repr(disk_facts).lower()
+
+    unwrapped_enospc = observe_failure(OSError(errno.ENOSPC, "private_path_disk_full"), submitted=True)
+    assert (unwrapped_enospc.failure_category, unwrapped_enospc.failure_origin) == (
+        "local_storage",
+        "user_environment",
+    )
+    assert "private" not in repr(unwrapped_enospc).lower()
