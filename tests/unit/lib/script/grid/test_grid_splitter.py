@@ -71,3 +71,29 @@ class TestSplitGridImage:
         assert len(cells) == 4
         for cell in cells:
             assert cell.getcolors() == [(cell.width * cell.height, gray)]
+
+    def test_gray_dividers_matching_checkerboard_mean(self):
+        grid = Image.new("RGB", (256, 256))
+        for x in range(8):
+            for y in range(8):
+                value = 64 if (x + y) % 2 else 192
+                grid.paste((value,) * 3, (32 * x, 32 * y, 32 * (x + 1), 32 * (y + 1)))
+        grid.paste((128,) * 3, (129, 0, 130, 256))
+        grid.paste((128,) * 3, (0, 129, 256, 130))
+
+        cells = split_grid_image(grid, 2, 2, "1:1")
+
+        assert cells[0].size == (129, 129)
+        for cell in cells:
+            assert cell.getchannel("R").histogram()[128] == 0
+
+    def test_preserves_white_wall_beside_black_divider(self):
+        grid = Image.new("RGB", (600, 200), "gray")
+        grid.paste("white", (282, 0, 300, 200))
+        grid.paste("black", (300, 0, 302, 200))
+
+        left, right = split_grid_image(grid, 1, 2, "3:2")
+
+        assert left.size == (300, 200)
+        assert left.crop((282, 0, 300, 200)).getcolors() == [(3600, (255, 255, 255))]
+        assert right.getcolors() == [(right.width * right.height, (128, 128, 128))]

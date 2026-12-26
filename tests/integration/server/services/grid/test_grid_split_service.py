@@ -580,3 +580,20 @@ async def test_missing_split_storyboard_preserves_remaining_grid(project_with_sc
     assert remaining is not None
     result = await apply_grid_split("test-project", remaining, scene_ids=list(remaining.unsplit_scene_ids))
     assert result.updated_scene_ids == ["E1S02", "E1S03", "E1S04"]
+
+
+@pytest.mark.parametrize("project_with_script", [4], indirect=True)
+async def test_resume_partial_grid_preserves_replaced_storyboard(project_with_script, grid_with_image):
+    grid = grid_with_image
+    _register_grid(project_with_script, grid)
+    await apply_grid_split("test-project", grid, scene_ids=["E1S01", "E1S02"])
+    replacement = project_with_script / "storyboards/scene_E1S01.png"
+    Image.new("RGB", (90, 160), "red").save(replacement)
+    original = replacement.read_bytes()
+
+    result = await apply_grid_split("test-project", grid)
+
+    assert result.updated_scene_ids == ["E1S03", "E1S04"]
+    assert replacement.read_bytes() == original
+    for scene_id in result.updated_scene_ids:
+        assert (project_with_script / f"storyboards/scene_{scene_id}.png").is_file()
