@@ -17,6 +17,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -56,6 +57,7 @@ from server.http.i18n import Translator
 from server.routers.assets._asset_derivative_status import register_derivative_status_routes
 from server.routers.assets._asset_derivatives import register_derivative_routes
 from server.routers.assets._asset_prompt_preview import register_asset_prompt_preview_routes
+from server.services.assets.asset_sheets import keep_edited_sheets
 from server.services.project.asset_identity import delete_project_asset, merge_project_asset, rename_project_asset
 
 logger = logging.getLogger(__name__)
@@ -267,6 +269,9 @@ def build_asset_router(
         req: dict[str, Any],
         _t: Translator,
     ):
+        keep_existing_images = req.get("keep_existing_images", False)
+        if not isinstance(keep_existing_images, bool):
+            raise HTTPException(status_code=422, detail="keep_existing_images must be a boolean")
         for field in update_fields:
             value = req.get(field)
             if value is not None and not isinstance(value, str):
@@ -307,8 +312,17 @@ def build_asset_router(
                                 continue
                             entry[field] = req[field]
 
+                def keep(_project_file: Path) -> None:
+                    keep_edited_sheets(manager, project_name, asset_type, {entry_name})
+
                 with project_change_source("webui"):
-                    result = manager.update_asset_entry(asset_type, project_name, entry_name, _mutate)
+                    result = manager.update_asset_entry(
+                        asset_type,
+                        project_name,
+                        entry_name,
+                        _mutate,
+                        on_commit=keep if keep_existing_images and req.get("description") is not None else None,
+                    )
                 return {"success": True, result_key: result}
 
             async with collect_displaced_media():

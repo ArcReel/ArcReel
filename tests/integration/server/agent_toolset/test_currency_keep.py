@@ -1,0 +1,124 @@
+from pathlib import Path
+
+import pytest
+
+from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
+from lib.artifacts.artifact_manifest import ArtifactKey
+from lib.artifacts.artifact_registration import register_current_artifact
+from lib.artifacts.version_manager import VersionManager
+from lib.project.project_manager import ProjectManager
+from lib.script.script_history import script_revision
+from server.services.admission.asset_sheet_batch import collect_asset_sheet_statuses
+from server.services.currency.shot_currency import episode_shot_status
+from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
+
+@pytest.fixture
+def ctx(tmp_path: Path) -> ToolHarness:
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    return ToolHarness(project_name="demo", data_root=tmp_path, pm=pm)
+
+
+def _select(root: Path, key: ArtifactKey, resource: str, name: str, path: str):
+    (root / path).write_bytes(b"selected")
+    basis = ArtifactCurrencyResolver(root).resolve_basis(key)
+    assert basis
+    VersionManager(root).add_version(
+        resource, name, "prompt", source_file=root / path, artifact_image_basis=basis.to_evidence_dict()
+    )
+    register_current_artifact(root, key, artifact_path=path, basis=basis)
+
+
+async def test_upsert_keeps_only_named_sheets_and_rolls_back_on_failure(ctx, monkeypatch):
+    pm = ctx.pm
+    root = pm.get_project_path("demo")
+    for name in ("Alice", "Bob"):
+        pm.add_character("demo", name, "白衣")
+        path = f"characters/{name}.png"
+        pm.update_project_character_sheet("demo", name, path)
+        _select(root, ArtifactKey.asset_sheet("character", name), "characters", name, path)
+
+    async def edit(entries, **options):
+        return await run_declared_tool(
+            "upsert_project_assets", ctx, {"table": "characters", "entries": entries, **options}
+        )
+
+    def statuses():
+        return {row["name"]: row["status"] for row in collect_asset_sheet_statuses(pm, "demo")[1]}
+
+    assert (await edit({"Bob": {"description": "绿衣"}})).value
+    assert (await edit({"Alice": {"description": "蓝衣"}}, keep_existing_images=True)).value
+    assert statuses() == {"Alice": "current", "Bob": "stale"}
+    original = VersionManager.commit_sheet_keep
+
+    def fail_second(self, kind, name, **kwargs):
+        return name != "Bob" and original(self, kind, name, **kwargs)
+
+    monkeypatch.setattr(VersionManager, "commit_sheet_keep", fail_second)
+    result = await edit({"Alice": {"description": "黄衣"}, "Bob": {"description": "紫衣"}}, keep_existing_images=True)
+    assert result.problem
+    assert pm.load_project("demo")["characters"]["Alice"]["description"] == "蓝衣"
+    assert statuses() == {"Alice": "current", "Bob": "stale"}
+
+
+async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(ctx, monkeypatch):
+    pm = ctx.pm
+    root = pm.get_project_path("demo")
+    path = "storyboards/scene_E1S01.png"
+    filename = "episode_1.json"
+    pm.save_script(
+        "demo",
+        {
+            "episode": 1,
+            "title": "第一集",
+            "content_mode": "narration",
+            "summary": "摘要",
+            "novel": {"title": "小说", "chapter": "第一章"},
+            "segments": [
+                {
+                    "segment_id": "E1S01",
+                    "duration_seconds": 4,
+                    "novel_text": "雨落",
+                    "characters_in_segment": [],
+                    "image_prompt": "雨天",
+                    "video_prompt": "落雨",
+                    "generated_assets": {"storyboard_image": path},
+                }
+            ],
+        },
+        filename,
+    )
+    _select(root, ArtifactKey.episode_storyboard(1, "E1S01"), "storyboards", "E1S01", path)
+
+    async def edit(**fields):
+        return await run_declared_tool(
+            "patch_episode_script",
+            ctx,
+            {
+                "script": filename,
+                "base_revision": script_revision(pm.load_script("demo", filename)),
+                "operations": [{"op": "update", "id": "E1S01", "fields": fields}],
+                "keep_existing_images": True,
+            },
+        )
+
+    def status():
+        return episode_shot_status(pm, "demo", 1)["shots"]["E1S01"]["storyboard_status"]
+
+    first = await edit(image_prompt="细雨")
+    assert first.value.success
+    assert not first.value.regeneration_required_ids
+    assert status() == "current"
+    second = await edit(image_prompt="大雨", video_prompt="雷声")
+    assert second.value.success
+    assert second.value.regeneration_required_ids == ("E1S01",)
+    assert status() == "current"
+    before = pm.load_script("demo", filename)
+    monkeypatch.setattr(VersionManager, "commit_sheet_keep", lambda *_args, **_kwargs: False)
+    assert not (await edit(image_prompt="晴天")).value.success
+    assert pm.load_script("demo", filename) == before
+    assert status() == "current"

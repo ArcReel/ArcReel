@@ -10,6 +10,7 @@ import copy
 import logging
 import re
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Annotated, Any, Protocol
 
@@ -20,12 +21,14 @@ from lib.artifacts.artifact_activation import (
     prepare_episode_script_manifest_commit,
 )
 from lib.artifacts.artifact_manifest import (
+    MANIFEST_FILENAME,
     ArtifactKey,
     ArtifactManifestAdapter,
     ArtifactManifestEntry,
     ArtifactManifestError,
     ProjectArtifactManifestAdapter,
 )
+from lib.artifacts.formal_write import formal_write_transaction
 from lib.episode.episode_paths import episode_script_filename
 from lib.infra.validation_messages import default_translate
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key
@@ -274,6 +277,8 @@ class ScriptBatchEditor:
         self,
         project_name: str,
         command: ScriptBatchEditCommand,
+        *,
+        on_commit: Callable[[dict[str, Any], dict[str, Any], frozenset[str]], None] | None = None,
     ) -> ScriptBatchEditResult:
         """所有入口在同一临界区内判断镜号、参照位置、分配新号并一次提交。"""
         change = ScriptChange()
@@ -338,6 +343,14 @@ class ScriptBatchEditor:
 
         def finalize_manifest(_script_path: Path) -> None:
             project_dir = self._pm.get_project_path(project_name)
+
+            def commit() -> None:
+                with formal_write_transaction(project_dir / MANIFEST_FILENAME) if on_commit else nullcontext():
+                    if commit_manifest:
+                        commit_manifest()
+                    if on_commit:
+                        on_commit(original, candidate, frozenset(affected_ids))
+
             trash_entries(
                 project_dir,
                 episode=episode_number or 0,
@@ -345,7 +358,7 @@ class ScriptBatchEditor:
                 entries=departed,
                 before=before_files,
                 removed=removed_ids,
-                then=(lambda: media.commit(project_dir, commit_manifest)) if media.records else commit_manifest,
+                then=(lambda: media.commit(project_dir, commit)) if media.records else commit,
             )
 
         try:

@@ -272,7 +272,14 @@ class ProjectAssetOperations(ProjectScriptStore):
             self.update_project(project_name, _mutate)
         return added
 
-    def upsert_assets(self, project_name: str, table: str, entries: dict[str, dict]) -> dict[str, Any]:
+    def upsert_assets(
+        self,
+        project_name: str,
+        table: str,
+        entries: dict[str, dict],
+        *,
+        on_commit: Callable[[Path], None] | None = None,
+    ) -> dict[str, Any]:
         """按 table（characters/scenes/props/products）+ name upsert 资产：不存在则新增、存在则改字段。
 
         在 `update_project` 的单一文件锁内完成 read-modify-write；apply 后、落盘前对结果
@@ -380,7 +387,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             if new_errors:
                 raise ValueError("project.json 结构校验失败: " + "; ".join(sorted(new_errors)))
 
-        self.update_project(project_name, _mutate)
+        self.update_project(project_name, _mutate, on_commit=on_commit)
         return {
             "added": added,
             "merged": merged,
