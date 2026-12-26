@@ -1,6 +1,6 @@
 """视频版本的机器检查信号：黑屏段、卡帧段、镜头切换点。
 
-三项信号都由随包 ffmpeg 在本地一次解码算出（``blackdetect`` / ``freezedetect`` / ``scene`` 打分），
+画面信号与末尾静音由随包 ffmpeg 在本地一次解码算出（``blackdetect`` / ``freezedetect`` / ``scene`` 打分），
 时间以首帧为 0，与联系表标注、剪辑时间线的入出点同一时间轴。信号只作提示：黑屏与卡帧是疑似问题，
 镜头切换点是结构信息，不是缺陷。
 
@@ -24,7 +24,7 @@ from lib.infra.subprocess_deadline import SubprocessDeadlineExceeded, run_with_d
 
 logger = logging.getLogger(__name__)
 
-SIGNALS_SCHEMA = 1
+SIGNALS_SCHEMA = 2
 
 BLACK_MIN_SECONDS = 0.1
 FREEZE_MIN_SECONDS = 0.5
@@ -42,6 +42,7 @@ TAG_CUT = "CUT"
 _BLACK_RE = re.compile(r"black_start:(-?[\d.]+)\s+black_end:(-?[\d.]+)")
 _FREEZE_START_RE = re.compile(r"lavfi\.freezedetect\.freeze_start:\s*(-?[\d.]+)")
 _FREEZE_END_RE = re.compile(r"lavfi\.freezedetect\.freeze_end:\s*(-?[\d.]+)")
+_SILENCE_RE = re.compile(r"silence_(start|end):\s*(-?[\d.]+)")
 _SHOT_START_RE = re.compile(r"\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:(-?[\d.]+)")
 
 
@@ -68,6 +69,8 @@ class VideoSignals:
     cuts: tuple[float, ...]
     """镜头切换点：新镜头首帧的起点。"""
 
+    last_speech_end_seconds: float | None = None
+
     @property
     def shots(self) -> tuple[TimeSpan, ...]:
         starts = (0.0, *self.cuts)
@@ -88,6 +91,7 @@ class VideoSignals:
     def to_json(self) -> dict[str, Any]:
         return {
             "duration_seconds": self.duration_seconds,
+            "last_speech_end_seconds": self.last_speech_end_seconds,
             "black": [[span.start, span.end] for span in self.black],
             "freeze": [[span.start, span.end] for span in self.freeze],
             "cuts": list(self.cuts),
@@ -99,6 +103,7 @@ class VideoSignals:
         try:
             return cls(
                 duration_seconds=float(data["duration_seconds"]),
+                last_speech_end_seconds=float(end) if (end := data["last_speech_end_seconds"]) is not None else None,
                 black=tuple(TimeSpan(float(start), float(end)) for start, end in data["black"]),
                 freeze=tuple(TimeSpan(float(start), float(end)) for start, end in data["freeze"]),
                 cuts=tuple(float(cut) for cut in data["cuts"]),
@@ -136,6 +141,7 @@ def _parse_signals(log: str, duration: float) -> VideoSignals:
     freeze: list[TimeSpan] = []
     cuts: list[float] = []
     freeze_start: float | None = None
+    speech_end = duration if "Audio:" in log else None
     for line in log.splitlines():
         if (match := _BLACK_RE.search(line)) is not None:
             black.append(TimeSpan(float(match.group(1)), float(match.group(2))))
@@ -145,6 +151,12 @@ def _parse_signals(log: str, duration: float) -> VideoSignals:
             if freeze_start is not None:
                 freeze.append(TimeSpan(freeze_start, float(match.group(1))))
             freeze_start = None
+        elif match := _SILENCE_RE.search(line):
+            seconds = float(match[2])
+            if match[1] == "start":
+                speech_end = seconds if seconds > _TIME_EPSILON else None
+            elif abs(duration - seconds) > 0.12:
+                speech_end = duration
         elif "showinfo" in line and (match := _SHOT_START_RE.search(line)) is not None:
             cuts.append(float(match.group(1)))
     if freeze_start is not None:
@@ -153,6 +165,7 @@ def _parse_signals(log: str, duration: float) -> VideoSignals:
     freeze = _without(freeze, black)
     return VideoSignals(
         duration_seconds=_rounded(duration),
+        last_speech_end_seconds=_rounded(speech_end) if speech_end is not None else None,
         black=tuple(TimeSpan(_rounded(span.start), _rounded(span.end)) for span in black),
         freeze=tuple(TimeSpan(_rounded(span.start), _rounded(span.end)) for span in freeze),
         cuts=tuple(sorted({_rounded(cut) for cut in cuts if cut > _TIME_EPSILON})),
@@ -190,7 +203,10 @@ async def detect_signals(video_path: Path, frame_times: Sequence[float]) -> Vide
         "0:v:0",
         "-vf",
         filters,
-        "-an",
+        "-map",
+        "0:a:0?",
+        "-af",
+        "silencedetect=noise=-35dB:d=0.15",
         "-f",
         "null",
         "-",

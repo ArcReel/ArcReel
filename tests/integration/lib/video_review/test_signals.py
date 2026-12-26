@@ -43,6 +43,7 @@ async def test_a_plain_moving_clip_has_no_signals(tmp_path: Path) -> None:
 
     assert (signals.black, signals.freeze, signals.cuts) == ((), (), ())
     assert len(signals.shots) == 1
+    assert signals.last_speech_end_seconds is None
 
 
 async def test_second_lookup_of_the_same_video_hits_the_cache(clip: Path, tmp_path: Path) -> None:
@@ -127,3 +128,43 @@ async def test_without_signals_the_sheet_is_unmarked(clip: Path) -> None:
 
     assert all(frame.tags == () for sheet in sheets for frame in sheet.frames)
     assert sum(len(sheet.frames) for sheet in sheets) == 6
+
+
+@pytest.mark.parametrize(
+    ("audio", "end"), [("sine=duration=3.6", 3.6), ("anullsrc=d=5", None), ("sine=duration=5", 5.0)]
+)
+async def test_last_speech_end(clip: Path, audio: str, end: float | None) -> None:
+    import asyncio
+    import subprocess
+
+    from lib.infra.ffmpeg import ffmpeg_executable
+
+    video = clip.with_name("audio.mp4")
+    await asyncio.to_thread(
+        subprocess.run,
+        [
+            ffmpeg_executable(),
+            "-i",
+            str(clip),
+            "-f",
+            "lavfi",
+            "-i",
+            audio,
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-c:v",
+            "copy",
+            "-af",
+            "apad=whole_dur=5",
+            "-c:a",
+            "aac",
+            str(video),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    signals = await _signals(video)
+    assert signals.last_speech_end_seconds == end
+    assert VideoSignals.from_json(signals.to_json()) == signals
