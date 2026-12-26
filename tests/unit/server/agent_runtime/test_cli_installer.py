@@ -326,6 +326,34 @@ async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_te
     ]
     assert recorded_events == [("cli_update", True, None, None)]
 
+    attempted_urls.clear()
+    recorded_events.clear()
+
+    async def mirror_down_then_github_ok(home, *argv, **kwargs):
+        if argv[0] != "curl":
+            return await original(home, *argv, **kwargs)
+        url = argv[-1]
+        filename = argv[-2]
+        attempted_urls.append(url)
+        if url.startswith("https://mirror.example/"):
+            kwargs["job"].detail = "curl: (22) 502 Bad Gateway"
+            return False
+        data = f"{official_digest}  {asset}\n".encode() if filename == "SHA256SUMS" else official_archive
+        await asyncio.to_thread(write_file, home / filename, data)
+        return True
+
+    monkeypatch.setattr(cli_installer, "_run", mirror_down_then_github_ok)
+    fallback_job = cli_installer.CliJob("install")
+    await cli_installer.install_cli(layout, "pi", fallback_job, proxy_prefix="https://mirror.example/")
+    assert fallback_job.phase == "completed"
+    assert fallback_job.error is None
+    assert attempted_urls == [
+        f"https://mirror.example/https://github.com/earendil-works/pi/releases/latest/download/{asset}",
+        f"https://github.com/earendil-works/pi/releases/latest/download/{asset}",
+        "https://github.com/earendil-works/pi/releases/latest/download/SHA256SUMS",
+    ]
+    assert recorded_events == [("cli_install", True, None, None)]
+
 
 async def test_system_proxy_passes_into_installer_and_falls_back_to_direct_on_proxy_failure(tmp_path, monkeypatch):
     for key in (

@@ -407,6 +407,7 @@ async def _stage(home: Path, installer: _Installer, job: CliJob, *, proxy_prefix
     checksums = home / "SHA256SUMS"
     candidates = _candidate_base_urls(installer.url, proxy_prefix)
     verified = False
+    checksums_downloaded = False
     last_failure: Literal["download", "verify"] = "download"
     for index, base_url in enumerate(candidates):
         is_last = index == len(candidates) - 1
@@ -426,16 +427,18 @@ async def _stage(home: Path, installer: _Installer, job: CliJob, *, proxy_prefix
                 continue
             job.error = last_failure
             return
-        if index == 0 and not await _download(
-            home,
-            checksums.name,
-            f"{installer.url}/SHA256SUMS",
-            job,
-            proxy_env=effective_proxy,
-            allow_direct_fallback=from_system_proxy,
-        ):
-            job.error = "download"
-            return
+        if not checksums_downloaded:
+            if not await _download(
+                home,
+                checksums.name,
+                f"{installer.url}/SHA256SUMS",
+                job,
+                proxy_env=effective_proxy,
+                allow_direct_fallback=from_system_proxy,
+            ):
+                job.error = "download"
+                return
+            checksums_downloaded = True
         if await run_sync_transaction(_verify_pi_archive, archive):
             verified = True
             break
