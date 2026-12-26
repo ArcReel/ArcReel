@@ -15,7 +15,7 @@ Open **Project assets** in the left sidebar to create and manage characters, sce
 
 - **Filter and fill missing sheets.** Filter cards by type, name, or status. When you select an episode, referenced assets appear first and unused cards show **Not in this episode**. Click **Fill missing sheets for this episode** or switch to **All episodes** and click **Fill missing project sheets** to review counts and estimates before batch submitting. Items that already have a sheet, are generating, or are locked by image editing are skipped automatically.
 - **Upload and switch versions.** Click **Upload Asset Sheet** in the inspector to replace a sheet with finished artwork. Click version thumbnails to preview and restore past versions. Click any shot ID under **Appearances** to jump to that shot, then click **Back to where I was** to return.
-- **Handle description edits.** After editing a description, the card shows **Description changed**, though the existing sheet remains usable. If the existing sheet still fits, save the description and click **Keep existing sheet** at no cost. Style or reference image changes still mark generated sheets as stale.
+- **Handle description edits.** A sheet marked **Description changed** is still usable for video. Save your changes and optionally click **Review changes** to compare descriptions. If the sheet still fits, click **Keep existing image** beside the notice. This accepts the current description, style, and references for this version at no charge. The choice stays with that version when you switch away and back.
 - **Custom visual style.** Under **Project settings**, **Style**, choose **Preset templates** or write a **Custom style** description with an optional reference image. With a vision-capable **Auxiliary text model** configured, click **Extract style from image** to draft the description from the reference image.
 - **Cross-project reuse and sandbox generation.** Choose **Add to Library** to copy an asset's sheet, description, and looks into the **Global asset library**, then use **Import from library** in another project. To experiment with prompts outside a shot, open **Materials** to generate candidate images or clips, then click **Use as reference** or **Apply to** a shot.
 
@@ -56,7 +56,7 @@ In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in sc
 2. Click **Generate storyboard image**, click **Pick storyboard** to reuse an existing image, or drag an image into the frame. Use **Add composition ref** when you want to carry over framing or lighting.
 3. Once approved, click **Generate video**. When the selected video model supports end frames, use **Pick end frame** to set the ending image. Requests with an end frame are rejected if the model does not support them.
 4. Click **Open viewer** or press Space to browse the episode with arrow keys and compare versions in **Side by side** or **Slider** mode. When a shot has both a storyboard and a video, click **Side by side** below the stage to compare the opening frame against playback.
-5. If a storyboard shows **Prompt changed** after a minor edit, click **Review changes** and then **Keep current image** to confirm without regenerating or paying again.
+5. If a storyboard still fits after you change its prompt, style, or referenced assets, click **Keep existing image** beside the notice. This accepts all current inputs for that image without a charge or a new version. Click **Review changes** first if you want to compare prompts.
 
 ### Grid storyboards and splitting {#grid-storyboards}
 
@@ -64,7 +64,9 @@ In non-ad storyboard-to-video projects, you can draw consecutive shots on one co
 
 1. Click **All shots** (`G` or `Alt+G`), click **Select**, and check the target shots.
 2. Set **Image method** to **Grid**, review the estimated call count (each composite counts as 1 call), and submit. Existing storyboard images remain active until you split.
-3. When the composite finishes, open any shot in that group and click **Review and split composite**. Check each cell and shot ID before confirming. Shots with an existing storyboard receive a new version while older versions stay in history.
+3. In the shot inspector, click **Review and split composite**. Check the shot IDs and clear any cells with a framing error or content from adjacent cells. Confirm the split. ArcReel tries to remove borders and adds a storyboard version only for each selected shot. You can restore earlier versions from history or ask the Agent to split specific shots. If the composite changes, reopen it for review.
+
+**Already split** marks cells you have used. Unselected shots keep their existing images. Shots without an image stay in the missing list. Split the remaining cells later or generate individual images. Each cell depicts the opening frame of its shot. Changing only the video prompt leaves the composite and its storyboard images current. Shots removed from the script are skipped.
 
 Grids automatically size to `2×2` or `3×3` matching the project aspect ratio, splitting larger selections across multiple composites. Denser `4×4` and `5×5` grids unlock only when the image model's resolution tier is set to `4K` so per-cell detail stays high enough for video generation.
 
@@ -81,22 +83,26 @@ Reference-to-video projects skip storyboard images and edit shot text directly i
 
 ## Batch queues, checks, and recovery {#batch-and-recovery}
 
-- **Batch runs.** In **All shots**, click **Select**, pick shots, and choose **Fill missing** or **Regenerate**. The summary lists fresh runs, regenerations, skipped reasons, and call counts. If selected shots already have an unsplit composite, ArcReel reminds you to split it first to avoid paying for single-shot images. Clicking **Hand off to Agent** drafts the ready and skipped lists in chat without auto-sending.
+- **Batch runs.** In **All shots**, click **Select**, pick shots, and choose **Fill missing** or **Regenerate**. The summary lists fresh runs, regenerations, skipped reasons, and call counts. If selected shots already have an unsplit composite, ArcReel reminds you to split it first to avoid paying for single-shot images. **Hand off to Agent** drafts the executable shots and lists reasons for skipped shots without sending the draft. Shots with unsaved edits are skipped.
 - **Gap checks.** Click **Next step** in the top bar to open **Pending items** grouped by stage. Click any item to jump straight to it, then click **Back to where I was** to restore your previous view, filters, and selection.
 - **Queue control and recovery.** Open **Tasks** in the sidebar to inspect queued, running, and failed jobs. Only queued tasks can be cancelled with **Cancel task** or **Cancel all**; running tasks complete so spend is not wasted. When a video finishes upstream but fails to download, click **Retry download** to fetch the result with no new submission or charge.
 
+### Review media evaluations {#media-evaluation}
+
+With a decision model enabled, ArcReel evaluates supported media after saving it. **Auto-selected** marks the preferred candidate. A manual choice made while the group was running takes priority. A failed evaluation leaves the saved output available. You can dismiss a false alarm. For suggested trims, see [Trim the ending on a timeline](./editing-and-export.md#trim-ending).
+
 ## Artifact currency rules {#artifact-currency}
 
-ArcReel evaluates each official artifact against its direct inputs at generation time:
+ArcReel checks each artifact against the inputs used to generate it or last accepted for that version.
 
 | Status | Meaning | Touched by default Fill missing |
 |---|---|---|
 | Current | Matches the current script, prompt, style, and upstream media | Kept unchanged |
-| Stale | Usable for preview and export, but inputs changed after generation | Kept unchanged (use **Regenerate** to refresh) |
+| Stale | Usable for preview and export, but inputs changed since generation or acceptance | Kept unchanged (use **Regenerate** to refresh) |
 | Missing | No usable official artifact exists | Generated |
 | Blocked | Broken reference or record requiring manual repair | Skipped, never auto-billed |
 
-Manually uploaded sheets, storyboards, and videos track file content rather than prompt inputs, so editing prompts does not make them stale. Switching back to an AI-generated version re-evaluates its generation inputs.
+Manually uploaded sheets, storyboards, and videos track file content rather than prompt inputs, so editing prompts does not make them stale. Switching back to an AI-generated version re-evaluates the inputs used to generate it or last accepted for it.
 
 ## Limits at a glance {#limits-at-a-glance}
 

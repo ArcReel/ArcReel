@@ -22,6 +22,10 @@ The timeline has four tracks (**Video**, **Narration**, **Subtitles**, and **Mus
 - **Volume, hold, and transitions.** Use the **Inspector** to adjust source audio volume, end **Hold** duration, and the **Transition** to the next clip. Selectable transitions for new cuts are **Hard cut**, **Dissolve**, **Fade through black**, and **Fade through white**.
 - **Fix missing clips and edit shots.** Click the missing-video badge in the toolbar to jump to gaps. If a swapped video is shorter than the clip's out point, the issue list shows the shortfall so you can choose a longer version or trim the out point. Click **Edit prompt** in the inspector to revise and regenerate the underlying shot; every clip reusing that shot receives the new version.
 
+### Trim the ending on a timeline {#trim-ending}
+
+For **Ending defect**, check the last line and action. If a trim is suggested, select an edit timeline and click **Trim to … s on timeline**. Create a timeline first if needed. This moves the clip out-point and leaves the source video intact. For missing dialogue or a visual defect, compare other versions before regenerating.
+
 ## Voiceover and character speech {#voiceover-and-speech}
 
 - **Narration audio (TTS).** Available for **Narration/Commentary** projects. In project settings, pick **TTS narration** or **Post-production voiceover**. **TTS narration** defaults to **Follow global settings** for TTS model, voice ID, and speed, or you can switch to **Project override** (some models do not support speed control). Audition one line to check pronunciation on names before batching an episode. If a narration clip runs longer than its video clip, ArcReel mixes it at full length with an overlap warning and trims only audio extending past the end of the timeline. **Post-production voiceover** skips audio generation so you can record externally.
