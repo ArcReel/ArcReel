@@ -42,6 +42,7 @@ type EventName = Literal[
     "mcp_tool_rollup",
     "rework_performed",
     "delivery_completed",
+    "media_evaluation",
 ]
 type Snapshot = Callable[[], Awaitable[dict[str, object]]]
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -328,6 +329,21 @@ class TelemetryClient:
                 error_code=error_code,
                 duration_ms=duration_ms,
             )
+
+    def media_evaluation(
+        self,
+        *,
+        auto_pick_kept: bool | None = None,
+        eval_flagged_picked: bool | None = None,
+        trim_rescue_applied: bool | None = None,
+    ) -> None:
+        values = {
+            "auto_pick_kept": auto_pick_kept,
+            "eval_flagged_picked": eval_flagged_picked,
+            "trim_rescue_applied": trim_rescue_applied,
+        }
+        if flags := {key: value for key, value in values.items() if isinstance(value, bool)}:
+            self.record("media_evaluation", flags)
 
     def rework(self, action: str, project: str, target: str, *, resource_type: str | None = None) -> None:
         self.record(

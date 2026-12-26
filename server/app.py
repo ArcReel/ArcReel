@@ -147,6 +147,7 @@ from server.routers.providers import (
 from server.routers.system import api_keys, object_storage, onboarding, system, system_config, usage
 from server.routers.system import auth as auth_router
 from server.services.decision_service import DecisionService
+from server.services.media_evaluation.post_generation import CandidatePicker, evaluate_saved
 from server.services.project.coalesce import RequestCoalescer, application_reads
 from server.services.project.project_events import ProjectEventService
 from server.services.tasks.generation_context import invalidate_backend_cache
@@ -446,6 +447,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
 
     logger.info("启动 GenerationWorker...")
     app.state.decision_service = DecisionService()
+    picker = CandidatePicker()
     worker = create_generation_worker()
     app.state.generation_worker = worker
     from server.services.tasks.worker_runtime import register_active_generation_worker
@@ -512,6 +514,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             worker.stop(),
             return_exceptions=True,
         )
+        await picker.stop()
         register_active_generation_worker(None)
 
         from lib.custom_provider.endpoint_test import shutdown_trial_runs
@@ -776,7 +779,17 @@ mount_remote_mcp(app, remote_mcp_host)
 
 
 def create_generation_worker() -> GenerationWorker:
-    return GenerationWorker(executor=execute_generation_task, resume_executor=execute_resume_video_task)
+    async def execute(task: dict[str, Any], *, claimed_provider_id: str | None) -> dict[str, Any]:
+        result = await execute_generation_task(task, claimed_provider_id=claimed_provider_id)
+        await evaluate_saved(app.state.decision_service, task, result)
+        return result
+
+    async def resume(task: dict[str, Any], *, job_id: str) -> dict[str, Any]:
+        result = await execute_resume_video_task(task, job_id=job_id)
+        await evaluate_saved(app.state.decision_service, task, result)
+        return result
+
+    return GenerationWorker(executor=execute, resume_executor=resume)
 
 
 @asynccontextmanager

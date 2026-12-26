@@ -17,9 +17,10 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, ClassVar, assert_never
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, assert_never
 
 import portalocker
+from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.artifacts.sqlite_history import ResourceBatch, SQLiteHistory
@@ -73,6 +74,21 @@ class UnmanagedSnapshotPathError(BadRequestError):
 
     def __init__(self, resource_type: str) -> None:
         super().__init__("version_snapshot_path_unmanaged", resource_type=resource_type)
+
+
+class MediaEvaluationRecord(BaseModel):
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
+
+    verdict: Literal["pass", "trim_recoverable", "defect"]
+    score: float | None
+    confidence: float | None = Field(ge=0, le=1)
+    tags: tuple[str, ...]
+    recommended_out_sec: float | None = Field(default=None, ge=1)
+    auto_selected: bool = False
+    dismissed: bool = False
+
+    def mark_auto_selected(self) -> MediaEvaluationRecord:
+        return self.model_copy(update={"auto_selected": True})
 
 
 def content_version_of(resource_type: str, resource_id: str, record: Mapping[str, Any]) -> ContentVersion:
@@ -1741,6 +1757,14 @@ class VersionManager:
             if not target_version:
                 raise NotFoundError("version_not_found", version=version)
 
+            from lib.generation.result_sink import candidate_pick
+
+            pick = candidate_pick.get()
+            if pick is not None:
+                pick.check(resource_data, target_version)
+                evaluation = MediaEvaluationRecord.model_validate(target_version["evaluation"])
+                target_version["evaluation"] = evaluation.mark_auto_selected().model_dump(mode="json")
+
             self._resolve_snapshot(resource_type, target_version)
             content = content_version_of(resource_type, resource_id, target_version)
             if prepared is not None:
@@ -1760,7 +1784,8 @@ class VersionManager:
                     current_backup = _create_rollback_backup(current_file)
                 _install_snapshot(target_file, current_file)
                 resource_data["current_version"] = version
-                resource_data["manual_selection_at"] = datetime.now(UTC).isoformat()
+                if pick is None:
+                    resource_data["manual_selection_at"] = datetime.now(UTC).isoformat()
                 self._save_versions(data)
                 if on_restore is not None:
                     on_restore(dict(target_version))
@@ -1904,6 +1929,26 @@ class VersionManager:
                 return False
             record_project_activity(self.project_path)
             return True
+
+    def get_evaluation(self, resource_type: str, resource_id: str, version: int) -> MediaEvaluationRecord | None:
+        value = self.get_version_metadata(resource_type, resource_id, version, "evaluation")
+        return MediaEvaluationRecord.model_validate(value) if value is not None else None
+
+    def set_evaluation(
+        self, resource_type: str, resource_id: str, version: int, evaluation: MediaEvaluationRecord
+    ) -> bool:
+        return self.update_version_metadata(
+            resource_type, resource_id, version, evaluation=evaluation.model_dump(mode="json")
+        )
+
+    def dismiss_evaluation(self, resource_type: str, resource_id: str, version: int) -> bool:
+        with self._lock:
+            record = self.get_evaluation(resource_type, resource_id, version)
+            if record is None:
+                return False
+            return self.set_evaluation(
+                resource_type, resource_id, version, record.model_copy(update={"dismissed": True})
+            )
 
     def update_version_metadata(self, resource_type: str, resource_id: str, version: int, **metadata) -> bool:
         """为既有版本记录补写元数据键（覆盖同名键）。
