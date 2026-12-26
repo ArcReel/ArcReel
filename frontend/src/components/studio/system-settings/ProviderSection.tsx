@@ -137,13 +137,13 @@ export function ProviderSection() {
           </div>
         )}
         <div className="flex min-w-0 items-center gap-2">
-          <Link className={buttonVariants({ variant: "ghost", size: "sm", className: "-ml-2 text-muted-foreground hover:text-foreground" })} href={hub} replace>
+          <Link className={buttonVariants({ variant: "ghost", size: "sm", className: "-ml-2 text-muted-foreground hover:text-foreground max-md:min-h-[40px]" })} href={hub} replace>
             <ArrowLeft aria-hidden />{t("provider_back")}
           </Link>
           <span aria-hidden className="text-sm text-muted-foreground">/</span>
           <Select items={choices} value={vendor ? choices[vendors.indexOf(vendor)].value : null}
             onValueChange={(href) => { if (href) navigate(href, { replace: true }); }}>
-            <SelectTrigger size="sm" aria-label={t("provider_list")} className="min-w-0 max-w-64">
+            <SelectTrigger size="sm" aria-label={t("provider_list")} className="min-w-0 max-w-64 max-md:min-h-[40px]">
               <SelectValue placeholder={t("provider_list")} />
             </SelectTrigger>
             <SelectContent>

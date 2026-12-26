@@ -46,7 +46,7 @@ export function SubnavPage({
 
   return (
     <>
-      <div className="min-w-0 shrink-0 overflow-x-auto border-b px-4 py-2 max-md:[scrollbar-width:none] sm:px-6 md:px-3">
+      <div className="min-w-0 shrink-0 overflow-x-auto border-b px-4 py-2 max-md:snap-x sg-settings-strip max-md:[scrollbar-width:none] sm:px-6 md:px-3">
         <nav ref={group} aria-label={label} className="sg-seg relative inline-flex items-center gap-0.5 rounded-full bg-accent p-[3px]">
           <span ref={thumb} aria-hidden className="sg-seg-thumb" />
           {items.map((item, index) => {
@@ -63,7 +63,7 @@ export function SubnavPage({
                   replace
                   aria-current={selected ? "page" : undefined}
                   className={cn(
-                    "sg-press relative flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                    "sg-press relative flex h-8 shrink-0 max-md:min-h-[40px] max-md:snap-center items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                     selected ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
                   )}
                 >

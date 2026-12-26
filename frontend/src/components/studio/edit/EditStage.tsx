@@ -124,7 +124,7 @@ function NewTimelineDialog({ open, onClose }: { open: boolean; onClose: () => vo
 }
 
 function EditHeader() {
-  return <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 max-md:h-[48px] max-md:gap-1 max-md:px-2">
+  return <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 max-md:h-[48px] max-md:gap-1 max-md:px-2 max-md:[&_button]:min-h-[40px] max-md:[&_button:not([role=combobox])]:min-w-[40px]">
     <TimelinePicker />
     <StudioExport />
   </div>;
@@ -337,20 +337,23 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const { attachStage, buffering } = player;
+  const mobile = useStudio().layout?.mode === "mobile";
+  const ready = useSyncExternalStore(player.subscribeTime, () => !mobile || player.getFrameReady());
   return (
     <div className="@container-size relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/60 dark:bg-black/20">
       <PreviewCanvas
         portrait={aspect === "9:16"}
+        loading={!ready}
         role="region"
         aria-label={t("edit_view_player_aria")}
         data-testid="edit-preview"
       >
         <div className="absolute inset-0 isolate">
           <div ref={attachStage} className="absolute inset-0 isolate" />
-          <FlashOverlay player={player} />
+          {ready && <FlashOverlay player={player} />}
           <StageGapOverlay player={player} />
         </div>
-        <ActiveSubtitleOverlay player={player} subtitles={view.media.schedule.subtitles} aspect={aspect} />
+        {ready && <ActiveSubtitleOverlay player={player} subtitles={view.media.schedule.subtitles} aspect={aspect} />}
         {buffering ? (
           <span role="status" className="pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-md glass-media px-1.5 py-0.5 text-xs">
             <Loader2 aria-hidden className="size-3 animate-spin" />

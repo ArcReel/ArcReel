@@ -53,7 +53,8 @@ export const warmProjectSource = Source.preload;
 export const warmProjectSettings = StudioProjectSettings.preload;
 
 function StageLoading({ source = false }: { source?: boolean }) {
-  return <StageColumns stage={source ? <SourceDeskSkeleton /> : <ShotsStageSkeleton />} title={<div className="sg-skeleton-delayed sg-skeleton-pulse h-4 w-20 rounded-lg bg-foreground/10" />}
+  const { layout } = useStudio();
+  return <StageColumns stage={source || layout.mode === "mobile" ? <SourceDeskSkeleton /> : <ShotsStageSkeleton />} title={<div className="sg-skeleton-delayed sg-skeleton-pulse h-4 w-20 rounded-lg bg-foreground/10" />}
     inspector={<InspectorScroll><InspectorSkeleton /></InspectorScroll>} />;
 }
 
@@ -248,8 +249,9 @@ function InspectorOverlay({ children, title }: { children: ReactNode; title?: Re
   const closed = layout.inspector === "drawer" && !open;
   const { panel, shown, closing } = useInspectorPresence<boolean, HTMLElement>(mobile || closed ? null : true);
   if (mobile) {
+    const compact = location.view === "source" || (location.view === "workbench" && location.stage === "script");
     return (
-      <MobileSheet side="bottom" height="tall" className="h-[88dvh]" keepMounted={keepMounted}
+      <MobileSheet side="bottom" height={compact ? "auto" : "tall"} className={compact ? "max-h-[88dvh]" : "h-[88dvh]"} keepMounted={keepMounted}
         open={open && location.session === null} onOpenChange={next => setOverlay(next ? "inspector" : "none")}
         aria-label={t("studio_inspector")} data-testid="studio-inspector">
         <InspectorHeader closable title={title} />

@@ -155,7 +155,7 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
                         </span>
                       </span>
                     </button>
-                    {!sortDisabled && <span className="glass-media absolute top-1 left-1 rounded-md [@media(hover:hover)_and_(pointer:fine)]:opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+                    {!sortDisabled && <span className="shot-grip glass-media absolute top-1 left-1 rounded-md [@media(hover:hover)_and_(pointer:fine)]:opacity-0 focus-within:opacity-100 group-hover:opacity-100">
                       <SortableHandle label={t("shots_reorder", { id: shot.id })} /></span>}
                   </SortableItem>
                 );

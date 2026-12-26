@@ -131,7 +131,7 @@ function AssetGroup({ type, project, rows, agentMarkers, selected, episode, item
         {filtered ? t("gallery_no_match") : t(`gallery_empty_title.${type}`)}
       </p>}
       <ul className={assetGrid[type]}>
-        {items.map(asset => <li key={asset.name} className="min-w-0">
+        {items.map(asset => <li key={asset.name} className="min-w-0 max-md:only:col-span-full max-md:only:max-w-none">
           <AssetCard agentStatus={agentMarkers.get(`${type}/${asset.name}`)} asset={asset} project={projectName} episode={episode} row={rows.get(`${type}/${asset.name}`)}
             generating={hasActiveAssetName(active, asset.name)} selected={asset.name === selected} onSelect={onSelect} />
         </li>)}

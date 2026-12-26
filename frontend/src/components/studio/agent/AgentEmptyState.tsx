@@ -24,7 +24,7 @@ export function AgentEmptyState() {
       <div className="space-y-3">
         <BrandOrb />
         {missing ? <div className="surface-well space-y-2 rounded-xl p-3">
-          <p className="text-sm">{t("agent_setup_hint")}</p>
+          <p className="text-sm max-md:text-balance">{t("agent_setup_hint")}</p>
           <Button size="sm" render={<Link href={"~" + settingsSectionPath("arcreel-agent")} />}>{t("settings_arcreel_agent")}</Button>
         </div> : <div className="flex flex-col gap-2">
           {starters.map(({ icon: Icon, prompt }) => (

@@ -492,7 +492,7 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
               ))}
             </div>
           </Lane>
-          <Lane label={t("edit_view_track_video")} className="h-[76px]">
+          <Lane label={t("edit_view_track_video")} className="h-[76px] max-md:h-[104px]">
             {readout.clips.map((clip, index) => {
               const shift = draggedIndex >= 0 && draggedIndex < index ? trimShift : 0;
               const width = clip.id === draggedClip?.id && trimPreview ? (trimPreview.source_out - trimPreview.source_in + clip.hold) * pps : clip.duration * pps;
@@ -668,7 +668,7 @@ const ClipBlock = memo(function ClipBlock({
       data-status={clip.status}
       {...handlers}
       className={cn(
-        "absolute top-(--trim-top) bottom-1 left-(--x) w-(--w) select-none overflow-hidden rounded-sm border text-left text-xs text-white",
+        "absolute top-(--trim-top) max-md:top-[42px] bottom-1 left-(--x) w-(--w) select-none overflow-hidden rounded-sm border text-left text-xs text-white",
         width === 0 && "z-sticky h-3 min-w-3",
         problem ? "border-dashed border-warn bg-muted" : "border-black/30 bg-unit-clip",
         selected && "ring-2 ring-primary",

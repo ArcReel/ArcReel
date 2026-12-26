@@ -114,7 +114,7 @@ export function ShotMarks({ shot, marker }: { shot: ShotFacts; marker?: AgentMar
     : task?.status === "queued" ? "border border-white" : "";
   const agentActive = task?.source === "agent" && (task.status === "queued" || task.status === "running");
   return <>
-    {dot && <span className={cn("absolute top-1 right-1 size-2 rounded-full ring-1 ring-black/30", dot)} />}
+    {dot && <span className={cn("absolute top-1 right-1 size-2 max-md:top-5 max-md:right-auto max-md:left-1 rounded-full ring-1 ring-black/30", dot)} />}
     {(marker || agentActive || shot.video) && <span className="absolute top-1 left-1 flex items-center gap-0.5">
       <CanvasAgentMarker status={marker ?? (agentActive ? "active" : undefined)} />
       {shot.video && <Film className="glass-media size-3.5 rounded p-0.5" />}
@@ -194,7 +194,7 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
   return (
     <section aria-label={t("shots_strip")} data-testid="shot-strip" className="glass-surface mx-2.5 mb-2.5 flex min-w-0 shrink-0 items-center gap-1 rounded-2xl px-2">
       <ShotFilterControls read={read} density={density} />
-      <div ref={scrollRef} data-testid="shot-strip-scroll" style={vars} className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden p-2">
+      <div ref={scrollRef} data-testid="shot-strip-scroll" style={vars} className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden p-2 max-md:pr-5 max-md:[mask-image:linear-gradient(to_left,transparent,black_14px)]">
         {!visible.length ? <p className="text-xs text-muted-foreground">{t("shots_no_results")}</p> :
           <SortableList ids={visible.map((shot) => shot.id)} orientation="horizontal" disabled={sortDisabled} getName={(id) => id} onMove={(next) => void move(next)}>
             <ul className="flex w-max gap-2">
@@ -209,7 +209,7 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
                   <span className="glass-media absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] truncate rounded px-1 font-mono text-[10px] tracking-tight">{shot.id}</span>
                   <ShotMarks shot={shot} marker={agentMarkers.get(shot.id)} />
                 </button>
-                {!sortDisabled && <span className="glass-media absolute top-0 left-0 rounded-md [@media(hover:hover)_and_(pointer:fine)]:opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+                {!sortDisabled && <span className="shot-grip glass-media absolute top-0 left-0 rounded-md [@media(hover:hover)_and_(pointer:fine)]:opacity-0 focus-within:opacity-100 group-hover:opacity-100">
                   <SortableHandle label={t("shots_reorder", { id: shot.id })} />
                 </span>}
               </SortableItem>)}

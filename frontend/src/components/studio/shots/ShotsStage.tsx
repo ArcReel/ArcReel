@@ -216,7 +216,7 @@ export function useShotDraftGuard(read: EpisodeScriptRead, inlineId?: string) {
 
 function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => void; read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {
   const { t } = useTranslation("dashboard");
-  const { location } = useStudio();
+  const { location, layout } = useStudio();
   const [view, updateView, selectPreview] = useShotsView();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
@@ -254,7 +254,7 @@ function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => vo
     if (saved.playing && !document.hidden) void clip.play().catch(() => {});
   }, [preview, videoRef]);
   return <>
-    <PreviewCanvas shotId={shot?.id} onStep={onStep}>
+    <PreviewCanvas shotId={shot?.id} onStep={onStep} trackSwipe={layout.mode === "mobile"}>
       {!shot ? (
         <Button variant="secondary" onClick={() => updateView({ grid: true })}>
           <Grid2X2 />{t("shots_grid_title", { count: read.shots.length })}

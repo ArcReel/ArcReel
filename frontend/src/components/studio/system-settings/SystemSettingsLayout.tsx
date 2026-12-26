@@ -92,7 +92,7 @@ export function SystemSettingsLayout() {
           <h1 className="text-lg font-semibold tracking-tight">{t("common:settings")}</h1>
           <p className="text-xs text-muted-foreground">{t("dashboard:settings_nav_scope")}</p>
         </div>
-        <ul className="flex min-w-0 flex-col gap-0.5 border-t border-border pt-1 max-md:flex-row max-md:overflow-x-auto max-md:overscroll-x-contain max-md:border-t-0 max-md:pt-0 max-md:[scrollbar-width:none] min-[1180px]:border-t-0 min-[1180px]:pt-0">
+        <ul className="flex min-w-0 flex-col gap-0.5 border-t border-border pt-1 max-md:flex-row max-md:snap-x max-md:scroll-px-4 max-md:px-4 sg-settings-strip max-md:overflow-x-auto max-md:overscroll-x-contain max-md:border-t-0 max-md:pt-0 max-md:[scrollbar-width:none] min-[1180px]:border-t-0 min-[1180px]:pt-0">
           {SETTINGS_PAGES.map((id) => {
             const def = PAGES[id];
             const label = t(`dashboard:${def.labelKey}`);
@@ -100,7 +100,7 @@ export function SystemSettingsLayout() {
             const Icon = def.icon;
             return (
               <li key={id} className={cn(
-                "max-md:shrink-0",
+                "max-md:shrink-0 max-md:snap-center",
                 id === "providers" && "min-[1180px]:mt-3",
                 (id === "usage" || id === "general") && "mt-2 max-md:mt-0 min-[1180px]:mt-3",
               )}>

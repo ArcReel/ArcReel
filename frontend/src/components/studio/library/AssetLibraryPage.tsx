@@ -252,7 +252,7 @@ function LibraryPanel({
             </h2>}
             <ul className={assetGrid[kind]}>
               {group.map((asset, index) => (
-                <li key={asset.id} className="flex min-w-0">
+                <li key={asset.id} className="flex min-w-0 max-md:only:col-span-full max-md:only:max-w-none">
                   <AssetCard asset={asset} eager={index < EAGER_CARDS} selected={selected === asset.id} onAction={onCardAction} />
                 </li>
               ))}
