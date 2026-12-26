@@ -11,13 +11,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
 
+from arcreel_catalog_core import MEDIA_TYPES
 from lib.backends.providers import CallStatus
 
 MAX_BREAKDOWN_ROWS = 50
 MAX_ATTENTION_ITEMS = 20
 MIN_ATTENTION_FAILED = 2
 WILSON_Z_95 = 1.959963984540054
-MEDIA_TYPES = ("image", "video", "text", "audio")
 MAX_DAILY_BUCKETS = 3660
 _ROUND_DIGITS = 6
 
@@ -402,6 +402,7 @@ def _subscription_plane(rows: list[UsageSummaryRow], kpi: _StatsAccumulator) -> 
     image_calls = 0
     video_calls = 0
     audio_calls = 0
+    decision_calls = 0
     for row in rows:
         if row.billing_mode != "subscription":
             continue
@@ -417,7 +418,9 @@ def _subscription_plane(rows: list[UsageSummaryRow], kpi: _StatsAccumulator) -> 
             video_calls += 1
         elif row.media_type == "audio":
             audio_calls += 1
-    media_calls = image_calls + video_calls + audio_calls
+        elif row.media_type == "decision":
+            decision_calls += 1
+    media_calls = image_calls + video_calls + audio_calls + decision_calls
     return {
         "calls": kpi.subscription_calls,
         "text_calls": text_calls,
@@ -425,6 +428,7 @@ def _subscription_plane(rows: list[UsageSummaryRow], kpi: _StatsAccumulator) -> 
         "image_calls": image_calls,
         "video_calls": video_calls,
         "audio_calls": audio_calls,
+        "decision_calls": decision_calls,
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "cache_read_tokens": cache_read_tokens,

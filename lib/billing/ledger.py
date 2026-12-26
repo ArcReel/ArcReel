@@ -2,7 +2,7 @@
 
 对外三个通道对应三种真实记账形态：
 
-1. **记账括号**（``record`` async context manager）—— image / audio / video / text 四条生成
+1. **记账括号**（``record`` async context manager）—— 各条生成
    路径用。进入即落 pending 行并在块内暴露 ``call_id``（任务调用以 ``api_calls.task_id``
    关联）；成功以 ``call.success(result)`` 显式递交 backend 结果对象；``Exception`` 分支自动
    翻 failed（脱敏文本截断落 ``error_message``，可识别的失败类别另落 ``error_code`` + ``error_params``，
@@ -87,7 +87,7 @@ def _settlement_from_result(call_type: CallType, result: Any, *, usage: Usage | 
       ``billed_duration_seconds``（覆盖 start_call 时的请求时长）；``usage`` 是视频调用通道按用量契约上报的
       这次请求的计量。
 
-    四种 backend 结果对象结构独立、无共同基类，按调用点已知的 ``call_type`` 显式分发。
+    各类 backend 结果对象结构独立、无共同基类，按调用点已知的 ``call_type`` 显式分发。
     """
     if call_type == "image":
         return SettlementInput(
@@ -120,6 +120,13 @@ def _settlement_from_result(call_type: CallType, result: Any, *, usage: Usage | 
             generate_audio=billed_audio if isinstance(billed_audio, bool) else result.generate_audio,
             billed_duration_seconds=result.duration_seconds,
             usage=(usage,) if usage is not None else (),
+        )
+    if call_type == "decision":
+        return SettlementInput(
+            input_tokens=result.usage.input_tokens,
+            output_tokens=0,
+            cache_read_tokens=result.usage.cache_read_tokens,
+            usage=result.usage.requests,
         )
     if call_type == "text":
         return _text_settlement(result.request_tokens())

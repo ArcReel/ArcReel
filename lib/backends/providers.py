@@ -6,7 +6,8 @@
 """
 
 from enum import StrEnum
-from typing import Literal
+
+from arcreel_catalog_core import MediaType
 
 PROVIDER_GEMINI = "gemini"
 PROVIDER_ARK = "ark"
@@ -49,11 +50,12 @@ def is_comfyui_protocol(discovery_format: str) -> bool:
     return discovery_format == COMFYUI_DISCOVERY_FORMAT
 
 
-CallType = Literal["image", "video", "text", "audio"]
+CallType = MediaType
 CALL_TYPE_IMAGE: CallType = "image"
 CALL_TYPE_VIDEO: CallType = "video"
 CALL_TYPE_TEXT: CallType = "text"
 CALL_TYPE_AUDIO: CallType = "audio"
+CALL_TYPE_DECISION: CallType = "decision"
 
 
 class CallStatus(StrEnum):
@@ -71,9 +73,10 @@ class CallStatus(StrEnum):
 class CallPurpose(StrEnum):
     """一次供应商调用被发起的原因。
 
-    生成任务经 ``api_calls.task_id`` 回指它服务的任务，其余六个是无任务的调用各自的来源。
+    生成任务经 ``api_calls.task_id`` 回指它服务的任务，其余是无任务的调用各自的来源。
     """
 
+    MEDIA_EVALUATION = "media_evaluation"
     SCRIPT_GENERATION = "script_generation"
     EPISODE_PLANNING = "episode_planning"
     PROJECT_OVERVIEW = "project_overview"
