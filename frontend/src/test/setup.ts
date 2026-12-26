@@ -20,7 +20,7 @@ if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !=
   Element.prototype.scrollIntoView = () => {};
 }
 
-// jsdom 不实现 Range/Text 的几何矩形与 document.elementFromPoint；ProseMirror 在选区更新与点击时调用它们。
+// jsdom 不实现 Range 的几何矩形与 document.elementFromPoint；ProseMirror 在选区滚动与点击定位时调用它们。
 const emptyDomRect = (): DOMRect => ({
   x: 0,
   y: 0,
@@ -39,18 +39,6 @@ if (typeof Range !== "undefined") {
   }
   if (typeof Range.prototype.getClientRects !== "function") {
     Range.prototype.getClientRects = emptyDomRectList;
-  }
-}
-if (typeof Text !== "undefined") {
-  const textProto = Text.prototype as unknown as {
-    getClientRects?: () => DOMRectList;
-    getBoundingClientRect?: () => DOMRect;
-  };
-  if (typeof textProto.getClientRects !== "function") {
-    textProto.getClientRects = emptyDomRectList;
-  }
-  if (typeof textProto.getBoundingClientRect !== "function") {
-    textProto.getBoundingClientRect = emptyDomRect;
   }
 }
 if (typeof Document !== "undefined" && typeof Document.prototype.elementFromPoint !== "function") {

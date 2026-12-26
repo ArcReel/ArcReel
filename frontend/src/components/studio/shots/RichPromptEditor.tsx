@@ -507,28 +507,7 @@ export function RichPromptEditor({
         },
       },
       dispatchTransaction(tr: Transaction) {
-        let nextState = view.state.apply(tr);
-        if (
-          tr.docChanged &&
-          !tr.getMeta("history$") &&
-          !tr.getMeta("externalSync") &&
-          nextState.selection.empty &&
-          tr.steps.length === 1
-        ) {
-          const step = tr.steps[0] as unknown as { from?: number; to?: number; slice?: Slice };
-          if (
-            typeof step.from === "number" &&
-            typeof step.to === "number" &&
-            step.slice instanceof Slice &&
-            step.slice.size > step.slice.openStart + step.slice.openEnd &&
-            nextState.selection.from <= Math.max(1, step.from)
-          ) {
-            const mappedEnd = Math.min(nextState.doc.content.size, tr.mapping.map(step.to, 1));
-            nextState = nextState.apply(
-              nextState.tr.setSelection(TextSelection.near(nextState.doc.resolve(mappedEnd), -1)),
-            );
-          }
-        }
+        const nextState = view.state.apply(tr);
         view.updateState(nextState);
         if (tr.docChanged && !view.composing) {
           const serialized = serializeDocToPrompt(nextState.doc);
