@@ -62,6 +62,7 @@ from lib.script.script_editor import (
     new_item_id,
     new_item_ids,
     patch_field,
+    replace_in_field,
     resolve_items,
     split_segment,
 )
@@ -825,7 +826,7 @@ def _apply_operation(script: dict[str, Any], operation: ScriptBatchOperation, fl
             raise _OperationApplyError(str(exc), location=("id",)) from exc
         item = items[item_index]
         before_content_admission = admit_script_unit(kind, item, ignore_marker=True)
-        for field, value in operation.fields.items():
+        for field, value in (operation.fields or {}).items():
             try:
                 patch_field(script, item_id, field, value)
             except ScriptEditError as exc:
@@ -833,7 +834,17 @@ def _apply_operation(script: dict[str, Any], operation: ScriptBatchOperation, fl
                     f"{field}: {exc}",
                     location=("fields", *_parse_path(field)),
                 ) from exc
-        roots = {field.split(".", 1)[0] for field in operation.fields}
+        for field, replacements in (operation.replacements or {}).items():
+            for rep_index, rep in enumerate(replacements):
+                try:
+                    replace_in_field(script, item_id, field, rep.old_text, rep.new_text)
+                except ScriptEditError as exc:
+                    raise _OperationApplyError(
+                        f"{field}[{rep_index}]: {exc}",
+                        location=("replacements", *_parse_path(field), rep_index),
+                    ) from exc
+        touched_fields = [*(operation.fields or ()), *(operation.replacements or ())]
+        roots = {field.split(".", 1)[0] for field in touched_fields}
         if roots.intersection(VISUAL_LAYER_FIELDS[kind]):
             if visual_layer_complete(kind, item):
                 item.pop(PENDING_AUTHORING_FIELD, None)
@@ -960,8 +971,13 @@ def _operation_error_location(
     if isinstance(error, _OperationApplyError):
         return ScriptBatchEditLocation(path=("operations", index, *error.location))
     if isinstance(operation, UpdateOperation):
-        field = next(iter(operation.fields), "fields")
-        return ScriptBatchEditLocation(path=("operations", index, "fields", *field.split(".")))
+        if operation.fields:
+            field = next(iter(operation.fields))
+            return ScriptBatchEditLocation(path=("operations", index, "fields", *field.split(".")))
+        if operation.replacements:
+            field = next(iter(operation.replacements))
+            return ScriptBatchEditLocation(path=("operations", index, "replacements", *field.split(".")))
+        return ScriptBatchEditLocation(path=("operations", index, "fields"))
     if isinstance(operation, InsertAfterOperation):
         return ScriptBatchEditLocation(path=("operations", index, "item"))
     return ScriptBatchEditLocation(path=("operations", index, "id"))
@@ -1017,7 +1033,8 @@ def _responsible_operation(
         for index in range(len(operations) - 1, -1, -1):
             operation = operations[index]
             if isinstance(operation, UpdateOperation) and operation.id == item_id:
-                if any(_operation_field_affects_location(field, relative_path) for field in operation.fields):
+                edited_fields = [*(operation.fields or ()), *(operation.replacements or ())]
+                if any(_operation_field_affects_location(field, relative_path) for field in edited_fields):
                     return index
             elif created_by.get(item_id) == index:
                 return index

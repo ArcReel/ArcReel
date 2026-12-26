@@ -1,8 +1,9 @@
 """正式脚本的增量编辑操作。"""
 
+from collections.abc import Mapping
 from typing import Annotated, Any, Literal, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lib.script.script_models import CharacterLine, PromptText, ShotModel, SourceAnchor, Utterance
 
@@ -119,15 +120,47 @@ class PatchReplaceOperation(BaseModel):
     items: list[AuthoringShot] = Field(description="覆盖整集分镜，空数组清空。须单独提交，所有镜头分配新号。")
 
 
+class TextReplacement(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    old_text: str = Field(min_length=1, description="目标字符串字段当前内容中恰好出现一次的原片段")
+    new_text: str = Field(description="替换后的新片段")
+
+
+NonEmptyReplacementList = Annotated[list[TextReplacement], Field(min_length=1)]
+FieldReplacements = Annotated[dict[str, NonEmptyReplacementList], Field(min_length=1)]
+
+
 class PatchUpdateOperation[Fields = dict[str, Any]](BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     op: Literal["update"]
     id: str = Field(min_length=1, description="要修改的条目 id（segment_id / scene_id / shot_id / unit_id）")
-    fields: Fields = Field(
-        min_length=1,
+    fields: Annotated[Fields, Field(min_length=1)] | None = Field(
+        default=None,
         description="字段名到新值的映射。image_model、video_model 填供应商/模型，null 恢复继承。参考生视频仅支持 video_model",
     )
+    replacements: FieldReplacements | None = Field(
+        default=None,
+        description="对字符串字段按 old_text 替换为 new_text，每条 old_text 须在当前字段值中恰好出现一次，不可与 fields 同时修改同一字段",
+    )
+
+    @model_validator(mode="after")
+    def _validate_changes(self) -> PatchUpdateOperation[Fields]:
+        has_fields = bool(self.fields)
+        has_replacements = bool(self.replacements)
+        if not has_fields and not has_replacements:
+            raise ValueError("update requires non-empty fields or replacements")
+        if self.replacements is not None:
+            for key in self.replacements:
+                if not key.strip():
+                    raise ValueError("replacement field name must be non-empty")
+        if isinstance(self.fields, Mapping) and self.replacements:
+            overlap = set(self.fields).intersection(self.replacements)
+            if overlap:
+                joined = ", ".join(sorted(overlap))
+                raise ValueError(f"fields and replacements cannot modify the same field: {joined}")
+        return self
 
 
 class PatchInsertOperation[Shot = dict[str, Any]](BaseModel):

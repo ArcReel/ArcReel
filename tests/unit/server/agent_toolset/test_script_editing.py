@@ -62,3 +62,23 @@ def test_risk_tracks_whole_episode_replacement():
     assert risk("replace", items=[SHOT]) is ToolRisk.DESTRUCTIVE
     assert risk("replace", items=[]) is ToolRisk.DESTRUCTIVE
     assert tool_risk("upload_source") is ToolRisk.EDIT
+
+
+@pytest.mark.parametrize(
+    "bad_update",
+    [
+        {"op": "update", "id": "E1S01"},
+        {"op": "update", "id": "E1S01", "fields": {}},
+        {
+            "op": "update",
+            "id": "E1S01",
+            "fields": {"video_prompt": "推镜"},
+            "replacements": {"video_prompt": [{"old_text": "旧", "new_text": "新"}]},
+        },
+    ],
+)
+def test_update_rejects_empty_or_overlapping_fields_and_replacements(bad_update):
+    with pytest.raises(ValidationError):
+        PatchEpisodeScriptRequest.model_validate(
+            {"script": "episode_1.json", "base_revision": 1, "operations": [bad_update]}
+        )

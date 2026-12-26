@@ -867,3 +867,69 @@ def test_invalid_move_anchor_leaves_script_unchanged():
     with pytest.raises(ScriptEditError):
         move_segment(script, "E1S01", "missing")
     assert script == _script()
+
+
+def test_update_replacements_apply_exact_once_and_track_regeneration(editor):
+    pm, service, _root = editor
+    result = service.execute(
+        "demo",
+        _command(
+            pm,
+            [
+                {
+                    "op": "update",
+                    "id": "E1S01",
+                    "fields": {"duration_seconds": 6},
+                    "replacements": {
+                        "novel_text": [{"old_text": "旷野", "new_text": "荒原"}],
+                        "video_prompt": [{"old_text": "转身", "new_text": "缓步转身望向远山"}],
+                    },
+                }
+            ],
+        ),
+    )
+    assert result.success is True
+    assert result.regeneration_required_ids == ("E1S01",)
+    saved = pm.load_script("demo", "episode_1.json")["segments"][0]
+    assert saved["duration_seconds"] == 6
+    assert saved["novel_text"] == "风吹过荒原。"
+    assert saved["video_prompt"] == "缓步转身望向远山"
+
+
+@pytest.mark.parametrize(
+    ("initial_text", "old_text"),
+    [
+        ("风吹过旷野。", "不存在的片段"),
+        ("风吹过旷野，又吹过旷野。", "旷野"),
+    ],
+)
+def test_update_replacements_reject_missing_or_ambiguous_match_atomically(editor, initial_text: str, old_text: str):
+    pm, service, root = editor
+    seeded = service.execute(
+        "demo",
+        _command(pm, [{"op": "update", "id": "E1S01", "fields": {"novel_text": initial_text}}]),
+    )
+    assert seeded.success is True
+    script_path = root / "scripts" / "episode_1.json"
+    before = script_path.read_bytes()
+
+    rejected = service.execute(
+        "demo",
+        _command(
+            pm,
+            [
+                {"op": "update", "id": "E1S02", "fields": {"note": "不应落盘"}},
+                {
+                    "op": "update",
+                    "id": "E1S01",
+                    "replacements": {"novel_text": [{"old_text": old_text, "new_text": "荒原"}]},
+                },
+            ],
+        ),
+    )
+    assert rejected.success is False
+    assert rejected.problems[0].code == "operation_invalid"
+    assert rejected.problems[0].operation_index == 1
+    assert rejected.problems[0].unit_id == "E1S01"
+    assert rejected.problems[0].locations[0].path == ("operations", 1, "replacements", "novel_text", 0)
+    assert script_path.read_bytes() == before
