@@ -81,11 +81,12 @@ async def apply_grid_split(
     scene_ids: list[str] | None = None,
 ) -> GridSplitResult:
     """只为选中的在册镜头写入分镜图版本。带预览摘要的请求不能重复落格。"""
-    if expected_sha256 is not None:
-        if scene_ids is None:
-            scene_ids = list(grid.unsplit_scene_ids)
-        if not scene_ids or set(scene_ids).intersection(grid.split_scene_ids):
-            raise GridReviewConflictError
+    if scene_ids is None:
+        remaining = grid.unsplit_scene_ids
+        if remaining or expected_sha256 is not None:
+            scene_ids = list(remaining)
+    if expected_sha256 is not None and (not scene_ids or set(scene_ids).intersection(grid.split_scene_ids)):
+        raise GridReviewConflictError
     grid_image_path = grid.grid_image_path
     if not grid_image_path:
         raise GridImageNotReadyError(f"grid {grid.id} has no grid image to split")

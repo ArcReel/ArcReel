@@ -72,17 +72,26 @@ def _panel_ranges(image: Image.Image, count: int, *, vertical: bool) -> list[tup
             solid.append(uniform)
         boundaries.append(len(colors))
 
+        def neighbor_contrasts(index: int, band_color: list[float]) -> bool:
+            offset = index * samples * 3
+            line = data[offset : offset + samples * 3]
+            return any(abs(value - mean) > tolerance for c, mean in enumerate(band_color) for value in line[c::3])
+
         candidates = []
         for lo, hi in pairwise(boundaries):
             if not solid[lo] or hi - lo > radius or abs(start + (lo + hi - 1) / 2 - center) > radius:
                 continue
             band_color = [sum(channel) / (hi - lo) for channel in zip(*colors[lo:hi], strict=True)]
-            if lo and not contrasts(band_color, colors[lo - 1]):
+            if lo and not neighbor_contrasts(lo - 1, band_color):
                 continue
-            if hi < len(colors) and not contrasts(band_color, colors[hi]):
+            if hi < len(colors) and not neighbor_contrasts(hi, band_color):
                 continue
             candidates.append((start + lo, start + hi))
-        return max(candidates, key=lambda band: band[1] - band[0], default=None)
+        return min(
+            candidates,
+            key=lambda band: (abs((band[0] + band[1] - 1) / 2 - center), -(band[1] - band[0])),
+            default=None,
+        )
 
     edges = []
     left = divider(0)

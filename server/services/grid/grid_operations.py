@@ -377,7 +377,9 @@ def _report_in_flight_in_refused_batch(
 class SplitGridsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    scene_ids: RequestedIds | None = Field(default=None, description="仅切分所选镜号，省略时切分全部画格")
+    scene_ids: RequestedIds | None = Field(
+        default=None, description="省略时仅切分剩余画格，已全部切分时重新切分全部画格"
+    )
     grid_ids: RequestedIds = Field(description="要切分落格的宫格 ID（如 grid_a1b2c3d4e5f6）")
 
 
