@@ -25,7 +25,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # UploadFile 取 starlette 基类而非 fastapi 子类：这里对 Request.form() 解析结果做 isinstance
@@ -36,6 +36,7 @@ from arcreel_market_core.endpoint_definition import AssetData, DefinitionDiagnos
 from arcreel_market_core.video_backend_contract import VideoCapabilityError
 from lib.backends.connectivity import ConnectivityErrorCode
 from lib.backends.image_errors import ImageCapabilityError
+from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.catalog.lifecycle import entry_lifecycle
@@ -81,8 +82,9 @@ from lib.video_runtime.assembly import VideoAssemblySpec, assemble_video
 from lib.video_runtime.builtin import builtin_declarative_credentials
 from lib.video_runtime.image_assembly import assemble_image
 from lib.video_runtime.image_resolution import builtin_image_spec, custom_image_spec
-from lib.video_runtime.model_test import has_usable_builtin_credentials
+from lib.video_runtime.model_test import ModelTestResult, has_usable_builtin_credentials, run_saved_model_test
 from lib.video_runtime.resolution import builtin_video_spec, custom_video_spec
+from server.http.auth import reject_embedded_agent
 from server.http.i18n import DisplayNamesCatalog, Translator
 
 logger = logging.getLogger(__name__)
@@ -114,6 +116,30 @@ def get_trial_run_manager() -> TrialRunManager:
 def get_config_resolver() -> ConfigResolver:
     """``model_ref`` 装配 backend 用的配置解析器——它自开 session，与请求那条不共享事务。"""
     return ConfigResolver(async_session_factory)
+
+
+model_test_router = APIRouter()
+
+
+class ProviderModelTestRequest(BaseModel):
+    model_id: str = Field(min_length=1, max_length=128)
+
+
+def get_model_test_ledger() -> Ledger:
+    return Ledger()
+
+
+@model_test_router.post("/{provider_id}/models/test", dependencies=[Depends(reject_embedded_agent)])
+async def run_provider_model_test(
+    provider_id: str,
+    body: ProviderModelTestRequest,
+    _t: Translator,
+    session: AsyncSession = Depends(get_async_session),
+    resolver: ConfigResolver = Depends(get_config_resolver),
+    ledger: Ledger = Depends(get_model_test_ledger),
+) -> ModelTestResult:
+    """对已保存的文本、音频或决策模型执行连接测试。"""
+    return await run_saved_model_test(provider_id, body.model_id.strip(), session, resolver, _t, ledger=ledger)
 
 
 class TestParametersInput(BaseModel):
