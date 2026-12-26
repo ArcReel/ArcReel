@@ -1,6 +1,6 @@
 # ArcReel
 
-开源自托管、Agent 驱动的 AI 视频创作工作台：创作者经 Web 工作台、内嵌多引擎 Agent 或外部 `/mcp` 协作，完成从源文件到成片或剪映草稿的可审核生产流水线。
+开源自托管、Agent 驱动的 AI 视频创作工作台：创作者经 Web 工作台、ArcReel Agent 或外部 `/mcp` 协作，完成从源文件到成片或剪映草稿的可审核生产流水线。
 
 三层结构为 `frontend/`（React SPA，根入口为 `frontend/src/main.tsx` 与 `frontend/src/router.tsx`，无 `App.tsx`）→ `server/`（FastAPI、应用服务、Agent 运行时与 MCP）→ `lib/`（领域核心与基础设施）；项目数据落在项目目录，业务库同时兼容 SQLite 与 PostgreSQL。内嵌创作 Agent 配置源在 `agent_runtime_profile/`；市场源与模型目录的独立 uv workspace 子包在 `packages/`。
 
@@ -20,7 +20,7 @@ uv run python scripts/gate.py backend frontend     # 或直接点名域；各域
 
 ## 文档与约定
 
-- **产品与术语**：产品边界与设计原则见 `PRODUCT.md`；领域与界面规范用词见 `GLOSSARY.md`。
+- **术语与范围**：领域与界面规范用词见 `GLOSSARY.md`；已拒收与不做事项见 `.out-of-scope/`。
 - **架构**：模块边界、扩展供应商与工作流阶段见 `website/docs/dev/architecture.md`。
 - **文档维护**：改动可观察行为或项目约定时同步更新相关文档及译文；调整领域术语、ADR、公开文档或文档结构前读 `docs/agents/domain.md`。
 - **议题与分诊**：GitHub Issues，Spec/ticket 约定见 `docs/agents/issue-tracker.md`，标签状态机见 `docs/agents/triage-labels.md`。
