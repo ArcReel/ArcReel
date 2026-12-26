@@ -55,6 +55,16 @@ def summary_client(db_factory, usage_app) -> TestClient:
 
 
 class TestSummaryKpi:
+    async def test_subscription_decision_calls(self, summary_client, db_factory):
+        async with db_factory() as session:
+            call_id = await seed_call(session, media_type="decision")
+            await session.execute(update(ApiCall).where(ApiCall.id == call_id).values(billing_mode="subscription"))
+            await session.commit()
+
+        subscription = summary_client.get("/api/v1/usage/summary").json()["subscription"]
+        assert subscription["decision_calls"] == 1
+        assert subscription["media_calls"] == 1
+
     async def test_kpi_counts_terminal_calls_and_skips_pending(self, summary_client, db_factory):
         """调用次数 = 成功 + 失败 + 已取消；pending 不进聚合，失败行的费用照样计入。"""
         async with db_factory() as session:
