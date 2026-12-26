@@ -199,10 +199,8 @@ async def test_decision_malformed_is_not_a_safety_block(status: int, db_factory:
     assert row.status == "failed"
 
 
-@pytest.mark.parametrize("fail_second", [True, False])
-async def test_systemone_decision_bills_completed_batches(
-    fail_second: bool, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
-):
+@pytest.fixture
+def priced_systemone(monkeypatch: pytest.MonkeyPatch) -> SystemOneBackend:
     entry = parse_entry(
         {
             "maker": "alibaba",
@@ -220,6 +218,25 @@ async def test_systemone_decision_bills_completed_batches(
         }
     )
     install_catalog(monkeypatch, catalog_of((entry,), {"dashscope": (entry.key.ref,)}))
+    return SystemOneBackend(model="judge", api_key="key", base_url=BASE)
+
+
+async def test_decision_bills_invalid_answer(db_factory: async_sessionmaker, priced_systemone: SystemOneBackend):
+    with capture_http() as router:
+        router.route().respond(200, json={"usage": {"input_tokens": 120}, "answers": {}})
+        with pytest.raises(InvalidProviderResponseError):
+            await priced_systemone.decide(REQUEST, ledger=Ledger(session_factory=db_factory))
+    async with db_factory() as session:
+        row = (await session.scalars(select(ApiCall))).one()
+    assert row.status == "failed"
+    assert row.input_tokens == 120
+    assert row.cost_amount == pytest.approx(0.010120)
+
+
+@pytest.mark.parametrize("fail_second", [True, False])
+async def test_systemone_decision_bills_completed_batches(
+    fail_second: bool, db_factory: async_sessionmaker, priced_systemone: SystemOneBackend
+):
     first = asyncio.Event()
 
     async def handle(request: httpx2.Request):
@@ -235,8 +252,9 @@ async def test_systemone_decision_bills_completed_batches(
 
     with capture_http() as router:
         router.post(BASE + "/compatible-mode/v1/systemone").mock(side_effect=handle)
-        backend = SystemOneBackend(model="judge", api_key="key", base_url=BASE)
-        decision = backend.decide(replace(REQUEST, media_slots=SLOTS), ledger=Ledger(session_factory=db_factory))
+        decision = priced_systemone.decide(
+            replace(REQUEST, media_slots=SLOTS), ledger=Ledger(session_factory=db_factory)
+        )
         if fail_second:
             with pytest.raises(httpx2.HTTPStatusError):
                 await decision
@@ -265,3 +283,17 @@ def test_decision_choice_confidence_requires_all_distributions(complete: bool):
     else:
         assert answer.probabilities == {}
         assert answer.confidence is None
+
+
+@pytest.mark.parametrize("probabilities", [{"blue": 0.7}, {"blue": 1.0}, {"red": 0.1, "blue": 0.7}])
+def test_decision_choice_incomplete_distribution(probabilities: dict[str, float]):
+    request = DecisionRequest(SLOTS, "state", {"q": ChoiceQuestion("Color?", {"red": "Red", "blue": "Blue"})})
+    batches = split_request(request, SystemOneBackend.default_facts)
+    red = ChoiceAnswer("red", 0.6, {"red": 0.6, "blue": 0.4})
+    blue = ChoiceAnswer("blue", 0.7, probabilities)
+    result = merge_responses(batches, [DecisionResponse({"q": a}, DecisionUsage()) for a in (red, blue)])
+    answer = result.answers["q"]
+    assert isinstance(answer, ChoiceAnswer)
+    assert answer.choice == "red"
+    assert answer.probabilities == {}
+    assert answer.confidence is None
