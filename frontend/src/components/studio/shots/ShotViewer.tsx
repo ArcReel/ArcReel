@@ -331,7 +331,7 @@ export function Zoomable({ src, previewSrc, view, onView }: { src: string; previ
   );
 }
 
-export function Slider({ a, b, previewA, previewB, labelA, labelB, view, onView }: { a: string; b: string; previewA?: string; previewB?: string; labelA: string; labelB: string; view: View; onView: (view: View) => void }) {
+export function Slider({ a, b, previewA, previewB, labelA, labelB, view, onView }: { a: string; b: string; previewA?: string; previewB?: string; labelA: ReactNode; labelB: ReactNode; view: View; onView: (view: View) => void }) {
   const { t } = useTranslation("dashboard");
   const [split, setSplit] = useState(50);
   const position = (pane: HTMLElement, value: number) => {

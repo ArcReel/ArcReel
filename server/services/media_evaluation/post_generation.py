@@ -18,7 +18,7 @@ from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.infra.media_probe import probe_video_frame_times
 from lib.infra.path_safety import safe_join
 from lib.material.work_files import local_work_files
-from lib.project.project_change_hints import project_change_source
+from lib.project.project_change_hints import emit_project_change_batch, project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.script.script_editor import resolve_items
 from lib.speech.speech_composition import SpeechOwner, admit_script_unit
@@ -138,7 +138,22 @@ async def evaluate_saved(service: DecisionService, task: dict[str, Any], result:
                 if material:
                     await MaterialSink.set_evaluation(root, task, material, record)
                 else:
-                    await asyncio.to_thread(versions.set_evaluation, kind, resource_id, version, record)
+                    saved = await asyncio.to_thread(versions.set_evaluation, kind, resource_id, version, record)
+                    if saved and project:
+                        emit_project_change_batch(
+                            project,
+                            [
+                                {
+                                    "entity_type": "project",
+                                    "entity_id": project,
+                                    "action": "updated",
+                                    "fields": ["evaluation"],
+                                    "label": resource_id,
+                                    "important": False,
+                                }
+                            ],
+                            source="worker",
+                        )
     except Exception as exc:
         logger.warning("Media evaluation skipped after save (%s)", type(exc).__name__)
 

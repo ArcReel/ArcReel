@@ -24,7 +24,7 @@ from lib.infra.subprocess_deadline import SubprocessDeadlineExceeded, run_with_d
 
 logger = logging.getLogger(__name__)
 
-SIGNALS_SCHEMA = 2
+SIGNALS_SCHEMA = 3
 
 BLACK_MIN_SECONDS = 0.1
 FREEZE_MIN_SECONDS = 0.5
@@ -42,7 +42,7 @@ TAG_CUT = "CUT"
 _BLACK_RE = re.compile(r"black_start:(-?[\d.]+)\s+black_end:(-?[\d.]+)")
 _FREEZE_START_RE = re.compile(r"lavfi\.freezedetect\.freeze_start:\s*(-?[\d.]+)")
 _FREEZE_END_RE = re.compile(r"lavfi\.freezedetect\.freeze_end:\s*(-?[\d.]+)")
-_SILENCE_RE = re.compile(r"silence_(start|end):\s*(-?[\d.]+)")
+_SILENCE_RE = re.compile(r"lavfi\.silence_(start|end)=(-?[\d.]+)")
 _SHOT_START_RE = re.compile(r"\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:(-?[\d.]+)")
 
 
@@ -152,10 +152,10 @@ def _parse_signals(log: str, duration: float) -> VideoSignals:
                 freeze.append(TimeSpan(freeze_start, float(match.group(1))))
             freeze_start = None
         elif match := _SILENCE_RE.search(line):
-            seconds = float(match[2])
             if match[1] == "start":
+                seconds = float(match[2])
                 speech_end = seconds if seconds > _TIME_EPSILON else None
-            elif abs(duration - seconds) > 0.12:
+            else:
                 speech_end = duration
         elif "showinfo" in line and (match := _SHOT_START_RE.search(line)) is not None:
             cuts.append(float(match.group(1)))
@@ -206,7 +206,8 @@ async def detect_signals(video_path: Path, frame_times: Sequence[float]) -> Vide
         "-map",
         "0:a:0?",
         "-af",
-        "silencedetect=noise=-35dB:d=0.15",
+        # 静音持续到 EOF 时也会打印 silence_end 日志，只有恢复声音才有对应的帧元数据。
+        "silencedetect=noise=-35dB:d=0.15,ametadata=mode=print",
         "-f",
         "null",
         "-",

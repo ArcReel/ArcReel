@@ -411,7 +411,10 @@ async def trim_rescue(
                 expected_video=target,
             )
         telemetry.media_evaluation(trim_rescue_applied=True)
-        await run_sync_transaction(vm.dismiss_evaluation, *target)
+        try:
+            await run_sync_transaction(vm.dismiss_evaluation, *target)
+        except OSError:
+            logger.warning("Trim committed but evaluation dismissal failed for %s", target, exc_info=True)
         return result
     except EditTimelineError as exc:
         raise edit_timeline_api_error(exc) from exc

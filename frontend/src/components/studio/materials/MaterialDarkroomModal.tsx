@@ -99,11 +99,13 @@ export function MaterialDarkroomModal({
   const other = others.find((i) => i.id === compare);
   const second = other && materialUrl(project, other);
   const previewB = other && materialUrl(project, other, 640);
+  const labelA = <>A <EvaluationTags evaluation={evaluation} /></>;
+  const labelB = <>B <EvaluationTags evaluation={other?.generation_params?.evaluation} /></>;
   const pane = (url: string, previewSrc?: string) => (
     <div className="surface-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl">
       {second && (
         <span className="glass-media pointer-events-none absolute top-3 left-3 z-10 rounded-lg px-2 py-1 text-xs">
-          {url === src ? "A" : "B"} <EvaluationTags evaluation={url === src ? evaluation : other?.generation_params?.evaluation} />
+          {url === src ? labelA : labelB}
         </span>
       )}
       {item.media_type === "image" ? (
@@ -197,7 +199,7 @@ export function MaterialDarkroomModal({
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
             <div className="flex min-h-0 flex-1 gap-1 overflow-hidden rounded-2xl">
               {second && wipe && item.media_type === "image" ? (
-                <Slider a={src} b={second} previewA={preview} previewB={previewB} labelA="A" labelB="B" view={zoom} onView={setZoom} />
+                <Slider a={src} b={second} previewA={preview} previewB={previewB} labelA={labelA} labelB={labelB} view={zoom} onView={setZoom} />
               ) : (
                 <>
                   {pane(src, preview)}
