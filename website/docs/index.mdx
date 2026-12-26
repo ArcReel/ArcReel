@@ -2,6 +2,7 @@
 id: index
 slug: /
 title: ArcReel 文档中心
+description: 安装 ArcReel，完成首个 AI 视频项目，或按任务查找模型配置、剪辑导出与自托管运维指南。
 sidebar_label: 文档概览
 sidebar_position: 0
 hide_table_of_contents: true
@@ -9,33 +10,46 @@ hide_table_of_contents: true
 
 import Link from "@docusaurus/Link";
 
-ArcReel 是 Agent 驱动的开源 AI 视频创作工作台，可将小说、剧本、商品素材或一句灵感转化为角色一致、流程可控、成本透明且可继续编辑的短视频。
+ArcReel 是自托管、由 Agent 协助的开源 AI 视频创作工作台，帮助你按脚本、资产、分镜、剪辑四个阶段把原文或创意制成可审核、可编辑的视频与剪映草稿。
 
 <div className="row homeCards">
   <div className="col col--4">
     <Link className="card homeCard" to="/guide/getting-started">
       <h2 className="homeCardTitle">快速开始</h2>
-      <p className="homeCardBody">
-        完成安装和基础配置，生成你的第一条视频。
-      </p>
+      <p className="homeCardBody">安装桌面版或部署 Docker，配置模型并导出第一条视频。</p>
     </Link>
   </div>
   <div className="col col--4">
     <Link className="card homeCard" to="/ops/deployment">
       <h2 className="homeCardTitle">部署与运维</h2>
-      <p className="homeCardBody">
-        了解自托管部署、数据库配置、升级备份和故障排查。
-      </p>
+      <p className="homeCardBody">了解自托管部署、HTTPS 远程访问、备份升级与数据库迁移。</p>
     </Link>
   </div>
   <div className="col col--4">
     <Link className="card homeCard" to="/dev/contributing">
       <h2 className="homeCardTitle">参与贡献</h2>
-      <p className="homeCardBody">
-        搭建开发环境，运行测试并提交改动。
-      </p>
+      <p className="homeCardBody">搭建本地开发环境，了解系统架构并提交改动。</p>
     </Link>
   </div>
 </div>
 
-[GitHub](https://github.com/ArcReel/ArcReel) · [arc-reel.com](https://arc-reel.com)
+## 按任务查找 {#find-by-task}
+
+| 我想… | 查看文档 |
+|---|---|
+| 安装 ArcReel 并跑通第一个项目 | [快速开始](./guide/getting-started.md) |
+| 选择创作类型、视频生成方式与审核节点 | [创作流程与模式](./guide/workflows.md) |
+| 管理角色造型、合并资产、做宫格分镜与批量生成 | [资产与分镜制作](./guide/assets-and-storyboard.md) |
+| 编辑时间线、配音、校对字幕、加配乐并导出视频 | [剪辑、配音与导出](./guide/editing-and-export.md) |
+| 导出并在剪映桌面版继续精修 | [剪映草稿导出](./guide/jianying-export.md) |
+| 配置模型供应商、默认模型与计费方式 | [供应商与模型配置](./guide/providers.md) |
+| 选择 Agent Harness、权限、技能与外部 MCP 接入 | [Harness、MCP 与记忆](./guide/agent-engines.md) |
+| 接入本地或远端 ComfyUI 工作流 | [接入 ComfyUI workflow](./guide/comfyui.md) |
+| 从市场安装或更新技能与自定义端点 | [市场](./guide/market.md) |
+| 排查登录、任务失败、配音或格式限制问题 | [常见问题](./guide/faq.md) |
+| 使用桌面版或 Docker Compose 部署实例 | [部署与运维](./ops/deployment.md) |
+| 配置 HTTPS 反向代理、认证与私有远程访问 | [远程访问与 HTTPS](./ops/remote-access.md) |
+| 备份实例数据、常规升级或从 0.x 迁移 | [备份与升级](./ops/backup-and-upgrade.md) · [从 0.x 升级](./ops/upgrade-from-0.x.md) |
+| 配置 S3 兼容对象存储或迁移到 PostgreSQL | [对象存储配置](./ops/object-storage.md) · [迁移到 PostgreSQL](./ops/migrate-to-postgres.md) |
+
+[GitHub](https://github.com/ArcReel/ArcReel) · [arc-reel.com](https://arc-reel.com) · [llms.txt](pathname:///llms.txt)

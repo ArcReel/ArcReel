@@ -157,7 +157,7 @@ Download the installer from [GitHub Releases](https://github.com/ArcReel/ArcReel
 - **macOS**: Apple Silicon (`arm64`) only. Download the `.dmg` file. The app is signed and notarized by Apple.
 - **Windows**: x64. Download the `-x64-setup.exe` file. The installer is currently unsigned, so Windows SmartScreen may show a warning on first run.
 
-The desktop app is in beta. For installation steps and data folders, see [Install the desktop app](https://docs.arc-reel.com/en/guide/getting-started#install-desktop). If you already run ArcReel with Docker or from source, see [Move to the desktop app](https://docs.arc-reel.com/en/guide/upgrade-1.0#migrate-to-desktop).
+The desktop app is in beta. For installation steps and data folders, see [Install the desktop app](https://docs.arc-reel.com/en/guide/getting-started#install-desktop). If you already run ArcReel with Docker or from source, see [Move to the desktop app](https://docs.arc-reel.com/en/ops/deployment#migrate-to-desktop).
 
 ### Self-host with Docker
 

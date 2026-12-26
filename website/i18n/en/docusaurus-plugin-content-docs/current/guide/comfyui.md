@@ -1,187 +1,123 @@
 ---
 id: comfyui
-title: Connect a ComfyUI Workflow
-sidebar_position: 4
+title: Connect ComfyUI workflows
+description: Import a ComfyUI API workflow, bind nodes, run trial generations, and troubleshoot execution errors.
+sidebar_position: 8
 ---
 
-# Connect a ComfyUI Workflow {#comfyui}
+# Connect ComfyUI workflows {#comfyui}
 
-ArcReel can use a ComfyUI API-format workflow as an image or video call endpoint. The workflow defines its models, nodes, and fixed parameters. Node bindings tell ArcReel where to write request data such as prompts, dimensions, and assets, and which node contains the final artifact.
+ArcReel turns a ComfyUI API-format workflow into an image or video endpoint. The workflow defines the model, nodes, and fixed parameters, while node bindings map prompts, dimensions, media inputs, and the output node.
 
-If you only need to configure a cloud model, start with [Provider and Model Configuration](./providers.md). This page is for setups where you operate the ComfyUI service and workflow.
+If you only use cloud providers, read [Providers and models](./providers.md) first. This guide covers self-hosted ComfyUI instances and workflows that you maintain.
 
-## 1. Prerequisites and the Connectivity Check {#prerequisites}
+## Prerequisites and provider setup {#prerequisites}
 
-Before you begin, prepare:
+Prepare these items before starting.
 
-- A ComfyUI instance reachable over HTTP from the ArcReel server;
-- A workflow that runs successfully in ComfyUI, with all required models and custom nodes installed;
-- An **API-format** JSON export from ComfyUI;
-- The matching Base URL and API Key if ComfyUI sits behind a reverse proxy.
+- A ComfyUI instance reachable over HTTP from the ArcReel server.
+- A workflow that already runs in ComfyUI with all required models and custom nodes installed.
+- The **Export (API)** JSON file exported from ComfyUI.
+- The base URL and credentials if ComfyUI sits behind a reverse proxy.
 
-ArcReel talks to ComfyUI over HTTP and nothing else. Assets are uploaded through `POST /upload/image`, and artifacts are retrieved through `/history` and the download endpoint, so the two machines **do not need a shared filesystem** and you do not need to mount ArcReel's media directory into ComfyUI. Running ComfyUI locally or on another machine takes the same code path and the same configuration — a local install just means a local address in the Base URL.
+ArcReel communicates with ComfyUI exclusively over HTTP, uploading inputs via `/upload/image` and fetching outputs via `/history`. You do not need a shared filesystem or volume mount. Local and remote ComfyUI instances use the same setup.
 
-### 1.1 Create a comfyui Provider {#create-provider}
+### Create a ComfyUI provider {#create-provider}
 
-Under Settings → Providers & Models → Providers, select the ComfyUI card. If a connection already exists, choose **New connection** to add another server. Enter a name and a base URL reachable from the ArcReel server. Leave the key blank if the server requires no authentication. If a reverse proxy handles authentication, follow its configuration.
+1. Open **Settings → Providers & Models → Providers** and click the ComfyUI card. To add another server, click **New connection profile** at the top.
+2. Enter a name and the base URL reachable from the ArcReel server. Leave the API key blank if unauthenticated, or enter the proxy credential.
+3. **Test connection** sends a read-only request to `/system_stats` (sending `Authorization: Bearer` when a key is set). If your proxy requires custom headers or query parameters, verify auth with [Preview request and trial generation](#test).
+4. ComfyUI has no model discovery. Import a workflow or select an existing one for a model before saving a new profile.
 
-Test Connection (free read-only probe) requests `/system_stats`, with `Authorization: Bearer` when an API key is set. A proxy requiring a custom header or query parameter can block that check. Use the endpoint's [Request Preview and Trial Run](#test) to verify the authentication in the endpoint definition.
+## Export and import a workflow {#import}
 
-ComfyUI does not support model discovery. Import a workflow or select an existing workflow for a model before saving a new connection.
+ComfyUI's export menu offers two formats, and only the API format works with ArcReel.
 
-## 2. Export and Import the Workflow {#import}
+- **Export** saves canvas layout without `class_type` and is rejected by ArcReel.
+- **Export (API)** exports a node table keyed by node ID. Import this file.
 
-ComfyUI's export menu has two entries, and only one of them works here:
+Follow these steps to import.
 
-- **Export** produces a canvas archive with a `nodes` array and `links`, recording node positions and wiring. It has no `class_type`, and ComfyUI's own `/prompt` endpoint does not accept that shape, **so ArcReel refuses it** and points you at the other menu entry.
-- **Export (API)** produces a node table keyed by node id — exactly the shape submitted to `/prompt`. Import this one.
+1. In the ComfyUI profile's models section, click **Import workflow**, then upload or paste the API JSON and click **Detect**.
+2. Choose image or video, click **Bind nodes**, and enter an endpoint name.
+3. Review inferred bindings. Both the positive prompt and the output node are required, and two semantics cannot target the same input field.
+4. Save the workflow, verify the model ID, and save the provider.
 
-Import steps:
+To change fixed settings such as checkpoints, LoRAs, or samplers, edit the workflow in ComfyUI, re-export the API JSON, and click **Re-import** in **Settings → Providers & Models → Custom Endpoints** or in model settings. Review any **Rematched** nodes, fix broken bindings, and click **Save** (or **Discard changes** to revert).
 
-1. In the ComfyUI plan’s Models section, select **Import workflow**. Choose the API-format JSON file or paste the JSON and run detection.
-2. Choose image or video, select **Bind nodes**, and enter an endpoint name.
-3. Review the detected node bindings (see section 3).
-4. Confirm the positive prompt and output node. Both require a target, and two semantic bindings cannot occupy the same field.
-5. Save the workflow. On a new connection, check the model ID in the prefilled row and save the provider. On an existing connection, check the values in the dialog and choose **Add model**.
+## Node bindings {#bindings}
 
-If the workflow was saved but the list failed to load, select **Retry** to reload just the list. If you’ve left the Providers page, retry from the notification. Once the list loads, select **Open endpoint** to see the saved workflow.
+ArcReel ranks candidate nodes during import. A unique top match is marked **Auto-detected**, ties require your selection, and unsupported capabilities can be marked **Unsupported** so ArcReel skips them.
 
-To review the bindings again, select the model, expand **Advanced · Catalog, bindings and endpoints** and select **Open in Endpoints**. You can also manage saved workflows under Settings → Providers & Models → Custom Endpoints.
+| Binding | Read or write behavior |
+| --- | --- |
+| Positive prompt | Writes prompt text excluding `Avoid:` lines (required) |
+| Negative prompt | Appends `Avoid:` exclusions after the node's existing literal value |
+| Start frame, end frame, reference images | Uploads the input image and writes the returned ComfyUI reference name into the loader node |
+| Reference audio | Uploads request audio clips in binding order into the audio loader nodes |
+| Aspect ratio | Maps the project ratio to the node's enum value and saves the mapping with the binding |
+| Width, height | Computes pixels from aspect ratio and resolution tier, aligned down to each step |
+| Frames | Computes frames from duration and fps, aligned to `step × n + 1` |
+| FPS | Read-only binding used to calculate duration without modifying the workflow |
+| Seed | Controlled per binding by its seed policy |
+| Output node | Reads the final image or video from this node's output (required) |
 
-Each provider model selects one workflow. The workflow holds fixed values such as checkpoints, LoRAs, and samplers. To change them, edit the workflow in ComfyUI, export it again, and update the endpoint with Re-import. When you open an endpoint or re-import a workflow, check nodes marked **Rematched** and choose new targets for any lost bindings. Save to use the new bindings for generation. **Discard changes** restores the saved bindings.
+### Pinning nodes {#pinning-nodes}
 
-## 3. Node Bindings {#bindings}
+To keep automatic inference accurate across re-imports, mark nodes directly in your workflow. Saved UI bindings always take precedence.
 
-ComfyUI has no shared convention for parameters: each node in an export carries only `inputs`, a `class_type`, and a title, so which node takes the prompt and which one emits the final media can only be inferred. ArcReel suggests **candidates** during review: a single highest-scoring candidate is marked as detected, tied candidates are left for you to choose between, and when there is no candidate at all you can pick any node input by hand. Mark capabilities this workflow genuinely lacks as unsupported — ArcReel then stops inferring them and never writes them into the graph.
+- **Title prefix.** Rename a node title to `ARCREEL:<semantic_key>` (such as `ARCREEL:prompt`, `ARCREEL:seed`, or `ARCREEL:output`). The prefix is case-insensitive and uses the first word after the colon.
+- **External node families.** Input nodes from ComfyUI-Deploy (`ComfyUIDeployExternal` via `input_id`), comfy-pack (`CPackInput` via node title), and ComfyUI-Serving-Toolkit (`ServingInput` via `argument`) match automatically once normalized to the semantic key.
 
-### 3.1 Common Bindings {#binding-table}
+### Reference audio and aspect ratio enums {#audio-and-aspect-bindings}
 
-| Binding | ArcReel behavior |
-|---|---|
-| Positive prompt | Writes the prompt body without `Avoid:` lines; required |
-| Negative prompt | Appends exclusions from the prompt's `Avoid:` lines to the node's existing literal value |
-| Start frame, end frame, reference images | Uploads assets supplied for this request and writes the references returned by ComfyUI into image-loader nodes |
-| Reference audio | Uploads the request audio in binding order and writes the returned filenames into audio loaders |
-| Aspect ratio | Writes the explicitly configured node value for the project ratio |
-| Width, height | Converts the aspect ratio and resolution tier, then rounds each value down to its alignment step |
-| Frame count | Converts seconds using the frame rate and aligns the result to `step × n + 1` |
-| Frame rate | Read-only binding; ArcReel reads the workflow literal for its conversions and never overwrites it |
-| Seed | Rewrites the seed according to that entry's policy |
-| Output node | Retrieves the final image or video from this node; required |
+- **Reference audio.** Bind inputs such as `LoadAudio.audio` in prompt audio order. Supported clip count is defined solely by the bindings. Multi-input nodes such as MiniMax H3 `ref_audios.ref_audio_*` require all reference audio inputs to be bound without mixing reference video. When fewer clips are supplied, ArcReel drops known optional inputs and rejects submission if removal is unsafe.
+- **Aspect ratio enum.** For nodes that take a ratio string (such as `ResolutionSelector.aspect_ratio`), select the binding manually and enter the exact node enum value for each ratio such as `16:9` and `9:16`. Unmapped ratios fail before submission.
 
-### 3.2 Pinning a Node {#pinning-nodes}
+## Runtime rules and behavior {#rules}
 
-When inference picks the wrong node, or too many candidates tie, there are two ways to avoid choosing by hand every time:
+- **Size and resolution.** Bind both width and height to enable resolution tiers (`512px`, `1K`, `2K`, `4K` for images; `480p`, `720p`, `1080p`, `4K` for video). Leaving the tier empty uses the workflow's native size. If either side is unbound, ArcReel treats size as fixed and uses the workflow's own dimensions.
+- **Duration and frames.** ArcReel derives a default duration tier only when `frames` is bound, a valid `fps` value is available (bound or manual), and converting back matches the workflow's literal frame count. Otherwise duration is fixed to the workflow's frames, and script planning uses reference durations only for pacing.
+- **Seed policies.** Set each seed binding independently. Unbound or `keep` leaves the workflow value untouched. `random` uses the request seed if given, or writes one shared random seed across all `random` bindings in the workflow per run. Video results record the effective seed used.
+- **Missing image inputs.** When a bound start or end frame is omitted, ArcReel removes its loader node and dead downstream branch. When fewer reference images are supplied than bound slots, ArcReel drops confirmed optional slots and repeats the last supplied image for required slots; when none are supplied, loader literals stay unchanged. If dropping a branch reaches the output path, submission fails with `comfyui_image_drop_unsupported`. Supply the image or use a matching workflow.
+- **Prompts.** ArcReel sends prompt text verbatim in the language your model expects. `Avoid:` lines append to the bound negative prompt node and are stripped otherwise.
+- **Multiple outputs and formats.** When a run produces multiple files, ArcReel keeps the first file matching the media whitelist and verifies the real container header. Video endpoints accept `.mp4`, `.mov`, and `.m4v` (configure save nodes for mp4, such as `SaveVideo` with `h264-mp4`, rather than `.webm`). Image endpoints accept `.png`, `.jpg`, `.jpeg`, and `.webp`.
+- **Resume and cancellation.** Video jobs persist `prompt_id` and resume polling after an ArcReel restart. Image jobs do not resume across restarts and are marked lost. On cancel or timeout, ArcReel tries to stop the remote job; check ComfyUI's queue if network errors occurred.
 
-- **The title convention.** Rename a node in ComfyUI to `ARCREEL:<semantic key>` (for example `ARCREEL:prompt`, `ARCREEL:seed`, `ARCREEL:output`). ArcReel treats this as the strongest signal short of a manual binding, outranking any guess derived from input names or node types. The prefix is case-insensitive, the first word after the colon is the key, and anything after that is yours to use as a note. The marker lives in the workflow, so it survives re-export and re-import.
-- **External node families.** If the workflow already declares its external parameters through one of these node families, ArcReel honors that declaration and you need not touch any titles:
+## Preview and trial generation {#test}
 
-  | Node family | Class-type prefix | Parameter name read from |
-  |---|---|---|
-  | ComfyUI-Deploy | `ComfyUIDeployExternal` | the `input_id` input |
-  | comfy-pack | `CPackInput` | the node title |
-  | ComfyUI-Serving-Toolkit | `ServingInput` | the `argument` input |
+The endpoint detail page provides two test cards that share parameters, credentials, and media inputs.
 
-  The declared name is normalized (lowercased, runs of non-alphanumerics collapsed to underscores) and must then equal the semantic key — so `Reference Images` and `reference_images` are the same thing.
+- **Preview request.** Renders the `/prompt` workflow payload, redacted auth headers, and parameter conversions without contacting ComfyUI or using the GPU.
+- **Trial generation.** Uploads media, submits the workflow, polls completion, and downloads the output. It uses your ComfyUI queue and GPU, appearing with an `endpoint-test-` prefix.
 
-Both mechanisms only raise a candidate's score. What finally counts is the binding you confirm and save on the import screen.
+## Common failure codes {#troubleshooting}
 
-### 3.3 Reference audio and aspect-ratio values {#audio-and-aspect-bindings}
+| Failure code | Meaning and action |
+| --- | --- |
+| `comfyui_upload_failed` | Media upload failed. Check URL, credentials, network, and ComfyUI disk space, then retry. |
+| `comfyui_node_errors` | ComfyUI rejected the workflow due to missing models, missing nodes, or invalid values. Fix in ComfyUI and re-import. |
+| `comfyui_job_lost` | `prompt_id` is missing from both queue and history, usually after a ComfyUI restart. Regenerate. |
+| `comfyui_execution_error` | A node failed during execution. Inspect the reported node, model, and inputs in ComfyUI. |
+| `comfyui_interrupted` | Execution was interrupted manually or by another client. Check the queue and retry. |
+| `comfyui_output_missing` | The bound output node produced no file. Check the output node and its upstream graph. |
+| `comfyui_output_type_mismatch` | Output extension is not in the media whitelist. Rebind the final media node or select a supported format. |
+| `comfyui_output_container_mismatch` | File extension matches, but file contents are not a valid container. Select a supported format on the save node. |
+| `comfyui_reference_audio_invalid` | Reference audio wiring cannot be handled safely. Check unbound inputs, reference video mixing, and required audio. |
+| `comfyui_aspect_ratio_unmapped` | Requested aspect ratio has no mapped enum value. Add the mapping in the aspect ratio binding. |
+| `comfyui_image_drop_unsupported` | Removing missing-image branches affects the output path. Supply the missing media or switch workflows. |
 
-For video endpoints, `reference_audio` is an ordered list of node bindings. Bind filename inputs such as `LoadAudio.audio` and use Move up to match prompt audio numbering. ArcReel uploads the existing ordered `reference_audio_files` request without selecting speakers again. Bindings determine support and count; no total-duration limit is inferred. Audio input and the output audio track remain separate capabilities.
+`comfyui_upload_failed`, `comfyui_job_lost`, and `comfyui_interrupted` are transient environment issues and show **Try again**. All other codes indicate endpoint or workflow configuration issues that require updating bindings or re-importing the workflow.
 
-MiniMax H3 `ref_audios.ref_audio_*` inputs are rewired in binding order, independently of loader node IDs. All reference-audio inputs on that node must be bound, without reference videos that would consume audio numbers first. With zero or fewer audio files, only known optional inputs and their loaders are removed. Unsafe shapes fail before upload or submission, without reusing draft audio or repeating the final file. Nodes such as `MiniMaxH3AddGuide` require all bound inputs when safe omission cannot be established. This does not change storyboard character-voice consistency rules.
+## Limits at a glance and billing {#limits-and-billing}
 
-Bind `aspect_ratio` to an enum input such as `ResolutionSelector.aspect_ratio`. These inputs are only listed as candidates and are never selected automatically; an unbound workflow keeps its original value. After selecting one, enter the node's accepted values for project ratios `16:9` and `9:16`, for example `16:9 (Widescreen)` and `9:16 (Portrait)`. The explicit `values` map is saved, exported and retained on reimport. API workflows do not include complete enum choices: ArcReel validates target identity and mapping structure, but cannot prove that a custom node accepts a value offline. An unmapped requested ratio fails before upload and submission.
+| Item | Default or limit |
+| --- | --- |
+| Uploaded inputs folder | ComfyUI `input/arcreel/` (not cleaned automatically by ArcReel) |
+| Trial run queue prefix | `endpoint-test-` |
+| Default concurrency | `1` (raise only when GPU capacity allows) |
+| Video poll timeout | Configurable in **Settings → Providers & Models → Default Models**, minimum `60` seconds |
+| Default price multiplier | `0` (logs call count and duration with zero estimated cost) |
+| Supported output formats | Video: `.mp4`, `.mov`, `.m4v`; image: `.png`, `.jpg`, `.jpeg`, `.webp` |
 
-Aspect-ratio bindings do not enable pixel-resolution control. Width and height must both be bound for that; when enum and pixel bindings coexist, they use the same project ratio. Different semantics cannot write the same input.
-
-## 4. Size, Duration, and Seed {#parameters}
-
-### 4.1 Fixed Size {#fixed-size}
-
-ArcReel rewrites pixel dimensions only when **both** width and height are bound. An independent aspect-ratio enum binding can still change the ratio, but does not enable pixel-resolution control. Binding one side is not enough: the derived values can only be written into the side that is bound, so the output ratio is neither the workflow's own nor the one you picked — worse than binding neither. A missing side therefore makes the whole dimension fixed, the resolution selector is disabled, and the size follows the workflow.
-
-When both sides are bound and every bound input reads back the same positive integer literal, the resolution selector's empty-value placeholder shows the native tier inferred from it (for example "workflow native (480p)"), so you can see what you get by not choosing a tier. It is omitted when the literals cannot be read or disagree. The fixed-size branch has no such value at all — there, the UI states outright that the workflow controls the size.
-
-Image tiers are `512px`, `1K`, `2K`, and `4K`; video tiers are `480p`, `720p`, `1080p`, and `4K`. They are conversion targets, not a guarantee that every workflow or GPU configuration can run them.
-
-### 4.2 Fixed Duration and Empty Tiers {#fixed-duration}
-
-An empty video duration tier list has three distinct causes, and the UI names them separately:
-
-- **`frames` is not bound.** ArcReel has no pointer to the input holding the frame count, so the workflow fixes the duration and no frame count is written.
-- **`frames` is bound, but there is no frame-rate source** — neither a read-only `fps` binding nor a frame rate typed into the frames entry — so seconds cannot be converted. This does not mean the workflow has a fixed duration; it is a **fixable definition**. Add an `fps` binding, or type a frame rate on the frames entry: ArcReel needs one of them before it can work out any duration tiers (and even then the definition may land in the next case).
-- **`frames` is bound and a frame rate is readable, but no whole-second tier writes back to this workflow unchanged.** For example, 81 frames at 24fps rounds to 3 seconds, but converting 3 seconds back yields 73 frames; a frame-count input fed by a link, or holding a placeholder such as `1`, has no readable clip length and yields no tier either. Submission preserves all frame-count inputs in these cases, including links and placeholders.
-
-Outside those three, when frame count and frame rate are both usable and write back unchanged, ArcReel derives the workflow's native duration as `seconds = round((literal frames − 1) ÷ fps)` and offers it as the default tier; "writes back unchanged" means the inverse conversion `frames = round(seconds × fps) + 1`, aligned to the step, still equals the literal frame count. You can add or remove tiers in model settings; the edited tiers are saved only when they differ from the native duration, and clearing them returns to the native duration.
-
-When no duration tier is available, script planning still uses reference tiers to estimate content length. Model settings disable duration overrides. The UI and Agent report an empty tier list and mark the duration as endpoint-fixed. Generation preserves the workflow’s frame count.
-
-### 4.3 Three Seed Policies {#seed-policies}
-
-The policy is recorded per seed entry, and one workflow may mix them:
-
-- **No seed binding:** ArcReel leaves the workflow's seed fields untouched.
-- **`random`:** uses a requested seed when present, otherwise generates a new seed for each submission. All `random` entries in one workflow receive the same value — letting two samplers roll independently would make a single generation irreproducible.
-- **`keep`:** not a single byte changes; even a requested seed cannot override it.
-
-Video results record the seed that was **actually in effect** (the workflow literal when every entry is `keep`) along with the fingerprint of the submitted workflow, so you can check which graph and which seed produced a given version.
-
-### 4.4 Rewriting the Graph for Missing Assets {#dropping-nodes}
-
-Start frames, end frames, and reference images all trigger a graph rewrite when they are bound but not supplied for this request: an image-loader node left in place would read the filename hard-coded in the workflow, and the model would generate from a picture you never chose.
-
-- **Start and end frames:** the loader node is removed when no value is supplied, together with downstream branches that are no longer reachable.
-- **Reference images:** images fill the slots in order and surplus slots are removed — but only when ArcReel recognizes the input a slot feeds as optional or as one side of a two-way merge node. When it cannot tell, nothing is removed and the last image is repeated into the surplus slots instead: a slightly off composition beats guessing a required input away and having ComfyUI reject the submission. If no image is supplied at all, the loader nodes keep their literal values.
-
-If a branch to be removed reaches the output chain, the request fails with `comfyui_image_drop_unsupported`; supply the missing images or use a workflow that accepts that input combination.
-
-## 5. Prompts {#prompt}
-
-ArcReel sends the prompt body as written. Use a language and prompt style supported by the model. ArcReel handles `Avoid:` lines separately. With a negative-prompt binding, the exclusions are appended to the node's existing text. Without the binding, ArcReel sends only the prompt body.
-
-## 6. Preview and Trial Run {#test}
-
-The endpoint detail page offers two test cards that share the same parameters, credentials, and assets — change any of them in between and the two cards no longer describe the same thing:
-
-- **Request Preview** renders the workflow, authentication, and conversions that would be sent to `/prompt`, without contacting ComfyUI. Credentials are masked, and asset fields show a placeholder description rather than the reference name a real upload would return.
-- **Trial Run** is offered for both video and image endpoints. It really uploads assets, submits the workflow, polls execution, and downloads the artifact, so it **occupies the ComfyUI queue and GPU**. Use the preview first to check nodes, dimensions, frame count, seed, and which nodes this request removes.
-
-Test runs appear in the ComfyUI queue as `endpoint-test-…`, with a random suffix so repeated tests of the same endpoint do not overwrite each other's uploads. When a run is canceled or times out, ArcReel makes a best-effort attempt to stop it remotely: newer ComfyUI versions support cancellation by job ID; on older ones ArcReel inspects the queue, drops the item if it is still pending, and interrupts execution only after confirming this job is the one currently running — `/interrupt` ignores ids, and guessing wrong would stop someone else's work. A network failure can prevent the remote stop, so check the ComfyUI queue after cancelling.
-
-## 7. Operations and Storage {#operations}
-
-- Uploaded assets are stored under ComfyUI's `input/arcreel/`, separate from images you upload yourself. ArcReel **does not clean them up automatically** and they accumulate with use; monitor disk space according to your own retention policy and delete the directory's contents when needed.
-- Default concurrency is 1. On a single-GPU ComfyUI instance, raising it usually only creates a longer remote queue; increase it only when the machine has capacity.
-- **The video poll timeout is configurable** under Settings → Providers & Models → Default models → Video poll timeout (seconds), minimum 60, applying to tasks that start processing after the change. ComfyUI runs on your own GPU and queues work, so the default may be too short for large graphs — set it from your real generation times. Image tasks have no such setting and use a fixed, generous limit.
-- After submitting a video task, ArcReel stores its ComfyUI `prompt_id`. Following an ArcReel restart, it resumes polling that task without uploading assets or submitting the workflow again.
-- Image tasks cannot resume after a restart: there is nowhere to persist the `prompt_id`, so a restart mid-generation marks the task lost rather than making your GPU render the same image twice.
-- When a run emits several files, both channels take the first artifact whose extension matches the endpoint's media type; video tasks additionally attach a warning to the result, while image tasks only log it.
-- **Artifact container whitelist**: video endpoints accept `.mp4` / `.mov` / `.m4v`, image endpoints accept `.png` / `.jpg` / `.jpeg` / `.webp`. Finished videos are stored byte-for-byte at a fixed `.mp4` resource path, so only the ISO BMFF family fits; a `.webm` from a node such as `SaveWEBM` is refused as an artifact type mismatch — switch the save node to mp4 (`SaveVideo` → `h264-mp4`). After the download, ArcReel also verifies the real container from the file header: a file named `.mp4` whose contents are another container is refused too, rather than leaving behind a video that will not open.
-
-## 8. Common Failures {#troubleshooting}
-
-| Failure code | Meaning and next step |
-|---|---|
-| `comfyui_upload_failed` | The asset upload failed. Check the address, credentials, network, and ComfyUI disk, then retry |
-| `comfyui_node_errors` | ComfyUI rejected the workflow, usually because a model is missing, a node does not exist, or a parameter is out of range. Fix it in ComfyUI and re-import |
-| `comfyui_job_lost` | The `prompt_id` is absent from both queue and history, usually after a ComfyUI restart. Generate again |
-| `comfyui_execution_error` | A node failed during execution. Use the reported node to inspect models, nodes, and inputs in ComfyUI |
-| `comfyui_interrupted` | A person or another client interrupted the run. Confirm the queue state and retry |
-| `comfyui_output_missing` | The bound output node emitted no file. Check that node and its upstream output chain |
-| `comfyui_output_type_mismatch` | The artifact extension is not in this endpoint's container whitelist. Rebind the node that exports the final media, or switch the save node to a supported format |
-| `comfyui_output_container_mismatch` | The extension matches, but the file contents are not a container this endpoint should output. Switch the save node to a supported format |
-| `comfyui_reference_audio_invalid` | Audio cannot be connected safely; check unbound inputs, reference videos and required audio |
-| `comfyui_aspect_ratio_unmapped` | The requested ratio has no mapped value; add it to the aspect-ratio binding |
-| `comfyui_image_drop_unsupported` | Removing a branch for a missing asset would affect the output. Supply the asset or use another workflow |
-
-`comfyui_upload_failed`, `comfyui_job_lost`, and `comfyui_interrupted` are transient environment problems, and both the failure card and the project page point at retrying. The other ComfyUI failure codes point at the endpoint configuration: change a binding in the endpoint detail, or fix the workflow in ComfyUI and re-import it.
-
-If a task reports multiple outputs but keeps only one, that is the current channel selection rule; it does not mean ComfyUI generated fewer files. Confirm the output node in the preview, then inspect the complete output in ComfyUI history.
-
-## 9. Cost and Execution Time {#cost}
-
-The ComfyUI provider multiplier defaults to 0, so metered generation and trial runs record a reference cost of 0. Usage Records still show the number of calls and execution time.
-
-To track an estimated cost for metered calls, set a nonzero provider multiplier (ensuring the product of the provider and model multipliers is nonzero) and review the catalog entry and price in [Model Settings](./providers.md#model-settings). When the product of the provider and model multipliers is 0, a metered call records 0 even without a matching unit price; when the product is nonzero and no unit price matches, it shows as Unpriced. Subscription calls ignore provider and model multipliers (including 0), show "Included in subscription" without a converted amount, and are never marked Unpriced. Account for electricity, GPU time, and queueing separately when running ComfyUI yourself.
+For billing modes, multipliers, and usage tracking, see [Billing modes and cost tracking](./providers.md#billing). To track estimated costs for self-hosted ComfyUI, set the provider multiplier to a non-zero value and link a catalog entry in model settings. Electricity and GPU queue costs are not calculated by ArcReel.
