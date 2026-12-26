@@ -95,7 +95,7 @@ from server.http.dependencies import (
 )
 from server.http.error_handlers import register_error_handlers
 from server.http.shutdown import ShutdownController
-from server.mcp.remote_mcp import mount_remote_mcp, remote_mcp_host
+from server.mcp.remote_mcp import mount_remote_mcp, notify_tools_changed, remote_mcp_host
 from server.mcp.session_mcp import SessionMCPLoopbackServer, session_mcp_host, session_mcp_registry
 from server.routers import materials
 from server.routers.agent import agent_cli, agent_config, agent_memory, assistant, mcp_registry, skills
@@ -146,7 +146,7 @@ from server.routers.providers import (
 )
 from server.routers.system import api_keys, object_storage, onboarding, system, system_config, usage
 from server.routers.system import auth as auth_router
-from server.services.decision_service import DecisionService
+from server.services import decision_service
 from server.services.media_evaluation.coordinator import PostGenerationCoordinator
 from server.services.project.coalesce import RequestCoalescer, application_reads
 from server.services.project.project_events import ProjectEventService
@@ -446,7 +446,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     session_manager.start_patrol()
 
     logger.info("启动 GenerationWorker...")
-    app.state.decision_service = DecisionService()
+    app.state.decision_service = decision_service.DecisionService(on_change=notify_tools_changed)
     post_evaluation = PostGenerationCoordinator(app.state.decision_service)
     app.state.post_evaluation = post_evaluation
     await post_evaluation.start()
@@ -486,11 +486,13 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         backup_cleanup_delay=_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS,
     )
     app.state.startup_maintenance_task = startup_maintenance.start()
+    decision_service.active = app.state.decision_service
     try:
         async with remote_mcp_host.run(), start_session_mcp_loopback(app):
             await assistant.assistant_service.startup()
             yield
     finally:
+        decision_service.active = None
         await startup_maintenance.stop()
         app.state.startup_maintenance_task = None
         from server.services.auxiliary_text import shutdown_auxiliary_tasks

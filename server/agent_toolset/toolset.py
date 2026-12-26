@@ -19,6 +19,7 @@ from server.agent_toolset.generation_batches import GENERATION_BATCH_TOOLS
 from server.agent_toolset.global_asset_library import GLOBAL_ASSET_LIBRARY_TOOLS
 from server.agent_toolset.grid_storyboards import GRID_STORYBOARD_TOOLS
 from server.agent_toolset.materials import MATERIAL_TOOLS
+from server.agent_toolset.media_evaluation import EVALUATE_MEDIA
 from server.agent_toolset.media_generation import MEDIA_GENERATION_TOOLS
 from server.agent_toolset.orientation import ORIENTATION_TOOLS
 from server.agent_toolset.project_assets import PROJECT_ASSET_TOOLS
@@ -38,6 +39,7 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *VOICE_SAMPLE_TOOLS,
     *GRID_STORYBOARD_TOOLS,
     *MATERIAL_TOOLS,
+    EVALUATE_MEDIA,
     *PROJECT_ASSET_TOOLS,
     *GLOBAL_ASSET_LIBRARY_TOOLS,
     *ASSET_LIBRARY_TOOLS,

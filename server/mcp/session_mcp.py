@@ -30,6 +30,7 @@ import uvicorn
 from mcp import types
 from mcp.server import Server, ServerRequestContext
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.subscriptions import ListenHandler
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.datastructures import Headers
@@ -75,6 +76,7 @@ from server.agent_toolset.toolset import (
     is_session_allowed,
     tool_risk,
 )
+from server.mcp.remote_mcp import adapt_evaluation_tool, tool_changes
 from server.mcp.session_mcp_stdio_bridge import is_loopback_client_host
 from server.mcp.tool_metadata import risk_description, tool_annotations, tool_description
 from server.services.episodes.script_editing import SHOT_INPUT_BY_KIND, PatchEpisodeScriptRequest
@@ -471,6 +473,7 @@ def build_session_mcp_server(
                     tool.model_copy(update={"input_schema": schema}) if tool.name == "patch_episode_script" else tool
                     for tool in tools
                 ]
+        await adapt_evaluation_tool(tools, remote=False)
         return types.ListToolsResult(tools=tools)
 
     async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> types.CallToolResult:
@@ -616,7 +619,13 @@ def build_session_mcp_server(
             )
             raise
 
-    return Server("arcreel", version="1.0.0", on_list_tools=list_tools, on_call_tool=call_tool)
+    return Server(
+        "arcreel",
+        version="1.0.0",
+        on_list_tools=list_tools,
+        on_call_tool=call_tool,
+        on_subscriptions_listen=ListenHandler(tool_changes),
+    )
 
 
 class _LoopbackAndBearerAuthMiddleware:

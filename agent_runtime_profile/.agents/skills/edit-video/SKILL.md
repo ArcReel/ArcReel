@@ -10,7 +10,7 @@ description: 审看素材、挑选版本、剪辑时间线，调整配音、配�
 
 ## 审片与选版
 
-- 用 `mcp__arcreel__inspect_media` 看视频联系表，开启 `detect_signals` 筛查异常。在 `timestamps_seconds` 指定源视频时间复查前后帧。本地会话模型支持时直接看、听真实文件。联系表无法证明台词清晰或口型同步。
+- 先读唤醒摘要。若有 `mcp__arcreel__evaluate_media`，按剧本筛查动作和台词完整性，仅对存疑片段用 `mcp__arcreel__inspect_media` 复查。无评估时用联系表和 `detect_signals` 初筛。若有 `recommended_out_sec`，优先试收紧片段出点并核对尾音。在 `timestamps_seconds` 指定源视频时间复查前后帧。本地会话模型支持时直接看、听真实文件。联系表无法证明台词清晰或口型同步。
 - `BLACK` 可能是转场，`FREEZE` 可能是刻意定格，`CUT` 可能是镜内切换。对照脚本和相邻帧判断。`signal_warning` 表示信号检测不可用，仍可审看联系表，不得据此宣称没有异常。记录镜号、版本、时间点和可用区间。读不到的片段注明未核验。
 - 坏段在片头就从其结束处试切，在片尾就截到其开始处。切在动作或反应上，保留对白间的呼吸和接话，检查动作方向、视线与声场衔接。先试截取或换已有版本，避免为可剪掉的问题重生成。
 - 用 `mcp__arcreel__list_resource_versions` 比较版本。`mcp__arcreel__restore_resource_version` 换视频会影响同集所有引用该镜头的剪法，原入出点与占时保留。先核对影响，换后重读检查缺口。`video_unreadable` 时保留原件，检查可读版本。
