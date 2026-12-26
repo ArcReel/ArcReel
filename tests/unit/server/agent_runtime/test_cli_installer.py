@@ -267,7 +267,7 @@ exit 7
         )
 
 
-async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_telemetry(tmp_path, monkeypatch):
+async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_check(tmp_path, monkeypatch):
     monkeypatch.delenv("ARCREEL_PI_CLI_PATH", raising=False)
     monkeypatch.setattr(cli_installer.platform, "machine", lambda: "arm64")
     layout = DataRootLayout(tmp_path)

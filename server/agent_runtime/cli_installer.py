@@ -92,7 +92,10 @@ def _prepare(directory: Path) -> portalocker.Lock:
 def _prepare_home(home: Path) -> None:
     home.mkdir(mode=0o700)
     # Also retry transient failures in downloads made by the vendor script.
-    (home / ".curlrc").write_text("retry = 3\nretry-all-errors\nconnect-timeout = 15\n", encoding="ascii")
+    (home / ".curlrc").write_text(
+        "retry = 3\nretry-all-errors\nconnect-timeout = 15\nspeed-limit = 1\nspeed-time = 30\n",
+        encoding="ascii",
+    )
 
 
 def _candidate(home: Path, name: str) -> Path:
@@ -391,11 +394,18 @@ async def _stage(home: Path, installer: _Installer, job: CliJob, *, proxy_prefix
             job.error = "download"
             return
         job.phase = "install"
+        if from_system_proxy and effective_proxy:
+            script_ok = False
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(max(1, min(120, INSTALL_TIMEOUT // 2))):
+                    script_ok = await _run(home, "/bin/bash", "install.sh", job=job, proxy_env=effective_proxy)
+            if script_ok:
+                return
+            job.detail = None
+            if not await _run(home, "/bin/bash", "install.sh", job=job, proxy_env={}):
+                job.error = "install"
+            return
         if not await _run(home, "/bin/bash", "install.sh", job=job, proxy_env=effective_proxy):
-            if from_system_proxy and effective_proxy:
-                job.detail = None
-                if await _run(home, "/bin/bash", "install.sh", job=job, proxy_env={}):
-                    return
             job.error = "install"
         return
 

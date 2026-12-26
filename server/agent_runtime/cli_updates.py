@@ -1,6 +1,7 @@
 """Fetch and cache upstream CLI releases independently of local version probes."""
 
 import asyncio
+import contextlib
 import logging
 import os
 import platform
@@ -11,12 +12,13 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx2
 from packaging.version import InvalidVersion, Version
 
 from lib.infra.httpx_shared import default_ssl_context, get_http_client
-from server.agent_runtime.cli_proxy import CLI_PROXY_ENV, resolve_cli_proxy_env
+from server.agent_runtime.cli_proxy import CLI_PROXY_ENV, resolve_cli_proxy_env, should_bypass_proxy
 
 logger = logging.getLogger(__name__)
 _TIMEOUT = 5.0
@@ -89,28 +91,45 @@ def _antigravity_platform() -> str:
     return f"{system}_{arch}"
 
 
-async def _fetch_from_client(client: httpx2.AsyncClient, engine_kind: str, prefix: str) -> str | None:
+def _candidate_source_urls(raw_url: str, prefix: str) -> tuple[str, ...]:
+    if prefix and raw_url.startswith("https://api.github.com/"):
+        return (f"{prefix}/{raw_url}", raw_url)
+    return (raw_url,)
+
+
+async def _fetch_from_client(
+    client: httpx2.AsyncClient,
+    engine_kind: str,
+    prefix: str,
+    *,
+    no_proxy: str = "",
+    direct_client: httpx2.AsyncClient | None = None,
+) -> str | None:
     for source in _SOURCES.get(engine_kind, ()):
-        url = source.url.format(platform=_antigravity_platform()) if engine_kind == "acp" else source.url
-        if prefix and url.startswith("https://api.github.com/"):
-            url = f"{prefix}/{url}"
-        try:
-            async with asyncio.timeout(_TIMEOUT):
-                response = await client.get(
-                    url, headers={"User-Agent": "ArcReel"}, timeout=_TIMEOUT, follow_redirects=True
-                )
-            if not response.is_success:
-                continue
-            raw = response.text
-            if source.field:
-                payload = response.json()
-                if not isinstance(payload, dict) or not isinstance(raw := payload.get(source.field), str):
+        base_url = source.url.format(platform=_antigravity_platform()) if engine_kind == "acp" else source.url
+        for url in _candidate_source_urls(base_url, prefix):
+            active_client = client
+            if no_proxy and direct_client is not None:
+                host = urlsplit(url).hostname or ""
+                if host and should_bypass_proxy(host, no_proxy):
+                    active_client = direct_client
+            try:
+                async with asyncio.timeout(_TIMEOUT):
+                    response = await active_client.get(
+                        url, headers={"User-Agent": "ArcReel"}, timeout=_TIMEOUT, follow_redirects=True
+                    )
+                if not response.is_success:
                     continue
-            version = raw.strip().removeprefix("rust-v").removeprefix("v")
-            if _VERSION.fullmatch(version) and parse_cli_version(version) is not None:
-                return version
-        except httpx2.HTTPError, ValueError, TimeoutError:
-            logger.debug("CLI update source failed for %s", engine_kind, exc_info=True)
+                raw = response.text
+                if source.field:
+                    payload = response.json()
+                    if not isinstance(payload, dict) or not isinstance(raw := payload.get(source.field), str):
+                        continue
+                version = raw.strip().removeprefix("rust-v").removeprefix("v")
+                if _VERSION.fullmatch(version) and parse_cli_version(version) is not None:
+                    return version
+            except httpx2.HTTPError, ValueError, TimeoutError:
+                logger.debug("CLI update source failed for %s", engine_kind, exc_info=True)
     return None
 
 
@@ -123,6 +142,7 @@ async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
         if (from_system_proxy or has_explicit_cli_proxy)
         else None
     )
+    no_proxy = proxy_env.get("no_proxy") or proxy_env.get("NO_PROXY") or ""
     if proxy_url:
         try:
             async with httpx2.AsyncClient(
@@ -131,7 +151,25 @@ async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
                 proxy=proxy_url,
                 trust_env=False,
             ) as proxy_client:
-                version = await _fetch_from_client(proxy_client, engine_kind, prefix)
+                if from_system_proxy:
+                    version = None
+                    with contextlib.suppress(TimeoutError):
+                        async with asyncio.timeout(_TIMEOUT):
+                            version = await _fetch_from_client(
+                                proxy_client,
+                                engine_kind,
+                                prefix,
+                                no_proxy=no_proxy,
+                                direct_client=get_http_client(),
+                            )
+                else:
+                    version = await _fetch_from_client(
+                        proxy_client,
+                        engine_kind,
+                        prefix,
+                        no_proxy=no_proxy,
+                        direct_client=get_http_client(),
+                    )
                 if version is not None:
                     return version
         except httpx2.HTTPError, ValueError:

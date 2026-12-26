@@ -1,11 +1,16 @@
-from server.agent_runtime.cli_proxy import merge_no_proxy, normalize_cli_proxy_url, resolve_cli_proxy_env
+from server.agent_runtime.cli_proxy import (
+    merge_no_proxy,
+    normalize_cli_proxy_url,
+    resolve_cli_proxy_env,
+    should_bypass_proxy,
+)
 
 
 def test_normalize_cli_proxy_url_handles_bare_hosts_and_socks_remote_dns() -> None:
     assert normalize_cli_proxy_url("127.0.0.1:7890") == "http://127.0.0.1:7890"
     assert normalize_cli_proxy_url("socks5://127.0.0.1:7890") == "socks5h://127.0.0.1:7890"
     assert normalize_cli_proxy_url("socks://127.0.0.1:1080") == "socks5h://127.0.0.1:1080"
-    assert normalize_cli_proxy_url("socks4://proxy.internal:1080") == "socks4a://proxy.internal:1080"
+    assert normalize_cli_proxy_url("socks4://proxy.internal:1080") is None
     assert normalize_cli_proxy_url("") is None
     assert normalize_cli_proxy_url("ftp://127.0.0.1:21") is None
     assert normalize_cli_proxy_url("http://127.0.0.1:99999") is None
@@ -15,6 +20,9 @@ def test_merge_no_proxy_keeps_loopback_and_deduplicates_tokens() -> None:
     assert merge_no_proxy("*.local, localhost; 192.168.0.0/16, 127.0.0.1") == (
         "127.0.0.1,localhost,::1,*.local,192.168.0.0/16"
     )
+    assert should_bypass_proxy("api.github.com", "127.0.0.1,api.github.com") is True
+    assert should_bypass_proxy("api.github.com", "*.github.com") is True
+    assert should_bypass_proxy("registry.npmjs.org", "127.0.0.1,api.github.com") is False
 
 
 def test_resolve_cli_proxy_env_prefers_explicit_arcreel_cli_proxy() -> None:
