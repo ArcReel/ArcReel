@@ -424,6 +424,7 @@ class UsageSubscriptionSummary(BaseModel):
     image_calls: int = 0
     video_calls: int = 0
     audio_calls: int = 0
+    decision_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0

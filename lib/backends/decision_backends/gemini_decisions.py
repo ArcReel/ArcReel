@@ -10,7 +10,7 @@ from lib.backends.gemini_shared import (
     resolve_google_vertex_base_url,
 )
 from lib.backends.providers import GEMINI_DECISION_FACTS
-from lib.config.url_utils import strip_base_url_version
+from lib.config.url_utils import ensure_google_base_url
 
 from .base import DecisionBackend, DecisionRequest, keyed_questions
 
@@ -21,9 +21,8 @@ class GeminiDecisionBackend(DecisionBackend):
     default_facts = GEMINI_DECISION_FACTS
 
     async def destination(self) -> tuple[str, dict[str, str]]:
-        return strip_base_url_version(self.base_url or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL.rstrip("/")) + self.path, {
-            "x-goog-api-key": self._api_key
-        }
+        base = ensure_google_base_url(self.base_url) or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
+        return base.rstrip("/") + self.path, {"x-goog-api-key": self._api_key}
 
     def payload(self, request: DecisionRequest) -> dict[str, Any]:
         parts = [{"type": "text", "text": request.shared_text}] if request.shared_text else []
