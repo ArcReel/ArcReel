@@ -9,6 +9,7 @@ from lib.artifacts.artifact_manifest import (
     ArtifactStatus,
     InMemoryArtifactManifestAdapter,
 )
+from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD, matching_grid_basis
 from lib.artifacts.visual_artifact_provenance import (
     GridStoryboardVisual,
     build_asset_sheet_visual_basis,
@@ -79,4 +80,26 @@ def test_existing_media_remains_current():
         path = "media/file"
         adapter = InMemoryArtifactManifestAdapter(artifacts={path})
         adapter.put_entry(key, ArtifactManifestEntry(artifact_path=path, basis_digest=registered[key.encode()]))
+        if key == ArtifactKey.episode_grid(1, "G1"):
+            saved = {
+                "kind": "artifact-visual/grid-composite",
+                "kind_version": 1,
+                "digest": registered[key.encode()],
+                "inputs": {
+                    "group_id": "G1",
+                    "cells": [
+                        {"cell_index": 0, "resource_id": "E1S01", "image_prompt": "雨夜", "transition": None},
+                        {
+                            "cell_index": 1,
+                            "resource_id": "E1S02",
+                            "image_prompt": "破晓",
+                            "transition": {"from_resource_id": "E1S01", "action": "推镜"},
+                        },
+                    ],
+                    "layout": {"rows": 2, "columns": 2, "grid_aspect_ratio": "16:9"},
+                    "style": resolve_template_prompt("live_cinematic_ancient"),
+                    "references": [],
+                },
+            }
+            basis = matching_grid_basis(basis, "grids", "G1", {IMAGE_ARTIFACT_BASIS_FIELD: saved})
         assert ArtifactManifest(adapter).compare(key, artifact_path=path, basis=basis).status is ArtifactStatus.CURRENT
