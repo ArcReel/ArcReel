@@ -108,6 +108,10 @@ BUILTIN_ENDPOINTS: Final[Mapping[str, BuiltinEndpoint]] = MappingProxyType(
             "vidu-video-q3-turbo",
         ),
         **_baseline("audio", "dashscope-tts", "gemini-tts", "minimax-tts"),
+        "gemini-decisions": BuiltinEndpoint("decision", since="1.1.0"),
+        "gemini-vertex-decisions": BuiltinEndpoint("decision", since="1.1.0"),
+        "systemone": BuiltinEndpoint("decision", since="1.1.0"),
+        "openai-decisions": BuiltinEndpoint("decision", since="1.1.0"),
         "kling-image-single": BuiltinEndpoint("image", since="0.35.1"),
         "kling-video-model-path": BuiltinEndpoint("video", since="0.35.1"),
         "dashscope-speech-synthesizer": BuiltinEndpoint("audio", since="0.35.1"),
@@ -135,6 +139,7 @@ _SEEDANCE = ProviderEndpointOptions(("ark-seedance-1", "ark-seedance-2", "ark-se
 BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOptions]]] = MappingProxyType(
     {
         "agnes": {
+            "decision": _single("systemone"),
             "text": _single("agnes-chat"),
             "image": ProviderEndpointOptions(("agnes-image-pixels", "agnes-image-tier"), "agnes-image-tier"),
             "video": ProviderEndpointOptions(("agnes-video-2", "agnes-video-2-5"), "agnes-video-2-5"),
@@ -149,6 +154,7 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
         },
         "ark-coding-plan": {"text": _single("ark-chat")},
         "dashscope": {
+            "decision": _single("systemone"),
             "text": ProviderEndpointOptions(("dashscope-chat", "openai-chat"), "dashscope-chat"),
             "image": ProviderEndpointOptions(
                 (
@@ -176,12 +182,14 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
         },
         "deepseek": {"text": _single("openai-chat")},
         "gemini-aistudio": {
+            "decision": _single("gemini-decisions"),
             "text": _single("gemini-generate"),
             "image": _single("gemini-image"),
             "video": ProviderEndpointOptions(("gemini-video", "gemini-interactions-video"), "gemini-video"),
             "audio": _single("gemini-tts"),
         },
         "gemini-vertex": {
+            "decision": _single("gemini-vertex-decisions"),
             "text": _single("gemini-generate"),
             "image": _single("gemini-image"),
             "video": ProviderEndpointOptions(
@@ -222,6 +230,7 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
         "minimax-coding-plan": {"text": _single("openai-chat")},
         "moonshot": {"text": _single("openai-chat")},
         "openai": {
+            "decision": _single("openai-decisions"),
             "text": _single("openai-responses"),
             "image": _single("openai-images"),
             "video": _single("openai-video"),

@@ -293,3 +293,15 @@ def test_subscription_counts_and_cash_match_independent_groups(samples: list[Bil
             assert detail["subscription_calls"] == counts.pop(key, 0)
         other = table["other"]
         assert (other["subscription_calls"] if other else 0) == sum(counts.values())
+
+
+def test_decision_cost_and_subscription_calls():
+    body = summarize(
+        [
+            row(media_type="decision", cost_amount=0.25),
+            replace(row(media_type="decision"), billing_mode="subscription", input_tokens=50),
+        ]
+    )
+    assert body["daily"][0]["cost_by_media_type"]["decision"] == 0.25
+    assert body["subscription"]["decision_calls"] == 1
+    assert body["subscription"]["input_tokens"] == 50

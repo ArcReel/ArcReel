@@ -1150,3 +1150,47 @@ def test_batch_builtin_protection_and_sync_preserves_disabled(models_client, mon
     assert all(_models(models_client, "agnes")[mid]["enabled"] for mid in ids)
     assert models_client.post(f"{path}/batch", json={"action": "delete", "model_ids": ids[:1]}).status_code == 204
     assert "new-chat" not in _models(models_client, "agnes")
+
+
+def test_first_decision_model_requires_a_declared_endpoint(models_client: TestClient) -> None:
+    _add_user_model(models_client, "dashscope", "judge", "decision")
+    url = "/api/v1/providers/dashscope/models/judge"
+    detail = models_client.get(url).json()
+    assert detail["endpoint"] == "systemone"
+    assert detail["capabilities"]["effective"]["max_images_per_question"] == 4
+    response = models_client.patch(url, json={"capability_overrides": {"max_images_per_question": 2}})
+    assert response.status_code == 200
+    model = catalog.get_model("dashscope", "judge", media_type="decision")
+    assert model is not None
+    assert model.decision is not None
+    assert model.decision.max_images_per_question == 2
+    resp = models_client.post("/api/v1/providers/ark/models", json={"model_id": "judge", "media_type": "decision"})
+    assert resp.status_code == 422
+
+
+def test_add_and_list_priced_decision_model(models_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from arcreel_catalog_core import CatalogEntry, DecisionFacts, Meter, PriceRow, PriceTable
+    from tests.catalog_support import catalog_of
+
+    entry = CatalogEntry(
+        maker="google",
+        name="gemini-judge",
+        media_type="decision",
+        display_name="Gemini Judge",
+        facts=DecisionFacts(image_input=True),
+        price=PriceTable(
+            currency="USD",
+            meters=(Meter(meter="input_images", dims=(), rows=(PriceRow(when={}, price=0.01),)),),
+        ),
+    )
+    install_catalog(monkeypatch, catalog_of((entry,), {"gemini-aistudio": ("google/gemini-judge",)}))
+    response = models_client.post(
+        "/api/v1/providers/gemini-aistudio/models", json={"model_id": "gemini-judge", "media_type": "decision"}
+    )
+    assert response.status_code == 201
+    expected = {
+        "currency": "USD",
+        "items": [{"meter": "input_images", "min_price": 0.01, "max_price": 0.01, "per": 1}],
+    }
+    assert response.json()["model"]["price"] == expected
+    assert _models(models_client, "gemini-aistudio")["gemini-judge"]["price"] == expected

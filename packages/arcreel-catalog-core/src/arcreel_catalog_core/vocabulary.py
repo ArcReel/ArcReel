@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Literal
 
-MediaType = Literal["text", "image", "video", "audio"]
-MEDIA_TYPES: Final[tuple[MediaType, ...]] = ("text", "image", "video", "audio")
+MediaType = Literal["text", "image", "video", "audio", "decision"]
+MEDIA_TYPES: Final[tuple[MediaType, ...]] = ("text", "image", "video", "audio", "decision")
 
 Currency = Literal["USD", "CNY"]
 CURRENCIES: Final[tuple[Currency, ...]] = ("USD", "CNY")
@@ -45,19 +45,19 @@ def _count(media_types: tuple[MediaType, ...], quantity_per_price: int = 1) -> M
 
 METERS: Final[Mapping[str, MeterSpec]] = MappingProxyType(
     {
-        "uncached_input_tokens": _token(("text", "image", "audio")),
-        "cache_read_tokens": _token(("text", "image")),
+        "uncached_input_tokens": _token(("text", "image", "audio", "decision")),
+        "cache_read_tokens": _token(("text", "image", "decision")),
         "cache_write_5m_tokens": _token(("text",)),
         "cache_write_1h_tokens": _token(("text",)),
         "output_tokens": _token(("text", "image")),
-        "audio_input_tokens": _token(("text",)),
+        "audio_input_tokens": _token(("text", "decision")),
         "output_images": _count(("image",)),
-        "input_images": _count(("image", "video")),
+        "input_images": _count(("image", "video", "decision")),
         "uncached_image_input_tokens": _token(("image",)),
         "image_cache_read_tokens": _token(("image",)),
         "image_output_tokens": _token(("image",)),
         "output_seconds": _count(("video",)),
-        "video_tokens": _count(("video",), _PER_MILLION),
+        "video_tokens": _count(("video", "decision"), _PER_MILLION),
         "input_video_seconds": _count(("video",)),
         "characters": _count(("audio",), _PER_TEN_THOUSAND),
         "audio_output_tokens": _token(("audio",)),
@@ -98,11 +98,11 @@ DIMENSIONS: Final[Mapping[str, DimensionKind]] = MappingProxyType(
 
 DIMENSION_MEDIA_TYPES: Final[Mapping[str, frozenset[MediaType]]] = MappingProxyType(
     {
-        "context_tier": frozenset({"text", "image", "audio"}),
-        "resolution": frozenset({"image", "video"}),
+        "context_tier": frozenset({"text", "image", "audio", "decision"}),
+        "resolution": frozenset({"image", "video", "decision"}),
         "quality": frozenset({"image"}),
         "audio": frozenset({"video"}),
-        "service_tier": frozenset({"text", "image", "video"}),
+        "service_tier": frozenset({"text", "image", "video", "decision"}),
         "duration": frozenset({"video"}),
         "input_video": frozenset({"video"}),
         "reference_to_video": frozenset({"video"}),

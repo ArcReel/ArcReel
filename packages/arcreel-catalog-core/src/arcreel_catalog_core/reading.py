@@ -10,7 +10,7 @@
 import math
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC, date, datetime
 from typing import cast
 
@@ -21,6 +21,7 @@ from .model import (
     BuiltinProviderModel,
     CatalogData,
     CatalogEntry,
+    DecisionFacts,
     DurationConstraints,
     EntryKey,
     ImageFacts,
@@ -121,6 +122,7 @@ _FACT_FIELDS: Mapping[MediaType, frozenset[str]] = {
         }
     ),
     "audio": frozenset(),
+    "decision": frozenset(f.name for f in fields(DecisionFacts)),
 }
 _SCALED_OUTPUT_TOKEN_BASE_FIELDS = frozenset({"base", "multiplier"})
 _CONSTRAINT_FIELDS = frozenset({"by_resolution", "with_reference_images", "with_end_frame"})
@@ -438,6 +440,26 @@ class CatalogReader:
                         data, "max_reference_audio_total_seconds", path
                     ),
                 )
+            case "decision":
+                kinds = (
+                    self.texts(data["question_kinds"], _at(path, "question_kinds"))
+                    if "question_kinds" in data
+                    else DecisionFacts.question_kinds
+                )
+                if not kinds or not set(kinds).issubset(DecisionFacts.question_kinds):
+                    self.flag(_at(path, "question_kinds"), "invalid_question_kinds", "应为非空的决策题型列表")
+                return DecisionFacts(
+                    image_input=self.flag_value(data, "image_input", path),
+                    video_input=self.flag_value(data, "video_input", path),
+                    audio_input=self.flag_value(data, "audio_input", path),
+                    document_input=self.flag_value(data, "document_input", path),
+                    question_kinds=kinds,
+                    score_confidence=self.flag_value(data, "score_confidence", path),
+                    max_questions_per_request=self.positive_int(data, "max_questions_per_request", path),
+                    max_images_per_request=self.positive_int(data, "max_images_per_request", path),
+                    max_images_per_question=self.positive_int(data, "max_images_per_question", path),
+                    resolutions=self.texts(data.get("resolutions"), _at(path, "resolutions")),
+                )
             case "audio":
                 return AudioFacts()
 
@@ -587,7 +609,7 @@ class CatalogReader:
         条目声明之外的其他档位放行：提交环节没有统一按条目声明拦截分辨率，存量设置或 Agent 入参仍可能
         带着这些档位进入计费，价目表要能给它们定价。条目没有声明分辨率时不查。
         """
-        resolutions = facts.resolutions if isinstance(facts, ImageFacts | VideoFacts) else ()
+        resolutions = facts.resolutions if isinstance(facts, ImageFacts | VideoFacts | DecisionFacts) else ()
         by_casefold = {resolution.casefold(): resolution for resolution in resolutions}
         for meter_index, meter in enumerate(price.meters):
             if "resolution" not in meter.dims:
@@ -769,8 +791,8 @@ class CatalogReader:
         if model.resolutions is None:
             return
         res_path = _at(path, "resolutions")
-        if not isinstance(entry.facts, ImageFacts | VideoFacts):
-            self.flag(res_path, "resolutions_not_applicable", "只有图片或视频模型才能限定可选分辨率")
+        if not isinstance(entry.facts, ImageFacts | VideoFacts | DecisionFacts):
+            self.flag(res_path, "resolutions_not_applicable", "该媒体类型不支持限定可选分辨率")
             return
         if not model.resolutions:
             self.flag(res_path, "empty_provider_resolutions", "可选分辨率不能为空")
