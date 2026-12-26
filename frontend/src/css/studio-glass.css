@@ -825,6 +825,32 @@ html:not([data-sg-motion="reduce"]) .sb-fold { transition: grid-template-rows 16
 .paper.project-paper small { color: var(--sg-ink-2); }
 .paper mark { background: var(--sg-warn-soft); color: inherit; }
 .paper mark[aria-current] { background: var(--sg-warn); color: var(--sg-island); }
+/* 手势释放后由 CSS 从当前位置继续，关闭时保留终点直到 Base UI 卸载。 */
+.sg-mobile-sheet { --sg-closed-transform: translate3d(0, 100%, 0); }
+.sg-mobile-drawer-left { --sg-closed-transform: translate3d(-100%, 0, 0); }
+:is(.sg-mobile-sheet, .sg-mobile-drawer-left, .sg-mobile-scrim) {
+    transition: opacity 260ms var(--sg-ease-drawer), transform 260ms var(--sg-ease-drawer);
+    &:is([data-ending-style], [data-closed]) {
+        transition-duration: 190ms;
+        transition-timing-function: var(--sg-ease-out);
+    }
+    &:is([data-starting-style], [data-ending-style], [data-closed]) {
+        opacity: 0;
+        transform: var(--sg-closed-transform, none);
+    }
+    &[data-closed] {
+        pointer-events: none;
+    }
+    @starting-style {
+        opacity: 0;
+        transform: var(--sg-closed-transform, none);
+    }
+}
+[data-sg-motion="reduce"] :is(.sg-mobile-sheet, .sg-mobile-drawer-left) { transform: none !important; }
+@media (prefers-reduced-motion: reduce) {
+    :is(.sg-mobile-sheet, .sg-mobile-drawer-left) { transform: none !important; }
+}
+
 /* Keep the exit endpoint through Base UI's final closed frame. */
 .sg-drawer { transition: transform 240ms var(--sg-ease-drawer, ease-out); }
 .sg-drawer:is([data-starting-style], [data-ending-style], [data-closed]) { transform: translateX(calc(100% + 1rem)); }

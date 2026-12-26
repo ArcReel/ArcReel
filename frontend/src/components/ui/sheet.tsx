@@ -76,6 +76,8 @@ function SheetContent({
                 "data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-md data-[side=right]:border-l",
                 "data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b",
               ],
+          "max-md:data-[side=bottom]:max-w-none max-md:data-[side=bottom]:w-full max-md:data-[side=bottom]:rounded-t-2xl max-md:data-[side=bottom]:max-h-[90dvh] max-md:data-[side=bottom]:pb-[var(--safe-bottom)]",
+          "max-md:data-[side=left]:max-w-[calc(100vw-2rem)] max-md:data-[side=right]:max-w-[calc(100vw-2rem)]",
           "data-[side=bottom]:data-ending-style:translate-y-[2.5rem] data-[side=bottom]:data-starting-style:translate-y-[2.5rem]",
           "data-[side=left]:data-ending-style:translate-x-[-2.5rem] data-[side=left]:data-starting-style:translate-x-[-2.5rem]",
           "data-[side=top]:data-ending-style:translate-y-[-2.5rem] data-[side=top]:data-starting-style:translate-y-[-2.5rem]",
