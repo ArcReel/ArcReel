@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from dataclasses import asdict
 from typing import Any
 
@@ -39,27 +40,28 @@ def episode_shot_status(projects: ProjectManager, project_name: str, episode: in
         (resource, uid) for uid in shots for resource in ("storyboards", video)
     )
     rows = {}
-    for uid, item in shots.items():
-        assets = get_generated_assets(item)
-        key = ArtifactKey.episode_storyboard(episode, uid)
-        image = histories.get("storyboards", {}).get(uid, {})
-        record = selected_media_record(image) or {}
-        status = _status(resolver, key, assets.get("storyboard_image"))
-        diff = None
-        if resolver and status == ArtifactStatus.STALE:
-            try:
-                change = stale_basis_diff(resolver, key, "storyboards", uid, record)
-                diff = {**asdict(change), "prompt_changed": "prompt_changed" in change.reasons}
-            except ArtifactManifestError, OSError, ValueError:
-                status = ArtifactStatus.BLOCKED
-        rows[uid] = {
-            "storyboard_status": status,
-            "video_status": _status(resolver, ArtifactKey.episode_video(episode, uid), assets.get("video_clip")),
-            "storyboard_version_count": len(image.get("versions", [])),
-            "video_version_count": len(histories.get(video, {}).get(uid, {}).get("versions", [])),
-            "kept_from_older_prompt": bool(record.get(KEPT_SHEET_BASIS_DIGEST)),
-            "storyboard_stale_diff": diff,
-        }
+    with resolver.batch_inspect() if resolver else nullcontext():
+        for uid, item in shots.items():
+            assets = get_generated_assets(item)
+            key = ArtifactKey.episode_storyboard(episode, uid)
+            image = histories.get("storyboards", {}).get(uid, {})
+            record = selected_media_record(image) or {}
+            status = _status(resolver, key, assets.get("storyboard_image"))
+            diff = None
+            if resolver and status == ArtifactStatus.STALE:
+                try:
+                    change = stale_basis_diff(resolver, key, "storyboards", uid, record)
+                    diff = {**asdict(change), "prompt_changed": "prompt_changed" in change.reasons}
+                except ArtifactManifestError, OSError, ValueError:
+                    status = ArtifactStatus.BLOCKED
+            rows[uid] = {
+                "storyboard_status": status,
+                "video_status": _status(resolver, ArtifactKey.episode_video(episode, uid), assets.get("video_clip")),
+                "storyboard_version_count": len(image.get("versions", [])),
+                "video_version_count": len(histories.get(video, {}).get(uid, {}).get("versions", [])),
+                "kept_from_older_prompt": bool(record.get(KEPT_SHEET_BASIS_DIGEST)),
+                "storyboard_stale_diff": diff,
+            }
     return {"episode": episode, "shots": rows}
 
 
