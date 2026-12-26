@@ -41,3 +41,19 @@ it("preserves a manual Pi override alongside the bundled fallback", () => {
     ARCREEL_PI_BUNDLED_PATH: "bin/pi",
   });
 });
+
+it("forwards explicit ARCREEL_CLI_PROXY without inheriting ambient HTTP_PROXY", () => {
+  expect(
+    buildSidecarEnv(
+      "win32",
+      { arcreel_cli_proxy: "socks5://127.0.0.1:7890", HTTP_PROXY: "http://127.0.0.1:1" },
+      "data",
+    ),
+  ).toMatchObject({
+    ARCREEL_CLI_PROXY: "socks5://127.0.0.1:7890",
+    NO_PROXY: "127.0.0.1,localhost,::1",
+  });
+  expect(
+    buildSidecarEnv("win32", { HTTP_PROXY: "http://127.0.0.1:1" }, "data"),
+  ).not.toHaveProperty("HTTP_PROXY");
+});

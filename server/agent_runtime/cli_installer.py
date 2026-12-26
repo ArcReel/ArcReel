@@ -30,7 +30,8 @@ from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transacti
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.json_io import atomic_write_bytes
 from lib.infra.logging_utils import redact_diagnostic_text
-from lib.telemetry.client import telemetry
+from lib.telemetry.client import FailureFacts, telemetry
+from server.agent_runtime.cli_proxy import resolve_cli_proxy_env
 
 logger = logging.getLogger(__name__)
 INSTALL_TIMEOUT = 300
@@ -194,7 +195,13 @@ def _diagnostic(tail: bytes, home: Path, env: Mapping[str, str] | None = None) -
     return "\n".join(line for line in lines if line)[-1024:]
 
 
-async def _run(home: Path, *argv: str, job: CliJob, capture: bool = False) -> bool:
+async def _run(
+    home: Path,
+    *argv: str,
+    job: CliJob,
+    capture: bool = False,
+    proxy_env: Mapping[str, str] | None = None,
+) -> bool:
     env = {
         key: value
         for key, value in os.environ.items()
@@ -214,6 +221,11 @@ async def _run(home: Path, *argv: str, job: CliJob, capture: bool = False) -> bo
             "lc_ctype",
         }
     }
+    if proxy_env is not None:
+        for key in list(env):
+            if key.lower() in {"http_proxy", "https_proxy", "no_proxy", "all_proxy"}:
+                del env[key]
+        env.update(proxy_env)
     # Minimal containers may start the service without login variables.
     if not env.get("USER"):
         with contextlib.suppress(OSError):
@@ -328,18 +340,62 @@ def _extract_pi(archive: Path) -> None:
     entry.symlink_to(os.path.relpath(target, entry.parent))
 
 
-async def _download(home: Path, filename: str, url: str, job: CliJob) -> bool:
+def _unlink_if_exists(*paths: Path) -> None:
+    for target in paths:
+        with contextlib.suppress(OSError):
+            target.unlink(missing_ok=True)
+
+
+async def _download(
+    home: Path,
+    filename: str,
+    url: str,
+    job: CliJob,
+    *,
+    proxy_env: Mapping[str, str] | None = None,
+    allow_direct_fallback: bool = False,
+) -> bool:
     curl = str(Path(os.environ["SYSTEMROOT"]) / "System32" / "curl.exe") if os.name == "nt" else "curl"
-    return await _run(home, curl, "--proto", "=https", "-fsSL", "-o", filename, url, job=job)
+    if await _run(home, curl, "--proto", "=https", "-fsSL", "-o", filename, url, job=job, proxy_env=proxy_env):
+        return True
+    if allow_direct_fallback and proxy_env:
+        await asyncio.to_thread(_unlink_if_exists, home / filename)
+        previous_detail = job.detail
+        job.detail = None
+        if await _run(home, curl, "--proto", "=https", "-fsSL", "-o", filename, url, job=job, proxy_env={}):
+            return True
+        if not job.detail:
+            job.detail = previous_detail
+    return False
 
 
-async def _stage(home: Path, installer: _Installer, job: CliJob) -> None:
+def _candidate_base_urls(base_url: str, proxy_prefix: str) -> tuple[str, ...]:
+    prefix = proxy_prefix.strip().rstrip("/")
+    if prefix and base_url.startswith("https://github.com/"):
+        return (f"{prefix}/{base_url}", base_url)
+    return (base_url,)
+
+
+async def _stage(home: Path, installer: _Installer, job: CliJob, *, proxy_prefix: str = "") -> None:
+    proxy_env, from_system_proxy = await asyncio.to_thread(resolve_cli_proxy_env)
+    effective_proxy: Mapping[str, str] | None = proxy_env or None
     if installer.strategy == "shell":
-        if not await _download(home, "install.sh", installer.url, job):
+        if not await _download(
+            home,
+            "install.sh",
+            installer.url,
+            job,
+            proxy_env=effective_proxy,
+            allow_direct_fallback=from_system_proxy,
+        ):
             job.error = "download"
             return
         job.phase = "install"
-        if not await _run(home, "/bin/bash", "install.sh", job=job):
+        if not await _run(home, "/bin/bash", "install.sh", job=job, proxy_env=effective_proxy):
+            if from_system_proxy and effective_proxy:
+                job.detail = None
+                if await _run(home, "/bin/bash", "install.sh", job=job, proxy_env={}):
+                    return
             job.error = "install"
         return
 
@@ -347,13 +403,43 @@ async def _stage(home: Path, installer: _Installer, job: CliJob) -> None:
     if not asset:
         job.error = "tools"
         return
-    for filename in (asset, "SHA256SUMS"):
-        if not await _download(home, filename, f"{installer.url}/{filename}", job):
-            job.error = "download"
-            return
     archive = home / asset
-    if not await run_sync_transaction(_verify_pi_archive, archive):
-        job.error = "verify"
+    checksums = home / "SHA256SUMS"
+    candidates = _candidate_base_urls(installer.url, proxy_prefix)
+    verified = False
+    last_failure: Literal["download", "verify"] = "download"
+    for index, base_url in enumerate(candidates):
+        is_last = index == len(candidates) - 1
+        if index > 0:
+            job.detail = None
+            await asyncio.to_thread(_unlink_if_exists, archive, checksums)
+        downloaded = True
+        for filename in (asset, "SHA256SUMS"):
+            if not await _download(
+                home,
+                filename,
+                f"{base_url}/{filename}",
+                job,
+                proxy_env=effective_proxy,
+                allow_direct_fallback=from_system_proxy,
+            ):
+                downloaded = False
+                last_failure = "download"
+                break
+        if not downloaded:
+            if not is_last:
+                continue
+            job.error = last_failure
+            return
+        if await run_sync_transaction(_verify_pi_archive, archive):
+            verified = True
+            break
+        last_failure = "verify"
+        if is_last:
+            job.error = "verify"
+            return
+    if not verified:
+        job.error = last_failure
         return
     job.phase = "install"
     try:
@@ -362,7 +448,7 @@ async def _stage(home: Path, installer: _Installer, job: CliJob) -> None:
         job.error = "install"
 
 
-async def install_cli(layout: DataRootLayout, engine: str, job: CliJob) -> None:
+async def install_cli(layout: DataRootLayout, engine: str, job: CliJob, *, proxy_prefix: str = "") -> None:
     started = time.monotonic()
     name = get_engine_cli_spec(engine).binary_names[0]
     home = layout.managed_cli_dir / engine / f"release-{job.id}"
@@ -374,7 +460,7 @@ async def install_cli(layout: DataRootLayout, engine: str, job: CliJob) -> None:
             raise asyncio.CancelledError
         await run_sync_transaction(_prepare_home, home)
         async with asyncio.timeout(INSTALL_TIMEOUT):
-            await _stage(home, _INSTALLERS[engine], job)
+            await _stage(home, _INSTALLERS[engine], job, proxy_prefix=proxy_prefix)
             if job.error:
                 return
             job.phase = "verify"
@@ -399,14 +485,30 @@ async def install_cli(layout: DataRootLayout, engine: str, job: CliJob) -> None:
         logger.exception("Cannot install %s", engine)
         job.error = "storage"
     finally:
+        failed_phase = job.phase
         if job.error:
             job.phase = "failed"
+        check_kind = "cli_update" if job.action == "update" else "cli_install"
+        failure = None
+        if job.phase != "completed":
+            code = job.error or ("cancelled" if job.phase == "cancelled" else "unknown")
+            category = (
+                "network_error"
+                if job.error == "download"
+                else (
+                    "timeout"
+                    if job.error == "timeout"
+                    else ("cancelled" if job.phase == "cancelled" else "install_error")
+                )
+            )
+            failure = FailureFacts(failure_code=code, failure_stage=failed_phase, failure_category=category)
         telemetry.provider_tested(
-            "cli_install",
+            check_kind,
             job.phase == "completed",
             job.error,
             round((time.monotonic() - started) * 1000),
             engine=engine,
+            failure=failure,
         )
         if lock is not None:
             if job.phase != "completed":

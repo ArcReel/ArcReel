@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import platform
 import re
 import sys
@@ -14,7 +15,8 @@ from typing import Literal
 import httpx2
 from packaging.version import InvalidVersion, Version
 
-from lib.infra.httpx_shared import get_http_client
+from lib.infra.httpx_shared import default_ssl_context, get_http_client
+from server.agent_runtime.cli_proxy import CLI_PROXY_ENV, resolve_cli_proxy_env
 
 logger = logging.getLogger(__name__)
 _TIMEOUT = 5.0
@@ -87,9 +89,7 @@ def _antigravity_platform() -> str:
     return f"{system}_{arch}"
 
 
-async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
-    client = get_http_client()
-    prefix = proxy_prefix.strip().rstrip("/")
+async def _fetch_from_client(client: httpx2.AsyncClient, engine_kind: str, prefix: str) -> str | None:
     for source in _SOURCES.get(engine_kind, ()):
         url = source.url.format(platform=_antigravity_platform()) if engine_kind == "acp" else source.url
         if prefix and url.startswith("https://api.github.com/"):
@@ -112,6 +112,33 @@ async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
         except httpx2.HTTPError, ValueError, TimeoutError:
             logger.debug("CLI update source failed for %s", engine_kind, exc_info=True)
     return None
+
+
+async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
+    prefix = proxy_prefix.strip().rstrip("/")
+    proxy_env, from_system_proxy = await asyncio.to_thread(resolve_cli_proxy_env)
+    has_explicit_cli_proxy = any(k.upper() == CLI_PROXY_ENV and v.strip() for k, v in os.environ.items())
+    proxy_url = (
+        proxy_env.get("https_proxy") or proxy_env.get("all_proxy") or proxy_env.get("http_proxy")
+        if (from_system_proxy or has_explicit_cli_proxy)
+        else None
+    )
+    if proxy_url:
+        try:
+            async with httpx2.AsyncClient(
+                timeout=_TIMEOUT,
+                verify=default_ssl_context(),
+                proxy=proxy_url,
+                trust_env=False,
+            ) as proxy_client:
+                version = await _fetch_from_client(proxy_client, engine_kind, prefix)
+                if version is not None:
+                    return version
+        except httpx2.HTTPError, ValueError:
+            logger.debug("CLI proxy update check failed for %s", engine_kind, exc_info=True)
+        if not from_system_proxy:
+            return None
+    return await _fetch_from_client(get_http_client(), engine_kind, prefix)
 
 
 @dataclass(slots=True)

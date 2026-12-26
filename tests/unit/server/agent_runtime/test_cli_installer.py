@@ -265,3 +265,102 @@ exit 7
         assert all(
             value not in output for value in ("dont-leak", "secret", "private", "fixture/pass", "space pass", "\x1b")
         )
+
+
+async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_telemetry(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARCREEL_PI_CLI_PATH", raising=False)
+    monkeypatch.setattr(cli_installer.platform, "machine", lambda: "arm64")
+    layout = DataRootLayout(tmp_path)
+    original = cli_installer._run
+    asset = f"pi-{cli_installer.sys.platform}-arm64.tar.gz"
+    attempted_urls: list[str] = []
+    recorded_events: list[tuple[str, bool, str | None, object]] = []
+
+    monkeypatch.setattr(
+        cli_installer.telemetry,
+        "provider_tested",
+        lambda kind, ok, error_code, duration_ms, **kw: recorded_events.append(
+            (kind, ok, error_code, kw.get("failure"))
+        ),
+    )
+
+    def write_valid_pi(home: os.PathLike[str], filename: str, *, corrupt_checksum: bool = False) -> None:
+        from pathlib import Path
+
+        root = Path(home)
+        if filename == asset:
+            with tarfile.open(root / asset, "w:gz") as tar:
+                script = b"#!/bin/sh\necho 2.4.0\n"
+                member = tarfile.TarInfo("pi")
+                member.size = len(script)
+                tar.addfile(member, io.BytesIO(script))
+        else:
+            digest = "0" * 64 if corrupt_checksum else hashlib.sha256((root / asset).read_bytes()).hexdigest()
+            (root / filename).write_text(f"{digest}  {asset}\n")
+
+    async def download(home, *argv, **kwargs):
+        if argv[0] != "curl":
+            return await original(home, *argv, **kwargs)
+        url = argv[-1]
+        filename = argv[-2]
+        attempted_urls.append(url)
+        if url.startswith("https://mirror.example/"):
+            await asyncio.to_thread(write_valid_pi, home, filename, corrupt_checksum=True)
+            return True
+        await asyncio.to_thread(write_valid_pi, home, filename, corrupt_checksum=False)
+        return True
+
+    monkeypatch.setattr(cli_installer, "_run", download)
+    job = cli_installer.CliJob("update")
+    await cli_installer.install_cli(layout, "pi", job, proxy_prefix="https://mirror.example/")
+    assert job.phase == "completed"
+    assert job.error is None
+    assert attempted_urls == [
+        f"https://mirror.example/https://github.com/earendil-works/pi/releases/latest/download/{asset}",
+        "https://mirror.example/https://github.com/earendil-works/pi/releases/latest/download/SHA256SUMS",
+        f"https://github.com/earendil-works/pi/releases/latest/download/{asset}",
+        "https://github.com/earendil-works/pi/releases/latest/download/SHA256SUMS",
+    ]
+    assert recorded_events == [("cli_update", True, None, None)]
+
+
+async def test_system_proxy_passes_into_installer_and_falls_back_to_direct_on_proxy_failure(tmp_path, monkeypatch):
+    for key in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "ARCREEL_CLI_PROXY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(
+        cli_installer,
+        "resolve_cli_proxy_env",
+        lambda: ({"https_proxy": "socks5h://127.0.0.1:7890", "HTTPS_PROXY": "socks5h://127.0.0.1:7890"}, True),
+    )
+    seen_proxies: list[str | None] = []
+    original = cli_installer._run
+
+    async def fake_run(home, *argv, **kwargs):
+        proxy_env = kwargs.get("proxy_env")
+        if argv[0] == "curl":
+            seen_proxies.append((proxy_env or {}).get("https_proxy"))
+            if proxy_env:
+                kwargs["job"].detail = "curl: (7) proxy failed"
+                return False
+            await asyncio.to_thread(
+                (home / "install.sh").write_text,
+                'set -eu\nmkdir -p "$HOME/.local/bin"\nprintf "#!/bin/sh\\necho 1.2.3\\n" > "$HOME/.local/bin/codex"\nchmod +x "$HOME/.local/bin/codex"\n',
+            )
+            return True
+        return await original(home, *argv, **kwargs)
+
+    monkeypatch.setattr(cli_installer, "_run", fake_run)
+    job = cli_installer.CliJob("install")
+    await cli_installer.install_cli(DataRootLayout(tmp_path), "codex", job)
+    assert job.phase == "completed"
+    assert job.error is None
+    assert job.detail is None
+    assert seen_proxies == ["socks5h://127.0.0.1:7890", None]
