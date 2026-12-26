@@ -8,6 +8,10 @@ export const BOOL_KEYS = new Set<CapabilityKey>([
   "has_audio_track",
   "reference_route_has_audio_track",
   "image_input",
+  "video_input",
+  "audio_input",
+  "document_input",
+  "score_confidence",
   "structured_output",
   "text_to_image",
   "image_to_image",
@@ -50,6 +54,9 @@ export function capabilityValueText(t: TFunction, key: CapabilityKey, value: unk
     return value.length
       ? value.map((effort) => t(`pm_cap_reasoning_effort_${effort}`)).join(t("pm_cap_value_list_separator"))
       : t("pm_cap_value_unsupported");
+  }
+  if (key === "question_kinds" && Array.isArray(value)) {
+    return value.map((kind) => t(`pm_cap_question_${kind}`)).join(t("pm_cap_value_list_separator"));
   }
   if (key === "durations") {
     const list = value as number[];

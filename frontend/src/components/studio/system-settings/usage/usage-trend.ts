@@ -7,7 +7,7 @@ export const DAILY_POINT_LIMIT = 90;
 
 export const MERGE_DAYS = 7;
 
-const MEDIA_ORDER: readonly CallType[] = ["image", "audio", "video", "text"];
+const MEDIA_ORDER: readonly CallType[] = ["image", "audio", "video", "text", "decision"];
 
 export interface TrendBucket {
   from: string;

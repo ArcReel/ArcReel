@@ -1,5 +1,5 @@
 import type { ReasoningEffort } from "../system/system";
-import type { CapabilityOverrides, EndpointRequest, PathOverrides } from "./custom-provider";
+import type { CapabilityOverrides, EndpointRequest, MediaType, PathOverrides } from "./custom-provider";
 import type {
   BillingMode,
   ImageInputMode,
@@ -164,7 +164,8 @@ export interface ProviderCredential {
   created_at: string;
 }
 
-export type CallType = "image" | "video" | "text" | "audio";
+export const CALL_TYPES = ["image", "video", "text", "audio", "decision"] as const;
+export type CallType = (typeof CALL_TYPES)[number];
 
 
 export interface PriceSummaryItem {
@@ -191,7 +192,7 @@ export interface ProviderModelItem {
   model_id: string;
   api_model_name: string;
   display_name: string | null;
-  media_type: "text" | "image" | "video" | "audio";
+  media_type: MediaType;
   enabled: boolean;
   is_default: boolean;
   official: boolean;

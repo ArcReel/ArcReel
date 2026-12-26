@@ -17,6 +17,10 @@ export const EDITABLE_FACTS: Record<ProviderModelItem["media_type"], CapabilityK
   image: ["text_to_image", "image_to_image", "resolutions"],
   video: ["durations", "duration_constraints", "resolutions"],
   audio: [],
+  decision: [
+    "image_input", "video_input", "audio_input",
+    "max_questions_per_request", "max_images_per_request", "max_images_per_question",
+  ],
 };
 
 export function providerNames(t: TFunction, entry: ProviderModelEntryInfo): string {
