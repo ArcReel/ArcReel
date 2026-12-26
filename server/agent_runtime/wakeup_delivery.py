@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
+from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
 from lib.db import safe_session_factory
 from lib.db.base import dt_to_iso, utc_now
@@ -38,7 +39,11 @@ from lib.generation.generation_queue import (
     GenerationQueue,
     add_batch_lifecycle_listener,
 )
-from lib.generation.generation_result import generation_warnings_from_result, provider_checkpoint_from_task
+from lib.generation.generation_result import (
+    generation_warnings_from_result,
+    observe_artifact_status,
+    provider_checkpoint_from_task,
+)
 from lib.material.materials import get_project_material
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import ProjectMigrationError
@@ -153,15 +158,27 @@ def _currency_resolver(projects: ProjectManager | None, project_name: str) -> Ar
         return None
 
 
-def _use_selected_candidate(item: dict[str, Any], choices: dict[int, dict[str, Any]], current_version: int) -> None:
+def _use_selected_candidate(
+    item: dict[str, Any],
+    choices: dict[int, dict[str, Any]],
+    current_version: int,
+    resolver: ArtifactCurrencyResolver | None,
+) -> None:
     selected = choices.get(current_version)
     if not selected or selected["task_id"] == item["task_id"]:
         return
     result = selected["result"]
     checkpoint = provider_checkpoint_from_task(selected)
+    artifact_path = result.get("file_path") or item["artifact_path"]
+    artifact_status = None
+    if resolver is not None and item["artifact_key"] is not None:
+        artifact_status, _ = observe_artifact_status(
+            resolver=resolver, key=ArtifactKey.decode(item["artifact_key"]), artifact_path=artifact_path
+        )
     item.update(
         task_id=selected["task_id"],
-        artifact_path=result.get("file_path") or item["artifact_path"],
+        artifact_path=artifact_path,
+        artifact_status=artifact_status.value if artifact_status is not None else None,
         provider_checkpoint=checkpoint.model_dump(mode="json") if checkpoint else None,
         warnings=[w.model_dump(mode="json") for w in generation_warnings_from_result(result)],
     )
@@ -182,6 +199,7 @@ def _attach_evaluations(
         if group and result.get("version") and result.get("resource_type") and result.get("resource_id"):
             key = (group, result["resource_type"], result["resource_id"])
             candidates.setdefault(key, {})[result["version"]] = task
+    resolver = _currency_resolver(projects, project) if any(len(group) > 1 for group in candidates.values()) else None
     for item in items:
         task = tasks.get(item["task_id"], {})
         result = task.get("result") or {}
@@ -194,7 +212,7 @@ def _attach_evaluations(
                 group = task.get("candidate_group_id")
                 choices = candidates.get((group, kind, resource), {}) if group else {}
                 if len(choices) > 1:
-                    _use_selected_candidate(item, choices, versions.get_current_version(kind, resource))
+                    _use_selected_candidate(item, choices, versions.get_current_version(kind, resource), resolver)
                     result = tasks[item["task_id"]]["result"]
                 record = versions.get_evaluation(kind, resource, result["version"])
             else:
@@ -203,6 +221,9 @@ def _attach_evaluations(
                 item["evaluation"] = record.model_dump(
                     mode="json", include={"verdict", "score", "tags", "recommended_out_sec", "auto_selected"}
                 )
+                if record.dismissed:
+                    item["evaluation"]["dismissed"] = True
+                    item["evaluation"].pop("recommended_out_sec", None)
                 item["evaluation"]["version"] = result.get("version", 1)
         except OSError, ValueError, LookupError:
             logger.warning("Skipping unavailable evaluation for task %s", item["task_id"])

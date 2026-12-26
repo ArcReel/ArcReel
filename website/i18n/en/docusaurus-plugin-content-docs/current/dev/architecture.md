@@ -66,7 +66,9 @@ The split endpoint and `split_grids` accept optional `scene_ids`. Only selected 
 
 To keep an asset sheet, read `keep_token` from `GET asset-sheets/status` (`get_asset_sheet_status`) and send it with the same row’s `unit_id` to `POST asset-sheets/keep` or `keep_asset_sheet`. Read again if the version or inputs change. Keeping an image accepts all current inputs for that version and preserves the original generation record.
 
-When saving assets or scripts over REST, pass `keep_existing_images: true` to `PUT /assets`, `PATCH /assets/...`, or `PATCH /episodes/{ep}/script` to keep affected images with the edit. For MCP, check the tool list and use `keep_asset_sheet` for an asset sheet or `keep_shot_image` for a storyboard image when available.
+To keep affected images when editing assets or scripts, pass `keep_existing_images: true` to the MCP tool `upsert_project_assets` or `patch_episode_script`. The REST `PATCH` endpoints for asset items and derivatives also accept this flag when updating descriptions.
+
+To keep an asset sheet separately, call `POST .../asset-sheets/keep` or the MCP tool `keep_asset_sheet`. To keep a storyboard image separately, read the shot status with `GET .../episodes/{episode}/shot-status` first, then call `POST .../storyboards/keep`.
 
 ### Edit units and leave guards {#edit-unit-and-leave-guard}
 

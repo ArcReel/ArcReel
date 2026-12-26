@@ -66,7 +66,9 @@ flowchart TB
 
 沿用设定图时，从 `GET asset-sheets/status`（`get_asset_sheet_status`）取得 `keep_token`，与同一行的 `unit_id` 一起提交给 `POST asset-sheets/keep` 或 `keep_asset_sheet`。版本或依据变化后须重读。沿用旧图按当前全部依据认可选中版本，保留原始生成记录。
 
-通过 REST 保存资产或剧本时，支持随修改沿用旧图的接口（`PUT /assets`、`PATCH /assets/...`、`PATCH /episodes/{ep}/script`）可传 `keep_existing_images: true`。通过 MCP 沿用图片时，按工具列表调用 `keep_asset_sheet` 沿用设定图，或调用 `keep_shot_image` 沿用分镜图。
+修改资产或剧本时，可在 MCP 工具 `upsert_project_assets` 和 `patch_episode_script` 中传入 `keep_existing_images: true`，沿用受影响的图片。通过 REST 修改资产条目或衍生资产的描述时，两个 `PATCH` 接口也支持该参数。
+
+单独沿用设定图时，调用 `POST .../asset-sheets/keep` 或 MCP 工具 `keep_asset_sheet`。单独沿用分镜图时，先用 `GET .../episodes/{episode}/shot-status` 读取镜头状态，再调用 `POST .../storyboards/keep`。
 
 ### 编辑单元与离开拦截 {#edit-unit-and-leave-guard}
 
