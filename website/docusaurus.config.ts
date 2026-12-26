@@ -37,7 +37,10 @@ const config: Config = {
         docs: {
           routeBasePath: "/",
           sidebarPath: "./sidebars.ts",
-          editUrl: "https://github.com/ArcReel/ArcReel/tree/main/website/",
+          editUrl: ({ locale, docPath }) => {
+            const directory = locale === "en" ? "i18n/en/docusaurus-plugin-content-docs/current" : "docs";
+            return `https://github.com/ArcReel/ArcReel/tree/main/website/${directory}/${docPath}`;
+          },
         },
         blog: false,
         theme: {

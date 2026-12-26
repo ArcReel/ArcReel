@@ -2,6 +2,7 @@
 id: index
 slug: /
 title: ArcReel Documentation
+description: Install ArcReel, build your first AI video project, or find guides for providers, editing, export, and self-hosting.
 sidebar_label: Documentation Overview
 sidebar_position: 0
 hide_table_of_contents: true
@@ -9,33 +10,46 @@ hide_table_of_contents: true
 
 import Link from "@docusaurus/Link";
 
-ArcReel is an Agent-driven, open-source AI video creation workspace that turns novels, screenplays, product assets, or a story idea into short videos while keeping characters consistent, workflows under control, costs transparent, and timelines editable.
+ArcReel is an open-source, self-hosted AI video creation workspace where you work with an Agent across Script, Assets, Storyboard, and Edit to produce reviewable videos and Jianying drafts.
 
 <div className="row homeCards">
   <div className="col col--4">
     <Link className="card homeCard" to="/guide/getting-started">
-      <h2 className="homeCardTitle">Quick Start</h2>
-      <p className="homeCardBody">
-        Install ArcReel, complete the basic setup, and create your first video.
-      </p>
+      <h2 className="homeCardTitle">Quick start</h2>
+      <p className="homeCardBody">Install the desktop app or deploy with Docker, configure models, and export your first video.</p>
     </Link>
   </div>
   <div className="col col--4">
     <Link className="card homeCard" to="/ops/deployment">
-      <h2 className="homeCardTitle">Deploy and Operate</h2>
-      <p className="homeCardBody">
-        Set up self-hosted deployments, configure the database, plan upgrades and backups, and troubleshoot issues.
-      </p>
+      <h2 className="homeCardTitle">Deploy and operate</h2>
+      <p className="homeCardBody">Configure self-hosted deployments, HTTPS remote access, backups, upgrades, and PostgreSQL.</p>
     </Link>
   </div>
   <div className="col col--4">
     <Link className="card homeCard" to="/dev/contributing">
       <h2 className="homeCardTitle">Contributing</h2>
-      <p className="homeCardBody">
-        Set up a development environment, run tests, and submit changes.
-      </p>
+      <p className="homeCardBody">Set up a local development environment, learn the architecture, and submit changes.</p>
     </Link>
   </div>
 </div>
 
-[GitHub](https://github.com/ArcReel/ArcReel) · [arc-reel.com](https://arc-reel.com)
+## Find by task {#find-by-task}
+
+| I want to... | Read this guide |
+|---|---|
+| Install ArcReel and finish my first project | [Getting started](./guide/getting-started.md) |
+| Choose a content mode, generation method, and review gates | [Workflows and modes](./guide/workflows.md) |
+| Manage character looks, merge assets, run grid storyboards, and batch generate | [Assets and storyboard production](./guide/assets-and-storyboard.md) |
+| Edit a timeline, add voiceover, adjust subtitles and music, and export video | [Editing, voiceover, and export](./guide/editing-and-export.md) |
+| Export a draft and keep editing in Jianying | [Jianying draft export](./guide/jianying-export.md) |
+| Configure model providers, default models, and billing tracking | [Provider and model configuration](./guide/providers.md) |
+| Set up Agent Harnesses, permissions, skills, and MCP access | [Harnesses, MCP, and memory](./guide/agent-engines.md) |
+| Connect a local or remote ComfyUI workflow | [Connect a ComfyUI workflow](./guide/comfyui.md) |
+| Install or update skills and endpoints from the market | [Market](./guide/market.md) |
+| Look up login, failed tasks, voiceover, or format limits | [FAQ](./guide/faq.md) |
+| Deploy with the desktop app or Docker Compose | [Deployment and operations](./ops/deployment.md) |
+| Configure HTTPS reverse proxies, authentication, and private remote access | [Remote access and HTTPS](./ops/remote-access.md) |
+| Back up data, run routine upgrades, or upgrade from 0.x | [Backup and upgrade](./ops/backup-and-upgrade.md) · [Upgrade from 0.x](./ops/upgrade-from-0.x.md) |
+| Configure S3-compatible object storage or migrate to PostgreSQL | [Object storage](./ops/object-storage.md) · [Migrate to PostgreSQL](./ops/migrate-to-postgres.md) |
+
+[GitHub](https://github.com/ArcReel/ArcReel) · [arc-reel.com](https://arc-reel.com) · [llms.txt](pathname:///en/llms.txt)

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "pnpm sync-contributing && docusaurus start",
-    "build": "pnpm sync-contributing && docusaurus build",
+    "build": "pnpm sync-contributing && docusaurus build && node scripts/postbuild-artifacts.mjs",
     "serve": "docusaurus serve",
     "clear": "docusaurus clear",
     "sync-contributing": "node scripts/sync-contributing.mjs",

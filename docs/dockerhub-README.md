@@ -2,7 +2,7 @@
 
 > 中文说明见[项目文档](https://docs.arc-reel.com/)与 [GitHub 仓库](https://github.com/ArcReel/ArcReel)。
 
-An Agent-driven, open-source AI video creation workspace. Turn novels, screenplays, product assets, or a story idea into character-consistent, controllable, cost-trackable short videos that remain editable.
+An Agent-driven, open-source AI video creation workspace. Turn novels, screenplays, product assets, or a story idea into editable short videos with consistent characters and trackable costs.
 
 - **Source**: https://github.com/ArcReel/ArcReel
 - **Documentation**: https://docs.arc-reel.com/en/

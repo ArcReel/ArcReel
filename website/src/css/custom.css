@@ -21,7 +21,27 @@
 
 .homeCards {
   margin-top: 2rem;
-  margin-bottom: 2rem;
+  margin-bottom: 1rem;
+}
+
+.homeCards .col {
+  margin-bottom: 1rem;
+}
+
+.markdown table {
+  display: table;
+  width: 100%;
+}
+
+.markdown th {
+  white-space: nowrap;
+}
+
+@media (max-width: 996px) {
+  .markdown table {
+    display: block;
+    overflow-x: auto;
+  }
 }
 
 .homeCard {
