@@ -146,6 +146,7 @@ from server.routers.providers import (
 )
 from server.routers.system import api_keys, object_storage, onboarding, system, system_config, usage
 from server.routers.system import auth as auth_router
+from server.services.decision_service import DecisionService
 from server.services.project.coalesce import RequestCoalescer, application_reads
 from server.services.project.project_events import ProjectEventService
 from server.services.tasks.generation_context import invalidate_backend_cache
@@ -444,6 +445,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     session_manager.start_patrol()
 
     logger.info("启动 GenerationWorker...")
+    app.state.decision_service = DecisionService()
     worker = create_generation_worker()
     app.state.generation_worker = worker
     from server.services.tasks.worker_runtime import register_active_generation_worker
@@ -831,6 +833,8 @@ def start_catalog_sync(
 
     async def on_applied() -> None:
         invalidate_backend_cache()
+        if service := getattr(app.state, "decision_service", None):
+            service.invalidate()
         worker = getattr(app.state, "generation_worker", None)
         if worker is not None:
             await worker.reload_limits()
