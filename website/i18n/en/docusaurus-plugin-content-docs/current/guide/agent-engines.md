@@ -98,7 +98,15 @@ On Windows x64 or ARM64, open **Settings → Agent → Harness** to install or u
 
 To install Claude Code, Codex, or Antigravity, run the official command shown on the Harness card in PowerShell. Refresh the status. ArcReel checks each tool’s default installation directory. It does not add the private installation folders for Codex, Antigravity, or managed Pi to the search path for custom ACP commands. If you installed Codex with npm, use npm to update it. Antigravity updates automatically in the background.
 
-Windows supports native `.exe` files and npm-generated Node.js launchers (`.cmd` or `.bat`). For npm launchers, make sure `node.exe` is in the same directory or on the service process’s `PATH`. If installation fails, the Harness card shows a redacted error summary. Update checks through the GitHub API use the GitHub proxy configured in the Skills Market. Installers still download from official sources.
+Windows supports native `.exe` files and npm-generated Node.js launchers (`.cmd` or `.bat`). For npm launchers, make sure `node.exe` is in the same directory or on the service process’s `PATH`. If installation fails, the Harness card shows a redacted error summary.
+
+#### When One-Click Installation Fails or Official Hosts Are Unreachable {#cli-install-network}
+
+If your environment cannot reach `claude.ai`, `chatgpt.com`, `antigravity.google`, or GitHub Releases directly, choose the option that fits your setup:
+
+- **Use unified provider models without installing Claude Code or Codex**: Desktop builds and the official Docker image pre-bundle Pi. When adding or editing a provider-backed Agent under **Settings → Agent → My Agents**, select **Pi** as the Harness to use OpenAI Chat Completions, Gemini, or Anthropic Messages and OpenAI Responses text models (via Harness override) without installing the Claude Code CLI.
+- **Run one-click installation through a proxy**: One-click installation and updates inherit the ArcReel service process's `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY` environment variables (for Docker, set them under the service's `environment` in Compose and recreate the container). The **GitHub proxy** in **Skills Market** only applies to update checks made through the GitHub API (such as Pi and the Codex GitHub fallback source); it does not proxy downloads of official install scripts or release archives.
+- **Install manually and configure the path**: Install the CLI manually in an environment with network or proxy access (using the official installer or npm), then refresh status under **Settings → Agent → Harness** or enter the explicit executable path. You can also set `ARCREEL_CLAUDE_CLI_PATH`, `ARCREEL_CODEX_CLI_PATH`, `ARCREEL_ACP_CLI_PATH`, or `ARCREEL_PI_CLI_PATH`.
 
 When invoking Pi with a provider API key, ArcReel probes `--version` to select the key reference format and defaults to modern explicit environment variable references if a wrapper script does not print a version number.
 
