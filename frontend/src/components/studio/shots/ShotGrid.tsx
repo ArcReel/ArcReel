@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Maximize2, X } from "lucide-react";
 import { cn } from "cn";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { API } from "@/api";
 import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ export function ShotGrid({ read, open = true, instant }: { read: EpisodeScriptRe
 function GridContent({ read }: { read: EpisodeScriptRead }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
+  const mobile = useIsMobile();
   const agentMarkers = useCanvasAgentMarkers();
   const [view, updateView] = useShotsView();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
@@ -37,6 +39,9 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
   const { sortDisabled, move } = useShotOrder(read);
   const aspect = previewAspect(useStudioProject());
   const portrait = aspectValue(aspect) < 1;
+  const columns = mobile
+    ? large ? "1fr" : "repeat(2,minmax(0,1fr))"
+    : `repeat(auto-fill,minmax(min(100%,${(portrait ? 7 : 11) * (large ? 1.6 : 1)}rem),1fr))`;
   const duration = read.shots.reduce((sum, shot) => sum + (shot.row.duration_seconds ?? 0), 0);
   const selected = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const picked = new Set(view.picked);
@@ -94,7 +99,7 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
           <X aria-hidden />
         </Button>
       </div>
-      <div className="flex items-center justify-between px-3 pt-2 text-xs text-muted-foreground">
+      <div className="flex items-center justify-between px-3 pt-2 max-md:flex-wrap text-xs text-muted-foreground">
         {t(view.selecting ? "shots_grid_picking" : isFiltered(view) ? "shots_grid_filtered" : "shots_grid_browse")}
         {!view.selecting ? <InsertShot read={read} label /> : (() => {
           const allPicked = visible.length > 0 && visible.every((shot) => picked.has(shot.id));
@@ -109,7 +114,7 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
       <div ref={scroll} className="relative min-h-0 flex-1 overflow-y-auto p-3">
         {visible.length === 0 ? <p className="text-sm text-muted-foreground">{t("shots_no_results")}</p> : (
           <SortableList orientation="grid" disabled={sortDisabled} ids={visible.map((shot) => shot.id)} getName={(id) => id} onMove={(next) => void move(next)}>
-            <ul className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill,minmax(min(100%,${(portrait ? 7 : 11) * (large ? 1.6 : 1)}rem),1fr))` }}>
+            <ul className="grid gap-3" style={{ gridTemplateColumns: columns }}>
               {visible.map((shot) => {
                 const thumb = shot.thumbnail
                   ? API.getFileUrl(location.project, shot.thumbnail, fingerprint(shot.thumbnail), { width: 320 })
@@ -142,7 +147,7 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
                           {checked && <Check className="size-3.5 stroke-[2.5]" />}</span>}
                       </span>
                       <span className="flex w-full items-center gap-1 px-2 py-1 text-xs">
-                        <span className="font-mono font-semibold">{shot.id}</span>
+                        <span className="font-mono font-semibold max-md:truncate">{shot.id}</span>
                         <span className="ml-auto truncate text-muted-foreground">
                           {t(shot.task?.status === "failed" ? "shots_failed" : shot.status?.storyboard_status === "stale" ? "shots_prompt_changed"
                             : shot.task?.status === "running" ? "shots_generating" : shot.task?.status === "queued" ? "shots_queued"
@@ -150,7 +155,7 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
                         </span>
                       </span>
                     </button>
-                    {!sortDisabled && <span className="glass-media absolute top-1 left-1 rounded-md opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+                    {!sortDisabled && <span className="glass-media absolute top-1 left-1 rounded-md [@media(hover:hover)_and_(pointer:fine)]:opacity-0 focus-within:opacity-100 group-hover:opacity-100">
                       <SortableHandle label={t("shots_reorder", { id: shot.id })} /></span>}
                   </SortableItem>
                 );

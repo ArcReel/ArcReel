@@ -13,6 +13,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
 import { matchesShot, shotPreviewMode, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
+import { useShotSwipe } from "./useShotSwipe";
 import { ShotClip } from "./ShotClip";
 import { ShotPresence } from "./ShotPresence";
 import { useRestore } from "./ShotVersionPopover";
@@ -91,6 +92,7 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
     update({ viewerMode, compareVersions: false, candidateGroup: undefined, preview: view.preview === "compare" ? "compare" : viewerMode });
     go({ ...location, review: undefined, selection: { kind: "shot", shot_id: target.id } });
   };
+  const swipe = useShotSwipe(delta => jump(index + delta), zoom.scale <= 1);
   const changeZoom = (scale: number) => {
     const pane = stage.current?.querySelector<HTMLElement>(".shot-versions:not([inert]) [data-shot-viewer-image]")?.closest<HTMLElement>("[data-pan]");
     setZoom(bounded(zoomAtPoint(zoom, scale, 0, 0), pane ?? null));
@@ -114,13 +116,13 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }} onOpenChangeComplete={(next) => { if (!next) onClosed?.(); }}>
       <DialogContent size="viewer" aria-modal="true" showCloseButton={false} onKeyDown={onKeyDown}
-        className="shot-darkroom surface-media w-screen max-w-none rounded-none text-white backdrop-blur-md">
-        <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 p-3">
+        className="shot-darkroom surface-media w-screen max-w-none max-sm:w-screen rounded-none text-white backdrop-blur-md">
+        <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 p-3 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-1 max-md:pt-safe">
           <DialogTitle className="flex min-w-0 items-center gap-2">
-            <span className="font-mono text-sm">{id}</span><span className="truncate text-sm">{shot?.row.note || shot?.excerpt}</span>
+            <span className="font-mono text-sm max-md:max-w-1/2 max-md:shrink-0 max-md:truncate">{id}</span><span className="truncate text-sm">{shot?.row.note || shot?.excerpt}</span>
             {current && <span className="glass-media rounded-lg px-2 py-1 font-mono text-xs">v{current.version}</span>}
           </DialogTitle>
-          <SegmentedControl className="shot-seg" label={t("shots_preview_media")} options={modes} value={compare ? "compare" : video ? "video" : "image"}
+          <SegmentedControl className="shot-seg max-md:col-span-2 max-md:justify-self-center" label={t("shots_preview_media")} options={modes} value={compare ? "compare" : video ? "video" : "image"}
             onChange={(mode) => {
               setZoom(FIT);
               if (mode === "compare") {
@@ -130,9 +132,9 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
                 update({ viewerMode: mode, compareVersions: false, candidateGroup: undefined });
               }
             }} />
-          <Button variant="ghost" className="justify-self-end" aria-label={t("common:close")} onClick={onClose}>Esc <X /></Button>
+          <Button variant="ghost" className="justify-self-end max-md:col-start-2 max-md:row-start-1" aria-label={t("common:close")} onClick={onClose}><span className="max-md:hidden">Esc</span> <X /></Button>
         </header>
-        <div ref={stage} data-viewer-shot={id} className="relative flex min-h-0 flex-1 gap-1">
+        <div ref={stage} {...swipe} data-viewer-shot={id} className="relative flex min-h-0 flex-1 touch-pan-y touch-pinch-zoom gap-1">
           <ShotPresence className="shot-versions absolute inset-0 flex gap-1">
             {!sliding && (!urlA ? <p className="m-auto">{t(!history.list && !history.retry ? "common:loading" : video ? "shots_no_video" : "shots_no_image")}</p>
               : <>
@@ -153,8 +155,8 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
           <Button size="icon" variant="ghost" className="glass-media absolute top-1/2 right-3 -translate-y-1/2" aria-label={t("studio_glass_dock_next")}
             disabled={index >= read.shots.length - 1} onClick={() => jump(index + 1)}><ChevronRight /></Button>
         </div>
-        <footer className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
-          {!video && <div className="glass-media flex items-center gap-1 rounded-full px-1" role="group" aria-label={t("shots_viewer_zoom")}>
+        <footer className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs max-md:max-h-[42dvh] max-md:overflow-y-auto max-md:overscroll-contain max-md:pb-safe">
+          {!video && <div className="glass-media flex items-center gap-1 rounded-full px-1 max-md:max-w-full max-md:flex-wrap" role="group" aria-label={t("shots_viewer_zoom")}>
             <Button size="icon-sm" variant="ghost" aria-label={t("shots_viewer_zoom_out")} onClick={() => changeZoom(zoom.scale / 1.25)}><Minus /></Button>
             <span className="font-mono">{Math.round(zoom.scale * 100)}%</span>
             <Button size="icon-sm" variant="ghost" aria-label={t("shots_viewer_zoom_in")} onClick={() => changeZoom(zoom.scale * 1.25)}><Plus /></Button>
@@ -170,7 +172,7 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
               changeWipe={next => { setWipe(next); setZoom(FIT); }} />
           </div>}
           {!compare && !unselected && current && <VersionActions compact project={project} resource={resource} id={id} info={current} />}
-          {!compare && !video && <span className="text-white/60">{t("shots_viewer_hint")}</span>}
+          {!compare && !video && <span className="text-white/60 max-md:hidden">{t("shots_viewer_hint")}</span>}
           <div ref={strip} className="glass-media flex max-w-full min-w-40 flex-1 gap-1 overflow-x-auto rounded-2xl p-2 sm:max-w-80">
             {read.shots.map((row, i) => <button type="button" key={row.id} aria-label={row.id} aria-current={id === row.id}
               className={cn("relative h-12 shrink-0 overflow-hidden rounded bg-white/10 aria-current:ring-2 aria-current:ring-primary", portrait && "min-w-10")} style={{ aspectRatio: aspect.replace(":", "/") }}
@@ -253,20 +255,28 @@ function Transport({ player }: { player: React.RefObject<HTMLVideoElement | null
     seekTo(element, Math.max(0, Math.min(duration, next)));
     setTime(element.currentTime);
   };
-  return <div className="glass-media flex items-center gap-1 rounded-full px-2">
+  return <div className="glass-media flex items-center gap-1 rounded-full px-2 max-md:w-full">
     <Button size="icon-sm" variant="ghost" aria-label={t("shots_back_frame")} onClick={() => seek(time - 1 / 24)}><StepBack /></Button>
     <Button size="icon-sm" variant="ghost" aria-label={t(playing ? "shots_pause" : "shots_play")}
       onClick={() => playing ? player.current?.pause() : void player.current?.play().catch(() => {})}>{playing ? <Pause /> : <Play />}</Button>
     <Button size="icon-sm" variant="ghost" aria-label={t("shots_next_frame")} onClick={() => seek(time + 1 / 24)}><StepForward /></Button>
-    <input type="range" aria-label={t("shots_scrub")} value={time} step="any" min={0} max={duration} onChange={(event) => seek(Number(event.target.value))} />
+    <input className="max-md:min-w-0 max-md:flex-1" type="range" aria-label={t("shots_scrub")} value={time} step="any" min={0} max={duration} onChange={(event) => seek(Number(event.target.value))} />
     <span className="font-mono">{time.toFixed(1)} / {duration.toFixed(1)}s</span>
   </div>;
 }
 
 function usePan(view: View, onView: (view: View) => void) {
-  const drag = useRef<{ pointerId: number; x: number; y: number; from: View } | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const origin = useRef<{ x: number; y: number; distance: number; view: View } | null>(null);
+  const position = () => {
+    const [a, b] = pointers.current.values();
+    if (!b) return { ...a, distance: 0 };
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+  };
   const end = (event: ReactPointerEvent) => {
-    if (drag.current?.pointerId === event.pointerId) drag.current = null;
+    if (!pointers.current.delete(event.pointerId)) return;
+    // 捏合后剩下的一指从当前位置继续平移。
+    origin.current = pointers.current.size ? { ...position(), view } : null;
   };
   const zoom = (event: React.MouseEvent<HTMLElement>, scale: number) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -277,15 +287,25 @@ function usePan(view: View, onView: (view: View) => void) {
     onWheel: (event: React.WheelEvent<HTMLElement>) => zoom(event, view.scale * Math.exp(-event.deltaY * 0.0016)),
     onDoubleClick: (event: React.MouseEvent<HTMLElement>) => view.scale > 1 ? onView(FIT) : zoom(event, 2.5),
     onPointerDown: (event: ReactPointerEvent) => {
-      if (event.button !== 0 || drag.current || view.scale <= 1) return;
+      const active = pointers.current;
+      if (event.button !== 0 || active.size >= 2 || (event.pointerType !== "touch" && (active.size || view.scale <= 1))) return;
       event.currentTarget.setPointerCapture(event.pointerId);
-      drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, from: view };
+      active.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      origin.current = { ...position(), view };
     },
     onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
-      const start = drag.current;
-      if (start?.pointerId === event.pointerId) onView(bounded({
-        ...start.from, x: start.from.x + event.clientX - start.x, y: start.from.y + event.clientY - start.y,
-      }, event.currentTarget));
+      const start = origin.current;
+      if (!start || !pointers.current.has(event.pointerId)) return;
+      pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (!start.distance && start.view.scale <= 1) return;
+      const point = position();
+      let next = start.view;
+      if (start.distance) {
+        const rect = event.currentTarget.getBoundingClientRect();
+        next = zoomAtPoint(start.view, start.view.scale * point.distance / start.distance,
+          start.x - rect.left - rect.width / 2, start.y - rect.top - rect.height / 2);
+      }
+      onView(bounded({ ...next, x: next.x + point.x - start.x, y: next.y + point.y - start.y }, event.currentTarget));
     },
     onPointerUp: end, onPointerCancel: end, onLostPointerCapture: end,
   };
@@ -325,7 +345,7 @@ export function Zoomable({ src, previewSrc, view, onView }: { src: string; previ
   const pan = usePan(view, onView);
   const vars = { "--pan-x": `${view.x}px`, "--pan-y": `${view.y}px`, "--pan-scale": `${view.scale}` } as CSSProperties;
   return (
-    <div data-pan {...pan} style={vars} className="relative flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing">
+    <div data-pan {...pan} style={vars} className="relative flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing max-md:overflow-clip">
       <ViewerImage key={previewSrc && src} src={src} previewSrc={previewSrc} primary />
     </div>
   );
@@ -447,8 +467,8 @@ export function ImageComparison({ list, initialGroup, onClose, ...target }: Comp
   const labelA = "A · v" + selected.a?.version;
   const labelB = "B · v" + selected.b?.version;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent size="viewer" showCloseButton={false} className="shot-darkroom surface-media w-screen max-w-none rounded-none text-white backdrop-blur-md">
-      <header className="flex items-center justify-between gap-2 p-3">
+    <DialogContent size="viewer" showCloseButton={false} className="shot-darkroom surface-media w-screen max-w-none max-sm:w-screen rounded-none text-white backdrop-blur-md">
+      <header className="flex items-center justify-between gap-2 p-3 max-md:pt-safe">
         <DialogTitle className="truncate">{target.id} · {t("shots_compare")}</DialogTitle>
         <Button variant="ghost" aria-label={t("common:close")} onClick={onClose}><X /></Button>
       </header>
@@ -458,7 +478,7 @@ export function ImageComparison({ list, initialGroup, onClose, ...target }: Comp
           <Pane tag={labelB}><Zoomable src={b} view={view} onView={onView} /></Pane>
         </>)}
       </div>
-      <footer className="glass-media flex flex-wrap items-center justify-center gap-2 p-3 text-xs">
+      <footer className="glass-media flex flex-wrap items-center justify-center gap-2 p-3 text-xs max-md:max-h-[42dvh] max-md:overflow-y-auto max-md:overscroll-contain max-md:pb-safe">
         <ComparisonControls {...target} {...selected} video={false} wipe={wipe} changeWipe={changeWipe} all={() => setGroup(undefined)} />
       </footer>
     </DialogContent>

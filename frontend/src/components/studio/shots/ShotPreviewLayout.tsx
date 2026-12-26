@@ -1,4 +1,5 @@
 import { createContext, useState, type ReactNode } from "react";
+import { useShotSwipe } from "./useShotSwipe";
 import { aspectValue, type PreviewAspect } from "@/utils/preview-aspect";
 
 type ActionTarget = HTMLDivElement | null;
@@ -16,8 +17,9 @@ export function PreviewActionsProvider({ children }: { children: ReactNode }) {
 }
 
 // 加载态与实屏共用同一组尺寸容器，画框同时受可用宽、高约束。
-export function PreviewCanvas({ shotId, children }: { shotId?: string; children: ReactNode }) {
-  return <div data-preview-shot={shotId} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/65 p-3 dark:bg-[#0D0F13] [container-type:size]">
+export function PreviewCanvas({ shotId, children, onStep }: { shotId?: string; children: ReactNode; onStep?: (delta: number) => void }) {
+  const swipe = useShotSwipe(delta => onStep?.(delta));
+  return <div {...swipe} data-preview-shot={shotId} className="relative flex min-h-0 flex-1 touch-pan-y touch-pinch-zoom items-center justify-center overflow-hidden bg-muted/65 p-3 dark:bg-[#0D0F13] [container-type:size]">
     {children}
   </div>;
 }

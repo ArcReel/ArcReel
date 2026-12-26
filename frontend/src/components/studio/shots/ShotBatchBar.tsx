@@ -109,7 +109,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
 
   return (
     <div data-testid="shot-batch" className="glass-surface relative flex min-h-0 flex-col overflow-hidden rounded-2xl text-sm">
-      <div className="space-y-2 overflow-y-auto p-3">
+      <div className="min-h-0 space-y-2 overflow-y-auto p-3 max-md:overscroll-contain max-md:wrap-anywhere max-md:[&_.shot-seg]:max-w-full max-md:[&_.sg-seg-label]:whitespace-normal">
         <div className="flex flex-wrap items-center gap-2">
           {!shown && <CandidateCount count={count} change={setCount} disabled={busy} />}
           {!reference && <SegmentedControl<BatchAction> className="shot-seg" label={t("shots_batch_action")} value={action} onChange={setAction}
@@ -159,7 +159,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
               <Button size="sm" variant="outline" disabled={!estimate?.targets.length || busy || (tiers && !tiers.checked)} onClick={handoff}>
                 <Bot aria-hidden />{t("shots_handoff")}
               </Button>
-              <Button size="sm" className="h-auto min-h-7 whitespace-normal" disabled={!estimate?.targets.length || busy || (tiers && !tiers.checked)}
+              <Button size="sm" className="h-auto min-h-7 whitespace-normal max-md:max-w-full max-md:flex-wrap" disabled={!estimate?.targets.length || busy || (tiers && !tiers.checked)}
                 onClick={generate}>
                 <Sparkles aria-hidden />
                 <span>{t(redo ? "shots_batch_submit_redo" : "shots_batch_submit", { count: estimate?.targets.length ?? 0 })}</span>

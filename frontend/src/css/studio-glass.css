@@ -667,6 +667,12 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 }
 
 /* Shots • compact controls and a theme-independent review room. */
+@media (width < 768px) {
+    .shot-inspector-body :is(input:not([type="checkbox"], [type="radio"]), select, [data-slot="select-trigger"], [data-slot="button"]) {
+        min-height: 40px;
+    }
+    .shot-inspector-body [data-slot="button"]:is(.h-6, .size-6) { min-width: 40px; }
+}
 .shot-seg button { height: 1.75rem; padding-inline: .55rem; font-size: .8rem; }
 .model-chip { height: 1.75rem; padding-inline: .625rem; border-radius: 999px; font-size: .75rem; }
 .shot-darkroom[data-size="viewer"] {
@@ -918,11 +924,51 @@ html:not([data-sg-motion="reduce"]) {
     text-shadow: 0 1px 2px #000a;
 }
 .edit-strip [data-edit-kind] { text-shadow: none; }
+[data-bin-sheet] .edit-insert {
+    width: 44px;
+    height: 44px;
+    opacity: 1;
+}
+[data-bin-sheet] .edit-insert svg { width: 20px; height: 20px; }
+.edit-move { display: none; }
+@media (pointer: coarse), (width < 768px) {
+    .edit-move {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        translate: -50% -50%;
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 100%;
+        max-height: 32px;
+        border-radius: 6px;
+        color: white;
+        background: rgb(0 0 0 / .55);
+        touch-action: none;
+    }
+    .edit-move svg { width: 16px; pointer-events: none; }
+    /* 两侧修剪和中央移动各占 24px，短片段放大后再显示修剪手柄。 */
+    button:not([aria-pressed=true][data-touch-trim]) > .edit-trim { display: none; }
+    button[aria-pressed=true][data-touch-trim]:has(> .edit-trim) > .edit-strip { padding-inline: 11px; }
+    .edit-trim { width: 24px; }
+    .edit-trim::after {
+        content: "";
+        position: absolute;
+        inset-block: 15%;
+        inset-inline-start: 3px;
+        width: 4px;
+        border-radius: 3px;
+        background: white;
+        box-shadow: 0 0 3px rgb(0 0 0 / .45);
+    }
+    .edit-trim[data-handle="out"]::after { inset-inline: auto 3px; }
+}
 .edit-ruler {
     background: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px 12px) left bottom / 100% 5px no-repeat;
 }
 @media (hover: hover) and (pointer: fine) {
-    .group:not(:hover, :focus-within) > .edit-insert,
+    .group:not(:hover, :focus-within) > .edit-insert:not([data-bin-sheet] *),
     .edit-cut[data-reveal="false"]:not(:hover, :focus-visible) { opacity: 0; }
     .edit-strip { transition: opacity 140ms var(--ease-out); }
     button:hover:not(:disabled) > .edit-strip { opacity: .88; }

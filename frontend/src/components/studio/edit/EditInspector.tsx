@@ -68,7 +68,7 @@ export function EditInspector() {
   const { selection } = session;
   const clip = selection?.kind === "clip" ? session.view?.readout.clips.find((c) => c.id === selection.id) : undefined;
   return <>
-    <div className="relative min-h-0 flex-1 overflow-y-auto p-3"><InspectorContent /></div>
+    <div className="relative min-h-0 flex-1 overflow-y-auto p-3 max-md:overscroll-contain max-md:wrap-anywhere max-md:[&_[data-slot=select-trigger]]:min-h-[40px]"><InspectorContent /></div>
     <GenerationPanel clip={clip?.source_kind !== "shot" || clip.status === "ready" ? undefined : clip} />
   </>;
 }
@@ -84,7 +84,7 @@ function GenerationPanel({ clip }: { clip?: EditClip }) {
       onTransitionEnd={(event) => {
         if (!clip && event.target === event.currentTarget && event.propertyName === "grid-template-rows") setLast(undefined);
       }}>
-      <div className="min-h-0 overflow-y-auto">
+      <div className="min-h-0 overflow-y-auto max-md:overscroll-contain max-md:wrap-anywhere">
         {shown && <GenerationFooter clip={shown} />}
       </div>
     </div>
@@ -225,7 +225,7 @@ function SecondsInput(props: NumericField & { min?: number; max?: number }) {
         onChange={(event) => input.change(event.target.value)}
         onBlur={input.onBlur}
         onKeyDown={input.onKeyDown}
-        className="h-8 w-full rounded-lg border-border/80 bg-background/80 pr-5 pl-2 text-sm text-foreground tabular-nums [appearance:textfield] dark:bg-white/[0.04] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        className="h-8 w-full rounded-lg max-md:min-h-[40px] border-border/80 bg-background/80 pr-5 pl-2 text-sm text-foreground tabular-nums [appearance:textfield] dark:bg-white/[0.04] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />
       <span aria-hidden className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-muted-foreground">s</span>
     </span>
@@ -245,7 +245,7 @@ function PercentSlider(props: NumericField) {
     const { summary, operation } = props.prepare(muted ? previous : 0);
     void session.commit(summary, [operation]);
   };
-  const mute = <Button size="icon-xs" variant="ghost" className="-mx-1.5 text-muted-foreground"
+  const mute = <Button size="icon-xs" variant="ghost" className="-mx-1.5 text-muted-foreground max-md:size-[40px]"
     aria-label={t(muted ? "edit_unmute" : "edit_mute")} disabled={props.disabled || !!session.numericInput} onClick={toggle}>
     {muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
   </Button>;
@@ -519,7 +519,7 @@ function SubtitleFields({ clipId, index, source: original, session, timestamp }:
     value={text} disabled={!canEdit} maxLength={200} rows={2}
     onChange={(event) => change(event.target.value)} />;
   if (timestamp) return <div className="space-y-1.5 rounded-xl border border-border/60 bg-muted/30 p-2.5">
-    <div className="flex h-6 items-center justify-between">
+    <div className="flex h-6 items-center justify-between max-md:h-[40px]">
       <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs text-subtle-foreground">{timestamp}</span>
       {subtitleInput && save}
     </div>

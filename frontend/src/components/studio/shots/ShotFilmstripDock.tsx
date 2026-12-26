@@ -192,7 +192,7 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
 
   const vars = stripStyle(density.size, layout.stagePx, aspectValue(previewAspect(project)));
   return (
-    <section aria-label={t("shots_strip")} data-testid="shot-strip" className="glass-surface mx-2.5 mb-2.5 flex shrink-0 items-center gap-1 rounded-2xl px-2">
+    <section aria-label={t("shots_strip")} data-testid="shot-strip" className="glass-surface mx-2.5 mb-2.5 flex min-w-0 shrink-0 items-center gap-1 rounded-2xl px-2">
       <ShotFilterControls read={read} density={density} />
       <div ref={scrollRef} data-testid="shot-strip-scroll" style={vars} className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden p-2">
         {!visible.length ? <p className="text-xs text-muted-foreground">{t("shots_no_results")}</p> :
@@ -209,7 +209,7 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
                   <span className="glass-media absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] truncate rounded px-1 font-mono text-[10px] tracking-tight">{shot.id}</span>
                   <ShotMarks shot={shot} marker={agentMarkers.get(shot.id)} />
                 </button>
-                {!sortDisabled && <span className="glass-media absolute top-0 left-0 rounded-md opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+                {!sortDisabled && <span className="glass-media absolute top-0 left-0 rounded-md [@media(hover:hover)_and_(pointer:fine)]:opacity-0 focus-within:opacity-100 group-hover:opacity-100">
                   <SortableHandle label={t("shots_reorder", { id: shot.id })} />
                 </span>}
               </SortableItem>)}
@@ -217,8 +217,8 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
           </SortableList>}
       </div>
       <InsertShot read={read} />
-      <Button size="sm" variant="ghost" title={t("shots_grid_shortcut")} aria-keyshortcuts="G Alt+G" onClick={() => update({ grid: true })}>
-        <LayoutGrid />{t("shots_grid_open")}
+      <Button size="sm" variant="ghost" className="max-sm:size-10 max-sm:px-0" aria-label={t("shots_grid_open")} title={t("shots_grid_shortcut")} aria-keyshortcuts="G Alt+G" onClick={() => update({ grid: true })}>
+        <LayoutGrid className="max-sm:size-5" /><span className="max-sm:hidden">{t("shots_grid_open")}</span>
       </Button>
     </section>
   );

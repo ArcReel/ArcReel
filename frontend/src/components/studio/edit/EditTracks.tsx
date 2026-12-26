@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { GripVertical } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useProjectsStore } from "@/stores/projects-store";
 import { API } from "@/api";
@@ -29,6 +30,9 @@ function fitZoom(width: number, duration: number): number {
 }
 // 宽度只决定能否摆下两个手柄。短片段可用键盘选择或放大编辑，不挤动后续切点。
 const HANDLE_THRESHOLD = 16;
+// 片段间距和边框占 4px。触摸手柄各占 24px，不让相邻操作重叠。
+const TOUCH_MOVE_WIDTH = 24 + 4;
+const TOUCH_TRIM_WIDTH = 3 * 24 + 4;
 function blockWidth(width: number) {
   return width < HANDLE_THRESHOLD ? Math.max(width, 2) : width - 2;
 }
@@ -119,7 +123,7 @@ const PlayheadOverlay = memo(function PlayheadOverlay({ player, pps }: { player:
       data-testid="edit-playhead"
       className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-primary will-change-transform"
     >
-      <span data-knob className="pointer-events-auto absolute top-3.5 left-1/2 h-3.5 w-3 -translate-x-1/2 cursor-ew-resize rounded-t-xs rounded-b-full bg-primary shadow-sm" />
+      <span data-knob className="pointer-events-auto touch-none max-md:before:absolute max-md:before:-inset-2 absolute top-3.5 left-1/2 h-3.5 w-3 -translate-x-1/2 cursor-ew-resize rounded-t-xs rounded-b-full bg-primary shadow-sm" />
     </span>
   );
 });
@@ -299,7 +303,7 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
   }, []);
 
   const onBeginGesture = useCallback((kind: GestureKind, id: string, event: PointerEvent<HTMLElement>) => {
-    if (event.button !== 0 || gestureRef.current) return;
+    if (event.button !== 0 || gestureRef.current || scrub.current) return;
     event.stopPropagation();
     const current = interactionRef.current;
     // 试排缩到阈值以下时手柄会卸载。由始终在场的片段按钮接收松手、取消和后续按键。
@@ -383,7 +387,8 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
     player.seek((event.clientX - event.currentTarget.getBoundingClientRect().left - scrub.current.offset) / pps);
   };
   const startScrub = (event: PointerEvent<HTMLElement>) => {
-    if (event.button !== 0 || gestureRef.current || !(event.target instanceof Element) || event.target.closest("button")) return;
+    if (event.button !== 0 || gestureRef.current || scrub.current || !(event.target instanceof Element) || event.target.closest("button")) return;
+    if (event.pointerType === "touch" && !event.target.closest(".edit-ruler, [data-knob]")) return;
     const canvas = event.currentTarget;
     const offset = event.target.closest("[data-knob]") ? event.clientX - canvas.getBoundingClientRect().left - player.getTime() * pps : 0;
     scrub.current = { pointer: event.pointerId, offset };
@@ -437,7 +442,7 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
   }, [canvasSeconds, pps]);
 
   return (
-    <section aria-label={t("edit_tracks_aria")} className="surface-island @container flex min-h-0 flex-col overflow-hidden pb-1">
+    <section aria-label={t("edit_tracks_aria")} className="surface-island @container flex min-h-0 flex-col overflow-hidden pb-1 max-md:flex-[0_1_min(40%,320px)]">
       <TimelineToolbar
         zoom={zoom}
         setZoom={setManualZoom}
@@ -459,11 +464,11 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
         onKeyDown={onKeyDown}
         ref={scroller}
         data-testid="edit-tracks"
-        className="focus-ring relative min-h-0 flex-1 overflow-auto"
+        className="focus-ring relative min-h-0 flex-1 overflow-auto max-md:overscroll-contain"
       >
         {/* 标签列是外层左内边距；各轨内容与播放头共用内层原点，时间 t 落在 t × pps 处。 */}
-        <div className="w-max min-w-full pl-24">
-        <div ref={measure} className="relative w-(--tracks-w) min-w-full touch-none" style={{ "--tracks-w": `${totalWidth}px` } as CSSProperties}
+        <div className="w-max min-w-full pl-24 max-md:pl-12">
+        <div ref={measure} className="relative w-(--tracks-w) min-w-full" style={{ "--tracks-w": `${totalWidth}px` } as CSSProperties}
           onDragOver={(event) => {
             if (editable && event.dataTransfer.types.includes("application/x-arcreel-shot")) event.preventDefault();
           }}
@@ -478,8 +483,8 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
           onPointerDown={startScrub} onPointerMove={seekFrom} onLostPointerCapture={(event) => {
             if (scrub.current?.pointer === event.pointerId) scrub.current = null;
           }}>
-          <Lane className="h-7">
-            <div data-testid="edit-ruler" title={t("edit_track_ruler")} className="edit-ruler absolute inset-0 cursor-col-resize overflow-hidden select-none">
+          <Lane className="h-7 max-md:h-10">
+            <div data-testid="edit-ruler" title={t("edit_track_ruler")} className="edit-ruler absolute inset-0 touch-none cursor-col-resize overflow-hidden select-none">
               {ticks.map((tick) => (
                 <span key={tick} className="num absolute top-0.5 left-(--x) text-[11px] leading-none text-muted-foreground" style={{ "--x": `${tick * pps + (tick === 0 ? 4 : 2)}px` } as CSSProperties}>
                   {formatSeconds(tick)}s
@@ -591,17 +596,32 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
 function Lane({ label, className, children }: {
   label?: string; className: string; children: ReactNode;
 }) {
-  return <div className={cn("relative -ml-24 border-b border-border", className)}>
-    <div className="sticky left-0 z-sticky flex h-full w-24 items-center border-r bg-card px-2 text-xs text-muted-foreground">
+  return <div className={cn("relative -ml-24 border-b border-border max-md:-ml-12", className)}>
+    <div className="sticky left-0 z-sticky flex h-full w-24 items-center border-r bg-card px-2 text-xs text-muted-foreground max-md:w-12 max-md:justify-center max-md:px-0.5">
       <span className="truncate" title={label}>{label}</span>
     </div>
-    <div className="absolute inset-y-0 right-0 left-24">{children}</div>
+    <div className="absolute inset-y-0 right-0 left-24 max-md:left-12">{children}</div>
   </div>;
 }
 
 type Handlers = Pick<HTMLAttributes<HTMLElement>, "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onLostPointerCapture">;
 
-// 指针在按下时选中，避免拖动结束的 click 再选一次。键盘和辅助技术通过 detail 为 0 的 click 选中。
+// 触摸片段本身交给浏览器滚动，只有抬手产生 click 才选中。鼠标仍可从任意位置拖动。
+function useClipPress(activate: () => void, begin: (event: PointerEvent<HTMLElement>) => void) {
+  const tapping = useRef(false);
+  return {
+    onPointerDownCapture(event: PointerEvent<HTMLButtonElement>) {
+      tapping.current = event.pointerType === "touch" && event.target === event.currentTarget;
+    },
+    onPointerDown(event: PointerEvent<HTMLButtonElement>) {
+      if (!tapping.current) begin(event);
+    },
+    onClick(event: React.MouseEvent) {
+      if (event.detail === 0 || tapping.current) activate();
+    },
+  };
+}
+
 const ClipBlock = memo(function ClipBlock({
   clip,
   left,
@@ -628,6 +648,7 @@ const ClipBlock = memo(function ClipBlock({
   handlers: Handlers;
 }) {
   const { t } = useTranslation("dashboard");
+  const press = useClipPress(() => onActivate(clip), event => onBegin("move", clip.id, event));
   const problem = clip.status !== "ready";
   const label = t("edit_clip_item", {
     clip: clipLabel(clip), duration: formatSeconds(clip.duration),
@@ -638,16 +659,16 @@ const ClipBlock = memo(function ClipBlock({
   return (
     <button
       type="button"
-      onClick={(event) => { if (event.detail === 0) onActivate(clip); }}
+      {...press}
       aria-pressed={selected}
       aria-label={label}
       title={label}
       data-clip-id={clip.id}
+      data-touch-trim={width >= TOUCH_TRIM_WIDTH || undefined}
       data-status={clip.status}
-      onPointerDown={(event) => onBegin("move", clip.id, event)}
       {...handlers}
       className={cn(
-        "absolute top-(--trim-top) bottom-1 left-(--x) w-(--w) touch-none select-none overflow-hidden rounded-sm border text-left text-xs text-white",
+        "absolute top-(--trim-top) bottom-1 left-(--x) w-(--w) select-none overflow-hidden rounded-sm border text-left text-xs text-white",
         width === 0 && "z-sticky h-3 min-w-3",
         problem ? "border-dashed border-warn bg-muted" : "border-black/30 bg-unit-clip",
         selected && "ring-2 ring-primary",
@@ -668,19 +689,20 @@ const ClipBlock = memo(function ClipBlock({
       {clip.hold > 0 ? (
         <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-(--hw) border-l border-white/60 bg-white/15" style={{ "--hw": `${clip.hold * pps}px` } as CSSProperties} />
       ) : null}
+      {selected && editable && width >= TOUCH_MOVE_WIDTH && <span aria-hidden className="edit-move"><GripVertical /></span>}
       {trimmable ? (
         <>
           {clip.media_type !== "image" && <span
             aria-hidden
             data-handle="in"
             onPointerDown={(event) => onBegin("trim-in", clip.id, event)}
-            className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/60"
+            className="edit-trim absolute inset-y-0 left-0 w-1.5 touch-none cursor-ew-resize hover:bg-white/60"
           />}
           <span
             aria-hidden
             data-handle="out"
             onPointerDown={(event) => onBegin("trim-out", clip.id, event)}
-            className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-white/60"
+            className="edit-trim absolute inset-y-0 right-0 w-1.5 touch-none cursor-ew-resize hover:bg-white/60"
           />
         </>
       ) : null}
@@ -708,17 +730,18 @@ const AudioBlock = memo(function AudioBlock({
   handlers: Handlers;
 }) {
   const { t } = useTranslation("dashboard");
+  const press = useClipPress(() => onActivate(item.id), event => onBegin("audio-move", item.id, event));
   return (
     <button
       type="button"
-      onClick={(event) => { if (event.detail === 0) onActivate(item.id); }}
+      {...press}
       aria-pressed={selected}
       aria-label={t("edit_audio_item", { clip: timecode(item.start), name: t(`edit_role_${item.role}`) + " · " + (item.name || t("edit_clip_status_missing")) })}
+      data-touch-trim={width >= TOUCH_TRIM_WIDTH || undefined}
       data-audio-id={item.id} data-lane={item.lane} data-status={item.status}
-      onPointerDown={(event) => onBegin("audio-move", item.id, event)}
       {...handlers}
       className={cn(
-        "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden flex items-center rounded-sm border border-border bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs",
+        "absolute inset-y-1 left-(--x) w-(--w) select-none overflow-hidden flex items-center rounded-sm border border-border bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs",
         item.status === "missing" && "border-dashed border-warn bg-muted",
         selected && "ring-2 ring-primary",
         "focus-visible:z-sticky",
@@ -728,10 +751,11 @@ const AudioBlock = memo(function AudioBlock({
     >
       <TrackClipAudio url={url} sourceIn={sourceIn} width={width} duration={duration} fadeIn={fadeIn} fadeOut={fadeOut} />
       <span className="pointer-events-none relative mx-2 min-w-0 truncate rounded bg-card/85 px-1.5"><b>{t(`edit_role_${item.role}`)}</b> · {item.name || t("edit_clip_status_missing")}</span>
+      {selected && editable && width >= TOUCH_MOVE_WIDTH && <span aria-hidden className="edit-move"><GripVertical /></span>}
       {editable && width >= HANDLE_THRESHOLD && item.source_duration !== null && item.source_duration > minAudio(item) ? (
         <>
-          <span aria-hidden onPointerDown={(event) => onBegin("audio-in", item.id, event)} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
-          <span aria-hidden onPointerDown={(event) => onBegin("audio-out", item.id, event)} className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
+          <span aria-hidden onPointerDown={(event) => onBegin("audio-in", item.id, event)} data-handle="in" className="edit-trim absolute inset-y-0 left-0 w-1.5 touch-none cursor-ew-resize hover:bg-foreground/30" />
+          <span aria-hidden onPointerDown={(event) => onBegin("audio-out", item.id, event)} data-handle="out" className="edit-trim absolute inset-y-0 right-0 w-1.5 touch-none cursor-ew-resize hover:bg-foreground/30" />
         </>
       ) : null}
     </button>

@@ -20,7 +20,7 @@ function GapMenu({ locate }: { locate: (clip: EditClip) => void }) {
   const label = t("edit_gaps", { count: gaps.length });
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger title={label} aria-label={label}
-      className="glass-surface focus-ring ml-1 flex min-w-0 cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-warn hover:bg-warn/10">
+      className="glass-surface focus-ring ml-1 flex min-w-0 max-md:ml-0 max-md:min-h-[40px] max-md:min-w-[40px] max-md:px-1 cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-warn hover:bg-warn/10">
       <span className="truncate">{label}</span><ChevronDown className="size-3 shrink-0" />
     </PopoverTrigger>
     <PopoverContent side="top" aria-label={label} className="glass-surface max-h-64 gap-0.5 p-1.5">
@@ -90,7 +90,7 @@ export function TimelineToolbar({
 }) {
   const { t } = useTranslation("dashboard");
   const { undo, redo } = useEditSession();
-  return <div className="flex shrink-0 items-center gap-0.5 border-b px-2 py-1.5">
+  return <div className="flex shrink-0 items-center gap-0.5 border-b px-2 py-1.5 max-md:gap-0 max-md:overflow-x-auto max-md:px-1 max-md:py-1 max-md:[&_button]:min-h-[40px] max-md:[&_button]:min-w-[40px]">
     {([
       [Undo2, t("script_action_undo"), undo],
       [Redo2, t("edit_redo"), redo],
@@ -102,11 +102,11 @@ export function TimelineToolbar({
     <Button size="icon-sm" variant="ghost" disabled={!remove} title={t("edit_view_menu_delete")} aria-label={t("edit_view_menu_delete")} onClick={remove ?? undefined}>
       <Trash2 aria-hidden />
     </Button>
-    <span className="mx-1 h-4 border-l" />
+    <span className="mx-1 h-4 border-l max-md:hidden" />
     <Button size="icon-sm" variant={snap ? "secondary" : "ghost"} aria-pressed={snap}
       aria-label={t("edit_snap")} title={t("edit_snap")} onClick={toggleSnap}><Magnet /></Button>
     <GapMenu locate={locate} />
-    <div className="ml-auto flex min-w-0 items-center">
+    <div className="ml-auto flex min-w-0 items-center max-md:shrink-0">
       <Button variant="ghost" size="icon-sm" aria-label={t("edit_zoom_out")} disabled={zoom === 0} onClick={() => setZoom(Math.ceil(zoom) - 1)}><Minus /></Button>
       <input type="range" data-testid="edit-zoom" step={0.05} aria-label={t("edit_zoom")} min={0} max={ZOOMS.length - 1}
         value={zoom} onChange={(event) => setZoom(event.target.valueAsNumber)} className="hidden w-24 min-w-0 @min-[440px]:block cursor-pointer accent-primary" />
