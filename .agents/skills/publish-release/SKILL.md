@@ -20,7 +20,7 @@ Release PR 的分支是 `release-please--branches--main--components--arcreel`。
 
 ## 亮点草案
 
-版本亮点是 Changelog 明细之上的**导读**，写给**创作者**（`PRODUCT.md`「Users」）：他们据此判断这一版值不值得升级、升级后先试什么。
+版本亮点是 Changelog 明细之上的**导读**，写给**创作者**：他们据此判断这一版值不值得升级、升级后先试什么。
 
 1. 运行本 skill 目录下的 `scripts/release_notes.py themes [版本]`，获取按 Spec 归并的 Changelog 条目以及最近一版的亮点作为参考。
 2. 按 `GLOSSARY.md` 与 `tech-doc-style-chinese` 起草，把握下面四点：

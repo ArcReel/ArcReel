@@ -17,7 +17,7 @@
 
 `triage-sweep` 按本节运行。
 
-- 范围来源：`PRODUCT.md`、有效 ADR（`docs/adr/`）、`CONTRIBUTING.md`、`.out-of-scope/`
+- 范围来源：有效 ADR（`docs/adr/`）、`CONTRIBUTING.md`、`.out-of-scope/`
 - 必需检查：`license/cla`（最新提交缺少该状态时，可访问 `https://cla-assistant.io/check/ArcReel/ArcReel?pullRequest=<PR 号>` 触发重检；仍缺失时不按未签署处理，并将链接列入巡检摘要）
 - 等待天数：14
 - 跳过的标签：`Spec`、`parked`
