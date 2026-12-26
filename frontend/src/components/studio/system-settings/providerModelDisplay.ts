@@ -30,6 +30,8 @@ const PRICE_ITEM_KEY: Record<string, string> = {
   uncached_input_tokens: "pm_price_input_tokens",
   output_tokens: "pm_price_output_tokens",
   output_images: "pm_price_output_images",
+  input_images: "pm_price_input_images",
+  audio_input_tokens: "pm_price_audio_input_tokens",
   image_output_tokens: "pm_price_image_output_tokens",
   output_seconds: "pm_price_output_seconds",
   video_tokens: "pm_price_video_tokens",

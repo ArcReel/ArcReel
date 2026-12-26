@@ -218,16 +218,18 @@ export function ModelTable({
                       <TruncatedText text={endpointLabel(row.endpoint)} className="text-subtle-foreground" />
                     </TableCell>
                     <TableCell>
-                      <Toggle
-                        variant="outline"
-                        size="sm"
-                        pressed={row.is_default}
-                        onPressedChange={() => onToggleDefault(row.key)}
-                        aria-label={t("cp_model_default_named", { model: name })}
-                      >
-                        {row.is_default && <Check data-icon="inline-start" aria-hidden />}
-                        {t("default_label")}
-                      </Toggle>
+                      {media !== "decision" && (
+                        <Toggle
+                          variant="outline"
+                          size="sm"
+                          pressed={row.is_default}
+                          onPressedChange={() => onToggleDefault(row.key)}
+                          aria-label={t("cp_model_default_named", { model: name })}
+                        >
+                          {row.is_default && <Check data-icon="inline-start" aria-hidden />}
+                          {t("default_label")}
+                        </Toggle>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Button

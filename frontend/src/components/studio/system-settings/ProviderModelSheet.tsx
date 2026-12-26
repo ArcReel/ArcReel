@@ -406,6 +406,7 @@ function ModelSheetForm({
   const titleFlags = detail.model.flags.filter((flag) => flag !== "modified");
   const entryDirty = !draft.pending && !sameEntryDraft(draft.entry, unit.savedValue.entry);
   const stopsFollowing = entryDirty && detail.entry?.source === "official";
+  const testMessage = detail.model.media_type === "text" || detail.model.media_type === "decision";
   const currentTestState = testStates[detail.model.model_id];
   const isThisTestRunning =
     currentTestState?.status === "running" || currentTestState?.status === "queued";
@@ -445,7 +446,7 @@ function ModelSheetForm({
                 />
                 {t("pm_sheet_enabled")}
               </label>
-              {isCustom && (
+              {isCustom && media !== "decision" && (
                 <label className="flex items-center gap-2 text-sm">
                   <Switch
                     checked={draft.isDefault}
@@ -479,14 +480,14 @@ function ModelSheetForm({
                   ) : (
                     <Play aria-hidden data-icon="inline-start" />
                   )}
-                  {(detail.model.media_type === "text" || detail.model.media_type === "decision")
+                  {testMessage
                     ? t(unit.dirty ? "pm_sheet_test_saved_message" : "pm_test_message")
                     : t(unit.dirty ? "pm_sheet_test_saved_trial" : "pm_test_trial")}
                 </Button>
               </div>
             </div>
             <p className="text-xs text-muted-foreground">
-              {t((detail.model.media_type === "text" || detail.model.media_type === "decision") ? "pm_test_message_hint" : "pm_test_trial_hint")}
+              {t(testMessage ? "pm_test_message_hint" : "pm_test_trial_hint")}
             </p>
             {unit.dirty && <FieldHint tone="warn">{t("pm_sheet_test_unsaved_notice")}</FieldHint>}
             {currentTestState && currentTestState.status !== "idle" && (
