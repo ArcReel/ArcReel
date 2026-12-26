@@ -20,9 +20,9 @@
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
-from arcreel_catalog_core import REASONING_EFFORTS, DurationConstraints, VideoFacts
+from arcreel_catalog_core import REASONING_EFFORTS, DecisionFacts, DurationConstraints, VideoFacts
 from arcreel_market_core.endpoint_definition import COMFYUI_KIND
 from arcreel_market_core.video_backend_contract import VideoCapabilities
 from lib.backends.backend_assembly.specs import (
@@ -57,8 +57,10 @@ from lib.catalog.query import CatalogModel, ProviderModelView
 from lib.custom_provider.capabilities import custom_image_snapshot, custom_video_snapshot
 from lib.custom_provider.endpoints import EndpointSpec
 from lib.custom_provider.model_facts import (
+    MODEL_FACT_OVERRIDE_KEYS,
     builtin_text_snapshot,
     builtin_text_snapshot_from_view,
+    decision_model_facts,
     model_fact_overrides,
     model_fact_type_name,
     model_fact_value_matches,
@@ -70,6 +72,14 @@ logger = logging.getLogger(__name__)
 
 OVERRIDE_KEY_ORDER: tuple[str, ...] = (
     "image_input",
+    "video_input",
+    "audio_input",
+    "document_input",
+    "question_kinds",
+    "score_confidence",
+    "max_questions_per_request",
+    "max_images_per_request",
+    "max_images_per_question",
     "structured_output",
     "max_output_tokens",
     "reasoning_efforts",
@@ -122,11 +132,20 @@ class CapabilityView:
 
 def overridable_keys(media_type: str) -> frozenset[str]:
     """该媒体类型可以覆盖的全部维度：模型事实，视频另有通道事实。"""
-    return OVERRIDE_KEYS.get(media_type, frozenset())
+    return OVERRIDE_KEYS.get(media_type, MODEL_FACT_OVERRIDE_KEYS.get(media_type, frozenset()))
 
 
 def _ordered(keys: frozenset[str] | set[str]) -> tuple[str, ...]:
     return tuple(key for key in OVERRIDE_KEY_ORDER if key in keys)
+
+
+def _decision_view(facts: DecisionFacts, overrides: object, *, official: bool = False) -> CapabilityView:
+    return CapabilityView(
+        "decision",
+        editable=() if official else _ordered(overridable_keys("decision")),
+        base={k: list(v) if isinstance(v, tuple) else v for k, v in asdict(facts).items()},
+        overrides={} if official else model_fact_overrides(overrides, "decision"),
+    )
 
 
 def _text_view(snapshot: CapabilitySnapshot) -> CapabilityView:
@@ -225,6 +244,9 @@ def custom_capability_view(
 ) -> CapabilityView:
     """自定义供应商模型的参数视图。``applied_overrides`` 是按写入侧同一判定过滤后的覆盖（回显用的那一份）。"""
     media_type = spec.media_type
+    if media_type == "decision":
+        facts = decision_model_facts(model_id, None, endpoint=endpoint, entry_binding=entry_binding)
+        return _decision_view(facts, raw_overrides if raw_overrides is not None else applied_overrides)
     if media_type == "video":
         raw = raw_overrides if isinstance(raw_overrides, Mapping) else {}
         try:
@@ -300,6 +322,8 @@ def builtin_capability_view(
 ) -> CapabilityView:
     """内置供应商模型的参数视图。官方收录的模型只读；用户添加的可以修改该媒体类型的全部维度。"""
     media_type = base_model.media_type
+    if media_type == "decision":
+        return _decision_view(base_model.decision or DecisionFacts(), overrides, official=official)
     if media_type == "video":
         try:
             snapshot = builtin_video_snapshot(

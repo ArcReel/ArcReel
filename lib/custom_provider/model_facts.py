@@ -14,18 +14,20 @@ ComfyUI 端点的能力从节点绑定推导（ADR 0014），不经过本模块�
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from types import EllipsisType
 
 from arcreel_catalog_core import (
     REASONING_EFFORTS,
     CatalogEntry,
+    DecisionFacts,
     DurationConstraints,
     ImageFacts,
     TextFacts,
     VideoFacts,
 )
 from lib.backends.builtin_endpoints import builtin_model_endpoint, select_provider_endpoint
+from lib.backends.providers import decision_defaults
 from lib.backends.text_backends.reasoning import text_endpoint
 from lib.capabilities.kernel import CapabilitySnapshot, Endpoint, resolve
 from lib.capabilities.override_schema import valid_value
@@ -39,19 +41,46 @@ MODEL_FACT_OVERRIDE_KEYS: Mapping[str, frozenset[str]] = {
     "image": frozenset({"text_to_image", "image_to_image", "max_reference_images"}),
     "video": frozenset({"durations", "resolutions", "duration_constraints"}),
     "audio": frozenset(),
+    "decision": frozenset(f.name for f in fields(DecisionFacts)),
 }
 
 ALL_MODEL_FACT_OVERRIDE_KEYS: frozenset[str] = frozenset().union(*MODEL_FACT_OVERRIDE_KEYS.values())
 
-_BOOL_KEYS = frozenset({"image_input", "structured_output", "text_to_image", "image_to_image"})
+_BOOL_KEYS = frozenset(
+    {
+        "image_input",
+        "structured_output",
+        "text_to_image",
+        "image_to_image",
+        "video_input",
+        "audio_input",
+        "document_input",
+        "score_confidence",
+    }
+)
 _UNCONSTRAINED_TEXT_ENDPOINT = Endpoint("text", reasoning_efforts=REASONING_EFFORTS)
 
 
 def model_fact_value_matches(key: str, value: object) -> bool:
+    if key in _BOOL_KEYS:
+        return isinstance(value, bool)
+    if key in ("max_images_per_request", "max_images_per_question", "max_questions_per_request"):
+        return type(value) is int and value > 0
+    if key == "question_kinds":
+        return (
+            isinstance(value, list)
+            and bool(value)
+            and all(v in DecisionFacts.question_kinds for v in value)
+            and len(value) == len(set(value))
+        )
     return key in ALL_MODEL_FACT_OVERRIDE_KEYS and valid_value(key, value)
 
 
 _TYPE_NAMES: Mapping[str, str] = {
+    "question_kinds": "list[binary | choice | score]",
+    "max_questions_per_request": "int > 0",
+    "max_images_per_request": "int > 0",
+    "max_images_per_question": "int > 0",
     "max_output_tokens": "int > 0",
     "reasoning_efforts": "list[off | low | medium | high | xhigh | max]",
     "max_reference_images": "int >= 0",
@@ -123,6 +152,14 @@ def model_entry(
         return pending
     matched = catalog.find_entry(model_id, media_type=media_type, binding=binding)
     return pending if pending and matched and pending.key == matched.key else matched
+
+
+def decision_model_facts(
+    model_id: str, overrides: object | None, *, endpoint: str, entry_binding: str | None = None
+) -> DecisionFacts:
+    entry = model_entry(model_id, "decision", entry_binding)
+    base = entry.facts if entry and isinstance(entry.facts, DecisionFacts) else decision_defaults(endpoint, model_id)
+    return catalog.apply_decision_overrides(base, model_fact_overrides(overrides, "decision", model_id=model_id))
 
 
 def _text_entry_facts(entry: CatalogEntry | None) -> dict[str, object]:

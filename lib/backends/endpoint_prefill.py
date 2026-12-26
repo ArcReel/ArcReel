@@ -222,6 +222,7 @@ _DEFAULT_ENDPOINTS: Mapping[str, tuple[str, str]] = {
     "image": ("gemini-image", "openai-images"),
     "video": ("gemini-video", "openai-video"),
     "audio": ("gemini-tts", "openai-tts"),
+    "decision": ("gemini-decisions", "openai-decisions"),
 }
 
 
@@ -341,6 +342,12 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
         return "dashscope-kling-image"
 
     canonical = re.split(r"[/:]", lowered)[-1]
+    if canonical.startswith("gemini-decision-"):
+        return "gemini-decisions"
+    if canonical.startswith(("decision-model", "agnes-sys1-", "clef-omni")):
+        return "systemone"
+    if canonical.startswith("gpt-6-luna"):
+        return "openai-decisions"
     if "hailuo" in lowered:
         return "minimax-hailuo-v1-fast" if canonical in _MINIMAX_FAST_MODELS else "minimax-hailuo-v1"
     if canonical in _MINIMAX_S2V_MODELS:
