@@ -1150,3 +1150,19 @@ def test_batch_builtin_protection_and_sync_preserves_disabled(models_client, mon
     assert all(_models(models_client, "agnes")[mid]["enabled"] for mid in ids)
     assert models_client.post(f"{path}/batch", json={"action": "delete", "model_ids": ids[:1]}).status_code == 204
     assert "new-chat" not in _models(models_client, "agnes")
+
+
+def test_first_decision_model_requires_a_declared_endpoint(models_client: TestClient) -> None:
+    _add_user_model(models_client, "dashscope", "judge", "decision")
+    url = "/api/v1/providers/dashscope/models/judge"
+    detail = models_client.get(url).json()
+    assert detail["endpoint"] == "systemone"
+    assert detail["capabilities"]["effective"]["max_images_per_question"] == 4
+    response = models_client.patch(url, json={"capability_overrides": {"max_images_per_question": 2}})
+    assert response.status_code == 200
+    model = catalog.get_model("dashscope", "judge", media_type="decision")
+    assert model is not None
+    assert model.decision is not None
+    assert model.decision.max_images_per_question == 2
+    resp = models_client.post("/api/v1/providers/ark/models", json={"model_id": "judge", "media_type": "decision"})
+    assert resp.status_code == 422
