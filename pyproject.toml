@@ -130,7 +130,7 @@ layers = [
     "market",
     "video_runtime",
     "custom_provider",
-    "backends.image_backends : backends.video_backends : backends.audio_backends : backends.text_backends",
+    "backends.image_backends : backends.video_backends : backends.audio_backends : backends.text_backends : backends.decision_backends",
     "config",
 ]
 containers = ["lib"]
@@ -145,6 +145,7 @@ forbidden_modules = [
     "lib.backends.video_backends",
     "lib.backends.audio_backends",
     "lib.backends.text_backends",
+    "lib.backends.decision_backends",
     "lib.custom_provider",
 ]
 
