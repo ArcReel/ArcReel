@@ -98,7 +98,15 @@ ArcReel 依次查找自定义路径、对应环境变量、ArcReel 托管目录�
 
 如需安装 Claude Code、Codex 或 Antigravity，在 PowerShell 中运行卡片给出的官方命令，再刷新状态。ArcReel 会查找这些工具的默认安装目录。自定义 ACP 命令不会额外搜索 Codex、Antigravity 的专用安装目录或托管 Pi 的版本目录。通过 npm 安装的 Codex 请继续用 npm 更新。Antigravity 会在后台自动更新。
 
-Windows 支持原生 `.exe` 和 npm 生成的 Node.js 启动脚本（`.cmd` 或 `.bat`）。使用后者时，请确保 `node.exe` 位于脚本同一目录或服务进程的 `PATH` 中。安装失败时可在 Harness 卡片上查看脱敏后的错误摘要。通过 GitHub API 检查更新时会使用「技能市场」中的「GitHub 访问代理」，安装程序仍从官方地址下载。
+Windows 支持原生 `.exe` 和 npm 生成的 Node.js 启动脚本（`.cmd` 或 `.bat`）。使用后者时，请确保 `node.exe` 位于脚本同一目录或服务进程的 `PATH` 中。安装失败时可在 Harness 卡片上查看脱敏后的错误摘要。
+
+#### 一键安装受阻或无法直连官方地址 {#cli-install-network}
+
+如果部署环境无法直连 `claude.ai`、`chatgpt.com`、`antigravity.google` 或 GitHub Releases，按实际需要选择以下方案：
+
+- **仅使用统一供应商模型，无需安装 Claude Code / Codex**：桌面版和官方 Docker 镜像已预装 Pi。在「设置 → Agent → 我的 Agent」添加或编辑供应商模型 Agent 时，将 Harness 设为 **Pi**，即可直接接入 OpenAI Chat Completions、Gemini，以及覆写承载 Anthropic Messages 和 OpenAI Responses 协议的文本模型，无需另行安装 Claude Code CLI。
+- **通过代理执行一键安装**：一键安装和更新会自动继承 ArcReel 服务进程的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 与 `NO_PROXY` 环境变量（Docker 部署请在 Compose 服务的 `environment` 中配置并重建容器）。「技能市场」中的「GitHub 访问代理」仅用于经 GitHub API 的版本检查（如 Pi 与 Codex 的 GitHub 检查源），不会转发官方安装脚本或发行包的下载。
+- **手动安装并指定路径**：在可访问网络的环境中手动安装对应 CLI（如官方文档命令或 npm），再回到「设置 → Agent → Harness」刷新状态，或填写显式可执行文件路径；也可通过环境变量 `ARCREEL_CLAUDE_CLI_PATH`、`ARCREEL_CODEX_CLI_PATH`、`ARCREEL_ACP_CLI_PATH` 或 `ARCREEL_PI_CLI_PATH` 指定路径。
 
 使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
 
