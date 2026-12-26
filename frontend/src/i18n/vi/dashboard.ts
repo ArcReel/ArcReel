@@ -818,6 +818,7 @@ export default {
   "shots_grid_member_new_version": "thêm phiên bản",
   "shots_grid_split_one": "Tách vào {{count}} cảnh quay",
   "shots_grid_split_other": "Tách vào {{count}} cảnh quay",
+  "shots_grid_member_split": "Đã tách",
   "shots_grid_split_done": "Đã tách vào {{ids}}",
   "shots_id_separator": ", ",
   "shots_grid_open": "Tất cả",

@@ -817,6 +817,7 @@ export default {
   "shots_grid_member_new_version": "new version",
   "shots_grid_split_one": "Split into {{count}} shot",
   "shots_grid_split_other": "Split into {{count}} shots",
+  "shots_grid_member_split": "Already split",
   "shots_grid_split_done": "Split into {{ids}}",
   "shots_id_separator": ", ",
   "shots_grid_open": "All shots",

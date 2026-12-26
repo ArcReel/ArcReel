@@ -818,6 +818,7 @@ export default {
   "shots_grid_member_new_version": "新增版本",
   "shots_grid_split_one": "切分到这 {{count}} 镜",
   "shots_grid_split_other": "切分到这 {{count}} 镜",
+  "shots_grid_member_split": "已落格",
   "shots_grid_split_done": "已切分到 {{ids}}",
   "shots_id_separator": "、",
   "shots_grid_open": "全集",
