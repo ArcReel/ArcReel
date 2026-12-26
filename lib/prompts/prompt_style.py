@@ -5,7 +5,19 @@
 产物依据按各自口径记录原始值，不经过这里。
 """
 
+IMAGE_EXCLUSIONS = "水印、多余文字、Logo"
+VIDEO_AVOID = "Avoid: BGM、文字字幕、水印、Logo"
+PRODUCT_FIDELITY = "logo、文字、配色、材质、比例与结构不得改变或臆造"
+
 
 def normalize_style_value(value: object) -> str:
     """``style`` / ``style_description`` 渲染用的取值。"""
     return value.strip() if isinstance(value, str) else ""
+
+
+def media_style_lines(style: object, description: object) -> list[str]:
+    return [
+        f"{label}: {text}"
+        for label, value in (("Style", style), ("Visual style", description))
+        if (text := normalize_style_value(value))
+    ]

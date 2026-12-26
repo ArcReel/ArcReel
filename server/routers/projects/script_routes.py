@@ -379,6 +379,7 @@ async def update_scene(
         "characters_in_scene",
         "scenes",
         "props",
+        "voiceover",
         "utterances",
         "note",
         "source_text",

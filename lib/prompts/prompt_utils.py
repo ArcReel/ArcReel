@@ -8,7 +8,11 @@ from typing import Any
 import yaml
 
 from lib.project.asset_types import normalize_asset_bucket, normalize_asset_name
-from lib.prompts.prompt_style import normalize_style_value
+from lib.prompts.prompt_style import IMAGE_EXCLUSIONS as IMAGE_EXCLUSIONS
+from lib.prompts.prompt_style import PRODUCT_FIDELITY as PRODUCT_FIDELITY
+from lib.prompts.prompt_style import VIDEO_AVOID
+from lib.prompts.prompt_style import media_style_lines as media_style_lines
+from lib.script.reference_video.text_parser import SpeechMark, split_speech_line, unescape_speech_xml
 
 logger = logging.getLogger(__name__)
 
@@ -29,19 +33,6 @@ def _dump_prompt_yaml(ordered: Mapping[str, Any]) -> str:
     )
 
 
-IMAGE_EXCLUSIONS = "水印、多余文字、Logo"
-VIDEO_AVOID = "Avoid: BGM、文字字幕、水印、Logo"
-PRODUCT_FIDELITY = "logo、文字、配色、材质、比例与结构不得改变或臆造"
-
-
-def media_style_lines(style: object, description: object) -> list[str]:
-    return [
-        f"{label}: {text}"
-        for label, value in (("Style", style), ("Visual style", description))
-        if (text := normalize_style_value(value))
-    ]
-
-
 _AVOID_LINE = re.compile(r"^Avoid:[ \t]*(.*)$")
 
 _AVOID_SEPARATOR = "，"
@@ -55,6 +46,44 @@ def require_image_prompt(prompt: object) -> str:
     return prompt.strip()
 
 
+def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], bool]:
+    speakers: list[str] = []
+    has_inline_say = False
+    rendered_lines: list[str] = []
+    for raw_line in body.split("\n"):
+        pieces: list[str] = []
+        for part in split_speech_line(raw_line):
+            if isinstance(part, SpeechMark) and part.syntax == "say" and part.speaker:
+                has_inline_say = True
+                if part.speaker not in speakers:
+                    speakers.append(part.speaker)
+                pieces.append(f"{part.speaker_reference}说：“{part.text}”")
+            elif isinstance(part, SpeechMark):
+                pieces.append(part.raw)
+            else:
+                pieces.append(unescape_speech_xml(part))
+        rendered_lines.append("".join(pieces))
+    return "\n".join(rendered_lines), speakers, has_inline_say
+
+
+def _build_voice_style_lines(speakers: list[str], characters: dict[str, Any]) -> list[str]:
+    normalized = normalize_asset_bucket(characters)
+    seen: set[str] = set()
+    lines: list[str] = []
+    for speaker in speakers:
+        speaker_key = normalize_asset_name(speaker)
+        if not speaker_key or speaker_key in seen:
+            continue
+        seen.add(speaker_key)
+        character = normalized.get(speaker_key)
+        if not isinstance(character, dict):
+            continue
+        voice_style = character.get("voice_style")
+        if isinstance(voice_style, str) and voice_style.strip():
+            lines.append(f"{speaker}的声音特征：{voice_style.strip()}。")
+    return lines
+
+
 def render_storyboard_video_prompt(
     prompt: object,
     item: Mapping[str, Any] | None = None,
@@ -62,21 +91,36 @@ def render_storyboard_video_prompt(
     content_mode: str,
     voice_characters: dict[str, Any] | None,
 ) -> str:
-    """预览、准入和执行都从视觉正文与有序台词组装请求。画外音只交给字幕与配音。"""
+    """预览、准入和执行都从视觉正文与角色现场台词组装请求。后期旁白只交给字幕与配音。"""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("prompt must not be empty")
-    body, _ = split_avoid_lines(prompt)
-    dialogue = utterances_to_dialogue(item.get("utterances") if item else None)
-    if dialogue:
-        sections = []
-        if content_mode == "drama" and voice_characters:
-            profiles = _build_voice_profiles(dialogue, voice_characters)
-            if profiles:
-                sections.append(yaml_section({"Voice_Profiles": profiles}))
-        sections.append(yaml_section({"Dialogue": [{"Speaker": d["speaker"], "Line": d["line"]} for d in dialogue]}))
-        # 已渲染请求重试时只补缺失的声明，保留作者的正文和台词顺序。
-        if pending := [section for section in sections if f"\n{section}\n" not in f"\n{body}\n"]:
-            body += "\n\n" + "\n".join(pending)
+    raw_body, _ = split_avoid_lines(prompt)
+    body, inline_speakers, has_inline_say = _render_inline_storyboard_speech(raw_body)
+    legacy_dialogue = [] if has_inline_say else utterances_to_dialogue(item.get("utterances") if item else None)
+
+    speakers = list(inline_speakers)
+    for entry in legacy_dialogue:
+        if entry["speaker"] not in speakers:
+            speakers.append(entry["speaker"])
+
+    if content_mode == "drama" and voice_characters and speakers:
+        voice_lines = [
+            line for line in _build_voice_style_lines(speakers, voice_characters) if f"\n{line}\n" not in f"\n{body}\n"
+        ]
+        if voice_lines:
+            header = "\n".join(voice_lines)
+            body = f"{header}\n\n{body}" if body else header
+
+    if legacy_dialogue:
+        spoken_lines: list[str] = []
+        for entry in legacy_dialogue:
+            rendered_line = f"{entry['speaker']}说：“{entry['line']}”"
+            if f"\n{rendered_line}\n" not in f"\n{body}\n" and rendered_line not in body:
+                spoken_lines.append(rendered_line)
+        if spoken_lines:
+            spoken_block = "\n".join(spoken_lines)
+            body = f"{body}\n\n{spoken_block}" if body else spoken_block
+
     return f"{body}\n\n{VIDEO_AVOID}" if body else VIDEO_AVOID
 
 
@@ -120,42 +164,6 @@ def append_avoid_text(literal: str, avoid_text: str) -> str:
 
 def yaml_section(ordered: dict[str, Any]) -> str:
     return _dump_prompt_yaml(ordered).rstrip()
-
-
-def _build_voice_profiles(dialogue: list[Any], characters: dict[str, Any]) -> list[dict[str, str]]:
-    """从 dialogue speakers 与角色资产派生 Voice_Profiles 声明段。
-
-    仅收录角色资产存在且 ``voice_style`` 非空者，一个 speaker 一条（按 dialogue 中首次
-    出现的顺序去重）；speaker 未命中角色资产或资产 ``voice_style`` 为空，静默跳过
-    （不建面向用户的提示通道，调用方按需记 logger）。
-
-    speaker 与角色表 key 可能是 NFC/NFD 中的任一形态（存量剧本/桶无需迁移），按
-    ``lib.project.asset_types`` 的比对坐标系归一后索引与去重，``Speaker`` 展示值保留 dialogue 原文。
-
-    ``characters`` 来自明文 project.json，用户手编或外部脚本可能写成非 dict，逐层做类型
-    收窄而非直接下标（同 ``lib.config.resolver._safe_dict`` 的取向）。
-    """
-    characters = normalize_asset_bucket(characters)
-    seen: set[str] = set()
-    profiles: list[dict[str, str]] = []
-    for entry in dialogue:
-        speaker = entry.get("speaker") if isinstance(entry, dict) else None
-        if not isinstance(speaker, str) or not speaker:
-            continue
-        speaker_key = normalize_asset_name(speaker)
-        if speaker_key in seen:
-            continue
-        seen.add(speaker_key)
-        character = characters.get(speaker_key)
-        if not isinstance(character, dict):
-            logger.debug("Voice_Profiles 跳过：speaker %r 未命中角色资产", speaker)
-            continue
-        voice_style = character.get("voice_style")
-        if isinstance(voice_style, str) and voice_style.strip():
-            profiles.append({"Speaker": speaker, "Voice_Style": voice_style.strip()})
-        else:
-            logger.debug("Voice_Profiles 跳过：角色 %r 的 voice_style 为空", speaker)
-    return profiles
 
 
 def utterances_to_dialogue(utterances: object) -> list[dict[str, str]]:

@@ -7,6 +7,7 @@ import pytest
 from lib.i18n import MESSAGES, _
 from lib.script.reference_video.script_preview import (
     WARN_BRACES_NOT_SPEECH,
+    WARN_MALFORMED_SPEECH,
     WARN_REFERENCE_AUDIO_OVERFLOW,
     WARN_SILENT_EPISODE,
     WARN_SILENT_MODEL,
@@ -249,6 +250,7 @@ WARNING_KEYS = [
     WARN_UNREGISTERED_MENTION,
     WARN_UNCLOSED_BRACE,
     WARN_BRACES_NOT_SPEECH,
+    WARN_MALFORMED_SPEECH,
     WARN_UNREGISTERED_SPEAKER,
     WARN_SPEAKER_WITHOUT_AUDIO,
     WARN_REFERENCE_AUDIO_OVERFLOW,
@@ -261,6 +263,7 @@ WARNING_PARAMS = {
     WARN_UNREGISTERED_MENTION: {"name": "王五"},
     WARN_UNCLOSED_BRACE: {"line": 1, "excerpt": "他说 {我来了。"},
     WARN_BRACES_NOT_SPEECH: {"line": 2},
+    WARN_MALFORMED_SPEECH: {"line": 1, "excerpt": '<say who="张三">未闭合'},
     WARN_UNREGISTERED_SPEAKER: {"name": "王五"},
     WARN_SPEAKER_WITHOUT_AUDIO: {"name": "李四"},
     WARN_REFERENCE_AUDIO_OVERFLOW: {"limit": 3, "name": "李四"},

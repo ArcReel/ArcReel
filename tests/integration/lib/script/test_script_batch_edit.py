@@ -933,3 +933,157 @@ def test_update_replacements_reject_missing_or_ambiguous_match_atomically(editor
     assert rejected.problems[0].unit_id == "E1S01"
     assert rejected.problems[0].locations[0].path == ("operations", 1, "replacements", "novel_text", 0)
     assert script_path.read_bytes() == before
+
+
+def test_reference_unit_say_voiceover_and_fail_loud_write_boundary(tmp_path: Path):
+    from lib.speech.narration_delivery import canonical_narration_text
+    from lib.speech.speech_composition import SpeechMode, admit_script_unit
+
+    pm = ProjectManager(str(tmp_path))
+    pm.create_project("ref-demo", content_mode="drama")
+    pm.create_project_metadata("ref-demo", "RefDemo", "Anime", "drama", extras={"generation_mode": "reference_video"})
+    pm.add_character("ref-demo", "林晓", "女主")
+    pm.add_scenes_batch("ref-demo", {"站台": {"description": "夜晚车站站台"}})
+    pm.save_script(
+        "ref-demo",
+        {
+            "episode": 1,
+            "title": "第一集",
+            "content_mode": "drama",
+            "video_units": [
+                {
+                    "unit_id": "E1U1",
+                    "text": '@[站台] 远景，@[林晓] 回头，<say who="林晓">车来了！</say>',
+                    "voiceover": "",
+                    "duration_seconds": 5,
+                    "generated_assets": {},
+                }
+            ],
+        },
+        "episode_1.json",
+    )
+    service = ScriptBatchEditor(pm)
+
+    def run(ops: list[dict[str, Any]]):
+        current = pm.load_script("ref-demo", "episode_1.json")
+        cmd = ScriptBatchEditCommand.model_validate(
+            {"script": "episode_1.json", "expected_revision": script_revision(current), "operations": ops}
+        )
+        return service.execute("ref-demo", cmd)
+
+    narration_only = run(
+        [
+            {
+                "op": "append",
+                "items": [
+                    {
+                        "text": "@[站台] 空镜，雨水打湿长椅。",
+                        "voiceover": "那趟末班车终究没有停下。",
+                        "duration_seconds": 4,
+                    }
+                ],
+            }
+        ]
+    )
+    assert narration_only.success is True, narration_only.problems
+    saved_units = pm.load_script("ref-demo", "episode_1.json")["video_units"]
+    admission = admit_script_unit("video_units", saved_units[1])
+    assert admission.allowed is True
+    assert admission.mode is SpeechMode.NARRATOR_VOICEOVER
+    assert canonical_narration_text(admission.preparation) == "那趟末班车终究没有停下。"
+
+    for bad_fields, expected_code in [
+        ({"text": '@[站台] 中景，<say who="林晓">未闭合'}, "parse_failed"),
+        ({"text": "@[林晓]（焦急）：{快跑！}"}, "parse_failed"),
+        ({"text": '@[站台] 中景，<say who="">谁在说话</say>'}, "empty_speaker"),
+        ({"text": '@[站台] 中景，<say who="路人甲">你好</say>'}, "references_invalid"),
+        (
+            {
+                "text": '@[站台] 中景，<say who="林晓">车来了！</say>',
+                "voiceover": "与此同时旁白响起。",
+            },
+            "mixed_speech",
+        ),
+    ]:
+        before_bytes = (pm.get_project_path("ref-demo") / "scripts" / "episode_1.json").read_bytes()
+        failed = run([{"op": "update", "id": "E1U1", "fields": bad_fields}])
+        assert failed.success is False, (bad_fields, failed)
+        assert failed.problems[0].code == expected_code
+        assert failed.problems[0].unit_id == "E1U1"
+        assert (pm.get_project_path("ref-demo") / "scripts" / "episode_1.json").read_bytes() == before_bytes
+
+
+def test_drama_scene_inline_say_and_voiceover_fail_loud_write_boundary(tmp_path: Path):
+    from lib.speech.narration_delivery import canonical_narration_text
+    from lib.speech.speech_composition import SpeechMode, admit_script_unit
+
+    pm = ProjectManager(str(tmp_path))
+    pm.create_project("drama-demo", content_mode="drama")
+    pm.create_project_metadata("drama-demo", "DramaDemo", "Anime", "drama", extras={"generation_mode": "storyboard"})
+    pm.add_character("drama-demo", "沈青", "女主")
+    pm.save_script(
+        "drama-demo",
+        {
+            "episode": 1,
+            "title": "第一集",
+            "content_mode": "drama",
+            "scenes": [
+                {
+                    "scene_id": "E1S01",
+                    "duration_seconds": 6,
+                    "characters_in_scene": ["沈青"],
+                    "scenes": [],
+                    "props": [],
+                    "image_prompt": "@[沈青] 站在走廊窗前",
+                    "video_prompt": '镜头推近，沈青侧身，<say who="沈青">别回头。</say>',
+                    "voiceover": "",
+                    "utterances": [],
+                    "generated_assets": {},
+                }
+            ],
+        },
+        "episode_1.json",
+    )
+    service = ScriptBatchEditor(pm)
+
+    def run(ops: list[dict[str, Any]]):
+        current = pm.load_script("drama-demo", "episode_1.json")
+        cmd = ScriptBatchEditCommand.model_validate(
+            {"script": "episode_1.json", "expected_revision": script_revision(current), "operations": ops}
+        )
+        return service.execute("drama-demo", cmd)
+
+    added = run(
+        [
+            {
+                "op": "append",
+                "items": [
+                    {
+                        "characters_in_scene": [],
+                        "image_prompt": "走廊尽头的空窗",
+                        "video_prompt": "窗帘随风轻摆",
+                        "voiceover": "那一夜谁也没有再开口。",
+                        "duration_seconds": 5,
+                    }
+                ],
+            }
+        ]
+    )
+    assert added.success is True, added.problems
+    scenes = pm.load_script("drama-demo", "episode_1.json")["scenes"]
+    char_adm = admit_script_unit("scenes", scenes[0])
+    assert char_adm.mode is SpeechMode.CHARACTER_SPEECH
+    assert [(u.speaker, u.text) for u in char_adm.preparation.utterances] == [("沈青", "别回头。")]
+    vo_adm = admit_script_unit("scenes", scenes[1])
+    assert vo_adm.mode is SpeechMode.NARRATOR_VOICEOVER
+    assert canonical_narration_text(vo_adm.preparation) == "那一夜谁也没有再开口。"
+
+    for bad_fields, expected_code in [
+        ({"video_prompt": '镜头推近，<say who="沈青">未闭合'}, "parse_failed"),
+        ({"video_prompt": '镜头推近，<say who="">空说话人</say>'}, "empty_speaker"),
+        ({"video_prompt": '镜头推近，<say who="未知角色">你好</say>'}, "references_invalid"),
+        ({"voiceover": "与沈青台词冲突的旁白"}, "mixed_speech"),
+    ]:
+        failed = run([{"op": "update", "id": "E1S01", "fields": bad_fields}])
+        assert failed.success is False, (bad_fields, failed)
+        assert failed.problems[0].code == expected_code

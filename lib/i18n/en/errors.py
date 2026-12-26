@@ -528,9 +528,11 @@ MESSAGES = {
         "Line {line}: unclosed dialogue braces, not recognized as dialogue. The line is sent verbatim: {excerpt}…"
     ),
     "ref_warn_braces_not_speech": (
-        "Line {line}: braces were not recognized as speech and are sent verbatim. Write dialogue as "
-        "@[character]{{dialogue}} and voice-over as {{dialogue}}; the speaker must be non-empty and "
-        "braces must be paired and not nested"
+        "Line {line}: braces were not recognized as speech and are sent verbatim. Write character dialogue as "
+        '<say who="character">dialogue</say> and put post-production voice-over in the separate voice-over field'
+    ),
+    "ref_warn_malformed_speech": (
+        'Line {line}: malformed or unclosed <say> tag. Use <say who="character">dialogue</say>: {excerpt}…'
     ),
     "ref_warn_unregistered_speaker": (
         "@[{name}] is not registered as a character: the speaker cannot be confirmed, so the line is sent verbatim"

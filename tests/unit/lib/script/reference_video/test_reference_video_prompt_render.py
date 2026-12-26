@@ -173,12 +173,27 @@ def test_reference_audio_overflow_truncates_and_warns():
 def test_inline_speech_keeps_the_description_around_it_in_place():
     """记号就地重组，两侧描述留在原处——一行的行文顺序原样传给供应商。"""
     rendered = render_unit_prompt(
-        "镜头1：@[张三] 推门，@[张三]{我来了。}，他按住 @[长剑]。",
+        '镜头1：@[张三] 推门，<say who="张三">我来了。</say>，他按住 @[长剑]。',
         _project(),
         _refs(("character", "张三"), ("prop", "长剑")),
         _SOFT,
     )
-    assert "<张三> 推门，<张三>说 {我来了。}，他按住 <长剑>。" in rendered.prompt
+    assert "<张三> 推门，<张三>说：“我来了。”，他按住 <长剑>。" in rendered.prompt
+
+
+def test_inline_say_offscreen_binds_voice_without_reference_image():
+    rendered = render_unit_prompt(
+        '镜头1：@[酒馆] 空镜，门外传来声音，<say who="李四">开门！</say>',
+        _project(),
+        _refs(("scene", "酒馆")),
+        VoiceRenderSettings(voice_consistency="native", max_reference_audio=3, audio_ready={"李四"}),
+    )
+    assert rendered.audio_speakers == ["李四"]
+    assert rendered.audio_speaker_reference_index == [None]
+    assert "<酒馆>@图片1。" in rendered.prompt
+    assert "<李四>@图片" not in rendered.prompt
+    assert "<李四>的台词音色参考 @音频1" in rendered.prompt
+    assert "<李四>说：“开门！”" in rendered.prompt
 
 
 def test_unregistered_speaker_line_is_sent_verbatim_with_warning():
@@ -253,7 +268,7 @@ def test_combining_char_name_renders_identically_in_every_encoding_pairing(regis
         in rendered.prompt
     )
     assert f"<{_NAME_NFC}> 推门而入" in rendered.prompt
-    assert f"<{_NAME_NFC}>说 {{Tôi đến rồi.}}" in rendered.prompt
+    assert f"<{_NAME_NFC}>说：“Tôi đến rồi.”" in rendered.prompt
     assert "@[" not in rendered.prompt
 
 
@@ -338,13 +353,13 @@ def test_two_characters_still_trigger_the_twin_exclusion_when_one_is_a_derivativ
 
 def test_unregistered_speaker_derivative_falls_back_to_the_ontology_mark():
     rendered = render_unit_prompt(
-        "@[张三/不存在]：{今晚的酒，我请。}",
+        '<say who="张三/不存在">今晚的酒，我请。</say>',
         _project_with_derivatives(),
         _refs(("character", "张三")),
         _SOFT,
     )
 
-    assert "<张三>说 {今晚的酒，我请。}" in rendered.prompt
+    assert "<张三>说：“今晚的酒，我请。”" in rendered.prompt
 
 
 def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):

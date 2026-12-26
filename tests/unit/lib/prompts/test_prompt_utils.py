@@ -66,8 +66,33 @@ class TestRenderStoryboardVideoPrompt:
         rendered = self._render("镜头推近")
         assert self._render(rendered) == rendered
         assert rendered.endswith("Avoid: BGM、文字字幕、水印、Logo")
-        assert rendered.count("Line: 你来了。") == 1
-        assert rendered.count("Voice_Style: 低沉沙哑") == 1
-        assert "Voice_Profiles" not in render_storyboard_video_prompt(
+        assert "Voice_Profiles:" not in rendered
+        assert "Dialogue:" not in rendered
+        assert rendered.count("王的声音特征：低沉沙哑。") == 1
+        assert rendered.count("王说：“你来了。”") == 1
+        assert "声音特征" not in render_storyboard_video_prompt(
             "镜头推近", self.ITEM, content_mode="drama", voice_characters=None
         )
+
+    def test_inline_say_renders_in_place_and_is_idempotent(self):
+        inline_prompt = '镜头缓推，王转身，<say who="王">你来了 &amp; 请坐。</say> 他拉木椅。'
+        rendered = render_storyboard_video_prompt(
+            inline_prompt,
+            {"utterances": []},
+            content_mode="drama",
+            voice_characters=self.CHARACTERS,
+        )
+        assert (
+            render_storyboard_video_prompt(
+                rendered,
+                {"utterances": []},
+                content_mode="drama",
+                voice_characters=self.CHARACTERS,
+            )
+            == rendered
+        )
+        assert "王的声音特征：低沉沙哑。" in rendered
+        assert "镜头缓推，王转身，王说：“你来了 & 请坐。” 他拉木椅。" in rendered
+        assert "<say" not in rendered
+        assert "Voice_Profiles:" not in rendered
+        assert "Dialogue:" not in rendered

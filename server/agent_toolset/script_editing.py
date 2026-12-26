@@ -19,6 +19,11 @@ def _script_patch_summary(result: ScriptPatchResult) -> str:
                 f"⚠️ {line}"
                 for line in render_storyboard_mention_warnings([w for w in result.warnings if "key" in w], translate)
             ),
+            *(
+                f"⚠️ {w.get('unit_id')}: {translate(str(w['code']))}"
+                for w in result.warnings
+                if "key" not in w and "code" in w
+            ),
         ]
         return "\n".join(lines)
     problem = result.problems[0]

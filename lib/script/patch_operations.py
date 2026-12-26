@@ -28,7 +28,10 @@ class StoryboardInput(ShotInput):
     image_prompt: PromptText | None = Field(
         default=None, description="首帧画面。" + MENTIONS + "同时在对应的出场列表中列出名称。"
     )
-    video_prompt: PromptText | None = Field(default=None, description="首帧之后的动作与运镜，用纯文本描述。")
+    video_prompt: PromptText | None = Field(
+        default=None,
+        description='首帧之后的动作、运镜与角色现场台词。纯动作描述直接书写，角色现场台词行内写 <say who="角色名">台词</say>。',
+    )
     image_model: ShotModel | None = None
     image_resolution: str | None = None
     extra_reference_materials: list[str] | None = None
@@ -50,7 +53,14 @@ class DramaSceneInput(StoryboardInput):
 
     scene_id: str | None = Field(default=None, description="可选批内临时编号")
     characters_in_scene: list[str] = Field(description="出场角色登记名或角色名/造型名")
-    utterances: list[Utterance] = Field(default_factory=list, description="按实际发声顺序排列的对白和旁白，无发声填 []")
+    voiceover: str = Field(
+        default="",
+        description="后期叙述者旁白文案，供配音与字幕使用，无旁白填空字符串；不可与 video_prompt 中的 <say> 角色台词同时存在",
+    )
+    utterances: list[Utterance] = Field(
+        default_factory=list,
+        description="按实际发声顺序排列的历史发声兼容列表，新稿请在 video_prompt 用 <say> 或填写 voiceover",
+    )
     source_text: str = Field(default="", description="原文摘录或浓缩情节，只用于追溯，可配合 source_anchor 定位")
     scene_description: str = Field(default="", description="视觉改编描述")
 
@@ -68,10 +78,18 @@ class AdShotInput(StoryboardInput):
 
 
 class ReferenceVideoUnitInput(ShotInput):
-    """参考生视频单元。参考图与发声从正文解析。"""
+    """参考生视频单元。参考图与现场角色发声从正文解析，后期旁白存于 voiceover。"""
 
     unit_id: str | None = Field(default=None, description="可选批内临时编号")
-    text: PromptText = Field(description="完整画面、动作和对白正文。" + MENTIONS)
+    text: PromptText = Field(
+        description="完整画面、动作与角色现场台词正文。"
+        + MENTIONS
+        + '角色现场台词写 <say who="角色名">台词</say>（画外音角色只写 <say> 不写 @[角色名]）。'
+    )
+    voiceover: str = Field(
+        default="",
+        description="后期叙述者旁白文案，供配音与字幕使用，无旁白填空字符串；不可与 text 中的 <say> 角色台词同时存在",
+    )
     source_text: str = Field(default="", description="原文摘录或浓缩情节，只用于追溯")
 
 
@@ -87,6 +105,7 @@ class ShotFields(TypedDict, total=False):
     novel_text: str
     scene_description: str
     text: str
+    voiceover: str
     utterances: list[Utterance]
     characters_in_scene: list[str]
     characters_in_segment: list[str]

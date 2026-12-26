@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.project.asset_types import BUCKET_KEY, asset_name_comparison_key, normalize_asset_bucket
-from lib.prompts.prompt_utils import PRODUCT_FIDELITY, VIDEO_AVOID, media_style_lines
+from lib.prompts.prompt_style import PRODUCT_FIDELITY, VIDEO_AVOID, media_style_lines
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.script.reference_video.script_preview import (
     WARN_UNREGISTERED_MENTION,
@@ -352,7 +352,9 @@ def _render_segment_two(text: str, subjects: Collection[str], characters: dict, 
             elif not part.speaker:
                 pieces.append(None)
             elif part.speaker in characters:
-                pieces.append(f"<{_speaker_subject(part, catalog)}>说 {{{part.text}}}")
+                pieces.append(f"<{_speaker_subject(part, catalog)}>说：“{part.text}”")
+            elif part.syntax == "say":
+                pieces.append(f"{part.speaker_reference}说：“{part.text}”")
             else:
                 pieces.append(render_mentions_as_subjects(part.raw, subjects))
         lines.append(_join_line_pieces(pieces))

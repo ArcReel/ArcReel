@@ -4,10 +4,14 @@ import pytest
 
 from lib.project.asset_types import DERIVATIVES_FIELD
 from lib.script.reference_video.text_parser import (
+    escape_plain_prompt_text,
     extract_mentions,
+    format_say_tag,
+    inspect_say_residue,
     leading_mention_before_colon,
     line_speech_marks,
     mention_names,
+    remap_mentions,
     render_mentions,
     render_mentions_as_subjects,
     resolve_references,
@@ -15,6 +19,7 @@ from lib.script.reference_video.text_parser import (
     speech_speaker_references,
     split_speech_line,
     strip_speech_marks,
+    unescape_speech_xml,
 )
 
 
@@ -501,3 +506,65 @@ def test_render_mentions_matches_char_by_char_reference_across_edge_and_random_i
     for _ in range(1000):
         text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 40)))
         assert render_mentions(text, lambda name: f"<<{name}>>") == reference_render(text), repr(text)
+
+
+class TestInlineSayTagContract:
+    def test_say_tag_parses_inline_and_excludes_offscreen_speaker_from_visual_mentions(self):
+        line = '中景，@[酒馆] 木门推开，<say who="张三/劲装">钥匙呢？</say> 吧台后 <say who="李四">丢了。</say>'
+        marks = line_speech_marks(line)
+        assert [(m.speaker, m.derivative, m.text, m.syntax) for m in marks] == [
+            ("张三", "劲装", "钥匙呢？", "say"),
+            ("李四", "", "丢了。", "say"),
+        ]
+        assert extract_mentions(line) == ["酒馆"]
+        assert speech_speaker_references(line) == ["张三/劲装", "李四"]
+        assert mention_names(line) == ["酒馆", "张三/劲装", "李四"]
+
+    def test_say_tag_roundtrips_xml_special_characters_and_literal_plain_tags(self):
+        tag = format_say_tag('张三 "A&B"', "看 <3米> & </say> 标签")
+        assert tag == '<say who="张三 &quot;A&amp;B&quot;">看 &lt;3米&gt; &amp; &lt;/say&gt; 标签</say>'
+        marks = line_speech_marks(tag)
+        assert [(m.speaker, m.text) for m in marks] == [('张三 "A&B"', "看 <3米> & </say> 标签")]
+
+        literal_prose = escape_plain_prompt_text('距离 < 3米，字面写 <say who="x">y</say> 与 &lt;tag&gt;')
+        assert line_speech_marks(literal_prose) == []
+        assert inspect_say_residue(literal_prose) is None
+        assert unescape_speech_xml(literal_prose) == '距离 < 3米，字面写 <say who="x">y</say> 与 &lt;tag&gt;'
+
+    def test_colon_separated_delivery_before_braces_never_silently_downgrades_to_voiceover(self):
+        line = "@[林晓]（焦急）：{快跑！}"
+        assert line_speech_marks(line) == []
+        assert "{快跑！}" in strip_speech_marks(line)
+
+    @pytest.mark.parametrize(
+        ("bad", "expected_kind"),
+        [
+            ('<say who="">无名台词</say>', "empty_speaker"),
+            ('<say who="   ">空白说话人</say>', "empty_speaker"),
+            ('<say who="张三">未闭合台词', "parse_failed"),
+            ("<say>缺少who属性</say>", "parse_failed"),
+            ('<say who="张三">   </say>', "parse_failed"),
+            ('<say who="/劲装">缺少本体</say>', "parse_failed"),
+            ("多余闭合标签 </say>", "parse_failed"),
+            ('＜say who="张三"＞全角标签＜/say＞', "parse_failed"),
+        ],
+    )
+    def test_malformed_or_empty_speaker_say_residue_is_classified(self, bad: str, expected_kind: str):
+        parts = split_speech_line(bad)
+        assert [p for p in parts if not isinstance(p, str)] == []
+        rest = "".join(p for p in parts if isinstance(p, str))
+        issue = inspect_say_residue(rest)
+        assert issue is not None
+        assert issue[0] == expected_kind
+
+    def test_rewrite_and_remap_mentions_update_say_who_and_derivatives(self):
+        source = '@[张三/劲装] 拔剑，<say who="张三/劲装">来吧！</say>'
+        rewritten, count = rewrite_mentions(source, "张三", "赵六")
+        assert count == 2
+        assert rewritten == '@[赵六/劲装] 拔剑，<say who="赵六/劲装">来吧！</say>'
+
+        remapped = remap_mentions(
+            source,
+            lambda name, is_speaker: "@[王五]" if (name == "张三/劲装" and is_speaker) else None,
+        )
+        assert remapped == '@[张三/劲装] 拔剑，<say who="王五">来吧！</say>'

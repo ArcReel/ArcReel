@@ -70,6 +70,10 @@ def iter_reference_sites(
                 if isinstance(value, str):
                     yield "scene", value, _dict_writer(payload, key)
                 continue
+            if key == "video_prompt":
+                if isinstance(value, str):
+                    yield "text", value, _dict_writer(payload, key)
+                continue
             if key in _TEXT_ITEM_FIELDS and isinstance(value, list):
                 for item in value:
                     if isinstance(item, dict) and isinstance(item.get("text"), str):
@@ -97,6 +101,10 @@ def _collect_reference_names(payload: object, names: set[str]) -> None:
                 names.add(asset_name_comparison_key(value))
                 continue
             if key == "image_prompt":
+                continue
+            if key == "video_prompt":
+                if isinstance(value, str):
+                    names.update(mention_names(value))
                 continue
             if key in _TEXT_ITEM_FIELDS and isinstance(value, list):
                 for item in value:

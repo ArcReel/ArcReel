@@ -26,6 +26,7 @@ from lib.references.reference_catalog import (
 )
 from lib.script.reference_video.text_parser import (
     derive_references_from_text,
+    inspect_say_residue,
     speech_line_description,
     speech_speaker_references,
     split_speech_line,
@@ -38,6 +39,7 @@ _EXCERPT_LEN = 30
 WARN_UNREGISTERED_MENTION = "ref_warn_unregistered_mention"
 WARN_UNCLOSED_BRACE = "ref_warn_unclosed_brace"
 WARN_BRACES_NOT_SPEECH = "ref_warn_braces_not_speech"
+WARN_MALFORMED_SPEECH = "ref_warn_malformed_speech"
 WARN_UNREGISTERED_SPEAKER = "ref_warn_unregistered_speaker"
 WARN_SPEAKER_WITHOUT_AUDIO = "ref_warn_speaker_without_audio"
 WARN_SPEAKER_AUDIO_UNAVAILABLE = "ref_warn_speaker_audio_unavailable"
@@ -60,15 +62,7 @@ def _warning(key: str, **params: Any) -> dict[str, Any]:
     return {"key": key, "params": params}
 
 
-def derive_utterances(text: str) -> tuple[list[Utterance], list[dict[str, Any]]]:
-    """逐行派生 utterances，并收集语法层 warning（未闭合花括号 / 未识别的花括号）。
-
-    发声记号可出现在行内任意位置，一行可派生多条 utterance，顺序即正文出现顺序。warning
-    只看**记号之外**的残余描述：行内已识别的记号不该因为同行还写着别的花括号而被吞掉；
-    ``line`` 参数是 1-based 行号，让呈现层把 warning 锚回正文的具体一行。
-
-    纯语法层：不认识项目资产表，speaker 是否登记由 :func:`build_script_preview` 另行判定。
-    """
+def derive_utterances(text: str, *, voiceover: str = "") -> tuple[list[Utterance], list[dict[str, Any]]]:
     utterances: list[Utterance] = []
     warnings: list[dict[str, Any]] = []
     for index, line in enumerate(text.splitlines(), start=1):
@@ -81,10 +75,14 @@ def derive_utterances(text: str) -> tuple[list[Utterance], list[dict[str, Any]]]
             else:
                 utterances.append(Utterance(kind="voiceover", text=part.text))
         rest = speech_line_description(parts)
-        if rest.count("{") != rest.count("}"):
+        if inspect_say_residue(rest) is not None:
+            warnings.append(_warning(WARN_MALFORMED_SPEECH, line=index, excerpt=line.strip()[:_EXCERPT_LEN]))
+        elif rest.count("{") != rest.count("}"):
             warnings.append(_warning(WARN_UNCLOSED_BRACE, line=index, excerpt=line.strip()[:_EXCERPT_LEN]))
         elif "{" in rest or "}" in rest:
             warnings.append(_warning(WARN_BRACES_NOT_SPEECH, line=index))
+    if voiceover.strip():
+        utterances.append(Utterance(kind="voiceover", text=voiceover.strip()))
     return utterances, warnings
 
 
@@ -229,6 +227,7 @@ def build_script_preview(
     project: dict,
     settings: VoiceRenderSettings,
     *,
+    voiceover: str = "",
     catalog: ReferenceCatalog | None = None,
 ) -> ScriptPreview:
     """把视频单元正文派生成 utterances + 降级可见性 warning。
@@ -263,7 +262,7 @@ def build_script_preview(
     warnings = [_warning(WARN_UNREGISTERED_MENTION, name=name) for name in [*missing, *unknown_derivatives]]
     if _lacks_scene_reference(project, references):
         warnings.append(_warning(WARN_UNIT_WITHOUT_SCENE))
-    utterances, syntax_warnings = derive_utterances(text)
+    utterances, syntax_warnings = derive_utterances(text, voiceover=voiceover)
     warnings.extend(syntax_warnings)
 
     character_image_names = {ref.name for ref in references if ref.type == "character"}

@@ -3,9 +3,11 @@
 视频单元只持久化正文，参考图与发声归属都由本模块从正文读时派生：解析结果
 不落盘，改正文即改一切派生物。"""
 
+import re
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
+from typing import Literal
 
 from lib.project.asset_types import asset_name_comparison_key
 from lib.references.reference_catalog import (
@@ -16,13 +18,68 @@ from lib.references.reference_catalog import (
 )
 from lib.script.script_models import ReferenceResource
 
-#: BOM / ZWNBSP。前端按 JS 的 ``\s`` 判行首空白，U+FEFF 属之；Python 的 ``str.strip()``
-#: 不认它（``"﻿".isspace()`` 为 False）。不归一会让带 BOM 的记号在前端认、
-#: 在后端不认——同一份正文在编辑器与执行期派生出不同的参考图。
-#: BOM 在正文里没有语义，解析入口一次性去掉，两条派生路径回到同一口径。
-_BOM = "﻿"
+_BOM = "\ufeff"
 
 _SPEAKER_SEPARATORS = "：:"
+
+_XML_ENTITIES: dict[str, str] = {
+    "lt": "<",
+    "gt": ">",
+    "quot": '"',
+    "apos": "'",
+    "amp": "&",
+}
+_XML_ENTITY_RE = re.compile(r"&(lt|gt|quot|apos|amp);")
+_PLAIN_ENTITY_ESCAPE_RE = re.compile(r"&(?=(?:lt|gt|quot|apos|amp);)")
+_PLAIN_SAY_ESCAPE_RE = re.compile(r"<(?=/?say\b)", re.IGNORECASE)
+_SAY_TAG_RE = re.compile(
+    r"""<say\s+who\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>((?:(?!</?say\b)[^\r\n])*?)</say\s*>""",
+    re.IGNORECASE,
+)
+_SAY_TOKEN_CHECK_RE = re.compile(r"</?say(?:\b|>|/)|＜/?say", re.IGNORECASE)
+_EMPTY_SAY_SPEAKER_RE = re.compile(
+    r"""<say\s+who\s*=\s*(?:"\s*"|'\s*')\s*>((?:(?!</?say\b)[^\r\n])*?)</say\s*>""",
+    re.IGNORECASE,
+)
+
+
+def unescape_speech_xml(value: str) -> str:
+    if "&" not in value:
+        return value
+    return _XML_ENTITY_RE.sub(lambda m: _XML_ENTITIES[m.group(1)], value)
+
+
+def escape_speech_attr(value: str) -> str:
+    return value.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def escape_speech_body(value: str) -> str:
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def escape_plain_prompt_text(value: str) -> str:
+    escaped = _PLAIN_ENTITY_ESCAPE_RE.sub("&amp;", value)
+    return _PLAIN_SAY_ESCAPE_RE.sub("&lt;", escaped)
+
+
+def format_say_tag(who: str, text: str) -> str:
+    return f'<say who="{escape_speech_attr(who)}">{escape_speech_body(text)}</say>'
+
+
+def has_say_tag(text: str) -> bool:
+    return bool(_SAY_TOKEN_CHECK_RE.search(text))
+
+
+def inspect_say_residue(rest: str) -> tuple[Literal["empty_speaker", "parse_failed"], str] | None:
+    empty_match = _EMPTY_SAY_SPEAKER_RE.search(rest)
+    if empty_match is not None:
+        spoken = unescape_speech_xml(empty_match.group(1))
+        if spoken.strip():
+            return ("empty_speaker", spoken)
+        return ("parse_failed", "")
+    if _SAY_TOKEN_CHECK_RE.search(rest) is not None:
+        return ("parse_failed", "")
+    return None
 
 
 def _normalize_source(text: str) -> str:
@@ -102,23 +159,11 @@ def _iter_mentions(text: str) -> Iterator[tuple[int, int, str]]:
 
 @dataclass(frozen=True)
 class SpeechMark:
-    """行内一段发声记号的解析结果。
-
-    ``speaker`` 为空串即画外音（``{台词}``），非空即该角色说这句话（``@[角色]{台词}``）；
-    名称已归一到资产名比对坐标系。``text`` 是花括号内的逐字台词。
-
-    ``raw`` 是该记号在归一后原行里占据的整段原文（含说话人 mention 与其后的空白 / 冒号）：
-    「从不删字」的渲染路径（未登记说话人）据此原样回填，无须再回原行按偏移取。
-
-    说话人位写 ``@[角色/衍生]`` 时 ``speaker`` 仍是本体名、``derivative`` 记下那个衍生名
-    （见 ADR 0006）：声音属于身份，衍生共享本体的参考音频与音色；写下的那套外观
-    由 :attr:`speaker_reference` 承载，供登记判定与级联改名使用。
-    """
-
     speaker: str
     text: str
     raw: str
     derivative: str = ""
+    syntax: Literal["say", "legacy"] = "say"
 
     @property
     def speaker_reference(self) -> str:
@@ -126,39 +171,20 @@ class SpeechMark:
         return f"{self.speaker}/{self.derivative}" if self.derivative else self.speaker
 
 
-def split_speech_line(line: str) -> list[str | SpeechMark]:
-    """把一行拆成「画面描述片段」与「发声记号」的有序序列（记号可出现在行内任意位置）。
-
-    发声记号有两种，语言无关：``{台词}`` 是画外音；紧接在 ``@[角色]`` 之后（中间允许空白
-    或一个中英冒号）的 ``{台词}`` 是该角色说这句话。``@[角色]：{台词}`` 独占一行是后者的
-    一个特例，同样合法。
-
-    说话人只认「紧贴花括号之前的那个 mention」，不做「行内最近 mention 猜 speaker」式
-    启发式——推断错误会把台词静默绑到错误角色的参考音频上。以下三种一律不成记号，花括号
-    留在描述片段里，由调用侧按各自严格度出 warning 或判违约：
-
-    - 空台词（``{}`` / ``{   }``）：``Utterance`` 要求 text 非空，放行会派生出没有内容的发声。
-    - 说话人位为空白（``@[ ]{台词}``）或只写了衍生（``@[/劲装]{台词}``）：dialogue 要求非空
-      speaker，而声音绑的是本体，本体名缺席时没有可绑的身份。
-    - 说话人位写坏（``@[]{台词}``、``@[李明{台词}``、``@[张三]：：{台词}``）：花括号前是 ``]``
-      或又一个分隔冒号、却没有可用 mention 时不降级成画外音——作者写的是「某人说」，静默改成
-      画外音比不识别更难发现。
-
-    拼接结果（描述片段 + 各记号的 ``raw``）逐字等于归一后的原行，故 ``strip_speech_marks``
-    是无损切分的另一半，不会吞字。
-    """
-    text = _normalize_source(line)
-    mentions = list(_iter_mentions(text))
-    parts: list[str | SpeechMark] = []
-    cursor = 0
-    scan = 0
+def _find_legacy_brace_mark(
+    text: str,
+    mentions: list[tuple[int, int, str]],
+    cursor: int,
+    scan: int,
+    limit: int,
+) -> tuple[int, int, SpeechMark] | None:
     while True:
-        open_index = text.find("{", scan)
+        open_index = text.find("{", scan, limit)
         if open_index < 0:
-            break
-        close_index = text.find("}", open_index + 1)
+            return None
+        close_index = text.find("}", open_index + 1, limit)
         if close_index < 0:
-            break
+            return None
         inner = text[open_index + 1 : close_index]
         if "{" in inner:
             scan = open_index + 1
@@ -187,17 +213,69 @@ def split_speech_line(line: str) -> list[str | SpeechMark]:
                 scan = close_index + 1
                 continue
             start = mention[0]
-        elif head > cursor and (text[head - 1] == "]" or (separator_colon and text[head - 1] in _SPEAKER_SEPARATORS)):
+        elif separator_colon or (head > cursor and text[head - 1] == "]"):
             scan = close_index + 1
             continue
 
+        return (
+            start,
+            close_index + 1,
+            SpeechMark(
+                speaker=speaker,
+                text=inner,
+                raw=text[start : close_index + 1],
+                derivative=derivative,
+                syntax="legacy",
+            ),
+        )
+
+
+def split_speech_line(line: str) -> list[str | SpeechMark]:
+    text = _normalize_source(line)
+    mentions = list(_iter_mentions(text))
+    parts: list[str | SpeechMark] = []
+    cursor = 0
+    scan = 0
+    n = len(text)
+    while scan < n:
+        say_match = _SAY_TAG_RE.search(text, scan)
+        say_limit = say_match.start() if say_match is not None else n
+        legacy = _find_legacy_brace_mark(text, mentions, cursor, scan, say_limit)
+        if legacy is not None:
+            start, end, mark = legacy
+            if start > cursor:
+                parts.append(text[cursor:start])
+            parts.append(mark)
+            cursor = end
+            scan = end
+            continue
+        if say_match is None:
+            break
+        raw_who = unescape_speech_xml(
+            say_match.group(1) if say_match.group(1) is not None else (say_match.group(2) or "")
+        )
+        speaker, derivative = split_derivative_reference(asset_name_comparison_key(raw_who))
+        spoken = unescape_speech_xml(say_match.group(3))
+        if not speaker or not spoken.strip():
+            scan = say_match.end()
+            continue
+        start = say_match.start()
+        end = say_match.end()
         if start > cursor:
             parts.append(text[cursor:start])
-        parts.append(SpeechMark(speaker=speaker, text=inner, raw=text[start : close_index + 1], derivative=derivative))
-        cursor = close_index + 1
-        scan = cursor
+        parts.append(
+            SpeechMark(
+                speaker=speaker,
+                text=spoken,
+                raw=text[start:end],
+                derivative=derivative,
+                syntax="say",
+            )
+        )
+        cursor = end
+        scan = end
 
-    if cursor < len(text):
+    if cursor < n:
         parts.append(text[cursor:])
     return parts
 
@@ -293,20 +371,22 @@ def extract_mentions(text: str) -> list[str]:
 
 
 def mention_names(text: str) -> list[str]:
-    """正文里出现的全部 ``@`` 引用名（保持首次出现顺序、去重），**含发声记号的说话人位**。
-
-    与 :func:`extract_mentions` 问的是两个问题：那个函数问「哪些名字要进参考图」，故排除
-    说话人位；本函数问「这份正文里写下了哪些引用名」，级联改名（:func:`rewrite_mentions`
-    改的正是这一集合）与「这条资产/衍生被脚本引用了吗」的判定据此成立。
-    """
+    """正文里出现的全部资产引用名（保持首次出现顺序、去重），含 `@[名称]` 与 `<say who="名称">` 的说话人位。"""
     seen: set[str] = set()
     result: list[str] = []
-    for line in text.splitlines():
-        for _start, _end, raw_name in _iter_mentions(_normalize_source(line)):
-            name = asset_name_comparison_key(raw_name)
-            if name and name not in seen:
-                seen.add(name)
-                result.append(name)
+    for raw_line in text.splitlines():
+        for part in split_speech_line(raw_line):
+            if isinstance(part, SpeechMark):
+                reference = part.speaker_reference
+                if reference and reference not in seen:
+                    seen.add(reference)
+                    result.append(reference)
+                continue
+            for _start, _end, raw_name in _iter_mentions(part):
+                name = asset_name_comparison_key(raw_name)
+                if name and name not in seen:
+                    seen.add(name)
+                    result.append(name)
     return result
 
 
@@ -327,27 +407,36 @@ def speech_speaker_references(text: str) -> list[str]:
     return result
 
 
+def _unwrap_mention_token(token: str) -> str:
+    stripped = token.strip()
+    if stripped.startswith("@[") and stripped.endswith("]"):
+        return stripped[2:-1]
+    if stripped.startswith("@"):
+        return stripped[1:]
+    return stripped
+
+
 def rewrite_mentions(text: str, old_name: str, new_name: str) -> tuple[str, int]:
-    """把文本中指向 *old_name* 的 @ 引用改写为 ``@[new_name]``，返回 ``(新文本, 改写数)``。
-
-    资产重命名的正文改写原语：与 ``_iter_mentions`` 同口径识别 mention（含旧式裸 ``@名字``，
-    改写时一并升格为包裹形式），命中与改写后的名字都由
-    :func:`lib.references.reference_catalog.renamed_reference` 判定——角色改名连带改写 ``@[旧角色/衍生]``，
-    衍生改名（*old_name* 传 ``角色/旧衍生``）只动该角色下的那一套。名字判等走比对坐标系
-    （NFC），正文以 NFD 落盘的同名 mention 也会被命中改写。不做其他归一（不去 BOM、不整体
-    NFC），未命中的字符原样保留：重命名只该改名字本身，不该顺带改写正文的编码形式。已经是
-    目标形式的 mention 不计入改写数。
-
-    说话人位的 mention 一并改写：``@[旧角色/衍生]{台词}`` 里的旧名同样是这次改名的引用。
-    """
     pieces: list[str] = []
     last = 0
     count = 0
-    for start, end, name in _iter_mentions(text):
+    token_spans: list[tuple[int, int, str, Literal["mention", "say"]]] = [
+        (start, end, name, "mention") for start, end, name in _iter_mentions(text)
+    ]
+    for match in _SAY_TAG_RE.finditer(text):
+        raw_who = unescape_speech_xml(match.group(1) if match.group(1) is not None else (match.group(2) or ""))
+        who_span = match.span(1) if match.group(1) is not None else match.span(2)
+        if who_span[0] >= 0:
+            token_spans.append((who_span[0], who_span[1], raw_who, "say"))
+    token_spans.sort(key=lambda item: item[0])
+
+    for start, end, name, token_kind in token_spans:
+        if start < last:
+            continue
         renamed = renamed_reference(name, old_name, new_name)
         if renamed is None:
             continue
-        replacement = f"@[{renamed}]"
+        replacement = escape_speech_attr(renamed) if token_kind == "say" else f"@[{renamed}]"
         if text[start:end] == replacement:
             continue
         pieces.append(text[last:start])
@@ -381,6 +470,15 @@ def _remap_line(line: str, remap: Callable[[str, bool], str | None]) -> str | No
     out: list[str] = []
     for part in split_speech_line(line):
         if isinstance(part, SpeechMark):
+            if part.syntax == "say":
+                replacement = remap(part.speaker_reference, True) if part.speaker else None
+                if replacement is not None:
+                    unwrapped = _unwrap_mention_token(replacement)
+                    out.append(format_say_tag(unwrapped, part.text) if unwrapped else part.text)
+                    changed = True
+                else:
+                    out.append(part.raw)
+                continue
             raw = part.raw
             first = next(_iter_mentions(raw), None) if part.speaker else None
             replacement = remap(asset_name_comparison_key(first[2]), True) if first and first[0] == 0 else None
@@ -472,7 +570,7 @@ def render_mentions_as_subjects(text: str, names: Collection[str]) -> str:
     记号就直接漏进了供应商请求。
     """
     normalized_names = {asset_name_comparison_key(name) for name in names}
-    text = _normalize_source(text)
+    text = unescape_speech_xml(_normalize_source(text))
     parts: list[str] = []
     last = 0
     for start, end, name in _iter_mentions(text):

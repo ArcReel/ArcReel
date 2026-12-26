@@ -62,6 +62,7 @@ from lib.script.script_skeleton import (
     resolve_declared_kind,
     resolve_script_kind,
 )
+from lib.speech.speech_composition import admit_script_unit
 from lib.speech.speech_rate import (
     MAX_SPEECH_RATE_UPS,
     MIN_SPEECH_RATE_UPS,
@@ -988,7 +989,7 @@ class DataValidator:
 
             errors.extend(
                 _m("val_field_must_be_string", field=f"{prefix}: {text_field}")
-                for text_field in ("source_text", "scene_description")
+                for text_field in ("source_text", "scene_description", "voiceover")
                 if text_field in scene and not isinstance(scene[text_field], str)
             )
 
@@ -1053,16 +1054,10 @@ class DataValidator:
         duration = scene.get("duration_seconds")
         if not isinstance(duration, int) or isinstance(duration, bool) or duration <= 0:
             return
-        utterances = scene.get("utterances")
-        if not isinstance(utterances, list):
+        utterances = admit_script_unit("scenes", scene, ignore_marker=True).preparation.utterances
+        if not utterances:
             return
-        spoken = 0.0
-        for item in utterances:
-            if not isinstance(item, dict):
-                continue
-            text = item.get("text")
-            if isinstance(text, str):
-                spoken += estimate_spoken_seconds(text, language, speech_rate_override)
+        spoken = sum(estimate_spoken_seconds(item.text, language, speech_rate_override) for item in utterances)
         budget = duration * (1 + DRAMA_SPEECH_OVERFLOW_TOLERANCE)
         if spoken > budget:
             warnings.append(
@@ -1264,17 +1259,26 @@ class DataValidator:
 
             if "source_text" in unit and not isinstance(unit["source_text"], str):
                 errors.append(_m("val_field_must_be_string", field=f"{prefix}: source_text"))
+            if "voiceover" in unit and not isinstance(unit["voiceover"], str):
+                errors.append(_m("val_field_must_be_string", field=f"{prefix}: voiceover"))
 
             blank_shell = needs_replan is True and not str(text or "").strip()
             if duration is not None and (
                 type(duration) is not int or (duration <= 0 and not (duration == 0 and blank_shell))
             ):
                 errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
-            elif duration and isinstance(text, str) and "{" in text:
-                utterances, _ = derive_utterances(text)
-                spoken = sum(estimate_spoken_seconds(line.text, language, speech_rate_override) for line in utterances)
-                if spoken > duration:
-                    warnings.append(_m("val_unit_speech_overflow", prefix=prefix, spoken=spoken, duration=duration))
+            elif duration and isinstance(text, str):
+                voiceover_val = unit.get("voiceover")
+                utterances, _ = derive_utterances(
+                    text,
+                    voiceover=voiceover_val if isinstance(voiceover_val, str) else "",
+                )
+                if utterances:
+                    spoken = sum(
+                        estimate_spoken_seconds(line.text, language, speech_rate_override) for line in utterances
+                    )
+                    if spoken > duration:
+                        warnings.append(_m("val_unit_speech_overflow", prefix=prefix, spoken=spoken, duration=duration))
 
             if project_dir is not None:
                 self._validate_generated_assets(

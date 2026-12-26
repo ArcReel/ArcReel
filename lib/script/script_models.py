@@ -237,9 +237,10 @@ class DramaScene(BaseModel):
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     image_prompt: PromptText | PendingPrompt = Field(default=None, description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
+    voiceover: str = Field(default="", description="后期叙述者旁白文案，不进入视频生成提示词")
     utterances: list[Utterance] = Field(
         default_factory=list,
-        description="分镜级有序发声序列：角色台词（dialogue）与画外音（voiceover）按时序排列",
+        description="历史分镜级有序发声序列兼容字段",
     )
     source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
     source_text: str = Field(default="", description="原文摘录或浓缩情节，用于追溯，不朗读")
@@ -426,7 +427,10 @@ class ReferenceVideoUnit(BaseModel):
     video_resolution: SkipJsonSchema[str | None] = None
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     unit_id: str = Field(description="格式 E{集}U{序号}")
-    text: str = Field(description="单元正文，可包含 @[商品]/@[角色]/@[场景]/@[道具] 引用；迁移问题壳可为空")
+    text: str = Field(
+        description='单元画面与角色现场台词正文，出镜引用写 @[名称]，角色现场台词写 <say who="角色">台词</say>'
+    )
+    voiceover: str = Field(default="", description="后期叙述者旁白文案，不进入视频生成提示词")
     duration_seconds: int | None = Field(default=None, strict=True, ge=0, description="按语速和动作估算的秒数，可暂缺")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注")
     generated_assets: SkipJsonSchema[GeneratedAssets] = Field(
@@ -440,7 +444,7 @@ class ReferenceVideoUnit(BaseModel):
     @model_validator(mode="after")
     def _validate_replan_shell(self) -> ReferenceVideoUnit:
         """保留旧迁移空壳的零秒标记。撰稿时未知时长留空。"""
-        if self.duration_seconds == 0 and (self.text.strip() or not self.needs_replan):
+        if self.duration_seconds == 0 and (self.text.strip() or self.voiceover.strip() or not self.needs_replan):
             raise ValueError("duration must be positive or null")
         if self.extra_reference_materials:
             raise ValueError("extra_reference_materials is not supported for reference video units")

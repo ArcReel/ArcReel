@@ -56,7 +56,7 @@ from lib.script.patch_operations import PatchMoveOperation as MoveAfterOperation
 from lib.script.patch_operations import PatchRemoveOperation as RemoveOperation
 from lib.script.patch_operations import PatchUpdateOperation as UpdateOperation
 from lib.script.prompt_authoring_scope import VISUAL_LAYER_FIELDS, visual_layer_complete
-from lib.script.reference_video.text_parser import mention_names, speech_speaker_references
+from lib.script.reference_video.text_parser import has_say_tag, mention_names, speech_speaker_references
 from lib.script.script_editor import (
     ScriptEditError,
     new_item_id,
@@ -78,7 +78,12 @@ from lib.script.script_models import PENDING_AUTHORING_FIELD
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS
 from lib.script.script_structure_validator import validate_script_structure
 from lib.script.storyboard_mentions import storyboard_mention_warnings
-from lib.speech.speech_composition import SpeechAdmission, admit_script_unit, refresh_video_unit_replan_state
+from lib.speech.speech_composition import (
+    SpeechAdmission,
+    SpeechProblemCode,
+    admit_script_unit,
+    refresh_video_unit_replan_state,
+)
 from lib.telemetry.client import telemetry
 
 logger = logging.getLogger(__name__)
@@ -580,9 +585,42 @@ class ScriptBatchEditor:
                         )
                     )
                 warnings: list[dict[str, Any]] = []
+                admission_items, admission_id_field, admission_kind = resolve_items(candidate)
+                indexed_items = {
+                    str(row.get(admission_id_field)): (row_index, row)
+                    for row_index, row in enumerate(admission_items)
+                    if isinstance(row, dict) and isinstance(row.get(admission_id_field), str)
+                }
                 for item_id, admission in _admissions(candidate).items():
-                    if item_id in affected_ids:
-                        warnings.extend({"code": p.code.value, "unit_id": item_id} for p in admission.problems)
+                    if item_id not in affected_ids:
+                        continue
+                    row_entry = indexed_items.get(item_id)
+                    for p in admission.problems:
+                        if p.code in {SpeechProblemCode.PARSE_FAILED, SpeechProblemCode.EMPTY_SPEAKER} or (
+                            p.code is SpeechProblemCode.MIXED_SPEECH
+                            and row_entry is not None
+                            and _uses_say_or_voiceover(row_entry[1])
+                        ):
+                            row_index = row_entry[0] if row_entry is not None else 0
+                            full_locations = tuple(
+                                ScriptBatchEditLocation(path=(admission_kind, row_index, *loc.path), line=loc.line)
+                                for loc in p.locations
+                            )
+                            first_path = full_locations[0].path if full_locations else (admission_kind, row_index)
+                            raise _AbortEdit(
+                                self._failure(
+                                    script=resolved_script,
+                                    episode=episode_number,
+                                    revision=before_revision,
+                                    code=p.code.value,
+                                    reason=p.reason.value,
+                                    action=_speech_problem_action_hint(p.code),
+                                    unit_id=item_id,
+                                    operation_index=_responsible_operation(item_id, first_path, operations, created_by),
+                                    locations=full_locations,
+                                )
+                            )
+                        warnings.append({"code": p.code.value, "unit_id": item_id})
                 try:
                     final_items, final_id_field, _kind = resolve_items(candidate)
                     final_ids = {
@@ -851,7 +889,7 @@ def _apply_operation(script: dict[str, Any], operation: ScriptBatchOperation, fl
             else:
                 item[PENDING_AUTHORING_FIELD] = True
         if kind == "video_units":
-            if roots & {"text", "duration_seconds"}:
+            if roots & {"text", "voiceover", "duration_seconds"}:
                 refresh_video_unit_replan_state(item)
         else:
             after_content_admission = admit_script_unit(kind, item, ignore_marker=True)
@@ -948,16 +986,34 @@ def _unregistered_assets(
             for name in mention_names(text):
                 if not catalog.resolve(name):
                     missing.setdefault(name, (item[key], (kind, index, field)))
-        for name in speech_speaker_references(item.get("text", "")):
-            if not catalog.lookup("character", name):
-                missing.setdefault(name, (item[key], (kind, index, "text")))
+        for speech_field in ("text", "video_prompt"):
+            for name in speech_speaker_references(item.get(speech_field) or ""):
+                if not catalog.lookup("character", name):
+                    missing.setdefault(name, (item[key], (kind, index, speech_field)))
     return missing
+
+
+def _uses_say_or_voiceover(item: Mapping[str, Any]) -> bool:
+    for field in ("text", "video_prompt"):
+        value = item.get(field)
+        if isinstance(value, str) and has_say_tag(value):
+            return True
+    voiceover = item.get("voiceover")
+    return isinstance(voiceover, str) and bool(voiceover.strip())
+
+
+def _speech_problem_action_hint(code: SpeechProblemCode) -> str:
+    if code is SpeechProblemCode.EMPTY_SPEAKER:
+        return '请为 <say who="角色名">台词</say> 指定非空的已登记角色名'
+    if code is SpeechProblemCode.MIXED_SPEECH:
+        return "同一镜头不能同时包含 <say> 角色台词与后期旁白，请拆分为两镜或只保留其一"
+    return '请检查 <say who="角色名">台词</say> 是否成对闭合、属性完整且台词非空；后期旁白请写入独立的 voiceover 字段'
 
 
 def _admissions(script: dict[str, Any]) -> dict[str, SpeechAdmission]:
     items, id_field, kind = resolve_items(script)
     return {
-        str(item.get(id_field)): admit_script_unit(kind, item)
+        str(item.get(id_field)): admit_script_unit(kind, item, ignore_marker=True)
         for item in items
         if isinstance(item, dict) and isinstance(item.get(id_field), str)
     }
