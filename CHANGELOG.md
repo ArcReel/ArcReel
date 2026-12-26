@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.1](https://github.com/ArcReel/ArcReel/compare/v1.1.0...v1.1.1) (2026-12-26)
+
+
+### 🐛 Bug 修复
+
+* **agent:** support system proxy and GitHub mirror fallback in CLI installer ([#4725](https://github.com/ArcReel/ArcReel/issues/4725)) ([78e530a](https://github.com/ArcReel/ArcReel/commit/78e530aa0b77edbc9c6f5f452abb8fcda474fd11))
+* **diagnostics:** classify boundary fault origins and map missing-resource MCP errors ([#4726](https://github.com/ArcReel/ArcReel/issues/4726)) ([2e861ac](https://github.com/ArcReel/ArcReel/commit/2e861ac26d04ce07c5da70358f2d5e70d5d6f409))
+* **release:** preserve downloads and collapsed changes when applying highlights ([#4715](https://github.com/ArcReel/ArcReel/issues/4715)) ([e2ce971](https://github.com/ArcReel/ArcReel/commit/e2ce971a3ba17683003f9dd51537e0e6d933afde))
+
 ## [1.1.0](https://github.com/ArcReel/ArcReel/compare/v1.0.0...v1.1.0) (2026-12-25)
 
 

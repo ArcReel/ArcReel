@@ -3,7 +3,7 @@
   "productName": "ArcReel",
   "description": "ArcReel video creation workspace",
   "author": "ArcReel",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.30.0+sha512.a77d874c2d3622d4e852421af867fa7ef109383c24bf9616310218e8937d62c520d6aa1c20bd74c5b102d90fb0d0e5d3aefabab765aa5ec95376aee5cba0216c",
