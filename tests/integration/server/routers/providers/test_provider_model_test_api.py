@@ -22,8 +22,7 @@ from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from server.http.error_handlers import register_error_handlers
 from server.routers.providers import custom_endpoints, provider_models
-from server.routers.providers.endpoint_tests import get_config_resolver, get_trial_run_manager
-from server.routers.providers.provider_models import get_model_test_config_resolver, get_model_test_ledger
+from server.routers.providers.endpoint_tests import get_config_resolver, get_model_test_ledger, get_trial_run_manager
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
@@ -149,7 +148,6 @@ def model_test_client(
             yield db_session
 
     app.dependency_overrides[get_async_session] = _override_session
-    app.dependency_overrides[get_model_test_config_resolver] = lambda: ConfigResolver(model_test_session_factory)
     app.dependency_overrides[get_model_test_ledger] = lambda: Ledger(session_factory=model_test_session_factory)
     app.dependency_overrides[get_trial_run_manager] = lambda: model_test_trial_runs
     app.dependency_overrides[get_config_resolver] = lambda: ConfigResolver(model_test_session_factory)
@@ -209,6 +207,38 @@ async def _seed_builtin_credential(
             base_url=base_url,
         )
         await session.commit()
+
+
+@pytest.mark.parametrize("valid", [True, False])
+async def test_decision_endpoint_test_sends_one_question_and_records_trial(
+    model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession], valid: bool
+):
+    pid = await _seed_custom_provider(
+        model_test_session_factory,
+        models=[
+            {
+                "model_id": "judge",
+                "display_name": "Judge",
+                "endpoint": "systemone",
+                "path_overrides": {"generate": "/judge"},
+            }
+        ],
+    )
+    with capture_http() as router:
+        route = router.post("https://relay.test/v1/judge").respond(
+            json={"answers": {"ok": {"probability": 0.9}} if valid else {}, "usage": {"input_tokens": 4}}
+        )
+        response = model_test_client.post(f"/api/v1/providers/{pid}/models/test", json={"model_id": "judge"})
+    assert response.status_code == 200
+    assert response.json()["success"] is valid
+    assert response.json()["media_type"] == "decision"
+    body = request_json(only_request(route))
+    assert list(body["questions"]) == ["ok"]
+    assert body["questions"]["ok"]["type"] == "noul"
+    assert "assets" not in body
+    (call,) = await _list_api_calls(model_test_session_factory)
+    assert (call.call_type, call.purpose, call.provider) == ("decision", "endpoint_trial", pid)
+    assert call.status == ("success" if valid else "failed")
 
 
 class TestTextModelConnectionTest:
