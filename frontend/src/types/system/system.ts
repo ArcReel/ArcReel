@@ -10,6 +10,7 @@ export interface SystemConfigSettings {
   default_image_backend_t2i?: string;
   default_image_backend_i2i?: string;
   default_audio_backend?: string;
+  default_decision_backend?: string;
   narration_voice?: string;
   narration_speed?: number | null;
   video_generate_audio: boolean;
@@ -18,7 +19,20 @@ export interface SystemConfigSettings {
   market_github_proxy_prefix?: string;
 }
 
+export interface DecisionTarget {
+  provider_id: string;
+  model_id: string;
+  endpoint: string;
+  capabilities: { image_input: boolean; video_input: boolean; audio_input: boolean };
+}
+
 export interface SystemConfigOptions {
+  decision?: {
+    status: "ready" | "off" | "unavailable";
+    target: DecisionTarget | null;
+    automatic: DecisionTarget | null;
+    candidates: DecisionTarget[];
+  };
   auxiliary_text_models?: Array<{ value: string; label: string; supports_vision: boolean; is_lightweight: boolean } & (
     | { kind: "http"; provider_id: string; model_id: string }
     | { kind: "agent"; agent_id: number; engine_kind: string; model: string | null }
@@ -141,6 +155,7 @@ export interface SystemConfigPatch {
   default_image_backend_t2i?: string;
   default_image_backend_i2i?: string;
   default_audio_backend?: string;
+  default_decision_backend?: string;
   narration_voice?: string;
   narration_speed?: number | null;
   video_generate_audio?: boolean;

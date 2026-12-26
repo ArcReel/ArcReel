@@ -1,4 +1,4 @@
-import { AudioLines, FileText, Image, Video } from "lucide-react";
+import { AudioLines, ListChecks, FileText, Image, Video } from "lucide-react";
 
 import type { TFunction } from "i18next";
 
@@ -16,6 +16,7 @@ export const MEDIA_META: Record<
   image: { Icon: Image, iconClass: "text-media-image", swatchClass: "bg-media-image", color: "var(--media-image)", labelKey: "usage_media_image" },
   video: { Icon: Video, iconClass: "text-media-video", swatchClass: "bg-media-video", color: "var(--media-video)", labelKey: "usage_media_video" },
   text: { Icon: FileText, iconClass: "text-media-text", swatchClass: "bg-media-text", color: "var(--media-text)", labelKey: "usage_media_text" },
+  decision: { Icon: ListChecks, iconClass: "text-primary", swatchClass: "bg-primary", color: "var(--primary)", labelKey: "usage_media_decision" },
   audio: { Icon: AudioLines, iconClass: "text-media-audio", swatchClass: "bg-media-audio", color: "var(--media-audio)", labelKey: "usage_media_audio" },
 };
 

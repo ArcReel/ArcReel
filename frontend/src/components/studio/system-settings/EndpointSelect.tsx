@@ -11,6 +11,7 @@ const MEDIA_GROUP_LABEL_KEY: Record<MediaType, string> = {
   image: "endpoint_image_group",
   video: "endpoint_video_group",
   audio: "endpoint_audio_group",
+  decision: "media_type_decision",
 };
 
 const MEDIA_ORDER = Object.keys(MEDIA_GROUP_LABEL_KEY) as MediaType[];

@@ -1,3 +1,4 @@
+import { MODEL_MEDIA_TYPES as MEDIA_TYPES } from "@/types/providers/custom-provider";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -13,8 +14,6 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { CatalogEntryHit, MediaType } from "@/types";
 import { useCatalogEntrySearch } from "./useCatalogEntrySearch";
-
-const MEDIA_TYPES: readonly MediaType[] = ["text", "image", "video", "audio"];
 
 export type MediaFilter = MediaType | "all";
 

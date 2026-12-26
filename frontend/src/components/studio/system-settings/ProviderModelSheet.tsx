@@ -479,14 +479,14 @@ function ModelSheetForm({
                   ) : (
                     <Play aria-hidden data-icon="inline-start" />
                   )}
-                  {detail.model.media_type === "text"
+                  {(detail.model.media_type === "text" || detail.model.media_type === "decision")
                     ? t(unit.dirty ? "pm_sheet_test_saved_message" : "pm_test_message")
                     : t(unit.dirty ? "pm_sheet_test_saved_trial" : "pm_test_trial")}
                 </Button>
               </div>
             </div>
             <p className="text-xs text-muted-foreground">
-              {t(detail.model.media_type === "text" ? "pm_test_message_hint" : "pm_test_trial_hint")}
+              {t((detail.model.media_type === "text" || detail.model.media_type === "decision") ? "pm_test_message_hint" : "pm_test_trial_hint")}
             </p>
             {unit.dirty && <FieldHint tone="warn">{t("pm_sheet_test_unsaved_notice")}</FieldHint>}
             {currentTestState && currentTestState.status !== "idle" && (

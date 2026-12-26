@@ -1,3 +1,4 @@
+import { CALL_TYPES as MEDIA_TYPES } from "@/types/providers/provider";
 import { create } from "zustand";
 
 import { API } from "@/api";
@@ -56,8 +57,6 @@ const RANGE_DAYS: Record<Exclude<UsageTimeRange, "all">, number> = {
   "30d": 30,
   "90d": 90,
 };
-
-const MEDIA_TYPES: readonly CallType[] = ["image", "video", "text", "audio"];
 
 const STATUS_FILTERS: readonly UsageStatusFilter[] = [
   "all",

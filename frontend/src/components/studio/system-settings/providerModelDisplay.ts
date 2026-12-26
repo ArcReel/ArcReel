@@ -7,6 +7,7 @@ export const MEDIA_COLOR = {
   image: "bg-good",
   video: "bg-primary",
   audio: "bg-destructive",
+  decision: "bg-primary",
 };
 
 export const capabilities = [
@@ -14,6 +15,7 @@ export const capabilities = [
   ["image", "tool_summary_media_type_image", MEDIA_COLOR.image],
   ["text", "media_type_text", MEDIA_COLOR.text],
   ["audio", "endpoint_audio_group", MEDIA_COLOR.audio],
+  ["decision", "media_type_decision", MEDIA_COLOR.decision],
 ];
 
 export const MEDIA_LABEL_KEY: Record<ProviderModelItem["media_type"], string> = {
@@ -21,6 +23,7 @@ export const MEDIA_LABEL_KEY: Record<ProviderModelItem["media_type"], string> = 
   image: "media_type_image",
   video: "media_type_video",
   audio: "media_type_audio",
+  decision: "media_type_decision",
 };
 
 const PRICE_ITEM_KEY: Record<string, string> = {

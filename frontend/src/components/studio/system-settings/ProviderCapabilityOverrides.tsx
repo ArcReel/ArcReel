@@ -24,6 +24,9 @@ import { DURATION_ERROR_KEY } from "./durationErrors";
 
 type NumericCapability = { min: number; nullable: boolean; float?: boolean };
 const NUMBER_KEYS: Partial<Record<CapabilityKey, NumericCapability>> = {
+  max_questions_per_request: { min: 1, nullable: false },
+  max_images_per_request: { min: 1, nullable: false },
+  max_images_per_question: { min: 1, nullable: false },
   max_output_tokens: { min: 1, nullable: false },
   max_reference_images: { min: 0, nullable: false },
   max_reference_audio_count: { min: 0, nullable: false },
@@ -190,6 +193,18 @@ export function CapabilityValueEditor({ dimension, label, value, resolutions, ex
   const { t } = useTranslation("dashboard");
   const editLabel = t("pm_cap_edit_named", { name: label });
 
+  if (dimension === "question_kinds") {
+    return (
+      <ToggleGroup multiple aria-label={editLabel} variant="outline" size="sm" className="flex-wrap"
+        value={Array.isArray(value) ? value : []}
+        onValueChange={(next) => { if (next.length) onChange(next); }}
+      >
+        {["binary", "choice", "score"].map((kind) => (
+          <ToggleGroupItem key={kind} value={kind}>{t(`pm_cap_question_${kind}`)}</ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+    );
+  }
   if (dimension === "reasoning_efforts") {
     return <ReasoningEffortsEditor label={editLabel} value={value} onChange={onChange}
       expressibleReasoningEfforts={expressibleReasoningEfforts} />;

@@ -282,7 +282,7 @@ export function useModelConnectionTests(
         setBatchProgress((prev) => (prev ? { ...prev, completed: Math.min(prev.total, prev.completed + 1) } : prev));
       };
 
-      const runTextOrAudioModel = async (model: ProviderModelItem) => {
+      const runModelProbe = async (model: ProviderModelItem) => {
         if (!isActive()) return;
         const startModelGen = modelGenRef.current[model.model_id] ?? 0;
         updateRow(
@@ -398,12 +398,13 @@ export function useModelConnectionTests(
         }
       };
 
-      const probeTargets = snapshot.filter((m) => m.media_type === "text" || m.media_type === "audio");
-      const trialTargets = snapshot.filter((m) => m.media_type !== "text" && m.media_type !== "audio");
+      const needsArtifact = (m: ProviderModelItem) => m.media_type === "image" || m.media_type === "video";
+      const probeTargets = snapshot.filter((m) => !needsArtifact(m));
+      const trialTargets = snapshot.filter(needsArtifact);
 
       try {
         await Promise.all([
-          runBounded(probeTargets, MODEL_TEST_BATCH_CONCURRENCY, isActive, runTextOrAudioModel),
+          runBounded(probeTargets, MODEL_TEST_BATCH_CONCURRENCY, isActive, runModelProbe),
           runBounded(trialTargets, MODEL_TEST_BATCH_CONCURRENCY, isActive, runTrialMediaModel),
         ]);
       } finally {
