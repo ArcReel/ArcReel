@@ -10,6 +10,7 @@ A remote history version whose local cache was cleared is fetched first, exactly
 import asyncio
 import logging
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -65,10 +66,6 @@ async def _run(operation: str, write: bool, func: Callable[[], Any], *, project_
         return _problem(
             ConflictError(MIGRATION_FAILURE_CODE, name=exc.project_name or project_name, reason=exc.violation)
         )
-    except FileNotFoundError, NotADirectoryError:
-        return _problem(NotFoundError("project_not_found", name=project_name))
-    except ValueError as exc:
-        return tool_problem(str(exc), code="invalid_input")
     except OSError:
         logger.exception("回收站操作 I/O 失败 operation=%s", operation)
         return tool_problem(translate("internal_server_error", DEFAULT_LOCALE), code="internal_error")
@@ -79,6 +76,20 @@ async def _run(operation: str, write: bool, func: Callable[[], Any], *, project_
 
 def _problem(exc: ApiError) -> ToolOutcome[Any]:
     return tool_problem(translate(exc.key, DEFAULT_LOCALE, **exc.params), code=exc.key, params=exc.params or None)
+
+
+async def _resolve_project_dir(operation: str, services: Services, project_name: str) -> Path | ToolOutcome[Any]:
+    try:
+        return await asyncio.to_thread(services.projects.get_project_path, project_name)
+    except FileNotFoundError, NotADirectoryError:
+        return _problem(NotFoundError("project_not_found", name=project_name))
+    except ValueError as exc:
+        return tool_problem(str(exc), code="invalid_input")
+    except OSError:
+        logger.exception("回收站操作 I/O 失败 operation=%s", operation)
+        return tool_problem(translate("internal_server_error", DEFAULT_LOCALE), code="internal_error")
+    except Exception as exc:
+        return tool_error(operation, exc)
 
 
 async def delete_project_file(
@@ -135,8 +146,12 @@ async def list_trash_records(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[dict[str, Any]]:
+    resolved = await _resolve_project_dir("list_trash_records", services, scope.project_name)
+    if isinstance(resolved, ToolOutcome):
+        return resolved
+
     def list_all() -> dict[str, Any]:
-        records = project_trash.list_records(services.projects.get_project_path(scope.project_name))
+        records = project_trash.list_records(resolved)
         return {
             "records": [record.to_dict() for record in records],
             "total_size": sum(record.size for record in records),
@@ -153,11 +168,13 @@ async def restore_trash_record(
     services: Services,
 ) -> ToolOutcome[dict[str, Any]]:
     record_id = request.value.record_id
+    resolved = await _resolve_project_dir("restore_trash_record", services, scope.project_name)
+    if isinstance(resolved, ToolOutcome):
+        return resolved
 
     def restore() -> dict[str, Any]:
-        project_dir = services.projects.get_project_path(scope.project_name)
-        original = dict(project_trash.require_record(project_dir, record_id).object)
-        result = project_trash.restore(project_dir, record_id).to_dict()
+        original = dict(project_trash.require_record(resolved, record_id).object)
+        result = project_trash.restore(resolved, record_id).to_dict()
         return {**result, "original_object": original}
 
     return await _run("restore_trash_record", True, restore, project_name=scope.project_name)

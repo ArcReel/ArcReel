@@ -148,9 +148,14 @@ _LOCAL_FS_ERRNOS = frozenset(
     for name in ("ENOSPC", "EROFS", "EACCES", "EPERM", "ENOENT", "ENOTDIR", "EISDIR", "EDQUOT", "EMFILE", "ENFILE")
     if (code := getattr(errno, name, None)) is not None
 )
+_UNAMBIGUOUS_STORAGE_ERRNOS = frozenset(
+    code for name in ("ENOSPC", "EROFS", "EDQUOT") if (code := getattr(errno, name, None)) is not None
+)
 
 
-def _is_local_storage_error(chain: Sequence[BaseException]) -> bool:
+def _is_local_storage_error(chain: Sequence[BaseException], *, require_unambiguous: bool = False) -> bool:
+    if require_unambiguous:
+        return any(isinstance(e, OSError) and e.errno in _UNAMBIGUOUS_STORAGE_ERRNOS for e in chain)
     return any(
         isinstance(e, FileNotFoundError | PermissionError | IsADirectoryError | NotADirectoryError)
         or (isinstance(e, OSError) and e.errno in _LOCAL_FS_ERRNOS)
@@ -251,6 +256,8 @@ def observe_failure(
                     category = "local_storage"
                 else:
                     boundary_matched = True
+            elif _is_local_storage_error(chain, require_unambiguous=True):
+                category = "local_storage"
             elif poll_timed_out:
                 code = "poll_timeout"
                 stage = "poll"

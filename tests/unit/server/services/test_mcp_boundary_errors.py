@@ -36,7 +36,7 @@ async def test_trash_tools_return_project_not_found_instead_of_internal_error(tm
 
 
 def test_list_records_skips_non_object_record_json(tmp_path: Path) -> None:
-    record_dir = project_trash.trash_dir(tmp_path) / ("a" * 32)
+    record_dir = project_trash.trash_dir(tmp_path) / "20261226T120000Z-aaaaaaaa"
     record_dir.mkdir(parents=True)
     (record_dir / "record.json").write_text("[]", encoding="utf-8")
     assert project_trash.list_records(tmp_path) == []

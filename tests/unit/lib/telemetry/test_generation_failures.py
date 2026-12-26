@@ -205,6 +205,7 @@ def test_poll_timeout_and_multi_vendor_poll_bodies_classify_with_upstream_origin
         ({"base_resp": {"status_code": 1008, "status_msg": "private"}}, "quota_exceeded"),
         ({"output": {"code": "Throttling.RateQuota"}}, "rate_limited"),
         ({"err_code": "BadRequest"}, "invalid_parameter"),
+        ({"errors": [{"code": "safety", "message": "private"}]}, "content_policy"),
     ]
     for body, expected_code in cases:
         exc = ProviderTaskFailedError("private_upstream_msg", body=body)
@@ -214,6 +215,17 @@ def test_poll_timeout_and_multi_vendor_poll_bodies_classify_with_upstream_origin
         assert facts.failure_stage == "poll"
         assert facts.failure_origin == "upstream_provider"
         assert "private" not in repr(facts).lower()
+
+    from lib.backends.http_status_errors import ProviderResponseError
+
+    sync_rejected = observe_failure(
+        ProviderResponseError("private_sync_reject", provider_code="moderation_blocked"), submitted=False
+    )
+    assert (sync_rejected.failure_code, sync_rejected.failure_stage, sync_rejected.failure_origin) == (
+        "content_policy",
+        "submit",
+        "upstream_provider",
+    )
 
 
 def test_local_api_errors_do_not_leak_http_status_and_unwrapped_exceptions_mark_arcreel_bug():
@@ -245,3 +257,10 @@ def test_local_api_errors_do_not_leak_http_status_and_unwrapped_exceptions_mark_
         "user_environment",
     )
     assert "private" not in repr(disk_facts).lower()
+
+    unwrapped_enospc = observe_failure(OSError(errno.ENOSPC, "private_path_disk_full"), submitted=True)
+    assert (unwrapped_enospc.failure_category, unwrapped_enospc.failure_origin) == (
+        "local_storage",
+        "user_environment",
+    )
+    assert "private" not in repr(unwrapped_enospc).lower()

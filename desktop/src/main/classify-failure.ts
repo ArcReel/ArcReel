@@ -57,8 +57,8 @@ const causes: [RegExp, Cause, Kind, string, string][] = [
     /database disk image is malformed|file is not a database|sqlite3\.DatabaseError/i,
     "db_corrupt",
     "persistent",
-    "本地数据库文件已损坏或与当前版本不兼容。请先备份数据目录后切换新目录，或复制诊断信息联系支持。",
-    "The local database file is damaged or incompatible. Back up your data folder and switch to a clean folder, or copy diagnostics for support.",
+    "本地数据库文件已损坏或与当前版本不兼容。请先备份数据目录，再复制诊断信息联系支持。",
+    "The local database file is damaged or incompatible. Back up your data folder, then copy diagnostics for support.",
   ],
   [
     /\balembic\b|migration failed|OperationalError:.*(?:no such table|no such column|duplicate column)/i,

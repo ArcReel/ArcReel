@@ -1,5 +1,6 @@
 """集生命周期管理服务（HTTP 路由与 Agent MCP 共用）。"""
 
+import json
 import logging
 from typing import Annotated, Any, Literal, Self
 
@@ -333,6 +334,8 @@ def _patch_episode_meta_sync(
         )
     except ApiError as exc:
         return ToolOutcome(problem=ToolProblem(exc.key, _zh(exc.key, **exc.params), params=exc.params or None))
+    except json.JSONDecodeError as exc:
+        return ToolOutcome(problem=unexpected_problem("patch_episode_meta", exc))
     except ValueError as exc:
         return ToolOutcome(problem=ToolProblem("invalid_input", str(exc)))
     except Exception as exc:

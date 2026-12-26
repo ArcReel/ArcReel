@@ -38,6 +38,11 @@ def extract_upstream_error_code(body: object) -> str | None:
         error = body.get("error")
         if isinstance(error, dict):
             candidates.extend((error.get("code"), error.get("type"), error.get("status")))
+        errors = body.get("errors")
+        if isinstance(errors, list | tuple):
+            for entry in errors[:5]:
+                if isinstance(entry, dict):
+                    candidates.extend((entry.get("code"), entry.get("type"), entry.get("status")))
         output = body.get("output")
         if isinstance(output, dict):
             candidates.extend((output.get("code"), output.get("err_code")))
@@ -59,14 +64,28 @@ def extract_upstream_error_code(body: object) -> str | None:
                 return item.strip()
         return None
 
-    for candidate in (
+    obj_candidates: list[object] = [
         getattr(getattr(body, "error", None), "code", None),
         getattr(getattr(body, "error", None), "type", None),
         getattr(getattr(body, "error", None), "status", None),
-        getattr(body, "err_code", None),
-        getattr(body, "error_code", None),
-        getattr(body, "code", None),
-    ):
+    ]
+    obj_errors = getattr(body, "errors", None)
+    if isinstance(obj_errors, list | tuple):
+        for entry in obj_errors[:5]:
+            if isinstance(entry, dict):
+                obj_candidates.extend((entry.get("code"), entry.get("type"), entry.get("status")))
+            else:
+                obj_candidates.extend(
+                    (getattr(entry, "code", None), getattr(entry, "type", None), getattr(entry, "status", None))
+                )
+    obj_candidates.extend(
+        (
+            getattr(body, "err_code", None),
+            getattr(body, "error_code", None),
+            getattr(body, "code", None),
+        )
+    )
+    for candidate in obj_candidates:
         if isinstance(candidate, str) and _UPSTREAM_CODE_TOKEN.fullmatch(candidate.strip()):
             return candidate.strip()
     return None

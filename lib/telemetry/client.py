@@ -22,7 +22,6 @@ from lib.infra.httpx_shared import get_http_client
 from lib.telemetry.config import (
     INSTANCE_HEADER,
     detect_runtime_mode,
-    detect_telemetry_env,
     is_telemetry_enabled,
     official_service_url,
 )
@@ -108,7 +107,6 @@ def _base_properties() -> dict[str, object]:
     return {
         "app_version": app_version(),
         "runtime_mode": detect_runtime_mode(),
-        "telemetry_env": detect_telemetry_env(),
         "os": sys.platform,
         "arch": platform.machine().lower(),
         "locale": _detect_locale(),

@@ -3,30 +3,6 @@ import { randomUUID } from "node:crypto";
 import type { ConfigStore } from "./config-store";
 import { resolveEffectiveTelemetryEnv } from "./env-builder";
 
-function resolveTelemetryEnv(
-  source: NodeJS.ProcessEnv,
-  effective: NodeJS.ProcessEnv,
-  packaged: boolean,
-): "prod" | "ci" | "qa" | "dev" {
-  const raw = (
-    source.ARCREEL_TELEMETRY_ENV ??
-    effective.ARCREEL_TELEMETRY_ENV ??
-    ""
-  )
-    .trim()
-    .toLowerCase();
-  if (raw === "prod" || raw === "ci" || raw === "qa" || raw === "dev")
-    return raw;
-  if (
-    effective.CI ||
-    effective.GITHUB_ACTIONS ||
-    effective.VITEST ||
-    effective.NODE_ENV === "test"
-  )
-    return "ci";
-  return packaged ? "prod" : "dev";
-}
-
 export async function sendTelemetry(
   config: ConfigStore,
   source: NodeJS.ProcessEnv,
@@ -72,7 +48,6 @@ export async function sendTelemetry(
               ...properties,
               app_version: version,
               runtime_mode: "desktop_local",
-              telemetry_env: resolveTelemetryEnv(source, env, packaged),
               os: process.platform,
               arch: process.arch,
               locale: Intl.DateTimeFormat().resolvedOptions().locale,
