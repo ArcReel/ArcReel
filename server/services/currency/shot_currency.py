@@ -1,15 +1,8 @@
-"""Read shot currency and acknowledge prompt-only changes against the selected image."""
-
-import hashlib
-import json
-from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import asdict
 from typing import Any
 
 from lib.artifacts.artifact_currency import ArtifactCurrencyResolver, active_artifact_currency_resolver
-from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey, ArtifactManifestError, ArtifactStatus
-from lib.artifacts.artifact_version_provenance import parse_image_version_basis
-from lib.artifacts.manifest_storage import ProjectArtifactManifestAdapter
+from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
 from lib.artifacts.planner_context import selected_media_record
 from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, VersionManager
 from lib.generation.generation_result import observe_artifact_status
@@ -17,93 +10,8 @@ from lib.project.project_change_hints import build_change_label, emit_project_ch
 from lib.project.project_manager import ProjectManager, find_episode
 from lib.script.script_models import get_generated_assets
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS, resolve_kind_items
-
-
-def _inputs(basis: ArtifactBasis | None) -> dict[str, Any]:
-    if basis is None:
-        return {}
-    inputs = basis.to_evidence_dict()["inputs"]
-    assert isinstance(inputs, dict)
-    return inputs
-
-
-def _cell(inputs: dict[str, Any]) -> dict[str, Any]:
-    cell = inputs.get("cell")
-    return cell if isinstance(cell, dict) else inputs
-
-
-def _text(value: object) -> str | None:
-    return value if isinstance(value, str) else None
-
-
-def _frozen(unit_id: str, record: Mapping[str, Any]) -> ArtifactBasis | None:
-    try:
-        return parse_image_version_basis("storyboards", unit_id, record)
-    except ValueError:
-        return None
-
-
-def generation_prompt(unit_id: str, record: Mapping[str, Any]) -> str | None:
-    return _text(_cell(_inputs(_frozen(unit_id, record))).get("image_prompt", record.get("prompt")))
-
-
-def _diff(
-    resolver: ArtifactCurrencyResolver, key: ArtifactKey, unit_id: str, item: dict, record: Mapping[str, Any]
-) -> dict[str, Any]:
-    frozen = _frozen(unit_id, record)
-    current = resolver.resolve_basis(key)
-    old, new = _inputs(frozen), _inputs(current)
-    generated = _text(_cell(old).get("image_prompt", record.get("prompt")))
-    prompt = _text(_cell(new).get("image_prompt", item.get("image_prompt")))
-    changed = generated != prompt
-    reasons = ["prompt_changed"] if changed else []
-    snapshot = _text(record.get("file"))
-    token = None
-    entry = resolver.manifest_snapshot.entries.get(key)
-    if frozen and current:
-        # Work on evidence copies. Keep the original generation facts intact for restore.
-        if "image_prompt" in _cell(old):
-            _cell(old)["image_prompt"] = prompt
-        adjusted = ArtifactBasis(frozen.kind, kind_version=frozen.kind_version, inputs=old)
-        if (
-            changed
-            and prompt
-            and snapshot
-            and entry
-            and adjusted.digest == current.digest
-            and entry.basis_digest == record.get(KEPT_SHEET_BASIS_DIGEST, frozen.digest)
-            and entry.basis_digest != adjusted.digest
-            and entry.artifact_path == get_generated_assets(item).get("storyboard_image")
-        ):
-            evidence = [
-                key.encode(),
-                entry.artifact_path,
-                entry.basis_digest,
-                adjusted.digest,
-                record["version"],
-                snapshot,
-                resolver.artifact_content_digest(entry.artifact_path),
-            ]
-            token = hashlib.sha256(json.dumps(evidence).encode()).hexdigest()
-        for reason, fields in (
-            ("reference_changed", ("references",)),
-            ("style_changed", ("style", "style_description")),
-        ):
-            if any(old.get(field) != new.get(field) for field in fields):
-                reasons.append(reason)
-            for field in fields:
-                old.pop(field, None)
-                new.pop(field, None)
-        if old != new or frozen.kind != current.kind:
-            reasons.append("other")
-    return {
-        "generated_prompt": generated,
-        "current_prompt": prompt,
-        "prompt_changed": changed,
-        "reasons": reasons or ["other"],
-        "keep_token": token,
-        "snapshot": snapshot,
-    }
+from server.services.currency.asset_sheet_keep import generation_prompt as generation_prompt
+from server.services.currency.asset_sheet_keep import keep_selected_image, stale_basis_diff
 
 
 def _status(resolver: ArtifactCurrencyResolver | None, key: ArtifactKey, path: object) -> ArtifactStatus:
@@ -140,7 +48,8 @@ def episode_shot_status(projects: ProjectManager, project_name: str, episode: in
         diff = None
         if resolver and status == ArtifactStatus.STALE:
             try:
-                diff = _diff(resolver, key, uid, item, record)
+                change = stale_basis_diff(resolver, key, "storyboards", uid, record)
+                diff = {**asdict(change), "prompt_changed": "prompt_changed" in change.reasons}
             except ArtifactManifestError, OSError, ValueError:
                 status = ArtifactStatus.BLOCKED
         rows[uid] = {
@@ -169,31 +78,11 @@ def keep_storyboard_image(
         if not item or not (path := get_generated_assets(item).get("storyboard_image")):
             return False
         key = ArtifactKey.episode_storyboard(episode_id, unit_id)
-        versions = VersionManager(directory)
         try:
             resolver = active_artifact_currency_resolver(directory, project)
-            if _status(resolver, key, path) != ArtifactStatus.STALE:
+            if not keep_selected_image(directory, resolver, key, "storyboards", unit_id, path, keep_token=keep_token):
                 return False
-            entry = resolver.resolve_usable_entry(key, artifact_path=path)
-            record = versions.get_current_record("storyboards", unit_id)
-            if not entry or not record:
-                return False
-            change = _diff(resolver, key, unit_id, item, record)
-            if change["keep_token"] != keep_token:
-                return False
-            basis = resolver.resolve_basis(key)
-            assert basis is not None
         except ArtifactManifestError, OSError, ValueError:
-            return False
-        if not versions.commit_sheet_keep(
-            "storyboards",
-            unit_id,
-            snapshot=change["snapshot"],
-            basis_digest=basis.digest,
-            on_commit=lambda: ProjectArtifactManifestAdapter(directory).replace_entries_if_matches_atomically(
-                expected={key: entry}, replacements={key: replace(entry, basis_digest=basis.digest)}
-            ),
-        ):
             return False
     emit_project_change_batch(
         project_name,
