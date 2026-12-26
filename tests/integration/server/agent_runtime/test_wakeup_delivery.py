@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy import event as sa_event
 from sqlalchemy import exc as sa_exc
 
+from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_batch import (
     GenerationBatchBlockedItem,
@@ -45,6 +46,7 @@ from server.agent_runtime.wakeup_delivery import (
     WakeupDispatchOutcome,
     wakeup_client_key,
 )
+from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
 
 
 class _RecordingDispatcher:
@@ -953,3 +955,67 @@ async def test_transient_bulk_lookup_failure_retries_both_sessions(concurrent_se
         assert sorted(env.origin_session_id for env in dispatcher.envelopes) == ["sess-a", "sess-b"]
     finally:
         await coordinator.stop()
+
+
+async def test_wakeup_includes_evaluation_for_generated_version_after_switch(tmp_path, db_factory):
+    projects, root = seed_real_task_project(tmp_path, seed_files=False)
+    versions = VersionManager(root)
+    clip = root / "source.mp4"
+    clip.write_bytes(b"first")
+    version = versions.add_version("videos", "E1S01", "first", clip)
+    record = MediaEvaluationRecord(
+        verdict="trim_recoverable",
+        score=4,
+        confidence=0.97,
+        tags=("tail_decay",),
+        recommended_out_sec=4.0,
+        auto_selected=True,
+    )
+    assert versions.set_evaluation("videos", "E1S01", version, record)
+    clip.write_bytes(b"new")
+    versions.add_version("videos", "E1S01", "new", clip)
+    queue = GenerationQueue(session_factory=db_factory, project_manager=projects)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    await _seed_session(meta_store, "eval")
+    dispatcher = _RecordingDispatcher()
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=EventLogStore(session_factory=db_factory),
+        dispatcher=dispatcher,
+        projects=projects,
+        session_factory=db_factory,
+    )
+    batch, _, _ = await submit_generation_batch(
+        project_name="demo",
+        operation="generate_videos",
+        requested=GenerationBatchRequestSnapshot(
+            selection=GenerationSelectionMode.EXPLICIT, requested=[GenerationBatchRequestedItem(unit_id="E1S01")]
+        ),
+        blocked=[],
+        specs=[TaskSpec(task_type="video", media_type="video", resource_id="E1S01", unit_id="E1S01")],
+        source="session_mcp",
+        origin_session_id="eval",
+        origin_tool_call_id="call",
+        queue=queue,
+    )
+    task = await queue.claim_next_task("video")
+    assert task is not None
+    await queue.mark_task_succeeded(
+        task["task_id"], {"version": version, "resource_type": "videos", "resource_id": "E1S01"}
+    )
+    await coordinator.reconcile_on_startup()
+    [envelope] = dispatcher.envelopes
+    assert "[Async Generation Batch Completed]" in envelope.summary_text
+    assert envelope.terminal_payload["generation_result"]["items"][0]["evaluation"] == {
+        "verdict": "trim_recoverable",
+        "score": 4,
+        "tags": ["tail_decay"],
+        "recommended_out_sec": 4.0,
+        "auto_selected": True,
+    }
+    async with db_factory() as db:
+        [delivery] = await WakeupDeliveryRepository(db).list_by_batch(batch.batch_id)
+    assert delivery.terminal_payload == envelope.terminal_payload

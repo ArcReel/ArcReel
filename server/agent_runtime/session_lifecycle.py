@@ -55,6 +55,7 @@ from server.agent_runtime.session_models import (
     same_credential_fingerprint,
 )
 from server.agent_runtime.usage_extraction import TurnUsageMeter
+from server.services.decision_service import active_target
 from server.services.sse_channel import SseChannel
 
 if TYPE_CHECKING:
@@ -333,6 +334,7 @@ class SessionLifecycle:
 
             prompt = partial(
                 build_append_system_prompt,
+                decision_target=await active_target(),
                 project_name=project_name,
                 project_cwd=project_cwd,
                 data_root=self._host.data_root,

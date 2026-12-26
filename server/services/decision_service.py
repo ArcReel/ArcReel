@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal
@@ -38,7 +39,13 @@ async def resolve_decision(session: AsyncSession, setting: str) -> tuple[Decisio
 
 
 class DecisionService:
-    def __init__(self, session_factory: AsyncSessionFactory = async_session_factory):
+    def __init__(
+        self,
+        session_factory: AsyncSessionFactory = async_session_factory,
+        *,
+        on_change: Callable[[], None] | None = None,
+    ):
+        self._on_change = on_change
         self._session_factory = session_factory
         self._ledger = Ledger(session_factory=session_factory)
         self._lock = asyncio.Lock()
@@ -49,6 +56,8 @@ class DecisionService:
     def invalidate(self) -> None:
         self._generation += 1
         self._snapshot = None
+        if self._on_change:
+            self._on_change()
 
     async def _current(self) -> tuple[DecisionSelection, DecisionBackend | None]:
         if self._snapshot is not None and self._snapshot_date == lifecycle.utc_today():
@@ -78,10 +87,18 @@ class DecisionService:
         project_name: str | None = None,
         user_id: str = DEFAULT_USER_ID,
         segment_id: str | None = None,
+        expected_target: EffectiveDecisionTarget | None = None,
     ) -> DecisionResponse | None:
-        _, backend = await self._current()
-        if backend is None:
+        selection, backend = await self._current()
+        if backend is None or (expected_target is not None and expected_target != selection.target):
             return None
         return await backend.decide(
             request, ledger=self._ledger, project_name=project_name, user_id=user_id, segment_id=segment_id
         )
+
+
+active: DecisionService | None = None
+
+
+async def active_target() -> EffectiveDecisionTarget | None:
+    return await active.current_target() if active else None

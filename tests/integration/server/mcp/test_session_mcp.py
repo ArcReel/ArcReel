@@ -297,7 +297,7 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
     ):
         listed = {tool.name: tool for tool in (await session.list_tools()).tools}
 
-        assert set(listed) == set(SESSION_ALLOWED_TOOL_IDS) - {"retry_project_migration"}
+        assert set(listed) == set(SESSION_ALLOWED_TOOL_IDS) - {"evaluate_media", "retry_project_migration"}
         assert SESSION_DENIED_TOOL_IDS.isdisjoint(listed)
         assert "list_global_assets" in listed
         assert all("project" not in tool.input_schema["properties"] for tool in listed.values())
@@ -551,6 +551,7 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                     await stdio_client.initialize()
                     tools = {t.name for t in (await stdio_client.list_tools()).tools}
                     assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {
+                        "evaluate_media",
                         "memory_save",
                         "memory_forget",
                         "retry_project_migration",
@@ -577,6 +578,7 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                 await proc_client.initialize()
                 tools = {t.name for t in (await proc_client.list_tools()).tools}
                 assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {
+                    "evaluate_media",
                     "memory_save",
                     "memory_forget",
                     "retry_project_migration",
