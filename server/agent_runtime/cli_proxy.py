@@ -159,8 +159,11 @@ def resolve_cli_proxy_env(
             if url and _is_reachable_proxy(url, probe=probe):
                 http_url = url
         elif kind in {"all", "socks", "socks5"}:
+            candidate = raw.strip()
+            if kind.startswith("socks") and candidate.lower().startswith("http://"):
+                candidate = "socks5h://" + candidate[7:]
             default_scheme = "socks5h" if kind.startswith("socks") else "http"
-            url = normalize_cli_proxy_url(raw, default_scheme=default_scheme)
+            url = normalize_cli_proxy_url(candidate, default_scheme=default_scheme)
             if url and _is_reachable_proxy(url, probe=probe):
                 all_url = url
 

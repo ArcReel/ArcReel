@@ -18,7 +18,12 @@ import httpx2
 from packaging.version import InvalidVersion, Version
 
 from lib.infra.httpx_shared import default_ssl_context, get_http_client
-from server.agent_runtime.cli_proxy import CLI_PROXY_ENV, resolve_cli_proxy_env, should_bypass_proxy
+from server.agent_runtime.cli_proxy import (
+    CLI_PROXY_ENV,
+    normalize_cli_proxy_url,
+    resolve_cli_proxy_env,
+    should_bypass_proxy,
+)
 
 logger = logging.getLogger(__name__)
 _TIMEOUT = 5.0
@@ -104,7 +109,9 @@ async def _fetch_from_client(
     *,
     no_proxy: str = "",
     direct_client: httpx2.AsyncClient | None = None,
+    request_timeout: float | None = None,
 ) -> str | None:
+    limit = _TIMEOUT if request_timeout is None else request_timeout
     for source in _SOURCES.get(engine_kind, ()):
         base_url = source.url.format(platform=_antigravity_platform()) if engine_kind == "acp" else source.url
         for url in _candidate_source_urls(base_url, prefix):
@@ -114,9 +121,9 @@ async def _fetch_from_client(
                 if host and should_bypass_proxy(host, no_proxy):
                     active_client = direct_client
             try:
-                async with asyncio.timeout(_TIMEOUT):
+                async with asyncio.timeout(limit):
                     response = await active_client.get(
-                        url, headers={"User-Agent": "ArcReel"}, timeout=_TIMEOUT, follow_redirects=True
+                        url, headers={"User-Agent": "ArcReel"}, timeout=limit, follow_redirects=True
                     )
                 if not response.is_success:
                     continue
@@ -136,7 +143,8 @@ async def _fetch_from_client(
 async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
     prefix = proxy_prefix.strip().rstrip("/")
     proxy_env, from_system_proxy = await asyncio.to_thread(resolve_cli_proxy_env)
-    has_explicit_cli_proxy = any(k.upper() == CLI_PROXY_ENV and v.strip() for k, v in os.environ.items())
+    explicit_cli_proxy = next((v for k, v in os.environ.items() if k.upper() == CLI_PROXY_ENV and v.strip()), "")
+    has_explicit_cli_proxy = normalize_cli_proxy_url(explicit_cli_proxy) is not None
     proxy_url = (
         proxy_env.get("https_proxy") or proxy_env.get("all_proxy") or proxy_env.get("http_proxy")
         if (from_system_proxy or has_explicit_cli_proxy)
@@ -161,6 +169,7 @@ async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
                                 prefix,
                                 no_proxy=no_proxy,
                                 direct_client=get_http_client(),
+                                request_timeout=_TIMEOUT / 3,
                             )
                 else:
                     version = await _fetch_from_client(

@@ -57,6 +57,15 @@ def test_resolve_cli_proxy_env_reads_live_system_proxy_and_skips_dead_loopback_p
     assert dead_env == {}
     assert dead_from_system is False
 
+    macos_socks_env, macos_from_system = resolve_cli_proxy_env(
+        {},
+        system_proxies=lambda: {"socks": "http://127.0.0.1:1080"},
+        probe=lambda _host, port: port == 1080,
+    )
+    assert macos_from_system is True
+    assert macos_socks_env["all_proxy"] == "socks5h://127.0.0.1:1080"
+    assert macos_socks_env["https_proxy"] == "socks5h://127.0.0.1:1080"
+
 
 def test_default_os_proxy_reader_is_not_short_circuited_by_no_proxy_env(monkeypatch) -> None:
     import urllib.request
