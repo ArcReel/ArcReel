@@ -1,6 +1,6 @@
 from typing import Any
 
-from arcreel_catalog_core import DecisionFacts
+from lib.backends.providers import OPENAI_DECISION_FACTS
 from lib.config.url_utils import OFFICIAL_OPENAI_BASE_URL, ensure_openai_base_url
 
 from .base import BinaryQuestion, ChoiceQuestion, DecisionBackend, DecisionRequest, ScoreQuestion
@@ -10,12 +10,7 @@ class OpenAIDecisionBackend(DecisionBackend):
     default_provider = "openai"
     default_base_url = OFFICIAL_OPENAI_BASE_URL
     path = "/decisions"
-    default_facts = DecisionFacts(
-        image_input=True,
-        score_confidence=True,
-        max_questions_per_request=400,
-        resolutions=("low", "high", "auto", "original"),
-    )
+    default_facts = OPENAI_DECISION_FACTS
 
     async def destination(self) -> tuple[str, dict[str, str]]:
         _, headers = await super().destination()

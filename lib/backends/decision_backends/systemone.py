@@ -1,6 +1,6 @@
 from typing import Any
 
-from arcreel_catalog_core import DecisionFacts
+from lib.backends.providers import SYSTEMONE_FACTS
 
 from .base import DecisionBackend, DecisionRequest, keyed_questions
 
@@ -9,13 +9,7 @@ class SystemOneBackend(DecisionBackend):
     default_provider = "dashscope"
     default_base_url = "https://dashscope.aliyuncs.com"
     path = "/compatible-mode/v1/systemone"
-    default_facts = DecisionFacts(
-        image_input=True,
-        score_confidence=True,
-        max_questions_per_request=16,
-        max_images_per_request=16,
-        max_images_per_question=4,
-    )
+    default_facts = SYSTEMONE_FACTS
 
     async def destination(self) -> tuple[str, dict[str, str]]:
         url, headers = await super().destination()

@@ -28,6 +28,12 @@ from lib.backends.audio_backends.gemini import GeminiAudioBackend
 from lib.backends.audio_backends.minimax import MiniMaxAudioBackend
 from lib.backends.audio_backends.openai import OpenAIAudioBackend
 from lib.backends.dashscope_shared import dashscope_native_base_url
+from lib.backends.decision_backends import (
+    DecisionBackend,
+    GeminiDecisionBackend,
+    OpenAIDecisionBackend,
+    SystemOneBackend,
+)
 from lib.backends.endpoint_prefill import infer_endpoint as infer_endpoint
 from lib.backends.endpoint_prefill import infer_media_type as infer_media_type
 from lib.backends.image_backends.ark import SEEDREAM_BACKENDS
@@ -122,6 +128,7 @@ from lib.custom_provider.path_overrides import (
     PathOverrides,
     path_override_layer,
     placeholder_names,
+    raw_base_url,
 )
 
 if TYPE_CHECKING:
@@ -157,7 +164,7 @@ class BackendBuilder(Protocol):
 
     def __call__(
         self, provider: ProviderConnection, model_id: str, path_overrides: PathOverrides = ..., /
-    ) -> CustomTextBackend | CustomImageBackend | CustomVideoBackend | CustomAudioBackend: ...
+    ) -> CustomTextBackend | CustomImageBackend | CustomVideoBackend | CustomAudioBackend | DecisionBackend: ...
 
 
 @dataclass(frozen=True)
@@ -907,7 +914,48 @@ def _build_kling_model_path_video(
     return CustomVideoBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
+def _decision_spec(key: str, family: str, backend: type[DecisionBackend], rule: BaseUrlRule) -> EndpointSpec:
+    requests = _python_requests(rule, ("generate", "cp_request_generate", backend.path))
+
+    def build(
+        provider: ProviderConnection, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+    ) -> DecisionBackend:
+        from lib.custom_provider.model_facts import decision_model_facts
+
+        base = raw_base_url(provider.base_url)
+        normalized = base
+        routes = requests
+        if rule == "append_v1":
+            normalized = ensure_openai_base_url(base) or ""
+        elif rule == "strip_version":
+            normalized = ensure_google_base_url(base) or ""
+        elif base.endswith("/v1"):
+            routes = _python_requests(rule, ("generate", "cp_request_generate", "/systemone"))
+        return backend(
+            model=model_id,
+            provider_id=provider.provider_id,
+            api_key=provider.api_key,
+            base_url=base,
+            facts=decision_model_facts(model_id, None, endpoint=key),
+            transport_layer=path_override_layer(routes, path_overrides, base, normalized, model_id),
+        )
+
+    return EndpointSpec(
+        key=key,
+        media_type="decision",
+        family=family,
+        display_name_key=f"endpoint_{key.replace('-', '_')}_display",
+        request_method="POST",
+        request_path_template=("/v1" if rule == "append_v1" else "") + backend.path,
+        build_backend=build,
+        requests=requests,
+    )
+
+
 ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
+    "gemini-decisions": _decision_spec("gemini-decisions", "gemini", GeminiDecisionBackend, "strip_version"),
+    "systemone": _decision_spec("systemone", "systemone", SystemOneBackend, "as_is"),
+    "openai-decisions": _decision_spec("openai-decisions", "openai", OpenAIDecisionBackend, "append_v1"),
     "openai-chat": EndpointSpec(
         key="openai-chat",
         media_type="text",

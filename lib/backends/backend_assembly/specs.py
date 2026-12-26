@@ -191,6 +191,17 @@ _specs += [
     _text_spec("xiaomi-token-plan", "openai-chat", "openai"),
 ]
 
+_specs += [
+    ProviderSpec(provider, "decision", endpoint, endpoint)
+    for provider, endpoint in (
+        ("gemini-aistudio", "gemini-decisions"),
+        ("gemini-vertex", "gemini-vertex-decisions"),
+        ("dashscope", "systemone"),
+        ("agnes", "systemone"),
+        ("openai", "openai-decisions"),
+    )
+]
+
 PROVIDER_ENDPOINT_SPECS: dict[tuple[str, str], ProviderSpec] = {
     (spec.provider_id, spec.endpoint): spec for spec in _specs
 }

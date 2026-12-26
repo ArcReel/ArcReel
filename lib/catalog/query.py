@@ -35,6 +35,7 @@ from arcreel_catalog_core import (
     AudioFacts,
     CatalogData,
     CatalogEntry,
+    DecisionFacts,
     EntryKey,
     ImageFacts,
     MediaType,
@@ -43,8 +44,10 @@ from arcreel_catalog_core import (
     VideoFacts,
     load_catalog,
     normalize_model_name,
+    provider_endpoint_options,
 )
 from lib.app_version import app_version
+from lib.backends.providers import decision_defaults
 from lib.catalog import lifecycle
 from lib.catalog.composition import ComposedCatalog, EntrySource, compose_catalog, merge_official
 from lib.catalog.entry_matching import EntryMatchIndex
@@ -55,6 +58,7 @@ from lib.catalog.reload_order import LatestReadWins
 logger = logging.getLogger(__name__)
 
 ModelCapability = Literal[
+    "decision",
     "text_generation",
     "structured_output",
     "vision",
@@ -98,6 +102,7 @@ class CatalogModel:
     reasoning_efforts: list[str] | None = None
     agent_protocols: list[str] | None = None
     default_agent_protocol: str | None = None
+    decision: DecisionFacts | None = None
 
 
 class CatalogRuntime:
@@ -322,6 +327,7 @@ def _to_catalog_model(
     max_reference_images: int | None = None
     reasoning_efforts: list[str] | None = None
     model_protocols: list[str] | None = []
+    decision = None
     facts = entry.facts
     match facts:
         case TextFacts():
@@ -353,12 +359,17 @@ def _to_catalog_model(
             }
             reference_durations = list(constraints.with_reference_images)
             end_frame_durations = list(constraints.with_end_frame)
+        case DecisionFacts():
+            capabilities.append("decision")
+            resolutions = _effective_provider_resolutions(facts.resolutions, provider_resolutions)
+            decision = replace(facts, resolutions=tuple(resolutions))
         case AudioFacts():
             capabilities.append("text_to_speech")
         case _:
             assert_never(facts)
     return CatalogModel(
         display_name=entry.display_name,
+        decision=decision,
         media_type=entry.media_type,
         capabilities=capabilities,
         supported_durations=durations,
@@ -398,6 +409,18 @@ def _unmatched_catalog_model(user: UserAddedModel) -> CatalogModel:
                 capabilities=[],
                 supported_durations=list(user.fallback_durations),
                 agent_protocols=[],
+            )
+        case "decision":
+            options = provider_endpoint_options(user.provider_id, media_type)
+            endpoint = user.endpoint or (options.default if options else None)
+            decision = decision_defaults(endpoint, model_id) if endpoint else DecisionFacts()
+            return CatalogModel(
+                display_name=model_id,
+                media_type=media_type,
+                capabilities=["decision"],
+                agent_protocols=[],
+                decision=decision,
+                resolutions=list(decision.resolutions),
             )
         case "audio":
             return CatalogModel(
@@ -570,8 +593,15 @@ def _toggle(capabilities: list[ModelCapability], capability: ModelCapability, va
     return kept
 
 
+def apply_decision_overrides(facts: DecisionFacts, overrides: Mapping[str, object]) -> DecisionFacts:
+    return replace(facts, **{k: tuple(v) if isinstance(v, list) else v for k, v in overrides.items()})
+
+
 def _with_model_fact_overrides(model: CatalogModel, overrides: Mapping[str, object]) -> CatalogModel:
     """把能力覆盖里的模型事实维度整维替换进目录信息（ADR 0015）。值已由装入方校验过形状。"""
+    if model.decision is not None:
+        decision = apply_decision_overrides(model.decision, overrides)
+        return replace(model, decision=decision, resolutions=list(decision.resolutions))
     capabilities = list(model.capabilities)
     capabilities = _toggle(capabilities, "vision", overrides.get("image_input"))
     capabilities = _toggle(capabilities, "structured_output", overrides.get("structured_output"))

@@ -7,7 +7,7 @@
 
 from enum import StrEnum
 
-from arcreel_catalog_core import MediaType
+from arcreel_catalog_core import DecisionFacts, MediaType
 
 PROVIDER_GEMINI = "gemini"
 PROVIDER_ARK = "ark"
@@ -56,6 +56,40 @@ CALL_TYPE_VIDEO: CallType = "video"
 CALL_TYPE_TEXT: CallType = "text"
 CALL_TYPE_AUDIO: CallType = "audio"
 CALL_TYPE_DECISION: CallType = "decision"
+
+
+GEMINI_DECISION_FACTS = DecisionFacts(
+    image_input=True,
+    video_input=True,
+    audio_input=True,
+    document_input=True,
+    score_confidence=True,
+    max_questions_per_request=1000,
+    resolutions=("low", "medium", "high", "ultra_high"),
+)
+SYSTEMONE_FACTS = DecisionFacts(
+    image_input=True,
+    score_confidence=True,
+    max_questions_per_request=16,
+    max_images_per_request=16,
+    max_images_per_question=4,
+)
+OPENAI_DECISION_FACTS = DecisionFacts(
+    image_input=True,
+    score_confidence=True,
+    max_questions_per_request=400,
+    resolutions=("low", "high", "auto", "original"),
+)
+
+
+def decision_defaults(endpoint: str, model_id: str) -> DecisionFacts:
+    if endpoint in ("gemini-decisions", "gemini-vertex-decisions"):
+        return GEMINI_DECISION_FACTS
+    if endpoint == "openai-decisions":
+        return OPENAI_DECISION_FACTS
+    if endpoint == "systemone":
+        return DecisionFacts(score_confidence=True) if model_id.startswith("agnes-sys1-") else SYSTEMONE_FACTS
+    raise ValueError(f"Unknown decision endpoint: {endpoint}")
 
 
 class CallStatus(StrEnum):

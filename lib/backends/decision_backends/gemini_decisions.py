@@ -9,6 +9,7 @@ from lib.backends.gemini_shared import (
     load_vertex_credentials,
     resolve_google_vertex_base_url,
 )
+from lib.backends.providers import GEMINI_DECISION_FACTS
 from lib.config.url_utils import strip_base_url_version
 
 from .base import DecisionBackend, DecisionRequest, keyed_questions
@@ -18,15 +19,7 @@ class GeminiDecisionBackend(DecisionBackend):
     default_provider = "gemini-aistudio"
     default_base_url = OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
     path = "/v1beta/decisions"
-    default_facts = DecisionFacts(
-        image_input=True,
-        video_input=True,
-        audio_input=True,
-        document_input=True,
-        score_confidence=True,
-        max_questions_per_request=1000,
-        resolutions=("low", "medium", "high", "ultra_high"),
-    )
+    default_facts = GEMINI_DECISION_FACTS
 
     async def destination(self) -> tuple[str, dict[str, str]]:
         return strip_base_url_version(self.base_url) + self.path, {"x-goog-api-key": self._api_key}

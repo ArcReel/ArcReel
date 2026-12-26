@@ -35,6 +35,7 @@ PROVIDER_ONLY_ENDPOINTS: Mapping[str, str] = {
         "grok-video-mixed",
         "agnes-video-2",
         "agnes-video-2-5",
+        "gemini-vertex-decisions",
         "gemini-vertex-video",
         "gemini-vertex-interactions-video",
         "grok-tts",
