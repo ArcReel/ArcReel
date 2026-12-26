@@ -1,11 +1,13 @@
 import asyncio
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.backends.decision_backends import DecisionBackend, DecisionRequest, DecisionResponse
 from lib.billing.ledger import Ledger
+from lib.catalog import lifecycle
 from lib.config.service import ConfigService
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
@@ -41,6 +43,7 @@ class DecisionService:
         self._ledger = Ledger(session_factory=session_factory)
         self._lock = asyncio.Lock()
         self._generation = 0
+        self._snapshot_date: date | None = None
         self._snapshot: tuple[DecisionSelection, DecisionBackend | None] | None = None
 
     def invalidate(self) -> None:
@@ -48,16 +51,18 @@ class DecisionService:
         self._snapshot = None
 
     async def _current(self) -> tuple[DecisionSelection, DecisionBackend | None]:
-        if self._snapshot is not None:
+        if self._snapshot is not None and self._snapshot_date == lifecycle.utc_today():
             return self._snapshot
         async with self._lock:
-            while self._snapshot is None:
+            while self._snapshot is None or self._snapshot_date != lifecycle.utc_today():
+                today = lifecycle.utc_today()
                 generation = self._generation
                 async with self._session_factory() as session:
                     setting = await ConfigService(session).get_setting("default_decision_backend")
                     snapshot = await resolve_decision(session, setting)
                 if generation == self._generation:
                     self._snapshot = snapshot
+                    self._snapshot_date = today
             return self._snapshot
 
     async def current_target(self) -> EffectiveDecisionTarget | None:

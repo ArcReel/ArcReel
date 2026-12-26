@@ -308,6 +308,7 @@ MESSAGES = {
     "model_test_failed": "Kiểm tra mô hình thất bại: {err_msg}",
     "model_test_error_permission_denied": "Không đủ quyền: khóa này không được phép gọi mô hình này. Hãy kiểm tra quyền khóa, hạn mức hoặc vai trò IAM",
     "model_test_error_invalid_endpoint": "Mô hình hoặc điểm cuối không khả dụng. Hãy kiểm tra ID mô hình, địa chỉ API và cấu hình điểm cuối",
+    "model_test_binary_required": "Kiểm tra kết nối yêu cầu mô hình hỗ trợ câu hỏi có/không",
     "model_test_model_discontinued": "Mô hình này đã ngừng hoạt động và không thể kiểm tra",
     "model_test_model_disabled": "Mô hình này đang bị tắt. Hãy bật mô hình trước khi kiểm tra",
     "model_test_version_gated": "Mô hình này yêu cầu ArcReel >= {version}, không thể kiểm tra trên phiên bản hiện tại",
