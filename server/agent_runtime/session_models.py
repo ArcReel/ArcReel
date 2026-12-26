@@ -193,13 +193,14 @@ def _project_mode_prompt(project_cwd: Path) -> str:
     if kind == "video_units":
         parts.append(
             "Generate video directly from references. In each unit's text, bind visual references "
-            "with explicit @[AssetName] mentions and describe staging and camera movement."
+            'with explicit @[AssetName] mentions, write inline character speech as <say who="Character">line</say>, '
+            "and put narrator voice-over in the separate voiceover field."
         )
     else:
         parts.append(
             "Generate a storyboard image with image_prompt, then animate it with video_prompt. "
             f"Bind asset sheets via {skeleton.chars_field}, scenes and props; "
-            "@[Name] in image_prompt only refers to bound sheets and video_prompt uses plain text."
+            '@[Name] in image_prompt only refers to bound sheets and video_prompt places character speech inline as <say who="Character">line</say>.'
         )
 
     if content == "ad":
@@ -209,15 +210,18 @@ def _project_mode_prompt(project_cwd: Path) -> str:
         )
     elif kind == "scenes":
         parts.append(
-            "Keep dialogue and voiceover verbatim in ordered utterances, separate from visual prompts. "
-            "Each dialogue needs a non-empty speaker. Use speaker=null for voiceover."
+            'Place character dialogue inline in video_prompt with <say who="Character">line</say> and put narrator '
+            "voice-over in voiceover. Keep each shot to one speech owner or silent."
         )
     elif kind == "segments":
-        parts.append("The narrator reads all of novel_text as voiceover. Leave utterances empty.")
+        parts.append("The narrator reads all of novel_text as voiceover.")
     elif content == "drama":
-        parts.append("Preserve dialogue and voiceover verbatim in source order in the unit text.")
+        parts.append(
+            'Preserve character dialogue verbatim in source order with <say who="Character">line</say> in unit text, '
+            "and place narrator voice-over in voiceover."
+        )
     else:
-        parts.append("Let the narrator lead the story. Use one voice per unit or keep it silent.")
+        parts.append("Let the narrator lead the story via voiceover. Use one speech owner per unit or keep it silent.")
     return "\n".join(parts)
 
 
