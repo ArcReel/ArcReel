@@ -412,24 +412,29 @@ async def _stage(home: Path, installer: _Installer, job: CliJob, *, proxy_prefix
         is_last = index == len(candidates) - 1
         if index > 0:
             job.detail = None
-            await asyncio.to_thread(_unlink_if_exists, archive, checksums)
-        downloaded = True
-        for filename in (asset, "SHA256SUMS"):
-            if not await _download(
-                home,
-                filename,
-                f"{base_url}/{filename}",
-                job,
-                proxy_env=effective_proxy,
-                allow_direct_fallback=from_system_proxy,
-            ):
-                downloaded = False
-                last_failure = "download"
-                break
-        if not downloaded:
+            await asyncio.to_thread(_unlink_if_exists, archive)
+        if not await _download(
+            home,
+            asset,
+            f"{base_url}/{asset}",
+            job,
+            proxy_env=effective_proxy,
+            allow_direct_fallback=from_system_proxy,
+        ):
+            last_failure = "download"
             if not is_last:
                 continue
             job.error = last_failure
+            return
+        if index == 0 and not await _download(
+            home,
+            checksums.name,
+            f"{installer.url}/SHA256SUMS",
+            job,
+            proxy_env=effective_proxy,
+            allow_direct_fallback=from_system_proxy,
+        ):
+            job.error = "download"
             return
         if await run_sync_transaction(_verify_pi_archive, archive):
             verified = True

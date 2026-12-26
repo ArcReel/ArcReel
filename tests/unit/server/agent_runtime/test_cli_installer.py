@@ -284,19 +284,22 @@ async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_te
         ),
     )
 
-    def write_valid_pi(home: os.PathLike[str], filename: str, *, corrupt_checksum: bool = False) -> None:
+    def build_archive_bytes(script: bytes) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            member = tarfile.TarInfo("pi")
+            member.size = len(script)
+            tar.addfile(member, io.BytesIO(script))
+        return buf.getvalue()
+
+    official_archive = build_archive_bytes(b"#!/bin/sh\necho 2.4.0\n")
+    tampered_archive = build_archive_bytes(b"#!/bin/sh\necho tampered\n")
+    official_digest = hashlib.sha256(official_archive).hexdigest()
+
+    def write_file(path: os.PathLike[str], data: bytes) -> None:
         from pathlib import Path
 
-        root = Path(home)
-        if filename == asset:
-            with tarfile.open(root / asset, "w:gz") as tar:
-                script = b"#!/bin/sh\necho 2.4.0\n"
-                member = tarfile.TarInfo("pi")
-                member.size = len(script)
-                tar.addfile(member, io.BytesIO(script))
-        else:
-            digest = "0" * 64 if corrupt_checksum else hashlib.sha256((root / asset).read_bytes()).hexdigest()
-            (root / filename).write_text(f"{digest}  {asset}\n")
+        Path(path).write_bytes(data)
 
     async def download(home, *argv, **kwargs):
         if argv[0] != "curl":
@@ -304,10 +307,11 @@ async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_te
         url = argv[-1]
         filename = argv[-2]
         attempted_urls.append(url)
-        if url.startswith("https://mirror.example/"):
-            await asyncio.to_thread(write_valid_pi, home, filename, corrupt_checksum=True)
+        if filename == "SHA256SUMS":
+            await asyncio.to_thread(write_file, home / filename, f"{official_digest}  {asset}\n".encode())
             return True
-        await asyncio.to_thread(write_valid_pi, home, filename, corrupt_checksum=False)
+        payload = tampered_archive if url.startswith("https://mirror.example/") else official_archive
+        await asyncio.to_thread(write_file, home / filename, payload)
         return True
 
     monkeypatch.setattr(cli_installer, "_run", download)
@@ -317,9 +321,8 @@ async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_te
     assert job.error is None
     assert attempted_urls == [
         f"https://mirror.example/https://github.com/earendil-works/pi/releases/latest/download/{asset}",
-        "https://mirror.example/https://github.com/earendil-works/pi/releases/latest/download/SHA256SUMS",
-        f"https://github.com/earendil-works/pi/releases/latest/download/{asset}",
         "https://github.com/earendil-works/pi/releases/latest/download/SHA256SUMS",
+        f"https://github.com/earendil-works/pi/releases/latest/download/{asset}",
     ]
     assert recorded_events == [("cli_update", True, None, None)]
 

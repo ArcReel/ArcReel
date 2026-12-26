@@ -80,10 +80,20 @@ def _assign_proxy_pair(target: dict[str, str], name: str, url: str) -> None:
     target[name.upper()] = url
 
 
+def _read_os_system_proxies() -> Mapping[str, str]:
+    for attr in ("getproxies_registry", "getproxies_macosx_sysconf"):
+        reader = getattr(urllib.request, attr, None)
+        if callable(reader):
+            result = reader()
+            if isinstance(result, Mapping):
+                return result
+    return {}
+
+
 def resolve_cli_proxy_env(
     environ: Mapping[str, str] | None = None,
     *,
-    system_proxies: Callable[[], Mapping[str, str]] = urllib.request.getproxies,
+    system_proxies: Callable[[], Mapping[str, str]] = _read_os_system_proxies,
     probe: Callable[[str, int], bool] = _probe_tcp,
 ) -> tuple[dict[str, str], bool]:
     """Return ``(proxy_env, from_system_proxy)`` for CLI installer and release checks."""
