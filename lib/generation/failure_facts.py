@@ -1,6 +1,8 @@
 """从异常类型和已有错误码提取生成诊断信息，不解析错误文案。"""
 
+import errno
 import json
+from collections.abc import Sequence
 from contextlib import suppress
 
 import httpx2
@@ -141,6 +143,19 @@ def _provider_failure_code(exc: BaseException) -> str | None:
 
 
 _INTERNAL_BUG_MODULES = ("lib.", "server.", "sqlalchemy.")
+_LOCAL_FS_ERRNOS = frozenset(
+    code
+    for name in ("ENOSPC", "EROFS", "EACCES", "EPERM", "ENOENT", "ENOTDIR", "EISDIR", "EDQUOT", "EMFILE", "ENFILE")
+    if (code := getattr(errno, name, None)) is not None
+)
+
+
+def _is_local_storage_error(chain: Sequence[BaseException]) -> bool:
+    return any(
+        isinstance(e, FileNotFoundError | PermissionError | IsADirectoryError | NotADirectoryError)
+        or (isinstance(e, OSError) and e.errno in _LOCAL_FS_ERRNOS)
+        for e in chain
+    )
 
 
 def _is_internal_bug_exception(exc: BaseException) -> bool:
@@ -163,7 +178,8 @@ def _resolve_origin(
     if (
         code.endswith("_default_model_not_set")
         or code.startswith("comfyui_")
-        or category in {"authentication", "payment_required", "permission", "invalid_workflow", "out_of_memory"}
+        or category
+        in {"authentication", "payment_required", "permission", "invalid_workflow", "out_of_memory", "local_storage"}
     ):
         return "user_environment"
     if stage == "preflight":
@@ -231,7 +247,10 @@ def observe_failure(
                 boundary_matched = True
             if any(isinstance(e, ArtifactDownloadError) for e in chain):
                 code = "artifact_download_failed"
-                boundary_matched = True
+                if _is_local_storage_error(chain):
+                    category = "local_storage"
+                else:
+                    boundary_matched = True
             elif poll_timed_out:
                 code = "poll_timeout"
                 stage = "poll"

@@ -231,3 +231,17 @@ def test_local_api_errors_do_not_leak_http_status_and_unwrapped_exceptions_mark_
     assert bug_facts.exception_type == "KeyError"
     assert bug_facts.http_status is None
     assert "private" not in repr(bug_facts).lower()
+
+    import errno
+
+    from lib.backends.http_status_errors import ArtifactDownloadError
+
+    disk_full = ArtifactDownloadError(detail="private_output_path")
+    disk_full.__cause__ = OSError(errno.ENOSPC, "No space left on device")
+    disk_facts = observe_failure(disk_full, submitted=True)
+    assert (disk_facts.failure_code, disk_facts.failure_category, disk_facts.failure_origin) == (
+        "artifact_download_failed",
+        "local_storage",
+        "user_environment",
+    )
+    assert "private" not in repr(disk_facts).lower()
