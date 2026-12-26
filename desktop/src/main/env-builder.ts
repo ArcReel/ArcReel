@@ -14,6 +14,7 @@ const telemetryKeys = [
   "ARCREEL_TELEMETRY_ENABLED",
   "ARCREEL_TELEMETRY_FORCE",
   "ARCREEL_OFFICIAL_SERVICE_URL",
+  "ARCREEL_CLI_PROXY",
 ];
 
 export function readDesktopEnvFile(dataDir: string): Record<string, string> {
