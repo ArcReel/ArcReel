@@ -3,6 +3,7 @@ import { useWindowChrome } from "@/desktop/host";
 import { lazyNamed, preloadOnIdle } from "@/utils/lazy-component";
 import { Suspense, useContext, useEffect, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useHistoryState } from "wouter/use-browser-location";
 import { X } from "lucide-react";
 import { MobileSheet } from "./mobile/MobileSheet";
 import { ColumnResize } from "./layout/ColumnResize";
@@ -10,7 +11,7 @@ import { MaterialLibrary } from "./materials/MaterialLibrary";
 import { AssetStage } from "./assets/AssetStage";
 import { Button } from "@/components/ui/button";
 import { useStudio } from "./studio-context";
-import type { StudioStage } from "./studio-location";
+import { buildStudioPath, type StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { InspectorSkeleton, ProjectSettingsSkeleton, ShotsStageSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
 import { useInspectorPresence } from "./shared/useInspectorPresence";
@@ -199,6 +200,11 @@ function MobileBin({ children }: { children: ReactNode }) {
   const { location } = useStudio();
   const open = useStudioStore(s => s.mobileOverlay === "bin");
   const setOverlay = useStudioStore(s => s.setMobileOverlay);
+  const openMusicAt = useHistoryState<{ openMusicAt?: string } | null>()?.openMusicAt;
+  const href = buildStudioPath(location);
+  useEffect(() => {
+    if (openMusicAt === href) setOverlay("bin");
+  }, [href, openMusicAt, setOverlay]);
   return (
     <MobileSheet side="bottom" height="tall" className="h-[88dvh]" open={open && location.session === null}
       onOpenChange={next => setOverlay(next ? "bin" : "none")} aria-label={t("studio_bin")} data-testid="studio-bin-sheet">
