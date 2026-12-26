@@ -9,6 +9,7 @@ from .base import (
     Answer,
     BinaryAnswer,
     ChoiceAnswer,
+    ChoiceQuestion,
     DecisionRequest,
     DecisionResponse,
     DecisionUsage,
@@ -60,7 +61,7 @@ def split_request(request: DecisionRequest, facts: DecisionFacts) -> list[Decisi
     return batches
 
 
-def _combine(parts: list[tuple[Answer, int]]) -> Answer:
+def _combine(question: Question, parts: list[tuple[Answer, int]]) -> Answer:
     """同一题分图请求时按图片数加权。分批评分没有联合置信度。"""
     first = parts[0][0]
     if len(parts) == 1:
@@ -69,20 +70,21 @@ def _combine(parts: list[tuple[Answer, int]]) -> Answer:
     if isinstance(first, BinaryAnswer):
         return BinaryAnswer(sum(a.probability * w for a, w in parts if isinstance(a, BinaryAnswer)) / total)
     weights: dict[str, float] = defaultdict(float)
-    complete = True
+    if isinstance(question, ChoiceQuestion):
+        choices = [(a, w) for a, w in parts if isinstance(a, ChoiceAnswer)]
+        options = set(question.choices)
+        if not all(
+            set(a.probabilities) == options and abs(sum(a.probabilities.values()) - 1.0) <= 0.05 for a, _ in choices
+        ):
+            for answer, weight in choices:
+                weights[answer.choice] += weight
+            return ChoiceAnswer(max(weights, key=weights.__getitem__))
     for answer, weight in parts:
         if isinstance(answer, ChoiceAnswer | ScoreAnswer):
-            values = answer.probabilities
-            if not values and isinstance(answer, ChoiceAnswer):
-                complete = False
-                weights[answer.choice] += weight / total
-                continue
-            for name, probability in values.items():
+            for name, probability in answer.probabilities.items():
                 weights[name] += probability * weight / total
     if isinstance(first, ChoiceAnswer):
         winner = max(weights, key=weights.__getitem__)
-        if not complete:
-            return ChoiceAnswer(winner)
         return ChoiceAnswer(winner, weights[winner], dict(weights))
     return ScoreAnswer(
         sum(a.score * w for a, w in parts if isinstance(a, ScoreAnswer)) / total, probabilities=dict(weights)
@@ -95,12 +97,14 @@ def merge_responses(batches: Sequence[DecisionRequest], responses: Sequence[Deci
         sum(r.usage.cache_read_tokens for r in responses),
         tuple(u for r in responses for u in r.usage.requests),
     )
+    questions: dict[str, Question] = {}
     parts: dict[str, list[tuple[Answer, int]]] = defaultdict(list)
     for batch, response in zip(batches, responses, strict=True):
         if response.blocked_reason:
             return DecisionResponse({}, usage, response.blocked_reason)
         images = {slot.slot_id for slot in batch.media_slots if slot.kind == "image"}
         for key, answer in response.answers.items():
-            weight = len(images.intersection(batch.questions[key].media_ids or ()))
+            questions[key] = batch.questions[key]
+            weight = len(images.intersection(questions[key].media_ids or ()))
             parts[key].append((answer, weight))
-    return DecisionResponse({key: _combine(group) for key, group in parts.items()}, usage)
+    return DecisionResponse({key: _combine(questions[key], group) for key, group in parts.items()}, usage)
