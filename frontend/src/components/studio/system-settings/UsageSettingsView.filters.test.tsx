@@ -29,6 +29,14 @@ describe("UsageSettingsView filters", () => {
     await i18n.changeLanguage("zh");
   });
 
+  it("restores the decision filter and requests decision records and totals", async () => {
+    renderUsageRecordsSection("section=usage&u_media=decision");
+    await waitFor(() => expect(API.getUsageRecords).toHaveBeenCalled());
+    expect(screen.getByLabelText("媒体类型")).toHaveTextContent("决策");
+    expect(vi.mocked(API.getUsageRecords).mock.calls.at(-1)?.[0]?.mediaTypes).toEqual(["decision"]);
+    expect(vi.mocked(API.getUsageSummary).mock.calls.at(-1)?.[0]?.mediaType).toBe("decision");
+  });
+
   it("sends a local-midnight since and the browser time zone in the real request", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date(2026, 2, 15, 8, 30));

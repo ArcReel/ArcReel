@@ -24,12 +24,13 @@ import { Input } from "@/components/ui/input";
 import type { ProviderConfigDetail, ProviderField, ProviderMultiplierInfo } from "@/types";
 import { parseMultiplier } from "@/utils/providers/multiplier";
 
-const MEDIA_TYPE_ORDER = ["image", "video", "text", "audio"];
+const MEDIA_TYPE_ORDER = ["image", "video", "text", "audio", "decision"];
 const MEDIA_TYPE_LABEL_KEY: Record<string, string> = {
   image: "media_type_image",
   video: "media_type_video",
   text: "media_type_text",
   audio: "media_type_audio",
+  decision: "media_type_decision",
 };
 
 function mediaTypeRank(kind: string): number {

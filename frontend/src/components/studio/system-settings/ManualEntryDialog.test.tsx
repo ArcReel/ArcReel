@@ -7,6 +7,21 @@ import { API } from "@/api";
 import { ManualEntryDialog } from "./ManualEntryDialog";
 
 describe("ManualEntryDialog", () => {
+  it("saves decision input capabilities and request limits", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "getNewEntryHints").mockResolvedValue({ existing: null, durations: null });
+    const onConfirm = vi.fn();
+    render(<ManualEntryDialog open onOpenChange={vi.fn()} initialName="judge" onConfirm={onConfirm} />);
+    await user.type(screen.getByLabelText("模型厂商"), "acme");
+    await user.click(screen.getByRole("button", { name: "决策" }));
+    await user.click(within(screen.getByLabelText("「图片输入」的值")).getByText("支持"));
+    await user.type(screen.getByLabelText("「每题最多图片数」的值"), "3");
+    await user.click(screen.getByRole("button", { name: "确定" }));
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({
+      media_type: "decision", facts: expect.objectContaining({ image_input: true, max_images_per_question: 3 }),
+    }));
+  });
+
   it("stops blocking confirm after switching media type away from a field left invalid", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "getNewEntryHints").mockResolvedValue({ existing: null, durations: null });

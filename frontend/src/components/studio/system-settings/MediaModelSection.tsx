@@ -7,11 +7,13 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type {
   AutoBackendsResponse,
+  DecisionTarget,
   RecommendationChange,
   SystemConfigSettings,
   SystemConfigOptions,
@@ -60,6 +62,7 @@ const MEDIA_MODEL_KEYS = [
   "default_image_backend_t2i",
   "default_image_backend_i2i",
   "default_audio_backend",
+  "default_decision_backend",
   "narration_voice",
   "narration_speed",
   "video_generate_audio",
@@ -121,6 +124,56 @@ function FieldHint({ id, children }: { id?: string; children: React.ReactNode })
     <p id={id} className="text-xs text-muted-foreground">
       {children}
     </p>
+  );
+}
+
+function DecisionModelCard({ decision, value, onChange, providerNames, modelNames }: {
+  decision: NonNullable<SystemConfigOptions["decision"]>;
+  value: string;
+  onChange: (value: string) => void;
+  providerNames: Record<string, string>;
+  modelNames: Record<string, string>;
+}) {
+  const { t } = useTranslation("dashboard");
+  const title = t("global_bucket_label_default_decision_backend");
+  const keyOf = (item: DecisionTarget) => `${item.provider_id}/${item.model_id}`;
+  const describe = (item: DecisionTarget) =>
+    `${providerNames[item.provider_id] || item.provider_id} · ${modelNames[keyOf(item)] || item.model_id}`;
+  const selected = value ? decision.candidates.find((item) => keyOf(item) === value) : decision.automatic;
+  const choices = [
+    { value: "", label: t("pm_decision_auto") },
+    { value: "off", label: t("pm_decision_off") },
+    ...decision.candidates.map((item) => ({ value: keyOf(item), label: describe(item) })),
+  ];
+  const modalities = [
+    ["image_input", "tool_summary_media_type_image"],
+    ["video_input", "media_type_video"],
+    ["audio_input", "media_type_audio"],
+  ] as const;
+  return (
+    <ChannelCard title={title} description={t("pm_decision_hint")}>
+      <Select<string> value={value} items={choices} onValueChange={(next) => { if (next !== null) onChange(next); }}>
+        <SelectTrigger aria-label={title} className="w-full">
+          <SelectValue>{choices.find((item) => item.value === value)?.label ?? value}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {choices.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      {selected ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {!value && <span className="break-all">{describe(selected)}</span>}
+          {modalities.map(([key, label]) => selected.capabilities[key] && (
+            <span key={key} className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">{t(label)}</span>
+          ))}
+          {!selected.capabilities.image_input && <span>{t("pm_decision_no_image")}</span>}
+        </div>
+      ) : value !== "off" && (
+        <p className={value ? "text-sm text-warn" : "text-sm text-muted-foreground"}>
+          {t(value ? "pm_decision_unavailable" : "pm_decision_empty")}
+        </p>
+      )}
+    </ChannelCard>
   );
 }
 
@@ -586,6 +639,16 @@ export function MediaModelSection() {
           <FieldHint id="narration-speed-hint">{t(capabilities?.supportsSpeed === false ? "project_narration_speed_unsupported" : "narration_speed_hint")}</FieldHint>
         </div>
       </ChannelCard>
+
+      {options.decision && (
+        <DecisionModelCard
+          decision={options.decision}
+          value={fields.default_decision_backend ?? ""}
+          providerNames={allProviderNames}
+          modelNames={allModelNames}
+          onChange={(value) => setFields((prev) => ({ ...prev, default_decision_backend: value }))}
+        />
+      )}
 
       <ChannelCard title={t("auxiliary_text_model")} description={t("auxiliary_text_hint")}>
         <AuxiliaryModelPicker choices={auxiliaryChoices} value={fields.text_generation_model ?? ""}

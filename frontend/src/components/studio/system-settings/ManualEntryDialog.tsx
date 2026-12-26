@@ -1,3 +1,4 @@
+import { MODEL_MEDIA_TYPES as MEDIA_TYPES } from "@/types/providers/custom-provider";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
@@ -17,12 +18,12 @@ import { EDITABLE_FACTS } from "./providerModelEntry";
 
 type MediaType = ProviderModelItem["media_type"];
 
-const MEDIA_TYPES: readonly MediaType[] = ["text", "image", "video", "audio"];
-
 const FILL_IN_FACTS = (media: MediaType): CapabilityKey[] => EDITABLE_FACTS[media].filter((key) => key !== "duration_constraints");
 
 function defaultFacts(media: MediaType): Record<string, unknown> {
   switch (media) {
+    case "decision":
+      return { image_input: false, video_input: false, audio_input: false };
     case "text":
       return { image_input: false, structured_output: false };
     case "image":

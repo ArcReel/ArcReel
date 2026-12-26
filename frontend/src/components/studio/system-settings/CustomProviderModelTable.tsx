@@ -32,6 +32,7 @@ const MEDIA_LABEL_KEY: Record<MediaType, string> = {
   image: "media_type_image",
   video: "media_type_video",
   audio: "media_type_audio",
+  decision: "media_type_decision",
 };
 const MEDIA_ORDER = Object.keys(MEDIA_LABEL_KEY) as MediaType[];
 

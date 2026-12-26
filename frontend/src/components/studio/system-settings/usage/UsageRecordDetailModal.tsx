@@ -468,7 +468,7 @@ export function UsageRecordDetailModal({
                   )}
                 </Group>
 
-                {detail.media_type === "text" && (
+                {(detail.media_type === "text" || detail.media_type === "decision") && (
                   <Group title={t("dashboard:usage_detail_group_usage")}>
                     <UsageGroup detail={detail} />
                   </Group>

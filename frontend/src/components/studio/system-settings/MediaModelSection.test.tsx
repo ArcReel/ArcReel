@@ -62,6 +62,33 @@ describe("MediaModelSection", () => {
     vi.spyOn(providerModels, "getCustomProviderModels").mockResolvedValue([]);
   });
 
+  it("previews the resolved decision model and saves off independently", async () => {
+    const user = userEvent.setup();
+    const target = {
+      provider_id: "custom-1", model_id: "judge", endpoint: "systemone",
+      capabilities: { image_input: true, video_input: true, audio_input: false },
+    };
+    const options = {
+      ...CONFIG.options, provider_names: { "custom-1": "Relay" },
+      decision: { status: "ready" as const, target, automatic: target, candidates: [target] },
+    };
+    vi.mocked(API.getSystemConfig).mockResolvedValue({ ...CONFIG, options });
+    const patch = vi.spyOn(API, "updateSystemConfig").mockResolvedValue({
+      options, settings: { ...CONFIG.settings, default_decision_backend: "off" },
+    });
+    render(<MediaModelSection />);
+    const picker = await screen.findByLabelText("默认决策模型");
+    expect(picker).toHaveTextContent("自动");
+    expect(screen.getByText("Relay · judge")).toBeVisible();
+    expect(screen.getByText("图像")).toBeVisible();
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "关闭" }));
+    expect(picker).toHaveTextContent("关闭");
+    expect(screen.queryByText("图像")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(patch).toHaveBeenCalledWith({ default_decision_backend: "off" });
+  });
+
   it("lets the user retry a failed initial configuration load", async () => {
     vi.mocked(API.getSystemConfig).mockRejectedValueOnce(new Error("配置暂时不可用"));
     render(<MediaModelSection />);
