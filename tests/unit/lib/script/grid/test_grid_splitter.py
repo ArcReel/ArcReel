@@ -1,6 +1,7 @@
 """Tests for lib/script/grid/splitter.py."""
 
-from PIL import Image
+import pytest
+from PIL import Image, ImageDraw
 
 from lib.script.grid.splitter import center_crop_to_ratio, split_grid_image
 
@@ -37,3 +38,24 @@ class TestSplitGridImage:
         cells = split_grid_image(grid, 2, 2, "16:9", edge_margin=0.02)
         for cell in cells:
             assert cell.size[0] < 200
+
+    @pytest.mark.parametrize("divider", [(255, 255, 255), (0, 0, 0), (255, 0, 127)])
+    def test_strips_offset_dividers_and_outer_frame(self, divider):
+        grid = Image.new("RGB", (1000, 1000))
+        draw = ImageDraw.Draw(grid)
+        colors = [(30, 60, 90), (90, 120, 150), (180, 80, 40), (40, 140, 240)]
+        for i, color in enumerate(colors):
+            x, y = i % 2 * 520, i // 2 * 470
+            draw.rectangle((x, y, x + 519, y + 529), fill=color)
+        draw.rectangle((520, 0, 532, 999), fill=divider)
+        draw.rectangle((0, 470, 999, 482), fill=divider)
+        draw.rectangle((0, 0, 999, 999), outline=divider, width=9)
+        cells = split_grid_image(grid, 2, 2, "1:1")
+        for cell, color in zip(cells, colors, strict=True):
+            assert cell.getcolors() == [(cell.width * cell.height, color)]
+
+    def test_incomplete_dividers_fall_back_to_one_percent_inset(self):
+        grid = Image.new("RGB", (400, 400), "gray")
+        ImageDraw.Draw(grid).line((200, 0, 200, 399), fill="black", width=3)
+        cells = split_grid_image(grid, 2, 2, "1:1")
+        assert [cell.size for cell in cells] == [(196, 196)] * 4
