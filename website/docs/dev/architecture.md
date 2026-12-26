@@ -64,7 +64,9 @@ flowchart TB
 
 切分接口和 `split_grids` 可传 `scene_ids`，只为选中且仍在脚本中的镜头新增版本。`list_grids` 返回已落格的 `split_scene_ids`。部分切分后省略 `scene_ids` 可补切剩余画格。每格依据本镜起始画面的提示词，视频提示词不参与时效判断。
 
-沿用设定图时，从 `GET asset-sheets/status`（`get_asset_sheet_status`）取得 `keep_token`，与同一行的 `unit_id` 一起提交给 `POST asset-sheets/keep` 或 `keep_asset_sheet`。版本或依据变化后须重读。沿用旧图按当前全部依据认可选中版本，保留原始生成记录。`upsert_project_assets` 和 `patch_episode_script` 可传 `keep_existing_images: true`，随本次修改一并认可相关图片。
+沿用设定图时，从 `GET asset-sheets/status`（`get_asset_sheet_status`）取得 `keep_token`，与同一行的 `unit_id` 一起提交给 `POST asset-sheets/keep` 或 `keep_asset_sheet`。版本或依据变化后须重读。沿用旧图按当前全部依据认可选中版本，保留原始生成记录。
+
+通过 REST 保存资产或剧本时，支持随修改沿用旧图的接口（`PUT /assets`、`PATCH /assets/...`、`PATCH /episodes/{ep}/script`）可传 `keep_existing_images: true`。通过 MCP 沿用图片时，按工具列表调用 `keep_asset_sheet` 沿用设定图，或调用 `keep_shot_image` 沿用分镜图。
 
 ### 编辑单元与离开拦截 {#edit-unit-and-leave-guard}
 

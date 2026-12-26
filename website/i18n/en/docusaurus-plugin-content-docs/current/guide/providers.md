@@ -52,9 +52,11 @@ ArcReel selects the execution model in priority order, checking project settings
 
 ### Default decision model {#decision-model}
 
-For media evaluation, open **Default models → Default decision model**. **Automatic** requires image input and favors models that accept both video and audio. You can select a specific model or choose **Off** to stop automatic evaluation and hide `evaluate_media`. If a selected model becomes unavailable, check its credentials and enabled status. ArcReel will not switch models automatically.
+For media evaluation, open **Default models → Default decision model**. **Automatic** only selects models with **Image input** enabled and favors models that accept both video and audio. You can select a specific model or choose **Off** to stop automatic evaluation and hide `evaluate_media`. If a selected model becomes unavailable, check its credentials and enabled status. ArcReel will not switch models automatically.
 
-Choose a decision endpoint (`decision`) when adding a model manually. A connection test sends a real yes-or-no question. Evaluation sends media and context to the provider and can incur charges. Check decision calls in usage records. Models that accept only images receive timestamped video contact sheets and local measurements. These cannot verify spoken words.
+When adding a catalog entry manually, set the media type to **Decision**. In the provider’s model row, choose the endpoint that matches the provider’s protocol (**Gemini Decisions**, **OpenAI Decisions**, or **SystemOne**). Enable each input type the model supports (**Image input**, **Video input**, or **Audio input**).
+
+A connection test sends a real yes-or-no question. Evaluation sends media and context to the provider and can incur charges. Check decision calls in usage records. Models that accept only images receive timestamped video contact sheets and local measurements. These cannot verify spoken words.
 
 ### Enable, sync, and retire models {#enable-and-sync}
 

@@ -448,7 +448,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     logger.info("启动 GenerationWorker...")
     app.state.decision_service = decision_service.DecisionService(on_change=notify_tools_changed)
     picker = CandidatePicker()
-    assistant.assistant_service.wakeup_coordinator.candidate_picks = picker.pending
+    assistant.assistant_service.wakeup_coordinator.candidate_picks = picker.pending_by_group
     worker = create_generation_worker()
     app.state.generation_worker = worker
     from server.services.tasks.worker_runtime import register_active_generation_worker

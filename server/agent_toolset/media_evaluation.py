@@ -99,7 +99,7 @@ async def _media_slots(path: Path, caps: DecisionFacts, row: dict[str, Any]) -> 
     row["media_type"] = kind
     if kind == "audio" and caps.audio_input:
         mime = await asyncio.to_thread(mimetypes.guess_file_type, path)
-        return [DecisionMediaSlot(name, "audio", path, mime[0] or "audio/mpeg")]
+        return [DecisionMediaSlot(name, "audio", await asyncio.to_thread(path.read_bytes), mime[0] or "audio/mpeg")]
     if kind == "image" and caps.image_input:
         return [DecisionMediaSlot(name, "image", await asyncio.to_thread(_jpeg, path), "image/jpeg")]
     if kind != "video" or not (caps.video_input or caps.image_input):

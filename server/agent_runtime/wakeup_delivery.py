@@ -38,6 +38,7 @@ from lib.generation.generation_queue import (
     GenerationQueue,
     add_batch_lifecycle_listener,
 )
+from lib.generation.generation_result import generation_warnings_from_result, provider_checkpoint_from_task
 from lib.material.materials import get_project_material
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import ProjectMigrationError
@@ -152,6 +153,20 @@ def _currency_resolver(projects: ProjectManager | None, project_name: str) -> Ar
         return None
 
 
+def _use_selected_candidate(item: dict[str, Any], choices: dict[int, dict[str, Any]], current_version: int) -> None:
+    selected = choices.get(current_version)
+    if not selected or selected["task_id"] == item["task_id"]:
+        return
+    result = selected["result"]
+    checkpoint = provider_checkpoint_from_task(selected)
+    item.update(
+        task_id=selected["task_id"],
+        artifact_path=result.get("file_path") or item["artifact_path"],
+        provider_checkpoint=checkpoint.model_dump(mode="json") if checkpoint else None,
+        warnings=[w.model_dump(mode="json") for w in generation_warnings_from_result(result)],
+    )
+
+
 def _attach_evaluations(
     projects: ProjectManager, project: str, items: list[dict[str, Any]], tasks: dict[str, dict[str, Any]]
 ) -> None:
@@ -160,20 +175,35 @@ def _attach_evaluations(
     except FileNotFoundError, ProjectMigrationError, ValueError:
         return
     versions = VersionManager(root)
+    candidates: dict[tuple[str, str, str], dict[int, dict[str, Any]]] = {}
+    for task in tasks.values():
+        result = task.get("result") or {}
+        group = task.get("candidate_group_id")
+        if group and result.get("version") and result.get("resource_type") and result.get("resource_id"):
+            key = (group, result["resource_type"], result["resource_id"])
+            candidates.setdefault(key, {})[result["version"]] = task
     for item in items:
-        result = tasks.get(item["task_id"], {}).get("result") or {}
+        task = tasks.get(item["task_id"], {})
+        result = task.get("result") or {}
         try:
             if material := result.get("material_id"):
                 params = get_project_material(root, material).generation_params or {}
                 record = MediaEvaluationRecord.model_validate(params["evaluation"]) if "evaluation" in params else None
             elif result.get("version") and result.get("resource_type") and result.get("resource_id"):
-                record = versions.get_evaluation(result["resource_type"], result["resource_id"], result["version"])
+                kind, resource = result["resource_type"], result["resource_id"]
+                group = task.get("candidate_group_id")
+                choices = candidates.get((group, kind, resource), {}) if group else {}
+                if len(choices) > 1:
+                    _use_selected_candidate(item, choices, versions.get_current_version(kind, resource))
+                    result = tasks[item["task_id"]]["result"]
+                record = versions.get_evaluation(kind, resource, result["version"])
             else:
                 continue
             if record is not None:
                 item["evaluation"] = record.model_dump(
                     mode="json", include={"verdict", "score", "tags", "recommended_out_sec", "auto_selected"}
                 )
+                item["evaluation"]["version"] = result.get("version", 1)
         except OSError, ValueError, LookupError:
             logger.warning("Skipping unavailable evaluation for task %s", item["task_id"])
 
@@ -208,7 +238,7 @@ class WakeupDeliveryCoordinator:
         self._dispatcher = dispatcher
         self._session_factory = session_factory or getattr(queue, "session_factory", None) or safe_session_factory
         self._projects = projects
-        self.candidate_picks: set[asyncio.Task[None]] | None = None
+        self.candidate_picks: dict[str, set[asyncio.Task[None]]] | None = None
         self._receipt_checker = receipt_checker
         self._on_presented = on_presented
         self._held_by_engine = held_by_engine
@@ -674,9 +704,15 @@ class WakeupDeliveryCoordinator:
         ]
         if not items:
             return payload
-        tasks = await self._queue.get_tasks_by_id([item["task_id"] for item in items], project_name=batch.project)
-        if self.candidate_picks and any(task.get("candidate_group_id") for task in tasks.values()):
-            await asyncio.wait(tuple(self.candidate_picks))
+        task_ids = {member.task_id for member in batch.members if member.status == "succeeded" and member.task_id}
+        tasks = await self._queue.get_tasks_by_id(list(task_ids), project_name=batch.project)
+        if self.candidate_picks:
+            groups = {group for task in tasks.values() if (group := task.get("candidate_group_id"))}
+            matching = {pick for group in groups for pick in self.candidate_picks.get(group, ())}
+            if matching:
+                _, pending = await asyncio.wait(matching, timeout=5.0)
+                if pending:
+                    logger.warning("Timed out waiting for candidate picks for batch %s", batch.batch_id)
         await asyncio.to_thread(_attach_evaluations, self._projects, batch.project, items, tasks)
         return payload
 

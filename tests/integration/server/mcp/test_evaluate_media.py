@@ -139,6 +139,19 @@ async def test_video_adaptation_and_named_answers(project, video, audio):
         assert ((await probe_media(path)).first_stream("audio") is not None) == audio
 
 
+async def test_missing_audio_is_reported_before_sending_any_targets(project):
+    ctx, service = project
+    service.current_target.return_value = model(audio_input=True)
+    audio = {**VIDEO, "resource_type": "audio"}
+    result = await run_declared_tool(
+        "evaluate_media", ctx, {"targets": [audio, {**audio, "resource_id": "E1S02"}], "questions": PLOT}
+    )
+    assert result.problem
+    assert result.problem.code == "invalid_request"
+    assert "目标 2" in result.problem.detail
+    service.decide.assert_not_awaited()
+
+
 async def test_reject_unsupported_inputs_and_questions(project):
     ctx, service = project
     service.current_target.return_value = model(image_input=True, question_kinds=("binary",))

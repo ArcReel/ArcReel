@@ -92,7 +92,9 @@ async def evaluate_media(
         audio=caps.video_input and caps.audio_input,
         resolution="low" if "low" in caps.resolutions else None,
     )
-    response = await service.decide(request, project_name=project, user_id=user_id, segment_id=resource_id)
+    response = await service.decide(
+        request, project_name=project, user_id=user_id, segment_id=resource_id, expected_target=target
+    )
     if response is None or response.blocked_reason:
         logger.warning("Media evaluation skipped: decision unavailable or blocked")
         return None
@@ -217,33 +219,37 @@ async def select_candidate(tasks: list[Task]) -> None:
         return
 
 
-async def _select_finished_groups(ids: tuple[str, ...]) -> None:
+async def _select_finished_group(group: str) -> None:
     try:
         async with async_session_factory() as session:
-            groups = select(Task.candidate_group_id).where(Task.task_id.in_(ids), Task.candidate_group_id.is_not(None))
-            rows = await session.scalars(select(Task).where(Task.candidate_group_id.in_(groups)))
-            by_group: dict[str, list[Task]] = {}
-            for row in rows:
-                if row.candidate_group_id:
-                    by_group.setdefault(row.candidate_group_id, []).append(row)
-        for tasks in by_group.values():
-            if len(tasks) >= 2 and all(t.status in TERMINAL_TASK_STATUSES for t in tasks):
-                await select_candidate(tasks)
+            tasks = list(await session.scalars(select(Task).where(Task.candidate_group_id == group)))
+        if len(tasks) >= 2 and all(t.status in TERMINAL_TASK_STATUSES for t in tasks):
+            await select_candidate(tasks)
     except Exception:
-        logger.warning("Could not select evaluated candidate", exc_info=True)
+        logger.warning("Could not select evaluated candidate for group %s", group, exc_info=True)
 
 
 class CandidatePicker:
     def __init__(self) -> None:
-        self.pending: set[asyncio.Task[None]] = set()
+        self.pending_by_group: dict[str, set[asyncio.Task[None]]] = {}
         self.unsubscribe = add_batch_lifecycle_listener(self.on_batch)
 
     def on_batch(self, event: BatchLifecycleEvent) -> None:
-        if event.kind == "tasks_terminal":
-            task = asyncio.create_task(_select_finished_groups(event.task_ids))
-            self.pending.add(task)
-            task.add_done_callback(self.pending.discard)
+        for group in event.candidate_group_ids:
+            self._schedule(group)
+
+    def _schedule(self, group: str) -> None:
+        pending = self.pending_by_group.setdefault(group, set())
+
+        def finished(task: asyncio.Task[None]) -> None:
+            pending.discard(task)
+            if not pending:
+                del self.pending_by_group[group]
+
+        task = asyncio.create_task(_select_finished_group(group))
+        pending.add(task)
+        task.add_done_callback(finished)
 
     async def stop(self) -> None:
         self.unsubscribe()
-        await asyncio.gather(*self.pending)
+        await asyncio.gather(*(task for tasks in self.pending_by_group.values() for task in tasks))
