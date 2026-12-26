@@ -56,6 +56,20 @@ Dependencies point strictly from `server/` to `lib/`. Domain rules and infrastru
 
 The workbench loads the initial project view via `GET /api/v1/projects/{name}/workspace` (manifest, episode summaries, and asset fingerprints) and fetches episode scripts and asset details on demand. Concurrent identical reads coalesce in the service layer through `RequestCoalescer`. Script, source-text, and timeline writes check revision numbers under project or timeline write locks and return HTTP 409 on stale revisions.
 
+### Split composites and keep images {#grid-and-image-review}
+
+The workbench requests `GET /grids?review_episode=1` to list composites awaiting review in episode 1. This list and the batch estimate use the same artifact manifest. It lists only completed, usable composites with at least one unsplit cell. Omit the parameter for all records.
+
+For composite review, `GET /grids/{grid_id}/preview` returns a PNG and its SHA-256 digest in the `X-ArcReel-SHA256` response header. The workbench sends this digest as `expected_sha256` to `POST /grids/{grid_id}/split`. The server checks the digest against the snapshot it uses for splitting. If the digest differs, the composite has already been fully split, its manifest entry is no longer valid, or all member shots have been removed from the episode, the server returns HTTP 409 and leaves storyboard images and their versions unchanged. Omitting the field still splits the current composite.
+
+The split endpoint and `split_grids` accept optional `scene_ids`. Only selected shots still in the script receive new versions. `list_grids` returns `split_scene_ids`. After a partial split, omit `scene_ids` to apply the remaining cells. Each cell depends on the opening image prompt, independently of the video prompt.
+
+To keep an asset sheet, read `keep_token` from `GET asset-sheets/status` (`get_asset_sheet_status`) and send it with the same row’s `unit_id` to `POST asset-sheets/keep` or `keep_asset_sheet`. Read again if the version or inputs change. Keeping an image accepts all current inputs for that version and preserves the original generation record.
+
+To keep affected images when editing assets or scripts, pass `keep_existing_images: true` to the MCP tool `upsert_project_assets` or `patch_episode_script`. The REST `PATCH` endpoints for asset items and derivatives also accept this flag when updating descriptions.
+
+To keep an asset sheet separately, call `POST .../asset-sheets/keep` or the MCP tool `keep_asset_sheet`. To keep a storyboard image separately, read the shot status with `GET .../episodes/{episode}/shot-status` first, then call `POST .../storyboards/keep`.
+
 ### Edit units and leave guards {#edit-unit-and-leave-guard}
 
 `components/shared/edit-unit/useEditUnit` manages saved snapshots, dirty state, and save lifecycles for forms, while `LeaveGuardProvider` prompts before leaving a view with unsaved changes. Immediate actions run outside edit units.
@@ -74,6 +88,12 @@ Embedded Agents run through the unified driver interface in `server/agent_runtim
 All projects share `agent_runtime_profile/AGENTS.md`. `lib/agent/skill_files.py` resolves skills in order of enabled project, global, and built-in versions, and `lib/agent/profile_manifest.py` syncs active skills into `.agents/skills/` alongside Claude Code links and a `CLAUDE.md` bridge.
 
 `agent_runtime_profile/.agents/skills/` maintains six built-in creative and adapter skills (`generate-script`, `generate-assets`, `generate-storyboard`, `edit-video`, `skill-creator`, and `adapt-custom-endpoint`). On release, `.github/workflows/sync-public-skills.yml` publishes all six built-in skills plus `skills/setup-arcreel-skills/` (seven skills total) to the public `ArcReel/skills` mirror. After editing built-in skills, run `uv run python scripts/lint_agent_runtime_profile.py` to check tool names, links, and eval fixtures.
+
+### Media evaluation tool {#evaluate-media}
+
+Both MCP hosts expose the read-only `evaluate_media` tool only when a decision model is available. Discovery reads the cached target. After configuration changes, clients subscribed to `notifications/tools/list_changed` should refresh the list. Other clients can call `tools/list` again. The schema reflects the active input types and question kinds.
+
+Send up to 32 `targets` of kind `target` or `material`, optional shared `context`, and a `questions` map keyed by question name. Each entry has `instructions` and a `kind` of `binary`, `choice` (with `choices`), or `score` (with ordered `levels`). External clients also specify `project`. Each entry in `evaluation.items` contains named answers and, for video, local signals. The ledger records one `media_evaluation` call. Batch wakeups include saved verdicts, scores, tags, suggested out-points, and automatic selections in `generation_result.items[].evaluation`.
 
 ## Project data and materials {#project-and-asset-model}
 
@@ -94,7 +114,7 @@ Cross-media capability evaluation and channel assembly follow an acyclic depende
 | --- | --- |
 | `lib/capabilities/` | Pure capability kernel combining model catalog entries, endpoint protocol limits, and overrides into immutable snapshots without config, database, or network access. |
 | `lib/config/` | Low-level reads for global/project settings, credentials, and preferences. |
-| `lib/backends/` and `lib/custom_provider/` | Text, image, video, and audio channel protocols plus built-in and custom endpoint definitions. |
+| `lib/backends/` and `lib/custom_provider/` | Text, image, video, audio, and decision backend protocols, built-in and custom endpoint descriptions, standalone endpoint-definition decoding, and settings capability views. |
 | `lib/video_runtime/` | Provider channel assembly, single-model connectivity checks, and video job recovery. |
 
 See [ADR 0013](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0013-catalog-and-provider-models.md), [ADR 0015](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0015-request-capabilities.md), and [docs/api-docs](https://github.com/ArcReel/ArcReel/tree/main/docs/api-docs).

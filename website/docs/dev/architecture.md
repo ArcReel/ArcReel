@@ -56,6 +56,20 @@ flowchart TB
 
 项目首屏优先调用 `GET /api/v1/projects/{name}/workspace` 获取账本、分集摘要与资产指纹，单集脚本正文和资产详情按需读取，服务层通过 `RequestCoalescer` 合并并发在途只读请求。所有脚本、原文与时间线写入都在项目或时间线写锁内校验修订号，版本冲突返回 HTTP 409，避免跨窗口或 Agent 并发覆盖。
 
+### 联合图切分与沿用旧图 {#grid-and-image-review}
+
+工作台通过 `GET /grids?review_episode=1` 查询第 1 集待审阅的联合图。该列表与批量估算共用产物清单，只包含已完成、仍有待切画格且可用的图片。省略参数时返回全部记录。
+
+在工作台审阅联合图时，`GET /grids/{grid_id}/preview` 返回 PNG，并在 `X-ArcReel-SHA256` 响应头中提供该图片的 SHA-256 摘要。工作台确认切分时将摘要作为 `expected_sha256` 发送到 `POST /grids/{grid_id}/split`。服务端用实际切分的图片快照核对摘要。图片内容不一致、该版已全部切分、清单登记失效或本集已删除全部成员时，服务端返回 HTTP 409，保留原有分镜图和版本。省略该字段时仍切分当前联合图。
+
+切分接口和 `split_grids` 可传 `scene_ids`，只为选中且仍在脚本中的镜头新增版本。`list_grids` 返回已落格的 `split_scene_ids`。部分切分后省略 `scene_ids` 可补切剩余画格。每格依据本镜起始画面的提示词，视频提示词不参与时效判断。
+
+沿用设定图时，从 `GET asset-sheets/status`（`get_asset_sheet_status`）取得 `keep_token`，与同一行的 `unit_id` 一起提交给 `POST asset-sheets/keep` 或 `keep_asset_sheet`。版本或依据变化后须重读。沿用旧图按当前全部依据认可选中版本，保留原始生成记录。
+
+修改资产或剧本时，可在 MCP 工具 `upsert_project_assets` 和 `patch_episode_script` 中传入 `keep_existing_images: true`，沿用受影响的图片。通过 REST 修改资产条目或衍生资产的描述时，两个 `PATCH` 接口也支持该参数。
+
+单独沿用设定图时，调用 `POST .../asset-sheets/keep` 或 MCP 工具 `keep_asset_sheet`。单独沿用分镜图时，先用 `GET .../episodes/{episode}/shot-status` 读取镜头状态，再调用 `POST .../storyboards/keep`。
+
 ### 编辑单元与离开拦截 {#edit-unit-and-leave-guard}
 
 `components/shared/edit-unit/useEditUnit` 统一管理表单的已保存快照、未保存脏态与提交状态，`LeaveGuardProvider` 在切换路由或工作区前拦截未保存改动。即时生效的操作独立于编辑单元之外。
@@ -74,6 +88,12 @@ flowchart TB
 所有项目共用 `agent_runtime_profile/AGENTS.md`。`lib/agent/skill_files.py` 按「项目启用 → 全局 → 内置」优先级解析技能，`lib/agent/profile_manifest.py` 将生效技能同步到 `.agents/skills/` 并维护 Claude Code 链接与 `CLAUDE.md` 桥接。
 
 `agent_runtime_profile/.agents/skills/` 维护 6 个内置创作与适配技能（`generate-script`、`generate-assets`、`generate-storyboard`、`edit-video`、`skill-creator`、`adapt-custom-endpoint`）。发布新版时，`.github/workflows/sync-public-skills.yml` 会将这 6 个内置技能连同 `skills/setup-arcreel-skills/` 共 7 个技能同步到公开镜像 `ArcReel/skills`。修改内置技能后运行 `uv run python scripts/lint_agent_runtime_profile.py` 校验工具名、链接与评测集。
+
+### 媒体评估工具 {#evaluate-media}
+
+两个 MCP 宿主仅在决策模型可用时提供只读工具 `evaluate_media`。工具发现读取缓存的生效模型。配置变更后，订阅客户端收到 `notifications/tools/list_changed` 时应刷新列表，其他客户端可重新调用 `tools/list`。输入结构随可用模态和题型变化。
+
+传入最多 32 个 `targets`（`target` 或 `material`）、可选共享上下文 `context` 和按问题名组织的 `questions`。每题填写 `instructions` 和 `kind`，题型可为 `binary`、带 `choices` 的 `choice` 或带有序 `levels` 的 `score`。外部客户端还须传 `project`。`evaluation.items` 按目标返回各题答案和视频检测信号。账本记录一次 `media_evaluation` 调用。批次唤醒中的 `generation_result.items[].evaluation` 包含已保存的结论、分数、标签、建议出点和自动优选标记。
 
 ## 项目数据与素材 {#project-and-asset-model}
 
@@ -94,7 +114,7 @@ flowchart TB
 | --- | --- |
 | `lib/capabilities/` | 纯能力内核，依据模型目录、端点协议边界与能力覆盖输出不可变能力快照，不依赖配置、数据库或网络。 |
 | `lib/config/` | 底层全局与项目设置、凭证和偏好读取。 |
-| `lib/backends/` 与 `lib/custom_provider/` | 文本、图像、视频与音频调用通道协议、内置与自定义端点定义。 |
+| `lib/backends/` 与 `lib/custom_provider/` | 定义文本、图像、视频、音频和决策的调用通道协议、内置与自定义调用端点描述、端点定义独立解码及设置视图。 |
 | `lib/video_runtime/` | 装配供应商通道、单模型连通性探测与视频任务续查。 |
 
 设计背景见 [ADR 0013](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0013-catalog-and-provider-models.md) 与 [ADR 0015](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0015-request-capabilities.md)，上游接口参考见 [docs/api-docs](https://github.com/ArcReel/ArcReel/tree/main/docs/api-docs)。

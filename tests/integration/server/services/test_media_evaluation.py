@@ -71,6 +71,7 @@ async def test_video_adapts_to_the_target_and_supplies_local_measurements(tmp_pa
     )
     assert record
     assert record.verdict == "pass"
+    assert service.decide.await_args.kwargs["expected_target"] == target
     request = service.decide.await_args.args[0]
     assert "last_speech_end_seconds" in request.shared_text
     assert "line one" in request.shared_text

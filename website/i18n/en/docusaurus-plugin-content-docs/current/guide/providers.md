@@ -7,7 +7,7 @@ sidebar_position: 6
 
 # Providers and models {#providers}
 
-Configure providers and models for text, image, video, and voiceover (TTS) under **Settings → Providers & Models**. Media generation and provider-backed ArcReel Agents share the same keys and enabled model lists. To configure subscription accounts, local programs, or Agent Harnesses, see [Harness, MCP, and memory](./agent-engines.md).
+Configure providers and models for text, image, video, voiceover (TTS), and decisions under **Settings → Providers & Models**. Media generation and provider-backed ArcReel Agents share the same keys and enabled model lists. To configure subscription accounts, local programs, or Agent Harnesses, see [Harness, MCP, and memory](./agent-engines.md).
 
 ## Four-step quickstart {#quickstart}
 
@@ -50,10 +50,18 @@ Each connection profile under a vendor stores its own credentials, billing mode,
 
 ArcReel selects the execution model in priority order, checking project settings first, global **Default Models** second, and a matching custom provider default as fallback.
 
+### Default decision model {#decision-model}
+
+For media evaluation, open **Default models → Default decision model**. **Automatic** only selects models with **Image input** enabled and favors models that accept both video and audio. You can select a specific model or choose **Off** to stop automatic evaluation and hide `evaluate_media`. If a selected model becomes unavailable, check its credentials and enabled status. ArcReel will not switch models automatically.
+
+When adding a catalog entry manually, set the media type to **Decision**. In the provider’s model row, choose the endpoint that matches the provider’s protocol (**Gemini Decisions**, **OpenAI Decisions**, or **SystemOne**). Enable each input type the model supports (**Image input**, **Video input**, or **Audio input**).
+
+A connection test sends a real yes-or-no question. Evaluation sends media and context to the provider and can incur charges. Check decision calls in usage records. Models that accept only images receive timestamped video contact sheets and local measurements. These cannot verify spoken words.
+
 ### Enable, sync, and retire models {#enable-and-sync}
 
 - **Add and sync.** Click **Add model** to enable disabled official models, add a custom model ID, or pick from the catalog. Profiles that support discovery provide **Sync models**, which adds and enables discovered models without altering existing toggles or custom parameters. Vertex AI queries `global` and `us-central1` together and reports partial failures if one region times out.
-- **Disabling a model.** Turning off a model removes it from new selection menus right away, while projects or settings that already selected it continue working until you choose a replacement.
+- **Disabling a model.** Disabled models disappear from selection menus. Previously selected generation models keep working. Disabling your selected decision model pauses media evaluation until you enable it again or choose another model.
 - **Sunsetting and version requirements.** Model rows flag sunsetting, retired, unpriced, and newer-version-required models. Starting on the UTC retirement date, new submissions fail with the recommended replacement (and a quick-switch button where applicable), while video jobs submitted before retirement continue resuming after restarts.
 
 ### Model settings and effective capabilities {#model-capabilities}
@@ -123,7 +131,7 @@ Built-in profiles store multiple credentials with one active credential for new 
 
 ## Billing modes and cost tracking {#billing}
 
-Open **Settings → Usage & cost** and filter completed generation and Agent calls by date range, project, provider, model, or media type.
+Open **Settings → Usage & cost** and filter completed generation, decision, and Agent calls by date range, project, provider, model, or media type.
 
 ### Billing modes {#billing-modes}
 

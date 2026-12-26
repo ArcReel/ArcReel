@@ -13,6 +13,7 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
+from mcp.server.subscriptions import InMemorySubscriptionBus, ToolsListChanged
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, CallToolResult, Tool
@@ -28,10 +29,17 @@ from lib.script.source_loader import SourceLoader
 from lib.telemetry.client import telemetry
 from lib.telemetry.normalize import normalize_mcp_client_name
 from server.agent_toolset.agent_memory import MEMORY_TOOL_NAMES
-from server.agent_toolset.remote import RemoteMcpCallObservation, remote_mcp_call_observation, remote_tools
+from server.agent_toolset.media_evaluation import EVALUATE_MEDIA, evaluation_schema
+from server.agent_toolset.remote import (
+    PROJECT_PROPERTY,
+    RemoteMcpCallObservation,
+    remote_mcp_call_observation,
+    remote_tools,
+)
 from server.agent_toolset.toolset import AGENT_TOOLSET
 from server.http.auth import API_KEY_PREFIX
 from server.http.auth import verify_api_key as default_verify_api_key
+from server.services.decision_service import active_target
 from server.services.media.material_upload import fingerprint
 from server.services.runtime import Services
 
@@ -41,6 +49,35 @@ _MAX_REQUEST_BODY_BYTES = SourceLoader.DEFAULT_MAX_BYTES * 6 + 1024 * 1024
 _CLIENT_CACHE_MAX = 64
 _CLIENT_INFO_META_KEY = "io.modelcontextprotocol/clientInfo"
 _DECLARED_REMOTE_TOOLS = frozenset(decl.name for decl in AGENT_TOOLSET)
+
+
+tool_changes = InMemorySubscriptionBus()
+_pending_notifications: set[asyncio.Task[None]] = set()
+
+
+def notify_tools_changed() -> None:
+    task = asyncio.create_task(tool_changes.publish(ToolsListChanged()))
+    _pending_notifications.add(task)
+    task.add_done_callback(_pending_notifications.discard)
+
+
+async def adapt_evaluation_tool(tools: list[Tool], *, remote: bool) -> None:
+    for index, tool in enumerate(tools):
+        if tool.name != EVALUATE_MEDIA.name:
+            continue
+        model = await active_target()
+        if model is None:
+            tools.pop(index)
+            return
+        details, schema = evaluation_schema(model.capabilities)
+        if remote:
+            schema = {
+                **schema,
+                "properties": {"project": PROJECT_PROPERTY, **schema["properties"]},
+                "required": ["project", *schema["required"]],
+            }
+        tools[index] = tool.model_copy(update={"description": f"{tool.description}{details}", "input_schema": schema})
+        return
 
 
 def _remember_lru[K](cache: OrderedDict[K, str], key: K, value: str) -> None:
@@ -188,12 +225,14 @@ def build_remote_mcp_server(
     class RemoteServer(MCPServer):
         async def list_tools(self) -> list[Tool]:
             tools = await super().list_tools()
+            await adapt_evaluation_tool(tools, remote=True)
             if await asyncio.to_thread(memory.enabled):
                 return tools
             return [tool for tool in tools if tool.name not in MEMORY_TOOL_NAMES]
 
     server = RemoteServer(
         "arcreel",
+        subscriptions=tool_changes,
         tools=remote_tools(AGENT_TOOLSET, projects=projects, services=services),
         token_verifier=token_verifier or ArcApiKeyVerifier(),
         # ArcReel 只认静态 arc- API Key，没有 OAuth 授权服务器（ADR 0027），不声明 RFC 9728

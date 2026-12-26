@@ -26,6 +26,7 @@ from lib.infra.json_io import load_json_or_none
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import ResolvedMcpServer
 from lib.script.script_skeleton import SKELETONS, resolve_declared_kind
+from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.context_usage import (
     ContextUsageTracker,
@@ -229,12 +230,22 @@ def build_append_system_prompt(
     locale: str,
     user_id: str = DEFAULT_USER_ID,
     can_write_memory: bool = True,
+    decision_target: EffectiveDecisionTarget | None = None,
 ) -> str:
     parts = [
         f"Current ArcReel project: `{project_name}` (workspace directory: `{project_cwd}`).",
         f"Preferred user response locale: `{locale}`.",
         "Use the bound `arcreel` MCP tools to inspect and update project assets, scripts, storyboards, timelines and generation tasks.",
     ]
+    if decision_target and (decision_target.capabilities.image_input or decision_target.capabilities.video_input):
+        parts.append(
+            "Screen media using batch wakeup evaluation summaries first. For missing or custom checks, "
+            "use evaluate_media with questions based on the script, product references, memory and skills. "
+            "Use inspect_media only on the few flagged items. Prefer switching candidates or tightening the "
+            "timeline clip out-point to recommended_out_sec. If paid regeneration is essential, revise the "
+            "prompt or duration and respect session permissions. At most one autonomous rework per target "
+            "per user delegation, including across wakeups and child sessions."
+        )
     if mode_prompt := _project_mode_prompt(project_cwd):
         parts.append(mode_prompt)
     try:
