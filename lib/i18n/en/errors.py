@@ -308,6 +308,7 @@ MESSAGES = {
     "model_test_failed": "Model test failed: {err_msg}",
     "model_test_error_permission_denied": "Permission denied: this credential cannot invoke this model. Check your key permissions, quota, or IAM roles",
     "model_test_error_invalid_endpoint": "Model or endpoint unavailable. Check the model ID, base URL, and endpoint configuration",
+    "model_test_binary_required": "The connection test requires a model that supports binary questions",
     "model_test_model_discontinued": "This model has been discontinued and cannot be tested",
     "model_test_model_disabled": "This model is currently disabled. Enable it before testing",
     "model_test_version_gated": "This model requires ArcReel >= {version} and cannot be tested on the current version",

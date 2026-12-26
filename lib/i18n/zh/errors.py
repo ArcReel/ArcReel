@@ -303,6 +303,7 @@ MESSAGES = {
     "model_test_failed": "模型测试失败：{err_msg}",
     "model_test_error_permission_denied": "权限不足：当前凭证无权调用该模型，请检查密钥权限、配额或 IAM 角色",
     "model_test_error_invalid_endpoint": "模型或调用端点不可用，请检查模型 ID、接口地址与调用端点配置",
+    "model_test_binary_required": "连接测试需要模型支持是非题",
     "model_test_model_discontinued": "该模型已下线，无法执行连接测试",
     "model_test_model_disabled": "该模型当前处于停用状态，请先启用后再测试",
     "model_test_version_gated": "该模型需要 ArcReel ≥ {version}，当前版本无法测试",
