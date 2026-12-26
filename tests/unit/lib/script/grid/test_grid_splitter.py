@@ -59,3 +59,15 @@ class TestSplitGridImage:
         ImageDraw.Draw(grid).line((200, 0, 200, 399), fill="black", width=3)
         cells = split_grid_image(grid, 2, 2, "1:1")
         assert [cell.size for cell in cells] == [(196, 196)] * 4
+
+    @pytest.mark.parametrize("width", [1, 4])
+    def test_offset_dividers_on_flat_gray(self, width):
+        gray = (128, 128, 128)
+        grid = Image.new("RGB", (2048, 1152), gray)
+        draw = ImageDraw.Draw(grid)
+        draw.line((1060, 0, 1060, 1151), fill="white", width=width)
+        draw.line((0, 596, 2047, 596), fill="white", width=width)
+        cells = split_grid_image(grid, 2, 2, "16:9")
+        assert len(cells) == 4
+        for cell in cells:
+            assert cell.getcolors() == [(cell.width * cell.height, gray)]

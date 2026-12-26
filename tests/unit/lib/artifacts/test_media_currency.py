@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from lib.artifacts.artifact_manifest import (
+    ArtifactBasis,
     ArtifactKey,
     ArtifactManifest,
     ArtifactManifestEntry,
@@ -10,6 +11,7 @@ from lib.artifacts.artifact_manifest import (
     InMemoryArtifactManifestAdapter,
 )
 from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD, matching_grid_basis
+from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST
 from lib.artifacts.visual_artifact_provenance import (
     GridStoryboardVisual,
     build_asset_sheet_visual_basis,
@@ -103,3 +105,27 @@ def test_existing_media_remains_current():
             }
             basis = matching_grid_basis(basis, "grids", "G1", {IMAGE_ARTIFACT_BASIS_FIELD: saved})
         assert ArtifactManifest(adapter).compare(key, artifact_path=path, basis=basis).status is ArtifactStatus.CURRENT
+
+
+def test_kept_v1_grid_member_tracks_subsequent_edits():
+    def member(prompt, version, group="G1"):
+        cell = {"cell_index": 1, "resource_id": "B", "image_prompt": prompt}
+        if version == 1:
+            cell["transition"] = {"from_resource_id": "A", "action": "推镜"}
+        return ArtifactBasis.build(
+            "artifact-visual/grid-member", kind_version=version, inputs={"group_id": group, "cell": cell}
+        )
+
+    kept = member("破晓", 1)
+    record = {IMAGE_ARTIFACT_BASIS_FIELD: member("雨夜", 1).to_evidence_dict(), KEPT_SHEET_BASIS_DIGEST: kept.digest}
+    key = ArtifactKey.episode_storyboard(1, "B")
+    path = "storyboards/scene_B.png"
+    adapter = InMemoryArtifactManifestAdapter(artifacts={path})
+    adapter.put_entry(key, ArtifactManifestEntry(artifact_path=path, basis_digest=kept.digest))
+    for target, expected in [
+        (member("破晓", 2), ArtifactStatus.CURRENT),
+        (member("正午", 2), ArtifactStatus.STALE),
+        (member("破晓", 2, "G2"), ArtifactStatus.STALE),
+    ]:
+        basis = matching_grid_basis(target, "storyboards", "B", record)
+        assert ArtifactManifest(adapter).compare(key, artifact_path=path, basis=basis).status is expected

@@ -2,7 +2,7 @@
 
 import json
 import logging
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -34,6 +34,7 @@ from server.routers.episodes import shot_status
 from server.routers.projects import versions as versions_router
 from server.services.grid import grid_split as grid_split_module
 from server.services.grid.grid_split import GridImageNotReadyError, apply_grid_split
+from server.services.grid.grid_submission import commit_grid_submission, grid_submission_section, plan_grid_submission
 from server.services.tasks.generation_tasks import execute_storyboard_task
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, stage_and_commit, use_generation_context, use_project_manager
@@ -41,7 +42,7 @@ from tests.integration.server.services.tasks.generation_tasks_support import fak
 
 
 @pytest.fixture
-def project_with_script(tmp_path, db_factory, monkeypatch):
+def project_with_script(tmp_path, db_factory, monkeypatch, request):
     bind_session_factory(monkeypatch, db_factory)
     p = tmp_path / "projects" / "test-project"
     for d in ("storyboards", "grids", "scripts"):
@@ -76,7 +77,7 @@ def project_with_script(tmp_path, db_factory, monkeypatch):
                         "video_prompt": f"action {i}",
                         "generated_assets": {"storyboard_image": None, "video_clip": None, "status": "pending"},
                     }
-                    for i in range(1, 4)
+                    for i in range(1, getattr(request, "param", 3) + 1)
                 ],
             }
         ),
@@ -91,7 +92,10 @@ def grid_with_image(project_with_script):
     grid = GridGeneration.create(
         episode=1,
         script_file="episode_1.json",
-        scene_ids=["E1S01", "E1S02", "E1S03"],
+        scene_ids=[
+            item["segment_id"]
+            for item in json.loads((project_with_script / "scripts/episode_1.json").read_text())["segments"]
+        ],
         rows=2,
         cols=2,
         grid_size="2K",
@@ -548,3 +552,31 @@ async def test_split_uses_frozen_grid_ratio_and_falls_back_to_project_ratio(
     else:
         assert height > width
         assert abs(height / width - 16 / 9) < 0.05
+
+
+@pytest.mark.parametrize("project_with_script", [4], indirect=True)
+async def test_missing_split_storyboard_preserves_remaining_grid(project_with_script, grid_with_image):
+    root, grid = project_with_script, grid_with_image
+    _register_grid(root, grid)
+    await apply_grid_split("test-project", grid, scene_ids=["E1S01"])
+    (root / "storyboards/scene_E1S01.png").unlink()
+
+    async with grid_submission_section("test-project") as section:
+        plan = await plan_grid_submission(
+            project=json.loads((root / "project.json").read_text()),
+            project_path=root,
+            script=json.loads((root / "scripts" / grid.script_file).read_text()),
+            script_file=grid.script_file,
+            episode=1,
+            scene_ids=None,
+            missing_only=True,
+            section=section,
+            active_grid_tasks=AsyncMock(return_value=set()),
+        )
+        assert plan.unsplit_grid_ids == [grid.id]
+        tasks = commit_grid_submission(plan, root)
+    assert [task.grid.scene_ids for task in tasks] == [["E1S01"]]
+    remaining = GridManager(root).get(grid.id)
+    assert remaining is not None
+    result = await apply_grid_split("test-project", remaining, scene_ids=list(remaining.unsplit_scene_ids))
+    assert result.updated_scene_ids == ["E1S02", "E1S03", "E1S04"]

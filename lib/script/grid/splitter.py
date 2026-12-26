@@ -1,6 +1,6 @@
 """Grid image splitter utilities."""
 
-from itertools import groupby
+from itertools import pairwise
 
 from PIL import Image
 
@@ -53,20 +53,35 @@ def _panel_ranges(image: Image.Image, count: int, *, vertical: bool) -> list[tup
             strip = image.crop((0, start, across, end)).resize((samples, end - start), Image.Resampling.BILINEAR)
         data = strip.tobytes()
 
-        def uniform(index: int) -> bool:
-            offset = (index - start) * samples * 3
-            for channel in range(3):
-                values = data[offset + channel : offset + samples * 3 : 3]
-                if max(values) - min(values) > 18:
-                    return False
-            return True
+        tolerance = 18
+
+        def contrasts(a: list[float], b: list[float]) -> bool:
+            return any(abs(x - y) > tolerance for x, y in zip(a, b, strict=True))
+
+        colors: list[list[float]] = []
+        boundaries = [0]
+        solid: list[bool] = []
+        for offset in range(0, len(data), samples * 3):
+            line = data[offset : offset + samples * 3]
+            channels = [line[c::3] for c in range(3)]
+            color = [sum(values) / samples for values in channels]
+            uniform = all(max(values) - min(values) <= tolerance for values in channels)
+            if colors and (uniform != solid[-1] or (uniform and contrasts(color, colors[-1]))):
+                boundaries.append(len(colors))
+            colors.append(color)
+            solid.append(uniform)
+        boundaries.append(len(colors))
 
         candidates = []
-        for solid, positions in groupby(range(start, end), uniform):
-            if solid:
-                run = list(positions)
-                if len(run) <= radius and abs((run[0] + run[-1]) / 2 - center) <= radius:
-                    candidates.append((run[0], run[-1] + 1))
+        for lo, hi in pairwise(boundaries):
+            if not solid[lo] or hi - lo > radius or abs(start + (lo + hi - 1) / 2 - center) > radius:
+                continue
+            band_color = [sum(channel) / (hi - lo) for channel in zip(*colors[lo:hi], strict=True)]
+            if lo and not contrasts(band_color, colors[lo - 1]):
+                continue
+            if hi < len(colors) and not contrasts(band_color, colors[hi]):
+                continue
+            candidates.append((start + lo, start + hi))
         return max(candidates, key=lambda band: band[1] - band[0], default=None)
 
     edges = []
