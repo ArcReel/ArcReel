@@ -1,65 +1,131 @@
-"""沿用旧图只认可新描述。风格、原图、基础造型等依据始终从选中版本取（ADR 0012）。"""
-
 import hashlib
 import json
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Literal
 
 from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
-from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey
+from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey, ArtifactManifestError
 from lib.artifacts.artifact_version_provenance import parse_image_version_basis
-from lib.artifacts.generation_input import ASSET_DESCRIPTION_REQUIRED_CODE, DERIVATIVE_DESCRIPTION_REQUIRED_CODE
-from lib.artifacts.visual_artifact_provenance import UPLOADED_ASSET_SHEET_BASIS_KIND
+from lib.artifacts.manifest_storage import ProjectArtifactManifestAdapter
+from lib.artifacts.version_manager import VersionManager
+
+StaleReason = Literal["description_changed", "prompt_changed", "style_changed", "reference_changed", "other"]
 
 
 @dataclass(frozen=True, slots=True)
-class DescriptionChange:
-    token: str
-    basis_digest: str
-    description: str
-    snapshot: str
+class StaleBasisDiff:
+    reasons: tuple[StaleReason, ...]
+    previous_text: str | None
+    current_text: str | None
+    snapshot: str | None
+    keep_token: str | None
 
 
-def description_change(
-    resolver: ArtifactCurrencyResolver, key: ArtifactKey, resource_type: str, name: str
-) -> DescriptionChange | None:
-    current = resolver.resolve_basis(key)
-    if current is None or current.kind == UPLOADED_ASSET_SHEET_BASIS_KIND:
-        return None
-    record = resolver.selected_sheet(resource_type, name)
-    if not record or not record.get("file"):
-        return None
-    try:
-        frozen = parse_image_version_basis(resource_type, name, record)
-    except ValueError:
-        # 旧版若只留有整份摘要，无法证明究竟是哪项输入改过。
-        return None
-
-    inputs = frozen.to_evidence_dict()["inputs"]
-    latest = current.to_evidence_dict()["inputs"]
+def _inputs(basis: ArtifactBasis | None) -> dict[str, Any]:
+    if basis is None:
+        return {}
+    inputs = basis.to_evidence_dict()["inputs"]
     assert isinstance(inputs, dict)
-    assert isinstance(latest, dict)
-    if not isinstance(inputs["asset"].get("description"), str):
+    return inputs
+
+
+def _pop_text(inputs: dict[str, Any], storyboard: bool, fallback: object = None) -> str | None:
+    if storyboard:
+        value = inputs.get("cell", inputs).pop("image_prompt", fallback)
+    else:
+        value = inputs.get("asset", {}).pop("description", fallback)
+    return value if isinstance(value, str) else None
+
+
+def _generation_inputs(resource_type: str, name: str, record: Mapping[str, Any]) -> ArtifactBasis | None:
+    try:
+        return parse_image_version_basis(resource_type, name, record)
+    except ValueError:
         return None
-    description = latest["asset"]["description"]
-    inputs["asset"]["description"] = description
-    if not description:
-        inputs["absent"] = [
-            gap
-            for gap in latest.get("absent", ())
-            if gap["code"] in {ASSET_DESCRIPTION_REQUIRED_CODE, DERIVATIVE_DESCRIPTION_REQUIRED_CODE}
-        ]
-    adjusted = ArtifactBasis(frozen.kind, kind_version=frozen.kind_version, inputs=inputs)
-    entry = resolver.manifest_snapshot.entries[key]
-    if adjusted.digest == entry.basis_digest:
-        return None
-    evidence = [
-        key.encode(),
-        entry.artifact_path,
-        entry.basis_digest,
-        adjusted.digest,
-        record["version"],
-        record["file"],
-        resolver.artifact_content_digest(entry.artifact_path),
-    ]
-    token = hashlib.sha256(json.dumps(evidence).encode()).hexdigest()
-    return DescriptionChange(token, adjusted.digest, description, record["file"])
+
+
+def generation_prompt(unit_id: str, record: Mapping[str, Any]) -> str | None:
+    return _pop_text(_inputs(_generation_inputs("storyboards", unit_id, record)), True, record.get("prompt"))
+
+
+def stale_basis_diff(
+    resolver: ArtifactCurrencyResolver,
+    key: ArtifactKey,
+    resource_type: str,
+    name: str,
+    record: Mapping[str, Any],
+) -> StaleBasisDiff:
+    current = resolver.resolve_basis(key)
+    frozen = _generation_inputs(resource_type, name, record)
+    old, new = _inputs(frozen), _inputs(current)
+    storyboard = resource_type == "storyboards"
+    previous_text = _pop_text(old, storyboard, record.get("prompt"))
+    current_text = _pop_text(new, storyboard)
+    reasons: list[StaleReason] = []
+    if previous_text != current_text:
+        reasons.append("prompt_changed" if storyboard else "description_changed")
+    if frozen and current:
+        if old.pop("references", None) != new.pop("references", None):
+            reasons.append("reference_changed")
+        old_style = old.pop("style", None), old.pop("style_description", None)
+        new_style = new.pop("style", None), new.pop("style_description", None)
+        if old_style != new_style:
+            reasons.append("style_changed")
+        if old != new or frozen.kind != current.kind:
+            reasons.append("other")
+
+    snapshot = record.get("file")
+    token = None
+    entry = resolver.manifest_snapshot.entries.get(key)
+    if current and entry and snapshot and not new.get("absent") and entry.basis_digest != current.digest:
+        try:
+            digest = resolver.artifact_content_digest(entry.artifact_path)
+            if digest == resolver.artifact_content_digest(snapshot):
+                evidence = [
+                    key.encode(),
+                    entry.artifact_path,
+                    entry.basis_digest,
+                    current.digest,
+                    record["version"],
+                    snapshot,
+                    digest,
+                ]
+                token = hashlib.sha256(json.dumps(evidence).encode()).hexdigest()
+        except ArtifactManifestError, OSError, ValueError:
+            snapshot = None
+    return StaleBasisDiff(tuple(reasons) or ("other",), previous_text, current_text, snapshot, token)
+
+
+def keep_selected_image(
+    directory: Path,
+    resolver: ArtifactCurrencyResolver,
+    key: ArtifactKey,
+    resource_type: str,
+    name: str,
+    path: str,
+    *,
+    keep_token: str | None = None,
+) -> bool:
+    entry = resolver.resolve_usable_entry(key, artifact_path=path)
+    record = resolver.selected_sheet(resource_type, name)
+    if not entry or not record:
+        return False
+    diff = stale_basis_diff(resolver, key, resource_type, name, record)
+    if not diff.snapshot or not diff.keep_token or (keep_token is not None and diff.keep_token != keep_token):
+        return False
+    current = resolver.resolve_basis(key)
+    assert current is not None
+    committed = VersionManager(directory).commit_sheet_keep(
+        resource_type,
+        name,
+        snapshot=diff.snapshot,
+        basis_digest=current.digest,
+        on_commit=lambda: ProjectArtifactManifestAdapter(directory).replace_entries_if_matches_atomically(
+            expected={key: entry}, replacements={key: replace(entry, basis_digest=current.digest)}
+        ),
+    )
+    if not committed and keep_token is None:
+        raise ArtifactManifestError(f"Image changed during edit: {key.encode()}")
+    return committed

@@ -290,8 +290,8 @@ export function AssetDetailInspector({
                 label={sheet.price && !sheet.skipped ? `${generateLabel} · ${sheet.price}` : generateLabel}
                 className="h-auto min-h-9 w-full whitespace-normal py-1.5"
               />
-              {sheetStatus?.keep_token && (
-                <KeepSheet project={projectName} row={sheetStatus} disabled={imageBusy || unit.dirty || !imageUrl || sheetStatus.description !== value.description.trim()} />
+              {sheetStatus?.reasons && (
+                <KeepSheet project={projectName} row={sheetStatus} disabled={imageBusy || unit.dirty || !imageUrl || sheetStatus.current_text !== value.description.trim()} />
               )}
               {describable && sheet.skipped && !sheet.needsDescription && !generating && (
                 <p className="text-xs text-muted-foreground">{sheetReason(sheet.skipped)}</p>
