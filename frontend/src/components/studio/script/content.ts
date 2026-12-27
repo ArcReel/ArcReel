@@ -124,13 +124,15 @@ function halve(text: string) {
 
 function splitReference(text: string) {
   const lines = splitScriptLines(text);
-  if (lines.length > 1) {
-    const at = Math.ceil(lines.length / 2);
-    return [lines.slice(0, at).join("\n") + "\n", lines.slice(at).join("\n")];
+  const nonBlankIndices = lines.flatMap((line, index) => (line.trim() ? [index] : []));
+  if (nonBlankIndices.length > 1) {
+    const splitAfter = nonBlankIndices[Math.ceil(nonBlankIndices.length / 2) - 1];
+    return [lines.slice(0, splitAfter + 1).join("\n") + "\n", lines.slice(splitAfter + 1).join("\n")];
   }
-  const parts = splitSpeechLine(text);
+  const activeLine = nonBlankIndices.length === 1 ? lines[nonBlankIndices[0]] : text;
+  const parts = splitSpeechLine(activeLine);
   const firstMarkIndex = parts.findIndex(isSpeechMark);
-  if (firstMarkIndex < 0) return text.includes("@[") ? [text, ""] : halve(text);
+  if (firstMarkIndex < 0) return activeLine.includes("@[") ? [activeLine, ""] : halve(activeLine);
   const markCount = parts.filter(isSpeechMark).length;
   const before = parts
     .slice(0, firstMarkIndex)
@@ -141,7 +143,7 @@ function splitReference(text: string) {
     .map((part) => (typeof part === "string" ? part : part.raw))
     .join("");
   const mark = parts[firstMarkIndex];
-  if (!isSpeechMark(mark)) return [text, ""];
+  if (!isSpeechMark(mark)) return [activeLine, ""];
   if (markCount > 1) {
     return [before + mark.raw, after];
   }
@@ -183,21 +185,36 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
       parts[1].voiceover = voSecond || "";
     }
   }
-  if (kind !== "video_units" && shot.video_prompt && lineSpeechMarks(shot.video_prompt).length > 0) {
+  if (kind !== "video_units" && hasInlinePromptSpeech && shot.video_prompt) {
     const [vp0, vp1] = splitReference(shot.video_prompt);
     parts[0].video_prompt = vp0 || null;
     parts[1].video_prompt = vp1 || null;
+    parts[0].utterances = [];
+    parts[1].utterances = lines;
+    if (body === "voiceover_text") {
+      parts[0][body] = "";
+      parts[1][body] = text;
+    } else {
+      [parts[0][body], parts[1][body]] = halve(text);
+    }
+    return parts;
   }
   if (lines.length > 1) {
     const at = Math.ceil(lines.length / 2);
     parts[0].utterances = lines.slice(0, at);
     parts[1].utterances = lines.slice(at);
-    if (body !== "scene_description") parts[1][body] = "";
+    if (body === "voiceover_text") parts[0][body] = "";
+    else if (body !== "scene_description") parts[1][body] = "";
   } else if (lines.length === 1 && lines[0].text.length > 1) {
     const [first, second] = halve(lines[0].text);
     parts[0].utterances = [{ ...lines[0], text: first }];
     parts[1].utterances = [{ ...lines[0], text: second }];
-    if (body !== "scene_description") parts[1][body] = "";
+    if (body === "voiceover_text") parts[0][body] = "";
+    else if (body !== "scene_description") parts[1][body] = "";
+  } else if (lines.length === 1 && body === "voiceover_text") {
+    parts[1].utterances = [];
+    parts[0][body] = "";
+    parts[1][body] = text;
   } else {
     [parts[0][body], parts[1][body]] = kind === "video_units" ? splitReference(text) : halve(text);
     if (lines.length) parts[1].utterances = [];

@@ -216,8 +216,22 @@ describe("prompt-richtext-doc property and legacy tests", () => {
     );
     expect(part0.video_prompt).toBe('推近 <say who="林晓">第一句</say>');
     expect(part1.video_prompt).toBe('<say who="陆远">第二句</say>');
-    expect(part0.utterances).toHaveLength(1);
-    expect(part1.utterances).toHaveLength(1);
+    expect(part0.utterances).toEqual([]);
+    expect(part1.utterances).toEqual([
+      { kind: "dialogue", speaker: "沈青", text: "旧第一句" },
+      { kind: "dialogue", speaker: "沈青", text: "旧第二句" },
+    ]);
+
+    const [trail0, trail1] = splitShot(
+      {
+        unit_id: "E1U04",
+        text: "开场{第一句}\u2028结尾{第二句}\u2028\u2028",
+        duration_seconds: 8,
+      },
+      "video_units",
+    );
+    expect(trail0.text).toBe("开场{第一句}\n");
+    expect(trail1.text?.trim()).toBe("结尾{第二句}");
 
     const [brace0, brace1] = splitShot(
       {
