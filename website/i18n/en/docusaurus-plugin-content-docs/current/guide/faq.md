@@ -41,9 +41,25 @@ A project ZIP moves a single project via **Project settings**, **Files & backup*
 
 ## Providers, models, and Agent {#providers-and-agent}
 
+### Which credentials are required to start, and what does "Configuration incomplete" check? {#required-credentials}
+
+Configure API keys under **Global settings → Providers & Models** to share one credential set across media generation and provider-backed ArcReel Agents, or add a subscription account or local program (ACP) under **Global settings → Agent → My Agents**. The **Configuration incomplete** notice checks three core areas:
+
+1. **Image generation.** At least one ready image provider. Keep automatic selection if it already covers your image tasks (text-to-image and image-to-image); otherwise pick a default image model manually under **Default Models** when auto-selection does not cover a task or you want to pin a specific model.
+2. **Video generation.** At least one ready video provider. Likewise, keep automatic selection when it already covers Storyboard to Video and Reference to Video, and select a manual default under **Default Models** only when needed.
+3. **ArcReel Agent.** When no Agent exists yet, enabling a supported text model on a compatible provider automatically creates a default Agent; you can also add a subscription or local program connection under **My Agents**. If an existing Agent's bound provider becomes unavailable, enabling a text model on another provider will not repair that Agent automatically—open **My Agents** and rebind the provider Agent to a ready compatible provider (subscription and local program Agents cannot be rebound; delete and recreate them, or add a new ready Agent).
+
+Voiceover (TTS) is optional for the basic configuration check, but an audio provider is still required for Narration/Commentary projects using **TTS narration** or when generating character reference audio with TTS. Text, image, video, and audio can mix different providers. Do not paste third-party relay keys into built-in vendor cards, and do not call image or video models with text-only subscription keys (such as Coding Plan). When the missing-provider banner appears at the top of the **Providers** page, click a capability chip (such as **Image** or **Video**) to filter providers by that missing capability. See [Providers and models](./providers.md).
+
 ### Can I run ArcReel Agent with an OpenAI-compatible API only? {#openai-compatible-agent}
 
 Yes. Add a custom provider under **Global settings**, **Providers & Models**, verify the text model's endpoint (Chat Completions runs on the built-in Pi Harness; Responses defaults to Codex), confirm readiness under **Global settings**, **Agent**, and test with a real chat session. See [Provider and model configuration](./providers.md) and [Harnesses, MCP, and memory](./agent-engines.md).
+
+### How do I connect a third-party relay, and why does a relay video model say "Does not accept reference images"? {#custom-provider-setup}
+
+Connect API keys from third-party relays or aggregators as a [custom provider](./providers.md#custom-providers) (or through a **Sponsors** preset card) with the relay's base URL, credential, and models rather than pasting them into a built-in vendor card (built-in cards send requests to the vendor's official address and return 401/403 on mismatched keys). After syncing or adding models, verify each model's media type and endpoint in model settings.
+
+When a relay video model displays **Does not accept reference images** in the selector, the selected call endpoint does not declare reference-image inputs. For example, **NewAPI Video** (`POST /v1/video/generations`) supports text-to-video and first-frame image-to-video only and cannot run Reference to Video. Switch to an endpoint that matches a reference-capable protocol your relay implements—such as a native vendor endpoint, **V2 Video Generations** (`POST /v2/video/generations`, up to `4` reference images), or **OpenAI Video (Sora)** (`POST /v1/videos`, up to `1` reference image, mutually exclusive with the first frame)—or search [Market](./market.md) or create a declarative definition under **Custom Endpoints**. See [Relay and aggregator video APIs](./providers.md#custom-providers).
 
 ### Why does the Agent fail to start or show "Server cannot start subprocesses"? {#agent-startup-failure}
 
@@ -51,7 +67,7 @@ Check your enabled text model credentials or OAuth sign-in, Harness detection un
 
 ### Why did Test connection succeed while generation still fails? {#connection-ok-generation-fails}
 
-**Test connection** checks credentials, network reachability, and model listing without making a paid generation call. It cannot catch missing model permissions, quota or rate limits (HTTP 401, 403, or 429), reference image limits, duration tiers, or async download failures. Expand the failed job in **Tasks** to read the full upstream status code and error message, and see [Provider and model configuration](./providers.md).
+**Test connection** checks credentials, network reachability, and model listing without making a paid generation call. It cannot catch missing model permissions, mismatched keys or plan tiers (such as pasting a relay key into a built-in vendor card or calling image/video models with a text-only subscription key, causing HTTP 401 or 403), quota or rate limits (HTTP 429), reference image limits, duration tiers, or async download failures. Expand the failed job in **Tasks** to read the full upstream status code and error message, and see [Provider and model configuration](./providers.md).
 
 ### How do I connect Seedream and Seedance with an overseas BytePlus ModelArk account? {#byteplus-modelark}
 
