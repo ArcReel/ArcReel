@@ -176,3 +176,38 @@ class TestRenderStoryboardVideoPrompt:
             )
             == hyphen_once
         )
+
+        multiword_deriv_item = {"utterances": [{"kind": "dialogue", "speaker": "John Doe", "text": "快走"}]}
+        multiword_once = render_storyboard_video_prompt(
+            '镜头缓推，<say who="John Doe/High School">快走</say>',
+            multiword_deriv_item,
+            content_mode="drama",
+            voice_characters={"John Doe": {"voice_style": "沉稳"}},
+        )
+        multiword_twice = render_storyboard_video_prompt(
+            multiword_once,
+            multiword_deriv_item,
+            content_mode="drama",
+            voice_characters={"John Doe": {"voice_style": "沉稳"}},
+        )
+        assert multiword_twice == multiword_once
+        assert "\n\nJohn Doe说：“快走”" not in multiword_twice
+
+        suffix_deriv_item = {"utterances": [{"kind": "dialogue", "speaker": "Doe", "text": "快走"}]}
+        suffix_once = render_storyboard_video_prompt(
+            '镜头缓推，<say who="Alice/Young Doe">快走</say>',
+            suffix_deriv_item,
+            content_mode="drama",
+            voice_characters={"Alice": {"voice_style": "清脆"}, "Doe": {"voice_style": "低沉"}},
+        )
+        assert "Alice/Young Doe说：“快走”" in suffix_once
+        assert "\n\nDoe说：“快走”" in suffix_once
+        assert (
+            render_storyboard_video_prompt(
+                suffix_once,
+                suffix_deriv_item,
+                content_mode="drama",
+                voice_characters={"Alice": {"voice_style": "清脆"}, "Doe": {"voice_style": "低沉"}},
+            )
+            == suffix_once
+        )

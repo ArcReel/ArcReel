@@ -46,7 +46,49 @@ def require_image_prompt(prompt: object) -> str:
     return prompt.strip()
 
 
-_SPEECH_CLAUSE_BOUNDARIES = " \t\u3000\n，,、。！？.!?；;：:"
+_SPEECH_PUNCTUATION = "，,、。！？.!?；;：:“”\"'"
+_SPEECH_SPACES = " \t\u3000"
+_SPEECH_CLAUSE_BOUNDARIES = _SPEECH_SPACES + "\n" + _SPEECH_PUNCTUATION
+
+
+def _match_trailing_speaker(segment: str, sorted_base_names: list[str]) -> str | None:
+    for candidate in sorted_base_names:
+        if not segment.endswith(candidate):
+            continue
+        prefix_len = len(segment) - len(candidate)
+        if prefix_len == 0 or segment[prefix_len - 1] in _SPEECH_SPACES:
+            return candidate
+    return None
+
+
+def _rendered_quote_has_speaker(
+    body: str,
+    speaker: str,
+    line: str,
+    sorted_base_names: list[str],
+) -> bool:
+    needle = f"说：“{line}”"
+    start = 0
+    while True:
+        pos = body.find(needle, start)
+        if pos < 0:
+            return False
+        start = pos + len(needle)
+        line_start = body.rfind("\n", 0, pos)
+        clause = body[line_start + 1 : pos]
+        for idx in range(len(clause) - 1, -1, -1):
+            if clause[idx] in _SPEECH_PUNCTUATION:
+                clause = clause[idx + 1 :]
+                break
+        clause = clause.lstrip(_SPEECH_SPACES)
+        matched: str | None = None
+        if "/" in clause:
+            left, _deriv = clause.rsplit("/", 1)
+            matched = _match_trailing_speaker(left, sorted_base_names)
+        else:
+            matched = _match_trailing_speaker(clause, sorted_base_names)
+        if matched == speaker:
+            return True
 
 
 def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], set[tuple[str, str]]]:
@@ -119,31 +161,21 @@ def render_storyboard_video_prompt(
     if legacy_dialogue:
         known_names: set[str] = set(speakers)
         if voice_characters:
-            known_names.update(str(k) for k in voice_characters)
+            known_names.update(str(k).split("/", 1)[0] for k in voice_characters)
         if item:
             for cast_key in ("characters_in_scene", "characters_in_segment", "characters_in_shot"):
                 cast_val = item.get(cast_key)
                 if isinstance(cast_val, list):
                     known_names.update(str(name).split("/", 1)[0] for name in cast_val if isinstance(name, str))
-        boundary_class = re.escape(_SPEECH_CLAUSE_BOUNDARIES)
+        sorted_base_names = sorted((name for name in known_names if name), key=len, reverse=True)
         spoken_lines: list[str] = []
         for entry in legacy_dialogue:
             speaker = entry["speaker"]
             line = entry["line"]
             rendered_line = f"{speaker}说：“{line}”"
-            longer_prefixes = [
-                other[: -len(speaker)]
-                for other in known_names
-                if other != speaker
-                and other.endswith(speaker)
-                and other[: -len(speaker)][-1:] in _SPEECH_CLAUSE_BOUNDARIES
-            ]
-            prefix_guard = "".join(f"(?<!{re.escape(prefix)})" for prefix in longer_prefixes)
-            pattern = (
-                rf"(?:^|[{boundary_class}]){prefix_guard}{re.escape(speaker)}"
-                rf"(?:/[^{boundary_class}“”\"']+)?说：“{re.escape(line)}”"
+            already_rendered = (speaker, line) in inline_lines or _rendered_quote_has_speaker(
+                body, speaker, line, sorted_base_names
             )
-            already_rendered = (speaker, line) in inline_lines or bool(re.search(pattern, body))
             if not already_rendered:
                 spoken_lines.append(rendered_line)
         if spoken_lines:
