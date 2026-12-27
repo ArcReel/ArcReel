@@ -528,8 +528,8 @@ function StoryboardFields({
     const avoidPromptLines: string[] = [];
     const bodyPromptLines: string[] = [];
     for (const rawLine of rawPromptLines) {
-      if (/^Avoid:[ \t]*/.test(rawLine)) {
-        avoidPromptLines.push(rawLine);
+      if (/^\s*Avoid:(?:[ \t]|$)/.test(rawLine)) {
+        avoidPromptLines.push(rawLine.trimStart());
         continue;
       }
       const upgradedLine = splitSpeechLine(rawLine)
@@ -597,40 +597,132 @@ function StoryboardFields({
 
     const existingVoRaw = (kind === "scenes" ? (value.voiceover ?? "") : bodyText).replace(/\r\n|\r/g, "\n").trim();
     const existingVoLines = existingVoRaw ? existingVoRaw.split("\n") : [];
-    const voConsumed = existingVoLines.map(() => false);
-    const consumeVoBlock = (blockLines: string[]): boolean => {
-      const k = blockLines.length;
-      if (k === 0 || k > existingVoLines.length) return false;
-      for (let i = 0; i <= existingVoLines.length - k; i += 1) {
-        let ok = true;
-        for (let j = 0; j < k; j += 1) {
-          if (voConsumed[i + j] || existingVoLines[i + j] !== blockLines[j]) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) {
-          for (let j = 0; j < k; j += 1) voConsumed[i + j] = true;
-          return true;
-        }
-      }
-      return false;
-    };
-
     const voEntries = lines
       .filter((line) => line.kind === "voiceover" && Boolean(line.text.trim()))
       .map((line, index) => {
         const normalizedBlock = line.text.replace(/\r\n|\r/g, "\n").trim();
-        return { index, normalizedBlock, blockLines: normalizedBlock.split("\n"), matched: false };
-      });
-    if (existingVoLines.length > 0) {
-      const byLengthDesc = [...voEntries].sort(
-        (a, b) => b.blockLines.length - a.blockLines.length || a.index - b.index,
-      );
-      for (const entry of byLengthDesc) {
-        if (consumeVoBlock(entry.blockLines)) {
-          entry.matched = true;
+        const blockLines = normalizedBlock.split("\n");
+        const positions: number[] = [];
+        const k = blockLines.length;
+        if (k > 0 && k <= existingVoLines.length) {
+          for (let i = 0; i <= existingVoLines.length - k; i += 1) {
+            let ok = true;
+            for (let j = 0; j < k; j += 1) {
+              if (existingVoLines[i + j] !== blockLines[j]) {
+                ok = false;
+                break;
+              }
+            }
+            if (ok) positions.push(i);
+          }
         }
+        return { index, normalizedBlock, len: k, positions, matched: false };
+      });
+
+    if (existingVoLines.length > 0 && voEntries.length > 0) {
+      const n = existingVoLines.length;
+      const m = voEntries.length;
+      const dpLines = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+      const dpCount = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+      const choice = Array.from({ length: m }, () => new Int32Array(n + 1).fill(-2));
+      for (let e = m - 1; e >= 0; e -= 1) {
+        const { len, positions } = voEntries[e];
+        for (let pos = n; pos >= 0; pos -= 1) {
+          let bestL = dpLines[e + 1][pos];
+          let bestC = dpCount[e + 1][pos];
+          let bestAct = -1;
+          if (pos < n) {
+            const advL = dpLines[e][pos + 1];
+            const advC = dpCount[e][pos + 1];
+            if (advL > bestL || (advL === bestL && advC > bestC)) {
+              bestL = advL;
+              bestC = advC;
+              bestAct = -3;
+            }
+          }
+          if (positions.includes(pos)) {
+            const takeL = len + dpLines[e + 1][pos + len];
+            const takeC = 1 + dpCount[e + 1][pos + len];
+            if (takeL > bestL || (takeL === bestL && takeC >= bestC)) {
+              bestL = takeL;
+              bestC = takeC;
+              bestAct = pos;
+            }
+          }
+          dpLines[e][pos] = bestL;
+          dpCount[e][pos] = bestC;
+          choice[e][pos] = bestAct;
+        }
+      }
+      const bestMatched = new Set<number>();
+      let eCursor = 0;
+      let pCursor = 0;
+      while (eCursor < m && pCursor <= n) {
+        const act = choice[eCursor][pCursor];
+        if (act >= 0) {
+          bestMatched.add(eCursor);
+          pCursor = act + voEntries[eCursor].len;
+          eCursor += 1;
+        } else if (act === -3) {
+          pCursor += 1;
+        } else {
+          eCursor += 1;
+        }
+      }
+      let bestTotalLines = dpLines[0][0];
+      let bestTotalCount = dpCount[0][0];
+
+      const active = voEntries.filter((entry) => entry.positions.length > 0);
+      if (bestTotalCount < active.length && active.length <= 16) {
+        const used = new Uint8Array(n);
+        const currentSet: number[] = [];
+        const suffixMax = new Int32Array(active.length + 1);
+        for (let idx = active.length - 1; idx >= 0; idx -= 1) {
+          suffixMax[idx] = suffixMax[idx + 1] + active[idx].len;
+        }
+        let steps = 0;
+        const search = (idx: number, accLines: number, accCount: number) => {
+          if (steps > 4096) return;
+          steps += 1;
+          if (
+            accLines + suffixMax[idx] < bestTotalLines ||
+            (accLines + suffixMax[idx] === bestTotalLines && accCount + (active.length - idx) <= bestTotalCount)
+          ) {
+            return;
+          }
+          if (idx === active.length) {
+            if (accLines > bestTotalLines || (accLines === bestTotalLines && accCount > bestTotalCount)) {
+              bestTotalLines = accLines;
+              bestTotalCount = accCount;
+              bestMatched.clear();
+              for (const matchedIndex of currentSet) bestMatched.add(matchedIndex);
+            }
+            return;
+          }
+          const item = active[idx];
+          for (const startPos of item.positions) {
+            let free = true;
+            for (let j = 0; j < item.len; j += 1) {
+              if (used[startPos + j]) {
+                free = false;
+                break;
+              }
+            }
+            if (free) {
+              for (let j = 0; j < item.len; j += 1) used[startPos + j] = 1;
+              currentSet.push(item.index);
+              search(idx + 1, accLines + item.len, accCount + 1);
+              currentSet.pop();
+              for (let j = 0; j < item.len; j += 1) used[startPos + j] = 0;
+            }
+          }
+          search(idx + 1, accLines, accCount);
+        };
+        search(0, 0, 0);
+      }
+
+      for (const entry of voEntries) {
+        if (bestMatched.has(entry.index)) entry.matched = true;
       }
     }
     const voiceoverLines = voEntries.filter((entry) => !entry.matched).map((entry) => entry.normalizedBlock);
@@ -644,7 +736,7 @@ function StoryboardFields({
         bodyPromptLines.push(joinedTags);
       }
     }
-    const nextVideoPrompt = [...bodyPromptLines, ...avoidPromptLines].join("\n").trim() || null;
+    const nextVideoPrompt = [...bodyPromptLines, ...avoidPromptLines].join("\n").replace(/^\n+|\n+$/g, "") || null;
     const nextFields: Shot = { video_prompt: nextVideoPrompt, utterances: [] };
     if (voiceoverLines.length > 0) {
       if (kind === "scenes") {

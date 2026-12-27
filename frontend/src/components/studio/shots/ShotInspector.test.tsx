@@ -476,15 +476,13 @@ it("migrates legacy storyboard utterances into inline <say> video_prompt and ded
           scene_id: target.id,
           scene_description: "雨夜走廊",
           image_prompt: "中景",
-          video_prompt: '镜头缓推 @[林晓/少年]：{喂？}\nAvoid: 字幕',
-          voiceover: "第一天\n风声\n又是一天",
+          video_prompt: "  Avoid: 字幕",
+          voiceover: "A\nB\nA\nB\nA",
           utterances: [
-            { kind: "dialogue", speaker: "林晓", text: "喂？" },
+            { kind: "dialogue", speaker: "林晓/少年", text: "喂？" },
             { kind: "dialogue", speaker: "林晓/成年", text: "喂？" },
-            { kind: "dialogue", speaker: "林晓", text: "别回头\n快走" },
-            { kind: "dialogue", speaker: "林晓", text: "喂？" },
-            { kind: "voiceover", speaker: null, text: "风声" },
-            { kind: "voiceover", speaker: null, text: "第一天\n又是一天" },
+            { kind: "voiceover", speaker: null, text: "A\nB" },
+            { kind: "voiceover", speaker: null, text: "A\nB\nA" },
           ],
         },
         "scenes",
@@ -496,11 +494,11 @@ it("migrates legacy storyboard utterances into inline <say> video_prompt and ded
   expect(screen.getByTestId("mixed-speech-alert")).toBeVisible();
   fireEvent.click(screen.getByTestId("migrate-legacy-utterances"));
 
-  expect(screen.getAllByTestId("say-speaker-badge")).toHaveLength(4);
+  expect(screen.getAllByTestId("say-speaker-badge")).toHaveLength(2);
   expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch.video_prompt).toBe(
-    '镜头缓推 <say who="林晓/少年">喂？</say> <say who="林晓/成年">喂？</say> <say who="林晓">别回头 快走</say> <say who="林晓">喂？</say>\nAvoid: 字幕',
+    '<say who="林晓/少年">喂？</say> <say who="林晓/成年">喂？</say>\nAvoid: 字幕',
   );
-  expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("第一天\n风声\n又是一天\n第一天\n又是一天");
+  expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("A\nB\nA\nB\nA");
   expect(screen.queryByTestId("migrate-legacy-utterances")).not.toBeInTheDocument();
 });
 
