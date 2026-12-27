@@ -13,26 +13,36 @@ const TEST_FILES = ["src/**/*.test.{ts,tsx}"];
 const BARE_OPACITY_ZERO = /(^|\s)opacity-0(\s|$)/;
 const GROUP_HOVER_REVEAL = /\bgroup-hover(?:\/[\w-]+)?:opacity-(?:100|9[05]|80)\b/;
 
-function collectClassStrings(node, out) {
+function collectClassGroups(node, out) {
   if (!node) return;
   if (node.type === "Literal" && typeof node.value === "string") {
     out.push({ node, value: node.value });
   } else if (node.type === "TemplateLiteral") {
     const joined = node.quasis.map((q) => q.value.raw).join(" ");
     out.push({ node, value: joined });
-    for (const expr of node.expressions) collectClassStrings(expr, out);
+    for (const expr of node.expressions) collectClassGroups(expr, out);
   } else if (node.type === "JSXExpressionContainer") {
-    collectClassStrings(node.expression, out);
+    collectClassGroups(node.expression, out);
   } else if (node.type === "ConditionalExpression") {
-    collectClassStrings(node.consequent, out);
-    collectClassStrings(node.alternate, out);
+    collectClassGroups(node.consequent, out);
+    collectClassGroups(node.alternate, out);
   } else if (node.type === "LogicalExpression") {
-    collectClassStrings(node.left, out);
-    collectClassStrings(node.right, out);
-  } else if (node.type === "CallExpression") {
-    for (const arg of node.arguments) collectClassStrings(arg, out);
-  } else if (node.type === "ArrayExpression") {
-    for (const el of node.elements) collectClassStrings(el, out);
+    collectClassGroups(node.left, out);
+    collectClassGroups(node.right, out);
+  } else if (node.type === "CallExpression" || node.type === "ArrayExpression") {
+    const items = node.type === "CallExpression" ? node.arguments : node.elements;
+    const unconditional = [];
+    for (const item of items) {
+      if (!item) continue;
+      if (item.type === "Literal" && typeof item.value === "string") {
+        unconditional.push(item.value);
+      } else {
+        collectClassGroups(item, out);
+      }
+    }
+    if (unconditional.length > 0) {
+      out.push({ node, value: unconditional.join(" ") });
+    }
   }
 }
 
@@ -51,7 +61,7 @@ const arcreelPlugin = {
           JSXAttribute(attr) {
             if (attr.name?.name !== "className" || !attr.value) return;
             const entries = [];
-            collectClassStrings(attr.value, entries);
+            collectClassGroups(attr.value, entries);
             for (const { node, value } of entries) {
               if (BARE_OPACITY_ZERO.test(value) && GROUP_HOVER_REVEAL.test(value)) {
                 context.report({

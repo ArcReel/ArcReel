@@ -338,7 +338,11 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
   const session = useEditSession();
   const { attachStage, buffering } = player;
   const mobile = useStudio().layout?.mode === "mobile";
-  const ready = useSyncExternalStore(player.subscribeTime, () => !mobile || player.getFrameReady());
+  const ready = useSyncExternalStore(player.subscribeTime, () => {
+    if (!mobile) return true;
+    const active = player.getActiveClip();
+    return !active?.key || player.getFrameReady();
+  });
   return (
     <div className="@container-size relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/60 dark:bg-black/20">
       <PreviewCanvas

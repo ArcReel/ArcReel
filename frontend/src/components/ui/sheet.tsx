@@ -96,7 +96,7 @@ function SheetContent({
               <Button
                 variant="ghost"
                 title={t("close")}
-                className="absolute top-3 right-3"
+                className={cn("absolute top-3 right-3", side !== "bottom" && "max-md:top-[calc(var(--safe-top)+0.75rem)]")}
                 size="icon-sm"
               />
             }
