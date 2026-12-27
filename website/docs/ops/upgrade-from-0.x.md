@@ -58,6 +58,7 @@ docker run --rm --name arcreel-v040-upgrade \
 - **项目结构升至 `v23`**：保留正式脚本手改稿、分镜图、已生成镜头与版本历史，但丢弃未确认的脚本规划草稿，将结构化提示词转为纯文本，广告简报转为本集原文，移除项目级宫格开关与章节切分点，并将剪辑历史修订拆分到 `revisions/timeline/`。排队中的旧版文本写稿与规划任务会标记失败，已提交供应商的视频任务仅续查取回结果。
 - **供应商配置与计费**：旧版独立 Agent API 密钥配置自动并入「供应商与模型」（冲突时物化为独立自定义供应商，不覆盖现有凭证），退场的 `ArcReel API` 转为普通自定义供应商。方舟 Agent Plan 等套餐通道自动标为「套餐 / 订阅」，详情见[供应商与计费](../guide/providers.md#billing)。
 - **旧版会话与记忆**：旧版会话记录在启动时转为工作台中的只读历史归档；继续创作时请新建会话。旧 Markdown 记忆文件会在首次使用时按段落与列表导入一次到 `memory-facts.json`，原文件不再同步。
+- **外部 Agent 入口与预装 Pi**：1.x 将外部 Agent 接入统一收归至「设置 → Agent → 外部接入」，用于创建 `arc-` 访问令牌并复制 `/mcp` 客户端配置（见[外部 Agent 连接 `/mcp`](../guide/agent-engines.md#external-mcp)）。若仅使用统一供应商 API 密钥且不依赖 Claude Code 订阅账号，桌面版与官方 Docker 镜像均已预装 Pi，在「设置 → Agent → 我的 Agent」选用 **Pi** 即可，无需另行安装 Claude Code CLI（受限网络与代理说明见[受限网络与代理安装](../guide/agent-engines.md#cli-install-network)）。
 - **数据库回退约束**：1.x 移除了部分列的长度限制并统一了原生 JSON 与 UTC 时间戳类型，不支持 `alembic downgrade`。如需回退至 `v0.40.0`，请停服并恢复升级前的完整数据库与数据根备份。
 - **Windows 上的 CLI 变更**：自 1.1.0 起，ArcReel 在 Windows 上也支持自动安装和更新 Pi CLI；仅 Claude Code、Codex 与 Antigravity 需按指引另行安装。
 

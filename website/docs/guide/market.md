@@ -46,12 +46,13 @@ sidebar_position: 9
 
 部署环境无法直连 GitHub 时，在「技能市场 → 设置」的「GitHub 访问代理」填入「代理前缀」（官方源失败时也可点提示中的「设置 GitHub 代理」直达）。
 
-非空时，ArcReel 会将前缀拼接到两类地址前。
+非空时，ArcReel 会将前缀拼接到以下三类 GitHub 地址前。
 
-- 所有 `raw.githubusercontent.com` 请求，覆盖市场索引、端点定义、技能文件、条目图标和官方模型目录同步。
-- 所有 `api.github.com` 请求，覆盖 Harness 的检查更新（如 Codex 与 Pi 发行版本检查）。
+- 所有 `raw.githubusercontent.com` 请求，覆盖市场索引、端点定义、技能文件、条目图标和官方模型目录同步（失败不会自动回退直连）。
+- 经 `api.github.com` 的 Harness 检查更新（Pi 主源与 Codex 的 GitHub 备用源，代理失败时会回退直连）。
+- 托管 **Pi** CLI 的 GitHub Releases 发行包下载（代理失败时会回退直连 GitHub；`SHA256SUMS` 校验文件始终直连 `github.com` 获取，详见[受限网络与代理安装](./agent-engines.md#cli-install-network)）。
 
-该设置为全局单值且默认留空。配置后请求失败不会自动回退直连，代理服务可见经过的请求，请只使用可信代理。
+该设置为全局单值且默认留空。代理服务可见经过的请求，请只使用可信代理。
 
 ## 浏览与安装 {#browse-and-install}
 

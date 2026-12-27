@@ -42,7 +42,20 @@ Open **Settings → Agent → Harness** to inspect installed versions, path sour
 
 - **Linux and macOS.** Check for updates and install or upgrade Claude Code, Codex, Antigravity, and Pi directly from the **Harness** page. Installations can be cancelled and switch over only after version verification.
 - **Windows.** Install and update managed Pi automatically from the **Harness** page (checksum verified, without interrupting sessions on the previous version). For Claude Code, Codex, or Antigravity, run the official PowerShell command shown on the card and refresh.
-- **Docker and Desktop.** The official Docker image bundles standalone Pi and Node.js. For host setup, environment variables, and persistent volumes, see [Deployment and operations](../ops/deployment.md). GitHub release checks use the [GitHub access proxy in Market](./market.md#github-proxy-prefix) when configured.
+- **Docker and Desktop.** Both Desktop builds and the official Docker image pre-bundle standalone Pi (the official Docker image also bundles Node.js). For host setup, environment variables, and persistent volumes, see [Deployment and operations](../ops/deployment.md).
+
+#### Restricted networks and proxy setup {#cli-install-network}
+
+If your environment cannot reach `claude.ai`, `chatgpt.com`, `antigravity.google`, or GitHub Releases directly, choose the option that fits your setup:
+
+- **Use unified provider models without installing Claude Code or Codex.** Both Desktop builds and the official Docker image pre-bundle Pi. When adding or editing a provider-backed Agent under **Settings → Agent → My Agents**, select **Pi** as the Harness to run OpenAI Chat Completions, Gemini, or Anthropic Messages and OpenAI Responses text models (via Harness override) without installing the Claude Code CLI.
+- **Proxy and mirror rules for one-click installs and update checks.** CLI installs and update checks resolve proxy addresses in the following order:
+  1. Explicit `ARCREEL_CLI_PROXY` (`http://`, `https://`, `socks5://`, or `socks5h://`). Desktop builds filter out `HTTP_PROXY`, `HTTPS_PROXY`, and `ALL_PROXY`; to pin a proxy in Desktop, set `ARCREEL_CLI_PROXY` or add `ARCREEL_CLI_PROXY=...` to `desktop.env` inside the Desktop data folder and restart the app.
+  2. Service-process `HTTPS_PROXY`, `ALL_PROXY`, or `HTTP_PROXY` (for Docker and source deployments; in Docker, set them under the service's `environment` in Compose and recreate the container; for HTTPS downloads, set `HTTPS_PROXY` or `ALL_PROXY`—setting `HTTP_PROXY` alone does not proxy HTTPS requests).
+  3. OS system proxy. When none of the proxy address variables above are set, macOS and Windows detect the system proxy automatically and fall back to a direct connection if downloading or installing through the system proxy fails.
+  - `NO_PROXY` works alongside these proxies as a bypass rule (loopback hosts `127.0.0.1`, `localhost`, and `::1` are always bypassed by default); setting `NO_PROXY` alone does not disable OS system proxy detection.
+  - The [GitHub access proxy in Market](./market.md#github-proxy-prefix) applies to GitHub API update checks (Pi primary source and Codex GitHub fallback) and managed **Pi** release archive downloads (falling back to direct GitHub on failure, while `SHA256SUMS` always fetches from `github.com` through any active proxy above). It does not proxy official install scripts from `claude.ai`, `chatgpt.com`, or `antigravity.google`.
+- **Install manually and set the path.** Install the CLI manually where network access is available, then refresh under **Settings → Agent → Harness** or enter the explicit executable path. Docker and source deployments also accept `ARCREEL_CLAUDE_CLI_PATH`, `ARCREEL_CODEX_CLI_PATH`, `ARCREEL_ACP_CLI_PATH`, and `ARCREEL_PI_CLI_PATH`; Desktop builds forward only `ARCREEL_PI_CLI_PATH`, so configure explicit paths for Claude Code, Codex, and Antigravity directly on the **Harness** page.
 
 ### OAuth login and team compliance {#oauth-and-compliance}
 

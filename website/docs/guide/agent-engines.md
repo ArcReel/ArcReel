@@ -42,7 +42,20 @@ ArcReel 支持三种接入方式，包括「供应商模型」（复用「设置
 
 - **Linux 与 macOS**。在「Harness」页可直接检查更新并一键安装或升级 Claude Code、Codex、Antigravity 与 Pi，升级期间可取消，验证版本后才切换。
 - **Windows**。在「Harness」页支持自动安装与更新托管版 Pi（核对校验和且不中断旧版运行中会话）。安装 Claude Code、Codex 或 Antigravity 时，按卡片提示在 PowerShell 运行官方命令后刷新状态。
-- **Docker 与桌面版**。官方 Docker 镜像预装独立 Pi 与 Node.js，宿主机部署、环境变量与数据卷持久化见[部署与运维](../ops/deployment.md)。检查 GitHub 发行更新时会自动使用[市场中的 GitHub 访问代理](./market.md#github-proxy-prefix)。
+- **Docker 与桌面版**。桌面版与官方 Docker 镜像均预装独立 Pi（官方 Docker 镜像同时预装 Node.js）；宿主机部署、环境变量与数据卷持久化见[部署与运维](../ops/deployment.md)。
+
+#### 受限网络与代理安装 {#cli-install-network}
+
+如果部署环境无法直连 `claude.ai`、`chatgpt.com`、`antigravity.google` 或 GitHub Releases，按实际场景选择以下方案：
+
+- **仅使用统一供应商模型，无需安装 Claude Code / Codex**。桌面版与官方 Docker 镜像均已预装 Pi。在「设置 → Agent → 我的 Agent」添加或编辑供应商模型 Agent 时，将 Harness 设为 **Pi**，即可直接承载 OpenAI Chat Completions、Gemini，以及覆写承载 Anthropic Messages 和 OpenAI Responses 协议的文本模型，无需另行安装 Claude Code CLI。
+- **一键安装与版本检查的代理与镜像规则**。CLI 安装和版本检查按以下优先级解析代理地址：
+  1. 显式环境变量 `ARCREEL_CLI_PROXY`（支持 `http://`、`https://`、`socks5://` / `socks5h://` 等地址）。桌面版不会转发 `HTTP_PROXY`、`HTTPS_PROXY` 和 `ALL_PROXY`，如需在桌面版固定指定代理，请设置 `ARCREEL_CLI_PROXY`，或在桌面版数据目录的 `desktop.env` 中写入 `ARCREEL_CLI_PROXY=...` 后重启应用。
+  2. 服务进程的 `HTTPS_PROXY`、`ALL_PROXY` 或 `HTTP_PROXY`（适用于 Docker 与源码部署；Docker 请在 Compose 的 `environment` 中配置并重建容器；访问 HTTPS 官方地址须配置 `HTTPS_PROXY` 或 `ALL_PROXY`，仅设置 `HTTP_PROXY` 不会代理 HTTPS 请求）。
+  3. 操作系统代理。未设置上述代理地址变量时，macOS 与 Windows 会自动探测系统代理；通过系统代理下载或安装失败时自动回退直连。
+  - `NO_PROXY` 作为绕过规则与上述代理协同生效（默认始终排除 `127.0.0.1`、`localhost`、`::1`），单独设置 `NO_PROXY` 不会阻止系统代理探测。
+  - [市场中的 GitHub 访问代理](./market.md#github-proxy-prefix)会用于经 GitHub API 的版本检查（Pi 主源与 Codex 的 GitHub 备用源）以及托管 **Pi** 发行包下载（代理下载失败会回退直连 GitHub；`SHA256SUMS` 校验文件始终直连 `github.com` 获取并遵循上述代理设置），不会转发 `claude.ai`、`chatgpt.com` 或 `antigravity.google` 的官方安装脚本。
+- **手动安装并指定路径**。在可访问网络的环境中手动安装对应 CLI 后，回到「设置 → Agent → Harness」刷新状态，或直接填写显式可执行文件路径。Docker 与源码部署也支持通过 `ARCREEL_CLAUDE_CLI_PATH`、`ARCREEL_CODEX_CLI_PATH`、`ARCREEL_ACP_CLI_PATH`、`ARCREEL_PI_CLI_PATH` 指定路径；桌面版仅转发 `ARCREEL_PI_CLI_PATH`，其余 CLI 请在「Harness」页手动填写路径。
 
 ### 订阅登录与团队合规 {#oauth-and-compliance}
 
