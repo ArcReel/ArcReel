@@ -106,3 +106,13 @@ class TestRenderStoryboardVideoPrompt:
         assert "李的声音特征：清亮克制。" in rendered
         assert "王说：“你来了。”" in rendered
         assert "李说：“久等了。”" in rendered
+
+    def test_inline_say_with_prefix_speaker_name_does_not_swallow_shorter_legacy_utterance(self):
+        rendered = render_storyboard_video_prompt(
+            '镜头缓推，<say who="小林晓">快走</say>',
+            {"utterances": [{"kind": "dialogue", "speaker": "林晓", "text": "快走"}]},
+            content_mode="drama",
+            voice_characters={"小林晓": {"voice_style": "稚嫩清脆"}, "林晓": {"voice_style": "成熟坚定"}},
+        )
+        assert "小林晓说：“快走”" in rendered
+        assert "\n\n林晓说：“快走”" in rendered

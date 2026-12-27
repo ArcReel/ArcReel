@@ -155,4 +155,29 @@ describe("prompt-richtext-doc property and legacy tests", () => {
     expect(serialized).toBe("Pan @[站台] wide shot");
     expect(collectDocMentions(parsePromptToDoc(serialized, { parseMentions: true }))).toEqual(["站台"]);
   });
+
+  it("collapses Unicode line separators in formatSayTag and splits coexisting inline say + legacy utterances without duplication", async () => {
+    const { formatSayTag } = await import("./reference-mentions");
+    const { splitShot } = await import("@/components/studio/script/content");
+    const tag = formatSayTag("林晓", "第一句\u2028第二句\u2029第三句");
+    expect(tag).toBe('<say who="林晓">第一句 第二句 第三句</say>');
+
+    const [part0, part1] = splitShot(
+      {
+        scene_id: "E1S01",
+        scene_description: "长廊对峙",
+        video_prompt: '推近 <say who="林晓">第一句</say><say who="陆远">第二句</say>',
+        utterances: [
+          { kind: "dialogue", speaker: "沈青", text: "旧第一句" },
+          { kind: "dialogue", speaker: "沈青", text: "旧第二句" },
+        ],
+        duration_seconds: 8,
+      },
+      "scenes",
+    );
+    expect(part0.video_prompt).toBe('推近 <say who="林晓">第一句</say>');
+    expect(part1.video_prompt).toBe('<say who="陆远">第二句</say>');
+    expect(part0.utterances).toHaveLength(1);
+    expect(part1.utterances).toHaveLength(1);
+  });
 });

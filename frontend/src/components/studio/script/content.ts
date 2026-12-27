@@ -154,6 +154,11 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
     parts[0].voiceover = voFirst || "";
     parts[1].voiceover = voSecond || "";
   }
+  if (kind !== "video_units" && shot.video_prompt && lineSpeechMarks(shot.video_prompt).length > 0) {
+    const [vp0, vp1] = splitReference(shot.video_prompt);
+    parts[0].video_prompt = vp0 || null;
+    parts[1].video_prompt = vp1 || null;
+  }
   if (lines.length > 1) {
     const at = Math.ceil(lines.length / 2);
     parts[0].utterances = lines.slice(0, at);
@@ -166,11 +171,6 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
     if (body !== "scene_description") parts[1][body] = "";
   } else {
     [parts[0][body], parts[1][body]] = kind === "video_units" ? splitReference(text) : halve(text);
-    if (kind !== "video_units" && shot.video_prompt && lineSpeechMarks(shot.video_prompt).length > 0) {
-      const [vp0, vp1] = splitReference(shot.video_prompt);
-      parts[0].video_prompt = vp0 || null;
-      parts[1].video_prompt = vp1 || null;
-    }
     if (lines.length) parts[1].utterances = [];
   }
   return parts;

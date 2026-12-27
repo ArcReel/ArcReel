@@ -58,8 +58,11 @@ def escape_plain_prompt_text(value: str) -> str:
     return _PLAIN_SAY_ESCAPE_RE.sub("&lt;", escaped)
 
 
+_SPEECH_LINE_BREAK_RE = re.compile(r"[\r\n\x0b\x0c\x1c-\x1e\x85\u2028\u2029]+")
+
+
 def format_say_tag(who: str, text: str) -> str:
-    single_line = re.sub(r"[\r\n]+", " ", text)
+    single_line = _SPEECH_LINE_BREAK_RE.sub(" ", text)
     return f'<say who="{escape_speech_attr(who)}">{escape_speech_body(single_line)}</say>'
 
 
@@ -421,8 +424,8 @@ def rewrite_mentions(text: str, old_name: str, new_name: str) -> tuple[str, int]
     for match in say_matches:
         raw_who = unescape_speech_xml(match.group(1) if match.group(1) is not None else (match.group(2) or ""))
         who_span = match.span(1) if match.group(1) is not None else match.span(2)
-        if who_span[0] >= 0:
-            token_spans.append((who_span[0], who_span[1], raw_who, "say"))
+        if who_span[0] > 0:
+            token_spans.append((who_span[0] - 1, who_span[1] + 1, raw_who, "say"))
     token_spans.sort(key=lambda item: item[0])
 
     for start, end, name, token_kind in token_spans:
@@ -431,7 +434,7 @@ def rewrite_mentions(text: str, old_name: str, new_name: str) -> tuple[str, int]
         renamed = renamed_reference(name, old_name, new_name)
         if renamed is None:
             continue
-        replacement = escape_speech_attr(renamed) if token_kind == "say" else f"@[{renamed}]"
+        replacement = f'"{escape_speech_attr(renamed)}"' if token_kind == "say" else f"@[{renamed}]"
         if text[start:end] == replacement:
             continue
         pieces.append(text[last:start])

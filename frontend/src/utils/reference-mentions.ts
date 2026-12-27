@@ -49,8 +49,11 @@ export function escapePlainPromptText(value: string): string {
     .replace(PLAIN_SAY_ESCAPE_RE, "&lt;");
 }
 
+// eslint-disable-next-line no-control-regex -- 须对齐 Python str.splitlines() 的全部控制换行符
+const SPEECH_LINE_BREAK_RE = /[\r\n\x0b\x0c\x1c-\x1e\x85\u2028\u2029]+/gu;
+
 export function formatSayTag(who: string, text: string): string {
-  const singleLine = text.replace(/[\r\n]+/g, " ");
+  const singleLine = text.replace(SPEECH_LINE_BREAK_RE, " ");
   return `<say who="${escapeSpeechAttr(who)}">${escapeSpeechBody(singleLine)}</say>`;
 }
 

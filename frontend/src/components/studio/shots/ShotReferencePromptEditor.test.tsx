@@ -140,6 +140,26 @@ describe("ShotReferencePromptEditor", () => {
     expect(onChange.mock.calls.at(-1)?.[0]).toBe("台词");
     expect(screen.queryByTestId("say-speaker-badge")).not.toBeInTheDocument();
   });
+
+  it("replaces a mixed camera + <say> selection with plain camera text instead of wrapping in <say>", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ControlledCard
+        unit={mkUnit({ text: '镜头缓推，<say who="张三">快走</say>' })}
+        onChange={onChange}
+      />,
+    );
+    const editor = screen.getByRole("combobox");
+    await user.click(editor);
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    await user.keyboard("镜头拉远");
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("镜头拉远");
+  });
 });
 
 describe("ShotReferencePromptEditor current reference images strip", () => {

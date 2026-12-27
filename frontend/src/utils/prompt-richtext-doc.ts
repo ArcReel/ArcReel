@@ -219,7 +219,8 @@ function serializeParagraph(paragraph: PMNode): string {
       flushSay();
       return;
     }
-    const text = (child.text ?? "").replace(/[\r\n]+/g, " ");
+    // eslint-disable-next-line no-control-regex -- 须对齐 Python str.splitlines() 的全部控制换行符
+    const text = (child.text ?? "").replace(/[\r\n\x0b\x0c\x1c-\x1e\x85\u2028\u2029]+/gu, " ");
     if (!text) return;
     const sayMark = promptRichTextSchema.marks.say.isInSet(child.marks);
     const who = sayMark ? normalizeAssetName(String(sayMark.attrs.who ?? "")) : "";

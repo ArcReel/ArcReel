@@ -40,15 +40,40 @@ interface AtTriggerMatch {
   query: string;
 }
 
-function findSayMarkInRange(doc: PMNode, from: number, to: number) {
-  let found: ReturnType<typeof createSayMark> | null = null;
+function findUniformSayMarkInRange(doc: PMNode, from: number, to: number) {
+  if (to <= from) return null;
+  let uniform: ReturnType<typeof createSayMark> | null = null;
+  let invalid = false;
+  let blockCount = 0;
   doc.nodesBetween(from, to, (node) => {
-    if (found) return false;
+    if (invalid) return false;
+    if (node.isTextblock) {
+      blockCount += 1;
+      if (blockCount > 1) {
+        invalid = true;
+        return false;
+      }
+      return true;
+    }
+    if (!node.isLeaf) return true;
+    if (!node.isText) {
+      invalid = true;
+      return false;
+    }
     const m = promptRichTextSchema.marks.say.isInSet(node.marks);
-    if (m) found = m;
+    if (!m) {
+      invalid = true;
+      return false;
+    }
+    if (!uniform) {
+      uniform = m;
+    } else if (String(uniform.attrs.who ?? "") !== String(m.attrs.who ?? "")) {
+      invalid = true;
+      return false;
+    }
     return true;
   });
-  return found;
+  return invalid ? null : uniform;
 }
 
 function detectAtTrigger(state: EditorState): AtTriggerMatch | null {
@@ -469,7 +494,7 @@ export function RichPromptEditor({
       handleTextInput(currentView, from, to, text) {
         const sayMark =
           promptRichTextSchema.marks.say.isInSet(currentView.state.storedMarks ?? []) ??
-          (to > from ? findSayMarkInRange(currentView.state.doc, from, to) : null);
+          (to > from ? findUniformSayMarkInRange(currentView.state.doc, from, to) : null);
         if (sayMark) {
           let tr = currentView.state.tr.insertText(text, from, to);
           tr = tr.addMark(from, from + text.length, sayMark);
@@ -530,7 +555,7 @@ export function RichPromptEditor({
       const { from, to } = view.state.selection;
       const sayMark =
         promptRichTextSchema.marks.say.isInSet(view.state.storedMarks ?? []) ??
-        (to > from ? findSayMarkInRange(view.state.doc, from, to) : null);
+        (to > from ? findUniformSayMarkInRange(view.state.doc, from, to) : null);
       pendingImeSay = sayMark ? { from, mark: sayMark } : null;
     };
 

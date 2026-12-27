@@ -46,8 +46,9 @@ def require_image_prompt(prompt: object) -> str:
     return prompt.strip()
 
 
-def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str]]:
+def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], set[tuple[str, str]]]:
     speakers: list[str] = []
+    inline_lines: set[tuple[str, str]] = set()
     rendered_lines: list[str] = []
     for raw_line in body.split("\n"):
         pieces: list[str] = []
@@ -55,13 +56,15 @@ def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str]]:
             if isinstance(part, SpeechMark) and part.syntax == "say" and part.speaker:
                 if part.speaker not in speakers:
                     speakers.append(part.speaker)
+                inline_lines.add((part.speaker_reference, part.text))
+                inline_lines.add((part.speaker, part.text))
                 pieces.append(f"{part.speaker_reference}说：“{part.text}”")
             elif isinstance(part, SpeechMark):
                 pieces.append(part.raw)
             else:
                 pieces.append(unescape_speech_xml(part))
         rendered_lines.append("".join(pieces))
-    return "\n".join(rendered_lines), speakers
+    return "\n".join(rendered_lines), speakers, inline_lines
 
 
 def _build_voice_style_lines(speakers: list[str], characters: dict[str, Any]) -> list[str]:
@@ -92,7 +95,7 @@ def render_storyboard_video_prompt(
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("prompt must not be empty")
     raw_body, _ = split_avoid_lines(prompt)
-    body, inline_speakers = _render_inline_storyboard_speech(raw_body)
+    body, inline_speakers, inline_lines = _render_inline_storyboard_speech(raw_body)
     legacy_dialogue = utterances_to_dialogue(item.get("utterances") if item else None)
 
     speakers = list(inline_speakers)
@@ -112,7 +115,7 @@ def render_storyboard_video_prompt(
         spoken_lines: list[str] = []
         for entry in legacy_dialogue:
             rendered_line = f"{entry['speaker']}说：“{entry['line']}”"
-            if f"\n{rendered_line}\n" not in f"\n{body}\n" and rendered_line not in body:
+            if (entry["speaker"], entry["line"]) not in inline_lines and f"\n{rendered_line}\n" not in f"\n{body}\n":
                 spoken_lines.append(rendered_line)
         if spoken_lines:
             spoken_block = "\n".join(spoken_lines)

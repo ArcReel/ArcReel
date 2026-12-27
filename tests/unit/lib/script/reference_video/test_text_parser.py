@@ -578,7 +578,14 @@ class TestInlineSayTagContract:
         assert count == 1
         assert rewritten == '@[月台] 远景，<say who="张三">快去@[站台]集合</say>'
 
-        multiline_tag = format_say_tag("张三", "第一句\r\n第二句")
-        assert "\n" not in multiline_tag
-        assert "\r" not in multiline_tag
-        assert [(m.speaker, m.text) for m in line_speech_marks(multiline_tag)] == [("张三", "第一句 第二句")]
+        multiline_tag = format_say_tag("张三", "第一句\r\n第二句\u2028第三句\u2029第四句")
+        assert len(multiline_tag.splitlines()) == 1
+        assert [(m.speaker, m.text) for m in line_speech_marks(multiline_tag)] == [
+            ("张三", "第一句 第二句 第三句 第四句")
+        ]
+
+        single_quoted = "<say who='Old'>你好</say>"
+        renamed_single, single_count = rewrite_mentions(single_quoted, "Old", "O'Neil")
+        assert single_count == 1
+        assert renamed_single == '<say who="O\'Neil">你好</say>'
+        assert [(m.speaker, m.text) for m in line_speech_marks(renamed_single)] == [("O'Neil", "你好")]
