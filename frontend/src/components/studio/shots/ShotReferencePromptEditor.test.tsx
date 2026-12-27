@@ -160,6 +160,36 @@ describe("ShotReferencePromptEditor", () => {
     await user.keyboard("镜头拉远");
     expect(onChange.mock.calls.at(-1)?.[0]).toBe("镜头拉远");
   });
+
+  it("clears say mark when replacing a mixed range spanning two same-speaker say marks and plain text", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ControlledCard
+        unit={mkUnit({ text: '<say who="张三">快走</say>镜头<say who="张三">慢走</say>' })}
+        onChange={onChange}
+      />,
+    );
+    const editor = screen.getByRole("combobox");
+    await user.click(editor);
+    const textNodes: Text[] = [];
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    let current = walker.nextNode();
+    while (current) {
+      if ((current.textContent ?? "").length > 0 && !current.parentElement?.closest("[data-testid='say-speaker-badge']")) {
+        textNodes.push(current as Text);
+      }
+      current = walker.nextNode();
+    }
+    const range = document.createRange();
+    range.setStart(textNodes[0], 1);
+    range.setEnd(textNodes[2], 1);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    await user.keyboard("拉远");
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe('<say who="张三">快</say>拉远<say who="张三">走</say>');
+  });
 });
 
 describe("ShotReferencePromptEditor current reference images strip", () => {

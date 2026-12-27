@@ -116,3 +116,28 @@ class TestRenderStoryboardVideoPrompt:
         )
         assert "小林晓说：“快走”" in rendered
         assert "\n\n林晓说：“快走”" in rendered
+        assert (
+            render_storyboard_video_prompt(
+                rendered,
+                {"utterances": [{"kind": "dialogue", "speaker": "林晓", "text": "快走"}]},
+                content_mode="drama",
+                voice_characters={"小林晓": {"voice_style": "稚嫩清脆"}, "林晓": {"voice_style": "成熟坚定"}},
+            )
+            == rendered
+        )
+
+        same_item = {"utterances": [{"kind": "dialogue", "speaker": "王", "text": "你来了。"}]}
+        once = render_storyboard_video_prompt(
+            '镜头缓推，<say who="王">你来了。</say>',
+            same_item,
+            content_mode="drama",
+            voice_characters=self.CHARACTERS,
+        )
+        twice = render_storyboard_video_prompt(
+            once,
+            same_item,
+            content_mode="drama",
+            voice_characters=self.CHARACTERS,
+        )
+        assert twice == once
+        assert twice.count("王说：“你来了。”") == 1

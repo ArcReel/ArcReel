@@ -58,6 +58,8 @@ def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], set[tup
                     speakers.append(part.speaker)
                 inline_lines.add((part.speaker_reference, part.text))
                 inline_lines.add((part.speaker, part.text))
+                if pieces and pieces[-1] and (pieces[-1][-1].isalnum() or pieces[-1][-1] in "_/"):
+                    pieces.append(" ")
                 pieces.append(f"{part.speaker_reference}说：“{part.text}”")
             elif isinstance(part, SpeechMark):
                 pieces.append(part.raw)
@@ -115,7 +117,10 @@ def render_storyboard_video_prompt(
         spoken_lines: list[str] = []
         for entry in legacy_dialogue:
             rendered_line = f"{entry['speaker']}说：“{entry['line']}”"
-            if (entry["speaker"], entry["line"]) not in inline_lines and f"\n{rendered_line}\n" not in f"\n{body}\n":
+            already_rendered = (entry["speaker"], entry["line"]) in inline_lines or bool(
+                re.search(rf"(?<![\w/]){re.escape(rendered_line)}", body)
+            )
+            if not already_rendered:
                 spoken_lines.append(rendered_line)
         if spoken_lines:
             spoken_block = "\n".join(spoken_lines)

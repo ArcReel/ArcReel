@@ -502,6 +502,13 @@ export function RichPromptEditor({
           currentView.dispatch(tr.scrollIntoView());
           return true;
         }
+        if (to > from && currentView.state.doc.rangeHasMark(from, to, promptRichTextSchema.marks.say)) {
+          let tr = currentView.state.tr.insertText(text, from, to);
+          tr = tr.removeMark(from, from + text.length, promptRichTextSchema.marks.say);
+          tr = tr.setStoredMarks([]);
+          currentView.dispatch(tr.scrollIntoView());
+          return true;
+        }
         return false;
       },
       handlePaste( currentView, event ) {
@@ -548,7 +555,7 @@ export function RichPromptEditor({
     viewRef.current = view;
     editorDomRef.current = view.dom;
 
-    let pendingImeSay: { from: number; mark: ReturnType<typeof createSayMark> } | null = null;
+    let pendingImeSay: { from: number; mark: ReturnType<typeof createSayMark> | null } | null = null;
 
     const handleCompositionStart = () => {
       if (view.isDestroyed) return;
@@ -556,7 +563,13 @@ export function RichPromptEditor({
       const sayMark =
         promptRichTextSchema.marks.say.isInSet(view.state.storedMarks ?? []) ??
         (to > from ? findUniformSayMarkInRange(view.state.doc, from, to) : null);
-      pendingImeSay = sayMark ? { from, mark: sayMark } : null;
+      if (sayMark) {
+        pendingImeSay = { from, mark: sayMark };
+      } else if (to > from && view.state.doc.rangeHasMark(from, to, promptRichTextSchema.marks.say)) {
+        pendingImeSay = { from, mark: null };
+      } else {
+        pendingImeSay = null;
+      }
     };
 
     const handleCompositionEnd = () => {
@@ -565,8 +578,17 @@ export function RichPromptEditor({
         const { from, mark } = pendingImeSay;
         pendingImeSay = null;
         const end = view.state.selection.to;
-        if (end > from && !view.state.doc.rangeHasMark(from, end, promptRichTextSchema.marks.say)) {
-          const tr = view.state.tr.addMark(from, end, mark).setStoredMarks([mark]);
+        if (mark) {
+          if (end > from && !view.state.doc.rangeHasMark(from, end, promptRichTextSchema.marks.say)) {
+            const tr = view.state.tr.addMark(from, end, mark).setStoredMarks([mark]);
+            view.updateState(view.state.apply(tr));
+          }
+        } else if (end >= from) {
+          let tr = view.state.tr;
+          if (end > from) {
+            tr = tr.removeMark(from, end, promptRichTextSchema.marks.say);
+          }
+          tr = tr.setStoredMarks([]);
           view.updateState(view.state.apply(tr));
         }
       }
