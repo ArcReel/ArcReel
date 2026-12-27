@@ -84,6 +84,8 @@ ArcReel supports Alibaba DashScope (Qwen TTS and qwen-audio TTS), MiniMax, Gemin
 
 ## Custom providers and custom endpoints {#custom-providers}
 
+Connect API keys from third-party relays or aggregators through a custom provider (or a **Sponsors** preset card) instead of pasting them into a built-in vendor card, which by default sends requests to the vendor's official address and may return authentication errors on mismatched keys. Likewise, text-only subscription keys (such as Coding Plan) cannot call image or video models.
+
 Add a custom provider under **Settings → Providers & Models → Providers** with a clean `http(s)` base URL (no query string or embedded credentials), API key, billing mode, and discovery protocol (OpenAI, Anthropic, or Gemini compatible). After syncing or adding models, verify each model's media type and endpoint in model settings.
 
 - **OpenRouter images.** Select the **OpenRouter Image** endpoint so one model handles both text-to-image and image-to-image.
@@ -91,6 +93,7 @@ Add a custom provider under **Settings → Providers & Models → Providers** wi
 - **Gemini video.** Gemini Omni uses the **Gemini Video (Omni)** endpoint, separate from Veo, with overridable submit and poll paths. Vertex AI endpoints work only with the built-in Vertex AI provider.
 - **Kling v2 API.** Use **Kling Image (New API)** and **Kling Video (New API, audio always on)** with an API key.
 - **DashScope PixVerse and Vidu.** Set the Beijing workspace URL (`wan3_base_url`, such as `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com`) under built-in DashScope **Advanced settings**. Start frames and reference images require object storage or a public instance URL.
+- **Relay and aggregator video APIs.** Choose the call endpoint matching the protocol your relay actually implements. If it proxies a native API (such as Kling, Vidu, Volcengine Ark, MiniMax, Alibaba DashScope, or Gemini), prefer that native endpoint and override paths under advanced model settings when only the path differs. The generic `POST /v1/video/generations` protocol uses **NewAPI Video**, which supports text-to-video and first-frame image-to-video but declares no reference-image input (`max_reference_images` is `0`), so it cannot run Reference to Video and displays **Does not accept reference images** in the selector. If the relay implements `POST /v2/video/generations`, switch to **V2 Video Generations** (the endpoint declares first and last frames and up to `4` reference images by default; effective capabilities follow model and provider settings); for `POST /v1/videos`, use **OpenAI Video (Sora)** (up to `1` reference image, mutually exclusive with the first frame). Editing provider-specific parameter limits cannot enable reference-image inputs that the selected endpoint does not implement.
 - **ComfyUI and Market.** See [Connect ComfyUI workflows](./comfyui.md) for local workflows and [Market](./market.md) for community endpoints.
 - **Declarative endpoints.** Create or import JSON request-and-poll definitions under **Settings → Providers & Models → Custom Endpoints**. Declarative definitions currently do not support request-signing authentication, outbound multipart file uploads, or asset-conditional routing.
 
