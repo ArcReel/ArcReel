@@ -141,6 +141,7 @@ export default {
   eval_dialogue_cutoff: "Thoại bị cắt",
   eval_visual_defect: "Lỗi hình ảnh",
   eval_tail_decay: "Lỗi đoạn cuối",
+  eval_split_tail: "Một đoạn bắt đầu tại hoặc sau điểm ra được đề xuất. Hãy cắt thủ công trên dòng thời gian.",
   eval_trim: "Cắt “{{name}}” đến {{seconds}} giây",
   eval_dismiss: "Bỏ qua",
   eval_trimmed: "Đã đặt điểm kết thúc ở {{seconds}} giây",

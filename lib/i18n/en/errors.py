@@ -750,6 +750,7 @@ MESSAGES = {
     "edit_timeline_script_invalid": "The script of episode (id={episode}) cannot be parsed, so no edit timeline can be created from it",
     "edit_timeline_invalid": "The edit timeline file is corrupted and cannot be read: {file}",
     "video_version_conflict": "The video version changed. Reload the timeline.",
+    "trim_rescue_split_tail": "Clip {clip} starts at or after the recommended out point. Trim it manually in the timeline.",
     "recommendation_conflict": "The trim recommendation changed. Reload the timeline.",
     "edit_timeline_revision_conflict": "The timeline is now at revision {latest_revision}. Review the latest changes before saving.",
     "edit_timeline_operation_invalid": "Invalid edit. Check the clips and values before saving.",

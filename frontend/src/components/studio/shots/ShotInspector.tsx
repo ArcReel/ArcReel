@@ -7,7 +7,7 @@ import { useStudioStore } from "../studio-store";
 import { useShotMaterial } from "./ShotViewfinder";
 import type { MaterialRecord } from "@/types/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
-import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Plus, Scissors, Settings2, Trash2, X } from "lucide-react";
 import { cn } from "cn";
@@ -123,11 +123,11 @@ export function ShotInspectorTitle() {
 // 这些字段只影响视频，不应清空分镜图报价或改变分镜图操作。
 const videoOnlyFields = new Set(["duration_seconds", "video_prompt", "utterances", "end_frame_image", "video_model", "video_resolution"]);
 
-export function ShotInspector({ inlineId }: { inlineId?: string }) {
-  const { t } = useTranslation("dashboard");
-  const { location, go } = useStudio();
+const InspectorDisabled = createContext(false);
+
+function useInspectorState(inlineId?: string) {
+  const { location } = useStudio();
   const { read, id, shot } = useCurrentShot(inlineId);
-  const project = useStudioProject();
   const [view, updateView] = useShotsView();
   const target: ShotTarget | null =
     id && read.file && location.episode !== null
@@ -135,6 +135,22 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
       : null;
   const draft = useShotDrafts((s) => (target ? s.drafts[shotDraftKey(target)] : undefined));
 
+  return { inlineId, read, id, shot, view, updateView, target, draft };
+}
+
+export function ShotInspector({ inlineId }: { inlineId?: string }) {
+  const state = useInspectorState(inlineId);
+  const { shot, view, read, draft } = state;
+  const outside = !inlineId && !!shot && isFiltered(view) && !matchesShot(shot, view);
+  return <InspectorDisabled value={outside || read.revision === null || isShotDraftPending(draft)}>
+    <ShotInspectorBody {...state} />
+  </InspectorDisabled>;
+}
+
+function ShotInspectorBody({ inlineId, read, id, shot, view, updateView, target, draft }: ReturnType<typeof useInspectorState>) {
+  const { t } = useTranslation("dashboard");
+  const { location, go } = useStudio();
+  const project = useStudioProject();
   const value: Shot = draft ? { ...draft.original, ...draft.patch } : shot?.row ?? {};
   const config = useMediaModelConfig(shot?.id ?? null);
   const options = config ? config.options : config;
@@ -816,6 +832,7 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
     {skipHint && <p className="text-xs text-muted-foreground wrap-anywhere">{skipHint}</p>}
   </>;
   const read = useContext(ShotReadContext);
+  const inspectorDisabled = useContext(InspectorDisabled);
   const kind = resource === "reference_video" ? "reference_videos" : resource === "video" ? "videos" : "storyboards";
   const flag = !footer && !retry && shot.flags?.find(item => item.resource_type === kind &&
     (item.evaluation_state === "pending" || (!item.dismissed && item.verdict !== "pass")));
@@ -826,7 +843,7 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
       {flag && episode !== null && (flag.evaluation_state === "pending"
         ? <span role="status" className="text-xs text-muted-foreground">{t("eval_pending")}</span>
         : <ShotEvaluationNotice key={[project, episode, shot.id, kind, flag.version].join("/")}
-            project={project} episode={episode} id={shot.id} flag={flag} disabled={disabled || busy || running}
+            project={project} episode={episode} id={shot.id} flag={flag} disabled={inspectorDisabled || busy || running}
             setBusy={setBusy} refresh={read?.retryStatus} />)}
       <div className="flex items-center gap-1.5">
         {!retry && !setupHint && (footer || !disabled || running) && <CandidateCount count={count} change={setCount} disabled={disabled || running || busy} />}

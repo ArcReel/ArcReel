@@ -140,6 +140,7 @@ export default {
   eval_dialogue_cutoff: "Dialogue cut off",
   eval_visual_defect: "Visual defect",
   eval_tail_decay: "Ending defect",
+  eval_split_tail: "A clip starts at or after the recommended out point. Trim it manually in the timeline.",
   eval_trim: "Trim “{{name}}” to {{seconds}} s",
   eval_dismiss: "Dismiss",
   eval_trimmed: "Trimmed to {{seconds}} s",

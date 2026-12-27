@@ -141,6 +141,7 @@ export default {
   eval_dialogue_cutoff: "台词截断",
   eval_visual_defect: "画面异常",
   eval_tail_decay: "尾段异常",
+  eval_split_tail: "有片段从建议出点或更晚开始，请在时间线中手动裁剪。",
   eval_trim: "在「{{name}}」截至 {{seconds}} 秒",
   eval_dismiss: "忽略",
   eval_trimmed: "已裁至 {{seconds}} 秒",

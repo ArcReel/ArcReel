@@ -102,3 +102,35 @@ async def test_guarded_operations_reject_stale_edits(pm, service, install_video,
         assert error.key == code
         assert error.params["action"] == "reread_timeline"
     assert (await service.read("demo", tid)).revision == 1
+
+
+@pytest.mark.parametrize("cut", [4, 4.5])
+async def test_trim_rescue_rejects_split_tail_without_partial_edits(pm, service, install_video, monkeypatch, cut):
+    use_project_manager(monkeypatch, pm)
+    install_video("E1U1", 5)
+    VersionManager(pm.get_project_path("demo")).set_evaluation(
+        "reference_videos",
+        "E1U1",
+        1,
+        MediaEvaluationRecord(
+            verdict="trim_recoverable", score=3, confidence=1, tags=("tail_decay",), recommended_out_sec=4
+        ),
+    )
+    author = RevisionAuthor(kind="creator", user_id="user")
+    tid = (await service.create_from_script("demo", episode=1, name="draft", author=author)).timeline.id
+    await service.edit(
+        "demo",
+        tid,
+        base_revision=1,
+        summary="split",
+        author=author,
+        operations=[SplitClip(op="split", clip="c1", source_at=cut)],
+    )
+    body = TrimRescueBody(
+        resource_type="reference_videos", resource_id="E1U1", expected_video_version=1, base_revision=2
+    )
+    with pytest.raises(ApiError) as caught:
+        await trim_rescue("demo", tid, body, service, CurrentUserInfo(id="user", sub="user"))
+    assert caught.value.status_code == 400
+    assert caught.value.key == "trim_rescue_split_tail"
+    assert (await service.read("demo", tid)).revision == 2

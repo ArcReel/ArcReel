@@ -38,7 +38,7 @@ from lib.final_cut.service import FinalCutService, FinalCutStatus
 from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.i18n import _
-from lib.infra.api_errors import ApiError
+from lib.infra.api_errors import ApiError, BadRequestError
 from lib.infra.async_thread import run_sync_transaction
 from lib.jianying_draft.basis import DraftNarration
 from lib.jianying_draft.errors import JianyingDraftError
@@ -403,7 +403,9 @@ async def trim_rescue(
                 raise EditTimelineError("video_version_conflict", "视频版本已变更", action="reread_timeline")
             start = clip.trim.source_in if clip.trim else 0.0
             end = clip.trim.source_out if clip.trim else clip.source_duration
-            if end and start < out < end:
+            if start >= out:
+                raise BadRequestError("trim_rescue_split_tail", clip=clip.id)
+            if end and out < end:
                 operations.append(
                     SetTrim(
                         op="set_trim",

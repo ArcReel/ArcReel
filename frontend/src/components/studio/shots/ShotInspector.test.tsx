@@ -4,6 +4,8 @@ import { materialsApi } from "@/api/materials";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
+import { projectsApi } from "@/api/projects";
+import type { EditClip, EditTimelineSummary } from "@/types/edit-timeline";
 import { episodesApi } from "@/api/episodes";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -428,4 +430,58 @@ it("shows only the matching evaluation above each generation row", async () => {
   const video = screen.getByRole("button", { name: /重新生成视频/ });
   expect(image.parentElement?.previousElementSibling).toContainElement(warning);
   expect(video.parentElement?.previousElementSibling).toBe(pending);
+});
+
+function evaluatedVideo(cut?: number) {
+  catalogWithoutDefaults();
+  const timeline = { id: "tl-1", name: "初剪", episode: 1, revision: 1 };
+  const clip: EditClip = {
+    id: "c1", source_kind: "shot", unit_id: target.id, status: "ready", start: 0, duration: cut ?? 5,
+    video_version: 2, video_resource_type: "videos", source_duration: 5, source_volume: 1,
+    trim: { source_in: 0, source_out: cut ?? 5, basis_version: 2 }, hold: 0,
+    carries_narration: false, narration: null, reason: null, transition_to_next: null,
+  };
+  const clips = [clip];
+  if (cut) clips.push({ ...clip, id: "c2", start: cut, duration: 5 - cut, trim: { source_in: cut, source_out: 5, basis_version: 2 } });
+  const list = vi.spyOn(projectsApi, "listEditTimelines").mockResolvedValue({ timelines: [timeline as EditTimelineSummary] });
+  const detail = vi.spyOn(projectsApi, "getEditTimeline").mockResolvedValue({
+    timeline, schema_version: 3, revision: 1, latest_revision: 1, duration: 5, clips, issues: [], audio_clips: [],
+  });
+  const script: EpisodeScriptRead = { ...read, shots: [{
+    ...read.shots[0], image: "board.png", video: "clip.mp4", status: {
+      storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
+      kept_from_older_prompt: false, storyboard_stale_diff: null,
+    },
+    flags: [{ resource_type: "videos", version: 2, verdict: "trim_recoverable", tags: ["tail_decay"], dismissed: false,
+      score: 3, confidence: 1, recommended_out_sec: 4, auto_selected: false }],
+  }] };
+  return { list, detail, script };
+}
+
+it("分镜图过期时仍可忽略或裁剪已有视频，检查器只读时禁用", async () => {
+  const { script } = evaluatedVideo();
+  const { update } = inspector(script);
+  const trim = await screen.findByRole("button", { name: /在「初剪」截至/ });
+  await waitFor(() => expect(trim).toBeEnabled());
+  const dismiss = screen.getByRole("button", { name: "忽略" });
+  expect(dismiss).toBeEnabled();
+  expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
+  update({ ...script, revision: null });
+  expect(trim).toBeDisabled();
+  expect(dismiss).toBeDisabled();
+});
+
+it.each(["list", "detail"] as const)("单条时间线 %s 加载失败后可以重试", async (failure) => {
+  const fixture = evaluatedVideo();
+  fixture[failure].mockRejectedValueOnce(new Error("offline"));
+  inspector(fixture.script);
+  fireEvent.click(await screen.findByRole("button", { name: "重试" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /在「初剪」截至/ })).toBeEnabled());
+});
+
+it.each([4, 4.5])("切分点 %s 在建议出点或之后时不提供自动裁尾", async (cut) => {
+  const { script } = evaluatedVideo(cut);
+  inspector(script);
+  expect(await screen.findByText(/手动裁剪/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /在「初剪」截至/ })).not.toBeInTheDocument();
 });

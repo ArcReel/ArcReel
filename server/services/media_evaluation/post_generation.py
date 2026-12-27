@@ -217,8 +217,6 @@ async def evaluate_media(
         purpose=purpose,
         resolution=resolution if resolution in caps.resolutions else None,
     )
-    if caps.max_questions_per_request and len(request.questions) > caps.max_questions_per_request:
-        return None
     if not await mark_sending():
         return None
     async with asyncio.timeout(120):

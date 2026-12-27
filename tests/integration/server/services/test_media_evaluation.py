@@ -1,14 +1,18 @@
 import asyncio
+import json
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from arcreel_catalog_core import DecisionFacts
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
 from lib.backends.decision_backends import BinaryAnswer, BinaryQuestion, DecisionResponse, DecisionUsage, ScoreAnswer
+from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.task import Task
+from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.task_repo import TaskRepository
 from lib.generation.generation_queue import GenerationQueue, claimed_media_task
 from lib.generation.result_sink import CandidatePick, SelectionSuperseded, candidate_pick
@@ -17,6 +21,7 @@ from lib.project.project_change_hints import register_project_change_batch_liste
 from lib.telemetry.client import TelemetryClient
 from lib.video_review.signals import VideoSignals, detect_signals
 from lib.video_runtime.decision import EffectiveDecisionTarget
+from server.services.decision_service import DecisionService
 from server.services.media_evaluation.coordinator import PostGenerationCoordinator
 from server.services.media_evaluation.post_generation import best_candidate, evaluate_media
 from server.services.media_evaluation.rubrics import evaluation_record
@@ -24,6 +29,7 @@ from server.services.media_evaluation.trim_rescue import windows
 from server.services.project.project_retirement import retiring_project
 from tests.factories import image_bytes, make_test_video_with_audio_tail
 from tests.fakes import use_project_manager
+from tests.http_capture import capture_http
 from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
 
 
@@ -511,3 +517,78 @@ async def test_material_writeback_preserves_first_decision(tmp_path, bound_db_fa
     assert params
     assert params["prompt"] == "frozen"
     assert params["evaluation"]["dismissed"]
+
+
+@pytest.mark.parametrize("pick", [False, True])
+async def test_terminal_commit_retries_without_repeating_work(file_db_factory, monkeypatch, pick):
+    task_id = await running_image(file_db_factory)
+    async with file_db_factory() as session:
+        task = await session.get(Task, task_id)
+        assert task
+        if pick:
+            task.pick_state = "picking"
+        else:
+            task.eval_state = "sending"
+        await session.commit()
+
+    failed_session = file_db_factory()
+    monkeypatch.setattr(failed_session, "commit", AsyncMock(side_effect=OperationalError(None, None, OSError("busy"))))
+    sessions = iter([failed_session])
+    coordinator = PostGenerationCoordinator(AsyncMock(), lambda: next(sessions, None) or file_db_factory())
+    work = AsyncMock(return_value="selected" if pick else "recorded")
+    monkeypatch.setattr(coordinator, "_pick" if pick else "_evaluate", work)
+    async with asyncio.timeout(3):
+        await coordinator._process(task, pick)
+    work.assert_awaited_once()
+    async with file_db_factory() as session:
+        row = await session.get(Task, task_id)
+        assert row
+        assert (row.pick_state if pick else row.eval_state) == ("selected" if pick else "recorded")
+
+
+async def test_single_question_endpoint_evaluates_the_whole_image_rubric(tmp_path, db_factory):
+    async with db_factory() as session:
+        await CustomProviderRepository(session).create_provider(
+            "Relay",
+            "openai",
+            "https://relay.test/v1",
+            "key",
+            [
+                {
+                    "model_id": "judge",
+                    "display_name": "Judge",
+                    "endpoint": "systemone",
+                    "capability_overrides": {"max_questions_per_request": 1},
+                }
+            ],
+        )
+        await session.commit()
+    service = DecisionService(db_factory)
+    target = await service.current_target()
+    assert target
+    assert target.capabilities.max_questions_per_request == 1
+    path = tmp_path / "image.png"
+    path.write_bytes(image_bytes(7))
+    with capture_http() as router:
+        route = router.post("https://relay.test/v1/systemone").respond(
+            json={
+                "answers": {"quality": {"score": 3}, "visual_defect": {"probability": 0.01}},
+                "usage": {"input_tokens": 1},
+            }
+        )
+        record = await evaluate_media(
+            service,
+            target,
+            path,
+            video=False,
+            dialogue=[],
+            task=Task(resource_id="E1S01", user_id=DEFAULT_USER_ID),
+            mark_sending=AsyncMock(return_value=True),
+        )
+    assert record
+    assert record.verdict == "pass"
+    assert record.score == 3
+    assert sorted(list(json.loads(call.request.content)["questions"]) for call in route.calls) == [
+        ["quality"],
+        ["visual_defect"],
+    ]

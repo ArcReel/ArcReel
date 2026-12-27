@@ -141,6 +141,7 @@ export default {
   eval_dialogue_cutoff: "Реплика обрывается",
   eval_visual_defect: "Дефект кадра",
   eval_tail_decay: "Дефект в конце",
+  eval_split_tail: "Клип начинается в рекомендованной точке выхода или позже. Обрежьте его вручную на монтажной шкале.",
   eval_trim: "Обрезать «{{name}}» до {{seconds}} с",
   eval_dismiss: "Скрыть",
   eval_trimmed: "Обрезано до {{seconds}} с",

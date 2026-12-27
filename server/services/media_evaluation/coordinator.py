@@ -254,9 +254,20 @@ class PostGenerationCoordinator:
             statement = statement.where(Task.eval_state.in_(PENDING_EVALUATIONS)).values(
                 eval_state=state, eval_changed_at=utc_now(), eval_reason=reason
             )
-        async with self.sessions() as session:
-            changed = await session.scalar(statement.returning(Task.task_id))
-            await session.commit()
+        # Only retry the guarded write. Evaluation and candidate selection have external effects.
+        delay = 0.1
+        while True:
+            try:
+                async with self.sessions() as session:
+                    changed = await session.scalar(statement.returning(Task.task_id))
+                    await session.commit()
+                break
+            except Exception:
+                if self._closing:
+                    raise
+                logger.warning("Retrying terminal state for %s", task.task_id, exc_info=True)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 2.0)
         self._signal()
         if changed:
             notify_evaluation(task)

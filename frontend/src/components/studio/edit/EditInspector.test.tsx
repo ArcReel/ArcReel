@@ -1,17 +1,18 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { API } from "@/api";
-import type { EditTimelineSummary } from "@/types/edit-timeline";
+import { ApiRequestError } from "@/api/errors";
+import type { EditClip, EditTimelineSummary } from "@/types/edit-timeline";
 import { StudioContext, type StudioContextValue } from "../studio-context";
 import { EditInspector, EditInspectorTitle } from "./EditInspector";
 import { EditSessionProvider } from "./edit-session";
 
-async function openMusic() {
+function openInspector(clip?: EditClip) {
   const timeline = { id: "tl-1", name: "初剪", episode: 1 };
-  const location = { project: "demo", episode: 1, stage: "edit", selection: { kind: "clip", timeline_id: timeline.id, clip_id: "b1" } };
+  const location = { project: "demo", episode: 1, stage: "edit", selection: { kind: "clip", timeline_id: timeline.id, clip_id: clip?.id ?? "b1" } };
   vi.spyOn(API, "listEditTimelines").mockResolvedValue({ timelines: [{ ...timeline, revision: 1 } as EditTimelineSummary] });
-  vi.spyOn(API, "getEditTimeline").mockResolvedValue({
-    timeline, schema_version: 3, revision: 1, latest_revision: 1, duration: 10, clips: [], issues: [],
+  const read = vi.spyOn(API, "getEditTimeline").mockResolvedValue({
+    timeline, schema_version: 3, revision: 1, latest_revision: 1, duration: 10, clips: clip ? [clip] : [], issues: [],
     audio_clips: [{ id: "b1", role: "music", lane: 0, status: "ready", content_version_id: "v1", material_id: "rain", name: "雨声", start: 2, end: 7, source_duration: 10,
       source_in: 1, source_out: 6, volume: 0.3, fade_in: 0, fade_out: 0 }],
   });
@@ -25,6 +26,11 @@ async function openMusic() {
       <EditSessionProvider episode={1}><EditInspectorTitle /><EditInspector /></EditSessionProvider>
     </StudioContext.Provider>,
   );
+  return { read, write };
+}
+
+async function openMusic() {
+  const { write } = openInspector();
   const slider = await screen.findByRole("slider", { name: "音量" });
   return { slider, write };
 }
@@ -54,4 +60,23 @@ it("旧版 b 编号可以切换为环境音并保留位置", async () => {
   const { write } = await openMusic();
   fireEvent.change(screen.getByRole("combobox", { name: "音频用途" }), { target: { value: "ambience" } });
   expect(write.mock.calls[0][2].operations).toEqual([{ op: "update_audio", clip: "b1", role: "ambience" }]);
+});
+
+it.each(["video_version_conflict", "recommendation_conflict"])("%s 后放弃旧出点并按新视频版本提交", async (code) => {
+  const clip: EditClip = {
+    id: "c1", source_kind: "shot", unit_id: "E1S01", status: "ready", start: 0, duration: 10,
+    video_version: 1, source_duration: 10, trim: { source_in: 0, source_out: 10, basis_version: 1 },
+    source_volume: 1, hold: 0, carries_narration: false, narration: null, reason: null, transition_to_next: null,
+  };
+  const { read, write } = openInspector(clip);
+  const out = await screen.findByRole("spinbutton", { name: "出点" });
+  const original = await read.mock.results[0].value;
+  read.mockResolvedValue({ ...original, clips: [{ ...clip, video_version: 2, trim: { source_in: 0, source_out: 8, basis_version: 2 } }] });
+  write.mockRejectedValueOnce(new ApiRequestError("重新读取", { code, action: "reread_timeline" }, 409));
+  fireEvent.change(out, { target: { value: "9" } });
+  fireEvent.blur(out);
+  await waitFor(() => expect(out).toHaveValue(8));
+  fireEvent.change(out, { target: { value: "7" } });
+  fireEvent.blur(out);
+  expect(write.mock.calls[1][2].operations[0]).toMatchObject({ expected_video_version: 2, trim: { source_out: 7 } });
 });
