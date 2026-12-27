@@ -239,6 +239,36 @@ describe("prompt-richtext-doc property and legacy tests", () => {
       expect(s1.text?.trim()).toBeTruthy();
     }
 
+    for (const trailingWsText of ["好\n", "😀\u2028"]) {
+      const [u0, u1] = splitShot(
+        {
+          scene_id: "E1S05",
+          scene_description: "对视",
+          image_prompt: "近景",
+          video_prompt: "镜头微推",
+          utterances: [{ kind: "dialogue", speaker: "甲", text: trailingWsText }],
+          duration_seconds: 4,
+        },
+        "scenes",
+      );
+      expect(u0.utterances).toEqual([{ kind: "dialogue", speaker: "甲", text: trailingWsText }]);
+      expect(u1.utterances).toEqual([]);
+    }
+
+    const [seg0, seg1] = splitShot(
+      {
+        segment_id: "E1S06",
+        novel_text: "第一句。\n",
+        image_prompt: "远景",
+        video_prompt: "推近",
+        duration_seconds: 4,
+      },
+      "segments",
+    );
+    expect(seg0.novel_text?.trim()).toBeTruthy();
+    expect(seg1.novel_text?.trim()).toBeTruthy();
+    expect(`${seg0.novel_text}${seg1.novel_text}`).toBe("第一句。\n");
+
     const [brace0, brace1] = splitShot(
       {
         unit_id: "E1U01",

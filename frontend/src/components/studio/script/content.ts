@@ -115,11 +115,26 @@ export function textFor(shot: Shot, kind: Kind): string {
   );
 }
 
-function halve(text: string) {
-  const sentences = text.split(/(?<=[。！？.!?\n])/);
-  const units = sentences.length > 1 ? sentences : Array.from(text);
-  const at = Math.ceil(units.length / 2);
-  return [units.slice(0, at).join(""), units.slice(at).join("")];
+// eslint-disable-next-line no-control-regex -- 对齐跨语言换行符集合
+const SENTENCE_END_SPLIT_RE = /(?<=[。！？.!?\r\n\v\f\x1c-\x1e\x85\u2028\u2029])/u;
+
+function splitAtNonBlankMidpoint(units: string[]): [string, string] | null {
+  const nonBlank = units.flatMap((unit, index) => (unit.trim() ? [index] : []));
+  if (nonBlank.length <= 1) return null;
+  const half = Math.ceil(nonBlank.length / 2);
+  let splitAfter = nonBlank[half - 1];
+  const nextNonBlank = nonBlank[half];
+  while (splitAfter + 1 < nextNonBlank && !units[splitAfter + 1].trim()) {
+    splitAfter += 1;
+  }
+  return [units.slice(0, splitAfter + 1).join(""), units.slice(splitAfter + 1).join("")];
+}
+
+function halve(text: string): [string, string] {
+  return (
+    splitAtNonBlankMidpoint(text.split(SENTENCE_END_SPLIT_RE)) ??
+    splitAtNonBlankMidpoint(Array.from(text)) ?? [text, ""]
+  );
 }
 
 function splitReference(text: string) {
@@ -216,14 +231,15 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
     }
     return parts;
   }
+  const singleUtteranceSplit = lines.length === 1 ? halve(lines[0].text) : null;
   if (lines.length > 1) {
     const at = Math.ceil(lines.length / 2);
     parts[0].utterances = lines.slice(0, at);
     parts[1].utterances = lines.slice(at);
     if (body === "voiceover_text") parts[0][body] = "";
     else if (body !== "scene_description") parts[1][body] = "";
-  } else if (lines.length === 1 && Array.from(lines[0].text).length > 1) {
-    const [first, second] = halve(lines[0].text);
+  } else if (singleUtteranceSplit && singleUtteranceSplit[0].trim() && singleUtteranceSplit[1].trim()) {
+    const [first, second] = singleUtteranceSplit;
     parts[0].utterances = [{ ...lines[0], text: first }];
     parts[1].utterances = [{ ...lines[0], text: second }];
     if (body === "voiceover_text") parts[0][body] = "";
