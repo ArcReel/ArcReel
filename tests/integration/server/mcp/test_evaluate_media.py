@@ -125,7 +125,9 @@ async def test_video_adaptation_and_named_answers(project, video, audio):
     assert row["answers"]["quality"]["score"] == 1
     sent = service.decide.await_args.args[0]
     assert "A turns left" in sent.shared_text
-    assert "last_speech_end_seconds" in sent.shared_text
+    assert "last_sound_end_seconds" in row["signals"]
+    assert "last_sound_end_seconds" not in sent.shared_text
+    assert "last_speech_end_seconds" not in sent.shared_text
     slot = sent.media_slots[0]
     if not video:
         assert slot.kind == "image"

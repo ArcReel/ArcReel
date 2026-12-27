@@ -64,7 +64,7 @@ flowchart TB
 
 切分接口和 `split_grids` 可传 `scene_ids`，只为选中且仍在脚本中的镜头新增版本。`list_grids` 返回已落格的 `split_scene_ids`。部分切分后省略 `scene_ids` 可补切剩余画格。每格依据本镜起始画面的提示词，视频提示词不参与时效判断。
 
-沿用设定图时，从 `GET asset-sheets/status`（`get_asset_sheet_status`）取得 `keep_token`，与同一行的 `unit_id` 一起提交给 `POST asset-sheets/keep` 或 `keep_asset_sheet`。版本或依据变化后须重读。沿用旧图按当前全部依据认可选中版本，保留原始生成记录。
+沿用设定图时，从 `GET asset-sheets/status`（`get_asset_sheet_status`）取得 `keep_token`，与同一行的 `unit_id` 一起提交给 `POST asset-sheets/keep` 或 `keep_asset_sheet`。版本或依据变化后须重读。沿用旧图按当前全部依据认可选中版本，保留原始生成记录。手动换版和「沿用旧图」都会写入 `manual_selection_at`，防止后台择优覆盖作者的选择。
 
 修改资产或剧本时，可在 MCP 工具 `upsert_project_assets` 和 `patch_episode_script` 中传入 `keep_existing_images: true`，沿用受影响的图片。通过 REST 修改资产条目或衍生资产的描述时，两个 `PATCH` 接口也支持该参数。
 
@@ -102,7 +102,13 @@ flowchart TB
 
 两个 MCP 宿主仅在决策模型可用时提供只读工具 `evaluate_media`。工具发现读取缓存的生效模型。配置变更后，订阅客户端收到 `notifications/tools/list_changed` 时应刷新列表，其他客户端可重新调用 `tools/list`。输入结构随可用模态和题型变化。
 
-传入最多 32 个 `targets`（`target` 或 `material`）、可选共享上下文 `context` 和按问题名组织的 `questions`。每题填写 `instructions` 和 `kind`，题型可为 `binary`、带 `choices` 的 `choice` 或带有序 `levels` 的 `score`。外部客户端还须传 `project`。`evaluation.items` 按目标返回各题答案和视频检测信号。账本记录一次 `media_evaluation` 调用。批次唤醒中的 `generation_result.items[].evaluation` 包含已保存的结论、分数、标签、建议出点和自动优选标记。
+传入最多 32 个 `targets`（`target` 或 `material`）、可选共享上下文 `context` 和按问题名组织的 `questions`。每题填写 `instructions` 和 `kind`，题型可为 `binary`、带 `choices` 的 `choice` 或带有序 `levels` 的 `score`。外部客户端还须传 `project`。`evaluation.items` 按目标返回各题答案和本地视频检测信号。账本记录一次 `media_evaluation` 调用。
+
+生成结果保存后立即释放生成并发名额。`PostGenerationCoordinator` 在后台评估各版本，待同组任务和评估结束后择优。每版自动评估在同一次请求中提交评分和独立的是非题（`BinaryQuestion`，端点类型为 `noul`）。原生视频按约 1 秒的窗口检查画面。模型看不到本地检测结论。系统结合模型回答、FFmpeg 检测结果和帧显示时间戳（PTS）确定安全出点。用切点定位前，须通过 `before_cut_intact` 确认切点前画面完好、之后持续异常。联系表只筛查画面，不能核验台词或给出建议出点。
+
+单目标和多候选批次都从最后一项任务结束起共用 8 秒等待时间。到期只结束等待，后台工作继续。唤醒时重读 `generation_result.items[]` 对应的版本与状态。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `list_resource_versions` 免费读取已保存的 `evaluation`，无需再次调用 `evaluate_media`。待定或已忽略（`dismissed=true`）的建议不返回 `recommended_out_sec`。
+
+对镜头视频执行 `split` 或 `set_trim` 时可传 `expected_video_version`。采用建议时，`set_trim` 必须传评估版本号和 `use_recommended_out=true`，保留 `trim.source_in`，把 `trim.source_out` 收紧到建议值。遇到 409（`video_version_conflict` 或 `recommendation_conflict`），重读 `get_timeline` 和 `list_resource_versions`。裁尾只改选中的时间线，忽略提示才会全局隐藏该版本的建议。
 
 ## 项目数据与素材 {#project-and-asset-model}
 

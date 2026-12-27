@@ -521,7 +521,6 @@ class BatchLifecycleEvent:
     batch_id: str | None = None
     user_id: str | None = None
     task_ids: tuple[str, ...] = ()
-    candidate_group_ids: frozenset[str] = frozenset()
 
 
 type BatchLifecycleListener = Callable[[BatchLifecycleEvent], None]
@@ -674,13 +673,7 @@ class GenerationQueue:
             if task_ids:
                 _notify_batch_listeners(
                     self._batch_listeners,
-                    BatchLifecycleEvent(
-                        kind="tasks_terminal",
-                        task_ids=task_ids,
-                        candidate_group_ids=frozenset(
-                            group for task in repo.terminal_tasks if (group := task["candidate_group_id"])
-                        ),
-                    ),
+                    BatchLifecycleEvent(kind="tasks_terminal", task_ids=task_ids),
                 )
 
     async def free_receipt(

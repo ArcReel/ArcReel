@@ -89,7 +89,9 @@ Reference-to-video projects skip storyboard images and edit shot text directly i
 
 ### Review media evaluations {#media-evaluation}
 
-With a decision model enabled, ArcReel evaluates supported media after saving it. **Auto-selected** marks the preferred candidate. A manual choice made while the group was running takes priority. A failed evaluation leaves the saved output available. You can dismiss a false alarm. For suggested trims, see [Trim the ending on a timeline](./editing-and-export.md#trim-ending).
+With a decision model enabled, ArcReel frees the generation slot as soon as it saves the output and evaluates supported media in the background. You can still use the saved output if evaluation fails. Once the group finishes evaluation, **Auto-selected** marks the preferred candidate. If you switch versions or click **Keep existing image** during generation or evaluation, your choice takes priority.
+
+If the Agent receives a batch completion notice while evaluation or selection is pending, it can check version history later for free. Dismissing a false alarm hides that version’s notice across all timelines. For suggested trims, see [Trim the ending on a timeline](./editing-and-export.md#trim-ending).
 
 ## Artifact currency rules {#artifact-currency}
 

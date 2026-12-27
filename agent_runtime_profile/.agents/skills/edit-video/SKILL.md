@@ -10,7 +10,10 @@ description: 审看素材、挑选版本、剪辑时间线，调整配音、配�
 
 ## 审片与选版
 
-- 逐段查看唤醒摘要中的 `evaluation`，按剧本筛查动作完整性，用 `mcp__arcreel__inspect_media` 复查存疑片段。若某段关键视频缺少评估记录，或 `mcp__arcreel__evaluate_media` 不可用，先用联系表和 `detect_signals` 初筛，再用 `mcp__arcreel__inspect_media` 检查该片段。仅凭联系表图像无法判断台词是否说完。需要核实台词完整性时，若未评估音频或无法确认评估包含音频，用 `mcp__arcreel__inspect_media` 定位片段，再播放原声，逐句对照剧本核听。无法核听时标明「音频未核实」。若有未被创作者忽略的 `recommended_out_sec`，优先试收紧片段出点并核对尾音。在 `timestamps_seconds` 指定源视频时间复查前后帧。本地会话模型支持时直接看、听真实文件。联系表无法证明台词清晰或口型同步。
+- 逐段查看唤醒摘要中的 `evaluation`。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `mcp__arcreel__list_resource_versions` 免费查询，勿重复调用可能收费的 `mcp__arcreel__evaluate_media`。核对 `is_current`、版本号和最新评估，跳过已忽略的建议。
+- 按剧本检查动作完整性。用 `mcp__arcreel__inspect_media` 复查存疑或缺少评估的片段，在 `timestamps_seconds` 指定源视频时间查看前后帧。联系表只筛查画面，不能核实音频、口型同步或给出 `recommended_out_sec`。有角色台词时要播放原声，逐句核听。静音或缺音轨要报告，无法核听时标明「音频未核实」。
+- 对镜头视频执行 `split` 或 `set_trim` 时传 `expected_video_version`。采用唤醒或版本记录的 `recommended_out_sec` 前，确认评估版本与片段 `video_version` 一致。`set_trim` 必须传评估对应的 `expected_video_version` 和 `use_recommended_out=true`，保持 `trim.source_in` 不变，只将 `trim.source_out` 收紧到建议值。裁尾只影响这一条时间线，不会全局忽略提示。
+- 若 `mcp__arcreel__edit_timeline` 返回 409（`video_version_conflict` 或 `recommendation_conflict`），重读 `mcp__arcreel__get_timeline` 和 `mcp__arcreel__list_resource_versions`。重新核对当前版本、建议和尾音，不得只替换版本号后重试旧出点。
 - `BLACK` 可能是转场，`FREEZE` 可能是刻意定格，`CUT` 可能是镜内切换。对照脚本和相邻帧判断。`signal_warning` 表示信号检测不可用，仍可审看联系表，不得据此宣称没有异常。记录镜号、版本、时间点和可用区间。读不到的片段注明未核验。
 - 坏段在片头就从其结束处试切，在片尾就截到其开始处。切在动作或反应上，保留对白间的呼吸和接话，检查动作方向、视线与声场衔接。先试截取或换已有版本，避免为可剪掉的问题重生成。
 - 用 `mcp__arcreel__list_resource_versions` 比较版本。`mcp__arcreel__restore_resource_version` 换视频会影响同集所有引用该镜头的剪法，原入出点与占时保留。先核对影响，换后重读检查缺口。`video_unreadable` 时保留原件，检查可读版本。

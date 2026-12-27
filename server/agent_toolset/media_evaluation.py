@@ -1,5 +1,4 @@
 import asyncio
-import json
 import mimetypes
 from contextlib import ExitStack
 from dataclasses import asdict
@@ -111,7 +110,13 @@ async def _media_slots(path: Path, caps: DecisionFacts, row: dict[str, Any]) -> 
         data = path if caps.audio_input else await _silent_clip(path)
         return [DecisionMediaSlot(name, "video", data, "video/mp4")]
     sheets = await build_contact_sheets(
-        path, unit_id=name, version=row.get("version") or 0, frames=12, frame_times=times, signals=signals
+        path,
+        unit_id=name,
+        version=row.get("version") or 0,
+        frames=12,
+        frame_times=times,
+        max_sheets=1,
+        annotate_signals=False,
     )
     return [DecisionMediaSlot(f"{name}_sheet{i}", "image", sheet.jpeg, "image/jpeg") for i, sheet in enumerate(sheets)]
 
@@ -154,15 +159,13 @@ async def evaluate_media(
                 media = await _media_slots(path, caps, row)
             except ValueError, OSError, LookupError, RuntimeError, ApiError:
                 return tool_problem(f"无法读取目标 {index}，请检查目标版本和当前决策模型支持的媒体类型")
-            if "signals" in row:
-                context.append(f"target{index} local measurements (seconds): {json.dumps(row['signals'])}")
             slots.extend(media)
             ids = tuple(slot.slot_id for slot in media)
             for key, q in args.questions.items():
                 questions[f"t{index}_{key}"] = _question(q, ids)
             rows.append(row)
         if any("signals" in row for row in rows) and not (caps.video_input and caps.audio_input):
-            context.append("Video audio unavailable. Silence detection measures all sound, not dialogue content.")
+            context.append("Video audio unavailable. Do not infer spoken content from pictures.")
         response = await service.decide(
             DecisionRequest(tuple(slots), "\n".join(context), questions, "low" if "low" in caps.resolutions else None),
             project_name=scope.project_name,
@@ -180,7 +183,7 @@ async def evaluate_media(
 
 EVALUATE_MEDIA = ToolDeclaration(
     name="evaluate_media",
-    description="按自定问题批量评估最多 32 个目标或素材，按输入顺序返回概率、选项或分数及视频检测信号。调用决策模型可能计费。",
+    description="按自定问题批量评估最多 32 个目标或素材，按输入顺序返回概率、选项或分数及视频检测信号。调用决策模型可能计费。后台评估或择优仍为 pending 时，稍后用 list_resource_versions 免费查询。",
     risk=ToolRisk.READ_ONLY,
     migration=BLOCKED,
     request_model=EvaluateMediaRequest,
@@ -204,9 +207,9 @@ def evaluation_schema(caps: DecisionFacts) -> tuple[str, dict[str, Any]]:
     if caps.image_input:
         media.append("image")
     if caps.video_input:
-        media.append("video（含音轨）" if caps.audio_input else "video（静音画面和检测信号）")
+        media.append("video（可读取原有音轨）" if caps.audio_input else "video（静音画面和检测信号）")
     elif caps.image_input:
-        media.append("video（带时间戳的联系表和检测信号，无音轨）")
+        media.append("video（带时间戳的联系表，仅筛查画面，不能核实台词或建议出点）")
     if caps.audio_input:
         media.append("audio")
     description = f"支持输入：{'、'.join(media)}。题型：{'、'.join(mapping)}。"

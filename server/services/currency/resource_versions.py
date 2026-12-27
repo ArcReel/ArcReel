@@ -17,10 +17,13 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from sqlalchemy import select
+from sqlalchemy.orm import aliased
 
 from lib.artifacts.artifact_version_provenance import is_typed_media_resource
-from lib.artifacts.version_manager import VersionManager
+from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
 from lib.db.base import DEFAULT_USER_ID
+from lib.db.models.task import PENDING_EVALUATIONS, Task
 from lib.i18n import DEFAULT_LOCALE
 from lib.i18n import _ as translate
 from lib.infra.api_errors import ApiError, NotFoundError
@@ -37,6 +40,7 @@ from lib.script.script_editor import ScriptEditError, resolve_items
 from server.services.currency.artifact_version_restore import is_typed_media_version_restorable
 from server.services.currency.non_typed_media_restore import restore_non_typed_media_resource
 from server.services.currency.typed_media_restore import restore_typed_media_resource
+from server.services.media_evaluation.readout import evaluation_fields
 from server.services.runtime import (
     CallerContext,
     ProjectScope,
@@ -114,6 +118,9 @@ class ResourceVersionEntry(BaseModel):
     created_at: str | None = None
     restorable: bool = True
     is_current: bool = False
+    evaluation: dict[str, Any] | None = None
+    evaluation_state: str | None = None
+    selection_state: str | None = None
 
 
 class ResourceVersionListResult(BaseModel):
@@ -161,12 +168,41 @@ def project_video_unit_ids(projects: ProjectManager, project_name: str, project:
     return _script_item_ids(projects, project_name, kind=kind)
 
 
-def _read_version_entries(
-    vm: VersionManager,
-    storage_type: str,
-    storage_id: str,
-) -> tuple[int | None, list[ResourceVersionEntry]]:
-    info = vm.get_versions(storage_type, storage_id)
+async def _list_versions(
+    scope: ProjectScope, services: Services, resource_type: str, storage_type: str, storage_id: str
+) -> ToolOutcome[ResourceVersionListResult]:
+    # The task's output identifies the saved version. Its input type can be null,
+    # and the first candidate owns the pick even if that candidate failed.
+    states: dict[int, tuple[str | None, str | None]] = {}
+    representative = aliased(Task)
+    async with services.sessions() as db:
+        rows = await db.execute(
+            select(Task.result_json, Task.eval_state, representative.pick_state)
+            .outerjoin(
+                representative,
+                (representative.project_name == Task.project_name)
+                & (representative.candidate_group_id == Task.candidate_group_id)
+                & (representative.candidate_index == 0),
+            )
+            .where(
+                Task.project_name == scope.project_name,
+                Task.result_json["resource_type"].as_string() == storage_type,
+                Task.result_json["resource_id"].as_string() == storage_id,
+            )
+            .order_by(Task.queued_at, Task.task_id)
+        )
+        for result, state, pick in rows:
+            if not result or not (version := result.get("version")):
+                continue
+            # Recovered receipts may refer to the same immutable output.
+            if version not in states or states[version][0] not in PENDING_EVALUATIONS:
+                states[version] = (state, pick)
+
+    def _read():
+        vm = VersionManager(services.projects.get_project_path(scope.project_name))
+        return vm.get_versions(storage_type, storage_id)
+
+    info = await asyncio.to_thread(_read)
     current_version = info.get("current_version")
     current = current_version if isinstance(current_version, int) else None
     entries: list[ResourceVersionEntry] = []
@@ -174,6 +210,7 @@ def _read_version_entries(
         if not isinstance(record, dict) or not isinstance(record.get("version"), int):
             continue
         ver = record["version"]
+        evaluation = MediaEvaluationRecord.model_validate(record["evaluation"]) if record.get("evaluation") else None
         entries.append(
             ResourceVersionEntry(
                 version=ver,
@@ -185,9 +222,14 @@ def _read_version_entries(
                 created_at=record.get("created_at") if isinstance(record.get("created_at"), str) else None,
                 restorable=is_typed_media_version_restorable(storage_type, record),
                 is_current=(current == ver),
+                **evaluation_fields(evaluation, *states.get(ver, (None, None))),
             )
         )
-    return current, entries
+    return ToolOutcome(
+        value=ResourceVersionListResult(
+            resource_type=resource_type, resource_id=storage_id, current_version=current, versions=entries
+        )
+    )
 
 
 def _resource_not_found_problem(
@@ -235,17 +277,14 @@ async def _list_video_versions(
     scope: ProjectScope,
     services: Services,
 ) -> ToolOutcome[ResourceVersionListResult]:
-    def _load() -> tuple[bool, int | None, list[ResourceVersionEntry]]:
+    def _load() -> str | None:
         project = services.projects.load_project(scope.project_name)
         if resource_id not in project_video_unit_ids(services.projects, scope.project_name, project):
-            return False, None, []
-        storage_type = "reference_videos" if is_reference_video_project(project) else "videos"
-        vm = VersionManager(services.projects.get_project_path(scope.project_name))
-        current, entries = _read_version_entries(vm, storage_type, resource_id)
-        return True, current, entries
+            return None
+        return "reference_videos" if is_reference_video_project(project) else "videos"
 
-    exists, current_version, entries = await asyncio.to_thread(_load)
-    if not exists:
+    storage_type = await asyncio.to_thread(_load)
+    if storage_type is None:
         return _resource_not_found_problem(
             "video",
             resource_id,
@@ -253,14 +292,7 @@ async def _list_video_versions(
             hint="请先调用 get_episode_script 核对本集视频单元 ID",
             action="check_episode_script",
         )
-    return ToolOutcome(
-        value=ResourceVersionListResult(
-            resource_type="video",
-            resource_id=resource_id,
-            current_version=current_version,
-            versions=entries,
-        )
-    )
+    return await _list_versions(scope, services, "video", storage_type, resource_id)
 
 
 async def _restore_version(
@@ -362,16 +394,11 @@ def _make_asset_adapter(asset_type: str) -> ResourceVersionAdapter:
         scope: ProjectScope,
         services: Services,
     ) -> ToolOutcome[ResourceVersionListResult]:
-        def _load() -> tuple[str | None, int | None, list[ResourceVersionEntry]]:
+        def _load() -> str | None:
             project = services.projects.load_project(scope.project_name)
-            asset_key = resolve_asset_key(project.get(spec.bucket_key), resource_id)
-            if asset_key is None:
-                return None, None, []
-            vm = VersionManager(services.projects.get_project_path(scope.project_name))
-            current, entries = _read_version_entries(vm, spec.bucket_key, asset_key)
-            return asset_key, current, entries
+            return resolve_asset_key(project.get(spec.bucket_key), resource_id)
 
-        canonical_id, current_version, entries = await asyncio.to_thread(_load)
+        canonical_id = await asyncio.to_thread(_load)
         if canonical_id is None:
             return _resource_not_found_problem(
                 asset_type,
@@ -380,14 +407,7 @@ def _make_asset_adapter(asset_type: str) -> ResourceVersionAdapter:
                 hint="请先调用 get_project_context 核对资产名称",
                 action="get_project_context",
             )
-        return ToolOutcome(
-            value=ResourceVersionListResult(
-                resource_type=asset_type,
-                resource_id=canonical_id,
-                current_version=current_version,
-                versions=entries,
-            )
-        )
+        return await _list_versions(scope, services, asset_type, spec.bucket_key, canonical_id)
 
     async def _restore(
         resource_id: str,
@@ -437,18 +457,15 @@ async def _list_character_derivative_versions(
             params={"resource_type": "character_derivative", "resource_id": resource_id},
         )
 
-    def _load() -> tuple[str | None, int | None, list[ResourceVersionEntry]]:
+    def _load() -> str | None:
         project = services.projects.load_project(scope.project_name)
         try:
             target = resolve_derivative_target(project, owner_name, derivative_name)
         except KeyError, NotFoundError:
-            return None, None, []
-        canonical_id = derivative_artifact_id(target.owner_key, target.derivative_key)
-        vm = VersionManager(services.projects.get_project_path(scope.project_name))
-        current, entries = _read_version_entries(vm, CHARACTER_DERIVATIVE_RESOURCE_TYPE, canonical_id)
-        return canonical_id, current, entries
+            return None
+        return derivative_artifact_id(target.owner_key, target.derivative_key)
 
-    canonical_id, current_version, entries = await asyncio.to_thread(_load)
+    canonical_id = await asyncio.to_thread(_load)
     if canonical_id is None:
         return _resource_not_found_problem(
             "character_derivative",
@@ -457,13 +474,8 @@ async def _list_character_derivative_versions(
             hint="请先调用 get_asset_sheet_status 核对角色与衍生名",
             action="get_asset_sheet_status",
         )
-    return ToolOutcome(
-        value=ResourceVersionListResult(
-            resource_type="character_derivative",
-            resource_id=canonical_id,
-            current_version=current_version,
-            versions=entries,
-        )
+    return await _list_versions(
+        scope, services, "character_derivative", CHARACTER_DERIVATIVE_RESOURCE_TYPE, canonical_id
     )
 
 
@@ -517,17 +529,13 @@ async def _list_storyboard_versions(
     scope: ProjectScope,
     services: Services,
 ) -> ToolOutcome[ResourceVersionListResult]:
-    def _load() -> tuple[bool, int | None, list[ResourceVersionEntry]]:
+    def _load() -> bool:
         project = services.projects.load_project(scope.project_name)
         if is_reference_video_project(project):
-            return False, None, []
-        if resource_id not in _script_item_ids(services.projects, scope.project_name):
-            return False, None, []
-        vm = VersionManager(services.projects.get_project_path(scope.project_name))
-        current, entries = _read_version_entries(vm, "storyboards", resource_id)
-        return True, current, entries
+            return False
+        return resource_id in _script_item_ids(services.projects, scope.project_name)
 
-    exists, current_version, entries = await asyncio.to_thread(_load)
+    exists = await asyncio.to_thread(_load)
     if not exists:
         return _resource_not_found_problem(
             "storyboard",
@@ -536,14 +544,7 @@ async def _list_storyboard_versions(
             hint="请先调用 get_episode_script 核对分镜 ID（参考生视频项目无分镜图）",
             action="check_episode_script",
         )
-    return ToolOutcome(
-        value=ResourceVersionListResult(
-            resource_type="storyboard",
-            resource_id=resource_id,
-            current_version=current_version,
-            versions=entries,
-        )
-    )
+    return await _list_versions(scope, services, "storyboard", "storyboards", resource_id)
 
 
 async def _restore_storyboard_version(
@@ -585,16 +586,12 @@ async def _list_grid_versions(
     scope: ProjectScope,
     services: Services,
 ) -> ToolOutcome[ResourceVersionListResult]:
-    def _load() -> tuple[bool, int | None, list[ResourceVersionEntry]]:
+    def _load() -> bool:
         project_path = services.projects.get_project_path(scope.project_name)
-        if GridManager(project_path).get(resource_id) is None:
-            return False, None, []
-        vm = VersionManager(project_path)
-        current, entries = _read_version_entries(vm, "grids", resource_id)
-        return True, current, entries
+        return GridManager(project_path).get(resource_id) is not None
 
     try:
-        exists, current_version, entries = await asyncio.to_thread(_load)
+        exists = await asyncio.to_thread(_load)
     except ValueError as exc:
         if isinstance(exc, json.JSONDecodeError):
             raise
@@ -607,14 +604,7 @@ async def _list_grid_versions(
             hint="请先调用 list_grids 核对项目的 grid_id",
             action="list_grids",
         )
-    return ToolOutcome(
-        value=ResourceVersionListResult(
-            resource_type="grid",
-            resource_id=resource_id,
-            current_version=current_version,
-            versions=entries,
-        )
-    )
+    return await _list_versions(scope, services, "grid", "grids", resource_id)
 
 
 async def _restore_grid_version(
@@ -660,14 +650,10 @@ async def _list_narration_audio_versions(
     scope: ProjectScope,
     services: Services,
 ) -> ToolOutcome[ResourceVersionListResult]:
-    def _load() -> tuple[bool, int | None, list[ResourceVersionEntry]]:
-        if resource_id not in _script_item_ids(services.projects, scope.project_name):
-            return False, None, []
-        vm = VersionManager(services.projects.get_project_path(scope.project_name))
-        current, entries = _read_version_entries(vm, "audio", resource_id)
-        return True, current, entries
+    def _load() -> bool:
+        return resource_id in _script_item_ids(services.projects, scope.project_name)
 
-    exists, current_version, entries = await asyncio.to_thread(_load)
+    exists = await asyncio.to_thread(_load)
     if not exists:
         return _resource_not_found_problem(
             "narration_audio",
@@ -676,14 +662,7 @@ async def _list_narration_audio_versions(
             hint="请先调用 get_episode_script 核对本集分镜/单元 ID",
             action="check_episode_script",
         )
-    return ToolOutcome(
-        value=ResourceVersionListResult(
-            resource_type="narration_audio",
-            resource_id=resource_id,
-            current_version=current_version,
-            versions=entries,
-        )
-    )
+    return await _list_versions(scope, services, "narration_audio", "audio", resource_id)
 
 
 async def _restore_narration_audio_version(

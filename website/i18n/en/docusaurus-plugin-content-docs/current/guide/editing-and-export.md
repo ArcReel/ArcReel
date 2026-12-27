@@ -24,7 +24,11 @@ The timeline has four tracks (**Video**, **Narration**, **Subtitles**, and **Mus
 
 ### Trim the ending on a timeline {#trim-ending}
 
-For **Ending defect**, check the last line and action. If a trim is suggested, select an edit timeline and click **Trim to … s on timeline**. Create a timeline first if needed. This moves the clip out-point and leaves the source video intact. For missing dialogue or a visual defect, compare other versions before regenerating.
+For **Ending defect**, check the final action and line. Listen to the original audio for scripted dialogue. If the clip is silent or has no audio track, check for missing lines. Sampled frames cannot confirm that the speaker finished a line.
+
+If a trim is suggested, select an edit timeline and click **Trim to … s on timeline**. Create a timeline first if needed. This shortens eligible clips on that timeline while preserving their in-points, the source video, and edits on other timelines. The suggestion remains available on other timelines. Only dismissing the notice hides it everywhere for this version.
+
+If the video version or recommendation has changed, review the current version and timeline before trimming. For missing dialogue or a visual defect, compare other versions before regenerating.
 
 ## Voiceover and character speech {#voiceover-and-speech}
 

@@ -239,10 +239,15 @@ def build_append_system_prompt(
     ]
     if decision_target and (decision_target.capabilities.image_input or decision_target.capabilities.video_input):
         parts.append(
-            "Screen media using batch wakeup evaluation summaries first. For missing or custom checks, "
+            "Read batch wakeup evaluations first. If evaluation_state or selection_state is pending, "
+            "check list_resource_versions later for free. Do not repeat a pending check with paid evaluate_media. "
+            "For additional checks, "
             "use evaluate_media with questions based on the script, product references, memory and skills. "
             "Use inspect_media only on the few flagged items. Prefer switching candidates or tightening the "
-            "timeline clip out-point to recommended_out_sec. If paid regeneration is essential, revise the "
+            "timeline clip out-point to recommended_out_sec with set_trim, expected_video_version from the "
+            "evaluation and use_recommended_out=true. On conflict reread get_timeline and list_resource_versions. "
+            "Contact sheets cannot verify dialogue. Check original audio for scripted lines. "
+            "If paid regeneration is essential, revise the "
             "prompt or duration and respect session permissions. At most one autonomous rework per target "
             "per user delegation, including across wakeups and child sessions."
         )

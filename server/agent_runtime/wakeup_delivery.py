@@ -22,11 +22,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
+from sqlalchemy import select
+
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
 from lib.db import safe_session_factory
-from lib.db.base import dt_to_iso, utc_now
+from lib.db.base import as_utc, dt_to_iso, utc_now
+from lib.db.models.task import Task
 from lib.db.repositories.wakeup_delivery_repo import (
     WakeupDeliveryRecord,
     WakeupDeliveryRepository,
@@ -44,12 +47,15 @@ from lib.generation.generation_result import (
     observe_artifact_status,
     provider_checkpoint_from_task,
 )
+from lib.infra.api_errors import ApiError
 from lib.material.materials import get_project_material
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import ProjectMigrationError
 from server.agent_runtime.event_log import ENTRY_TYPE_SYSTEM, EventLogStore
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.session_store import SessionMetaStore
+from server.services.media_evaluation.coordinator import PostGenerationCoordinator
+from server.services.media_evaluation.readout import evaluation_fields
 
 logger = logging.getLogger(__name__)
 
@@ -160,13 +166,9 @@ def _currency_resolver(projects: ProjectManager | None, project_name: str) -> Ar
 
 def _use_selected_candidate(
     item: dict[str, Any],
-    choices: dict[int, dict[str, Any]],
-    current_version: int,
+    selected: dict[str, Any],
     resolver: ArtifactCurrencyResolver | None,
 ) -> None:
-    selected = choices.get(current_version)
-    if not selected or selected["task_id"] == item["task_id"]:
-        return
     result = selected["result"]
     checkpoint = provider_checkpoint_from_task(selected)
     artifact_path = result.get("file_path") or item["artifact_path"]
@@ -177,6 +179,7 @@ def _use_selected_candidate(
         )
     item.update(
         task_id=selected["task_id"],
+        version=result["version"],
         artifact_path=artifact_path,
         artifact_status=artifact_status.value if artifact_status is not None else None,
         provider_checkpoint=checkpoint.model_dump(mode="json") if checkpoint else None,
@@ -192,41 +195,49 @@ def _attach_evaluations(
     except FileNotFoundError, ProjectMigrationError, ValueError:
         return
     versions = VersionManager(root)
-    candidates: dict[tuple[str, str, str], dict[int, dict[str, Any]]] = {}
+    candidates: dict[tuple[str, str, str, int], dict[str, Any]] = {}
+    picks: dict[str, str] = {}
     for task in tasks.values():
         result = task.get("result") or {}
-        group = task.get("candidate_group_id")
-        if group and result.get("version") and result.get("resource_type") and result.get("resource_id"):
-            key = (group, result["resource_type"], result["resource_id"])
-            candidates.setdefault(key, {})[result["version"]] = task
-    resolver = _currency_resolver(projects, project) if any(len(group) > 1 for group in candidates.values()) else None
+        if group := task.get("candidate_group_id"):
+            if task["candidate_index"] == 0 and task.get("pick_state"):
+                picks[group] = task["pick_state"]
+            if (
+                task["status"] == "succeeded"
+                and result.get("version")
+                and result.get("resource_type")
+                and result.get("resource_id")
+            ):
+                candidates[group, result["resource_type"], result["resource_id"], result["version"]] = task
+    resolver = _currency_resolver(projects, project)
     for item in items:
         task = tasks.get(item["task_id"], {})
         result = task.get("result") or {}
+        group = task.get("candidate_group_id")
+        record = None
         try:
             if material := result.get("material_id"):
                 params = get_project_material(root, material).generation_params or {}
-                record = MediaEvaluationRecord.model_validate(params["evaluation"]) if "evaluation" in params else None
+                if params.get("evaluation"):
+                    record = MediaEvaluationRecord.model_validate(params["evaluation"])
             elif result.get("version") and result.get("resource_type") and result.get("resource_id"):
                 kind, resource = result["resource_type"], result["resource_id"]
-                group = task.get("candidate_group_id")
-                choices = candidates.get((group, kind, resource), {}) if group else {}
-                if len(choices) > 1:
-                    _use_selected_candidate(item, choices, versions.get_current_version(kind, resource), resolver)
-                    result = tasks[item["task_id"]]["result"]
-                record = versions.get_evaluation(kind, resource, result["version"])
-            else:
-                continue
-            if record is not None:
-                item["evaluation"] = record.model_dump(
-                    mode="json", include={"verdict", "score", "tags", "recommended_out_sec", "auto_selected"}
-                )
-                if record.dismissed:
-                    item["evaluation"]["dismissed"] = True
-                    item["evaluation"].pop("recommended_out_sec", None)
-                item["evaluation"]["version"] = result.get("version", 1)
-        except OSError, ValueError, LookupError:
+                history = versions.get_versions(kind, resource)
+                # A newer batch or a manual switch outside this group must not replace this receipt.
+                if group:
+                    task = candidates.get((group, kind, resource, history["current_version"]), task)
+                    result = task["result"]
+                _use_selected_candidate(item, task, resolver)
+                row = next((v for v in history["versions"] if v["version"] == result["version"]), None)
+                if row and row.get("evaluation"):
+                    record = MediaEvaluationRecord.model_validate(row["evaluation"])
+        except OSError, ValueError, LookupError, ApiError:
             logger.warning("Skipping unavailable evaluation for task %s", item["task_id"])
+        item.update(
+            evaluation_fields(record, task.get("eval_state"), picks.get(group) if group else None, summary=True)
+        )
+        if record is not None:
+            item["evaluation"]["version"] = result.get("version", 1)
 
 
 @dataclass
@@ -248,6 +259,7 @@ class WakeupDeliveryCoordinator:
         dispatcher: WakeupDispatcher,
         session_factory=None,
         projects: ProjectManager | None = None,
+        post_evaluation: PostGenerationCoordinator | None = None,
         receipt_checker: WakeupReceiptChecker | None = None,
         on_presented: Callable[[str, dict[str, Any]], None] | None = None,
         held_by_engine: Callable[[str, str], bool] | None = None,
@@ -259,7 +271,7 @@ class WakeupDeliveryCoordinator:
         self._dispatcher = dispatcher
         self._session_factory = session_factory or getattr(queue, "session_factory", None) or safe_session_factory
         self._projects = projects
-        self.candidate_picks: dict[str, set[asyncio.Task[None]]] | None = None
+        self.post_evaluation = post_evaluation
         self._receipt_checker = receipt_checker
         self._on_presented = on_presented
         self._held_by_engine = held_by_engine
@@ -725,15 +737,26 @@ class WakeupDeliveryCoordinator:
         ]
         if not items:
             return payload
-        task_ids = {member.task_id for member in batch.members if member.status == "succeeded" and member.task_id}
+        task_ids = {member.task_id for member in batch.members if member.task_id}
         tasks = await self._queue.get_tasks_by_id(list(task_ids), project_name=batch.project)
-        if self.candidate_picks:
+        if self.post_evaluation:
             groups = {group for task in tasks.values() if (group := task.get("candidate_group_id"))}
-            matching = {pick for group in groups for pick in self.candidate_picks.get(group, ())}
-            if matching:
-                _, pending = await asyncio.wait(matching, timeout=5.0)
-                if pending:
-                    logger.warning("Timed out waiting for candidate picks for batch %s", batch.batch_id)
+            finished = [
+                as_utc(datetime.fromisoformat(t["finished_at"])) for t in tasks.values() if t.get("finished_at")
+            ]
+            if finished:
+                age = max(0.0, (utc_now() - max(finished)).total_seconds())
+                deadline = asyncio.get_running_loop().time() + max(0.0, 8.0 - age)
+                await self.post_evaluation.wait_for_batch(batch.project, task_ids, groups, deadline)
+        async with self._session_factory() as db:
+            states = await db.execute(
+                select(Task.task_id, Task.eval_state, Task.pick_state).where(
+                    Task.project_name == batch.project, Task.task_id.in_(task_ids)
+                )
+            )
+            for task_id, eval_state, pick_state in states:
+                if task_id in tasks:
+                    tasks[task_id].update(eval_state=eval_state, pick_state=pick_state)
         await asyncio.to_thread(_attach_evaluations, self._projects, batch.project, items, tasks)
         return payload
 

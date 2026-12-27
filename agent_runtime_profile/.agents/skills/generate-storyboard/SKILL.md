@@ -22,7 +22,9 @@ description: 逐张或用宫格制作分镜图，选尾帧，生成分镜图生�
 
 用 `mcp__arcreel__estimate_generation` 核对可做、跳过和受阻的镜头、分组与费用。预检不扣费。用 `mcp__arcreel__submit_generation` 提交对应的 `submit_arguments`。跨档时长要核对编排秒数、实际申请档位和费用，获授权的映射按原值带回 `confirmed_request_durations`。已有 `stale` 产物仍可用。只有委托重做时才点名并用 `force=true`。
 
-先审关键镜头再扩批。逐项查看唤醒摘要中各分镜图和视频的 `evaluation`，按剧本核对剧情、人物和动作连续性，用 `mcp__arcreel__inspect_media` 复查存疑镜头。若某张关键分镜图或某段关键视频缺少评估记录，或 `mcp__arcreel__evaluate_media` 不可用，用 `mcp__arcreel__inspect_media` 检查对应的分镜图或视频。对比分镜图与设定图，抽看视频的开头、切点与结尾。本地模型支持时直接看真实文件。用原图核对商品标识，用相邻帧判断变脸、跳轴或动作中断。局部修图用 `image_edits`，构图或动作错误先改稿。换版前核对其他剪辑时间线的引用。分开报告已核实的问题和缺少的证据。
+先审关键镜头再扩批。逐项查看唤醒摘要中的 `evaluation`。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `mcp__arcreel__list_resource_versions` 免费查询，勿重复调用可能收费的 `mcp__arcreel__evaluate_media`。
+
+按剧本核对剧情、人物和动作连续性。用 `mcp__arcreel__inspect_media` 复查存疑或缺少评估的关键镜头。对比分镜图与设定图，用原图核对商品标识，抽看视频开头、切点与结尾。联系表只筛查画面，不能核实台词或给出 `recommended_out_sec`。有角色台词时听原声逐句核对，静音或缺音轨要报告，无法核听时标明「音频未核实」。局部修图用 `image_edits`，构图或动作错误先改稿。换版前核对其他剪辑时间线的引用。裁尾按[审片与选版](../edit-video/SKILL.md#审片与选版)核对版本和建议。
 
 ## 按回执恢复
 

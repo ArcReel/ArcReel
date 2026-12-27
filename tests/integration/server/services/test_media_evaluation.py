@@ -135,6 +135,7 @@ async def test_video_adapts_to_the_target_without_leaking_local_measurements(tmp
     assert record.input_mode == mode
     assert record.verdict == "pass"
     service.decide.assert_awaited_once()
+    assert service.decide.await_args.kwargs["expected_target"] == target
     request = service.decide.await_args.args[0]
     assert all(key not in request.shared_text for key in ('"cuts"', '"freeze"', '"black"', "last_sound", "last_speech"))
     assert ("line one" in request.shared_text) == audio

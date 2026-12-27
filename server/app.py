@@ -450,6 +450,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     post_evaluation = PostGenerationCoordinator(app.state.decision_service)
     app.state.post_evaluation = post_evaluation
     await post_evaluation.start()
+    assistant.assistant_service.wakeup_coordinator.post_evaluation = post_evaluation
     worker = create_generation_worker()
     app.state.generation_worker = worker
     from server.services.tasks.worker_runtime import register_active_generation_worker
@@ -519,6 +520,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
                 await stop()
             except BaseException as exc:
                 results.append(exc)
+        assistant.assistant_service.wakeup_coordinator.post_evaluation = None
         register_active_generation_worker(None)
 
         from lib.custom_provider.endpoint_test import shutdown_trial_runs

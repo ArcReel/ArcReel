@@ -56,7 +56,9 @@ For media evaluation, open **Default models → Default decision model**. **Auto
 
 When adding a catalog entry manually, set the media type to **Decision**. In the provider’s model row, choose the endpoint that matches the provider’s protocol (**Gemini Decisions**, **OpenAI Decisions**, or **SystemOne**). Enable each input type the model supports (**Image input**, **Video input**, or **Audio input**).
 
-A connection test sends a real yes-or-no question. Evaluation sends media and context to the provider and can incur charges. Check decision calls in usage records. Models that accept only images receive timestamped video contact sheets and local measurements. These cannot verify spoken words.
+A connection test sends a real yes-or-no question. Evaluation sends media and context to the provider and can incur charges. Check decision calls in usage records. Reading a saved version evaluation makes no further model call.
+
+Image-only models screen video through timestamped contact sheets. They cannot verify audio or suggest an out-point. Checking scripted dialogue requires a model that accepts both video and audio and a clip with sound. Check for missing lines separately if the clip is silent or lacks an audio track.
 
 ### Enable, sync, and retire models {#enable-and-sync}
 

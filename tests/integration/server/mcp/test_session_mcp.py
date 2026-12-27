@@ -311,6 +311,18 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
         assert all("project" not in tool.input_schema["properties"] for tool in listed.values())
         timeline = Draft202012Validator(listed["edit_timeline"].input_schema)
         assert timeline.is_valid(_EDIT)
+        guarded = [
+            {
+                "op": "set_trim",
+                "clip": "c1",
+                "trim": {"source_in": 0, "source_out": 3},
+                "expected_video_version": 2,
+                "use_recommended_out": True,
+            },
+            {"op": "split", "clip": "c1", "source_at": 1, "expected_video_version": 2},
+        ]
+        assert timeline.is_valid({**_EDIT, "operations": guarded})
+        assert not timeline.is_valid({**_EDIT, "operations": [{**guarded[0], "expected_video_version": 0}]})
         assert not timeline.is_valid({**_EDIT, "operations": [{"op": "move"}]})
         for name in ("estimate_generation", "submit_generation"):
             generation = Draft202012Validator(listed[name].input_schema)

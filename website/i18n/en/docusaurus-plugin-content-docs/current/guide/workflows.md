@@ -69,7 +69,7 @@ flowchart LR
 
 1. **Script.** Import source text, split episodes, and write shot text, dialogue, durations, and asset mentions. You can complete scripts without configuring a video model.
 2. **Assets.** Lock standard appearances for characters, character looks, scenes, props, and products in **Project assets**. Assets are shared across every episode.
-3. **Storyboard.** Generate storyboard frames and video clips one by one or in batches, then compare versions against the script. With a decision model enabled, [review media evaluations](./assets-and-storyboard.md#media-evaluation).
+3. **Storyboard.** Generate storyboard frames and video clips individually or in batches. Compare versions against the script and first frame. With a decision model enabled, evaluation runs in the background after saving. The Agent waits up to 8 seconds after batch completion for evaluation and selection. If either is pending, it can [review media evaluations](./assets-and-storyboard.md#media-evaluation) later for free.
 4. **Edit.** Assemble a timeline, trim and arrange clips, add transitions, narration, subtitles, and music, then export a final video or Jianying draft.
 
 You can collaborate with the embedded Agent in any stage. State the exact stopping point in your prompt, such as drafting the first scene and registering assets without generating images yet. To apply genre or model-specific guidelines, enable skills under [creative skills](./agent-engines.md#skills).

@@ -13,15 +13,21 @@ Covers:
 
 import asyncio
 import sqlite3
+from datetime import timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import event as sa_event
 from sqlalchemy import exc as sa_exc
+from sqlalchemy import update
 
+from arcreel_catalog_core import DecisionFacts
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactStatus
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
+from lib.db.base import utc_now
+from lib.db.models.task import Task
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_batch import (
     GenerationBatchBlockedItem,
@@ -38,6 +44,7 @@ from lib.generation.generation_result import (
     GenerationSelectionMode,
     GenerationSkippedItem,
 )
+from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.session_store import SessionMetaStore
@@ -48,8 +55,10 @@ from server.agent_runtime.wakeup_delivery import (
     WakeupDispatchOutcome,
     wakeup_client_key,
 )
-from server.services.media_evaluation import post_generation
-from tests.fakes import bind_session_factory
+from server.services.media_evaluation import coordinator as post_generation
+from server.services.media_evaluation.coordinator import PostGenerationCoordinator
+from tests.fakes import bind_session_factory, use_project_manager
+from tests.integration.server.agent_tool_support import session_mcp_client
 from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
 
 
@@ -1015,36 +1024,127 @@ async def _completed_video_batch(projects, db_factory, count, session_id="eval")
     return coordinator, dispatcher, batch, task_ids
 
 
-@pytest.mark.parametrize("same_group", [False, True])
-async def test_wakeup_does_not_block_on_unrelated_or_stalled_picks(
-    tmp_path, file_db_factory, monkeypatch, same_group, caplog
+@pytest.mark.parametrize("count", [1, 2])
+async def test_expired_wakeup_leaves_background_work_for_free_version_lookup(
+    tmp_path, file_db_factory, monkeypatch, count
 ):
-    projects, _ = seed_real_task_project(tmp_path, seed_files=False)
+    projects, root = seed_real_task_project(tmp_path, seed_files=False)
     bind_session_factory(monkeypatch, file_db_factory)
+    use_project_manager(monkeypatch, projects)
+    versions = VersionManager(root)
+    for version in range(1, count + 1):
+        clip = root / "source.mp4"
+        clip.write_bytes(str(version).encode())
+        versions.add_version("videos", "E1S01", "prompt", clip)
     started = asyncio.Event()
     release = asyncio.Event()
-    finished = asyncio.Event()
+    service = AsyncMock()
+    service.current_target.return_value = EffectiveDecisionTarget("p", "m", "e", DecisionFacts(video_input=True))
 
-    async def stalled_pick(tasks):
+    async def evaluate(*args, **kwargs):
+        if count == 1:
+            started.set()
+            await release.wait()
+        return MediaEvaluationRecord(
+            verdict="trim_recoverable", score=4, confidence=0.95, tags=("tail_decay",), recommended_out_sec=3
+        )
+
+    async def pick(tasks):
         started.set()
         await release.wait()
-        finished.set()
+        return False
 
-    monkeypatch.setattr(post_generation, "select_candidate", stalled_pick)
-    ready = None if same_group else await _completed_video_batch(projects, file_db_factory, 2)
-    picker = post_generation.CandidatePicker()
+    monkeypatch.setattr(post_generation, "evaluate_media", evaluate)
+    monkeypatch.setattr(post_generation, "select_candidate", pick)
+    post = PostGenerationCoordinator(service, file_db_factory)
+    await post.start()
     try:
-        stalled = await _completed_video_batch(projects, file_db_factory, 2, "stalled")
-        coordinator, _, batch, _ = ready or stalled
-        coordinator.candidate_picks = picker.pending_by_group
-        await asyncio.wait_for(started.wait(), 2)
-        async with asyncio.timeout(8 if same_group else 2):
-            assert await coordinator.evaluate_batch(batch.batch_id) == ["acknowledged"]
-        assert ("candidate pick" in caplog.text) == same_group
+        coordinator, dispatcher, _, ids = await _completed_video_batch(projects, file_db_factory, count)
+        coordinator.post_evaluation = post
+        await asyncio.wait_for(started.wait(), 3)
+        async with file_db_factory() as db:
+            age = timedelta(seconds=7.8) if count == 1 else timedelta(minutes=5)
+            await db.execute(update(Task).where(Task.task_id.in_(ids)).values(finished_at=utc_now() - age))
+            await db.commit()
+            first = await db.get(Task, ids[0])
+            assert first
+            group = first.candidate_group_id
+        async with asyncio.timeout(2):
+            await coordinator.reconcile_on_startup()
+        [item] = dispatcher.envelopes[0].terminal_payload["generation_result"]["items"]
+        assert item["evaluation_state"] == ("pending" if count == 1 else "recorded")
+        assert "recommended_out_sec" not in item.get("evaluation", {})
+        if count == 2:
+            assert item["selection_state"] == "pending"
+        else:
+            assert "selection_state" not in item
+
+        async with session_mcp_client(project_name="demo", data_root=projects.data_root) as session:
+
+            async def current():
+                result = await session.call_tool(
+                    "list_resource_versions", {"resource_type": "video", "resource_id": "E1S01"}
+                )
+                assert not result.is_error, result.structured_content
+                return next(v for v in result.structured_content["resource_versions"]["versions"] if v["is_current"])
+
+            pending = await current()
+            assert pending["evaluation_state"] == item["evaluation_state"]
+            assert pending.get("selection_state") == item.get("selection_state")
+            assert "recommended_out_sec" not in (pending.get("evaluation") or {})
+            release.set()
+            assert await post.wait_for_batch(
+                "demo", ids, [group] if group else [], asyncio.get_running_loop().time() + 3
+            )
+            settled = await current()
+            assert settled["evaluation_state"] == "recorded"
+            assert settled["evaluation"]["recommended_out_sec"] == 3
+            if count == 2:
+                assert settled["selection_state"] == "unchanged"
+            assert await asyncio.to_thread(versions.dismiss_evaluation, "videos", "E1S01", count)
+            dismissed = (await current())["evaluation"]
+            assert dismissed["dismissed"]
+            assert "recommended_out_sec" not in dismissed
     finally:
         release.set()
-        await picker.stop()
-    assert finished.is_set()
+        await post.stop()
+
+
+@pytest.mark.parametrize("count", [1, 2])
+async def test_wakeup_waits_for_new_batch_and_reports_terminal_states(tmp_path, file_db_factory, count, monkeypatch):
+    projects, _ = seed_real_task_project(tmp_path, seed_files=False)
+    use_project_manager(monkeypatch, projects)
+    release = asyncio.Event()
+
+    async def target():
+        await release.wait()
+        return
+
+    service = AsyncMock()
+    service.current_target.side_effect = target
+    post = PostGenerationCoordinator(service, file_db_factory)
+    await post.start()
+    try:
+        coordinator, dispatcher, batch, ids = await _completed_video_batch(projects, file_db_factory, count)
+        coordinator.post_evaluation = post
+        if count == 2:
+            async with file_db_factory() as db:
+                await db.execute(
+                    update(Task).where(Task.task_id == ids[0]).values(finished_at=utc_now() - timedelta(minutes=5))
+                )
+                await db.commit()
+        delivery = asyncio.create_task(coordinator.evaluate_batch(batch.batch_id))
+        done, _ = await asyncio.wait({delivery}, timeout=0.15)
+        release.set()
+        assert await asyncio.wait_for(delivery, 3) == ["acknowledged"]
+        assert not done
+        [item] = dispatcher.envelopes[0].terminal_payload["generation_result"]["items"]
+        assert item["evaluation_state"] == "skipped"
+        if count == 2:
+            assert item["selection_state"] == "unchanged"
+    finally:
+        release.set()
+        await post.stop()
 
 
 @pytest.mark.parametrize("dismissed", [False, True])
@@ -1075,10 +1175,18 @@ async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_resu
     )
     assert versions.set_evaluation("videos", "E1S01", expected, record)
     coordinator, dispatcher, batch, task_ids = await _completed_video_batch(projects, db_factory, count)
+    async with db_factory() as db:
+        await db.execute(update(Task).where(Task.task_id.in_(task_ids)).values(eval_state="recorded"))
+        if count == 2:
+            await db.execute(update(Task).where(Task.task_id == task_ids[0]).values(pick_state="selected"))
+        await db.commit()
     await coordinator.reconcile_on_startup()
     [envelope] = dispatcher.envelopes
     assert "[Async Generation Batch Completed]" in envelope.summary_text
     [item] = envelope.terminal_payload["generation_result"]["items"]
+    assert item["evaluation_state"] == "recorded"
+    assert item.get("selection_state") == ("selected" if count == 2 else None)
+    assert item["version"] == expected
     assert item["task_id"] == task_ids[expected - 1]
     assert item["artifact_path"] == f"videos/v{expected}.mp4"
     assert item["artifact_status"] == ("current" if expected == 2 else "missing")
