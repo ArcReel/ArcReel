@@ -34,6 +34,7 @@ import {
   isSpeechMark,
   lineSpeechMarks,
   normalizeAssetName,
+  PROMPT_LINE_SPLIT_RE,
   promptHasCharacterSpeech,
   speakerReferenceOf,
   splitScriptLines,
@@ -595,12 +596,14 @@ function StoryboardFields({
       .filter((entry) => !entry.matched)
       .map((entry) => formatSayTag(entry.rawSpeaker, entry.rawText));
 
-    const existingVoRaw = (kind === "scenes" ? (value.voiceover ?? "") : bodyText).replace(/\r\n|\r/g, "\n").trim();
+    const existingVoRaw = (kind === "scenes" ? (value.voiceover ?? "") : bodyText)
+      .replace(PROMPT_LINE_SPLIT_RE, "\n")
+      .trim();
     const existingVoLines = existingVoRaw ? existingVoRaw.split("\n") : [];
     const voEntries = lines
       .filter((line) => line.kind === "voiceover" && Boolean(line.text.trim()))
       .map((line, index) => {
-        const normalizedBlock = line.text.replace(/\r\n|\r/g, "\n").trim();
+        const normalizedBlock = line.text.replace(PROMPT_LINE_SPLIT_RE, "\n").trim();
         const blockLines = normalizedBlock.split("\n");
         const positions: number[] = [];
         const k = blockLines.length;

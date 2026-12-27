@@ -7,7 +7,9 @@ import {
   MENTION_RE,
   mentionNameFromMatch,
   normalizeAssetName,
+  PROMPT_LINE_SPLIT_RE,
   speakerReferenceOf,
+  splitScriptLines,
   splitSpeechLine,
   unescapeSpeechXml,
 } from "@/utils/reference-mentions";
@@ -185,7 +187,7 @@ export function parsePromptToDoc(rawPrompt: string, options?: ParsePromptOptions
   if (!normalized) {
     return promptRichTextSchema.nodes.doc.create(null, [promptRichTextSchema.nodes.paragraph.create()]);
   }
-  const rawLines = normalized.split(/\r\n|\n|\r/);
+  const rawLines = normalized.split(PROMPT_LINE_SPLIT_RE);
   const paragraphs = rawLines.map((line) => parseLineToParagraph(line, parseMentions));
   return promptRichTextSchema.nodes.doc.create(null, Fragment.fromArray(paragraphs));
 }
@@ -355,7 +357,7 @@ export function extractLegacyVoiceoverFromPrompt(
   rawPrompt: string,
 ): { cleanedPrompt: string; voiceover: string } | null {
   if (!rawPrompt) return null;
-  const rawLines = rawPrompt.replace(/\uFEFF/gu, "").normalize("NFC").split(/\r\n|\n|\r/);
+  const rawLines = splitScriptLines(rawPrompt);
   const extracted: string[] = [];
   const nextLines: string[] = [];
 

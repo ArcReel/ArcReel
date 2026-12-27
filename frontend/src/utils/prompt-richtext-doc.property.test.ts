@@ -172,6 +172,15 @@ describe("prompt-richtext-doc property and legacy tests", () => {
     });
     expect(extractMentions(extractedAscii!.cleanedPrompt)).toEqual(extractMentions(asciiBeforeMention));
     expect(lineSpeechMarks(extractedAscii!.cleanedPrompt)).toEqual([]);
+
+    const unicodeSeparated = "开场{第一句}@[酒馆]\u2028{第二句}";
+    expect(extractLegacyVoiceoverFromPrompt(unicodeSeparated)).toEqual({
+      cleanedPrompt: "开场@[酒馆]",
+      voiceover: "第一句\n第二句",
+    });
+    const unicodeDoc = parsePromptToDoc(unicodeSeparated, { parseMentions: true });
+    expect(collectDocMentions(unicodeDoc)).toEqual(["酒馆"]);
+    expect(collectSaySpans(unicodeDoc)).toEqual([]);
   });
 
   it("guards ASCII left boundaries before mention pills so Pan + @[站台] never degrades into plain text", () => {

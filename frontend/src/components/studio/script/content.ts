@@ -123,10 +123,10 @@ function halve(text: string) {
 }
 
 function splitReference(text: string) {
-  const lines = text.split(/(?<=\n)/);
+  const lines = splitScriptLines(text);
   if (lines.length > 1) {
     const at = Math.ceil(lines.length / 2);
-    return [lines.slice(0, at).join(""), lines.slice(at).join("")];
+    return [lines.slice(0, at).join("\n") + "\n", lines.slice(at).join("\n")];
   }
   const parts = splitSpeechLine(text);
   const firstMarkIndex = parts.findIndex(isSpeechMark);

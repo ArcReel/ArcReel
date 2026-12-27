@@ -278,6 +278,9 @@ export function stripSpeechMarks(line: string): string {
 // eslint-disable-next-line no-control-regex -- 须显式匹配 U+001C–U+001E，对齐 Python str.splitlines()
 export const LINE_BREAK_RE = /(\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029])/;
 
+// eslint-disable-next-line no-control-regex -- 须显式匹配 U+001C–U+001E，对齐 Python str.splitlines()
+export const PROMPT_LINE_SPLIT_RE = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/gu;
+
 export function splitScriptLines(text: string): string[] {
   if (text.length === 0) return [];
   const lines = normalizeSource(text).split(LINE_BREAK_RE).filter((_, i) => i % 2 === 0);
@@ -383,7 +386,7 @@ export function humanizePromptText(raw: string, options?: { formatMentions?: boo
   return raw
     .replace(BOM_RE, "")
     .normalize("NFC")
-    .split(/\r\n|\n|\r/)
+    .split(PROMPT_LINE_SPLIT_RE)
     .map((line) => {
       let built = "";
       for (const part of splitSpeechLine(line)) {
