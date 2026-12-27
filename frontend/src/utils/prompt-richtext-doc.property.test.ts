@@ -181,6 +181,11 @@ describe("prompt-richtext-doc property and legacy tests", () => {
     const unicodeDoc = parsePromptToDoc(unicodeSeparated, { parseMentions: true });
     expect(collectDocMentions(unicodeDoc)).toEqual(["酒馆"]);
     expect(collectSaySpans(unicodeDoc)).toEqual([]);
+
+    const unitSepSay = '开场<say\u001fwho\u001f=\u001f"甲"\u001f>好</say\u001f>';
+    const unitSepDoc = parsePromptToDoc(unitSepSay, { parseMentions: true });
+    expect(collectSaySpans(unitSepDoc)).toEqual([{ from: expect.any(Number), to: expect.any(Number), who: "甲", text: "好" }]);
+    expect(serializeDocToPrompt(unitSepDoc)).toBe('开场<say who="甲">好</say>');
   });
 
   it("guards ASCII left boundaries before mention pills so Pan + @[站台] never degrades into plain text", () => {

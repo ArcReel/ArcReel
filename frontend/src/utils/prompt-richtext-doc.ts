@@ -335,6 +335,18 @@ function stripTrailingLegacyNarratorLabel(piece: string): string {
   return piece;
 }
 
+function trimLeadingInlineSpace(value: string): string {
+  let i = 0;
+  while (i < value.length && EXTRACT_INLINE_SPACE_RE.test(value[i])) i += 1;
+  return value.slice(i);
+}
+
+function trimTrailingInlineSpace(value: string): string {
+  let end = value.length;
+  while (end > 0 && EXTRACT_INLINE_SPACE_RE.test(value[end - 1])) end -= 1;
+  return value.slice(0, end);
+}
+
 function joinExtractedLinePieces(pieces: Array<string | null>): string {
   let rendered = "";
   let dropped = false;
@@ -346,15 +358,15 @@ function joinExtractedLinePieces(pieces: Array<string | null>): string {
     let piece = rawPiece;
     if (dropped) {
       dropped = false;
-      const head = rendered.trimEnd();
+      const head = trimTrailingInlineSpace(rendered);
       if (!head || EXTRACT_SEPARATORS.has(head[head.length - 1])) {
         rendered = head;
         let i = 0;
         while (i < piece.length && (EXTRACT_SEPARATORS.has(piece[i]) || EXTRACT_SPACES.has(piece[i]))) i += 1;
         piece = piece.slice(i);
-      } else if (/\s$/u.test(rendered)) {
+      } else if (rendered.length > 0 && EXTRACT_INLINE_SPACE_RE.test(rendered[rendered.length - 1])) {
         rendered = head;
-        piece = piece.trimStart();
+        piece = trimLeadingInlineSpace(piece);
         if (piece && !EXTRACT_SEPARATORS.has(piece[0])) {
           rendered += " ";
         }
@@ -371,7 +383,7 @@ function joinExtractedLinePieces(pieces: Array<string | null>): string {
     }
     rendered = rendered.slice(0, end);
   }
-  return rendered.trim();
+  return trimTrailingInlineSpace(trimLeadingInlineSpace(rendered));
 }
 
 export function extractLegacyVoiceoverFromPrompt(

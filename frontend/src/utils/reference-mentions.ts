@@ -16,7 +16,8 @@ const XML_ENTITIES: Record<string, string> = {
 const XML_ENTITY_RE = /&(lt|gt|quot|apos|amp);/g;
 const PLAIN_ENTITY_ESCAPE_RE = /&(?=(?:lt|gt|quot|apos|amp);)/g;
 const PLAIN_SAY_ESCAPE_RE = /<(?=\/?say\b)/gi;
-const SAY_TAG_RE = /<say\s+who\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>((?:(?!<\/?say\b)[^\r\n])*?)<\/say\s*>/gi;
+// eslint-disable-next-line no-control-regex -- 须显式包含 U+001F，对齐 Python 正则 \s
+const SAY_TAG_RE = /<say[\s\x1f]+who[\s\x1f]*=[\s\x1f]*(?:"([^"]*)"|'([^']*)')[\s\x1f]*>((?:(?!<\/?say\b)[^\r\n])*?)<\/say[\s\x1f]*>/giu;
 const SAY_TOKEN_CHECK_RE = /<\/?say(?:\b|>|\/)|＜\/?say/i;
 
 function normalizeSource(text: string): string {
