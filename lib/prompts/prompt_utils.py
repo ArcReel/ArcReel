@@ -51,12 +51,12 @@ _SPEECH_SPACES = " \t\u3000"
 _SPEECH_CLAUSE_BOUNDARIES = _SPEECH_SPACES + "\n" + _SPEECH_PUNCTUATION
 
 
-def _match_trailing_speaker(segment: str, sorted_base_names: list[str]) -> str | None:
-    for candidate in sorted_base_names:
+def _match_trailing_speaker(segment: str, candidates: list[str]) -> str | None:
+    for candidate in candidates:
         if not segment.endswith(candidate):
             continue
         prefix_len = len(segment) - len(candidate)
-        if prefix_len == 0 or segment[prefix_len - 1] in _SPEECH_SPACES:
+        if prefix_len == 0 or segment[prefix_len - 1] in _SPEECH_CLAUSE_BOUNDARIES:
             return candidate
     return None
 
@@ -76,19 +76,14 @@ def _rendered_quote_has_speaker(
             return False
         start = pos + len(needle)
         line_start = body.rfind("\n", 0, pos)
-        clause = body[line_start + 1 : pos]
-        for idx in range(len(clause) - 1, -1, -1):
-            if clause[idx] in _SPEECH_PUNCTUATION:
-                clause = clause[idx + 1 :]
-                break
-        clause = clause.lstrip(_SPEECH_SPACES)
+        line_prefix = body[line_start + 1 : pos].lstrip(_SPEECH_SPACES)
         matched_refs: set[str] = set()
-        full_match = _match_trailing_speaker(clause, sorted_full_refs)
+        full_match = _match_trailing_speaker(line_prefix, sorted_full_refs)
         if full_match is not None:
             matched_refs.add(full_match)
             matched_refs.add(full_match.split("/", 1)[0])
-        if "/" in clause:
-            left, deriv = clause.rsplit("/", 1)
+        if "/" in line_prefix:
+            left, deriv = line_prefix.rsplit("/", 1)
             base_match = _match_trailing_speaker(left, sorted_base_names)
             if base_match is not None:
                 matched_refs.add(base_match)

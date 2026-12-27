@@ -476,8 +476,9 @@ it("migrates legacy storyboard utterances into inline <say> video_prompt and ded
           scene_id: target.id,
           scene_description: "雨夜走廊",
           image_prompt: "中景",
-          video_prompt: "镜头缓推",
+          video_prompt: '镜头缓推 <say who="林晓">已有台词</say>',
           utterances: [
+            { kind: "dialogue", speaker: "林晓", text: "已有台词" },
             { kind: "dialogue", speaker: "林晓", text: "别回头\n快走" },
             { kind: "voiceover", speaker: null, text: "风声更紧了" },
           ],
@@ -491,8 +492,8 @@ it("migrates legacy storyboard utterances into inline <say> video_prompt and ded
   expect(screen.getByTestId("mixed-speech-alert")).toBeVisible();
   fireEvent.click(screen.getByTestId("migrate-legacy-utterances"));
 
-  expect(screen.getByTestId("say-speaker-badge")).toHaveTextContent("林晓");
-  expect(screen.getByTitle("林晓")).toHaveTextContent("别回头 快走");
+  expect(screen.getAllByTestId("say-speaker-badge")).toHaveLength(2);
+  expect(screen.getAllByTitle("林晓").map((el) => el.textContent)).toEqual(["已有台词", "别回头 快走"]);
   expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("风声更紧了");
   expect(screen.queryByTestId("migrate-legacy-utterances")).not.toBeInTheDocument();
 });
