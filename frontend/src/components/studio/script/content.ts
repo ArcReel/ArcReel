@@ -148,6 +148,23 @@ function splitReference(text: string) {
     return [before + mark.raw, after];
   }
   const [a, b] = halve(mark.text);
+  if (!b.trim() && !after.trim()) {
+    if (!mark.speaker) {
+      // eslint-disable-next-line no-control-regex -- 对齐行内空白定义
+      const labelMatch = /(?:^|[\s\x1f。！？；，、,.!?;])((?:旁白|画外音)[\s\x1f]*[：:][\s\x1f]*)$/u.exec(before);
+      if (labelMatch) {
+        const labelStart = before.length - labelMatch[1].length;
+        const proseBeforeLabel = before.slice(0, labelStart);
+        if (proseBeforeLabel.trim()) {
+          return [proseBeforeLabel, before.slice(labelStart) + mark.raw + after];
+        }
+        return [before + mark.raw, after];
+      }
+    }
+    if (before.trim()) {
+      return [before, mark.raw + after];
+    }
+  }
   if (mark.syntax === "say" && mark.speaker) {
     const who = speakerReferenceOf(mark);
     const first = a.trim() ? formatSayTag(who, a) : a;
@@ -205,7 +222,7 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
     parts[1].utterances = lines.slice(at);
     if (body === "voiceover_text") parts[0][body] = "";
     else if (body !== "scene_description") parts[1][body] = "";
-  } else if (lines.length === 1 && lines[0].text.length > 1) {
+  } else if (lines.length === 1 && Array.from(lines[0].text).length > 1) {
     const [first, second] = halve(lines[0].text);
     parts[0].utterances = [{ ...lines[0], text: first }];
     parts[1].utterances = [{ ...lines[0], text: second }];

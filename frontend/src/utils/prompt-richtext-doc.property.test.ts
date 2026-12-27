@@ -233,6 +233,12 @@ describe("prompt-richtext-doc property and legacy tests", () => {
     expect(trail0.text).toBe("开场{第一句}\n");
     expect(trail1.text?.trim()).toBe("结尾{第二句}");
 
+    for (const singleCharPrompt of ['开场<say who="甲">好</say>', "开场{好}", "开场@[甲]：{好}", "开场。旁白：{好}\u2028"]) {
+      const [s0, s1] = splitShot({ unit_id: "E1U05", text: singleCharPrompt, duration_seconds: 4 }, "video_units");
+      expect(s0.text?.trim()).toBeTruthy();
+      expect(s1.text?.trim()).toBeTruthy();
+    }
+
     const [brace0, brace1] = splitShot(
       {
         unit_id: "E1U01",
