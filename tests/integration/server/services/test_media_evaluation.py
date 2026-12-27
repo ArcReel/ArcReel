@@ -622,11 +622,14 @@ async def test_version_history_survives_unavailable_evaluation_metadata(
     assert outcome.value is not None
     assert outcome.value.current_version == 2
     first, second = sorted(outcome.value.versions, key=lambda entry: entry.version)
-    assert first.prompt == "first" and not first.is_current
+    assert first.prompt == "first"
+    assert not first.is_current
     assert first.evaluation is first.evaluation_state is first.selection_state is None
-    assert second.is_current and second.prompt == "second"
+    assert second.is_current
+    assert second.prompt == "second"
     if query_fails:
         assert second.evaluation is second.evaluation_state is second.selection_state is None
     else:
         assert second.evaluation_state == "recorded"
-        assert second.evaluation and second.evaluation["verdict"] == "pass"
+        assert second.evaluation
+        assert second.evaluation["verdict"] == "pass"
