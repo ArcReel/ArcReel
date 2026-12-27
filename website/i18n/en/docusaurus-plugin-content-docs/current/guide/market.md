@@ -46,12 +46,13 @@ Enter any of these formats under **Market source URL** and click **Add**.
 
 If your deployment cannot reach GitHub directly, set **Proxy prefix** under **GitHub access proxy** in **Settings → Market → Settings** (or click **Set GitHub proxy** in the error prompt when the official source fails).
 
-When set, ArcReel prepends the prefix to two classes of requests.
+When set, ArcReel prepends the prefix to three classes of GitHub requests.
 
-- All `raw.githubusercontent.com` requests, covering market indexes, endpoint definitions, skill files, entry icons, and official model catalog sync.
-- All `api.github.com` requests, covering Harness update checks such as Codex and Pi release checks.
+- All `raw.githubusercontent.com` requests, covering market indexes, endpoint definitions, skill files, entry icons, and official model catalog sync (these requests do not fall back to direct connections on failure).
+- `api.github.com` requests for Harness update checks (Pi primary source and Codex GitHub fallback, falling back to direct GitHub on failure).
+- Managed **Pi** CLI release archive downloads from GitHub Releases (falling back to direct GitHub on failure; `SHA256SUMS` always fetches directly from `github.com`, see [Restricted networks and proxy setup](./agent-engines.md#cli-install-network)).
 
-This setting is a single global value left empty by default. Requests do not fall back to direct connections when a proxy fails, and the proxy sees traffic passing through it, so use only a proxy you trust.
+This setting is a single global value left empty by default. The proxy sees traffic passing through it, so use only a proxy you trust.
 
 ## Browse and install {#browse-and-install}
 
