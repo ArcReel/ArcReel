@@ -252,7 +252,13 @@ def best_candidate(tasks: list[Task], history: dict) -> int | None:
             return None
         if evaluation.verdict != "defect" and evaluation.score is not None:
             profiles.add((evaluation.rubric_version, evaluation.input_mode, evaluation.model))
-            tier = 0 if evaluation.verdict != "pass" else 1 if evaluation.low_confidence else 2
+            tier = (
+                2
+                if evaluation.verdict == "pass" and not evaluation.low_confidence
+                else 1
+                if evaluation.verdict == "trim_recoverable"
+                else 0
+            )
             all_uncertain &= evaluation.low_confidence
             ranked.append((tier, round(evaluation.score, 4), -row["candidate_index"], row["version"]))
     if len(profiles) != 1 or (
