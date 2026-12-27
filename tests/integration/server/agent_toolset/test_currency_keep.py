@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,7 @@ from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.artifact_registration import register_current_artifact
 from lib.artifacts.version_manager import VersionManager
+from lib.generation.result_sink import CandidateSelection
 from lib.project.project_manager import ProjectManager
 from lib.script.script_history import script_revision
 from server.services.admission.asset_sheet_batch import collect_asset_sheet_statuses
@@ -51,8 +53,12 @@ async def test_upsert_keeps_only_named_sheets_and_rolls_back_on_failure(ctx, mon
         return {row["name"]: row["status"] for row in collect_asset_sheet_statuses(pm, "demo")[1]}
 
     assert (await edit({"Bob": {"description": "绿衣"}})).value
+    candidate = CandidateSelection("group", 1, "batch", datetime.now(UTC).isoformat())
     assert (await edit({"Alice": {"description": "蓝衣"}}, keep_existing_images=True)).value
     assert statuses() == {"Alice": "current", "Bob": "stale"}
+    histories = VersionManager(root).resource_records([("characters", name) for name in ("Alice", "Bob")])["characters"]
+    assert not candidate.may_select(histories["Alice"])
+    assert candidate.may_select(histories["Bob"])
     original = VersionManager.commit_sheet_keep
 
     def fail_second(self, kind, name, **kwargs):
@@ -61,6 +67,8 @@ async def test_upsert_keeps_only_named_sheets_and_rolls_back_on_failure(ctx, mon
     monkeypatch.setattr(VersionManager, "commit_sheet_keep", fail_second)
     result = await edit({"Alice": {"description": "黄衣"}, "Bob": {"description": "紫衣"}}, keep_existing_images=True)
     assert result.problem
+    after = VersionManager(root).resource_records([("characters", "Alice")])["characters"]["Alice"]
+    assert after["manual_selection_at"] == histories["Alice"]["manual_selection_at"]
     assert pm.load_project("demo")["characters"]["Alice"]["description"] == "蓝衣"
     assert statuses() == {"Alice": "current", "Bob": "stale"}
 

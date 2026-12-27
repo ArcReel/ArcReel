@@ -71,7 +71,10 @@ function submitSingle(
 /** 按回执里的真实任务登记占用。跳过、冲突与待确认项不产生任务。 */
 export async function enqueueGeneration(projectName: string, request: GenerationEstimateRequest) {
   const scope = useTasksStore.getState().refreshScope;
-  const result = await API.submitGeneration(projectName, request);
+  // 分镜图提交到收到回执之间，沿用旧图也要看到这次占用。
+  const pending = request.action === "storyboard" && request.scope === "single"
+    ? markResource(projectName, "storyboard", request.unit_ids[0], "storyboard") : null;
+  const result = await API.submitGeneration(projectName, request).finally(() => pending?.rollback());
   if (useTasksStore.getState().refreshScope !== scope || (scope?.projectName && scope.projectName !== projectName)) return result;
   const submitted = new Set<string>();
   const terminalSubmissions: string[] = [];

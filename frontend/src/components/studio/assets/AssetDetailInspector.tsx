@@ -27,7 +27,7 @@ import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { ASSET_SHEET_TYPE_ICON, sheetPreviewStyle } from "./model/asset-type-icons";
 import { isAssetBusy, rejectIfAssetBusy, useAssetBusy } from "./model/assetBusyGuard";
 import { AssetDialogs } from "./AssetDialogs";
-import { type SheetSelection, KeepSheet, sheetReason, useSheetGeneration } from "./sheet-generation";
+import { type SheetSelection, SheetDecisionActions, sheetReason, useSheetGeneration } from "./sheet-generation";
 import { AssetAliasesField } from "./AssetAliasesField";
 import { AssetImageDialog } from "./dialogs/AssetImageDialog";
 import { AssetOriginalsField } from "./AssetOriginalsField";
@@ -282,17 +282,19 @@ export function AssetDetailInspector({
             <div className="flex flex-col gap-1.5">
               <SheetControls price={sheet.skipped ? "" : sheet.price} project={projectName} type={assetType} name={name} value={asset} disabled={imageBusy}
                 references={sheetStatus?.image_to_image ?? (!!character?.reference_image || !!product?.reference_images?.length)} count={count} change={setCount} />
-              <GenerateButton
-                variant={sheetStatus?.status === "current" || batchAvailable || unit.dirty ? "outline" : "default"}
-                onClick={generate}
-                loading={generating}
-                disabled={!describable || imageBusy || sheet.loading || (!!sheet.skipped && !(unit.dirty && sheet.needsDescription))}
-                label={sheet.price && !sheet.skipped ? `${generateLabel} · ${sheet.price}` : generateLabel}
-                className="h-auto min-h-9 w-full whitespace-normal py-1.5"
-              />
-              {sheetStatus?.reasons && (
-                <KeepSheet project={projectName} row={sheetStatus} disabled={imageBusy || unit.dirty || !imageUrl || sheetStatus.current_text !== value.description.trim()} />
-              )}
+              <SheetDecisionActions project={projectName} row={sheetStatus} dirty={unit.dirty}
+                disabled={imageBusy || !imageUrl || sheetStatus?.current_text !== value.description.trim()}>
+                {(writing) => (
+                  <GenerateButton
+                    variant={sheetStatus?.status === "current" || batchAvailable || unit.dirty ? "outline" : "default"}
+                    onClick={generate}
+                    loading={generating}
+                    disabled={writing || !describable || imageBusy || sheet.loading || (!!sheet.skipped && !(unit.dirty && sheet.needsDescription))}
+                    label={sheet.price && !sheet.skipped ? `${generateLabel} · ${sheet.price}` : generateLabel}
+                    className="h-auto min-h-9 w-full whitespace-normal py-1.5"
+                  />
+                )}
+              </SheetDecisionActions>
               {describable && sheet.skipped && !sheet.needsDescription && !generating && (
                 <p className="text-xs text-muted-foreground">{sheetReason(sheet.skipped)}</p>
               )}

@@ -184,7 +184,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
     }
   };
   const fields = { kind: read.kind, value, patch, caps };
-  const needsBoard = !reference && !shot.video && (!shot.image || shot.status?.storyboard_status === "stale");
+  const needsBoard = !reference && (!shot.image || shot.status?.storyboard_status === "stale");
   const prompt = needsBoard ? "image_prompt" : "video_prompt";
   const referenceEditor = (
     <ShotReferencePromptEditor
@@ -273,7 +273,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             </fieldset>
             <MediaActionDock {...modelMeta} media={needsBoard ? "image" : "video"} shot={shot} value={value} patch={patch}
               disabled={readOnly || pending} dirty={needsBoard ? storyboardDirty : dirty} videoReady={videoReady}
-              capsLoading={caps.loading} reference={reference} />
+              capsLoading={caps.loading} reference={reference} onRefreshStatus={read.retryStatus} />
           </div>
         ) : reference ? (
           <section className={cardClass} aria-label={t("shots_preview_video")}>
@@ -396,7 +396,6 @@ function StoryboardFields({
           )}
         </div>
       )}
-      <ShotStaleNotice shot={shot} disabled={disabled} onRefresh={onRefreshStatus} />
       <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
         <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
@@ -418,7 +417,7 @@ function StoryboardFields({
           </div>
         )}
       </div>
-      <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} />
+      <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} onRefreshStatus={onRefreshStatus} />
     </section>
     <section className={cardClass} aria-label={t("shots_preview_video")}>
       <h3 className="flex items-center gap-1.5 text-sm font-semibold">
@@ -671,7 +670,7 @@ function ModelSetupStrip({ image, video }: { image: ModelSetup; video: ModelSetu
 
 function MediaActionDock({
   extraIds, media, options, settings, project, value, patch, defaultImage, defaultVideo, videoSetup,
-  shot, disabled, dirty, videoReady, capsLoading, reference, snap,
+  shot, disabled, dirty, videoReady, capsLoading, reference, snap, onRefreshStatus,
 }: ModelProps & Pick<EditorProps, "value" | "patch"> & {
   extraIds?: string[];
   media: "image" | "video";
@@ -681,6 +680,7 @@ function MediaActionDock({
   videoReady: boolean;
   capsLoading: boolean;
   reference?: boolean;
+  onRefreshStatus?: () => void;
   snap?: (seconds: number) => void;
 }) {
   const { t } = useTranslation("dashboard");
@@ -715,6 +715,12 @@ function MediaActionDock({
   const needsImage = video && !reference && (!shot.image || shot.status?.storyboard_status === "stale");
   const setupHint = setup === "providers" ? t(video ? "shots_setup_video_hint" : "shots_setup_image_hint")
     : setup === "select" ? t(video ? "shots_choose_video_hint" : "shots_choose_image_hint") : null;
+  const generate = (writing: boolean) => (
+    <GenerateButton resource={video ? reference ? "reference_video" : "video" : "storyboard"}
+      extraIds={extraIds} secondary={!video && videoReady} shot={shot} dirty={dirty} snap={snap}
+      disabled={disabled || writing || waiting || needsImage || (video && !!setup)}
+      setupHint={setupHint} preview={setup ? null : preview} />
+  );
   return (
     <div ref={dock} className="space-y-2 border-t border-border/45 pt-2.5">
       {preview && setup && createPortal(
@@ -737,10 +743,11 @@ function MediaActionDock({
           )}
         </div>
       )}
-      <GenerateButton resource={video ? reference ? "reference_video" : "video" : "storyboard"}
-        extraIds={extraIds} secondary={!video && videoReady} shot={shot} dirty={dirty} snap={snap}
-        disabled={disabled || waiting || needsImage || (video && !!setup)}
-        setupHint={setupHint} preview={setup ? null : preview} />
+      {video ? generate(false) : (
+        <ShotStaleNotice shot={shot} disabled={disabled} dirty={dirty} onRefresh={onRefreshStatus}>
+          {generate}
+        </ShotStaleNotice>
+      )}
       {needsImage && !setup && !shot.image && <p className="text-xs text-muted-foreground">{t("shots_video_needs_image")}</p>}
     </div>
   );

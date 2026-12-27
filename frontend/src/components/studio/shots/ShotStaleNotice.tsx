@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Clock } from "lucide-react";
 import { API } from "@/api";
@@ -8,18 +8,30 @@ import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/
 import { useAppStore } from "@/stores/app-store";
 import type { StaleBasisDiff } from "@/types";
 import { errMsg } from "@/utils/async";
+import { useActiveResourceIds } from "@/stores/tasks-store";
+import { MediaDecisionActions } from "../shared/MediaDecisionActions";
 import { useStudio } from "../studio-context";
 import type { ShotFacts } from "./episode-shots";
 
-export function ShotStaleNotice({ shot, disabled, onRefresh }: { shot: ShotFacts; disabled: boolean; onRefresh?: () => void }) {
+interface DecisionProps {
+  disabled: boolean;
+  dirty: boolean;
+  children: (writing: boolean) => ReactNode;
+}
+
+export function ShotStaleNotice({ shot, disabled, dirty, onRefresh, children }: DecisionProps & {
+  shot: ShotFacts;
+  onRefresh?: () => void;
+}) {
   const { t } = useTranslation("dashboard");
   const { location: { project, episode } } = useStudio();
   const { task, status, id } = shot;
   const diff = status?.storyboard_stale_diff;
   const busy = task?.status === "queued" || task?.status === "running";
-  const stale = !!shot.image && status?.storyboard_status === "stale" && !busy;
+  const generating = useActiveResourceIds("storyboard", project).has(id);
+  const stale = !!shot.image && status?.storyboard_status === "stale";
 
-  if (!stale) return null;
+  if (!stale) return <MediaDecisionActions>{children(false)}</MediaDecisionActions>;
 
   const keep = async (token: string) => {
     if (!episode) return;
@@ -39,21 +51,23 @@ export function ShotStaleNotice({ shot, disabled, onRefresh }: { shot: ShotFacts
 
   return (
     <StaleImageNotice key={JSON.stringify([project, episode, id, diff?.keep_token])}
-      project={project} name={id} diff={diff} image={shot.image} disabled={disabled} onKeep={keep} />
+      project={project} name={id} diff={diff} image={shot.image}
+      disabled={disabled || busy || generating} dirty={dirty} onKeep={keep}>
+      {children}
+    </StaleImageNotice>
   );
 }
 
-interface StaleImageNoticeProps {
+interface StaleImageNoticeProps extends DecisionProps {
   project: string;
   name: string;
   diff?: Partial<StaleBasisDiff> | null;
   image?: string | null;
-  disabled: boolean;
   onKeep: (token: string) => Promise<void>;
   sheet?: boolean;
 }
 
-export function StaleImageNotice({ project, name, diff, image, disabled, onKeep, sheet }: StaleImageNoticeProps) {
+export function StaleImageNotice({ project, name, diff, image, disabled, dirty, onKeep, sheet, children }: StaleImageNoticeProps) {
   const { t } = useTranslation(["dashboard", "assets"]);
   const [comparing, setComparing] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -62,8 +76,9 @@ export function StaleImageNotice({ project, name, diff, image, disabled, onKeep,
     ? t("assets:gallery_marker.description")
     : t(`dashboard:shots_${reason}`)).join(" · ") || t("shots_stale");
 
+  const keepDisabled = disabled || dirty || writing;
   const keep = async () => {
-    if (writing || disabled || !diff?.keep_token) return;
+    if (keepDisabled || !diff?.keep_token) return;
     setWriting(true);
     try {
       await onKeep(diff.keep_token);
@@ -73,30 +88,36 @@ export function StaleImageNotice({ project, name, diff, image, disabled, onKeep,
     }
   };
 
+  const hint = dirty ? t("shot_detail_save_first") : undefined;
   const keepButton = diff?.keep_token && (
-    <Button size="xs" variant="outline" className="h-6 rounded-full px-2 text-xs"
-      disabled={disabled || writing} onClick={() => void keep()}>
-      {t("shots_keep")}
-    </Button>
+    <span className="block" title={hint}>
+      <Button variant="outline" className="h-auto min-h-9 w-full whitespace-normal wrap-anywhere"
+        title={hint} disabled={keepDisabled} onClick={() => void keep()}>
+        {t("shots_keep")}
+      </Button>
+    </span>
+  );
+
+  const notice = (
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+        <Clock aria-hidden className="size-3.5 shrink-0 text-warn" />
+        <span className="wrap-anywhere">{title}</span>
+      </span>
+      {diff && snapshot && (
+        <Button size="xs" variant="ghost" className="ml-auto h-auto min-h-6 max-w-full rounded-full px-2 text-xs whitespace-normal text-muted-foreground hover:text-foreground"
+          onClick={() => setComparing(true)}>
+          {t("shots_changes")}
+        </Button>
+      )}
+    </div>
   );
 
   return (
     <>
-      <div className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl bg-warn/10 px-2.5 py-1.5 text-xs">
-        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-          <Clock aria-hidden className="size-3.5 shrink-0 text-warn" />
-          <span className="truncate">{title}</span>
-        </span>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {diff && snapshot && (
-            <Button size="xs" variant="ghost" className="h-6 rounded-full px-2 text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => setComparing(true)}>
-              {t("shots_changes")}
-            </Button>
-          )}
-          {keepButton}
-        </div>
-      </div>
+      <MediaDecisionActions notice={notice} freeAction={keepButton}>
+        {children(writing)}
+      </MediaDecisionActions>
       {diff && snapshot && (
         <Dialog open={comparing} onOpenChange={setComparing}>
           <DialogContent size="lg" className="glass-surface">

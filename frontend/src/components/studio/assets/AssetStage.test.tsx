@@ -53,6 +53,31 @@ afterEach(() => {
   useStudioStore.setState(useStudioStore.getInitialState(), true);
 });
 
+it.each([
+  { derivative: null, description: "少女", field: "描述", generate: /重新生成设定图 ·/ },
+  { derivative: "便装", description: "白衣", field: "「便装」的外观变化", generate: /重新生成 ·/ },
+])("沿用设定图时锁定同卡生成，未保存时仍能核对已保存描述 $field", async ({ derivative, description, field, generate }) => {
+  const keep = vi.spyOn(API, "keepAssetSheet").mockReturnValue(createDeferred<{ unit_id: string }>().promise);
+  const unit_id = derivative ? "character/林夕/便装" : "character/林夕";
+  await openStage({}, [{
+    asset_type: "character", name: "林夕", derivative, unit_id, status: "stale", description_missing: false,
+    image_to_image: false, previous_text: "旧描述", current_text: description, reasons: ["description_changed"],
+    snapshot: "v1.png", keep_token: "seen",
+  }]);
+  const input = screen.getByRole("textbox", { name: field });
+  fireEvent.change(input, { target: { value: "未保存" } });
+  expect(screen.getByRole("button", { name: "沿用旧图" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "查看改动" }));
+  expect(within(screen.getByRole("dialog")).getByText(description)).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  fireEvent.change(input, { target: { value: description } });
+  const paid = await screen.findByRole("button", { name: generate });
+  expect(paid).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "沿用旧图" }));
+  expect(keep).toHaveBeenCalledWith("demo", unit_id, "seen");
+  expect(paid).toBeDisabled();
+});
+
 it("造型重生成核对影响期间角色被占用，停止提交", async () => {
   const impact = createDeferred<Awaited<ReturnType<typeof API.getAssetRegenerationImpact>>>();
   vi.spyOn(API, "getAssetRegenerationImpact").mockReturnValue(impact.promise);

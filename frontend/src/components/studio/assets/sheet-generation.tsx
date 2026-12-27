@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { enqueueGeneration } from "@/actions/generation";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
+import { MediaDecisionActions } from "../shared/MediaDecisionActions";
 import { StaleImageNotice } from "../shots/ShotStaleNotice";
 import { useGenerationEstimate, type EstimateState } from "@/hooks/useGenerationEstimate";
 import i18n from "@/i18n";
@@ -87,15 +88,19 @@ export function sheetGeneration(project: string, id: string, force: boolean, quo
   return { generate, loading, price: quote ? price : "", skipped, needsDescription };
 }
 
-interface KeepSheetProps {
+interface SheetDecisionActionsProps {
   project: string;
-  row: AssetSheetStatusRow;
+  row?: AssetSheetStatusRow;
+  dirty: boolean;
+  children: (writing: boolean) => ReactNode;
   disabled: boolean;
 }
 
-export function KeepSheet({ project, row, disabled }: KeepSheetProps) {
+export function SheetDecisionActions({ project, row, disabled, dirty, children }: SheetDecisionActionsProps) {
   const { t } = useTranslation("assets");
   const track = useTrackWrite();
+  if (!row?.reasons) return <MediaDecisionActions>{children(false)}</MediaDecisionActions>;
+
   const keep = async (token: string) => {
     const dimension = row.derivative ? "derivative_image" : "image";
     if (rejectIfAssetBusy(dimension, row.asset_type, project, row.unit_id.slice(row.asset_type.length + 1), t)) return;
@@ -109,6 +114,8 @@ export function KeepSheet({ project, row, disabled }: KeepSheetProps) {
   return (
     <StaleImageNotice key={JSON.stringify([project, row.unit_id, row.keep_token])}
       project={project} name={row.derivative ?? row.name} diff={row} disabled={disabled}
-      onKeep={(token) => track(keep(token))} sheet />
+      dirty={dirty} onKeep={(token) => track(keep(token))} sheet>
+      {children}
+    </StaleImageNotice>
   );
 }
