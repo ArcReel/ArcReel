@@ -493,6 +493,7 @@ class TaskRepository(BaseRepository):
         task = Task(
             candidate_group_id=group,
             candidate_index=0 if group else None,
+            pick_state="waiting" if count >= 2 else None,
             task_id=task_id,
             batch_id=batch_id,
             project_name=project_name,
@@ -589,7 +590,8 @@ class TaskRepository(BaseRepository):
                 values = {
                     col.name: getattr(task, col.name)
                     for col in Task.__table__.columns
-                    if col.name not in ("task_id", "candidate_index", "execution_checkpoint_json", "result_json")
+                    if col.name
+                    not in ("task_id", "candidate_index", "pick_state", "execution_checkpoint_json", "result_json")
                 }
                 ids.append(uuid.uuid4().hex)
                 candidates.append(Task(**values, task_id=ids[-1], candidate_index=index))
@@ -1054,6 +1056,18 @@ class TaskRepository(BaseRepository):
         statement = update(Task).where(Task.task_id == task_id, Task.status == "running")
         if expected_project_name is not None:
             statement = statement.where(Task.project_name == expected_project_name)
+        if result and (
+            result.get("material_id")
+            or (
+                result.get("version")
+                and result.get("resource_id")
+                and result.get("resource_type") not in (None, "audio", "render")
+            )
+        ):
+            media = Task.media_type.in_(("image", "video")) & ~Task.task_type.startswith("render")
+            statement = statement.values(
+                eval_state=case((media, "queued"), else_=None), eval_changed_at=case((media, now), else_=None)
+            )
         update_result = await self.session.execute(
             statement.values(
                 status="succeeded",

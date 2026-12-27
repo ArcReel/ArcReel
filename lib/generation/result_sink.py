@@ -29,7 +29,10 @@ class CandidatePick:
             or current.get("candidate_group_id") != self.group_id
             or target.get("candidate_group_id") != self.group_id
             or _manually_selected(history, self.queued_at)
-            or (target.get("evaluation") or {}).get("auto_selected")
+            or any(
+                v.get("candidate_group_id") == self.group_id and (v.get("evaluation") or {}).get("auto_selected")
+                for v in history["versions"]
+            )
         ):
             raise SelectionSuperseded
 
@@ -130,7 +133,7 @@ class MaterialSink:
     task: dict[str, Any]
 
     @staticmethod
-    async def set_evaluation(root: Path, task: dict[str, Any], material_id: str, record: MediaEvaluationRecord) -> None:
+    async def set_evaluation(root: Path, task: dict[str, Any], material_id: str, record: MediaEvaluationRecord) -> bool:
         from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
         from lib.db import async_session_factory
         from lib.db.repositories.material_repo import MaterialRepository
@@ -142,22 +145,25 @@ class MaterialSink:
         if task["scope_kind"] == "global":
             async with library_entry_lock(material_id), async_session_factory() as session:
                 row = await MaterialRepository(session).get(material_id)
+                if (row.generation_params or {}).get("evaluation") is not None:
+                    return False
                 row.generation_params = {**(row.generation_params or {}), "evaluation": evaluation}
                 await session.commit()
-            return
+            return True
 
-        def update() -> None:
+        def update() -> bool:
             with project_metadata_lock(root), formal_write_transaction(root / INDEX):
                 items = read_index(root)
                 for index, item in enumerate(items):
-                    if item.id == material_id:
+                    if item.id == material_id and (item.generation_params or {}).get("evaluation") is None:
                         items[index] = item.changed(
                             generation_params={**(item.generation_params or {}), "evaluation": evaluation}
                         )
                         write_index(root, items)
-                        break
+                        return True
+                return False
 
-        await run_sync_transaction(update)
+        return await run_sync_transaction(update)
 
     @staticmethod
     async def committed(task: dict[str, Any]) -> dict[str, Any] | None:

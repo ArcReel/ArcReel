@@ -84,6 +84,12 @@ class MediaEvaluationRecord(BaseModel):
     confidence: float | None = Field(ge=0, le=1)
     tags: tuple[str, ...]
     recommended_out_sec: float | None = Field(default=None, ge=1)
+    rubric_version: int = 2
+    low_confidence: bool = False
+    model: str | None = None
+    input_mode: str | None = None
+    coverage: dict[str, str] | None = None
+    evidence: dict[str, Any] | None = None
     auto_selected: bool = False
     dismissed: bool = False
 
@@ -1764,6 +1770,13 @@ class VersionManager:
                 pick.check(resource_data, target_version)
                 evaluation = MediaEvaluationRecord.model_validate(target_version["evaluation"])
                 target_version["evaluation"] = evaluation.mark_auto_selected().model_dump(mode="json")
+                if resource_data["current_version"] == version:
+                    self._save_versions(data)
+                    return {
+                        "restored_version": version,
+                        "current_version": version,
+                        "prompt": target_version.get("prompt", ""),
+                    }
 
             self._resolve_snapshot(resource_type, target_version)
             content = content_version_of(resource_type, resource_id, target_version)
@@ -1930,26 +1943,6 @@ class VersionManager:
             record_project_activity(self.project_path)
             return True
 
-    def get_evaluation(self, resource_type: str, resource_id: str, version: int) -> MediaEvaluationRecord | None:
-        value = self.get_version_metadata(resource_type, resource_id, version, "evaluation")
-        return MediaEvaluationRecord.model_validate(value) if value is not None else None
-
-    def set_evaluation(
-        self, resource_type: str, resource_id: str, version: int, evaluation: MediaEvaluationRecord
-    ) -> bool:
-        return self.update_version_metadata(
-            resource_type, resource_id, version, evaluation=evaluation.model_dump(mode="json")
-        )
-
-    def dismiss_evaluation(self, resource_type: str, resource_id: str, version: int) -> bool:
-        with self._lock:
-            record = self.get_evaluation(resource_type, resource_id, version)
-            if record is None:
-                return False
-            return self.set_evaluation(
-                resource_type, resource_id, version, record.model_copy(update={"dismissed": True})
-            )
-
     def update_version_metadata(self, resource_type: str, resource_id: str, version: int, **metadata) -> bool:
         """为既有版本记录补写元数据键（覆盖同名键）。
 
@@ -2005,6 +1998,34 @@ class VersionManager:
             是否有版本记录
         """
         return self.get_current_version(resource_type, resource_id) > 0
+
+    def get_evaluation(self, resource_type: str, resource_id: str, version: int) -> MediaEvaluationRecord | None:
+        value = self.get_version_metadata(resource_type, resource_id, version, "evaluation")
+        return MediaEvaluationRecord.model_validate(value) if value is not None else None
+
+    def set_evaluation(
+        self, resource_type: str, resource_id: str, version: int, evaluation: MediaEvaluationRecord
+    ) -> bool:
+        return self.update_version_metadata(
+            resource_type, resource_id, version, evaluation=evaluation.model_dump(mode="json")
+        )
+
+    def dismiss_evaluation(self, resource_type: str, resource_id: str, version: int) -> bool:
+        with project_metadata_lock(self.project_path, journal=False), self._lock:
+            record = self.get_evaluation(resource_type, resource_id, version)
+            if record is None:
+                return False
+            return self.set_evaluation(
+                resource_type, resource_id, version, record.model_copy(update={"dismissed": True})
+            )
+
+    def put_evaluation_once(
+        self, resource_type: str, resource_id: str, version: int, evaluation: MediaEvaluationRecord
+    ) -> bool:
+        with project_metadata_lock(self.project_path, journal=False), self._lock:
+            if self.get_evaluation(resource_type, resource_id, version) is not None:
+                return False
+            return self.set_evaluation(resource_type, resource_id, version, evaluation)
 
 
 def selected_manual_upload_snapshot(history: object, resource_type: str) -> str | None:

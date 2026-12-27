@@ -3,58 +3,116 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import select
 
 from arcreel_catalog_core import DecisionFacts
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
-from lib.backends.decision_backends import ChoiceAnswer, DecisionResponse, DecisionUsage, ScoreAnswer
+from lib.backends.decision_backends import BinaryAnswer, BinaryQuestion, DecisionResponse, DecisionUsage, ScoreAnswer
 from lib.db.models.task import Task
-from lib.generation.generation_queue import claimed_media_task
+from lib.db.repositories.task_repo import TaskRepository
+from lib.generation.generation_queue import GenerationQueue, claimed_media_task
 from lib.generation.result_sink import CandidatePick, SelectionSuperseded, candidate_pick
+from lib.infra.media_probe import probe_video_frame_times
 from lib.project.project_change_hints import register_project_change_batch_listener
 from lib.telemetry.client import TelemetryClient
-from lib.video_review.signals import VideoSignals
+from lib.video_review.signals import VideoSignals, detect_signals
 from lib.video_runtime.decision import EffectiveDecisionTarget
-from server.services.media_evaluation.post_generation import best_candidate, evaluate_media, evaluate_saved
+from server.services.media_evaluation.coordinator import PostGenerationCoordinator
+from server.services.media_evaluation.post_generation import best_candidate, evaluate_media
 from server.services.media_evaluation.rubrics import evaluation_record
-from tests.factories import image_bytes, make_signal_clip
+from server.services.media_evaluation.trim_rescue import windows
+from server.services.project.project_retirement import retiring_project
+from tests.factories import image_bytes, make_test_video_with_audio_tail
 from tests.fakes import use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
 
 
-def response(defect="pass", confidence=0.99):
+def response(**probabilities):
     return DecisionResponse(
         {
             "quality": ScoreAnswer(4),
-            "defect": ChoiceAnswer(defect, confidence),
-            "decay_start_sec": ChoiceAnswer("4.0", 0.98),
+            "visual_defect": BinaryAnswer(0.01),
+            **{key: BinaryAnswer(value) for key, value in probabilities.items()},
         },
         DecisionUsage(),
     )
 
 
-@pytest.mark.parametrize(
-    ("end", "dialogue", "expected"),
-    [(3.75, True, 4.0), (3.751, True, None), (None, True, None), (None, False, 4.0), (5, False, 4.0)],
-)
-def test_tail_rescue_needs_an_intact_body_and_dialogue_margin(end, dialogue, expected):
-    signals = VideoSignals(5, (), (), (), end)
-    record = evaluation_record(response("tail_decay"), signals, has_dialogue=dialogue)
-    assert record
+@pytest.mark.parametrize(("before", "expected"), [(0.20, 2.958), (0.93, 3.791)])
+def test_transition_before_cut_requires_independent_confirmation(before, expected):
+    signals = VideoSignals(5, (), (), (3.83,), audio_state="absent")
+    answers = response(
+        visual_defect=0.98,
+        opening_body_intact=0.85,
+        tail_only_decay=0.92,
+        broken_00=0.01,
+        broken_01=0.02,
+        broken_02=0.10,
+        broken_03=0.55,
+        broken_04=0.95,
+        before_cut_intact=before,
+    )
+    record = evaluation_record(
+        answers, signals, mode="native_visual", model="m", dialogue=[], pts=[i / 24 for i in range(120)]
+    )
+    assert record.verdict == "trim_recoverable"
+    assert record.tags == ("tail_decay",)
+    assert record.recommended_out_sec == expected
+
+
+@pytest.mark.parametrize(("end", "expected"), [(2.71, 2.96), (2.711, None), (None, None), (5, None)])
+def test_every_sound_track_gets_a_tail_margin(end, expected):
+    signals = VideoSignals(5, (), (), (), end, "sound")
+    answers = response(
+        visual_defect=0.98,
+        opening_body_intact=0.85,
+        tail_only_decay=0.92,
+        broken_00=0.01,
+        broken_01=0.02,
+        broken_02=0.10,
+        broken_03=0.91,
+        broken_04=0.95,
+    )
+    record = evaluation_record(
+        answers, signals, mode="native_av", model="m", dialogue=[], pts=[i / 25 for i in range(125)]
+    )
     assert record.recommended_out_sec == expected
     assert record.verdict == ("trim_recoverable" if expected else "defect")
-    cutoff = evaluation_record(response("dialogue_cutoff"), signals, has_dialogue=True)
-    assert cutoff
-    assert cutoff.verdict == "defect"
-    assert cutoff.recommended_out_sec is None
-    assert evaluation_record(response("tail_decay", 0.52), signals, has_dialogue=dialogue) is None
 
 
-@pytest.mark.parametrize(("video", "audio"), [(False, False), (True, False), (True, True)])
-async def test_video_adapts_to_the_target_and_supplies_local_measurements(tmp_path, video, audio):
+def test_question_windows_and_missing_required_audio():
+    assert windows(1.99) == windows(60.01) == []
+    assert windows(2.49) == [(0, 1), (1, 2.49)]
+    assert len(windows(10)) == 10
+    assert windows(26.5) == [(21.5, 22.5), (22.5, 23.5), (23.5, 24.5), (24.5, 25.5), (25.5, 26.5)]
+    signals = VideoSignals(5, (), (), (), audio_state="silent")
+    record = evaluation_record(
+        response(visual_defect=0.9, opening_body_intact=0.9, tail_only_decay=0.01),
+        signals,
+        mode="contact_sheet",
+        model="m",
+        dialogue=["line"],
+        pts=[],
+    )
+    assert record.tags == ("dialogue_cutoff", "visual_defect")
+    assert record.recommended_out_sec is None
+
+
+@pytest.mark.parametrize(
+    ("video", "audio", "mode"),
+    [(False, False, "contact_sheet"), (True, False, "native_visual"), (True, True, "native_av")],
+)
+async def test_video_adapts_to_the_target_without_leaking_local_measurements(tmp_path, video, audio, mode):
     clip = tmp_path / "clip.mp4"
-    await asyncio.to_thread(make_signal_clip, clip)
+    await asyncio.to_thread(make_test_video_with_audio_tail, clip, video_duration_sec=5, audio_duration_sec=5)
     service = AsyncMock()
-    service.decide.return_value = response()
+
+    async def decide(request, **kwargs):
+        return response(
+            **{k: 0.99 if k == "opening_body_intact" else 0.01 for k in request.questions if k != "quality"}
+        )
+
+    service.decide.side_effect = decide
     target = EffectiveDecisionTarget(
         "provider", "model", "endpoint", DecisionFacts(image_input=True, video_input=video, audio_input=audio)
     )
@@ -64,23 +122,42 @@ async def test_video_adapts_to_the_target_and_supplies_local_measurements(tmp_pa
         clip,
         video=True,
         dialogue=["line one"],
-        project="demo",
-        resource_id="E1S01",
-        version=1,
-        user_id="user",
+        task=Task(resource_id="E1S01"),
+        mark_sending=AsyncMock(return_value=True),
     )
     assert record
+    assert record.input_mode == mode
     assert record.verdict == "pass"
+    service.decide.assert_awaited_once()
     request = service.decide.await_args.args[0]
-    assert "last_speech_end_seconds" in request.shared_text
-    assert "line one" in request.shared_text
-    assert request.media_slots[0].kind == ("video" if video else "image")
+    assert all(key not in request.shared_text for key in ('"cuts"', '"freeze"', '"black"', "last_sound", "last_speech"))
+    assert ("line one" in request.shared_text) == audio
+    assert ("dialogue_cutoff" in request.questions) == audio
+    assert all(isinstance(q, BinaryQuestion) for k, q in request.questions.items() if k != "quality")
+    (slot,) = request.media_slots
     if not video:
-        assert request.media_slots[0].data.startswith(b"\xff\xd8")
+        assert len(request.questions) == 4
+        assert slot.data.startswith(b"\xff\xd8")
+    else:
+        assert len(request.questions) == 9 + int(audio)
+        times = await probe_video_frame_times(slot.data)
+        assert (await detect_signals(slot.data, times)).audio_state == ("sound" if audio else "absent")
 
 
-@pytest.mark.parametrize("failure", [None, "blocked", "timeout", "500", "off"])
-async def test_saved_image_broadcasts_only_persisted_evaluations(tmp_path, monkeypatch, failure):
+async def running_image(factory):
+    async with factory() as session:
+        repo = TaskRepository(session)
+        receipt = await repo.enqueue(
+            project_name="demo", task_type="storyboard", media_type="image", resource_id="E1S01"
+        )
+        assert await repo.claim_next("image")
+        return receipt["task_id"]
+
+
+@pytest.mark.parametrize("outcome", ["recorded", "retired", "rollback", "failed", "off", "blocked"])
+async def test_saved_image_releases_generation_and_observers_without_cancelling_http(
+    tmp_path, monkeypatch, file_db_factory, outcome
+):
     pm, root = seed_real_task_project(tmp_path, seed_files=False)
     use_project_manager(monkeypatch, pm)
     vm = VersionManager(root)
@@ -89,43 +166,118 @@ async def test_saved_image_broadcasts_only_persisted_evaluations(tmp_path, monke
     version = vm.add_version("storyboards", "E1S01", "test", path)
     service = AsyncMock()
     service.current_target.return_value = (
-        None if failure == "off" else EffectiveDecisionTarget("p", "m", "e", DecisionFacts(image_input=True))
+        None if outcome == "off" else EffectiveDecisionTarget("p", "m", "e", DecisionFacts(image_input=True))
     )
-    if failure is None:
-        service.decide.return_value = response("visual_defect")
-    elif failure == "blocked":
-        service.decide.return_value = DecisionResponse({}, DecisionUsage(), "blocked")
-    elif failure == "timeout":
+    sending = asyncio.Event()
+    release = asyncio.Event()
 
-        async def hang(*args, **kwargs):
-            await asyncio.Event().wait()
+    async def decide(request, **kwargs):
+        sending.set()
+        await release.wait()
+        if outcome == "failed":
+            raise RuntimeError("500")
+        if outcome == "blocked":
+            return DecisionResponse({}, DecisionUsage(), "blocked")
+        return response(visual_defect=0.96)
 
-        service.decide.side_effect = hang
-    else:
-        service.decide.side_effect = RuntimeError("500")
-    result = {"version": version, "resource_type": "storyboards", "resource_id": "E1S01"}
+    service.decide.side_effect = decide
+    coordinator = PostGenerationCoordinator(service, file_db_factory)
+    queue = GenerationQueue(session_factory=file_db_factory)
+    task_id = await running_image(file_db_factory)
     events = []
-
-    def on_change(project, source, changes):
-        events.extend((project, source, change["entity_type"], change["action"]) for change in changes)
-
-    unregister = register_project_change_batch_listener(on_change)
+    unregister = register_project_change_batch_listener(lambda project, source, changes: events.extend(changes))
+    await coordinator.start()
     try:
-        await evaluate_saved(service, {"project_name": "demo"}, result)
+        result = {"resource_type": "storyboards", "resource_id": "E1S01", "version": version}
+        assert await queue.mark_task_succeeded(task_id, result) == 1
+        assert await queue.mark_task_succeeded(task_id, result) == 0
+        now = asyncio.get_running_loop().time
+        if outcome != "off":
+            await asyncio.wait_for(sending.wait(), 3)
+            assert not await coordinator.wait_for_batch("demo", [task_id], [], now() + 0.01)
+            async with file_db_factory() as session:
+                row = await session.get(Task, task_id)
+                assert row
+                assert row.status == "succeeded"
+                assert row.eval_state == "sending"
+            if outcome == "retired":
+                async with asyncio.timeout(2), retiring_project(file_db_factory, root) as tombstone:
+                    root.rename(root.with_name(tombstone))
+            if outcome == "rollback":
+                with pytest.raises(ValueError, match="aborted"):
+                    async with retiring_project(file_db_factory, root):
+                        raise ValueError("aborted")
+        release.set()
+        assert await coordinator.wait_for_batch("demo", [task_id], [], now() + 3)
     finally:
+        release.set()
+        await coordinator.stop()
         unregister()
-    assert service.decide.await_count == (0 if failure == "off" else 1)
-    evaluation = vm.get_evaluation("storyboards", "E1S01", version)
-    if failure is None:
-        assert evaluation
-        assert evaluation.verdict == "defect"
-        assert events == [("demo", "worker", "project", "updated")]
+    assert service.decide.await_count == (0 if outcome == "off" else 1)
+    async with file_db_factory() as session:
+        row = await session.get(Task, task_id)
+        assert row
+        assert row.eval_state == {
+            "retired": "skipped",
+            "rollback": "recorded",
+            "off": "skipped",
+            "blocked": "skipped",
+        }.get(outcome, outcome)
+    if outcome == "retired":
+        assert not root.exists()
+    elif outcome in ("recorded", "rollback"):
+        record = vm.get_evaluation("storyboards", "E1S01", version)
+        assert record
+        assert record.verdict == "defect"
+        assert any(change.get("fields") == ["evaluation", "materials"] for change in events)
+        vm.dismiss_evaluation("storyboards", "E1S01", version)
+        assert not vm.put_evaluation_once("storyboards", "E1S01", version, record)
+        assert vm.get_evaluation("storyboards", "E1S01", version).dismissed
     else:
-        assert evaluation is None
-        assert not events
-    snapshot = vm.get_current_record("storyboards", "E1S01")
-    assert snapshot
-    assert (root / snapshot["file"]).read_bytes() == path.read_bytes()
+        assert vm.get_evaluation("storyboards", "E1S01", version) is None
+
+
+async def test_startup_reconciles_disk_without_rebilling_and_closes_group(tmp_path, monkeypatch, file_db_factory):
+    pm, root = seed_real_task_project(tmp_path, seed_files=False)
+    use_project_manager(monkeypatch, pm)
+    vm = VersionManager(root)
+    path = root / "source.png"
+    path.write_bytes(image_bytes(1))
+    version = vm.add_version("storyboards", "E1S01", "test", path)
+    vm.put_evaluation_once(
+        "storyboards", "E1S01", version, MediaEvaluationRecord(verdict="pass", tags=(), confidence=1, score=3)
+    )
+    async with file_db_factory() as session:
+        repo = TaskRepository(session)
+        await repo.enqueue(
+            project_name="demo", task_type="storyboard", media_type="image", resource_id="E1S01", count=2
+        )
+        group = list(await session.scalars(select(Task).order_by(Task.candidate_index)))
+        assert [item.pick_state for item in group] == ["waiting", None]
+        for i in range(2):
+            task = await repo.claim_next("image")
+            assert task
+            await repo.mark_succeeded(
+                task["task_id"], {"resource_type": "storyboards", "resource_id": "E1S01", "version": i + 1}
+            )
+        assert [item.eval_state for item in group] == ["queued", "queued"]
+        group[0].pick_state = "picking"
+        group[0].eval_state = "sending"
+        await session.commit()
+    service = AsyncMock()
+    coordinator = PostGenerationCoordinator(service, file_db_factory)
+    await coordinator.start()
+    try:
+        assert await coordinator.wait_for_batch(
+            "demo", [], [group[0].candidate_group_id], asyncio.get_running_loop().time() + 3
+        )
+    finally:
+        await coordinator.stop()
+    async with file_db_factory() as session:
+        states = list(await session.scalars(select(Task).order_by(Task.candidate_index)))
+        assert sorted(item.eval_state for item in states) == ["interrupted", "recorded"]
+        assert states[0].pick_state == "unchanged"
+    service.decide.assert_not_called()
 
 
 @pytest.mark.parametrize("manual", [True, False])
@@ -195,3 +347,167 @@ def test_telemetry_only_enqueues_anonymous_boolean_feedback(monkeypatch):
     disabled = TelemetryClient()
     disabled.media_evaluation(auto_pick_kept=True)
     assert not disabled._queue
+
+
+def test_candidate_rank_uses_only_comparable_rubrics_and_preserves_uncertain_ties():
+    tasks = [Task(candidate_group_id="g", status="succeeded", result_json={"version": v}) for v in (1, 2)]
+    rows = [
+        {
+            "version": v,
+            "candidate_group_id": "g",
+            "candidate_index": v - 1,
+            "evaluation": {
+                "model": "m",
+                "input_mode": "image",
+                "verdict": "pass",
+                "tags": [],
+                "confidence": None,
+                "score": score,
+                "low_confidence": True,
+            },
+        }
+        for v, score in [(1, 3), (2, 3.15)]
+    ]
+    history = {"versions": rows}
+    assert best_candidate(tasks, history) is None
+    rows[1]["evaluation"]["score"] = 3.16
+    assert best_candidate(tasks, history) == 2
+    rows[0]["evaluation"]["low_confidence"] = False
+    assert best_candidate(tasks, history) == 1
+    for field, value in [("model", "different"), ("input_mode", "contact_sheet"), ("rubric_version", 1)]:
+        rows[1]["evaluation"][field] = value
+        assert best_candidate(tasks, history) is None
+        rows[1]["evaluation"][field] = rows[0]["evaluation"].get(field, 2)
+    rows[0]["evaluation"].update(verdict="trim_recoverable", score=4)
+    assert best_candidate(tasks, history) == 2
+
+
+@pytest.mark.parametrize("sqlite", [True, False])
+def test_winning_current_candidate_is_marked_without_replacing_file(tmp_path, sqlite):
+    vm = VersionManager(tmp_path)
+    if sqlite:
+        vm.enable_sqlite_history()
+    current = tmp_path / "storyboards" / "scene_E1S01.png"
+    current.parent.mkdir(exist_ok=True)
+    current.write_bytes(image_bytes(1))
+    key = ("storyboards", "E1S01")
+    queued = datetime.now(UTC)
+    v = vm.add_version(*key, "prompt", current, candidate_group_id="g", candidate_index=0, group_auto_selected=True)
+    vm.put_evaluation_once(*key, v, MediaEvaluationRecord(verdict="pass", tags=(), score=3, confidence=1))
+    identity = current.stat().st_ino
+    with candidate_pick.set(CandidatePick("g", queued)):
+        vm.restore_version(*key, v, current)
+        with pytest.raises(SelectionSuperseded):
+            vm.restore_version(*key, v, current)
+    assert current.stat().st_ino == identity
+    assert vm.get_evaluation(*key, v).auto_selected
+
+
+def test_video_snapshot_uses_frozen_speech_or_marks_unknown(tmp_path):
+    from server.services.media_evaluation.post_generation import SavedMedia
+    from tests.factories import add_typed_video_version
+
+    version = add_typed_video_version(tmp_path, "videos", "S1")
+    task = Task(media_type="video")
+    media = SavedMedia(tmp_path, task, "videos", "S1", version, False)
+    assert media.snapshot(tmp_path / "narration.mp4") == []
+    VersionManager(tmp_path).update_version_metadata("videos", "S1", version, artifact_video_currency=None)
+    assert media.snapshot(tmp_path / "unknown.mp4") is None
+
+
+@pytest.mark.parametrize(
+    ("audio_state", "mode", "dialogue", "expected"),
+    [
+        ("silent", "native_av", ["line"], None),
+        ("unknown", "native_visual", None, None),
+        ("sound", "native_visual", ["line"], None),
+        ("sound", "native_visual", [], 3.76),
+        ("absent", "contact_sheet", [], None),
+        ("absent", "native_visual", [], 3.76),
+    ],
+)
+def test_terminal_freeze_requires_verified_audio_coverage(audio_state, mode, dialogue, expected):
+    from lib.video_review.signals import TimeSpan
+
+    signals = VideoSignals(5, (), (TimeSpan(3.8, 5),), (), 2.5 if audio_state == "sound" else None, audio_state)
+    answers = response(
+        visual_defect=0.95,
+        opening_body_intact=0.9,
+        tail_only_decay=0.95,
+        broken_00=0,
+        broken_01=0,
+        broken_02=0,
+        broken_03=0.5,
+        broken_04=1,
+    )
+    record = evaluation_record(
+        answers, signals, mode=mode, model="m", dialogue=dialogue, pts=[i / 25 for i in range(125)]
+    )
+    assert record.recommended_out_sec == expected
+
+
+async def test_two_receipts_for_one_version_share_one_paid_decision(tmp_path, monkeypatch, file_db_factory):
+    pm, root = seed_real_task_project(tmp_path, seed_files=False)
+    use_project_manager(monkeypatch, pm)
+    path = root / "source.png"
+    path.write_bytes(image_bytes(1))
+    version = VersionManager(root).add_version("storyboards", "E1S01", "test", path)
+    service = AsyncMock()
+    service.current_target.return_value = EffectiveDecisionTarget("p", "m", "e", DecisionFacts(image_input=True))
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def decide(request, **kwargs):
+        assert request.media_slots[0].slot_id == "image"
+        assert set(request.questions) == {"quality", "visual_defect"}
+        assert "storyboard" in request.shared_text
+        entered.set()
+        await release.wait()
+        return response()
+
+    service.decide.side_effect = decide
+    coordinator = PostGenerationCoordinator(service, file_db_factory)
+    queue = GenerationQueue(session_factory=file_db_factory)
+    result = {"resource_type": "storyboards", "resource_id": "E1S01", "version": version}
+    await coordinator.start()
+    try:
+        first = await running_image(file_db_factory)
+        await queue.mark_task_succeeded(first, result)
+        await asyncio.wait_for(entered.wait(), 3)
+        second = await running_image(file_db_factory)
+        await queue.mark_task_succeeded(second, result)
+        release.set()
+        assert await coordinator.wait_for_batch("demo", [first, second], [], asyncio.get_running_loop().time() + 3)
+        service.decide.assert_awaited_once()
+        async with file_db_factory() as session:
+            assert list(await session.scalars(select(Task.eval_state))) == ["recorded", "recorded"]
+    finally:
+        release.set()
+        await coordinator.stop()
+
+
+@pytest.mark.parametrize("scope", ["project", "global"])
+async def test_material_writeback_preserves_first_decision(tmp_path, bound_db_factory, scope):
+    from lib.db.repositories.material_repo import MaterialRepository
+    from lib.generation.result_sink import MaterialSink
+    from lib.material.global_materials import create_global_material_from_file
+    from lib.material.materials import create_project_material_from_file, read_index
+
+    source = tmp_path / "still.png"
+    source.write_bytes(image_bytes(2))
+    create = create_global_material_from_file if scope == "global" else create_project_material_from_file
+    item = await create(tmp_path, source, source_kind="generated", generation_params={"prompt": "frozen"})
+    record = MediaEvaluationRecord(verdict="defect", tags=("visual_defect",), score=1, confidence=1, dismissed=True)
+    task = {"scope_kind": scope}
+    assert await MaterialSink.set_evaluation(tmp_path, task, item.id, record)
+    assert not await MaterialSink.set_evaluation(
+        tmp_path, task, item.id, record.model_copy(update={"dismissed": False})
+    )
+    if scope == "global":
+        async with bound_db_factory() as session:
+            params = (await MaterialRepository(session).get(item.id)).generation_params
+    else:
+        params = read_index(tmp_path)[0].generation_params
+    assert params
+    assert params["prompt"] == "frozen"
+    assert params["evaluation"]["dismissed"]

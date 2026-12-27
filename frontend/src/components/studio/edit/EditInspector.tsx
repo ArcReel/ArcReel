@@ -296,7 +296,7 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
   const carrier = readout.clips.find((item) => item.unit_id === clip.unit_id && item.carries_narration);
   const setTrim = (source_in: number, source_out: number) => ({
     summary: t("edit_summary_trim", { clip: name, in: formatSeconds(source_in), out: formatSeconds(source_out) }),
-    operation: { op: "set_trim" as const, clip: clip.id, trim: { source_in, source_out } },
+    operation: { op: "set_trim" as const, clip: clip.id, expected_video_version: clip.video_version ?? undefined, trim: { source_in, source_out } },
   });
   const change = session.numericInput?.change?.operation;
   const range = change?.op === "set_trim" ? change.trim : trim;

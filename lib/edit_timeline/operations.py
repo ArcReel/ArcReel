@@ -14,11 +14,11 @@
 音频片段按绝对时间摆放，允许同时播放，超出主轨的部分在摆放时截断。
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, model_validator
 
 from lib.edit_timeline.errors import EditTimelineError
 from lib.edit_timeline.materials import duration_us, resolve
@@ -92,6 +92,7 @@ class InsertClip(_Operation):
 
 
 class SplitClip(_Operation):
+    expected_video_version: int | None = Field(default=None, ge=1, strict=True)
     op: Literal["split"]
     clip: str = _CLIP
     source_at: FiniteFloat = Field(description="切点，从源素材开头算起的秒数，两侧各至少保留 0.1 秒画面")
@@ -109,9 +110,17 @@ class MoveClip(_Operation):
 
 
 class SetTrim(_Operation):
+    expected_video_version: int | None = Field(default=None, ge=1, strict=True)
+    use_recommended_out: bool = False
     op: Literal["set_trim"]
     clip: str = _CLIP
     trim: TrimSpec | None = Field(description="新的入出点；null 表示取消截取、整段使用")
+
+    @model_validator(mode="after")
+    def require_version(self):
+        if self.use_recommended_out and self.expected_video_version is None:
+            raise ValueError("use_recommended_out requires expected_video_version")
+        return self
 
 
 class SetVolume(_Operation):
@@ -746,11 +755,30 @@ def apply_operations(
     sources: EpisodeSources,
     *,
     next_audio_number: int,
+    recommendation: Callable[[str, int], float | None] | None = None,
 ) -> AppliedBatch:
     """依次应用并校验整批操作。"""
     batch = _Batch(content, next_clip_number, next_audio_number, sources)
     deleted = set()
     for index, operation in enumerate(operations):
+        if isinstance(operation, (SetTrim, SplitClip)) and operation.expected_video_version is not None:
+            clip = batch.clips[batch._position(index, operation.clip)]
+            version = operation.expected_video_version
+            media = sources.media.get(clip.unit_id or "")
+            if not clip.unit_id or not media or media.video_version != version:
+                raise EditTimelineError("video_version_conflict", "视频版本已变更", action="reread_timeline")
+            if isinstance(operation, SetTrim) and operation.use_recommended_out:
+                out = recommendation(clip.unit_id, version) if recommendation else None
+                trim = operation.trim
+                if (
+                    out is None
+                    or trim is None
+                    or not clip.trim
+                    or trim.source_out != out
+                    or trim.source_in != microseconds_to_seconds(clip.trim.in_us)
+                    or not trim.source_in < out < microseconds_to_seconds(clip.trim.out_us)
+                ):
+                    raise EditTimelineError("recommendation_conflict", "裁尾建议已变更", action="reread_timeline")
         batch.apply(index, operation)
         # 同一批内刚插入又删除的片段从未发布，不列在客户端要移除的 ID 中。
         if isinstance(operation, DeleteClip) and clip_number(operation.clip) < next_clip_number:

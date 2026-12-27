@@ -15,7 +15,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.ffmpeg import ffmpeg_executable, local_file_input
@@ -24,7 +24,7 @@ from lib.infra.subprocess_deadline import SubprocessDeadlineExceeded, run_with_d
 
 logger = logging.getLogger(__name__)
 
-SIGNALS_SCHEMA = 3
+SIGNALS_SCHEMA = 4
 
 BLACK_MIN_SECONDS = 0.1
 FREEZE_MIN_SECONDS = 0.5
@@ -69,7 +69,12 @@ class VideoSignals:
     cuts: tuple[float, ...]
     """镜头切换点：新镜头首帧的起点。"""
 
-    last_speech_end_seconds: float | None = None
+    last_sound_end_seconds: float | None = None
+    audio_state: Literal["absent", "silent", "sound", "unknown"] = "unknown"
+
+    @property
+    def last_speech_end_seconds(self) -> float | None:
+        return self.last_sound_end_seconds
 
     @property
     def shots(self) -> tuple[TimeSpan, ...]:
@@ -92,6 +97,8 @@ class VideoSignals:
         return {
             "duration_seconds": self.duration_seconds,
             "last_speech_end_seconds": self.last_speech_end_seconds,
+            "last_sound_end_seconds": self.last_sound_end_seconds,
+            "audio_state": self.audio_state,
             "black": [[span.start, span.end] for span in self.black],
             "freeze": [[span.start, span.end] for span in self.freeze],
             "cuts": list(self.cuts),
@@ -101,9 +108,16 @@ class VideoSignals:
     def from_json(cls, data: Any) -> VideoSignals | None:
         """结构不符合预期时返回 None，调用方按未命中缓存处理。"""
         try:
+            if not isinstance(data, dict):
+                return None
+            state = data.get("audio_state", "unknown")
+            if state not in ("absent", "silent", "sound", "unknown"):
+                return None
+            end = data.get("last_sound_end_seconds", data.get("last_speech_end_seconds"))
             return cls(
+                audio_state=state,
                 duration_seconds=float(data["duration_seconds"]),
-                last_speech_end_seconds=float(end) if (end := data["last_speech_end_seconds"]) is not None else None,
+                last_sound_end_seconds=float(end) if end is not None else None,
                 black=tuple(TimeSpan(float(start), float(end)) for start, end in data["black"]),
                 freeze=tuple(TimeSpan(float(start), float(end)) for start, end in data["freeze"]),
                 cuts=tuple(float(cut) for cut in data["cuts"]),
@@ -141,7 +155,8 @@ def _parse_signals(log: str, duration: float) -> VideoSignals:
     freeze: list[TimeSpan] = []
     cuts: list[float] = []
     freeze_start: float | None = None
-    speech_end = duration if "Audio:" in log else None
+    has_audio = "Audio:" in log
+    sound_end = duration if has_audio else None
     for line in log.splitlines():
         if (match := _BLACK_RE.search(line)) is not None:
             black.append(TimeSpan(float(match.group(1)), float(match.group(2))))
@@ -154,9 +169,9 @@ def _parse_signals(log: str, duration: float) -> VideoSignals:
         elif match := _SILENCE_RE.search(line):
             if match[1] == "start":
                 seconds = float(match[2])
-                speech_end = seconds if seconds > _TIME_EPSILON else None
+                sound_end = seconds if seconds > _TIME_EPSILON else None
             else:
-                speech_end = duration
+                sound_end = duration
         elif "showinfo" in line and (match := _SHOT_START_RE.search(line)) is not None:
             cuts.append(float(match.group(1)))
     if freeze_start is not None:
@@ -165,7 +180,8 @@ def _parse_signals(log: str, duration: float) -> VideoSignals:
     freeze = _without(freeze, black)
     return VideoSignals(
         duration_seconds=_rounded(duration),
-        last_speech_end_seconds=_rounded(speech_end) if speech_end is not None else None,
+        audio_state="absent" if not has_audio else "silent" if sound_end is None else "sound",
+        last_sound_end_seconds=min(_rounded(duration), _rounded(sound_end)) if sound_end is not None else None,
         black=tuple(TimeSpan(_rounded(span.start), _rounded(span.end)) for span in black),
         freeze=tuple(TimeSpan(_rounded(span.start), _rounded(span.end)) for span in freeze),
         cuts=tuple(sorted({_rounded(cut) for cut in cuts if cut > _TIME_EPSILON})),
@@ -207,7 +223,7 @@ async def detect_signals(video_path: Path, frame_times: Sequence[float]) -> Vide
         "0:a:0?",
         "-af",
         # 静音持续到 EOF 时也会打印 silence_end 日志，只有恢复声音才有对应的帧元数据。
-        "silencedetect=noise=-35dB:d=0.15,ametadata=mode=print",
+        "apad=pad_dur=0.2,silencedetect=noise=-35dB:d=0.15,ametadata=mode=print",
         "-f",
         "null",
         "-",

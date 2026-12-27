@@ -8,7 +8,7 @@ export function trimRescue(project: string, timeline: EditTimelineSummary, id: s
     {
       method: "POST",
       body: JSON.stringify({
-        base_revision: timeline.revision, resource_id: id, resource_type: flag.resource_type, version: flag.version,
+        base_revision: timeline.revision, resource_id: id, resource_type: flag.resource_type, expected_video_version: flag.version, use_recommended_out: true,
       }),
     },
   );

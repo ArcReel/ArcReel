@@ -152,6 +152,7 @@ class ClipView(_View):
     start: float
     duration: float
     video_version: int | None
+    video_resource_type: str | None = None
     source_duration: float | None
     missing: float | None
     trim: TrimView | None
@@ -259,6 +260,7 @@ def _clip_view(
         status=status,
         start=microseconds_to_seconds(start_us),
         duration=microseconds_to_seconds(clip.duration_us),
+        video_resource_type=sources.script.video_resource_type if clip.unit_id else None,
         video_version=media.video_version if media is not None else None,
         missing=missing,
         source_duration=material.duration_seconds

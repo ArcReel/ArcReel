@@ -220,6 +220,7 @@ class DecisionBackend(ABC):
         project_name: str | None = None,
         user_id: str = DEFAULT_USER_ID,
         segment_id: str | None = None,
+        evaluation_task_id: str | None = None,
         purpose: CallPurpose = CallPurpose.MEDIA_EVALUATION,
     ) -> DecisionResponse:
         from .chunking import merge_responses, split_request
@@ -238,6 +239,7 @@ class DecisionBackend(ABC):
             model=self.model,
             resolution=request.resolution,
             purpose=purpose,
+            inputs={"evaluation_task_id": evaluation_task_id} if evaluation_task_id else None,
         ) as call:
             url, headers = await self.destination()
             async with artifact_http_client(transport_layer=self.transport_layer, timeout=60) as client:

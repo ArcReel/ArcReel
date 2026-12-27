@@ -751,6 +751,8 @@ MESSAGES = {
     "edit_timeline_duration_missing": "Hãy nhập thời lượng lớn hơn 0 cho cảnh quay {unit_id} trong kịch bản trước khi thêm vào dòng thời gian.",
     "edit_timeline_script_invalid": "Không phân tích được kịch bản của tập (id={episode}), nên không thể tạo dòng thời gian dựng từ kịch bản",
     "edit_timeline_invalid": "Tệp dòng thời gian dựng bị hỏng, không đọc được: {file}",
+    "video_version_conflict": "Phiên bản video đã thay đổi. Hãy tải lại dòng thời gian.",
+    "recommendation_conflict": "Đề xuất cắt đã thay đổi. Hãy tải lại dòng thời gian.",
     "edit_timeline_revision_conflict": "Dòng thời gian đã cập nhật lên bản sửa {latest_revision}. Hãy xem lại thay đổi trước khi lưu.",
     "edit_timeline_operation_invalid": "Thao tác dựng không hợp lệ. Hãy kiểm tra đoạn và giá trị trước khi lưu.",
     "edit_timeline_summary_invalid": "Nhập tóm tắt thay đổi từ 1 đến 200 ký tự.",

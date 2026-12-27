@@ -2,6 +2,7 @@ import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { apiTransport } from "@/api/transport";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -345,4 +346,23 @@ it("项目、出场状态和报价并行加载，首次显示全部分集与正�
   expect(screen.getByRole("button", { name: "林夕", pressed: true })).toBeVisible();
   expect(screen.getByRole("textbox", { name: "描述" })).toHaveValue("少女");
   expect(scrollTo).toHaveBeenCalledWith({ top: 240, left: 0 });
+});
+
+it("loads the project evaluations once and dismisses a derivative through its two path segments", async () => {
+  const request = vi.spyOn(apiTransport, "request").mockImplementation(async path => {
+    if (String(path).endsWith("/asset-evaluations")) return {
+      林夕: [{ resource_type: "characters", version: 1, evaluation_state: "pending" }],
+      "林夕/便装": [{ resource_type: "character_derivatives", version: 3, verdict: "defect", tags: ["visual_defect"] }],
+    };
+    if (String(path).endsWith("/dismiss")) return { success: true };
+    throw new Error("offline");
+  });
+  await openStage();
+  expect(await screen.findByText("画面异常")).toBeVisible();
+  expect(request.mock.calls.filter(([path]) => path.endsWith("/asset-evaluations"))).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "忽略" }));
+  expect(request).toHaveBeenCalledWith(
+    `/projects/demo/versions/character-derivative/${encodeURIComponent("林夕")}/${encodeURIComponent("便装")}/evaluation/3/dismiss`,
+    { method: "POST" },
+  );
 });

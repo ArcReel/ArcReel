@@ -16,7 +16,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from lib.artifacts.manifest_types import StoryboardFormat
 from lib.artifacts.version_manager import VersionManager
@@ -127,6 +127,8 @@ _ERROR_STATUS: dict[str, int] = {
     "revision_not_found": 404,
     "revision_unchanged": 409,
     "revision_conflict": 409,
+    "video_version_conflict": 409,
+    "recommendation_conflict": 409,
     "operation_invalid": 422,
     "revision_summary_invalid": 422,
     "edit_timeline_render_in_progress": 409,
@@ -369,7 +371,10 @@ async def list_edit_timeline_revisions(
 class TrimRescueBody(BaseModel):
     resource_type: Literal["videos", "reference_videos"]
     resource_id: str
-    version: int = Field(ge=1)
+    expected_video_version: int = Field(
+        ge=1, strict=True, validation_alias=AliasChoices("expected_video_version", "version")
+    )
+    use_recommended_out: Literal[True] = True
     base_revision: int = Field(ge=1)
 
 
@@ -377,7 +382,7 @@ class TrimRescueBody(BaseModel):
 async def trim_rescue(
     project_name: str, timeline_id: str, body: TrimRescueBody, service: EditTimelineServiceDep, user: CurrentUser
 ) -> EditTimelineWriteResult:
-    target = (body.resource_type, body.resource_id, body.version)
+    target = (body.resource_type, body.resource_id, body.expected_video_version)
     vm = VersionManager(await asyncio.to_thread(get_project_manager().get_project_path, project_name))
     evaluation = await asyncio.to_thread(vm.get_evaluation, *target)
     try:
@@ -387,19 +392,29 @@ async def trim_rescue(
             or evaluation.verdict != "trim_recoverable"
             or not evaluation.recommended_out_sec
         ):
-            raise EditTimelineError("operation_invalid", "当前版本没有裁尾建议")
+            raise EditTimelineError("recommendation_conflict", "当前版本没有裁尾建议", action="reread_timeline")
         out = evaluation.recommended_out_sec
         read = await service.read(project_name, timeline_id)
         operations = []
         for clip in read.clips:
-            if clip.source_kind != "shot" or clip.unit_id != body.resource_id or clip.video_version != body.version:
+            if clip.source_kind != "shot" or clip.unit_id != body.resource_id:
                 continue
+            if clip.video_resource_type != body.resource_type or clip.video_version != body.expected_video_version:
+                raise EditTimelineError("video_version_conflict", "视频版本已变更", action="reread_timeline")
             start = clip.trim.source_in if clip.trim else 0.0
             end = clip.trim.source_out if clip.trim else clip.source_duration
             if end and start < out < end:
-                operations.append(SetTrim(op="set_trim", clip=clip.id, trim=TrimSpec(source_in=start, source_out=out)))
+                operations.append(
+                    SetTrim(
+                        op="set_trim",
+                        clip=clip.id,
+                        expected_video_version=body.expected_video_version,
+                        use_recommended_out=True,
+                        trim=TrimSpec(source_in=start, source_out=out),
+                    )
+                )
         if not operations:
-            raise EditTimelineError("operation_invalid", "没有可收紧的片段")
+            raise EditTimelineError("recommendation_conflict", "没有可收紧的片段", action="reread_timeline")
         with project_change_source("webui"):
             result = await service.edit(
                 project_name,
@@ -408,13 +423,8 @@ async def trim_rescue(
                 summary=f"裁尾至 {out} 秒",
                 operations=operations,
                 author=RevisionAuthor(kind="creator", user_id=user.id),
-                expected_video=target,
             )
         telemetry.media_evaluation(trim_rescue_applied=True)
-        try:
-            await run_sync_transaction(vm.dismiss_evaluation, *target)
-        except OSError:
-            logger.warning("Trim committed but evaluation dismissal failed for %s", target, exc_info=True)
         return result
     except EditTimelineError as exc:
         raise edit_timeline_api_error(exc) from exc

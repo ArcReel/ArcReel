@@ -10,6 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
+from sqlalchemy import select
+
+from lib.db import async_session_factory
+from lib.db.models.task import PENDING_EVALUATIONS, Task
+from server.services.admission.asset_sheet_batch import project_asset_sheet_units
 
 logger = logging.getLogger(__name__)
 
@@ -78,22 +83,56 @@ _RESOURCE_TO_ASSET_TYPE: dict[str, str] = {
 }
 
 
-@router.get("/projects/{project_name}/episodes/{episode}/media-evaluations")
-def shot_evaluations(project_name: str, episode: int) -> dict[str, list[dict[str, Any]]]:
-    script = load_episode_script_units(get_project_manager(), project_name, episode)
-    kinds = (script.video_resource_type,) if script.kind == "video_units" else ("videos", "storyboards")
-    current = get_version_manager(project_name).get_current_records_bulk(
-        (kind, unit.unit_id) for unit in script.units for kind in kinds
-    )
+async def _pending(project_name: str) -> set[tuple[str, str, int]]:
+    async with async_session_factory() as session:
+        results = await session.scalars(
+            select(Task.result_json).where(Task.project_name == project_name, Task.eval_state.in_(PENDING_EVALUATIONS))
+        )
+        return {
+            (r["resource_type"], r["resource_id"], r["version"])
+            for r in results
+            if r and r.get("version") and r.get("resource_id") and r.get("resource_type")
+        }
+
+
+async def _flags(project_name: str, keys: list[tuple[str, str]]) -> dict[str, list[dict[str, Any]]]:
+    pending = await _pending(project_name)
+    current = await asyncio.to_thread(lambda: get_version_manager(project_name).get_current_records_bulk(keys))
     flags: dict[str, list[dict[str, Any]]] = {}
     for (kind, key), row in current.items():
+        version = row["version"]
+        entry = {"resource_type": kind, "version": version}
         if raw := row.get("evaluation"):
             evaluation = MediaEvaluationRecord.model_validate(raw)
             if not evaluation.dismissed and evaluation.verdict != "pass":
-                flags.setdefault(key, []).append(
-                    {"resource_type": kind, "version": row["version"], **evaluation.model_dump()}
-                )
+                flags.setdefault(key, []).append({**entry, **evaluation.model_dump()})
+        elif (kind, key, version) in pending:
+            flags.setdefault(key, []).append({**entry, "evaluation_state": "pending"})
     return flags
+
+
+@router.get("/projects/{project_name}/episodes/{episode}/media-evaluations")
+async def shot_evaluations(project_name: str, episode: int) -> dict[str, list[dict[str, Any]]]:
+    script = await asyncio.to_thread(load_episode_script_units, get_project_manager(), project_name, episode)
+    kinds = (script.video_resource_type,) if script.kind == "video_units" else ("videos", "storyboards")
+    return await _flags(project_name, [(kind, unit.unit_id) for unit in script.units for kind in kinds])
+
+
+@router.get("/projects/{project_name}/asset-evaluations")
+async def asset_evaluations(project_name: str) -> dict[str, list[dict[str, Any]]]:
+    project = await asyncio.to_thread(get_project_manager().load_project, project_name)
+    return await _flags(project_name, [(unit.resource_type, unit.name) for unit in project_asset_sheet_units(project)])
+
+
+@router.post(
+    "/projects/{project_name}/versions/character-derivative/{owner_name}/{derivative_name}/evaluation/{version}/dismiss"
+)
+def dismiss_derivative_evaluation(
+    project_name: str, owner_name: str, derivative_name: str, version: int
+) -> dict[str, bool]:
+    return dismiss_evaluation(
+        project_name, CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_artifact_id(owner_name, derivative_name), version
+    )
 
 
 @router.post("/projects/{project_name}/versions/{resource_type}/{resource_id}/evaluation/{version}/dismiss")
@@ -173,6 +212,10 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
 
         canonical_project, result = await asyncio.to_thread(_sync)
         records = result.get("versions", [])
+        pending = await _pending(canonical_project)
+        for row in records:
+            if not row.get("evaluation") and (resource_type, resource_id, row.get("version")) in pending:
+                row["evaluation_state"] = "pending"
         groups = {
             row["candidate_group_id"] for row in records if isinstance(row, dict) and row.get("candidate_group_id")
         }

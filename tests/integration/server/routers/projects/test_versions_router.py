@@ -537,3 +537,53 @@ def test_grid_cell_history_uses_frozen_prompt_only_for_matching_shot(tmp_path, m
         response = client.get("/api/v1/projects/demo/versions/storyboards/E1S01")
         prompts = {v["version"]: v["generation_prompt"] for v in response.json()["versions"]}
         assert prompts == {1: "冷雨\n夜景", 2: "provider prompt"}
+
+
+def test_bulk_evaluations_and_two_segment_derivative_dismiss(tmp_path, monkeypatch, db_factory):
+    from lib.artifacts.version_manager import MediaEvaluationRecord
+
+    pm, root = _create_project(tmp_path)
+    project = pm.load_project("demo")
+    project["characters"] = {"Alice": {"description": "hero", "derivatives": {"Coat": {"description": "winter"}}}}
+    pm.save_project("demo", project)
+    vm = VersionManager(root)
+    source = root / "source.png"
+    source.write_bytes(b"picture")
+    for kind, key in [("characters", "Alice"), ("character_derivatives", "Alice/Coat")]:
+        version = vm.add_version(kind, key, "test", source)
+        vm.put_evaluation_once(
+            kind, key, version, MediaEvaluationRecord(verdict="defect", tags=("visual_defect",), confidence=1, score=1)
+        )
+    with _make_client(monkeypatch, pm, db_factory) as client:
+        url = "/api/v1/projects/demo"
+        assert set(client.get(url + "/asset-evaluations").json()) == {"Alice", "Alice/Coat"}
+        assert client.post(url + "/versions/character-derivative/Alice/Coat/evaluation/1/dismiss").status_code == 200
+        assert set(client.get(url + "/asset-evaluations").json()) == {"Alice"}
+
+
+async def test_asset_and_version_projections_only_report_matching_pending_version(
+    tmp_path, monkeypatch, bound_db_factory
+):
+    from lib.db.repositories.task_repo import TaskRepository
+
+    pm, root = _create_project(tmp_path)
+    use_project_manager(monkeypatch, pm)
+    pm.upsert_assets("demo", "characters", {"Alice": {"description": "hero"}})
+    vm = VersionManager(root)
+    source = root / "source.png"
+    source.write_bytes(b"picture")
+    vm.add_version("characters", "Alice", "test", source)
+    async with bound_db_factory() as session:
+        repo = TaskRepository(session)
+        task = await repo.enqueue(project_name="demo", task_type="character", media_type="image", resource_id="Alice")
+        await repo.claim_next("image")
+        await repo.mark_succeeded(
+            task["task_id"], {"resource_type": "characters", "resource_id": "Alice", "version": 1}
+        )
+    assert await versions.asset_evaluations("demo") == {
+        "Alice": [{"resource_type": "characters", "version": 1, "evaluation_state": "pending"}]
+    }
+    vm.add_version("characters", "Alice", "test", source)
+    assert await versions.asset_evaluations("demo") == {}
+    history = await versions.read_resource_versions("demo", "characters", "Alice")
+    assert [v["version"] for v in history["versions"] if v.get("evaluation_state") == "pending"] == [1]

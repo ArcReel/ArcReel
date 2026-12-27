@@ -96,6 +96,8 @@ export function VersionActions({ project, resource, id, info, compact }: {
   });
   const size = compact ? "icon-sm" : "xs";
   return <div className="flex flex-wrap items-center gap-1">
+    {info.evaluation_state === "pending" && <span className="text-xs text-muted-foreground">{t("eval_pending")}</span>}
+    {info.evaluation?.low_confidence && <span className="text-xs text-muted-foreground">{t("eval_uncertain")}</span>}
     <EvaluationTags evaluation={info.evaluation} />
     <Button size={size} variant="ghost" title={t("mat_save")} aria-label={t("mat_save") + " · v" + info.version}
       disabled={busy} onClick={() => void save()}><BookmarkPlus aria-hidden />{!compact && t("mat_save")}</Button>

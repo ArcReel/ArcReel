@@ -38,7 +38,7 @@ import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelC
 import { ShotSummary } from "../script/ShotSummary";
 import { ShotExcerpt, useShotTiming } from "../script/ShotForm";
 import { shapes, type Shot } from "../script/content";
-import { isFiltered, matchesShot, useShotRead, useShotsView, type ShotFacts } from "./episode-shots";
+import { isFiltered, matchesShot, ShotReadContext, useShotRead, useShotsView, type ShotFacts } from "./episode-shots";
 import {
   adoptLatest,
   discardShotDraft,
@@ -229,8 +229,6 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             </div>
           </div>
         )}
-        {!inlineId && shot.flags?.map(flag => <ShotEvaluationNotice key={`${shot.id}-${flag.resource_type}-${flag.version}`}
-          project={target.project} episode={target.episode} id={shot.id} flag={flag} disabled={readOnly || pending} refresh={read.retryStatus} />)}
         {!inlineId && !reference && project?.content_mode !== "ad" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
         {draft?.notice && (
           <div role="alert" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm wrap-anywhere">
@@ -817,13 +815,23 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
     {estimateFailure}
     {skipHint && <p className="text-xs text-muted-foreground wrap-anywhere">{skipHint}</p>}
   </>;
+  const read = useContext(ShotReadContext);
+  const kind = resource === "reference_video" ? "reference_videos" : resource === "video" ? "videos" : "storyboards";
+  const flag = !footer && !retry && shot.flags?.find(item => item.resource_type === kind &&
+    (item.evaluation_state === "pending" || (!item.dismissed && item.verdict !== "pass")));
+  const canTrim = flag && !flag.evaluation_state && flag.verdict === "trim_recoverable" && !!flag.recommended_out_sec;
   const actionButton = (
     <div className={footer ? "mt-auto flex w-full flex-col gap-2.5" : "min-w-28 flex-1 space-y-1"}>
       {footer && hints}
+      {flag && episode !== null && (flag.evaluation_state === "pending"
+        ? <span role="status" className="text-xs text-muted-foreground">{t("eval_pending")}</span>
+        : <ShotEvaluationNotice key={[project, episode, shot.id, kind, flag.version].join("/")}
+            project={project} episode={episode} id={shot.id} flag={flag} disabled={disabled || busy || running}
+            setBusy={setBusy} refresh={read?.retryStatus} />)}
       <div className="flex items-center gap-1.5">
         {!retry && !setupHint && (footer || !disabled || running) && <CandidateCount count={count} change={setCount} disabled={disabled || running || busy} />}
         <Button
-          variant={setupHint || secondary || (!estimate && !running) ? "outline" : "default"}
+          variant={canTrim || setupHint || secondary || (!estimate && !running) ? "outline" : "default"}
           className={cn("h-auto min-h-9 min-w-0 flex-1 flex-wrap justify-center px-2 whitespace-normal", footer && "py-2 disabled:opacity-90")}
           disabled={blocked}
           title={title}

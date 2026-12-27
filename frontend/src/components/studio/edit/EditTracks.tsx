@@ -234,7 +234,7 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
       const clip = doneReadout.clips.find((item) => item.id === done.id);
       const trim = clip && trimmed(clip, done.kind, delta);
       if (clip?.trim && trim && (trim.source_in !== clip.trim.source_in || trim.source_out !== clip.trim.source_out)) {
-        operations = [{ op: "set_trim", clip: clip.id, trim }];
+        operations = [{ op: "set_trim", clip: clip.id, expected_video_version: clip.video_version ?? undefined, trim }];
         summary = t("edit_summary_trim", { clip: clipLabel(clip), in: formatSeconds(trim.source_in), out: formatSeconds(trim.source_out) });
       }
     } else {

@@ -233,9 +233,9 @@ async def test_decision_bills_invalid_answer(db_factory: async_sessionmaker, pri
     assert row.cost_amount == pytest.approx(0.010120)
 
 
-@pytest.mark.parametrize("fail_second", [True, False])
+@pytest.mark.parametrize("failure", ["failed", "cancelled", None])
 async def test_systemone_decision_bills_completed_batches(
-    fail_second: bool, db_factory: async_sessionmaker, priced_systemone: SystemOneBackend
+    failure: str | None, db_factory: async_sessionmaker, priced_systemone: SystemOneBackend
 ):
     first = asyncio.Event()
 
@@ -245,7 +245,9 @@ async def test_systemone_decision_bills_completed_batches(
             tokens = 11
         else:
             await asyncio.wait_for(first.wait(), timeout=3)
-            if fail_second:
+            if failure == "cancelled":
+                raise asyncio.CancelledError
+            if failure:
                 return httpx2.Response(500)
             tokens = 17
         return httpx2.Response(200, json={"answers": {"q": {"noul": 0.5}}, "usage": {"input_tokens": tokens}})
@@ -253,18 +255,22 @@ async def test_systemone_decision_bills_completed_batches(
     with capture_http() as router:
         router.post(BASE + "/compatible-mode/v1/systemone").mock(side_effect=handle)
         decision = priced_systemone.decide(
-            replace(REQUEST, media_slots=SLOTS), ledger=Ledger(session_factory=db_factory)
+            replace(REQUEST, media_slots=SLOTS),
+            ledger=Ledger(session_factory=db_factory),
+            evaluation_task_id="saved-id",
         )
-        if fail_second:
-            with pytest.raises(httpx2.HTTPStatusError):
+        if failure:
+            with pytest.raises(asyncio.CancelledError if failure == "cancelled" else httpx2.HTTPStatusError):
                 await decision
         else:
             await decision
     async with db_factory() as session:
         row = (await session.scalars(select(ApiCall))).one()
-    assert row.status == ("failed" if fail_second else "success")
-    assert row.input_tokens == (11 if fail_second else 28)
-    assert row.cost_amount == pytest.approx(0.010011 if fail_second else 0.020028)
+    assert row.status == (failure or "success")
+    assert row.task_id is None
+    assert row.inputs == {"evaluation_task_id": "saved-id"}
+    assert row.input_tokens == (11 if failure else 28)
+    assert row.cost_amount == pytest.approx(0.010011 if failure else 0.020028)
 
 
 @pytest.mark.parametrize("complete", [True, False])

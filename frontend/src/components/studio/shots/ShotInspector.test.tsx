@@ -414,3 +414,18 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
   }));
   await waitFor(() => expect(count).toHaveValue("1"));
 });
+
+it("shows only the matching evaluation above each generation row", async () => {
+  const shot = shotFacts({ ...original, generated_assets: { storyboard_image: "board.png", video_clip: "clip.mp4" } }, "segments");
+  inspector({ ...read, shots: [{ ...shot, flags: [
+    { resource_type: "videos", version: 2, evaluation_state: "pending" },
+    { resource_type: "storyboards", version: 1, verdict: "defect", tags: ["visual_defect"], dismissed: false,
+      score: 1, confidence: 1, recommended_out_sec: null, auto_selected: false },
+  ] }] });
+  const warning = await screen.findByText("画面异常");
+  const pending = screen.getByText("评估中…");
+  const image = screen.getByRole("button", { name: /重做分镜图/ });
+  const video = screen.getByRole("button", { name: /重新生成视频/ });
+  expect(image.parentElement?.previousElementSibling).toContainElement(warning);
+  expect(video.parentElement?.previousElementSibling).toBe(pending);
+});

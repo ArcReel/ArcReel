@@ -18,7 +18,7 @@ from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.models.mcp_server import McpServer
 from lib.db.models.object_storage import FormalObjectRef
 from lib.db.models.session import AgentSession
-from lib.db.models.task import GenerationBatch, Task
+from lib.db.models.task import PENDING_EVALUATIONS, PENDING_PICKS, GenerationBatch, Task
 
 _DELETED_MARKER = "#deleted-"
 _PROJECT_KEYED_MODELS = (Task, GenerationBatch, ApiCall, AgentSession, ProviderAssetLink)
@@ -66,11 +66,16 @@ async def retire_project_records(session: AsyncSession, project_name: str) -> tu
     now = utc_now()
     tombstone = _deleted_project_name(project_name, now)
     queued = Task.status == "queued"
+    pending = Task.eval_state.in_(PENDING_EVALUATIONS)
     retired_tasks = await session.execute(
         update(Task)
         .where(Task.project_name == project_name)
         .values(
             project_name=tombstone,
+            eval_state=case((pending, "skipped"), else_=Task.eval_state),
+            eval_reason=case((pending, "project_retired"), else_=Task.eval_reason),
+            eval_changed_at=case((pending, now), else_=Task.eval_changed_at),
+            pick_state=case((Task.pick_state.in_(PENDING_PICKS), "unchanged"), else_=Task.pick_state),
             status=case((queued, "cancelled"), else_=Task.status),
             cancelled_by=case((queued, "user"), else_=Task.cancelled_by),
             finished_at=case((queued, now), else_=Task.finished_at),

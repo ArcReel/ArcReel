@@ -700,6 +700,8 @@ MESSAGES = {
     "edit_timeline_duration_missing": "请在脚本中为镜头 {unit_id} 填写大于零的时长，再创建时间线。",
     "edit_timeline_script_invalid": "集（id={episode}）的脚本无法解析，无法按脚本新建剪辑时间线",
     "edit_timeline_invalid": "剪辑时间线文件已损坏，无法读取：{file}",
+    "video_version_conflict": "视频已换版，请重新读取剪辑时间线。",
+    "recommendation_conflict": "裁尾建议已变更，请重新读取剪辑时间线。",
     "edit_timeline_revision_conflict": "剪辑已更新到修订 {latest_revision}。请查看最新内容，核对后再保存。",
     "edit_timeline_operation_invalid": "剪辑操作无效，请检查片段和取值后再保存。",
     "edit_timeline_summary_invalid": "请填写 1 到 200 个字符的改动摘要。",

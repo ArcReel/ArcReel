@@ -1,37 +1,136 @@
 import asyncio
 import io
-import logging
+import shutil
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from PIL import Image
-from sqlalchemy import select
 
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
+from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.backends.decision_backends import DecisionMediaSlot
 from lib.db import async_session_factory
-from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.task import Task
-from lib.generation.generation_queue import BatchLifecycleEvent, add_batch_lifecycle_listener
+from lib.db.repositories.material_repo import MaterialRepository
 from lib.generation.result_sink import CandidatePick, MaterialSink, SelectionSuperseded, candidate_pick
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
+from lib.generation.user_events import emit_user_event
+from lib.infra.async_thread import run_sync_transaction
+from lib.infra.ffmpeg import ffmpeg_executable, local_file_input
 from lib.infra.media_probe import probe_video_frame_times
 from lib.infra.path_safety import safe_join
-from lib.material.work_files import local_work_files
+from lib.infra.subprocess_deadline import run_with_deadline
+from lib.material.materials import read_index
+from lib.material.work_files import hold_work_file
 from lib.project.project_change_hints import emit_project_change_batch, project_change_source
 from lib.project.project_manager import get_project_manager
-from lib.script.script_editor import resolve_items
-from lib.speech.speech_composition import SpeechOwner, admit_script_unit
 from lib.video_review.contact_sheet import build_contact_sheets
 from lib.video_review.signals import detect_signals
 from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.services.currency.non_typed_media_restore import restore_non_typed_media_resource
 from server.services.currency.typed_media_restore import restore_typed_media_resource
 from server.services.decision_service import DecisionService
-from server.services.media_evaluation.rubrics import evaluation_record, evaluation_request
+from server.services.media_evaluation.rubrics import InputMode, evaluation_record, evaluation_request
 
-logger = logging.getLogger(__name__)
 _VIDEO = {"videos", "reference_videos"}
+
+
+@dataclass(frozen=True)
+class SavedMedia:
+    root: Path
+    task: Task
+    kind: str
+    resource_id: str
+    version: int
+    material: bool
+
+    @classmethod
+    async def resolve(cls, task: Task):
+        result = task.result_json or {}
+        pm = get_project_manager()
+        root = await asyncio.to_thread(pm.get_project_path, task.project_name) if task.project_name else pm.data_root
+        return cls(
+            root,
+            task,
+            result.get("resource_type", ""),
+            result.get("material_id") or result["resource_id"],
+            result.get("version") or 1,
+            bool(result.get("material_id")),
+        )
+
+    async def recorded(self) -> bool:
+        if not self.material:
+            return (
+                await asyncio.to_thread(
+                    VersionManager(self.root).get_evaluation, self.kind, self.resource_id, self.version
+                )
+                is not None
+            )
+        if self.task.scope_kind == "global":
+            async with async_session_factory() as session:
+                row = await MaterialRepository(session).get(self.resource_id)
+                return (row.generation_params or {}).get("evaluation") is not None
+        items = await asyncio.to_thread(read_index, self.root)
+        item = next(i for i in items if i.id == self.resource_id)
+        return (item.generation_params or {}).get("evaluation") is not None
+
+    def snapshot(self, path: Path) -> list[str] | None:
+        dialogue = None
+        if self.material:
+            source = safe_join(self.root, (self.task.result_json or {})["file_path"])
+        else:
+            vm = VersionManager(self.root)
+            file = vm.get_version_metadata(self.kind, self.resource_id, self.version, "file")
+            source = vm.resolve_snapshot_path(self.root, self.kind, file)
+            if self.kind in _VIDEO:
+                try:
+                    facts = VideoArtifactCurrencyFacts.from_dict(
+                        vm.get_version_metadata(self.kind, self.resource_id, self.version, "artifact_video_currency")
+                    )
+                except ValueError:
+                    facts = None
+                if facts:
+                    inputs = cast(dict[str, Any], facts.speech_basis.to_evidence_dict()["inputs"])
+                    if inputs.get("mode") == "character_speech":
+                        dialogue = [u["text"] for u in inputs["utterances"]]
+                    elif inputs.get("mode") in ("silent", "narrator_voiceover"):
+                        dialogue = []
+        with hold_work_file(source):
+            shutil.copyfile(source, path)
+        return dialogue
+
+    async def save(self, record: MediaEvaluationRecord) -> bool:
+        if self.material:
+            return await MaterialSink.set_evaluation(
+                self.root, {"scope_kind": self.task.scope_kind}, self.resource_id, record
+            )
+        return await run_sync_transaction(
+            VersionManager(self.root).put_evaluation_once, self.kind, self.resource_id, self.version, record
+        )
+
+
+def notify_evaluation(task: Task) -> None:
+    if project := task.project_name:
+        emit_project_change_batch(
+            project,
+            [
+                {
+                    "entity_type": "project",
+                    "entity_id": project,
+                    "action": "updated",
+                    "fields": ["evaluation", "materials"],
+                    "label": task.resource_id,
+                    "important": False,
+                }
+            ],
+            source="worker",
+        )
+    elif material_id := (task.result_json or {}).get("material_id"):
+        emit_user_event(
+            task.user_id, {"entity_type": "material", "action": "material_updated", "entity_id": material_id}
+        )
 
 
 def _jpeg(path: Path) -> bytes:
@@ -42,120 +141,98 @@ def _jpeg(path: Path) -> bytes:
         return buffer.getvalue()
 
 
-def _dialogue(task: dict[str, Any], resource_id: str) -> list[str]:
-    script_file = task.get("script_file") or (task.get("payload") or {}).get("script_file")
-    if not script_file:
-        return []
-    script = get_project_manager().load_script_readonly(task["project_name"], script_file)
-    items, key, kind = resolve_items(script)
-    row = next(item for item in items if str(item[key]) == resource_id)
-    speech = admit_script_unit(kind, row, ignore_marker=True).preparation
-    return [line.text for line in speech.utterances if line.owner == SpeechOwner.CHARACTER]
-
-
 async def evaluate_media(
     service: DecisionService,
     target: EffectiveDecisionTarget,
     path: Path,
     *,
     video: bool,
-    dialogue: list[str],
-    project: str | None,
-    user_id: str,
-    resource_id: str,
-    version: int,
+    dialogue: list[str] | None,
+    task: Task,
+    mark_sending: Callable[[], Awaitable[bool]],
 ) -> MediaEvaluationRecord | None:
     caps = target.capabilities
     signals = None
+    times: Sequence[float] = ()
+    mode: InputMode
     if video:
         times = await probe_video_frame_times(path)
         signals = await detect_signals(path, times)
-        if caps.video_input:
-            slots = (DecisionMediaSlot("clip", "video", path, "video/mp4"),)
+        if (
+            caps.video_input
+            and signals.duration_seconds <= 60
+            and (await asyncio.to_thread(path.stat)).st_size <= 16 * 1024 * 1024
+        ):
+            if caps.audio_input and signals.audio_state in ("sound", "silent"):
+                mode = "native_av"
+            else:
+                mode = "native_visual"
+                if signals.audio_state != "absent":
+                    output = path.with_name("visual.mp4")
+                    result = await run_with_deadline(
+                        [
+                            await asyncio.to_thread(ffmpeg_executable),
+                            "-nostdin",
+                            *local_file_input(path),
+                            "-map",
+                            "0:v:0",
+                            "-c:v",
+                            "copy",
+                            "-an",
+                            str(output),
+                        ],
+                        deadline_seconds=60,
+                    )
+                    if result.returncode:
+                        raise ValueError("Could not remux video")
+                    path = output
+            slot = DecisionMediaSlot("clip", "video", path, "video/mp4")
         elif caps.image_input:
-            sheets = await build_contact_sheets(
-                path, unit_id=resource_id, version=version, frames=12, frame_times=times, signals=signals
+            mode = "contact_sheet"
+            (sheet,) = await build_contact_sheets(
+                path, unit_id="", version=0, frames=12, frame_times=times, max_sheets=1, annotate_signals=False
             )
-            slots = tuple(
-                DecisionMediaSlot(f"sheet{i}", "image", sheet.jpeg, "image/jpeg") for i, sheet in enumerate(sheets)
-            )
+            slot = DecisionMediaSlot("sheet0", "image", sheet.jpeg, "image/jpeg")
         else:
             return None
     elif caps.image_input:
-        slots = (DecisionMediaSlot("image", "image", await asyncio.to_thread(_jpeg, path), "image/jpeg"),)
+        mode = "image"
+        slot = DecisionMediaSlot("image", "image", await asyncio.to_thread(_jpeg, path), "image/jpeg")
     else:
         return None
+    result_data = task.result_json or {}
+    purpose = (
+        "material"
+        if result_data.get("material_id")
+        else "storyboard"
+        if result_data.get("resource_type") == "storyboards"
+        else "asset_sheet"
+    )
+    resolution = "low" if video else "medium"
     request = evaluation_request(
-        slots,
+        slot,
         signals,
         dialogue,
-        audio=caps.video_input and caps.audio_input,
-        resolution="low" if "low" in caps.resolutions else None,
+        mode=mode,
+        purpose=purpose,
+        resolution=resolution if resolution in caps.resolutions else None,
     )
-    response = await service.decide(request, project_name=project, user_id=user_id, segment_id=resource_id)
-    if response is None or response.blocked_reason:
-        logger.warning("Media evaluation skipped: decision unavailable or blocked")
+    if caps.max_questions_per_request and len(request.questions) > caps.max_questions_per_request:
         return None
-    return evaluation_record(response, signals, has_dialogue=bool(dialogue))
-
-
-async def evaluate_saved(service: DecisionService, task: dict[str, Any], result: dict[str, Any]) -> None:
-    try:
-        async with asyncio.timeout(5.0):
-            kind = result.get("resource_type", "")
-            material = result.get("material_id")
-            if not material and (not result.get("version") or kind == "audio"):
-                return
-            target = await service.current_target()
-            if target is None:
-                return
-            project = task.get("project_name")
-            pm = get_project_manager()
-            root = await asyncio.to_thread(pm.get_project_path, project) if project else pm.data_root
-            versions = VersionManager(root)
-            video = kind in _VIDEO or task.get("task_type") == "free_video"
-            resource_id = material or result["resource_id"]
-            version = result.get("version", 1)
-            if material:
-                path = await asyncio.to_thread(safe_join, root, result["file_path"])
-            else:
-                file = await asyncio.to_thread(versions.get_version_metadata, kind, resource_id, version, "file")
-                path = await asyncio.to_thread(versions.resolve_snapshot_path, root, kind, file)
-            dialogue = await asyncio.to_thread(_dialogue, task, resource_id) if video and not material else []
-            async with local_work_files(root, [str(path.relative_to(root))] if project else []):
-                record = await evaluate_media(
-                    service,
-                    target,
-                    path,
-                    video=video,
-                    dialogue=dialogue,
-                    project=project,
-                    user_id=task.get("user_id", DEFAULT_USER_ID),
-                    resource_id=resource_id,
-                    version=version,
-                )
-            if record:
-                if material:
-                    await MaterialSink.set_evaluation(root, task, material, record)
-                else:
-                    saved = await asyncio.to_thread(versions.set_evaluation, kind, resource_id, version, record)
-                    if saved and project:
-                        emit_project_change_batch(
-                            project,
-                            [
-                                {
-                                    "entity_type": "project",
-                                    "entity_id": project,
-                                    "action": "updated",
-                                    "fields": ["evaluation"],
-                                    "label": resource_id,
-                                    "important": False,
-                                }
-                            ],
-                            source="worker",
-                        )
-    except Exception as exc:
-        logger.warning("Media evaluation skipped after save (%s)", type(exc).__name__)
+    if not await mark_sending():
+        return None
+    async with asyncio.timeout(120):
+        response = await service.decide(
+            request,
+            project_name=task.project_name,
+            user_id=task.user_id,
+            segment_id=task.resource_id,
+            evaluation_task_id=task.task_id,
+            expected_target=target,
+        )
+    if response is None or response.blocked_reason:
+        return None
+    return evaluation_record(response, signals, mode=mode, model=target.pair_key, dialogue=dialogue, pts=times)
 
 
 def best_candidate(tasks: list[Task], history: dict) -> int | None:
@@ -165,6 +242,8 @@ def best_candidate(tasks: list[Task], history: dict) -> int | None:
     if len(succeeded) < 2:
         return None
     ranked = []
+    profiles = set()
+    all_uncertain = True
     for row in history["versions"]:
         if row.get("candidate_group_id") != tasks[0].candidate_group_id or row["version"] not in succeeded:
             continue
@@ -174,14 +253,21 @@ def best_candidate(tasks: list[Task], history: dict) -> int | None:
         if evaluation.auto_selected:
             return None
         if evaluation.verdict != "defect" and evaluation.score is not None:
-            ranked.append((evaluation.verdict == "pass", evaluation.score, -row["candidate_index"], row["version"]))
-    return max(ranked)[-1] if ranked else None
+            profiles.add((evaluation.rubric_version, evaluation.input_mode, evaluation.model))
+            tier = 0 if evaluation.verdict != "pass" else 1 if evaluation.low_confidence else 2
+            all_uncertain &= evaluation.low_confidence
+            ranked.append((tier, round(evaluation.score, 4), -row["candidate_index"], row["version"]))
+    if len(profiles) != 1 or (
+        all_uncertain and round(max(r[1] for r in ranked) - min(r[1] for r in ranked), 4) <= 0.15
+    ):
+        return None
+    return max(ranked)[-1]
 
 
-async def select_candidate(tasks: list[Task]) -> None:
+async def select_candidate(tasks: list[Task]) -> bool:
     completed = next((t for t in tasks if t.status == "succeeded" and (t.result_json or {}).get("version")), None)
     if not completed or not completed.project_name or not completed.candidate_group_id or not completed.result_json:
-        return
+        return False
     project = completed.project_name
     kind = completed.result_json["resource_type"]
     resource_id = completed.result_json["resource_id"]
@@ -190,7 +276,7 @@ async def select_candidate(tasks: list[Task]) -> None:
     history = await asyncio.to_thread(vm.get_versions, kind, resource_id)
     winner = best_candidate(tasks, history)
     if winner is None:
-        return
+        return False
     pick = CandidatePick(completed.candidate_group_id, min(t.queued_at for t in tasks))
     try:
         with candidate_pick.set(pick), project_change_source("worker"):
@@ -214,36 +300,5 @@ async def select_candidate(tasks: list[Task]) -> None:
                     user_id=completed.user_id,
                 )
     except SelectionSuperseded:
-        return
-
-
-async def _select_finished_groups(ids: tuple[str, ...]) -> None:
-    try:
-        async with async_session_factory() as session:
-            groups = select(Task.candidate_group_id).where(Task.task_id.in_(ids), Task.candidate_group_id.is_not(None))
-            rows = await session.scalars(select(Task).where(Task.candidate_group_id.in_(groups)))
-            by_group: dict[str, list[Task]] = {}
-            for row in rows:
-                if row.candidate_group_id:
-                    by_group.setdefault(row.candidate_group_id, []).append(row)
-        for tasks in by_group.values():
-            if len(tasks) >= 2 and all(t.status in TERMINAL_TASK_STATUSES for t in tasks):
-                await select_candidate(tasks)
-    except Exception:
-        logger.warning("Could not select evaluated candidate", exc_info=True)
-
-
-class CandidatePicker:
-    def __init__(self) -> None:
-        self.pending: set[asyncio.Task[None]] = set()
-        self.unsubscribe = add_batch_lifecycle_listener(self.on_batch)
-
-    def on_batch(self, event: BatchLifecycleEvent) -> None:
-        if event.kind == "tasks_terminal":
-            task = asyncio.create_task(_select_finished_groups(event.task_ids))
-            self.pending.add(task)
-            task.add_done_callback(self.pending.discard)
-
-    async def stop(self) -> None:
-        self.unsubscribe()
-        await asyncio.gather(*self.pending)
+        return False
+    return True

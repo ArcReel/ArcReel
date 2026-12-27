@@ -7,7 +7,6 @@ import pytest
 from lib.infra.media_probe import probe_video_frame_times
 from lib.video_review.contact_sheet import build_contact_sheets
 from lib.video_review.signals import TAG_BLACK, TAG_CUT, TAG_FREEZE, VideoSignals, detect_signals, signals_for
-from server.services.media_evaluation.trim_rescue import recommended_out
 from tests.factories import make_signal_clip
 
 
@@ -175,5 +174,42 @@ async def test_last_speech_end(clip: Path, audio: str, end: float | None) -> Non
     signals = await _signals(video)
     assert signals.last_speech_end_seconds == end
     assert VideoSignals.from_json(signals.to_json()) == signals
-    if end == 5.0:
-        assert recommended_out(signals, 4.0, has_dialogue=True) is None
+    assert signals.last_sound_end_seconds == end
+    assert signals.audio_state == ("sound" if end else "silent")
+    legacy = signals.to_json()
+    del legacy["last_sound_end_seconds"], legacy["audio_state"]
+    decoded = VideoSignals.from_json(legacy)
+    assert decoded
+    assert decoded.last_sound_end_seconds == end
+    assert decoded.audio_state == "unknown"
+
+
+async def test_screening_sheet_has_only_source_timestamps(clip: Path):
+    times = await probe_video_frame_times(clip)
+    signals = await detect_signals(clip, times)
+    assert signals.audio_state == "absent"
+    (sheet,) = await build_contact_sheets(
+        clip,
+        unit_id="E1S01",
+        version=1,
+        frames=12,
+        signals=signals,
+        frame_times=times,
+        max_sheets=1,
+        annotate_signals=False,
+    )
+    assert len(sheet.frames) == 12
+    assert all(not frame.tags for frame in sheet.frames)
+    assert [sheet.frames[i].time_seconds for i in (0, -1)] == [times[0], times[-1]]
+
+
+async def test_audio_ending_before_video_does_not_hide_a_recoverable_tail(tmp_path: Path):
+    import asyncio
+
+    from tests.factories import make_test_video_with_audio_tail
+
+    path = tmp_path / "short-audio.mp4"
+    await asyncio.to_thread(make_test_video_with_audio_tail, path, video_duration_sec=5, audio_duration_sec=2)
+    signals = await _signals(path)
+    assert signals.audio_state == "sound"
+    assert signals.last_sound_end_seconds == pytest.approx(2, abs=0.05)

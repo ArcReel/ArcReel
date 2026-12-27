@@ -60,6 +60,7 @@ export type EditClip = ({
   start: number;
   duration: number;
   video_version: number | null;
+  video_resource_type?: "videos" | "reference_videos" | null;
   source_duration: number | null;
   missing?: number | null;
   trim: EditClipTrim | null;
@@ -155,8 +156,8 @@ export type TimelineOperation =
   | { op: "insert"; material_id: string; after: string | null; duration?: number; trim?: Trim; source_volume?: number; hold?: number; transition_to_next?: EditClipTransition | null }
   | { op: "rebind_material"; clip: string; material_id: string }
   | { op: "move"; clip: string; after: string | null }
-  | { op: "split"; clip: string; source_at: number }
-  | { op: "set_trim"; clip: string; trim: Trim | null }
+  | { op: "split"; expected_video_version?: number; clip: string; source_at: number }
+  | { op: "set_trim"; expected_video_version?: number; use_recommended_out?: boolean; clip: string; trim: Trim | null }
   | { op: "set_hold"; clip: string; hold: number }
   | { op: "set_volume"; clip: string; volume: number }
   | { op: "set_transition"; clip: string; transition: PanelTransition | null }

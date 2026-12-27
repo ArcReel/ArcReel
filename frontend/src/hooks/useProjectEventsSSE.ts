@@ -64,7 +64,7 @@ function deriveRefreshScope(entityChanges: readonly ProjectChange[]): ProjectRef
   let projectWide = false;
 
   for (const change of entityChanges) {
-    if (REFERENCE_ASSET_ENTITY_TYPES.has(change.entity_type)) {
+    if (change.fields?.includes("evaluation") || REFERENCE_ASSET_ENTITY_TYPES.has(change.entity_type)) {
       assets = true;
       projectWide = true;
       continue;
