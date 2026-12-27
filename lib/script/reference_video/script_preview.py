@@ -1,19 +1,3 @@
-"""视频单元正文的读时派生：utterances + 降级可见性 warning。
-
-正文是唯一真相，utterances 与参考图一样机械派生、不落盘。
-
-台词语法（与 :mod:`lib.script.reference_video.text_parser` 的行内切分原语同源）：
-
-- ``@[角色]{台词}``（mention 与花括号之间允许空白或中英冒号）→ ``dialogue`` utterance
-- 裸 ``{台词}`` → ``voiceover`` utterance
-- 两者都可出现在行内任意位置，一行可有多条；花括号没被识别成发声记号时不派生、原样保留，
-  只出 warning——不做「行内最近 mention 猜 speaker」启发式，推断错误会把台词静默绑到
-  错误角色的参考音频上
-
-warning 是 locale-neutral 的 ``{"key", "params"}`` 条目（同 ``result.warnings`` 既有形态），
-由 router / 任务列表按请求语言渲染。
-"""
-
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
@@ -230,19 +214,6 @@ def build_script_preview(
     voiceover: str = "",
     catalog: ReferenceCatalog | None = None,
 ) -> ScriptPreview:
-    """把视频单元正文派生成 utterances + 降级可见性 warning。
-
-    ``settings`` 必填无兜底（同 ``render_unit_prompt``），须与执行层拿到的同一份声音输入档同步，
-    否则预览会显示音频已绑定、实际请求却不带音频段。其中 ``requires_reference_image``（目标 backend 是否
-    要求音频逐段挂图）不涉及 IO，预览虽不碰文件系统也须一并同步，遗漏会让预览显示已绑定、
-    执行时才降级，用户直到生成后才发现声音没生效。``settings.audio_ready`` 在预览侧留 None：
-    预览不解析文件，按角色资产的 ``reference_audio`` 字段非空判定。
-
-    未登记的 ``@[名称]`` 只发 warning、不阻断：正文是作者写的，预览没有可保护的机器契约。
-    说话人位写了该角色没有的衍生时同判——那个 ``@[角色/衍生]`` 不进参考图派生（说话人位一律
-    不进），未登记的事实要另行报出来，否则编辑器对它完全沉默。本体本身未登记时不在此重复：
-    那条由 ``derive_voice_bindings`` 的未登记说话人 warning 报出。
-    """
     if catalog is None:
         catalog = build_reference_catalog(project)
     references, missing = derive_references_from_text(text, project, catalog=catalog)

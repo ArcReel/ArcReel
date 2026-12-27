@@ -380,7 +380,6 @@ def _append_optional_voiceover(
 
 
 def adapt_narration_segment(segment: Mapping[str, object]) -> SpeechUnitSnapshot:
-    """Read the narration verbatim. Only separate character lines can cause mixed speech."""
     unit_id = segment.get("segment_id")
     normalized_unit_id = unit_id if isinstance(unit_id, str) else ""
     text = segment.get("novel_text")
@@ -403,8 +402,6 @@ def adapt_narration_segment(segment: Mapping[str, object]) -> SpeechUnitSnapshot
 
 
 def adapt_drama_scene(scene: Mapping[str, object]) -> SpeechUnitSnapshot:
-    """Translate inline <say> lines, dedicated voiceover, and legacy utterances of a drama scene."""
-
     unit_id = scene.get("scene_id")
     normalized_unit_id = unit_id if isinstance(unit_id, str) else ""
     entries: list[SpeechInputUtterance] = []
@@ -441,8 +438,6 @@ def adapt_ad_shot(shot: Mapping[str, object]) -> SpeechUnitSnapshot:
 
 
 def adapt_video_unit(unit: Mapping[str, object]) -> SpeechUnitSnapshot:
-    """Translate inline <say> speech, legacy markers, and dedicated voiceover of a reference-video unit."""
-
     unit_id = unit.get("unit_id")
     normalized_unit_id = unit_id if isinstance(unit_id, str) else ""
     entries: list[SpeechInputUtterance] = []

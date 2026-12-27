@@ -56,7 +56,7 @@ from lib.script.patch_operations import PatchMoveOperation as MoveAfterOperation
 from lib.script.patch_operations import PatchRemoveOperation as RemoveOperation
 from lib.script.patch_operations import PatchUpdateOperation as UpdateOperation
 from lib.script.prompt_authoring_scope import VISUAL_LAYER_FIELDS, visual_layer_complete
-from lib.script.reference_video.text_parser import has_say_tag, mention_names, speech_speaker_references
+from lib.script.reference_video.text_parser import has_say_tag, referenced_asset_names, speech_speaker_references
 from lib.script.script_editor import (
     ScriptEditError,
     new_item_id,
@@ -983,7 +983,7 @@ def _unregistered_assets(
                 missing.setdefault(speaker, (item[key], (kind, index, "utterances", pos, "speaker")))
         for field in VISUAL_LAYER_FIELDS[kind]:
             text = item.get(field) or ""
-            for name in mention_names(text):
+            for name in referenced_asset_names(text):
                 if not catalog.resolve(name):
                     missing.setdefault(name, (item[key], (kind, index, field)))
         for speech_field in ("text", "video_prompt"):

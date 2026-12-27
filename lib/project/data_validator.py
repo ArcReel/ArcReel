@@ -1044,13 +1044,6 @@ class DataValidator:
         speech_rate_override: float | None,
         warnings: list[ValidationMessage],
     ) -> None:
-        """场景说话量（台词 + 画外音）估算时长超 ``duration ×（1 + 容差）`` 时仅 warn（单向上界，不阻塞）。
-
-        说话时长按 ``estimate_spoken_seconds``（语速估算单一真相源）对 utterances 逐条求和，与剧情演绎
-        字幕 span 派生同口径；空 / 纯空白 / 脏数据条目估 0 秒。duration 仍由画面驱动、不被此约束反向
-        改写。单向：只警告「说不完」（估算超上界），不管「说话太少」。duration 非正整数、无 utterances
-        时跳过——与 ad 总时长漂移那条同样「只 warn 不阻塞」、不推前端。
-        """
         duration = scene.get("duration_seconds")
         if not isinstance(duration, int) or isinstance(duration, bool) or duration <= 0:
             return

@@ -10,7 +10,7 @@ from lib.script.reference_video.text_parser import (
     inspect_say_residue,
     leading_mention_before_colon,
     line_speech_marks,
-    mention_names,
+    referenced_asset_names,
     remap_mentions,
     render_mentions,
     render_mentions_as_subjects,
@@ -397,13 +397,12 @@ class TestDerivativeSpeakerSlot:
         assert speech_speaker_references(text) == ["张三/劲装", "李四"]
 
 
-class TestMentionNames:
-    def test_mention_names_include_the_speaker_slot(self):
-        """级联改名与「被引用」判定问的是「写下了哪些名字」，说话人位同样算。"""
-        assert mention_names("@[张三/劲装]{我来了}@[酒馆]") == ["张三/劲装", "酒馆"]
+class TestReferencedAssetNames:
+    def test_referenced_asset_names_include_the_speaker_slot(self):
+        assert referenced_asset_names("@[张三/劲装]{我来了}@[酒馆]") == ["张三/劲装", "酒馆"]
 
-    def test_mention_names_deduplicate_in_first_appearance_order(self):
-        assert mention_names("@[乙] @[甲]\n@[甲]") == ["乙", "甲"]
+    def test_referenced_asset_names_deduplicate_in_first_appearance_order(self):
+        assert referenced_asset_names("@[乙] @[甲]\n@[甲]") == ["乙", "甲"]
 
 
 class TestRewriteDerivativeMentions:
@@ -522,7 +521,7 @@ class TestInlineSayTagContract:
         ]
         assert extract_mentions(line) == ["酒馆"]
         assert speech_speaker_references(line) == ["张三/劲装", "李四"]
-        assert mention_names(line) == ["酒馆", "张三/劲装", "李四"]
+        assert referenced_asset_names(line) == ["酒馆", "张三/劲装", "李四"]
 
     def test_say_tag_roundtrips_xml_special_characters_and_literal_plain_tags(self):
         tag = format_say_tag('张三 "A&B"', "看 <3米> & </say> 标签")

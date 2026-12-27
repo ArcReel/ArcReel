@@ -413,13 +413,6 @@ class ResolvedReferenceAsset:
 
 
 class ReferenceVideoUnit(BaseModel):
-    """视频单元——一个视频文件的最小生成粒度。
-
-    ``text`` 是这个单元的唯一持久化内容真相：一段自由书写的正文，参考图与发声归属都从它
-    读时或执行期派生，不另存结构。unit 是一次生成调用的单元，一个 unit 一个
-    编排时长：``duration_seconds`` 是剧本时长的唯一真相，执行前预检再把它投影到供应商申请档位。
-    """
-
     model_config = _STRICT_CONFIG
 
     video_model: SkipJsonSchema[ShotModel | None] = None
@@ -443,7 +436,6 @@ class ReferenceVideoUnit(BaseModel):
 
     @model_validator(mode="after")
     def _validate_replan_shell(self) -> ReferenceVideoUnit:
-        """保留旧迁移空壳的零秒标记。撰稿时未知时长留空。"""
         if self.duration_seconds == 0 and (self.text.strip() or self.voiceover.strip() or not self.needs_replan):
             raise ValueError("duration must be positive or null")
         if self.extra_reference_materials:

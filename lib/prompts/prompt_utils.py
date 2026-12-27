@@ -91,7 +91,6 @@ def render_storyboard_video_prompt(
     content_mode: str,
     voice_characters: dict[str, Any] | None,
 ) -> str:
-    """预览、准入和执行都从视觉正文与角色现场台词组装请求。后期旁白只交给字幕与配音。"""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("prompt must not be empty")
     raw_body, _ = split_avoid_lines(prompt)
@@ -167,17 +166,6 @@ def yaml_section(ordered: dict[str, Any]) -> str:
 
 
 def utterances_to_dialogue(utterances: object) -> list[dict[str, str]]:
-    """分镜口型音轨出口：从有序 ``utterances`` 取 dialogue-kind 条目，转成 video YAML 的
-    ``{speaker, line}`` 列表（保留时序）。
-
-    voiceover-kind 不进视频提示词（无 speaker，留给字幕 / TTS）。对脏数据稳健：非 list 整体、
-    非 dict/object 元素、非 dialogue 条目一律跳过；dialogue 须 speaker 与 line 同时非空才进口型音轨，
-    缺 speaker 的脏 dialogue（契约要求 dialogue 必带非空 speaker）不重新喂给 lip-sync / video prompt。
-
-    兼容两种条目形态：原始 JSON ``dict`` 与已实例化的 Pydantic ``Utterance`` 模型对象（取同名属性）。
-    speaker / text 用 ``isinstance(_, str)`` 显式取值，非字符串（如数字）按空处理、不 ``str()`` 强转，
-    避免脏类型被静默字符串化进 YAML。
-    """
     dialogue: list[dict[str, str]] = []
     if not isinstance(utterances, list):
         return dialogue

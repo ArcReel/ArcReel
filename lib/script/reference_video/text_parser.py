@@ -1,8 +1,3 @@
-"""参考生视频正文解析器：引用语法记号（``@[名称]`` 引用、台词与画外音）的识别原语。
-
-视频单元只持久化正文，参考图与发声归属都由本模块从正文读时派生：解析结果
-不落盘，改正文即改一切派生物。"""
-
 import re
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator
@@ -168,7 +163,6 @@ class SpeechMark:
 
     @property
     def speaker_reference(self) -> str:
-        """说话人位写下的引用名：裸本体名，或 ``本体名/衍生名``；画外音为空串。"""
         return f"{self.speaker}/{self.derivative}" if self.derivative else self.speaker
 
 
@@ -353,15 +347,6 @@ def find_malformed_mention(line: str) -> str | None:
 
 
 def extract_mentions(text: str) -> list[str]:
-    """提取正文中的 ``@`` 引用名（保持首次出现顺序、去重）。
-
-    顺序即执行期参考图的编号顺序：正文是唯一真相，没有另一份可以与它分叉的引用列表。
-
-    **发声记号内的说话人位不计入**：给画外说话的角色附参考图会诱导模型把他画进画面，故
-    ``@[角色]{台词}`` 的 speaker 位只驱动音色声明与 utterance 派生，不进参考图。只在记号前
-    出现过的角色因此没有参考图，但台词与音色声明照常；同一行写在记号之外的 ``@[名称]``
-    照常进参考图。
-    """
     seen: set[str] = set()
     result: list[str] = []
     for raw_line in text.splitlines():
@@ -376,8 +361,7 @@ def extract_mentions(text: str) -> list[str]:
     return result
 
 
-def mention_names(text: str) -> list[str]:
-    """正文里出现的全部资产引用名（保持首次出现顺序、去重），含 `@[名称]` 与 `<say who="名称">` 的说话人位。"""
+def referenced_asset_names(text: str) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
     for raw_line in text.splitlines():
@@ -565,16 +549,6 @@ def render_matched_mentions(text: str, render: Callable[[str], str | None]) -> s
 
 
 def render_mentions_as_subjects(text: str, names: Collection[str]) -> str:
-    """把 prompt 中的 ``@[X]`` / ``@X`` 替换为三段论的主体记号 ``<X>``。
-
-    ``names`` 是资产表里已登记的名字——``<X>`` 是画面主体记号、不指向参考图编号，故不随
-    能力上限裁剪收窄。不在其中的 mention 原样保留、从不删字（据此「拼接文本去空白后为空」
-    等价于「渲染后为空」，空提示词校验可在入队侧无损完成）。
-
-    正文与 ``names`` 都归一到比对坐标系后再判成员：不归一时，NFD 落盘的 ``@[名称]`` 与 NFC
-    登记的同一个名字判不相等，该 mention 会被当成未登记而原样保留，``@[名称]`` 这个引用语法
-    记号就直接漏进了供应商请求。
-    """
     normalized_names = {asset_name_comparison_key(name) for name in names}
     text = unescape_speech_xml(_normalize_source(text))
     parts: list[str] = []

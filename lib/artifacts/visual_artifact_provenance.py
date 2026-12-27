@@ -419,8 +419,7 @@ def build_storyboard_video_artifact_visual_basis(
         if not raw_trimmed:
             raise ValueError("visual_prompt must not be empty")
         if has_say_tag(raw_trimmed):
-            stripped = "\n".join(strip_speech_marks(line) for line in raw_trimmed.splitlines()).strip()
-            projected_prompt = stripped or "__speech_only__"
+            projected_prompt = "\n".join(strip_speech_marks(line) for line in raw_trimmed.splitlines()).strip()
         else:
             projected_prompt = raw_trimmed
     else:

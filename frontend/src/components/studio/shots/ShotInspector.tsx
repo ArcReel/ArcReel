@@ -127,8 +127,18 @@ export function ShotInspectorTitle() {
   </>;
 }
 
-// 这些字段只影响视频，不应清空分镜图报价或改变分镜图操作。
-const videoOnlyFields = new Set(["duration_seconds", "video_prompt", "voiceover", "utterances", "end_frame_image", "video_model", "video_resolution"]);
+const storyboardImageFields = new Set([
+  "image_prompt",
+  "image_model",
+  "image_resolution",
+  "characters_in_segment",
+  "characters_in_scene",
+  "characters_in_shot",
+  "scenes",
+  "props",
+  "products_in_shot",
+  "extra_reference_materials",
+]);
 
 function MixedSpeechAlert() {
   const { t } = useTranslation("dashboard");
@@ -235,7 +245,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const pending = isShotDraftPending(draft);
   const videoReady = checkVideo && !caps.videoModelUnresolved && !caps.loading && (reference || (!!shot.image && shot.status?.storyboard_status !== "stale"));
   const dirty = isDirty(draft);
-  const storyboardDirty = !!draft && Object.keys(draft.patch).some(key => !videoOnlyFields.has(key));
+  const storyboardDirty = Boolean(draft && Object.keys(draft.patch).some((key) => storyboardImageFields.has(key)));
   const patch = (fields: Shot) => {
     if (readOnly || read.revision === null) return;
     editShotDraft(target, shot.row, read.revision, fields);

@@ -1,5 +1,3 @@
-"""正式脚本的增量编辑操作。"""
-
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal, TypedDict
 

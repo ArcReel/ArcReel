@@ -171,7 +171,6 @@ def test_reference_audio_overflow_truncates_and_warns():
 
 
 def test_inline_speech_keeps_the_description_around_it_in_place():
-    """记号就地重组，两侧描述留在原处——一行的行文顺序原样传给供应商。"""
     rendered = render_unit_prompt(
         '镜头1：@[张三] 推门，<say who="张三">我来了。</say>，他按住 @[长剑]。',
         _project(),

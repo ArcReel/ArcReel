@@ -115,7 +115,6 @@ def _get_nested(obj: dict[str, Any], field_path: str) -> Any:
 
 
 def patch_field(script: dict[str, Any], item_id: str, field_path: str, value: Any) -> dict[str, Any]:
-    """按 id 定位一个分镜，设置其（可嵌套的）字段。纯 setter，不触碰 generated_assets。"""
     items, id_field, _ = resolve_items(script)
     idx = _find_index(items, id_field, item_id)
     _set_nested(items[idx], field_path, value)

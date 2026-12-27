@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, asset_name_comparison_key
 from lib.references.reference_catalog import derivative_reference
-from lib.script.reference_video.text_parser import mention_names
+from lib.script.reference_video.text_parser import referenced_asset_names
 
 _TEXT_ITEM_FIELDS: frozenset[str] = frozenset({"shots", "units", "video_units"})
 
@@ -104,14 +104,14 @@ def _collect_reference_names(payload: object, names: set[str]) -> None:
                 continue
             if key == "video_prompt":
                 if isinstance(value, str):
-                    names.update(mention_names(value))
+                    names.update(referenced_asset_names(value))
                 continue
             if key in _TEXT_ITEM_FIELDS and isinstance(value, list):
                 for item in value:
                     if isinstance(item, dict):
                         text = item.get("text")
                         if isinstance(text, str):
-                            names.update(mention_names(text))
+                            names.update(referenced_asset_names(text))
                     _collect_reference_names(item, names)
                 continue
             if isinstance(value, (dict, list)):
