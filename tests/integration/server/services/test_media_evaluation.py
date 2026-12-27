@@ -384,7 +384,9 @@ def test_candidate_rank_uses_only_comparable_rubrics_and_preserves_uncertain_tie
         rows[1]["evaluation"][field] = value
         assert best_candidate(tasks, history) is None
         rows[1]["evaluation"][field] = rows[0]["evaluation"].get(field, 2)
-    rows[0]["evaluation"].update(verdict="trim_recoverable", score=4)
+    rows[0]["evaluation"].update(verdict="trim_recoverable", recommended_out_sec=2)
+    assert best_candidate(tasks, history) == 1
+    rows[1]["evaluation"].update(low_confidence=False, score=2)
     assert best_candidate(tasks, history) == 2
 
 
