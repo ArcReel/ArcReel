@@ -20,15 +20,15 @@ _LEGACY_NARRATOR_LABELS = ("旁白", "画外音")
 _LEGACY_NARRATOR_BOUNDARY = frozenset("。！？；，、,.!?;")
 
 
-def _legacy_narrator_label_start(text: str, cursor: int, head: int) -> int | None:
+def _has_legacy_narrator_label(text: str, cursor: int, head: int) -> bool:
     segment = text[cursor:head]
     for label in _LEGACY_NARRATOR_LABELS:
         if not segment.endswith(label):
             continue
         pos = head - len(label)
         if pos == cursor or text[pos - 1].isspace() or text[pos - 1] in _LEGACY_NARRATOR_BOUNDARY:
-            return pos
-    return None
+            return True
+    return False
 
 
 _XML_ENTITIES: dict[str, str] = {
@@ -232,11 +232,9 @@ def _find_legacy_brace_mark(
                 continue
             start = mention[0]
         elif separator_colon:
-            narrator_start = _legacy_narrator_label_start(text, cursor, head)
-            if narrator_start is None:
+            if not _has_legacy_narrator_label(text, cursor, head):
                 scan = close_index + 1
                 continue
-            start = narrator_start
         elif head > cursor and text[head - 1] == "]":
             scan = close_index + 1
             continue

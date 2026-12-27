@@ -313,6 +313,26 @@ export function collectDocMentions(doc: PMNode): string[] {
 const EXTRACT_JOINERS = new Set([..."，,、；;：:"]);
 const EXTRACT_SEPARATORS = new Set([..."，,、；;：:。.！!？?"]);
 const EXTRACT_SPACES = new Set([..." \t\u3000"]);
+const EXTRACT_NARRATOR_BOUNDARY = new Set([..."。！？；，、,.!?;"]);
+// eslint-disable-next-line no-control-regex -- 对齐 Python str.isspace() 的行内空白
+const EXTRACT_INLINE_SPACE_RE = /[\s\x1f]/u;
+
+function stripTrailingLegacyNarratorLabel(piece: string): string {
+  let head = piece.length;
+  while (head > 0 && EXTRACT_INLINE_SPACE_RE.test(piece[head - 1])) head -= 1;
+  if (head === 0 || !":：".includes(piece[head - 1])) return piece;
+  head -= 1;
+  while (head > 0 && EXTRACT_INLINE_SPACE_RE.test(piece[head - 1])) head -= 1;
+  const beforeColon = piece.slice(0, head);
+  for (const label of ["旁白", "画外音"] as const) {
+    if (!beforeColon.endsWith(label)) continue;
+    const pos = head - label.length;
+    if (pos === 0 || EXTRACT_INLINE_SPACE_RE.test(piece[pos - 1]) || EXTRACT_NARRATOR_BOUNDARY.has(piece[pos - 1])) {
+      return piece.slice(0, pos);
+    }
+  }
+  return piece;
+}
 
 function joinExtractedLinePieces(pieces: Array<string | null>): string {
   let rendered = "";
@@ -367,6 +387,12 @@ export function extractLegacyVoiceoverFromPrompt(
     const keptParts: Array<string | null> = [];
     for (const part of parts) {
       if (isSpeechMark(part) && !part.speaker && part.syntax === "legacy") {
+        const prev = keptParts.at(-1);
+        if (typeof prev === "string") {
+          const stripped = stripTrailingLegacyNarratorLabel(prev);
+          if (stripped) keptParts[keptParts.length - 1] = stripped;
+          else keptParts.pop();
+        }
         extracted.push(part.text.trim());
         keptParts.push(null);
         lineChanged = true;

@@ -541,12 +541,12 @@ class TestInlineSayTagContract:
         assert line_speech_marks("林晓：{快跑！}") == []
         assert line_speech_marks("@[林晓]旁白：{快跑！}") == []
         assert [(m.speaker, m.text) for m in line_speech_marks("@[酒馆] 内景。旁白：{那年冬天}")] == [("", "那年冬天")]
-        assert strip_speech_marks("@[酒馆] 内景。旁白：{那年冬天}") == "@[酒馆] 内景。"
+        assert strip_speech_marks("@[酒馆] 内景。旁白：{那年冬天}") == "@[酒馆] 内景。旁白："
         assert extract_mentions("@[酒馆] 内景。旁白：{那年冬天}") == ["酒馆"]
         assert [(m.speaker, m.text) for m in line_speech_marks("@[酒馆] 内景，画外音：{那年冬天}")] == [
             ("", "那年冬天")
         ]
-        assert strip_speech_marks("画外音：{那年冬天} 他进门") == " 他进门"
+        assert strip_speech_marks("画外音：{那年冬天} 他进门") == "画外音： 他进门"
         assert [(m.speaker, m.text) for m in line_speech_marks("@[酒馆] 旁白：{那年冬天}")] == [("", "那年冬天")]
         assert [(m.speaker, m.text) for m in line_speech_marks("旁白：{第一句}画外音：{第二句}")] == [
             ("", "第一句"),

@@ -169,10 +169,19 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
   const parts: Shot[] = [0, 1].map((i) => ({ ...shot, duration_seconds: splitDuration(shot.duration_seconds, i) }));
   const lines = shot.utterances ?? [];
   const text = shot[body] ?? "";
+  const hasInlinePromptSpeech =
+    kind === "video_units"
+      ? splitScriptLines(text).some((line) => lineSpeechMarks(line).length > 0)
+      : Boolean(shot.video_prompt && splitScriptLines(shot.video_prompt).some((line) => lineSpeechMarks(line).length > 0));
   if (shot.voiceover?.trim()) {
-    const [voFirst, voSecond] = halve(shot.voiceover);
-    parts[0].voiceover = voFirst || "";
-    parts[1].voiceover = voSecond || "";
+    if (lines.length > 0 || hasInlinePromptSpeech) {
+      parts[0].voiceover = "";
+      parts[1].voiceover = shot.voiceover;
+    } else {
+      const [voFirst, voSecond] = halve(shot.voiceover);
+      parts[0].voiceover = voFirst || "";
+      parts[1].voiceover = voSecond || "";
+    }
   }
   if (kind !== "video_units" && shot.video_prompt && lineSpeechMarks(shot.video_prompt).length > 0) {
     const [vp0, vp1] = splitReference(shot.video_prompt);

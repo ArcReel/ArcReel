@@ -93,16 +93,16 @@ const SPEAKER_SEPARATORS = "：:";
 const LEGACY_NARRATOR_LABELS = ["旁白", "画外音"] as const;
 const LEGACY_NARRATOR_BOUNDARY = new Set([..."。！？；，、,.!?;"]);
 
-function legacyNarratorLabelStart(text: string, cursor: number, head: number): number | null {
+function hasLegacyNarratorLabel(text: string, cursor: number, head: number): boolean {
   const segment = text.slice(cursor, head);
   for (const label of LEGACY_NARRATOR_LABELS) {
     if (!segment.endsWith(label)) continue;
     const pos = head - label.length;
     if (pos === cursor || INLINE_SPACE_RE.test(text[pos - 1]) || LEGACY_NARRATOR_BOUNDARY.has(text[pos - 1])) {
-      return pos;
+      return true;
     }
   }
-  return null;
+  return false;
 }
 
 export type SpeechPart = string | SpeechMark;
@@ -169,12 +169,10 @@ function findLegacyBraceMark(
       }
       start = mention.start;
     } else if (separatorColon) {
-      const narratorStart = legacyNarratorLabelStart(text, cursor, head);
-      if (narratorStart === null) {
+      if (!hasLegacyNarratorLabel(text, cursor, head)) {
         scan = close + 1;
         continue;
       }
-      start = narratorStart;
     } else if (head > cursor && text[head - 1] === "]") {
       scan = close + 1;
       continue;

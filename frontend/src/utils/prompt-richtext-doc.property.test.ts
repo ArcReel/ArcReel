@@ -239,6 +239,20 @@ describe("prompt-richtext-doc property and legacy tests", () => {
       "video_units",
     );
     expect(dup0.text).toBe("@[海报 旁白：{你好}] 旁白：{你}");
-    expect(dup1.text).toBe("旁白：{好}");
+    expect(dup1.text).toBe("{好}");
+
+    const [vo0, vo1] = splitShot(
+      {
+        unit_id: "E1U03",
+        text: "开场{第一句}@[酒馆]\n结尾{第二句}",
+        voiceover: "第三句\n第四句",
+        duration_seconds: 8,
+      },
+      "video_units",
+    );
+    expect(vo0.text).toBe("开场{第一句}@[酒馆]\n");
+    expect(vo0.voiceover).toBe("");
+    expect(vo1.text).toBe("结尾{第二句}");
+    expect(vo1.voiceover).toBe("第三句\n第四句");
   });
 });
