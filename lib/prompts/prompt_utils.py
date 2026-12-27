@@ -46,7 +46,7 @@ def require_image_prompt(prompt: object) -> str:
     return prompt.strip()
 
 
-_SPEECH_PUNCTUATION = "，,、。！？.!?；;：:“”\"'"
+_SPEECH_PUNCTUATION = '，,、。！？!?；;：:“”"'
 _SPEECH_SPACES = " \t\u3000"
 _SPEECH_CLAUSE_BOUNDARIES = _SPEECH_SPACES + "\n" + _SPEECH_PUNCTUATION
 
@@ -65,6 +65,7 @@ def _rendered_quote_has_speaker(
     body: str,
     speaker: str,
     line: str,
+    sorted_full_refs: list[str],
     sorted_base_names: list[str],
 ) -> bool:
     needle = f"说：“{line}”"
@@ -81,24 +82,25 @@ def _rendered_quote_has_speaker(
                 clause = clause[idx + 1 :]
                 break
         clause = clause.lstrip(_SPEECH_SPACES)
-        matched: str | None = None
-        if "/" in clause:
+        full_match = _match_trailing_speaker(clause, sorted_full_refs)
+        matched = full_match.split("/", 1)[0] if full_match is not None else None
+        if matched is None and "/" in clause:
             left, _deriv = clause.rsplit("/", 1)
             matched = _match_trailing_speaker(left, sorted_base_names)
-        else:
-            matched = _match_trailing_speaker(clause, sorted_base_names)
         if matched == speaker:
             return True
 
 
-def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], set[tuple[str, str]]]:
+def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], set[tuple[str, str]], bool]:
     speakers: list[str] = []
     inline_lines: set[tuple[str, str]] = set()
+    has_inline_say = False
     rendered_lines: list[str] = []
     for raw_line in body.split("\n"):
         pieces: list[str] = []
         for part in split_speech_line(raw_line):
             if isinstance(part, SpeechMark) and part.syntax == "say" and part.speaker:
+                has_inline_say = True
                 if part.speaker not in speakers:
                     speakers.append(part.speaker)
                 inline_lines.add((part.speaker_reference, part.text))
@@ -111,7 +113,7 @@ def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], set[tup
             else:
                 pieces.append(unescape_speech_xml(part))
         rendered_lines.append("".join(pieces))
-    return "\n".join(rendered_lines), speakers, inline_lines
+    return "\n".join(rendered_lines), speakers, inline_lines, has_inline_say
 
 
 def _build_voice_style_lines(speakers: list[str], characters: dict[str, Any]) -> list[str]:
@@ -142,7 +144,7 @@ def render_storyboard_video_prompt(
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("prompt must not be empty")
     raw_body, _ = split_avoid_lines(prompt)
-    body, inline_speakers, inline_lines = _render_inline_storyboard_speech(raw_body)
+    body, inline_speakers, inline_lines, has_inline_say = _render_inline_storyboard_speech(raw_body)
     legacy_dialogue = utterances_to_dialogue(item.get("utterances") if item else None)
 
     speakers = list(inline_speakers)
@@ -159,23 +161,36 @@ def render_storyboard_video_prompt(
             body = f"{header}\n\n{body}" if body else header
 
     if legacy_dialogue:
-        known_names: set[str] = set(speakers)
+        known_full_refs: set[str] = {ref for ref, _ in inline_lines if ref}
+        known_full_refs.update(speakers)
         if voice_characters:
-            known_names.update(str(k).split("/", 1)[0] for k in voice_characters)
+            for raw_char, char_info in voice_characters.items():
+                char_str = str(raw_char)
+                known_full_refs.add(char_str)
+                if isinstance(char_info, Mapping):
+                    derivs = char_info.get("derivatives")
+                    if isinstance(derivs, Mapping):
+                        base_char = char_str.split("/", 1)[0]
+                        known_full_refs.update(f"{base_char}/{d}" for d in derivs if isinstance(d, str) and d)
         if item:
             for cast_key in ("characters_in_scene", "characters_in_segment", "characters_in_shot"):
                 cast_val = item.get(cast_key)
                 if isinstance(cast_val, list):
-                    known_names.update(str(name).split("/", 1)[0] for name in cast_val if isinstance(name, str))
-        sorted_base_names = sorted((name for name in known_names if name), key=len, reverse=True)
+                    known_full_refs.update(str(name) for name in cast_val if isinstance(name, str) and name)
+        known_base_names = {ref.split("/", 1)[0] for ref in known_full_refs if ref}
+        sorted_full_refs = sorted(known_full_refs, key=len, reverse=True)
+        sorted_base_names = sorted(known_base_names, key=len, reverse=True)
         spoken_lines: list[str] = []
         for entry in legacy_dialogue:
             speaker = entry["speaker"]
             line = entry["line"]
             rendered_line = f"{speaker}说：“{line}”"
-            already_rendered = (speaker, line) in inline_lines or _rendered_quote_has_speaker(
-                body, speaker, line, sorted_base_names
-            )
+            if has_inline_say:
+                already_rendered = (speaker, line) in inline_lines or f"\n{rendered_line}\n" in f"\n{body}\n"
+            else:
+                already_rendered = f"\n{rendered_line}\n" in f"\n{body}\n" or _rendered_quote_has_speaker(
+                    body, speaker, line, sorted_full_refs, sorted_base_names
+                )
             if not already_rendered:
                 spoken_lines.append(rendered_line)
         if spoken_lines:

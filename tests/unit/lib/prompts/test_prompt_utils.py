@@ -1,5 +1,7 @@
 from typing import ClassVar
 
+import pytest
+
 from lib.prompts.prompt_utils import (
     render_storyboard_video_prompt,
     split_avoid_lines,
@@ -211,3 +213,62 @@ class TestRenderStoryboardVideoPrompt:
             )
             == suffix_once
         )
+
+    @pytest.mark.parametrize(
+        ("prompt", "legacy_speaker", "voices", "expect_both"),
+        [
+            (
+                '镜头缓推，<say who="O\'Connor">快走</say>',
+                "Connor",
+                {"O'Connor": {"voice_style": "沙哑"}, "Connor": {"voice_style": "清亮"}},
+                True,
+            ),
+            (
+                '镜头缓推，<say who="O\'Connor">快走</say>',
+                "O'Connor",
+                {"O'Connor": {"voice_style": "沙哑"}},
+                False,
+            ),
+            (
+                '镜头缓推，<say who="Dr. John Doe">快走</say>',
+                "Doe",
+                {"Dr. John Doe": {"voice_style": "稳重"}, "Doe": {"voice_style": "低沉"}},
+                True,
+            ),
+            (
+                '镜头缓推，<say who="Dr. John Doe">快走</say>',
+                "Dr. John Doe",
+                {"Dr. John Doe": {"voice_style": "稳重"}},
+                False,
+            ),
+            (
+                '日/内 <say who="林晓">快走</say>',
+                "林晓",
+                {"林晓": {"voice_style": "坚定"}},
+                False,
+            ),
+            (
+                '王/林晓同框 <say who="林晓">快走</say>',
+                "王",
+                {"王": {"voice_style": "低沉"}, "林晓": {"voice_style": "坚定"}},
+                True,
+            ),
+        ],
+    )
+    def test_punctuated_names_and_action_slashes_stay_accurate_and_five_pass_idempotent(
+        self,
+        prompt: str,
+        legacy_speaker: str,
+        voices: dict[str, dict[str, str]],
+        expect_both: bool,
+    ):
+        item = {"utterances": [{"kind": "dialogue", "speaker": legacy_speaker, "text": "快走"}]}
+        first = render_storyboard_video_prompt(prompt, item, content_mode="drama", voice_characters=voices)
+        if expect_both:
+            assert f"\n\n{legacy_speaker}说：“快走”" in first
+        else:
+            assert first.count("说：“快走”") == 1
+        current = first
+        for _ in range(4):
+            current = render_storyboard_video_prompt(current, item, content_mode="drama", voice_characters=voices)
+            assert current == first
