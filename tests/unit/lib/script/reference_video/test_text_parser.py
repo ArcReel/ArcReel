@@ -579,5 +579,6 @@ class TestInlineSayTagContract:
         assert rewritten == '@[月台] 远景，<say who="张三">快去@[站台]集合</say>'
 
         multiline_tag = format_say_tag("张三", "第一句\r\n第二句")
-        assert "\n" not in multiline_tag and "\r" not in multiline_tag
+        assert "\n" not in multiline_tag
+        assert "\r" not in multiline_tag
         assert [(m.speaker, m.text) for m in line_speech_marks(multiline_tag)] == [("张三", "第一句 第二句")]
