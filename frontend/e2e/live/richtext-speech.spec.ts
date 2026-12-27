@@ -179,6 +179,7 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
   await expect(refItems).toHaveCount(2);
   await expect(refItems.nth(0)).toContainText("站台");
   await expect(refItems.nth(1)).toContainText("林晓 / 劲装");
+  await expect(inspector.getByTestId("offscreen-voices-badge")).toContainText("画外音色 · 陆远");
 
   await inspector.getByRole("button", { name: /查看最终提示词/ }).click();
   const previewDialog = page.getByRole("dialog", { name: "参考生视频提示词" });
@@ -209,6 +210,11 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
 
   await page.reload();
   await expect(inspector.getByRole("textbox", { name: "画外音" })).toHaveValue("那班列车终究没有停下。");
+  await inspector.getByRole("textbox", { name: "画外音" }).fill("");
+  await inspector.getByTestId("shot-inspector-footer").getByRole("button", { name: "保存" }).click();
+  await expect(inspector.getByTestId("shot-inspector-footer")).toHaveCount(0);
+  await page.reload();
+  await expect(inspector.getByRole("textbox", { name: "画外音" })).toHaveValue("");
 
   await page.goto(`/app/studio/${name}/episodes/1/shots?shot=E1U1`);
   await expect(inspector.getByTestId("mention-pill-站台")).toBeVisible();
@@ -216,6 +222,10 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
   await expect(inspector.getByTestId("say-speaker-badge")).toHaveCount(2);
   await expect(inspector.getByTitle("林晓/劲装")).toHaveText("快上车");
   await expect(inspector.getByTitle("陆远")).toHaveText("别等我了");
+
+  await page.getByRole("navigation", { name: "阶段", exact: true }).getByRole("button", { name: /脚本/ }).click();
+  await expect(page.getByTestId("studio-stage")).not.toContainText("<say");
+  await expect(page.getByTestId("studio-stage")).toContainText("快上车");
   } finally {
     await request.delete(`/api/v1/providers/ark/credentials/${credId}`);
   }

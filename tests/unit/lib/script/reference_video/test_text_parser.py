@@ -571,3 +571,13 @@ class TestInlineSayTagContract:
             lambda name, is_speaker: "@[王五]" if (name == "张三/劲装" and is_speaker) else None,
         )
         assert remapped == '@[张三/劲装] 拔剑，<say who="王五">来吧！</say>'
+
+    def test_rewrite_mentions_preserves_spoken_text_inside_say_body_and_normalizes_multiline_say(self):
+        source = '@[站台] 远景，<say who="张三">快去@[站台]集合</say>'
+        rewritten, count = rewrite_mentions(source, "站台", "月台")
+        assert count == 1
+        assert rewritten == '@[月台] 远景，<say who="张三">快去@[站台]集合</say>'
+
+        multiline_tag = format_say_tag("张三", "第一句\r\n第二句")
+        assert "\n" not in multiline_tag and "\r" not in multiline_tag
+        assert [(m.speaker, m.text) for m in line_speech_marks(multiline_tag)] == [("张三", "第一句 第二句")]

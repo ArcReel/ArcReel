@@ -1745,6 +1745,7 @@ export default {
   'reference_editor_unknown_mentions_label': '未注册提及',
   'reference_editor_unknown_mention': '未注册：@{{name}}（商品/角色/场景/道具中都未找到）',
   'reference_editor_current_refs_label': '当前参考图',
+  'reference_editor_offscreen_voices': '画外音色 · {{names}}',
   'reference_editor_current_ref_index': '图 {{index}}',
   'reference_editor_current_ref_no_image': '缺资产图',
   'reference_editor_current_ref_unregistered': '未登记',

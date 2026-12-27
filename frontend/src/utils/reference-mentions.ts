@@ -50,7 +50,8 @@ export function escapePlainPromptText(value: string): string {
 }
 
 export function formatSayTag(who: string, text: string): string {
-  return `<say who="${escapeSpeechAttr(who)}">${escapeSpeechBody(text)}</say>`;
+  const singleLine = text.replace(/[\r\n]+/g, " ");
+  return `<say who="${escapeSpeechAttr(who)}">${escapeSpeechBody(singleLine)}</say>`;
 }
 
 export function hasSayTag(text: string): boolean {

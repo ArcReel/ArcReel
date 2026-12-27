@@ -64,7 +64,7 @@ export interface DramaScene {
   video_resolution?: string | null;
   image_prompt: string | null;
   video_prompt: string | null;
-  voiceover?: string | null;
+  voiceover?: string;
   utterances?: Utterance[];
   scene_description?: string;
   source_text?: string;

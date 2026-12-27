@@ -208,6 +208,10 @@ function serializeParagraph(paragraph: PMNode): string {
   paragraph.forEach((child) => {
     if (child.type === promptRichTextSchema.nodes.mention) {
       flushSay();
+      const prev = pieces[pieces.length - 1] ?? "";
+      if (prev && /[A-Za-z0-9._%+-]$/u.test(prev)) {
+        pieces.push(" ");
+      }
       pieces.push(formatMentionToken(String(child.attrs.name ?? ""), String(child.attrs.raw ?? "")));
       return;
     }

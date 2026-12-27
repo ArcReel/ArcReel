@@ -24,7 +24,7 @@ export interface ReferenceVideoUnit {
   video_resolution?: string | null;
   unit_id: string;
   text: string;
-  voiceover?: string | null;
+  voiceover?: string;
   duration_seconds: number | null;
   note: string | null;
   generated_assets?: UnitGeneratedAssets;

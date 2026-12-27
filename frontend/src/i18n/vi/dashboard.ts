@@ -1736,6 +1736,7 @@ export default {
   'reference_editor_unknown_mentions_label': 'Mention chưa đăng ký',
   'reference_editor_unknown_mention': 'Chưa đăng ký: @{{name}} (không có trong hàng hóa/nhân vật/cảnh/đạo cụ)',
   'reference_editor_current_refs_label': 'Ảnh tham chiếu hiện tại',
+  'reference_editor_offscreen_voices': 'Giọng ngoài hình: {{names}}',
   'reference_editor_current_ref_index': 'Ảnh {{index}}',
   'reference_editor_current_ref_no_image': 'Thiếu ảnh',
   'reference_editor_current_ref_unregistered': 'Chưa đăng ký',

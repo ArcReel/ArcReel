@@ -1004,6 +1004,10 @@ def test_reference_unit_say_voiceover_and_fail_loud_write_boundary(tmp_path: Pat
             },
             "mixed_speech",
         ),
+        (
+            {"text": "@[林晓]：{快走} {这年冬天}"},
+            "mixed_speech",
+        ),
     ]:
         before_bytes = (pm.get_project_path("ref-demo") / "scripts" / "episode_1.json").read_bytes()
         failed = run([{"op": "update", "id": "E1U1", "fields": bad_fields}])

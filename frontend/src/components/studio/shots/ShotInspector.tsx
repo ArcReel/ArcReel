@@ -161,7 +161,7 @@ function VoiceoverField({
 }: {
   value: string;
   disabled?: boolean;
-  onChange: (next: string | null) => void;
+  onChange: (next: string) => void;
 }) {
   const { t } = useTranslation("dashboard");
   return (
@@ -174,7 +174,7 @@ function VoiceoverField({
         disabled={disabled}
         className="min-h-14 rounded-xl border border-border/50 bg-background/85 text-sm leading-relaxed focus-visible:border-primary/50 dark:bg-background/85"
         value={value}
-        onChange={(e) => onChange(e.target.value || null)}
+        onChange={(e) => onChange(e.target.value)}
       />
     </label>
   );
@@ -286,7 +286,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           data-testid="extract-legacy-voiceover"
           onClick={() => {
             const combinedVo = [value.voiceover?.trim(), legacyRefVoiceover.voiceover].filter(Boolean).join("\n");
-            patch({ text: legacyRefVoiceover.cleanedPrompt, voiceover: combinedVo || null });
+            patch({ text: legacyRefVoiceover.cleanedPrompt, voiceover: combinedVo });
           }}
         >
           {t("shots_extract_legacy_voiceover")}
@@ -529,7 +529,7 @@ function StoryboardFields({
     const nextFields: Shot = { video_prompt: nextVideoPrompt, utterances: [] };
     if (voiceoverLines.length > 0) {
       if (kind === "scenes") {
-        nextFields.voiceover = [value.voiceover?.trim(), ...voiceoverLines].filter(Boolean).join("\n") || null;
+        nextFields.voiceover = [value.voiceover?.trim(), ...voiceoverLines].filter(Boolean).join("\n");
       } else {
         nextFields[body] = [bodyText.trim(), ...voiceoverLines].filter(Boolean).join("\n");
       }

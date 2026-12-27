@@ -46,15 +46,13 @@ def require_image_prompt(prompt: object) -> str:
     return prompt.strip()
 
 
-def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], bool]:
+def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str]]:
     speakers: list[str] = []
-    has_inline_say = False
     rendered_lines: list[str] = []
     for raw_line in body.split("\n"):
         pieces: list[str] = []
         for part in split_speech_line(raw_line):
             if isinstance(part, SpeechMark) and part.syntax == "say" and part.speaker:
-                has_inline_say = True
                 if part.speaker not in speakers:
                     speakers.append(part.speaker)
                 pieces.append(f"{part.speaker_reference}说：“{part.text}”")
@@ -63,7 +61,7 @@ def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], bool]:
             else:
                 pieces.append(unescape_speech_xml(part))
         rendered_lines.append("".join(pieces))
-    return "\n".join(rendered_lines), speakers, has_inline_say
+    return "\n".join(rendered_lines), speakers
 
 
 def _build_voice_style_lines(speakers: list[str], characters: dict[str, Any]) -> list[str]:
@@ -94,8 +92,8 @@ def render_storyboard_video_prompt(
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("prompt must not be empty")
     raw_body, _ = split_avoid_lines(prompt)
-    body, inline_speakers, has_inline_say = _render_inline_storyboard_speech(raw_body)
-    legacy_dialogue = [] if has_inline_say else utterances_to_dialogue(item.get("utterances") if item else None)
+    body, inline_speakers = _render_inline_storyboard_speech(raw_body)
+    legacy_dialogue = utterances_to_dialogue(item.get("utterances") if item else None)
 
     speakers = list(inline_speakers)
     for entry in legacy_dialogue:

@@ -59,7 +59,8 @@ def escape_plain_prompt_text(value: str) -> str:
 
 
 def format_say_tag(who: str, text: str) -> str:
-    return f'<say who="{escape_speech_attr(who)}">{escape_speech_body(text)}</say>'
+    single_line = re.sub(r"[\r\n]+", " ", text)
+    return f'<say who="{escape_speech_attr(who)}">{escape_speech_body(single_line)}</say>'
 
 
 def has_say_tag(text: str) -> bool:
@@ -410,10 +411,14 @@ def rewrite_mentions(text: str, old_name: str, new_name: str) -> tuple[str, int]
     pieces: list[str] = []
     last = 0
     count = 0
+    say_matches = list(_SAY_TAG_RE.finditer(text))
+    say_full_spans = [match.span(0) for match in say_matches]
     token_spans: list[tuple[int, int, str, Literal["mention", "say"]]] = [
-        (start, end, name, "mention") for start, end, name in _iter_mentions(text)
+        (start, end, name, "mention")
+        for start, end, name in _iter_mentions(text)
+        if not any(start < say_end and end > say_start for say_start, say_end in say_full_spans)
     ]
-    for match in _SAY_TAG_RE.finditer(text):
+    for match in say_matches:
         raw_who = unescape_speech_xml(match.group(1) if match.group(1) is not None else (match.group(2) or ""))
         who_span = match.span(1) if match.group(1) is not None else match.span(2)
         if who_span[0] >= 0:

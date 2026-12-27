@@ -10,7 +10,13 @@ import {
 } from "@/components/shared/media/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useProjectsStore } from "@/stores/projects-store";
-import { formatReferenceName, normalizeAssetName, splitDerivativeReference } from "@/utils/reference-mentions";
+import {
+  characterReferenceForms,
+  formatReferenceName,
+  normalizeAssetName,
+  splitDerivativeReference,
+} from "@/utils/reference-mentions";
+import type { ProjectData } from "@/types";
 import type { AssetKind } from "@/types/generation/reference-video";
 
 export const MENTION_PICKER_DEFAULT_ID = "reference-editor-picker";
@@ -19,6 +25,29 @@ export interface MentionCandidate {
   name: string;
   imagePath: string | null;
   originals?: string[];
+}
+
+export function buildMentionCandidates(
+  project: ProjectData | null | undefined,
+): Record<AssetKind, MentionCandidate[]> {
+  const product = Object.entries(project?.products ?? {}).map(([name, item]) => ({
+    name,
+    imagePath: item.product_sheet || item.reference_images?.[0] || null,
+    originals: item.product_sheet ? undefined : item.reference_images,
+  }));
+  const scene = Object.entries(project?.scenes ?? {}).map(([name, item]) => ({
+    name,
+    imagePath: item.scene_sheet || null,
+  }));
+  const prop = Object.entries(project?.props ?? {}).map(([name, item]) => ({
+    name,
+    imagePath: item.prop_sheet || null,
+  }));
+  const character = characterReferenceForms(project?.characters).map((form) => ({
+    name: form.name,
+    imagePath: form.asset.character_sheet ?? null,
+  }));
+  return { product, character, scene, prop };
 }
 
 type TabKey = "all" | AssetKind;

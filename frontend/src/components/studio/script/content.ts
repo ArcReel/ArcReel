@@ -6,7 +6,7 @@ export type Kind = "segments" | "scenes" | "shots" | "video_units";
 export type Shot = Record<string, unknown> & {
   duration_seconds?: number | null;
   utterances?: Utterance[];
-  voiceover?: string | null;
+  voiceover?: string;
   end_frame_image?: string | null;
   section?: string;
   note?: string | null;
@@ -55,8 +55,9 @@ export function rows(script: EpisodeScript | undefined, kind: Kind): Shot[] {
 
 /** 相对原稿实际改动的字段；改了又改回不算改动，缺省与 null 视为相同。 */
 export function changedFields(original: Shot, part: Shot): Shot {
+  const normalize = (key: string, val: unknown) => (key === "voiceover" ? (val ?? "") : (val ?? null));
   return Object.fromEntries(
-    Object.entries(part).filter(([key, value]) => JSON.stringify(value ?? null) !== JSON.stringify(original[key] ?? null)),
+    Object.entries(part).filter(([key, value]) => JSON.stringify(normalize(key, value)) !== JSON.stringify(normalize(key, original[key]))),
   );
 }
 
@@ -70,6 +71,7 @@ export function blank(kind: Kind, excerpt = ""): Shot {
     [body]: kind === "shots" ? "" : excerpt,
     duration_seconds: null,
     ...(kind === "segments" ? {} : { source_text: excerpt }),
+    ...(kind === "video_units" || kind === "scenes" ? { voiceover: "" } : {}),
     ...(kind === "shots" ? { section: "", products_in_shot: [] } : {}),
     ...(cast ? { [cast]: [], scenes: [], props: [], image_prompt: null, video_prompt: null, utterances: [] } : {}),
   };
@@ -149,8 +151,8 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
   const text = shot[body] ?? "";
   if (shot.voiceover?.trim()) {
     const [voFirst, voSecond] = halve(shot.voiceover);
-    parts[0].voiceover = voFirst || null;
-    parts[1].voiceover = voSecond || null;
+    parts[0].voiceover = voFirst || "";
+    parts[1].voiceover = voSecond || "";
   }
   if (lines.length > 1) {
     const at = Math.ceil(lines.length / 2);

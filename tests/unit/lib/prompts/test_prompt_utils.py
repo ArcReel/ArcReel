@@ -94,3 +94,15 @@ class TestRenderStoryboardVideoPrompt:
         assert "<say" not in rendered
         assert "Voice_Profiles:" not in rendered
         assert "Dialogue:" not in rendered
+
+    def test_inline_say_coexisting_with_legacy_utterances_renders_both_speakers(self):
+        rendered = render_storyboard_video_prompt(
+            '镜头缓推，<say who="王">你来了。</say>',
+            {"utterances": [{"kind": "dialogue", "speaker": "李", "text": "久等了。"}]},
+            content_mode="drama",
+            voice_characters={**self.CHARACTERS, "李": {"voice_style": "清亮克制"}},
+        )
+        assert "王的声音特征：低沉沙哑。" in rendered
+        assert "李的声音特征：清亮克制。" in rendered
+        assert "王说：“你来了。”" in rendered
+        assert "李说：“久等了。”" in rendered

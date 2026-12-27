@@ -585,6 +585,13 @@ class ScriptBatchEditor:
                         )
                     )
                 warnings: list[dict[str, Any]] = []
+                is_history_op = bool(command.operations) and isinstance(command.operations[0], HistoryOperation)
+                original_items, original_id_field, _ = resolve_items(original)
+                original_rows = {
+                    str(row.get(original_id_field)): row
+                    for row in original_items
+                    if isinstance(row, dict) and isinstance(row.get(original_id_field), str)
+                }
                 admission_items, admission_id_field, admission_kind = resolve_items(candidate)
                 indexed_items = {
                     str(row.get(admission_id_field)): (row_index, row)
@@ -595,11 +602,21 @@ class ScriptBatchEditor:
                     if item_id not in affected_ids:
                         continue
                     row_entry = indexed_items.get(item_id)
+                    before_row = original_rows.get(item_id)
+                    speech_text_authored = (
+                        not is_history_op
+                        and row_entry is not None
+                        and (
+                            _uses_say_or_voiceover(row_entry[1])
+                            or (
+                                admission_kind == "video_units"
+                                and (before_row is None or before_row.get("text") != row_entry[1].get("text"))
+                            )
+                        )
+                    )
                     for p in admission.problems:
                         if p.code in {SpeechProblemCode.PARSE_FAILED, SpeechProblemCode.EMPTY_SPEAKER} or (
-                            p.code is SpeechProblemCode.MIXED_SPEECH
-                            and row_entry is not None
-                            and _uses_say_or_voiceover(row_entry[1])
+                            p.code is SpeechProblemCode.MIXED_SPEECH and speech_text_authored
                         ):
                             row_index = row_entry[0] if row_entry is not None else 0
                             full_locations = tuple(
@@ -1006,7 +1023,7 @@ def _speech_problem_action_hint(code: SpeechProblemCode) -> str:
     if code is SpeechProblemCode.EMPTY_SPEAKER:
         return '请为 <say who="角色名">台词</say> 指定非空的已登记角色名'
     if code is SpeechProblemCode.MIXED_SPEECH:
-        return "同一镜头不能同时包含 <say> 角色台词与后期旁白，请拆分为两镜或只保留其一"
+        return "同一镜头不能同时包含角色台词与后期旁白，请拆分为两镜或只保留其一"
     return '请检查 <say who="角色名">台词</say> 是否成对闭合、属性完整且台词非空；后期旁白请写入独立的 voiceover 字段'
 
 

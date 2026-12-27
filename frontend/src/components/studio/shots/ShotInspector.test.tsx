@@ -437,7 +437,7 @@ it("renders dedicated voiceover box, alerts on mixed speech, and extracts legacy
     status: "ready",
     shots: [
       shotFacts(
-        { unit_id: target.id, text: '@[林晓]转身，<say who="林晓">快走！</say>', voiceover: null, duration_seconds: 5 },
+        { unit_id: target.id, text: '@[林晓]转身，<say who="林晓">快走！</say>', voiceover: "", duration_seconds: 5 },
         "video_units",
       ),
     ],
@@ -478,7 +478,7 @@ it("migrates legacy storyboard utterances into inline <say> video_prompt and ded
           image_prompt: "中景",
           video_prompt: "镜头缓推",
           utterances: [
-            { kind: "dialogue", speaker: "林晓", text: "别回头" },
+            { kind: "dialogue", speaker: "林晓", text: "别回头\n快走" },
             { kind: "voiceover", speaker: null, text: "风声更紧了" },
           ],
         },
@@ -492,7 +492,56 @@ it("migrates legacy storyboard utterances into inline <say> video_prompt and ded
   fireEvent.click(screen.getByTestId("migrate-legacy-utterances"));
 
   expect(screen.getByTestId("say-speaker-badge")).toHaveTextContent("林晓");
-  expect(screen.getByTitle("林晓")).toHaveTextContent("别回头");
+  expect(screen.getByTitle("林晓")).toHaveTextContent("别回头 快走");
   expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("风声更紧了");
   expect(screen.queryByTestId("migrate-legacy-utterances")).not.toBeInTheDocument();
+});
+
+it("saves empty string when clearing persisted voiceover", async () => {
+  const user = userEvent.setup();
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
+    success: true,
+    revision: 4,
+    before_revision: 3,
+    affected_ids: [target.id],
+    script: "episode_1.json",
+    episode: 1,
+    problems: [],
+  });
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "drama",
+      generation_mode: "reference_video",
+      style: "",
+      episodes: [],
+      characters: {},
+    },
+  });
+  const refRead: EpisodeScriptRead = {
+    kind: "video_units",
+    file: "episode_1.json",
+    revision: 3,
+    status: "ready",
+    shots: [
+      shotFacts(
+        { unit_id: target.id, text: "远景列车驶离", voiceover: "旧旁白", duration_seconds: 5 },
+        "video_units",
+      ),
+    ],
+  };
+  inspector(refRead);
+  const voBox = screen.getByRole("textbox", { name: "画外音" });
+  expect(voBox).toHaveValue("旧旁白");
+  await user.clear(voBox);
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      target.project,
+      expect.objectContaining({
+        operations: [{ op: "update", id: target.id, fields: { voiceover: "" } }],
+      }),
+    ),
+  );
 });

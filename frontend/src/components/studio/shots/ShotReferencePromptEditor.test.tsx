@@ -127,6 +127,7 @@ describe("ShotReferencePromptEditor", () => {
 
     expect(onChange.mock.calls.at(-1)?.[0]).toBe('<say who="张三">台词</say>');
     expect(screen.queryByRole("region", { name: "当前参考图" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("offscreen-voices-badge")).toHaveTextContent("画外音色 · 张三");
 
     const badge = screen.getByTestId("say-speaker-badge");
     expect(badge).toHaveTextContent("张三");

@@ -1774,6 +1774,7 @@ export default {
   'reference_editor_unknown_mentions_label': 'Незарегистрированные упоминания',
   'reference_editor_unknown_mention': 'Не зарегистрировано: @{{name}} (не найдено среди товаров, персонажей, сцен и реквизита)',
   'reference_editor_current_refs_label': 'Текущие референсы',
+  'reference_editor_offscreen_voices': 'Голос за кадром: {{names}}',
   'reference_editor_current_ref_index': 'Изобр. {{index}}',
   'reference_editor_current_ref_no_image': 'Нет изображения',
   'reference_editor_current_ref_unregistered': 'Не зарегистрировано',

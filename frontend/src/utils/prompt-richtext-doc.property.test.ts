@@ -143,4 +143,16 @@ describe("prompt-richtext-doc property and legacy tests", () => {
       voiceover: "那年冬天格外漫长。",
     });
   });
+
+  it("guards ASCII left boundaries before mention pills so Pan + @[站台] never degrades into plain text", () => {
+    const p = promptRichTextSchema.nodes.paragraph.create(null, [
+      promptRichTextSchema.text("Pan"),
+      promptRichTextSchema.nodes.mention.create({ name: "站台", raw: "@[站台]" }),
+      promptRichTextSchema.text(" wide shot"),
+    ]);
+    const doc = promptRichTextSchema.nodes.doc.create(null, [p]);
+    const serialized = serializeDocToPrompt(doc);
+    expect(serialized).toBe("Pan @[站台] wide shot");
+    expect(collectDocMentions(parsePromptToDoc(serialized, { parseMentions: true }))).toEqual(["站台"]);
+  });
 });

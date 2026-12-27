@@ -1745,6 +1745,7 @@ export default {
   'reference_editor_unknown_mentions_label': 'Unregistered mentions',
   'reference_editor_unknown_mention': 'Unregistered: @{{name}} (not found in merchandise/characters/scenes/props)',
   'reference_editor_current_refs_label': 'Current reference images',
+  'reference_editor_offscreen_voices': 'Off-screen voice: {{names}}',
   'reference_editor_current_ref_index': 'Image {{index}}',
   'reference_editor_current_ref_no_image': 'No sheet',
   'reference_editor_current_ref_unregistered': 'Unregistered',

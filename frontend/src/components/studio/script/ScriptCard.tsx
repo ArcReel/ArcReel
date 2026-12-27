@@ -3,8 +3,11 @@ import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, ChevronRight, Plus, Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import type { MentionLookup } from "@/utils/reference-mentions";
+import type { AssetKind } from "@/types/generation/reference-video";
+import { humanizePromptText, type MentionLookup } from "@/utils/reference-mentions";
 import { useStudio } from "../studio-context";
+import { RichPromptEditor } from "../shots/RichPromptEditor";
+import type { MentionCandidate } from "../shots/ShotMentionPicker";
 import { ShotPresence } from "../shots/ShotPresence";
 import { shapes, shotAssetFields, type Kind, type Shot } from "./content";
 import { DialogueOverflowBanner, type DefaultTiers } from "./DialogueOverflowBanner";
@@ -16,11 +19,11 @@ type Script = ReturnType<typeof useScript>;
 type CardAction = "insert" | "up" | "down" | "delete" | "confirm" | "cancel";
 
 export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active, split, seconds,
-  first, last, removing, patch, action, defaults, lookup, select, passage, locate, actions }: {
+  first, last, removing, patch, action, defaults, lookup, candidates, projectName, disabled = false, select, passage, locate, actions }: {
   actions: ReactNode; id: string; row: Shot; part: number; kind: Kind; active: boolean;
   split: boolean; seconds: number; first: boolean; last: boolean; removing: boolean;
   patch: Script["patch"]; action: (id: string, command: CardAction) => void; select: Script["setActive"];
-  defaults: DefaultTiers; lookup: MentionLookup; passage?: number; locate: (index: number) => void;
+  defaults: DefaultTiers; lookup: MentionLookup; candidates?: Partial<Record<AssetKind, MentionCandidate[]>>; projectName?: string; disabled?: boolean; passage?: number; locate: (index: number) => void;
 }) {
   const { t } = useTranslation("dashboard");
   const { openFocus } = useStudio();
@@ -60,31 +63,80 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
       </div>}
       <DialogueOverflowBanner value={row} seconds={seconds} reference={!cast} first={part < 1}
         defaults={defaults} patch={edit} split={divide} />
-      <label className="sb-field"><span>{t(`script_${body}`)}</span>
-        <Textarea rows={1} value={row[body] ?? ""} placeholder={t(body === "text" ? "shots_manuscript_hint" : "script_edit")}
-          onChange={e => edit({ [body]: e.target.value })}/>
-      </label>
+      {kind === "video_units" ? (
+        <div className="sb-field">
+          <span>{t(`script_${body}`)}</span>
+          {active ? (
+            <RichPromptEditor
+              value={row.text ?? ""}
+              onChange={(next) => edit({ text: next })}
+              lookup={lookup}
+              candidates={candidates}
+              enableMentions
+              projectName={projectName}
+              placeholder={t("shots_manuscript_hint")}
+              ariaLabel={t(`script_${body}`)}
+              disabled={disabled}
+              compact
+            />
+          ) : (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => select(id)}
+              className="min-h-11 w-full rounded-xl border border-transparent px-2.5 py-1.5 text-left text-base leading-relaxed whitespace-pre-wrap hover:bg-muted/50"
+            >
+              {row.text ? humanizePromptText(row.text, { formatMentions: true }) : <span className="text-muted-foreground">{t("shots_manuscript_hint")}</span>}
+            </button>
+          )}
+        </div>
+      ) : (
+        <label className="sb-field"><span>{t(`script_${body}`)}</span>
+          <Textarea rows={1} value={row[body] ?? ""} placeholder={t("script_edit")}
+            onChange={e => edit({ [body]: e.target.value })}/>
+        </label>
+      )}
       {(kind === "video_units" || kind === "scenes") && (active || Boolean(row.voiceover?.trim())) && (
         <label className="sb-field"><span>{t("shots_voiceover_label")}</span>
           <Textarea rows={1} aria-label={t("script_voiceover")} value={row.voiceover ?? ""}
             placeholder={t("shots_voiceover_placeholder")}
-            onChange={e => edit({ voiceover: e.target.value || null })}/>
+            onChange={e => edit({ voiceover: e.target.value })}/>
         </label>
       )}
       {cast && <>
         <div className="sb-fold" inert={active} aria-hidden={active}>
           <div className="sb-field">
             <span>{t("script_visual")} / {t("script_camera")}</span>
-            <p className="truncate px-1.5 text-sm text-muted-foreground">{[row.image_prompt, row.video_prompt].filter(Boolean).join(" · ") || "—"}</p>
+            <p className="truncate px-1.5 text-sm text-muted-foreground">
+              {[row.image_prompt, row.video_prompt ? humanizePromptText(row.video_prompt, { formatMentions: false }) : null].filter(Boolean).join(" · ") || "—"}
+            </p>
           </div>
         </div>
         <div className="sb-fold" inert={!active}>
           <ShotPresence className="sb-prompts">
             {active && (["image_prompt", "video_prompt"] as const).map(field =>
-              <label key={field} className="sb-field"><span>{t(field === "image_prompt" ? "script_visual" : "script_camera")}</span>
-                <Textarea rows={1} aria-label={t(`script_${field}`)} value={row[field] ?? ""} placeholder={t(`script_${field}`)}
-                  onChange={e => edit({ [field]: e.target.value || null })}/>
-              </label>)}
+              field === "video_prompt" ? (
+                <div key={field} className="sb-field">
+                  <span>{t("script_camera")}</span>
+                  <RichPromptEditor
+                    value={row.video_prompt ?? ""}
+                    onChange={(next) => edit({ video_prompt: next || null })}
+                    lookup={lookup}
+                    characterOptions={candidates?.character}
+                    enableMentions={false}
+                    projectName={projectName}
+                    placeholder={t("script_video_prompt")}
+                    ariaLabel={t("script_video_prompt")}
+                    disabled={disabled}
+                    compact
+                  />
+                </div>
+              ) : (
+                <label key={field} className="sb-field"><span>{t("script_visual")}</span>
+                  <Textarea rows={1} aria-label={t(`script_${field}`)} value={row[field] ?? ""} placeholder={t(`script_${field}`)}
+                    onChange={e => edit({ [field]: e.target.value || null })}/>
+                </label>
+              ))}
           </ShotPresence>
         </div>
         {(row.utterances?.length ?? 0) > 0 && <div className="sb-lines"><ShotLines kind={kind} value={row} patch={edit} /></div>}

@@ -2,15 +2,17 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, ImageOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { type MentionCandidate } from "./ShotMentionPicker";
+import { buildMentionCandidates } from "./ShotMentionPicker";
 import { RichPromptEditor } from "./RichPromptEditor";
 import { ASSET_COLORS, assetColor } from "@/utils/asset-colors";
 import {
   buildMentionLookup,
-  characterReferenceForms,
   extractMentions,
   formatReferenceName,
+  lineSpeechMarks,
   normalizeAssetName,
+  splitDerivativeReference,
+  splitScriptLines,
 } from "@/utils/reference-mentions";
 import { useProjectsStore } from "@/stores/projects-store";
 import { API } from "@/api";
@@ -209,24 +211,47 @@ function CurrentReferenceListItem({
 
 function CurrentReferencesStrip({
   items,
+  offscreenSpeakers,
   projectName,
 }: {
   items: DerivedReferenceItem[];
+  offscreenSpeakers: string[];
   projectName: string;
 }) {
   const { t } = useTranslation("dashboard");
   const fingerprints = useProjectsStore((s) => s.assetFingerprints);
 
-  if (items.length === 0) return null;
+  if (items.length === 0 && offscreenSpeakers.length === 0) return null;
+
+  if (items.length === 0) {
+    return (
+      <div className="mb-2 flex shrink-0 flex-wrap items-center gap-1.5">
+        <span
+          data-testid="offscreen-voices-badge"
+          className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+        >
+          {t("reference_editor_offscreen_voices", { names: offscreenSpeakers.join("、") })}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <section
       aria-label={t("reference_editor_current_refs_label")}
       className="mb-2 shrink-0 rounded-xl bg-muted/50 px-2.5 py-2"
     >
-      <div className="mb-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+      <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         <span className="font-medium">{t("reference_editor_current_refs_label")}</span>
         <span className="num">{items.length}</span>
+        {offscreenSpeakers.length > 0 && (
+          <span
+            data-testid="offscreen-voices-badge"
+            className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+          >
+            {t("reference_editor_offscreen_voices", { names: offscreenSpeakers.join("、") })}
+          </span>
+        )}
       </div>
       <ThumbnailPreviewGroup side="top">
         <ol className="relative flex items-center gap-2 overflow-x-auto scroll-fade-x pb-0.5">
@@ -261,28 +286,29 @@ export function ShotReferencePromptEditor({
   const project = useProjectsStore((s) => s.currentProjectData);
   const lookup = useMemo(() => buildMentionLookup(project), [project]);
 
-  const candidates: Record<AssetKind, MentionCandidate[]> = useMemo(() => {
-    const product = Object.entries(project?.products ?? {}).map(([name, item]) => ({
-      name,
-      imagePath: item.product_sheet || item.reference_images?.[0] || null,
-      originals: item.product_sheet ? undefined : item.reference_images,
-    }));
-    const scene = Object.entries(project?.scenes ?? {}).map(([name, item]) => ({
-      name,
-      imagePath: item.scene_sheet || null,
-    }));
-    const prop = Object.entries(project?.props ?? {}).map(([name, item]) => ({
-      name,
-      imagePath: item.prop_sheet || null,
-    }));
-    const character = characterReferenceForms(project?.characters).map((form) => ({
-      name: form.name,
-      imagePath: form.asset.character_sheet ?? null,
-    }));
-    return { product, character, scene, prop };
-  }, [project?.products, project?.characters, project?.scenes, project?.props]);
+  const candidates = useMemo(() => buildMentionCandidates(project), [project]);
 
   const mentionedNames = useMemo(() => extractMentions(currentText), [currentText]);
+
+  const offscreenSpeakers = useMemo(() => {
+    const visualCharacters = new Set(
+      mentionedNames
+        .filter((name) => lookup[name] === "character")
+        .map((name) => normalizeAssetName(splitDerivativeReference(name)[0])),
+    );
+    const seen = new Set<string>();
+    const names: string[] = [];
+    for (const line of splitScriptLines(currentText)) {
+      for (const mark of lineSpeechMarks(line)) {
+        const base = normalizeAssetName(mark.speaker);
+        if (!base || seen.has(base) || visualCharacters.has(base)) continue;
+        if (lookup[base] !== "character") continue;
+        seen.add(base);
+        names.push(mark.speaker);
+      }
+    }
+    return names;
+  }, [currentText, lookup, mentionedNames]);
 
   const unknownMentions = useMemo(
     () => mentionedNames.filter((name) => Boolean(name) && !Object.hasOwn(lookup, name)),
@@ -339,7 +365,11 @@ export function ShotReferencePromptEditor({
         </div>
       )}
 
-      <CurrentReferencesStrip items={currentReferences} projectName={projectName} />
+      <CurrentReferencesStrip
+        items={currentReferences}
+        offscreenSpeakers={offscreenSpeakers}
+        projectName={projectName}
+      />
 
       <RichPromptEditor
         value={currentText}
