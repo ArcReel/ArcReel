@@ -522,89 +522,129 @@ function StoryboardFields({
   const contextPreview = (bodyText || value.source_text || "").replace(/\s+/g, " ").trim();
 
   const migrateLegacyUtterances = () => {
-    const upgradedVideoPrompt = splitScriptLines(value.video_prompt ?? "")
-      .map((rawLine) =>
-        splitSpeechLine(rawLine)
-          .map((part) =>
-            isSpeechMark(part) && part.syntax === "legacy" && part.speaker
-              ? formatSayTag(speakerReferenceOf(part), part.text)
-              : isSpeechMark(part)
-                ? part.raw
-                : part,
-          )
-          .join(""),
-      )
-      .join("\n")
-      .trim();
+    // eslint-disable-next-line no-control-regex -- 对齐 formatSayTag 的单行归一规则
+    const normalizeSpokenText = (raw: string) => raw.replace(/[\r\n\x0b\x0c\x1c-\x1e\x85\u2028\u2029]+/gu, " ").trim();
+    const rawPromptLines = value.video_prompt ? splitScriptLines(value.video_prompt) : [];
+    const avoidPromptLines: string[] = [];
+    const bodyPromptLines: string[] = [];
+    for (const rawLine of rawPromptLines) {
+      if (/^Avoid:[ \t]*/.test(rawLine)) {
+        avoidPromptLines.push(rawLine);
+        continue;
+      }
+      const upgradedLine = splitSpeechLine(rawLine)
+        .map((part) =>
+          isSpeechMark(part) && part.syntax === "legacy" && part.speaker
+            ? formatSayTag(speakerReferenceOf(part), part.text)
+            : isSpeechMark(part)
+              ? part.raw
+              : part,
+        )
+        .join("");
+      bodyPromptLines.push(upgradedLine);
+    }
+    while (bodyPromptLines.length > 0 && !bodyPromptLines[0].trim()) bodyPromptLines.shift();
+    while (bodyPromptLines.length > 0 && !bodyPromptLines[bodyPromptLines.length - 1].trim()) bodyPromptLines.pop();
 
     const inlineSlots: { fullRef: string; baseSpeaker: string; textKey: string; consumed: boolean }[] = [];
-    for (const rawLine of splitScriptLines(upgradedVideoPrompt)) {
-      for (const mark of lineSpeechMarks(rawLine)) {
+    for (const bodyLine of bodyPromptLines) {
+      for (const mark of lineSpeechMarks(bodyLine)) {
         if (mark.syntax !== "say" || !mark.speaker) continue;
         inlineSlots.push({
           fullRef: normalizeAssetName(speakerReferenceOf(mark)),
           baseSpeaker: normalizeAssetName(mark.speaker),
-          textKey: mark.text.replace(/\s+/gu, " ").trim(),
+          textKey: normalizeSpokenText(mark.text),
           consumed: false,
         });
       }
     }
 
-    const dialogueTags: string[] = [];
-    for (const line of lines) {
-      if (line.kind !== "dialogue" || !line.speaker.trim() || !line.text.trim()) continue;
-      const speaker = normalizeAssetName(line.speaker.trim());
-      const singleLineText = line.text.replace(/\s+/gu, " ").trim();
-      const slot =
-        inlineSlots.find((s) => !s.consumed && s.textKey === singleLineText && s.fullRef === speaker) ??
-        inlineSlots.find(
-          (s) => !s.consumed && s.textKey === singleLineText && s.baseSpeaker === speaker.split("/", 1)[0],
-        );
-      if (slot) {
-        slot.consumed = true;
-        continue;
+    const dialogueEntries = lines
+      .filter(
+        (line): line is Extract<Utterance, { kind: "dialogue" }> =>
+          line.kind === "dialogue" && Boolean(line.speaker.trim()) && Boolean(line.text.trim()),
+      )
+      .map((line) => ({
+        rawSpeaker: line.speaker.trim(),
+        speaker: normalizeAssetName(line.speaker.trim()),
+        rawText: line.text.trim(),
+        textKey: normalizeSpokenText(line.text),
+        matched: false,
+      }));
+
+    for (const entry of dialogueEntries) {
+      const exactSlot = inlineSlots.find(
+        (s) => !s.consumed && s.textKey === entry.textKey && s.fullRef === entry.speaker,
+      );
+      if (exactSlot) {
+        exactSlot.consumed = true;
+        entry.matched = true;
       }
-      dialogueTags.push(formatSayTag(line.speaker.trim(), line.text.trim()));
     }
+    for (const entry of dialogueEntries) {
+      if (entry.matched || entry.speaker.includes("/")) continue;
+      const baseSlot = inlineSlots.find(
+        (s) => !s.consumed && s.textKey === entry.textKey && s.baseSpeaker === entry.speaker,
+      );
+      if (baseSlot) {
+        baseSlot.consumed = true;
+        entry.matched = true;
+      }
+    }
+    const dialogueTags = dialogueEntries
+      .filter((entry) => !entry.matched)
+      .map((entry) => formatSayTag(entry.rawSpeaker, entry.rawText));
 
     const existingVoRaw = (kind === "scenes" ? (value.voiceover ?? "") : bodyText).replace(/\r\n|\r/g, "\n").trim();
-    let remainingVo = existingVoRaw;
-    const consumeVoBlock = (block: string): boolean => {
-      let start = 0;
-      while (start <= remainingVo.length - block.length) {
-        const idx = remainingVo.indexOf(block, start);
-        if (idx < 0) return false;
-        const beforeOk = idx === 0 || remainingVo[idx - 1] === "\n";
-        const afterEnd = idx + block.length;
-        const afterOk = afterEnd === remainingVo.length || remainingVo[afterEnd] === "\n";
-        if (beforeOk && afterOk) {
-          const prefix = remainingVo.slice(0, idx);
-          const suffix = remainingVo.slice(afterEnd);
-          if (prefix.endsWith("\n") && suffix.startsWith("\n")) {
-            remainingVo = prefix + suffix.slice(1);
-          } else if (!prefix && suffix.startsWith("\n")) {
-            remainingVo = suffix.slice(1);
-          } else if (prefix.endsWith("\n") && !suffix) {
-            remainingVo = prefix.slice(0, -1);
-          } else {
-            remainingVo = prefix + suffix;
+    const existingVoLines = existingVoRaw ? existingVoRaw.split("\n") : [];
+    const voConsumed = existingVoLines.map(() => false);
+    const consumeVoBlock = (blockLines: string[]): boolean => {
+      const k = blockLines.length;
+      if (k === 0 || k > existingVoLines.length) return false;
+      for (let i = 0; i <= existingVoLines.length - k; i += 1) {
+        let ok = true;
+        for (let j = 0; j < k; j += 1) {
+          if (voConsumed[i + j] || existingVoLines[i + j] !== blockLines[j]) {
+            ok = false;
+            break;
           }
+        }
+        if (ok) {
+          for (let j = 0; j < k; j += 1) voConsumed[i + j] = true;
           return true;
         }
-        start = idx + 1;
       }
       return false;
     };
 
-    const voiceoverLines: string[] = [];
-    for (const line of lines) {
-      if (line.kind !== "voiceover" || !line.text.trim()) continue;
-      const normalizedBlock = line.text.replace(/\r\n|\r/g, "\n").trim();
-      if (remainingVo && consumeVoBlock(normalizedBlock)) continue;
-      voiceoverLines.push(normalizedBlock);
+    const voEntries = lines
+      .filter((line) => line.kind === "voiceover" && Boolean(line.text.trim()))
+      .map((line, index) => {
+        const normalizedBlock = line.text.replace(/\r\n|\r/g, "\n").trim();
+        return { index, normalizedBlock, blockLines: normalizedBlock.split("\n"), matched: false };
+      });
+    if (existingVoLines.length > 0) {
+      const byLengthDesc = [...voEntries].sort(
+        (a, b) => b.blockLines.length - a.blockLines.length || a.index - b.index,
+      );
+      for (const entry of byLengthDesc) {
+        if (consumeVoBlock(entry.blockLines)) {
+          entry.matched = true;
+        }
+      }
     }
+    const voiceoverLines = voEntries.filter((entry) => !entry.matched).map((entry) => entry.normalizedBlock);
 
-    const nextVideoPrompt = [upgradedVideoPrompt, ...dialogueTags].filter(Boolean).join(" ") || null;
+    if (dialogueTags.length > 0) {
+      const joinedTags = dialogueTags.join(" ");
+      if (bodyPromptLines.length > 0) {
+        const lastIdx = bodyPromptLines.length - 1;
+        bodyPromptLines[lastIdx] = [bodyPromptLines[lastIdx].trimEnd(), joinedTags].filter(Boolean).join(" ");
+      } else {
+        bodyPromptLines.push(joinedTags);
+      }
+    }
+    const nextVideoPrompt = [...bodyPromptLines, ...avoidPromptLines].join("\n").trim() || null;
     const nextFields: Shot = { video_prompt: nextVideoPrompt, utterances: [] };
     if (voiceoverLines.length > 0) {
       if (kind === "scenes") {
