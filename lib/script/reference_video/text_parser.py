@@ -20,15 +20,15 @@ _LEGACY_NARRATOR_LABELS = ("旁白", "画外音")
 _LEGACY_NARRATOR_BOUNDARY = frozenset("。！？；，、,.!?;")
 
 
-def _has_legacy_narrator_label(prefix: str) -> bool:
-    trimmed = prefix.rstrip()
+def _legacy_narrator_label_start(text: str, cursor: int, head: int) -> int | None:
+    segment = text[cursor:head]
     for label in _LEGACY_NARRATOR_LABELS:
-        if not trimmed.endswith(label):
+        if not segment.endswith(label):
             continue
-        boundary = len(trimmed) - len(label) - 1
-        if boundary < 0 or trimmed[boundary].isspace() or trimmed[boundary] in _LEGACY_NARRATOR_BOUNDARY:
-            return True
-    return False
+        pos = head - len(label)
+        if pos == 0 or text[pos - 1].isspace() or text[pos - 1] in _LEGACY_NARRATOR_BOUNDARY:
+            return pos
+    return None
 
 
 _XML_ENTITIES: dict[str, str] = {
@@ -194,7 +194,13 @@ def _find_legacy_brace_mark(
         open_index = text.find("{", scan, limit)
         if open_index < 0:
             return None
+        enclosing = next((m for m in mentions if m[0] < open_index < m[1]), None)
+        if enclosing is not None:
+            scan = enclosing[1]
+            continue
         close_index = text.find("}", open_index + 1, limit)
+        while close_index >= 0 and any(m[0] < close_index < m[1] for m in mentions):
+            close_index = text.find("}", close_index + 1, limit)
         if close_index < 0:
             return None
         inner = text[open_index + 1 : close_index]
@@ -225,9 +231,13 @@ def _find_legacy_brace_mark(
                 scan = close_index + 1
                 continue
             start = mention[0]
-        elif (separator_colon or (head > cursor and text[head - 1] == "]")) and not (
-            separator_colon and _has_legacy_narrator_label(text[cursor:head])
-        ):
+        elif separator_colon:
+            narrator_start = _legacy_narrator_label_start(text, cursor, head)
+            if narrator_start is None:
+                scan = close_index + 1
+                continue
+            start = narrator_start
+        elif head > cursor and text[head - 1] == "]":
             scan = close_index + 1
             continue
 
@@ -253,6 +263,11 @@ def split_speech_line(line: str) -> list[str | SpeechMark]:
     n = len(text)
     while scan < n:
         say_match = _SAY_TAG_RE.search(text, scan)
+        while say_match is not None:
+            enclosing_say = next((m for m in mentions if m[0] < say_match.start() < m[1]), None)
+            if enclosing_say is None:
+                break
+            say_match = _SAY_TAG_RE.search(text, enclosing_say[1])
         say_limit = say_match.start() if say_match is not None else n
         legacy = _find_legacy_brace_mark(text, mentions, cursor, scan, say_limit)
         if legacy is not None:

@@ -541,11 +541,17 @@ class TestInlineSayTagContract:
         assert line_speech_marks("林晓：{快跑！}") == []
         assert line_speech_marks("@[林晓]旁白：{快跑！}") == []
         assert [(m.speaker, m.text) for m in line_speech_marks("@[酒馆] 内景。旁白：{那年冬天}")] == [("", "那年冬天")]
+        assert strip_speech_marks("@[酒馆] 内景。旁白：{那年冬天}") == "@[酒馆] 内景。"
         assert extract_mentions("@[酒馆] 内景。旁白：{那年冬天}") == ["酒馆"]
         assert [(m.speaker, m.text) for m in line_speech_marks("@[酒馆] 内景，画外音：{那年冬天}")] == [
             ("", "那年冬天")
         ]
+        assert strip_speech_marks("画外音：{那年冬天} 他进门") == " 他进门"
         assert [(m.speaker, m.text) for m in line_speech_marks("@[酒馆] 旁白：{那年冬天}")] == [("", "那年冬天")]
+        assert line_speech_marks("@[海报 旁白：{你好}]") == []
+        assert extract_mentions("@[海报 旁白：{你好}]") == ["海报 旁白：{你好}"]
+        assert line_speech_marks("{未闭合 @[海报}名]") == []
+        assert extract_mentions("{未闭合 @[海报}名]") == ["海报}名"]
         assert render_mentions_as_subjects("@[A&amp;B] 与 &lt;光&gt;", ["A&amp;B"]) == "<A&amp;B> 与 <光>"
 
     @pytest.mark.parametrize(

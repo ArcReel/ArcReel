@@ -142,6 +142,10 @@ describe("prompt-richtext-doc property and legacy tests", () => {
       cleanedPrompt: "@[酒馆]外雨声渐紧。",
       voiceover: "那年冬天格外漫长。",
     });
+    expect(extractLegacyVoiceoverFromPrompt("@[酒馆] 内景。旁白：{那年冬天}")).toEqual({
+      cleanedPrompt: "@[酒馆] 内景。",
+      voiceover: "那年冬天",
+    });
   });
 
   it("guards ASCII left boundaries before mention pills so Pan + @[站台] never degrades into plain text", () => {

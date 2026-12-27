@@ -93,22 +93,16 @@ const SPEAKER_SEPARATORS = "：:";
 const LEGACY_NARRATOR_LABELS = ["旁白", "画外音"] as const;
 const LEGACY_NARRATOR_BOUNDARY = new Set([..."。！？；，、,.!?;"]);
 
-function hasLegacyNarratorLabel(prefix: string): boolean {
-  let end = prefix.length;
-  while (end > 0 && INLINE_SPACE_RE.test(prefix[end - 1])) end -= 1;
-  const trimmed = prefix.slice(0, end);
+function legacyNarratorLabelStart(text: string, cursor: number, head: number): number | null {
+  const segment = text.slice(cursor, head);
   for (const label of LEGACY_NARRATOR_LABELS) {
-    if (!trimmed.endsWith(label)) continue;
-    const boundary = trimmed.length - label.length - 1;
-    if (
-      boundary < 0 ||
-      INLINE_SPACE_RE.test(trimmed[boundary]) ||
-      LEGACY_NARRATOR_BOUNDARY.has(trimmed[boundary])
-    ) {
-      return true;
+    if (!segment.endsWith(label)) continue;
+    const pos = head - label.length;
+    if (pos === 0 || INLINE_SPACE_RE.test(text[pos - 1]) || LEGACY_NARRATOR_BOUNDARY.has(text[pos - 1])) {
+      return pos;
     }
   }
-  return false;
+  return null;
 }
 
 export type SpeechPart = string | SpeechMark;
@@ -134,7 +128,15 @@ function findLegacyBraceMark(
   for (;;) {
     const open = text.indexOf("{", scan);
     if (open < 0 || open >= limit) return null;
-    const close = text.indexOf("}", open + 1);
+    const enclosing = mentions.find((m) => m.start < open && open < m.end);
+    if (enclosing) {
+      scan = enclosing.end;
+      continue;
+    }
+    let close = text.indexOf("}", open + 1);
+    while (close >= 0 && close < limit && mentions.some((m) => m.start < close && close < m.end)) {
+      close = text.indexOf("}", close + 1);
+    }
     if (close < 0 || close >= limit) return null;
     const inner = text.slice(open + 1, close);
     if (inner.includes("{")) {
@@ -166,10 +168,14 @@ function findLegacyBraceMark(
         continue;
       }
       start = mention.start;
-    } else if (
-      (separatorColon || (head > cursor && text[head - 1] === "]")) &&
-      !(separatorColon && hasLegacyNarratorLabel(text.slice(cursor, head)))
-    ) {
+    } else if (separatorColon) {
+      const narratorStart = legacyNarratorLabelStart(text, cursor, head);
+      if (narratorStart === null) {
+        scan = close + 1;
+        continue;
+      }
+      start = narratorStart;
+    } else if (head > cursor && text[head - 1] === "]") {
       scan = close + 1;
       continue;
     }
@@ -202,7 +208,14 @@ export function splitSpeechLine(rawLine: string): SpeechPart[] {
 
   while (scan < n) {
     SAY_TAG_RE.lastIndex = scan;
-    const sayMatch = SAY_TAG_RE.exec(line);
+    let sayMatch = SAY_TAG_RE.exec(line);
+    while (sayMatch) {
+      const matchStart = sayMatch.index;
+      const enclosingSay = mentions.find((m) => m.start < matchStart && matchStart < m.end);
+      if (!enclosingSay) break;
+      SAY_TAG_RE.lastIndex = enclosingSay.end;
+      sayMatch = SAY_TAG_RE.exec(line);
+    }
     const sayLimit = sayMatch ? sayMatch.index : n;
     const legacy = findLegacyBraceMark(line, mentions, cursor, scan, sayLimit);
     if (legacy) {

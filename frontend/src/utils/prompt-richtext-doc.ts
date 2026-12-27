@@ -307,8 +307,6 @@ export function collectDocMentions(doc: PMNode): string[] {
   return out;
 }
 
-const LEGACY_NARRATOR_PREFIX_RE = /(?:^|\s)(?:旁白|画外音)\s*[:：]\s*$/u;
-
 export function extractLegacyVoiceoverFromPrompt(
   rawPrompt: string,
 ): { cleanedPrompt: string; voiceover: string } | null {
@@ -323,10 +321,6 @@ export function extractLegacyVoiceoverFromPrompt(
     const keptParts: string[] = [];
     for (const part of parts) {
       if (isSpeechMark(part) && !part.speaker && part.syntax === "legacy") {
-        const prev = keptParts.at(-1);
-        if (prev !== undefined && LEGACY_NARRATOR_PREFIX_RE.test(prev)) {
-          keptParts[keptParts.length - 1] = prev.replace(LEGACY_NARRATOR_PREFIX_RE, "");
-        }
         extracted.push(part.text.trim());
         lineChanged = true;
       } else {
