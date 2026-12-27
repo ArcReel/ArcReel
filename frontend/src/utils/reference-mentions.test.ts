@@ -226,6 +226,7 @@ describe("inline speech marks", () => {
       ["", "第一句"],
       ["", "第二句"],
     ]);
+    expect(marks("旁白：{请读 &lt;say>}")).toEqual([["", "请读 <say>"]]);
     expect(marks("@[海报 旁白：{你好}]")).toEqual([]);
     expect(extractMentions("@[海报 旁白：{你好}]")).toEqual(["海报 旁白：{你好}"]);
     expect(marks("{未闭合 @[海报}名]")).toEqual([]);

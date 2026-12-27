@@ -11,7 +11,6 @@ from lib.references.reference_catalog import (
 from lib.script.reference_video.text_parser import (
     derive_references_from_text,
     inspect_say_residue,
-    speech_line_description,
     speech_speaker_references,
     split_speech_line,
     strip_non_empty_mentions,
@@ -59,7 +58,7 @@ def derive_utterances(text: str, *, voiceover: str = "") -> tuple[list[Utterance
                 utterances.append(Utterance(kind="dialogue", speaker=part.speaker, text=part.text))
             else:
                 utterances.append(Utterance(kind="voiceover", text=part.text))
-        rest = strip_non_empty_mentions(speech_line_description(parts))
+        rest = "".join(strip_non_empty_mentions(part) for part in parts if isinstance(part, str))
         if inspect_say_residue(rest) is not None:
             warnings.append(_warning(WARN_MALFORMED_SPEECH, line=index, excerpt=line.strip()[:_EXCERPT_LEN]))
         elif rest.count("{") != rest.count("}"):

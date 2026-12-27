@@ -1,4 +1,13 @@
-import { formatSayTag, humanizePromptText, lineSpeechMarks, speakerReferenceOf, splitScriptLines } from "@/utils/reference-mentions";
+import {
+  escapePlainPromptText,
+  formatSayTag,
+  humanizePromptText,
+  isSpeechMark,
+  lineSpeechMarks,
+  speakerReferenceOf,
+  splitScriptLines,
+  splitSpeechLine,
+} from "@/utils/reference-mentions";
 import type { SourceAnchor } from "@/types/projects/script-shared";
 import type { EpisodeScript, ProjectData, Utterance } from "@/types";
 
@@ -119,24 +128,35 @@ function splitReference(text: string) {
     const at = Math.ceil(lines.length / 2);
     return [lines.slice(0, at).join(""), lines.slice(at).join("")];
   }
-  const marks = lineSpeechMarks(text);
-  if (!marks.length) return text.includes("@[") ? [text, ""] : halve(text);
-  const mark = marks[0];
-  const start = text.indexOf(mark.raw);
-  if (start < 0) return [text, ""];
-  if (marks.length > 1) {
-    const at = start + mark.raw.length;
-    return [text.slice(0, at), text.slice(at)];
+  const parts = splitSpeechLine(text);
+  const firstMarkIndex = parts.findIndex(isSpeechMark);
+  if (firstMarkIndex < 0) return text.includes("@[") ? [text, ""] : halve(text);
+  const markCount = parts.filter(isSpeechMark).length;
+  const before = parts
+    .slice(0, firstMarkIndex)
+    .map((part) => (typeof part === "string" ? part : part.raw))
+    .join("");
+  const after = parts
+    .slice(firstMarkIndex + 1)
+    .map((part) => (typeof part === "string" ? part : part.raw))
+    .join("");
+  const mark = parts[firstMarkIndex];
+  if (!isSpeechMark(mark)) return [text, ""];
+  if (markCount > 1) {
+    return [before + mark.raw, after];
   }
   const [a, b] = halve(mark.text);
   if (mark.syntax === "say" && mark.speaker) {
     const who = speakerReferenceOf(mark);
     const first = a.trim() ? formatSayTag(who, a) : a;
     const second = b.trim() ? formatSayTag(who, b) : b;
-    return [text.slice(0, start) + first, second + text.slice(start + mark.raw.length)];
+    return [before + first, second + after];
   }
-  const prefix = mark.raw.slice(0, mark.raw.length - mark.text.length - 1);
-  return [text.slice(0, start) + prefix + a + "}", prefix + b + "}" + text.slice(start + mark.raw.length)];
+  const searchFrom = mark.speaker && mark.raw.startsWith("@[") ? mark.raw.indexOf("]") + 1 : 0;
+  const prefix = mark.raw.slice(0, mark.raw.indexOf("{", searchFrom) + 1);
+  const first = a.trim() ? `${prefix}${escapePlainPromptText(a)}}` : "";
+  const second = b.trim() ? `${prefix}${escapePlainPromptText(b)}}` : "";
+  return [before + first, second + after];
 }
 
 export function splitDuration(duration: Shot["duration_seconds"], index: number) {

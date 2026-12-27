@@ -185,7 +185,7 @@ function findLegacyBraceMark(
       end: close + 1,
       mark: {
         speaker,
-        text: inner,
+        text: unescapeSpeechXml(inner),
         raw: text.slice(start, close + 1),
         derivative,
         syntax: "legacy",

@@ -246,7 +246,7 @@ def _find_legacy_brace_mark(
             close_index + 1,
             SpeechMark(
                 speaker=speaker,
-                text=inner,
+                text=unescape_speech_xml(inner),
                 raw=text[start : close_index + 1],
                 derivative=derivative,
                 syntax="legacy",

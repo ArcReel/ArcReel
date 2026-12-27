@@ -560,6 +560,13 @@ class TestInlineSayTagContract:
         admission = admit_script_unit("video_units", {"unit_id": "E1U1", "text": "@[海报 旁白：{你好}] 镜头推近"})
         assert admission.problems == ()
         assert derive_utterances("@[海报 旁白：{你好}] 镜头推近") == ([], [])
+        pan_say_mention = 'Pan<say who="甲">回头</say>@[海报 旁白：{你好}]'
+        pan_admission = admit_script_unit("video_units", {"unit_id": "E1U1b", "text": pan_say_mention})
+        assert pan_admission.problems == ()
+        assert [(u.speaker, u.text) for u in derive_utterances(pan_say_mention)[0]] == [("甲", "回头")]
+        assert derive_utterances(pan_say_mention)[1] == []
+        escaped_legacy = "旁白：{请读 &lt;say>}"
+        assert [(u.speaker, u.text) for u in derive_utterances(escaped_legacy)[0]] == [(None, "请读 <say>")]
         empty_admission = admit_script_unit("video_units", {"unit_id": "E1U2", "text": "@[ ]：{你好}"})
         assert [p.code for p in empty_admission.problems] == [SpeechProblemCode.EMPTY_SPEAKER]
         deriv_only_admission = admit_script_unit("video_units", {"unit_id": "E1U3", "text": "@[/劲装]{你好}"})

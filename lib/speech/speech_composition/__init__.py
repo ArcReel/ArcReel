@@ -9,7 +9,6 @@ from lib.script.reference_video.text_parser import (
     SpeechMark,
     find_malformed_mention,
     inspect_say_residue,
-    speech_line_description,
     split_speech_line,
     strip_non_empty_mentions,
 )
@@ -340,8 +339,11 @@ def _append_inline_say_speech(
             for part in parts
             if isinstance(part, SpeechMark) and part.syntax == "say"
         )
-        rest = "".join(part if isinstance(part, str) else ("" if part.syntax == "say" else part.raw) for part in parts)
-        say_issue = inspect_say_residue(strip_non_empty_mentions(rest))
+        prose = "".join(
+            strip_non_empty_mentions(part) if isinstance(part, str) else ("" if part.syntax == "say" else part.raw)
+            for part in parts
+        )
+        say_issue = inspect_say_residue(prose)
         if say_issue is not None:
             if say_issue[0] == "empty_speaker":
                 entries.append(
@@ -461,8 +463,8 @@ def adapt_video_unit(unit: Mapping[str, object]) -> SpeechUnitSnapshot:
                     location=location,
                 )
             )
-        rest = speech_line_description(parts)
-        prose = strip_non_empty_mentions(rest)
+        prose = "".join(strip_non_empty_mentions(part) for part in parts if isinstance(part, str))
+        has_malformed_mention = any(find_malformed_mention(part) is not None for part in parts if isinstance(part, str))
         say_issue = inspect_say_residue(prose)
         if say_issue is not None:
             if say_issue[0] == "empty_speaker":
@@ -492,7 +494,7 @@ def adapt_video_unit(unit: Mapping[str, object]) -> SpeechUnitSnapshot:
                 )
             )
             continue
-        if "{" in prose or "}" in prose or "｛" in prose or "｝" in prose or find_malformed_mention(rest) is not None:
+        if "{" in prose or "}" in prose or "｛" in prose or "｝" in prose or has_malformed_mention:
             problems.append(_parse_problem(normalized_unit_id, location))
     _append_optional_voiceover(entries, problems, normalized_unit_id, unit)
     return SpeechUnitSnapshot(normalized_unit_id, tuple(entries), tuple(problems))
