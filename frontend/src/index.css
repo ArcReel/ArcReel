@@ -20,7 +20,7 @@
 @utility pb-safe { padding-bottom: var(--safe-bottom); }
 @utility px-safe { padding-inline: var(--safe-left) var(--safe-right); }
 
-@media (pointer: coarse) and (max-width: 767px) {
+@media (pointer: coarse) and (width < 768px) {
     html { -webkit-tap-highlight-color: transparent; }
 
     /* Studio 的根字号为 14px，触控尺寸和 Safari 聚焦缩放阈值都按 CSS 像素计算。 */
@@ -142,6 +142,7 @@
 
 
 @theme {
+    --breakpoint-md: 768px;
     --font-sans: "Inter Variable", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     --font-editorial: "Instrument Serif", "Songti SC", "Noto Serif SC", Georgia, serif;

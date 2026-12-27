@@ -501,7 +501,7 @@ html[data-studio-glass] [data-change-dot]::after {
     .asset-version-preview { grid-template-rows: 0fr; opacity: 0; }
 }
 
-@media (width < 48rem) {
+@media (width < 768px) {
     .sg-settings-strip {
         mask-image: linear-gradient(to right, transparent, black 14px, black calc(100% - 14px), transparent);
     }
@@ -694,7 +694,7 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 /* 对照按舞台内容区的宽高比切换，画幅受限时仍向中缝靠拢。 */
 .shot-frame { box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 1px 2px rgb(0 0 0 / .08), 0 22px 50px -22px rgb(0 0 0 / .42); }
 .dark .shot-frame { box-shadow: 0 0 0 1px rgb(255 255 255 / .1444), 0 24px 56px -20px rgb(0 0 0 / .85); }
-@media (width < 48rem) {
+@media (width < 768px) {
     @media (prefers-reduced-motion: no-preference) {
         html:not([data-sg-motion="reduce"]) .shot-preview { transition: transform 180ms var(--sg-ease-out); }
     }
@@ -861,7 +861,7 @@ html:not([data-sg-motion="reduce"]) .sb-fold { transition: grid-template-rows 16
 .paper.project-paper small { color: var(--sg-ink-2); }
 .paper mark { background: var(--sg-warn-soft); color: inherit; }
 .paper mark[aria-current] { background: var(--sg-warn); color: var(--sg-island); }
-@media (width < 48rem) {
+@media (width < 768px) {
     .sb-actions { gap: 4px; margin-left: auto; }
     .sb-actions button, .sb-utterance button, .sb-add-lines button, .sb-card summary {
         min-width: 40px;
@@ -993,7 +993,7 @@ html:not([data-sg-motion="reduce"]) {
 }
 [data-bin-sheet] .edit-insert svg { width: 20px; height: 20px; }
 .edit-move { display: none; }
-@media (width < 48rem) {
+@media (width < 768px) {
     /* 转场命中区独占上方 40px，避免与下方片段的修剪手柄重叠。 */
     .edit-cut {
         top: 11px;

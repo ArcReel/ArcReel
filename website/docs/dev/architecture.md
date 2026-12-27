@@ -60,6 +60,15 @@ flowchart TB
 
 `components/shared/edit-unit/useEditUnit` 统一管理表单的已保存快照、未保存脏态与提交状态，`LeaveGuardProvider` 在切换路由或工作区前拦截未保存改动。即时生效的操作独立于编辑单元之外。
 
+### 移动端布局与触控约定 {#mobile-layout-contract}
+
+桌面与移动共用同一套路由、状态投影与组件树，不拆双端页面：
+
+- **单一断点**：JS（`MOBILE_BREAKPOINT_PX`、`planStudioLayout`）与 CSS（`--breakpoint-md`、`@media (width < 768px)`）统一以 `768px` 为界，移动端工作台进入 `mode: "mobile"` 且舞台占满全宽。
+- **互斥浮层**：工作台侧栏、检查器、素材箱与 Agent 面板通过 `useStudioStore` 的 `mobileOverlay` 保持互斥并复用 `MobileSheet`；新增移动浮层必须接入该模型或 `Dialog`，避免自建分散布尔值。
+- **触控与手势**：悬停才显露的操作必须限定在 `@media (hover: hover) and (pointer: fine)` 下（由 ESLint `arcreel/no-ungated-hover-reveal` 静态拦截）；排序统一走带 `TouchSensor` 的 `SortableList` 或提供点击入口；画布与时间线须区分原生滚动与精确拖拽的 `touch-action`。
+- **回归护栏**：`frontend/e2e/live/mobile-smoke.spec.ts` 在 `390×844` 触控视口校验核心路径零横向溢出、零浮层裁切、全宽舞台与通知回跳抽屉。
+
 ## Agent 运行时 {#agent-runtime}
 
 内嵌 Agent 通过 `server/agent_runtime/` 的统一驱动接口运行 Claude Code、Codex、Pi 与共享 ACP 引擎，设计决策见 [ADR 0017](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0017-engine-and-session-binding.md) 与 [ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md)。

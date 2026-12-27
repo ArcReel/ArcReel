@@ -545,7 +545,7 @@ export function AgentModelSelector(props: AgentModelSelectorProps) {
                             onClick={() => toggleFavorite(candidate.key)}
                             className={cn(
                               "grid size-6 shrink-0 place-items-center rounded-md outline-none hover:bg-background focus-visible:ring-3 focus-visible:ring-ring/50",
-                              !starred && "opacity-0 group-hover/model:opacity-100 focus-visible:opacity-100",
+                              !starred && "[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/model:opacity-100 focus-visible:opacity-100",
                             )}
                           >
                             <Star aria-hidden className={cn("size-3.5", starred ? "fill-current text-primary" : "text-muted-foreground")} />
