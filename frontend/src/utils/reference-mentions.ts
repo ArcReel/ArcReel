@@ -98,7 +98,7 @@ function legacyNarratorLabelStart(text: string, cursor: number, head: number): n
   for (const label of LEGACY_NARRATOR_LABELS) {
     if (!segment.endsWith(label)) continue;
     const pos = head - label.length;
-    if (pos === 0 || INLINE_SPACE_RE.test(text[pos - 1]) || LEGACY_NARRATOR_BOUNDARY.has(text[pos - 1])) {
+    if (pos === cursor || INLINE_SPACE_RE.test(text[pos - 1]) || LEGACY_NARRATOR_BOUNDARY.has(text[pos - 1])) {
       return pos;
     }
   }

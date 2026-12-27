@@ -548,8 +548,22 @@ class TestInlineSayTagContract:
         ]
         assert strip_speech_marks("画外音：{那年冬天} 他进门") == " 他进门"
         assert [(m.speaker, m.text) for m in line_speech_marks("@[酒馆] 旁白：{那年冬天}")] == [("", "那年冬天")]
+        assert [(m.speaker, m.text) for m in line_speech_marks("旁白：{第一句}画外音：{第二句}")] == [
+            ("", "第一句"),
+            ("", "第二句"),
+        ]
         assert line_speech_marks("@[海报 旁白：{你好}]") == []
         assert extract_mentions("@[海报 旁白：{你好}]") == ["海报 旁白：{你好}"]
+        from lib.script.reference_video.script_preview import derive_utterances
+        from lib.speech.speech_composition import SpeechProblemCode, admit_script_unit
+
+        admission = admit_script_unit("video_units", {"unit_id": "E1U1", "text": "@[海报 旁白：{你好}] 镜头推近"})
+        assert admission.problems == ()
+        assert derive_utterances("@[海报 旁白：{你好}] 镜头推近") == ([], [])
+        empty_admission = admit_script_unit("video_units", {"unit_id": "E1U2", "text": "@[ ]：{你好}"})
+        assert [p.code for p in empty_admission.problems] == [SpeechProblemCode.EMPTY_SPEAKER]
+        deriv_only_admission = admit_script_unit("video_units", {"unit_id": "E1U3", "text": "@[/劲装]{你好}"})
+        assert [p.code for p in deriv_only_admission.problems] == [SpeechProblemCode.PARSE_FAILED]
         assert line_speech_marks("{未闭合 @[海报}名]") == []
         assert extract_mentions("{未闭合 @[海报}名]") == ["海报}名"]
         assert render_mentions_as_subjects("@[A&amp;B] 与 &lt;光&gt;", ["A&amp;B"]) == "<A&amp;B> 与 <光>"

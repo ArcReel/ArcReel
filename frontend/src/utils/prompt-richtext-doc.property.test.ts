@@ -146,6 +146,18 @@ describe("prompt-richtext-doc property and legacy tests", () => {
       cleanedPrompt: "@[酒馆] 内景。",
       voiceover: "那年冬天",
     });
+    expect(extractLegacyVoiceoverFromPrompt("内景，旁白：{那年}，他进门")).toEqual({
+      cleanedPrompt: "内景，他进门",
+      voiceover: "那年",
+    });
+    const r1 = serializeDocToPrompt(parsePromptToDoc("旁白：{AT&amp;T}", { parseMentions: true }));
+    const r2 = serializeDocToPrompt(parsePromptToDoc(r1, { parseMentions: true }));
+    expect(r1).toBe("旁白：{AT&T}");
+    expect(r2).toBe("旁白：{AT&T}");
+    const e1 = serializeDocToPrompt(parsePromptToDoc("旁白：{AT&amp;amp;T}", { parseMentions: true }));
+    const e2 = serializeDocToPrompt(parsePromptToDoc(e1, { parseMentions: true }));
+    expect(e1).toBe("旁白：{AT&amp;amp;T}");
+    expect(e2).toBe("旁白：{AT&amp;amp;T}");
   });
 
   it("guards ASCII left boundaries before mention pills so Pan + @[站台] never degrades into plain text", () => {
@@ -183,5 +195,16 @@ describe("prompt-richtext-doc property and legacy tests", () => {
     expect(part1.video_prompt).toBe('<say who="陆远">第二句</say>');
     expect(part0.utterances).toHaveLength(1);
     expect(part1.utterances).toHaveLength(1);
+
+    const [brace0, brace1] = splitShot(
+      {
+        unit_id: "E1U01",
+        text: "@[林{晓}]：{早上好}",
+        duration_seconds: 6,
+      },
+      "video_units",
+    );
+    expect(brace0.text).toBe("@[林{晓}]：{早上}");
+    expect(brace1.text).toBe("@[林{晓}]：{好}");
   });
 });

@@ -168,7 +168,8 @@ function parseLineToParagraph(line: string, parseMentions: boolean): PMNode {
     }
     const who = speakerReferenceOf(part);
     if (!who) {
-      if (part.raw) children.push(promptRichTextSchema.text(part.raw));
+      const decoded = unescapeSpeechXml(part.raw);
+      if (decoded) children.push(promptRichTextSchema.text(decoded));
       continue;
     }
     if (part.text) {
@@ -307,6 +308,47 @@ export function collectDocMentions(doc: PMNode): string[] {
   return out;
 }
 
+const EXTRACT_JOINERS = new Set([..."，,、；;：:"]);
+const EXTRACT_SEPARATORS = new Set([..."，,、；;：:。.！!？?"]);
+const EXTRACT_SPACES = new Set([..." \t\u3000"]);
+
+function joinExtractedLinePieces(pieces: Array<string | null>): string {
+  let rendered = "";
+  let dropped = false;
+  for (const rawPiece of pieces) {
+    if (rawPiece === null) {
+      dropped = true;
+      continue;
+    }
+    let piece = rawPiece;
+    if (dropped) {
+      dropped = false;
+      const head = rendered.trimEnd();
+      if (!head || EXTRACT_SEPARATORS.has(head[head.length - 1])) {
+        rendered = head;
+        let i = 0;
+        while (i < piece.length && (EXTRACT_SEPARATORS.has(piece[i]) || EXTRACT_SPACES.has(piece[i]))) i += 1;
+        piece = piece.slice(i);
+      } else if (/\s$/u.test(rendered)) {
+        rendered = head;
+        piece = piece.trimStart();
+        if (piece && !EXTRACT_SEPARATORS.has(piece[0])) {
+          rendered += " ";
+        }
+      }
+    }
+    rendered += piece;
+  }
+  if (dropped) {
+    let end = rendered.length;
+    while (end > 0 && (EXTRACT_JOINERS.has(rendered[end - 1]) || EXTRACT_SPACES.has(rendered[end - 1]))) {
+      end -= 1;
+    }
+    rendered = rendered.slice(0, end);
+  }
+  return rendered.trim();
+}
+
 export function extractLegacyVoiceoverFromPrompt(
   rawPrompt: string,
 ): { cleanedPrompt: string; voiceover: string } | null {
@@ -318,16 +360,17 @@ export function extractLegacyVoiceoverFromPrompt(
   for (const line of rawLines) {
     const parts = splitSpeechLine(line);
     let lineChanged = false;
-    const keptParts: string[] = [];
+    const keptParts: Array<string | null> = [];
     for (const part of parts) {
       if (isSpeechMark(part) && !part.speaker && part.syntax === "legacy") {
         extracted.push(part.text.trim());
+        keptParts.push(null);
         lineChanged = true;
       } else {
         keptParts.push(isSpeechMark(part) ? part.raw : part);
       }
     }
-    const rebuilt = lineChanged ? keptParts.join("").trim() : line;
+    const rebuilt = lineChanged ? joinExtractedLinePieces(keptParts) : line;
     if (!lineChanged || rebuilt) nextLines.push(rebuilt);
   }
 

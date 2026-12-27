@@ -222,6 +222,10 @@ describe("inline speech marks", () => {
     expect(extractMentions("@[酒馆] 内景。旁白：{那年冬天}")).toEqual(["酒馆"]);
     expect(marks("@[酒馆] 内景，画外音：{那年冬天}")).toEqual([["", "那年冬天"]]);
     expect(marks("@[酒馆] 旁白：{那年冬天}")).toEqual([["", "那年冬天"]]);
+    expect(marks("旁白：{第一句}画外音：{第二句}")).toEqual([
+      ["", "第一句"],
+      ["", "第二句"],
+    ]);
     expect(marks("@[海报 旁白：{你好}]")).toEqual([]);
     expect(extractMentions("@[海报 旁白：{你好}]")).toEqual(["海报 旁白：{你好}"]);
     expect(marks("{未闭合 @[海报}名]")).toEqual([]);

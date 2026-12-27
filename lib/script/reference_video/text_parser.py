@@ -26,7 +26,7 @@ def _legacy_narrator_label_start(text: str, cursor: int, head: int) -> int | Non
         if not segment.endswith(label):
             continue
         pos = head - len(label)
-        if pos == 0 or text[pos - 1].isspace() or text[pos - 1] in _LEGACY_NARRATOR_BOUNDARY:
+        if pos == cursor or text[pos - 1].isspace() or text[pos - 1] in _LEGACY_NARRATOR_BOUNDARY:
             return pos
     return None
 
@@ -581,6 +581,13 @@ def render_matched_mentions(text: str, render: Callable[[str], str | None]) -> s
         return text
     parts.append(text[last:])
     return "".join(parts)
+
+
+def strip_non_empty_mentions(text: str) -> str:
+    return render_matched_mentions(
+        text,
+        lambda name: "" if split_derivative_reference(name)[0] else None,
+    )
 
 
 def render_mentions_as_subjects(text: str, names: Collection[str]) -> str:

@@ -135,7 +135,7 @@ function splitReference(text: string) {
     const second = b.trim() ? formatSayTag(who, b) : b;
     return [text.slice(0, start) + first, second + text.slice(start + mark.raw.length)];
   }
-  const prefix = mark.raw.slice(0, mark.raw.indexOf("{") + 1);
+  const prefix = mark.raw.slice(0, mark.raw.length - mark.text.length - 1);
   return [text.slice(0, start) + prefix + a + "}", prefix + b + "}" + text.slice(start + mark.raw.length)];
 }
 

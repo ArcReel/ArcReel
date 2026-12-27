@@ -14,6 +14,7 @@ from lib.script.reference_video.text_parser import (
     speech_line_description,
     speech_speaker_references,
     split_speech_line,
+    strip_non_empty_mentions,
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_models import ReferenceResource, Utterance
@@ -58,7 +59,7 @@ def derive_utterances(text: str, *, voiceover: str = "") -> tuple[list[Utterance
                 utterances.append(Utterance(kind="dialogue", speaker=part.speaker, text=part.text))
             else:
                 utterances.append(Utterance(kind="voiceover", text=part.text))
-        rest = speech_line_description(parts)
+        rest = strip_non_empty_mentions(speech_line_description(parts))
         if inspect_say_residue(rest) is not None:
             warnings.append(_warning(WARN_MALFORMED_SPEECH, line=index, excerpt=line.strip()[:_EXCERPT_LEN]))
         elif rest.count("{") != rest.count("}"):

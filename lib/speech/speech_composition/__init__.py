@@ -11,6 +11,7 @@ from lib.script.reference_video.text_parser import (
     inspect_say_residue,
     speech_line_description,
     split_speech_line,
+    strip_non_empty_mentions,
 )
 
 
@@ -340,7 +341,7 @@ def _append_inline_say_speech(
             if isinstance(part, SpeechMark) and part.syntax == "say"
         )
         rest = "".join(part if isinstance(part, str) else ("" if part.syntax == "say" else part.raw) for part in parts)
-        say_issue = inspect_say_residue(rest)
+        say_issue = inspect_say_residue(strip_non_empty_mentions(rest))
         if say_issue is not None:
             if say_issue[0] == "empty_speaker":
                 entries.append(
@@ -461,7 +462,8 @@ def adapt_video_unit(unit: Mapping[str, object]) -> SpeechUnitSnapshot:
                 )
             )
         rest = speech_line_description(parts)
-        say_issue = inspect_say_residue(rest)
+        prose = strip_non_empty_mentions(rest)
+        say_issue = inspect_say_residue(prose)
         if say_issue is not None:
             if say_issue[0] == "empty_speaker":
                 entries.append(
@@ -475,7 +477,7 @@ def adapt_video_unit(unit: Mapping[str, object]) -> SpeechUnitSnapshot:
             else:
                 problems.append(_parse_problem(normalized_unit_id, location))
             continue
-        empty_speaker = _EMPTY_SPEAKER_LINE.match(rest.replace("\ufeff", ""))
+        empty_speaker = _EMPTY_SPEAKER_LINE.match(prose.replace("\ufeff", ""))
         if empty_speaker is not None:
             spoken = empty_speaker.group(1)
             if not spoken.strip():
@@ -490,7 +492,7 @@ def adapt_video_unit(unit: Mapping[str, object]) -> SpeechUnitSnapshot:
                 )
             )
             continue
-        if "{" in rest or "}" in rest or "｛" in rest or "｝" in rest or find_malformed_mention(rest) is not None:
+        if "{" in prose or "}" in prose or "｛" in prose or "｝" in prose or find_malformed_mention(rest) is not None:
             problems.append(_parse_problem(normalized_unit_id, location))
     _append_optional_voiceover(entries, problems, normalized_unit_id, unit)
     return SpeechUnitSnapshot(normalized_unit_id, tuple(entries), tuple(problems))
