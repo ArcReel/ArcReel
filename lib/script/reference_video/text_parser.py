@@ -17,6 +17,19 @@ _BOM = "\ufeff"
 
 _SPEAKER_SEPARATORS = "：:"
 _LEGACY_NARRATOR_LABELS = ("旁白", "画外音")
+_LEGACY_NARRATOR_BOUNDARY = frozenset("。！？；，、,.!?;")
+
+
+def _has_legacy_narrator_label(prefix: str) -> bool:
+    trimmed = prefix.rstrip()
+    for label in _LEGACY_NARRATOR_LABELS:
+        if not trimmed.endswith(label):
+            continue
+        boundary = len(trimmed) - len(label) - 1
+        if boundary < 0 or trimmed[boundary].isspace() or trimmed[boundary] in _LEGACY_NARRATOR_BOUNDARY:
+            return True
+    return False
+
 
 _XML_ENTITIES: dict[str, str] = {
     "lt": "<",
@@ -212,12 +225,11 @@ def _find_legacy_brace_mark(
                 scan = close_index + 1
                 continue
             start = mention[0]
-        elif separator_colon or (head > cursor and text[head - 1] == "]"):
-            prefix = text[cursor:head].strip()
-            has_earlier_mention = any(m[0] >= cursor and m[1] <= head for m in mentions)
-            if not (separator_colon and not has_earlier_mention and prefix in _LEGACY_NARRATOR_LABELS):
-                scan = close_index + 1
-                continue
+        elif (separator_colon or (head > cursor and text[head - 1] == "]")) and not (
+            separator_colon and _has_legacy_narrator_label(text[cursor:head])
+        ):
+            scan = close_index + 1
+            continue
 
         return (
             start,
@@ -558,16 +570,16 @@ def render_matched_mentions(text: str, render: Callable[[str], str | None]) -> s
 
 def render_mentions_as_subjects(text: str, names: Collection[str]) -> str:
     normalized_names = {asset_name_comparison_key(name) for name in names}
-    text = unescape_speech_xml(_normalize_source(text))
+    text = _normalize_source(text)
     parts: list[str] = []
     last = 0
     for start, end, name in _iter_mentions(text):
-        parts.append(text[last:start])
+        parts.append(unescape_speech_xml(text[last:start]))
         canonical = asset_name_comparison_key(name)
         parts.append(f"<{canonical}>" if canonical in normalized_names else text[start:end])
         last = end
 
-    parts.append(text[last:])
+    parts.append(unescape_speech_xml(text[last:]))
     return "".join(parts)
 
 

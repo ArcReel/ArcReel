@@ -26,7 +26,7 @@ description: 从灵感、小说、剧本或广告简报起稿，切分整本原�
 `image_prompt` 写可独立成图的首帧，`video_prompt` 写随后发生的动作、运镜与角色现场台词。用出场字段绑定资产，不能只靠提示词中的名字。每镜只承载角色现场台词、后期旁白或无声之一。
 
 - 剧情 `scenes[]` 在 `video_prompt` 的对应动作节拍处行内写 `<say who="角色">台词</say>`，后期叙述者旁白写进独立的 `voiceover` 字段。画外开口的角色同样用 `<say who="角色">台词</say>`，不出镜就不加入 `characters_in_scene`。`source_text` 只供对照。
-- 旁白 `segments[]` 的 `novel_text` 整段由叙述者朗读；若某镜改为角色现场开口，将 `novel_text` 留给旁白镜拆开处理。让画面补足讲述之外的信息。
+- 旁白 `segments[]` 的 `novel_text` 整段由叙述者朗读，不写角色台词；让画面补足讲述之外的信息。
 - 广告 `shots[]` 的口播写入 `voiceover_text`；纯角色演绎无口播的镜头可将 `voiceover_text` 置空并在 `video_prompt` 行内写 `<say who="角色">台词</say>`，按商品原图核对外形与包装。
 
 ### 参考生视频

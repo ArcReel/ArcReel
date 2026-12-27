@@ -217,6 +217,12 @@ describe("inline speech marks", () => {
   it("reads bare braces as voiceover anywhere in the line", () => {
     expect(marks("  {那年冬天格外冷}  ")).toEqual([["", "那年冬天格外冷"]]);
     expect(marks("旁白：{那年冬天}")).toEqual([["", "那年冬天"]]);
+    expect(marks("@[酒馆] 内景。旁白：{那年冬天}")).toEqual([["", "那年冬天"]]);
+    expect(extractMentions("@[酒馆] 内景。旁白：{那年冬天}")).toEqual(["酒馆"]);
+    expect(marks("@[酒馆] 内景，画外音：{那年冬天}")).toEqual([["", "那年冬天"]]);
+    expect(marks("@[酒馆] 旁白：{那年冬天}")).toEqual([["", "那年冬天"]]);
+    expect(marks("@[林晓]（焦急）：{快跑！}")).toEqual([]);
+    expect(marks("@[林晓]旁白：{快跑！}")).toEqual([]);
   });
 
   it("splits a line losslessly", () => {

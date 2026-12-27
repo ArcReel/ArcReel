@@ -300,7 +300,7 @@ def _append_utterances(
                 problems.append(_parse_problem(unit_id, SpeechFieldLocation(("utterances", index))))
                 continue
             kind = raw.get("kind")
-            if kind not in {"dialogue", "voiceover"}:
+            if not isinstance(kind, str) or kind not in ("dialogue", "voiceover"):
                 problems.append(_parse_problem(unit_id, SpeechFieldLocation(("utterances", index, "kind"))))
                 continue
             _append_structured_entry(

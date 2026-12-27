@@ -33,7 +33,10 @@ def test_prompt_only_describes_locked_project_mode(tmp_path: Path, content, gene
         assert "utterances" not in prompt
     else:
         assert "@[Name] in image_prompt only refers to bound sheets" in prompt
-        assert '<say who="Character">line</say>' in prompt
+        if content == "narration":
+            assert '<say who="Character">line</say>' not in prompt
+        else:
+            assert '<say who="Character">line</say>' in prompt
         assert "@[AssetName]" not in prompt
 
 

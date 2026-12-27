@@ -28,7 +28,7 @@ function Manuscript() {
   const { t } = useTranslation("dashboard");
   const script = useScript();
   const { cards, kind, active, setActive, draft, patch, remove, timings, sourceDirty, jump, setJump,
-    paragraphs, locate, view, canEdit, episode } = script;
+    paragraphs, locate, view, canEdit, episode, busy } = script;
   const { location } = useStudio();
   const project = useStudioProject();
   const lookup = useMemo(() => buildMentionLookup(project), [project]);
@@ -81,7 +81,7 @@ function Manuscript() {
         return <fieldset key={id} className="min-w-0" disabled={locked} title={locked ? t("shot_detail_save_first") : undefined}>
           <ScriptCard id={id} row={row} part={part} kind={kind} active={active === id || part >= 0} select={setActive}
             first={!i} last={i === cards.length - 1} seconds={timings[id] ?? 0} lookup={lookup} candidates={candidates}
-            projectName={location.project} disabled={locked} defaults={defaults}
+            projectName={location.project} disabled={locked || busy} defaults={defaults}
             split={part >= 0 && draft?.parts.length === 2} removing={remove?.id === id} action={action} patch={patch} locate={locate}
             actions={draft && part === draft.parts.length - 1 ? <DraftActions /> : null}
             passage={view === "compare" ? paragraphs.findIndex(p => p.shots.includes(id)) : undefined} />

@@ -194,7 +194,13 @@ def _project_mode_prompt(project_cwd: Path) -> str:
         parts.append(
             "Generate video directly from references. In each unit's text, bind visual references "
             'with explicit @[AssetName] mentions, write inline character speech as <say who="Character">line</say>, '
-            "and put narrator voice-over in the separate voiceover field."
+            "and put narrator voice-over in the separate voiceover field. Keep each unit to one speech owner or silent."
+        )
+    elif kind == "segments":
+        parts.append(
+            "Generate a storyboard image with image_prompt, then animate it with video_prompt. "
+            f"Bind asset sheets via {skeleton.chars_field}, scenes and props; "
+            "@[Name] in image_prompt only refers to bound sheets and video_prompt describes plain visual motion."
         )
     else:
         parts.append(

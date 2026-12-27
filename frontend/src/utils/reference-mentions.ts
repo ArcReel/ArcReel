@@ -90,7 +90,26 @@ export interface SpeechMark {
 const INLINE_SPACE_RE = /[\s\x1f]/u;
 
 const SPEAKER_SEPARATORS = "：:";
-const LEGACY_NARRATOR_LABELS = new Set(["旁白", "画外音"]);
+const LEGACY_NARRATOR_LABELS = ["旁白", "画外音"] as const;
+const LEGACY_NARRATOR_BOUNDARY = new Set([..."。！？；，、,.!?;"]);
+
+function hasLegacyNarratorLabel(prefix: string): boolean {
+  let end = prefix.length;
+  while (end > 0 && INLINE_SPACE_RE.test(prefix[end - 1])) end -= 1;
+  const trimmed = prefix.slice(0, end);
+  for (const label of LEGACY_NARRATOR_LABELS) {
+    if (!trimmed.endsWith(label)) continue;
+    const boundary = trimmed.length - label.length - 1;
+    if (
+      boundary < 0 ||
+      INLINE_SPACE_RE.test(trimmed[boundary]) ||
+      LEGACY_NARRATOR_BOUNDARY.has(trimmed[boundary])
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export type SpeechPart = string | SpeechMark;
 
@@ -147,13 +166,12 @@ function findLegacyBraceMark(
         continue;
       }
       start = mention.start;
-    } else if (separatorColon || (head > cursor && text[head - 1] === "]")) {
-      const prefix = text.slice(cursor, head).trim();
-      const hasEarlierMention = mentions.some((m) => m.start >= cursor && m.end <= head);
-      if (!(separatorColon && !hasEarlierMention && LEGACY_NARRATOR_LABELS.has(prefix))) {
-        scan = close + 1;
-        continue;
-      }
+    } else if (
+      (separatorColon || (head > cursor && text[head - 1] === "]")) &&
+      !(separatorColon && hasLegacyNarratorLabel(text.slice(cursor, head)))
+    ) {
+      scan = close + 1;
+      continue;
     }
 
     return {
