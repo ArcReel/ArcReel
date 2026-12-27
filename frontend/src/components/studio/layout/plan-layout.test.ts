@@ -21,6 +21,34 @@ const EDIT = { stage: "edit" } as const;
 const WIDE_SHOTS = { wideStage: true } as const;
 
 describe("planStudioLayout", () => {
+  it.each(["script", "shots", "edit", "source", "assets", "materials", "settings"] as const)(
+    "%s 在 768 以下只给舞台留宽，768 起仍使用桌面抽屉",
+    (stage) => {
+      const inspectorKind = stage === "settings" || stage === "materials" ? "none" : stage === "script" || stage === "source" ? "outline" : "detail";
+      const input = { stage, inspectorKind, inspectorDrawerOpen: true } as const;
+      for (const width of [375, 390, 430, 767]) {
+        expect(plan(width, input)).toMatchObject({
+          mode: "mobile", sidebar: "sheet", sidebarPx: 0, canExpandSidebar: false,
+          leftGutter: 0, gap: 0, stagePx: width, steps: [],
+          agent: "drawer", agentPx: 0, agentDrawerPx: width,
+          inspector: inspectorKind === "none" ? "off" : "drawer",
+          inspectorPx: 0, inspectorDocked: false, inspectorDrawerPx: width,
+          bin: stage === "edit" ? "sheet" : "off", binPx: 0,
+        });
+      }
+      expect(plan(768, input)).toMatchObject({
+        mode: "drawers", sidebar: stage === "settings" ? "rail" : "full",
+        gap: 8, agentDrawerPx: 340, bin: stage === "edit" ? "narrow" : "off",
+      });
+    },
+  );
+
+  it("移动端关闭 Agent 且没有检查器时不显示任何工具面板", () => {
+    expect(plan(390, { ...EDIT, agentOpen: false, inspectorKind: "none" })).toMatchObject({
+      agent: "off", inspector: "off", bin: "off",
+    });
+  });
+
   it("桌面端在不同字号下都保留 8px 边距，收起侧栏后舞台等宽", () => {
     const pref = { sidebarPreference: "rail" } as const;
     const mac = plan(1440, { ...pref, desktopChrome: "darwin" });

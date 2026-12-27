@@ -171,8 +171,8 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
           </span>}
         </div>
         {book && <div ref={setSearchTarget} hidden={importing}
-          className="ml-auto w-32 max-w-full shrink-0 has-[output]:w-48 @min-[40rem]/desk:w-48 @min-[40rem]/desk:has-[output]:w-56" />}
-        {!!files && !importing && <Button variant="outline" size="sm" aria-label={importLabel} title={importLabel} onClick={() => setShowImport(true)}>
+          className="ml-auto w-32 max-w-full shrink-0 max-md:order-last max-md:basis-full has-[output]:w-48 @min-[40rem]/desk:w-48 @min-[40rem]/desk:has-[output]:w-56" />}
+        {!!files && !importing && <Button variant="outline" size="sm" className="max-md:min-h-10" aria-label={importLabel} title={importLabel} onClick={() => setShowImport(true)}>
           <Upload /><span className="@max-[34rem]/desk:hidden">{importLabel}</span>
         </Button>}
       </header>}
@@ -191,7 +191,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
           }}
             draft={draft} setDraft={setDraft}
             kind={kind} setKind={setKind} dragging={dragging} receive={receive} />
-          {!first && <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
+          {!first && <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3 max-md:px-3 max-md:py-2 max-md:[&_button]:min-h-11">
             <div className="ml-auto flex flex-wrap justify-end gap-2">
               {!!files && <Button variant="ghost" onClick={() => {
                 setDraft("");
@@ -204,12 +204,12 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
         </>
       ) : null}
       {book && <div hidden={importing} data-dragging={dragging}
-        className="sb-source-page min-h-0 flex-1 overflow-y-auto px-5 py-7 data-[dragging=true]:bg-primary/5 @min-[32rem]/desk:px-8">
+        className="sb-source-page min-h-0 flex-1 overflow-y-auto px-5 py-7 max-md:px-3 max-md:py-4 data-[dragging=true]:bg-primary/5 @min-[32rem]/desk:px-8">
         <SourcePaperReader text={book.text} paragraphs={paragraphs} searchTarget={searchTarget}
           cutEnd={book.exhausted ? undefined : end} onSelect={book.exhausted ? undefined : (_, offset) => setEnd(offset)} />
       </div>}
       {book && !book.exhausted && !importing && (
-        <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
+        <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3 max-md:px-3 max-md:py-2 max-md:[&_button]:min-h-11">
           <p role="status" className="min-w-0 flex-[1_1_13rem] text-xs leading-relaxed text-muted-foreground">
             {end ? <span className="inline-flex items-center gap-1.5 font-medium text-primary tabular-nums">
               <Scissors className="size-4" />{t("source_selected", { length })}

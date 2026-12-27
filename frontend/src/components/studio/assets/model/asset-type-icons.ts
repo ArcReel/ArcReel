@@ -25,8 +25,8 @@ export function sheetPreviewStyle(type: AssetSheetType) {
 }
 
 export const assetGrid = {
-  character: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] gap-4",
-  scene: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4 *:w-full *:max-w-[24rem]",
-  prop: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-4",
-  product: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-4",
+  character: "grid max-md:grid-cols-2 max-md:gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] gap-4",
+  scene: "grid max-md:grid-cols-2 max-md:gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4 *:w-full *:max-w-[24rem]",
+  prop: "grid max-md:grid-cols-2 max-md:gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-4",
+  product: "grid max-md:grid-cols-2 max-md:gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-4",
 } satisfies Record<AssetSheetType, string>;

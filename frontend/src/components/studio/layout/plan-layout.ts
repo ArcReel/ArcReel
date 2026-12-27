@@ -1,3 +1,4 @@
+import { MOBILE_BREAKPOINT_PX } from "@/hooks/useIsMobile";
 import type { StudioStage } from "../studio-location";
 
 const STAGE_MIN = { script: 440, source: 440, assets: 420, materials: 420, shots: 400, edit: 352, settings: 660 } as const;
@@ -23,6 +24,8 @@ export const STUDIO_COLUMN_WIDTHS = {
 export const STUDIO_INSPECTOR_DRAWER_BELOW = 1280;
 /** 视口小于此宽度时，检查器与 Agent 都改为抽屉。 */
 export const STUDIO_DRAWERS_BELOW = 1180;
+
+export const STUDIO_MOBILE_BELOW = MOBILE_BREAKPOINT_PX;
 
 const BASE_FONT_SIZE = 14;
 
@@ -56,9 +59,9 @@ export interface StudioLayoutInput {
 export type StudioColumnState = "off" | "pref" | "min" | "drawer";
 
 export interface StudioLayoutPlan {
-  /** columns：各栏并排占列；drawers：视口 < 1180，检查器与 Agent 覆盖在舞台上。 */
-  mode: "columns" | "drawers";
-  sidebar: "full" | "rail";
+  /** columns 并排占列，drawers 覆盖舞台，mobile 仅舞台占列。 */
+  mode: "columns" | "drawers" | "mobile";
+  sidebar: "full" | "rail" | "sheet";
   sidebarPx: number;
   leftGutter: number;
   scale: number;
@@ -74,7 +77,7 @@ export interface StudioLayoutPlan {
   /** 抽屉面板宽度（Agent 与检查器抽屉形态使用）。 */
   agentDrawerPx: number;
   inspectorDrawerPx: number;
-  bin: "off" | "full" | "narrow" | "hidden";
+  bin: "off" | "full" | "narrow" | "hidden" | "sheet";
   binPx: number;
   stagePx: number;
   stageMin: number;
@@ -113,6 +116,17 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     inspector: input.inspectorKind === "none" ? "off" : drawers ? "drawer" : "pref",
     bin: input.stage === "edit" && input.inspectorKind !== "none" ? "full" : "off",
   };
+  if (input.viewportWidth < STUDIO_MOBILE_BELOW) {
+    return {
+      mode: "mobile", scale, inspectorMin, stageMin, stageWant: want,
+      sidebar: "sheet", sidebarPx: 0, canExpandSidebar: false,
+      agent: base.agent, agentPx: 0, agentDrawerPx: input.viewportWidth,
+      inspector: input.inspectorKind === "none" ? "off" : "drawer",
+      inspectorPx: 0, inspectorDocked: false, inspectorDrawerPx: input.viewportWidth,
+      bin: base.bin === "full" ? "sheet" : "off", binPx: 0,
+      leftGutter: 0, gap: 0, stagePx: input.viewportWidth, steps: [],
+    };
+  }
   let draft = { ...base };
 
   const rail = input.desktopChrome ? 64 : px(W.sidebarRail);

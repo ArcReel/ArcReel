@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { reducedAgentMotion } from "./agent/panel-morph";
+import { MobileSheet } from "./mobile/MobileSheet";
 import { AgentHeader } from "./agent/AgentHeader";
 import { AgentSubagentView, SubagentNavContext } from "./agent/AgentSubagentView";
 import { AgentMessageList, type AgentMessageListHandle } from "./agent/AgentMessageList";
@@ -43,6 +44,18 @@ function findSubagentBlock(turns: Turn[], draft: Turn | null, id: string): Conte
 }
 
 export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
+  const { t } = useTranslation("dashboard");
+  const { location, layout, closeAgent } = useStudio();
+  if (layout.mode !== "mobile") return <AgentPanelBody drawer={drawer} />;
+  return (
+    <MobileSheet side="bottom" height="full" open={location.session !== null}
+      onOpenChange={next => { if (!next) closeAgent(); }} aria-label={t("studio_agent_panel")} data-testid="studio-agent">
+      <AgentPanelBody drawer={false} />
+    </MobileSheet>
+  );
+}
+
+function AgentPanelBody({ drawer }: { drawer: boolean }) {
   const chrome = useWindowChrome();
   const { t } = useTranslation("dashboard");
   const { location, layout, go, openFocus, openSession, closeAgent } = useStudio();
@@ -124,6 +137,28 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
     return () => node.removeEventListener("keydown", onKey);
   }, [back, inChild]);
 
+  const content = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <AgentHeader child={openSubagent} onBack={back} onClose={closeAgent} />
+      {openSubagent && <AgentSubagentView block={openSubagent} onBack={back} />}
+      <SubagentNavContext.Provider value={enter}>
+        <div ref={messages} hidden={!!openSubagent} className="flex min-h-0 flex-1 flex-col">
+          <AgentMessageList
+            key={currentSessionId ?? NEW_SESSION}
+            ref={list}
+            onSubmitEdit={archived ? undefined : handleSubmitEdit}
+            onRetryStartup={retry ? handleRetryStartup : undefined}
+          />
+        </div>
+      </SubagentNavContext.Provider>
+      <AgentDock agent={agent} approvalId={location.approvalId} onLocate={target => openFocus(target)}
+        follow={follow} composer={composer} draftKey={draftKey} currentRef={currentRef}
+        readonly={!!openSubagent} onNewSession={() => openSession(NEW_SESSION)} />
+    </div>
+  );
+  if (layout.mode === "mobile") {
+    return <section ref={panel} className="@container/agent flex min-h-0 w-full min-w-0 flex-1 flex-col">{content}</section>;
+  }
   return (
     <aside
       aria-label={t("studio_agent_panel")}
@@ -137,23 +172,7 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
         drawer && `absolute left-(--studio-drawer-left) z-sticky w-(--studio-drawer-w) ${chrome ? "top-[50px] bottom-(--studio-gap)" : "inset-y-(--studio-gap)"}`,
       )}
     >
-      <div className="flex min-h-0 flex-1 flex-col">
-        <AgentHeader child={openSubagent} onBack={back} onClose={closeAgent} />
-        {openSubagent && <AgentSubagentView block={openSubagent} onBack={back} />}
-        <SubagentNavContext.Provider value={enter}>
-          <div ref={messages} hidden={!!openSubagent} className="flex min-h-0 flex-1 flex-col">
-            <AgentMessageList
-              key={currentSessionId ?? NEW_SESSION}
-              ref={list}
-              onSubmitEdit={archived ? undefined : handleSubmitEdit}
-              onRetryStartup={retry ? handleRetryStartup : undefined}
-            />
-          </div>
-        </SubagentNavContext.Provider>
-        <AgentDock agent={agent} approvalId={location.approvalId} onLocate={target => openFocus(target)}
-          follow={follow} composer={composer} draftKey={draftKey} currentRef={currentRef}
-          readonly={!!openSubagent} onNewSession={() => openSession(NEW_SESSION)} />
-      </div>
+      {content}
     </aside>
   );
 }

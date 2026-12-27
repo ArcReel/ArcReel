@@ -73,7 +73,7 @@ export function SettingsBody({ tier, children }: { tier: ContainerTier; children
       {tier !== "bleed" && (
         <div
           ref={setFooterElement}
-          className="glass-surface m-2 shrink-0 rounded-2xl px-5 py-3 empty:hidden"
+          className="glass-surface m-2 shrink-0 rounded-2xl px-4 py-3 sm:px-5 empty:hidden"
         />
       )}
     </div>

@@ -253,3 +253,43 @@ it("offers video setup directly when a storyboard is available", async () => {
   fireEvent.click(await stage.findByRole("button", { name: "去配置视频模型" }));
   expect(router.history.at(-1)).toBe("/app/settings?section=providers");
 });
+
+it("swipes across the preview to the next visible shot, leaving vertical gestures alone", () => {
+  const go = vi.fn();
+  const context = { layout: { mode: "mobile", stagePx: 375 }, go, location: {
+    project: "probe", episode: 1, selection: { kind: "shot", shot_id: "A" },
+  } } as unknown as StudioContextValue;
+  const read: EpisodeScriptRead = {
+    kind: "segments", file: "episode_1.json", revision: 1, status: "ready",
+    shots: ["A", "B", "C"].map(segment_id => shotFacts({ segment_id, generated_assets: {
+      storyboard_image: "storyboards/a.png", video_clip: segment_id === "B" ? "videos/b.mp4" : null,
+    } }, "segments")),
+  };
+  vi.spyOn(API, "getVersions").mockResolvedValue({ current_version: 0, resource_type: "storyboards", resource_id: "A", versions: [] });
+  useStudioStore.getState().setViewState(shotsViewKey(1), {
+    filter: "no_video", query: "", preview: "image", picked: [], grid: false, viewing: false,
+  });
+  render(<StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={read}><ShotsStage /></ShotReadContext.Provider>
+  </StudioContext.Provider>);
+  const image = screen.getByRole("button", { name: "查看 A" });
+  const touch = { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: 300, clientY: 200 };
+  const frame = image.closest<HTMLElement>(".shot-preview")!;
+  image.closest<HTMLElement>("[data-preview-shot]")!.setPointerCapture = vi.fn();
+  fireEvent.pointerDown(image, touch);
+  fireEvent.pointerMove(image, { ...touch, clientX: 240, clientY: 350 });
+  expect(frame).toHaveStyle({ transform: "none" });
+  fireEvent.pointerUp(image, { ...touch, clientX: 240, clientY: 350 });
+  expect(go).not.toHaveBeenCalled();
+  fireEvent.pointerDown(image, touch);
+  fireEvent.pointerMove(image, { ...touch, clientX: 200 });
+  expect(frame).toHaveStyle({ transform: "translate3d(-35px, 0, 0)" });
+  fireEvent.pointerCancel(image, touch);
+  expect(frame).toHaveStyle({ transform: "none" });
+  expect(go).not.toHaveBeenCalled();
+  fireEvent.pointerDown(image, touch);
+  fireEvent.pointerMove(image, { ...touch, clientX: 100 });
+  fireEvent.pointerUp(image, { ...touch, clientX: 80 });
+  expect(frame).toHaveStyle({ transform: "none" });
+  expect(go).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: { kind: "shot", shot_id: "C" } }));
+});

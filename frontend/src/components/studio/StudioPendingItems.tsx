@@ -143,9 +143,9 @@ export function StudioNextStep() {
         data-testid="studio-next-step"
         aria-label={accessibleName}
         title={next ? t(`pending_${next.action}`) : undefined}
-        className="group/next sg-press inline-flex h-[34px] shrink-0 items-center gap-2 rounded-full border border-border/80 bg-(image:--sg-btn-glass) px-3 text-[0.82rem] font-medium leading-none text-foreground shadow-[inset_0_1px_0_var(--sg-btn-rim),var(--sg-btn-shadow)] transition-[background-image,border-color,transform] duration-150 outline-none hover:bg-(image:--sg-btn-glass-hover) focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-(image:--sg-btn-glass-hover)"
+        className="group/next sg-press inline-flex max-md:max-w-[32vw] max-md:gap-1 max-md:px-2 h-[34px] shrink-0 items-center gap-2 rounded-full border border-border/80 bg-(image:--sg-btn-glass) px-3 text-[0.82rem] font-medium leading-none text-foreground shadow-[inset_0_1px_0_var(--sg-btn-rim),var(--sg-btn-shadow)] transition-[background-image,border-color,transform] duration-150 outline-none hover:bg-(image:--sg-btn-glass-hover) focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-(image:--sg-btn-glass-hover)"
       >
-        <span className="inline-flex items-center font-semibold leading-none">{t("studio_next_step")}</span>
+        <span className="inline-flex items-center font-semibold leading-none max-md:block max-md:truncate">{t("studio_next_step")}</span>
         {countLabel && (
           <>
             <span aria-hidden className="h-3 w-px shrink-0 bg-border" />

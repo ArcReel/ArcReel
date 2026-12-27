@@ -1,7 +1,8 @@
 import { createContext, useContext, useMemo, useRef, type ComponentProps, type ReactNode } from "react";
 import {
   DndContext,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   closestCenter,
   useSensor,
   useSensors,
@@ -79,7 +80,8 @@ export function SortableList<Id extends UniqueIdentifier>({
 }: SortableListProps<Id>) {
   const { t } = useTranslation("common");
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }),
     useSensor(BufferedKeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
@@ -194,7 +196,7 @@ export function SortableHandle({ label }: { label: string }) {
       size="icon-sm"
       aria-label={label}
       disabled={disabled}
-      className="cursor-grab touch-none data-dragging:cursor-grabbing"
+      className="cursor-grab data-dragging:cursor-grabbing"
       data-dragging={isDragging ? "" : undefined}
       {...attributes}
       {...listeners}

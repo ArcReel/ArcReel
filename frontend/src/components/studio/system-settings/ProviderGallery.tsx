@@ -6,7 +6,7 @@ import { providerSettingsPath, settingsSectionPath } from "@/app-routes";
 import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
 import { useSegmentThumb } from "@/components/ui/segmented-control";
 import { buttonVariants } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { ProviderSearch } from "./ProviderSearch";
 import { useSectionConfigIssues } from "@/stores/config-status-store";
 import type { SponsorPreset } from "@/types";
 import { ConfigIssueNotice } from "./ConfigIssueNotice";
@@ -81,15 +81,15 @@ export function ProviderGallery({ vendors, sponsors: offered = [], cap, query, s
           {filters.map(([id, label, color]) => (
             <Link key={id} replace href={settingsSectionPath("providers", id ? { cap: id } : {})}
               aria-current={filter === id ? "page" : undefined}
-              className={cn("sg-press relative flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-medium transition-colors",
+              className={cn("sg-press relative flex h-8 shrink-0 max-md:min-h-[40px] max-md:min-w-[40px] max-md:justify-center max-md:px-2 items-center gap-1.5 rounded-full px-3 text-sm font-medium transition-colors",
                 filter === id ? "text-primary" : "text-subtle-foreground hover:text-foreground")}>
               {id && <span aria-hidden className={cn("size-1.5 rounded-full", color)} />}{t(label)}
             </Link>
           ))}
         </div>
-        <Input type="search" aria-label={t("provider_search")} placeholder={t("provider_search")}
-          className="ml-auto max-w-64 min-w-36 flex-1" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <Link replace data-onboarding="provider-add-custom" className={buttonVariants({ size: "sm" })} href={providerSettingsPath({ newCustom: {} })}>
+        <ProviderSearch label={t("provider_search")}
+          className="ml-auto max-w-64 min-w-36 flex-1" query={query} setQuery={setQuery} />
+        <Link replace data-onboarding="provider-add-custom" className={buttonVariants({ size: "sm", className: "max-md:min-h-[40px]" })} href={providerSettingsPath({ newCustom: {} })}>
           <Plus aria-hidden />{t("add_custom_provider")}
         </Link>
       </div>
@@ -106,7 +106,7 @@ export function ProviderGallery({ vendors, sponsors: offered = [], cap, query, s
           <div className="flex items-center gap-2">
             <h2 className="text-base font-semibold">{t(title)}</h2>
             {items === sponsors
-              ? <a href={BECOME_SPONSOR_URL} className="ml-auto text-xs text-muted-foreground hover:text-primary">{t("provider_become_sponsor")} ↗</a>
+              ? <a href={BECOME_SPONSOR_URL} className="ml-auto text-xs text-muted-foreground hover:text-primary max-md:inline-flex max-md:min-h-[40px] max-md:items-center">{t("provider_become_sponsor")} ↗</a>
               : <span className="text-xs text-muted-foreground tabular-nums">{items.length}</span>}
           </div>
           <div className="grid gap-3 @xl/page:grid-cols-2 @4xl/page:grid-cols-3">
@@ -152,7 +152,7 @@ function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
       </div>
       {sponsor?.url ? (
         <a href={sponsor.url} target="_blank" rel="noopener noreferrer"
-          className="relative z-10 shrink-0 rounded-full px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-primary">
+          className="relative z-10 shrink-0 rounded-full max-md:inline-flex max-md:min-h-[40px] max-md:items-center px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-primary">
           {t("provider_website")} ↗
         </a>
       ) : <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity" />}

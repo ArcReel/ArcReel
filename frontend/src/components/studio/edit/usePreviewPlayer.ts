@@ -92,13 +92,14 @@ interface ImageSlot {
   key: string;
   used: number;
   pending: boolean;
+  loaded: boolean;
 }
 
 type PictureSlot = VideoSlot | ImageSlot;
 
 function loadImage(key: string, url: string, active: boolean): ImageSlot {
   const element = new Image();
-  const slot = { key, element, used: performance.now(), pending: true };
+  const slot = { key, element, used: performance.now(), pending: true, loaded: false };
   element.alt = "";
   element.decoding = "async";
   element.fetchPriority = active ? "high" : "low";
@@ -106,6 +107,7 @@ function loadImage(key: string, url: string, active: boolean): ImageSlot {
   const settle = () => { slot.pending = false; };
   element.addEventListener("load", () => {
     if (!element.hasAttribute("src")) return;
+    slot.loaded = true;
     if (element.decode) void element.decode().then(settle, settle);
     else settle();
   }, { once: true });
@@ -195,6 +197,8 @@ export interface PreviewPlayer {
   /** 当前时刻对应的片段；直读 ref，高频 UI 请订阅 subscribeTime + getActiveClip。 */
   readonly active: PreviewClip | null;
   getActiveClip: () => PreviewClip | null;
+  /** 当前片段已有可显示的画面，预载槽就绪不计入。 */
+  getFrameReady: () => boolean;
   clips: PreviewClip[];
   /** 挂到预览画面容器上；视频槽在其中按需创建。 */
   attachStage: (node: HTMLDivElement | null) => void;
@@ -323,6 +327,7 @@ export function usePreviewPlayer(
   const initialActiveIndex = findClipIndex(clips, 0);
   const activeIndexRef = useRef(initialActiveIndex);
   const activeClipRef = useRef<PreviewClip | null>(initialActiveIndex >= 0 ? clips[initialActiveIndex] : null);
+  const paintedClip = useRef<PreviewClip | null>(null);
   const listenersRef = useRef(new Set<(t: number) => void>());
 
   const [playing, setPlaying] = useState(false);
@@ -350,6 +355,7 @@ export function usePreviewPlayer(
   const getTime = useCallback(() => clock.current.t, []);
   const getFlash = useCallback(() => flashRef.current, []);
   const getActiveClip = useCallback(() => activeClipRef.current, []);
+  const getFrameReady = useCallback(() => !!paintedClip.current && paintedClip.current === activeClipRef.current, []);
 
   const subscribeTime = useCallback((listener: (t: number) => void) => {
     listenersRef.current.add(listener);
@@ -472,18 +478,30 @@ export function usePreviewPlayer(
         base.element.style.zIndex = "0";
         base.element.style.opacity = "1";
       }
-      if (overlay && blend) {
-        // 源上合成：下层不透明，上层覆盖 p，实际权重分别为 1-p 和 p，不透出黑底。
-        const paint = () => {
-          overlay.element.style.opacity = String(!pictureReady(overlay) ? 0 : base && pictureReady(base) ? blend.progress : 1);
-        };
-        overlay.element.style.zIndex = "1";
-        paint();
-        // 播放中的下一帧会重算。暂停时等寻址或首次解码完成后再混合。
-        if (!running) {
-          if (base) onPictureReady(base, paint);
-          onPictureReady(overlay, paint);
+      const paint = () => {
+        const baseReady = base && pictureReady(base);
+        const overlayReady = overlay && pictureReady(overlay);
+        // naturalWidth 在图片下载中就可能非零，等 load 后再揭开移动端占位。
+        const baseVisible = base && ("loaded" in base ? base.loaded : baseReady);
+        const overlayVisible = overlay && ("loaded" in overlay ? overlay.loaded : overlayReady);
+        base?.element.classList.toggle("max-md:invisible", !baseVisible);
+        overlay?.element.classList.toggle("max-md:invisible", !overlayVisible);
+        paintedClip.current = current && (current === top ? overlayVisible : baseVisible) ? current : null;
+        if (overlay && blend) {
+          // 源上合成：下层不透明，上层覆盖 p，实际权重分别为 1-p 和 p，不透出黑底。
+          overlay.element.style.zIndex = "1";
+          overlay.element.style.opacity = String(!overlayReady ? 0 : baseReady ? blend.progress : 1);
         }
+      };
+      paint();
+      // 播放时下一帧会重算。暂停时首帧解码也要更新字幕，不必等到下次寻址。
+      if (!running && (blend || !paintedClip.current)) {
+        const repaint = () => {
+          paint();
+          notifyTime(at);
+        };
+        if (base) onPictureReady(base, repaint);
+        if (overlay) onPictureReady(overlay, repaint);
       }
       if (next && next !== top && (!running || next.start - at <= PRELOAD_AHEAD) && next.key !== bottom?.key) {
         const upcoming = slotFor(next, protect);
@@ -495,7 +513,7 @@ export function usePreviewPlayer(
       alignAudio(audioPool.current, context.current, audioRef.current, audioUrl, at, running && !waiting, explicitSeek);
       return waiting;
     },
-    [audioUrl, preloadLookaheadImages, slotFor, updateBlocked],
+    [audioUrl, notifyTime, preloadLookaheadImages, slotFor, updateBlocked],
   );
 
   const stopLoop = useCallback(() => {
@@ -651,6 +669,7 @@ export function usePreviewPlayer(
         return getActiveClip();
       },
       getActiveClip,
+      getFrameReady,
       clips,
       attachStage,
       play,
@@ -665,6 +684,7 @@ export function usePreviewPlayer(
       clips,
       duration,
       getActiveClip,
+      getFrameReady,
       getFlash,
       getTime,
       pause,

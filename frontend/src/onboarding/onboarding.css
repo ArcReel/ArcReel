@@ -49,7 +49,7 @@
 }
 
 .sg-onboarding-checklist .driver-checklist-panel {
-    width: 22rem;
+    width: min(22rem, calc(100vw - 1.5rem));
     border: 0;
     border-radius: var(--sg-radius-island);
     background: var(--sg-island);

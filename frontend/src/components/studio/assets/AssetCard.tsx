@@ -43,7 +43,7 @@ export const AssetCard = memo(function AssetCard({ asset, project, row, agentSta
           <CrossfadeImage src={image ? API.getFileUrl(project, image, fp, { width: GALLERY_THUMB_WIDTH }) : null}
             className="object-cover" alt="" loading="lazy"
             fallback={<Icon aria-hidden className={cn("size-10 opacity-70", assetColor(type).textClass,
-              quick && "transition-opacity group-hover/asset:opacity-0 group-focus-within/asset:opacity-0 [@media(hover:none)]:opacity-0")} />} />
+              quick && "transition-opacity group-hover/asset:opacity-0 group-focus-within/asset:opacity-0 [@media(hover:none)]:opacity-0 max-md:opacity-0")} />} />
           {agentStatus && <span className="absolute top-2 right-2 flex"><CanvasAgentMarker status={agentStatus} /></span>}
           {row && <GalleryStatusMarker marker={marker} className="absolute top-2 left-2" />}
           {outside && <span className="absolute bottom-2 left-2 rounded-md bg-background px-2 py-1 text-xs text-foreground">{t("outside_episode")}</span>}
@@ -70,7 +70,7 @@ function QuickSheet({ asset, project }: { asset: GalleryAsset; project: string }
     <Popover open={open} onOpenChange={next => next ? confirmLeave(() => setOpen(true)) : setOpen(false)}>
       <div style={{ aspectRatio: assetAspect[asset.type] }} className="pointer-events-none absolute inset-x-0 top-0 grid place-items-center">
         <PopoverTrigger render={<Button variant="outline" size="sm"
-          className="pointer-events-auto max-w-[94%] bg-card transition-opacity [@media(hover:hover)]:opacity-0 group-hover/asset:opacity-100 group-focus-within/asset:opacity-100 aria-expanded:opacity-100" />}>
+          className="pointer-events-auto max-w-[94%] bg-card transition-opacity md:[@media(hover:hover)]:opacity-0 max-md:min-h-10 group-hover/asset:opacity-100 group-focus-within/asset:opacity-100 aria-expanded:opacity-100" />}>
           <Sparkles aria-hidden /><span className="truncate">{t("generate_design")}</span>
         </PopoverTrigger>
       </div>

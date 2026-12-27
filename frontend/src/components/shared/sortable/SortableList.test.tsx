@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -67,6 +67,24 @@ describe("SortableList", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("lets a quick swipe scroll but reserves movement after a long press for sorting", () => {
+    vi.useFakeTimers();
+    render(<Harness />);
+    const handle = screen.getByRole("button", { name: "调整「甲」的顺序" });
+    const touch = (clientY: number) => ({ touches: [{ clientX: 10, clientY }], cancelable: true });
+
+    fireEvent.touchStart(handle, touch(10));
+    expect(fireEvent.touchMove(handle, touch(25))).toBe(true);
+    act(() => { vi.advanceTimersByTime(220); });
+    expect(fireEvent.touchMove(handle, touch(50))).toBe(true);
+    fireEvent.touchEnd(handle);
+
+    fireEvent.touchStart(handle, touch(10));
+    act(() => { vi.advanceTimersByTime(220); });
+    expect(fireEvent.touchMove(handle, touch(50))).toBe(false);
+    fireEvent.touchCancel(handle);
   });
 
   it("keeps immediate direction and drop keys until pickup measurement is ready", async () => {

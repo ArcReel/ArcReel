@@ -152,6 +152,10 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
   cancelAgentMorph();
   const opening = direction === "open";
   const shell = document.querySelector<HTMLElement>('[data-testid="studio-shell"]');
+  if (shell?.dataset.layoutMode === "mobile") {
+    flushSync(update);
+    return;
+  }
   const sidebar = shell?.querySelector<HTMLElement>('[data-testid="studio-sidebar"]');
   const findPanel = () => shell?.querySelector<HTMLElement>('[data-testid="studio-agent"]');
   if (!shell || !sidebar || reducedAgentMotion()) {

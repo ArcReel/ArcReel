@@ -379,7 +379,7 @@ function musicFile() {
 test("上传时切到资产，点击通知返回窄栏并打开音乐库一次", async ({ page, request }) => {
   const name = "live-edit-music-return";
   const { project, created } = await seed(request, name);
-  await page.setViewportSize({ width: 630, height: 900 });
+  await page.setViewportSize({ width: 800, height: 900 });
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
   const bin = page.getByTestId("studio-bin");
   const music = bin.getByRole("button", { name: "项目素材" });

@@ -198,12 +198,12 @@ export function StudioLobby() {
   return (
     <>
       <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-        <div className="mx-auto flex max-w-7xl flex-col gap-5 px-3 py-6 sm:px-6">
+        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-3 py-4 sm:gap-5 sm:px-6 sm:py-6">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="mr-auto text-2xl font-semibold tracking-tight">{t("studio_lobby_title")}</h1>
+            <h1 className="mr-auto max-sm:min-w-0 max-sm:flex-1 max-sm:text-xl text-2xl font-semibold tracking-tight">{t("studio_lobby_title")}</h1>
             {hasProjects ? (
               <>
-                <InputGroup className="w-72 max-w-full">
+                <InputGroup className="w-full max-w-full max-sm:order-last max-sm:min-h-[44px] sm:w-72">
                   <InputGroupAddon>
                     <Search aria-hidden />
                   </InputGroupAddon>
@@ -217,7 +217,9 @@ export function StudioLobby() {
                     autoComplete="off"
                     spellCheck={false}
                   />
-                  <InputGroupAddon align="inline-end"><kbd aria-hidden>⌘K</kbd></InputGroupAddon>
+                  <InputGroupAddon align="inline-end" className="max-md:hidden [@media(pointer:coarse)]:hidden">
+                    <kbd aria-hidden>⌘K</kbd>
+                  </InputGroupAddon>
                 </InputGroup>
                 <Button data-onboarding="new-project" onClick={() => setCreating(true)}>
                   <Plus aria-hidden data-icon="inline-start" />
@@ -226,9 +228,9 @@ export function StudioLobby() {
               </>
             ) : null}
           </div>
-          {hasProjects && <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="max-w-full overflow-x-auto">
-              <SegmentedControl<LobbyFilter> label={t("lobby_filter")} value={filter} onChange={setFilter}
+          {hasProjects && <div className="flex items-center justify-between gap-2 sm:flex-wrap sm:gap-3">
+            <div className="min-w-0 max-w-full overflow-x-auto max-sm:[scrollbar-width:none]">
+              <SegmentedControl<LobbyFilter> className="max-sm:[&>button]:px-2" label={t("lobby_filter")} value={filter} onChange={setFilter}
                 options={[
                   { value: "all", label: t("all") },
                   { value: "in_progress", label: t("lobby_card_status_in_progress") },
@@ -237,7 +239,7 @@ export function StudioLobby() {
                 ]} />
             </div>
             <Select items={sortOptions} value={sort} onValueChange={(value) => { if (value) setSort(value); }}>
-              <SelectTrigger aria-label={t("lobby_sort")} className="glass-surface rounded-xl">
+              <SelectTrigger aria-label={t("lobby_sort")} className="glass-surface rounded-xl max-sm:min-h-[44px] max-sm:max-w-[40%] max-sm:shrink-0">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end" alignItemWithTrigger={false} className="sg-popup animate-none!">

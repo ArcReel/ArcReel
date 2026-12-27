@@ -44,7 +44,7 @@ const summary = (name: string, title: string, episodes?: number[]): ProjectSumma
 beforeEach(() => {
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   useAssistantStore.setState(useAssistantStore.getInitialState(), true);
-  useConfigStatusStore.setState({ initialized: true, isEmbeddedAgentConfigured: true });
+  useConfigStatusStore.setState({ initialized: true, isEmbeddedAgentConfigured: true, isComplete: true });
   vi.spyOn(API, "listActiveAgentSessions").mockResolvedValue({ sessions: [] });
   vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
   vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: defaultTaskStats });
@@ -53,6 +53,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 async function openLobby() {
@@ -69,6 +70,33 @@ async function fillBasics(title: string) {
   fireEvent.change(within(dialog).getByLabelText("项目标题"), { target: { value: title } });
   return dialog;
 }
+
+it("窄屏将全局导航移到底部，切换页面时同步标题和当前选项", async () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", (query: string) => query === "(max-width: 767px)" ? media : new EventTarget());
+  vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+  useConfigStatusStore.setState({ isComplete: false });
+  const router = await openLobby();
+  const header = within(screen.getByTestId("lobby-topbar"));
+  expect(screen.queryByTestId("mobile-global-nav")).not.toBeInTheDocument();
+  expect(header.getByRole("link", { name: "项目" })).toHaveAttribute("aria-current", "page");
+  expect(header.getByRole("link", { name: "全局设置" })).toBeVisible();
+
+  media.matches = true;
+  act(() => { media.dispatchEvent(new Event("change")); });
+  const dock = within(screen.getByTestId("mobile-global-nav"));
+  expect(header.queryByRole("navigation")).not.toBeInTheDocument();
+  expect(header.queryByRole("link", { name: "全局设置" })).not.toBeInTheDocument();
+  expect(header.getByText("项目")).toBeVisible();
+  expect(dock.getByRole("img", { name: "配置不完整" })).toBeVisible();
+  for (const [name, path] of [["素材库", "/app/assets"], ["设置", "/app/settings"], ["项目", "/app/studio"]]) {
+    const link = dock.getByRole("link", { name });
+    fireEvent.click(link);
+    expect(router.history.at(-1)).toBe(path);
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(header.getByText(name)).toBeVisible();
+  }
+});
 
 it("大厅首次加载时等译文就绪再显示标题", () => {
   vi.spyOn(i18n, "loadNamespaces").mockReturnValue(new Promise(() => {}));

@@ -29,13 +29,14 @@ export function EditBin() {
   const { layout } = useStudio();
   const { view } = useEditSession();
   const narrow = layout.bin === "narrow";
+  const sheet = layout.bin === "sheet";
   const [tab, setTab] = useState<"shots" | "materials">("shots");
   const materials = !narrow && tab === "materials";
-  return <div className="flex flex-col gap-2">
+  return <div className="flex flex-col gap-2" data-bin-sheet={sheet || undefined}>
     {!narrow && <SegmentedControl label={t("studio_bin")} value={tab} onChange={setTab} className="w-full [&_button]:flex-1"
       options={[{ value: "shots", label: t("edit_bin_shots") }, { value: "materials", label: t("edit_materials") }]} />}
     {view && <MaterialLibrary narrow={narrow} visible={materials} show={() => setTab("materials")} />}
-    {!materials && <ShotList narrow={narrow} />}
+    {!materials && <ShotList narrow={narrow} sheet={sheet} />}
   </div>;
 }
 
@@ -46,7 +47,7 @@ function useInsertPoint(): string | null {
   return view.readout.clips.at(-1)?.id ?? null;
 }
 
-function ShotList({ narrow }: { narrow: boolean }) {
+function ShotList({ narrow, sheet }: { narrow: boolean; sheet: boolean }) {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const { shots } = useEpisodeScript();
@@ -62,15 +63,15 @@ function ShotList({ narrow }: { narrow: boolean }) {
       {narrow ? null : <h3 className="mb-1 text-xs font-medium text-muted-foreground">{t("edit_bin_shots")}</h3>}
       <ul className={narrow ? "grid gap-2" : "grid grid-cols-2 gap-2"}>
         {shots.map((shot) => {
-          const thumb = shot.thumbnail ? API.getFileUrl(session.project, shot.thumbnail, fingerprint(shot.thumbnail), { width: 160 }) : null;
+          const thumb = shot.thumbnail ? API.getFileUrl(session.project, shot.thumbnail, fingerprint(shot.thumbnail), { width: sheet ? 320 : 160 }) : null;
           const label = t("edit_bin_insert", { unit: shot.id });
           return (
-            <li key={shot.id} title={shot.excerpt} draggable={!disabled}
+            <li key={shot.id} title={shot.excerpt} draggable={!sheet && !disabled}
               onDragStart={(event) => {
                 event.dataTransfer.effectAllowed = "copy";
                 event.dataTransfer.setData("application/x-arcreel-shot", shot.id);
               }}
-              className={cn("group relative overflow-hidden rounded-lg bg-muted/50", disabled ? "opacity-60" : "cursor-grab active:cursor-grabbing")}>
+              className={cn("group relative overflow-hidden rounded-lg bg-muted/50", disabled ? "opacity-60" : !sheet && "cursor-grab active:cursor-grabbing")}>
               <span className={cn("relative block overflow-hidden rounded-lg bg-muted", narrow ? "aspect-square" : "aspect-video")}>
                 {thumb ? <img src={thumb} draggable={false} loading="lazy" alt="" className="size-full object-cover" /> :
                   <span className="edit-strip absolute inset-0 grid place-items-center truncate pb-3 text-xs text-white">{shot.id}</span>}

@@ -60,23 +60,61 @@ function useActiveAgents() {
   return sessions;
 }
 
-const navClass = (current: boolean) =>
-  cn(
-    "relative inline-flex h-8 items-center gap-1.5 rounded-full px-2 md:px-3 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-    current ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+function useGlobalSections() {
+  const { t } = useTranslation(["dashboard", "common"]);
+  return [
+    [ROUTE_APP_STUDIO, FolderOpen, t("studio_lobby_projects")],
+    [ROUTE_APP_ASSETS, Library, t("studio_materials")],
+    [ROUTE_APP_SETTINGS, Settings, t("common:settings")],
+  ] as const;
+}
+
+export function GlobalNav({ current, mobile = false }: { current: string; mobile?: boolean }) {
+  const { t } = useTranslation(["dashboard", "common"]);
+  const sections = useGlobalSections();
+  const items = mobile ? sections : sections.slice(0, 2);
+  const { group, thumb } = useSegmentThumb<HTMLElement>(current, items.length);
+  const configComplete = useConfigStatusStore((s) => s.isComplete);
+  return (
+    <nav ref={group} aria-label={t("studio_lobby_nav")} data-testid={mobile ? "mobile-global-nav" : undefined}
+      className={cn("sg-seg relative flex shrink-0 items-center gap-0.5 p-[3px]",
+        mobile ? "glass-surface mx-auto max-w-md rounded-2xl" : "rounded-full bg-accent/75")}>
+      <span ref={thumb} aria-hidden hidden={!mobile && current === ROUTE_APP_SETTINGS} className="sg-seg-thumb" />
+      {items.map(([href, Icon, title]) => {
+        const active = current === href;
+        return (
+          <Link key={href} href={href}
+            onPointerEnter={() => preloadGlobalRoute(href)} onFocus={() => preloadGlobalRoute(href)}
+            onClick={active && href === ROUTE_APP_SETTINGS ? (event) => event.preventDefault() : undefined}
+            aria-label={title} title={title} aria-current={active ? "page" : undefined}
+            data-selected={active || undefined}
+            className={cn(
+              "relative inline-flex items-center text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              mobile ? "sg-press h-[44px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-xl px-1 text-xs"
+                : "h-8 gap-1.5 rounded-full px-2 md:px-3",
+              active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}>
+            <Icon aria-hidden className={mobile ? "size-5" : "size-4"} />
+            <span className={mobile ? "max-w-full truncate" : "hidden min-[900px]:inline"}>{title}</span>
+            {href === ROUTE_APP_SETTINGS && !configComplete && (
+              <span role="img" aria-label={t("common:config_incomplete")} className="absolute top-1 left-[calc(50%+0.55rem)] size-2 rounded-full bg-warn" />
+            )}
+          </Link>
+        );
+      })}
+    </nav>
   );
+}
 
 type EpisodeOrders = ReadonlyMap<string, readonly number[]>;
 
-export function GlobalTopBar() {
+export function GlobalTopBar({ mobile, current }: { mobile: boolean; current: string }) {
   const { t } = useTranslation(["dashboard", "common", "assets"]);
   const desktop = getDesktopHost();
   const chrome = useTopBarChrome("global");
   const configComplete = useConfigStatusStore((s) => s.isComplete);
-  const [path] = useLocation();
-  const current = path.replace(/\/$/, "");
+  const sections = useGlobalSections();
   const settings = current === ROUTE_APP_SETTINGS;
-  const { group, thumb } = useSegmentThumb<HTMLElement>(current, 2);
   const projects = useProjectsStore((s) => s.projects);
   const { labels, episodeOrders } = useMemo(() => projectIndex(
     projects,
@@ -90,26 +128,14 @@ export function GlobalTopBar() {
   return (
     <header data-testid="lobby-topbar" {...chrome}
       className={cn("flex shrink-0 items-center gap-0.5 px-1 sm:gap-2 sm:px-3", chrome.className)}>
-      <div className="hidden shrink-0 items-center gap-2 px-1 sm:flex">
+      <div className={cn("flex items-center gap-2 px-1", mobile ? "min-w-0" : "shrink-0")}>
         <img src="/logo-light.svg" alt="" className="size-7 dark:hidden" />
         <img src="/logo.svg" alt="" className="hidden size-7 dark:block" />
-        <span className="hidden text-base font-semibold lg:inline">{BRAND.name}</span>
+        {mobile ? (
+          <span className="truncate text-base font-semibold">{sections.find(([href]) => href === current)?.[2]}</span>
+        ) : <span className="hidden text-base font-semibold lg:inline">{BRAND.name}</span>}
       </div>
-      <nav ref={group} aria-label={t("studio_lobby_nav")} className="sg-seg relative flex shrink-0 items-center gap-0.5 rounded-full bg-accent/75 p-[3px]">
-        <span ref={thumb} aria-hidden hidden={settings} className="sg-seg-thumb" />
-        {([
-          [ROUTE_APP_STUDIO, FolderOpen, t("studio_lobby_projects")],
-          [ROUTE_APP_ASSETS, Library, t("studio_materials")],
-        ] as const).map(([href, Icon, title]) => (
-          <Link key={href} href={href}
-            onPointerEnter={() => preloadGlobalRoute(href)} onFocus={() => preloadGlobalRoute(href)}
-            aria-label={title} title={title} aria-current={current === href ? "page" : undefined}
-            data-selected={current === href || undefined} className={navClass(current === href)}>
-            <Icon aria-hidden className="size-4" />
-            <span className="hidden min-[900px]:inline">{title}</span>
-          </Link>
-        ))}
-      </nav>
+      {!mobile && <GlobalNav current={current} />}
       <span className="flex-1" />
       {desktop?.mode === "remote" && (
         <span title={desktop.target.label} className="max-w-36 truncate rounded-full bg-foreground/5 px-2 py-0.5 text-xs text-muted-foreground">
@@ -119,22 +145,24 @@ export function GlobalTopBar() {
       <DesktopUpdatePill />
       <ActiveAgents episodeOrders={episodeOrders} sessions={sessions} label={label} />
       <TaskCenterPopover labels={labels} />
-      <Link
-        href={ROUTE_APP_SETTINGS}
-        onPointerEnter={() => preloadGlobalRoute(ROUTE_APP_SETTINGS)}
-        onFocus={() => preloadGlobalRoute(ROUTE_APP_SETTINGS)}
-        aria-current={settings ? "page" : undefined}
-        onClick={settings ? (event) => event.preventDefault() : undefined}
-        aria-label={t("studio_global_settings")}
-        title={t("studio_global_settings")}
-        className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "relative rounded-full",
-          settings && "bg-primary/12 text-primary ring-1 ring-primary/25 hover:bg-primary/15")}
-      >
-        <Settings aria-hidden />
-        {!configComplete && (
-          <span role="img" aria-label={t("common:config_incomplete")} className="absolute top-1 right-1 size-2 rounded-full bg-warn" />
-        )}
-      </Link>
+      {!mobile && (
+        <Link
+          href={ROUTE_APP_SETTINGS}
+          onPointerEnter={() => preloadGlobalRoute(ROUTE_APP_SETTINGS)}
+          onFocus={() => preloadGlobalRoute(ROUTE_APP_SETTINGS)}
+          aria-current={settings ? "page" : undefined}
+          onClick={settings ? (event) => event.preventDefault() : undefined}
+          aria-label={t("studio_global_settings")}
+          title={t("studio_global_settings")}
+          className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "relative rounded-full",
+            settings && "bg-primary/12 text-primary ring-1 ring-primary/25 hover:bg-primary/15")}
+        >
+          <Settings aria-hidden />
+          {!configComplete && (
+            <span role="img" aria-label={t("common:config_incomplete")} className="absolute top-1 right-1 size-2 rounded-full bg-warn" />
+          )}
+        </Link>
+      )}
       <AccountRow global />
     </header>
   );
@@ -170,12 +198,12 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
         className="sg-agent-capsule sg-press inline-flex h-[36px] shrink-0 items-center gap-2 rounded-full pr-3 pl-1.5 duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
         <BrandOrb size="md" busy={running > 0} />
-        <span className={cn("text-[13px] font-semibold tracking-tight", sessions.length ? "text-foreground max-[380px]:hidden" : "text-muted-foreground")}>
+        <span className={cn("text-[13px] font-semibold tracking-tight", sessions.length ? "text-foreground max-sm:hidden" : "text-muted-foreground")}>
           {t("studio_lobby_agents")}
         </span>
         {statuses.length ? (
           <>
-            <span aria-hidden className="h-3.5 w-px bg-border/80 max-[380px]:hidden" />
+            <span aria-hidden className="h-3.5 w-px bg-border/80 max-sm:hidden" />
             <span className="inline-flex items-center gap-2.5 max-sm:gap-1.5">
               {statuses.map(({ state, text, count }) => (
                 <span key={state} className={cn("inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap tabular-nums max-sm:gap-1", agentStyles[state].color)}>

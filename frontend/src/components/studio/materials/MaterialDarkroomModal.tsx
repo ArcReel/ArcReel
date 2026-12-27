@@ -108,7 +108,7 @@ export function MaterialDarkroomModal({
         <video className="size-full object-contain" controls src={url} />
       ) : (
         // eslint-disable-next-line jsx-a11y/media-has-caption -- 原始音频没有附带的字幕轨
-        <audio controls src={url} />
+        <audio className="max-md:max-w-full" controls src={url} />
       )}
     </div>
   );
@@ -146,14 +146,14 @@ export function MaterialDarkroomModal({
         className="mat-darkroom shot-darkroom w-screen max-w-none gap-3 rounded-none p-3 text-white md:p-4"
       >
         <header className="flex flex-wrap items-center gap-2">
-          <DialogTitle className="mr-auto min-w-0 flex-1 basis-24 truncate px-2">{item.name}</DialogTitle>
+          <DialogTitle className="mr-auto min-w-0 flex-1 basis-24 truncate px-2 max-md:basis-[calc(100%-3.5rem)]">{item.name}</DialogTitle>
           {others.length > 0 && (
             <StudioSelect
               label={compareLabel}
               icon={<Columns2 aria-hidden />}
               value={compare}
               onChange={pick}
-              className="glass-media max-w-[40vw]"
+              className="glass-media md:max-w-[40vw] max-md:order-last max-md:w-full"
               options={[
                 { value: "", label: second ? t("shots_viewer_compare_off") : compareLabel },
                 ...others.map((i) => {
@@ -168,7 +168,7 @@ export function MaterialDarkroomModal({
           )}
           {second && item.media_type === "image" && (
             <SegmentedControl
-              className="shot-seg glass-media"
+              className="shot-seg glass-media max-md:order-last max-md:mx-auto"
               label={t("shots_viewer_compare")}
               value={wipe ? "slide" : "side"}
               onChange={(v) => slide(v === "slide")}
@@ -246,7 +246,7 @@ export function MaterialDarkroomModal({
                   ]
                     .filter(Boolean)
                     .map((v, i) => (
-                      <span key={i} className="rounded-full bg-white/10 px-2.5 py-1">
+                      <span key={i} className="rounded-full bg-white/10 px-2.5 py-1 max-md:wrap-anywhere">
                         {v}
                       </span>
                     ))}
@@ -262,7 +262,7 @@ export function MaterialDarkroomModal({
                 {params && (
                   <div className="flex flex-wrap gap-1.5 text-xs">
                     {params.model && (
-                      <span className="max-w-full truncate rounded-full bg-white/10 px-2.5 py-1">
+                      <span className="max-w-full truncate rounded-full bg-white/10 px-2.5 py-1 max-md:wrap-anywhere">
                         {mediaModelLabel(params.model, config?.options)}
                       </span>
                     )}

@@ -25,6 +25,8 @@ export interface StudioReturnPoint {
   scroll: Record<string, { top: number; left: number }>;
 }
 
+export type MobileStudioOverlay = "none" | "sidebar" | "inspector" | "bin";
+
 interface StudioShellState {
   project: string | null;
   sidebarPreference: StudioSidebarPreference;
@@ -33,6 +35,8 @@ interface StudioShellState {
   setColumnWidth: (column: "agent" | "inspector", width: number | null) => void;
   sessionsCollapsed: boolean;
   inspectorDrawerOpen: boolean;
+  mobileOverlay: MobileStudioOverlay;
+  setMobileOverlay: (overlay: MobileStudioOverlay) => void;
   viewState: Record<string, unknown>;
   returnStack: StudioReturnPoint[];
   /** 最近一次停留的工作台地址；项目设置的「返回工作台」回到这里。 */
@@ -130,6 +134,7 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
   },
   sessionsCollapsed: readSessionsCollapsed(),
   inspectorDrawerOpen: false,
+  mobileOverlay: "none",
   viewState: {},
   returnStack: [],
   lastWorkbenchHref: null,
@@ -144,7 +149,12 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
     safeLocalStorageSet(SESSIONS_KEY, collapsed ? "1" : "0");
     set({ sessionsCollapsed: collapsed });
   },
-  setInspectorDrawerOpen: (open) => set({ inspectorDrawerOpen: open }),
+  setMobileOverlay: (mobileOverlay) => set({ mobileOverlay, inspectorDrawerOpen: mobileOverlay === "inspector" }),
+  setInspectorDrawerOpen: (open) => {
+    const { mobileOverlay, setMobileOverlay } = get();
+    if (open) setMobileOverlay("inspector");
+    else setMobileOverlay(mobileOverlay === "inspector" ? "none" : mobileOverlay);
+  },
   setViewState: (key, value) => set((state) => ({ viewState: { ...state.viewState, [key]: value } })),
   setLastWorkbenchHref: (href) => {
     const project = get().project;
@@ -164,6 +174,7 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
       pendingShotHref: null,
       pendingScroll: {},
       inspectorDrawerOpen: false,
+      mobileOverlay: "none",
     });
   },
   pushReturnPoint: (href) =>

@@ -1,9 +1,12 @@
 import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Download, File, Folder, FolderOpen, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronRight, Download, File, Folder, FolderOpen, Loader2, RefreshCw, Trash2, X } from "lucide-react";
 
 import { API } from "@/api";
+import { MobileSheet } from "@/components/studio/mobile/MobileSheet";
+import { useIsMobile } from "@/hooks/useIsMobile";
+import { useInspectorPresence } from "@/components/studio/shared/useInspectorPresence";
 import { DetailPane } from "@/components/studio/shared/DetailPane";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Badge } from "@/components/ui/badge";
@@ -147,7 +150,7 @@ export function FileView({ projectName, openOwner }: { projectName: string; open
         </div>
       </header>
       <div {...panelProps("files")}>
-        <FilesSection projectName={projectName} refreshKey={refreshKey} openOwner={openOwner} />
+        <FilesSection active={section === "files"} projectName={projectName} refreshKey={refreshKey} openOwner={openOwner} />
       </div>
       {trashMounted ? (
         <div {...panelProps("trash")}>
@@ -159,15 +162,18 @@ export function FileView({ projectName, openOwner }: { projectName: string; open
 }
 
 function FilesSection({
+  active,
   projectName,
   refreshKey,
   openOwner,
 }: {
+  active: boolean;
   projectName: string;
   refreshKey: number;
   openOwner: OpenFileOwner;
 }) {
   const { t } = useTranslation("dashboard");
+  const mobile = useIsMobile();
   const { directories, load, retry, dropEntry } = useDirectories(projectName, refreshKey);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -231,12 +237,18 @@ function FilesSection({
     }
   };
 
+  const { shown, onOpenChangeComplete } = useInspectorPresence(mobile && active ? selected : null, mobile);
+  const entry = mobile ? shown : selected;
+  const detail = entry && (
+    <FileDetail key={entry.path} projectName={projectName} entry={entry} deleting={deleting}
+      onDelete={() => void moveToTrash([entry])} openOwner={openOwner} />
+  );
   return (
     <div className="@container/files flex min-h-0 flex-1">
       <nav
         aria-label={t("file_view_tree_label")}
         className={cn("relative flex min-w-0 flex-col overflow-y-auto border-r px-2 py-3 [scrollbar-gutter:stable]",
-          selected ? "w-[clamp(160px,32cqw,360px)] shrink-0" : "flex-1")}
+          selected && !mobile ? "w-[clamp(160px,32cqw,360px)] shrink-0" : "flex-1")}
       >
         {checked.size > 0 ? (
           <div className="flex flex-wrap items-center gap-2 px-2 pb-3">
@@ -262,9 +274,15 @@ function FilesSection({
           onCheck={toggleChecked}
         />
       </nav>
-      {selected ? (
-        <FileDetail key={selected.path} projectName={projectName} entry={selected} deleting={deleting} onDelete={() => void moveToTrash([selected])} openOwner={openOwner} />
-      ) : (
+      {mobile ? (
+        <MobileSheet onOpenChangeComplete={onOpenChangeComplete} side="bottom" height="tall" className="h-[88dvh]" scrollable
+          aria-label={shown?.name ?? t("file_view_title")} open={active && !!selected}
+          onOpenChange={open => { if (!open) setSelectedPath(null); }}>
+          <Button variant="ghost" size="icon" className="absolute top-0 right-3 size-11"
+            aria-label={t("common:close")} onClick={() => setSelectedPath(null)}><X /></Button>
+          {detail}
+        </MobileSheet>
+      ) : detail ?? (
         <div className="hidden w-2/5 max-w-sm p-5 @xl/files:block">
           <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed bg-muted/30 px-4 py-10 text-center text-sm text-muted-foreground">
             <File aria-hidden className="size-6" />
@@ -315,7 +333,7 @@ function DirectoryList(props: DirectoryListProps) {
     <ul className="flex flex-col gap-px">
       {entries.map((entry) => {
         const open = expanded.has(entry.path);
-        const rowClass = "focus-ring flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm transition-colors duration-fast";
+        const rowClass = "focus-ring flex w-full min-w-0 max-md:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm transition-colors duration-fast";
         if (entry.type === "directory") {
           const Icon = open ? FolderOpen : Folder;
           return (
@@ -426,7 +444,7 @@ function FileDetail({
   };
 
   const header = (
-    <div className="flex flex-wrap items-start gap-3">
+    <div className="flex flex-wrap items-start gap-3 max-md:flex-col max-md:items-stretch max-md:[&_button]:min-h-10">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <h3 className="min-w-0 text-base font-semibold">
           <TruncatedText text={entry.name} />
@@ -471,7 +489,7 @@ function FileDetail({
 
   return (
     <DetailPane header={header}>
-      <div className="flex flex-col gap-4 px-6 py-4">
+      <div className="flex flex-col gap-4 px-6 py-4 max-md:px-4">
         {description ? <p className="text-sm text-subtle-foreground">{description}</p> : null}
         {entry.remote_only ? <p className="text-sm text-subtle-foreground">{t("file_view_remote_only_desc")}</p> : null}
         <FilePreview key={`${entry.modified_at}:${entry.size}`} projectName={projectName} entry={entry} />
