@@ -1155,6 +1155,8 @@ async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_resu
     def compare(self, key, *, artifact_path):
         assert key == ArtifactKey.episode_video(1, "E1S01")
         status = ArtifactStatus.CURRENT if artifact_path == "videos/v2.mp4" else ArtifactStatus.MISSING
+        if artifact_path == snapshot:
+            status = ArtifactStatus.STALE
         return ArtifactComparison(status=status, artifact_path=artifact_path)
 
     monkeypatch.setattr(ArtifactCurrencyResolver, "compare", compare)
@@ -1173,6 +1175,9 @@ async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_resu
         auto_selected=True,
         dismissed=dismissed,
     )
+    snapshot = next(
+        row["file"] for row in versions.get_versions("videos", "E1S01")["versions"] if row["version"] == expected
+    )
     assert versions.set_evaluation("videos", "E1S01", expected, record)
     coordinator, dispatcher, batch, task_ids = await _completed_video_batch(projects, db_factory, count)
     async with db_factory() as db:
@@ -1188,8 +1193,13 @@ async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_resu
     assert item.get("selection_state") == ("selected" if count == 2 else None)
     assert item["version"] == expected
     assert item["task_id"] == task_ids[expected - 1]
-    assert item["artifact_path"] == f"videos/v{expected}.mp4"
-    assert item["artifact_status"] == ("current" if expected == 2 else "missing")
+    if expected == current:
+        assert item["artifact_path"] == f"videos/v{expected}.mp4"
+        assert item["artifact_status"] == "current"
+    else:
+        assert item["artifact_path"] == snapshot
+        assert await asyncio.to_thread((root / item["artifact_path"]).read_bytes) == str(expected).encode()
+        assert item["artifact_status"] == "stale"
     assert item["evaluation"] == {
         "version": expected,
         "verdict": "trim_recoverable",
