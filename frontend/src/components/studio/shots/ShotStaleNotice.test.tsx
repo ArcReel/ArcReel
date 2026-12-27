@@ -11,8 +11,10 @@ const shot = shotFacts({ segment_id: "E1S01", generated_assets: { storyboard_ima
 
 afterEach(() => vi.restoreAllMocks());
 
-it("shows the exact generation snapshot and accepts only the returned token", async () => {
-  const keep = vi.spyOn(API, "keepStoryboardImage").mockResolvedValue({ unit_id: shot.id });
+it("shows the generation snapshot and lets the user retry with the same token after a failed keep", async () => {
+  const keep = vi.spyOn(API, "keepStoryboardImage")
+    .mockRejectedValueOnce(new Error("Network error"))
+    .mockResolvedValue({ unit_id: shot.id });
   const refresh = vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   render(
     <StudioContext.Provider value={context}>
@@ -34,7 +36,12 @@ it("shows the exact generation snapshot and accepts only the returned token", as
   expect(dialog.getByRole("img")).toHaveAttribute("src", expect.stringContaining("old.png"));
   fireEvent.click(dialog.getByRole("button", { name: "沿用旧图" }));
   await waitFor(() => expect(refresh).toHaveBeenCalled());
-  expect(keep).toHaveBeenCalledWith("demo", { unit_id: shot.id, episode_id: 1, keep_token: "seen" });
+  await waitFor(() => expect(dialog.getByRole("button", { name: "沿用旧图" })).toBeEnabled());
+  expect(screen.getByRole("dialog")).toBeVisible();
+  fireEvent.click(dialog.getByRole("button", { name: "沿用旧图" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(keep).toHaveBeenCalledTimes(2);
+  expect(keep).toHaveBeenLastCalledWith("demo", { unit_id: shot.id, episode_id: 1, keep_token: "seen" });
 });
 
 it("keeps a storyboard after a style change without opening a dialog", async () => {

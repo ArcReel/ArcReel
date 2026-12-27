@@ -12,6 +12,7 @@ from lib.project.project_manager import ProjectManager
 from lib.script.script_history import script_revision
 from server.services.admission.asset_sheet_batch import collect_asset_sheet_statuses
 from server.services.currency.shot_currency import episode_shot_status
+from tests.factories import add_typed_video_version
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -70,13 +71,18 @@ async def test_upsert_keeps_only_named_sheets_and_rolls_back_on_failure(ctx, mon
     after = VersionManager(root).resource_records([("characters", "Alice")])["characters"]["Alice"]
     assert after["manual_selection_at"] == histories["Alice"]["manual_selection_at"]
     assert pm.load_project("demo")["characters"]["Alice"]["description"] == "蓝衣"
+    assert pm.load_project("demo")["characters"]["Bob"]["description"] == "绿衣"
     assert statuses() == {"Alice": "current", "Bob": "stale"}
 
 
-async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(ctx, monkeypatch):
+@pytest.mark.parametrize("with_video", [False, True])
+async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(ctx, monkeypatch, with_video):
     pm = ctx.pm
     root = pm.get_project_path("demo")
     path = "storyboards/scene_E1S01.png"
+    assets = {"storyboard_image": path}
+    if with_video:
+        assets["video_clip"] = "videos/scene_E1S01.mp4"
     filename = "episode_1.json"
     pm.save_script(
         "demo",
@@ -94,13 +100,18 @@ async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(ctx,
                     "characters_in_segment": [],
                     "image_prompt": "雨天",
                     "video_prompt": "落雨",
-                    "generated_assets": {"storyboard_image": path},
+                    "generated_assets": assets,
                 }
             ],
         },
         filename,
     )
     _select(root, ArtifactKey.episode_storyboard(1, "E1S01"), "storyboards", "E1S01", path)
+
+    if with_video:
+        version = add_typed_video_version(root, "videos", "E1S01")
+        VersionManager(root).update_version_metadata("videos", "E1S01", version, execution_provider_media=[])
+        register_current_artifact(root, ArtifactKey.episode_video(1, "E1S01"))
 
     async def edit(**fields):
         return await run_declared_tool(
@@ -115,18 +126,26 @@ async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(ctx,
         )
 
     def status():
-        return episode_shot_status(pm, "demo", 1)["shots"]["E1S01"]["storyboard_status"]
+        return episode_shot_status(pm, "demo", 1)["shots"]["E1S01"]
 
     first = await edit(image_prompt="细雨")
     assert first.value.success
     assert not first.value.regeneration_required_ids
-    assert status() == "current"
+    assert status()["storyboard_status"] == "current"
+    assert status()["video_status"] == ("current" if with_video else "missing")
+
+    longer = await edit(image_prompt="阵雨", duration_seconds=8)
+    assert longer.value.success
+    assert status()["storyboard_status"] == "current"
+    assert status()["video_status"] == ("stale" if with_video else "missing")
+    assert longer.value.regeneration_required_ids == (("E1S01",) if with_video else ())
+
     second = await edit(image_prompt="大雨", video_prompt="雷声")
     assert second.value.success
     assert second.value.regeneration_required_ids == ("E1S01",)
-    assert status() == "current"
+    assert status()["storyboard_status"] == "current"
     before = pm.load_script("demo", filename)
     monkeypatch.setattr(VersionManager, "commit_sheet_keep", lambda *_args, **_kwargs: False)
     assert not (await edit(image_prompt="晴天")).value.success
     assert pm.load_script("demo", filename) == before
-    assert status() == "current"
+    assert status()["storyboard_status"] == "current"

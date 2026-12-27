@@ -312,6 +312,29 @@ async def test_keep_acknowledges_full_basis_for_selected_version(sheet_client, s
     assert not (await status()).get("keep_token")
 
 
+async def test_legacy_generated_sheet_without_basis_can_be_compared_but_not_kept(sheet_client, sheet_projects):
+    from lib.artifacts.artifact_manifest import ArtifactKey
+    from lib.artifacts.artifact_registration import register_current_artifact
+    from lib.artifacts.version_manager import VersionManager
+
+    pm = sheet_projects
+    pm.add_character(PROJECT, "Alice", "白裙")
+    root = pm.get_project_path(PROJECT)
+    path = "characters/Alice.png"
+    pm.update_project_character_sheet(PROJECT, "Alice", path)
+    (root / path).write_bytes(b"legacy")
+    VersionManager(root).add_version("characters", "Alice", "白裙", source_file=root / path)
+    register_current_artifact(root, ArtifactKey.asset_sheet("character", "Alice"))
+    pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="红裙"))
+
+    response = await sheet_client.get(f"/api/v1/projects/{PROJECT}/asset-sheets/status")
+    row = response.json()["assets"][0]
+    assert row["status"] == "stale"
+    assert row["previous_text"] == "白裙"
+    assert row["snapshot"]
+    assert not row.get("keep_token")
+
+
 async def test_malformed_script_leaves_appearances_unknown(sheet_client, sheet_projects):
     _seed_pending_cast(sheet_projects)
     sheet_projects.add_episode(PROJECT, 1, "雨", "scripts/episode_1.json")
