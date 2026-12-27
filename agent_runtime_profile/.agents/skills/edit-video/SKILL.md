@@ -10,7 +10,7 @@ description: 审看素材、挑选版本、剪辑时间线，调整配音、配�
 
 ## 审片与选版
 
-- 逐段查看唤醒摘要中的 `evaluation`。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `mcp__arcreel__list_resource_versions` 免费查询，勿重复调用可能收费的 `mcp__arcreel__evaluate_media`。核对 `is_current`、版本号和最新评估，跳过已忽略的建议。
+- 逐段查看唤醒摘要中的 `evaluation`。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后免费查询。项目中有版本记录的资源用 `mcp__arcreel__list_resource_versions`，自由生成的素材用 `mcp__arcreel__list_materials`。勿重复调用可能收费的 `mcp__arcreel__evaluate_media`。选版时核对 `is_current`、版本号和最新评估，跳过已忽略的建议。
 - 按剧本检查动作完整性。用 `mcp__arcreel__inspect_media` 复查存疑或缺少评估的片段，在 `timestamps_seconds` 指定源视频时间查看前后帧。联系表只筛查画面，不能核实音频、口型同步或给出 `recommended_out_sec`。有角色台词时要播放原声，逐句核听。静音或缺音轨要报告，无法核听时标明「音频未核实」。
 - 对镜头视频执行 `split` 或 `set_trim` 时传 `expected_video_version`。采用唤醒或版本记录的 `recommended_out_sec` 前，确认评估版本与片段 `video_version` 一致。`set_trim` 必须传评估对应的 `expected_video_version` 和 `use_recommended_out=true`，保持 `trim.source_in` 不变，只将 `trim.source_out` 收紧到建议值。裁尾只影响这一条时间线，不会全局忽略提示。
 - 若 `mcp__arcreel__edit_timeline` 返回 409（`video_version_conflict` 或 `recommendation_conflict`），重读 `mcp__arcreel__get_timeline` 和 `mcp__arcreel__list_resource_versions`。重新核对当前版本、建议和尾音，不得只替换版本号后重试旧出点。

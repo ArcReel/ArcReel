@@ -22,6 +22,6 @@ FFmpeg 在本地检测黑帧、冻结、切点和最后有声位置。模型看�
 
 生成结果落盘后立即释放生成并发名额。任务进入成功状态时，同一事务登记待评估状态。后台协调器独立处理评估与[候选择优](0012-artifact-selection-and-currency.md)。单目标和多候选批次都从最后一项任务结束起最多等 8 秒再唤醒 Agent。到期只结束等待，后台工作继续。旧批次恢复时沿用原截止时间。评估失败或中断不撤销生成成果。
 
-唤醒时重读任务和选中版本。若 `evaluation_state` 或 `selection_state` 为 `pending`，Agent 稍后用 `list_resource_versions` 免费查询。待定或已忽略的建议不返回出点。按需评估工具 `evaluate_media` 遵循[只读权限](0019-tool-risk-and-authorization.md)，仍会调用模型，按一次逻辑调用[记账](0016-usage-and-api-estimates.md)。
+唤醒时重读任务和选中版本。若 `evaluation_state` 或 `selection_state` 为 `pending`，Agent 稍后可免费查询。有版本记录的项目资源用 `list_resource_versions`，自由生成的素材用 `list_materials`。待定或已忽略的建议不返回出点。按需评估工具 `evaluate_media` 遵循[只读权限](0019-tool-risk-and-authorization.md)，仍会调用模型，按一次逻辑调用[记账](0016-usage-and-api-estimates.md)。
 
 采用建议时，`set_trim` 同时传评估对应的 `expected_video_version` 和 `use_recommended_out=true`。服务在锁内核对当前版本、建议、原入点和收紧后的出点。版本冲突或建议失效时返回 409，调用方须重读时间线和版本记录。裁尾只改选中的时间线。只有明确忽略提示才会在所有时间线上隐藏该版本的建议。

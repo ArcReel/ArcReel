@@ -240,10 +240,13 @@ def build_append_system_prompt(
     if decision_target and (decision_target.capabilities.image_input or decision_target.capabilities.video_input):
         parts.append(
             "Read batch wakeup evaluations first. If evaluation_state or selection_state is pending, "
-            "check list_resource_versions later for free. Do not repeat a pending check with paid evaluate_media. "
+            "check again later for free with list_resource_versions for versioned project resources "
+            "or list_materials for freeform materials. Do not repeat a pending check with paid evaluate_media. "
             "For additional checks, "
             "use evaluate_media with questions based on the script, product references, memory and skills. "
-            "Use inspect_media only on the few flagged items. Prefer switching candidates or tightening the "
+            "Use inspect_media for flagged items and, as required by generate-assets, to verify primary assets "
+            "against references for identity, turnaround orientation or scale even if they passed evaluation. "
+            "Prefer switching candidates or tightening the "
             "timeline clip out-point to recommended_out_sec with set_trim, expected_video_version from the "
             "evaluation and use_recommended_out=true. On conflict reread get_timeline and list_resource_versions. "
             "Contact sheets cannot verify dialogue. Check original audio for scripted lines. "
