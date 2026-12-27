@@ -528,7 +528,7 @@ function StoryboardFields({
     const avoidPromptLines: string[] = [];
     const bodyPromptLines: string[] = [];
     for (const rawLine of rawPromptLines) {
-      if (/^\s*Avoid:(?:[ \t]|$)/.test(rawLine)) {
+      if (/^\s*Avoid:/.test(rawLine)) {
         avoidPromptLines.push(rawLine.trimStart());
         continue;
       }
@@ -673,52 +673,112 @@ function StoryboardFields({
       let bestTotalCount = dpCount[0][0];
 
       const active = voEntries.filter((entry) => entry.positions.length > 0);
-      if (bestTotalCount < active.length && active.length <= 16) {
-        const used = new Uint8Array(n);
-        const currentSet: number[] = [];
-        const suffixMax = new Int32Array(active.length + 1);
-        for (let idx = active.length - 1; idx >= 0; idx -= 1) {
-          suffixMax[idx] = suffixMax[idx + 1] + active[idx].len;
+      if (bestTotalCount < active.length) {
+        interface VoGroup {
+          len: number;
+          positions: number[];
+          entryIndices: number[];
+          maxMatches: number;
+          maxFromPos: Int32Array;
         }
-        let steps = 0;
-        const search = (idx: number, accLines: number, accCount: number) => {
-          if (steps > 4096) return;
-          steps += 1;
-          if (
-            accLines + suffixMax[idx] < bestTotalLines ||
-            (accLines + suffixMax[idx] === bestTotalLines && accCount + (active.length - idx) <= bestTotalCount)
-          ) {
-            return;
+        const byBlock = new Map<string, { len: number; positions: number[]; entryIndices: number[] }>();
+        for (const entry of active) {
+          const existingGroup = byBlock.get(entry.normalizedBlock);
+          if (existingGroup) {
+            existingGroup.entryIndices.push(entry.index);
+          } else {
+            byBlock.set(entry.normalizedBlock, {
+              len: entry.len,
+              positions: entry.positions,
+              entryIndices: [entry.index],
+            });
           }
-          if (idx === active.length) {
-            if (accLines > bestTotalLines || (accLines === bestTotalLines && accCount > bestTotalCount)) {
-              bestTotalLines = accLines;
-              bestTotalCount = accCount;
-              bestMatched.clear();
-              for (const matchedIndex of currentSet) bestMatched.add(matchedIndex);
+        }
+        const groups: VoGroup[] = Array.from(byBlock.values())
+          .map((g) => {
+            const maxFromPos = new Int32Array(g.positions.length + 1);
+            for (let p = g.positions.length - 1; p >= 0; p -= 1) {
+              let nextIdx = p + 1;
+              while (nextIdx < g.positions.length && g.positions[nextIdx] < g.positions[p] + g.len) {
+                nextIdx += 1;
+              }
+              maxFromPos[p] = Math.max(maxFromPos[p + 1], 1 + maxFromPos[nextIdx]);
             }
-            return;
+            const maxMatches = Math.min(g.entryIndices.length, maxFromPos[0]);
+            return { ...g, maxMatches, maxFromPos };
+          })
+          .filter((g) => g.maxMatches > 0)
+          .sort((a, b) => b.len - a.len || a.positions.length - b.positions.length);
+
+        if (groups.length > 0 && groups.length <= 24) {
+          const suffixLines = new Int32Array(groups.length + 1);
+          const suffixCount = new Int32Array(groups.length + 1);
+          for (let gIdx = groups.length - 1; gIdx >= 0; gIdx -= 1) {
+            suffixLines[gIdx] = suffixLines[gIdx + 1] + groups[gIdx].maxMatches * groups[gIdx].len;
+            suffixCount[gIdx] = suffixCount[gIdx + 1] + groups[gIdx].maxMatches;
           }
-          const item = active[idx];
-          for (const startPos of item.positions) {
+          const used = new Uint8Array(n);
+          const groupChosenCounts = new Int32Array(groups.length);
+          let steps = 0;
+
+          const searchGroup = (
+            gIdx: number,
+            pIdx: number,
+            chosenInGroup: number,
+            accLines: number,
+            accCount: number,
+          ) => {
+            if (steps > 16384) return;
+            steps += 1;
+            if (gIdx === groups.length) {
+              if (accLines > bestTotalLines || (accLines === bestTotalLines && accCount > bestTotalCount)) {
+                bestTotalLines = accLines;
+                bestTotalCount = accCount;
+                bestMatched.clear();
+                for (let k = 0; k < groups.length; k += 1) {
+                  const take = groupChosenCounts[k];
+                  for (let c = 0; c < take; c += 1) {
+                    bestMatched.add(groups[k].entryIndices[c]);
+                  }
+                }
+              }
+              return;
+            }
+            const grp = groups[gIdx];
+            const remAllowed = Math.min(grp.maxMatches - chosenInGroup, grp.maxFromPos[pIdx]);
+            const maxL = accLines + remAllowed * grp.len + suffixLines[gIdx + 1];
+            const maxC = accCount + remAllowed + suffixCount[gIdx + 1];
+            if (maxL < bestTotalLines || (maxL === bestTotalLines && maxC <= bestTotalCount)) {
+              return;
+            }
+            if (chosenInGroup === grp.maxMatches || pIdx === grp.positions.length) {
+              groupChosenCounts[gIdx] = chosenInGroup;
+              searchGroup(gIdx + 1, 0, 0, accLines, accCount);
+              groupChosenCounts[gIdx] = 0;
+              return;
+            }
+            const startPos = grp.positions[pIdx];
             let free = true;
-            for (let j = 0; j < item.len; j += 1) {
+            for (let j = 0; j < grp.len; j += 1) {
               if (used[startPos + j]) {
                 free = false;
                 break;
               }
             }
             if (free) {
-              for (let j = 0; j < item.len; j += 1) used[startPos + j] = 1;
-              currentSet.push(item.index);
-              search(idx + 1, accLines + item.len, accCount + 1);
-              currentSet.pop();
-              for (let j = 0; j < item.len; j += 1) used[startPos + j] = 0;
+              for (let j = 0; j < grp.len; j += 1) used[startPos + j] = 1;
+              let nextP = pIdx + 1;
+              while (nextP < grp.positions.length && grp.positions[nextP] < startPos + grp.len) {
+                nextP += 1;
+              }
+              searchGroup(gIdx, nextP, chosenInGroup + 1, accLines + grp.len, accCount + 1);
+              for (let j = 0; j < grp.len; j += 1) used[startPos + j] = 0;
             }
-          }
-          search(idx + 1, accLines, accCount);
-        };
-        search(0, 0, 0);
+            searchGroup(gIdx, pIdx + 1, chosenInGroup, accLines, accCount);
+          };
+
+          searchGroup(0, 0, 0, 0, 0);
+        }
       }
 
       for (const entry of voEntries) {

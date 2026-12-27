@@ -476,13 +476,18 @@ it("migrates legacy storyboard utterances into inline <say> video_prompt and ded
           scene_id: target.id,
           scene_description: "雨夜走廊",
           image_prompt: "中景",
-          video_prompt: "  Avoid: 字幕",
-          voiceover: "A\nB\nA\nB\nA",
+          video_prompt: "  Avoid:字幕",
+          voiceover: "A\nB\nA\nA\nA\nA\nA\nA",
           utterances: [
             { kind: "dialogue", speaker: "林晓/少年", text: "喂？" },
             { kind: "dialogue", speaker: "林晓/成年", text: "喂？" },
+            { kind: "voiceover", speaker: null, text: "A" },
+            { kind: "voiceover", speaker: null, text: "A" },
+            { kind: "voiceover", speaker: null, text: "A" },
+            { kind: "voiceover", speaker: null, text: "A" },
+            { kind: "voiceover", speaker: null, text: "A" },
+            { kind: "voiceover", speaker: null, text: "A" },
             { kind: "voiceover", speaker: null, text: "A\nB" },
-            { kind: "voiceover", speaker: null, text: "A\nB\nA" },
           ],
         },
         "scenes",
@@ -496,9 +501,9 @@ it("migrates legacy storyboard utterances into inline <say> video_prompt and ded
 
   expect(screen.getAllByTestId("say-speaker-badge")).toHaveLength(2);
   expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch.video_prompt).toBe(
-    '<say who="林晓/少年">喂？</say> <say who="林晓/成年">喂？</say>\nAvoid: 字幕',
+    '<say who="林晓/少年">喂？</say> <say who="林晓/成年">喂？</say>\nAvoid:字幕',
   );
-  expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("A\nB\nA\nB\nA");
+  expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("A\nB\nA\nA\nA\nA\nA\nA");
   expect(screen.queryByTestId("migrate-legacy-utterances")).not.toBeInTheDocument();
 });
 
