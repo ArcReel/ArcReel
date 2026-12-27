@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
-from lib.artifacts.artifact_manifest import ArtifactKey
+from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.infra.async_thread import run_sync_transaction
 from lib.script.patch_operations import (
     AdShotInput,
@@ -162,13 +162,22 @@ async def patch_episode_script(
             previous = before.get(uid)
             if uid not in affected or not previous or previous == item:
                 continue
-            path = get_generated_assets(item).get("storyboard_image")
+            assets = get_generated_assets(item)
+            path = assets.get("storyboard_image")
             if not path or path != get_generated_assets(previous).get("storyboard_image"):
                 continue
             key = ArtifactKey.episode_storyboard(candidate["episode"], uid)
             accepted = keep_selected_image(directory, resolver, key, "storyboards", uid, path)
-            if accepted and item.get("video_prompt") == previous.get("video_prompt"):
-                kept.add(uid)
+            if not accepted or item.get("video_prompt") != previous.get("video_prompt"):
+                continue
+            if video := assets.get("video_clip"):
+                video_key = ArtifactKey.episode_video(candidate["episode"], uid)
+                if (
+                    ArtifactCurrencyResolver(directory).compare(video_key, artifact_path=video).status
+                    is ArtifactStatus.STALE
+                ):
+                    continue
+            kept.add(uid)
 
     try:
         result = await run_sync_transaction(

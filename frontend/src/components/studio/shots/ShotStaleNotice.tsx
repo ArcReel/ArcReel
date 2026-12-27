@@ -34,7 +34,7 @@ export function ShotStaleNotice({ shot, disabled, dirty, onRefresh, children }: 
   if (!stale) return <MediaDecisionActions>{children(false)}</MediaDecisionActions>;
 
   const keep = async (token: string) => {
-    if (!episode) return;
+    if (!episode) return false;
     try {
       await API.keepStoryboardImage(project, { episode_id: episode, unit_id: id, keep_token: token });
       const refreshed = await refreshAfterWrite(project, t, { scope: { episodes: [episode] } });
@@ -42,10 +42,12 @@ export function ShotStaleNotice({ shot, disabled, dirty, onRefresh, children }: 
       if (refreshed !== "failed") {
         useAppStore.getState().pushToast(t("shots_keep_success"), "success");
       }
+      return true;
     } catch (error) {
       useAppStore.getState().pushToast(errMsg(error), "error");
       onRefresh?.();
       void refreshAfterWrite(project, t, { scope: { episodes: [episode] } });
+      return false;
     }
   };
 
@@ -63,7 +65,7 @@ interface StaleImageNoticeProps extends DecisionProps {
   name: string;
   diff?: Partial<StaleBasisDiff> | null;
   image?: string | null;
-  onKeep: (token: string) => Promise<void>;
+  onKeep: (token: string) => Promise<boolean>;
   sheet?: boolean;
 }
 
@@ -81,8 +83,7 @@ export function StaleImageNotice({ project, name, diff, image, disabled, dirty, 
     if (keepDisabled || !diff?.keep_token) return;
     setWriting(true);
     try {
-      await onKeep(diff.keep_token);
-      setComparing(false);
+      if (await onKeep(diff.keep_token)) setComparing(false);
     } finally {
       setWriting(false);
     }

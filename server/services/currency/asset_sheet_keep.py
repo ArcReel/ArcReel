@@ -9,7 +9,7 @@ from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey, ArtifactManifestError
 from lib.artifacts.artifact_version_provenance import parse_image_version_basis
 from lib.artifacts.manifest_storage import ProjectArtifactManifestAdapter
-from lib.artifacts.version_manager import VersionManager
+from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 
 StaleReason = Literal["description_changed", "prompt_changed", "style_changed", "reference_changed", "other"]
 
@@ -79,7 +79,8 @@ def stale_basis_diff(
     snapshot = record.get("file")
     token = None
     entry = resolver.manifest_snapshot.entries.get(key)
-    if current and entry and snapshot and not new.get("absent") and entry.basis_digest != current.digest:
+    restorable = frozen is not None or record.get("source") == MANUAL_UPLOAD_VERSION_SOURCE
+    if restorable and current and entry and snapshot and not new.get("absent") and entry.basis_digest != current.digest:
         try:
             digest = resolver.artifact_content_digest(entry.artifact_path)
             if digest == resolver.artifact_content_digest(snapshot):

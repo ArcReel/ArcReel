@@ -103,13 +103,16 @@ export function SheetDecisionActions({ project, row, disabled, dirty, children }
 
   const keep = async (token: string) => {
     const dimension = row.derivative ? "derivative_image" : "image";
-    if (rejectIfAssetBusy(dimension, row.asset_type, project, row.unit_id.slice(row.asset_type.length + 1), t)) return;
+    if (rejectIfAssetBusy(dimension, row.asset_type, project, row.unit_id.slice(row.asset_type.length + 1), t)) return false;
     try {
       await API.keepAssetSheet(project, row.unit_id, token);
+      return true;
     } catch (error) {
       useAppStore.getState().pushToast(errMsg(error), "error");
+      return false;
+    } finally {
+      await refreshAfterWrite(project, t);
     }
-    await refreshAfterWrite(project, t);
   };
   return (
     <StaleImageNotice key={JSON.stringify([project, row.unit_id, row.keep_token])}
