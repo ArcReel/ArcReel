@@ -11,7 +11,7 @@ import {
   promptRichTextSchema,
   serializeDocToPrompt,
 } from "./prompt-richtext-doc";
-import { extractMentions, lineSpeechMarks } from "./reference-mentions";
+import { extractMentions, hasSpokenText, lineSpeechMarks } from "./reference-mentions";
 
 const plainNoAtArb = fc
   .string({ minLength: 1, maxLength: 24 })
@@ -239,7 +239,7 @@ describe("prompt-richtext-doc property and legacy tests", () => {
       expect(s1.text?.trim()).toBeTruthy();
     }
 
-    for (const trailingWsText of ["好\n", "😀\u2028"]) {
+    for (const trailingWsText of ["好\n", "😀\u2028", "好\u0085"]) {
       const [u0, u1] = splitShot(
         {
           scene_id: "E1S05",
@@ -255,19 +255,21 @@ describe("prompt-richtext-doc property and legacy tests", () => {
       expect(u1.utterances).toEqual([]);
     }
 
-    const [seg0, seg1] = splitShot(
-      {
-        segment_id: "E1S06",
-        novel_text: "第一句。\n",
-        image_prompt: "远景",
-        video_prompt: "推近",
-        duration_seconds: 4,
-      },
-      "segments",
-    );
-    expect(seg0.novel_text?.trim()).toBeTruthy();
-    expect(seg1.novel_text?.trim()).toBeTruthy();
-    expect(`${seg0.novel_text}${seg1.novel_text}`).toBe("第一句。\n");
+    for (const novel of ["第一句。\n", "第一句。\u001c", "\u0085好呀"]) {
+      const [seg0, seg1] = splitShot(
+        {
+          segment_id: "E1S06",
+          novel_text: novel,
+          image_prompt: "远景",
+          video_prompt: "推近",
+          duration_seconds: 4,
+        },
+        "segments",
+      );
+      expect(hasSpokenText(seg0.novel_text ?? "")).toBe(true);
+      expect(hasSpokenText(seg1.novel_text ?? "")).toBe(true);
+      expect(`${seg0.novel_text}${seg1.novel_text}`).toBe(novel);
+    }
 
     const [brace0, brace1] = splitShot(
       {

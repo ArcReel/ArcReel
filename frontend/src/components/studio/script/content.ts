@@ -1,6 +1,7 @@
 import {
   escapePlainPromptText,
   formatSayTag,
+  hasSpokenText,
   humanizePromptText,
   isSpeechMark,
   lineSpeechMarks,
@@ -119,12 +120,12 @@ export function textFor(shot: Shot, kind: Kind): string {
 const SENTENCE_END_SPLIT_RE = /(?<=[。！？.!?\r\n\v\f\x1c-\x1e\x85\u2028\u2029])/u;
 
 function splitAtNonBlankMidpoint(units: string[]): [string, string] | null {
-  const nonBlank = units.flatMap((unit, index) => (unit.trim() ? [index] : []));
+  const nonBlank = units.flatMap((unit, index) => (hasSpokenText(unit) ? [index] : []));
   if (nonBlank.length <= 1) return null;
   const half = Math.ceil(nonBlank.length / 2);
   let splitAfter = nonBlank[half - 1];
   const nextNonBlank = nonBlank[half];
-  while (splitAfter + 1 < nextNonBlank && !units[splitAfter + 1].trim()) {
+  while (splitAfter + 1 < nextNonBlank && !hasSpokenText(units[splitAfter + 1])) {
     splitAfter += 1;
   }
   return [units.slice(0, splitAfter + 1).join(""), units.slice(splitAfter + 1).join("")];
@@ -139,7 +140,7 @@ function halve(text: string): [string, string] {
 
 function splitReference(text: string) {
   const lines = splitScriptLines(text);
-  const nonBlankIndices = lines.flatMap((line, index) => (line.trim() ? [index] : []));
+  const nonBlankIndices = lines.flatMap((line, index) => (hasSpokenText(line) ? [index] : []));
   if (nonBlankIndices.length > 1) {
     const splitAfter = nonBlankIndices[Math.ceil(nonBlankIndices.length / 2) - 1];
     return [lines.slice(0, splitAfter + 1).join("\n") + "\n", lines.slice(splitAfter + 1).join("\n")];
@@ -163,33 +164,33 @@ function splitReference(text: string) {
     return [before + mark.raw, after];
   }
   const [a, b] = halve(mark.text);
-  if (!b.trim() && !after.trim()) {
+  if (!hasSpokenText(b) && !hasSpokenText(after)) {
     if (!mark.speaker) {
       // eslint-disable-next-line no-control-regex -- 对齐行内空白定义
       const labelMatch = /(?:^|[\s\x1f。！？；，、,.!?;])((?:旁白|画外音)[\s\x1f]*[：:][\s\x1f]*)$/u.exec(before);
       if (labelMatch) {
         const labelStart = before.length - labelMatch[1].length;
         const proseBeforeLabel = before.slice(0, labelStart);
-        if (proseBeforeLabel.trim()) {
+        if (hasSpokenText(proseBeforeLabel)) {
           return [proseBeforeLabel, before.slice(labelStart) + mark.raw + after];
         }
         return [before + mark.raw, after];
       }
     }
-    if (before.trim()) {
+    if (hasSpokenText(before)) {
       return [before, mark.raw + after];
     }
   }
   if (mark.syntax === "say" && mark.speaker) {
     const who = speakerReferenceOf(mark);
-    const first = a.trim() ? formatSayTag(who, a) : a;
-    const second = b.trim() ? formatSayTag(who, b) : b;
+    const first = hasSpokenText(a) ? formatSayTag(who, a) : a;
+    const second = hasSpokenText(b) ? formatSayTag(who, b) : b;
     return [before + first, second + after];
   }
   const searchFrom = mark.speaker && mark.raw.startsWith("@[") ? mark.raw.indexOf("]") + 1 : 0;
   const prefix = mark.raw.slice(0, mark.raw.indexOf("{", searchFrom) + 1);
-  const first = a.trim() ? `${prefix}${escapePlainPromptText(a)}}` : "";
-  const second = b.trim() ? `${prefix}${escapePlainPromptText(b)}}` : "";
+  const first = hasSpokenText(a) ? `${prefix}${escapePlainPromptText(a)}}` : "";
+  const second = hasSpokenText(b) ? `${prefix}${escapePlainPromptText(b)}}` : "";
   return [before + first, second + after];
 }
 
@@ -207,7 +208,7 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
     kind === "video_units"
       ? splitScriptLines(text).some((line) => lineSpeechMarks(line).length > 0)
       : Boolean(shot.video_prompt && splitScriptLines(shot.video_prompt).some((line) => lineSpeechMarks(line).length > 0));
-  if (shot.voiceover?.trim()) {
+  if (shot.voiceover && hasSpokenText(shot.voiceover)) {
     if (lines.length > 0 || hasInlinePromptSpeech) {
       parts[0].voiceover = "";
       parts[1].voiceover = shot.voiceover;
@@ -238,7 +239,7 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
     parts[1].utterances = lines.slice(at);
     if (body === "voiceover_text") parts[0][body] = "";
     else if (body !== "scene_description") parts[1][body] = "";
-  } else if (singleUtteranceSplit && singleUtteranceSplit[0].trim() && singleUtteranceSplit[1].trim()) {
+  } else if (singleUtteranceSplit && hasSpokenText(singleUtteranceSplit[0]) && hasSpokenText(singleUtteranceSplit[1])) {
     const [first, second] = singleUtteranceSplit;
     parts[0].utterances = [{ ...lines[0], text: first }];
     parts[1].utterances = [{ ...lines[0], text: second }];

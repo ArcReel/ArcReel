@@ -65,8 +65,11 @@ export function mentionNameFromMatch(match: RegExpMatchArray): string {
   return normalizeSource(match[1] ?? match[2] ?? "");
 }
 
-function hasSpokenText(text: string): boolean {
-  return text.trim().length > 0;
+// eslint-disable-next-line no-control-regex -- 须对齐 Python str.strip() 与 BOM 归一后的非空白判定
+const NON_PYTHON_SPACE_RE = /[^\s\x1c-\x1f\x85\ufeff]/u;
+
+export function hasSpokenText(text: string): boolean {
+  return NON_PYTHON_SPACE_RE.test(text);
 }
 
 const DERIVATIVE_SEPARATOR = "/";

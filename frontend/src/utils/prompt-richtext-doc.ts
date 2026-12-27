@@ -3,6 +3,7 @@ import {
   escapePlainPromptText,
   formatReferenceName,
   formatSayTag,
+  hasSpokenText,
   isSpeechMark,
   MENTION_RE,
   mentionNameFromMatch,
@@ -199,7 +200,7 @@ function serializeParagraph(paragraph: PMNode): string {
 
   const flushSay = () => {
     if (pendingSayWho === null) return;
-    if (pendingSayText.trim()) {
+    if (hasSpokenText(pendingSayText)) {
       pieces.push(formatSayTag(pendingSayWho, pendingSayText));
     } else if (pendingSayText) {
       pieces.push(escapePlainPromptText(pendingSayText));
@@ -280,15 +281,15 @@ export function collectSaySpans(doc: PMNode): SaySpanRange[] {
           active.to = childTo;
           active.text += child.text ?? "";
         } else {
-          if (active && active.text.trim()) spans.push(active);
+          if (active && hasSpokenText(active.text)) spans.push(active);
           active = { from: childFrom, to: childTo, who, text: child.text ?? "" };
         }
       } else if (active) {
-        if (active.text.trim()) spans.push(active);
+        if (hasSpokenText(active.text)) spans.push(active);
         active = null;
       }
     }
-    if (active && active.text.trim()) spans.push(active);
+    if (active && hasSpokenText(active.text)) spans.push(active);
     return false;
   });
   return spans;
