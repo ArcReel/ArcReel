@@ -291,7 +291,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           disabled={readOnly || pending}
           data-testid="extract-legacy-voiceover"
           onClick={() => {
-            const combinedVo = [value.voiceover?.trim(), legacyRefVoiceover.voiceover].filter(Boolean).join("\n");
+            const combinedVo = [legacyRefVoiceover.voiceover, value.voiceover?.trim()].filter(Boolean).join("\n");
             patch({ text: legacyRefVoiceover.cleanedPrompt, voiceover: combinedVo });
           }}
         >

@@ -453,6 +453,47 @@ it("renders dedicated voiceover box, alerts on mixed speech, and extracts legacy
   expect(screen.queryByTestId("mixed-speech-alert")).not.toBeInTheDocument();
 });
 
+it("prepends extracted inline legacy voiceover before existing voiceover to preserve backend reading order", async () => {
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "drama",
+      generation_mode: "reference_video",
+      style: "",
+      episodes: [],
+      characters: {},
+      props: { "海报 旁白：{你好}": { description: "海报" } },
+    },
+  });
+  const refRead: EpisodeScriptRead = {
+    kind: "video_units",
+    file: "episode_1.json",
+    revision: 3,
+    status: "ready",
+    shots: [
+      shotFacts(
+        {
+          unit_id: target.id,
+          text: "Pan{第一句}{第二句}@[海报 旁白：{你好}]",
+          voiceover: "第三句",
+          duration_seconds: 5,
+        },
+        "video_units",
+      ),
+    ],
+  };
+  inspector(refRead);
+
+  fireEvent.click(screen.getByTestId("extract-legacy-voiceover"));
+  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch).toEqual({
+    text: "Pan @[海报 旁白：{你好}]",
+    voiceover: "第一句\n第二句\n第三句",
+  });
+  expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("第一句\n第二句\n第三句");
+  expect(screen.queryByTestId("extract-legacy-voiceover")).not.toBeInTheDocument();
+});
+
 it("migrates legacy storyboard utterances into inline <say> video_prompt and dedicated voiceover", async () => {
   useProjectsStore.setState({
     currentProjectName: target.project,
