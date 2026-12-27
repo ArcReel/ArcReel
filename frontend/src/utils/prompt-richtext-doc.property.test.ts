@@ -186,6 +186,13 @@ describe("prompt-richtext-doc property and legacy tests", () => {
     const unitSepDoc = parsePromptToDoc(unitSepSay, { parseMentions: true });
     expect(collectSaySpans(unitSepDoc)).toEqual([{ from: expect.any(Number), to: expect.any(Number), who: "甲", text: "好" }]);
     expect(serializeDocToPrompt(unitSepDoc)).toBe('开场<say who="甲">好</say>');
+
+    const cjkInnerTag = '开场<say who="甲">请读<say中文></say>';
+    const cjkDoc = parsePromptToDoc(cjkInnerTag, { parseMentions: true });
+    expect(collectSaySpans(cjkDoc)).toEqual([
+      { from: expect.any(Number), to: expect.any(Number), who: "甲", text: "请读<say中文>" },
+    ]);
+    expect(serializeDocToPrompt(cjkDoc)).toBe('开场<say who="甲">请读&lt;say中文&gt;</say>');
   });
 
   it("guards ASCII left boundaries before mention pills so Pan + @[站台] never degrades into plain text", () => {

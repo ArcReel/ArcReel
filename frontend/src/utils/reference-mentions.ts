@@ -15,10 +15,14 @@ const XML_ENTITIES: Record<string, string> = {
 
 const XML_ENTITY_RE = /&(lt|gt|quot|apos|amp);/g;
 const PLAIN_ENTITY_ESCAPE_RE = /&(?=(?:lt|gt|quot|apos|amp);)/g;
-const PLAIN_SAY_ESCAPE_RE = /<(?=\/?say\b)/gi;
-// eslint-disable-next-line no-control-regex -- 须显式包含 U+001F，对齐 Python 正则 \s
-const SAY_TAG_RE = /<say[\s\x1f]+who[\s\x1f]*=[\s\x1f]*(?:"([^"]*)"|'([^']*)')[\s\x1f]*>((?:(?!<\/?say\b)[^\r\n])*?)<\/say[\s\x1f]*>/giu;
-const SAY_TOKEN_CHECK_RE = /<\/?say(?:\b|>|\/)|＜\/?say/i;
+const PYTHON_SPACE_CHAR_SOURCE = String.raw`(?:(?!\ufeff)[\s\x1c-\x1f\x85])`;
+const SAY_NAME_END_SOURCE = String.raw`(?=(?!\ufeff)[\s\x1c-\x1f\x85/>]|$)`;
+const PLAIN_SAY_ESCAPE_RE = new RegExp(String.raw`<(?=\/?say${SAY_NAME_END_SOURCE})`, "giu");
+const SAY_TAG_RE = new RegExp(
+  String.raw`<say${PYTHON_SPACE_CHAR_SOURCE}+who${PYTHON_SPACE_CHAR_SOURCE}*=${PYTHON_SPACE_CHAR_SOURCE}*(?:"([^"]*)"|'([^']*)')${PYTHON_SPACE_CHAR_SOURCE}*>((?:(?!<\/?say${SAY_NAME_END_SOURCE})[^\r\n])*?)<\/say${PYTHON_SPACE_CHAR_SOURCE}*>`,
+  "giu",
+);
+const SAY_TOKEN_CHECK_RE = new RegExp(String.raw`<\/?say${SAY_NAME_END_SOURCE}|＜\/?say`, "iu");
 
 function normalizeSource(text: string): string {
   return text.replace(BOM_RE, "").normalize("NFC");

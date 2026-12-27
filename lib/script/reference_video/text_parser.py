@@ -40,14 +40,15 @@ _XML_ENTITIES: dict[str, str] = {
 }
 _XML_ENTITY_RE = re.compile(r"&(lt|gt|quot|apos|amp);")
 _PLAIN_ENTITY_ESCAPE_RE = re.compile(r"&(?=(?:lt|gt|quot|apos|amp);)")
-_PLAIN_SAY_ESCAPE_RE = re.compile(r"<(?=/?say\b)", re.IGNORECASE)
+_SAY_NAME_END = r"(?=[\s/>]|$)"
+_PLAIN_SAY_ESCAPE_RE = re.compile(rf"<(?=/?say{_SAY_NAME_END})", re.IGNORECASE)
 _SAY_TAG_RE = re.compile(
-    r"""<say\s+who\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>((?:(?!</?say\b)[^\r\n])*?)</say\s*>""",
+    rf"""<say\s+who\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>((?:(?!</?say{_SAY_NAME_END})[^\r\n])*?)</say\s*>""",
     re.IGNORECASE,
 )
-_SAY_TOKEN_CHECK_RE = re.compile(r"</?say(?:\b|>|/)|＜/?say", re.IGNORECASE)
+_SAY_TOKEN_CHECK_RE = re.compile(rf"</?say{_SAY_NAME_END}|＜/?say", re.IGNORECASE)
 _EMPTY_SAY_SPEAKER_RE = re.compile(
-    r"""<say\s+who\s*=\s*(?:"\s*"|'\s*')\s*>((?:(?!</?say\b)[^\r\n])*?)</say\s*>""",
+    rf"""<say\s+who\s*=\s*(?:"\s*"|'\s*')\s*>((?:(?!</?say{_SAY_NAME_END})[^\r\n])*?)</say\s*>""",
     re.IGNORECASE,
 )
 

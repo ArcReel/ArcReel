@@ -567,6 +567,8 @@ class TestInlineSayTagContract:
         assert derive_utterances(pan_say_mention)[1] == []
         escaped_legacy = "旁白：{请读 &lt;say>}"
         assert [(u.speaker, u.text) for u in derive_utterances(escaped_legacy)[0]] == [(None, "请读 <say>")]
+        cjk_say_body = '开场<say who="甲">请读<say中文></say>'
+        assert [(m.speaker, m.text) for m in line_speech_marks(cjk_say_body)] == [("甲", "请读<say中文>")]
         empty_admission = admit_script_unit("video_units", {"unit_id": "E1U2", "text": "@[ ]：{你好}"})
         assert [p.code for p in empty_admission.problems] == [SpeechProblemCode.EMPTY_SPEAKER]
         deriv_only_admission = admit_script_unit("video_units", {"unit_id": "E1U3", "text": "@[/劲装]{你好}"})
