@@ -141,3 +141,38 @@ class TestRenderStoryboardVideoPrompt:
         )
         assert twice == once
         assert twice.count("王说：“你来了。”") == 1
+
+        deriv_item = {"utterances": [{"kind": "dialogue", "speaker": "林晓", "text": "快走"}]}
+        deriv_once = render_storyboard_video_prompt(
+            '镜头缓推，<say who="林晓/少年">快走</say>',
+            deriv_item,
+            content_mode="drama",
+            voice_characters={"林晓": {"voice_style": "成熟坚定"}},
+        )
+        deriv_twice = render_storyboard_video_prompt(
+            deriv_once,
+            deriv_item,
+            content_mode="drama",
+            voice_characters={"林晓": {"voice_style": "成熟坚定"}},
+        )
+        assert deriv_twice == deriv_once
+        assert "林晓说：“快走”" not in deriv_twice
+
+        hyphen_item = {"utterances": [{"kind": "dialogue", "speaker": "Marie", "text": "快走"}]}
+        hyphen_once = render_storyboard_video_prompt(
+            '镜头缓推，<say who="Anne-Marie">快走</say>',
+            hyphen_item,
+            content_mode="drama",
+            voice_characters={"Anne-Marie": {"voice_style": "柔和"}, "Marie": {"voice_style": "清亮"}},
+        )
+        assert "Anne-Marie说：“快走”" in hyphen_once
+        assert "\n\nMarie说：“快走”" in hyphen_once
+        assert (
+            render_storyboard_video_prompt(
+                hyphen_once,
+                hyphen_item,
+                content_mode="drama",
+                voice_characters={"Anne-Marie": {"voice_style": "柔和"}, "Marie": {"voice_style": "清亮"}},
+            )
+            == hyphen_once
+        )

@@ -190,6 +190,31 @@ describe("ShotReferencePromptEditor", () => {
     await user.keyboard("拉远");
     expect(onChange.mock.calls.at(-1)?.[0]).toBe('<say who="张三">快</say>拉远<say who="张三">走</say>');
   });
+
+  it("preserves say marks and emits no change when IME composition starts on a mixed selection and is canceled", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ControlledCard
+        unit={mkUnit({ text: '镜头缓推，<say who="张三">快走</say>' })}
+        onChange={onChange}
+      />,
+    );
+    const editor = screen.getByRole("combobox");
+    await user.click(editor);
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    onChange.mockClear();
+
+    fireEvent.compositionStart(editor);
+    fireEvent.compositionEnd(editor, { data: "" });
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId("say-speaker-badge")).toHaveTextContent("张三");
+  });
 });
 
 describe("ShotReferencePromptEditor current reference images strip", () => {

@@ -46,6 +46,9 @@ def require_image_prompt(prompt: object) -> str:
     return prompt.strip()
 
 
+_SPEECH_CLAUSE_BOUNDARIES = " \t\u3000\n，,、。！？.!?；;：:"
+
+
 def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], set[tuple[str, str]]]:
     speakers: list[str] = []
     inline_lines: set[tuple[str, str]] = set()
@@ -58,7 +61,7 @@ def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str], set[tup
                     speakers.append(part.speaker)
                 inline_lines.add((part.speaker_reference, part.text))
                 inline_lines.add((part.speaker, part.text))
-                if pieces and pieces[-1] and (pieces[-1][-1].isalnum() or pieces[-1][-1] in "_/"):
+                if pieces and pieces[-1] and pieces[-1][-1] not in _SPEECH_CLAUSE_BOUNDARIES:
                     pieces.append(" ")
                 pieces.append(f"{part.speaker_reference}说：“{part.text}”")
             elif isinstance(part, SpeechMark):
@@ -114,12 +117,33 @@ def render_storyboard_video_prompt(
             body = f"{header}\n\n{body}" if body else header
 
     if legacy_dialogue:
+        known_names: set[str] = set(speakers)
+        if voice_characters:
+            known_names.update(str(k) for k in voice_characters)
+        if item:
+            for cast_key in ("characters_in_scene", "characters_in_segment", "characters_in_shot"):
+                cast_val = item.get(cast_key)
+                if isinstance(cast_val, list):
+                    known_names.update(str(name).split("/", 1)[0] for name in cast_val if isinstance(name, str))
+        boundary_class = re.escape(_SPEECH_CLAUSE_BOUNDARIES)
         spoken_lines: list[str] = []
         for entry in legacy_dialogue:
-            rendered_line = f"{entry['speaker']}说：“{entry['line']}”"
-            already_rendered = (entry["speaker"], entry["line"]) in inline_lines or bool(
-                re.search(rf"(?<![\w/]){re.escape(rendered_line)}", body)
+            speaker = entry["speaker"]
+            line = entry["line"]
+            rendered_line = f"{speaker}说：“{line}”"
+            longer_prefixes = [
+                other[: -len(speaker)]
+                for other in known_names
+                if other != speaker
+                and other.endswith(speaker)
+                and other[: -len(speaker)][-1:] in _SPEECH_CLAUSE_BOUNDARIES
+            ]
+            prefix_guard = "".join(f"(?<!{re.escape(prefix)})" for prefix in longer_prefixes)
+            pattern = (
+                rf"(?:^|[{boundary_class}]){prefix_guard}{re.escape(speaker)}"
+                rf"(?:/[^{boundary_class}“”\"']+)?说：“{re.escape(line)}”"
             )
+            already_rendered = (speaker, line) in inline_lines or bool(re.search(pattern, body))
             if not already_rendered:
                 spoken_lines.append(rendered_line)
         if spoken_lines:
