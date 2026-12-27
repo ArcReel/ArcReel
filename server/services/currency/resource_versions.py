@@ -168,9 +168,9 @@ def project_video_unit_ids(projects: ProjectManager, project_name: str, project:
     return _script_item_ids(projects, project_name, kind=kind)
 
 
-async def _list_versions(
-    scope: ProjectScope, services: Services, resource_type: str, storage_type: str, storage_id: str
-) -> ToolOutcome[ResourceVersionListResult]:
+async def _version_task_states(
+    scope: ProjectScope, services: Services, storage_type: str, storage_id: str
+) -> dict[int, tuple[str | None, str | None]]:
     # The task's output identifies the saved version. Its input type can be null,
     # and the first candidate owns the pick even if that candidate failed.
     states: dict[int, tuple[str | None, str | None]] = {}
@@ -197,6 +197,17 @@ async def _list_versions(
             # Recovered receipts may refer to the same immutable output.
             if version not in states or states[version][0] not in PENDING_EVALUATIONS:
                 states[version] = (state, pick)
+    return states
+
+
+async def _list_versions(
+    scope: ProjectScope, services: Services, resource_type: str, storage_type: str, storage_id: str
+) -> ToolOutcome[ResourceVersionListResult]:
+    try:
+        states = await _version_task_states(scope, services, storage_type, storage_id)
+    except Exception:
+        logger.warning("无法查询 %s/%s 的评估和优选状态", storage_type, storage_id, exc_info=True)
+        states = None
 
     def _read():
         vm = VersionManager(services.projects.get_project_path(scope.project_name))
@@ -210,7 +221,14 @@ async def _list_versions(
         if not isinstance(record, dict) or not isinstance(record.get("version"), int):
             continue
         ver = record["version"]
-        evaluation = MediaEvaluationRecord.model_validate(record["evaluation"]) if record.get("evaluation") else None
+        fields = {}
+        if states is not None:
+            try:
+                raw = record.get("evaluation")
+                evaluation = MediaEvaluationRecord.model_validate(raw) if raw is not None else None
+                fields = evaluation_fields(evaluation, *states.get(ver, (None, None)))
+            except Exception:
+                logger.warning("无法读取 %s/%s v%s 的评估", storage_type, storage_id, ver, exc_info=True)
         entries.append(
             ResourceVersionEntry(
                 version=ver,
@@ -222,7 +240,7 @@ async def _list_versions(
                 created_at=record.get("created_at") if isinstance(record.get("created_at"), str) else None,
                 restorable=is_typed_media_version_restorable(storage_type, record),
                 is_current=(current == ver),
-                **evaluation_fields(evaluation, *states.get(ver, (None, None))),
+                **fields,
             )
         )
     return ToolOutcome(

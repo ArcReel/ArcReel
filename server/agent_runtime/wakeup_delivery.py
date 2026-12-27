@@ -167,11 +167,11 @@ def _currency_resolver(projects: ProjectManager | None, project_name: str) -> Ar
 def _use_selected_candidate(
     item: dict[str, Any],
     selected: dict[str, Any],
+    artifact_path: str | None,
     resolver: ArtifactCurrencyResolver | None,
 ) -> None:
     result = selected["result"]
     checkpoint = provider_checkpoint_from_task(selected)
-    artifact_path = result.get("file_path") or item["artifact_path"]
     artifact_status = None
     if resolver is not None and item["artifact_key"] is not None:
         artifact_status, _ = observe_artifact_status(
@@ -227,8 +227,12 @@ def _attach_evaluations(
                 if group:
                     task = candidates.get((group, kind, resource, history["current_version"]), task)
                     result = task["result"]
-                _use_selected_candidate(item, task, resolver)
                 row = next((v for v in history["versions"] if v["version"] == result["version"]), None)
+                if result["version"] == history["current_version"]:
+                    artifact_path = result.get("file_path") or item["artifact_path"]
+                else:
+                    artifact_path = row.get("file") if row else None
+                _use_selected_candidate(item, task, artifact_path, resolver)
                 if row and row.get("evaluation"):
                     record = MediaEvaluationRecord.model_validate(row["evaluation"])
         except OSError, ValueError, LookupError, ApiError:
