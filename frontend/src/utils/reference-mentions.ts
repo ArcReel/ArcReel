@@ -321,3 +321,50 @@ export function formatReferenceName(name: string): string {
   const [owner, derivative] = splitDerivativeReference(name);
   return derivative ? `${owner} / ${derivative}` : name;
 }
+
+function humanizePlainPiece(rawSlice: string, formatMentions: boolean): string {
+  if (!rawSlice) return "";
+  if (!formatMentions) return unescapeSpeechXml(rawSlice);
+  const out: string[] = [];
+  let cursor = 0;
+  for (const match of rawSlice.matchAll(MENTION_RE)) {
+    const start = match.index ?? 0;
+    if (start > cursor) {
+      out.push(unescapeSpeechXml(rawSlice.slice(cursor, start)));
+    }
+    const name = normalizeAssetName(mentionNameFromMatch(match));
+    out.push(name ? `@${formatReferenceName(name)}` : unescapeSpeechXml(match[0]));
+    cursor = start + match[0].length;
+  }
+  if (cursor < rawSlice.length) {
+    out.push(unescapeSpeechXml(rawSlice.slice(cursor)));
+  }
+  return out.join("");
+}
+
+export function humanizePromptText(raw: string, options?: { formatMentions?: boolean }): string {
+  if (!raw) return "";
+  const formatMentions = options?.formatMentions ?? true;
+  return raw
+    .replace(BOM_RE, "")
+    .normalize("NFC")
+    .split(/\r\n|\n|\r/)
+    .map((line) => {
+      let built = "";
+      for (const part of splitSpeechLine(line)) {
+        if (!isSpeechMark(part)) {
+          built += humanizePlainPiece(part, formatMentions);
+          continue;
+        }
+        const piece = part.speaker
+          ? `${formatReferenceName(speakerReferenceOf(part))}：“${part.text}”`
+          : `“${part.text}”`;
+        if (built && !/[\s，,。！？.!?：:；;—]/u.test(built.slice(-1))) {
+          built += " ";
+        }
+        built += piece;
+      }
+      return built;
+    })
+    .join("\n");
+}

@@ -191,6 +191,8 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
   await expect(previewDialog).not.toContainText("<陆远>@图片");
   await page.keyboard.press("Escape");
   await expect(previewDialog).toBeHidden();
+  await expect(page.getByTestId("studio-stage")).not.toContainText("<say");
+  await expect(page.getByTestId("studio-stage")).toContainText("林晓 / 劲装：“快上车”");
 
   const voBox = inspector.getByRole("textbox", { name: "画外音" });
   await voBox.fill("这一别便是三年。");

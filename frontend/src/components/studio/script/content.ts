@@ -1,4 +1,4 @@
-import { formatSayTag, lineSpeechMarks, speakerReferenceOf, splitScriptLines } from "@/utils/reference-mentions";
+import { formatSayTag, humanizePromptText, lineSpeechMarks, speakerReferenceOf, splitScriptLines } from "@/utils/reference-mentions";
 import type { SourceAnchor } from "@/types/projects/script-shared";
 import type { EpisodeScript, ProjectData, Utterance } from "@/types";
 
@@ -76,6 +76,11 @@ export function blank(kind: Kind, excerpt = ""): Shot {
 }
 
 export function textFor(shot: Shot, kind: Kind): string {
+  const rawBody = shot[shapes[kind].body];
+  const formattedBody =
+    kind === "video_units" && typeof rawBody === "string"
+      ? humanizePromptText(rawBody, { formatMentions: true })
+      : rawBody;
   const inlineVideoLines =
     kind !== "video_units" && shot.video_prompt
       ? splitScriptLines(shot.video_prompt).flatMap((line) =>
@@ -86,7 +91,7 @@ export function textFor(shot: Shot, kind: Kind): string {
       : [];
   return (
     [
-      shot[shapes[kind].body],
+      formattedBody,
       shot.voiceover,
       ...inlineVideoLines,
       ...(shot.utterances ?? []).map((line) => (line.speaker ? line.speaker + " · " + line.text : line.text)),

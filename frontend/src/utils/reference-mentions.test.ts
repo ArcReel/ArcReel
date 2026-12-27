@@ -4,6 +4,7 @@ import {
   characterReferenceForms,
   extractMentions,
   formatReferenceName,
+  humanizePromptText,
   lineSpeechMarks,
   normalizeAssetName,
   splitScriptLines,
@@ -237,6 +238,9 @@ describe("inline speech marks", () => {
   it("keeps speaker slots out of mentions across lines", () => {
     expect(extractMentions("@酒馆 内景。\n@张三：{我来了}")).toEqual(["酒馆"]);
     expect(extractMentions('0<say who="主角">!</say>@[主角]')).toEqual(["主角"]);
+    expect(
+      humanizePromptText('@[站台] 雨丝斜落 @[林晓/劲装] 喊道<say who="林晓/劲装">快上车</say>，<say who="陆远">别等我</say>'),
+    ).toBe("@站台 雨丝斜落 @林晓 / 劲装 喊道 林晓 / 劲装：“快上车”，陆远：“别等我”");
   });
 
   it("does not treat a blank speaker slot as a speech mark", () => {

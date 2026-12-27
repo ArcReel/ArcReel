@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { formatClockTime, formatShortDateTime, parseIsoTimestamp } from "@/utils/date-format";
+import { humanizePromptText } from "@/utils/reference-mentions";
 import { HistorySkeleton, ScriptCardsSkeleton } from "../shared/StudioSkeleton";
 import { useStudio } from "../studio-context";
 import { identity, rows, shapes, shotAssetFields, type Kind, type Shot } from "./content";
@@ -61,6 +62,9 @@ function ChangedFields({ before, after, kind }: { before: Shot; after: Shot; kin
       [line.speaker || t("script_voiceover"), line.text].join(" · ")).join("\n") || "—";
     const value = shot[key];
     if (Array.isArray(value)) return value.join(", ") || "—";
+    if (typeof value === "string" && (key === "text" || key === "video_prompt")) {
+      return humanizePromptText(value, { formatMentions: key === "text" }) || "—";
+    }
     return typeof value === "number" || typeof value === "string" ? value : "—";
   }
   return <dl className="space-y-3">
