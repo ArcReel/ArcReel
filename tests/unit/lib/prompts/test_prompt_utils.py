@@ -253,6 +253,33 @@ class TestRenderStoryboardVideoPrompt:
                 {"王": {"voice_style": "低沉"}, "林晓": {"voice_style": "坚定"}},
                 True,
             ),
+            (
+                '镜头缓推，<say who="Alice/Young Doe">快走</say>',
+                "Alice/Young Doe",
+                {
+                    "Alice": {"voice_style": "清脆", "derivatives": {"Young Doe": {}}},
+                    "Doe": {"voice_style": "低沉"},
+                },
+                False,
+            ),
+            (
+                '镜头缓推，<say who="Alice/Young Doe">快走</say>',
+                "Alice/Young Doe",
+                {"Alice": {"voice_style": "清脆"}, "Doe": {"voice_style": "低沉"}},
+                False,
+            ),
+            (
+                '镜头缓推，<say who="Alice/Young Doe">快走</say>',
+                "Alice",
+                {"Alice": {"voice_style": "清脆"}, "Doe": {"voice_style": "低沉"}},
+                False,
+            ),
+            (
+                '镜头缓推，<say who="John Doe/High School">快走</say>',
+                "John Doe/High School",
+                {"John Doe": {"voice_style": "沉稳", "derivatives": {"High School": {}}}},
+                False,
+            ),
         ],
     )
     def test_punctuated_names_and_action_slashes_stay_accurate_and_five_pass_idempotent(

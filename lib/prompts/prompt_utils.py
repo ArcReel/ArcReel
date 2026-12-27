@@ -82,12 +82,19 @@ def _rendered_quote_has_speaker(
                 clause = clause[idx + 1 :]
                 break
         clause = clause.lstrip(_SPEECH_SPACES)
+        matched_refs: set[str] = set()
         full_match = _match_trailing_speaker(clause, sorted_full_refs)
-        matched = full_match.split("/", 1)[0] if full_match is not None else None
-        if matched is None and "/" in clause:
-            left, _deriv = clause.rsplit("/", 1)
-            matched = _match_trailing_speaker(left, sorted_base_names)
-        if matched == speaker:
+        if full_match is not None:
+            matched_refs.add(full_match)
+            matched_refs.add(full_match.split("/", 1)[0])
+        if "/" in clause:
+            left, deriv = clause.rsplit("/", 1)
+            base_match = _match_trailing_speaker(left, sorted_base_names)
+            if base_match is not None:
+                matched_refs.add(base_match)
+                if deriv:
+                    matched_refs.add(f"{base_match}/{deriv}")
+        if speaker in matched_refs:
             return True
 
 
@@ -121,7 +128,8 @@ def _build_voice_style_lines(speakers: list[str], characters: dict[str, Any]) ->
     seen: set[str] = set()
     lines: list[str] = []
     for speaker in speakers:
-        speaker_key = normalize_asset_name(speaker)
+        base_speaker = speaker.split("/", 1)[0].strip()
+        speaker_key = normalize_asset_name(base_speaker)
         if not speaker_key or speaker_key in seen:
             continue
         seen.add(speaker_key)
@@ -130,7 +138,7 @@ def _build_voice_style_lines(speakers: list[str], characters: dict[str, Any]) ->
             continue
         voice_style = character.get("voice_style")
         if isinstance(voice_style, str) and voice_style.strip():
-            lines.append(f"{speaker}的声音特征：{voice_style.strip()}。")
+            lines.append(f"{base_speaker}的声音特征：{voice_style.strip()}。")
     return lines
 
 
