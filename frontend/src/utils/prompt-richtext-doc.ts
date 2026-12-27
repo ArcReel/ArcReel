@@ -335,6 +335,8 @@ function joinExtractedLinePieces(pieces: Array<string | null>): string {
         if (piece && !EXTRACT_SEPARATORS.has(piece[0])) {
           rendered += " ";
         }
+      } else if (piece.startsWith("@") && /[A-Za-z0-9._%+-]$/u.test(rendered)) {
+        rendered += " ";
       }
     }
     rendered += piece;

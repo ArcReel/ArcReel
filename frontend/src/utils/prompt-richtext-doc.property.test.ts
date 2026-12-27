@@ -164,6 +164,14 @@ describe("prompt-richtext-doc property and legacy tests", () => {
       cleanedPrompt: "",
       voiceover: "请读 <say>",
     });
+    const asciiBeforeMention = "Pan{解说}@[海报 旁白：{你好}]";
+    const extractedAscii = extractLegacyVoiceoverFromPrompt(asciiBeforeMention);
+    expect(extractedAscii).toEqual({
+      cleanedPrompt: "Pan @[海报 旁白：{你好}]",
+      voiceover: "解说",
+    });
+    expect(extractMentions(extractedAscii!.cleanedPrompt)).toEqual(extractMentions(asciiBeforeMention));
+    expect(lineSpeechMarks(extractedAscii!.cleanedPrompt)).toEqual([]);
   });
 
   it("guards ASCII left boundaries before mention pills so Pan + @[站台] never degrades into plain text", () => {
