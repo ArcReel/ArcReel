@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.artifact_activation import (
@@ -20,6 +20,7 @@ from lib.artifacts.artifact_activation import (
     resolve_current_resource_artifact_basis,
 )
 from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD
+from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
 from lib.backends.image_errors import ImageCapabilityError
 from lib.generation.generation_batch import GenerationBatchReadModel
@@ -31,7 +32,7 @@ from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transacti
 from lib.infra.image_utils import MAX_UPLOAD_PIXELS, ImagePixelLimitError, normalize_storyboard_upload
 from lib.infra.json_io import domain_error_on_value_error
 from lib.material.formal_objects import formal_commit
-from lib.material.work_files import local_work_files, material_file_present
+from lib.material.work_files import local_work_files, material_file_digest, material_file_present
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch, project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.script.grid.grid_access import ensure_grid_writable
@@ -483,7 +484,12 @@ async def preview_grid(project_name: str, grid_id: str) -> Response:
 
 
 @router.delete("/grids/{grid_id}")
-async def discard_grid(project_name: str, grid_id: str, user: CurrentUser):
+async def discard_grid(
+    project_name: str,
+    grid_id: str,
+    user: CurrentUser,
+    expected_sha256: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
+):
     """将尚未切分的联合图及其版本移入项目回收站。"""
     _, project_path = await asyncio.to_thread(_grid_write_target, project_name)
     async with grid_submission_section(project_name):
@@ -493,8 +499,17 @@ async def discard_grid(project_name: str, grid_id: str, user: CurrentUser):
             raise ConflictError("grid_review_conflict")
 
         def discard() -> None:
-            if not GridManager(project_path).move_to_trash(grid_id):
-                raise NotFoundError("grid_not_found", grid_id=grid_id)
+            manager = GridManager(project_path)
+            with project_metadata_lock(project_path):
+                if expected_sha256 is not None:
+                    try:
+                        digest = material_file_digest(manager.image_path(grid_id))
+                    except FileNotFoundError as exc:
+                        raise ConflictError("grid_image_changed") from exc
+                    if digest != expected_sha256:
+                        raise ConflictError("grid_image_changed")
+                if not manager.move_to_trash(grid_id):
+                    raise NotFoundError("grid_not_found", grid_id=grid_id)
             emit_project_change_batch(
                 project_name,
                 [

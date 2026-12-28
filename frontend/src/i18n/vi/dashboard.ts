@@ -812,7 +812,7 @@ export default {
   "shots_image_edit": "Chỉnh sửa ảnh",
   "shots_batch_grid_flow": "Xem lại toàn bộ ảnh ghép rồi tách cho từng cảnh quay bằng một lần nhấn.",
   "shots_grid_expand": "Phóng to để xem",
-  "shots_grid_discard": "Bỏ qua",
+  "shots_grid_discard": "Bỏ ảnh ghép",
   "shots_grid_discard_full": "Bỏ ảnh ghép này",
   "shots_grid_discarded": "Đã chuyển ảnh ghép và các phiên bản vào thùng rác dự án",
   "shots_grid_member_gone": "Đã xóa khỏi kịch bản",

@@ -61,6 +61,8 @@ export function useReviewableGrids(shot: ShotFacts) {
   return reviewableGrids(useEpisodeGrids() ?? [], shot, fingerprint);
 }
 
+type GridAction = { type: "split"; digest: string } | { type: "discard"; digest?: string };
+
 export function ShotGridSplit({ shot, shots, disabled, stage, children }: {
   shot: ShotFacts; shots: ShotFacts[]; disabled: boolean; stage?: boolean; children?: ReactNode;
 }) {
@@ -75,7 +77,7 @@ export function ShotGridSplit({ shot, shots, disabled, stage, children }: {
   const latest = grids.at(-1);
   if (!latest && !open) return children ?? null;
 
-  const commit = async (grid: GridGeneration, action: { expectedSha256: string } | "discard") => {
+  const commit = async (grid: GridGeneration, action: GridAction) => {
     if (busy || disabled || !pending) return;
     if (isResourceBusy("grid", project, grid.id)) {
       useAppStore.getState().pushToast(t("grid_regenerate_busy"), "info");
@@ -84,11 +86,11 @@ export function ShotGridSplit({ shot, shots, disabled, stage, children }: {
     setBusy(true);
     try {
       let message: string;
-      if (action === "discard") {
-        await API.discardGrid(project, grid.id);
+      if (action.type === "discard") {
+        await API.discardGrid(project, grid.id, { expectedSha256: action.digest });
         message = t("shots_grid_discarded");
       } else {
-        const result = await API.splitGrid(project, grid.id, action);
+        const result = await API.splitGrid(project, grid.id, { expectedSha256: action.digest });
         message = t("shots_grid_split_done", { ids: result.updated_scene_ids.join(t("shots_id_separator")) });
       }
       setOpen(null);
@@ -111,7 +113,7 @@ export function ShotGridSplit({ shot, shots, disabled, stage, children }: {
       focus={inline ? shot.id : undefined} disabled={disabled || !pending || active.has(grid.id)} busy={busy}
       unavailable={!!pending && !pending.some(item => item.id === grid.id)}
       close={() => setOpen(null)} expand={() => setOpen(grid)}
-      split={expectedSha256 => void commit(grid, { expectedSha256 })} discard={() => void commit(grid, "discard")} />
+      commit={action => void commit(grid, action)} />
   );
 
   return <>
@@ -133,10 +135,10 @@ export function ShotGridSplit({ shot, shots, disabled, stage, children }: {
   </>;
 }
 
-function GridReview({ project, grid, shots, focus, disabled, busy, unavailable, close, expand, split, discard }: {
+function GridReview({ project, grid, shots, focus, disabled, busy, unavailable, close, expand, commit }: {
   project: string; grid: GridGeneration; shots: ShotFacts[]; focus?: string;
   disabled: boolean; busy: boolean; unavailable: boolean;
-  close: () => void; expand: () => void; split: (digest: string) => void; discard: () => void;
+  close: () => void; expand: () => void; commit: (action: GridAction) => void;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [preview, setPreview] = useState<{ src: string; digest: string } | null>(null);
@@ -183,8 +185,15 @@ function GridReview({ project, grid, shots, focus, disabled, busy, unavailable, 
   ) : <p role="status" className="text-muted-foreground">{t("common:loading")}</p>;
 
   const apply = (
-    <Button size={focus ? "sm" : "default"} disabled={blocked || !count || !loaded || !!error} onClick={() => preview && split(preview.digest)}>
+    <Button size={focus ? "sm" : "default"} disabled={blocked || !count || !loaded || !!error}
+      onClick={() => preview && commit({ type: "split", digest: preview.digest })}>
       <Scissors aria-hidden />{t("shots_grid_split", { count })}
+    </Button>
+  );
+  const discard = (
+    <Button size={focus ? "sm" : "default"} className={focus ? undefined : "mr-auto text-destructive"} variant="ghost"
+      disabled={blocked || (!loaded && !error)} onClick={() => commit({ type: "discard", digest: error ? undefined : preview?.digest })}>
+      {t(focus ? "shots_grid_discard" : "shots_grid_discard_full")}
     </Button>
   );
 
@@ -194,7 +203,7 @@ function GridReview({ project, grid, shots, focus, disabled, busy, unavailable, 
       <div className="flex flex-wrap items-center justify-center gap-1">
         {apply}
         <Button size="sm" variant="outline" onClick={expand}><Maximize2 aria-hidden />{t("shots_grid_expand")}</Button>
-        <Button size="sm" variant="ghost" disabled={blocked} onClick={discard}>{t("shots_grid_discard")}</Button>
+        {discard}
       </div>
     </div>
   );
@@ -222,7 +231,7 @@ function GridReview({ project, grid, shots, focus, disabled, busy, unavailable, 
           </ol>
         </DialogBody>
         <DialogFooter className="flex-wrap">
-          <Button className="mr-auto text-destructive" variant="ghost" disabled={blocked} onClick={discard}>{t("shots_grid_discard_full")}</Button>
+          {discard}
           <DialogClose render={<Button variant="outline" disabled={busy} />}>{t("common:cancel")}</DialogClose>
           {apply}
         </DialogFooter>
