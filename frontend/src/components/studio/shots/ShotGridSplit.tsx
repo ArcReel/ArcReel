@@ -63,18 +63,17 @@ export function useReviewableGrids(shot: ShotFacts) {
 
 type GridAction = { type: "split"; digest: string } | { type: "discard"; digest?: string };
 
-export function ShotGridSplit({ shot, shots, disabled, stage, children }: {
-  shot: ShotFacts; shots: ShotFacts[]; disabled: boolean; stage?: boolean; children?: ReactNode;
+export function ShotGridSplit({ shot, shots, disabled, stage, stageVisible, children }: {
+  shot: ShotFacts; shots: ShotFacts[]; disabled: boolean; stage?: boolean; stageVisible?: boolean; children?: ReactNode;
 }) {
   const { t } = useTranslation("dashboard");
   const { location: { project } } = useStudio();
   const pending = useEpisodeGrids();
-  const grids = useReviewableGrids(shot);
+  const latest = useReviewableGrids(shot).at(-1);
   const revision = useAppStore(s => s.gridsRevision);
   const [open, setOpen] = useState<GridGeneration | null>(null);
   const [busy, setBusy] = useState(false);
   const active = useActiveResourceIds("grid", project);
-  const latest = grids.at(-1);
   if (!latest && !open) return children ?? null;
 
   const commit = async (grid: GridGeneration, action: GridAction) => {
@@ -108,6 +107,7 @@ export function ShotGridSplit({ shot, shots, disabled, stage, children }: {
     }
   };
 
+  const status = t(shot.image ? "shots_grid_ready" : "shots_grid_pending");
   const review = (grid: GridGeneration, inline: boolean) => (
     <GridReview key={`${grid.id}:${revision}:${inline}`} project={project} grid={grid} shots={shots}
       focus={inline ? shot.id : undefined} disabled={disabled || !pending || active.has(grid.id)} busy={busy}
@@ -118,17 +118,13 @@ export function ShotGridSplit({ shot, shots, disabled, stage, children }: {
 
   return <>
     {stage && latest && review(latest, true)}
-    {!stage && latest && (
-      <div data-testid="shot-grid-pending" className="mb-3 space-y-1 rounded-xl bg-primary/5 p-2 text-sm">
-        <p className="flex items-center gap-1.5 px-1 font-medium">
-          <LayoutGrid aria-hidden className="size-4" />{t(shot.image ? "shots_grid_ready" : "shots_grid_pending")}
+    {!stage && !stageVisible && latest && (
+      <div data-testid="shot-grid-pending" className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-primary/5 p-2 text-sm">
+        <p className="flex min-w-0 items-center gap-1.5 font-medium">
+          <LayoutGrid aria-hidden className="size-4 shrink-0" />
+          <span className="truncate" title={status}>{status}</span>
         </p>
-        {grids.map(grid => (
-          <div key={grid.id} className="flex flex-wrap items-center justify-between gap-1">
-            {grids.length > 1 && <span className="text-xs text-muted-foreground">{new Date(grid.created_at).toLocaleString()}</span>}
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => setOpen(grid)}>{t("shots_grid_review")}</Button>
-          </div>
-        ))}
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => setOpen(latest)}>{t("shots_grid_review")}</Button>
       </div>
     )}
     {open && review(open, false)}
@@ -167,7 +163,7 @@ function GridReview({ project, grid, shots, focus, disabled, busy, unavailable, 
 
   const image = error ? <p role="alert">{error}</p> : preview ? (
     <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-lg">
-      <img className={focus ? "block max-h-[100cqh] max-w-full" : "block max-h-[68dvh] max-w-full"}
+      <img className={focus ? "block max-h-[100cqh] max-w-full" : "block max-h-[78dvh] max-w-full"}
         src={preview.src} alt={t("shots_grid_pending")} onLoad={() => setLoaded(true)} onError={() => setError(t("common:load_failed"))} />
       <div className="pointer-events-none absolute inset-0 grid" style={{
         gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))`,
@@ -208,6 +204,7 @@ function GridReview({ project, grid, shots, focus, disabled, busy, unavailable, 
     </div>
   );
 
+  const missingIds = members.filter(member => !member.shot).map(member => member.id);
   return (
     <Dialog open onOpenChange={next => { if (!next && !busy) close(); }}>
       <DialogContent size="xl" className="data-[size=xl]:max-w-6xl">
@@ -218,17 +215,9 @@ function GridReview({ project, grid, shots, focus, disabled, busy, unavailable, 
         <DialogBody className="space-y-3">
           {image}
           {unavailable && <p role="alert" className="text-warn">{t("shots_grid_unavailable")}</p>}
-          <ol className="divide-y divide-border text-sm">
-            {members.map(({ id, shot }, index) => (
-              <li key={id} className="flex flex-wrap items-baseline gap-x-2 py-2">
-                <span className="font-mono font-medium">{index + 1} · {id}</span>
-                {!shot ? <span className="text-warn">{t("shots_grid_member_gone")}</span> : <>
-                  <span className="min-w-32 flex-1 wrap-anywhere text-muted-foreground">{shot.row.image_prompt || shot.excerpt}</span>
-                  {shot.image && <span className="text-xs font-medium text-primary">{t("shots_grid_member_new_version")}</span>}
-                </>}
-              </li>
-            ))}
-          </ol>
+          {missingIds.length > 0 && (
+            <p className="text-xs text-warn">{t("shots_grid_members_gone", { ids: missingIds.join(t("shots_id_separator")) })}</p>
+          )}
         </DialogBody>
         <DialogFooter className="flex-wrap">
           {discard}

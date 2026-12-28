@@ -177,6 +177,11 @@ export function shotPreviewMode(preview: ShotsView["preview"], shot?: ShotFacts)
   return shot?.video ? "video" : "image";
 }
 
+export function hasShotTaskOverlay(shot?: ShotFacts) {
+  const status = shot?.task?.status;
+  return status === "queued" || status === "running" || status === "failed";
+}
+
 const EMPTY_VIEW: ShotsView = { query: "", filter: "all", grid: false, selecting: false, picked: [], preview: "image", viewing: false };
 
 export function shotsViewKey(episode: number | null) {

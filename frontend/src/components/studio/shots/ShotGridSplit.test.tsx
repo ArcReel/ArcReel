@@ -45,15 +45,27 @@ async function review() {
   fireEvent.load(await screen.findByRole("img", { name: "联合图待切分" }));
 }
 
+it("检查器只显示一个入口并打开最新的联合图", async () => {
+  vi.mocked(API.listGrids).mockResolvedValue([grid, {
+    ...grid, id: "grid-2", grid_image_path: "grids/grid-2.png", created_at: "2026-07-17T00:00:00Z",
+    scene_ids: [first.id, second.id, other.id],
+  }]);
+  render(inspector());
+  await review();
+  expect(screen.getByRole("button", { name: "切分应用到 3 镜" })).toBeEnabled();
+});
+
 it("审阅期间删除成员后只计入仍可写的镜头，全部删除时禁止切分", async () => {
   const view = render(inspector());
   await review();
+  expect(screen.queryByRole("list")).not.toBeInTheDocument();
+  expect(screen.queryByText("月色下的灯塔")).not.toBeInTheDocument();
+  expect(screen.queryByText(/已从脚本移除/)).not.toBeInTheDocument();
   view.rerender(inspector(first, [first, other]));
-  expect(screen.getByText("已从脚本移除").closest("li")).toHaveTextContent("E1S02");
-  expect(screen.getByText("月色下的灯塔")).toBeVisible();
-  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getByText(/已从脚本移除/)).toHaveTextContent("E1S02");
   expect(screen.getByRole("button", { name: "切分应用到 1 镜" })).toBeEnabled();
   view.rerender(inspector(other, [other]));
+  expect(screen.getByText(/已从脚本移除/)).toHaveTextContent("E1S01、E1S02");
   expect(screen.getByRole("button", { name: "切分应用到 0 镜" })).toBeDisabled();
 });
 
@@ -153,7 +165,6 @@ it("在审阅弹窗切换版本后，等新图加载再按新摘要写入已有�
   const split = vi.spyOn(API, "splitGrid").mockReturnValue(createDeferred<Awaited<ReturnType<typeof API.splitGrid>>>().promise);
   render(inspector(first, [first, { ...second, image: "second.png" }]));
   await review();
-  expect(screen.getByText("将新增版本").closest("li")).toHaveTextContent(second.id);
   fireEvent.click(await screen.findByRole("button", { name: "历史版本" }));
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:v1");
   vi.mocked(API.getGridPreview).mockResolvedValue({ blob: new Blob(), digest: "b".repeat(64) });

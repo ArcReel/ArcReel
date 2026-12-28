@@ -38,7 +38,7 @@ import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelC
 import { ShotSummary } from "../script/ShotSummary";
 import { ShotExcerpt, useShotTiming } from "../script/ShotForm";
 import { shapes, type Shot } from "../script/content";
-import { isFiltered, matchesShot, useShotRead, useShotsView, type ShotFacts } from "./episode-shots";
+import { hasShotTaskOverlay, isFiltered, matchesShot, shotPreviewMode, useShotRead, useShotsView, type ShotFacts } from "./episode-shots";
 import {
   adoptLatest,
   discardShotDraft,
@@ -230,7 +230,10 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             </div>
           </div>
         )}
-        {!inlineId && !reference && project?.content_mode !== "ad" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
+        {!inlineId && !reference && project?.content_mode !== "ad" && (
+          <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending}
+            stageVisible={!view.grid && !shot.image && shotPreviewMode(view.preview, shot) === "image" && !hasShotTaskOverlay(shot)} />
+        )}
         {draft?.notice && (
           <div role="alert" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm wrap-anywhere">
             <p>{draft.notice}</p>

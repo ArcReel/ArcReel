@@ -1,9 +1,11 @@
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { materialsApi } from "@/api/materials";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
+import { makeTask } from "@/test/factories";
+import { EpisodeGridsProvider } from "./ShotGridSplit";
 import { episodesApi } from "@/api/episodes";
 import { useTasksStore } from "@/stores/tasks-store";
 import { useAppStore } from "@/stores/app-store";
@@ -41,6 +43,36 @@ afterEach(() => {
   vi.restoreAllMocks();
   useTasksStore.setState(useTasksStore.getInitialState(), true);
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
+});
+
+it("只在舞台未展示联合图时提供检查器审阅入口", async () => {
+  catalogWithoutDefaults();
+  vi.mocked(API.listGrids).mockResolvedValue([{
+    id: "grid-1", episode: 1, script_file: "episode_1.json", scene_ids: read.shots.map(shot => shot.id),
+    grid_image_path: "grids/grid-1.png", rows: 2, cols: 2, cell_count: 4, frame_chain: [],
+    status: "completed", prompt: null, provider: "p", model: "m", grid_size: "grid_4",
+    created_at: "2026-07-16T00:00:00Z", error_message: null, split_at: null,
+  }]);
+  const setPreview = (preview: "image" | "video" | "compare", grid = false) =>
+    act(() => useStudioStore.getState().setViewState(shotsViewKey(1), { filter: "all", query: "", picked: [], grid, preview }));
+  const review = () => screen.queryByRole("button", { name: "查看联合图并切分" });
+  setPreview("video");
+  const view = (script: EpisodeScriptRead) => <StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={script}><EpisodeGridsProvider enabled><ShotInspector /></EpisodeGridsProvider></ShotReadContext.Provider>
+  </StudioContext.Provider>;
+  const { rerender } = render(view(read));
+  expect(await screen.findByRole("button", { name: "查看联合图并切分" })).toBeVisible();
+  setPreview("image");
+  expect(review()).not.toBeInTheDocument();
+  setPreview("compare");
+  expect(review()).not.toBeInTheDocument();
+  setPreview("image", true);
+  expect(review()).toBeVisible();
+  setPreview("image");
+  rerender(view({ ...read, shots: [{ ...read.shots[0], task: makeTask({ status: "failed" }) }] }));
+  expect(review()).toBeVisible();
+  rerender(view(withPreview));
+  expect(review()).toBeVisible();
 });
 
 it("protects a filtered-out shot until the editor explicitly resumes", async () => {
