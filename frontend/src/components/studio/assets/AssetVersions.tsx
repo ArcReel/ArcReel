@@ -95,15 +95,12 @@ export function useAssetVersions(
 ) {
   const { t } = useTranslation("dashboard");
   const history = useVersions(project, resource, id, enabled);
-  const [comparison, compare] = useState<string>();
-  if (!enabled && comparison !== undefined) compare(undefined);
   const evaluation = useAssetEvaluations(project)?.[id]?.find(item => item.resource_type === resource);
   const inspection = {
     evaluation,
     onDismiss: (flag: EvaluationFlag) => track(dismissEvaluation(project, id, flag).then(() => refreshAfterWrite(project, t))),
-    onCompare: enabled && (history.list?.length ?? 0) > 1 ? () => compare("") : undefined,
   };
-  return { ...history, comparison, compare, inspection };
+  return { ...history, inspection };
 }
 
 export function AssetVersions({ assetType, projectName, resourceType, resourceId, history, busy, checkBusy }: {
@@ -111,7 +108,8 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
   busy?: boolean; checkBusy: () => boolean;
 }) {
   const { t } = useTranslation("dashboard");
-  const { list, retry, refresh, comparison, compare } = history;
+  const { list, retry, refresh } = history;
+  const [comparison, compare] = useState<string>();
   const [selected, setSelected] = useState<number>();
   const [writing, setWriting] = useState(false);
   const track = useTrackWrite();

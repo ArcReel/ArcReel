@@ -25,8 +25,10 @@ The timeline has four tracks (**Video**, **Narration**, **Subtitles**, and **Mus
 ### Trim the ending on a timeline {#trim-ending}
 
 1. In **Edit**, select a flagged clip on the timeline. You can also clear the selection and pick a clip under **Quality alerts** in the inspector. The quality card at the top of the clip inspector shows findings for the current video version.
-2. For an **Ending defect** with a suggested cut between the in and out points, click **Jump to** to move the timeline preview to the cut. Check the final action and listen for the end of the last line. If the clip is silent or lacks an audio track, check for missing dialogue separately.
-3. Click **Trim to** to move the selected clip’s out point to the suggested time. The in point, source video, and other clips stay unchanged, even if they use the same video. You can undo or redo the trim.
+2. For an **Ending defect**, play the clip to check the final action and listen for the end of the last line. If the clip is silent or lacks an audio track, check for missing dialogue separately.
+3. If the suggested cut falls between the clip’s in and out points, click **Trim to** to move the out point to the cut. The in point, source video, and other clips that use the same video stay unchanged.
+
+When the clip ends at or before the cut, the alert disappears from the clip inspector and the **Quality alerts** list. Click **Undo** in the toolbar to restore the original out point and the alert. If a split clip starts at or after the cut, the inspector shows the alert without a **Trim to** button.
 
 ArcReel rejects the trim if the video version or recommendation has changed. Review the clip and the current recommendation before trying again. For **Dialogue cut off** or **Visual defect**, compare other versions before regenerating.
 
