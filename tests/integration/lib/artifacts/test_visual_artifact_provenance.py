@@ -380,12 +380,12 @@ def test_reference_video_visual_basis_uses_unit_visual_text_and_actual_request_a
     scene.write_bytes(b"scene")
     unit = {
         "unit_id": "E1U01",
-        "text": "中景，@[阿黎]站在屋檐下\n@[阿黎]：{快走。}\n特写，雨滴划过窗面\n{夜色吞没街道。}",
+        "text": '中景，@[阿黎]站在屋檐下\n<say who="阿黎">快走。</say>\n特写，雨滴划过窗面',
+        "voiceover": "夜色吞没街道。",
         "shot_ids": ["legacy-shot"],
         "source_signature": "legacy-source",
         "derived_group": "legacy-group",
         "duration_seconds": 8,
-        "utterances": [{"kind": "voiceover", "text": "声音事实"}],
     }
     request_assets = (
         _request_asset(character, asset_type="character", name="阿黎", kind="sheet"),
@@ -410,20 +410,20 @@ def test_reference_video_visual_basis_uses_unit_visual_text_and_actual_request_a
     changed_speech_and_legacy = build(
         current_unit={
             **unit,
-            "text": "中景，@[阿黎]站在屋檐下\n@[阿黎]：{别走。}\n特写，雨滴划过窗面\n{另一句画外音。}",
+            "text": '中景，@[阿黎]站在屋檐下\n<say who="阿黎">别走。</say>\n特写，雨滴划过窗面',
+            "voiceover": "另一句画外音。",
             "shot_ids": ["other-legacy-shot"],
             "source_signature": "other-source",
             "derived_group": "other-group",
             "duration_seconds": 12,
-            "utterances": [{"kind": "dialogue", "text": "另一声音事实"}],
         }
     )
     with_speech_only_line = build(
         current_unit={
             **unit,
             "text": (
-                "中景，@[阿黎]站在屋檐下\n@[阿黎]：{快走。}\n@[阿黎]：{新插入的台词。}\n"
-                "{新插入的画外音。}\n特写，雨滴划过窗面\n{夜色吞没街道。}"
+                '中景，@[阿黎]站在屋檐下\n<say who="阿黎">快走。</say>\n'
+                '<say who="阿黎">新插入的台词。</say>\n特写，雨滴划过窗面'
             ),
         }
     )
@@ -434,7 +434,7 @@ def test_reference_video_visual_basis_uses_unit_visual_text_and_actual_request_a
         build(
             current_unit={
                 **unit,
-                "text": "近景，@[阿黎]跑出屋檐\n@[阿黎]：{快走。}\n特写，雨滴划过窗面\n{夜色吞没街道。}",
+                "text": '近景，@[阿黎]跑出屋檐\n<say who="阿黎">快走。</say>\n特写，雨滴划过窗面',
             }
         ).digest
         != baseline.digest

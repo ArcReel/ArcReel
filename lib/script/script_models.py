@@ -7,7 +7,6 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
-from pydantic_core import PydanticCustomError
 
 _STRICT_CONFIG = ConfigDict(extra="forbid")
 
@@ -63,60 +62,6 @@ def get_generated_assets(item: dict) -> dict:
     return assets if isinstance(assets, dict) else {}
 
 
-UtteranceKind = Literal["dialogue", "voiceover"]
-
-
-class Utterance(BaseModel):
-    """分镜级有序发声条目：插入顺序即幕内时序（台词与画外音的先后）。
-
-    判别式联合 ``{kind, speaker, text}``，``kind`` 决定下游路由与 ``kind ⇄ speaker`` 约束：
-    - ``dialogue``：角色发声（对白、内心独白、角色画外解说），必带非空 ``speaker``，
-      进视频 YAML 交供应商出口型音轨；
-    - ``voiceover``：无说话人的旁白解说，``speaker`` 必为 ``None``，不作视频提示词（留给字幕 / TTS）。
-
-    取显式 ``kind`` 而非「speaker 有无隐式判别」：与 ``ReferenceResource.type`` 既有判别式风格一致、
-    LLM 结构化输出更稳（见 ADR 0008）。
-    """
-
-    model_config = _STRICT_CONFIG
-
-    kind: UtteranceKind = Field(
-        description="有角色归属的发声用 dialogue 并填写非空 speaker，无角色归属的叙述者旁白用 voiceover 且 speaker=null。"
-    )
-    speaker: str | None = Field(default=None, description="说话角色名；dialogue 必填非空，voiceover 必须为 null。")
-    text: str = Field(description="发声内容原文，逐字保留")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _normalize_speaker(cls, data: object) -> object:
-        if isinstance(data, dict):
-            speaker = data.get("speaker")
-            if isinstance(speaker, str) and not speaker.strip():
-                data = {**data, "speaker": None}
-        return data
-
-    @model_validator(mode="after")
-    def _check_kind_speaker(self) -> Utterance:
-        if self.kind == "dialogue":
-            if not self.speaker:
-                raise PydanticCustomError(
-                    "dialogue_speaker_required", "Value error, dialogue utterance 必须带非空 speaker"
-                )
-        elif self.speaker is not None:
-            raise PydanticCustomError("voiceover_speaker_forbidden", "Value error, voiceover utterance 不得带 speaker")
-        return self
-
-
-class CharacterLine(BaseModel):
-    """旁白与广告的画外音已有专用字段，列表只允许角色台词。"""
-
-    model_config = _STRICT_CONFIG
-
-    kind: Literal["dialogue"]
-    speaker: str = Field(pattern=r"\S")
-    text: str
-
-
 class SourceAnchor(BaseModel):
     """规范化集原文的码点区间 [start, end)，[0, 0) 表示原文已删除。"""
 
@@ -153,7 +98,6 @@ class NarrationSegment(BaseModel):
 
     segment_id: str = Field(description="分镜 ID，格式 E{集}S{序号} 或 E{集}S{序号}_{子序号}")
     duration_seconds: int | None = Field(default=None, strict=True, gt=0, description="按语速和动作估算的秒数，可暂缺")
-    utterances: list[CharacterLine] = Field(default_factory=list, description="按顺序出现的角色台词")
     source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
     novel_text: str = Field(description="小说原文（必须原样保留，用于后期配音）")
     characters_in_segment: list[str] = Field(description="出场角色名称列表")
@@ -237,10 +181,7 @@ class DramaScene(BaseModel):
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     image_prompt: PromptText | PendingPrompt = Field(default=None, description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
-    utterances: list[Utterance] = Field(
-        default_factory=list,
-        description="分镜级有序发声序列：角色台词（dialogue）与画外音（voiceover）按时序排列",
-    )
+    voiceover: str = Field(default="", description="后期叙述者旁白文案，不进入视频生成提示词")
     source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
     source_text: str = Field(default="", description="原文摘录或浓缩情节，用于追溯，不朗读")
     scene_description: SkipJsonSchema[str] = Field(default="", description="视觉改编描述")
@@ -292,7 +233,6 @@ class AdShot(BaseModel):
         description="带货框架段落标签（如 hook/pain_point/product_reveal/selling_point/demo/trust/price_promo/cta）"
     )
     duration_seconds: int | None = Field(default=None, strict=True, gt=0, description="按语速和动作估算的秒数，可暂缺")
-    utterances: list[CharacterLine] = Field(default_factory=list, description="按顺序出现的角色台词")
     voiceover_text: str = Field(description="口播文案（必须完整可照稿配音，可为空字符串）")
     source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
     source_text: str = Field(default="", description="简报原文摘录，不参与发声")
@@ -412,13 +352,6 @@ class ResolvedReferenceAsset:
 
 
 class ReferenceVideoUnit(BaseModel):
-    """视频单元——一个视频文件的最小生成粒度。
-
-    ``text`` 是这个单元的唯一持久化内容真相：一段自由书写的正文，参考图与发声归属都从它
-    读时或执行期派生，不另存结构。unit 是一次生成调用的单元，一个 unit 一个
-    编排时长：``duration_seconds`` 是剧本时长的唯一真相，执行前预检再把它投影到供应商申请档位。
-    """
-
     model_config = _STRICT_CONFIG
 
     video_model: SkipJsonSchema[ShotModel | None] = None
@@ -426,7 +359,10 @@ class ReferenceVideoUnit(BaseModel):
     video_resolution: SkipJsonSchema[str | None] = None
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     unit_id: str = Field(description="格式 E{集}U{序号}")
-    text: str = Field(description="单元正文，可包含 @[商品]/@[角色]/@[场景]/@[道具] 引用；迁移问题壳可为空")
+    text: str = Field(
+        description='单元画面与角色现场台词正文，出镜引用写 @[名称]，角色现场台词写 <say who="角色">台词</say>'
+    )
+    voiceover: str = Field(default="", description="后期叙述者旁白文案，不进入视频生成提示词")
     duration_seconds: int | None = Field(default=None, strict=True, ge=0, description="按语速和动作估算的秒数，可暂缺")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注")
     generated_assets: SkipJsonSchema[GeneratedAssets] = Field(
@@ -439,8 +375,7 @@ class ReferenceVideoUnit(BaseModel):
 
     @model_validator(mode="after")
     def _validate_replan_shell(self) -> ReferenceVideoUnit:
-        """保留旧迁移空壳的零秒标记。撰稿时未知时长留空。"""
-        if self.duration_seconds == 0 and (self.text.strip() or not self.needs_replan):
+        if self.duration_seconds == 0 and (self.text.strip() or self.voiceover.strip() or not self.needs_replan):
             raise ValueError("duration must be positive or null")
         if self.extra_reference_materials:
             raise ValueError("extra_reference_materials is not supported for reference video units")

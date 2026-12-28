@@ -2,6 +2,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { materialsApi } from "@/api/materials";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
@@ -244,9 +245,10 @@ it("shows resolved project default models and effective project params in the me
   expect(screen.getByText("含原生音频")).toBeVisible();
   expect(screen.getByRole("button", { name: "生成视频" })).toBeDisabled();
   expect(screen.getByText("需先生成分镜图")).toBeVisible();
+  const user = userEvent.setup();
   const boardAction = await screen.findByRole("button", { name: /生成分镜图/ });
   await waitFor(() => expect(boardAction).toBeEnabled());
-  fireEvent.change(screen.getByRole("textbox", { name: "视频提示词" }), { target: { value: "推近" } });
+  await user.type(screen.getByRole("textbox", { name: "视频提示词" }), "推近");
   expect(boardAction).toBeEnabled();
   expect(boardAction).toBeVisible();
   fireEvent.change(screen.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "新画面" } });
@@ -413,4 +415,126 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
     count: 4, action: resource === "storyboard" ? "storyboard" : "video", scope: "single",
   }));
   await waitFor(() => expect(count).toHaveValue("1"));
+});
+
+it("renders dedicated voiceover box, alerts on mixed speech, and extracts legacy {} voiceover in reference_video", async () => {
+  const user = userEvent.setup();
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "drama",
+      generation_mode: "reference_video",
+      style: "",
+      episodes: [],
+      characters: { 林晓: { description: "女主" } },
+    },
+  });
+  const refRead: EpisodeScriptRead = {
+    kind: "video_units",
+    file: "episode_1.json",
+    revision: 3,
+    status: "ready",
+    shots: [
+      shotFacts(
+        { unit_id: target.id, text: '@[林晓]转身，<say who="林晓">快走！</say>', voiceover: "", duration_seconds: 5 },
+        "video_units",
+      ),
+    ],
+  };
+  inspector(refRead);
+
+  expect(screen.queryByTestId("mixed-speech-alert")).not.toBeInTheDocument();
+  const voBox = screen.getByRole("textbox", { name: "画外音" });
+  await user.type(voBox, "夜色渐沉。");
+  expect(screen.getByTestId("mixed-speech-alert")).toBeVisible();
+
+  await user.clear(voBox);
+  expect(screen.queryByTestId("mixed-speech-alert")).not.toBeInTheDocument();
+});
+
+it("warns on storyboard drama shots when inline <say> dialogue and dedicated voiceover coexist", () => {
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "drama",
+      generation_mode: "storyboard",
+      style: "",
+      episodes: [],
+      characters: { 林晓: { description: "女主" } },
+    },
+  });
+  const dramaRead: EpisodeScriptRead = {
+    kind: "scenes",
+    file: "episode_1.json",
+    revision: 3,
+    status: "ready",
+    shots: [
+      shotFacts(
+        {
+          scene_id: target.id,
+          scene_description: "雨夜走廊",
+          image_prompt: "中景",
+          video_prompt: '推近 <say who="林晓">谁在那里？</say>',
+          voiceover: "夜色渐沉。",
+        },
+        "scenes",
+      ),
+    ],
+  };
+  inspector(dramaRead);
+
+  expect(screen.getByTestId("mixed-speech-alert")).toBeVisible();
+  expect(screen.getByTestId("say-speaker-badge")).toHaveTextContent("林晓");
+  expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("夜色渐沉。");
+});
+
+it("saves empty string when clearing persisted voiceover", async () => {
+  const user = userEvent.setup();
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
+    success: true,
+    revision: 4,
+    before_revision: 3,
+    affected_ids: [target.id],
+    script: "episode_1.json",
+    episode: 1,
+    problems: [],
+  });
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "drama",
+      generation_mode: "reference_video",
+      style: "",
+      episodes: [],
+      characters: {},
+    },
+  });
+  const refRead: EpisodeScriptRead = {
+    kind: "video_units",
+    file: "episode_1.json",
+    revision: 3,
+    status: "ready",
+    shots: [
+      shotFacts(
+        { unit_id: target.id, text: "远景列车驶离", voiceover: "旧旁白", duration_seconds: 5 },
+        "video_units",
+      ),
+    ],
+  };
+  inspector(refRead);
+  const voBox = screen.getByRole("textbox", { name: "画外音" });
+  expect(voBox).toHaveValue("旧旁白");
+  await user.clear(voBox);
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      target.project,
+      expect.objectContaining({
+        operations: [{ op: "update", id: target.id, fields: { voiceover: "" } }],
+      }),
+    ),
+  );
 });

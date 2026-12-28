@@ -28,16 +28,12 @@ def drama_script() -> dict[str, Any]:
     scene = {
         "scene_id": "E1S01",
         "duration_seconds": 8,
-        "scene_type": "剧情",
         "characters_in_scene": ["角色A"],
         "scenes": ["场景A"],
         "props": [],
-        "utterances": [
-            {"kind": "dialogue", "speaker": "角色A", "text": "台词"},
-            {"kind": "voiceover", "speaker": None, "text": "旁白"},
-        ],
         "image_prompt": "场景描述",
-        "video_prompt": "转身",
+        "video_prompt": '转身 <say who="角色A">台词</say>',
+        "voiceover": "",
     }
     return {
         "episode": 1,
@@ -61,7 +57,6 @@ def ad_script() -> dict[str, Any]:
         "products_in_shot": ["商品A"],
         "image_prompt": "场景描述",
         "video_prompt": "转身",
-        "utterances": [{"speaker": "角色A", "kind": "dialogue", "text": "广告词"}],
     }
     return {"episode": 1, "title": "标题", "content_mode": "ad", "shots": [shot]}
 

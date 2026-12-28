@@ -529,8 +529,10 @@ MESSAGES = {
     ),
     "ref_warn_braces_not_speech": (
         "Dòng {line}: dấu ngoặc nhọn không được nhận là lời phát ngôn nên sẽ được gửi nguyên văn. "
-        "Viết lời thoại là @[nhân vật]{{lời thoại}} và lời dẫn là {{lời thoại}}; người nói phải khác "
-        "rỗng, dấu ngoặc nhọn phải theo cặp và không lồng nhau"
+        'Viết lời thoại nhân vật là <say who="nhân vật">lời thoại</say> và nhập lời dẫn ở ô lời dẫn riêng'
+    ),
+    "ref_warn_malformed_speech": (
+        'Dòng {line}: thẻ <say> bị lỗi hoặc chưa đóng. Hãy dùng <say who="nhân vật">lời thoại</say>: {excerpt}…'
     ),
     "ref_warn_unregistered_speaker": (
         "@[{name}] chưa được đăng ký trong nhân vật: không xác định được người nói, dòng này sẽ được gửi nguyên văn"

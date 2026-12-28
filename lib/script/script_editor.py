@@ -102,11 +102,44 @@ def _set_nested(obj: dict[str, Any], field_path: str, value: Any) -> None:
     cur[parts[-1]] = value
 
 
+def _get_nested(obj: dict[str, Any], field_path: str) -> Any:
+    parts = field_path.split(".")
+    if not parts or any(not p for p in parts):
+        raise ScriptEditError(f"非法字段路径: {field_path!r}")
+    cur: Any = obj
+    for p in parts:
+        if not isinstance(cur, dict) or p not in cur:
+            raise ScriptEditError(f"字段路径不存在: {field_path!r}")
+        cur = cur[p]
+    return cur
+
+
 def patch_field(script: dict[str, Any], item_id: str, field_path: str, value: Any) -> dict[str, Any]:
-    """按 id 定位一个分镜，设置其（可嵌套的）字段。纯 setter，不触碰 generated_assets。"""
     items, id_field, _ = resolve_items(script)
     idx = _find_index(items, id_field, item_id)
     _set_nested(items[idx], field_path, value)
+    return script
+
+
+def replace_in_field(
+    script: dict[str, Any],
+    item_id: str,
+    field_path: str,
+    old_text: str,
+    new_text: str,
+) -> dict[str, Any]:
+    items, id_field, _ = resolve_items(script)
+    idx = _find_index(items, id_field, item_id)
+    item = items[idx]
+    current = _get_nested(item, field_path)
+    if not isinstance(current, str):
+        raise ScriptEditError(f"局部文本替换要求目标字段当前为字符串，{field_path!r} 当前为 {type(current).__name__}")
+    first = current.find(old_text)
+    if first < 0:
+        raise ScriptEditError(f"未在字段 {field_path!r} 中找到 old_text 片段")
+    if first != current.rfind(old_text):
+        raise ScriptEditError(f"字段 {field_path!r} 中 old_text 出现多次，请提供更长上下文保证唯一命中")
+    _set_nested(item, field_path, current.replace(old_text, new_text, 1))
     return script
 
 

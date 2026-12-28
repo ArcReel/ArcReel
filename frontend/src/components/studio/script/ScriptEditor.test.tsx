@@ -258,8 +258,8 @@ it("pages old revisions separately from large shot changes", async () => {
   expect(timeline.getByText("#1")).toBeVisible();
 });
 
-it("keeps a scene mention separate from narration on the next line", () => {
-  expect(references({ text: "@[车站]\n{旁白}\n@[小雨]：{你好}" }, "video_units", { 车站: "scene" }))
+it("keeps a scene mention separate from inline dialogue on the next line", () => {
+  expect(references({ text: '@[车站]\n<say who="小雨">你好</say>' }, "video_units", { 车站: "scene" }))
     .toEqual([{ type: "scene", name: "车站" }, { type: "character", name: "小雨" }]);
 });
 
@@ -304,4 +304,20 @@ it("switches to the latest idle conversation for the episode when approval is pe
   expect(agent.switchSession).toHaveBeenCalledWith("latest");
   expect(context.openSession).toHaveBeenCalledWith("latest");
   expect(agent.sendMessage).toHaveBeenCalledWith(expect.any(String), undefined, undefined, 1, "第 1 集拆分镜头");
+});
+
+it("disables the active rich-text prompt editor while save is in flight", async () => {
+  let finishSave!: (value: typeof receipt) => void;
+  vi.spyOn(episodesApi, "editScriptBatch").mockImplementation(
+    () => new Promise(resolve => { finishSave = resolve; }),
+  );
+  open();
+  const first = within(screen.getByRole("article", { name: "E1S01" }));
+  fireEvent.change(first.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "新首帧" } });
+  const richVideoPrompt = first.getByRole("textbox", { name: "视频提示词" });
+  expect(richVideoPrompt).toHaveAttribute("contenteditable", "true");
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(richVideoPrompt).toHaveAttribute("contenteditable", "false"));
+  await act(async () => { finishSave(receipt); });
+  await waitFor(() => expect(richVideoPrompt).toHaveAttribute("contenteditable", "true"));
 });

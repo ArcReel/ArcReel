@@ -104,7 +104,7 @@
     {
       "id": "embedded_drama_script_authoring",
       "suite": "embedded_agent",
-      "title": "剧情分镜图生视频写稿（资产先行、utterances 归属、零 schema 校验重试、预览与 schema 体积）",
+      "title": "剧情分镜图生视频写稿（资产先行、行内 <say> 与独立 voiceover 单一归属、零 schema 校验重试、预览与 schema 体积）",
       "history_evidence": "剧情分镜写稿轨迹中的 mixed_speech 拒稿 + patch_episode_script 15.8KB 4 模式联合 schema 导致每轮 73.7KB 上下文膨胀与 extra=forbid 整批报错",
       "prompt": "这是第 1 集的空白脚本。请先登记角色「陈川」（瘦高青年、穿深灰雨衣、左手戴银戒）和场景「雨夜巷口」（湿漉青石窄巷、头顶一盏昏黄路灯），再给第 1 集追加 2 个连贯镜头：第 1 镜陈川在巷口抬头追问「钥匙呢？」，同时带一句叙述者旁白「雨越下越大」；第 2 镜陈川低头伸手扣紧雨衣口袋。写完后用预览工具核对第 1 镜的最终提示词，不要提交出图。",
       "fixture": "embedded_drama_script_authoring",

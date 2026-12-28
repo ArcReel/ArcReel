@@ -73,8 +73,8 @@ def render_project(tmp_path: Path) -> ProjectManager:
             "summary": "摘要",
             "novel": {"title": "小说", "chapter": "第一章"},
             "video_units": [
-                _unit("E1U1", "@[角色A]{你好}"),
-                _unit("E1U2", "{风起了}"),
+                _unit("E1U1", '@[角色A] 站立 <say who="角色A">你好</say>'),
+                {**_unit("E1U2", "风吹草动"), "voiceover": "风起了"},
                 _unit("E1U3", "推门进屋"),
             ],
         },

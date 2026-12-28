@@ -797,50 +797,35 @@ class ProjectArchiveImportRepairer:
             for index, unit in enumerate(raw_units):
                 if not isinstance(unit, dict):
                     continue
-                if self._repair_unit_mentions(
-                    unit,
+                text = unit.get("text")
+                if not isinstance(text, str) or not text.strip():
+                    continue
+                if self._ensure_unit_speaker_placeholders(
+                    text,
                     project_payload=project,
                     project_characters=pools["characters"],
-                    project_scenes=pools["scenes"],
-                    project_props=pools["props"],
-                    project_products=pools["products"],
-                    index=index,
-                    location_prefix=f"{script_path_rel}:video_units[{index}]",
                     diagnostics=diagnostics,
                 ):
                     project_changed = True
+                self._warn_unresolved_unit_mentions(
+                    text,
+                    asset_pools=(pools["characters"], pools["scenes"], pools["props"], pools["products"]),
+                    index=index,
+                    location_prefix=f"{script_path_rel}:video_units[{index}]",
+                    diagnostics=diagnostics,
+                )
 
         if project_changed:
             self._write_json_file(project_path, project)
 
-    def _repair_unit_mentions(
+    def _ensure_unit_speaker_placeholders(
         self,
-        unit: dict[str, Any],
+        text: str,
         *,
         project_payload: dict[str, Any],
         project_characters: set[str],
-        project_scenes: set[str],
-        project_props: set[str],
-        project_products: set[str],
-        index: int,
-        location_prefix: str,
         diagnostics: ArchiveDiagnostics,
     ) -> bool:
-        """自愈 video_unit 正文里的 ``@[名称]``：说话人缺定义补占位，其余未解析的只警告。
-
-        正文是单元的唯一真相，参考图执行期才解析，未解析的提及只是「这一处不出参考图」，
-        不阻断导入。说话人是例外：``@[角色]{台词}`` 的位置在语法上就断定它是角色，缺定义会
-        让这句台词丢掉声音绑定，故与 narration/drama 同口径补占位角色。
-
-        名字与 registered 集合的 key 可以是 NFC/NFD 中的任一形态，成员判定一律经
-        :func:`resolve_existing_asset`，与 narration/drama 分支同口径。
-
-        返回是否补过占位角色（即 ``project_payload`` 是否改动）。
-        """
-        text = unit.get("text")
-        if not isinstance(text, str) or not text.strip():
-            return False
-
         project_changed = False
         for speaker in dialogue_speakers(text):
             name = asset_name_comparison_key(speaker)
@@ -848,16 +833,22 @@ class ProjectArchiveImportRepairer:
                 continue
             if self._add_placeholder_character(project_payload, project_characters, name, diagnostics):
                 project_changed = True
+        return project_changed
 
-        unresolved: list[str] = []
-        for name in extract_mentions(text):
-            if any(
-                resolve_existing_asset(name, pool) in pool
-                for pool in (project_characters, project_scenes, project_props, project_products)
-            ):
-                continue
-            unresolved.append(name)
-
+    @staticmethod
+    def _warn_unresolved_unit_mentions(
+        text: str,
+        *,
+        asset_pools: tuple[set[str], ...],
+        index: int,
+        location_prefix: str,
+        diagnostics: ArchiveDiagnostics,
+    ) -> None:
+        unresolved = [
+            name
+            for name in extract_mentions(text)
+            if not any(resolve_existing_asset(name, pool) in pool for pool in asset_pools)
+        ]
         if unresolved:
             diagnostics.add(
                 "warnings",
@@ -868,7 +859,6 @@ class ProjectArchiveImportRepairer:
                 ),
                 location=f"{location_prefix}.text",
             )
-        return project_changed
 
     def _repair_path_to_canonical(
         self,

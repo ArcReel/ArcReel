@@ -503,8 +503,10 @@ MESSAGES = {
     "ref_warn_unregistered_mention": "@[{name}] 未在商品/角色/场景/道具中登记：不会附带参考图，请检查名称或先创建资产",
     "ref_warn_unclosed_brace": "第 {line} 行：台词花括号未闭合，未识别为台词，该行文本将原样发送：{excerpt}…",
     "ref_warn_braces_not_speech": (
-        "第 {line} 行：花括号未被识别为台词，将原样发送；台词写成 @[角色]{{台词}}，画外音写成 {{台词}}，"
-        "说话人须非空、花括号须成对且不嵌套"
+        '第 {line} 行：花括号未被识别为台词，将原样发送；台词请用 <say who="角色">台词</say>，后期旁白请填写独立旁白栏'
+    ),
+    "ref_warn_malformed_speech": (
+        '第 {line} 行：台词标签格式不完整或未闭合，请使用 <say who="角色">台词</say>：{excerpt}…'
     ),
     "ref_warn_unregistered_speaker": "@[{name}] 未在角色中登记：无法确认说话人，该行按原文发送",
     "ref_warn_speaker_without_audio": "角色「{name}」未设置参考音频：台词声音将由模型自行决定",

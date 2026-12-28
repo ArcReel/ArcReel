@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { humanizePromptText } from "@/utils/reference-mentions";
 import { identity, shotAssetFields, textFor, type Kind, type Shot } from "./content";
 
 export function ShotSummary({ kind, shot }: { kind: Kind; shot?: Shot }) {
@@ -17,10 +18,13 @@ export function ShotSummary({ kind, shot }: { kind: Kind; shot?: Shot }) {
           </p>
         ) : null,
       )}
-      {(["source_text", "image_prompt", "video_prompt", "section", "note"] as const).map((key) =>
+      {(["source_text", "image_prompt", "video_prompt", "voiceover", "section", "note"] as const).map((key) =>
         shot[key] ? (
           <p className="text-muted-foreground" key={key}>
-            {t(`script_${key}`)} · {String(shot[key])}
+            {t(`script_${key}`)} ·{" "}
+            {key === "video_prompt"
+              ? humanizePromptText(String(shot[key]), { formatMentions: false })
+              : String(shot[key])}
           </p>
         ) : null,
       )}
