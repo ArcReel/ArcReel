@@ -23,8 +23,6 @@ export default {
   "sheet_fill": "补本集设定图",
   "sheet_receipt": "提交结果",
   "sheet_no_refs": "本集还没有引用资产。",
-  "sheet_previous_description": "生成时的描述",
-  "sheet_current_description": "当前描述",
   "import_item_failed": "所选第 {{position}} 项（{{id}}）未导入。{{reason}}",
   "gallery_marker.description": "描述已改",
   "sheet_existing": "已有任务",

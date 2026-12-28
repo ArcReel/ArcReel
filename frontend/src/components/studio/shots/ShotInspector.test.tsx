@@ -115,7 +115,9 @@ it("resolves a stale storyboard inline even with a video and locks regeneration 
   vi.spyOn(API, "keepStoryboardImage").mockReturnValue(pending.promise);
   vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   const retryStatus = staleStoryboard(target.id);
-  expect(screen.getByRole("textbox", { name: "分镜图提示词" })).toHaveValue("旧画面");
+  const prompt = screen.getByRole("textbox", { name: "分镜图提示词" });
+  expect(prompt).toHaveValue("旧画面");
+  expect(screen.getByRole("button", { name: "查看改动" })).toAppearBefore(prompt);
   const generate = screen.getByRole("button", { name: /更新分镜图/ });
   await waitFor(() => expect(generate).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "沿用旧图" }));
@@ -137,9 +139,10 @@ it("only blocks storyboard writes for edits that affect the storyboard", async (
   expect(keep).toBeDisabled();
   expect(keep).toHaveAttribute("title", expect.stringContaining("保存"));
   fireEvent.click(board.getByRole("button", { name: "查看改动" }));
-  const dialog = within(screen.getByRole("dialog"));
-  expect(dialog.getByText("旧画面")).toBeVisible();
-  expect(dialog.getByRole("button", { name: "沿用旧图" })).toBeDisabled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(board.getByText("旧画面")).toBeVisible();
+  expect(keep).toAppearBefore(board.getByRole("textbox", { name: "分镜图提示词" }));
+  expect(keep).toBeDisabled();
 });
 
 it("locks keep while a storyboard submission awaits its receipt", async () => {

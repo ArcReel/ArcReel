@@ -54,7 +54,7 @@ import {
 } from "./shot-draft";
 import { ShotPresence } from "./ShotPresence";
 import { ShotGridSplit } from "./ShotGridSplit";
-import { ShotStaleNotice } from "./ShotStaleNotice";
+import { ShotStaleBanner } from "./ShotStaleBanner";
 
 function useCurrentShot(inlineId?: string) {
   const { location } = useStudio();
@@ -126,6 +126,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const { read, id, shot } = useCurrentShot(inlineId);
+  const [keeping, setKeeping] = useState(false);
   const project = useStudioProject();
   const [view, updateView] = useShotsView();
   const target: ShotTarget | null =
@@ -260,6 +261,8 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           video={needsBoard ? undefined : modelMeta.videoSetup} />}
         {inlineId ? (
           <div className="space-y-3 px-2 py-1">
+            {needsBoard && <ShotStaleBanner shot={shot} disabled={readOnly || pending} dirty={storyboardDirty}
+              onRefresh={read.retryStatus} onKeepingChange={setKeeping} />}
             <fieldset disabled={readOnly || pending} className="min-w-0">
               {reference ? (
                 referenceEditor
@@ -272,8 +275,8 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
               )}
             </fieldset>
             <MediaActionDock {...modelMeta} media={needsBoard ? "image" : "video"} shot={shot} value={value} patch={patch}
-              disabled={readOnly || pending} dirty={needsBoard ? storyboardDirty : dirty} videoReady={videoReady}
-              capsLoading={caps.loading} reference={reference} onRefreshStatus={read.retryStatus} />
+              disabled={readOnly || pending || keeping} dirty={needsBoard ? storyboardDirty : dirty} videoReady={videoReady}
+              capsLoading={caps.loading} reference={reference} />
           </div>
         ) : reference ? (
           <section className={cardClass} aria-label={t("shots_preview_video")}>
@@ -364,6 +367,7 @@ function StoryboardFields({
     setLines(lines.map((line, i) => (index === i ? next : line)));
   const well = "rounded-xl border border-border/50 bg-background/85 leading-relaxed focus-visible:border-primary/50 dark:bg-background/85";
   const { location } = useStudio();
+  const [keeping, setKeeping] = useState(false);
   const [extra, setExtra] = useState<MaterialRecord[]>([]);
   const extraIds = useMemo(() => extra.map(item => item.id), [extra]);
   const project = location.project;
@@ -396,6 +400,8 @@ function StoryboardFields({
           )}
         </div>
       )}
+      <ShotStaleBanner shot={shot} disabled={disabled} dirty={storyboardDirty}
+        onRefresh={onRefreshStatus} onKeepingChange={setKeeping} />
       <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
         <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
@@ -417,7 +423,7 @@ function StoryboardFields({
           </div>
         )}
       </div>
-      <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} onRefreshStatus={onRefreshStatus} />
+      <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} disabled={disabled || keeping} />
     </section>
     <section className={cardClass} aria-label={t("shots_preview_video")}>
       <h3 className="flex items-center gap-1.5 text-sm font-semibold">
@@ -670,7 +676,7 @@ function ModelSetupStrip({ image, video }: { image: ModelSetup; video: ModelSetu
 
 function MediaActionDock({
   extraIds, media, options, settings, project, value, patch, defaultImage, defaultVideo, videoSetup,
-  shot, disabled, dirty, videoReady, capsLoading, reference, snap, onRefreshStatus,
+  shot, disabled, dirty, videoReady, capsLoading, reference, snap,
 }: ModelProps & Pick<EditorProps, "value" | "patch"> & {
   extraIds?: string[];
   media: "image" | "video";
@@ -680,7 +686,6 @@ function MediaActionDock({
   videoReady: boolean;
   capsLoading: boolean;
   reference?: boolean;
-  onRefreshStatus?: () => void;
   snap?: (seconds: number) => void;
 }) {
   const { t } = useTranslation("dashboard");
@@ -715,12 +720,6 @@ function MediaActionDock({
   const needsImage = video && !reference && (!shot.image || shot.status?.storyboard_status === "stale");
   const setupHint = setup === "providers" ? t(video ? "shots_setup_video_hint" : "shots_setup_image_hint")
     : setup === "select" ? t(video ? "shots_choose_video_hint" : "shots_choose_image_hint") : null;
-  const generate = (writing: boolean) => (
-    <GenerateButton resource={video ? reference ? "reference_video" : "video" : "storyboard"}
-      extraIds={extraIds} secondary={!video && videoReady} shot={shot} dirty={dirty} snap={snap}
-      disabled={disabled || writing || waiting || needsImage || (video && !!setup)}
-      setupHint={setupHint} preview={setup ? null : preview} />
-  );
   return (
     <div ref={dock} className="space-y-2 border-t border-border/45 pt-2.5">
       {preview && setup && createPortal(
@@ -743,11 +742,10 @@ function MediaActionDock({
           )}
         </div>
       )}
-      {video ? generate(false) : (
-        <ShotStaleNotice shot={shot} disabled={disabled} dirty={dirty} onRefresh={onRefreshStatus}>
-          {generate}
-        </ShotStaleNotice>
-      )}
+      <GenerateButton resource={video ? reference ? "reference_video" : "video" : "storyboard"}
+        extraIds={extraIds} secondary={!video && videoReady} shot={shot} dirty={dirty} snap={snap}
+        disabled={disabled || waiting || needsImage || (video && !!setup)}
+        setupHint={setupHint} preview={setup ? null : preview} />
       {needsImage && !setup && !shot.image && <p className="text-xs text-muted-foreground">{t("shots_video_needs_image")}</p>}
     </div>
   );

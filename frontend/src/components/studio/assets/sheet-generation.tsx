@@ -1,10 +1,9 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { enqueueGeneration } from "@/actions/generation";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
-import { MediaDecisionActions } from "../shared/MediaDecisionActions";
-import { StaleImageNotice } from "../shots/ShotStaleNotice";
+import { StaleBasisBanner } from "../shared/StaleBasisBanner";
 import { useGenerationEstimate, type EstimateState } from "@/hooks/useGenerationEstimate";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
@@ -88,18 +87,17 @@ export function sheetGeneration(project: string, id: string, force: boolean, quo
   return { generate, loading, price: quote ? price : "", skipped, needsDescription };
 }
 
-interface SheetDecisionActionsProps {
+interface SheetStaleBannerProps {
   project: string;
   row?: AssetSheetStatusRow;
   dirty: boolean;
-  children: (writing: boolean) => ReactNode;
   disabled: boolean;
 }
 
-export function SheetDecisionActions({ project, row, disabled, dirty, children }: SheetDecisionActionsProps) {
+export function SheetStaleBanner({ project, row, disabled, dirty }: SheetStaleBannerProps) {
   const { t } = useTranslation("assets");
   const track = useTrackWrite();
-  if (!row?.reasons) return <MediaDecisionActions>{children(false)}</MediaDecisionActions>;
+  if (!row?.reasons) return null;
 
   const keep = async (token: string) => {
     const dimension = row.derivative ? "derivative_image" : "image";
@@ -115,10 +113,8 @@ export function SheetDecisionActions({ project, row, disabled, dirty, children }
     }
   };
   return (
-    <StaleImageNotice key={JSON.stringify([project, row.unit_id, row.keep_token])}
+    <StaleBasisBanner key={JSON.stringify([project, row.unit_id, row.keep_token])}
       project={project} name={row.derivative ?? row.name} diff={row} disabled={disabled}
-      dirty={dirty} onKeep={(token) => track(keep(token))} sheet>
-      {children}
-    </StaleImageNotice>
+      dirty={dirty} onKeep={(token) => track(keep(token))} />
   );
 }

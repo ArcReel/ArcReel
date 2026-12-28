@@ -60,7 +60,7 @@ import { hasActiveDerivativeId, isAssetBusy, rejectIfAssetBusy, useAssetBusy } f
 import { hasUsableDescription } from "./model/description";
 import type { GalleryMarker } from "./model/gallery-model";
 import { GalleryStatusMarker } from "./GalleryStatusMarker";
-import { type SheetSelection, SheetDecisionActions, sheetReason, sheetGeneration } from "./sheet-generation";
+import { type SheetSelection, SheetStaleBanner, sheetReason, sheetGeneration } from "./sheet-generation";
 import { GenerateButton } from "./GenerateButton";
 import { useTrackWrite } from "./model/useAssetWrites";
 import { useStaleRegenerateConfirm } from "./useStaleRegenerateConfirm";
@@ -411,6 +411,8 @@ export function CharacterDerivativeRow({
         </div>
       </div>
 
+      <SheetStaleBanner project={projectName} row={studioRow} dirty={unit.dirty}
+        disabled={rowBusy || generating || !imageUrl || unit.value.trim() !== studioRow?.current_text} />
       {studio.derivative === name && <AssetVersions assetType="character" history={history} key={resourceId} projectName={projectName}
         resourceType={CHARACTER_DERIVATIVE_RESOURCE_TYPE} resourceId={resourceId} busy={busy || saving || importing || pending || unit.dirty}
         checkBusy={() => isAssetBusy("derivative_image", "character", projectName, resourceId)} />}
@@ -426,26 +428,21 @@ export function CharacterDerivativeRow({
       <UnsavedChangesBar unit={unit} saveVariant="outline" />
       <SheetControls price={sheet.skipped ? "" : sheet.price} project={projectName} type="character" name={characterName} derivative={name} value={derivative}
         disabled={rowBusy} references count={count} change={setCount} />
-      <SheetDecisionActions project={projectName} row={studioRow} dirty={unit.dirty}
-        disabled={rowBusy || generating || !imageUrl || unit.value.trim() !== studioRow?.current_text}>
-        {(writing) => (
-          <GenerateButton
-            onClick={generate}
-            loading={generating}
-            className="h-auto min-h-9 w-full whitespace-normal py-1"
-            disabled={writing || rowBusy || !ownerHasSheet || !describable || sheet.loading || (!!sheet.skipped && !(unit.dirty && sheet.needsDescription))}
-            label={(
-              unit.dirty
-                ? t("common:save_and_generate")
-                : sheetPath
-                  ? t("assets:derivative_regenerate")
-                  : t("assets:derivative_generate")
-            ) + (sheet.price && !sheet.skipped ? ` · ${sheet.price}` : "")}
-            size="sm"
-            variant="outline"
-          />
-        )}
-      </SheetDecisionActions>
+      <GenerateButton
+        onClick={generate}
+        loading={generating}
+        className="h-auto min-h-9 w-full whitespace-normal py-1"
+        disabled={rowBusy || !ownerHasSheet || !describable || sheet.loading || (!!sheet.skipped && !(unit.dirty && sheet.needsDescription))}
+        label={(
+          unit.dirty
+            ? t("common:save_and_generate")
+            : sheetPath
+              ? t("assets:derivative_regenerate")
+              : t("assets:derivative_generate")
+        ) + (sheet.price && !sheet.skipped ? ` · ${sheet.price}` : "")}
+        size="sm"
+        variant="outline"
+      />
       <div className="flex justify-end">
         <PromptPreview
           title={t("assets:prompt_preview_title", { name: resourceId })}

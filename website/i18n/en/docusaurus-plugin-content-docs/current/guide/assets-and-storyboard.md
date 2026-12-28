@@ -15,7 +15,7 @@ Open **Project assets** in the left sidebar to create and manage characters, sce
 
 - **Filter and fill missing sheets.** Filter cards by type, name, or status. When you select an episode, referenced assets appear first and unused cards show **Not in this episode**. Click **Fill missing sheets for this episode** or switch to **All episodes** and click **Fill missing project sheets** to review counts and estimates before batch submitting. Items that already have a sheet, are generating, or are locked by image editing are skipped automatically.
 - **Upload and switch versions.** Click **Upload Asset Sheet** in the inspector to replace a sheet with finished artwork. Click version thumbnails to preview and restore past versions. Click any shot ID under **Appearances** to jump to that shot, then click **Back to where I was** to return.
-- **Handle description edits.** After editing a description, the card shows **Description changed**, though the existing sheet remains usable. If the existing sheet still fits, save the description and click **Keep existing sheet** at no cost. Style or reference image changes still mark generated sheets as stale.
+- **Review description edits.** When **Description changed** appears below a sheet or look, click **Review changes** to compare the original description with the saved one. The comparison excludes unsaved edits. If the image still fits, save your edits and click **Keep existing image** at no cost. You can also keep the image after style or reference changes.
 - **Custom visual style.** Under **Project settings**, **Style**, choose **Preset templates** or write a **Custom style** description with an optional reference image. With a vision-capable **Auxiliary text model** configured, click **Extract style from image** to draft the description from the reference image.
 - **Cross-project reuse and sandbox generation.** Choose **Add to Library** to copy an asset's sheet, description, and looks into the **Global asset library**, then use **Import from library** in another project. To experiment with prompts outside a shot, open **Materials** to generate candidate images or clips, then click **Use as reference** or **Apply to** a shot.
 
@@ -56,7 +56,7 @@ In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in sc
 2. Click **Generate storyboard image**, click **Pick storyboard** to reuse an existing image, or drag an image into the frame. Use **Add composition ref** when you want to carry over framing or lighting.
 3. Once approved, click **Generate video**. When the selected video model supports end frames, use **Pick end frame** to set the ending image. Requests with an end frame are rejected if the model does not support them.
 4. Click **Open viewer** or press Space to browse the episode with arrow keys and compare versions in **Side by side** or **Slider** mode. When a shot has both a storyboard and a video, click **Side by side** below the stage to compare the opening frame against playback.
-5. If a storyboard shows **Prompt changed** after a minor edit, click **Review changes** and then **Keep current image** to confirm without regenerating or paying again.
+5. When **Prompt changed** appears above the storyboard prompt, click **Review changes** to compare the text inline. Click the thumbnail to enlarge it. If the image still fits, save your edits and click **Keep existing image** at no cost.
 
 ### Grid storyboards and splitting {#grid-storyboards}
 

@@ -21,8 +21,6 @@ export default {
   "sheet_fill": "Fill missing sheets for this episode",
   "sheet_receipt": "Submission results",
   "sheet_no_refs": "This episode has no asset references yet.",
-  "sheet_previous_description": "Original description",
-  "sheet_current_description": "Current description",
   "import_item_failed": "Selection {{position}} ({{id}}) was not imported. {{reason}}",
   "gallery_marker.description": "Description changed",
   "sheet_existing": "Already queued",
