@@ -137,6 +137,7 @@ class SponsorPresetResponse(BaseModel):
     tagline: str
     benefit: str
     order: int
+    discovery_base_url: str = ""
 
 
 class ProviderSummary(BaseModel):
@@ -481,6 +482,7 @@ def _sponsor_response(preset: SponsorPreset, locale: str) -> SponsorPresetRespon
         tagline=translate_or(preset.tagline_key, "", locale),
         benefit=translate_or(preset.benefit_key, "", locale),
         order=preset.order,
+        discovery_base_url=preset.discovery_base_url,
     )
 
 

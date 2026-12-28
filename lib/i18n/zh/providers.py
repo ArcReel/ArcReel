@@ -24,6 +24,8 @@ MESSAGES: dict[str, str] = {
     "provider_name_kling": "可灵 Kling",
     "provider_sponsor_modelgo_tagline": "一个 API Key 调用多款 AI 模型",
     "provider_sponsor_modelgo_benefit": "新用户首充最高赠 25 美元",
+    "provider_sponsor_metaso_tagline": "MiniMax-H3 视频生成 API，768P 低至 1 分钱一秒",
+    "provider_sponsor_metaso_benefit": "通过 ArcReel 专属链接注册，领赠送额度及专属优惠",
     "provider_name_agnes": "Agnes",
     "provider_vendor_google": "Google",
     "provider_vendor_ark": "火山方舟",

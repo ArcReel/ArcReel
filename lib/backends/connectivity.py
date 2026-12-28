@@ -50,6 +50,7 @@ from lib.backends.probe_clients import (
     validate_probe_base_url,
 )
 from lib.backends.vidu_shared import probe_vidu_connection
+from lib.config.sponsors import effective_discovery_base_url
 from lib.config.url_utils import (
     OFFICIAL_ANTHROPIC_BASE_URL,
     InvalidAnthropicBaseUrlError,
@@ -575,10 +576,14 @@ async def run_custom_connectivity_check(
     *,
     timeout_seconds: float = DEFAULT_PROBE_TIMEOUT_SECONDS,
 ) -> ConnectivityResult:
-    """执行自定义供应商连通性探针并返回统一结构化诊断结果。"""
+    """执行自定义供应商连通性探针并返回统一结构化诊断结果。
+
+    接口地址对应赞助商预设时，发现类探针与模型发现同一地址口径（见 :func:`effective_discovery_base_url`）。
+    """
     operation: ConnectivityOperation | None
     if discovery_format in ("openai", "google", "anthropic"):
         operation = "list_models"
+        base_url = effective_discovery_base_url(base_url)
     elif is_comfyui_protocol(discovery_format):
         operation = "system_stats"
     else:

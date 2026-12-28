@@ -22,7 +22,6 @@ env/
 
 .DS_Store
 Thumbs.db
-
 /projects/*
 !/projects/projects/
 /projects/projects/*
@@ -33,6 +32,10 @@ production/sprites/
 # Legacy runtime locations outside the data root; startup moves their contents into the data root
 logs/
 vertex_keys/
+projects/arcreel.db
+projects/arcreel.db-shm
+projects/arcreel.db-wal
+projects/runtime/
 
 .env
 .env.local

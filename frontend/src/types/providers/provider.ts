@@ -46,6 +46,8 @@ export interface SponsorPreset {
   tagline: string;
   benefit: string;
   order: number;
+  /** 发现请求实际打到的基础地址；base_url 因路径覆盖保持裸域名、模型列表挂在子路径下时给出。 */
+  discovery_base_url?: string;
 }
 
 export interface ProvidersListResponse {

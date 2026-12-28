@@ -25,6 +25,19 @@ EXPECTED = {
     "gpt-5.4": ("openai-responses", None),
 }
 
+METASO_ROOT = "https://metaso.cn"
+METASO_MODELS_URL = f"{METASO_ROOT}/api/minimax/v1/models"
+METASO_H3_PATHS = {
+    "submit": "/api/minimax/v2/video_generation",
+    "poll": "/api/minimax/v2/query/video_generation/{{ task_id }}",
+}
+METASO_EXPECTED = {
+    "MiniMax-H3": ("minimax-h3", METASO_H3_PATHS),
+    "seedance-2.0": ("minimax-h3", METASO_H3_PATHS),
+    "seedance-2.5": ("minimax-h3", METASO_H3_PATHS),
+    "happywan": ("minimax-h3", METASO_H3_PATHS),
+}
+
 
 @pytest.fixture
 def client(custom_providers_app, custom_providers_app_session_factory) -> Generator[TestClient]:
@@ -60,6 +73,19 @@ def test_new_modelgo_provider_saves_discovered_endpoints_and_paths(client: TestC
     provider_id = _create(client, [{key: m[key] for key in keys} for m in found])
 
     assert _saved(client, provider_id) == EXPECTED
+
+
+def test_metaso_discovery_hits_preset_models_url_and_routes_video_models(client: TestClient):
+    """发现请求按预设 discovery_base_url 打到 /api/minimax/v1/models，视频模型统一落到 minimax-h3 并带路径覆盖。"""
+    with capture_http() as http:
+        http.get(METASO_MODELS_URL).respond(json=_list_models(*METASO_EXPECTED))
+        found = client.post(
+            "/api/v1/custom-providers/discover",
+            json={"discovery_format": "openai", "base_url": METASO_ROOT, "api_key": "k"},
+        ).json()["models"]
+    saved = {m["model_id"]: (m["endpoint"], m["path_overrides"]) for m in found}
+
+    assert saved == METASO_EXPECTED
 
 
 def test_existing_modelgo_provider_applies_preset_and_survives_sunset(client: TestClient, monkeypatch):

@@ -46,6 +46,9 @@ class SponsorPreset:
     tagline_key: str
     benefit_key: str
     order: int = 0
+    # 发现请求实际打到的基础地址；预设的 base_url 因路径覆盖必须是裸域名、
+    # 而模型列表挂在子路径下时给出（如 metaso 的 /api/minimax/v1）。为空时沿用 base_url。
+    discovery_base_url: str = ""
     discovery_endpoint_rules: tuple[DiscoveryEndpointRule, ...] = ()
     endpoint_path_overrides: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
 
@@ -103,6 +106,38 @@ SPONSOR_PRESETS: Mapping[str, SponsorPreset] = MappingProxyType(
                 }
             ),
         ),
+        # 秘塔科技：视频生成走与 MiniMax 官方同构的 H3 v2 协议，但全部挂在其自有域名的
+        # /api/minimax 子路径下；base_url 必须保持裸域名（路径覆盖按原样 base_url 拼接），
+        # 模型发现因此在 discovery_base_url 单列。seedance-* 与 happywan 名字推断会落到方舟 /
+        # 百炼端点，统一改写到 minimax-h3（与官方 H3 端点共用同一份声明式请求）。
+        "metaso": SponsorPreset(
+            id="metaso",
+            display_name="秘塔科技",
+            icon_key="metaso",
+            url="https://metaso.cn/minimax-h3/?s=arc",
+            base_url="https://metaso.cn",
+            discovery_format="openai",
+            discovery_base_url="https://metaso.cn/api/minimax/v1",
+            tagline_key="provider_sponsor_metaso_tagline",
+            benefit_key="provider_sponsor_metaso_benefit",
+            order=1,
+            discovery_endpoint_rules=(
+                DiscoveryEndpointRule("ark-seedance-1", "minimax-h3", re.compile(r"seedance-")),
+                DiscoveryEndpointRule("ark-seedance-2", "minimax-h3", re.compile(r"seedance-")),
+                DiscoveryEndpointRule("ark-seedance-2-5", "minimax-h3", re.compile(r"seedance-")),
+                DiscoveryEndpointRule("dashscope-happywan-video", "minimax-h3"),
+            ),
+            endpoint_path_overrides=MappingProxyType(
+                {
+                    "minimax-h3": MappingProxyType(
+                        {
+                            "submit": "/api/minimax/v2/video_generation",
+                            "poll": "/api/minimax/v2/query/video_generation/{{ task_id }}",
+                        }
+                    ),
+                }
+            ),
+        ),
     }
 )
 
@@ -129,3 +164,15 @@ def match_sponsor_preset_by_base_url(base_url: str | None) -> SponsorPreset | No
     if host is None:
         return None
     return next((preset for preset in sponsor_presets() if _hostname(preset.base_url) == host), None)
+
+
+def effective_discovery_base_url(base_url: str | None) -> str | None:
+    """模型发现与连通性探针实际使用的基础地址：预设给出 ``discovery_base_url`` 时按它发出。
+
+    预设的 base_url 保持裸域名供路径覆盖拼接，而模型列表挂在子路径下的供应商（如 metaso）
+    需要单列发现地址；未匹配预设或预设未单列时原样返回。
+    """
+    preset = match_sponsor_preset_by_base_url(base_url)
+    if preset is not None and preset.discovery_base_url:
+        return preset.discovery_base_url
+    return base_url

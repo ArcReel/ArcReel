@@ -10,6 +10,7 @@
 - [gemini-vertex](gemini-vertex.md)
 - [grok](grok.md)
 - [kling](kling.md)
+- [metaso](metaso.md)
 - [minimax](minimax.md)
 - [modelgo](modelgo.md)
 - [openai](openai.md)

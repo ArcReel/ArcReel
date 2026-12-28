@@ -159,10 +159,31 @@ function ModelGoLogo(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+function MetasoLogo(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 48 48" fill="none" aria-hidden="true" {...props}>
+      <path
+        d="M9.5 41.5 22.5 9.5"
+        stroke="#2E5BE8"
+        strokeWidth="9"
+        strokeLinecap="round"
+      />
+      <path
+        d="M22.5 9.5 35.5 41.5"
+        stroke="#2E5BE8"
+        strokeWidth="9"
+        strokeLinecap="round"
+      />
+      <circle cx="39.5" cy="12.5" r="4.5" fill="#2E5BE8" />
+    </svg>
+  );
+}
+
 const ICON_REGISTRY: Record<string, ComponentType<{ className?: string }>> = {
   agnes: AgnesAIMono,
   comfyui: ComfyUIColor,
   modelgo: ModelGoLogo,
+  metaso: MetasoLogo,
   anthropic: AnthropicMono,
   gemini: GeminiColor,
   vertexai: VertexAIColor,

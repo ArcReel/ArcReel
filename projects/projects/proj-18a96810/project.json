@@ -863,7 +863,7 @@
   "narration_delivery": "post_production",
   "metadata": {
     "created_at": "2026-12-02T06:14:31.582469+00:00",
-    "updated_at": "2026-12-28T03:39:49.622859+00:00"
+    "updated_at": "2026-12-28T08:49:26.323274+00:00"
   },
   "episode_target_duration": 180,
   "style_template_id": "live_premium_drama",
@@ -875,5 +875,14 @@
     "offset": 18833
   },
   "story_initialized": true,
-  "storyboard_basis_version": 3
+  "storyboard_basis_version": 3,
+  "model_settings": {
+    "dashscope/pixverse/pixverse-v7-t2v": {
+      "resolution": "480p"
+    },
+    "dashscope/kling/kling-v4-image-generation": {
+      "resolution": null
+    }
+  },
+  "video_generate_audio": true
 }

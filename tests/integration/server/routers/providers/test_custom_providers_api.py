@@ -174,6 +174,18 @@ class TestConnectionTest:
         assert resp.json()["success"] is True
         assert "authorization" not in only_request(route).headers
 
+    def test_openai_probe_uses_sponsor_preset_discovery_base_url(self, custom_providers_client: TestClient):
+        """接口地址对应赞助商预设时，连通性探针与模型发现同一地址口径（metaso 的模型列表在子路径下）。"""
+        with capture_http(assert_all_called=True) as http:
+            route = http.get("https://metaso.cn/api/minimax/v1/models").respond(json=_openai_models_page(1))
+            resp = custom_providers_client.post(
+                "/api/v1/custom-providers/test",
+                json={"discovery_format": "openai", "base_url": "https://metaso.cn", "api_key": "k"},
+            )
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
+        assert only_request(route).url == "https://metaso.cn/api/minimax/v1/models"
+
     def test_stored_provider_check_uses_saved_credentials_and_returns_404_when_missing(
         self, custom_providers_client: TestClient
     ):

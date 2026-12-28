@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "enabled": true,
+  "facts": [
+    {
+      "text": "---\nname: episode-planning-30-episode-markers\ndescription: 中国锦鲤的分集规划必须严格按源文 30 集标记切分，首集源文会带剧本头部说明\nmetadata:\n  node_type: memory\n  type: project\n  originSessionId: 361eb5a1-b16f-4198-ba05-03d3f1cf5238\n  modified: 2026-12-02T06:24:04.792Z\n---",
+      "kind": "fact",
+      "why": "episode-planning-30-episode-markers.md",
+      "updated_at": "2026-12-28T02:56:07.072204Z",
+      "id": "a0a3dbec567544fb9c6b4feae2cf7364",
+      "previous": null,
+      "origin": "migrated",
+      "status": "active",
+      "created_at": "2026-12-28T02:56:07.072204Z"
+    },
+    {
+      "text": "《中国锦鲤》源文是已分集的成品剧本（`source_kind: screenplay`），共 30 集，正文以「第 XX 集《标题》」标记。2026-12-02 定稿：分集必须按这 30 个标记一集对一集切分，集名与顺序保持原样，不合并、不拆分；规划时须把该约束原样写进 `plan_episodes` 的 `instructions`。",
+      "kind": "fact",
+      "why": "episode-planning-30-episode-markers.md",
+      "updated_at": "2026-12-28T02:56:07.072204Z",
+      "id": "8cd9c6a402d341449ef4b4953083bb77",
+      "previous": null,
+      "origin": "migrated",
+      "status": "active",
+      "created_at": "2026-12-28T02:56:07.072204Z"
+    },
+    {
+      "text": "`plan_episodes` 的首集派生文件总是从文件偏移 0 开始，因此 `source/episode_1.txt` 含作品名、改编说明、基本规格、人物表与五幕结构等头部内容，无法通过 `instructions` 剔除；生成第 1 集脚本时只采用「第 01 集」之后的正文。其余集从分隔线开始，已要求切分点不拆分句末标点，避免出现孤立引号。",
+      "kind": "fact",
+      "why": "episode-planning-30-episode-markers.md",
+      "updated_at": "2026-12-28T02:56:07.072204Z",
+      "id": "4f057a2ffdb544c3a72c824b2eb7cb7b",
+      "previous": null,
+      "origin": "migrated",
+      "status": "active",
+      "created_at": "2026-12-28T02:56:07.072204Z"
+    },
+    {
+      "text": "# 项目记忆索引",
+      "kind": "fact",
+      "why": "MEMORY.md",
+      "updated_at": "2026-12-28T02:20:25.839577Z",
+      "id": "298ae38a54e04fc9a69476de50094103",
+      "previous": null,
+      "origin": "migrated",
+      "status": "active",
+      "created_at": "2026-12-28T02:20:25.839577Z"
+    },
+    {
+      "text": "[分集按源文 30 集标记切分](episode-planning-30-episode-markers.md) — 成品剧本自带 30 集；首集源文含头部说明",
+      "kind": "fact",
+      "why": "MEMORY.md",
+      "updated_at": "2026-12-28T02:20:25.839577Z",
+      "id": "f24229283e13481c975746247ebff06b",
+      "previous": null,
+      "origin": "migrated",
+      "status": "active",
+      "created_at": "2026-12-28T02:20:25.839577Z"
+    }
+  ]
+}

@@ -70,6 +70,8 @@ ArcReel 1.0.0 将所有 HTTP API 渠道收口为单一的**统一供应商**体�
 
 赞助商 ModelGo 列在「赞助商」分组。点击卡片会新建一个[自定义供应商](#custom-providers)，名称、接口地址和模型发现协议已预填。填入 ModelGo 的 API Key，同步模型并保存。文本、图片、视频和语音合成共用这枚密钥。同步或按模型 ID 添加时，ArcReel 按模型选择调用端点，并填好 ModelGo 需要的请求地址。保存后，它以赞助商卡片显示在「已启用」中。
 
+赞助商秘塔科技（Metaso）同样列在「赞助商」分组，预填接口地址 `https://metaso.cn`。其视频生成（MiniMax-H3、Seedance 与 HappyWan 系列）共用同一份 H3 v2 协议，同步或按模型 ID 添加时，ArcReel 会自动选择 `minimax-h3` 调用端点并填好秘塔的请求地址。
+
 方舟 Agent Plan 等套餐方案默认标记为「套餐 / 订阅（`subscription`）」，其调用标为「订阅内」，不计入估算费用，也不折算成金额。如果在方舟控制台为支持的模型开启超额后付费，套餐额度用尽后，方舟会对超额调用另行出账，实际费用以方舟账单为准。参见方舟的[超额后付费管理说明](https://docs.volcengine.com/docs/ark/agent-plan-personal-over-quota-postpaid-management?lang=zh)。使用限制以火山方舟[服务条款](https://docs.volcengine.com/docs/ark/subscription-package-service-terms-conditions?lang=zh)为准：限于最终用户交互式调用（未经明确支持或授权不得用于应用后端、批量处理、自动化或定时任务等非交互式调用），文本模型仅限用于认可的 AI 工具，API Key 仅限本人单席位使用，个人版含数据授权，视频生成需 Large 及以上套餐。
 
 ## 3. 配置层级 {#configuration-layers}

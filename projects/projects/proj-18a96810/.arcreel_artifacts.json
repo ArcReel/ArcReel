@@ -142,7 +142,7 @@
     },
     "artifact-key-v1:WyJlcGlzb2RlLXNjcmlwdCIsMV0": {
       "artifact_path": "scripts/episode_1.json",
-      "basis_digest": "sha256-v1:2a7ea68c9eac2219ae60633e0d618cdf9d1a6d058b7028bc7169adb2a2a97593"
+      "basis_digest": "sha256-v1:e0c95e24bec9c82565dec9556d05faac4f667522f528807770a8fc9d5f494798"
     },
     "artifact-key-v1:WyJlcGlzb2RlLXNjcmlwdCIsMjBd": {
       "artifact_path": "scripts/episode_20.json",
@@ -215,6 +215,13 @@
     "artifact-key-v1:WyJlcGlzb2RlLXNjcmlwdCIsOV0": {
       "artifact_path": "scripts/episode_9.json",
       "basis_digest": "sha256-v1:e0c95e24bec9c82565dec9556d05faac4f667522f528807770a8fc9d5f494798"
+    },
+    "artifact-key-v1:WyJlcGlzb2RlLXZpZGVvIiwxLCJFMVMwMSJd": {
+      "artifact_path": "videos/scene_E1S01.mp4",
+      "basis_digest": "sha256-v1:a60b31fbf21e3bfb538f7d7ce7013292e700c5e50f0e59bbdbca8a1fed93ddd6",
+      "content_digest": "a59851b52e213c4259c2817ab229d73389776ddd30c8b9136ed9ee9838b3b4b3",
+      "content_mtime_ns": 1798447762272016700,
+      "content_size": 1662175
     }
   },
   "hash_algorithm": "sha256-v1",

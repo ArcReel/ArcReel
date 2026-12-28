@@ -15,7 +15,7 @@ from lib.backends.probe_clients import (
     openai_probe_extra_headers,
 )
 from lib.catalog import query as catalog
-from lib.config.sponsors import match_sponsor_preset_by_base_url
+from lib.config.sponsors import effective_discovery_base_url, match_sponsor_preset_by_base_url
 from lib.config.url_utils import anthropic_auth_headers, anthropic_endpoint_url, validate_anthropic_base_url
 from lib.custom_provider.endpoints import endpoint_to_media_type, infer_endpoint, infer_media_type
 from lib.custom_provider.model_facts import matched_entry_summary
@@ -37,18 +37,20 @@ async def discover_models(
 ) -> list[dict]:
     """查询供应商可用模型列表，每项标注 endpoint。
 
-    接口地址对应赞助商预设时，按预设改写调用端点并附上路径覆盖（见 :func:`_apply_sponsor_preset`）。
+    预设给出 ``discovery_base_url`` 时发现请求按它发出（见 :func:`effective_discovery_base_url`），
+    预设 base_url 保持裸域名供路径覆盖拼接，模型列表挂在子路径下的供应商需要单列发现地址。
 
     Returns:
         list of dict: model_id, display_name, endpoint, is_default, is_enabled, path_overrides,
         path_overrides_by_endpoint 等
     """
+    discovery_base_url = effective_discovery_base_url(base_url)
     if discovery_format == "openai":
-        models = await _discover_openai(base_url, api_key)
+        models = await _discover_openai(discovery_base_url, api_key)
     elif discovery_format == "google":
-        models = await _discover_google(base_url, api_key)
+        models = await _discover_google(discovery_base_url, api_key)
     elif discovery_format == "anthropic":
-        models = await _discover_anthropic(base_url, api_key)
+        models = await _discover_anthropic(discovery_base_url, api_key)
     else:
         raise UnsupportedDiscoveryFormatError(
             f"不支持的 discovery_format: {discovery_format!r}，支持: 'openai', 'google', 'anthropic'"

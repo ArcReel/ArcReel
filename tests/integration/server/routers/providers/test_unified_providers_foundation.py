@@ -53,7 +53,18 @@ def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custo
                 "tagline": "一个 API Key 调用多款 AI 模型",
                 "benefit": "新用户首充最高赠 25 美元",
                 "order": 0,
-            }
+            },
+            {
+                "id": "metaso",
+                "display_name": "秘塔科技",
+                "icon_key": "metaso",
+                "url": "https://metaso.cn/minimax-h3/?s=arc",
+                "base_url": "https://metaso.cn",
+                "discovery_format": "openai",
+                "tagline": "MiniMax-H3 视频生成 API，768P 低至 1 分钱一秒",
+                "benefit": "通过 ArcReel 专属链接注册，领赠送额度及专属优惠",
+                "order": 1,
+            },
         ]
         for locale, benefit in (("en", "Up to $25"), ("vi", "Tặng tối đa 25 USD"), ("ru", "До 25 долларов")):
             listing = client.get("/api/v1/providers", headers={"accept-language": locale}).json()

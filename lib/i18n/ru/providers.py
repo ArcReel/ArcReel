@@ -24,6 +24,8 @@ MESSAGES: dict[str, str] = {
     "provider_name_kling": "Kling",
     "provider_sponsor_modelgo_tagline": "Один API-ключ для разных моделей ИИ",
     "provider_sponsor_modelgo_benefit": "До 25 долларов бонусом при первом пополнении",
+    "provider_sponsor_metaso_tagline": "API генерации видео MiniMax-H3, 768P от 0,01 юаня за секунду",
+    "provider_sponsor_metaso_benefit": "Зарегистрируйтесь по ссылке ArcReel, чтобы получить бонусы и скидки",
     "provider_name_agnes": "Agnes",
     "provider_vendor_google": "Google",
     "provider_vendor_ark": "Volcengine Ark",

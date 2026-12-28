@@ -3,7 +3,7 @@
 import pytest
 
 from lib.config import sponsors
-from lib.config.sponsors import match_sponsor_preset_by_base_url, sponsor_presets
+from lib.config.sponsors import effective_discovery_base_url, match_sponsor_preset_by_base_url, sponsor_presets
 from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
 from lib.custom_provider.path_overrides import path_problem
 
@@ -22,6 +22,10 @@ from lib.custom_provider.path_overrides import path_problem
         ("http://[bad", None),
         ("", None),
         (None, None),
+        ("https://metaso.cn", "metaso"),
+        ("https://METASO.CN/api/minimax/v1", "metaso"),
+        ("https://metaso.cn.evil.example", None),
+        ("https://api.metaso.cn", None),
     ],
 )
 def test_match_by_hostname(base_url, matched):
@@ -44,3 +48,17 @@ def test_preset_endpoints_pass_custom_provider_validation(preset):
         requests = {r.name: r for r in ENDPOINT_REGISTRY[endpoint].requests}
         for name, path in overrides.items():
             assert path_problem(requests[name], path) is None, (endpoint, name, path)
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [
+        ("https://metaso.cn", "https://metaso.cn/api/minimax/v1"),
+        ("https://metaso.cn/v1", "https://metaso.cn/api/minimax/v1"),
+        ("https://api.modelgo.ai", "https://api.modelgo.ai"),
+        ("https://relay.example.com", "https://relay.example.com"),
+        (None, None),
+    ],
+)
+def test_effective_discovery_base_url(base_url, expected):
+    assert effective_discovery_base_url(base_url) == expected

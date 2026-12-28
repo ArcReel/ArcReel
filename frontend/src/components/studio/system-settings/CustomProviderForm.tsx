@@ -568,7 +568,7 @@ export function CustomProviderForm({
   const concurrencyHeadingId = useId();
   const billingHeadingId = useId();
   const providerMultiplierInvalid = parseOptionalMultiplier(value.providerMultiplier) === undefined;
-  const urlPreview = urlPreviewFor(discoveryFormat, value.baseUrl);
+  const urlPreview = urlPreviewFor(discoveryFormat, value.baseUrl, matchedSponsor?.discovery_base_url);
   const hasUnsetEndpoint = models.some((m) => !m.endpoint);
   const workersPlaceholder = isComfyui ? t("cp_max_workers_placeholder_comfyui") : t("cp_max_workers_placeholder");
   const protocolName = t(DISCOVERY_FORMAT_OPTIONS.find((o) => o.value === discoveryFormat)?.labelKey ?? "");

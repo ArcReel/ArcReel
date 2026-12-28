@@ -22,10 +22,18 @@ export function isComfyuiVideoEndpoint(endpoint: Pick<EndpointDescriptor, "kind"
   return isComfyuiEndpoint(endpoint) && endpoint.media_type === "video";
 }
 
-export function urlPreviewFor(format: DiscoveryFormat, rawBaseUrl: string): string | null {
+export function urlPreviewFor(
+  format: DiscoveryFormat,
+  rawBaseUrl: string,
+  discoveryBaseUrl?: string,
+): string | null {
   const trimmed = rawBaseUrl.trim().replace(/\/+$/, "");
   if (!trimmed) return null;
   if (isComfyuiProtocol(format)) return `${trimmed}/system_stats`;
+  if (discoveryBaseUrl?.trim()) {
+    // 赞助商预设单列的发现地址（已含版本段）：预览与实际发现请求同一口径。
+    return `${discoveryBaseUrl.trim().replace(/\/+$/, "")}/models`;
+  }
   if (format === "openai") {
     const base = trimmed.match(/\/v\d+$/) ? trimmed : `${trimmed}/v1`;
     return `${base}/models`;

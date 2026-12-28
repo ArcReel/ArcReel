@@ -64,6 +64,13 @@ describe("urlPreviewFor", () => {
     expect(urlPreviewFor("openai", "")).toBeNull();
     expect(urlPreviewFor("google", "  ")).toBeNull();
   });
+  it("sponsor discovery_base_url overrides the preview", () => {
+    expect(urlPreviewFor("openai", "https://metaso.cn", "https://metaso.cn/api/minimax/v1")).toBe(
+      "https://metaso.cn/api/minimax/v1/models",
+    );
+    expect(urlPreviewFor("openai", "https://metaso.cn", "  ")).toBe("https://metaso.cn/v1/models");
+    expect(urlPreviewFor("openai", "https://metaso.cn")).toBe("https://metaso.cn/v1/models");
+  });
 });
 
 describe("toggleDefaultReducer", () => {
