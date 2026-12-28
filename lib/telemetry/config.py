@@ -8,7 +8,6 @@ OFFICIAL_SERVICE_URL_ENV = "ARCREEL_OFFICIAL_SERVICE_URL"
 INSTANCE_HEADER = "X-ArcReel-Instance"
 
 DO_NOT_TRACK_ENV = "DO_NOT_TRACK"
-TELEMETRY_ENABLED_ENV = "ARCREEL_TELEMETRY_ENABLED"
 TELEMETRY_FORCE_ENV = "ARCREEL_TELEMETRY_FORCE"
 INSTANCE_ID_SEED_ENV = "ARCREEL_INSTANCE_ID_SEED"
 _TRUE = {"1", "true", "yes"}
@@ -25,8 +24,6 @@ def is_telemetry_enabled(env: Mapping[str, str] | None = None) -> bool:
     if not official_service_url(env):
         return False
     if env.get(DO_NOT_TRACK_ENV, "").strip().lower() in _TRUE:
-        return False
-    if env.get(TELEMETRY_ENABLED_ENV, "").strip().lower() in {"0", "false", "no", "off"}:
         return False
     if env.get(TELEMETRY_FORCE_ENV, "").strip().lower() in _TRUE:
         return True
