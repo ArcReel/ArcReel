@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Generator
+from dataclasses import replace
 from typing import Any
 
 import httpx2
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
+from lib.catalog.user_entries import new_entry
 from lib.config.resolver import ConfigResolver
 from lib.custom_provider import make_provider_id
 from lib.custom_provider.endpoint_test import TrialRunManager
@@ -20,10 +22,10 @@ from lib.db import get_async_session
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.i18n import _
 from server.http.error_handlers import register_error_handlers
 from server.routers.providers import custom_endpoints, provider_models
-from server.routers.providers.endpoint_tests import get_config_resolver, get_trial_run_manager
-from server.routers.providers.provider_models import get_model_test_config_resolver, get_model_test_ledger
+from server.routers.providers.endpoint_tests import get_config_resolver, get_model_test_ledger, get_trial_run_manager
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
@@ -149,7 +151,6 @@ def model_test_client(
             yield db_session
 
     app.dependency_overrides[get_async_session] = _override_session
-    app.dependency_overrides[get_model_test_config_resolver] = lambda: ConfigResolver(model_test_session_factory)
     app.dependency_overrides[get_model_test_ledger] = lambda: Ledger(session_factory=model_test_session_factory)
     app.dependency_overrides[get_trial_run_manager] = lambda: model_test_trial_runs
     app.dependency_overrides[get_config_resolver] = lambda: ConfigResolver(model_test_session_factory)
@@ -209,6 +210,111 @@ async def _seed_builtin_credential(
             base_url=base_url,
         )
         await session.commit()
+
+
+@pytest.mark.parametrize(
+    ("discontinued", "base_url", "error_code", "message_key"),
+    [
+        (True, "https://relay.test/v1", "unsupported", "model_test_model_discontinued"),
+        (False, "   ", "invalid_config", "endpoint_test_provider_base_url_required"),
+    ],
+)
+async def test_decision_probe_reports_custom_model_unavailability(
+    model_test_client: TestClient,
+    model_test_session_factory: async_sessionmaker[AsyncSession],
+    discontinued: bool,
+    base_url: str,
+    error_code: str,
+    message_key: str,
+):
+    entry = new_entry(maker="sample", name="inspector", media_type="decision")
+    catalog.install_user_entries([replace(entry, discontinued=discontinued)], [entry.key])
+    pid = await _seed_custom_provider(
+        model_test_session_factory,
+        base_url=base_url,
+        models=[
+            {
+                "model_id": "judge",
+                "display_name": "Judge",
+                "endpoint": "systemone",
+                "entry_binding": "sample/inspector",
+            }
+        ],
+    )
+    response = model_test_client.post(f"/api/v1/providers/{pid}/models/test", json={"model_id": "judge"})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["success"] is False
+    assert result["media_type"] == "decision"
+    assert result["latency_ms"] is None
+    assert (result["error_code"], result["message"]) == (error_code, _(message_key))
+    assert await _list_api_calls(model_test_session_factory) == []
+
+
+async def test_decision_probe_without_binary_support(
+    model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession]
+):
+    pid = await _seed_custom_provider(
+        model_test_session_factory,
+        models=[
+            {
+                "model_id": "judge",
+                "display_name": "Judge",
+                "endpoint": "systemone",
+                "capability_overrides": {"question_kinds": ["score"]},
+            }
+        ],
+    )
+    response = model_test_client.post(f"/api/v1/providers/{pid}/models/test", json={"model_id": "judge"})
+    assert response.status_code == 200
+    assert response.json()["success"] is False
+    assert response.json()["error_code"] == "unsupported"
+    assert await _list_api_calls(model_test_session_factory) == []
+
+
+@pytest.mark.parametrize("valid", [True, False])
+async def test_decision_endpoint_test_sends_one_question_and_records_trial(
+    model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession], valid: bool
+):
+    pid = await _seed_custom_provider(
+        model_test_session_factory,
+        models=[
+            {
+                "model_id": "judge",
+                "display_name": "Judge",
+                "endpoint": "systemone",
+                "path_overrides": {"generate": "/judge"},
+            }
+        ],
+    )
+    await _seed_custom_provider(
+        model_test_session_factory,
+        name="Broken",
+        base_url="https://[",
+        models=[
+            {
+                "model_id": "bad",
+                "display_name": "Bad",
+                "endpoint": "systemone",
+                "path_overrides": {"generate": "/judge"},
+            }
+        ],
+    )
+    with capture_http() as router:
+        route = router.post("https://relay.test/v1/judge").respond(
+            json={"answers": {"ok": {"probability": 0.9}} if valid else {}, "usage": {"input_tokens": 4}}
+        )
+        response = model_test_client.post(f"/api/v1/providers/{pid}/models/test", json={"model_id": "judge"})
+    assert response.status_code == 200
+    assert response.json()["success"] is valid
+    assert response.json()["media_type"] == "decision"
+    body = request_json(only_request(route))
+    assert list(body["questions"]) == ["ok"]
+    assert body["questions"]["ok"]["type"] == "noul"
+    assert "assets" not in body
+    (call,) = await _list_api_calls(model_test_session_factory)
+    assert (call.call_type, call.purpose, call.provider) == ("decision", "endpoint_trial", pid)
+    assert call.status == ("success" if valid else "failed")
 
 
 class TestTextModelConnectionTest:

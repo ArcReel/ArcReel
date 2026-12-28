@@ -1,3 +1,4 @@
+import { MODEL_MEDIA_TYPES as MEDIA_ORDER } from "@/types/providers/custom-provider";
 import { ModelBatchBar, type BatchAction } from "./ModelBatchBar";
 import { ProviderModelsSkeleton } from "../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
@@ -30,8 +31,6 @@ import { ProviderModelFlags } from "./ProviderModelFlags";
 import { MEDIA_COLOR, MEDIA_LABEL_KEY, priceSummaryText } from "./providerModelDisplay";
 import { ProviderModelSheet, type CustomProviderContext, type OpenProviderModel } from "./ProviderModelSheet";
 import { useModelConnectionTests } from "./useModelConnectionTests";
-
-const MEDIA_ORDER = ["text", "image", "video", "audio"] as const;
 
 type Filter = "all" | "enabled";
 
@@ -548,7 +547,7 @@ export function ProviderModelList({
                         focusable={versionUnmet}
                         className={cn("text-sm", !model.enabled && "text-muted-foreground")}
                       />
-                      {custom && model.is_default && (
+                      {custom && model.media_type !== "decision" && model.is_default && (
                         <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-primary/15 px-1.5 text-xs text-primary">
                           {t("pm_default_badge")}
                         </span>

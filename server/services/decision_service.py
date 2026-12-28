@@ -1,0 +1,87 @@
+import asyncio
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from lib.backends.decision_backends import DecisionBackend, DecisionRequest, DecisionResponse
+from lib.billing.ledger import Ledger
+from lib.catalog import lifecycle
+from lib.config.service import ConfigService
+from lib.db import async_session_factory
+from lib.db.base import DEFAULT_USER_ID
+from lib.db.engine import AsyncSessionFactory
+from lib.video_runtime.decision import EffectiveDecisionTarget, decision_backends
+
+
+@dataclass(frozen=True)
+class DecisionSelection:
+    status: Literal["ready", "off", "unavailable"]
+    target: EffectiveDecisionTarget | None
+    automatic: EffectiveDecisionTarget | None
+    candidates: tuple[EffectiveDecisionTarget, ...]
+
+
+async def resolve_decision(session: AsyncSession, setting: str) -> tuple[DecisionSelection, DecisionBackend | None]:
+    backends = await decision_backends(session)
+    candidates = {target.pair_key: target for target in backends}
+    automatic = max(
+        (t for t in backends if t.capabilities.image_input),
+        key=lambda t: (t.capabilities.video_input, t.capabilities.audio_input, t.pair_key),
+        default=None,
+    )
+    target = candidates.get(setting) if setting else automatic
+    status: Literal["ready", "off", "unavailable"] = "off" if setting == "off" else "ready" if target else "unavailable"
+    selection = DecisionSelection(status, target, automatic, tuple(backends))
+    return selection, backends[target] if target else None
+
+
+class DecisionService:
+    def __init__(self, session_factory: AsyncSessionFactory = async_session_factory):
+        self._session_factory = session_factory
+        self._ledger = Ledger(session_factory=session_factory)
+        self._lock = asyncio.Lock()
+        self._generation = 0
+        self._snapshot_date: date | None = None
+        self._snapshot: tuple[DecisionSelection, DecisionBackend | None] | None = None
+
+    def invalidate(self) -> None:
+        self._generation += 1
+        self._snapshot = None
+
+    async def _current(self) -> tuple[DecisionSelection, DecisionBackend | None]:
+        if self._snapshot is not None and self._snapshot_date == lifecycle.utc_today():
+            return self._snapshot
+        async with self._lock:
+            while self._snapshot is None or self._snapshot_date != lifecycle.utc_today():
+                today = lifecycle.utc_today()
+                generation = self._generation
+                async with self._session_factory() as session:
+                    setting = await ConfigService(session).get_setting("default_decision_backend")
+                    snapshot = await resolve_decision(session, setting)
+                if generation == self._generation:
+                    self._snapshot = snapshot
+                    self._snapshot_date = today
+            return self._snapshot
+
+    async def current_target(self) -> EffectiveDecisionTarget | None:
+        return (await self._current())[0].target
+
+    async def current_selection(self) -> DecisionSelection:
+        return (await self._current())[0]
+
+    async def decide(
+        self,
+        request: DecisionRequest,
+        *,
+        project_name: str | None = None,
+        user_id: str = DEFAULT_USER_ID,
+        segment_id: str | None = None,
+    ) -> DecisionResponse | None:
+        _, backend = await self._current()
+        if backend is None:
+            return None
+        return await backend.decide(
+            request, ledger=self._ledger, project_name=project_name, user_id=user_id, segment_id=segment_id
+        )

@@ -1,4 +1,4 @@
-"""保存态单模型连接测试（文本轻量探测、音频轻量探测与不支持兜底）。
+"""保存态单模型连接测试。
 
 所有模态共用 ``lib.backends.connectivity.ConnectivityErrorCode`` 错误码体系与脱敏/摘要规则：
 - 文本模型严格走正式的 ``resolve_text_spec_for_model`` + ``assemble_text`` + ``TextGenerator`` + ``Ledger`` 链路，
@@ -30,6 +30,7 @@ from lib.backends.connectivity import (
     classify_probe_exception,
     safe_error_summary,
 )
+from lib.backends.decision_backends import BinaryQuestion, DecisionRequest
 from lib.backends.gemini_shared import VertexCredentialsError
 from lib.backends.providers import CALL_TYPE_AUDIO, CallPurpose
 from lib.backends.text_backends.base import TextGenerationRequest
@@ -40,6 +41,7 @@ from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.config.registry import PROVIDER_REGISTRY, ProviderMeta
 from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.custom_provider import is_custom_provider, parse_provider_id
+from lib.custom_provider.default_models import model_lifecycle
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
@@ -47,6 +49,7 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import ApiError, BadGatewayError, NotFoundError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.video_runtime.audio import BuiltinAudioSpec, CustomAudioSpec, assemble_audio, resolve_audio_spec_for_model
+from lib.video_runtime.decision import decision_backends
 from lib.video_runtime.text import BuiltinTextSpec, CustomTextSpec, assemble_text, resolve_text_spec_for_model
 
 logger = logging.getLogger(__name__)
@@ -492,6 +495,13 @@ async def run_saved_model_test(
                 error_code="invalid_config",
                 message=_t("model_test_model_disabled"),
             )
+        if media_type == "decision":
+            if model_lifecycle(row, media_type).discontinued:
+                return ModelTestResult(False, media_type, None, "unsupported", _t("model_test_model_discontinued"))
+            if not (provider.base_url or "").strip():
+                return ModelTestResult(
+                    False, media_type, None, "invalid_config", _t("endpoint_test_provider_base_url_required")
+                )
     else:
         if provider_id not in PROVIDER_REGISTRY:
             raise NotFoundError("provider_not_found")
@@ -526,6 +536,30 @@ async def run_saved_model_test(
                 message=_t("model_test_model_disabled"),
             )
 
+    if media_type == "decision":
+        backends = await decision_backends(session)
+        backend = next(
+            (b for t, b in backends.items() if t.provider_id == provider_id and t.model_id == model_id), None
+        )
+        if backend is None:
+            return ModelTestResult(False, media_type, None, "invalid_config", _t("missing_credentials"))
+        if "binary" not in backend.facts.question_kinds:
+            return ModelTestResult(False, media_type, None, "unsupported", _t("model_test_binary_required"))
+        probe = DecisionRequest((), "2 + 2 = 4", {"ok": BinaryQuestion("Is this equation correct?")})
+        started = time.perf_counter()
+        try:
+            response = await asyncio.wait_for(
+                backend.decide(probe, ledger=effective_ledger, purpose=CallPurpose.ENDPOINT_TRIAL),
+                timeout=timeout_seconds,
+            )
+        except Exception as exc:
+            code, message = classify_model_test_exception(exc, _t=_t)
+            return ModelTestResult(False, media_type, _elapsed_ms(started), code, message)
+        if response.blocked_reason or "ok" not in response.answers:
+            return ModelTestResult(
+                False, media_type, _elapsed_ms(started), "invalid_endpoint", _t("connectivity_error_invalid_response")
+            )
+        return ModelTestResult(True, media_type, _elapsed_ms(started), None, _t("model_test_ok"))
     if media_type == "text":
         return await _probe_text_model(
             provider_id,

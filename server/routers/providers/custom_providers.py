@@ -91,7 +91,9 @@ ImageInputMode = Literal["default", "url"]
 
 MaxWorkers = Annotated[int | None, Field(default=None, ge=1)]
 
-CAPABILITY_OVERRIDE_ALLOWLIST = frozenset().union(*OVERRIDE_KEYS.values(), LEGACY_AUDIO_KEYS)
+CAPABILITY_OVERRIDE_ALLOWLIST = frozenset().union(
+    *OVERRIDE_KEYS.values(), LEGACY_AUDIO_KEYS, overridable_keys("decision")
+)
 
 
 def _comfyui_override_keys(media_type: str) -> frozenset[str]:
@@ -126,6 +128,7 @@ _PROJECT_BACKEND_KEYS = (
 
 _GLOBAL_BUCKET_REFERENCE_KEYS = (
     *_BACKEND_SETTING_KEYS,
+    "default_decision_backend",
     "default_video_backend_i2v",
     "default_video_backend_r2v",
 )
@@ -922,6 +925,8 @@ async def invalidate_provider_caches(request: Request) -> None:
     from server.services.tasks.generation_context import invalidate_backend_cache
 
     invalidate_backend_cache()
+    if service := getattr(request.app.state, "decision_service", None):
+        service.invalidate()
     worker = getattr(request.app.state, "generation_worker", None)
     if worker:
         await worker.reload_limits()

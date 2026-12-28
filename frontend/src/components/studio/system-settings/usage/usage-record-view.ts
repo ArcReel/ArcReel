@@ -37,7 +37,7 @@ export function usageRecordToView(record: UsageRecord): UsageRecordView {
     key: `record:${record.id}`,
     recordId: record.id,
     taskId: record.task_id,
-    projectName: record.project_name,
+    projectName: record.project_name ?? "",
     projectTitle: record.project_title ?? null,
     mediaType: record.media_type,
     provider: record.provider,
