@@ -163,13 +163,24 @@ function splitPromptText(rawText: string): [string, string] {
   return [before + first, second + after];
 }
 
+function joinVisualPieces(pieces: string[]): string {
+  let out = "";
+  for (const piece of pieces) {
+    if (!piece) continue;
+    if (out && /[A-Za-z0-9._%+-]$/u.test(out) && piece.startsWith("@")) {
+      out += " ";
+    }
+    out += piece;
+  }
+  return out.trimEnd();
+}
+
 function stripInlineSpeech(rawText: string): string {
   return splitScriptLines(rawText)
     .map((line) =>
-      splitSpeechLine(line)
-        .filter((part): part is string => typeof part === "string")
-        .join("")
-        .trimEnd(),
+      joinVisualPieces(
+        splitSpeechLine(line).filter((part): part is string => typeof part === "string"),
+      ),
     )
     .filter((line) => hasSpokenText(line))
     .join("\n");
@@ -182,7 +193,11 @@ export function splitDuration(duration: Shot["duration_seconds"], index: number)
 
 export function splitShot(shot: Shot, kind: Kind): Shot[] {
   const { body } = shapes[kind];
-  const parts: Shot[] = [0, 1].map((i) => ({ ...shot, duration_seconds: splitDuration(shot.duration_seconds, i) }));
+  const parts: Shot[] = [0, 1].map((i) => ({
+    ...shot,
+    needs_replan: false,
+    duration_seconds: splitDuration(shot.duration_seconds, i),
+  }));
   const text = shot[body] ?? "";
   const hasInlineSpeech =
     kind === "video_units"

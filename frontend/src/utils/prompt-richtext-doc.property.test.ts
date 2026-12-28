@@ -179,16 +179,20 @@ describe("prompt-richtext-doc TipTap schema & serialization properties", () => {
     const [mixed0, mixed1] = splitShot(
       {
         unit_id: "E1U06",
-        text: '@[站台] 雨夜 <say who="林晓">快走！</say>',
+        text: 'Pan<say who="林晓">快走！</say>@[站台]',
         voiceover: "那年冬天格外冷。",
+        needs_replan: true,
         duration_seconds: 6,
       },
       "video_units",
     );
-    expect(mixed0.text).toBe('@[站台] 雨夜 <say who="林晓">快走！</say>');
+    expect(mixed0.text).toBe('Pan<say who="林晓">快走！</say>@[站台]');
     expect(mixed0.voiceover).toBe("");
-    expect(mixed1.text).toBe("@[站台] 雨夜");
+    expect(mixed0.needs_replan).toBe(false);
+    expect(mixed1.text).toBe("Pan @[站台]");
+    expect(extractMentions(mixed1.text ?? "")).toEqual(["站台"]);
     expect(mixed1.voiceover).toBe("那年冬天格外冷。");
+    expect(mixed1.needs_replan).toBe(false);
 
     const adjDoc = parsePromptToDoc('<say who="甲">Hello</say><say who="甲">there!</say>', { parseMentions: true });
     expect(collectSaySpans(adjDoc)).toHaveLength(2);

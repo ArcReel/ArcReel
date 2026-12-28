@@ -1086,3 +1086,45 @@ def test_drama_scene_inline_say_and_voiceover_fail_loud_write_boundary(tmp_path:
         failed = run([{"op": "update", "id": "E1S01", "fields": bad_fields}])
         assert failed.success is False, (bad_fields, failed)
         assert failed.problems[0].code == expected_code
+
+    bom_vo = run([{"op": "update", "id": "E1S01", "fields": {"voiceover": "\ufeff\x00"}}])
+    assert bom_vo.success is True, bom_vo.problems
+    assert admit_script_unit("scenes", pm.load_script("drama-demo", "episode_1.json")["scenes"][0]).mode is (
+        SpeechMode.CHARACTER_SPEECH
+    )
+
+    seeded = pm.load_script("drama-demo", "episode_1.json")
+    seeded["scenes"][0]["voiceover"] = "升级遗留旁白"
+    seeded["scenes"][0]["needs_replan"] = True
+    pm.save_script("drama-demo", seeded, "episode_1.json")
+
+    split_res = run(
+        [
+            {
+                "op": "split",
+                "id": "E1S01",
+                "parts": [
+                    {
+                        "characters_in_scene": ["沈青"],
+                        "image_prompt": "@[沈青] 站在走廊窗前",
+                        "video_prompt": '镜头推近，沈青侧身，<say who="沈青">别回头。</say>',
+                        "voiceover": "",
+                        "needs_replan": True,
+                        "duration_seconds": 3,
+                    },
+                    {
+                        "characters_in_scene": ["沈青"],
+                        "image_prompt": "@[沈青] 站在走廊窗前",
+                        "video_prompt": "镜头推近，沈青侧身，",
+                        "voiceover": "升级遗留旁白",
+                        "needs_replan": True,
+                        "duration_seconds": 3,
+                    },
+                ],
+            }
+        ]
+    )
+    assert split_res.success is True, split_res.problems
+    split_scenes = pm.load_script("drama-demo", "episode_1.json")["scenes"]
+    assert admit_script_unit("scenes", split_scenes[0]).allowed is True
+    assert admit_script_unit("scenes", split_scenes[1]).allowed is True

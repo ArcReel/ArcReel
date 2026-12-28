@@ -975,6 +975,8 @@ def _prepare_insert(kind: str, item: dict) -> None:
         item[PENDING_AUTHORING_FIELD] = True
     if kind == "video_units":
         refresh_video_unit_replan_state(item)
+    elif admit_script_unit(kind, item, ignore_marker=True).allowed:
+        item.pop("needs_replan", None)
 
 
 def _unregistered_assets(

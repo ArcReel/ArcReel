@@ -8,6 +8,7 @@ from lib.script.reference_video.text_parser import (
     SpeechMark,
     find_malformed_mention,
     inspect_say_residue,
+    normalize_prompt_source,
     split_prompt_lines,
     split_speech_line,
     strip_non_empty_mentions,
@@ -313,12 +314,13 @@ def _append_optional_voiceover(
     if not isinstance(voiceover, str):
         problems.append(_parse_problem(unit_id, SpeechFieldLocation((field_name,))))
         return
-    if voiceover.strip():
+    cleaned = normalize_prompt_source(voiceover)
+    if cleaned.strip():
         entries.append(
             SpeechInputUtterance(
                 speaker=None,
                 speaker_required=False,
-                text=voiceover,
+                text=cleaned,
                 location=SpeechFieldLocation((field_name,)),
             )
         )
@@ -331,12 +333,13 @@ def adapt_narration_segment(segment: Mapping[str, object]) -> SpeechUnitSnapshot
     problems = _initial_problems(segment, normalized_unit_id, "segment_id")
     entries: list[SpeechInputUtterance] = []
     _append_inline_say_speech(entries, problems, normalized_unit_id, segment.get("video_prompt"), "video_prompt")
-    if isinstance(text, str) and text.strip():
+    cleaned_novel = normalize_prompt_source(text) if isinstance(text, str) else ""
+    if cleaned_novel.strip():
         entries.append(
             SpeechInputUtterance(
                 speaker=None,
                 speaker_required=False,
-                text=text,
+                text=cleaned_novel,
                 location=SpeechFieldLocation(("novel_text",)),
             )
         )
@@ -365,12 +368,13 @@ def adapt_ad_shot(shot: Mapping[str, object]) -> SpeechUnitSnapshot:
     _append_inline_say_speech(entries, problems, normalized_unit_id, shot.get("video_prompt"), "video_prompt")
     voiceover = shot.get("voiceover_text", _MISSING)
     if isinstance(voiceover, str):
-        if voiceover.strip():
+        cleaned_vo = normalize_prompt_source(voiceover)
+        if cleaned_vo.strip():
             entries.append(
                 SpeechInputUtterance(
                     speaker=None,
                     speaker_required=False,
-                    text=voiceover,
+                    text=cleaned_vo,
                     location=SpeechFieldLocation(("voiceover_text",)),
                 )
             )
