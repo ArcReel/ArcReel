@@ -797,7 +797,7 @@ class UsageRepository(BaseRepository):
             finished_at=finished_at,
             settlement=settlement,
             auto_calc=status == CallStatus.SUCCESS
-            or (status == CallStatus.FAILED and row.call_type == "text" and bool(settlement.usage)),
+            or (status == CallStatus.FAILED and row.call_type in ("text", "decision") and bool(settlement.usage)),
             base_currency=row.currency or "USD",
         )
 

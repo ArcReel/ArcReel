@@ -24,6 +24,7 @@ from arcreel_catalog_core import (
     MEDIA_TYPES,
     AudioFacts,
     CatalogEntry,
+    DecisionFacts,
     ImageFacts,
     MediaType,
     PriceTable,
@@ -1085,6 +1086,8 @@ def _facts_json(entry: CatalogEntry) -> dict[str, Any]:
                     **({"with_end_frame": list(constraints.with_end_frame)} if constraints.with_end_frame else {}),
                 },
             }
+        case DecisionFacts():
+            return cast("dict[str, Any]", dump_entry(entry)["facts"])
         case AudioFacts():
             return {}
         case _:

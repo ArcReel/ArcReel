@@ -188,11 +188,15 @@ def match_discovered_model(
     还没有调用端点，先不限媒体类型对应条目；两栖模型这样对应不上，再按 ``media_type`` 取，没给时按名字推断的
     媒体类型取。对应上条目的，在条目的媒体类型内选端点；对应不上的，按名字同时推断媒体类型与端点。
     """
+    if media_type == "decision":
+        return catalog.find_entry(model_id, media_type=media_type), infer_endpoint(
+            model_id, discovery_format, media_type
+        )
     entry = catalog.find_entry(model_id) or catalog.find_entry(
         model_id, media_type=media_type or infer_media_type(model_id, discovery_format)
     )
     if entry is None:
-        return None, infer_endpoint(model_id, discovery_format)
+        return None, infer_endpoint(model_id, discovery_format, media_type)
     return entry, infer_endpoint(model_id, discovery_format, entry.media_type)
 
 

@@ -6,7 +6,8 @@
 """
 
 from enum import StrEnum
-from typing import Literal
+
+from arcreel_catalog_core import DecisionFacts, MediaType
 
 PROVIDER_GEMINI = "gemini"
 PROVIDER_ARK = "ark"
@@ -49,11 +50,46 @@ def is_comfyui_protocol(discovery_format: str) -> bool:
     return discovery_format == COMFYUI_DISCOVERY_FORMAT
 
 
-CallType = Literal["image", "video", "text", "audio"]
+CallType = MediaType
 CALL_TYPE_IMAGE: CallType = "image"
 CALL_TYPE_VIDEO: CallType = "video"
 CALL_TYPE_TEXT: CallType = "text"
 CALL_TYPE_AUDIO: CallType = "audio"
+CALL_TYPE_DECISION: CallType = "decision"
+
+
+GEMINI_DECISION_FACTS = DecisionFacts(
+    image_input=True,
+    video_input=True,
+    audio_input=True,
+    document_input=True,
+    score_confidence=True,
+    max_questions_per_request=1000,
+    resolutions=("low", "medium", "high", "ultra_high"),
+)
+SYSTEMONE_FACTS = DecisionFacts(
+    image_input=True,
+    score_confidence=True,
+    max_questions_per_request=16,
+    max_images_per_request=16,
+    max_images_per_question=4,
+)
+OPENAI_DECISION_FACTS = DecisionFacts(
+    image_input=True,
+    score_confidence=True,
+    max_questions_per_request=400,
+    resolutions=("low", "high", "auto", "original"),
+)
+
+
+def decision_defaults(endpoint: str, model_id: str) -> DecisionFacts:
+    if endpoint in ("gemini-decisions", "gemini-vertex-decisions"):
+        return GEMINI_DECISION_FACTS
+    if endpoint == "openai-decisions":
+        return OPENAI_DECISION_FACTS
+    if endpoint == "systemone":
+        return DecisionFacts(score_confidence=True) if model_id.startswith("agnes-sys1-") else SYSTEMONE_FACTS
+    raise ValueError(f"Unknown decision endpoint: {endpoint}")
 
 
 class CallStatus(StrEnum):
@@ -71,9 +107,10 @@ class CallStatus(StrEnum):
 class CallPurpose(StrEnum):
     """一次供应商调用被发起的原因。
 
-    生成任务经 ``api_calls.task_id`` 回指它服务的任务，其余六个是无任务的调用各自的来源。
+    生成任务经 ``api_calls.task_id`` 回指它服务的任务，其余是无任务的调用各自的来源。
     """
 
+    MEDIA_EVALUATION = "media_evaluation"
     SCRIPT_GENERATION = "script_generation"
     EPISODE_PLANNING = "episode_planning"
     PROJECT_OVERVIEW = "project_overview"
