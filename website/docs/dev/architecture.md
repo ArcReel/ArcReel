@@ -56,6 +56,22 @@ flowchart TB
 
 项目首屏优先调用 `GET /api/v1/projects/{name}/workspace` 获取账本、分集摘要与资产指纹，单集脚本正文和资产详情按需读取，服务层通过 `RequestCoalescer` 合并并发在途只读请求。所有脚本、原文与时间线写入都在项目或时间线写锁内校验修订号，版本冲突返回 HTTP 409，避免跨窗口或 Agent 并发覆盖。
 
+### 联合图切分与沿用旧图 {#grid-and-image-review}
+
+工作台通过 `GET /grids?review_episode=1` 查询第 1 集待审阅的联合图。该列表与批量估算共用产物清单，只包含已完成且可用的未切分联合图。省略参数时返回全部记录。
+
+在工作台审阅联合图时，`GET /grids/{grid_id}/preview` 返回 PNG，并在 `X-ArcReel-SHA256` 响应头中提供该图片的 SHA-256 摘要。工作台确认切分时将摘要作为 `expected_sha256` 发送到 `POST /grids/{grid_id}/split`。服务端用实际切分的图片快照核对摘要。图片内容不一致、该版已切分、清单登记失效或本集已删除全部成员时，服务端返回 HTTP 409，保留原有分镜图和版本。省略该字段时仍切分当前联合图。
+
+工作台在分镜舞台展示整张联合图。切分接口和 MCP 工具 `split_grids` 都按整张图处理，为脚本中仍存在的所有对应镜头新增分镜图版本。工具通过 `grid_ids` 指定联合图。「不采用」调用 `DELETE /grids/{grid_id}`，将未切分的联合图及其版本移入项目回收站。
+
+每格只取本镜起始画面的提示词，视频提示词不参与时效判断。切分后可单镜重新生成，或通过图片编辑任务 `image_edit` 以当前分镜图为底图生成新版本，保留原提示词。
+
+设定图状态行和镜头状态的 `storyboard_stale_diff` 都提供变更原因 `reasons`、生成时与当前已保存的文本 `previous_text` 和 `current_text`，以及图片快照 `snapshot`。工作台在卡片顶部的状态栏内展开词句差异和快照。沿用旧图时用 `keep_token` 校验当前版本和依据，任一变化后须重读。认可保留原始生成记录。手动换版和「沿用旧图」都会写入 `manual_selection_at`，防止后台择优覆盖作者的选择。
+
+修改资产或剧本时，可在 MCP 工具 `upsert_project_assets` 和 `patch_episode_script` 中传入 `keep_existing_images: true`，沿用受影响的图片。通过 REST 修改资产条目或衍生资产的描述时，两个 `PATCH` 接口也支持该参数。
+
+单独沿用设定图时，从 `GET .../asset-sheets/status` 或 `get_asset_sheet_status` 取得同一行的 `unit_id` 和 `keep_token`，提交给 `POST .../asset-sheets/keep` 或 `keep_asset_sheet`。单独沿用分镜图时，从 `GET .../episodes/{episode}/shot-status` 读取 `storyboard_stale_diff.keep_token`，与 `episode_id` 和 `unit_id` 一起提交给 `POST .../storyboards/keep`。
+
 ### 编辑单元与离开拦截 {#edit-unit-and-leave-guard}
 
 `components/shared/edit-unit/useEditUnit` 统一管理表单的已保存快照、未保存脏态与提交状态，`LeaveGuardProvider` 在切换路由或工作区前拦截未保存改动。即时生效的操作独立于编辑单元之外。
@@ -84,6 +100,20 @@ flowchart TB
 
 `agent_runtime_profile/.agents/skills/` 维护 6 个内置创作与适配技能（`generate-script`、`generate-assets`、`generate-storyboard`、`edit-video`、`skill-creator`、`adapt-custom-endpoint`）。发布新版时，`.github/workflows/sync-public-skills.yml` 会将这 6 个内置技能连同 `skills/setup-arcreel-skills/` 共 7 个技能同步到公开镜像 `ArcReel/skills`。修改内置技能后运行 `uv run python scripts/lint_agent_runtime_profile.py` 校验工具名、链接与评测集。
 
+### 媒体评估工具 {#evaluate-media}
+
+两个 MCP 宿主仅在生效的决策模型支持图片、视频或音频输入时提供只读工具 `evaluate_media`。工具发现读取缓存的生效模型。配置变更后，订阅客户端收到 `notifications/tools/list_changed` 时应刷新列表，其他客户端可重新调用 `tools/list`。输入结构随可用模态和题型变化。
+
+传入最多 32 个 `targets`（`target` 或 `material`）、可选共享上下文 `context` 和按问题名组织的 `questions`。每题填写 `instructions` 和 `kind`，题型可为 `binary`、带 `choices` 的 `choice` 或带有序 `levels` 的 `score`。外部客户端还须传 `project`。`evaluation.items` 按目标返回各题答案和本地视频检测信号。账本记录一次 `media_evaluation` 调用。
+
+生成结果保存后立即释放生成名额。`PostGenerationCoordinator` 在后台对每个版本评分。专用决策端点的 `integrity` 题只绑定目标媒体。`fulfillment` 题按该版生成时固定的要求，结合可用的参考图、首尾帧、编辑原图和预期台词核对目标。系统把结果换算为 0 到 100 分的辅助评分。同组任务和评估结束后，系统在可比的候选中自动优选，保留作者的手动选择。
+
+视频按能力使用原生音视频 `native_av`、无声画面 `native_visual` 或联系表 `contact_sheet`。`coverage.audio_state` 记录本地音轨状态，`coverage.speech_state` 说明台词是否核实。要求生成角色台词且启用音频时，若缺音轨或全程静音，系统将评分限制在 35 分以内，并排除该版本。
+
+批次从最后一项任务结束起最多等 8 秒再唤醒 Agent。到期后后台工作继续。`generation_result.items[]` 中的 `evaluation` 摘要包含版本号、`score`、`auto_selected`、可用的 `input_mode` 和 `coverage`，置信度低时附 `low_confidence=true`。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `list_resource_versions` 查询版本化资源，或用 `list_materials` 查询自由生成的素材。两者都免费。
+
+Agent 可用 `evaluate_media` 追加针对镜头的问题，回答不会改写后台评分。用 `inspect_media` 查看原图或视频联系表，传 `detect_signals=true` 可定位黑帧、冻结和切镜。台词须另听原声。工作台用 `MediaScoreBadge` 显示「92分」和「自动优选」等版本信息。剪辑入出点只影响片段，不改变源视频评分。
+
 ## 项目数据与素材 {#project-and-asset-model}
 
 `lib/infra/data_root_layout.py` 是数据根目录布局的唯一来源。每个项目目录包含 `project.json`、原文、脚本、素材索引与产物目录。
@@ -103,7 +133,7 @@ flowchart TB
 | --- | --- |
 | `lib/capabilities/` | 纯能力内核，依据模型目录、端点协议边界与能力覆盖输出不可变能力快照，不依赖配置、数据库或网络。 |
 | `lib/config/` | 底层全局与项目设置、凭证和偏好读取。 |
-| `lib/backends/` 与 `lib/custom_provider/` | 文本、图像、视频与音频调用通道协议、内置与自定义端点定义。 |
+| `lib/backends/` 与 `lib/custom_provider/` | 定义文本、图像、视频、音频和决策的调用通道协议、内置与自定义调用端点描述、端点定义独立解码及设置视图。 |
 | `lib/video_runtime/` | 装配供应商通道、单模型连通性探测与视频任务续查。 |
 
 设计背景见 [ADR 0013](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0013-catalog-and-provider-models.md) 与 [ADR 0015](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0015-request-capabilities.md)，上游接口参考见 [docs/api-docs](https://github.com/ArcReel/ArcReel/tree/main/docs/api-docs)。

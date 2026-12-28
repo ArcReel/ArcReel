@@ -13,12 +13,21 @@ Covers:
 
 import asyncio
 import sqlite3
+from datetime import timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import event as sa_event
 from sqlalchemy import exc as sa_exc
+from sqlalchemy import update
 
+from arcreel_catalog_core import DecisionFacts
+from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
+from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactStatus
+from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
+from lib.db.base import utc_now
+from lib.db.models.task import Task
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_batch import (
     GenerationBatchBlockedItem,
@@ -35,6 +44,7 @@ from lib.generation.generation_result import (
     GenerationSelectionMode,
     GenerationSkippedItem,
 )
+from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.session_store import SessionMetaStore
@@ -45,6 +55,11 @@ from server.agent_runtime.wakeup_delivery import (
     WakeupDispatchOutcome,
     wakeup_client_key,
 )
+from server.services.media_evaluation import coordinator as post_generation
+from server.services.media_evaluation.coordinator import PostGenerationCoordinator
+from tests.fakes import bind_session_factory, use_project_manager
+from tests.integration.server.agent_tool_support import session_mcp_client
+from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
 
 
 class _RecordingDispatcher:
@@ -953,3 +968,245 @@ async def test_transient_bulk_lookup_failure_retries_both_sessions(concurrent_se
         assert sorted(env.origin_session_id for env in dispatcher.envelopes) == ["sess-a", "sess-b"]
     finally:
         await coordinator.stop()
+
+
+async def _completed_video_batch(projects, db_factory, count, session_id="eval"):
+    queue = GenerationQueue(session_factory=db_factory, project_manager=projects)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    await _seed_session(meta_store, session_id)
+    dispatcher = _RecordingDispatcher()
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=EventLogStore(session_factory=db_factory),
+        dispatcher=dispatcher,
+        projects=projects,
+        session_factory=db_factory,
+    )
+    batch, _, _ = await submit_generation_batch(
+        project_name="demo",
+        operation="generate_videos",
+        requested=GenerationBatchRequestSnapshot(
+            selection=GenerationSelectionMode.EXPLICIT,
+            requested=[
+                GenerationBatchRequestedItem(
+                    unit_id="E1S01", artifact_key=ArtifactKey.episode_video(1, "E1S01").encode()
+                )
+            ],
+        ),
+        blocked=[],
+        specs=[
+            TaskSpec(
+                task_type="video", media_type="video", resource_id="E1S01", unit_id="E1S01", payload={"count": count}
+            )
+        ],
+        source="session_mcp",
+        origin_session_id=session_id,
+        origin_tool_call_id="call",
+        queue=queue,
+    )
+    task_ids = []
+    for version in range(1, count + 1):
+        task = await queue.claim_next_task("video")
+        assert task is not None
+        task_ids.append(task["task_id"])
+        await queue.mark_task_succeeded(
+            task["task_id"],
+            {
+                "version": version,
+                "file_path": f"videos/v{version}.mp4",
+                "resource_type": "videos",
+                "resource_id": "E1S01",
+            },
+        )
+    return coordinator, dispatcher, batch, task_ids
+
+
+@pytest.mark.parametrize("count", [1, 2])
+async def test_expired_wakeup_leaves_background_work_for_free_version_lookup(
+    tmp_path, file_db_factory, monkeypatch, count
+):
+    projects, root = seed_real_task_project(tmp_path, seed_files=False)
+    bind_session_factory(monkeypatch, file_db_factory)
+    use_project_manager(monkeypatch, projects)
+    versions = VersionManager(root)
+    for version in range(1, count + 1):
+        clip = root / "source.mp4"
+        clip.write_bytes(str(version).encode())
+        versions.add_version("videos", "E1S01", "prompt", clip)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    service = AsyncMock()
+    service.current_target.return_value = EffectiveDecisionTarget("p", "m", "e", DecisionFacts(video_input=True))
+
+    async def evaluate(*args, **kwargs):
+        if count == 1:
+            started.set()
+            await release.wait()
+        return MediaEvaluationRecord(
+            score=82, confidence=0.95, input_mode="native_av", coverage={"speech_state": "checked"}
+        )
+
+    async def pick(tasks):
+        started.set()
+        await release.wait()
+        return False
+
+    monkeypatch.setattr(post_generation, "evaluate_media", evaluate)
+    monkeypatch.setattr(post_generation, "select_candidate", pick)
+    post = PostGenerationCoordinator(service, file_db_factory)
+    await post.start()
+    try:
+        coordinator, dispatcher, _, ids = await _completed_video_batch(projects, file_db_factory, count)
+        coordinator.post_evaluation = post
+        await asyncio.wait_for(started.wait(), 3)
+        async with file_db_factory() as db:
+            age = timedelta(seconds=7.8) if count == 1 else timedelta(minutes=5)
+            await db.execute(update(Task).where(Task.task_id.in_(ids)).values(finished_at=utc_now() - age))
+            await db.commit()
+            first = await db.get(Task, ids[0])
+            assert first
+            group = first.candidate_group_id
+        async with asyncio.timeout(2):
+            await coordinator.reconcile_on_startup()
+        [item] = dispatcher.envelopes[0].terminal_payload["generation_result"]["items"]
+        assert item["evaluation_state"] == ("pending" if count == 1 else "recorded")
+        if count == 2:
+            assert item["selection_state"] == "pending"
+        else:
+            assert "selection_state" not in item
+
+        async with session_mcp_client(project_name="demo", data_root=projects.data_root) as session:
+
+            async def current():
+                result = await session.call_tool(
+                    "list_resource_versions", {"resource_type": "video", "resource_id": "E1S01"}
+                )
+                assert not result.is_error, result.structured_content
+                return next(v for v in result.structured_content["resource_versions"]["versions"] if v["is_current"])
+
+            pending = await current()
+            assert pending["evaluation_state"] == item["evaluation_state"]
+            assert pending.get("selection_state") == item.get("selection_state")
+            if count == 2:
+                assert pending["evaluation"]["score"] == item["evaluation"]["score"] == 82
+            else:
+                assert pending.get("evaluation") is None
+                assert "evaluation" not in item
+            release.set()
+            assert await post.wait_for_batch(
+                "demo", ids, [group] if group else [], asyncio.get_running_loop().time() + 3
+            )
+            settled = await current()
+            assert settled["evaluation_state"] == "recorded"
+            assert settled["evaluation"]["score"] == 82
+            assert settled["evaluation"]["confidence"] == 0.95
+            if count == 2:
+                assert settled["selection_state"] == "unchanged"
+    finally:
+        release.set()
+        await post.stop()
+
+
+@pytest.mark.parametrize("count", [1, 2])
+async def test_wakeup_waits_for_new_batch_and_reports_terminal_states(tmp_path, file_db_factory, count, monkeypatch):
+    projects, _ = seed_real_task_project(tmp_path, seed_files=False)
+    use_project_manager(monkeypatch, projects)
+    release = asyncio.Event()
+
+    async def target():
+        await release.wait()
+        return
+
+    service = AsyncMock()
+    service.current_target.side_effect = target
+    post = PostGenerationCoordinator(service, file_db_factory)
+    await post.start()
+    try:
+        coordinator, dispatcher, batch, ids = await _completed_video_batch(projects, file_db_factory, count)
+        coordinator.post_evaluation = post
+        if count == 2:
+            async with file_db_factory() as db:
+                await db.execute(
+                    update(Task).where(Task.task_id == ids[0]).values(finished_at=utc_now() - timedelta(minutes=5))
+                )
+                await db.commit()
+        delivery = asyncio.create_task(coordinator.evaluate_batch(batch.batch_id))
+        done, _ = await asyncio.wait({delivery}, timeout=0.15)
+        release.set()
+        assert await asyncio.wait_for(delivery, 3) == ["acknowledged"]
+        assert not done
+        [item] = dispatcher.envelopes[0].terminal_payload["generation_result"]["items"]
+        assert item["evaluation_state"] == "skipped"
+        if count == 2:
+            assert item["selection_state"] == "unchanged"
+    finally:
+        release.set()
+        await post.stop()
+
+
+@pytest.mark.parametrize("low_confidence", [False, True])
+@pytest.mark.parametrize(("count", "current", "expected"), [(1, 2, 1), (2, 2, 2), (2, 3, 1)])
+async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_result(
+    tmp_path, db_factory, count, current, expected, low_confidence, monkeypatch
+):
+    def compare(self, key, *, artifact_path):
+        assert key == ArtifactKey.episode_video(1, "E1S01")
+        status = ArtifactStatus.CURRENT if artifact_path == "videos/v2.mp4" else ArtifactStatus.MISSING
+        if artifact_path == snapshot:
+            status = ArtifactStatus.STALE
+        return ArtifactComparison(status=status, artifact_path=artifact_path)
+
+    monkeypatch.setattr(ArtifactCurrencyResolver, "compare", compare)
+    projects, root = seed_real_task_project(tmp_path, seed_files=False)
+    versions = VersionManager(root)
+    clip = root / "source.mp4"
+    for number in range(1, current + 1):
+        clip.write_bytes(str(number).encode())
+        assert versions.add_version("videos", "E1S01", str(number), clip) == number
+    record = MediaEvaluationRecord(
+        score=92,
+        confidence=0.42 if low_confidence else 0.97,
+        input_mode="native_av",
+        coverage={"audio_state": "sound", "speech_state": "checked"},
+        auto_selected=count == 2,
+        low_confidence=low_confidence,
+    )
+    snapshot = next(
+        row["file"] for row in versions.get_versions("videos", "E1S01")["versions"] if row["version"] == expected
+    )
+    assert versions.set_evaluation("videos", "E1S01", expected, record)
+    coordinator, dispatcher, batch, task_ids = await _completed_video_batch(projects, db_factory, count)
+    async with db_factory() as db:
+        await db.execute(update(Task).where(Task.task_id.in_(task_ids)).values(eval_state="recorded"))
+        if count == 2:
+            await db.execute(update(Task).where(Task.task_id == task_ids[0]).values(pick_state="selected"))
+        await db.commit()
+    await coordinator.reconcile_on_startup()
+    [envelope] = dispatcher.envelopes
+    assert "[Async Generation Batch Completed]" in envelope.summary_text
+    [item] = envelope.terminal_payload["generation_result"]["items"]
+    assert item["evaluation_state"] == "recorded"
+    assert item.get("selection_state") == ("selected" if count == 2 else None)
+    assert item["version"] == expected
+    assert item["task_id"] == task_ids[expected - 1]
+    if expected == current:
+        assert item["artifact_path"] == f"videos/v{expected}.mp4"
+        assert item["artifact_status"] == "current"
+    else:
+        assert item["artifact_path"] == snapshot
+        assert await asyncio.to_thread((root / item["artifact_path"]).read_bytes) == str(expected).encode()
+        assert item["artifact_status"] == "stale"
+    assert item["evaluation"] == {
+        "version": expected,
+        "score": 92,
+        "input_mode": "native_av",
+        "coverage": {"audio_state": "sound", "speech_state": "checked"},
+        **({"low_confidence": True} if low_confidence else {}),
+        "auto_selected": count == 2,
+    }
+    async with db_factory() as db:
+        [delivery] = await WakeupDeliveryRepository(db).list_by_batch(batch.batch_id)
+    assert delivery.terminal_payload == envelope.terminal_payload

@@ -68,9 +68,9 @@ flowchart LR
 ```
 
 1. **Script.** Import source text, split episodes, and write shot text, dialogue, durations, and asset mentions. You can complete scripts without configuring a video model.
-2. **Assets.** Lock standard appearances for characters, character looks, scenes, props, and products in **Project assets**. Assets are shared across every episode.
-3. **Storyboard.** Generate storyboard frames and video clips one by one or in batches, then compare versions against the script.
-4. **Edit.** Assemble a timeline, trim and arrange clips, add transitions, narration, subtitles, and music, then export a final video or Jianying draft.
+2. **Assets.** Set the appearance of characters, looks, scenes, props, and products across episodes in **Project assets**. Compare versions using the reference images and scores out of 100.
+3. **Storyboard.** Generate storyboard images and videos individually or in batches. Check **Auto-picked** versions against the script and first frame. After a batch finishes, ArcReel waits up to 8 seconds before waking the Agent with the available [evaluation summary](./assets-and-storyboard.md#media-evaluation). The Agent can check pending evaluations or selections later for free. It can ask shot-specific plot or product questions with `evaluate_media`, which may incur charges.
+4. **Edit.** Assemble the timeline, arrange clips, and [check the source video and cut points](./editing-and-export.md#trim-ending) in the inspector. Adjust transitions, add narration, subtitles, and music, then export a final video or Jianying draft.
 
 You can collaborate with the embedded Agent in any stage. State the exact stopping point in your prompt, such as drafting the first scene and registering assets without generating images yet. To apply genre or model-specific guidelines, enable skills under [creative skills](./agent-engines.md#skills).
 

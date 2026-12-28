@@ -137,7 +137,7 @@ export default {
   eval_score_hint: "AI quality score out of 100. Use it as a guide when choosing a version.",
   eval_audio_unchecked: "Audio was not checked.",
   eval_uncertain: "Low confidence",
-  eval_auto_selected: "Auto-selected",
+  eval_auto_selected: "Auto-picked",
   mat_save: "Save as material",
   mat_apply: "Apply to",
   mat_promote: "Save to global library",

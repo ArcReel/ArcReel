@@ -22,7 +22,7 @@
 | 镜头与资产 | [0005 镜头内容与生成方式](../adr/0005-shot-content-and-inputs.md)、[0006 资产引用与角色造型](../adr/0006-asset-identity-and-looks.md) |
 | 剪辑与交付 | [0007 首次装配与严格修订](../adr/0007-independent-timeline-revisions.md)、[0008 配音、字幕与时间安排](../adr/0008-shared-playback-schedule.md) |
 | 生成与队列 | [0009 待处理清单与准入](../adr/0009-action-admission.md)、[0010 批次回执与在途去重](../adr/0010-generation-batch-receipts.md)、[0011 取消、重试与续跑](../adr/0011-generation-recovery.md)、[0012 版本选择与产物时效](../adr/0012-artifact-selection-and-currency.md) |
-| 供应商、模型与费用 | [0013 目录与供应商模型](../adr/0013-catalog-and-provider-models.md)、[0014 可分享的调用端点](../adr/0014-portable-endpoint-definitions.md)、[0015 模型选择与生效能力](../adr/0015-request-capabilities.md)、[0016 用量与费用估算](../adr/0016-usage-and-api-estimates.md) |
+| 供应商、模型与费用 | [0013 目录与供应商模型](../adr/0013-catalog-and-provider-models.md)、[0014 可分享的调用端点](../adr/0014-portable-endpoint-definitions.md)、[0015 模型选择与生效能力](../adr/0015-request-capabilities.md)、[0016 用量与费用估算](../adr/0016-usage-and-api-estimates.md)、[0029 决策模型与媒体评估](../adr/0029-dedicated-decision-media-evaluation.md) |
 | Agent 运行时与权限 | [0017 引擎与会话绑定](../adr/0017-engine-and-session-binding.md)、[0018 投递与分支](../adr/0018-conversation-delivery.md)、[0019 风险类别与权限](../adr/0019-tool-risk-and-authorization.md)、[0020 创作技能与记忆](../adr/0020-portable-agent-context.md) |
 | 素材与存储 | [0021 内容版本与回收](../adr/0021-material-retention.md)、[0022 供应商素材与入库](../adr/0022-provider-asset-scope.md) |
 | 备份与升级 | [0023 项目备份与运行数据](../adr/0023-portable-projects.md)、[0024 删除与恢复](../adr/0024-additive-trash-restore.md)、[0025 升级与兼容](../adr/0025-project-upgrade-boundary.md) |

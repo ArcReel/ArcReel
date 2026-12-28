@@ -15,6 +15,7 @@ LIST_RESOURCE_VERSIONS = ToolDeclaration(
     risk=ToolRisk.READ_ONLY,
     description=(
         "列出版本化资源的全部历史版本与当前 current 版本号（含提示词、来源与可恢复状态）。"
+        "返回已保存的百分制辅助评分 evaluation.score、评估状态 evaluation_state 和自动优选状态 selection_state。任一为 pending 时稍后再查。"
         "支持 video、character / scene / prop / product、character_derivative、storyboard、grid 与 narration_audio。只读，不收费。"
     ),
     request_model=ListResourceVersionsRequest,

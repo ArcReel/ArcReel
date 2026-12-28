@@ -20,8 +20,8 @@ description: 登记角色、造型、场景、道具与商品，复用、生成�
 
 1. 用 `mcp__arcreel__get_asset_sheet_status` 区分缺图、描述已改和依赖受阻。只登记设定时在此交付。需要出图时用 `mcp__arcreel__get_prompt_preview` 核对关键资产，先保证基础造型可用。声明过的原图不可读时先修复输入。
 2. 按委托用 `mcp__arcreel__estimate_generation` 预检、`mcp__arcreel__submit_generation` 提交 `asset_sheets`。默认补缺，点名重画才指定 `unit_ids` 和 `force=true`。基础图失败会阻塞衍生造型。中断按 [生成回执](../generate-storyboard/SKILL.md#按回执恢复) 处理。
-3. 主动用 `mcp__arcreel__inspect_media` 对照设定、原图和候选版本。联系表按编号比对，五官、手部、文字和商标放大看。本地模型能读图时直接看原文件。检查角色各视角是否同一人、衍生是否保留身份、场景方位和道具尺度是否可靠。指出具体对象、版本和未核实的细节。
-4. 描述已改但图仍符合时，可用 `mcp__arcreel__keep_asset_sheet` 沿用。去杂物等局部改动用 `image_edits`，不会改变描述。长期变更先修订设定，再对需要的对象重画。旧版更合适时用 `mcp__arcreel__list_resource_versions` 比较，再用 `mcp__arcreel__restore_resource_version` 切回。
+3. 读唤醒摘要中的 `evaluation`。先看 `score`（0 到 100 分）较低或标有 `low_confidence` 的版本，查看 `auto_selected` 是否标记了自动优选，再用 `coverage.references_attached` 核对实际附上的参考图数量。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `mcp__arcreel__list_resource_versions` 免费查询。用 `mcp__arcreel__inspect_media` 对照原图复查低分版本和所有关键资产，核实各视角与衍生造型的身份、场景方位和道具尺度。联系表按编号比对，五官、手部、文字和商标放大看。本地模型能读图时直接看原文件。比较候选时可用 `mcp__arcreel__evaluate_media` 追加具体问题，如「瓶盖和原图一样是银色吗？」调用可能收费。优先换用合格候选，指出具体对象、版本和未核实的细节。
+4. 描述、画风或参考图变化后，核对 `mcp__arcreel__get_asset_sheet_status` 返回的原因、文本和图片快照。若旧图仍符合全部依据，向 `mcp__arcreel__keep_asset_sheet` 传回同一行的 `unit_id` 和 `keep_token`。去杂物等局部改动用 `image_edits`，不会改变描述。长期变更先修订设定，再对需要的对象重画。旧版更合适时用 `mcp__arcreel__list_resource_versions` 比较，再用 `mcp__arcreel__restore_resource_version` 切回。
 
 全局资产库只在本地复用。供应商素材库会把图片发到第三方，解除关联后远端仍保留。遇到审核拒绝或关联异常，先用 `mcp__arcreel__query_provider_assets` 核对实际输入与状态。原图有问题就修图或换图，处理中就等待。入库、解除关联与付费重生成分别按委托和权限处理。
 

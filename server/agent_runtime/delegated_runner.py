@@ -43,6 +43,7 @@ from server.agent_runtime.session_models import (
     build_process_env_overrides,
     load_session_mcp_servers,
 )
+from server.services.decision_service import active_target
 
 
 class DriverDelegatedSessionRunner:
@@ -78,6 +79,7 @@ class DriverDelegatedSessionRunner:
         locale = spec.locale or DEFAULT_LOCALE
         context = await asyncio.to_thread(
             build_append_system_prompt,
+            decision_target=await active_target(),
             project_name=spec.project_name,
             project_cwd=project_cwd,
             data_root=spec.data_root,

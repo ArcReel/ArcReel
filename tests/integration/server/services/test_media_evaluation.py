@@ -21,6 +21,7 @@ from lib.project.project_change_hints import register_project_change_batch_liste
 from lib.telemetry.client import TelemetryClient, telemetry
 from lib.video_review.signals import VideoSignals, detect_signals
 from lib.video_runtime.decision import EffectiveDecisionTarget
+from server.services.currency.resource_versions import ListResourceVersionsRequest, list_resource_versions
 from server.services.decision_service import DecisionService
 from server.services.media_evaluation.coordinator import PostGenerationCoordinator
 from server.services.media_evaluation.post_generation import (
@@ -32,6 +33,7 @@ from server.services.media_evaluation.post_generation import (
 )
 from server.services.media_evaluation.rubrics import evaluation_record, evaluation_request
 from server.services.project.project_retirement import retiring_project
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
 from tests.factories import image_bytes, make_test_video_with_audio_tail
 from tests.fakes import use_project_manager
 from tests.http_capture import capture_http
@@ -177,6 +179,7 @@ async def test_video_adapts_to_the_target_without_leaking_local_measurements(tmp
     assert record.coverage
     assert record.coverage["speech_state"] == ("checked" if audio else "unchecked")
     service.decide.assert_awaited_once()
+    assert service.decide.await_args.kwargs["expected_target"] == target
     request = service.decide.await_args.args[0]
     assert all(key not in request.shared_text for key in ('"cuts"', '"freeze"', '"black"', "last_sound", "last_speech"))
     assert ("line one" in request.shared_text) == audio
@@ -660,6 +663,40 @@ async def test_single_question_endpoint_evaluates_the_whole_image_rubric(tmp_pat
         ["fulfillment"],
         ["integrity"],
     ]
+
+
+@pytest.mark.parametrize("query_fails", [False, True])
+async def test_version_history_survives_unavailable_evaluation_metadata(
+    tmp_path, file_db_factory, monkeypatch, query_fails
+):
+    projects, root = seed_real_task_project(tmp_path, seed_files=False)
+    versions = VersionManager(root)
+    versions.add_version("videos", "E1S01", "first", evaluation={"score": 101} if not query_fails else None)
+    versions.add_version("videos", "E1S01", "second", evaluation={"score": 92, "confidence": 1})
+    session = file_db_factory()
+    if query_fails:
+        monkeypatch.setattr(session, "execute", AsyncMock(side_effect=OperationalError(None, None, OSError("busy"))))
+    outcome = await list_resource_versions(
+        ToolRequest(ListResourceVersionsRequest(resource_type="video", resource_id="E1S01")),
+        ProjectScope("demo", tmp_path),
+        CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp"),
+        Services(projects=projects, capabilities=AsyncMock(), sessions=lambda: session),
+    )
+    assert outcome.problem is None
+    assert outcome.value is not None
+    assert outcome.value.current_version == 2
+    first, second = sorted(outcome.value.versions, key=lambda entry: entry.version)
+    assert first.prompt == "first"
+    assert not first.is_current
+    assert first.evaluation is first.evaluation_state is first.selection_state is None
+    assert second.is_current
+    assert second.prompt == "second"
+    if query_fails:
+        assert second.evaluation is second.evaluation_state is second.selection_state is None
+    else:
+        assert second.evaluation_state == "recorded"
+        assert second.evaluation
+        assert second.evaluation["score"] == 92
 
 
 @pytest.mark.parametrize("sqlite", [True, False])

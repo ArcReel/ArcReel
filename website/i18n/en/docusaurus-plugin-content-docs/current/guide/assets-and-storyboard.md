@@ -58,8 +58,6 @@ In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in sc
 4. Click **Open viewer** or press Space to browse the episode with arrow keys and compare versions in **Side by side** or **Slider** mode. When a shot has both a storyboard and a video, click **Side by side** below the stage to compare the opening frame against playback.
 5. When **Prompt changed** appears above the storyboard prompt, click **Review changes** to compare the original prompt with the saved one. If the image still fits, save your edits and click **Keep existing image** at no cost.
 
-With evaluation enabled, asset sheets, character looks, storyboards, and videos show a score out of 100. Use it to judge visual quality and how closely the result matches the request. Click **Side by side** to see the storyboard and video scores together. When a group has several candidates with comparable scores, ArcReel can mark a suitable version as **Auto-selected**. You can still choose another version.
-
 ### Grid storyboards and splitting {#grid-storyboards}
 
 In non-ad storyboard-to-video projects, you can draw consecutive shots on one composite grid image to keep style and framing aligned, then split the grid into individual frames:
@@ -85,22 +83,32 @@ Reference-to-video projects skip storyboard images and edit shot text directly i
 
 ## Batch queues, checks, and recovery {#batch-and-recovery}
 
-- **Batch runs.** In **All shots**, click **Select**, pick shots, and choose **Fill missing** or **Regenerate**. The summary lists fresh runs, regenerations, skipped reasons, and call counts. If selected shots already have an unsplit composite, ArcReel reminds you to split it first to avoid paying for single-shot images. Clicking **Hand off to Agent** drafts the ready and skipped lists in chat without auto-sending.
+- **Batch runs.** In **All shots**, click **Select**, pick shots, and choose **Fill missing** or **Regenerate**. The summary lists fresh runs, regenerations, skipped reasons, and call counts. If selected shots already have an unsplit composite, ArcReel reminds you to split it first to avoid paying for single-shot images. **Hand off to Agent** drafts the executable shots and lists reasons for skipped shots without sending the draft. Shots with unsaved edits are skipped.
 - **Gap checks.** Click **Next step** in the top bar to open **Pending items** grouped by stage. Click any item to jump straight to it, then click **Back to where I was** to restore your previous view, filters, and selection.
 - **Queue control and recovery.** Open **Tasks** in the sidebar to inspect queued, running, and failed jobs. Only queued tasks can be cancelled with **Cancel task** or **Cancel all**; running tasks complete so spend is not wasted. When a video finishes upstream but fails to download, click **Retry download** to fetch the result with no new submission or charge.
 
+### Review media evaluations {#media-evaluation}
+
+With a [decision model](./providers.md#decision-model) enabled, ArcReel releases the generation slot when it saves the output and evaluates supported images and videos in the background. Each version gets a score out of 100, such as **92/100**. Use it as a guide to visual quality and how well the result matches the saved generation requirements, reference images, and expected dialogue. You can still use the saved version if evaluation fails.
+
+In **Project assets**, check scores for asset images and character looks. On the Storyboard stage, switch between **Storyboard** and **Video** to see their scores or choose **Side by side** to see both. To compare versions, open **Version history** and click **Compare in viewer**. The material library preview also shows available scores for individual items and side-by-side comparisons.
+
+When a group has several candidates with comparable scores, ArcReel marks a suitable choice **Auto-picked**. It prioritizes confidence, then score. If all eligible candidates have low confidence and similar scores, the original selection stays active. Switching versions or clicking **Keep existing image** during generation or evaluation takes priority.
+
+Review low scores and key shots first. Ask the Agent to compare candidates on a specific detail, such as whether the character hands the key to her sister before opening the door. Listen to the original audio to verify dialogue. Contact sheets show only the visuals.
+
 ## Artifact currency rules {#artifact-currency}
 
-ArcReel evaluates each official artifact against its direct inputs at generation time:
+ArcReel checks the inputs used when you generated or last accepted the output. If an asset sheet or storyboard still fits, save your edits and click **Keep existing image** in the banner to accept all current inputs. This costs nothing and creates no new version. The choice stays with that version when you switch away and back. ArcReel checks other versions independently.
 
 | Status | Meaning | Touched by default Fill missing |
 |---|---|---|
 | Current | Matches the current script, prompt, style, and upstream media | Kept unchanged |
-| Stale | Usable for preview and export, but inputs changed after generation | Kept unchanged (use **Regenerate** to refresh) |
+| Stale | Usable for preview and export, but inputs changed since generation or acceptance | Kept unchanged (use **Regenerate** to refresh) |
 | Missing | No usable official artifact exists | Generated |
 | Blocked | Broken reference or record requiring manual repair | Skipped, never auto-billed |
 
-Manually uploaded sheets, storyboards, and videos track file content rather than prompt inputs, so editing prompts does not make them stale. Switching back to an AI-generated version re-evaluates its generation inputs.
+Manually uploaded sheets, storyboards, and videos track file content rather than prompt inputs, so editing prompts does not make them stale. Switching back to an AI-generated version re-evaluates the inputs used to generate it or last accepted for it.
 
 ## Limits at a glance {#limits-at-a-glance}
 

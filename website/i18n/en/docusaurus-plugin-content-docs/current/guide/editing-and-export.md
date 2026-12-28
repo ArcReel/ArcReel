@@ -21,7 +21,12 @@ The timeline has four tracks (**Video**, **Narration**, **Subtitles**, and **Mus
 - **Split and delete.** Move the playhead inside a clip and press `S` or click **Split**. Select a clip and press `Delete` to remove it. Undo and redo append new revisions to the active timeline.
 - **Volume, hold, and transitions.** Use the **Inspector** to adjust source audio volume, end **Hold** duration, and the **Transition** to the next clip. Selectable transitions for new cuts are **Hard cut**, **Dissolve**, **Fade through black**, and **Fade through white**.
 - **Fix missing clips and edit shots.** Click the missing-video badge in the toolbar to jump to gaps. If a swapped video is shorter than the clip's out point, the issue list shows the shortfall so you can choose a longer version or trim the out point. Click **Edit prompt** in the inspector to revise and regenerate the underlying shot; every clip reusing that shot receives the new version.
-- **Check a video score.** Select a shot clip to see its source video version and any available score at the top of the inspector. The score covers the full source video and stays the same when you change the in or out point.
+
+### Check the source video and cut points {#trim-ending}
+
+Select a shot clip on the timeline. The top of the inspector shows the source video version and its [media evaluation](./assets-and-storyboard.md#media-evaluation) score when available, such as **92/100**. A version chosen automatically carries the **Auto-picked** badge. The score covers the entire source video and stays the same when you trim a clip.
+
+Play through the cut to check that the action finishes and listen for the end of the last line. Drag the clip edges to adjust the in and out points. If you need different footage, compare existing versions first. Check which clips share the shot before switching versions.
 
 ## Voiceover and character speech {#voiceover-and-speech}
 
