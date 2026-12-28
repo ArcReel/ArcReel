@@ -161,3 +161,12 @@ def test_classify_transport_error_uses_structured_status_and_exception_types():
 )
 def test_normalize_mcp_client_name(client_name, vendor_client, user_agent, expected):
     assert normalize_mcp_client_name(client_name, vendor_client=vendor_client, user_agent=user_agent) == expected
+
+
+def test_decision_catalog_binding_replaces_private_deployment_id(monkeypatch):
+    from lib.catalog.user_entries import new_entry
+    from tests.catalog_support import catalog_of, install_catalog
+
+    entry = new_entry(maker="sample", name="inspector", media_type="decision")
+    install_catalog(monkeypatch, catalog_of((entry,), {}))
+    assert normalize_model_id("ep-private", entry_binding="sample/inspector") == ("sample/inspector", True)

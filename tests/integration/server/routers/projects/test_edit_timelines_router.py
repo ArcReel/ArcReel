@@ -120,3 +120,51 @@ async def test_edit_overview_states_the_episode_timelines(timeline_project: Proj
     assert response.status_code == 200
     body = response.json()
     assert (body["timeline_count"], body["latest"]["name"], body["stale_final_cuts"]) == (1, "完整版", [])
+
+
+def test_create_reports_retained_auto_pick(timeline_project, monkeypatch, evaluation_events):
+    from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
+    from lib.project.resource_paths import resource_relative_path
+    from lib.telemetry.client import telemetry
+    from tests.fakes import use_project_manager
+
+    use_project_manager(monkeypatch, timeline_project)
+    root = timeline_project.get_project_path("demo")
+    vm = VersionManager(root)
+    for unit in ("E1U1", "E1U2"):
+        current = root / resource_relative_path("reference_videos", unit)
+        current.parent.mkdir(parents=True, exist_ok=True)
+        current.write_bytes(b"clip")
+        version = vm.add_version(
+            "reference_videos", unit, "private prompt", current, candidate_group_id="private-group"
+        )
+        vm.set_evaluation(
+            "reference_videos",
+            unit,
+            version,
+            MediaEvaluationRecord(
+                score=85, auto_selected=unit == "E1U1", input_mode="native_av", model="openai/ep-private"
+            ),
+        )
+
+    client = _client(EditTimelineService(timeline_project))
+    created = client.post("/api/v1/projects/demo/episodes/1/edit-timelines", json={"from": "script", "name": "完整版"})
+    assert created.status_code == 201
+    assert evaluation_events() == [
+        {
+            "phase": "feedback",
+            "feedback_source": "timeline_create",
+            "auto_pick_kept": True,
+            "project_hash": telemetry.anon_ref("demo"),
+            "target_hash": telemetry.anon_ref("E1U1"),
+            "candidate_group_hash": telemetry.anon_ref("private-group"),
+            "resource_type": "reference_videos",
+            "input_mode": "native_av",
+            "provider_host": "official:openai",
+            "model_id": "custom_redacted",
+            "model_known": False,
+            "picked_score": 85,
+            "auto_picked_score": 85,
+            "score_delta": 0,
+        }
+    ]

@@ -585,3 +585,52 @@ async def test_asset_and_version_projections_only_report_matching_pending_versio
     assert await versions.asset_evaluations("demo") == {}
     history = await versions.read_resource_versions("demo", "characters", "Alice")
     assert [v["version"] for v in history["versions"] if v.get("evaluation_state") == "pending"] == [1]
+
+
+def test_restore_reports_overturn_within_same_group(tmp_path, monkeypatch, db_factory, evaluation_events):
+    from lib.artifacts.version_manager import MediaEvaluationRecord
+    from lib.telemetry.client import telemetry
+
+    pm, root = _create_project(tmp_path)
+    pm.update_project(
+        "demo",
+        lambda project: project.update(
+            characters={"Alice": {"description": "desc", "character_sheet": "characters/Alice.png"}}
+        ),
+    )
+    vm = VersionManager(root)
+    current = root / "characters" / "Alice.png"
+    current.parent.mkdir(exist_ok=True)
+    for score, group in [(70, "private-group"), (90, "private-group"), (95, "other-group")]:
+        current.write_bytes(str(score).encode())
+        version = vm.add_version("characters", "Alice", "private prompt", current, candidate_group_id=group)
+        vm.set_evaluation(
+            "characters",
+            "Alice",
+            version,
+            MediaEvaluationRecord(
+                score=score, auto_selected=score != 70, model="openai/ep-private", input_mode="image"
+            ),
+        )
+
+    with _make_client(monkeypatch, pm, db_factory) as client:
+        assert client.post("/api/v1/projects/demo/versions/characters/Alice/restore/1").status_code == 200
+
+    assert evaluation_events() == [
+        {
+            "phase": "feedback",
+            "feedback_source": "version_restore",
+            "auto_pick_kept": False,
+            "project_hash": telemetry.anon_ref("demo"),
+            "target_hash": telemetry.anon_ref("Alice"),
+            "candidate_group_hash": telemetry.anon_ref("private-group"),
+            "resource_type": "characters",
+            "input_mode": "image",
+            "provider_host": "official:openai",
+            "model_id": "custom_redacted",
+            "model_known": False,
+            "picked_score": 70,
+            "auto_picked_score": 90,
+            "score_delta": -20,
+        }
+    ]

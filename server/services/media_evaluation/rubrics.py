@@ -128,7 +128,7 @@ def evaluation_record(
             speech = "checked"
         elif grounding.dialogue or signals.audio_state in ("sound", "unknown"):
             speech = "unchecked"
-        coverage = {"speech_state": speech, "audio_state": signals.audio_state}
+        coverage |= {"speech_state": speech, "audio_state": signals.audio_state}
     return MediaEvaluationRecord(
         score=score,
         confidence=confidence,

@@ -1072,3 +1072,30 @@ def test_detect_locale_falls_back_from_c_locale_to_posix_env(monkeypatch: pytest
     assert client_mod._detect_locale({"LANG": "zh_CN.UTF-8"}) == "zh_CN"
     assert client_mod._detect_locale({"LC_ALL": "C.UTF-8", "LANG": "en_US.UTF-8@euro"}) == "en_US"
     assert client_mod._detect_locale({"LANG": "C"}) == "unknown"
+
+
+@pytest.mark.parametrize(("setting", "status"), [("", "ready"), ("off", "off"), ("missing/judge", "unavailable")])
+async def test_snapshot_distinguishes_configured_decision_lane_from_selection(
+    bound_db_factory, monkeypatch, setting, status
+):
+    from lib.config.service import ConfigService
+    from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+    from server.telemetry_snapshot import instance_snapshot
+
+    monkeypatch.setattr(client.telemetry, "hosts", {})
+    monkeypatch.setattr(client.telemetry, "endpoints", {})
+    async with bound_db_factory() as session:
+        await CustomProviderRepository(session).create_provider(
+            "Relay",
+            "openai",
+            "https://private.test/v1",
+            "key",
+            [{"model_id": "private-judge", "display_name": "Judge", "endpoint": "systemone"}],
+        )
+        await ConfigService(session).set_setting("default_decision_backend", setting)
+        await session.commit()
+
+    snapshot = await instance_snapshot()
+    assert snapshot["configured_lanes"] == ["decision"]
+    assert snapshot["decision_status"] == status
+    assert "private" not in str(snapshot)

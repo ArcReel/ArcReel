@@ -27,6 +27,7 @@ from lib.material.work_files import hold_work_file
 from lib.project.project_change_hints import emit_project_change_batch, project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
+from lib.telemetry.client import telemetry
 from lib.video_review.contact_sheet import build_contact_sheets
 from lib.video_review.signals import detect_signals
 from lib.video_runtime.decision import EffectiveDecisionTarget
@@ -320,7 +321,18 @@ async def evaluate_media(
     )
 
 
-def best_candidate(tasks: list[Task], history: dict) -> int | None:
+@dataclass(frozen=True)
+class CandidateRanking:
+    winner: int | None
+    skip_reason: str | None
+    candidate_count: int
+    top_score: int | None
+    runner_up_score: int | None
+    low_confidence: bool | None
+    profile: tuple[str | None, str | None] | None
+
+
+def rank_candidates(tasks: list[Task], history: dict) -> CandidateRanking | None:
     if any(t.status not in TERMINAL_TASK_STATUSES for t in tasks):
         return None
     succeeded = {(t.result_json or {}).get("version") for t in tasks if t.status == "succeeded"} - {None}
@@ -330,13 +342,13 @@ def best_candidate(tasks: list[Task], history: dict) -> int | None:
     evaluated: dict[int, MediaEvaluationRecord] = {}
     profiles = set()
     for row in history["versions"]:
-        if row.get("candidate_group_id") != tasks[0].candidate_group_id or row["version"] not in succeeded:
+        if row.get("candidate_group_id") != tasks[0].candidate_group_id or not row.get("evaluation"):
             continue
-        if not row.get("evaluation"):
+        if row["evaluation"].get("auto_selected"):
             return None
+        if row["version"] not in succeeded:
+            continue
         evaluation = MediaEvaluationRecord.model_validate(row["evaluation"])
-        if evaluation.auto_selected:
-            return None
         evaluated[row["version"]] = evaluation
         profiles.add((evaluation.rubric_version, evaluation.input_mode, evaluation.model))
         if evaluation.score < 50 or (evaluation.coverage or {}).get("speech_state") == "missing":
@@ -344,21 +356,42 @@ def best_candidate(tasks: list[Task], history: dict) -> int | None:
         ranked.append(
             (0 if evaluation.low_confidence else 1, evaluation.score, -row["candidate_index"], row["version"])
         )
-    if len(evaluated) != len(succeeded) or len(profiles) != 1 or not ranked:
-        return None
-    winner = max(ranked)
-    if winner[0] == 0:
-        runner_up = max(
-            (
-                item.score
-                for ver, item in evaluated.items()
-                if ver != winner[-1] and (item.coverage or {}).get("speech_state") != "missing"
-            ),
-            default=-100,
-        )
-        if winner[1] - runner_up <= 4:
-            return None
-    return winner[-1]
+    winner = None
+    reason = None
+    if len(evaluated) != len(succeeded):
+        reason = "incomplete_group"
+    elif len(profiles) > 1:
+        reason = "incomparable_group"
+    elif not ranked:
+        reason = "below_floor"
+    else:
+        confident, score, _, version = max(ranked)
+        if not confident and any(
+            score - item.score <= 4
+            for ver, item in evaluated.items()
+            if ver != version and (item.coverage or {}).get("speech_state") != "missing"
+        ):
+            reason = "uncertain_tie"
+        else:
+            winner = version
+
+    # Score spread includes every evaluation, even those ineligible for automatic selection.
+    by_score = sorted(evaluated.values(), key=lambda item: item.score, reverse=True)
+    top = by_score[0] if by_score else None
+    return CandidateRanking(
+        winner=winner,
+        skip_reason=reason,
+        candidate_count=len(succeeded),
+        top_score=top.score if top and len(by_score) >= 2 else None,
+        runner_up_score=by_score[1].score if len(by_score) >= 2 else None,
+        low_confidence=top.low_confidence if top else None,
+        profile=(top.input_mode, top.model) if top and len(profiles) == 1 else None,
+    )
+
+
+def best_candidate(tasks: list[Task], history: dict) -> int | None:
+    ranking = rank_candidates(tasks, history)
+    return ranking.winner if ranking else None
 
 
 async def select_candidate(tasks: list[Task]) -> bool:
@@ -371,31 +404,57 @@ async def select_candidate(tasks: list[Task]) -> bool:
     pm = get_project_manager()
     vm = VersionManager(await asyncio.to_thread(pm.get_project_path, project))
     history = await asyncio.to_thread(vm.get_versions, kind, resource_id)
-    winner = best_candidate(tasks, history)
-    if winner is None:
+    ranking = rank_candidates(tasks, history)
+    if ranking is None:
         return False
-    pick = CandidatePick(completed.candidate_group_id, min(t.queued_at for t in tasks))
-    try:
-        with candidate_pick.set(pick), project_change_source("worker"):
-            if kind in _VIDEO:
-                await restore_typed_media_resource(
-                    project_manager=pm,
-                    versions=vm,
-                    project_name=project,
-                    resource_type=kind,
-                    resource_id=resource_id,
-                    version=winner,
-                )
-            else:
-                await restore_non_typed_media_resource(
-                    project_manager=pm,
-                    project_name=project,
-                    resource_type=kind,
-                    resource_id=resource_id,
-                    version=winner,
-                    change_source="worker",
-                    user_id=completed.user_id,
-                )
-    except SelectionSuperseded:
-        return False
-    return True
+    reason = ranking.skip_reason
+    winner = ranking.winner
+    if winner is not None:
+        pick = CandidatePick(completed.candidate_group_id, min(t.queued_at for t in tasks))
+        try:
+            with candidate_pick.set(pick), project_change_source("worker"):
+                if kind in _VIDEO:
+                    await restore_typed_media_resource(
+                        project_manager=pm,
+                        versions=vm,
+                        project_name=project,
+                        resource_type=kind,
+                        resource_id=resource_id,
+                        version=winner,
+                    )
+                else:
+                    await restore_non_typed_media_resource(
+                        project_manager=pm,
+                        project_name=project,
+                        resource_type=kind,
+                        resource_id=resource_id,
+                        version=winner,
+                        change_source="worker",
+                        user_id=completed.user_id,
+                    )
+        except SelectionSuperseded:
+            reason = "manual_superseded"
+
+    selected = reason is None
+    if telemetry.enabled:
+        profile = {}
+        if ranking.profile:
+            mode, model = ranking.profile
+            profile = {"input_mode": mode, **telemetry.model_pair_properties(model)}
+        top, runner_up = ranking.top_score, ranking.runner_up_score
+        telemetry.media_evaluation(
+            phase="ranked",
+            project_hash=telemetry.anon_ref(project),
+            target_hash=telemetry.anon_ref(resource_id),
+            candidate_group_hash=telemetry.anon_ref(completed.candidate_group_id),
+            resource_type=kind,
+            candidate_count=ranking.candidate_count,
+            **profile,
+            top_score=top,
+            runner_up_score=runner_up,
+            score_spread=top - runner_up if top is not None and runner_up is not None else None,
+            low_confidence=ranking.low_confidence,
+            auto_selected=selected,
+            skip_reason=reason,
+        )
+    return selected
