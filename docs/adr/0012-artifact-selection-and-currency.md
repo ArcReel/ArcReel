@@ -8,9 +8,9 @@ status: accepted
 
 ## 版本选择
 
-同组任务和后台评估结束后，至少有两版生成成功才执行自动优选。单版只记录[媒体评估](0029-dedicated-decision-media-evaluation.md)。`best_candidate` 要求同组已评分的成功版本使用相同的模型、输入模式和评分规则版本。已有 `auto_selected` 标记的组不重复选择。
+同组任务和后台评估结束后，至少有两版生成成功才执行自动优选。单版只记录[媒体评估](0029-dedicated-decision-media-evaluation.md)。`best_candidate` 要求同组全部生成成功的版本均已完成评分，且使用相同的模型、输入模式和评分规则版本。已有 `auto_selected` 标记的组不重复选择。
 
-只有 `score >= 50` 且 `speech_state` 不为 `missing` 的版本才参与排名。优先选择未标记 `low_confidence` 的版本，再按分数从高到低、候选序号从小到大排序。没有合格版本，或合格版本全部为低置信度且最高分与最低分相差不超过 4 分时，保留原选择。
+只有 `score >= 50` 且 `speech_state` 不为 `missing` 的版本才参与排名。优先选择未标记 `low_confidence` 的版本，再按分数从高到低、候选序号从小到大排序。没有合格版本，或胜出版本为低置信度且领先其余非缺对白候选最高分不超过 4 分时，保留原选择。
 
 手动换版和「沿用旧图」都会记录 `manual_selection_at`。系统在写锁内复核当前版本仍属本组，且作者自该组首次排队以来没有手动选择。任一条件不满足就保留作者的选择。自动优选成功后在选中版本上记录 `auto_selected=true`。
 
