@@ -196,8 +196,7 @@ ArcReel 1.x 使用项目结构 `v23`，直接兼容从 `v0.40.0`（项目结构 
 | `CORS_ORIGINS` | `*` | 收紧为白名单时，须同时包含浏览器型 MCP 客户端的 Origin |
 | `ARCREEL_LOG_FILE_DISABLED` | `false` | 设为 `true` 后仅输出到 stdout，不再写入 `logs/`。旧变量 `ARCREEL_LOG_DIR` 已失效 |
 | `ARCREEL_OFFICIAL_SERVICE_URL` | 内置官方地址 | 市场统计与分享所用官方服务地址，设为空则关闭官方服务请求 |
-| `DO_NOT_TRACK` | 未设置 | 设为 `1` 关闭遥测上报，优先级高于 `ARCREEL_TELEMETRY_ENABLED` |
-| `ARCREEL_TELEMETRY_ENABLED` | `true` | 是否发送匿名使用统计与脱敏失败诊断 |
+| `DO_NOT_TRACK` | 未设置 | 设为 `1` 关闭匿名使用统计与脱敏失败诊断上报 |
 | `ARCREEL_SECRET_ENCRYPTION_KEY` | 数据根下 `runtime/secret-store.key` | 覆盖服务端密钥库主密钥，用于加密第三方 MCP 凭据 |
 
 **密钥与 MCP 约束**：

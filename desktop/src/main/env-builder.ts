@@ -11,7 +11,6 @@ const windowsKeys =
 
 const telemetryKeys = [
   "DO_NOT_TRACK",
-  "ARCREEL_TELEMETRY_ENABLED",
   "ARCREEL_TELEMETRY_FORCE",
   "ARCREEL_OFFICIAL_SERVICE_URL",
   "ARCREEL_CLI_PROXY",
@@ -75,12 +74,8 @@ export function buildSidecarEnv(
   for (const key of [...telemetryKeys, "CI", "GITHUB_ACTIONS"]) {
     if (effective[key] !== undefined) env[key] = effective[key];
   }
-  if (
-    !packaged &&
-    effective.ARCREEL_TELEMETRY_FORCE !== "1" &&
-    env.ARCREEL_TELEMETRY_ENABLED === undefined
-  ) {
-    env.ARCREEL_TELEMETRY_ENABLED = "false";
+  if (!packaged && effective.ARCREEL_TELEMETRY_FORCE !== "1") {
+    env.DO_NOT_TRACK = "1";
   }
   return {
     ...env,

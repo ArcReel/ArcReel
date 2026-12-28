@@ -28,8 +28,9 @@ def test_opt_out_precedes_force_and_test_detection():
         forced = {**env, "ARCREEL_TELEMETRY_FORCE": "1"}
         assert is_telemetry_enabled(forced)
         for override in (
+            {"DO_NOT_TRACK": "1"},
+            {"DO_NOT_TRACK": "true"},
             {"DO_NOT_TRACK": " Yes "},
-            {"ARCREEL_TELEMETRY_ENABLED": "false"},
             {"ARCREEL_OFFICIAL_SERVICE_URL": ""},
         ):
             assert not is_telemetry_enabled({**forced, **override})
