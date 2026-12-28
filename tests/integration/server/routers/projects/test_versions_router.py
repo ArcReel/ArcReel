@@ -550,3 +550,100 @@ def test_grid_cell_history_uses_frozen_prompt_only_for_matching_shot(tmp_path, m
         response = client.get("/api/v1/projects/demo/versions/storyboards/E1S01")
         prompts = {v["version"]: v["generation_prompt"] for v in response.json()["versions"]}
         assert prompts == {1: "冷雨\n夜景", 2: "provider prompt"}
+
+
+def test_bulk_evaluations_include_high_scores_and_two_segment_derivatives(tmp_path, monkeypatch, db_factory):
+    from lib.artifacts.version_manager import MediaEvaluationRecord
+
+    pm, root = _create_project(tmp_path)
+    project = pm.load_project("demo")
+    project["characters"] = {"Alice": {"description": "hero", "derivatives": {"Coat": {"description": "winter"}}}}
+    pm.save_project("demo", project)
+    vm = VersionManager(root)
+    source = root / "source.png"
+    source.write_bytes(b"picture")
+    for kind, key in [("characters", "Alice"), ("character_derivatives", "Alice/Coat")]:
+        version = vm.add_version(kind, key, "test", source)
+        vm.put_evaluation_once(kind, key, version, MediaEvaluationRecord(score=92 if kind == "characters" else 37))
+    with _make_client(monkeypatch, pm, db_factory) as client:
+        url = "/api/v1/projects/demo"
+        flags = client.get(url + "/asset-evaluations").json()
+        assert flags["Alice"][0]["score"] == 92
+        assert flags["Alice/Coat"][0]["score"] == 37
+
+
+async def test_asset_and_version_projections_only_report_matching_pending_version(
+    tmp_path, monkeypatch, bound_db_factory
+):
+    from lib.db.repositories.task_repo import TaskRepository
+
+    pm, root = _create_project(tmp_path)
+    use_project_manager(monkeypatch, pm)
+    pm.upsert_assets("demo", "characters", {"Alice": {"description": "hero"}})
+    vm = VersionManager(root)
+    source = root / "source.png"
+    source.write_bytes(b"picture")
+    vm.add_version("characters", "Alice", "test", source)
+    async with bound_db_factory() as session:
+        repo = TaskRepository(session)
+        task = await repo.enqueue(project_name="demo", task_type="character", media_type="image", resource_id="Alice")
+        await repo.claim_next("image")
+        await repo.mark_succeeded(
+            task["task_id"], {"resource_type": "characters", "resource_id": "Alice", "version": 1}
+        )
+    assert await versions.asset_evaluations("demo") == {
+        "Alice": [{"resource_type": "characters", "version": 1, "evaluation_state": "pending"}]
+    }
+    vm.add_version("characters", "Alice", "test", source)
+    assert await versions.asset_evaluations("demo") == {}
+    history = await versions.read_resource_versions("demo", "characters", "Alice")
+    assert [v["version"] for v in history["versions"] if v.get("evaluation_state") == "pending"] == [1]
+
+
+def test_restore_reports_overturn_within_same_group(tmp_path, monkeypatch, db_factory, evaluation_events):
+    from lib.artifacts.version_manager import MediaEvaluationRecord
+    from lib.telemetry.client import telemetry
+
+    pm, root = _create_project(tmp_path)
+    pm.update_project(
+        "demo",
+        lambda project: project.update(
+            characters={"Alice": {"description": "desc", "character_sheet": "characters/Alice.png"}}
+        ),
+    )
+    vm = VersionManager(root)
+    current = root / "characters" / "Alice.png"
+    current.parent.mkdir(exist_ok=True)
+    for score, group in [(70, "private-group"), (90, "private-group"), (95, "other-group")]:
+        current.write_bytes(str(score).encode())
+        version = vm.add_version("characters", "Alice", "private prompt", current, candidate_group_id=group)
+        vm.set_evaluation(
+            "characters",
+            "Alice",
+            version,
+            MediaEvaluationRecord(
+                score=score, auto_selected=score != 70, model="openai/ep-private", input_mode="image"
+            ),
+        )
+
+    with _make_client(monkeypatch, pm, db_factory) as client:
+        assert client.post("/api/v1/projects/demo/versions/characters/Alice/restore/1").status_code == 200
+
+    assert evaluation_events() == [
+        {
+            "phase": "feedback",
+            "feedback_source": "version_restore",
+            "auto_pick_kept": False,
+            "project_hash": telemetry.anon_ref("demo"),
+            "target_hash": telemetry.anon_ref("Alice"),
+            "candidate_group_hash": telemetry.anon_ref("private-group"),
+            "resource_type": "characters",
+            "input_mode": "image",
+            "provider_host": "official:openai",
+            "model_id": "custom_redacted",
+            "model_known": False,
+            "picked_score": 70,
+            "auto_picked_score": 90,
+            "score_delta": -20,
+        }
+    ]

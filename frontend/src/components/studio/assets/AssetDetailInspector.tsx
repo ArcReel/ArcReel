@@ -4,6 +4,7 @@ import { PickerButton } from "../materials/MaterialPickerDialog";
 import { VersionActions } from "../shared/CandidateVersions";
 import { TargetCatalog } from "../shared/TargetOverrideControls";
 import { SheetControls } from "./SheetControls";
+import { useAssetEvaluations } from "./useAssetEvaluations";
 import { useVersions } from "../shared/versions";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -151,7 +152,12 @@ export function AssetDetailInspector({
   const sheet = useSheetGeneration(projectName, `${assetType}/${name}`, !!gallery.sheetPath && sheetStatus?.status !== "missing", !generating, count, () => setCount(1));
   const submit = () => writes.track(sheet.generate());
   const history = useVersions(projectName, VERSION_RESOURCE[assetType], name);
-  const current = history.list?.find(version => version.is_current);
+  const selected = history.list?.find(version => version.is_current);
+  const fallback = useAssetEvaluations(projectName)?.[name]?.find(item =>
+    item.resource_type === VERSION_RESOURCE[assetType] && item.version === selected?.version);
+  const current = selected && !selected.evaluation && fallback
+    ? { ...selected, evaluation: fallback.evaluation_state ? undefined : fallback, evaluation_state: fallback.evaluation_state }
+    : selected;
   const basis = current?.artifact_image_basis;
   const staleConfirm = useStaleRegenerateConfirm({
     original: basis?.inputs?.asset?.description,

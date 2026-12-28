@@ -62,6 +62,7 @@ import { ShotPresence } from "./ShotPresence";
 import { ImageEditDialog } from "../assets/dialogs/ImageEditDialog";
 import { useAssetDialog } from "../assets/dialogs/useAssetDialog";
 import { ShotGridSplit, useReviewableGrids } from "./ShotGridSplit";
+import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { ShotStaleBanner } from "./ShotStaleBanner";
 
 function useCurrentShot(inlineId?: string) {
@@ -345,6 +346,10 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           video={needsBoard ? undefined : modelMeta.videoSetup} />}
         {inlineId ? (
           <div className="space-y-3 px-2 py-1">
+            <div className="flex flex-wrap items-center gap-1 empty:hidden">
+              {needsBoard && <MediaScoreBadge evaluation={shot.flags?.find(item => item.resource_type === "storyboards")} prefix={t("shots_preview_image")} />}
+              {(!needsBoard || shot.video) && <MediaScoreBadge evaluation={shot.flags?.find(item => item.resource_type === (reference ? "reference_videos" : "videos"))} prefix={t("shots_preview_video")} />}
+            </div>
             {needsBoard && <ShotStaleBanner shot={shot} disabled={readOnly || pending} dirty={storyboardDirty}
               onRefresh={read.retryStatus} onKeepingChange={setKeeping} />}
             <fieldset disabled={readOnly || pending} className="min-w-0">

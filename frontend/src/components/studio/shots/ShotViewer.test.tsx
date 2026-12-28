@@ -63,9 +63,11 @@ it("compares video versions when opened from the video pane of a side-by-side st
   });
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.spyOn(API, "getVersions").mockResolvedValue({
-    current_version: 2, resource_type: "videos", resource_id: id,
-    versions: [1, 2].map((version) => ({ version, filename: "a", file: version + ".mp4", file_size: 1,
-      created_at: "2026-08-01", is_current: version === 2 })),
+    current_version: 3, resource_type: "videos", resource_id: id,
+    versions: [1, 2, 3].map((version) => ({ version, filename: "a", file: version + ".mp4", file_size: 1,
+      created_at: "2026-08-01", is_current: version === 3, candidate_group_id: "group",
+      evaluation: { auto_selected: version === 3, score: version * 30, confidence: 1 },
+    })),
   });
   const { unmount } = render(<StudioContext.Provider value={context}>
     <ShotViewer read={{ shots: [shot], kind: "segments", file: "episode_1.json", revision: 1, status: "ready" }}
@@ -73,6 +75,9 @@ it("compares video versions when opened from the video pane of a side-by-side st
   </StudioContext.Provider>);
   fireEvent.click(await screen.findByRole("button", { name: "对比" }));
   expect(screen.getByRole("dialog").querySelectorAll("video")).toHaveLength(2);
+  expect(screen.getByText("90分")).toBeVisible();
+  expect(screen.getByText("60分")).toBeVisible();
+  expect(screen.getByText("自动优选")).toBeVisible();
   unmount();
 });
 

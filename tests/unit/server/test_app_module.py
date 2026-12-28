@@ -42,6 +42,7 @@ def _stub_unit_lifespan(monkeypatch):
 
     worker = stub_lifespan_dependencies(monkeypatch)
     monkeypatch.setattr(app_module, "async_session_factory", _noop_session)
+    monkeypatch.setattr(app_module.PostGenerationCoordinator, "start", _noop_async)
     monkeypatch.setattr(official_sync, "load_synced_data", _noop_async)
     monkeypatch.setattr(user_entries, "reload_user_entries", _noop_async)
     monkeypatch.setattr(provider_models, "reload_user_added_models", _noop_async)
@@ -53,48 +54,34 @@ def _stub_unit_lifespan(monkeypatch):
 
 class TestAppModule:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("failing_service", ["assistant", "worker"])
+    @pytest.mark.parametrize("failing_service", ["assistant", "worker", "evaluation"])
     @pytest.mark.usefixtures("app_lifespan_stubs")
-    async def test_lifespan_drains_both_services_before_closing_shared_resources(self, monkeypatch, failing_service):
+    async def test_lifespan_drains_services_in_order_even_after_failure(self, monkeypatch, failing_service):
         worker = _stub_unit_lifespan(monkeypatch)
-        assistant_started = asyncio.Event()
-        worker_started = asyncio.Event()
-        failure_raised = asyncio.Event()
-        drained = set()
-        closed = set()
+        order = []
         failure = RuntimeError(f"{failing_service} shutdown failed")
 
         async def finish(name):
+            order.append(name)
             if name == failing_service:
-                task = asyncio.current_task()
-                assert task is not None
-                task.add_done_callback(lambda _: failure_raised.set())
                 raise failure
-            await failure_raised.wait()
-            drained.add(name)
 
-        async def shutdown_assistant():
-            assistant_started.set()
-            await worker_started.wait()
-            await finish("assistant")
+        async def stop_evaluation(self, *, grace_seconds):
+            assert grace_seconds == 5.0
+            await finish("evaluation")
 
-        async def stop_worker():
-            worker_started.set()
-            await assistant_started.wait()
-            await finish("worker")
+        shutdown_events = app_module.ProjectEventService.shutdown
 
-        async def close_db():
-            assert drained == {"worker", "assistant"} - {failing_service}
-            closed.add("db")
+        async def stop_events(self):
+            await shutdown_events(self)
+            await finish("events")
 
-        async def close_http():
-            assert drained == {"worker", "assistant"} - {failing_service}
-            closed.add("http")
-
-        monkeypatch.setattr(app_module.assistant.assistant_service, "shutdown", shutdown_assistant)
-        monkeypatch.setattr(worker, "stop", stop_worker)
-        monkeypatch.setattr(app_module, "close_db", close_db)
-        monkeypatch.setattr(app_module, "shutdown_http_client", close_http)
+        monkeypatch.setattr(worker, "stop", lambda: finish("worker"))
+        monkeypatch.setattr(app_module.assistant.assistant_service, "shutdown", lambda: finish("assistant"))
+        monkeypatch.setattr(app_module.PostGenerationCoordinator, "stop", stop_evaluation)
+        monkeypatch.setattr(app_module.ProjectEventService, "shutdown", stop_events)
+        monkeypatch.setattr(app_module, "close_db", lambda: finish("db"))
+        monkeypatch.setattr(app_module, "shutdown_http_client", lambda: finish("http"))
 
         async with asyncio.timeout(5):
             with pytest.raises(RuntimeError) as exc:
@@ -102,7 +89,7 @@ class TestAppModule:
                     pass
 
         assert exc.value is failure
-        assert closed == {"db", "http"}
+        assert order == ["worker", "assistant", "evaluation", "events", "http", "db"]
 
     @pytest.fixture
     def startup_state_reset(self):

@@ -409,18 +409,23 @@ it("locks in-flight generation, retries the same intent and assigns a fresh id a
 
 it("refreshes global candidates, compares siblings and restores the draft after reuse", async () => {
   const user = userEvent.setup();
+  const evaluation = {
+    score: 96, confidence: 1, auto_selected: true,
+  };
   const first: MaterialRecord = {
     ...photo,
     scope: "global",
     relative_path: "global_materials/images/one.png",
-    generation_params: { model: "p/new", candidate_group_id: "A", candidate_index: 0, count: 2 },
+    generation_params: { model: "p/new", candidate_group_id: "A", candidate_index: 0, count: 2, evaluation },
   };
   const sibling = {
     ...first,
     id: "two",
     name: "夜色",
     relative_path: "global_materials/images/two.png",
-    generation_params: { ...first.generation_params, candidate_index: 1 },
+    generation_params: { ...first.generation_params, candidate_index: 1,
+      evaluation: { ...evaluation, auto_selected: false, score: 41 },
+    },
   };
   vi.mocked(materialsApi.list).mockResolvedValueOnce(page(first)).mockResolvedValue(page(first, sibling));
   render(<MaterialLibrary />);
@@ -452,6 +457,9 @@ it("refreshes global candidates, compares siblings and restores the draft after 
     expect(full).toBeVisible();
   }
   await user.click(dialog.getByRole("button", { name: "卷帘" }));
+  expect(dialog.getByText("自动优选")).toBeVisible();
+  expect(dialog.getByText("96分")).toBeVisible();
+  expect(dialog.getByText("41分")).toBeVisible();
   const wipePreview = viewer.querySelector(`img[src="${materialUrl(undefined, sibling, 640)}"]`);
   expect(wipePreview).toBeInTheDocument();
   fireEvent.load(viewer.querySelector(`img[src="${materialUrl(undefined, sibling)}"]`)!);

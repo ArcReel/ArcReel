@@ -7,7 +7,7 @@
    关联）；成功以 ``call.success(result)`` 显式递交 backend 结果对象；``Exception`` 分支自动
    翻 failed（脱敏文本截断落 ``error_message``，可识别的失败类别另落 ``error_code`` + ``error_params``，
    见 :mod:`lib.billing.call_failure`）后原样重抛，且记账失败不吞原异常；``CancelledError`` 先结算为
-   cancelled（零费用）再原样重抛；正常退出未声明成功抛 ``RuntimeError``。
+   cancelled（保留已完成的决策请求用量）再原样重抛；正常退出未声明成功抛 ``RuntimeError``。
 2. **resume 补账**（``resume_success`` / ``resume_failed`` / ``resume_cancelled``）—— 按 ``call_id`` 精准翻 pending，
    幂等守卫（``WHERE status='pending'``）由仓储承担；finalize 自身异常不吞、直接冒泡（交
    worker finally 兜底）。``resume_failed`` 收调用方手上的异常或失败原文，与记账括号同经
@@ -258,7 +258,7 @@ class Ledger:
         try:
             yield call
         except asyncio.CancelledError:
-            if await self._finish_cancelled(call_id):
+            if await self._finish_cancelled(call_id, call._failed_settlement() if call_type == "decision" else None):
                 self._emit_recorded(project_name, call_id, CallStatus.CANCELLED)
             raise
         except Exception as exc:
@@ -473,23 +473,25 @@ class Ledger:
                 telemetry_error_code=telemetry_error_code,
             )
 
-    async def _finish_cancelled(self, call_id: int) -> bool:
+    async def _finish_cancelled(self, call_id: int, settlement: SettlementInput | None = None) -> bool:
         """翻 cancelled；返回是否真的写进去了（写失败时不发事件）。
 
         取消分支同样不吞 CancelledError：写入失败仅记日志，取消照常重抛
         （行留 pending，交由取消方的兜底结算或启动收口）。
         """
         try:
-            await self._settle(self._write_cancelled(call_id))
+            await self._settle(self._write_cancelled(call_id, settlement))
         except Exception:
             logger.exception("ledger 取消分支记账写入自身失败 call_id=%s（取消照常重抛）", call_id)
             return False
         return True
 
-    async def _write_cancelled(self, call_id: int) -> None:
+    async def _write_cancelled(self, call_id: int, settlement: SettlementInput | None = None) -> None:
         async with self._session_factory() as session:
             await UsageRepository(session).finish_call(
-                call_id, status=CallStatus.CANCELLED, settlement=SettlementInput(cost_amount=0.0)
+                call_id,
+                status=CallStatus.CANCELLED,
+                settlement=settlement if settlement and settlement.usage else SettlementInput(cost_amount=0.0),
             )
 
     async def _finalize(

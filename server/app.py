@@ -147,6 +147,7 @@ from server.routers.providers import (
 from server.routers.system import api_keys, object_storage, onboarding, system, system_config, usage
 from server.routers.system import auth as auth_router
 from server.services.decision_service import DecisionService
+from server.services.media_evaluation.coordinator import PostGenerationCoordinator
 from server.services.project.coalesce import RequestCoalescer, application_reads
 from server.services.project.project_events import ProjectEventService
 from server.services.tasks.generation_context import invalidate_backend_cache
@@ -446,6 +447,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
 
     logger.info("启动 GenerationWorker...")
     app.state.decision_service = DecisionService()
+    post_evaluation = PostGenerationCoordinator(app.state.decision_service)
+    app.state.post_evaluation = post_evaluation
+    await post_evaluation.start()
     worker = create_generation_worker()
     app.state.generation_worker = worker
     from server.services.tasks.worker_runtime import register_active_generation_worker
@@ -499,19 +503,20 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         await stop_loop_stall_probe(stall_probe)
 
         assistant.assistant_service.session_manager.set_activity_listener(None)
-        logger.info("正在停止 ProjectEventService...")
-        await project_event_service.shutdown()
-        logger.info("ProjectEventService 已停止")
-
-        logger.info("正在停止 Agent 会话与 GenerationWorker...")
         from server.agent_runtime.cli_manager import cleanup_windows_pi, get_cli_lifecycle_manager
 
-        results = await asyncio.gather(
-            get_cli_lifecycle_manager().shutdown(),
-            assistant.assistant_service.shutdown(),
-            worker.stop(),
-            return_exceptions=True,
-        )
+        results = []
+        for stop in (
+            worker.stop,
+            assistant.assistant_service.shutdown,
+            lambda: post_evaluation.stop(grace_seconds=5.0),
+            project_event_service.shutdown,
+            get_cli_lifecycle_manager().shutdown,
+        ):
+            try:
+                await stop()
+            except BaseException as exc:
+                results.append(exc)
         register_active_generation_worker(None)
 
         from lib.custom_provider.endpoint_test import shutdown_trial_runs

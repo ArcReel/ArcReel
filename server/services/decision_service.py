@@ -78,10 +78,17 @@ class DecisionService:
         project_name: str | None = None,
         user_id: str = DEFAULT_USER_ID,
         segment_id: str | None = None,
+        evaluation_task_id: str | None = None,
+        expected_target: EffectiveDecisionTarget | None = None,
     ) -> DecisionResponse | None:
-        _, backend = await self._current()
-        if backend is None:
+        selection, backend = await self._current()
+        if backend is None or (expected_target and selection.target != expected_target):
             return None
         return await backend.decide(
-            request, ledger=self._ledger, project_name=project_name, user_id=user_id, segment_id=segment_id
+            request,
+            ledger=self._ledger,
+            project_name=project_name,
+            user_id=user_id,
+            segment_id=segment_id,
+            evaluation_task_id=evaluation_task_id,
         )

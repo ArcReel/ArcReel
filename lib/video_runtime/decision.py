@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,12 @@ EffectiveDecisionCapabilities = DecisionFacts
 class EffectiveDecisionTarget(ProviderModel):
     endpoint: str
     capabilities: EffectiveDecisionCapabilities
+    transport_id: str = ""
+
+
+def _transport_id(base_url: str | None) -> str:
+    # Targets are included in system config responses. Keep private URLs out of them.
+    return hashlib.sha256((base_url or "").strip().rstrip("/").encode()).hexdigest()
 
 
 async def decision_backends(session: AsyncSession) -> dict[EffectiveDecisionTarget, DecisionBackend]:
@@ -43,7 +50,9 @@ async def decision_backends(session: AsyncSession) -> dict[EffectiveDecisionTarg
                 continue
             try:
                 endpoint = builtin_model_endpoint(provider_id, "decision", view.model_id)
-                target = EffectiveDecisionTarget(provider_id, view.model_id, endpoint, facts)
+                target = EffectiveDecisionTarget(
+                    provider_id, view.model_id, endpoint, facts, _transport_id(credential.base_url)
+                )
                 if endpoint == "gemini-vertex-decisions":
                     path = await asyncio.to_thread(credential.credentials_file)
                     if path and await asyncio.to_thread(Path(path).is_file):
@@ -89,5 +98,8 @@ async def decision_backends(session: AsyncSession) -> dict[EffectiveDecisionTarg
         except ValueError:
             logger.warning("Skipping invalid decision backend %s/%s", provider.provider_id, row.model_id)
             continue
-        backends[EffectiveDecisionTarget(provider.provider_id, row.model_id, row.endpoint, backend.facts)] = backend
+        target = EffectiveDecisionTarget(
+            provider.provider_id, row.model_id, row.endpoint, backend.facts, _transport_id(backend.base_url)
+        )
+        backends[target] = backend
     return backends

@@ -58,6 +58,8 @@ In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in sc
 4. Click **Open viewer** or press Space to browse the episode with arrow keys and compare versions in **Side by side** or **Slider** mode. When a shot has both a storyboard and a video, click **Side by side** below the stage to compare the opening frame against playback.
 5. When **Prompt changed** appears above the storyboard prompt, click **Review changes** to compare the original prompt with the saved one. If the image still fits, save your edits and click **Keep existing image** at no cost.
 
+With evaluation enabled, asset sheets, character looks, storyboards, and videos show a score out of 100. Use it to judge visual quality and how closely the result matches the request. Click **Side by side** to see the storyboard and video scores together. When a group has several candidates with comparable scores, ArcReel can mark a suitable version as **Auto-selected**. You can still choose another version.
+
 ### Grid storyboards and splitting {#grid-storyboards}
 
 In non-ad storyboard-to-video projects, you can draw consecutive shots on one composite grid image to keep style and framing aligned, then split the grid into individual frames:

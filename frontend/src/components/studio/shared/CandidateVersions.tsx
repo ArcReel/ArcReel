@@ -1,6 +1,7 @@
 import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BookmarkPlus, FlaskConical } from "lucide-react";
+import { MediaScoreBadge } from "./MediaScoreBadge";
 import type { VersionInfo } from "@/api";
 import { materialsApi } from "@/api/materials";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
@@ -55,9 +56,19 @@ function historicalDraft(info: VersionInfo, resource: string): FreeGenerationEst
   };
 }
 
-export function VersionActions({ project, resource, id, info, compact }: {
+interface VersionActionProps {
   project: string; resource: string; id: string; info: VersionInfo; compact?: boolean;
-}) {
+}
+
+export function VersionActions(props: VersionActionProps) {
+  const { info } = props;
+  return <div className="flex flex-wrap items-center gap-1">
+    <MediaScoreBadge evaluation={info.evaluation} pending={info.evaluation_state === "pending"} />
+    <VersionButtons {...props} />
+  </div>;
+}
+
+export function VersionButtons({ project, resource, id, info, compact }: VersionActionProps) {
   const { t } = useTranslation("dashboard");
   const studio = useContext(StudioContext);
   const confirmLeave = useConfirmLeave();
@@ -81,11 +92,11 @@ export function VersionActions({ project, resource, id, info, compact }: {
     studio.go({ ...studio.location, view: "materials", selection: null, review: undefined });
   });
   const size = compact ? "icon-sm" : "xs";
-  return <div className="flex flex-wrap items-center gap-1">
+  return <>
     <Button size={size} variant="ghost" title={t("mat_save")} aria-label={t("mat_save") + " · v" + info.version}
       disabled={busy} onClick={() => void save()}><BookmarkPlus aria-hidden />{!compact && t("mat_save")}</Button>
     {studio && <Button size={size} variant="ghost" title={t("candidate_continue")} aria-label={t("candidate_continue") + " · v" + info.version}
       className="h-auto min-h-7 whitespace-normal" onClick={continueInMaterials}>
       <FlaskConical aria-hidden />{!compact && t("candidate_continue")}</Button>}
-  </div>;
+  </>;
 }

@@ -19,7 +19,7 @@ import { shotDraftKey, useShotDrafts } from "./shot-draft";
 import { ShotInspector, ShotInspectorTitle } from "./ShotInspector";
 
 const target = { project: "demo", episode: 1, id: "E1S01" };
-const context = { location: { ...target, selection: { kind: "shot", shot_id: target.id } }, go: vi.fn() } as unknown as StudioContextValue;
+const context = { location: { ...target, view: "workbench", stage: "shots", selection: { kind: "shot", shot_id: target.id } }, go: vi.fn() } as unknown as StudioContextValue;
 const original = { segment_id: target.id, novel_text: "旧文", image_prompt: "旧画面" };
 const read: EpisodeScriptRead = { kind: "segments", file: "episode_1.json", revision: 3, status: "ready",
   shots: [shotFacts(original, "segments"), shotFacts({ segment_id: "E1S02" }, "segments")] };
@@ -537,6 +537,46 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
     count: 4, action: resource === "storyboard" ? "storyboard" : "video", scope: "single",
   }));
   await waitFor(() => expect(count).toHaveValue("1"));
+});
+
+it("分镜图和视频提示词表单不重复显示预览区的评分状态", () => {
+  const shot = shotFacts({ ...original, generated_assets: { storyboard_image: "board.png", video_clip: "clip.mp4" } }, "segments");
+  inspector({ ...read, shots: [{ ...shot, flags: [
+    { resource_type: "videos", version: 2, evaluation_state: "pending" },
+    { resource_type: "storyboards", version: 1, score: 31, confidence: 1, auto_selected: false },
+  ] }] });
+  expect(screen.getByLabelText("分镜图提示词")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "视频提示词" })).toBeVisible();
+  expect(screen.queryByText("31分")).not.toBeInTheDocument();
+  expect(screen.queryByText(/评估中…/)).not.toBeInTheDocument();
+});
+
+function evaluatedVideo(): EpisodeScriptRead {
+  catalogWithoutDefaults();
+  return { ...read, shots: [{
+    ...read.shots[0], image: "board.png", video: "clip.mp4", status: {
+      storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
+      kept_from_older_prompt: false, storyboard_stale_diff: null,
+    },
+    flags: [{ resource_type: "videos", version: 2, score: 64, confidence: 1, auto_selected: false }],
+  }] };
+}
+
+it("分镜图过期时禁用视频重生成，评分提示留在预览区", () => {
+  inspector(evaluatedVideo());
+  expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
+  expect(screen.queryByText("视频 64分")).not.toBeInTheDocument();
+});
+
+it("分镜图过期时，行内编辑器显示分镜评分，视频可用后仍能看到视频评分", () => {
+  const script = evaluatedVideo();
+  const { flags = [], ...shot } = script.shots[0];
+  const board = { resource_type: "storyboards", version: 1, evaluation_state: "pending" } as const;
+  const { update } = inspector({ ...script, shots: [{ ...shot, video: null, flags: [board] }] }, target.id);
+  expect(screen.getByText("分镜图 评估中…")).toBeVisible();
+
+  update({ ...script, shots: [{ ...shot, flags: [board, ...flags] }] });
+  expect(screen.getByText("视频 64分")).toBeVisible();
 });
 
 it("renders dedicated voiceover box, alerts on mixed speech, and extracts legacy {} voiceover in reference_video", async () => {

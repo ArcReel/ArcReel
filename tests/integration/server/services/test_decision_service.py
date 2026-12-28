@@ -73,6 +73,7 @@ async def test_decision_service_auto_and_pin(db_factory: async_sessionmaker[Asyn
         assert await service.current_target() is first
         config = client.get("/system/config")
         assert "secret-key" not in config.text
+        assert "relay.test" not in config.text
         assert config.json()["options"]["decision"]["automatic"]["model_id"] == "all"
 
         def choose(value: str):
@@ -175,3 +176,34 @@ async def test_decision_service_expires_pinned_model_at_utc_sunset(
     assert selection.target is None
     assert selection.automatic
     assert selection.automatic.model_id == "other"
+
+
+async def test_prepared_request_is_not_sent_to_reconfigured_provider(db_factory: async_sessionmaker[AsyncSession]):
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            "Relay",
+            "openai",
+            "https://relay.test/v1",
+            "key",
+            [{"model_id": "judge", "display_name": "Judge", "endpoint": "systemone"}],
+        )
+        await session.commit()
+    service = DecisionService(db_factory)
+    prepared = await service.current_target()
+    assert prepared
+    async with db_factory() as session:
+        await CustomProviderRepository(session).update_provider(provider.id, base_url="https://other.test/v1")
+        await session.commit()
+    service.invalidate()
+    current = await service.current_target()
+    assert current
+    assert current.pair_key == prepared.pair_key
+    request = DecisionRequest((), "test", {"ok": BinaryQuestion("ok?")})
+    with capture_http() as router:
+        route = router.post("https://other.test/v1/systemone").respond(
+            json={"answers": {"ok": {"probability": 1}}, "usage": {"input_tokens": 1}}
+        )
+        assert await service.decide(request, expected_target=prepared) is None
+        assert not route.called
+        assert await service.decide(request, expected_target=current)
+        assert route.call_count == 1

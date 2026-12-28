@@ -136,6 +136,7 @@ def _compose(
     unit_id: str,
     version: int,
     sheet_label: str,
+    annotate_signals: bool,
 ) -> ContactSheet:
     aspect = images[0].width / images[0].height
     label_height = _LABEL_HEIGHT * (2 if any(tags) else 1)
@@ -147,12 +148,13 @@ def _compose(
     draw = ImageDraw.Draw(sheet)
     header_font = ImageFont.load_default(size=_HEADER_FONT_SIZE)
     label_font = ImageFont.load_default(size=_LABEL_FONT_SIZE)
-    draw.text(
-        (_PADDING, (_HEADER_HEIGHT - _HEADER_FONT_SIZE) // 2),
-        f"{unit_id}  v{version}  {sheet_label}" if version else f"{unit_id}  {sheet_label}",
-        fill=_TEXT,
-        font=header_font,
-    )
+    if annotate_signals:
+        draw.text(
+            (_PADDING, (_HEADER_HEIGHT - _HEADER_FONT_SIZE) // 2),
+            f"{unit_id}  v{version}  {sheet_label}" if version else f"{unit_id}  {sheet_label}",
+            fill=_TEXT,
+            font=header_font,
+        )
     frames: list[SheetFrame] = []
     for position, (image, time_seconds, frame_tags) in enumerate(zip(images, times, tags, strict=True)):
         row, col = divmod(position, cols)
@@ -160,7 +162,12 @@ def _compose(
         top = _HEADER_HEIGHT + _PADDING + row * (tile_height + label_height + _PADDING)
         sheet.paste(image.resize((tile_width, tile_height), Image.Resampling.LANCZOS), (left, top))
         text_top = top + tile_height + (_LABEL_HEIGHT - _LABEL_FONT_SIZE) // 2
-        draw.text((left, text_top), f"{unit_id}  {time_seconds:.3f}s", fill=_TEXT, font=label_font)
+        draw.text(
+            (left, text_top),
+            f"{unit_id}  {time_seconds:.3f}s" if annotate_signals else f"{time_seconds:.3f}s",
+            fill=_TEXT,
+            font=label_font,
+        )
         tag_left = left
         for tag in frame_tags:
             draw.text((tag_left, text_top + _LABEL_HEIGHT), tag, fill=_TAG_COLORS[tag], font=label_font)
@@ -185,6 +192,8 @@ async def build_contact_sheets(
     frames: int,
     frame_times: Sequence[float] | None = None,
     signals: VideoSignals | None = None,
+    max_sheets: int | None = None,
+    annotate_signals: bool = True,
     timestamps_seconds: Sequence[float] | None = None,
 ) -> tuple[ContactSheet, ...]:
     """为一个视频版本抽约 ``frames`` 帧，按顺序拼成一张或几张联系表。
@@ -205,6 +214,13 @@ async def build_contact_sheets(
         indices = sorted({frame_index_at(times, t) for t in timestamps_seconds})
     else:
         indices = plan_frame_indices(times, signals, frames, max_count=MAX_SHOT_FRAMES)
+    if max_sheets is not None:
+        if max_sheets < 1:
+            raise ValueError("max_sheets must be positive")
+        count = min(max_sheets * MAX_FRAMES_PER_SHEET, max(2, frames), len(times))
+        indices = sorted({0, *indices, len(times) - 1})
+        if len(indices) > count:
+            indices = [indices[round(i * (len(indices) - 1) / (count - 1))] for i in range(count)]
     images = await _extract_frames(video_path, indices)
     chunks = [
         (
@@ -218,9 +234,13 @@ async def build_contact_sheets(
             _compose,
             chunk_images,
             chunk_times,
-            [signals.tags_at(time_seconds) if signals is not None else () for time_seconds in chunk_times],
+            [
+                signals.tags_at(time_seconds) if annotate_signals and signals is not None else ()
+                for time_seconds in chunk_times
+            ],
             unit_id=unit_id,
             version=version,
+            annotate_signals=annotate_signals,
             sheet_label=f"{number}/{len(chunks)}",
         )
         for number, (chunk_images, chunk_times) in enumerate(chunks, start=1)

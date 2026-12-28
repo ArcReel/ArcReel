@@ -5,6 +5,7 @@
 """
 
 import asyncio
+import logging
 import tempfile
 from collections.abc import Awaitable, Callable, Iterator
 from functools import partial
@@ -18,6 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.manifest_types import StoryboardFormat
+from lib.artifacts.version_manager import VersionManager
 from lib.edit_timeline import (
     EditTimelineError,
     EditTimelineReadout,
@@ -66,6 +68,8 @@ from server.services.tasks.render_tasks import (
     jianying_draft_task_request,
     timeline_render_resource_ids,
 )
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
@@ -257,14 +261,47 @@ async def create_edit_timeline(
     """按本集正式脚本新建，允许片段暂缺视频。"""
     try:
         with project_change_source("webui"):
-            return await service.create_from_script(
+            result = await service.create_from_script(
                 project_name,
                 episode=episode,
                 name=body.name,
                 author=RevisionAuthor(kind="creator", user_id=user.id),
             )
+            if telemetry.enabled:
+                await asyncio.to_thread(_record_retained_picks, project_name, result)
+            return result
     except EditTimelineError as exc:
         raise edit_timeline_api_error(exc) from exc
+
+
+def _record_retained_picks(project_name: str, timeline: EditTimelineReadout) -> None:
+    try:
+        vm = VersionManager(get_project_manager().get_project_path(project_name))
+        selected = {
+            (clip.video_resource_type, clip.unit_id): clip.video_version
+            for clip in timeline.clips
+            if clip.video_resource_type and clip.unit_id and clip.video_version
+        }
+        for key, row in vm.get_current_records_bulk(selected).items():
+            evaluation = row.get("evaluation") or {}
+            if row["version"] == selected[key] and evaluation.get("auto_selected"):
+                score = evaluation.get("score")
+                telemetry.media_evaluation(
+                    phase="feedback",
+                    feedback_source="timeline_create",
+                    auto_pick_kept=True,
+                    project_hash=telemetry.anon_ref(project_name),
+                    target_hash=telemetry.anon_ref(key[1]),
+                    candidate_group_hash=telemetry.anon_ref(row.get("candidate_group_id")),
+                    resource_type=key[0],
+                    input_mode=evaluation.get("input_mode"),
+                    **telemetry.model_pair_properties(evaluation.get("model")),
+                    picked_score=score,
+                    auto_picked_score=score,
+                    score_delta=0 if isinstance(score, int) else None,
+                )
+    except Exception:
+        logger.warning("Could not read timeline selection feedback")
 
 
 @router.get("/projects/{project_name}/episodes/{episode}/edit-overview")

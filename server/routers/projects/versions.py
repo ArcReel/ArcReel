@@ -10,11 +10,17 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
+from sqlalchemy import select
+
+from lib.db import async_session_factory
+from lib.db.models.task import PENDING_EVALUATIONS, Task
+from server.services.admission.asset_sheet_batch import project_asset_sheet_units
 
 logger = logging.getLogger(__name__)
 
 from lib.artifacts.artifact_version_provenance import is_typed_media_resource
-from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, VersionManager
+from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, MediaEvaluationRecord, VersionManager
+from lib.edit_timeline.sources import load_episode_script_units
 from lib.generation.asset_admission import AssetTarget, asset_admission_locks, check_asset_write
 from lib.generation.generation_queue import get_generation_queue
 from lib.infra.api_errors import BadRequestError
@@ -75,6 +81,46 @@ _RESOURCE_TO_ASSET_TYPE: dict[str, str] = {
     "props": "prop",
     "products": "product",
 }
+
+
+async def _pending(project_name: str) -> set[tuple[str, str, int]]:
+    async with async_session_factory() as session:
+        results = await session.scalars(
+            select(Task.result_json).where(Task.project_name == project_name, Task.eval_state.in_(PENDING_EVALUATIONS))
+        )
+        return {
+            (r["resource_type"], r["resource_id"], r["version"])
+            for r in results
+            if r and r.get("version") and r.get("resource_id") and r.get("resource_type")
+        }
+
+
+async def _flags(project_name: str, keys: list[tuple[str, str]]) -> dict[str, list[dict[str, Any]]]:
+    pending = await _pending(project_name)
+    current = await asyncio.to_thread(lambda: get_version_manager(project_name).get_current_records_bulk(keys))
+    flags: dict[str, list[dict[str, Any]]] = {}
+    for (kind, key), row in current.items():
+        version = row["version"]
+        entry = {"resource_type": kind, "version": version}
+        if raw := row.get("evaluation"):
+            evaluation = MediaEvaluationRecord.model_validate(raw)
+            flags.setdefault(key, []).append({**entry, **evaluation.model_dump()})
+        elif (kind, key, version) in pending:
+            flags.setdefault(key, []).append({**entry, "evaluation_state": "pending"})
+    return flags
+
+
+@router.get("/projects/{project_name}/episodes/{episode}/media-evaluations")
+async def shot_evaluations(project_name: str, episode: int) -> dict[str, list[dict[str, Any]]]:
+    script = await asyncio.to_thread(load_episode_script_units, get_project_manager(), project_name, episode)
+    kinds = (script.video_resource_type,) if script.kind == "video_units" else ("videos", "storyboards")
+    return await _flags(project_name, [(kind, unit.unit_id) for unit in script.units for kind in kinds])
+
+
+@router.get("/projects/{project_name}/asset-evaluations")
+async def asset_evaluations(project_name: str) -> dict[str, list[dict[str, Any]]]:
+    project = await asyncio.to_thread(get_project_manager().load_project, project_name)
+    return await _flags(project_name, [(unit.resource_type, unit.name) for unit in project_asset_sheet_units(project)])
 
 
 @router.get("/projects/{project_name}/versions/{resource_type}/{resource_id}")
@@ -146,6 +192,10 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
 
         canonical_project, result = await asyncio.to_thread(_sync)
         records = result.get("versions", [])
+        pending = await _pending(canonical_project)
+        for row in records:
+            if not row.get("evaluation") and (resource_type, resource_id, row.get("version")) in pending:
+                row["evaluation_state"] = "pending"
         groups = {
             row["candidate_group_id"] for row in records if isinstance(row, dict) and row.get("candidate_group_id")
         }
@@ -206,7 +256,49 @@ async def restore_resource_version(
 ) -> dict[str, Any]:
     """版本还原的实现。资源 id 带层级（角色衍生）的路由不能走单段路径参数，共用此函数。"""
 
-    def restored(response: dict[str, Any]) -> dict[str, Any]:
+    async def restored(response: dict[str, Any]) -> dict[str, Any]:
+        if telemetry.enabled:
+
+            def feedback() -> None:
+                history = get_version_manager(project_name).get_versions(resource_type, resource_id)["versions"]
+                selected = next((row for row in history if row["version"] == version), None)
+                if not selected or not (group := selected.get("candidate_group_id")):
+                    return
+                auto_row = next(
+                    (
+                        row
+                        for row in history
+                        if row.get("candidate_group_id") == group and (row.get("evaluation") or {}).get("auto_selected")
+                    ),
+                    None,
+                )
+                if not auto_row:
+                    return
+                evaluation = selected.get("evaluation") or {}
+                picked_score = evaluation.get("score")
+                auto_score = auto_row["evaluation"].get("score")
+                telemetry.media_evaluation(
+                    phase="feedback",
+                    feedback_source="version_restore",
+                    auto_pick_kept=bool(evaluation.get("auto_selected")),
+                    project_hash=telemetry.anon_ref(project_name),
+                    target_hash=telemetry.anon_ref(resource_id),
+                    candidate_group_hash=telemetry.anon_ref(group),
+                    resource_type=resource_type,
+                    input_mode=evaluation.get("input_mode"),
+                    **telemetry.model_pair_properties(evaluation.get("model")),
+                    picked_score=picked_score,
+                    auto_picked_score=auto_score,
+                    score_delta=picked_score - auto_score
+                    if isinstance(picked_score, int) and isinstance(auto_score, int)
+                    else None,
+                )
+
+            try:
+                await asyncio.to_thread(feedback)
+            except Exception:
+                logger.warning("Evaluation feedback unavailable")
+
         telemetry.rework("version_rollback", project_name, resource_id, resource_type=resource_type)
         return response
 
@@ -214,7 +306,7 @@ async def restore_resource_version(
         if is_typed_media_resource(resource_type):
             vm = await asyncio.to_thread(get_version_manager, project_name)
             with project_change_source("webui"):
-                return restored(
+                return await restored(
                     await restore_typed_media_resource(
                         project_manager=get_project_manager(),
                         versions=vm,
@@ -270,7 +362,7 @@ async def restore_resource_version(
             if targets:
                 await check_asset_write(project_name, *targets, restoring_group=group)
             async with local_work_files(project_path, [file] if file is not None else []):
-                return restored(await run_sync_transaction(_sync))
+                return await restored(await run_sync_transaction(_sync))
 
     except ValueError as e:
         logger.warning("版本还原请求非法: %s", e)

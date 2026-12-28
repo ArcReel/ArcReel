@@ -10,6 +10,7 @@ from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async
 from lib.material.formal_objects import retiring_project_references
 from lib.project.project_manager import get_project_manager
 from lib.project.task_project_claim import restore_task_project_claims, revoke_task_project_claims
+from server.services.media_evaluation.coordinator import project_file_permit
 
 
 @asynccontextmanager
@@ -18,6 +19,7 @@ async def retiring_project(session_factory: AsyncSessionFactory, project_dir: Pa
     project_name = project_dir.name
     # 收尾读取会先恢复项目日志。直到目录移走前，不能让新的改名日志随目录进入回收站。
     async with (
+        project_file_permit(project_name),
         get_project_manager().model_rename_lock(),
         session_factory() as session,
         retiring_project_references(session, project_name, project_dir),

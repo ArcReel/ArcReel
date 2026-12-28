@@ -14,7 +14,8 @@ import { roundMs } from "./edit-operations";
 import { useEditSession, type EditSession } from "./edit-session";
 import { IssueList, issueLabels } from "./EditIssues";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../shots/shot-draft";
-import { useEpisodeScript } from "../shots/episode-shots";
+import { MediaScoreBadge } from "../shared/MediaScoreBadge";
+import { useEpisodeScript, useShotEvaluations } from "../shots/episode-shots";
 import { GenerateButton } from "../shots/ShotInspector";
 import { useThumbnails } from "./TrackClipVideo";
 import { clipLabel, formatSeconds, timecode } from "./timeline-format";
@@ -275,6 +276,9 @@ function PercentSlider(props: NumericField) {
 }
 
 function ClipFields({ clip, session }: { clip: EditClip; session: EditSession }) {
+  const flags = useShotEvaluations(session.project, clip.source_kind === "shot" ? session.episode : null);
+  const clipEval = clip.source_kind === "shot" ? flags?.[clip.unit_id]?.find(item =>
+    item.resource_type === clip.video_resource_type && item.version === clip.video_version) : undefined;
   const thumbnails = useThumbnails();
   const image = clip.media_type === "image" && session.view?.media.schedule.clips.find(item => item.clip_id === clip.id);
   const thumb = image && image.video_path
@@ -312,6 +316,8 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
           {trim && <p className="text-sm font-medium">{seconds(trim.source_in)} – {seconds(trim.source_out)}</p>}
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {t("edit_view_source_length", { duration: formatSeconds(clip.duration) })}
+            {clip.video_version != null && <span className="font-mono">v{clip.video_version}</span>}
+            <MediaScoreBadge evaluation={clipEval} />
             {clip.status !== "ready" && <span className="rounded-md bg-warn/10 px-1.5 py-0.5 text-warn">{t(`edit_clip_status_${clip.status}`)}</span>}
           </div>
         </div>

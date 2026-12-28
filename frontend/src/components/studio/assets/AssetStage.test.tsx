@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { apiTransport } from "@/api/transport";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -38,12 +39,15 @@ async function openStage(overrides: Partial<ProjectData> = {}, assets: AssetShee
     ...overrides,
   };
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: structuredClone(project) });
-  vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "characters", resource_id: "林夕", versions: [], current_version: 0 });
   vi.spyOn(API, "getAssetSheetStatus").mockResolvedValue({ assets });
   vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
   await act(async () => { render(<Stage search={search} />); });
   return project;
 }
+
+beforeEach(() => {
+  vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "characters", resource_id: "林夕", versions: [], current_version: 0 });
+});
 
 afterEach(() => {
   seedTasks([]);
@@ -399,4 +403,28 @@ it("项目、出场状态和报价并行加载，首次显示全部分集与正�
   expect(screen.getByRole("button", { name: "林夕", pressed: true })).toBeVisible();
   expect(screen.getByRole("textbox", { name: "描述" })).toHaveValue("少女");
   expect(scrollTo).toHaveBeenCalledWith({ top: 240, left: 0 });
+});
+
+it("设定图和造型共用项目评分，版本历史尚未刷新时显示同版评分", async () => {
+  const request = vi.spyOn(apiTransport, "request").mockImplementation(async path => {
+    if (String(path).endsWith("/asset-evaluations")) return {
+      林夕: [{ resource_type: "characters", version: 2, score: 92, auto_selected: true }],
+      "林夕/便装": [{ resource_type: "character_derivatives", version: 3, score: 63 }],
+    };
+    throw new Error("offline");
+  });
+  vi.mocked(API.getVersions).mockResolvedValue({
+    resource_type: "characters", resource_id: "林夕", current_version: 2,
+    versions: [1, 2].map(version => ({
+      version, filename: "a.png", file_size: 1, file_url: "/" + version, created_at: "2026-02-01",
+      is_current: version === 2, evaluation_state: "pending" as const,
+    })),
+  });
+  await openStage({}, [], "?asset=character:林夕");
+  expect(await screen.findByText("自动优选")).toBeVisible();
+  const sheet = within(screen.getByRole("region", { name: "设定图" }));
+  expect(sheet.getByText("92分")).toBeVisible();
+  expect(sheet.queryByText("评估中…")).not.toBeInTheDocument();
+  expect(screen.getByText("63分")).toBeVisible();
+  expect(request.mock.calls.filter(([path]) => path.endsWith("/asset-evaluations"))).toHaveLength(1);
 });

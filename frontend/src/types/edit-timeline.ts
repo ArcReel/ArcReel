@@ -60,6 +60,7 @@ export type EditClip = ({
   start: number;
   duration: number;
   video_version: number | null;
+  video_resource_type?: "videos" | "reference_videos" | null;
   source_duration: number | null;
   missing?: number | null;
   trim: EditClipTrim | null;

@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar, assert_never
 
 import portalocker
+from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.artifacts.sqlite_history import ResourceBatch, SQLiteHistory
@@ -73,6 +74,23 @@ class UnmanagedSnapshotPathError(BadRequestError):
 
     def __init__(self, resource_type: str) -> None:
         super().__init__("version_snapshot_path_unmanaged", resource_type=resource_type)
+
+
+class MediaEvaluationRecord(BaseModel):
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False, extra="ignore")
+
+    score: int = Field(ge=0, le=100)
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    rubric_version: int = 3
+    low_confidence: bool = False
+    model: str | None = None
+    input_mode: str | None = None
+    coverage: dict[str, str] | None = None
+    evidence: dict[str, Any] | None = None
+    auto_selected: bool = False
+
+    def mark_auto_selected(self) -> MediaEvaluationRecord:
+        return self.model_copy(update={"auto_selected": True})
 
 
 def content_version_of(resource_type: str, resource_id: str, record: Mapping[str, Any]) -> ContentVersion:
@@ -1741,6 +1759,21 @@ class VersionManager:
             if not target_version:
                 raise NotFoundError("version_not_found", version=version)
 
+            from lib.generation.result_sink import candidate_pick
+
+            pick = candidate_pick.get()
+            if pick is not None:
+                pick.check(resource_data, target_version)
+                evaluation = MediaEvaluationRecord.model_validate(target_version["evaluation"])
+                target_version["evaluation"] = evaluation.mark_auto_selected().model_dump(mode="json")
+                if resource_data["current_version"] == version:
+                    self._save_versions(data)
+                    return {
+                        "restored_version": version,
+                        "current_version": version,
+                        "prompt": target_version.get("prompt", ""),
+                    }
+
             self._resolve_snapshot(resource_type, target_version)
             content = content_version_of(resource_type, resource_id, target_version)
             if prepared is not None:
@@ -1760,7 +1793,8 @@ class VersionManager:
                     current_backup = _create_rollback_backup(current_file)
                 _install_snapshot(target_file, current_file)
                 resource_data["current_version"] = version
-                resource_data["manual_selection_at"] = datetime.now(UTC).isoformat()
+                if pick is None:
+                    resource_data["manual_selection_at"] = datetime.now(UTC).isoformat()
                 self._save_versions(data)
                 if on_restore is not None:
                     on_restore(dict(target_version))
@@ -1961,6 +1995,25 @@ class VersionManager:
             是否有版本记录
         """
         return self.get_current_version(resource_type, resource_id) > 0
+
+    def get_evaluation(self, resource_type: str, resource_id: str, version: int) -> MediaEvaluationRecord | None:
+        value = self.get_version_metadata(resource_type, resource_id, version, "evaluation")
+        return MediaEvaluationRecord.model_validate(value) if value is not None else None
+
+    def set_evaluation(
+        self, resource_type: str, resource_id: str, version: int, evaluation: MediaEvaluationRecord
+    ) -> bool:
+        return self.update_version_metadata(
+            resource_type, resource_id, version, evaluation=evaluation.model_dump(mode="json")
+        )
+
+    def put_evaluation_once(
+        self, resource_type: str, resource_id: str, version: int, evaluation: MediaEvaluationRecord
+    ) -> bool:
+        with project_metadata_lock(self.project_path, journal=False), self._lock:
+            if self.get_evaluation(resource_type, resource_id, version) is not None:
+                return False
+            return self.set_evaluation(resource_type, resource_id, version, evaluation)
 
 
 def selected_manual_upload_snapshot(history: object, resource_type: str) -> str | None:
