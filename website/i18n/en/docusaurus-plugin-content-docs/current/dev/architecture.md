@@ -58,17 +58,19 @@ The workbench loads the initial project view via `GET /api/v1/projects/{name}/wo
 
 ### Split composites and keep images {#grid-and-image-review}
 
-The workbench requests `GET /grids?review_episode=1` to list composites awaiting review in episode 1. This list and the batch estimate use the same artifact manifest. It lists only completed, usable composites with at least one unsplit cell. Omit the parameter for all records.
+The workbench requests `GET /grids?review_episode=1` to list composites awaiting review in episode 1. This list and the batch estimate use the same artifact manifest. It lists only completed, usable composites that have yet to be split. Omit the parameter for all records.
 
-For composite review, `GET /grids/{grid_id}/preview` returns a PNG and its SHA-256 digest in the `X-ArcReel-SHA256` response header. The workbench sends this digest as `expected_sha256` to `POST /grids/{grid_id}/split`. The server checks the digest against the snapshot it uses for splitting. If the digest differs, the composite has already been fully split, its manifest entry is no longer valid, or all member shots have been removed from the episode, the server returns HTTP 409 and leaves storyboard images and their versions unchanged. Omitting the field still splits the current composite.
+For composite review, `GET /grids/{grid_id}/preview` returns a PNG and its SHA-256 digest in the `X-ArcReel-SHA256` response header. The workbench sends this digest as `expected_sha256` to `POST /grids/{grid_id}/split`. The server checks the digest against the snapshot it uses for splitting. If the digest differs, the composite has already been split, its manifest entry is no longer valid, or all member shots have been removed from the episode, the server returns HTTP 409 and leaves storyboard images and their versions unchanged. Omitting the field still splits the current composite.
 
-The split endpoint and `split_grids` accept optional `scene_ids`. Only selected shots still in the script receive new versions. `list_grids` returns `split_scene_ids`. After a partial split, omit `scene_ids` to apply the remaining cells. Each cell depends on the opening image prompt, independently of the video prompt.
+The Storyboard stage shows the entire composite. The split endpoint and the MCP tool `split_grids` apply each composite to every member shot still in the script. Each shot receives a new storyboard version. The tool takes composite IDs in `grid_ids`. **Discard** calls `DELETE /grids/{grid_id}` to move an unsplit composite and its versions to Project Trash.
 
-To keep an asset sheet, read `keep_token` from `GET asset-sheets/status` (`get_asset_sheet_status`) and send it with the same row’s `unit_id` to `POST asset-sheets/keep` or `keep_asset_sheet`. Read again if the version or inputs change. Keeping an image accepts all current inputs for that version and preserves the original generation record. Both manual version switches and **Keep existing image** record `manual_selection_at` so background selection respects the creator’s choice.
+Each cell depends on the opening image prompt, independently of the video prompt. After splitting, you can regenerate one shot or run an `image_edit` task to create a version based on its current storyboard image. Editing preserves the original prompt.
+
+Asset sheet status rows and the shot status field `storyboard_stale_diff` provide the reasons for changes in `reasons`, the original and saved text in `previous_text` and `current_text`, and the image snapshot in `snapshot`. The banner at the top of the card expands inline to show phrase-level edits and the snapshot. Keeping an image uses `keep_token` to verify the selected version and its inputs. Read the status again if either changes. The original generation record stays intact. Both manual version switches and **Keep existing image** record `manual_selection_at` so background selection respects the creator’s choice.
 
 To keep affected images when editing assets or scripts, pass `keep_existing_images: true` to the MCP tool `upsert_project_assets` or `patch_episode_script`. The REST `PATCH` endpoints for asset items and derivatives also accept this flag when updating descriptions.
 
-To keep an asset sheet separately, call `POST .../asset-sheets/keep` or the MCP tool `keep_asset_sheet`. To keep a storyboard image separately, read the shot status with `GET .../episodes/{episode}/shot-status` first, then call `POST .../storyboards/keep`.
+To keep an asset sheet separately, read `unit_id` and `keep_token` from the same row of `GET .../asset-sheets/status` or `get_asset_sheet_status`. Send both to `POST .../asset-sheets/keep` or `keep_asset_sheet`. For a storyboard image, read `storyboard_stale_diff.keep_token` from `GET .../episodes/{episode}/shot-status`. Send the token with `episode_id` and `unit_id` to `POST .../storyboards/keep`.
 
 ### Edit units and leave guards {#edit-unit-and-leave-guard}
 
@@ -100,7 +102,7 @@ All projects share `agent_runtime_profile/AGENTS.md`. `lib/agent/skill_files.py`
 
 ### Media evaluation tool {#evaluate-media}
 
-Both MCP hosts expose the read-only `evaluate_media` tool only when a decision model is available. Discovery reads the cached target. After configuration changes, clients subscribed to `notifications/tools/list_changed` should refresh the list. Other clients can call `tools/list` again. The schema reflects the active input types and question kinds.
+Both MCP hosts expose the read-only `evaluate_media` tool only when the active decision model accepts images or video. Discovery reads the cached target. After configuration changes, clients subscribed to `notifications/tools/list_changed` should refresh the list. Other clients can call `tools/list` again. The schema reflects the active input types and question kinds.
 
 Send up to 32 `targets` of kind `target` or `material`, optional shared `context`, and a `questions` map keyed by question name. Each entry has `instructions` and a `kind` of `binary`, `choice` (with `choices`), or `score` (with ordered `levels`). External clients also specify `project`. Each entry in `evaluation.items` contains named answers and, for video, local signals. The ledger records one `media_evaluation` call.
 
@@ -108,7 +110,9 @@ Saving an output immediately frees its generation slot. `PostGenerationCoordinat
 
 Single-target and multi-candidate batches share the same eight-second wait limit, measured from the last task’s completion. Background work continues after the deadline. At wakeup, ArcReel rereads the versions and states for `generation_result.items[]`. If `evaluation_state` or `selection_state` is `pending`, use `list_resource_versions` later to read the saved `evaluation` for free. Avoid repeating the check with `evaluate_media`. Pending and dismissed results (`dismissed=true`) omit `recommended_out_sec`.
 
-For shot videos, `split` and `set_trim` accept `expected_video_version`. To apply a recommendation, pass the evaluated version and `use_recommended_out=true` to `set_trim`. Keep `trim.source_in` and shorten `trim.source_out` to the suggested value. On HTTP 409 (`video_version_conflict` or `recommendation_conflict`), reread `get_timeline` and `list_resource_versions`. Trimming affects only the selected timeline. Dismissing a recommendation hides it across timelines for that version.
+The workbench shares `MediaInspectionCard` across the asset, storyboard image, video, and clip inspectors. In Storyboard, creators can seek in the player or compare versions. In Edit, the inspector matches findings to the clip’s video version and converts the suggested source time to a timeline preview position. When the cut falls strictly between the clip’s in and out points, `SetTrim` shortens only that clip. The usual timeline revision checks apply. Creators can undo or redo the trim.
+
+For shot videos, `split` and `set_trim` accept `expected_video_version`. To apply a recommendation, pass the evaluated version and `use_recommended_out=true` to `set_trim`. Keep `trim.source_in` and shorten `trim.source_out` to the suggested value. On HTTP 409 (`video_version_conflict` or `recommendation_conflict`), reread `get_timeline` and `list_resource_versions`. Only **Dismiss** hides the alert for that version across all stages.
 
 ## Project data and materials {#project-and-asset-model}
 

@@ -24,4 +24,6 @@ FFmpeg 在本地检测黑帧、冻结、切点和最后有声位置。模型看�
 
 唤醒时重读任务和选中版本。若 `evaluation_state` 或 `selection_state` 为 `pending`，Agent 稍后可免费查询。有版本记录的项目资源用 `list_resource_versions`，自由生成的素材用 `list_materials`。待定或已忽略的建议不返回出点。按需评估工具 `evaluate_media` 遵循[只读权限](0019-tool-risk-and-authorization.md)，仍会调用模型，按一次逻辑调用[记账](0016-usage-and-api-estimates.md)。
 
-采用建议时，`set_trim` 同时传评估对应的 `expected_video_version` 和 `use_recommended_out=true`。服务在锁内核对当前版本、建议、原入点和收紧后的出点。版本冲突或建议失效时返回 409，调用方须重读时间线和版本记录。裁尾只改选中的时间线。只有明确忽略提示才会在所有时间线上隐藏该版本的建议。
+质检结果属于媒体版本，入出点属于剪辑片段。同一视频可在多处使用，各片段的入出点可以不同。资产、分镜图、视频和剪辑片段共用顶部质检卡。分镜阶段可定位视频或对比版本。剪辑阶段按选中片段的入点换算时间线预览位置，仅在建议切点位于该片段入出点之间时提供裁尾。
+
+采用建议时，`SetTrim`（`set_trim`）同时传评估对应的 `expected_video_version` 和 `use_recommended_out=true`。服务在锁内核对当前版本、建议、原入点和收紧后的出点。版本冲突或建议失效时返回 409，调用方须重读时间线和版本记录。裁尾仅修改所选片段，沿用时间线的修订检查、撤销与重做。只有明确忽略提示才会在所有阶段隐藏该版本的建议。

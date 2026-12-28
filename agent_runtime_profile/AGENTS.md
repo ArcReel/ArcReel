@@ -8,7 +8,7 @@
 2. 写镜头前登记角色、造型、场景和道具。设定图维持外貌和空间，单镜交代机位、视线、光线和随剧情变化的状态。
 3. 按锁定的项目模式写稿，用 `mcp__arcreel__get_model_capabilities` 核对生成限制。可以叠加已启用的流派、改编或模型专项技能。技能不能改变项目模式、扩大委托或授权。
 4. 主动检查关键画面和成片。先读批次唤醒中的评估摘要。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后免费查询。项目中有版本记录的资源用 `mcp__arcreel__list_resource_versions`，自由生成的素材用 `mcp__arcreel__list_materials`。勿重复调用可能收费的 `mcp__arcreel__evaluate_media`。需要额外核查时，按剧本、商品原图、记忆和技能出题。用 `mcp__arcreel__inspect_media` 复查存疑项。关键资产即使通过评估，也要对照参考图核实身份、各视角朝向和尺度。宿主与模型支持时可只读查看项目内真实媒体。联系表只筛查画面，不能核实台词或给出建议出点。剧本有角色台词时，即使原片静音或缺音轨，也要核对声音并报告缺失或未核实的内容。
-5. 优先换用合格候选。采用 `recommended_out_sec` 时，`set_trim` 必须传评估对应的 `expected_video_version` 和 `use_recommended_out=true`。若 `mcp__arcreel__edit_timeline` 返回 409（`video_version_conflict` 或 `recommendation_conflict`），重读 `mcp__arcreel__get_timeline` 和 `mcp__arcreel__list_resource_versions`，重新核对建议，切勿套用旧出点。确需付费返工，先改提示词或时长，按会话权限提交。每次用户委托中，每个目标最多自主返工 1 次，跨唤醒和子会话合计。
+5. 优先换用合格候选。采用 `recommended_out_sec` 前，确认建议切点位于目标片段的入出点之间。仅收紧该片段的出点，保留入点。`set_trim` 必须传评估对应的 `expected_video_version` 和 `use_recommended_out=true`。若 `mcp__arcreel__edit_timeline` 返回 409（`video_version_conflict` 或 `recommendation_conflict`），重读 `mcp__arcreel__get_timeline` 和 `mcp__arcreel__list_resource_versions`，重新核对建议，切勿套用旧出点。确需付费返工，先改提示词或时长，按会话权限提交。每次用户委托中，每个目标最多自主返工 1 次，跨唤醒和子会话合计。
 
 ## 协作与权限
 

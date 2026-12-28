@@ -21,15 +21,14 @@ The timeline has four tracks (**Video**, **Narration**, **Subtitles**, and **Mus
 - **Split and delete.** Move the playhead inside a clip and press `S` or click **Split**. Select a clip and press `Delete` to remove it. Undo and redo append new revisions to the active timeline.
 - **Volume, hold, and transitions.** Use the **Inspector** to adjust source audio volume, end **Hold** duration, and the **Transition** to the next clip. Selectable transitions for new cuts are **Hard cut**, **Dissolve**, **Fade through black**, and **Fade through white**.
 - **Fix missing clips and edit shots.** Click the missing-video badge in the toolbar to jump to gaps. If a swapped video is shorter than the clip's out point, the issue list shows the shortfall so you can choose a longer version or trim the out point. Click **Edit prompt** in the inspector to revise and regenerate the underlying shot; every clip reusing that shot receives the new version.
-- **Check video endings.** Clear the selection and choose a clip under **Quality alerts** in the inspector. If the suggested cut falls after the clip’s in point and before its out point, click **Jump to** to inspect the frame. Click **Trim to** to move the selected clip’s out point. You can undo the trim. The in point, source video, and other clips stay unchanged.
 
 ### Trim the ending on a timeline {#trim-ending}
 
-For **Ending defect**, check the final action and line. Listen to the original audio for scripted dialogue. If the clip is silent or has no audio track, check for missing lines. Sampled frames cannot confirm that the speaker finished a line.
+1. In **Edit**, select a flagged clip on the timeline. You can also clear the selection and pick a clip under **Quality alerts** in the inspector. The quality card at the top of the clip inspector shows findings for the current video version.
+2. For an **Ending defect** with a suggested cut between the in and out points, click **Jump to** to move the timeline preview to the cut. Check the final action and listen for the end of the last line. If the clip is silent or lacks an audio track, check for missing dialogue separately.
+3. Click **Trim to** to move the selected clip’s out point to the suggested time. The in point, source video, and other clips stay unchanged, even if they use the same video. You can undo or redo the trim.
 
-If a trim is suggested, select an edit timeline and click **Trim to … s on timeline**. Create a timeline first if needed. This shortens eligible clips on that timeline while preserving their in-points, the source video, and edits on other timelines. The suggestion remains available on other timelines. Only dismissing the notice hides it everywhere for this version.
-
-If the video version or recommendation has changed, review the current version and timeline before trimming. For missing dialogue or a visual defect, compare other versions before regenerating.
+ArcReel rejects the trim if the video version or recommendation has changed. Review the clip and the current recommendation before trying again. For **Dialogue cut off** or **Visual defect**, compare other versions before regenerating.
 
 ## Voiceover and character speech {#voiceover-and-speech}
 

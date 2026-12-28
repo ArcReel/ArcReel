@@ -15,7 +15,7 @@ Open **Project assets** in the left sidebar to create and manage characters, sce
 
 - **Filter and fill missing sheets.** Filter cards by type, name, or status. When you select an episode, referenced assets appear first and unused cards show **Not in this episode**. Click **Fill missing sheets for this episode** or switch to **All episodes** and click **Fill missing project sheets** to review counts and estimates before batch submitting. Items that already have a sheet, are generating, or are locked by image editing are skipped automatically.
 - **Upload and switch versions.** Click **Upload Asset Sheet** in the inspector to replace a sheet with finished artwork. Click version thumbnails to preview and restore past versions. Click any shot ID under **Appearances** to jump to that shot, then click **Back to where I was** to return.
-- **Handle description edits.** A sheet marked **Description changed** is still usable for video. Save your changes and optionally click **Review changes** to compare descriptions. If the sheet still fits, click **Keep existing image** beside the notice. This accepts the current description, style, and references for this version at no charge. The choice stays with that version when you switch away and back.
+- **Review an asset sheet.** When the description, style, or reference images change, the banner below the sheet or look lists the reasons, such as **Description changed**. Click **Review changes** to see which words and phrases changed between the original and saved descriptions. Click the thumbnail to enlarge the image snapshot. The comparison excludes unsaved edits. If the image still fits, save your edits and click **Keep existing image**.
 - **Custom visual style.** Under **Project settings**, **Style**, choose **Preset templates** or write a **Custom style** description with an optional reference image. With a vision-capable **Auxiliary text model** configured, click **Extract style from image** to draft the description from the reference image.
 - **Cross-project reuse and sandbox generation.** Choose **Add to Library** to copy an asset's sheet, description, and looks into the **Global asset library**, then use **Import from library** in another project. To experiment with prompts outside a shot, open **Materials** to generate candidate images or clips, then click **Use as reference** or **Apply to** a shot.
 
@@ -56,9 +56,7 @@ In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in sc
 2. Click **Generate storyboard image**, click **Pick storyboard** to reuse an existing image, or drag an image into the frame. Use **Add composition ref** when you want to carry over framing or lighting.
 3. Once approved, click **Generate video**. When the selected video model supports end frames, use **Pick end frame** to set the ending image. Requests with an end frame are rejected if the model does not support them.
 4. Click **Open viewer** or press Space to browse the episode with arrow keys and compare versions in **Side by side** or **Slider** mode. When a shot has both a storyboard and a video, click **Side by side** below the stage to compare the opening frame against playback.
-5. If a storyboard still fits after you change its prompt, style, or referenced assets, click **Keep existing image** beside the notice. This accepts all current inputs for that image without a charge or a new version. Click **Review changes** first if you want to compare prompts.
-
-The inspector shows quality checks for asset sheets, character looks, storyboards, and videos. If a video has an ending defect and a suggested cut, click **Jump to** to play from that point. Click **Compare versions** when several versions are available. **Dismiss** hides the warning for this version across all stages.
+5. When the storyboard prompt, style, or reference images change, the banner at the top of the card explains why the image is out of date. Click **Review changes** to see the prompt edits and image snapshot inline. If the image still fits, save your edits and click **Keep existing image** in the banner. The generation controls stay at the bottom.
 
 ### Grid storyboards and splitting {#grid-storyboards}
 
@@ -66,9 +64,9 @@ In non-ad storyboard-to-video projects, you can draw consecutive shots on one co
 
 1. Click **All shots** (`G` or `Alt+G`), click **Select**, and check the target shots.
 2. Set **Image method** to **Grid**, review the estimated call count (each composite counts as 1 call), and submit. Existing storyboard images remain active until you split.
-3. In the shot inspector, click **Review and split composite**. Check the shot IDs and clear any cells with a framing error or content from adjacent cells. Confirm the split. ArcReel tries to remove the borders between cells and adds a storyboard version only for each selected shot. You can restore earlier versions from history or ask the Agent to split specific shots. If the composite changes, reopen it for review.
-
-**Already split** marks cells you have used. Unselected shots keep their existing images. Shots without an image stay in the missing list. Split the remaining cells later or generate individual images. Each cell depicts the opening frame of its shot. Changing only the video prompt leaves the composite and its storyboard images current. Shots removed from the script are skipped.
+3. In **Storyboard**, open a shot in the group that has no storyboard image yet. The stage shows the unsplit composite and outlines the current shot. Click **Enlarge for review** to check shot IDs and prompts or switch versions in the header. If the shot already has an image, click **Review and split composite** in the inspector.
+4. Click **Split and apply to N shots** to add a storyboard version for every member shot still in the script. ArcReel crops detected solid dividers and borders and keeps earlier versions. To reject the composite, click **Discard** on the stage or **Discard composite** in the review dialog before splitting. This moves the composite and its versions to Project Trash.
+5. To fix an individual shot, split the composite first. Click **Edit image** next to the storyboard heading, describe the change, and submit. You can also regenerate that shot alone. Changing only the video prompt leaves the composite and its storyboard images current.
 
 Grids automatically size to `2×2` or `3×3` matching the project aspect ratio, splitting larger selections across multiple composites. Denser `4×4` and `5×5` grids unlock only when the image model's resolution tier is set to `4K` so per-cell detail stays high enough for video generation.
 
@@ -91,15 +89,17 @@ Reference-to-video projects skip storyboard images and edit shot text directly i
 
 ### Review media evaluations {#media-evaluation}
 
+Select an asset sheet, character look, storyboard image, or video. Active quality alerts for the current version appear at the top of its card in the inspector. For an **Ending defect** with a suggested cut, click **Jump to** to review the footage near the defect in the Storyboard player. If several versions exist, click **Compare versions**. For a false alarm, click **Dismiss** to hide the alert for that version across all stages. To change the out point, see [Trim the ending on a timeline](./editing-and-export.md#trim-ending).
+
 With a decision model enabled, ArcReel frees the generation slot as soon as it saves the output and evaluates supported media in the background. You can still use the saved output if evaluation fails. If you switch versions or click **Keep existing image** during generation or evaluation, your choice takes priority.
 
 ArcReel ranks high-confidence passes first, followed by clips that need only an end trim, then low-confidence passes. If all candidates have low confidence and similar scores, or if ArcReel skips evaluation or cannot compare the results, the initial version stays active without the **Auto-selected** badge.
 
-If the Agent receives a batch completion notice while evaluation or selection is pending, it can check version history later for free. Dismissing a false alarm hides that version’s notice across all timelines. For suggested trims, see [Trim the ending on a timeline](./editing-and-export.md#trim-ending).
+If the Agent receives a batch completion notice while evaluation or selection is pending, it can check version history later for free.
 
 ## Artifact currency rules {#artifact-currency}
 
-ArcReel checks each artifact against the inputs used to generate it or last accepted for that version.
+ArcReel checks the inputs used when you generated or last accepted the output. If an asset sheet or storyboard still fits, save your edits and click **Keep existing image** in the banner to accept all current inputs. This costs nothing and creates no new version. The choice stays with that version when you switch away and back. ArcReel checks other versions independently.
 
 | Status | Meaning | Touched by default Fill missing |
 |---|---|---|

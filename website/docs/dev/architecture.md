@@ -58,17 +58,19 @@ flowchart TB
 
 ### 联合图切分与沿用旧图 {#grid-and-image-review}
 
-工作台通过 `GET /grids?review_episode=1` 查询第 1 集待审阅的联合图。该列表与批量估算共用产物清单，只包含已完成、仍有待切画格且可用的图片。省略参数时返回全部记录。
+工作台通过 `GET /grids?review_episode=1` 查询第 1 集待审阅的联合图。该列表与批量估算共用产物清单，只包含已完成且可用的未切分联合图。省略参数时返回全部记录。
 
-在工作台审阅联合图时，`GET /grids/{grid_id}/preview` 返回 PNG，并在 `X-ArcReel-SHA256` 响应头中提供该图片的 SHA-256 摘要。工作台确认切分时将摘要作为 `expected_sha256` 发送到 `POST /grids/{grid_id}/split`。服务端用实际切分的图片快照核对摘要。图片内容不一致、该版已全部切分、清单登记失效或本集已删除全部成员时，服务端返回 HTTP 409，保留原有分镜图和版本。省略该字段时仍切分当前联合图。
+在工作台审阅联合图时，`GET /grids/{grid_id}/preview` 返回 PNG，并在 `X-ArcReel-SHA256` 响应头中提供该图片的 SHA-256 摘要。工作台确认切分时将摘要作为 `expected_sha256` 发送到 `POST /grids/{grid_id}/split`。服务端用实际切分的图片快照核对摘要。图片内容不一致、该版已切分、清单登记失效或本集已删除全部成员时，服务端返回 HTTP 409，保留原有分镜图和版本。省略该字段时仍切分当前联合图。
 
-切分接口和 `split_grids` 可传 `scene_ids`，只为选中且仍在脚本中的镜头新增版本。`list_grids` 返回已落格的 `split_scene_ids`。部分切分后省略 `scene_ids` 可补切剩余画格。每格依据本镜起始画面的提示词，视频提示词不参与时效判断。
+工作台在分镜舞台展示整张联合图。切分接口和 MCP 工具 `split_grids` 都按整张图处理，为脚本中仍存在的所有对应镜头新增分镜图版本。工具通过 `grid_ids` 指定联合图。「不采用」调用 `DELETE /grids/{grid_id}`，将未切分的联合图及其版本移入项目回收站。
 
-沿用设定图时，从 `GET asset-sheets/status`（`get_asset_sheet_status`）取得 `keep_token`，与同一行的 `unit_id` 一起提交给 `POST asset-sheets/keep` 或 `keep_asset_sheet`。版本或依据变化后须重读。沿用旧图按当前全部依据认可选中版本，保留原始生成记录。手动换版和「沿用旧图」都会写入 `manual_selection_at`，防止后台择优覆盖作者的选择。
+每格只取本镜起始画面的提示词，视频提示词不参与时效判断。切分后可单镜重新生成，或通过图片编辑任务 `image_edit` 以当前分镜图为底图生成新版本，保留原提示词。
+
+设定图状态行和镜头状态的 `storyboard_stale_diff` 都提供变更原因 `reasons`、生成时与当前已保存的文本 `previous_text` 和 `current_text`，以及图片快照 `snapshot`。工作台在卡片顶部的状态栏内展开词句差异和快照。沿用旧图时用 `keep_token` 校验当前版本和依据，任一变化后须重读。认可保留原始生成记录。手动换版和「沿用旧图」都会写入 `manual_selection_at`，防止后台择优覆盖作者的选择。
 
 修改资产或剧本时，可在 MCP 工具 `upsert_project_assets` 和 `patch_episode_script` 中传入 `keep_existing_images: true`，沿用受影响的图片。通过 REST 修改资产条目或衍生资产的描述时，两个 `PATCH` 接口也支持该参数。
 
-单独沿用设定图时，调用 `POST .../asset-sheets/keep` 或 MCP 工具 `keep_asset_sheet`。单独沿用分镜图时，先用 `GET .../episodes/{episode}/shot-status` 读取镜头状态，再调用 `POST .../storyboards/keep`。
+单独沿用设定图时，从 `GET .../asset-sheets/status` 或 `get_asset_sheet_status` 取得同一行的 `unit_id` 和 `keep_token`，提交给 `POST .../asset-sheets/keep` 或 `keep_asset_sheet`。单独沿用分镜图时，从 `GET .../episodes/{episode}/shot-status` 读取 `storyboard_stale_diff.keep_token`，与 `episode_id` 和 `unit_id` 一起提交给 `POST .../storyboards/keep`。
 
 ### 编辑单元与离开拦截 {#edit-unit-and-leave-guard}
 
@@ -100,7 +102,7 @@ flowchart TB
 
 ### 媒体评估工具 {#evaluate-media}
 
-两个 MCP 宿主仅在决策模型可用时提供只读工具 `evaluate_media`。工具发现读取缓存的生效模型。配置变更后，订阅客户端收到 `notifications/tools/list_changed` 时应刷新列表，其他客户端可重新调用 `tools/list`。输入结构随可用模态和题型变化。
+两个 MCP 宿主仅在生效的决策模型支持图片或视频输入时提供只读工具 `evaluate_media`。工具发现读取缓存的生效模型。配置变更后，订阅客户端收到 `notifications/tools/list_changed` 时应刷新列表，其他客户端可重新调用 `tools/list`。输入结构随可用模态和题型变化。
 
 传入最多 32 个 `targets`（`target` 或 `material`）、可选共享上下文 `context` 和按问题名组织的 `questions`。每题填写 `instructions` 和 `kind`，题型可为 `binary`、带 `choices` 的 `choice` 或带有序 `levels` 的 `score`。外部客户端还须传 `project`。`evaluation.items` 按目标返回各题答案和本地视频检测信号。账本记录一次 `media_evaluation` 调用。
 
@@ -108,7 +110,9 @@ flowchart TB
 
 单目标和多候选批次都从最后一项任务结束起共用 8 秒等待时间。到期只结束等待，后台工作继续。唤醒时重读 `generation_result.items[]` 对应的版本与状态。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `list_resource_versions` 免费读取已保存的 `evaluation`，无需再次调用 `evaluate_media`。待定或已忽略（`dismissed=true`）的建议不返回 `recommended_out_sec`。
 
-对镜头视频执行 `split` 或 `set_trim` 时可传 `expected_video_version`。采用建议时，`set_trim` 必须传评估版本号和 `use_recommended_out=true`，保留 `trim.source_in`，把 `trim.source_out` 收紧到建议值。遇到 409（`video_version_conflict` 或 `recommendation_conflict`），重读 `get_timeline` 和 `list_resource_versions`。裁尾只改选中的时间线，忽略提示才会全局隐藏该版本的建议。
+工作台在资产、分镜图、视频和剪辑片段检查器顶部复用 `MediaInspectionCard`。分镜阶段可定位播放器或对比版本。剪辑阶段按片段的视频版本匹配提示，将源视频切点换算为时间线预览位置。建议切点严格位于片段入出点之间时，可用 `SetTrim` 收紧该片段的出点，沿用时间线的修订检查、撤销与重做。
+
+对镜头视频执行 `split` 或 `set_trim` 时可传 `expected_video_version`。采用建议时，`set_trim` 必须传评估版本号和 `use_recommended_out=true`，保留 `trim.source_in`，把 `trim.source_out` 收紧到建议值。遇到 409（`video_version_conflict` 或 `recommendation_conflict`），重读 `get_timeline` 和 `list_resource_versions`。只有点「忽略」才会在所有阶段隐藏该版本的提示。
 
 ## 项目数据与素材 {#project-and-asset-model}
 

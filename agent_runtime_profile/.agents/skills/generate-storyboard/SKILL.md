@@ -15,7 +15,7 @@ description: 逐张或用宫格制作分镜图，选尾帧，生成分镜图生�
 用 `mcp__arcreel__get_model_capabilities` 核对实际模型的时长档位和参考素材上限，用 `mcp__arcreel__get_prompt_preview` 查看最终提示词与引用。自然语速只给出时长下限，给动作、停顿和反应留足时间。超限先去掉不出镜的引用或按节拍拆镜。
 
 - **分镜图生视频**以本镜分镜图作首帧。核对出场字段和商品参考，再决定逐张出图还是宫格。尾帧用 `mcp__arcreel__manage_end_frame` 选择，添加后重新核对可选时长和运动方向。
-- **宫格**适合同场景、同光线的剧情或旁白。用 `mcp__arcreel__estimate_generation` 预览 `target="storyboards"`、`storyboard_method="grid"` 的实际分组，核对格数、参考图总量与换场边界。只要分组方案就返回预览。出图后用 `mcp__arcreel__list_grids` 核对待切联合图，逐格检查镜号、串图、裁切和人物方位。符合要求且委托包含落格时，用 `mcp__arcreel__split_grids` 切分，再检查各镜首帧。
+- **宫格**适合同场景、同光线的剧情或旁白。用 `mcp__arcreel__estimate_generation` 预览 `target="storyboards"`、`storyboard_method="grid"` 的实际分组，核对格数、参考图总量与换场边界。只要分组方案就返回预览。出图后用 `mcp__arcreel__list_grids` 核对待切联合图，逐格检查镜号、串图、裁切和人物方位。创作者可在分镜舞台审阅整张联合图。整张不合适时保留待审，提示可点「不采用」将未切分的联合图及其版本移入项目回收站。委托包含落格且决定采用这张图时，向 `mcp__arcreel__split_grids` 传 `grid_ids`，一次为脚本中仍存在的所有对应镜头新增分镜图版本。
 - **参考生视频**直接从正文取材，跳过分镜图与尾帧。核对画面中 `@[名称]` 或 `@[角色/造型]` 的实际参考图，单独检查 `@[角色]{台词}` 的音色和发声顺序。支持多切与多参考音画绑定时，可在一镜内按抢话、停顿、反应连续切换机位。检查切点前后口型、视线与声音归属。
 
 ## 提交与看样
@@ -24,7 +24,7 @@ description: 逐张或用宫格制作分镜图，选尾帧，生成分镜图生�
 
 先审关键镜头再扩批。逐项查看唤醒摘要中的 `evaluation`。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `mcp__arcreel__list_resource_versions` 免费查询，勿重复调用可能收费的 `mcp__arcreel__evaluate_media`。
 
-按剧本核对剧情、人物和动作连续性。用 `mcp__arcreel__inspect_media` 复查存疑或缺少评估的关键镜头。对比分镜图与设定图，用原图核对商品标识，抽看视频开头、切点与结尾。联系表只筛查画面，不能核实台词或给出 `recommended_out_sec`。有角色台词时听原声逐句核对，静音或缺音轨要报告，无法核听时标明「音频未核实」。局部修图用 `image_edits`，构图或动作错误先改稿。换版前核对其他剪辑时间线的引用。裁尾按[审片与选版](../edit-video/SKILL.md#审片与选版)核对版本和建议。
+按剧本核对剧情、人物和动作连续性。用 `mcp__arcreel__inspect_media` 复查存疑或缺少评估的关键镜头。对比分镜图与设定图，用原图核对商品标识，抽看视频开头、切点与结尾。联系表只筛查画面，不能核实台词或给出 `recommended_out_sec`。有角色台词时听原声逐句核对，静音或缺音轨要报告，无法核听时标明「音频未核实」。切分后若只有个别镜头有瑕疵，按委托对该镜做图片编辑，或改稿后单镜重新生成。图片编辑用 `target="image_edits"`、`resource_type="storyboard"`，传入 `episode_id`，在 `edits` 中填写镜号 `id` 和修改要求 `instruction`。换版前核对其他剪辑时间线的引用。在分镜质检卡可跳至建议切点或对比版本。裁尾时选中剪辑时间线上的目标片段，按[审片与选版](../edit-video/SKILL.md#审片与选版)核对版本和建议。
 
 ## 按回执恢复
 

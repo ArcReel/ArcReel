@@ -16,7 +16,7 @@ status: accepted
 
 `estimate_generation`、`list_materials`、`inspect_media` 和 `evaluate_media` 只读。配置可用的[决策模型](0029-dedicated-decision-media-evaluation.md)后才提供 `evaluate_media`，输入和题型随生效能力变化。评估不改变项目成果，但会向供应商发送媒体，可能产生[费用](0016-usage-and-api-estimates.md)。
 
-调整剪辑出点属于编辑。用 `restore_resource_version` 换版会改变所有引用该版本的剪法，按删除覆盖审批。`submit_generation` 属于付费生成。技能要求先尝试已有候选或裁尾，确需重生成时修改提示词或时长，每次用户委托中每个目标最多自主返工 1 次。该限制不授予生成权限。
+整张联合图切分落格（`split_grids`）和调整单个片段的出点（`set_trim`）都属于编辑。用 `restore_resource_version` 换版会改变所有引用该版本的剪法，按删除覆盖审批。通过 `submit_generation` 提交图片编辑（`image_edits`）与重新生成都属于付费生成。技能要求先尝试已有候选或裁尾，确需重生成时修改提示词或时长，每次用户委托中每个目标最多自主返工 1 次。该限制不授予生成权限。
 
 `import_material` 与 `manage_material` 属于编辑。项目会话只在本项目生成，可读全局素材、采用或另存新副本，禁止覆盖或删除全局素材。删除不能凭会话授权自动放行。
 
