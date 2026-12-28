@@ -19,7 +19,7 @@ function openInspector(clip?: EditClip, overview?: EditClip[]) {
   const timeline = { id: "tl-1", name: "初剪", episode: 1 };
   const path = "/app/studio/demo/episodes/1/edit";
   const search = "?tl=tl-1" + (overview ? "" : "&clip=" + (clip?.id ?? "b1"));
-  const router = memoryLocation({ path: path + search, record: true });
+  const router = memoryLocation<{ appLinkId: number }>({ path: path + search, record: true });
   const location = parseStudioLocation(path, search)!;
   const go = vi.fn();
   vi.spyOn(API, "listEditTimelines").mockResolvedValue({ timelines: [{ ...timeline, revision: 1 } as EditTimelineSummary] });
@@ -106,15 +106,19 @@ const warning: ShotEvaluation & MediaEvaluation = {
 
 it("按片段入点换算播放头，裁尾按精确的源视频秒数提交当前片段", async () => {
   vi.spyOn(versions, "shotEvaluations").mockResolvedValue({ E1S01: [warning] });
-  const { write, router } = openInspector(shot);
-  fireEvent.click(await screen.findByRole("button", { name: "跳至 3.79s 查看" }));
+  const { write, router } = openInspector({ ...shot, duration: 4, trim: { source_in: 1, source_out: 5, basis_version: 2 } });
+  const locate = await screen.findByRole("button", { name: "跳至 3.79s 查看" });
+  vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  fireEvent.click(locate);
+  const firstId = router.state!.appLinkId;
+  fireEvent.click(locate);
+  expect(router.state!.appLinkId).toBeGreaterThan(firstId);
   expect(router.history).toHaveLength(1);
   const url = new URL(router.history[0], "https://example.com");
   expect(parseStudioLocation(url.pathname, url.search)).toMatchObject({
     selection: { kind: "clip", timeline_id: "tl-1", clip_id: "c1" },
     review: { time: "7.914", video: false },
   });
-  expect(router.state).toEqual({ appLinkId: expect.any(Number) });
   expect(write).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "裁至 3.79s" }));
   expect(write).toHaveBeenCalledExactlyOnceWith("demo", "tl-1", {
@@ -127,10 +131,12 @@ it("按片段入点换算播放头，裁尾按精确的源视频秒数提交当�
 it.each([
   [1, 3.791, "当前片段出点已收紧至安全范围"],
   [3.791, 6, "当前片段入点已在建议切点之后，请手动调整"],
-])("分割片段 %s 至 %s 不提供重复或反向裁尾", async (start, end, message) => {
+  [4, 5, "当前片段入点已在建议切点之后，请手动调整"],
+])("分割片段 %s 至 %s 不提供越界定位或裁尾", async (start, end, message) => {
   vi.spyOn(versions, "shotEvaluations").mockResolvedValue({ E1S01: [warning] });
-  openInspector({ ...shot, trim: { source_in: start, source_out: end, basis_version: 2 } });
+  openInspector({ ...shot, duration: end - start, trim: { source_in: start, source_out: end, basis_version: 2 } });
   expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "跳至 3.79s 查看" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /裁至/ })).not.toBeInTheDocument();
 });
 

@@ -5,8 +5,9 @@ import { AssetVersions, useAssetVersions } from "./AssetVersions";
 import { useTrackWrite } from "./model/useAssetWrites";
 import { useAppStore } from "@/stores/app-store";
 
-function History({ checkBusy = () => false }: { checkBusy?: () => boolean }) {
-  const history = useAssetVersions("demo", "characters", "Alice", useTrackWrite());
+function History({ checkBusy = () => false, enabled = true }: { checkBusy?: () => boolean; enabled?: boolean }) {
+  const history = useAssetVersions("demo", "characters", "Alice", useTrackWrite(), enabled);
+  if (!enabled) return null;
   return <AssetVersions assetType="character" projectName="demo" resourceType="characters" resourceId="Alice" history={history} checkBusy={checkBusy} />;
 }
 
@@ -60,7 +61,7 @@ describe("AssetVersions", () => {
     );
   });
 
-  describe("moving a history version to the project trash", () => {
+  describe("version history", () => {
     const deleted = { record: { id: "rec-1" } } as Awaited<ReturnType<typeof API.deleteFileViewEntry>>;
 
     function mockVersions() {
@@ -75,6 +76,18 @@ describe("AssetVersions", () => {
         ],
       });
     }
+
+    it("重新展开版本历史时保持对比窗口关闭", async () => {
+      mockVersions();
+      const { rerender } = render(<History />);
+      fireEvent.click(await screen.findByRole("button", { name: "v1" }));
+      fireEvent.click(screen.getByRole("button", { name: "在查看浮层里对比" }));
+      expect(await screen.findByRole("dialog")).toBeVisible();
+      rerender(<History enabled={false} />);
+      rerender(<History />);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "v1" })).toBeVisible();
+    });
 
     it("does not treat the second click of a double-click as confirmation", async () => {
       mockVersions();
