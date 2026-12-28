@@ -239,36 +239,38 @@ export function AssetDetailInspector({
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="flex flex-col gap-6">
           <section aria-label={t("assets:sheet_section")} className="flex flex-col gap-3">
-            <div style={sheetPreviewStyle(assetType)}
-              className={cn("relative mx-auto max-h-[300px] overflow-hidden rounded-xl", !imageUrl && "bg-muted/50")}>
-              {imageUrl ? (
-                <button
-                  type="button"
-                  onClick={() => setViewingSheet(true)}
-                  aria-label={t("assets:view_image", { name: imageAlt })}
-                  className="focus-ring block size-full"
-                >
-                  <CrossfadeImage
-                    src={imageUrl}
-                    previewSrc={gallery.sheetPath && API.getFileUrl(projectName, gallery.sheetPath, sheetFp, { width: GALLERY_THUMB_WIDTH })}
-                    alt={imageAlt}
-                    className="object-contain"
-                    onError={() => setFailedUrl(imageUrl)}
-                    fallback={null}
-                  />
-                </button>
-              ) : (
-                <div className="flex size-full flex-col items-center justify-center gap-2 text-muted-foreground">
-                  <Icon aria-hidden className="size-8" />
-                  <span className="text-sm">{t("assets:no_sheet")}</span>
-                </div>
-              )}
-              {sheetStatus && <GalleryStatusMarker
-                marker={markerOf(gallery, sheetStatus, generating)}
-                className="absolute top-2 left-2"
-              />}
+            <div className="space-y-1.5">
+              <div style={sheetPreviewStyle(assetType)}
+                className={cn("relative mx-auto max-h-[300px] overflow-hidden rounded-xl", !imageUrl && "bg-muted/50")}>
+                {imageUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => setViewingSheet(true)}
+                    aria-label={t("assets:view_image", { name: imageAlt })}
+                    className="focus-ring block size-full"
+                  >
+                    <CrossfadeImage
+                      src={imageUrl}
+                      previewSrc={gallery.sheetPath && API.getFileUrl(projectName, gallery.sheetPath, sheetFp, { width: GALLERY_THUMB_WIDTH })}
+                      alt={imageAlt}
+                      className="object-contain"
+                      onError={() => setFailedUrl(imageUrl)}
+                      fallback={null}
+                    />
+                  </button>
+                ) : (
+                  <div className="flex size-full flex-col items-center justify-center gap-2 text-muted-foreground">
+                    <Icon aria-hidden className="size-8" />
+                    <span className="text-sm">{t("assets:no_sheet")}</span>
+                  </div>
+                )}
+                {sheetStatus && <GalleryStatusMarker
+                  marker={markerOf(gallery, sheetStatus, generating)}
+                  className="absolute top-2 left-2"
+                />}
+              </div>
+              <MediaInspectionCard {...history.inspection} disabled={imageBusy} />
             </div>
-            <MediaInspectionCard {...history.inspection} disabled={imageBusy} />
             <div className="flex flex-wrap items-center gap-1">
               {current && <VersionActions compact project={projectName} resource={VERSION_RESOURCE[assetType]} id={name} info={current}
                 inspectionShown={current.version === history.inspection.evaluation?.version} />}

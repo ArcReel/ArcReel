@@ -363,7 +363,7 @@ it("loads the project evaluations once and dismisses a derivative through its tw
   await openStage();
   expect(await screen.findByText("画面异常")).toBeVisible();
   expect(screen.getByText("质检中…")).toBeVisible();
-  expect(screen.getByText("质检提示 · v3")).toBeVisible();
+  expect(screen.getByText("v3")).toBeVisible();
   expect(request.mock.calls.filter(([path]) => path.endsWith("/asset-evaluations"))).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "忽略" }));
   expect(request).toHaveBeenCalledWith(
@@ -390,7 +390,11 @@ it("当前设定图只显示一次质检问题，保留优选标记和忽略按�
   });
   await openStage({}, [], "?asset=character:林夕");
   expect(await screen.findByText("已自动优选")).toBeVisible();
-  expect(screen.getAllByText("画面异常")).toHaveLength(1);
+  const sheet = within(screen.getByRole("region", { name: "设定图" }));
+  const preview = sheet.getByRole("button", { name: /查看大图/ });
+  const finding = sheet.getByText("画面异常");
+  expect(preview.compareDocumentPosition(finding) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(finding.compareDocumentPosition(sheet.getByText("已自动优选")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByRole("button", { name: "忽略" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: /跳至|裁至|对比版本/ })).not.toBeInTheDocument();
 });

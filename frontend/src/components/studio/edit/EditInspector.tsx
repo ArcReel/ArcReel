@@ -360,15 +360,6 @@ function ClipFields({ clip, session, inspection }: {
           </div>
         </div>
       </div>
-      {inspection && clip.source_kind === "shot" && <MediaInspectionCard
-        evaluation={inspection.evaluation}
-        disabled={!canEdit || !!session.numericInput}
-        onDismiss={async flag => {
-          await dismissEvaluation(session.project, clip.unit_id, flag);
-          await refreshAfterWrite(session.project, t);
-        }}
-        trimAction={trimAction}
-      />}
       {clip.status === "missing" && <RebindMaterial clip={clip.id} audio={false} disabled={!canEdit} />}
       {clip.media_type === "image" && trim ? (
         <Section label={t("edit_duration")} icon={<Scissors aria-hidden />}>
@@ -378,7 +369,7 @@ function ClipFields({ clip, session, inspection }: {
       ) : <>
       <Section label={t("edit_trim")} icon={<Scissors aria-hidden />} detail={duration >= 0 ? mediaSeconds(duration) : "—"}>
         {clip.status === "range_unknown" ? <p className="text-xs text-warn">{t("edit_clip_range_unknown_hint")}</p> : null}
-        <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
+        <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground not-last:mb-2">
           {!deleted && <>
             <label className="grid min-w-0 gap-1">{t("edit_field_in")}
               <SecondsInput
@@ -416,6 +407,15 @@ function ClipFields({ clip, session, inspection }: {
             />
           </label>
         </div>
+        {inspection && clip.source_kind === "shot" && <MediaInspectionCard
+          evaluation={inspection.evaluation}
+          disabled={!canEdit || !!session.numericInput}
+          onDismiss={async flag => {
+            await dismissEvaluation(session.project, clip.unit_id, flag);
+            await refreshAfterWrite(session.project, t);
+          }}
+          trimAction={trimAction}
+        />}
       </Section>
       <PercentSlider
         field="volume"
