@@ -324,6 +324,7 @@ export function RichPromptEditor({
   const onChangeRef = useRef(onChange);
   const disabledRef = useRef(disabled);
   const enableMentionsRef = useRef(enableMentions);
+  const enableSpeechRef = useRef(enableSpeech);
   const mentionPreviewOpenRef = useRef(false);
 
   const resolvedCharacters = useMemo(
@@ -349,6 +350,7 @@ export function RichPromptEditor({
     onActiveQueryChangeRef.current = onActiveQueryChange;
     disabledRef.current = disabled;
     enableMentionsRef.current = enableMentions;
+    enableSpeechRef.current = enableSpeech;
     suggestionRef.current = suggestion;
   });
 
@@ -443,7 +445,10 @@ export function RichPromptEditor({
         if (!raw) return false;
         const hasTokens = hasSayTag(raw) || (enableMentionsRef.current && new RegExp(MENTION_RE.source).test(raw));
         if (!hasTokens) return false;
-        const parsed = parsePromptToDoc(raw, { parseMentions: enableMentionsRef.current });
+        const parsed = parsePromptToDoc(raw, {
+          parseMentions: enableMentionsRef.current,
+          parseSpeech: enableSpeechRef.current,
+        });
         const remapped = view.state.schema.nodeFromJSON(parsed.toJSON());
         view.dispatch(view.state.tr.replaceSelection(new Slice(remapped.content, 1, 1)).scrollIntoView());
         return true;
@@ -461,7 +466,6 @@ export function RichPromptEditor({
           return false;
         },
         blur(view: EditorView) {
-          setIsFocused(false);
           if (!mentionPreviewOpenRef.current && suggestionRef.current) {
             exitSuggestion(view, MENTION_SUGGESTION_KEY);
           }
@@ -748,6 +752,13 @@ export function RichPromptEditor({
 
   return (
     <div
+      onFocusCapture={() => setIsFocused(true)}
+      onBlurCapture={(e) => {
+        const next = e.relatedTarget as Node | null;
+        if (!next || !e.currentTarget.contains(next)) {
+          setIsFocused(false);
+        }
+      }}
       className={cn(
         "relative flex flex-col transition-colors duration-fast",
         isInline
@@ -772,7 +783,7 @@ export function RichPromptEditor({
               data-testid="rich-prompt-insert-mention"
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleInsertMentionTrigger}
-              className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-muted-foreground/85 transition-colors hover:bg-muted/85 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+              className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted/85 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
             >
               <AtSign className="size-3 opacity-75" />
               {t("rich_prompt_insert_mention")}
@@ -813,7 +824,7 @@ export function RichPromptEditor({
                   setCustomSpeaker("");
                   setSpeakerMenu({ mode: "insert", anchor: insertSayBtnRef.current });
                 }}
-                className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-muted-foreground/85 transition-colors hover:bg-muted/85 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted/85 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
               >
                 <Mic className="size-3 opacity-75" />
                 {t("rich_prompt_insert_say")}

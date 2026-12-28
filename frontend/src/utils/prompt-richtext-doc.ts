@@ -174,6 +174,7 @@ export const promptRichTextSchema = getSchema(promptBaseExtensions);
 
 export interface ParsePromptOptions {
   parseMentions?: boolean;
+  parseSpeech?: boolean;
 }
 
 export function createMentionNode(name: string, raw?: string, schema: Schema = promptRichTextSchema): PMNode {
@@ -192,19 +193,27 @@ export function createSayMark(who: string, schema: Schema = promptRichTextSchema
   return schema.marks.say.create({ who: normalized, spanId: resolvedSpanId });
 }
 
+function pushPlainText(out: JSONContent[], text: string): void {
+  if (!text) return;
+  const prev = out.at(-1);
+  if (prev?.type === "text" && !prev.marks?.length && typeof prev.text === "string") {
+    prev.text += text;
+    return;
+  }
+  out.push({ type: "text", text });
+}
+
 function appendPlainContent(out: JSONContent[], rawSlice: string, parseMentions: boolean): void {
   if (!rawSlice) return;
   if (!parseMentions) {
-    const plain = unescapeSpeechXml(rawSlice);
-    if (plain) out.push({ type: "text", text: plain });
+    pushPlainText(out, unescapeSpeechXml(rawSlice));
     return;
   }
   let cursor = 0;
   for (const match of rawSlice.matchAll(MENTION_RE)) {
     const start = match.index ?? 0;
     if (start > cursor) {
-      const before = unescapeSpeechXml(rawSlice.slice(cursor, start));
-      if (before) out.push({ type: "text", text: before });
+      pushPlainText(out, unescapeSpeechXml(rawSlice.slice(cursor, start)));
     }
     const name = normalizeAssetName(mentionNameFromMatch(match));
     if (name) {
@@ -213,19 +222,18 @@ function appendPlainContent(out: JSONContent[], rawSlice: string, parseMentions:
         attrs: { name, raw: formatMentionToken(name, match[0]) },
       });
     } else {
-      const literal = unescapeSpeechXml(match[0]);
-      if (literal) out.push({ type: "text", text: literal });
+      pushPlainText(out, unescapeSpeechXml(match[0]));
     }
     cursor = start + match[0].length;
   }
   if (cursor < rawSlice.length) {
-    const tail = unescapeSpeechXml(rawSlice.slice(cursor));
-    if (tail) out.push({ type: "text", text: tail });
+    pushPlainText(out, unescapeSpeechXml(rawSlice.slice(cursor)));
   }
 }
 
 export function parsePromptToContent(rawPrompt: string, options?: ParsePromptOptions): JSONContent {
   const parseMentions = options?.parseMentions ?? true;
+  const parseSpeech = options?.parseSpeech ?? true;
   const normalized = normalizePromptSource(rawPrompt);
   if (!normalized) {
     return { type: "doc", content: [{ type: "paragraph" }] };
@@ -240,6 +248,10 @@ export function parsePromptToContent(rawPrompt: string, options?: ParsePromptOpt
       }
       const who = normalizeAssetName(speakerReferenceOf(part)).replaceAll("\n", " ");
       if (who && part.text) {
+        if (!parseSpeech) {
+          pushPlainText(inline, part.text);
+          continue;
+        }
         const spanId = nextSpanId;
         nextSpanId += 1;
         inline.push({

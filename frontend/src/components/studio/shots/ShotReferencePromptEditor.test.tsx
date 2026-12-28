@@ -1,4 +1,5 @@
 import { MentionPicker } from "./ShotMentionPicker";
+import { RichPromptEditor } from "./RichPromptEditor";
 import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
@@ -372,4 +373,50 @@ it("exits active say mark with ArrowRight at the end of a paragraph", async () =
   await user.click(await screen.findByTestId("picker-say-主角"));
   await user.keyboard("别等我了{ArrowRight}，汽笛长鸣。");
   expect(latest).toBe('车窗内传来 <say who="主角">别等我了</say>，汽笛长鸣。');
+});
+
+it("keeps inline action buttons reachable via keyboard Tab and hides them on outside blur", async () => {
+  const user = userEvent.setup();
+  render(
+    <div>
+      <RichPromptEditor
+        variant="inline"
+        value="镜头推进"
+        onChange={vi.fn()}
+        ariaLabel="镜头正文"
+      />
+      <button type="button">外部按钮</button>
+    </div>,
+  );
+  expect(screen.queryByTestId("rich-prompt-insert-say")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("combobox", { name: "镜头正文" }));
+  expect(screen.getByTestId("rich-prompt-insert-mention")).toBeInTheDocument();
+  await user.tab();
+  expect(screen.getByTestId("rich-prompt-insert-mention")).toHaveFocus();
+  await user.tab();
+  expect(screen.getByTestId("rich-prompt-insert-say")).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "外部按钮" })).toHaveFocus();
+  expect(screen.queryByTestId("rich-prompt-insert-say")).not.toBeInTheDocument();
+});
+
+it("degrades pasted say tags to plain text when enableSpeech is false", () => {
+  const onChange = vi.fn();
+  render(
+    <RichPromptEditor
+      value=""
+      enableMentions={false}
+      enableSpeech={false}
+      onChange={onChange}
+      ariaLabel="画面提示词"
+    />,
+  );
+  const editor = screen.getByRole("textbox", { name: "画面提示词" });
+  fireEvent.paste(editor, {
+    clipboardData: {
+      getData: (type: string) => (type === "text/plain" ? '镜头缓推 <say who="主角">你好</say>' : ""),
+    },
+  });
+  expect(onChange).toHaveBeenLastCalledWith("镜头缓推 你好");
+  expect(screen.queryByTestId("say-speaker-badge")).not.toBeInTheDocument();
 });
