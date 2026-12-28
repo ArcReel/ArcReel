@@ -1006,6 +1006,35 @@ def test_grid_scene_transitions_apply_only_to_automatic_groups(monkeypatch, tmp_
     assert [task["payload"]["scene_ids"] for task in tasks if task] == ([ids] if explicit else groups)
 
 
+def test_discard_refuses_a_replaced_composite_until_reviewed_again(monkeypatch, tmp_path, bound_db_factory):
+    _, project, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project)
+    url = f"/api/v1/projects/demo/grids/{grid.id}"
+    with client:
+        reviewed = client.get(f"{url}/preview")
+        assert client.post(f"{url}/upload", files={"file": ("new.png", _png_bytes(), "image/png")}).is_success
+        latest = client.get(f"{url}/preview")
+        assert latest.content != reviewed.content
+
+        stale = client.delete(url, params={"expected_sha256": reviewed.headers["X-ArcReel-SHA256"]})
+        assert stale.status_code == 409
+        assert stale.json()["detail"] == i18n_message("grid_image_changed")
+        assert not list_records(project)
+        assert client.get(f"{url}/preview").content == latest.content
+        assert client.delete(url, params={"expected_sha256": latest.headers["X-ArcReel-SHA256"]}).is_success
+
+
+def test_discard_missing_composite_requires_omitting_the_digest(monkeypatch, tmp_path, bound_db_factory):
+    _, project, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project, with_image=False)
+    url = f"/api/v1/projects/demo/grids/{grid.id}"
+    with client:
+        stale = client.delete(url, params={"expected_sha256": "a" * 64})
+        assert stale.status_code == 409
+        assert stale.json()["detail"] == i18n_message("grid_image_changed")
+        assert client.delete(url).is_success
+
+
 def test_discard_grid_moves_composite_and_history_to_trash_and_notifies_reviewers(
     monkeypatch, tmp_path, bound_db_factory
 ):

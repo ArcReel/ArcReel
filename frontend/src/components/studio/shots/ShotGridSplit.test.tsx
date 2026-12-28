@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest";
 import { ShotViewfinder } from "./ShotViewfinder";
 import { API } from "@/api";
+import { apiTransport } from "@/api/transport";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { createDeferred } from "@/test/deferred";
@@ -110,18 +111,37 @@ it("舞台标出当前镜号，图片加载后才可按预览摘要切分整组"
   expect(split).toHaveBeenCalledWith("demo", grid.id, { expectedSha256: "a".repeat(64) });
 });
 
-it.each(["stage", "dialog"])("在 %s 不采用整张联合图后回到空画框", async (surface) => {
-  const discard = vi.spyOn(API, "discardGrid").mockResolvedValue({ success: true });
+it.each(["stage", "dialog"])("在 %s 等待图片加载后按预览摘要丢弃联合图，回到空画框", async (surface) => {
+  const request = vi.spyOn(apiTransport, "request").mockResolvedValue({ success: true });
   vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   stage();
-  fireEvent.load(await screen.findByRole("img", { name: "联合图待切分" }));
   if (surface === "dialog") {
-    fireEvent.click(screen.getByRole("button", { name: "放大审阅" }));
+    const expand = await screen.findByRole("button", { name: "放大审阅" });
+    vi.mocked(API.getGridPreview).mockResolvedValue({ blob: new Blob(), digest: "b".repeat(64) });
+    fireEvent.click(expand);
     await screen.findByRole("dialog");
   }
+  const image = await screen.findByRole("img", { name: "联合图待切分" });
+  const discard = screen.getByRole("button", { name: surface === "stage" ? "不采用" : "不采用此联合图" });
+  expect(discard).toBeDisabled();
+  fireEvent.load(image);
   vi.mocked(API.listGrids).mockResolvedValue([]);
-  fireEvent.click(screen.getByRole("button", { name: surface === "stage" ? "不采用" : "不采用此联合图" }));
-  expect(discard).toHaveBeenCalledWith("demo", grid.id);
+  fireEvent.click(discard);
+  const digest = (surface === "stage" ? "a" : "b").repeat(64);
+  expect(request).toHaveBeenCalledWith(`/projects/demo/grids/${grid.id}?expected_sha256=${digest}`, { method: "DELETE" });
+  expect(await screen.findByText("还没有分镜图")).toBeVisible();
+});
+
+it.each(["请求", "解码"])("预览%s失败后可不带摘要丢弃损坏的联合图", async (failure) => {
+  const request = vi.spyOn(apiTransport, "request").mockResolvedValue({ success: true });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  if (failure === "请求") vi.mocked(API.getGridPreview).mockRejectedValue(new Error("404"));
+  stage();
+  if (failure === "解码") fireEvent.error(await screen.findByRole("img", { name: "联合图待切分" }));
+  await screen.findByRole("alert");
+  vi.mocked(API.listGrids).mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: "不采用" }));
+  expect(request).toHaveBeenCalledWith(`/projects/demo/grids/${grid.id}`, { method: "DELETE" });
   expect(await screen.findByText("还没有分镜图")).toBeVisible();
 });
 
