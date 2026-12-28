@@ -67,7 +67,21 @@ class AudioFacts:
     pass
 
 
-ModelFacts = TextFacts | ImageFacts | VideoFacts | AudioFacts
+@dataclass(frozen=True)
+class DecisionFacts:
+    image_input: bool = False
+    video_input: bool = False
+    audio_input: bool = False
+    document_input: bool = False
+    question_kinds: tuple[str, ...] = ("binary", "choice", "score")
+    score_confidence: bool = False
+    max_questions_per_request: int | None = None
+    max_images_per_request: int | None = None
+    max_images_per_question: int | None = None
+    resolutions: tuple[str, ...] = ()
+
+
+ModelFacts = TextFacts | ImageFacts | VideoFacts | AudioFacts | DecisionFacts
 
 
 @dataclass(frozen=True)

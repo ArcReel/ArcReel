@@ -3,9 +3,20 @@
 用户修改存下的条目副本用它落库：副本与目录数据同一格式，读回时过同一个实例侧校验。
 """
 
+from dataclasses import asdict
 from typing import assert_never
 
-from .model import AudioFacts, CatalogEntry, ImageFacts, Meter, ModelFacts, PriceTable, TextFacts, VideoFacts
+from .model import (
+    AudioFacts,
+    CatalogEntry,
+    DecisionFacts,
+    ImageFacts,
+    Meter,
+    ModelFacts,
+    PriceTable,
+    TextFacts,
+    VideoFacts,
+)
 
 
 def _put_recorded(raw: dict[str, object], optional: dict[str, object]) -> None:
@@ -66,6 +77,8 @@ def _facts(facts: ModelFacts) -> dict[str, object]:
                 },
             )
             return raw
+        case DecisionFacts():
+            return {k: list(v) if isinstance(v, tuple) else v for k, v in asdict(facts).items() if v is not None}
         case AudioFacts():
             return {}
         case _:
