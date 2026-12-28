@@ -262,14 +262,37 @@ async def restore_resource_version(
             def feedback() -> None:
                 history = get_version_manager(project_name).get_versions(resource_type, resource_id)["versions"]
                 selected = next((row for row in history if row["version"] == version), None)
-                if selected and (evaluation := selected.get("evaluation")):
-                    group = selected.get("candidate_group_id")
-                    ranked = group and any(
-                        row.get("candidate_group_id") == group and (row.get("evaluation") or {}).get("auto_selected")
+                if not selected or not (group := selected.get("candidate_group_id")):
+                    return
+                auto_row = next(
+                    (
+                        row
                         for row in history
-                    )
-                    if ranked:
-                        telemetry.media_evaluation(auto_pick_kept=bool(evaluation.get("auto_selected")))
+                        if row.get("candidate_group_id") == group and (row.get("evaluation") or {}).get("auto_selected")
+                    ),
+                    None,
+                )
+                if not auto_row:
+                    return
+                evaluation = selected.get("evaluation") or {}
+                picked_score = evaluation.get("score")
+                auto_score = auto_row["evaluation"].get("score")
+                telemetry.media_evaluation(
+                    phase="feedback",
+                    feedback_source="version_restore",
+                    auto_pick_kept=bool(evaluation.get("auto_selected")),
+                    project_hash=telemetry.anon_ref(project_name),
+                    target_hash=telemetry.anon_ref(resource_id),
+                    candidate_group_hash=telemetry.anon_ref(group),
+                    resource_type=resource_type,
+                    input_mode=evaluation.get("input_mode"),
+                    **telemetry.model_pair_properties(evaluation.get("model")),
+                    picked_score=picked_score,
+                    auto_picked_score=auto_score,
+                    score_delta=picked_score - auto_score
+                    if isinstance(picked_score, int) and isinstance(auto_score, int)
+                    else None,
+                )
 
             try:
                 await asyncio.to_thread(feedback)

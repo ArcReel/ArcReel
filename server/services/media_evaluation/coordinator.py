@@ -17,6 +17,7 @@ from lib.db.models.task import PENDING_EVALUATIONS, PENDING_PICKS, Task
 from lib.generation.generation_queue import BatchLifecycleEvent, add_batch_lifecycle_listener
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.infra.async_thread import run_sync_transaction
+from lib.telemetry.client import telemetry
 from server.services.decision_service import DecisionService
 from server.services.media_evaluation.post_generation import (
     SavedMedia,
@@ -223,6 +224,28 @@ class PostGenerationCoordinator:
                     if not await self._active(task):
                         return "skipped"
                     if await media.save(record):
+                        if telemetry.enabled:
+                            result = task.result_json or {}
+                            scores = (record.evidence or {}).get("scores", {})
+                            telemetry.media_evaluation(
+                                phase="scored",
+                                project_hash=telemetry.anon_ref(task.project_name),
+                                target_hash=telemetry.anon_ref(
+                                    str(result.get("resource_id") or result.get("material_id") or "")
+                                ),
+                                candidate_group_hash=telemetry.anon_ref(task.candidate_group_id),
+                                resource_type=result.get("resource_type")
+                                or ("materials" if result.get("material_id") else None),
+                                purpose=grounding.purpose,
+                                input_mode=record.input_mode,
+                                **telemetry.model_pair_properties(record.model),
+                                score=record.score,
+                                integrity_level=scores.get("integrity"),
+                                fulfillment_level=scores.get("fulfillment"),
+                                low_confidence=record.low_confidence,
+                                speech_state=(record.coverage or {}).get("speech_state"),
+                                references_attached=len(grounding.references),
+                            )
                         return "recorded"
                     latest = await SavedMedia.resolve(task)
                     if await latest.recorded():

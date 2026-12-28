@@ -339,3 +339,14 @@ def active_episode_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
         sync_engine.dispose()
         with contextlib.suppress(RuntimeError):
             asyncio.run(async_engine.dispose())
+
+
+@pytest.fixture
+def evaluation_events(monkeypatch):
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    return lambda: [event["properties"] for event in telemetry._queue if event["event"] == "media_evaluation"]

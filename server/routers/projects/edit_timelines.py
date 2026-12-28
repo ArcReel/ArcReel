@@ -283,8 +283,23 @@ def _record_retained_picks(project_name: str, timeline: EditTimelineReadout) -> 
             if clip.video_resource_type and clip.unit_id and clip.video_version
         }
         for key, row in vm.get_current_records_bulk(selected).items():
-            if row["version"] == selected[key] and (row.get("evaluation") or {}).get("auto_selected"):
-                telemetry.media_evaluation(auto_pick_kept=True)
+            evaluation = row.get("evaluation") or {}
+            if row["version"] == selected[key] and evaluation.get("auto_selected"):
+                score = evaluation.get("score")
+                telemetry.media_evaluation(
+                    phase="feedback",
+                    feedback_source="timeline_create",
+                    auto_pick_kept=True,
+                    project_hash=telemetry.anon_ref(project_name),
+                    target_hash=telemetry.anon_ref(key[1]),
+                    candidate_group_hash=telemetry.anon_ref(row.get("candidate_group_id")),
+                    resource_type=key[0],
+                    input_mode=evaluation.get("input_mode"),
+                    **telemetry.model_pair_properties(evaluation.get("model")),
+                    picked_score=score,
+                    auto_picked_score=score,
+                    score_delta=0 if isinstance(score, int) else None,
+                )
     except Exception:
         logger.warning("Could not read timeline selection feedback")
 

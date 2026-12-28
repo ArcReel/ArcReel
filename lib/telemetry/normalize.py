@@ -254,7 +254,7 @@ def normalize_model_id(raw_model_id: str | None, *, entry_binding: str | None = 
     if entry_binding and any(
         (bound := query.find_bound_entry(entry_binding, media)) is not None
         and query.entry_source(bound.key) != "user_created"
-        for media in ("text", "image", "video", "audio")
+        for media in ("text", "image", "video", "audio", "decision")
     ):
         return entry_binding, True
     raw = re.sub(r"\[1m\]$", "", (raw_model_id or "").strip(), flags=re.IGNORECASE)

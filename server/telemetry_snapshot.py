@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from arcreel_market_core.market.address import SourceAddressError, resolve_source_address, source_identity
 from lib.backends.providers import make_provider_id
 from lib.catalog import query
+from lib.config.service import ConfigService
 from lib.custom_provider import make_endpoint_key
 from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
 from lib.db import async_session_factory
@@ -25,6 +26,7 @@ from lib.project.project_manager import get_project_manager
 from lib.telemetry.client import telemetry
 from lib.telemetry.normalize import normalize_provider_host
 from server.http.auth import is_auth_enabled
+from server.services.decision_service import resolve_decision
 
 _OFFICIAL_MARKET_IDENTITY = source_identity(resolve_source_address(OFFICIAL_SOURCE_ADDRESS).canonical_key)
 
@@ -81,6 +83,8 @@ async def instance_snapshot() -> dict[str, object]:
                 continue
             lanes.add(lane)
             endpoints[make_provider_id(provider), model] = kind, slug, modified
+        setting = await ConfigService(session).get_setting("default_decision_backend")
+        selection, _ = await resolve_decision(session, setting)
         telemetry.hosts = hosts
         telemetry.endpoints = endpoints
     projects = await asyncio.to_thread(lambda: get_project_manager().list_projects())
@@ -89,7 +93,8 @@ async def instance_snapshot() -> dict[str, object]:
         "object_storage_enabled": storage is not None,
         "auth_enabled": is_auth_enabled(),
         "ffmpeg_ready": (await asyncio.to_thread(ffmpeg_status)).available,
-        "configured_lanes": sorted(lanes & {"image", "video", "audio", "text"}),
+        "configured_lanes": sorted(lanes & {"image", "video", "audio", "text", "decision"}),
+        "decision_status": selection.status,
         "active_provider_hosts": provider_hosts,
         "agent_engines": sorted(engines),
         "mcp_keys_count": keys,

@@ -233,6 +233,15 @@ class TelemetryClient:
             props["model_namespace_hash"] = self.anon_ref(model.strip().partition("/")[0].lower())
         return props
 
+    def model_pair_properties(self, pair_key: str | None) -> dict[str, object]:
+        from lib.config.resolver import split_provider_model_pair
+
+        pair = split_provider_model_pair(pair_key)
+        if not pair:
+            return {}
+        provider, model = pair
+        return {"provider_host": self.provider_host(provider), **self.model_properties(model)}
+
     def provider_host(self, provider: str | None, url: str | None = None) -> str:
         from lib.telemetry.normalize import normalize_provider_host
 
@@ -330,9 +339,16 @@ class TelemetryClient:
                 duration_ms=duration_ms,
             )
 
-    def media_evaluation(self, *, auto_pick_kept: bool | None = None) -> None:
-        if auto_pick_kept is not None:
-            self.record("media_evaluation", {"auto_pick_kept": auto_pick_kept})
+    def media_evaluation(
+        self,
+        *,
+        phase: Literal["scored", "ranked", "feedback"] | None = None,
+        **properties: object,
+    ) -> None:
+        if phase is None and properties.get("auto_pick_kept") is not None:
+            phase = "feedback"
+        if phase is not None:
+            self.record("media_evaluation", {"phase": phase, **properties})
 
     def rework(self, action: str, project: str, target: str, *, resource_type: str | None = None) -> None:
         self.record(

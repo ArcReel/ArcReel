@@ -18,7 +18,7 @@ from lib.generation.generation_queue import GenerationQueue, claimed_media_task
 from lib.generation.result_sink import CandidatePick, SelectionSuperseded, candidate_pick
 from lib.infra.media_probe import probe_video_frame_times
 from lib.project.project_change_hints import register_project_change_batch_listener
-from lib.telemetry.client import TelemetryClient
+from lib.telemetry.client import TelemetryClient, telemetry
 from lib.video_review.signals import VideoSignals, detect_signals
 from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.services.currency.resource_versions import ListResourceVersionsRequest, list_resource_versions
@@ -29,6 +29,7 @@ from server.services.media_evaluation.post_generation import (
     SavedMedia,
     best_candidate,
     evaluate_media,
+    select_candidate,
 )
 from server.services.media_evaluation.rubrics import evaluation_record, evaluation_request
 from server.services.project.project_retirement import retiring_project
@@ -124,7 +125,7 @@ async def test_missing_expected_dialogue_caps_score_unless_disabled(
     )
     assert record
     assert record.score == score
-    assert record.coverage == {"speech_state": state, "audio_state": audio_state}
+    assert record.coverage == {"speech_state": state, "audio_state": audio_state, "references_attached": "0"}
     assert ("Come here" in service.decide.await_args.args[0].shared_text) == (
         audio_state == "silent" and state != "disabled"
     )
@@ -284,7 +285,9 @@ async def test_saved_image_releases_generation_and_observers_without_cancelling_
         assert vm.get_evaluation("storyboards", "E1S01", version) is None
 
 
-async def test_startup_reconciles_disk_without_rebilling_and_closes_group(tmp_path, monkeypatch, file_db_factory):
+async def test_startup_reconciles_disk_without_rebilling_and_closes_group(
+    tmp_path, monkeypatch, file_db_factory, evaluation_events
+):
     pm, root = seed_real_task_project(tmp_path, seed_files=False)
     use_project_manager(monkeypatch, pm)
     vm = VersionManager(root)
@@ -323,6 +326,8 @@ async def test_startup_reconciles_disk_without_rebilling_and_closes_group(tmp_pa
         assert sorted(item.eval_state for item in states) == ["interrupted", "recorded"]
         assert states[0].pick_state == "unchanged"
     service.decide.assert_not_called()
+    (event,) = evaluation_events()
+    assert (event["phase"], event["skip_reason"], event["top_score"]) == ("ranked", "incomplete_group", None)
 
 
 @pytest.mark.parametrize("manual", [True, False])
@@ -371,15 +376,16 @@ def test_candidate_selection_rechecks_manual_choice_under_the_restore_lock(tmp_p
     assert evaluation.auto_selected is not manual
 
 
-def test_telemetry_only_enqueues_anonymous_boolean_feedback(monkeypatch):
+def test_telemetry_feedback_defaults_and_opt_out(monkeypatch):
     monkeypatch.setattr("lib.telemetry.client.is_telemetry_enabled", lambda: True)
     client = TelemetryClient()
     client.media_evaluation(auto_pick_kept=False)
     client.media_evaluation()
-    assert [e["properties"] for e in client._queue] == [{"auto_pick_kept": False}]
+    assert [e["properties"] for e in client._queue] == [{"phase": "feedback", "auto_pick_kept": False}]
     monkeypatch.setattr("lib.telemetry.client.is_telemetry_enabled", lambda: False)
     disabled = TelemetryClient()
     disabled.media_evaluation(auto_pick_kept=True)
+    disabled.media_evaluation(phase="scored", score=100)
     assert not disabled._queue
 
 
@@ -494,14 +500,18 @@ def test_video_snapshot_uses_frozen_speech_or_marks_unknown(tmp_path):
     assert fallback.intent["visual_prompt"] == "typed video"
 
 
-async def test_two_receipts_for_one_version_share_one_paid_decision(tmp_path, monkeypatch, file_db_factory):
+async def test_two_receipts_for_one_version_share_one_paid_decision(
+    tmp_path, monkeypatch, file_db_factory, evaluation_events
+):
     pm, root = seed_real_task_project(tmp_path, seed_files=False)
     use_project_manager(monkeypatch, pm)
     path = root / "source.png"
     path.write_bytes(image_bytes(1))
-    version = VersionManager(root).add_version("storyboards", "E1S01", "test", path)
+    version = VersionManager(root).add_version("storyboards", "E1S01", "private prompt", path)
     service = AsyncMock()
-    service.current_target.return_value = EffectiveDecisionTarget("p", "m", "e", DecisionFacts(image_input=True))
+    service.current_target.return_value = EffectiveDecisionTarget(
+        "private-provider", "private-org/ep-secret", "e", DecisionFacts(image_input=True)
+    )
     entered = asyncio.Event()
     release = asyncio.Event()
 
@@ -532,6 +542,26 @@ async def test_two_receipts_for_one_version_share_one_paid_decision(tmp_path, mo
     finally:
         release.set()
         await coordinator.stop()
+    assert evaluation_events() == [
+        {
+            "phase": "scored",
+            "project_hash": telemetry.anon_ref("demo"),
+            "target_hash": telemetry.anon_ref("E1S01"),
+            "candidate_group_hash": None,
+            "resource_type": "storyboards",
+            "purpose": "storyboard",
+            "input_mode": "image",
+            "provider_host": "unset",
+            "model_id": "custom_redacted",
+            "model_known": False,
+            "score": 100,
+            "integrity_level": 4,
+            "fulfillment_level": 4,
+            "low_confidence": True,
+            "speech_state": None,
+            "references_attached": 0,
+        }
+    ]
 
 
 @pytest.mark.parametrize("scope", ["project", "global"])
@@ -846,3 +876,84 @@ def test_video_uses_frozen_frames_and_dialogue_with_native_image_budget(tmp_path
     sheet = media.snapshot(copy, replace(caps, video_input=False))
     assert [slot for slot, _, _ in sheet.references] == ["start_frame"]
     assert not media.snapshot(copy, replace(caps, image_input=False)).references
+
+
+@pytest.mark.parametrize(
+    ("scores", "reason"),
+    [
+        ((80, 90), None),
+        ((80, 84), "uncertain_tie"),
+        ((35, 45), "below_floor"),
+        ((80, 90), "manual_superseded"),
+        ((80, 90), "incomparable_group"),
+    ],
+)
+async def test_candidate_group_reports_ranking_once(
+    tmp_path, monkeypatch, bound_db_factory, evaluation_events, scores, reason
+):
+    pm, root = seed_real_task_project(tmp_path, seed_files=False)
+    use_project_manager(monkeypatch, pm)
+    vm = VersionManager(root)
+    current = root / "storyboards" / "scene_E1S01.png"
+    key = ("storyboards", "E1S01")
+    queued = datetime.now(UTC)
+    tasks = []
+    for index, score in enumerate(scores):
+        file = root / "candidate.png"
+        file.write_bytes(image_bytes(index + 1))
+        with claimed_media_task.set(
+            {
+                "candidate_group_id": "private-group",
+                "candidate_index": index,
+                "batch_id": "b",
+                "queued_at": queued.isoformat(),
+            }
+        ):
+            paid = vm.commit_staged_paid_version(
+                *key, "private prompt", staged_file=file, current_file=current, select_current=True
+            )
+        model = "other/judge" if index and reason == "incomparable_group" else "openai/ep-private"
+        vm.set_evaluation(
+            *key, paid.version, MediaEvaluationRecord(score=score, low_confidence=True, model=model, input_mode="image")
+        )
+        tasks.append(
+            Task(
+                project_name="demo",
+                user_id=DEFAULT_USER_ID,
+                candidate_group_id="private-group",
+                status="succeeded",
+                queued_at=queued,
+                result_json={"resource_type": key[0], "resource_id": key[1], "version": paid.version},
+            )
+        )
+    if reason == "manual_superseded":
+        vm.restore_version(*key, 1, current)
+    assert await select_candidate(tasks) is (reason is None)
+    if reason is None:
+        assert vm.get_current_version(*key) == 2
+        assert not await select_candidate(tasks)
+    (event,) = evaluation_events()
+    assert event["phase"] == "ranked"
+    assert event["project_hash"] == telemetry.anon_ref("demo")
+    assert event["target_hash"] == telemetry.anon_ref("E1S01")
+    assert event["resource_type"] == "storyboards"
+    assert event["candidate_group_hash"] == telemetry.anon_ref("private-group")
+    assert event["candidate_count"] == 2
+    assert event["auto_selected"] is (reason is None)
+    assert event["skip_reason"] == reason
+    assert (event["top_score"], event["runner_up_score"], event["score_spread"]) == (
+        scores[1],
+        scores[0],
+        scores[1] - scores[0],
+    )
+    assert event["low_confidence"] is True
+    assert "private" not in str(event)
+    if reason == "incomparable_group":
+        assert "model_id" not in event
+        assert "input_mode" not in event
+    else:
+        assert (event["input_mode"], event["provider_host"], event["model_id"]) == (
+            "image",
+            "official:openai",
+            "custom_redacted",
+        )
