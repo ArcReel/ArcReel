@@ -163,6 +163,18 @@ function splitPromptText(rawText: string): [string, string] {
   return [before + first, second + after];
 }
 
+function stripInlineSpeech(rawText: string): string {
+  return splitScriptLines(rawText)
+    .map((line) =>
+      splitSpeechLine(line)
+        .filter((part): part is string => typeof part === "string")
+        .join("")
+        .trimEnd(),
+    )
+    .filter((line) => hasSpokenText(line))
+    .join("\n");
+}
+
 export function splitDuration(duration: Shot["duration_seconds"], index: number) {
   if (!duration || duration <= 1) return null;
   return index === 0 ? Math.ceil(duration / 2) : Math.floor(duration / 2);
@@ -176,36 +188,64 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
     kind === "video_units"
       ? splitScriptLines(text).some((line) => lineSpeechMarks(line).length > 0)
       : Boolean(shot.video_prompt && splitScriptLines(shot.video_prompt).some((line) => lineSpeechMarks(line).length > 0));
+  const hasVoiceover = Boolean(shot.voiceover && hasSpokenText(shot.voiceover));
 
-  if (shot.voiceover && hasSpokenText(shot.voiceover)) {
-    if (hasInlineSpeech) {
+  if (kind === "video_units") {
+    if (hasInlineSpeech && hasVoiceover) {
+      parts[0][body] = text;
       parts[0].voiceover = "";
+      const visualOnly = stripInlineSpeech(text);
+      if (hasSpokenText(visualOnly)) {
+        parts[1][body] = visualOnly;
+      } else {
+        parts[1][body] = "";
+        parts[1].pending_authoring = true;
+        parts[1].needs_replan = true;
+      }
       parts[1].voiceover = shot.voiceover;
-    } else {
+      return parts;
+    }
+    if (hasVoiceover && shot.voiceover) {
       const [voFirst, voSecond] = halve(shot.voiceover);
       parts[0].voiceover = voFirst || "";
       parts[1].voiceover = voSecond || "";
     }
-  }
-
-  if (kind === "video_units") {
     [parts[0][body], parts[1][body]] = splitPromptText(text);
     return parts;
   }
 
   if (hasInlineSpeech && shot.video_prompt) {
+    const hasAdNarrator = body === "voiceover_text" && hasSpokenText(text);
+    if (hasVoiceover || hasAdNarrator) {
+      parts[0].video_prompt = shot.video_prompt;
+      const visualOnly = stripInlineSpeech(shot.video_prompt);
+      parts[1].video_prompt = hasSpokenText(visualOnly)
+        ? visualOnly
+        : shot.image_prompt || shot.scene_description || "镜头延续";
+      if (body === "voiceover_text") {
+        parts[0][body] = "";
+        parts[1][body] = text;
+      } else {
+        parts[0].voiceover = "";
+        parts[1].voiceover = shot.voiceover;
+        [parts[0][body], parts[1][body]] = halve(text);
+      }
+      return parts;
+    }
     const [vp0, vp1] = splitPromptText(shot.video_prompt);
     parts[0].video_prompt = vp0 || null;
     parts[1].video_prompt = vp1 || null;
-    if (body === "voiceover_text") {
-      parts[0][body] = "";
-      parts[1][body] = text;
-    } else {
+    if (body !== "voiceover_text") {
       [parts[0][body], parts[1][body]] = halve(text);
     }
     return parts;
   }
 
+  if (hasVoiceover && shot.voiceover) {
+    const [voFirst, voSecond] = halve(shot.voiceover);
+    parts[0].voiceover = voFirst || "";
+    parts[1].voiceover = voSecond || "";
+  }
   [parts[0][body], parts[1][body]] = halve(text);
   return parts;
 }

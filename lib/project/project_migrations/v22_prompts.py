@@ -6,6 +6,7 @@ import yaml
 
 from lib.project.asset_types import asset_name_comparison_key
 from lib.prompts.prompt_utils import yaml_section
+from lib.references.reference_catalog import split_derivative_reference
 from lib.script.reference_video.text_parser import format_say_tag, normalize_prompt_source
 
 
@@ -115,13 +116,18 @@ def _parse_v22_unit_line(line: str) -> list[_V22UnitFragment]:
                 head -= 1
 
         mention = next((m for m in mentions if m[1] == head and m[0] >= cursor), None)
-        if mention is not None and asset_name_comparison_key(mention[2]):
+        if mention is not None:
+            speaker, derivative = split_derivative_reference(asset_name_comparison_key(mention[2]))
+            if not speaker:
+                scan = close_idx + 1
+                continue
+            speaker_ref = f"{speaker}/{derivative}" if derivative else speaker
             if mention[0] > cursor:
                 out.append(_V22UnitFragment(kind="prose", text=line[cursor : mention[0]]))
             out.append(
                 _V22UnitFragment(
                     kind="dialogue",
-                    speaker=asset_name_comparison_key(mention[2]),
+                    speaker=speaker_ref,
                     text=inner.strip(),
                 )
             )
@@ -129,26 +135,15 @@ def _parse_v22_unit_line(line: str) -> list[_V22UnitFragment]:
             scan = cursor
             continue
 
-        if has_colon:
-            prefix = line[cursor:open_idx]
-            label_match = _V22_NARRATOR_PREFIX_RE.search(prefix)
-            if label_match is None:
-                scan = close_idx + 1
-                continue
-            label_start = cursor + label_match.start(1)
-            if label_start > cursor:
-                out.append(_V22UnitFragment(kind="prose", text=line[cursor:label_start]))
-            out.append(_V22UnitFragment(kind="voiceover", text=inner.strip()))
-            cursor = close_idx + 1
-            scan = cursor
-            continue
-
-        if head > cursor and line[head - 1] == "]":
+        if head > cursor and (line[head - 1] == "]" or (has_colon and line[head - 1] in "：:")):
             scan = close_idx + 1
             continue
 
-        if open_idx > cursor:
-            out.append(_V22UnitFragment(kind="prose", text=line[cursor:open_idx]))
+        prefix = line[cursor:open_idx]
+        label_match = _V22_NARRATOR_PREFIX_RE.search(prefix)
+        prose_end = cursor + label_match.start(1) if label_match is not None else open_idx
+        if prose_end > cursor:
+            out.append(_V22UnitFragment(kind="prose", text=line[cursor:prose_end]))
         out.append(_V22UnitFragment(kind="voiceover", text=inner.strip()))
         cursor = close_idx + 1
         scan = cursor
@@ -167,15 +162,6 @@ def _convert_video_unit(item: dict[str, Any]) -> bool:
     if not any(frag.kind != "prose" for line in parsed_lines for frag in line):
         return False
 
-    visual_mentions: set[str] = set()
-    for line in parsed_lines:
-        for frag in line:
-            if frag.kind == "prose":
-                for m in _V22_MENTION_RE.finditer(frag.text):
-                    key = asset_name_comparison_key(m.group(1) or m.group(2) or "")
-                    if key:
-                        visual_mentions.add(key)
-
     next_lines: list[str] = []
     vo_lines: list[str] = []
     has_dialogue = False
@@ -187,9 +173,6 @@ def _convert_video_unit(item: dict[str, Any]) -> bool:
             elif frag.kind == "dialogue":
                 has_dialogue = True
                 tag = format_say_tag(frag.speaker, frag.text)
-                if frag.speaker not in visual_mentions:
-                    visual_mentions.add(frag.speaker)
-                    tag = f"@[{frag.speaker}] {tag}"
                 if pieces and pieces[-1] and not pieces[-1][-1].isspace():
                     pieces.append(" ")
                 pieces.append(tag)

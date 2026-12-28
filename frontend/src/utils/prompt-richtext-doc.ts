@@ -131,6 +131,11 @@ export const SayMark = Mark.create({
           return { "data-say-who": who, title: who };
         },
       },
+      spanId: {
+        default: 0,
+        parseHTML: (el) => Number(el.getAttribute("data-say-id") ?? 0) || 0,
+        renderHTML: (attrs) => ({ "data-say-id": String(attrs.spanId ?? 0) }),
+      },
     };
   },
 
@@ -181,9 +186,12 @@ export function createMentionNode(name: string, raw?: string, schema: Schema = p
   });
 }
 
-export function createSayMark(who: string, schema: Schema = promptRichTextSchema): PMMark {
+let nextSaySpanId = 1_000_000;
+
+export function createSayMark(who: string, schema: Schema = promptRichTextSchema, spanId?: number): PMMark {
   const normalized = normalizeAssetName(who).replaceAll("\n", " ");
-  return schema.marks.say.create({ who: normalized });
+  const resolvedSpanId = spanId ?? (nextSaySpanId += 1);
+  return schema.marks.say.create({ who: normalized, spanId: resolvedSpanId });
 }
 
 function appendPlainContent(out: JSONContent[], rawSlice: string, parseMentions: boolean): void {
@@ -224,6 +232,7 @@ export function parsePromptToContent(rawPrompt: string, options?: ParsePromptOpt
   if (!normalized) {
     return { type: "doc", content: [{ type: "paragraph" }] };
   }
+  let nextSpanId = 1;
   const content: JSONContent[] = normalized.split("\n").map((line) => {
     const inline: JSONContent[] = [];
     for (const part of splitSpeechLine(line)) {
@@ -233,10 +242,12 @@ export function parsePromptToContent(rawPrompt: string, options?: ParsePromptOpt
       }
       const who = normalizeAssetName(speakerReferenceOf(part)).replaceAll("\n", " ");
       if (who && part.text) {
+        const spanId = nextSpanId;
+        nextSpanId += 1;
         inline.push({
           type: "text",
           text: part.text,
-          marks: [{ type: "say", attrs: { who } }],
+          marks: [{ type: "say", attrs: { who, spanId } }],
         });
       }
     }
@@ -252,6 +263,7 @@ export function parsePromptToDoc(rawPrompt: string, options?: ParsePromptOptions
 function serializeParagraph(paragraph: PMNode): string {
   const pieces: string[] = [];
   let pendingSayWho: string | null = null;
+  let pendingSayId: number | null = null;
   let pendingSayText = "";
 
   const flushSay = () => {
@@ -262,6 +274,7 @@ function serializeParagraph(paragraph: PMNode): string {
       pieces.push(escapePlainPromptText(pendingSayText));
     }
     pendingSayWho = null;
+    pendingSayId = null;
     pendingSayText = "";
   };
 
@@ -284,11 +297,13 @@ function serializeParagraph(paragraph: PMNode): string {
     const sayMark = child.marks.find((m) => m.type.name === "say");
     const who = sayMark ? normalizeAssetName(String(sayMark.attrs.who ?? "")) : "";
     if (sayMark && who) {
-      if (pendingSayWho === who) {
+      const spanId = Number(sayMark.attrs.spanId ?? 0) || 0;
+      if (pendingSayWho === who && pendingSayId === spanId) {
         pendingSayText += text;
       } else {
         flushSay();
         pendingSayWho = who;
+        pendingSayId = spanId;
         pendingSayText = text;
       }
       return;
@@ -322,7 +337,7 @@ export function collectSaySpans(doc: PMNode): SaySpanRange[] {
   const spans: SaySpanRange[] = [];
   doc.descendants((node, pos) => {
     if (node.type.name !== "paragraph") return true;
-    let active: SaySpanRange | null = null;
+    let active: (SaySpanRange & { spanId: number }) | null = null;
     let offset = 0;
     for (let i = 0; i < node.childCount; i += 1) {
       const child = node.child(i);
@@ -332,19 +347,26 @@ export function collectSaySpans(doc: PMNode): SaySpanRange[] {
       const sayMark = child.isText ? child.marks.find((m) => m.type.name === "say") : undefined;
       const who = sayMark ? normalizeAssetName(String(sayMark.attrs.who ?? "")) : "";
       if (child.isText && sayMark && who) {
-        if (active && active.who === who && active.to === childFrom) {
+        const spanId = Number(sayMark.attrs.spanId ?? 0) || 0;
+        if (active && active.who === who && active.spanId === spanId && active.to === childFrom) {
           active.to = childTo;
           active.text += child.text ?? "";
         } else {
-          if (active && hasSpokenText(active.text)) spans.push(active);
-          active = { from: childFrom, to: childTo, who, text: child.text ?? "" };
+          if (active && hasSpokenText(active.text)) {
+            spans.push({ from: active.from, to: active.to, who: active.who, text: active.text });
+          }
+          active = { from: childFrom, to: childTo, who, spanId, text: child.text ?? "" };
         }
       } else if (active) {
-        if (hasSpokenText(active.text)) spans.push(active);
+        if (hasSpokenText(active.text)) {
+          spans.push({ from: active.from, to: active.to, who: active.who, text: active.text });
+        }
         active = null;
       }
     }
-    if (active && hasSpokenText(active.text)) spans.push(active);
+    if (active && hasSpokenText(active.text)) {
+      spans.push({ from: active.from, to: active.to, who: active.who, text: active.text });
+    }
     return false;
   });
   return spans;

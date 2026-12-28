@@ -1,4 +1,5 @@
 from lib.project.project_migrations.v22_prompts import convert_item
+from lib.script.reference_video.text_parser import extract_mentions
 from lib.speech.speech_composition import SpeechMode, SpeechProblemCode, admit_script_unit
 
 
@@ -75,18 +76,19 @@ def test_convert_item_upgrades_reference_video_units_dialogue_and_voiceover_brac
     }
     assert convert_item(dialogue_unit, "video_units") is False
     assert dialogue_unit["text"] == (
-        '@[酒馆] 内景。\n<say who="张三">今晚我请。</say>\n@[张三] 坐下， @[李四] <say who="李四">多谢。</say>'
+        '@[酒馆] 内景。\n<say who="张三">今晚我请。</say>\n@[张三] 坐下， <say who="李四">多谢。</say>'
     )
+    assert extract_mentions(dialogue_unit["text"]) == ["酒馆", "张三"]
     assert "voiceover" not in dialogue_unit
     assert admit_script_unit("video_units", dialogue_unit).mode is SpeechMode.CHARACTER_SPEECH
 
     vo_unit = {
         "unit_id": "E1U2",
-        "text": "@[酒馆] 外景，旁白：{那年冬天格外冷。}\n{雪落了一整夜。}",
+        "text": "@[酒馆] 外景，旁白：{那年冬天格外冷。}\n夜色降临，解说：{列车开了。}\n{雪落了一整夜。}",
     }
     assert convert_item(vo_unit, "video_units") is False
-    assert vo_unit["text"] == "@[酒馆] 外景，"
-    assert vo_unit["voiceover"] == "那年冬天格外冷。\n雪落了一整夜。"
+    assert vo_unit["text"] == "@[酒馆] 外景，\n夜色降临，解说："
+    assert vo_unit["voiceover"] == "那年冬天格外冷。\n列车开了。\n雪落了一整夜。"
     assert admit_script_unit("video_units", vo_unit).mode is SpeechMode.NARRATOR_VOICEOVER
 
     mixed_unit = {
@@ -95,5 +97,5 @@ def test_convert_item_upgrades_reference_video_units_dialogue_and_voiceover_brac
     }
     assert convert_item(mixed_unit, "video_units") is True
     assert mixed_unit["needs_replan"] is True
-    assert mixed_unit["text"] == '@[张三] <say who="张三">快走！</say>'
+    assert mixed_unit["text"] == '<say who="张三">快走！</say>'
     assert mixed_unit["voiceover"] == "风暴将至。"

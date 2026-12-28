@@ -143,7 +143,7 @@ async def test_formal_speech_survives_upgrade_once(upgraded_v22, kind, key, dige
         if kind == "video_units":
             assert item["unit_id"] == "E1U1"
             assert item["source_text"] == "Lantern"
-            assert item["text"] == 'Harbor\n@[Lin] <say who="Lin">Wait here</say>'
+            assert item["text"] == 'Harbor\n<say who="Lin">Wait here</say>'
             preview = build_script_preview(item["text"], project, VoiceRenderSettings())
             assert [u.text for u in preview.utterances] == ["Wait here"]
             assert render_video_unit_prompt(item, project, VoiceRenderSettings()).prompt.count("Wait here") == 1

@@ -82,11 +82,7 @@ describe("prompt-richtext-doc TipTap schema & serialization properties", () => {
       fc.property(fc.array(fc.array(inlinePieceArb, { minLength: 1, maxLength: 6 }), { minLength: 1, maxLength: 3 }), (rows) => {
         const paragraphs = rows.map((pieces) => {
           const nodes: PMNode[] = [];
-          for (const [idx, piece] of pieces.entries()) {
-            const prev = idx > 0 ? pieces[idx - 1] : null;
-            if (prev?.kind === "say" && piece.kind === "say" && prev.who === piece.who) {
-              nodes.push(promptRichTextSchema.text("，"));
-            }
+          for (const piece of pieces) {
             if (piece.kind === "plain") {
               nodes.push(promptRichTextSchema.text(piece.text));
             } else if (piece.kind === "mention") {
@@ -179,5 +175,23 @@ describe("prompt-richtext-doc TipTap schema & serialization properties", () => {
     expect(vo0.voiceover).toBe("第一句旁白。\n");
     expect(vo1.text).toBe("结尾拉远");
     expect(vo1.voiceover).toBe("第二句旁白。");
+
+    const [mixed0, mixed1] = splitShot(
+      {
+        unit_id: "E1U06",
+        text: '@[站台] 雨夜 <say who="林晓">快走！</say>',
+        voiceover: "那年冬天格外冷。",
+        duration_seconds: 6,
+      },
+      "video_units",
+    );
+    expect(mixed0.text).toBe('@[站台] 雨夜 <say who="林晓">快走！</say>');
+    expect(mixed0.voiceover).toBe("");
+    expect(mixed1.text).toBe("@[站台] 雨夜");
+    expect(mixed1.voiceover).toBe("那年冬天格外冷。");
+
+    const adjDoc = parsePromptToDoc('<say who="甲">Hello</say><say who="甲">there!</say>', { parseMentions: true });
+    expect(collectSaySpans(adjDoc)).toHaveLength(2);
+    expect(serializeDocToPrompt(adjDoc)).toBe('<say who="甲">Hello</say><say who="甲">there!</say>');
   });
 });

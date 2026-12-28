@@ -24,6 +24,18 @@ class TestSplitAvoidLines:
         assert body == "一只猫\n  Avoid: 水印"
         assert avoid == ""
 
+    def test_inline_say_on_avoid_line_stays_in_body_for_rendering(self):
+        body, avoid = split_avoid_lines('镜头缓推\nAvoid: 字幕、水印 <say who="林晓">快走</say>')
+
+        assert body == '镜头缓推\n<say who="林晓">快走</say>'
+        assert avoid == "字幕、水印"
+        rendered = render_storyboard_video_prompt(
+            'Avoid: 字幕 <say who="林晓">快走</say>',
+            content_mode="drama",
+            voice_characters={"林晓": {"voice_style": "清亮"}},
+        )
+        assert "林晓说：“快走”" in rendered
+
 
 class TestRenderStoryboardVideoPrompt:
     CHARACTERS: ClassVar[dict[str, object]] = {"王": {"voice_style": "低沉沙哑"}}

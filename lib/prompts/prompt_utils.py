@@ -115,9 +115,13 @@ def split_avoid_lines(text: str) -> tuple[str, str]:
         if match is None:
             kept.append(line)
             continue
-        phrase = match.group(1).strip()
+        parts = split_speech_line(match.group(1))
+        speech_parts = [part.raw for part in parts if isinstance(part, SpeechMark)]
+        phrase = "".join(part for part in parts if isinstance(part, str)).strip()
         if phrase:
             avoided.append(phrase)
+        if speech_parts:
+            kept.append(" ".join(speech_parts))
     body = _BLANK_RUN.sub("\n\n", "\n".join(kept)).strip()
     return body, _AVOID_SEPARATOR.join(avoided)
 
