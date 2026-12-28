@@ -5,6 +5,7 @@ import json
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.visual_artifact_provenance import (
     build_storyboard_image_visual_basis,
 )
+from lib.generation.result_sink import CandidateSelection
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
@@ -488,17 +490,25 @@ def test_shot_currency_keep_and_restore(tmp_path, monkeypatch, db_factory):
         stale = status()["E1S01"]
         assert stale["storyboard_status"] == "stale"
         diff = stale["storyboard_stale_diff"]
-        assert diff["generated_prompt"] == "雨天"
-        assert diff["current_prompt"] == "晴天"
+        assert diff["previous_text"] == "雨天"
+        assert diff["current_text"] == "晴天"
         assert diff["reasons"] == ["prompt_changed"]
         assert diff["prompt_changed"]
         assert diff["snapshot"]
         assert len(diff["keep_token"]) == 64
         body = {"episode_id": 1, "unit_id": "E1S01", "keep_token": diff["keep_token"]}
         edit("阴天")
+        candidate = CandidateSelection("group", 1, "batch", datetime.now(UTC).isoformat())
+
+        def may_select():
+            records = vm.resource_records([("storyboards", "E1S01")])
+            return candidate.may_select(records["storyboards"]["E1S01"])
+
         assert client.post(keep, json=body).status_code == 409
+        assert may_select()
         body["keep_token"] = status()["E1S01"]["storyboard_stale_diff"]["keep_token"]
         assert client.post(keep, json=body).json() == {"unit_id": "E1S01"}
+        assert not may_select()
         assert client.post(keep, json=body).status_code == 409
         assert status()["E1S01"]["storyboard_status"] == "current"
         assert client.post(f"{history}/restore/2").is_success
@@ -514,7 +524,10 @@ def test_shot_currency_keep_and_restore(tmp_path, monkeypatch, db_factory):
         pm.update_project("demo", lambda project: project.update(style="watercolor"))
         drift = status()["E1S01"]["storyboard_stale_diff"]
         assert "style_changed" in drift["reasons"]
-        assert drift["keep_token"] is None
+        body["keep_token"] = drift["keep_token"]
+        assert client.post(keep, json=body).is_success
+        assert status()["E1S01"]["storyboard_status"] == "current"
+        assert vm.get_version_metadata("storyboards", "E1S01", 1, "artifact_image_basis") == basis.to_evidence_dict()
         (root / MANIFEST_FILENAME).write_text("{")
         assert status()["E1S01"]["storyboard_status"] == "blocked"
 

@@ -18,7 +18,7 @@
 import asyncio
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -63,7 +63,7 @@ from lib.script.script_models import get_generated_assets
 from lib.script.script_references import payload_reference_names
 from lib.script.script_skeleton import resolve_kind_items
 from server.services.admission.image_references import check_asset_image_limit, limit_problem, reference_image_limit
-from server.services.currency.asset_sheet_keep import description_change
+from server.services.currency.asset_sheet_keep import stale_basis_diff
 
 logger = logging.getLogger(__name__)
 
@@ -562,7 +562,6 @@ def asset_sheet_statuses(
 
     状态只取产物清单的判定：登记了文件却读不到的判 missing（待生成），``blocked`` 是清单本身
     读不出，原样报告。``resolver`` 为 ``None`` 表示整份清单读不出，每张图都报告 ``blocked``。
-    仅可证明描述已改的图带 ``keep_token``，供「沿用旧图」核对作者看到的内容。
     """
 
     rows: list[dict[str, Any]] = []
@@ -594,9 +593,10 @@ def asset_sheet_statuses(
         }
         if status is ArtifactStatus.STALE and resolver is not None:
             assert unit.candidate.artifact_key is not None
-            change = description_change(resolver, unit.candidate.artifact_key, unit.resource_type, unit.name)
-            if change:
-                row.update(keep_token=change.token, description=change.description, snapshot=change.snapshot)
+            record = resolver.selected_sheet(unit.resource_type, unit.name)
+            if record:
+                diff = stale_basis_diff(resolver, unit.candidate.artifact_key, unit.resource_type, unit.name, record)
+                row.update(asdict(diff), description=diff.current_text)
         rows.append(row)
     return rows
 

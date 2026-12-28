@@ -1897,6 +1897,7 @@ class VersionManager:
             try:
                 with formal_write_transaction(self.versions_file):
                     record[KEPT_SHEET_BASIS_DIGEST] = basis_digest
+                    history["manual_selection_at"] = datetime.now(UTC).isoformat()
                     self._save_versions(data)
                     if not on_commit():
                         raise ClaimChanged

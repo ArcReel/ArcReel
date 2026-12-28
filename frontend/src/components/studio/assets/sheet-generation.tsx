@@ -1,10 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { enqueueGeneration } from "@/actions/generation";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import { StaleBasisBanner } from "../shared/StaleBasisBanner";
 import { useGenerationEstimate, type EstimateState } from "@/hooks/useGenerationEstimate";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
@@ -88,60 +87,33 @@ export function sheetGeneration(project: string, id: string, force: boolean, quo
   return { generate, loading, price: quote ? price : "", skipped, needsDescription };
 }
 
-interface KeepSheetProps {
+interface SheetStaleBannerProps {
   project: string;
-  row: AssetSheetStatusRow;
+  row?: AssetSheetStatusRow;
+  dirty: boolean;
   disabled: boolean;
 }
 
-export function KeepSheet(props: KeepSheetProps) {
-  const { project, row } = props;
-  if (!row.keep_token || !row.snapshot || row.description === undefined) return null;
-  return <KeepSheetReview key={JSON.stringify([project, row.unit_id, row.keep_token, row.snapshot])}
-    {...props} token={row.keep_token} snapshot={row.snapshot} />;
-}
-
-function KeepSheetReview({ project, row, disabled, token, snapshot }: KeepSheetProps & { token: string; snapshot: string }) {
+export function SheetStaleBanner({ project, row, disabled, dirty }: SheetStaleBannerProps) {
   const { t } = useTranslation("assets");
   const track = useTrackWrite();
-  const [open, setOpen] = useState(false);
-  const [preview, setPreview] = useState<"loading" | "loaded" | "failed">("loading");
-  const keep = async () => {
-    if (preview !== "loaded" || disabled) return;
+  if (!row?.reasons) return null;
+
+  const keep = async (token: string) => {
     const dimension = row.derivative ? "derivative_image" : "image";
-    if (rejectIfAssetBusy(dimension, row.asset_type, project, row.unit_id.slice(row.asset_type.length + 1), t)) return;
+    if (rejectIfAssetBusy(dimension, row.asset_type, project, row.unit_id.slice(row.asset_type.length + 1), t)) return false;
     try {
       await API.keepAssetSheet(project, row.unit_id, token);
+      return true;
     } catch (error) {
       useAppStore.getState().pushToast(errMsg(error), "error");
+      return false;
+    } finally {
+      await refreshAfterWrite(project, t);
     }
-    setOpen(false);
-    await refreshAfterWrite(project, t);
   };
   return (
-    <>
-      <Button variant="outline" size="sm" disabled={disabled} onClick={() => { setPreview("loading"); setOpen(true); }}>{t("sheet_keep")}</Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>{t("sheet_keep")} · {row.derivative ?? row.name}</DialogTitle></DialogHeader>
-          <DialogBody>
-            {preview === "failed" ? (
-              <div className="flex flex-col items-center gap-2">
-                <p role="alert" className="text-sm text-destructive">{t("sheet_preview_failed")}</p>
-                <Button variant="outline" onClick={() => setPreview("loading")}>{t("common:reload_page")}</Button>
-              </div>
-            ) : (
-              <img className="aspect-video w-full rounded-lg object-contain" src={API.getFileUrl(project, snapshot, token)}
-                alt={row.name} onLoad={() => setPreview("loaded")} onError={() => setPreview("failed")} />
-            )}
-            <p className="mt-3 whitespace-pre-wrap wrap-anywhere">{row.description || t("no_description")}</p>
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>{t("common:cancel")}</Button>
-            <Button disabled={disabled || preview !== "loaded"} onClick={() => void track(keep())}>{t("sheet_keep")}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
+    <StaleBasisBanner key={JSON.stringify([project, row.unit_id, row.keep_token])}
+      diff={row} disabled={disabled} dirty={dirty} onKeep={(token) => track(keep(token))} />
   );
 }
