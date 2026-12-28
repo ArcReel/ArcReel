@@ -528,6 +528,7 @@ async def discard_grid(
         with project_change_source("webui"):
             async with formal_commit(project_name):
                 await run_noninterruptible_sync(discard)
+    telemetry.rework("grid_discard", project_name, grid_id, resource_type="grids")
     return {"success": True}
 
 

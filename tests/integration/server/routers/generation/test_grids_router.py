@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 import traceback
+from collections import deque
 from io import BytesIO
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from lib.project.project_manager import ProjectManager
 from lib.project.project_trash import list_records
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
+from lib.telemetry.client import telemetry
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import grids
@@ -1016,12 +1018,25 @@ def test_discard_refuses_a_replaced_composite_until_reviewed_again(monkeypatch, 
         latest = client.get(f"{url}/preview")
         assert latest.content != reviewed.content
 
+        monkeypatch.setattr(telemetry, "_enabled", True)
+        monkeypatch.setattr(telemetry, "_queue", deque())
         stale = client.delete(url, params={"expected_sha256": reviewed.headers["X-ArcReel-SHA256"]})
         assert stale.status_code == 409
+        assert not telemetry._queue
         assert stale.json()["detail"] == i18n_message("grid_image_changed")
         assert not list_records(project)
         assert client.get(f"{url}/preview").content == latest.content
         assert client.delete(url, params={"expected_sha256": latest.headers["X-ArcReel-SHA256"]}).is_success
+        assert [e["properties"] for e in telemetry._queue if e["event"] == "rework_performed"] == [
+            {
+                "action": "grid_discard",
+                "resource_type": "grids",
+                "project_hash": telemetry.anon_ref("demo"),
+                "target_hash": telemetry.anon_ref(grid.id),
+            }
+        ]
+        assert "demo" not in str(telemetry._queue)
+        assert grid.id not in str(telemetry._queue)
 
 
 def test_discard_missing_composite_requires_omitting_the_digest(monkeypatch, tmp_path, bound_db_factory):
