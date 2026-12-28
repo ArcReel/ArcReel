@@ -310,14 +310,14 @@ class TestDerivativeReferenceCascade:
         self._register(pm_with_assets, "劲装")
         pm_with_assets.save_script("demo", self._script_with_derivative_references(), "episode_1.json")
         reference_script = make_reference_script(2)
-        reference_script["video_units"][0]["text"] = '@[角色A/劲装] 推门。<say who="角色A/劲装">我来了</say>'
+        reference_script["video_units"][0]["text"] = '@[角色A/劲装] 推门。<say who="角色A">我来了</say>'
         pm_with_assets.save_script("demo", reference_script, "episode_2.json")
 
         pm_with_assets.rename_asset("demo", "characters", "角色A", "主角甲")
 
         assert _load_script(pm_with_assets)["segments"][0]["characters_in_segment"] == ["主角甲", "主角甲/劲装"]
         unit = pm_with_assets.load_script("demo", "episode_2.json")["video_units"][0]
-        assert unit["text"] == '@[主角甲/劲装] 推门。<say who="主角甲/劲装">我来了</say>'
+        assert unit["text"] == '@[主角甲/劲装] 推门。<say who="主角甲">我来了</say>'
         assert list(pm_with_assets.load_project("demo")["characters"]["主角甲"]["derivatives"]) == ["劲装"]
 
     def test_derivative_rename_rewrites_only_that_form(self, pm_with_assets: ProjectManager) -> None:

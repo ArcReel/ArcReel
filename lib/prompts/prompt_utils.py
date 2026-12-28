@@ -58,7 +58,7 @@ def _render_inline_storyboard_speech(body: str) -> tuple[str, list[str]]:
                     speakers.append(part.speaker)
                 if pieces and pieces[-1] and pieces[-1][-1] not in _SPEECH_CLAUSE_BOUNDARIES:
                     pieces.append(" ")
-                pieces.append(f"{part.speaker_reference}说：“{part.text}”")
+                pieces.append(f"{part.speaker}说：“{part.text}”")
             else:
                 pieces.append(unescape_speech_xml(part))
         rendered_lines.append("".join(pieces))

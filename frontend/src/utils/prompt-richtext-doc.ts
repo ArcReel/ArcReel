@@ -16,7 +16,7 @@ import {
   mentionNameFromMatch,
   normalizeAssetName,
   normalizePromptSource,
-  speakerReferenceOf,
+  normalizeSpeakerName,
   splitSpeechLine,
   unescapeSpeechXml,
 } from "@/utils/reference-mentions";
@@ -188,7 +188,7 @@ export function createMentionNode(name: string, raw?: string, schema: Schema = p
 let nextSaySpanId = 1_000_000;
 
 export function createSayMark(who: string, schema: Schema = promptRichTextSchema, spanId?: number): PMMark {
-  const normalized = normalizeAssetName(who).replaceAll("\n", " ");
+  const normalized = normalizeSpeakerName(who);
   const resolvedSpanId = spanId ?? (nextSaySpanId += 1);
   return schema.marks.say.create({ who: normalized, spanId: resolvedSpanId });
 }
@@ -246,7 +246,7 @@ export function parsePromptToContent(rawPrompt: string, options?: ParsePromptOpt
         appendPlainContent(inline, part, parseMentions);
         continue;
       }
-      const who = normalizeAssetName(speakerReferenceOf(part)).replaceAll("\n", " ");
+      const who = normalizeSpeakerName(part.speaker);
       if (who && part.text) {
         if (!parseSpeech) {
           pushPlainText(inline, part.text);
@@ -305,7 +305,7 @@ function serializeParagraph(paragraph: PMNode): string {
     const text = normalizePromptSource(child.text ?? "").replace(/\n+/g, " ");
     if (!text) return;
     const sayMark = child.marks.find((m) => m.type.name === "say");
-    const who = sayMark ? normalizeAssetName(String(sayMark.attrs.who ?? "")) : "";
+    const who = sayMark ? normalizeSpeakerName(String(sayMark.attrs.who ?? "")) : "";
     if (sayMark && who) {
       const spanId = Number(sayMark.attrs.spanId ?? 0) || 0;
       if (pendingSayWho === who && pendingSayId === spanId) {
@@ -355,7 +355,7 @@ export function collectSaySpans(doc: PMNode): SaySpanRange[] {
       const childTo = childFrom + child.nodeSize;
       offset += child.nodeSize;
       const sayMark = child.isText ? child.marks.find((m) => m.type.name === "say") : undefined;
-      const who = sayMark ? normalizeAssetName(String(sayMark.attrs.who ?? "")) : "";
+      const who = sayMark ? normalizeSpeakerName(String(sayMark.attrs.who ?? "")) : "";
       if (child.isText && sayMark && who) {
         const spanId = Number(sayMark.attrs.spanId ?? 0) || 0;
         if (active && active.who === who && active.spanId === spanId && active.to === childFrom) {

@@ -5,7 +5,7 @@ import { Extension } from "@tiptap/core";
 import Document from "@tiptap/extension-document";
 import Text from "@tiptap/extension-text";
 import { Placeholder, UndoRedo } from "@tiptap/extensions";
-import { Slice, type Node as PMNode } from "@tiptap/pm/model";
+import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
 import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -27,10 +27,10 @@ import {
   serializeDocToPrompt,
 } from "@/utils/prompt-richtext-doc";
 import {
-  formatReferenceName,
   hasSayTag,
   MENTION_RE,
   normalizeAssetName,
+  normalizeSpeakerName,
   splitDerivativeReference,
   type MentionLookup,
 } from "@/utils/reference-mentions";
@@ -140,7 +140,7 @@ function createSpeakerBadgeElement(
   iconWrap.innerHTML = SPEAKER_MIC_SVG;
 
   const label = document.createElement("span");
-  label.textContent = formatReferenceName(span.who);
+  label.textContent = span.who;
 
   const caret = document.createElement("span");
   caret.setAttribute("aria-hidden", "true");
@@ -328,7 +328,7 @@ export function RichPromptEditor({
   const mentionPreviewOpenRef = useRef(false);
 
   const resolvedCharacters = useMemo(
-    () => characterOptions ?? candidates.character ?? [],
+    () => (characterOptions ?? candidates.character ?? []).filter((item) => !splitDerivativeReference(item.name)[1]),
     [characterOptions, candidates.character],
   );
   const hasAnyAssets = useMemo(
@@ -439,6 +439,21 @@ export function RichPromptEditor({
           return true;
         }
         return false;
+      },
+      transformPasted(slice: Slice) {
+        if (enableSpeechRef.current) return slice;
+        const stripSay = (fragment: Fragment): Fragment => {
+          const out: PMNode[] = [];
+          fragment.forEach((node) => {
+            if (node.isText) {
+              out.push(node.mark(node.marks.filter((m) => m.type.name !== "say")));
+            } else {
+              out.push(node.copy(stripSay(node.content)));
+            }
+          });
+          return Fragment.fromArray(out);
+        };
+        return new Slice(stripSay(slice.content), slice.openStart, slice.openEnd);
       },
       handlePaste(view: EditorView, event: ClipboardEvent) {
         const raw = event.clipboardData?.getData("text/plain");
@@ -628,7 +643,7 @@ export function RichPromptEditor({
   const insertSayAtRange = useCallback(
     (who: string, replaceFrom: number, replaceTo: number) => {
       if (!editor || editor.isDestroyed) return;
-      const normalizedWho = normalizeAssetName(who);
+      const normalizedWho = normalizeSpeakerName(who);
       if (!normalizedWho) return;
       const sample = t("rich_prompt_say_sample");
       const mark = createSayMark(normalizedWho, editor.state.schema);
@@ -671,7 +686,7 @@ export function RichPromptEditor({
 
   const applySpeakerChoice = useCallback(
     (rawWho: string) => {
-      const who = normalizeAssetName(rawWho);
+      const who = normalizeSpeakerName(rawWho);
       const target = speakerMenu;
       if (!editor || editor.isDestroyed || !target || !who) return;
       const mark = createSayMark(who, editor.state.schema);
@@ -888,12 +903,7 @@ export function RichPromptEditor({
                       )}
                     >
                       <span className="size-2 shrink-0 rounded-full bg-asset-character" />
-                      <span className="min-w-0 flex-1 truncate">{formatReferenceName(char.name)}</span>
-                      {splitDerivativeReference(char.name)[1] && (
-                        <span className="shrink-0 rounded-sm bg-primary/15 px-1 py-0.5 text-[10px] font-medium text-primary">
-                          {t("reference_picker_derivative_tag")}
-                        </span>
-                      )}
+                      <span className="min-w-0 flex-1 truncate">{char.name}</span>
                       {isCurrent && <Check className="size-3.5 shrink-0 text-primary" />}
                     </button>
                   );

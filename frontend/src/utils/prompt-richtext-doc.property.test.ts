@@ -105,7 +105,7 @@ describe("prompt-richtext-doc TipTap schema & serialization properties", () => {
         const parsedMarks = serialized
           .split("\n")
           .flatMap((line) => lineSpeechMarks(line))
-          .map((m) => ({ who: m.derivative ? `${m.speaker}/${m.derivative}` : m.speaker, text: m.text }));
+          .map((m) => ({ who: m.speaker, text: m.text }));
         expect(parsedMarks).toEqual(expectedSay);
       }),
       { numRuns: 150 },

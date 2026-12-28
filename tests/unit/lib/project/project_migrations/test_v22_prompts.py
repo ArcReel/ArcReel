@@ -72,13 +72,13 @@ def test_convert_item_upgrades_narration_segments_and_ad_shots():
 def test_convert_item_upgrades_reference_video_units_dialogue_and_voiceover_braces():
     dialogue_unit = {
         "unit_id": "E1U1",
-        "text": "@[酒馆] 内景。\n@[张三]：{今晚我请。}\n@[张三] 坐下，@[李四]：{多谢。}",
+        "text": "@[酒馆] 内景。\n@[张三/劲装]：{今晚我请。}\n@[张三/劲装] 坐下，@[李四]：{多谢。}",
     }
     assert convert_item(dialogue_unit, "video_units") is False
     assert dialogue_unit["text"] == (
-        '@[酒馆] 内景。\n<say who="张三">今晚我请。</say>\n@[张三] 坐下， <say who="李四">多谢。</say>'
+        '@[酒馆] 内景。\n<say who="张三">今晚我请。</say>\n@[张三/劲装] 坐下， <say who="李四">多谢。</say>'
     )
-    assert extract_mentions(dialogue_unit["text"]) == ["酒馆", "张三"]
+    assert extract_mentions(dialogue_unit["text"]) == ["酒馆", "张三/劲装"]
     assert "voiceover" not in dialogue_unit
     assert admit_script_unit("video_units", dialogue_unit).mode is SpeechMode.CHARACTER_SPEECH
 

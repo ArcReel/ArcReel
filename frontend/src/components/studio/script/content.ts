@@ -5,7 +5,6 @@ import {
   isSpeechMark,
   lineSpeechMarks,
   normalizePromptSource,
-  speakerReferenceOf,
   splitScriptLines,
   splitSpeechLine,
 } from "@/utils/reference-mentions";
@@ -95,7 +94,7 @@ export function textFor(shot: Shot, kind: Kind): string {
   const inlineVideoLines =
     kind !== "video_units" && shot.video_prompt
       ? splitScriptLines(shot.video_prompt).flatMap((line) =>
-          lineSpeechMarks(line).map((mark) => `${speakerReferenceOf(mark)} · ${mark.text}`),
+          lineSpeechMarks(line).map((mark) => `${mark.speaker} · ${mark.text}`),
         )
       : [];
   return (
@@ -157,7 +156,7 @@ function splitPromptText(rawText: string): [string, string] {
   if (!hasSpokenText(b) && !hasSpokenText(after) && hasSpokenText(before)) {
     return [before, mark.raw + after];
   }
-  const who = speakerReferenceOf(mark);
+  const who = mark.speaker;
   const first = hasSpokenText(a) ? formatSayTag(who, a) : a;
   const second = hasSpokenText(b) ? formatSayTag(who, b) : b;
   return [before + first, second + after];

@@ -350,15 +350,28 @@ def test_two_characters_still_trigger_the_twin_exclusion_when_one_is_a_derivativ
     assert _avoid_line(rendered.prompt) == f"{_video_avoid_line()}、外形着装完全一致的分身或双胞胎"
 
 
-def test_unregistered_speaker_derivative_falls_back_to_the_ontology_mark():
+def test_single_onscreen_derivative_aligns_speaker_subject_and_reference_audio_index():
     rendered = render_unit_prompt(
-        '<say who="张三/不存在">今晚的酒，我请。</say>',
+        '@[酒馆] @[张三/劲装] 推门。<say who="张三">今晚的酒，我请。</say>',
         _project_with_derivatives(),
-        _refs(("character", "张三")),
-        _SOFT,
+        _refs(("scene", "酒馆"), ("character", "张三/劲装")),
+        VoiceRenderSettings(
+            voice_consistency="native",
+            max_reference_audio=3,
+            requires_reference_image=True,
+            audio_ready={"张三"},
+        ),
     )
 
-    assert "<张三>说：“今晚的酒，我请。”" in rendered.prompt
+    assert rendered.audio_speakers == ["张三"]
+    assert rendered.audio_speaker_reference_index == [1]
+    assert rendered.warnings == []
+    assert "<酒馆>@图片1、<张三/劲装>@图片2。" in rendered.prompt
+    assert (
+        "<张三/劲装>的台词音色参考 @音频1，只取音色、语速与情绪，台词以正文为准，声音特征：低沉沙哑的男声。"
+        in rendered.prompt
+    )
+    assert "<张三/劲装>说：“今晚的酒，我请。”" in rendered.prompt
 
 
 def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):

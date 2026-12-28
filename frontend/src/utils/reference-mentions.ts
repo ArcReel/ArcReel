@@ -66,8 +66,13 @@ export function escapePlainPromptText(value: string): string {
     .replace(PLAIN_SAY_ESCAPE_RE, "&lt;");
 }
 
+export function normalizeSpeakerName(who: string): string {
+  const cleaned = normalizePromptSource(who).replaceAll("\n", " ").trim();
+  return splitDerivativeReference(cleaned)[0].trim();
+}
+
 export function formatSayTag(who: string, text: string): string {
-  const cleanWho = normalizePromptSource(who).replaceAll("\n", " ").trim();
+  const cleanWho = normalizeSpeakerName(who);
   const singleLine = normalizePromptSource(text).replace(/\n+/g, " ").trim();
   return `<say who="${escapeSpeechAttr(cleanWho)}">${escapeSpeechBody(singleLine)}</say>`;
 }
@@ -95,7 +100,6 @@ export interface SpeechMark {
   speaker: string;
   text: string;
   raw: string;
-  derivative: string;
 }
 
 export type SpeechPart = string | SpeechMark;
@@ -131,7 +135,7 @@ export function splitSpeechLine(rawLine: string): SpeechPart[] {
     }
     if (!sayMatch) break;
     const rawWho = unescapeSpeechXml(sayMatch[1] ?? sayMatch[2] ?? "");
-    const [speaker, derivative] = splitDerivativeReference(normalizeAssetName(rawWho));
+    const speaker = normalizeSpeakerName(rawWho);
     const spoken = unescapeSpeechXml(sayMatch[3] ?? "");
     const start = sayMatch.index;
     const end = start + sayMatch[0].length;
@@ -142,7 +146,6 @@ export function splitSpeechLine(rawLine: string): SpeechPart[] {
     if (start > cursor) parts.push(line.slice(cursor, start));
     parts.push({
       speaker,
-      derivative,
       text: spoken,
       raw: line.slice(start, end),
     });
@@ -152,10 +155,6 @@ export function splitSpeechLine(rawLine: string): SpeechPart[] {
 
   if (cursor < n) parts.push(line.slice(cursor));
   return parts;
-}
-
-export function speakerReferenceOf(mark: Pick<SpeechMark, "speaker" | "derivative">): string {
-  return mark.derivative ? `${mark.speaker}${DERIVATIVE_SEPARATOR}${mark.derivative}` : mark.speaker;
 }
 
 export function lineSpeechMarks(line: string): SpeechMark[] {
@@ -280,7 +279,7 @@ export function humanizePromptText(raw: string, options?: { formatMentions?: boo
           built += humanizePlainPiece(part, formatMentions);
           continue;
         }
-        const piece = `${formatReferenceName(speakerReferenceOf(part))}：“${part.text}”`;
+        const piece = `${part.speaker}：“${part.text}”`;
         if (built && !/[\s，,。！？.!?：:；;—]/u.test(built.slice(-1))) {
           built += " ";
         }

@@ -95,13 +95,13 @@ class TestRenderStoryboardVideoPrompt:
                     "Doe": {"voice_style": "低沉"},
                 },
                 "Alice的声音特征：清脆。",
-                "Alice/Young Doe说：“快走”",
+                "Alice说：“快走”",
             ),
             (
                 '镜头缓推，<say who="John Doe/High School">快走</say>',
                 {"John Doe": {"voice_style": "沉稳", "derivatives": {"High School": {}}}},
                 "John Doe的声音特征：沉稳。",
-                "John Doe/High School说：“快走”",
+                "John Doe说：“快走”",
             ),
             (
                 '镜头缓推，<say who="Doe, John">快走</say>',
@@ -113,7 +113,7 @@ class TestRenderStoryboardVideoPrompt:
                 '镜头缓推，<say who="林晓/少年，冬装">快走</say>',
                 {"林晓": {"voice_style": "坚定", "derivatives": {"少年，冬装": {}}}},
                 "林晓的声音特征：坚定。",
-                "林晓/少年，冬装说：“快走”",
+                "林晓说：“快走”",
             ),
         ],
     )

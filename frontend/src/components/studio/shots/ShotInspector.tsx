@@ -28,7 +28,6 @@ import { RichPromptEditor } from "./RichPromptEditor";
 import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
 import {
   buildMentionLookup,
-  characterReferenceForms,
   hasSpokenText,
   promptHasCharacterSpeech,
 } from "@/utils/reference-mentions";
@@ -216,9 +215,9 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const lookup = useMemo(() => buildMentionLookup(project), [project]);
   const characterOptions = useMemo(
     () =>
-      characterReferenceForms(project?.characters).map((form) => ({
-        name: form.name,
-        imagePath: form.asset.character_sheet ?? null,
+      Object.entries(project?.characters ?? {}).map(([name, asset]) => ({
+        name,
+        imagePath: asset.character_sheet ?? null,
       })),
     [project?.characters],
   );
@@ -467,9 +466,9 @@ function StoryboardFields({
   const lookup = useMemo(() => buildMentionLookup(modelMeta.project), [modelMeta.project]);
   const characterOptions = useMemo(
     () =>
-      characterReferenceForms(modelMeta.project?.characters).map((form) => ({
-        name: form.name,
-        imagePath: form.asset.character_sheet ?? null,
+      Object.entries(modelMeta.project?.characters ?? {}).map(([name, asset]) => ({
+        name,
+        imagePath: asset.character_sheet ?? null,
       })),
     [modelMeta.project?.characters],
   );

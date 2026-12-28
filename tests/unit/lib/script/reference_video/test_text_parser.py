@@ -4,6 +4,8 @@ import pytest
 
 from lib.project.asset_types import DERIVATIVES_FIELD
 from lib.script.reference_video.text_parser import (
+    canonicalize_speech_tags,
+    dialogue_speakers,
     escape_plain_prompt_text,
     extract_mentions,
     format_say_tag,
@@ -16,7 +18,6 @@ from lib.script.reference_video.text_parser import (
     render_mentions_as_subjects,
     resolve_references,
     rewrite_mentions,
-    speech_speaker_references,
     split_prompt_lines,
     split_speech_line,
     strip_speech_marks,
@@ -277,17 +278,20 @@ class TestDerivativeReferenceParsing:
 
 
 class TestDerivativeSpeakerSlot:
-    def test_speaker_binds_the_base_while_the_written_form_keeps_the_derivative(self):
+    def test_speaker_normalizes_any_look_suffix_to_base_character(self):
         marks = line_speech_marks('<say who="张三/劲装">我来了</say>')
 
-        assert [(mark.speaker, mark.derivative, mark.speaker_reference) for mark in marks] == [
-            ("张三", "劲装", "张三/劲装")
-        ]
+        assert [(mark.speaker, mark.text) for mark in marks] == [("张三", "我来了")]
+        assert format_say_tag("张三/劲装", "我来了") == '<say who="张三">我来了</say>'
+        assert (
+            canonicalize_speech_tags('@[张三/劲装] 推门 <say who="张三/劲装">我来了</say>')
+            == '@[张三/劲装] 推门 <say who="张三">我来了</say>'
+        )
 
-    def test_base_speaker_keeps_an_empty_derivative(self):
+    def test_base_speaker_stays_unchanged(self):
         marks = line_speech_marks('<say who="张三">我来了</say>')
 
-        assert [(mark.speaker, mark.derivative, mark.speaker_reference) for mark in marks] == [("张三", "", "张三")]
+        assert [(mark.speaker, mark.text) for mark in marks] == [("张三", "我来了")]
 
     def test_speaker_slot_without_a_base_name_is_not_a_mark(self):
         assert _marks('<say who="/劲装">我来了</say>') == []
@@ -295,15 +299,15 @@ class TestDerivativeSpeakerSlot:
     def test_speaker_slot_is_still_excluded_from_reference_images(self):
         assert extract_mentions('<say who="张三/劲装">我来了</say>') == []
 
-    def test_speech_speaker_references_report_the_written_forms_in_order(self):
-        text = '<say who="张三/劲装">我来了</say>\n<say who="李四">你好</say>\n<say who="张三/劲装">再来</say>'
+    def test_dialogue_speakers_report_base_characters_in_order(self):
+        text = '<say who="张三/劲装">我来了</say>\n<say who="李四">你好</say>\n<say who="张三">再来</say>'
 
-        assert speech_speaker_references(text) == ["张三/劲装", "李四"]
+        assert dialogue_speakers(text) == ["张三", "李四"]
 
 
 class TestReferencedAssetNames:
-    def test_referenced_asset_names_include_the_speaker_slot(self):
-        assert referenced_asset_names('<say who="张三/劲装">我来了</say>@[酒馆]') == ["张三/劲装", "酒馆"]
+    def test_referenced_asset_names_include_base_speaker_not_look(self):
+        assert referenced_asset_names('<say who="张三/劲装">我来了</say>@[酒馆]') == ["张三", "酒馆"]
 
     def test_referenced_asset_names_deduplicate_in_first_appearance_order(self):
         assert referenced_asset_names("@[乙] @[甲]\n@[甲]") == ["乙", "甲"]
@@ -314,13 +318,16 @@ class TestRewriteDerivativeMentions:
         assert rewrite_mentions("@[张三] 与 @[张三/劲装]", "张三", "李四") == ("@[李四] 与 @[李四/劲装]", 2)
 
     def test_derivative_rename_only_touches_that_form(self):
-        text = "@[张三] @[张三/劲装] @[张三/兽化]"
+        text = '@[张三] @[张三/劲装] @[张三/兽化] <say who="张三">出发</say>'
 
-        assert rewrite_mentions(text, "张三/劲装", "张三/夜行衣") == ("@[张三] @[张三/夜行衣] @[张三/兽化]", 1)
+        assert rewrite_mentions(text, "张三/劲装", "张三/夜行衣") == (
+            '@[张三] @[张三/夜行衣] @[张三/兽化] <say who="张三">出发</say>',
+            1,
+        )
 
-    def test_speaker_slot_say_who_is_rewritten_too(self):
-        assert rewrite_mentions('<say who="张三/劲装">我来了</say>', "张三", "李四") == (
-            '<say who="李四/劲装">我来了</say>',
+    def test_speaker_slot_say_who_is_rewritten_to_base_character(self):
+        assert rewrite_mentions('<say who="张三">我来了</say>', "张三", "李四") == (
+            '<say who="李四">我来了</say>',
             1,
         )
 
@@ -422,15 +429,15 @@ def test_render_mentions_matches_char_by_char_reference_across_edge_and_random_i
 
 class TestInlineSayTagContract:
     def test_say_tag_parses_inline_and_excludes_offscreen_speaker_from_visual_mentions(self):
-        line = '中景，@[酒馆] 木门推开，<say who="张三/劲装">钥匙呢？</say> 吧台后 <say who="李四">丢了。</say>'
+        line = '中景，@[酒馆] 木门推开，<say who="张三">钥匙呢？</say> 吧台后 <say who="李四">丢了。</say>'
         marks = line_speech_marks(line)
-        assert [(m.speaker, m.derivative, m.text) for m in marks] == [
-            ("张三", "劲装", "钥匙呢？"),
-            ("李四", "", "丢了。"),
+        assert [(m.speaker, m.text) for m in marks] == [
+            ("张三", "钥匙呢？"),
+            ("李四", "丢了。"),
         ]
         assert extract_mentions(line) == ["酒馆"]
-        assert speech_speaker_references(line) == ["张三/劲装", "李四"]
-        assert referenced_asset_names(line) == ["酒馆", "张三/劲装", "李四"]
+        assert dialogue_speakers(line) == ["张三", "李四"]
+        assert referenced_asset_names(line) == ["酒馆", "张三", "李四"]
 
     def test_say_tag_roundtrips_xml_special_characters_and_literal_plain_tags(self):
         tag = format_say_tag('张三 "A&B"', "看 <3米> & </say> 标签")
@@ -491,14 +498,14 @@ class TestInlineSayTagContract:
         assert issue[0] == expected_kind
 
     def test_rewrite_and_remap_mentions_update_say_who_and_derivatives(self):
-        source = '@[张三/劲装] 拔剑，<say who="张三/劲装">来吧！</say>'
+        source = '@[张三/劲装] 拔剑，<say who="张三">来吧！</say>'
         rewritten, count = rewrite_mentions(source, "张三", "赵六")
         assert count == 2
-        assert rewritten == '@[赵六/劲装] 拔剑，<say who="赵六/劲装">来吧！</say>'
+        assert rewritten == '@[赵六/劲装] 拔剑，<say who="赵六">来吧！</say>'
 
         remapped = remap_mentions(
             source,
-            lambda name, is_speaker: "@[王五]" if (name == "张三/劲装" and is_speaker) else None,
+            lambda name, is_speaker: "@[王五]" if (name == "张三" and is_speaker) else None,
         )
         assert remapped == '@[张三/劲装] 拔剑，<say who="王五">来吧！</say>'
 

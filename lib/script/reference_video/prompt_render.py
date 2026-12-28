@@ -1,18 +1,17 @@
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from lib.project.asset_types import BUCKET_KEY, asset_name_comparison_key, normalize_asset_bucket
 from lib.prompts.prompt_style import PRODUCT_FIDELITY, VIDEO_AVOID, media_style_lines
-from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
+from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog, split_derivative_reference
 from lib.script.reference_video.script_preview import (
     WARN_UNREGISTERED_MENTION,
     derive_utterances,
     derive_voice_bindings,
 )
 from lib.script.reference_video.text_parser import (
-    SpeechMark,
     extract_mentions,
     render_mentions_as_subjects,
     resolve_references,
@@ -120,7 +119,14 @@ def _render_unit_prompt(
     warnings = [_warning_unregistered(name) for name in missing] + warnings
     subjects = {ref.name for ref in registered}
 
-    character_image_no = {ref.name: i for i, ref in enumerate(resolved_refs, start=1) if ref.type == "character"}
+    character_image_no: dict[str, int] = {}
+    for i, ref in enumerate(resolved_refs, start=1):
+        if ref.type != "character" or not ref.name:
+            continue
+        entry = catalog.lookup("character", ref.name)
+        base_name = entry.asset_name if entry is not None else split_derivative_reference(ref.name)[0]
+        if base_name:
+            character_image_no.setdefault(base_name, i)
 
     characters = _character_bucket(project)
     bindings = derive_voice_bindings(
@@ -143,7 +149,7 @@ def _render_unit_prompt(
         settings,
         request_character_forms,
     )
-    body = _render_segment_two(text, subjects, characters, catalog)
+    body = _render_segment_two(text, subjects, characters, request_character_forms)
     lines = media_style_lines(project.get("style"), project.get("style_description"))
     lines.append(VIDEO_AVOID + ("、外形着装完全一致的分身或双胞胎" if len(co_present_characters) >= 2 else ""))
     parts = [declarations, body, "\n".join(lines)]
@@ -183,23 +189,18 @@ def _warning_unregistered(name: str) -> dict[str, Any]:
     return {"key": WARN_UNREGISTERED_MENTION, "params": {"name": name}}
 
 
+def _speaker_subject(speaker: str, character_forms: Mapping[str, Sequence[str]]) -> str:
+    forms = character_forms.get(speaker, ())
+    return forms[0] if len(forms) == 1 else speaker
+
+
 def _render_voice_declarations(
     speakers: list[str],
     audio_no: dict[str, int],
     characters: dict,
     settings: VoiceRenderSettings,
+    character_forms: Mapping[str, Sequence[str]],
 ) -> list[str]:
-    """声音声明行：``<X>的台词音色参考 @音频N，只取音色、语速与情绪，台词以正文为准，声音特征：…``。剧集与 ad 路径共用——两者的
-    主体绑定行统一使用 mention 派生的 ``ReferenceResource``；声音声明只认「已登记的
-    dialogue speaker」，与主体绑定行解耦，可整段复用。
-
-    两条无声路径（``settings.is_silent``：模型不产音的 C 类、本集关闭音频）都不注入声音声明；
-    听得到声音的 A/B 类均注入声音特征——官方建议音色还原不佳时补描述。台词渲染不受影响，
-    照常进第二段（见 :func:`_render_segment_two`）。
-
-    角色记录非 dict（外部编辑写坏的 project.json）按无声音特征处理，不索引脏值，保持
-    软降级口径而非崩溃。
-    """
     if settings.is_silent:
         return []
     lines: list[str] = []
@@ -212,7 +213,8 @@ def _render_voice_declarations(
         if voice_style:
             parts.append(f"声音特征：{voice_style}")
         if parts:
-            lines.append(f"<{name}>的" + "，".join(parts) + "。")
+            subject = _speaker_subject(name, character_forms)
+            lines.append(f"<{subject}>的" + "，".join(parts) + "。")
     return lines
 
 
@@ -260,7 +262,7 @@ def _render_segment_one(
     if bindings:
         lines.append(bindings + "。")
     lines.extend(_render_form_declarations(character_forms))
-    lines.extend(_render_voice_declarations(speakers, audio_no, characters, settings))
+    lines.extend(_render_voice_declarations(speakers, audio_no, characters, settings, character_forms))
     return "\n".join(lines)
 
 
@@ -305,7 +307,12 @@ _MARK_SEPARATORS = _MARK_JOINERS + _MARK_TERMINATORS
 _MARK_SPACES = " \t\u3000"
 
 
-def _render_segment_two(text: str, subjects: Collection[str], characters: dict, catalog: ReferenceCatalog) -> str:
+def _render_segment_two(
+    text: str,
+    subjects: Collection[str],
+    characters: dict,
+    character_forms: Mapping[str, Sequence[str]],
+) -> str:
     lines: list[str] = []
     for line in split_prompt_lines(text):
         pieces: list[str | None] = []
@@ -313,19 +320,11 @@ def _render_segment_two(text: str, subjects: Collection[str], characters: dict, 
             if isinstance(part, str):
                 pieces.append(render_mentions_as_subjects(part, subjects))
             elif part.speaker in characters:
-                pieces.append(f"<{_speaker_subject(part, catalog)}>说：“{part.text}”")
+                pieces.append(f"<{_speaker_subject(part.speaker, character_forms)}>说：“{part.text}”")
             else:
-                pieces.append(f"{part.speaker_reference}说：“{part.text}”")
+                pieces.append(f"{part.speaker}说：“{part.text}”")
         lines.append(_join_line_pieces(pieces))
     return "\n".join(line for line in lines if line.strip())
-
-
-def _speaker_subject(mark: SpeechMark, catalog: ReferenceCatalog) -> str:
-    """说话人位的主体记号：写下且已登记的衍生取 ``本体/衍生``，否则取本体名。"""
-    reference = mark.speaker_reference
-    if mark.derivative and catalog.lookup("character", reference) is not None:
-        return reference
-    return mark.speaker
 
 
 def _join_line_pieces(pieces: list[str | None]) -> str:

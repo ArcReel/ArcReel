@@ -95,6 +95,13 @@ describe("ShotReferencePromptEditor", () => {
     await user.type(ta, "@劲装");
     fireEvent.click(await screen.findByRole("option", { name: /主角 \/ 劲装/ }));
     expect(onChange.mock.calls.at(-1)![0]).toMatch(/@\[主角\/劲装\]\s$/);
+
+    await user.type(ta, "@劲装", { skipClick: true });
+    fireEvent.click(await screen.findByTestId("picker-say-主角/劲装"));
+    expect(onChange.mock.calls.at(-1)![0]).toBe('@[主角/劲装] <say who="主角">台词</say>');
+    fireEvent.click(screen.getByTestId("say-speaker-badge"));
+    expect(screen.getByTestId("speaker-option-主角")).toBeInTheDocument();
+    expect(screen.queryByTestId("speaker-option-主角/劲装")).not.toBeInTheDocument();
   });
 
   it("first Backspace next to a mention selects it; second deletes the whole chip", async () => {
@@ -418,5 +425,17 @@ it("degrades pasted say tags to plain text when enableSpeech is false", () => {
     },
   });
   expect(onChange).toHaveBeenLastCalledWith("镜头缓推 你好");
+  expect(screen.queryByTestId("say-speaker-badge")).not.toBeInTheDocument();
+
+  fireEvent.paste(editor, {
+    clipboardData: {
+      getData: (type: string) => {
+        if (type === "text/plain") return "再见";
+        if (type === "text/html") return '<span data-say-who="主角">再见</span>';
+        return "";
+      },
+    },
+  });
+  expect(onChange).toHaveBeenLastCalledWith("镜头缓推 你好再见");
   expect(screen.queryByTestId("say-speaker-badge")).not.toBeInTheDocument();
 });

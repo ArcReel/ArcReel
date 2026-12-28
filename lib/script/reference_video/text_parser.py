@@ -70,8 +70,13 @@ def escape_plain_prompt_text(value: str) -> str:
     return _PLAIN_SAY_ESCAPE_RE.sub("&lt;", escaped)
 
 
+def normalize_speaker_name(who: str) -> str:
+    cleaned = normalize_prompt_source(who).replace("\n", " ").strip()
+    return asset_name_comparison_key(split_derivative_reference(cleaned)[0])
+
+
 def format_say_tag(who: str, text: str) -> str:
-    clean_who = normalize_prompt_source(who).replace("\n", " ").strip()
+    clean_who = normalize_speaker_name(who)
     single_line = _INLINE_LINE_BREAK_RE.sub(" ", normalize_prompt_source(text)).strip()
     return f'<say who="{escape_speech_attr(clean_who)}">{escape_speech_body(single_line)}</say>'
 
@@ -151,11 +156,6 @@ class SpeechMark:
     speaker: str
     text: str
     raw: str
-    derivative: str = ""
-
-    @property
-    def speaker_reference(self) -> str:
-        return f"{self.speaker}/{self.derivative}" if self.derivative else self.speaker
 
 
 def split_speech_line(line: str) -> list[str | SpeechMark]:
@@ -177,7 +177,7 @@ def split_speech_line(line: str) -> list[str | SpeechMark]:
         raw_who = unescape_speech_xml(
             say_match.group(1) if say_match.group(1) is not None else (say_match.group(2) or "")
         )
-        speaker, derivative = split_derivative_reference(asset_name_comparison_key(raw_who))
+        speaker = normalize_speaker_name(raw_who)
         spoken = unescape_speech_xml(say_match.group(3))
         if not speaker or not spoken.strip():
             scan = say_match.end()
@@ -191,7 +191,6 @@ def split_speech_line(line: str) -> list[str | SpeechMark]:
                 speaker=speaker,
                 text=spoken,
                 raw=text[start:end],
-                derivative=derivative,
             )
         )
         cursor = end
@@ -250,10 +249,9 @@ def referenced_asset_names(text: str) -> list[str]:
     for raw_line in split_prompt_lines(text):
         for part in split_speech_line(raw_line):
             if isinstance(part, SpeechMark):
-                reference = part.speaker_reference
-                if reference and reference not in seen:
-                    seen.add(reference)
-                    result.append(reference)
+                if part.speaker and part.speaker not in seen:
+                    seen.add(part.speaker)
+                    result.append(part.speaker)
                 continue
             for span in _iter_mentions(part):
                 name = asset_name_comparison_key(span.name)
@@ -263,16 +261,40 @@ def referenced_asset_names(text: str) -> list[str]:
     return result
 
 
-def speech_speaker_references(text: str) -> list[str]:
+def dialogue_speakers(text: str) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
     for line in split_prompt_lines(text):
         for mark in line_speech_marks(line):
-            reference = mark.speaker_reference
-            if reference and reference not in seen:
-                seen.add(reference)
-                result.append(reference)
+            if mark.speaker and mark.speaker not in seen:
+                seen.add(mark.speaker)
+                result.append(mark.speaker)
     return result
+
+
+def canonicalize_speech_tags(text: str) -> str:
+    normalized = normalize_prompt_source(text)
+    if "/" not in normalized or not has_say_tag(normalized):
+        return text
+    changed = False
+    rebuilt_lines: list[str] = []
+    for raw_line in normalized.splitlines(keepends=True):
+        content = raw_line.rstrip("\n")
+        ending = raw_line[len(content) :]
+        line_parts: list[str] = []
+        for part in split_speech_line(content):
+            if not isinstance(part, SpeechMark):
+                line_parts.append(part)
+                continue
+            m = _SAY_TAG_RE.fullmatch(part.raw)
+            raw_who = unescape_speech_xml(m.group(1) if m and m.group(1) is not None else (m.group(2) if m else ""))
+            if "/" in raw_who:
+                line_parts.append(format_say_tag(part.speaker, part.text))
+                changed = True
+            else:
+                line_parts.append(part.raw)
+        rebuilt_lines.append("".join(line_parts) + ending)
+    return "".join(rebuilt_lines) if changed else text
 
 
 def _unwrap_mention_token(token: str) -> str:
@@ -286,6 +308,7 @@ def _unwrap_mention_token(token: str) -> str:
 
 def rewrite_mentions(text: str, old_name: str, new_name: str) -> tuple[str, int]:
     normalized = normalize_prompt_source(text)
+    is_derivative_rename = bool(split_derivative_reference(asset_name_comparison_key(old_name))[1])
     pieces: list[str] = []
     last = 0
     count = 0
@@ -296,11 +319,13 @@ def rewrite_mentions(text: str, old_name: str, new_name: str) -> tuple[str, int]
         for span in _iter_mentions(normalized)
         if not any(span.start < say_end and span.end > say_start for say_start, say_end in say_full_spans)
     ]
-    for match in say_matches:
-        raw_who = unescape_speech_xml(match.group(1) if match.group(1) is not None else (match.group(2) or ""))
-        who_span = match.span(1) if match.group(1) is not None else match.span(2)
-        if who_span[0] > 0:
-            token_spans.append((who_span[0] - 1, who_span[1] + 1, raw_who, "say"))
+    if not is_derivative_rename:
+        for match in say_matches:
+            raw_who = unescape_speech_xml(match.group(1) if match.group(1) is not None else (match.group(2) or ""))
+            speaker_base = normalize_speaker_name(raw_who)
+            who_span = match.span(1) if match.group(1) is not None else match.span(2)
+            if who_span[0] > 0 and speaker_base:
+                token_spans.append((who_span[0] - 1, who_span[1] + 1, speaker_base, "say"))
     token_spans.sort(key=lambda item: item[0])
 
     for start, end, name, token_kind in token_spans:
@@ -309,7 +334,9 @@ def rewrite_mentions(text: str, old_name: str, new_name: str) -> tuple[str, int]
         renamed = renamed_reference(name, old_name, new_name)
         if renamed is None:
             continue
-        replacement = f'"{escape_speech_attr(renamed)}"' if token_kind == "say" else f"@[{renamed}]"
+        replacement = (
+            f'"{escape_speech_attr(normalize_speaker_name(renamed))}"' if token_kind == "say" else f"@[{renamed}]"
+        )
         if normalized[start:end] == replacement:
             continue
         pieces.append(normalized[last:start])
@@ -337,9 +364,9 @@ def _remap_line(line: str, remap: Callable[[str, bool], str | None]) -> str | No
     out: list[str] = []
     for part in split_speech_line(line):
         if isinstance(part, SpeechMark):
-            replacement = remap(part.speaker_reference, True) if part.speaker else None
+            replacement = remap(part.speaker, True) if part.speaker else None
             if replacement is not None:
-                unwrapped = _unwrap_mention_token(replacement)
+                unwrapped = normalize_speaker_name(_unwrap_mention_token(replacement))
                 out.append(format_say_tag(unwrapped, part.text) if unwrapped else part.text)
                 changed = True
             else:

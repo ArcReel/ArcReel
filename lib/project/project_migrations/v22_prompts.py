@@ -117,17 +117,16 @@ def _parse_v22_unit_line(line: str) -> list[_V22UnitFragment]:
 
         mention = next((m for m in mentions if m[1] == head and m[0] >= cursor), None)
         if mention is not None:
-            speaker, derivative = split_derivative_reference(asset_name_comparison_key(mention[2]))
+            speaker, _derivative = split_derivative_reference(asset_name_comparison_key(mention[2]))
             if not speaker:
                 scan = close_idx + 1
                 continue
-            speaker_ref = f"{speaker}/{derivative}" if derivative else speaker
             if mention[0] > cursor:
                 out.append(_V22UnitFragment(kind="prose", text=line[cursor : mention[0]]))
             out.append(
                 _V22UnitFragment(
                     kind="dialogue",
-                    speaker=speaker_ref,
+                    speaker=speaker,
                     text=inner.strip(),
                 )
             )

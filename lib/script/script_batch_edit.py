@@ -56,7 +56,11 @@ from lib.script.patch_operations import PatchMoveOperation as MoveAfterOperation
 from lib.script.patch_operations import PatchRemoveOperation as RemoveOperation
 from lib.script.patch_operations import PatchUpdateOperation as UpdateOperation
 from lib.script.prompt_authoring_scope import VISUAL_LAYER_FIELDS, visual_layer_complete
-from lib.script.reference_video.text_parser import referenced_asset_names, speech_speaker_references
+from lib.script.reference_video.text_parser import (
+    canonicalize_speech_tags,
+    dialogue_speakers,
+    referenced_asset_names,
+)
 from lib.script.script_editor import (
     ScriptEditError,
     new_item_id,
@@ -1003,9 +1007,14 @@ def _unregistered_assets(
                 if not catalog.resolve(name):
                     missing.setdefault(name, (item[key], (kind, index, field)))
         for speech_field in ("text", "video_prompt"):
-            for name in speech_speaker_references(item.get(speech_field) or ""):
-                if not catalog.lookup("character", name):
-                    missing.setdefault(name, (item[key], (kind, index, speech_field)))
+            raw_speech = item.get(speech_field)
+            if isinstance(raw_speech, str) and raw_speech:
+                canonical = canonicalize_speech_tags(raw_speech)
+                if canonical != raw_speech:
+                    item[speech_field] = canonical
+                for name in dialogue_speakers(canonical):
+                    if not catalog.lookup("character", name):
+                        missing.setdefault(name, (item[key], (kind, index, speech_field)))
     return missing
 
 

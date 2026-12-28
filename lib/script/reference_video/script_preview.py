@@ -11,7 +11,6 @@ from lib.references.reference_catalog import (
 from lib.script.reference_video.text_parser import (
     derive_references_from_text,
     inspect_say_residue,
-    speech_speaker_references,
     split_prompt_lines,
     split_speech_line,
     strip_non_empty_mentions,
@@ -217,25 +216,19 @@ def build_script_preview(
         catalog = build_reference_catalog(project)
     references, missing = derive_references_from_text(text, project, catalog=catalog)
 
-    character_references = catalog.reference_names("character")
-    already_reported = set(missing)
-    unknown_derivatives = [
-        reference
-        for reference, (base, derivative) in (
-            (reference, split_derivative_reference(reference)) for reference in speech_speaker_references(text)
-        )
-        if derivative
-        and base in character_references
-        and reference not in character_references
-        and reference not in already_reported
-    ]
-    warnings = [_warning(WARN_UNREGISTERED_MENTION, name=name) for name in [*missing, *unknown_derivatives]]
+    warnings = [_warning(WARN_UNREGISTERED_MENTION, name=name) for name in missing]
     if _lacks_scene_reference(project, references):
         warnings.append(_warning(WARN_UNIT_WITHOUT_SCENE))
     utterances, syntax_warnings = derive_utterances(text, voiceover=voiceover)
     warnings.extend(syntax_warnings)
 
-    character_image_names = {ref.name for ref in references if ref.type == "character"}
+    character_image_names = {
+        entry.asset_name
+        if (entry := catalog.lookup("character", ref.name)) is not None
+        else split_derivative_reference(ref.name)[0]
+        for ref in references
+        if ref.type == "character" and ref.name
+    }
 
     bindings = derive_voice_bindings(
         utterances,

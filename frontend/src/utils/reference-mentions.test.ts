@@ -168,7 +168,7 @@ describe("inline <say> speech marks", () => {
     expect(extractMentions('0<say who="主角">!</say>@[主角]')).toEqual(["主角"]);
     expect(
       humanizePromptText('@[站台] 雨丝斜落 @[林晓/劲装] 喊道<say who="林晓/劲装">快上车</say>，<say who="陆远">别等我</say>'),
-    ).toBe("@站台 雨丝斜落 @林晓 / 劲装 喊道 林晓 / 劲装：“快上车”，陆远：“别等我”");
+    ).toBe("@站台 雨丝斜落 @林晓 / 劲装 喊道 林晓：“快上车”，陆远：“别等我”");
   });
 
   it("collapses line breaks inside formatSayTag", () => {
@@ -212,11 +212,10 @@ describe("@[角色/衍生]", () => {
     expect(Object.hasOwn(lookup, "青禾/战斗装")).toBe(false);
   });
 
-  it("binds <say> speaker slot to base character and keeps derivative", () => {
+  it("normalizes <say> speaker slot to base character without look suffix", () => {
     expect(lineSpeechMarks('<say who="阿岚/战斗装">我来了 &amp; 拔刀</say>')).toEqual([
       {
         speaker: "阿岚",
-        derivative: "战斗装",
         text: "我来了 & 拔刀",
         raw: '<say who="阿岚/战斗装">我来了 &amp; 拔刀</say>',
       },

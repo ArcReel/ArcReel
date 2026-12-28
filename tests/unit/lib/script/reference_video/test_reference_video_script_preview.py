@@ -95,11 +95,9 @@ PROJECT_WITH_DERIVATIVE = {
 
 
 class TestDerivativeWarnings:
-    """``@[角色/衍生]`` 在编辑器只警告、不阻断（ADR 0009）。"""
-
-    def test_same_unregistered_derivative_written_in_both_slots_warns_once(self):
+    def test_unregistered_derivative_in_visual_mention_warns_once(self):
         preview = build_script_preview(
-            '@[张三/夜行衣] 推门。<say who="张三/夜行衣">我来了</say>',
+            '@[张三/夜行衣] 推门。<say who="张三">我来了</say>',
             PROJECT_WITH_DERIVATIVE,
             _SOFT,
         )
@@ -107,15 +105,30 @@ class TestDerivativeWarnings:
         assert keys(preview) == [WARN_UNREGISTERED_MENTION]
         assert preview.warnings[0]["params"] == {"name": "张三/夜行衣"}
 
-    def test_derivative_speaker_binds_the_base_voice(self):
+    def test_onscreen_derivative_satisfies_reference_image_requirement_for_base_speaker(self):
+        project = {
+            **PROJECT,
+            "characters": {
+                **PROJECT["characters"],
+                "张三": {
+                    "reference_audio": "characters/refs_audio/张三.wav",
+                    "derivatives": {"劲装": {}},
+                },
+            },
+        }
         preview = build_script_preview(
-            '开场。\n<say who="张三/劲装">我来了</say>',
-            PROJECT_WITH_DERIVATIVE,
-            VoiceRenderSettings(voice_consistency="native", max_reference_audio=3),
+            '@[酒馆] @[张三/劲装] 推门。\n<say who="张三">我来了</say>',
+            project,
+            VoiceRenderSettings(
+                voice_consistency="native",
+                max_reference_audio=3,
+                requires_reference_image=True,
+                audio_ready={"张三"},
+            ),
         )
 
         assert [u.speaker for u in preview.utterances] == ["张三"]
-        assert keys(preview) == [WARN_SPEAKER_WITHOUT_AUDIO]
+        assert keys(preview) == []
 
 
 def test_warn_speaker_without_reference_audio_only_on_native():
@@ -287,7 +300,9 @@ def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
             "张三": {"reference_audio": "assets/audio/zhangsan.wav", "derivatives": {"劲装": {}}},
         },
     }
-    text_with_scene = '@[酒馆] 里，@[张三/劲装] 与 @[未知] 碰面。\n<say who="张三/夜行衣">我来了</say>\n<say who="李四">你迟到了</say>'
+    text_with_scene = (
+        '@[酒馆] 里，@[张三/劲装] 与 @[未知] 碰面。\n<say who="张三">我来了</say>\n<say who="李四">你迟到了</say>'
+    )
     text_without_scene = '@[张三] 推门。\n<say who="张三">我来了</say>'
     settings = VoiceRenderSettings(voice_consistency="native", max_reference_audio=3)
     catalog = build_reference_catalog(project)
