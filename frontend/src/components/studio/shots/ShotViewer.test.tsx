@@ -109,3 +109,36 @@ it("opens the historical group from the popover and saves a specific successful 
   fireEvent.click(screen.getByRole("button", { name: "全部版本" }));
   expect(screen.getByRole("button", { name: "另存为素材 · v3" })).toBeVisible();
 });
+
+it("pinches around the moving midpoint, then pans without switching shots until fit", async () => {
+  const go = vi.fn();
+  const context = { location: { project: "probe", episode: 1, selection: { kind: "shot", shot_id: "A" } }, go } as unknown as StudioContextValue;
+  const shots = ["A", "B"].map(segment_id => shotFacts({ segment_id, generated_assets: { storyboard_image: "a.png" } }, "segments"));
+  useStudioStore.getState().setViewState(shotsViewKey(1), { viewing: true, viewerMode: "image", preview: "image", query: "", filter: "all" });
+  vi.spyOn(API, "getVersions").mockResolvedValue({ current_version: 0, resource_type: "storyboards", resource_id: "A", versions: [] });
+  render(<StudioContext.Provider value={context}>
+    <ShotViewer read={{ shots, kind: "segments", file: "episode_1.json", revision: 1, status: "ready" }}
+      previewRef={{ current: null }} onClose={vi.fn()} />
+  </StudioContext.Provider>);
+  const pane = (await screen.findByRole("dialog")).querySelector<HTMLElement>("[data-pan]")!;
+  pane.setPointerCapture = vi.fn();
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 400);
+  const finger = (pointerId: number, clientX: number) => ({ pointerType: "touch", pointerId, clientX, clientY: 200, button: 0, isPrimary: pointerId === 1 });
+  fireEvent.pointerDown(pane, finger(1, 100));
+  fireEvent.pointerDown(pane, finger(2, 200));
+  fireEvent.pointerMove(pane, finger(2, 300));
+  expect(screen.getByText("200%")).toBeVisible();
+  expect(pane.style.getPropertyValue("--pan-x")).toBe("100px");
+  fireEvent.pointerUp(pane, finger(2, 300));
+  fireEvent.pointerUp(pane, finger(1, 20));
+  const swipe = () => {
+    fireEvent.pointerDown(pane, finger(1, 280));
+    fireEvent.pointerMove(pane, finger(1, 105));
+    fireEvent.pointerUp(pane, finger(1, 105));
+  };
+  swipe();
+  expect(go).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "0" });
+  swipe();
+  expect(go).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: { kind: "shot", shot_id: "B" } }));
+});

@@ -40,7 +40,7 @@ function TimelinePicker() {
         onValueChange={(next) => next && session.switchTimeline(next)}
         items={timelines.map((item) => ({ value: item.id, label: item.name }))}
       >
-        <SelectTrigger size="sm" aria-label={t("edit_view_timelines_aria")} data-testid="edit-timeline-picker" className="w-auto max-w-48">
+        <SelectTrigger size="sm" aria-label={t("edit_view_timelines_aria")} data-testid="edit-timeline-picker" className="w-auto max-w-48 max-md:min-h-[40px] max-md:min-w-0">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -124,7 +124,7 @@ function NewTimelineDialog({ open, onClose }: { open: boolean; onClose: () => vo
 }
 
 function EditHeader() {
-  return <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3">
+  return <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 max-md:h-[48px] max-md:gap-1 max-md:px-2 max-md:[&_button]:min-h-[40px] max-md:[&_button:not([role=combobox])]:min-w-[40px]">
     <TimelinePicker />
     <StudioExport />
   </div>;
@@ -240,7 +240,7 @@ function ReadyStage({ view, aspect }: { view: EditView; aspect: PreviewAspect })
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 空格切换播放只是快捷键，播放按钮仍是主要入口
-    <div className="flex min-h-0 flex-1 flex-col gap-(--studio-gap)" onKeyDown={onKeyDown}>
+    <div className="flex min-h-0 flex-1 flex-col gap-(--studio-gap) max-md:gap-1" onKeyDown={onKeyDown}>
       <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
         <EditHeader />
         <Preview player={player} view={view} aspect={aspect} />
@@ -337,20 +337,27 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const { attachStage, buffering } = player;
+  const mobile = useStudio().layout?.mode === "mobile";
+  const ready = useSyncExternalStore(player.subscribeTime, () => {
+    if (!mobile) return true;
+    const active = player.getActiveClip();
+    return !active?.key || player.getFrameReady();
+  });
   return (
     <div className="@container-size relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/60 dark:bg-black/20">
       <PreviewCanvas
         portrait={aspect === "9:16"}
+        loading={!ready}
         role="region"
         aria-label={t("edit_view_player_aria")}
         data-testid="edit-preview"
       >
         <div className="absolute inset-0 isolate">
           <div ref={attachStage} className="absolute inset-0 isolate" />
-          <FlashOverlay player={player} />
+          {ready && <FlashOverlay player={player} />}
           <StageGapOverlay player={player} />
         </div>
-        <ActiveSubtitleOverlay player={player} subtitles={view.media.schedule.subtitles} aspect={aspect} />
+        {ready && <ActiveSubtitleOverlay player={player} subtitles={view.media.schedule.subtitles} aspect={aspect} />}
         {buffering ? (
           <span role="status" className="pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-md glass-media px-1.5 py-0.5 text-xs">
             <Loader2 aria-hidden className="size-3 animate-spin" />
@@ -429,7 +436,7 @@ function ClipSkipButton({
 function Transport({ player }: { player: PreviewPlayer }) {
   const { t } = useTranslation("dashboard");
   return (
-    <div className="@container flex shrink-0 flex-wrap items-center gap-1 border-t px-2 py-1.5">
+    <div className="@container flex shrink-0 flex-wrap items-center gap-1 border-t px-2 py-1.5 max-md:justify-center max-md:py-1 max-md:[&_button]:size-[44px]">
       <ClipSkipButton player={player} direction={-1} />
       <Button size="icon-sm" onClick={player.toggle} disabled={!player.clips.length} aria-label={player.playing ? t("edit_view_pause") : t("edit_view_play")}>
         {player.playing ? <Pause aria-hidden /> : <Play aria-hidden />}

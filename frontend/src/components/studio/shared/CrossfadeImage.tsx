@@ -36,6 +36,9 @@ export function CrossfadeImage({
 
   return (
     <span className="relative block size-full">
+      {!shown.loaded && !shown.previous && (
+        <span aria-hidden className="pointer-events-none absolute inset-0 bg-muted" />
+      )}
       {shown.previous && (
         <img
           src={shown.previous}

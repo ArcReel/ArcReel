@@ -20,9 +20,11 @@ import {
   Plus,
   Settings2,
   Trash2,
+  X,
 } from "lucide-react";
 import { cn } from "cn";
 import { ROUTE_APP_STUDIO } from "@/app-routes";
+import { MobileSheet } from "./mobile/MobileSheet";
 import { StudioDeleteSessionDialog } from "./agent/StudioDeleteSessionDialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -113,6 +115,9 @@ export function StudioSidebar() {
   const { location, layout, go, openFocus } = useStudio();
   const [, navigate] = useLocation();
   const rail = layout.sidebar === "rail";
+  const sheet = layout.sidebar === "sheet";
+  const sidebarOpen = useStudioStore(s => s.mobileOverlay === "sidebar");
+  const setOverlay = useStudioStore(s => s.setMobileOverlay);
   const project = useStudioProject();
   const setPreference = useStudioStore((s) => s.setSidebarPreference);
   const title = project?.title || location.project;
@@ -126,15 +131,20 @@ export function StudioSidebar() {
   const { label: badge } = assetProgress(project);
   const settingsLabel = location.view === "settings" ? t("studio_back_to_workbench") : t("studio_project_settings");
 
-  return (
+  const sidebar = (
     <nav
       aria-label={t("studio_sidebar_label")}
       data-testid="studio-sidebar"
-      className={cn("surface-island flex min-h-0 min-w-0 flex-col overflow-hidden", rail ? "px-[6px] py-1.5" : "p-2")}
+      className={cn(
+        "surface-island flex min-h-0 min-w-0 flex-col overflow-hidden",
+        rail ? "px-[6px] py-1.5" : "p-2",
+        // 浏览器在最近的滚动容器上判定触控方向，分集和会话列表都要给抽屉保留横向手势。
+        sheet && "flex-1 touch-pan-y overflow-y-auto [&_.overflow-y-auto]:touch-pan-y [&_button]:min-h-10 [&_button[data-size=icon-xs]]:min-w-10",
+      )}
     >
       <div
         data-sidebar-inner=""
-        className="flex min-h-0 flex-1 shrink-0 flex-col gap-1"
+        className={cn("flex flex-1 shrink-0 flex-col gap-1", sheet ? "min-h-[42rem]" : "min-h-0")}
         style={rail ? { width: layout.sidebarPx - 12 } : undefined}
       >
         <div className={cn("flex shrink-0 items-center gap-1", rail ? "flex-col" : "px-0.5 pt-0.5")}>
@@ -151,7 +161,10 @@ export function StudioSidebar() {
             <ChevronLeft aria-hidden className={rail ? "size-4" : "size-3.5 shrink-0"} />
             {!rail && <span className="leading-none">{t("studio_lobby_title")}</span>}
           </Link>
-          <Button
+          {sheet ? (
+            <Button variant="ghost" size="icon" className="size-10" aria-label={t("studio_sidebar_collapse")}
+              onClick={() => setOverlay("none")}><X aria-hidden /></Button>
+          ) : <Button
             variant="ghost"
             size="icon-sm"
             aria-label={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
@@ -161,7 +174,7 @@ export function StudioSidebar() {
             onClick={() => setPreference(rail ? "full" : "rail")}
           >
             {rail ? <PanelLeftOpen aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
-          </Button>
+          </Button>}
         </div>
 
         <div title={title} className={cn("sd-proj mb-1 flex shrink-0 items-center gap-2.5 rounded-2xl", rail ? "justify-center" : "bg-muted p-2")}>
@@ -213,6 +226,7 @@ export function StudioSidebar() {
             className={rowClass(location.view === "settings", rail)}
             onClick={() => {
               if (location.view === "settings") {
+                if (sheet) setOverlay("none");
                 navigate(useStudioStore.getState().lastWorkbenchHref ?? studioProjectPath(location.project));
               } else {
                 go({ ...location, view: "settings", settingsTab: null });
@@ -226,6 +240,14 @@ export function StudioSidebar() {
         </div>
       </div>
     </nav>
+  );
+  if (!sheet) return sidebar;
+  return (
+    <MobileSheet side="left" open={sidebarOpen && location.session === null}
+      onOpenChange={open => setOverlay(open ? "sidebar" : "none")}
+      aria-label={t("studio_sidebar_label")} data-testid="studio-sidebar-sheet">
+      {sidebar}
+    </MobileSheet>
   );
 }
 
@@ -251,7 +273,7 @@ function EpisodeSection({ rail }: { rail: boolean }) {
   }, [current, rail, episodes.length]);
 
   return (
-    <section aria-label={rail ? t("studio_episodes") : undefined} aria-labelledby={rail ? undefined : "studio-episodes-heading"} className="flex min-h-0 flex-1 flex-col gap-0.5">
+    <section aria-label={rail ? t("studio_episodes") : undefined} aria-labelledby={rail ? undefined : "studio-episodes-heading"} className="flex min-h-0 flex-1 flex-col gap-0.5 max-md:min-h-28">
       {!rail && <div className="flex items-center justify-between">
         <h2 id="studio-episodes-heading" className="shrink-0 px-2 pt-1 text-xs font-medium text-muted-foreground">
           {t("studio_episodes")} · {episodes.length}
@@ -323,7 +345,7 @@ function SessionSection({ rail }: { rail: boolean }) {
     <section
       data-testid="studio-sessions"
       data-state={collapsed ? "collapsed" : "expanded"}
-      className={cn("flex shrink-0 flex-col gap-0.5 border-t border-border pt-1", !collapsed && "max-h-[40%] min-h-0")}
+      className={cn("flex shrink-0 flex-col gap-0.5 border-t border-border pt-1", !collapsed && "max-h-[40%] min-h-0 max-md:shrink")}
     >
       <div className={cn("flex shrink-0 items-center gap-0.5", rail && "justify-center")}>
         {!rail && (
@@ -392,13 +414,14 @@ function SessionSection({ rail }: { rail: boolean }) {
                   )}
                 </button>
                 {rail ? null : (
-                  <span className="absolute right-1 opacity-0 group-hover/session:opacity-100 has-focus-visible:opacity-100 has-aria-expanded:opacity-100">
+                  <span className="absolute right-1 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/session:opacity-100 has-focus-visible:opacity-100 has-aria-expanded:opacity-100">
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       render={
                         <Button
                           variant="ghost"
                           size="icon-xs"
+                          className="max-md:size-10"
                           aria-label={t("studio_session_menu", { name })}
                         />
                       }

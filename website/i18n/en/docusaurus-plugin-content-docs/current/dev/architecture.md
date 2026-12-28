@@ -60,6 +60,15 @@ The workbench loads the initial project view via `GET /api/v1/projects/{name}/wo
 
 `components/shared/edit-unit/useEditUnit` manages saved snapshots, dirty state, and save lifecycles for forms, while `LeaveGuardProvider` prompts before leaving a view with unsaved changes. Immediate actions run outside edit units.
 
+### Mobile layout and touch contract {#mobile-layout-contract}
+
+Desktop and mobile share the same routes, state projections, and component trees rather than maintaining parallel pages:
+
+- **Single breakpoint**: JavaScript (`MOBILE_BREAKPOINT_PX`, `planStudioLayout`) and CSS (`--breakpoint-md`, `@media (width < 768px)`) share `768px`. Below `768px`, the workbench enters `mode: "mobile"` with a full-width stage.
+- **Mutually exclusive overlays**: The mobile sidebar, inspector, edit bin, and Agent panel coordinate through `mobileOverlay` in `useStudioStore` and reuse `MobileSheet`. New mobile overlays must integrate with this model or `Dialog` instead of adding ad-hoc booleans.
+- **Touch and gestures**: Hover-only reveals must be gated behind `@media (hover: hover) and (pointer: fine)` (enforced by ESLint `arcreel/no-ungated-hover-reveal`). Reordering uses `SortableList` with `TouchSensor` or explicit tap controls, and canvas or timeline views separate native scroll from drag `touch-action`.
+- **Regression guard**: `frontend/e2e/live/mobile-smoke.spec.ts` checks zero horizontal overflow, zero clipped overlays, full-width stage geometry, and notification sheet return on a `390×844` touch viewport.
+
 ## Agent runtime {#agent-runtime}
 
 Embedded Agents run through the unified driver interface in `server/agent_runtime/` supporting Claude Code, Codex, Pi, and shared ACP harnesses. See [ADR 0017](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0017-engine-and-session-binding.md) and [ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md).

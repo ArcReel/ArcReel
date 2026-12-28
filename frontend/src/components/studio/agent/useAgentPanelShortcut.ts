@@ -6,6 +6,11 @@ function isEditable(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select") !== null);
 }
 
+export function resumeSessionId() {
+  const { currentSessionId, isDraftSession, sessions } = useAssistantStore.getState();
+  return isDraftSession ? NEW_SESSION : currentSessionId ?? sessions[0]?.id ?? NEW_SESSION;
+}
+
 /** 斜杠键开合 Agent 面板：打开时回到上次的会话或最新会话，正在输入时不拦截。 */
 export function useAgentPanelShortcut(
   open: boolean,
@@ -21,9 +26,7 @@ export function useAgentPanelShortcut(
         closeAgent();
         return;
       }
-      const { currentSessionId, isDraftSession, sessions } = useAssistantStore.getState();
-      const session = isDraftSession ? NEW_SESSION : currentSessionId ?? sessions[0]?.id ?? NEW_SESSION;
-      openSession(session);
+      openSession(resumeSessionId());
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

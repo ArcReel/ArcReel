@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Cpu, Image, Ratio, Sparkles, Undo2, Video, Volume2, VolumeX, X } from "lucide-react";
 import { API } from "@/api";
+import { MobileSheet } from "@/components/studio/mobile/MobileSheet";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { materialsApi, materialUrl } from "@/api/materials";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -127,6 +129,7 @@ export function useComposer(project?: string) {
     return entry && entry.project === project ? entry : undefined;
   });
   const [draft, setDraftState] = useState(() => incoming?.draft ?? sessionDrafts?.get(key) ?? restore(key));
+  const [expanded, setExpanded] = useState(!!incoming);
   const [needsModel, requireSelection] = useState(!!incoming && !incoming.draft.model);
   useEffect(() => {
     if (incoming && useStudioStore.getState().materialDraft === incoming)
@@ -161,6 +164,7 @@ export function useComposer(project?: string) {
   }, [draft, key, incoming, sessionDrafts]);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   function add(items: LibraryItem[], role = "reference_image") {
+    setExpanded(true);
     setThumbnails((prev) => {
       const next = { ...prev };
       for (const item of items) {
@@ -204,6 +208,7 @@ export function useComposer(project?: string) {
         requireSelection(false);
         remember(draft);
         setDraftState(next);
+        setExpanded(true);
       } else {
         const submitPayload: Draft = bound.model ? bound : { ...bound, model: quote.model };
         const signature = JSON.stringify(submitPayload);
@@ -231,6 +236,7 @@ export function useComposer(project?: string) {
   function repeat(item: MaterialRecord, reuse = false) {
     const p = item.generation_params;
     if (!p?.model || !item.prompt || item.media_type === "audio") return Promise.resolve(false);
+    if (!reuse) setExpanded(true);
     return run(
       {
         media_type: item.media_type,
@@ -249,6 +255,8 @@ export function useComposer(project?: string) {
   return {
     project,
     thumbnails,
+    expanded,
+    setExpanded,
     draft,
     set,
     config,
@@ -267,6 +275,8 @@ export function useComposer(project?: string) {
 }
 
 export function MaterialComposer({ composer }: { composer: ReturnType<typeof useComposer> }) {
+  const mobile = useIsMobile();
+  const { expanded, setExpanded } = composer;
   const { t, i18n } = useTranslation("dashboard");
   const {
     project,
@@ -384,14 +394,10 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
   const defaultLabel = project ? t("shots_model_inherit") : t("mat_system_default");
   const displayModel = (id: string) => mediaModelLabel(id, config?.options);
   const size = resolutions.find((v) => v.toLowerCase() === draft.resolution?.toLowerCase());
-  return (
-    <div
-      ref={dock}
-      className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-background/90 via-background/40 to-transparent px-3 pt-3 pb-4"
-    >
+  const form = (
       <fieldset
         disabled={busy}
-        className="mat-composer glass-surface pointer-events-auto mx-auto max-h-[46dvh] w-full max-w-4xl min-w-0 space-y-2 overflow-y-auto rounded-[1.5rem] p-3 text-sm ring-1 ring-black/[0.08] shadow-[0_14px_38px_-12px_rgba(15,23,42,0.18),0_2px_8px_-2px_rgba(15,23,42,0.08)] focus-within:ring-(--sg-brand-line) dark:ring-white/[0.11] dark:shadow-(--sg-shadow-lift)"
+        className="mat-composer glass-surface pointer-events-auto mx-auto md:max-h-[46dvh] w-full max-md:shrink-0 max-md:[&_button]:min-h-10 max-w-4xl min-w-0 space-y-2 overflow-y-auto rounded-[1.5rem] p-3 text-sm ring-1 ring-black/[0.08] shadow-[0_14px_38px_-12px_rgba(15,23,42,0.18),0_2px_8px_-2px_rgba(15,23,42,0.08)] focus-within:ring-(--sg-brand-line) dark:ring-white/[0.11] dark:shadow-(--sg-shadow-lift)"
       >
         {(refs.length > 0 || undo) && (
           <div className="flex items-center gap-2 overflow-x-auto p-1">
@@ -439,7 +445,7 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
           rows={2}
           aria-label={t("mat_prompt")}
           placeholder={t("mat_prompt")}
-          className="block max-h-[18dvh] min-h-14 border-0 bg-transparent px-2 py-1.5 text-[15px] leading-relaxed placeholder:text-muted-foreground/70 focus-visible:ring-0"
+          className="block max-h-[18dvh] min-h-14 border-0 bg-transparent px-2 py-1.5 text-[15px] max-md:text-base leading-relaxed placeholder:text-muted-foreground/70 focus-visible:ring-0"
           value={draft.prompt}
           onChange={(e) => patch({ prompt: e.target.value })}
           onKeyDown={(e) => {
@@ -598,6 +604,31 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
           )}
         </div>
       </fieldset>
+  );
+  return (
+    <div
+      ref={dock}
+      className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-background/90 via-background/40 to-transparent px-3 pt-3 pb-4"
+    >
+      {mobile ? (
+        <>
+          <Button variant="ghost" aria-haspopup="dialog" aria-expanded={expanded}
+            className="mat-composer glass-surface pointer-events-auto mx-auto flex h-12 w-full max-w-md gap-3 rounded-full px-4 shadow-overlay"
+            onClick={() => setExpanded(true)}>
+            <span className="min-w-0 flex-1 truncate text-left text-muted-foreground">{draft.prompt || t("mat_prompt")}</span>
+            {refs.length > 0 && <span className="rounded-full bg-primary/10 px-2 text-primary tabular-nums">
+              <span className="sr-only">{t("mat_reference_short")}</span>{refs.length}
+            </span>}
+            <span className="flex items-center gap-1.5 text-primary"><Sparkles />{t("mat_generate")}</span>
+          </Button>
+          <MobileSheet side="bottom" height="tall" scrollable open={expanded}
+            onOpenChange={setExpanded} aria-label={t("mat_generate")}>
+            <Button variant="ghost" size="icon" className="absolute top-0 right-3 size-11"
+              aria-label={t("common:close")} onClick={() => setExpanded(false)}><X /></Button>
+            {form}
+          </MobileSheet>
+        </>
+      ) : form}
     </div>
   );
 }

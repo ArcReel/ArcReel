@@ -87,9 +87,9 @@ export function ShotInspectorTitle() {
   const value = draft ? { ...draft.original, ...draft.patch } : shot.row;
   const readOnly = !matchesShot(shot, view) || read.revision === null || isShotDraftPending(draft);
   return <>
-    <span data-testid="shot-inspector-id" className="shrink-0 rounded-lg bg-primary/10 px-2 py-1 font-mono text-xs font-semibold text-primary">{id}</span>
+    <span data-testid="shot-inspector-id" className="shrink-0 rounded-lg bg-primary/10 px-2 py-1 max-md:max-w-1/3 max-md:truncate font-mono text-xs font-semibold text-primary">{id}</span>
     <input aria-label={t("studio_shot_title", { id })} value={value.note ?? ""} readOnly={readOnly}
-      placeholder={t("shots_title")} className="min-w-0 flex-1 truncate rounded-lg px-2 py-1 text-sm font-medium placeholder:text-muted-foreground focus:bg-muted"
+      placeholder={t("shots_title")} className="min-w-0 flex-1 max-md:min-h-[40px] truncate rounded-lg px-2 py-1 text-sm font-medium placeholder:text-muted-foreground focus:bg-muted"
       onChange={(e) => { if (!readOnly) editShotDraft(target, shot.row, read.revision!, { note: e.target.value || null }); }} />
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("shots_more")} />}><Ellipsis /></PopoverTrigger>
@@ -290,7 +290,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
 
   return (
     <TargetCatalog>
-      <div className="relative min-h-0 flex-1 overflow-y-auto p-3">
+      <div className="shot-inspector-body relative min-h-0 flex-1 overflow-y-auto p-3 max-md:overscroll-contain max-md:wrap-anywhere">
         {outside && (
           <div role="status" data-testid="shot-filtered-out" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm text-warn">
             <p>{t("shots_filtered_out")}</p>
@@ -412,7 +412,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
       </div>
       <ShotAction>
         {dirty && (
-          <footer data-testid="shot-inspector-footer" className="border-t border-border p-3 text-sm">
+          <footer data-testid="shot-inspector-footer" className="border-t border-border p-3 text-sm max-md:bg-card">
             <div className="flex flex-wrap items-center gap-2">
               <span className="mr-auto text-xs text-muted-foreground">{t("shots_unsaved")}</span>
               <Button size="sm" variant="ghost" disabled={pending} onClick={() => discardShotDraft(target)}>{t("shots_discard")}</Button>

@@ -411,10 +411,10 @@ export function EndpointsSection() {
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1">
-      <div className="flex min-h-0 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+      <div className="flex min-h-0 max-md:shrink-0 max-md:items-center max-md:gap-2 max-md:p-2 md:flex-col">
         <Link href={marketSettingsPath("browse", { type: "endpoint" })} title={t("market_add_endpoint")}
-          className={buttonVariants({ variant: "outline", size: "sm", className: "mt-2 ml-2" })}>
+          className={buttonVariants({ variant: "outline", size: "sm", className: "max-md:order-last max-md:size-[44px] md:mt-2 md:ml-2" })}>
           <Store aria-hidden /><span className="sr-only @5xl/page:not-sr-only">{t("market_add_endpoint")}</span>
         </Link>
         <SecondaryRail className="min-h-0 flex-1" label={t("ce_rail_label")} groups={railGroups} activeId={selectedKey} replace />

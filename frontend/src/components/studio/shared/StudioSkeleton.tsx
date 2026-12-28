@@ -121,7 +121,7 @@ export function EditStageSkeleton({ header, portrait = false }: { header?: React
     <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
       {header ?? <Toolbar height="h-10" />}
       <div className="@container-size flex min-h-0 flex-1 items-center justify-center bg-muted/60 dark:bg-black/20">
-        <PreviewCanvas portrait={portrait} />
+        <PreviewCanvas portrait={portrait} loading />
       </div>
       <div className="sg-skeleton-delayed flex shrink-0 items-center gap-3 border-t px-2 py-1.5">
         <Bar className="h-7 w-24" /><Bar className="h-3 w-32" />
@@ -131,8 +131,8 @@ export function EditStageSkeleton({ header, portrait = false }: { header?: React
       <div className="sg-skeleton-delayed flex items-center justify-between border-b px-2 py-1.5">
         <Bar className="h-7 w-36" /><Bar className="h-3 w-24" />
       </div>
-      <div className="sg-skeleton-delayed edit-ruler h-7 border-b" />
-      {["h-[76px]", "h-10", "h-9", "h-11"].map(height =>
+      <div className="sg-skeleton-delayed edit-ruler h-7 border-b max-md:h-10" />
+      {["h-[76px] max-md:h-[104px]", "h-10", "h-9", "h-11"].map(height =>
         <div key={height} className={`sg-skeleton-delayed flex items-center gap-4 border-b px-2 py-1 ${height}`}>
           <Bar className="h-3 w-20 shrink-0" /><Bar className="h-full w-2/5" /><Bar className="h-full w-1/3" />
         </div>)}
@@ -150,8 +150,8 @@ function ShotsPlaceholder({ stagePx, projectName, status }: {
   const reference = project?.generation_mode === "reference_video";
   const { size } = useStripSize();
   return <>
-    <ShotCanvas>
-      <PreviewGrid portrait={aspectValue(aspect) < 1}><StageFrame aspect={aspect} /></PreviewGrid>
+    <ShotCanvas loading>
+      <PreviewGrid portrait={aspectValue(aspect) < 1}><StageFrame aspect={aspect} loading /></PreviewGrid>
     </ShotCanvas>
     <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2">
       <div className="mr-auto min-w-0 flex-1">{status ?? <Bar className="h-4 w-1/3" />}</div>
@@ -185,16 +185,34 @@ function StageSkeleton({ stage, stagePx, projectName }: { projectName: string; s
 export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation }) {
   const layout = useStudioLayout(location);
   const chrome = useWindowChrome();
-  const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
+  const fallback = layout.mode === "mobile" ? "script" : "shots";
+  const stage = location.view === "workbench" ? location.episode === null ? fallback : location.stage : location.view;
+  if (layout.mode === "mobile") {
+    return <div className="surface-canvas flex h-dvh flex-col overflow-hidden pt-safe"
+      style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
+      <div className="sg-topbar flex h-12 shrink-0 items-center gap-2 px-2">
+        <Bar className="size-8" /><Bar className="mr-auto h-4 w-1/3" /><Bar className="size-8" />
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
+        {stage === "materials" ? <MaterialLibrarySkeleton /> : stage === "settings" ? <ProjectSettingsSkeleton /> :
+          <StageSkeleton stage={stage} stagePx={layout.stagePx} projectName={location.project} />}
+      </div>
+      <div className="shrink-0 pb-safe">
+        <div className="glass-surface mx-2 my-1.5 flex items-center gap-1 rounded-2xl p-1">
+          <Bar className="h-11 flex-1 rounded-full" /><Bar className="size-11" /><Bar className="size-11" />
+        </div>
+      </div>
+    </div>;
+  }
   const body = <>
-    <div style={{ width: layout.sidebarPx }}
+    {layout.sidebar !== "sheet" && <div style={{ width: layout.sidebarPx }}
       className="surface-island shrink-0 space-y-6 overflow-hidden p-3">
       <Bar className="h-10 w-full" />
       {["w-3/4", "w-1/2", "w-2/3", "w-4/5", "w-1/3"].map(width =>
         <div key={width} className="flex items-center gap-3">
           <Bar className="size-5 shrink-0" />{layout.sidebar === "full" && <Bar className={`h-3 ${width}`} />}
         </div>)}
-    </div>
+    </div>}
     {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
     <div className={`flex min-w-0 flex-1 flex-col ${chrome ? "gap-0" : "gap-(--studio-gap)"}`}>
       {chrome === null && <TopBar />}
@@ -424,8 +442,12 @@ function isAssetLibrarySearch(): boolean {
 
 export function GlobalBodySkeleton({ assets, settings }: { assets?: boolean; settings?: boolean }) {
   if (settings) return (
-    <Skeleton className="flex min-h-0 flex-1 gap-2">
-      <div className="surface-island w-14 shrink-0 space-y-2 overflow-hidden p-2 min-[1180px]:w-[224px]">
+    <Skeleton className="flex min-h-0 flex-1 gap-2 max-md:flex-col">
+      <div className="surface-island flex shrink-0 items-center gap-2 overflow-hidden p-1.5 md:hidden">
+        <Bar className="size-[44px] shrink-0" />
+        {[1, 2, 3, 4].map(id => <Bar key={id} className="h-[44px] w-24 shrink-0 rounded-full" />)}
+      </div>
+      <div className="surface-island w-14 shrink-0 space-y-2 overflow-hidden p-2 max-md:hidden min-[1180px]:w-[224px]">
         <Bar className="h-9 w-full" />
         <div className="hidden space-y-2 px-2 py-3 min-[1180px]:block">
           <Bar className="h-5 w-16" /><Bar className="h-3 w-32" />

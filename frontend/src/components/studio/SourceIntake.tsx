@@ -14,7 +14,7 @@ function Welcome({ children, story }: { children: ReactNode; story: ReactNode })
   const { t } = useTranslation("dashboard");
   const stages = STUDIO_STAGES.map(stage => t(`studio_stage_${stage}`));
   return <div className="sb-source-page min-h-0 flex-1 overflow-y-auto">
-    <div className="mx-auto flex w-full max-w-[66rem] flex-1 flex-col gap-5 px-6 py-6 @min-[48rem]/desk:px-8 @min-[48rem]/desk:py-8">
+    <div className="mx-auto flex w-full max-w-[66rem] flex-1 flex-col gap-5 px-6 py-6 max-md:gap-3 max-md:p-3 @min-[48rem]/desk:px-8 @min-[48rem]/desk:py-8">
       <div className="flex flex-col gap-2">
         <h2 className="text-2xl font-semibold tracking-tight">{t("source_import_project")}</h2>
         <ol aria-label={t("source_workflow")} className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -27,11 +27,11 @@ function Welcome({ children, story }: { children: ReactNode; story: ReactNode })
         </ol>
       </div>
       <div className="grid grid-cols-1 items-start gap-5 @min-[52rem]/desk:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <section className="surface-raised flex flex-col gap-4 rounded-2xl p-5 ring-1 ring-border/60">
+        <section className="surface-raised flex max-md:min-w-0 flex-col gap-4 rounded-2xl p-5 max-md:gap-3 max-md:p-3 ring-1 ring-border/60">
           {children}
         </section>
         <div className="flex flex-col gap-4">
-          <section className="surface-raised flex flex-col gap-4 rounded-2xl p-5 ring-1 ring-border/60">
+          <section className="surface-raised flex max-md:min-w-0 flex-col gap-4 rounded-2xl p-5 max-md:gap-3 max-md:p-3 ring-1 ring-border/60">
             <h3 className="flex items-center gap-3 text-lg font-semibold">
               <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
                 <Clapperboard aria-hidden className="size-5" />
@@ -89,7 +89,7 @@ export function SourceIntake({ adding, welcome, draft, setDraft, kind, setKind, 
       <span className={cn("flex min-w-0 flex-col gap-1.5", welcome ? "items-center" : "flex-[1_1_12rem]")}>
         <span className="text-sm font-medium">{draft ? t("source_paste_pending") : welcome ?
           <>{t("source_drop_prefix")}<span className="text-primary">{t("source_drop_action")}</span></> : t("source_pick_hint")}</span>
-        <span className="flex flex-wrap gap-1">
+        <span className="flex flex-wrap gap-1 max-md:justify-center">
           {SOURCE_FILE_EXTENSIONS.map(ext => <span key={ext} className="rounded-md bg-background/80 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
             {ext.slice(1).toUpperCase()}
           </span>)}
@@ -116,25 +116,25 @@ export function SourceIntake({ adding, welcome, draft, setDraft, kind, setKind, 
         </span>
       </div>
       {welcome && <Button variant="ghost" size="icon-sm" aria-label={toggle} title={toggle} aria-expanded={expanded}
-        className="absolute top-1.5 right-2 text-muted-foreground" onClick={() => setExpanded(!expanded)}>
+        className="absolute top-1.5 right-2 text-muted-foreground max-md:size-10" onClick={() => setExpanded(!expanded)}>
         {expanded ? <Minimize2 /> : <Maximize2 />}
       </Button>}
       <Textarea autoResize={false} ref={paper} aria-label={t("source_import")} value={draft} onChange={event => setDraft(event.target.value)}
         placeholder={welcome ? t("source_paste") : undefined}
         className={cn("max-h-none resize-none rounded-none border-0 bg-transparent px-4 py-3.5 text-[1.04rem] leading-[1.9] shadow-none focus-visible:ring-0 dark:bg-transparent",
-          welcome ? ["mr-10 mb-7 w-auto pr-0 pb-0", expanded ? "min-h-[18rem]" : "min-h-[6.5rem]"] : "min-h-0 flex-1")} />
+          welcome ? ["mr-10 mb-7 w-auto max-md:mr-12 max-md:mb-10 pr-0 pb-0", expanded ? "min-h-[18rem]" : "min-h-[6.5rem]"] : "min-h-0 flex-1")} />
     </div>
   </>;
 
   if (welcome) return <Welcome story={welcome.story}>
     {controls}
     <footer className="flex flex-wrap items-center justify-between gap-3 pt-1">
-      <Button size="lg" className="ml-auto px-6" disabled={!draft.trim()} onClick={welcome.onImport}>{t("source_import")}</Button>
+      <Button size="lg" className="ml-auto px-6 max-md:w-full" disabled={!draft.trim()} onClick={welcome.onImport}>{t("source_import")}</Button>
     </footer>
   </Welcome>;
 
   return (
-    <div className="sb-source-page flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5 @min-[38rem]/desk:px-8">
+    <div className="sb-source-page flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5 max-md:px-3 @min-[38rem]/desk:px-8">
       <div className="mx-auto flex min-h-0 w-full max-w-[46rem] flex-1 flex-col gap-4">
         <header className="space-y-1">
           <h3 className="text-lg font-semibold">{t(adding ? "source_import_more" : "source_import_project")}</h3>

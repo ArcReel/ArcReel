@@ -23,6 +23,7 @@ import { useStudioStore } from "./studio-store";
 import { StudioWorkbench } from "./StudioWorkbench";
 
 beforeEach(() => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1024);
   useStudioStore.setState(useStudioStore.getInitialState(), true);
   useAppStore.setState(useAppStore.getInitialState(), true);
   vi.spyOn(projectsApi, "getPendingItems").mockResolvedValue({ pending_items: [] });
@@ -219,6 +220,82 @@ function mockEpisodes() {
   return vi.spyOn(API, "getScript");
 }
 
+it("手机底栏切换阶段，素材库和检查器依次在单列舞台上打开", async () => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(375);
+  mockEpisodes().mockResolvedValue(null);
+  vi.spyOn(API, "listEditTimelines").mockResolvedValue({ timelines: [] });
+  const router = await openWorkbench("live/episodes/1/script");
+  const bar = within(screen.getByTestId("studio-topbar"));
+  expect(bar.getByRole("button", { name: "编辑分集标题" })).toHaveTextContent("开篇");
+  expect(bar.queryByRole("navigation")).not.toBeInTheDocument();
+  const dock = within(screen.getByTestId("mobile-studio-dock"));
+  expect(dock.getByRole("button", { name: "脚本" })).toHaveAttribute("aria-current", "page");
+  expect(dock.queryByTestId("mobile-bin-trigger")).not.toBeInTheDocument();
+  fireEvent.click(dock.getByRole("button", { name: "剪辑" }));
+  expect(router.history.at(-1)).toMatch(/episodes\/1\/edit$/);
+  fireEvent.click(dock.getByTestId("mobile-bin-trigger"));
+  const bin = await screen.findByRole("dialog", { name: "素材库" });
+  fireEvent.click(within(bin).getByRole("button", { name: "关闭" }));
+  fireEvent.click(dock.getByTestId("mobile-inspector-trigger"));
+  expect(await screen.findByRole("dialog", { name: "检查器" })).toBeVisible();
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+});
+
+it("手机侧栏选集或切项目页后收起，底栏能回到最近一集", async () => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(390);
+  mockEpisodes().mockResolvedValue(null);
+  const router = await openWorkbench("live/episodes/1/script");
+  const menu = screen.getByTestId("mobile-sidebar-trigger");
+  fireEvent.click(menu);
+  const sidebar = await screen.findByRole("dialog", { name: "项目侧栏" });
+  fireEvent.click(within(sidebar).getByRole("button", { name: /^第 2 集/ }));
+  expect(router.history.at(-1)).toMatch(/episodes\/2\/script$/);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  fireEvent.click(menu);
+  fireEvent.click(within(await screen.findByTestId("studio-sidebar-sheet")).getByRole("button", { name: "项目资产" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  const dock = within(screen.getByTestId("mobile-studio-dock"));
+  fireEvent.click(dock.getByRole("button", { name: /后续/ }));
+  expect(router.history.at(-1)).toMatch(/episodes\/2\/script$/);
+});
+
+it("手机会话和检查器互斥，重新打开 Agent 回到原会话", async () => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(390);
+  mockEpisodes().mockResolvedValue(null);
+  const session = { id: "s1", project_name: "live", title: "拟稿", status: "running" as const, created_at: "", updated_at: "" };
+  vi.mocked(API.listAssistantSessions).mockResolvedValue({ sessions: [session] });
+  vi.spyOn(API, "getAssistantSession").mockResolvedValue({ session });
+  const router = await openWorkbench("live/episodes/1/script");
+  fireEvent.click(screen.getByTestId("mobile-sidebar-trigger"));
+  fireEvent.click(await screen.findByRole("button", { name: "拟稿 · 运行中" }));
+  expect(await screen.findByRole("dialog", { name: "Agent 面板" })).toBeVisible();
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(document.querySelector("[data-agent-morph-lens]")).toBeNull();
+  act(() => useStudioStore.getState().setInspectorDrawerOpen(true));
+  expect(router.history.at(-1)).toMatch(/episodes\/1\/script$/);
+  expect(await screen.findByRole("dialog", { name: "检查器" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "关闭检查器" }));
+  fireEvent.click(screen.getByTestId("mobile-agent-trigger"));
+  expect(router.history.at(-1)).toContain("session=s1");
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  act(() => useStudioStore.getState().setMobileOverlay("sidebar"));
+  expect(router.history.at(-1)).toMatch(/episodes\/1\/script$/);
+  expect(await screen.findByRole("dialog", { name: "项目侧栏" })).toBeVisible();
+  fireEvent.keyDown(window, { key: "/" });
+  expect(await screen.findByRole("dialog", { name: "Agent 面板" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "关闭 Agent 面板" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("768 像素保留桌面侧栏和顶栏阶段导航", async () => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(768);
+  mockEpisodes().mockResolvedValue(null);
+  await openWorkbench("live/episodes/1/script");
+  expect(screen.getByTestId("studio-sidebar")).toBeVisible();
+  expect(within(screen.getByTestId("studio-topbar")).getByRole("navigation", { name: "阶段" })).toBeVisible();
+  expect(screen.queryByTestId("mobile-studio-dock")).not.toBeInTheDocument();
+});
+
 it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文件后显示镜头", async () => {
   const getScript = mockEpisodes().mockRejectedValue(new Error("503"));
   await openWorkbench("live/episodes/1/script");
@@ -327,6 +404,7 @@ it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留�
 });
 
 it("待处理项与下一步合并为单一入口，选中后跳转并提供返回入口，收起的侧栏用提示显示会话全名", async () => {
+  useStudioStore.setState({ sidebarPreference: "rail" });
   mockEpisodes().mockResolvedValue(null);
   vi.mocked(API.listAssistantSessions).mockResolvedValue({
     sessions: [{ id: "s1", project_name: "live", title: "修正夜景灯光", status: "idle", created_at: "", updated_at: "" }],
@@ -441,8 +519,8 @@ it("广告项目只显示项目资产，能从资产页回到单集脚本", asyn
   expect(router.history.at(-1)).toBe("/app/studio/live/episodes/1/script");
 });
 
-it("窄屏资产深链打开检查器，手动关闭后保持关闭，复用已有设定图时显示就绪", async () => {
-  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1000);
+it.each([390, 1000])("%i 像素资产深链打开检查器，手动关闭后保持关闭，复用已有设定图时显示就绪", async width => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width);
   vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
     title: "故事", content_mode: "narration", style: "", episodes: [],
     characters: { Alice: { description: "主角", character_sheet: "characters/Alice.png" } },
@@ -453,10 +531,14 @@ it("窄屏资产深链打开检查器，手动关闭后保持关闭，复用已�
     targets: [], skipped: [{ unit_id: "character/Alice", reason: "reuse" }], estimated_cost: null, unpriced_count: 0,
   });
   await openWorkbench("live/assets?asset=character:Alice");
-  expect(screen.getByRole("complementary", { name: "检查器" })).toBeInTheDocument();
-  fireEvent.keyDown(document, { key: "Escape" });
-  expect(screen.queryByRole("complementary", { name: "检查器" })).not.toBeInTheDocument();
+  const role = width === 390 ? "dialog" : "complementary";
+  const panel = await screen.findByRole(role, { name: "检查器" });
+  fireEvent.change(within(panel).getByRole("textbox", { name: "描述" }), { target: { value: "未保存的描述" } });
+  fireEvent.keyDown(panel, { key: "Escape" });
+  expect(screen.queryByRole(role, { name: "检查器" })).not.toBeInTheDocument();
   expect(await screen.findByText("已全部就绪")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
+  expect(await screen.findByRole("textbox", { name: "描述" })).toHaveValue("未保存的描述");
 });
 
 it("从三阶段进入项目素材库，返回时恢复选中的镜头", async ({ onTestFinished }) => {

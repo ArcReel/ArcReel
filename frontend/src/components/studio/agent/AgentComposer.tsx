@@ -333,7 +333,7 @@ export function AgentComposer({
   const showStop = running && supportsInterrupt;
 
   return (
-    <div className="flex shrink-0 flex-col gap-2 px-[12px] pt-1 pb-3">
+    <div className="flex min-w-0 shrink-0 flex-col gap-2 px-[12px] pt-1 pb-3 max-md:px-2">
       <AgentQueuedTray
         onQueueAction={onQueueAction}
         questionPending={questionPending || !!feedbackId}
@@ -446,7 +446,7 @@ export function AgentComposer({
               readOnly={questionPending}
               className="min-h-14 max-h-[25vh] text-sm leading-relaxed"
             />
-            <InputGroupAddon align="block-end">
+            <InputGroupAddon align="block-end" className="max-md:min-w-0 max-md:flex-wrap max-md:gap-1 max-md:px-1.5 max-md:[&>button]:size-10">
               <DropdownMenu>
                 <DropdownMenuTrigger render={<InputGroupButton size="icon-sm" disabled={disabled || !!feedbackId} aria-label={t("agent_add_context")} />}>
                   <Plus aria-hidden />

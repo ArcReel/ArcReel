@@ -1,3 +1,4 @@
+import * as viewport from "@/hooks/useIsMobile";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,6 +78,21 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("opens a mobile inspector and guards unsaved changes when dismissing the sheet", async () => {
+    vi.spyOn(viewport, "useIsMobile").mockReturnValue(true);
+    vi.spyOn(API, "listAssets").mockResolvedValue(page([makeAsset()]));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "王小明" }));
+    const sheet = await screen.findByRole("dialog", { name: "「王小明」的详情" });
+    await user.type(within(sheet).getByLabelText("描述"), "修改");
+    await user.keyboard("{Escape}");
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(within(confirm).getByRole("button", { name: "放弃修改" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByRole("button", { name: "王小明" })).toBeVisible();
   });
 
   it("restores the asset grid immediately and refreshes it on return", async () => {

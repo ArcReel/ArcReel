@@ -361,17 +361,17 @@ export function NewProjectDialog({
         </DialogHeader>
         <DialogBody className="p-0 [scrollbar-gutter:auto]">
           <div className="@container h-full">
-            <div className="grid @2xl:h-full @2xl:grid-cols-[13rem_minmax(0,1fr)] @2xl:grid-rows-1">
-              <div role="radiogroup" aria-label={t("studio_new_starts")} className="flex gap-1 overflow-x-auto border-b bg-muted/40 p-3 @2xl:flex-col @2xl:overflow-y-auto @2xl:border-r @2xl:border-b-0">
+            <div className="grid grid-cols-1 @2xl:h-full @2xl:grid-cols-[13rem_minmax(0,1fr)] @2xl:grid-rows-1">
+              <div role="radiogroup" aria-label={t("studio_new_starts")} className="flex gap-1 overflow-x-auto border-b bg-muted/40 p-3 max-sm:grid max-sm:grid-cols-2 max-sm:p-2 @2xl:flex-col @2xl:overflow-y-auto @2xl:border-r @2xl:border-b-0">
                 {STARTS.map(({ start: value, Icon }) => {
                   const selected = value === start;
                   return (
                     <label
                       key={value}
                       className={cn(
-                        "flex shrink-0 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 @2xl:shrink transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
+                        "flex shrink-0 cursor-pointer items-start gap-2.5 max-sm:min-h-[44px] max-sm:items-center max-sm:gap-2 max-sm:px-2 max-sm:wrap-anywhere rounded-lg border px-3 py-2.5 @2xl:shrink transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
                         selected ? "border-primary/60 bg-primary/10" : "border-transparent hover:bg-accent",
-                        value === "backup" && "@2xl:mt-auto",
+                        value === "backup" && "max-sm:col-span-2 @2xl:mt-auto",
                         locked && !selected && "cursor-not-allowed opacity-60",
                       )}
                     >
@@ -406,7 +406,7 @@ export function NewProjectDialog({
                   </Button>
                 </div>
               ) : (
-                <div className="flex min-w-0 flex-col gap-3 px-5 py-4 @2xl:overflow-y-auto">
+                <div className="flex min-w-0 flex-col gap-3 px-4 py-4 sm:px-5 @2xl:overflow-y-auto">
                   {(failure || (created && !busy)) && (
                     <div role="alert" className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm wrap-anywhere">
                       <p>{failure ?? t("studio_new_created", { title: basics.title })}</p>
@@ -445,15 +445,15 @@ export function NewProjectDialog({
             </div>
           </div>
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="max-sm:flex-wrap">
           <Button variant="ghost" onClick={requestClose} disabled={busy}>
             {t("common:cancel")}
           </Button>
-          <p id={hintId} className="min-w-0 flex-1 text-right text-xs text-muted-foreground">
+          <p id={hintId} className="min-w-0 flex-1 text-right text-xs text-muted-foreground max-sm:order-first max-sm:basis-full max-sm:text-left max-sm:empty:hidden">
             {start === "backup" ? null : hint}
           </p>
           {start !== "backup" && !created && (
-            <Button onClick={() => void submit()} disabled={blocked || busy} aria-describedby={hint ? hintId : undefined}>
+            <Button className="max-sm:h-auto max-sm:min-h-[44px] max-sm:max-w-full max-sm:py-2 max-sm:whitespace-normal" onClick={() => void submit()} disabled={blocked || busy} aria-describedby={hint ? hintId : undefined}>
               {busy && <Loader2 data-icon="inline-start" className="animate-spin" aria-hidden />}
               {t(`studio_new_create_${start}`)}
             </Button>

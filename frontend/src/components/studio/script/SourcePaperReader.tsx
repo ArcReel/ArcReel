@@ -98,15 +98,15 @@ export function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passa
     return () => document.removeEventListener("selectionchange", capture);
   }, [text, onSelect]);
   const searchBar = <div className={searchTarget
-      ? "flex h-8 min-w-0 items-center gap-1 rounded-lg bg-muted px-2 focus-within:ring-2 focus-within:ring-ring"
-      : "glass-surface sticky top-0 z-10 mx-auto flex h-10 w-full max-w-md items-center gap-1 rounded-xl px-2 focus-within:ring-2 focus-within:ring-ring"}>
+      ? "flex h-8 min-w-0 max-md:h-11 items-center gap-1 rounded-lg bg-muted px-2 focus-within:ring-2 focus-within:ring-ring"
+      : "glass-surface sticky top-0 z-10 mx-auto flex h-10 max-md:h-11 w-full max-w-md items-center gap-1 rounded-xl px-2 focus-within:ring-2 focus-within:ring-ring"}>
       <Search className="size-4 shrink-0 text-muted-foreground"/>
-      <input ref={search} type="search" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" placeholder={t("source_find")} aria-label={t("source_find")}
+      <input ref={search} type="search" className="min-w-0 flex-1 bg-transparent text-sm max-md:text-base outline-none placeholder:text-muted-foreground" placeholder={t("source_find")} aria-label={t("source_find")}
         value={query} onChange={e => { setQuery(e.target.value); setIndex(0); }}
         onKeyDown={e => { if (count && e.key === "Enter") move(e.shiftKey ? -1 : 1); }}/>
       {query && <><output className="shrink-0 text-xs tabular-nums">{query && `${count ? current + 1 : 0} / ${count}`}</output>
-      <Button size="icon-xs" variant="ghost" aria-label={t("source_previous")} disabled={!count} onClick={() => move(-1)}><ChevronUp /></Button>
-      <Button size="icon-xs" variant="ghost" aria-label={t("source_next")} disabled={!count} onClick={() => move(1)}><ChevronDown /></Button></>}
+      <Button size="icon-xs" variant="ghost" className="max-md:size-10" aria-label={t("source_previous")} disabled={!count} onClick={() => move(-1)}><ChevronUp /></Button>
+      <Button size="icon-xs" variant="ghost" className="max-md:size-10" aria-label={t("source_next")} disabled={!count} onClick={() => move(1)}><ChevronDown /></Button></>}
       {tools}
     </div>;
   return <div onKeyDownCapture={event => {

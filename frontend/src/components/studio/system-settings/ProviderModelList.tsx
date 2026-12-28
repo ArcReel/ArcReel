@@ -8,7 +8,7 @@ import { TruncatedText } from "@/components/shared/TruncatedText";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
+import { ProviderSearch } from "./ProviderSearch";
 import { Switch } from "@/components/ui/switch";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAppStore } from "@/stores/app-store";
@@ -402,8 +402,8 @@ export function ProviderModelList({
       </div>
       {!showToolbar && (loadError || models) && actions}
       {showSearch && (
-        <Input type="search" aria-label={t("search_models")} placeholder={t("search_models")}
-          className="ml-auto w-48 sm:w-56" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <ProviderSearch label={t("search_models")}
+          className="ml-auto w-48 sm:w-56" query={query} setQuery={setQuery} />
       )}
     </div>
   );

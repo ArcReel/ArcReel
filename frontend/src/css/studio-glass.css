@@ -501,6 +501,11 @@ html[data-studio-glass] [data-change-dot]::after {
     .asset-version-preview { grid-template-rows: 0fr; opacity: 0; }
 }
 
+@media (width < 768px) {
+    .sg-settings-strip {
+        mask-image: linear-gradient(to right, transparent, black 14px, black calc(100% - 14px), transparent);
+    }
+}
 .sg-settings-enter {
     transition: opacity 150ms var(--sg-ease-out), transform 150ms var(--sg-ease-out);
     @starting-style { opacity: .65; }
@@ -667,6 +672,12 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 }
 
 /* Shots • compact controls and a theme-independent review room. */
+@media (width < 768px) {
+    .shot-inspector-body :is(input:not([type="checkbox"], [type="radio"]), select, [data-slot="select-trigger"], [data-slot="button"]) {
+        min-height: 40px;
+    }
+    .shot-inspector-body [data-slot="button"]:is(.h-6, .size-6) { min-width: 40px; }
+}
 .shot-seg button { height: 1.75rem; padding-inline: .55rem; font-size: .8rem; }
 .model-chip { height: 1.75rem; padding-inline: .625rem; border-radius: 999px; font-size: .75rem; }
 .shot-darkroom[data-size="viewer"] {
@@ -683,6 +694,31 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 /* 对照按舞台内容区的宽高比切换，画幅受限时仍向中缝靠拢。 */
 .shot-frame { box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 1px 2px rgb(0 0 0 / .08), 0 22px 50px -22px rgb(0 0 0 / .42); }
 .dark .shot-frame { box-shadow: 0 0 0 1px rgb(255 255 255 / .1444), 0 24px 56px -20px rgb(0 0 0 / .85); }
+@media (width < 768px) {
+    @media (prefers-reduced-motion: no-preference) {
+        html:not([data-sg-motion="reduce"]) .shot-preview { transition: transform 180ms var(--sg-ease-out); }
+    }
+    .shot-grip {
+        inset: 2px 2px auto auto;
+        border-radius: 8px;
+        background: rgb(16 17 21 / .36);
+    }
+    .shot-grip button {
+        position: relative;
+        width: 24px;
+        height: 24px;
+        min-width: 0;
+        min-height: 0;
+    }
+    .shot-grip button::after {
+        content: "";
+        position: absolute;
+        top: -3px;
+        right: -3px;
+        width: 40px;
+        height: 40px;
+    }
+}
 .shot-preview.grid-cols-2 > :first-child { justify-content: end; }
 .shot-preview.grid-cols-2 > :last-child { justify-content: start; }
 .shot-landscape { grid-template-rows: repeat(2, minmax(0, 1fr)); }
@@ -825,6 +861,80 @@ html:not([data-sg-motion="reduce"]) .sb-fold { transition: grid-template-rows 16
 .paper.project-paper small { color: var(--sg-ink-2); }
 .paper mark { background: var(--sg-warn-soft); color: inherit; }
 .paper mark[aria-current] { background: var(--sg-warn); color: var(--sg-island); }
+@media (width < 768px) {
+    .sb-actions { gap: 4px; margin-left: auto; }
+    .sb-actions button, .sb-utterance button, .sb-add-lines button, .sb-card summary {
+        min-width: 40px;
+        min-height: 40px;
+    }
+    .sb-insert, .sb-card > header { min-height: 40px; }
+    .sb-chip, .sb-id { position: relative; min-width: 40px; margin-block: 8px; }
+    :is(.sb-insert button, .sb-id, .sb-chip)::after {
+        content: "";
+        position: absolute;
+        inset-inline: 0;
+        top: 50%;
+        translate: 0 -50%;
+        min-height: 40px;
+        height: 100%;
+    }
+    @container (max-width: 34rem) {
+        .sb-manuscript { padding: .75rem .55rem 3rem; }
+        .sb-panes[data-view="compare"] .sb-manuscript { padding-top: .75rem; }
+        .sb-card { padding: .75rem; }
+        .sb-field { grid-template-columns: minmax(0, 1fr); gap: .18rem; margin-block: .4rem; }
+        .sb-lines .sb-utterance { grid-template-columns: minmax(0, 1fr) auto; row-gap: .18rem; }
+        .sb-lines .sb-line { grid-column: 1 / -1; grid-row: 2; }
+        .sb-lines .sb-speaker { font-size: 1rem; }
+        .sb-id { max-width: 100%; overflow-wrap: anywhere; }
+        .paper { padding-inline: .5rem; }
+        .paper [data-par] { padding-left: 2.1rem; margin-bottom: .9rem; }
+        .paper small { font-size: .7rem; }
+    }
+}
+/* 手势释放后由 CSS 从当前位置继续，关闭时保留终点直到 Base UI 卸载。 */
+.sg-mobile-sheet { --sg-closed-transform: translate3d(0, 100%, 0); }
+.sg-mobile-drawer-left { --sg-closed-transform: translate3d(-100%, 0, 0); }
+/* 面板在滑动时保持不透明，只有遮罩和减弱动态模式使用淡入淡出。 */
+:is(.sg-mobile-sheet, .sg-mobile-drawer-left) {
+    transition-property: transform;
+    --sg-closed-opacity: 1;
+}
+.sg-mobile-scrim {
+    transition-property: opacity;
+    --sg-closed-opacity: 0;
+}
+:is(.sg-mobile-sheet, .sg-mobile-drawer-left, .sg-mobile-scrim) {
+    opacity: 1;
+    transition-duration: 260ms;
+    transition-timing-function: var(--sg-ease-drawer);
+    &:is([data-ending-style], [data-closed]) {
+        transition-duration: 200ms;
+        transition-timing-function: var(--sg-ease-out);
+    }
+    &:is([data-starting-style], [data-ending-style], [data-closed]) {
+        opacity: var(--sg-closed-opacity);
+        transform: var(--sg-closed-transform, none);
+    }
+    &[data-closed] { pointer-events: none; }
+    @starting-style {
+        opacity: var(--sg-closed-opacity);
+        transform: var(--sg-closed-transform, none);
+    }
+}
+[data-sg-motion="reduce"] :is(.sg-mobile-sheet, .sg-mobile-drawer-left) {
+    --sg-closed-opacity: 0;
+    transition-property: opacity;
+    transform: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    :is(.sg-mobile-sheet, .sg-mobile-drawer-left) {
+        --sg-closed-opacity: 0;
+        transition-property: opacity;
+        transform: none !important;
+    }
+}
+
 /* Keep the exit endpoint through Base UI's final closed frame. */
 .sg-drawer { transition: transform 240ms var(--sg-ease-drawer, ease-out); }
 .sg-drawer:is([data-starting-style], [data-ending-style], [data-closed]) { transform: translateX(calc(100% + 1rem)); }
@@ -876,11 +986,72 @@ html:not([data-sg-motion="reduce"]) {
     text-shadow: 0 1px 2px #000a;
 }
 .edit-strip [data-edit-kind] { text-shadow: none; }
+[data-bin-sheet] .edit-insert {
+    width: 44px;
+    height: 44px;
+    opacity: 1;
+}
+[data-bin-sheet] .edit-insert svg { width: 20px; height: 20px; }
+.edit-move { display: none; }
+@media (width < 768px) {
+    /* 转场命中区独占上方 40px，避免与下方片段的修剪手柄重叠。 */
+    .edit-cut {
+        top: 11px;
+        overflow: visible;
+    }
+    .edit-cut::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        translate: -50% -50%;
+        width: 40px;
+        height: 40px;
+    }
+    .edit-insert { min-width: 40px; min-height: 40px; }
+    [data-clip-id][aria-pressed="true"]:has(> .edit-move) {
+        .edit-strip :is(svg, [data-edit-kind]) { display: none; }
+        .edit-move { max-height: 24px; }
+    }
+}
+@media (pointer: coarse), (width < 768px) {
+    .edit-move {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        translate: -50% -50%;
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 100%;
+        max-height: 32px;
+        border-radius: 6px;
+        color: white;
+        background: rgb(0 0 0 / .55);
+        touch-action: none;
+    }
+    .edit-move svg { width: 16px; pointer-events: none; }
+    /* 两侧修剪和中央移动各占 24px，短片段放大后再显示修剪手柄。 */
+    button:not([aria-pressed=true][data-touch-trim]) > .edit-trim { display: none; }
+    button[aria-pressed=true][data-touch-trim]:has(> .edit-trim) > .edit-strip { padding-inline: 11px; }
+    .edit-trim { width: 24px; }
+    .edit-trim::after {
+        content: "";
+        position: absolute;
+        inset-block: 15%;
+        inset-inline-start: 3px;
+        width: 4px;
+        border-radius: 3px;
+        background: white;
+        box-shadow: 0 0 3px rgb(0 0 0 / .45);
+    }
+    .edit-trim[data-handle="out"]::after { inset-inline: auto 3px; }
+}
 .edit-ruler {
     background: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px 12px) left bottom / 100% 5px no-repeat;
 }
 @media (hover: hover) and (pointer: fine) {
-    .group:not(:hover, :focus-within) > .edit-insert,
+    .group:not(:hover, :focus-within) > .edit-insert:not([data-bin-sheet] *),
     .edit-cut[data-reveal="false"]:not(:hover, :focus-visible) { opacity: 0; }
     .edit-strip { transition: opacity 140ms var(--ease-out); }
     button:hover:not(:disabled) > .edit-strip { opacity: .88; }

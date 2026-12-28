@@ -69,7 +69,7 @@ function EditorSection({
 }) {
   return (
     <section className="flex flex-col gap-2">
-      <div className="flex min-h-7 items-center justify-between gap-2">
+      <div className="flex min-h-7 items-center justify-between gap-2 max-md:flex-wrap">
         {htmlFor ? <Label htmlFor={htmlFor}>{title}</Label> : <h3 className="text-sm font-medium">{title}</h3>}
         {action}
       </div>

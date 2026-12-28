@@ -34,7 +34,7 @@ export function ConfigIssueNotice({ issues }: { issues: ConfigIssue[] }) {
         const [cap, labelKey, dot] = capability;
         return (
           <Link key={issue.key} replace href={settingsSectionPath("providers", { cap })} title={label} aria-label={label}
-            className="sg-press inline-flex items-center gap-1.5 rounded-full bg-background/85 px-2.5 py-0.5 text-xs font-medium text-foreground ring-1 ring-warn/25 transition-colors hover:bg-background hover:ring-warn/50">
+            className="sg-press inline-flex items-center max-md:relative max-md:my-2.5 max-md:min-w-[40px] max-md:after:absolute max-md:after:inset-x-0 max-md:after:top-1/2 max-md:after:h-[40px] max-md:after:-translate-y-1/2 gap-1.5 rounded-full bg-background/85 px-2.5 py-0.5 text-xs font-medium text-foreground ring-1 ring-warn/25 transition-colors hover:bg-background hover:ring-warn/50">
             <span aria-hidden className={cn("size-1.5 rounded-full", dot)} />{t(labelKey)}
           </Link>
         );

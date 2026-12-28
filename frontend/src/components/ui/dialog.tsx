@@ -64,6 +64,7 @@ function DialogContent({
         data-size={size}
         className={cn(
           "fixed top-[calc(50%+var(--desktop-chrome-top,0px)/2)] left-1/2 z-overlay flex max-h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-overlay sg-popup origin-center outline-none data-[size=default]:max-w-lg data-[size=lg]:max-w-2xl data-[size=sm]:max-w-sm data-[size=xl]:max-w-4xl data-[size=wizard]:h-[min(760px,calc(100dvh-var(--desktop-chrome-top,0px)-48px))] data-[size=wizard]:max-w-180 data-[size=viewer]:h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)]",
+          "max-sm:w-[calc(100%-1rem)] max-sm:max-h-[calc(100dvh-1rem)] max-sm:data-[size=wizard]:h-[min(760px,calc(100dvh-1.5rem))]",
           className
         )}
         {...props}
@@ -95,7 +96,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex shrink-0 flex-col gap-1.5 border-b px-5 py-4 pr-12", className)}
+      className={cn("flex shrink-0 flex-col gap-1.5 border-b pl-4 sm:pl-5 py-4 pr-12", className)}
       {...props}
     />
   )
@@ -106,7 +107,7 @@ function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="dialog-body"
       className={cn(
-        "relative min-h-0 flex-1 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]",
+        "relative min-h-0 flex-1 overflow-y-auto px-[var(--dialog-px,1.25rem)] max-sm:[--dialog-px:1rem] py-4 [scrollbar-gutter:stable]",
         className
       )}
       {...props}
@@ -127,7 +128,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "flex shrink-0 items-center justify-end gap-2 border-t bg-muted/50 px-5 py-3",
+        "flex shrink-0 items-center justify-end gap-2 border-t bg-muted/50 px-4 sm:px-5 py-3 max-sm:pb-[max(0.75rem,var(--safe-bottom))]",
         className
       )}
       {...props}

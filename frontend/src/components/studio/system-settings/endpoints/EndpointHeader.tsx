@@ -29,15 +29,15 @@ export function EndpointHeader({ back, title, badges, meta, primary, menu }: End
         <div>
           <Link
             href={providerSettingsPath({ custom: back.providerId })}
-            className={buttonVariants({ variant: "ghost", size: "sm" })}
+            className={buttonVariants({ variant: "ghost", size: "sm", className: "max-md:max-w-full" })}
           >
             <ArrowLeft aria-hidden data-icon="inline-start" />
-            {t("ce_back_to_provider", { name: back.providerName })}
+            <span className="max-md:truncate">{t("ce_back_to_provider", { name: back.providerName })}</span>
           </Link>
         </div>
       )}
-      <div className="flex items-start gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex items-start gap-3 max-md:flex-wrap">
+        <div className="flex min-w-0 flex-1 flex-col gap-1 max-md:basis-44">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2 className="min-w-0 text-lg font-medium">
               <TruncatedText text={title} />
@@ -48,7 +48,7 @@ export function EndpointHeader({ back, title, badges, meta, primary, menu }: End
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-muted-foreground">{meta}</div>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 max-md:ml-auto max-md:max-w-full max-md:flex-wrap">
           {primary}
           {menu && (
             <DropdownMenu>

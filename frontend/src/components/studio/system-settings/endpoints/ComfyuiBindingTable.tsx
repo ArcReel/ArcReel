@@ -239,7 +239,7 @@ function BindingExtras({ bindingKey, targets, onPatch }: ExtrasProps) {
     if (!target) return null;
     const policy = target.policy ?? "random";
     return (
-      <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+      <div className="inline-flex items-center gap-2 text-xs text-muted-foreground max-md:flex-wrap">
         <span>{t("ce_cf_seed_policy_label")}</span>
         <SegmentedControl
           className="shot-seg"
@@ -336,7 +336,7 @@ export function ComfyuiBindingTable({
 
           return (
             <div key={key} className="py-2.5">
-              <div className="grid grid-cols-[minmax(9rem,12rem)_minmax(6rem,9rem)_minmax(0,1fr)_auto] items-center gap-x-3">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(9rem,12rem)_minmax(6rem,9rem)_minmax(0,1fr)_auto]">
                 <span className="inline-flex flex-wrap items-baseline gap-x-1.5 text-sm">
                   <span className="font-mono text-xs text-primary" translate="no">
                     {key}
@@ -400,7 +400,7 @@ export function ComfyuiBindingTable({
                 </Button>
               </div>
 
-              <div className="grid grid-cols-[minmax(9rem,12rem)_minmax(6rem,9rem)_minmax(0,1fr)_auto] gap-x-3">
+              <div className="md:grid md:grid-cols-[minmax(9rem,12rem)_minmax(6rem,9rem)_minmax(0,1fr)_auto] md:gap-x-3">
                 {result && result.notes.length > 0 && (
                   <ul className="col-span-3 col-start-2 mt-1 flex flex-col gap-0.5">
                     {result.notes.map((note) => (

@@ -1,7 +1,7 @@
 import { groupedVersions, GroupHeading, VersionActions } from "../shared/CandidateVersions";
 import { useActiveCandidateGroup, useVersions, VersionReadFailure, versionUrl } from "../shared/versions";
 import { useRef, useState } from "react";
-import { ChevronDown, Film } from "lucide-react";
+import { ChevronDown, Film, History } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API, type VersionInfo } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
@@ -75,9 +75,13 @@ export function ShotVersionPopover({ id, resource, history, disabled, compare }:
     </span>;
   };
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger render={<Button size="sm" variant="ghost" className="w-24 shrink-0 justify-end" aria-label={t("history_versions")} disabled={!list.length && !history.retry} />}>
-      <span className="flex pl-1">{list.slice(0, 3).map((v) => thumb(v, true))}</span>
-      <span className="font-mono">{current ? `v${current.version}` : t("history_versions")}</span><ChevronDown />
+    <PopoverTrigger render={<Button size="sm" variant="ghost" className="w-24 shrink-0 justify-end max-md:h-[40px] max-md:w-[56px] max-md:justify-center max-md:px-1" aria-label={t("history_versions")} disabled={!list.length && !history.retry} />}>
+      <span className="flex pl-1 max-md:hidden">{list.slice(0, 3).map((v) => thumb(v, true))}</span>
+      {current ? <span className="font-mono max-md:truncate">v{current.version}</span> : <>
+        <span className="font-mono max-md:hidden">{t("history_versions")}</span>
+        <History aria-hidden className="md:hidden" />
+      </>}
+      <ChevronDown />
     </PopoverTrigger>
     <PopoverContent side="top" align="end" className="glass-surface w-80 overflow-hidden rounded-2xl">
       <b>{id} · {t("history_versions")}</b>
