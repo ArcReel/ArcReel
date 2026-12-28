@@ -9,7 +9,7 @@ import { Columns2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { mediaModelLabel, useMediaModelConfig } from "../shared/useMediaModelConfig";
 import { StudioSelect } from "../shared/StudioSelect";
-import { EvaluationTags } from "../shared/CandidateVersions";
+import { MediaInspectionBadge } from "../shared/MediaInspectionCard";
 import { useVersions } from "../shared/versions";
 import { durationLabel } from "./Gallery";
 
@@ -99,8 +99,8 @@ export function MaterialDarkroomModal({
   const other = others.find((i) => i.id === compare);
   const second = other && materialUrl(project, other);
   const previewB = other && materialUrl(project, other, 640);
-  const labelA = <>A <EvaluationTags evaluation={evaluation} /></>;
-  const labelB = <>B <EvaluationTags evaluation={other?.generation_params?.evaluation} /></>;
+  const labelA = <>A <MediaInspectionBadge evaluation={evaluation} /></>;
+  const labelB = <>B <MediaInspectionBadge evaluation={other?.generation_params?.evaluation} /></>;
   const pane = (url: string, previewSrc?: string) => (
     <div className="surface-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl">
       {second && (
@@ -242,7 +242,7 @@ export function MaterialDarkroomModal({
             )}
           </div>
           <aside className="glass-surface flex max-h-[32dvh] shrink-0 flex-col gap-4 overflow-y-auto rounded-2xl p-4 md:max-h-full md:w-72 md:self-start">
-            {!second && <EvaluationTags evaluation={evaluation} />}
+            {!second && <MediaInspectionBadge evaluation={evaluation} />}
             {"id" in item ? (
               <>
                 <div className="flex flex-wrap gap-1.5 text-xs tabular-nums">

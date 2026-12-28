@@ -1,10 +1,10 @@
+import { MediaInspectionCard } from "../shared/MediaInspectionCard";
 import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
 import { materialsApi } from "@/api/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
 import { VersionActions } from "../shared/CandidateVersions";
 import { TargetCatalog } from "../shared/TargetOverrideControls";
 import { SheetControls } from "./SheetControls";
-import { useVersions } from "../shared/versions";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -17,7 +17,7 @@ import { PromptPreview } from "@/components/studio/shared/PromptPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AssetVersions } from "./AssetVersions";
+import { AssetVersions, useAssetVersions } from "./AssetVersions";
 import { AssetAppearances } from "./AssetAppearances";
 import { Textarea } from "@/components/ui/textarea";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -150,7 +150,7 @@ export function AssetDetailInspector({
   const [count, setCount] = useState(1);
   const sheet = useSheetGeneration(projectName, `${assetType}/${name}`, !!gallery.sheetPath && sheetStatus?.status !== "missing", !generating, count, () => setCount(1));
   const submit = () => writes.track(sheet.generate());
-  const history = useVersions(projectName, VERSION_RESOURCE[assetType], name);
+  const history = useAssetVersions(projectName, VERSION_RESOURCE[assetType], name, writes.track);
   const current = history.list?.find(version => version.is_current);
   const basis = current?.artifact_image_basis;
   const staleConfirm = useStaleRegenerateConfirm({
@@ -268,8 +268,10 @@ export function AssetDetailInspector({
                 className="absolute top-2 left-2"
               />}
             </div>
+            <MediaInspectionCard {...history.inspection} disabled={imageBusy} />
             <div className="flex flex-wrap items-center gap-1">
-              {current && <VersionActions compact project={projectName} resource={VERSION_RESOURCE[assetType]} id={name} info={current} />}
+              {current && <VersionActions compact project={projectName} resource={VERSION_RESOURCE[assetType]} id={name} info={current}
+                inspectionShown={current.version === history.inspection.evaluation?.version} />}
               <PickerButton purpose="asset_sheet" projectName={projectName} disabled={imageBusy || unit.dirty}
                 onPick={async ([item]) => {
                   if (!("id" in item) || rejectIfAssetBusy("image", assetType, projectName, name, t, "assets:gallery_busy_hint")) return;

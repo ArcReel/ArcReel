@@ -58,6 +58,8 @@ In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in sc
 4. Click **Open viewer** or press Space to browse the episode with arrow keys and compare versions in **Side by side** or **Slider** mode. When a shot has both a storyboard and a video, click **Side by side** below the stage to compare the opening frame against playback.
 5. If a storyboard still fits after you change its prompt, style, or referenced assets, click **Keep existing image** beside the notice. This accepts all current inputs for that image without a charge or a new version. Click **Review changes** first if you want to compare prompts.
 
+The inspector shows quality checks for asset sheets, character looks, storyboards, and videos. If a video has an ending defect and a suggested cut, click **Jump to** to play from that point. Click **Compare versions** when several versions are available. **Dismiss** hides the warning for this version across all stages.
+
 ### Grid storyboards and splitting {#grid-storyboards}
 
 In non-ad storyboard-to-video projects, you can draw consecutive shots on one composite grid image to keep style and framing aligned, then split the grid into individual frames:

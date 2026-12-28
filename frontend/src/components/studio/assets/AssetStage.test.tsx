@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { apiTransport } from "@/api/transport";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
@@ -39,12 +39,15 @@ async function openStage(overrides: Partial<ProjectData> = {}, assets: AssetShee
     ...overrides,
   };
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: structuredClone(project) });
-  vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "characters", resource_id: "林夕", versions: [], current_version: 0 });
   vi.spyOn(API, "getAssetSheetStatus").mockResolvedValue({ assets });
   vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
   await act(async () => { render(<Stage search={search} />); });
   return project;
 }
+
+beforeEach(() => {
+  vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "characters", resource_id: "林夕", versions: [], current_version: 0 });
+});
 
 afterEach(() => {
   seedTasks([]);
@@ -359,10 +362,35 @@ it("loads the project evaluations once and dismisses a derivative through its tw
   });
   await openStage();
   expect(await screen.findByText("画面异常")).toBeVisible();
+  expect(screen.getByText("质检中…")).toBeVisible();
+  expect(screen.getByText("质检提示 · v3")).toBeVisible();
   expect(request.mock.calls.filter(([path]) => path.endsWith("/asset-evaluations"))).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "忽略" }));
   expect(request).toHaveBeenCalledWith(
     `/projects/demo/versions/character-derivative/${encodeURIComponent("林夕")}/${encodeURIComponent("便装")}/evaluation/3/dismiss`,
     { method: "POST" },
   );
+});
+
+it("当前设定图只显示一次质检问题，保留优选标记并可对比版本", async () => {
+  const evaluation = { verdict: "defect" as const, tags: ["visual_defect"], score: 1, confidence: 1,
+    dismissed: false, recommended_out_sec: null, auto_selected: true };
+  vi.spyOn(apiTransport, "request").mockImplementation(async path => {
+    if (String(path).endsWith("/asset-evaluations")) return {
+      林夕: [{ ...evaluation, resource_type: "characters", version: 2 }],
+    };
+    throw new Error("offline");
+  });
+  vi.mocked(API.getVersions).mockResolvedValue({
+    resource_type: "characters", resource_id: "林夕", current_version: 2,
+    versions: [1, 2].map(version => ({
+      version, filename: "a.png", file_size: 1, file_url: "/" + version, created_at: "2026-02-01",
+      is_current: version === 2, evaluation: version === 2 ? evaluation : undefined,
+    })),
+  });
+  await openStage({}, [], "?asset=character:林夕");
+  expect(await screen.findByText("已自动优选")).toBeVisible();
+  expect(screen.getAllByText("画面异常")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "对比版本" }));
+  expect(await screen.findByRole("dialog")).toBeVisible();
 });

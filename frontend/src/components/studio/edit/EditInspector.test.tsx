@@ -1,5 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+import * as versions from "@/api/versions";
+import type { MediaEvaluation, ShotEvaluation } from "@/types/media-evaluation";
+import { useProjectsStore } from "@/stores/projects-store";
+import { parseStudioLocation } from "../studio-location";
 import { API } from "@/api";
 import { ApiRequestError } from "@/api/errors";
 import type { EditClip, EditTimelineSummary } from "@/types/edit-timeline";
@@ -7,12 +13,18 @@ import { StudioContext, type StudioContextValue } from "../studio-context";
 import { EditInspector, EditInspectorTitle } from "./EditInspector";
 import { EditSessionProvider } from "./edit-session";
 
-function openInspector(clip?: EditClip) {
+afterEach(() => vi.restoreAllMocks());
+
+function openInspector(clip?: EditClip, overview?: EditClip[]) {
   const timeline = { id: "tl-1", name: "初剪", episode: 1 };
-  const location = { project: "demo", episode: 1, stage: "edit", selection: { kind: "clip", timeline_id: timeline.id, clip_id: clip?.id ?? "b1" } };
+  const path = "/app/studio/demo/episodes/1/edit";
+  const search = "?tl=tl-1" + (overview ? "" : "&clip=" + (clip?.id ?? "b1"));
+  const router = memoryLocation<{ appLinkId: number }>({ path: path + search, record: true });
+  const location = parseStudioLocation(path, search)!;
+  const go = vi.fn();
   vi.spyOn(API, "listEditTimelines").mockResolvedValue({ timelines: [{ ...timeline, revision: 1 } as EditTimelineSummary] });
   const read = vi.spyOn(API, "getEditTimeline").mockResolvedValue({
-    timeline, schema_version: 3, revision: 1, latest_revision: 1, duration: 10, clips: clip ? [clip] : [], issues: [],
+    timeline, schema_version: 3, revision: 1, latest_revision: 1, duration: 10, clips: overview ?? (clip ? [clip] : []), issues: [],
     audio_clips: [{ id: "b1", role: "music", lane: 0, status: "ready", content_version_id: "v1", material_id: "rain", name: "雨声", start: 2, end: 7, source_duration: 10,
       source_in: 1, source_out: 6, volume: 0.3, fade_in: 0, fade_out: 0 }],
   });
@@ -22,11 +34,11 @@ function openInspector(clip?: EditClip) {
   });
   const write = vi.spyOn(API, "editTimeline").mockImplementation(() => new Promise(() => {}));
   render(
-    <StudioContext.Provider value={{ location } as StudioContextValue}>
+    <Router hook={router.hook}><StudioContext.Provider value={{ location, go } as unknown as StudioContextValue}>
       <EditSessionProvider episode={1}><EditInspectorTitle /><EditInspector /></EditSessionProvider>
-    </StudioContext.Provider>,
+    </StudioContext.Provider></Router>,
   );
-  return { read, write };
+  return { read, write, router, go };
 }
 
 async function openMusic() {
@@ -79,4 +91,79 @@ it.each(["video_version_conflict", "recommendation_conflict"])("%s 后放弃旧�
   fireEvent.change(out, { target: { value: "7" } });
   fireEvent.blur(out);
   expect(write.mock.calls[1][2].operations[0]).toMatchObject({ expected_video_version: 2, trim: { source_out: 7 } });
+});
+
+const shot: EditClip = {
+  id: "c1", source_kind: "shot", unit_id: "E1S01", status: "ready", start: 5.1234, duration: 5,
+  video_version: 2, video_resource_type: "reference_videos", source_duration: 6,
+  trim: { source_in: 1, source_out: 6, basis_version: 2 },
+  source_volume: 1, hold: 0, carries_narration: false, narration: null, reason: null, transition_to_next: null,
+};
+const warning: ShotEvaluation & MediaEvaluation = {
+  resource_type: "reference_videos", version: 2, verdict: "trim_recoverable", tags: ["tail_decay"],
+  recommended_out_sec: 3.791, score: 3, confidence: 1, auto_selected: false, dismissed: false,
+};
+
+it("按片段入点换算播放头，裁尾按精确的源视频秒数提交当前片段", async () => {
+  vi.spyOn(versions, "shotEvaluations").mockResolvedValue({ E1S01: [warning] });
+  const { write, router } = openInspector({ ...shot, duration: 4, trim: { source_in: 1, source_out: 5, basis_version: 2 } });
+  const locate = await screen.findByRole("button", { name: "跳至 3.79s 查看" });
+  vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  fireEvent.click(locate);
+  const firstId = router.state!.appLinkId;
+  fireEvent.click(locate);
+  expect(router.state!.appLinkId).toBeGreaterThan(firstId);
+  expect(router.history).toHaveLength(1);
+  const url = new URL(router.history[0], "https://example.com");
+  expect(parseStudioLocation(url.pathname, url.search)).toMatchObject({
+    selection: { kind: "clip", timeline_id: "tl-1", clip_id: "c1" },
+    review: { time: "7.914", video: false },
+  });
+  expect(write).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "裁至 3.79s" }));
+  expect(write).toHaveBeenCalledExactlyOnceWith("demo", "tl-1", {
+    base_revision: 1, summary: expect.stringContaining("E1S01"),
+    operations: [{ op: "set_trim", clip: "c1", expected_video_version: 2, use_recommended_out: true,
+      trim: { source_in: 1, source_out: 3.791 } }],
+  });
+});
+
+it.each([
+  [1, 3.791, "当前片段出点已收紧至安全范围"],
+  [3.791, 6, "当前片段入点已在建议切点之后，请手动调整"],
+  [4, 5, "当前片段入点已在建议切点之后，请手动调整"],
+])("分割片段 %s 至 %s 不提供越界定位或裁尾", async (start, end, message) => {
+  vi.spyOn(versions, "shotEvaluations").mockResolvedValue({ E1S01: [warning] });
+  openInspector({ ...shot, duration: end - start, trim: { source_in: start, source_out: end, basis_version: 2 } });
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "跳至 3.79s 查看" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /裁至/ })).not.toBeInTheDocument();
+});
+
+it("总览仅列出仍有问题的同版片段，选中时保留具体的分割片段 ID", async () => {
+  vi.spyOn(versions, "shotEvaluations").mockResolvedValue({ E1S01: [warning] });
+  const { go } = openInspector(undefined, [
+    { ...shot, trim: { source_in: 0, source_out: 3.791, basis_version: 2 } },
+    { ...shot, id: "c2", video_version: 1 },
+    { ...shot, id: "c3", video_resource_type: "videos" },
+    { ...shot, id: "c4", trim: { source_in: 3.791, source_out: 6, basis_version: 2 } },
+  ]);
+  expect(await screen.findByText("质检提示（1）")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /E1S01.*尾段异常/ }));
+  expect(go).toHaveBeenCalledWith(expect.objectContaining({
+    selection: { kind: "clip", timeline_id: "tl-1", clip_id: "c4" },
+  }), { replace: true });
+});
+
+it("项目快照更新后刷新待检状态，其他版本的质检不显示在当前片段", async () => {
+  vi.spyOn(versions, "shotEvaluations")
+    .mockResolvedValueOnce({ E1S01: [{ resource_type: "reference_videos", version: 2, evaluation_state: "pending" }] })
+    .mockResolvedValue({ E1S01: [{ ...warning, version: 3 }] });
+  openInspector(shot);
+  expect(await screen.findByText("质检中…")).toBeVisible();
+  await act(async () => useProjectsStore.setState(s => ({
+    projectSnapshotRevisions: { ...s.projectSnapshotRevisions, demo: (s.projectSnapshotRevisions.demo ?? 0) + 1 },
+  })));
+  expect(screen.queryByText("质检中…")).not.toBeInTheDocument();
+  expect(screen.queryByText("尾段异常")).not.toBeInTheDocument();
 });

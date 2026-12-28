@@ -56,6 +56,7 @@ from lib.generation.render_lane import is_render_task_type
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager
+from lib.telemetry.client import telemetry
 
 if TYPE_CHECKING:
     from lib.generation.generation_queue import GenerationQueue
@@ -528,6 +529,9 @@ class EditTimelineService:
             unit_ids,
             author,
         )
+        for operation in operations:
+            if isinstance(operation, SetTrim) and operation.use_recommended_out:
+                telemetry.media_evaluation(trim_rescue_applied=True)
         await self.reconcile_render_pins(project_name, timeline_id)
         return self._write_result(sources, written)
 

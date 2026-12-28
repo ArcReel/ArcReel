@@ -4,8 +4,7 @@ import { materialsApi } from "@/api/materials";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
-import { projectsApi } from "@/api/projects";
-import type { EditClip, EditTimelineSummary } from "@/types/edit-timeline";
+import { apiTransport } from "@/api/transport";
 import { episodesApi } from "@/api/episodes";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -16,15 +15,15 @@ import { shotDraftKey, useShotDrafts } from "./shot-draft";
 import { ShotInspector, ShotInspectorTitle } from "./ShotInspector";
 
 const target = { project: "demo", episode: 1, id: "E1S01" };
-const context = { location: { ...target, selection: { kind: "shot", shot_id: target.id } }, go: vi.fn() } as unknown as StudioContextValue;
+const context = { location: { ...target, view: "workbench", stage: "shots", selection: { kind: "shot", shot_id: target.id } }, go: vi.fn() } as unknown as StudioContextValue;
 const original = { segment_id: target.id, novel_text: "旧文", image_prompt: "旧画面" };
 const read: EpisodeScriptRead = { kind: "segments", file: "episode_1.json", revision: 3, status: "ready",
   shots: [shotFacts(original, "segments"), shotFacts({ segment_id: "E1S02" }, "segments")] };
 
-function inspector(script = read) {
+function inspector(script = read, inlineId?: string) {
   const router = memoryLocation({ path: "/app/studio/demo/episodes/1/shots?shot=E1S01", record: true });
   const view = (value: EpisodeScriptRead) => <Router hook={router.hook}><StudioContext.Provider value={context}>
-    <ShotReadContext.Provider value={value}><ShotInspectorTitle /><ShotInspector /></ShotReadContext.Provider>
+    <ShotReadContext.Provider value={value}><ShotInspectorTitle /><ShotInspector inlineId={inlineId} /></ShotReadContext.Provider>
   </StudioContext.Provider></Router>;
   const { rerender } = render(view(script));
   return { router, update: (value: EpisodeScriptRead) => rerender(view(value)) };
@@ -417,7 +416,7 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
   await waitFor(() => expect(count).toHaveValue("1"));
 });
 
-it("shows only the matching evaluation above each generation row", async () => {
+it("分镜图和视频各自在提示词之前显示对应的质检状态", async () => {
   const shot = shotFacts({ ...original, generated_assets: { storyboard_image: "board.png", video_clip: "clip.mp4" } }, "segments");
   inspector({ ...read, shots: [{ ...shot, flags: [
     { resource_type: "videos", version: 2, evaluation_state: "pending" },
@@ -425,29 +424,19 @@ it("shows only the matching evaluation above each generation row", async () => {
       score: 1, confidence: 1, recommended_out_sec: null, auto_selected: false },
   ] }] });
   const warning = await screen.findByText("画面异常");
-  const pending = screen.getByText("评估中…");
-  const image = screen.getByRole("button", { name: /重做分镜图/ });
-  const video = screen.getByRole("button", { name: /重新生成视频/ });
-  expect(image.parentElement?.previousElementSibling).toContainElement(warning);
-  expect(video.parentElement?.previousElementSibling).toBe(pending);
+  const pending = screen.getByText("质检中…");
+  const image = screen.getByRole("region", { name: "分镜图" });
+  const video = screen.getByRole("region", { name: "视频" });
+  expect(image).toContainElement(warning);
+  expect(video).toContainElement(pending);
+  expect(warning.compareDocumentPosition(within(image).getByLabelText("分镜图提示词")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(pending.compareDocumentPosition(within(video).getByLabelText("视频提示词")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
-function evaluatedVideo(cut?: number) {
+function evaluatedVideo(): EpisodeScriptRead {
   catalogWithoutDefaults();
-  const timeline = { id: "tl-1", name: "初剪", episode: 1, revision: 1 };
-  const clip: EditClip = {
-    id: "c1", source_kind: "shot", unit_id: target.id, status: "ready", start: 0, duration: cut ?? 5,
-    video_version: 2, video_resource_type: "videos", source_duration: 5, source_volume: 1,
-    trim: { source_in: 0, source_out: cut ?? 5, basis_version: 2 }, hold: 0,
-    carries_narration: false, narration: null, reason: null, transition_to_next: null,
-  };
-  const clips = [clip];
-  if (cut) clips.push({ ...clip, id: "c2", start: cut, duration: 5 - cut, trim: { source_in: cut, source_out: 5, basis_version: 2 } });
-  const list = vi.spyOn(projectsApi, "listEditTimelines").mockResolvedValue({ timelines: [timeline as EditTimelineSummary] });
-  const detail = vi.spyOn(projectsApi, "getEditTimeline").mockResolvedValue({
-    timeline, schema_version: 3, revision: 1, latest_revision: 1, duration: 5, clips, issues: [], audio_clips: [],
-  });
-  const script: EpisodeScriptRead = { ...read, shots: [{
+  const retryStatus = vi.fn();
+  return { ...read, retryStatus, shots: [{
     ...read.shots[0], image: "board.png", video: "clip.mp4", status: {
       storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
       kept_from_older_prompt: false, storyboard_stale_diff: null,
@@ -455,33 +444,31 @@ function evaluatedVideo(cut?: number) {
     flags: [{ resource_type: "videos", version: 2, verdict: "trim_recoverable", tags: ["tail_decay"], dismissed: false,
       score: 3, confidence: 1, recommended_out_sec: 4, auto_selected: false }],
   }] };
-  return { list, detail, script };
 }
 
-it("分镜图过期时仍可忽略或裁剪已有视频，检查器只读时禁用", async () => {
-  const { script } = evaluatedVideo();
-  const { update } = inspector(script);
-  const trim = await screen.findByRole("button", { name: /在「初剪」截至/ });
-  await waitFor(() => expect(trim).toBeEnabled());
+it("分镜图过期时仍可定位、对比已有视频，检查器只读时禁用忽略", async () => {
+  const script = evaluatedVideo();
+  const { update, router } = inspector(script);
+  const locate = await screen.findByRole("button", { name: "跳至 4.0s 查看" });
+  fireEvent.click(locate);
+  expect(router.history).toEqual(["/app/studio/demo/episodes/1/shots?shot=E1S01&preview=video&t=4"]);
+  expect(screen.queryByRole("button", { name: /裁至/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "对比版本" }));
+  expect(useStudioStore.getState().viewState[shotsViewKey(1)]).toMatchObject({ viewerMode: "video", viewing: true, compareVersions: true });
   const dismiss = screen.getByRole("button", { name: "忽略" });
   expect(dismiss).toBeEnabled();
   expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
   update({ ...script, revision: null });
-  expect(trim).toBeDisabled();
   expect(dismiss).toBeDisabled();
 });
 
-it.each(["list", "detail"] as const)("单条时间线 %s 加载失败后可以重试", async (failure) => {
-  const fixture = evaluatedVideo();
-  fixture[failure].mockRejectedValueOnce(new Error("offline"));
-  inspector(fixture.script);
-  fireEvent.click(await screen.findByRole("button", { name: "重试" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: /在「初剪」截至/ })).toBeEnabled());
-});
-
-it.each([4, 4.5])("切分点 %s 在建议出点或之后时不提供自动裁尾", async (cut) => {
-  const { script } = evaluatedVideo(cut);
-  inspector(script);
-  expect(await screen.findByText(/手动裁剪/)).toBeVisible();
-  expect(screen.queryByRole("button", { name: /在「初剪」截至/ })).not.toBeInTheDocument();
+it("剪辑中的内嵌提示词只显示质检并允许忽略，不打开分镜播放器", async () => {
+  const script = evaluatedVideo();
+  const post = vi.spyOn(apiTransport, "request").mockResolvedValue({});
+  inspector(script, target.id);
+  expect(screen.getByText("尾段异常")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /跳至|裁至|对比版本/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "忽略" }));
+  await waitFor(() => expect(script.retryStatus).toHaveBeenCalledOnce());
+  expect(post).toHaveBeenCalledWith("/projects/demo/versions/videos/E1S01/evaluation/2/dismiss", { method: "POST" });
 });

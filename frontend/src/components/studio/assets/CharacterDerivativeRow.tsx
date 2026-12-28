@@ -1,6 +1,6 @@
+import { MediaInspectionCard } from "../shared/MediaInspectionCard";
 import { useAssetDialog } from "./dialogs/useAssetDialog";
 import { SheetControls } from "./SheetControls";
-import { useVersions } from "../shared/versions";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -19,7 +19,7 @@ import {
 import { API, CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivativeResourceId } from "@/api";
 import { ProviderDialog } from "./AssetDialogs";
 import { ImageEditDialog } from "./dialogs/ImageEditDialog";
-import { AssetVersions } from "./AssetVersions";
+import { AssetVersions, useAssetVersions } from "./AssetVersions";
 import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
 import { CopyButton } from "@/components/shared/CopyButton";
 import { UnsavedChangesBar } from "@/components/shared/edit-unit/UnsavedChangesBar";
@@ -178,7 +178,7 @@ export function CharacterDerivativeRow({
     await track(sheet.generate());
   };
 
-  const history = useVersions(projectName, CHARACTER_DERIVATIVE_RESOURCE_TYPE, resourceId, studio.derivative === name);
+  const history = useAssetVersions(projectName, CHARACTER_DERIVATIVE_RESOURCE_TYPE, resourceId, track, studio.derivative === name);
   const basis = history.list?.find(version => version.is_current)?.artifact_image_basis;
   const staleConfirm = useStaleRegenerateConfirm({
     original: basis?.inputs?.asset?.description,
@@ -411,6 +411,7 @@ export function CharacterDerivativeRow({
         </div>
       </div>
 
+      <MediaInspectionCard {...history.inspection} disabled={rowBusy} />
       {studio.derivative === name && <AssetVersions assetType="character" history={history} key={resourceId} projectName={projectName}
         resourceType={CHARACTER_DERIVATIVE_RESOURCE_TYPE} resourceId={resourceId} busy={busy || saving || importing || pending || unit.dirty}
         checkBusy={() => isAssetBusy("derivative_image", "character", projectName, resourceId)} />}

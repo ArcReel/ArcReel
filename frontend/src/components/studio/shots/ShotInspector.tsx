@@ -7,7 +7,7 @@ import { useStudioStore } from "../studio-store";
 import { useShotMaterial } from "./ShotViewfinder";
 import type { MaterialRecord } from "@/types/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
-import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Plus, Scissors, Settings2, Trash2, X } from "lucide-react";
 import { cn } from "cn";
@@ -38,7 +38,7 @@ import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelC
 import { ShotSummary } from "../script/ShotSummary";
 import { ShotExcerpt, useShotTiming } from "../script/ShotForm";
 import { shapes, type Shot } from "../script/content";
-import { isFiltered, matchesShot, ShotReadContext, useShotRead, useShotsView, type ShotFacts } from "./episode-shots";
+import { isFiltered, matchesShot, useShotRead, useShotsView, type ShotFacts } from "./episode-shots";
 import {
   adoptLatest,
   discardShotDraft,
@@ -54,7 +54,9 @@ import {
 } from "./shot-draft";
 import { ShotPresence } from "./ShotPresence";
 import { ShotGridSplit } from "./ShotGridSplit";
-import { ShotEvaluationNotice } from "./ShotEvaluationNotice";
+import { MediaInspectionCard } from "../shared/MediaInspectionCard";
+import { useReviewTime } from "../shared/useReviewTime";
+import { dismissEvaluation } from "@/api/versions";
 import { ShotStaleNotice } from "./ShotStaleNotice";
 
 function useCurrentShot(inlineId?: string) {
@@ -123,10 +125,32 @@ export function ShotInspectorTitle() {
 // 这些字段只影响视频，不应清空分镜图报价或改变分镜图操作。
 const videoOnlyFields = new Set(["duration_seconds", "video_prompt", "utterances", "end_frame_image", "video_model", "video_resolution"]);
 
-const InspectorDisabled = createContext(false);
-
-function useInspectorState(inlineId?: string) {
+function ShotInspection({ shot, video, disabled, inline }: {
+  shot: ShotFacts; video: boolean; disabled: boolean; inline?: boolean;
+}) {
   const { location } = useStudio();
+  const { retryStatus } = useShotRead();
+  const [, update] = useShotsView();
+  const review = useReviewTime();
+  const resource = video ? shot.reference ? "reference_videos" : "videos" : "storyboards";
+  const running = useActiveResourceIds(video ? shot.reference ? "reference_video" : "video" : "storyboard", location.project);
+  const count = video ? shot.status?.video_version_count : shot.status?.storyboard_version_count;
+  return <MediaInspectionCard
+    evaluation={shot.flags?.find(item => item.resource_type === resource)}
+    disabled={disabled || running.has(shot.id)}
+    onDismiss={async flag => {
+      await dismissEvaluation(location.project, shot.id, flag);
+      retryStatus?.();
+    }}
+    onLocateTime={video && !inline ? seconds => review({ kind: "shot", shot_id: shot.id }, seconds) : undefined}
+    onCompare={!inline && (count ?? 0) > 1 ? () => update({
+      viewing: true, viewerMode: video ? "video" : "image", compareVersions: true, candidateGroup: undefined,
+    }) : undefined}
+  />;
+}
+
+export function ShotInspector({ inlineId }: { inlineId?: string }) {
+  const { location, go } = useStudio();
   const { read, id, shot } = useCurrentShot(inlineId);
   const [view, updateView] = useShotsView();
   const target: ShotTarget | null =
@@ -135,21 +159,7 @@ function useInspectorState(inlineId?: string) {
       : null;
   const draft = useShotDrafts((s) => (target ? s.drafts[shotDraftKey(target)] : undefined));
 
-  return { inlineId, read, id, shot, view, updateView, target, draft };
-}
-
-export function ShotInspector({ inlineId }: { inlineId?: string }) {
-  const state = useInspectorState(inlineId);
-  const { shot, view, read, draft } = state;
-  const outside = !inlineId && !!shot && isFiltered(view) && !matchesShot(shot, view);
-  return <InspectorDisabled value={outside || read.revision === null || isShotDraftPending(draft)}>
-    <ShotInspectorBody {...state} />
-  </InspectorDisabled>;
-}
-
-function ShotInspectorBody({ inlineId, read, id, shot, view, updateView, target, draft }: ReturnType<typeof useInspectorState>) {
   const { t } = useTranslation("dashboard");
-  const { location, go } = useStudio();
   const project = useStudioProject();
   const value: Shot = draft ? { ...draft.original, ...draft.patch } : shot?.row ?? {};
   const config = useMediaModelConfig(shot?.id ?? null);
@@ -277,6 +287,7 @@ function ShotInspectorBody({ inlineId, read, id, shot, view, updateView, target,
           video={needsBoard ? undefined : modelMeta.videoSetup} />}
         {inlineId ? (
           <div className="space-y-3 px-2 py-1">
+            <ShotInspection shot={shot} video={!needsBoard} disabled={readOnly || pending} inline />
             <fieldset disabled={readOnly || pending} className="min-w-0">
               {reference ? (
                 referenceEditor
@@ -297,6 +308,7 @@ function ShotInspectorBody({ inlineId, read, id, shot, view, updateView, target,
             <h3 className="flex items-center gap-1.5 text-sm font-semibold">
               <Film aria-hidden className="size-4" />{t("shots_preview_video")}
             </h3>
+            <ShotInspection shot={shot} video disabled={readOnly || pending} />
             <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
               {referenceEditor}
             </fieldset>
@@ -413,6 +425,7 @@ function StoryboardFields({
           )}
         </div>
       )}
+      <ShotInspection shot={shot} video={false} disabled={disabled} />
       <ShotStaleNotice shot={shot} disabled={disabled} onRefresh={onRefreshStatus} />
       <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
         <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
@@ -441,6 +454,7 @@ function StoryboardFields({
       <h3 className="flex items-center gap-1.5 text-sm font-semibold">
         <Film aria-hidden className="size-4" />{t("shots_preview_video")}
       </h3>
+      <ShotInspection shot={shot} video disabled={disabled} />
       <fieldset disabled={disabled} className="min-w-0 space-y-3">
         <Textarea aria-label={t("script_video_prompt")} placeholder={t("script_video_prompt")} className={`${well} min-h-[4.25rem]`}
           value={value.video_prompt ?? ""} onChange={(e) => patch({ video_prompt: e.target.value || null })} />
@@ -831,24 +845,13 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
     {estimateFailure}
     {skipHint && <p className="text-xs text-muted-foreground wrap-anywhere">{skipHint}</p>}
   </>;
-  const read = useContext(ShotReadContext);
-  const inspectorDisabled = useContext(InspectorDisabled);
-  const kind = resource === "reference_video" ? "reference_videos" : resource === "video" ? "videos" : "storyboards";
-  const flag = !footer && !retry && shot.flags?.find(item => item.resource_type === kind &&
-    (item.evaluation_state === "pending" || (!item.dismissed && item.verdict !== "pass")));
-  const canTrim = flag && !flag.evaluation_state && flag.verdict === "trim_recoverable" && !!flag.recommended_out_sec;
   const actionButton = (
     <div className={footer ? "mt-auto flex w-full flex-col gap-2.5" : "min-w-28 flex-1 space-y-1"}>
       {footer && hints}
-      {flag && episode !== null && (flag.evaluation_state === "pending"
-        ? <span role="status" className="text-xs text-muted-foreground">{t("eval_pending")}</span>
-        : <ShotEvaluationNotice key={[project, episode, shot.id, kind, flag.version].join("/")}
-            project={project} episode={episode} id={shot.id} flag={flag} disabled={inspectorDisabled || busy || running}
-            setBusy={setBusy} refresh={read?.retryStatus} />)}
       <div className="flex items-center gap-1.5">
         {!retry && !setupHint && (footer || !disabled || running) && <CandidateCount count={count} change={setCount} disabled={disabled || running || busy} />}
         <Button
-          variant={canTrim || setupHint || secondary || (!estimate && !running) ? "outline" : "default"}
+          variant={setupHint || secondary || (!estimate && !running) ? "outline" : "default"}
           className={cn("h-auto min-h-9 min-w-0 flex-1 flex-wrap justify-center px-2 whitespace-normal", footer && "py-2 disabled:opacity-90")}
           disabled={blocked}
           title={title}

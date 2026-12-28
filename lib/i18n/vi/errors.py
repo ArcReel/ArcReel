@@ -752,7 +752,6 @@ MESSAGES = {
     "edit_timeline_script_invalid": "Không phân tích được kịch bản của tập (id={episode}), nên không thể tạo dòng thời gian dựng từ kịch bản",
     "edit_timeline_invalid": "Tệp dòng thời gian dựng bị hỏng, không đọc được: {file}",
     "video_version_conflict": "Phiên bản video đã thay đổi. Hãy tải lại dòng thời gian.",
-    "trim_rescue_split_tail": "Đoạn {clip} bắt đầu tại hoặc sau điểm ra được đề xuất. Hãy cắt đoạn này thủ công trên dòng thời gian.",
     "recommendation_conflict": "Đề xuất cắt đã thay đổi. Hãy tải lại dòng thời gian.",
     "edit_timeline_revision_conflict": "Dòng thời gian đã cập nhật lên bản sửa {latest_revision}. Hãy xem lại thay đổi trước khi lưu.",
     "edit_timeline_operation_invalid": "Thao tác dựng không hợp lệ. Hãy kiểm tra đoạn và giá trị trước khi lưu.",
