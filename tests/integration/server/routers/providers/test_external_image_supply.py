@@ -1,5 +1,6 @@
 """统一外部图片 URL 供给、实例公网单文件回源安全边界、泛化租约清理与对象存储收敛协作集成测试。"""
 
+import gzip
 import hashlib
 import json
 import shutil
@@ -748,12 +749,13 @@ async def test_public_base_url_probe_rejects_spoofed_challenge_echo_and_compress
             return_value=httpx2.Response(
                 200,
                 headers={"Content-Encoding": "gzip"},
-                content=b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03",
+                content=gzip.compress(b'{"ok":true}'),
             )
         )
         compressed = await probe_public_base_url("https://arcreel.example.com")
         assert compressed.success is False
         assert compressed.error_kind == "mismatch"
+        assert compressed.error_code == "CompressedResponseRejected"
 
 
 async def test_frozen_image_source_does_not_drift_when_project_remote_version_changes(

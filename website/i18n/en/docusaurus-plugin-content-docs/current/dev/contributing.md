@@ -70,6 +70,50 @@ pnpm build                 # Build Chinese and English locales and verify links 
 
 Site search works only in production builds; run `pnpm serve` after `pnpm build` to test it.
 
+### Desktop app packaging {#desktop-packaging}
+
+If you only want to install and use ArcReel, download a pre-built installer from [GitHub Releases](https://github.com/ArcReel/ArcReel/releases/latest) instead of packaging from source.
+
+The desktop shell lives under `desktop/` and supports Windows (x64) and macOS (Apple Silicon `arm64`). Build each installer natively on its target OS and architecture. Cross-compiling is not supported because `bundle_runtime.py` installs native Python wheels alongside the embedded Python and standalone Pi runtimes for the host platform.
+
+From the repository root, install dependencies and build the installer (requires Node.js 26.14.0+, `pnpm`, and `uv`):
+
+```bash
+# 1. Install frontend and desktop dependencies
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir desktop install --frozen-lockfile
+
+# 2. Build the frontend and assemble the embedded runtime under desktop/staging/runtime
+pnpm --dir desktop package:runtime
+
+# 3. Package the desktop installer under desktop/dist/
+pnpm --dir desktop package
+```
+
+`package:runtime` downloads pinned `python-build-standalone` and standalone Pi archives from GitHub into `desktop/.cache/downloads`. In restricted networks, pre-download both archives, build the frontend, and assemble the runtime directly (Python, pnpm, uv, and Electron packaging dependencies still require network access or local caches):
+
+```bash
+pnpm --dir frontend build
+uv run --no-project --python 3.14 python desktop/scripts/bundle_runtime.py \
+  --out-dir desktop/staging/runtime --include-frontend \
+  --pbs-archive <pbs-archive-path> --pi-archive <pi-archive-path>
+```
+
+Output artifacts and signing behavior:
+
+- **Windows (x64).** Produces `desktop/dist/ArcReel-<version>-x64-setup.exe` (NSIS installer, unsigned by default).
+- **macOS (Apple Silicon `arm64`).** Produces `desktop/dist/ArcReel-<version>-arm64.dmg` and `ArcReel-<version>-arm64-mac.zip`. Without `MACOS_IDENTITY`, the build defaults to ad-hoc signing. Without Apple notarization environment variables, notarization is skipped.
+
+Verify the packaged output after building:
+
+```bash
+pnpm --dir desktop verify:packaged
+pnpm --dir desktop smoke:packaged
+# macOS DMG smoke test: pnpm --dir desktop smoke:packaged --dmg
+```
+
+To test the Windows NSIS installer flow as well, run `pnpm --dir desktop smoke:packaged --installer` only in a clean test environment where ArcReel is not installed. That mode performs a real silent per-user install and uninstall and can remove an existing ArcReel installation on the machine.
+
 ## Testing {#testing}
 
 Run `uv run python scripts/gate.py --changed` during development and add `--full` before pushing to verify all affected domains. Incremental backend checks reuse shared `testmon` seed caches (default `~/.cache/arcreel/testmon-seeds/`, overridable with `ARCREEL_TESTMON_SEED_DIR`) so new worktrees inherit recent parent baselines. For domain rules and test commands, see [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md).
