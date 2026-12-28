@@ -224,6 +224,7 @@ export interface RichPromptEditorProps {
   candidates?: Partial<Record<AssetKind, MentionCandidate[]>>;
   characterOptions?: MentionCandidate[];
   enableMentions?: boolean;
+  enableSpeech?: boolean;
   projectName?: string;
   placeholder?: string;
   ariaLabel: string;
@@ -278,6 +279,7 @@ export function RichPromptEditor({
   candidates = EMPTY_CANDIDATES,
   characterOptions,
   enableMentions = true,
+  enableSpeech = true,
   projectName,
   placeholder = "",
   ariaLabel,
@@ -714,70 +716,73 @@ export function RichPromptEditor({
         className,
       )}
     >
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-border/45 px-2.5 py-1.5 text-xs">
-        {enableMentions && (
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            disabled={disabled}
-            data-testid="rich-prompt-insert-mention"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleInsertMentionTrigger}
-            className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <AtSign className="size-3" />
-            {t("rich_prompt_insert_mention")}
-          </Button>
-        )}
-        {selectionRange ? (
-          <Button
-            ref={wrapSayBtnRef}
-            type="button"
-            size="xs"
-            variant="secondary"
-            disabled={disabled}
-            data-testid="rich-prompt-wrap-say"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              if (!wrapSayBtnRef.current) return;
-              setCustomSpeaker("");
-              setSpeakerMenu({
-                mode: "wrap",
-                from: selectionRange.from,
-                to: selectionRange.to,
-                anchor: wrapSayBtnRef.current,
-              });
-            }}
-            className="h-6 gap-1 rounded-md bg-primary/15 px-2 text-xs font-medium text-primary hover:bg-primary/20"
-          >
-            <Mic className="size-3" />
-            {t("rich_prompt_wrap_say")}
-          </Button>
-        ) : (
-          <Button
-            ref={insertSayBtnRef}
-            type="button"
-            size="xs"
-            variant="ghost"
-            disabled={disabled}
-            data-testid="rich-prompt-insert-say"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              if (!insertSayBtnRef.current) return;
-              setCustomSpeaker("");
-              setSpeakerMenu({ mode: "insert", anchor: insertSayBtnRef.current });
-            }}
-            className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <MessageSquarePlus className="size-3" />
-            {t("rich_prompt_insert_say")}
-          </Button>
-        )}
-        <span className="ml-auto hidden truncate text-[11px] text-muted-foreground/80 sm:inline">
-          {t(enableMentions ? "rich_prompt_toolbar_hint_ref" : "rich_prompt_toolbar_hint_sb")}
-        </span>
-      </div>
+      {(enableMentions || enableSpeech) && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-border/45 px-2.5 py-1.5 text-xs">
+          {enableMentions && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={disabled}
+              data-testid="rich-prompt-insert-mention"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleInsertMentionTrigger}
+              className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <AtSign className="size-3" />
+              {t("rich_prompt_insert_mention")}
+            </Button>
+          )}
+          {enableSpeech &&
+            (selectionRange ? (
+              <Button
+                ref={wrapSayBtnRef}
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={disabled}
+                data-testid="rich-prompt-wrap-say"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (!wrapSayBtnRef.current) return;
+                  setCustomSpeaker("");
+                  setSpeakerMenu({
+                    mode: "wrap",
+                    from: selectionRange.from,
+                    to: selectionRange.to,
+                    anchor: wrapSayBtnRef.current,
+                  });
+                }}
+                className="h-6 gap-1 rounded-md bg-primary/15 px-2 text-xs font-medium text-primary hover:bg-primary/20"
+              >
+                <Mic className="size-3" />
+                {t("rich_prompt_wrap_say")}
+              </Button>
+            ) : (
+              <Button
+                ref={insertSayBtnRef}
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={disabled}
+                data-testid="rich-prompt-insert-say"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (!insertSayBtnRef.current) return;
+                  setCustomSpeaker("");
+                  setSpeakerMenu({ mode: "insert", anchor: insertSayBtnRef.current });
+                }}
+                className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <MessageSquarePlus className="size-3" />
+                {t("rich_prompt_insert_say")}
+              </Button>
+            ))}
+          <span className="ml-auto hidden truncate text-[11px] text-muted-foreground/80 sm:inline">
+            {t(enableMentions ? "rich_prompt_toolbar_hint_ref" : "rich_prompt_toolbar_hint_sb")}
+          </span>
+        </div>
+      )}
 
       <EditorContent editor={editor} className="relative flex-1" />
 
@@ -791,7 +796,7 @@ export function RichPromptEditor({
           returnFocusRef={editorDomRef}
           onPreviewOpenChange={handleMentionPreviewOpenChange}
           onSelect={handleMentionSelect}
-          onSelectSpeech={handleMentionSelectSpeech}
+          onSelectSpeech={enableSpeech ? handleMentionSelectSpeech : undefined}
           onClose={closeAtPicker}
           onActiveChange={setActiveOptionId}
         />

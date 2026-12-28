@@ -124,6 +124,7 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
                     lookup={lookup}
                     characterOptions={candidates?.character}
                     enableMentions={false}
+                    enableSpeech={kind !== "segments"}
                     projectName={projectName}
                     placeholder={t("script_video_prompt")}
                     ariaLabel={t("script_video_prompt")}

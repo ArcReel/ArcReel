@@ -29,6 +29,7 @@ import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
 import {
   buildMentionLookup,
   characterReferenceForms,
+  hasSpokenText,
   promptHasCharacterSpeech,
 } from "@/utils/reference-mentions";
 import { ShotEstimateFacts, NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
@@ -254,7 +255,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const referenceMixedSpeech =
     reference &&
     promptHasCharacterSpeech(value.text) &&
-    Boolean((value.voiceover ?? "").trim());
+    hasSpokenText(value.voiceover ?? "");
 
   const referenceEditor = (
     <div className="space-y-3">
@@ -474,15 +475,16 @@ function StoryboardFields({
   );
   const bodyText = value[body] ?? "";
   const hasInlineDialogue = promptHasCharacterSpeech(value.video_prompt);
-  const hasSceneVoiceover = Boolean((value.voiceover ?? "").trim());
+  const hasSceneVoiceover = hasSpokenText(value.voiceover ?? "");
+  const hasBodySpeech = hasSpokenText(bodyText);
   const hasNarratorVoiceover =
-    (kind === "segments" && Boolean(bodyText.trim())) ||
-    (kind === "shots" && Boolean(bodyText.trim())) ||
+    (kind === "segments" && hasBodySpeech) ||
+    (kind === "shots" && hasBodySpeech) ||
     hasSceneVoiceover;
   const storyboardMixedSpeech = hasInlineDialogue && hasNarratorVoiceover;
   const speech = [
-    kind === "segments" && bodyText.trim() && t("shots_narration"),
-    kind === "shots" && bodyText.trim() && t("script_voiceover_text"),
+    kind === "segments" && hasBodySpeech && t("shots_narration"),
+    kind === "shots" && hasBodySpeech && t("script_voiceover_text"),
     hasSceneVoiceover && t("script_voiceover"),
     hasInlineDialogue && t("script_line"),
   ].filter(Boolean).join(" · ");
@@ -538,6 +540,7 @@ function StoryboardFields({
           lookup={lookup}
           characterOptions={characterOptions}
           enableMentions={false}
+          enableSpeech={kind !== "segments"}
           projectName={project}
           placeholder={t("script_video_prompt")}
           ariaLabel={t("script_video_prompt")}

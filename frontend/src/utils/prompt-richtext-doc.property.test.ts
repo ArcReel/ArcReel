@@ -194,6 +194,22 @@ describe("prompt-richtext-doc TipTap schema & serialization properties", () => {
     expect(mixed1.voiceover).toBe("那年冬天格外冷。");
     expect(mixed1.needs_replan).toBe(false);
 
+    const [seg0, seg1] = splitShot(
+      {
+        segment_id: "E1S01",
+        novel_text: "天亮了。风停了。",
+        image_prompt: "远山晨雾",
+        video_prompt: '镜头缓推 <say who="甲">你好</say>',
+        needs_replan: true,
+        duration_seconds: 6,
+      },
+      "segments",
+    );
+    expect(seg0.novel_text).toBe("天亮了。");
+    expect(seg1.novel_text).toBe("风停了。");
+    expect(seg0.video_prompt).toBe("镜头缓推");
+    expect(seg1.video_prompt).toBe("镜头缓推");
+
     const adjDoc = parsePromptToDoc('<say who="甲">Hello</say><say who="甲">there!</say>', { parseMentions: true });
     expect(collectSaySpans(adjDoc)).toHaveLength(2);
     expect(serializeDocToPrompt(adjDoc)).toBe('<say who="甲">Hello</say><say who="甲">there!</say>');

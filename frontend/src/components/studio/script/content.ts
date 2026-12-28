@@ -230,6 +230,14 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
   }
 
   if (hasInlineSpeech && shot.video_prompt) {
+    if (kind === "segments") {
+      const visualOnly = stripInlineSpeech(shot.video_prompt);
+      const cleanVp = hasSpokenText(visualOnly) ? visualOnly : shot.image_prompt || "镜头延续";
+      parts[0].video_prompt = cleanVp;
+      parts[1].video_prompt = cleanVp;
+      [parts[0][body], parts[1][body]] = halve(text);
+      return parts;
+    }
     const hasAdNarrator = body === "voiceover_text" && hasSpokenText(text);
     if (hasVoiceover || hasAdNarrator) {
       parts[0].video_prompt = shot.video_prompt;
