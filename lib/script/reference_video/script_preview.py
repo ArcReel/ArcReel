@@ -1,22 +1,6 @@
-"""视频单元正文的读时派生：utterances + 降级可见性 warning。
-
-正文是唯一真相，utterances 与参考图一样机械派生、不落盘。
-
-台词语法（与 :mod:`lib.script.reference_video.text_parser` 的行内切分原语同源）：
-
-- ``@[角色]{台词}``（mention 与花括号之间允许空白或中英冒号）→ ``dialogue`` utterance
-- 裸 ``{台词}`` → ``voiceover`` utterance
-- 两者都可出现在行内任意位置，一行可有多条；花括号没被识别成发声记号时不派生、原样保留，
-  只出 warning——不做「行内最近 mention 猜 speaker」启发式，推断错误会把台词静默绑到
-  错误角色的参考音频上
-
-warning 是 locale-neutral 的 ``{"key", "params"}`` 条目（同 ``result.warnings`` 既有形态），
-由 router / 任务列表按请求语言渲染。
-"""
-
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from lib.project.asset_types import BUCKET_KEY, asset_name_comparison_key, normalize_asset_bucket
 from lib.references.reference_catalog import (
@@ -26,18 +10,18 @@ from lib.references.reference_catalog import (
 )
 from lib.script.reference_video.text_parser import (
     derive_references_from_text,
-    speech_line_description,
-    speech_speaker_references,
+    inspect_say_residue,
+    split_prompt_lines,
     split_speech_line,
+    strip_non_empty_mentions,
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
-from lib.script.script_models import ReferenceResource, Utterance
+from lib.script.script_models import ReferenceResource
 
 _EXCERPT_LEN = 30
 
 WARN_UNREGISTERED_MENTION = "ref_warn_unregistered_mention"
-WARN_UNCLOSED_BRACE = "ref_warn_unclosed_brace"
-WARN_BRACES_NOT_SPEECH = "ref_warn_braces_not_speech"
+WARN_MALFORMED_SPEECH = "ref_warn_malformed_speech"
 WARN_UNREGISTERED_SPEAKER = "ref_warn_unregistered_speaker"
 WARN_SPEAKER_WITHOUT_AUDIO = "ref_warn_speaker_without_audio"
 WARN_SPEAKER_AUDIO_UNAVAILABLE = "ref_warn_speaker_audio_unavailable"
@@ -48,11 +32,18 @@ WARN_SPEAKER_AUDIO_NEEDS_IMAGE = "ref_warn_speaker_audio_needs_image"
 WARN_UNIT_WITHOUT_SCENE = "ref_warn_unit_without_scene"
 
 
+@dataclass(frozen=True, slots=True)
+class SpokenCue:
+    kind: Literal["dialogue", "voiceover"]
+    text: str
+    speaker: str | None = None
+
+
 @dataclass(frozen=True)
 class ScriptPreview:
     """一份视频单元正文的读时派生结果，即编辑器「解析预览面板」的内容源。"""
 
-    utterances: list[Utterance]
+    utterances: list[SpokenCue]
     warnings: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -60,31 +51,20 @@ def _warning(key: str, **params: Any) -> dict[str, Any]:
     return {"key": key, "params": params}
 
 
-def derive_utterances(text: str) -> tuple[list[Utterance], list[dict[str, Any]]]:
-    """逐行派生 utterances，并收集语法层 warning（未闭合花括号 / 未识别的花括号）。
-
-    发声记号可出现在行内任意位置，一行可派生多条 utterance，顺序即正文出现顺序。warning
-    只看**记号之外**的残余描述：行内已识别的记号不该因为同行还写着别的花括号而被吞掉；
-    ``line`` 参数是 1-based 行号，让呈现层把 warning 锚回正文的具体一行。
-
-    纯语法层：不认识项目资产表，speaker 是否登记由 :func:`build_script_preview` 另行判定。
-    """
-    utterances: list[Utterance] = []
+def derive_utterances(text: str, *, voiceover: str = "") -> tuple[list[SpokenCue], list[dict[str, Any]]]:
+    utterances: list[SpokenCue] = []
     warnings: list[dict[str, Any]] = []
-    for index, line in enumerate(text.splitlines(), start=1):
+    for index, line in enumerate(split_prompt_lines(text), start=1):
         parts = split_speech_line(line)
         for part in parts:
             if isinstance(part, str):
                 continue
-            if part.speaker:
-                utterances.append(Utterance(kind="dialogue", speaker=part.speaker, text=part.text))
-            else:
-                utterances.append(Utterance(kind="voiceover", text=part.text))
-        rest = speech_line_description(parts)
-        if rest.count("{") != rest.count("}"):
-            warnings.append(_warning(WARN_UNCLOSED_BRACE, line=index, excerpt=line.strip()[:_EXCERPT_LEN]))
-        elif "{" in rest or "}" in rest:
-            warnings.append(_warning(WARN_BRACES_NOT_SPEECH, line=index))
+            utterances.append(SpokenCue(kind="dialogue", speaker=part.speaker, text=part.text))
+        rest = "".join(strip_non_empty_mentions(part) for part in parts if isinstance(part, str))
+        if inspect_say_residue(rest) is not None:
+            warnings.append(_warning(WARN_MALFORMED_SPEECH, line=index, excerpt=line.strip()[:_EXCERPT_LEN]))
+    if voiceover.strip():
+        utterances.append(SpokenCue(kind="voiceover", text=voiceover.strip()))
     return utterances, warnings
 
 
@@ -103,7 +83,7 @@ class VoiceBindings:
 
 
 def derive_voice_bindings(
-    utterances: list[Utterance],
+    utterances: Sequence[SpokenCue],
     characters: dict,
     settings: VoiceRenderSettings,
     *,
@@ -229,44 +209,26 @@ def build_script_preview(
     project: dict,
     settings: VoiceRenderSettings,
     *,
+    voiceover: str = "",
     catalog: ReferenceCatalog | None = None,
 ) -> ScriptPreview:
-    """把视频单元正文派生成 utterances + 降级可见性 warning。
-
-    ``settings`` 必填无兜底（同 ``render_unit_prompt``），须与执行层拿到的同一份声音输入档同步，
-    否则预览会显示音频已绑定、实际请求却不带音频段。其中 ``requires_reference_image``（目标 backend 是否
-    要求音频逐段挂图）不涉及 IO，预览虽不碰文件系统也须一并同步，遗漏会让预览显示已绑定、
-    执行时才降级，用户直到生成后才发现声音没生效。``settings.audio_ready`` 在预览侧留 None：
-    预览不解析文件，按角色资产的 ``reference_audio`` 字段非空判定。
-
-    未登记的 ``@[名称]`` 只发 warning、不阻断：正文是作者写的，预览没有可保护的机器契约。
-    说话人位写了该角色没有的衍生时同判——那个 ``@[角色/衍生]`` 不进参考图派生（说话人位一律
-    不进），未登记的事实要另行报出来，否则编辑器对它完全沉默。本体本身未登记时不在此重复：
-    那条由 ``derive_voice_bindings`` 的未登记说话人 warning 报出。
-    """
     if catalog is None:
         catalog = build_reference_catalog(project)
     references, missing = derive_references_from_text(text, project, catalog=catalog)
 
-    character_references = catalog.reference_names("character")
-    already_reported = set(missing)
-    unknown_derivatives = [
-        reference
-        for reference, (base, derivative) in (
-            (reference, split_derivative_reference(reference)) for reference in speech_speaker_references(text)
-        )
-        if derivative
-        and base in character_references
-        and reference not in character_references
-        and reference not in already_reported
-    ]
-    warnings = [_warning(WARN_UNREGISTERED_MENTION, name=name) for name in [*missing, *unknown_derivatives]]
+    warnings = [_warning(WARN_UNREGISTERED_MENTION, name=name) for name in missing]
     if _lacks_scene_reference(project, references):
         warnings.append(_warning(WARN_UNIT_WITHOUT_SCENE))
-    utterances, syntax_warnings = derive_utterances(text)
+    utterances, syntax_warnings = derive_utterances(text, voiceover=voiceover)
     warnings.extend(syntax_warnings)
 
-    character_image_names = {ref.name for ref in references if ref.type == "character"}
+    character_image_names = {
+        entry.asset_name
+        if (entry := catalog.lookup("character", ref.name)) is not None
+        else split_derivative_reference(ref.name)[0]
+        for ref in references
+        if ref.type == "character" and ref.name
+    }
 
     bindings = derive_voice_bindings(
         utterances,

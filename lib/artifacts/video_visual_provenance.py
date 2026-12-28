@@ -57,7 +57,6 @@ def build_storyboard_video_visual_basis(
     seed: object,
     requested_generate_audio: bool,
     content_mode: str,
-    utterances: object,
     voice_characters: object,
     storyboard_image_digest: str | None = None,
     end_frame_image_digest: str | None = None,
@@ -66,7 +65,6 @@ def build_storyboard_video_visual_basis(
 
     provider_prompt = render_storyboard_video_prompt(
         prompt,
-        {"utterances": utterances},
         content_mode=content_mode,
         voice_characters=voice_characters if isinstance(voice_characters, dict) else None,
     )

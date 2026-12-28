@@ -181,9 +181,15 @@ class TestGenerationTasks:
 
         model = "doubao-seedance-2-0-260128"
         queued_model = "doubao-seedance-2-0-fast-260128" if switch_model else model
+        stale_prompt = 'stale enqueue prompt <say who="Lin">Wait here</say>'
+        current_prompt = 'current action <say who="Lin">Wait here</say>'
         pm, project_path = seed_real_task_project(
             tmp_path,
-            project_overrides={"content_mode": "drama", "video_provider_i2v": f"ark/{queued_model}"},
+            project_overrides={
+                "content_mode": "drama",
+                "video_provider_i2v": f"ark/{queued_model}",
+                "characters": {"Lin": {"description": "Lead"}},
+            },
             script={
                 "episode": 1,
                 "title": "Harbor",
@@ -193,8 +199,7 @@ class TestGenerationTasks:
                         "scene_id": "E1S01",
                         "characters_in_scene": [],
                         "image_prompt": "Harbor",
-                        "video_prompt": "stale enqueue prompt",
-                        "utterances": [{"kind": "dialogue", "speaker": "Lin", "text": "Wait here"}],
+                        "video_prompt": stale_prompt,
                         "duration_seconds": 8,
                     }
                 ],
@@ -241,8 +246,8 @@ class TestGenerationTasks:
                 payload={"script_file": "episode_1.json", "prompt": prompt, "seed": seed, "duration_seconds": duration},
             )
 
-        task_id = (await submit("stale enqueue prompt", duration=4))["task_id"]
-        set_prompt("current action")
+        task_id = (await submit(stale_prompt, duration=4))["task_id"]
+        set_prompt(current_prompt)
         mutate_project_json(project_path, lambda p: p.update(video_provider_i2v=f"ark/{model}"))
         task = await queue.claim_next_task("video")
         await generation_tasks.execute_generation_task(task, claimed_provider_id="ark")
@@ -275,19 +280,19 @@ class TestGenerationTasks:
         assert public is not None
         assert "_request_identity" not in public
         assert "_request_identity" not in public["payload"]
-        repeated = await submit("current action")
+        repeated = await submit(current_prompt)
         assert repeated["deduped"]
         assert repeated["task_id"] == task_id
         with pytest.raises(ActiveTaskRequestConflict):
-            await submit("current action", seed=43)
-        set_prompt("stale enqueue prompt")
+            await submit(current_prompt, seed=43)
+        set_prompt(stale_prompt)
         with pytest.raises(ActiveTaskRequestConflict):
-            await submit("stale enqueue prompt", duration=4)
+            await submit(stale_prompt, duration=4)
         if switch_model:
-            set_prompt("current action")
+            set_prompt(current_prompt)
             mutate_project_json(project_path, lambda p: p.update(video_provider_i2v=f"ark/{queued_model}"))
             with pytest.raises(ActiveTaskRequestConflict):
-                await submit("current action")
+                await submit(current_prompt)
 
     async def test_execute_video_task_blocks_on_unresolvable_request_facts(self, monkeypatch, tmp_path):
         """排队期间配置变化让档位收成空集：提交供应商前以原问题码阻断，不回退到未收窄的全集。"""

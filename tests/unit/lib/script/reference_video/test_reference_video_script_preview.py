@@ -6,14 +6,13 @@ import pytest
 
 from lib.i18n import MESSAGES, _
 from lib.script.reference_video.script_preview import (
-    WARN_BRACES_NOT_SPEECH,
+    WARN_MALFORMED_SPEECH,
     WARN_REFERENCE_AUDIO_OVERFLOW,
     WARN_SILENT_EPISODE,
     WARN_SILENT_MODEL,
     WARN_SPEAKER_AUDIO_NEEDS_IMAGE,
     WARN_SPEAKER_AUDIO_UNAVAILABLE,
     WARN_SPEAKER_WITHOUT_AUDIO,
-    WARN_UNCLOSED_BRACE,
     WARN_UNREGISTERED_MENTION,
     WARN_UNREGISTERED_SPEAKER,
     build_script_preview,
@@ -44,25 +43,33 @@ def keys(preview) -> list[str]:
     return [w["key"] for w in preview.warnings]
 
 
-def test_normative_lines_derive_dialogue_and_voiceover():
-    text = "@[张三] 推门进来。\n@[张三]：{我来了}\n{那年冬天格外冷}\n@[李四] 抬眼。\n@[李四]：{你迟到了}"
-    preview = build_script_preview(text, PROJECT, _SOFT)
+def test_normative_lines_derive_dialogue_and_dedicated_voiceover():
+    text = '@[张三] 推门进来。\n<say who="张三">我来了</say>\n@[李四] 抬眼。\n<say who="李四">你迟到了</say>'
+    preview = build_script_preview(text, PROJECT, _SOFT, voiceover="那年冬天格外冷")
     assert [(u.kind, u.speaker, u.text) for u in preview.utterances] == [
         ("dialogue", "张三", "我来了"),
-        ("voiceover", None, "那年冬天格外冷"),
         ("dialogue", "李四", "你迟到了"),
+        ("voiceover", None, "那年冬天格外冷"),
     ]
 
 
-def test_marks_recognized_on_a_line_do_not_suppress_residual_brace_warning():
-    preview = build_script_preview("中景。@[张三]{我来了} 然后 {坏", PROJECT_WITHOUT_SCENES, _SOFT)
+def test_marks_recognized_on_a_line_do_not_suppress_residual_say_warning_while_braces_are_prose():
+    preview = build_script_preview(
+        '中景。<say who="张三">我来了</say> 然后 <say who="李四">未闭合',
+        PROJECT_WITHOUT_SCENES,
+        _SOFT,
+    )
     assert [u.text for u in preview.utterances] == ["我来了"]
-    assert keys(preview) == [WARN_UNCLOSED_BRACE]
+    assert keys(preview) == [WARN_MALFORMED_SPEECH]
+
+    brace_prose = build_script_preview("中景，黑板写着 {公式} 与未闭合 {括号", PROJECT_WITHOUT_SCENES, _SOFT)
+    assert brace_prose.utterances == []
+    assert brace_prose.warnings == []
 
 
 def test_padded_speaker_uses_registered_character_without_warning():
     preview = build_script_preview(
-        "开场。\n@[ 张三 ]：{我来了}",
+        '开场。\n<say who=" 张三 ">我来了</say>',
         PROJECT_WITHOUT_SCENES,
         VoiceRenderSettings(voice_consistency="native", max_reference_audio=3, audio_ready={" 张三 "}),
     )
@@ -88,28 +95,44 @@ PROJECT_WITH_DERIVATIVE = {
 
 
 class TestDerivativeWarnings:
-    """``@[角色/衍生]`` 在编辑器只警告、不阻断（ADR 0009）。"""
-
-    def test_same_unregistered_derivative_written_in_both_slots_warns_once(self):
-        """记号之外与说话人位是两处独立去重的来源，同一个名字只该报一条。"""
-        preview = build_script_preview("@[张三/夜行衣] 推门。@[张三/夜行衣]{我来了}", PROJECT_WITH_DERIVATIVE, _SOFT)
+    def test_unregistered_derivative_in_visual_mention_warns_once(self):
+        preview = build_script_preview(
+            '@[张三/夜行衣] 推门。<say who="张三">我来了</say>',
+            PROJECT_WITH_DERIVATIVE,
+            _SOFT,
+        )
 
         assert keys(preview) == [WARN_UNREGISTERED_MENTION]
         assert preview.warnings[0]["params"] == {"name": "张三/夜行衣"}
 
-    def test_derivative_speaker_binds_the_base_voice(self):
+    def test_onscreen_derivative_satisfies_reference_image_requirement_for_base_speaker(self):
+        project = {
+            **PROJECT,
+            "characters": {
+                **PROJECT["characters"],
+                "张三": {
+                    "reference_audio": "characters/refs_audio/张三.wav",
+                    "derivatives": {"劲装": {}},
+                },
+            },
+        }
         preview = build_script_preview(
-            "开场。\n@[张三/劲装]{我来了}",
-            PROJECT_WITH_DERIVATIVE,
-            VoiceRenderSettings(voice_consistency="native", max_reference_audio=3),
+            '@[酒馆] @[张三/劲装] 推门。\n<say who="张三">我来了</say>',
+            project,
+            VoiceRenderSettings(
+                voice_consistency="native",
+                max_reference_audio=3,
+                requires_reference_image=True,
+                audio_ready={"张三"},
+            ),
         )
 
         assert [u.speaker for u in preview.utterances] == ["张三"]
-        assert keys(preview) == [WARN_SPEAKER_WITHOUT_AUDIO]
+        assert keys(preview) == []
 
 
 def test_warn_speaker_without_reference_audio_only_on_native():
-    text = "开场。\n@[李四]：{你迟到了}"
+    text = '开场。\n<say who="李四">你迟到了</say>'
     native = build_script_preview(
         text, PROJECT_WITHOUT_SCENES, VoiceRenderSettings(voice_consistency="native", max_reference_audio=3)
     )
@@ -119,9 +142,7 @@ def test_warn_speaker_without_reference_audio_only_on_native():
 
 
 def test_warn_speaker_audio_unavailable_distinguished_from_unset():
-    """``audio_ready`` 非 None 时，字段有值但音频不可用（不在 audio_ready 内）与字段未设置
-    要发不同的 warning：前者字段已填好、该去查它指向的音频，后者该去角色设置里补音频。"""
-    text = "开场。\n@[张三]：{我来了}\n@[李四]：{你迟到了}"
+    text = '开场。\n<say who="张三">我来了</say>\n<say who="李四">你迟到了</say>'
     preview = build_script_preview(
         text, PROJECT, VoiceRenderSettings(voice_consistency="native", max_reference_audio=3)
     )
@@ -143,17 +164,12 @@ def test_warn_speaker_audio_unavailable_distinguished_from_unset():
 @pytest.mark.parametrize("registered", [_NAME_NFC, _NAME_NFD], ids=["登记NFC", "登记NFD"])
 @pytest.mark.parametrize("written", [_NAME_NFC, _NAME_NFD], ids=["出场NFC", "出场NFD"])
 def test_combining_char_speaker_binds_audio_in_every_encoding_pairing(registered: str, written: str):
-    """组合字符角色名的四种 NFC/NFD 配对绑定结果一致：不得因编码形式差异静默降级。
-
-    「未登记」与「无可用音频」两条 warning 都不发——它们不阻断生成，漏发的后果是用户拿到
-    一条没绑上音色的成片，而不是一个能排查的报错。
-    """
     project = {
         "characters": {registered: {"reference_audio": "assets/audio/x.wav"}},
         "scenes": {},
         "props": {},
     }
-    text = f"开场。\n@[{written}]：{{Tôi đến rồi.}}"
+    text = f'开场。\n<say who="{written}">Tôi đến rồi.</say>'
 
     preview = build_script_preview(
         text, project, VoiceRenderSettings(voice_consistency="native", max_reference_audio=3)
@@ -177,9 +193,7 @@ def test_combining_char_speaker_binds_audio_in_every_encoding_pairing(registered
 
 
 def test_derive_voice_bindings_degrades_on_malformed_character_entry():
-    """执行层传入 ``audio_ready`` 时，角色条目非 dict（外部写坏 project.json）不得崩溃——
-    只是 audio_field_set 判定不到值，按「未设置」降级，而不是让 ``.get`` 抛 AttributeError。"""
-    text = "开场。\n@[张三]：{我来了}"
+    text = '开场。\n<say who="张三">我来了</say>'
     preview = build_script_preview(
         text, {"characters": {"张三": "bad"}}, VoiceRenderSettings(voice_consistency="native")
     )
@@ -192,9 +206,7 @@ def test_derive_voice_bindings_degrades_on_malformed_character_entry():
 
 
 def test_warn_speaker_audio_needs_image_when_backend_requires_per_image_attachment():
-    """纯画外 speaker（台词记号的 speaker 位不产生参考图）遇到要求逐图挂载音频的 backend
-    （如 wan2.7-r2v）时须与执行层同一份判定：预览不能显示已绑定，执行时才降级。"""
-    text = "@[张三]：{我来了}"
+    text = '<say who="张三">我来了</say>'
     preview = build_script_preview(
         text,
         PROJECT_WITHOUT_SCENES,
@@ -205,7 +217,7 @@ def test_warn_speaker_audio_needs_image_when_backend_requires_per_image_attachme
 
 
 def test_warn_reference_audio_overflow():
-    text = "开场。\n@[张三]：{我来了}\n@[旁白者]：{我也在}"
+    text = '开场。\n<say who="张三">我来了</say>\n<say who="旁白者">我也在</say>'
     preview = build_script_preview(
         text, PROJECT_WITHOUT_SCENES, VoiceRenderSettings(voice_consistency="native", max_reference_audio=1)
     )
@@ -214,8 +226,7 @@ def test_warn_reference_audio_overflow():
 
 
 def test_silent_episode_drops_audio_bindings_on_native_model():
-    """无声开关关掉后，A 类模型也不再绑定参考音频——请求里不会带音频段。"""
-    text = "开场。\n@[张三]：{我来了}"
+    text = '开场。\n<say who="张三">我来了</say>'
     bindings = derive_voice_bindings(
         derive_utterances(text)[0],
         PROJECT["characters"],
@@ -228,7 +239,7 @@ def test_silent_episode_drops_audio_bindings_on_native_model():
 
 def test_silent_episode_notice_takes_precedence_over_silent_model():
     preview = build_script_preview(
-        "开场。\n@[张三]：{我来了}",
+        '开场。\n<say who="张三">我来了</say>',
         PROJECT_WITHOUT_SCENES,
         VoiceRenderSettings(voice_consistency="none", requested_generate_audio=False, model_id="minimax-01"),
     )
@@ -236,9 +247,8 @@ def test_silent_episode_notice_takes_precedence_over_silent_model():
 
 
 def test_silent_episode_keeps_utterances_for_lip_sync():
-    """台词照常派生：无声视频里台词仍下发，供应商可用作口型参考。"""
     preview = build_script_preview(
-        "开场。\n@[张三]：{我来了}",
+        '开场。\n<say who="张三">我来了</say>',
         PROJECT,
         VoiceRenderSettings(voice_consistency="native", requested_generate_audio=False),
     )
@@ -247,8 +257,7 @@ def test_silent_episode_keeps_utterances_for_lip_sync():
 
 WARNING_KEYS = [
     WARN_UNREGISTERED_MENTION,
-    WARN_UNCLOSED_BRACE,
-    WARN_BRACES_NOT_SPEECH,
+    WARN_MALFORMED_SPEECH,
     WARN_UNREGISTERED_SPEAKER,
     WARN_SPEAKER_WITHOUT_AUDIO,
     WARN_REFERENCE_AUDIO_OVERFLOW,
@@ -259,8 +268,7 @@ WARNING_KEYS = [
 
 WARNING_PARAMS = {
     WARN_UNREGISTERED_MENTION: {"name": "王五"},
-    WARN_UNCLOSED_BRACE: {"line": 1, "excerpt": "他说 {我来了。"},
-    WARN_BRACES_NOT_SPEECH: {"line": 2},
+    WARN_MALFORMED_SPEECH: {"line": 1, "excerpt": '<say who="张三">未闭合'},
     WARN_UNREGISTERED_SPEAKER: {"name": "王五"},
     WARN_SPEAKER_WITHOUT_AUDIO: {"name": "李四"},
     WARN_REFERENCE_AUDIO_OVERFLOW: {"limit": 3, "name": "李四"},
@@ -292,8 +300,10 @@ def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
             "张三": {"reference_audio": "assets/audio/zhangsan.wav", "derivatives": {"劲装": {}}},
         },
     }
-    text_with_scene = "@[酒馆] 里，@[张三/劲装] 与 @[未知] 碰面。\n@[张三/夜行衣]{我来了}\n@[李四]{你迟到了}"
-    text_without_scene = "@[张三] 推门。\n@[张三]{我来了}"
+    text_with_scene = (
+        '@[酒馆] 里，@[张三/劲装] 与 @[未知] 碰面。\n<say who="张三">我来了</say>\n<say who="李四">你迟到了</say>'
+    )
+    text_without_scene = '@[张三] 推门。\n<say who="张三">我来了</say>'
     settings = VoiceRenderSettings(voice_consistency="native", max_reference_audio=3)
     catalog = build_reference_catalog(project)
 

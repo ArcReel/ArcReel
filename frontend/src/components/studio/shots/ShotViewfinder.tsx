@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/stores/app-store";
 import type { LibraryItem } from "@/types/materials";
 import { errMsg } from "@/utils/async";
+import { humanizePromptText } from "@/utils/reference-mentions";
 import { PickerButton } from "../materials/MaterialPickerDialog";
 import { useStudio } from "../studio-context";
 import { ShotGridSplit } from "./ShotGridSplit";
@@ -35,7 +36,11 @@ export function ShotViewfinder({ shot, file, video, disabled }: {
   const [uploading, setUploading] = useState(false);
   const unavailable = disabled || uploading;
   const needsImage = video && !shot.reference && (!shot.image || shot.status?.storyboard_status === "stale");
-  const prompt = (video ? shot.row.video_prompt : shot.row.image_prompt) || shot.excerpt;
+  const rawPrompt = (video ? shot.row.video_prompt : shot.row.image_prompt) || shot.excerpt;
+  const prompt =
+    video && shot.row.video_prompt
+      ? humanizePromptText(shot.row.video_prompt, { formatMentions: false })
+      : rawPrompt;
   const drop = async (event: DragEvent) => {
     if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     event.preventDefault();

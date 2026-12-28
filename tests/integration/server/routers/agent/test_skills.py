@@ -198,8 +198,8 @@ def test_skill_archive_preview_fork_promotion_and_safe_export(instance):
     script = pm.layout.global_skills_dir / "dialogue/scripts/fetch.py"
     script.write_text("token = get_access_token()")
     assert client.get("/agent/skills/global/dialogue/export").status_code == 200
-    script.write_text('token = "my-secret-passphrase-123"')
+    script.write_text('token = "sk-proj-secretvalue123456"')
     blocked = client.get("/agent/skills/global/dialogue/export")
     assert blocked.status_code == 422
     assert "scripts/fetch.py" in blocked.json()["detail"]
-    assert "my-secret-passphrase-123" not in blocked.text
+    assert "sk-proj-secretvalue123456" not in blocked.text

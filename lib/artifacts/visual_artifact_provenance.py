@@ -19,7 +19,7 @@ from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_utils import require_image_prompt
 from lib.prompts.reference_image_numbering import reference_image_label
 from lib.script.grid.prompt_builder import project_grid_image_prompt
-from lib.script.reference_video.text_parser import render_matched_mentions, strip_speech_marks
+from lib.script.reference_video.text_parser import has_say_tag, render_matched_mentions, strip_speech_marks
 from lib.script.script_models import ResolvedReferenceAsset
 
 
@@ -415,10 +415,13 @@ def build_storyboard_video_artifact_visual_basis(
             raise ValueError("visual_prompt is pending; a storyboard video has no visual basis yet")
         projected_prompt = None
     elif isinstance(visual_prompt, str):
-        visual_text = visual_prompt.strip()
-        if not visual_text:
+        raw_trimmed = visual_prompt.strip()
+        if not raw_trimmed:
             raise ValueError("visual_prompt must not be empty")
-        projected_prompt = visual_text
+        if has_say_tag(raw_trimmed):
+            projected_prompt = "\n".join(strip_speech_marks(line) for line in raw_trimmed.splitlines()).strip()
+        else:
+            projected_prompt = raw_trimmed
     else:
         raise ValueError("visual_prompt must be a string")
     if storyboard_image is None and not absent:

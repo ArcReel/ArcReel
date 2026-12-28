@@ -493,7 +493,8 @@ class TestExecuteTtsTask:
                 "video_units": [
                     {
                         "unit_id": "E1U2",
-                        "text": "镜头缓缓推进。\n{只属于第二单元的旁白。}",
+                        "text": "镜头缓缓推进。",
+                        "voiceover": "只属于第二单元的旁白。",
                     }
                 ],
             },

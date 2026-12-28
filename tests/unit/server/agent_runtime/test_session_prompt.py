@@ -12,11 +12,11 @@ from server.agent_runtime.session_models import build_append_system_prompt
 @pytest.mark.parametrize(
     ("content", "generation", "fields"),
     [
-        ("drama", "storyboard", ("scenes[]", "scene_id", "utterances", "dialogue", "speaker=null")),
-        ("narration", "storyboard_image_to_video", ("segments[]", "segment_id", "novel_text", "utterances")),
+        ("drama", "storyboard", ("scenes[]", "scene_id", "<say", "voiceover")),
+        ("narration", "storyboard_image_to_video", ("segments[]", "segment_id", "novel_text")),
         ("ad", "storyboard", ("shots[]", "shot_id", "episode 1", "target_duration")),
-        ("drama", "reference_video", ("video_units[]", "unit_id", "verbatim")),
-        ("narration", "reference_video", ("video_units[]", "unit_id", "narrator")),
+        ("drama", "reference_video", ("video_units[]", "unit_id", "verbatim", "<say", "voiceover")),
+        ("narration", "reference_video", ("video_units[]", "unit_id", "narrator", "voiceover")),
         ("ad", "reference_video", ("video_units[]", "unit_id", "episode 1", "target_duration")),
     ],
 )
@@ -28,11 +28,15 @@ def test_prompt_only_describes_locked_project_mode(tmp_path: Path, content, gene
         assert other not in prompt
     if generation == "reference_video":
         assert "@[AssetName]" in prompt
+        assert '<say who="Character">line</say>' in prompt
         assert "image_prompt" not in prompt
         assert "utterances" not in prompt
     else:
         assert "@[Name] in image_prompt only refers to bound sheets" in prompt
-        assert "video_prompt uses plain text" in prompt
+        if content == "narration":
+            assert '<say who="Character">line</say>' not in prompt
+        else:
+            assert '<say who="Character">line</say>' in prompt
         assert "@[AssetName]" not in prompt
 
 
