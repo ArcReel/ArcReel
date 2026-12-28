@@ -743,7 +743,7 @@ class TestProjectEventService:
         scene = {
             "scene_id": "E1S01",
             "duration_seconds": 8,
-            "utterances": [{"kind": "dialogue", "speaker": "甲", "text": "旧台词"}],
+            "video_prompt": '推门 <say who="甲">旧台词</say>',
             "generated_assets": _pending_assets(),
         }
         script = {"episode": 1, "title": "第一集", "content_mode": "drama", "scenes": [scene]}
@@ -760,7 +760,7 @@ class TestProjectEventService:
             elif edited_input == "existing_script":
                 path = project_path / "scripts" / "episode_1.json"
                 data = json.loads(path.read_text(encoding="utf-8"))
-                data["scenes"][0]["utterances"][0]["text"] = "新台词，比旧台词长"
+                data["scenes"][0]["video_prompt"] = '推门 <say who="甲">新台词，比旧台词长</say>'
                 path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
             else:
                 other = {**script, "episode": 2, "title": "第二集"}
@@ -993,7 +993,7 @@ async def test_task_terminal_batch_rebuilds_incomplete_snapshot_even_when_stamp_
     scene = {
         "scene_id": "E1S01",
         "duration_seconds": 8,
-        "utterances": [{"kind": "dialogue", "speaker": "甲", "text": "台词"}],
+        "video_prompt": '推门 <say who="甲">台词</say>',
         "generated_assets": _pending_assets(),
     }
     script = {"episode": 1, "title": "第一集", "content_mode": "drama", "scenes": [scene]}

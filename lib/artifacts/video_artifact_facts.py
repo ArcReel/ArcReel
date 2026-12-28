@@ -227,7 +227,7 @@ def _validate_visual_inputs(basis: ArtifactBasis) -> None:
             raise ValueError("storyboard visual basis has invalid canonical inputs")
         prompt = inputs["visual_prompt"]
         prompt_valid = (
-            (_nonempty(prompt))
+            isinstance(prompt, str)
             or (
                 isinstance(prompt, Mapping)
                 and set(prompt) == {"action", "camera_motion"}

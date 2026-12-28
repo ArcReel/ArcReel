@@ -1,38 +1,21 @@
-"""参考生视频路径的三段论渲染：unit 内容 + 资产表 + 能力档 → 发给视频模型的 prompt。
-
-第一段（主体绑定 + 声音声明）与第三段（风格块 + 负向约束）在渲染期机械生成，不依赖 LLM 自觉；
-三段分工：
-
-- **第一段**：``<X>@图片N`` 简式绑定（图片编号 = 随请求发出的参考图顺序）+ 声音声明集中
-  声明区（``<X>的台词音色参考 @音频N，只取音色、语速与情绪，台词以正文为准，声音特征：…``）。听得到声音的 A/B 类均注入声音特征，
-  两条无声路径（模型不产音的 C 类、本集关闭音频）都不注入
-- **第二段**：单元正文 + 角色台词记号（``<X>说 {台词}``）；无归属旁白（裸 ``{台词}``）
-  不下发视频模型，由 TTS / 后期配音承担
-- **第三段**：共享风格块 + ``Avoid`` 行（视频负向提示词，本路径的反向约束全部由它承担）；
-  画面里有两个及以上不同角色时追加分身或双胞胎排除项。带商品参考图时其后再接商品高保真声明
-
-所有创作类型的输入均是 unit 正文这一段自由文本，正文只写第二段；主体绑定与参考图顺序都经
-``@[X]`` mention 解析派生（:func:`render_unit_prompt`）。文本不含绝对秒数，时长走请求字段。
-"""
-
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from lib.project.asset_types import BUCKET_KEY, asset_name_comparison_key, normalize_asset_bucket
-from lib.prompts.prompt_utils import PRODUCT_FIDELITY, VIDEO_AVOID, media_style_lines
-from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
+from lib.prompts.prompt_style import PRODUCT_FIDELITY, VIDEO_AVOID, media_style_lines
+from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog, split_derivative_reference
 from lib.script.reference_video.script_preview import (
     WARN_UNREGISTERED_MENTION,
     derive_utterances,
     derive_voice_bindings,
 )
 from lib.script.reference_video.text_parser import (
-    SpeechMark,
     extract_mentions,
     render_mentions_as_subjects,
     resolve_references,
+    split_prompt_lines,
     split_speech_line,
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
@@ -136,7 +119,16 @@ def _render_unit_prompt(
     warnings = [_warning_unregistered(name) for name in missing] + warnings
     subjects = {ref.name for ref in registered}
 
-    character_image_no = {ref.name: i for i, ref in enumerate(resolved_refs, start=1) if ref.type == "character"}
+    character_image_no: dict[str, int] = {}
+    for i, ref in enumerate(resolved_refs, start=1):
+        if ref.type != "character" or not ref.name:
+            continue
+        entry = catalog.lookup("character", ref.name)
+        base_name = entry.asset_name if entry is not None else split_derivative_reference(ref.name)[0]
+        if not base_name:
+            continue
+        if ref.name == base_name or base_name not in character_image_no:
+            character_image_no[base_name] = i
 
     characters = _character_bucket(project)
     bindings = derive_voice_bindings(
@@ -159,7 +151,7 @@ def _render_unit_prompt(
         settings,
         request_character_forms,
     )
-    body = _render_segment_two(text, subjects, characters, catalog)
+    body = _render_segment_two(text, subjects, characters, request_character_forms)
     lines = media_style_lines(project.get("style"), project.get("style_description"))
     lines.append(VIDEO_AVOID + ("、外形着装完全一致的分身或双胞胎" if len(co_present_characters) >= 2 else ""))
     parts = [declarations, body, "\n".join(lines)]
@@ -199,23 +191,18 @@ def _warning_unregistered(name: str) -> dict[str, Any]:
     return {"key": WARN_UNREGISTERED_MENTION, "params": {"name": name}}
 
 
+def _speaker_subject(speaker: str, character_forms: Mapping[str, Sequence[str]]) -> str:
+    forms = character_forms.get(speaker, ())
+    return forms[0] if len(forms) == 1 else speaker
+
+
 def _render_voice_declarations(
     speakers: list[str],
     audio_no: dict[str, int],
     characters: dict,
     settings: VoiceRenderSettings,
+    character_forms: Mapping[str, Sequence[str]],
 ) -> list[str]:
-    """声音声明行：``<X>的台词音色参考 @音频N，只取音色、语速与情绪，台词以正文为准，声音特征：…``。剧集与 ad 路径共用——两者的
-    主体绑定行统一使用 mention 派生的 ``ReferenceResource``；声音声明只认「已登记的
-    dialogue speaker」，与主体绑定行解耦，可整段复用。
-
-    两条无声路径（``settings.is_silent``：模型不产音的 C 类、本集关闭音频）都不注入声音声明；
-    听得到声音的 A/B 类均注入声音特征——官方建议音色还原不佳时补描述。台词渲染不受影响，
-    照常进第二段（见 :func:`_render_segment_two`）。
-
-    角色记录非 dict（外部编辑写坏的 project.json）按无声音特征处理，不索引脏值，保持
-    软降级口径而非崩溃。
-    """
     if settings.is_silent:
         return []
     lines: list[str] = []
@@ -228,7 +215,8 @@ def _render_voice_declarations(
         if voice_style:
             parts.append(f"声音特征：{voice_style}")
         if parts:
-            lines.append(f"<{name}>的" + "，".join(parts) + "。")
+            subject = _speaker_subject(name, character_forms)
+            lines.append(f"<{subject}>的" + "，".join(parts) + "。")
     return lines
 
 
@@ -276,7 +264,7 @@ def _render_segment_one(
     if bindings:
         lines.append(bindings + "。")
     lines.extend(_render_form_declarations(character_forms))
-    lines.extend(_render_voice_declarations(speakers, audio_no, characters, settings))
+    lines.extend(_render_voice_declarations(speakers, audio_no, characters, settings, character_forms))
     return "\n".join(lines)
 
 
@@ -321,50 +309,24 @@ _MARK_SEPARATORS = _MARK_JOINERS + _MARK_TERMINATORS
 _MARK_SPACES = " \t\u3000"
 
 
-def _render_segment_two(text: str, subjects: Collection[str], characters: dict, catalog: ReferenceCatalog) -> str:
-    """单元正文段：画面描述做 mention 替换，发声记号就地重组为官方句式。
-
-    ``subjects`` 是已登记的 mention 名（未经能力上限裁剪）——主体记号 ``<X>`` 表达「画面里的
-    这个人 / 物」，不指向图号，故与参考图编号解耦：裁掉图的名字照样是主体，只有未登记的
-    mention 才留编辑器原文（配 ``ref_warn_unregistered_mention``）。
-
-    正文逐行原样渲染，不再重排或加分段前缀：正文是作者写下的唯一真相，行文顺序即传达顺序。
-    记号可写在行内任意位置，重组按位置就地替换、描述部分留在原处。说话人按**资产表**判定
-    而非参考图列表：纯画外角色无参考图，台词照常重组。未登记的说话人按原文发送（warning 已由
-    :func:`derive_voice_bindings` 发出），未被识别成记号的花括号同样原样发送——不做剥除，
-    作者能在成片里看见自己写坏的那一段。
-
-    说话人位写下的形态与描述位同形：``@[张三/劲装]{台词}`` 渲染成 ``<张三/劲装>说 {台词}``，
-    同一角色在一条 prompt 里只有一种主体记号（见 ADR 0006）。声音仍绑本体——那是
-    ``SpeechMark.speaker`` 的职责，与画面上呈现哪套外观无关。写下的衍生没登记时退回本体记号，
-    与描述位「未登记的 mention 留原文」不同：说话人位的记号是渲染期重组出来的，没有原文可留。
-
-    无归属旁白（裸 ``{台词}``）整段丢弃、不进 prompt：叙述旁白只经 TTS 与后期配音交付
-    （ADR 0008），会产音的视频模型拿到这段文本会连提示语一起念出、或让画面人物对着
-    旁白对口型。同一行的画面描述照常渲染，只有记号本身消失。
-    """
+def _render_segment_two(
+    text: str,
+    subjects: Collection[str],
+    characters: dict,
+    character_forms: Mapping[str, Sequence[str]],
+) -> str:
     lines: list[str] = []
-    for line in text.splitlines():
+    for line in split_prompt_lines(text):
         pieces: list[str | None] = []
         for part in split_speech_line(line):
             if isinstance(part, str):
                 pieces.append(render_mentions_as_subjects(part, subjects))
-            elif not part.speaker:
-                pieces.append(None)
             elif part.speaker in characters:
-                pieces.append(f"<{_speaker_subject(part, catalog)}>说 {{{part.text}}}")
+                pieces.append(f"<{_speaker_subject(part.speaker, character_forms)}>说：“{part.text}”")
             else:
-                pieces.append(render_mentions_as_subjects(part.raw, subjects))
+                pieces.append(f"{part.speaker}说：“{part.text}”")
         lines.append(_join_line_pieces(pieces))
     return "\n".join(line for line in lines if line.strip())
-
-
-def _speaker_subject(mark: SpeechMark, catalog: ReferenceCatalog) -> str:
-    """说话人位的主体记号：写下且已登记的衍生取 ``本体/衍生``，否则取本体名。"""
-    reference = mark.speaker_reference
-    if mark.derivative and catalog.lookup("character", reference) is not None:
-        return reference
-    return mark.speaker
 
 
 def _join_line_pieces(pieces: list[str | None]) -> str:

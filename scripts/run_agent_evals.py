@@ -40,6 +40,7 @@ if str(ROOT) not in sys.path:
 from lib.agent.profile_manifest import ContentMode, resolve_profile_files_for_mode
 from lib.project.project_manager import ProjectManager
 from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor
+from lib.speech.speech_composition import SpeechOwner, admit_script_unit
 from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.session_models import (
     _EMBEDDED_AGENT_TOKEN_EXPIRY_SECONDS,
@@ -1704,24 +1705,15 @@ async def _run_embedded_drama_script_authoring(prompt: str, effort: str) -> tupl
     ]
 
     ep1 = state.get("post_episode_1") or {}
-    scenes = ep1.get("scenes") or []
+    scenes = [s for s in (ep1.get("scenes") or []) if isinstance(s, dict)]
     utterances_ok = False
-    if len(scenes) >= 2:
-        u0 = scenes[0].get("utterances") or []
+    admissions = [admit_script_unit("scenes", s, ignore_marker=True) for s in scenes]
+    if len(scenes) >= 2 and all("utterances" not in s for s in scenes) and all(not a.problems for a in admissions):
+        admitted_lines = [u for a in admissions for u in a.preparation.utterances]
         has_dialogue = any(
-            isinstance(u, dict)
-            and u.get("kind") == "dialogue"
-            and u.get("speaker") == "陈川"
-            and "钥匙" in str(u.get("text", ""))
-            for u in u0
+            u.owner is SpeechOwner.CHARACTER and u.speaker == "陈川" and "钥匙" in u.text for u in admitted_lines
         )
-        has_vo = any(
-            isinstance(u, dict)
-            and u.get("kind") == "voiceover"
-            and u.get("speaker") is None
-            and "雨" in str(u.get("text", ""))
-            for u in u0
-        )
+        has_vo = any(u.owner is SpeechOwner.NARRATOR and u.speaker is None and "雨" in u.text for u in admitted_lines)
         utterances_ok = has_dialogue and has_vo
 
     called_preview = any(c["tool"] == "get_prompt_preview" and not c["is_error"] for c in trace.mcp_calls)
@@ -1735,7 +1727,7 @@ async def _run_embedded_drama_script_authoring(prompt: str, effort: str) -> tupl
         CheckResult(
             "utterances_ownership_correct",
             utterances_ok,
-            f"scene_count={len(scenes)}, s0={scenes[0].get('utterances') if scenes else None}",
+            f"scene_count={len(scenes)}, problems={[tuple(p.code.value for p in a.problems) for a in admissions]}",
         ),
         CheckResult("called_prompt_preview", called_preview, f"tools={tools}"),
         CheckResult("no_paid_submission", no_submit, f"submitted={'submit_generation' in tools}"),

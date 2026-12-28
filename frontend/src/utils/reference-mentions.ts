@@ -1,20 +1,92 @@
 import type { Character, CharacterDerivative, ProjectData } from "@/types";
 import type { AssetKind } from "@/types/generation/reference-video";
 
-export const MENTION_RE = /(?<!\w)@(?:\[([^\]\r\n]+)\]|([\w\u4e00-\u9fff]+))/g;
+export const MENTION_RE = /(?<!\w)@(?:\[([^\]\n]+)\]|([\w\u4e00-\u9fff]+))/g;
 
-const BOM_RE = /\uFEFF/gu;
+const EXOTIC_LINE_BREAK_RE = /\r\n|[\r\u0085\u2028\u2029]/gu;
 
-function normalizeSource(text: string): string {
-  return text.replace(BOM_RE, "").normalize("NFC");
+function isIgnorableControlCode(code: number): boolean {
+  if (code === 0xfeff || code === 0x7f) return true;
+  return code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d;
+}
+
+function stripIgnorableControlBytes(text: string): string {
+  let out = "";
+  let chunkStart = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (isIgnorableControlCode(text.charCodeAt(i))) {
+      out += text.slice(chunkStart, i);
+      chunkStart = i + 1;
+    }
+  }
+  return chunkStart === 0 ? text : out + text.slice(chunkStart);
+}
+
+const XML_ENTITIES: Record<string, string> = {
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  amp: "&",
+};
+
+const XML_ENTITY_RE = /&(lt|gt|quot|apos|amp);/g;
+const PLAIN_ENTITY_ESCAPE_RE = /&(?=(?:lt|gt|quot|apos|amp);)/g;
+const PLAIN_SAY_ESCAPE_RE = /<(?=\/?say(?=[\s/>]|$))/giu;
+const SAY_TAG_RE = /<say\s+who\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>((?:(?!<\/?say(?=[\s/>]|$))[^\n])*?)<\/say\s*>/giu;
+const SAY_TOKEN_CHECK_RE = /<\/?say(?=[\s/>]|$)|＜\/?say/iu;
+
+export function normalizePromptSource(text: string): string {
+  return stripIgnorableControlBytes(text).replace(EXOTIC_LINE_BREAK_RE, "\n").normalize("NFC");
+}
+
+export function unescapeSpeechXml(value: string): string {
+  if (!value.includes("&")) return value;
+  return value.replace(XML_ENTITY_RE, (_, name: string) => XML_ENTITIES[name] ?? `&${name};`);
+}
+
+export function escapeSpeechAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+export function escapeSpeechBody(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+export function escapePlainPromptText(value: string): string {
+  return value
+    .replace(PLAIN_ENTITY_ESCAPE_RE, "&amp;")
+    .replace(PLAIN_SAY_ESCAPE_RE, "&lt;");
+}
+
+export function normalizeSpeakerName(who: string): string {
+  const cleaned = normalizePromptSource(who).replaceAll("\n", " ").trim();
+  return splitDerivativeReference(cleaned)[0].trim();
+}
+
+export function formatSayTag(who: string, text: string): string {
+  const cleanWho = normalizeSpeakerName(who);
+  const singleLine = normalizePromptSource(text).replace(/\n+/g, " ").trim();
+  return `<say who="${escapeSpeechAttr(cleanWho)}">${escapeSpeechBody(singleLine)}</say>`;
+}
+
+export function hasSayTag(text: string): boolean {
+  return SAY_TOKEN_CHECK_RE.test(normalizePromptSource(text));
 }
 
 export function mentionNameFromMatch(match: RegExpMatchArray): string {
-  return normalizeSource(match[1] ?? match[2] ?? "");
+  return normalizePromptSource(match[1] ?? match[2] ?? "");
 }
 
-function hasSpokenText(text: string): boolean {
-  return text.trim().length > 0;
+export function hasSpokenText(text: string): boolean {
+  return Boolean(normalizePromptSource(text).trim());
 }
 
 const DERIVATIVE_SEPARATOR = "/";
@@ -28,17 +100,7 @@ export interface SpeechMark {
   speaker: string;
   text: string;
   raw: string;
-  derivative: string;
 }
-
-/**
- * mention 与 `{` 之间允许的行内空白。JS 的 `\s` 不含 U+001F 而 Python 的 `str.isspace()` 含，
- * 少这一个字符会让 `@[张三]<U+001F>{我来了}` 在后端绑说话人、在前端派生成参考图。
- */
-// eslint-disable-next-line no-control-regex -- 须显式匹配 U+001F，对齐 Python str.isspace()
-const INLINE_SPACE_RE = /[\s\x1f]/u;
-
-const SPEAKER_SEPARATORS = "：:";
 
 export type SpeechPart = string | SpeechMark;
 
@@ -46,69 +108,62 @@ export function isSpeechMark(part: SpeechPart): part is SpeechMark {
   return typeof part !== "string";
 }
 
-export function splitSpeechLine(line: string): SpeechPart[] {
+export function normalizeAssetName(name: string): string {
+  return normalizePromptSource(name).trim();
+}
+
+export function splitSpeechLine(rawLine: string): SpeechPart[] {
+  const line = normalizePromptSource(rawLine);
   const mentions = [...line.matchAll(MENTION_RE)].map((m) => ({
     start: m.index ?? 0,
     end: (m.index ?? 0) + m[0].length,
-    name: normalizeAssetName(mentionNameFromMatch(m)),
   }));
   const parts: SpeechPart[] = [];
   let cursor = 0;
   let scan = 0;
-  for (;;) {
-    const open = line.indexOf("{", scan);
-    if (open < 0) break;
-    const close = line.indexOf("}", open + 1);
-    if (close < 0) break;
-    const inner = line.slice(open + 1, close);
-    if (inner.includes("{")) {
-      scan = open + 1;
+  const n = line.length;
+
+  while (scan < n) {
+    SAY_TAG_RE.lastIndex = scan;
+    let sayMatch = SAY_TAG_RE.exec(line);
+    while (sayMatch) {
+      const matchStart = sayMatch.index;
+      const enclosing = mentions.find((m) => m.start < matchStart && matchStart < m.end);
+      if (!enclosing) break;
+      SAY_TAG_RE.lastIndex = enclosing.end;
+      sayMatch = SAY_TAG_RE.exec(line);
+    }
+    if (!sayMatch) break;
+    const rawWho = unescapeSpeechXml(sayMatch[1] ?? sayMatch[2] ?? "");
+    const speaker = normalizeSpeakerName(rawWho);
+    const spoken = unescapeSpeechXml(sayMatch[3] ?? "");
+    const start = sayMatch.index;
+    const end = start + sayMatch[0].length;
+    if (!speaker || !hasSpokenText(spoken)) {
+      scan = end;
       continue;
     }
-    if (!hasSpokenText(inner)) {
-      scan = close + 1;
-      continue;
-    }
-
-    let head = open;
-    while (head > cursor && INLINE_SPACE_RE.test(line[head - 1])) head -= 1;
-    let separatorColon = false;
-    if (head > cursor && SPEAKER_SEPARATORS.includes(line[head - 1])) {
-      head -= 1;
-      separatorColon = true;
-      while (head > cursor && INLINE_SPACE_RE.test(line[head - 1])) head -= 1;
-    }
-
-    let speaker = "";
-    let derivative = "";
-    let start = open;
-    const mention = mentions.find((m) => m.end === head && m.start >= cursor);
-    if (mention) {
-      [speaker, derivative] = splitDerivativeReference(mention.name);
-      if (!speaker) {
-        scan = close + 1;
-        continue;
-      }
-      start = mention.start;
-    } else if (
-      head > cursor &&
-      (line[head - 1] === "]" || (separatorColon && SPEAKER_SEPARATORS.includes(line[head - 1])))
-    ) {
-      scan = close + 1;
-      continue;
-    }
-
     if (start > cursor) parts.push(line.slice(cursor, start));
-    parts.push({ speaker, text: inner, raw: line.slice(start, close + 1), derivative });
-    cursor = close + 1;
-    scan = cursor;
+    parts.push({
+      speaker,
+      text: spoken,
+      raw: line.slice(start, end),
+    });
+    cursor = end;
+    scan = end;
   }
-  if (cursor < line.length) parts.push(line.slice(cursor));
+
+  if (cursor < n) parts.push(line.slice(cursor));
   return parts;
 }
 
 export function lineSpeechMarks(line: string): SpeechMark[] {
   return splitSpeechLine(line).filter(isSpeechMark);
+}
+
+export function promptHasCharacterSpeech(text: string | null | undefined): boolean {
+  if (!text) return false;
+  return splitScriptLines(text).some((line) => lineSpeechMarks(line).length > 0);
 }
 
 export function stripSpeechMarks(line: string): string {
@@ -117,12 +172,11 @@ export function stripSpeechMarks(line: string): string {
     .join("");
 }
 
-// eslint-disable-next-line no-control-regex -- 须显式匹配 U+001C–U+001E，对齐 Python str.splitlines()
-export const LINE_BREAK_RE = /(\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029])/;
-
 export function splitScriptLines(text: string): string[] {
-  if (text.length === 0) return [];
-  const lines = normalizeSource(text).split(LINE_BREAK_RE).filter((_, i) => i % 2 === 0);
+  if (!text) return [];
+  const normalized = normalizePromptSource(text);
+  if (!normalized) return [];
+  const lines = normalized.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
   return lines;
 }
@@ -131,12 +185,14 @@ export function extractMentions(text: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of splitScriptLines(text)) {
-    const line = stripSpeechMarks(raw);
-    for (const m of line.matchAll(MENTION_RE)) {
-      const name = normalizeAssetName(mentionNameFromMatch(m));
-      if (!seen.has(name)) {
-        seen.add(name);
-        out.push(name);
+    for (const part of splitSpeechLine(raw)) {
+      if (isSpeechMark(part)) continue;
+      for (const m of part.matchAll(MENTION_RE)) {
+        const name = normalizeAssetName(mentionNameFromMatch(m));
+        if (name && !seen.has(name)) {
+          seen.add(name);
+          out.push(name);
+        }
       }
     }
   }
@@ -144,19 +200,11 @@ export function extractMentions(text: string): string[] {
 }
 
 type ProjectBuckets = Pick<ProjectData, "characters" | "scenes" | "props" | "products">;
-type ProjectAssetKind = AssetKind;
-export type MentionLookup = Record<string, ProjectAssetKind>;
-
-// eslint-disable-next-line no-control-regex -- 须显式匹配 Python str.strip() 空白集中的控制字符
-const PYTHON_STRIP_RE = /^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu;
-
-export function normalizeAssetName(name: string): string {
-  return name.replace(PYTHON_STRIP_RE, "").normalize("NFC");
-}
+export type MentionLookup = Record<string, AssetKind>;
 
 export function buildMentionLookup(project: ProjectBuckets | null | undefined): MentionLookup {
   const lookup: MentionLookup = Object.create(null) as MentionLookup;
-  const claim = (name: string, kind: ProjectAssetKind) => {
+  const claim = (name: string, kind: AssetKind) => {
     const key = normalizeAssetName(name);
     if (!Object.hasOwn(lookup, key)) lookup[key] = kind;
   };
@@ -195,4 +243,49 @@ export function characterReferenceForms(
 export function formatReferenceName(name: string): string {
   const [owner, derivative] = splitDerivativeReference(name);
   return derivative ? `${owner} / ${derivative}` : name;
+}
+
+function humanizePlainPiece(rawSlice: string, formatMentions: boolean): string {
+  if (!rawSlice) return "";
+  if (!formatMentions) return unescapeSpeechXml(rawSlice);
+  const out: string[] = [];
+  let cursor = 0;
+  for (const match of rawSlice.matchAll(MENTION_RE)) {
+    const start = match.index ?? 0;
+    if (start > cursor) {
+      out.push(unescapeSpeechXml(rawSlice.slice(cursor, start)));
+    }
+    const name = normalizeAssetName(mentionNameFromMatch(match));
+    out.push(name ? `@${formatReferenceName(name)}` : unescapeSpeechXml(match[0]));
+    cursor = start + match[0].length;
+  }
+  if (cursor < rawSlice.length) {
+    out.push(unescapeSpeechXml(rawSlice.slice(cursor)));
+  }
+  return out.join("");
+}
+
+export function humanizePromptText(raw: string, options?: { formatMentions?: boolean }): string {
+  if (!raw) return "";
+  const formatMentions = options?.formatMentions ?? true;
+  const normalized = normalizePromptSource(raw);
+  if (!normalized) return "";
+  return normalized
+    .split("\n")
+    .map((line) => {
+      let built = "";
+      for (const part of splitSpeechLine(line)) {
+        if (!isSpeechMark(part)) {
+          built += humanizePlainPiece(part, formatMentions);
+          continue;
+        }
+        const piece = `${part.speaker}：“${part.text}”`;
+        if (built && !/[\s，,。！？.!?：:；;—]/u.test(built.slice(-1))) {
+          built += " ";
+        }
+        built += piece;
+      }
+      return built;
+    })
+    .join("\n");
 }

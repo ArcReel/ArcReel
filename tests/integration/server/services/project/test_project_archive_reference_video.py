@@ -197,7 +197,7 @@ class TestProjectArchiveReferenceVideo:
         pm = ProjectManager(tmp_path / "projects")
         unit = _build_unit(
             video_clip="reference_videos/E1U1.mp4",
-            text=f"@[{name_nfc}] 走进门。\n@[{name_nfc}]{{我回来了。}}",
+            text=f'@[{name_nfc}] 走进门。\n<say who="{name_nfc}">我回来了。</say>',
         )
         project_dir = _create_reference_video_project(pm, unit=unit)
         project = pm.load_project("refdemo")

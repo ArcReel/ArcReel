@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { Mic } from "lucide-react";
 import { cn } from "cn";
 import { assetColor } from "@/utils/asset-colors";
 import { Popover, PopoverContent } from "@/components/ui/popover";
@@ -10,7 +11,13 @@ import {
 } from "@/components/shared/media/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useProjectsStore } from "@/stores/projects-store";
-import { formatReferenceName, normalizeAssetName, splitDerivativeReference } from "@/utils/reference-mentions";
+import {
+  characterReferenceForms,
+  formatReferenceName,
+  normalizeAssetName,
+  splitDerivativeReference,
+} from "@/utils/reference-mentions";
+import type { ProjectData } from "@/types";
 import type { AssetKind } from "@/types/generation/reference-video";
 
 export const MENTION_PICKER_DEFAULT_ID = "reference-editor-picker";
@@ -21,6 +28,29 @@ export interface MentionCandidate {
   originals?: string[];
 }
 
+export function buildMentionCandidates(
+  project: ProjectData | null | undefined,
+): Record<AssetKind, MentionCandidate[]> {
+  const product = Object.entries(project?.products ?? {}).map(([name, item]) => ({
+    name,
+    imagePath: item.product_sheet || item.reference_images?.[0] || null,
+    originals: item.product_sheet ? undefined : item.reference_images,
+  }));
+  const scene = Object.entries(project?.scenes ?? {}).map(([name, item]) => ({
+    name,
+    imagePath: item.scene_sheet || null,
+  }));
+  const prop = Object.entries(project?.props ?? {}).map(([name, item]) => ({
+    name,
+    imagePath: item.prop_sheet || null,
+  }));
+  const character = characterReferenceForms(project?.characters).map((form) => ({
+    name: form.name,
+    imagePath: form.asset.character_sheet ?? null,
+  }));
+  return { product, character, scene, prop };
+}
+
 type TabKey = "all" | AssetKind;
 
 export interface MentionPickerProps {
@@ -28,6 +58,7 @@ export interface MentionPickerProps {
   query: string;
   candidates: Partial<Record<AssetKind, MentionCandidate[]>>;
   onSelect: (ref: { type: AssetKind; name: string }) => void;
+  onSelectSpeech?: (name: string) => void;
   onClose: () => void;
   projectName?: string;
   className?: string;
@@ -62,6 +93,7 @@ interface MentionOptionRowProps {
   onPointerMove: (x: number, y: number) => void;
   onPointerEnter: (x: number, y: number) => void;
   onSelect: () => void;
+  onSelectSpeech?: () => void;
 }
 
 function MentionOptionRow({
@@ -73,6 +105,7 @@ function MentionOptionRow({
   onPointerMove,
   onPointerEnter,
   onSelect,
+  onSelectSpeech,
 }: MentionOptionRowProps) {
   const { t } = useTranslation("dashboard");
   const palette = assetColor(kind);
@@ -107,8 +140,8 @@ function MentionOptionRow({
         }
       }}
       className={cn(
-        "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-fast",
-        active ? "bg-primary/15 text-foreground" : "text-subtle-foreground hover:bg-muted",
+        "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors duration-fast",
+        active ? "bg-primary/14 text-foreground" : "text-subtle-foreground hover:bg-muted/80",
       )}
     >
       {previewItem ? (
@@ -151,6 +184,26 @@ function MentionOptionRow({
           </span>
         )}
       </span>
+      {onSelectSpeech && (
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid={`picker-say-${item.name}`}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onSelectSpeech();
+          }}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/65 bg-background/85 px-2 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-amber-500/45 hover:bg-amber-500/12 hover:text-foreground"
+        >
+          <Mic aria-hidden className="size-3 opacity-75" />
+          {t("rich_prompt_speak_action")}
+        </button>
+      )}
     </div>
   );
 }
@@ -160,6 +213,7 @@ export function MentionPicker({
   query,
   candidates,
   onSelect,
+  onSelectSpeech,
   onClose,
   projectName,
   className,
@@ -307,7 +361,7 @@ export function MentionPicker({
           finalFocus={returnFocusRef}
           onFullscreenOpenChange={handlePreviewOpenChange}
         >
-          <div role="tablist" aria-label={t("reference_picker_title")} className="flex flex-wrap border-b border-border">
+          <div role="tablist" aria-label={t("reference_picker_title")} className="flex flex-wrap border-b border-border/60 px-2.5 pt-1">
             {TAB_ORDER.map((tab) => {
               const count =
                 tab === "all"
@@ -322,14 +376,14 @@ export function MentionPicker({
                   aria-selected={isActive}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setActiveTab(tab)}
-                  className={`focus-ring flex items-center gap-1 border-b-2 px-1.5 py-1.5 text-xs transition-colors duration-fast ${
+                  className={`focus-ring flex items-center gap-1 border-b-2 px-2 py-1.5 text-xs transition-colors duration-fast ${
                     isActive
                       ? "border-primary font-medium text-foreground"
                       : "border-transparent text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   <span>{t(`reference_picker_tab_${tab}`)}</span>
-                  <span className="tabular-nums">{count}</span>
+                  <span className="tabular-nums opacity-75">{count}</span>
                 </button>
               );
             })}
@@ -338,7 +392,7 @@ export function MentionPicker({
             id={listboxId ?? MENTION_PICKER_DEFAULT_ID}
             role="listbox"
             aria-label={t("reference_picker_title")}
-            className={`relative max-h-60 overflow-y-auto ${className ?? ""}`}
+            className={`relative max-h-60 overflow-y-auto p-1.5 ${className ?? ""}`}
           >
             {empty && (
               <p className="px-3 py-4 text-center text-xs text-muted-foreground">{t("reference_picker_empty")}</p>
@@ -382,6 +436,9 @@ export function MentionPicker({
                             if (clampedActive !== globalIndex) setActiveIndex(globalIndex);
                           }}
                           onSelect={() => onSelect({ type: kind, name: item.name })}
+                          onSelectSpeech={
+                            kind === "character" && onSelectSpeech ? () => onSelectSpeech(item.name) : undefined
+                          }
                         />
                       );
                     })}

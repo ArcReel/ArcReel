@@ -1,5 +1,12 @@
 import type { AssetSheetType } from "@/types";
-import { extractMentions, lineSpeechMarks, splitScriptLines, type MentionLookup } from "@/utils/reference-mentions";
+import {
+  extractMentions,
+  lineSpeechMarks,
+  normalizeAssetName,
+  splitDerivativeReference,
+  splitScriptLines,
+  type MentionLookup,
+} from "@/utils/reference-mentions";
 import { identity, shotAssetFields, type Kind, type Shot } from "./content";
 
 export interface Paragraph {
@@ -43,15 +50,30 @@ export function references(shot: Shot, kind: Kind, lookup: MentionLookup) {
   function add(type: AssetSheetType, name: string) {
     if (name.trim()) refs.set(type + "/" + name, { type, name });
   }
+  const hasBaseCharacter = (speaker: string) => {
+    const target = normalizeAssetName(speaker);
+    for (const item of refs.values()) {
+      if (item.type === "character" && normalizeAssetName(splitDerivativeReference(item.name)[0]) === target) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const addSpeaker = (speaker: string) => {
+    if (speaker && !hasBaseCharacter(speaker)) add("character", speaker);
+  };
   for (const { key } of shotAssetFields(kind)) {
     const type = key === "scenes" ? "scene" : key === "props" ? "prop" : key === "products_in_shot" ? "product" : "character";
     for (const name of (shot[key] as string[] | undefined) ?? []) add(type, name);
   }
-  for (const line of shot.utterances ?? []) if (line.speaker) add("character", line.speaker);
   if (kind === "video_units") {
     for (const name of extractMentions(shot.text ?? "")) if (lookup[name]) add(lookup[name], name);
     for (const line of splitScriptLines(shot.text ?? "")) {
-      for (const mark of lineSpeechMarks(line)) if (mark.speaker) add("character", mark.speaker);
+      for (const mark of lineSpeechMarks(line)) addSpeaker(mark.speaker);
+    }
+  } else if (shot.video_prompt) {
+    for (const line of splitScriptLines(shot.video_prompt)) {
+      for (const mark of lineSpeechMarks(line)) addSpeaker(mark.speaker);
     }
   }
   return [...refs.values()];

@@ -6,7 +6,7 @@ from lib.script.script_models import (
     AdShot,
     DramaScene,
     NarrationSegment,
-    Utterance,
+    ReferenceVideoUnit,
     get_generated_assets,
     item_duration,
     script_duration_total,
@@ -32,39 +32,80 @@ class TestScriptModels:
         assert "segment_break" not in shot.model_dump()
         assert "segment_break" not in model.model_json_schema()["properties"]
 
-    def test_drama_scene_utterances_round_trips_ordered(self):
-        """utterances 按时序接受 dialogue / voiceover 混合条目并 round-trip 不丢、不重排。"""
-        utterances = [
-            Utterance(kind="voiceover", text="多年以后，她仍记得那个夜晚。"),
-            Utterance(kind="dialogue", speaker="王", text="你来了。"),
-            Utterance(kind="voiceover", text="那是命运的开端。"),
-        ]
+    def test_drama_scene_and_reference_unit_round_trip_inline_say_and_voiceover(self):
         scene = DramaScene(
             scene_id="E1S01",
             characters_in_scene=["王"],
             image_prompt="场景",
-            video_prompt="转身",
-            utterances=utterances,
+            video_prompt='转身 <say who="王">你来了。</say>',
+            voiceover="多年以后，她仍记得那个夜晚。",
         )
-        dumped = scene.model_dump()
-        assert dumped["utterances"] == [
-            {"kind": "voiceover", "speaker": None, "text": "多年以后，她仍记得那个夜晚。"},
-            {"kind": "dialogue", "speaker": "王", "text": "你来了。"},
-            {"kind": "voiceover", "speaker": None, "text": "那是命运的开端。"},
-        ]
-        assert DramaScene.model_validate(dumped).utterances == utterances
+        dumped_scene = scene.model_dump()
+        assert dumped_scene["video_prompt"] == '转身 <say who="王">你来了。</say>'
+        assert dumped_scene["voiceover"] == "多年以后，她仍记得那个夜晚。"
+        assert "utterances" not in dumped_scene
+        assert DramaScene.model_validate(dumped_scene) == scene
 
-    def test_utterance_dialogue_requires_speaker(self):
-        """kind ⇄ speaker：dialogue 必带非空 speaker，缺失 / 空白则校验失败。"""
-        with pytest.raises(ValidationError):
-            Utterance(kind="dialogue", text="台词无说话人")
-        with pytest.raises(ValidationError):
-            Utterance(kind="dialogue", speaker="   ", text="空白说话人")
+        unit = ReferenceVideoUnit(
+            unit_id="E1U1",
+            text='@[王] 转身 <say who="王">你来了。</say>',
+            voiceover="那是命运的开端。",
+            duration_seconds=5,
+        )
+        dumped_unit = unit.model_dump()
+        assert dumped_unit["text"] == '@[王] 转身 <say who="王">你来了。</say>'
+        assert dumped_unit["voiceover"] == "那是命运的开端。"
+        assert "utterances" not in dumped_unit
+        assert ReferenceVideoUnit.model_validate(dumped_unit) == unit
 
-    def test_utterance_voiceover_rejects_speaker(self):
-        """kind ⇄ speaker：voiceover 不得带 speaker。"""
-        with pytest.raises(ValidationError):
-            Utterance(kind="voiceover", speaker="王", text="画外音不该有说话人")
+    @pytest.mark.parametrize(
+        ("model", "payload"),
+        [
+            (
+                NarrationSegment,
+                {
+                    "segment_id": "E1S01",
+                    "novel_text": "原文",
+                    "characters_in_segment": [],
+                    "utterances": [],
+                },
+            ),
+            (
+                DramaScene,
+                {
+                    "scene_id": "E1S01",
+                    "characters_in_scene": [],
+                    "utterances": [],
+                },
+            ),
+            (
+                AdShot,
+                {
+                    "shot_id": "E1S01",
+                    "section": "hook",
+                    "voiceover_text": "",
+                    "image_prompt": "场景",
+                    "video_prompt": "转身",
+                    "utterances": [],
+                },
+            ),
+            (
+                ReferenceVideoUnit,
+                {
+                    "unit_id": "E1U1",
+                    "text": "转身",
+                    "duration_seconds": 4,
+                    "utterances": [],
+                },
+            ),
+        ],
+    )
+    def test_all_unit_models_reject_legacy_utterances_field(self, model, payload):
+        with pytest.raises(ValidationError) as exc_info:
+            model.model_validate(payload)
+        assert any(
+            err["type"] == "extra_forbidden" and err["loc"] == ("utterances",) for err in exc_info.value.errors()
+        )
 
     def test_duration_rejects_zero(self):
         with pytest.raises(ValidationError):
@@ -100,13 +141,6 @@ class TestAdScriptModels:
 
 
 class TestItemDurationCoercion:
-    """剧本条目时长的脏数据归一——单一真相源，读时计算/写盘重算/落盘估算三处共用。
-
-    校验失败降级保存的原始 dict 会把 None/bool/负数/字符串/缺失等脏值带到读路径，
-    历史上三份兜底表 + 三套守卫互异（读时计算侧缺 None 守卫致 sum() TypeError、
-    项目列表 API 5xx）。此处穷举脏值矩阵 × 四骨架，锁定单点化后的统一口径。
-    """
-
     @pytest.mark.parametrize(("kind", "expected"), [("segments", 4), ("scenes", 8), ("shots", 0), ("video_units", 0)])
     @pytest.mark.parametrize(
         "dirty",

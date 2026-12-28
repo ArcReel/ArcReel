@@ -1076,7 +1076,6 @@ async def execute_video_task(
             seed=seed,
             requested_generate_audio=requested_generate_audio,
             content_mode=content_mode,
-            utterances=item.get("utterances"),
             voice_characters=(None if ctx.video.is_silent else project.get("characters"))
             if content_mode == "drama"
             else None,
@@ -1089,7 +1088,6 @@ async def execute_video_task(
 
     prompt_text = render_storyboard_video_prompt(
         prompt,
-        item if isinstance(item, dict) else None,
         content_mode=content_mode,
         voice_characters=(None if ctx.video.is_silent else (project.get("characters") or {}))
         if content_mode == "drama"

@@ -59,12 +59,17 @@ from lib.script.patch_operations import PatchMoveOperation as MoveAfterOperation
 from lib.script.patch_operations import PatchRemoveOperation as RemoveOperation
 from lib.script.patch_operations import PatchUpdateOperation as UpdateOperation
 from lib.script.prompt_authoring_scope import VISUAL_LAYER_FIELDS, visual_layer_complete
-from lib.script.reference_video.text_parser import mention_names, speech_speaker_references
+from lib.script.reference_video.text_parser import (
+    canonicalize_speech_tags,
+    dialogue_speakers,
+    referenced_asset_names,
+)
 from lib.script.script_editor import (
     ScriptEditError,
     new_item_id,
     new_item_ids,
     patch_field,
+    replace_in_field,
     resolve_items,
     split_segment,
 )
@@ -80,7 +85,12 @@ from lib.script.script_models import PENDING_AUTHORING_FIELD
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS
 from lib.script.script_structure_validator import validate_script_structure
 from lib.script.storyboard_mentions import storyboard_mention_warnings
-from lib.speech.speech_composition import SpeechAdmission, admit_script_unit, refresh_video_unit_replan_state
+from lib.speech.speech_composition import (
+    SpeechAdmission,
+    SpeechProblemCode,
+    admit_script_unit,
+    refresh_video_unit_replan_state,
+)
 from lib.telemetry.client import telemetry
 
 logger = logging.getLogger(__name__)
@@ -592,9 +602,59 @@ class ScriptBatchEditor:
                         )
                     )
                 warnings: list[dict[str, Any]] = []
+                is_history_op = bool(command.operations) and isinstance(command.operations[0], HistoryOperation)
+                original_items, original_id_field, _ = resolve_items(original)
+                original_rows = {
+                    str(row.get(original_id_field)): row
+                    for row in original_items
+                    if isinstance(row, dict) and isinstance(row.get(original_id_field), str)
+                }
+                admission_items, admission_id_field, admission_kind = resolve_items(candidate)
+                indexed_items = {
+                    str(row.get(admission_id_field)): (row_index, row)
+                    for row_index, row in enumerate(admission_items)
+                    if isinstance(row, dict) and isinstance(row.get(admission_id_field), str)
+                }
                 for item_id, admission in _admissions(candidate).items():
-                    if item_id in affected_ids:
-                        warnings.extend({"code": p.code.value, "unit_id": item_id} for p in admission.problems)
+                    if item_id not in affected_ids:
+                        continue
+                    row_entry = indexed_items.get(item_id)
+                    before_row = original_rows.get(item_id)
+                    speech_text_authored = (
+                        not is_history_op
+                        and row_entry is not None
+                        and (
+                            before_row is None
+                            or any(
+                                before_row.get(f) != row_entry[1].get(f)
+                                for f in ("text", "video_prompt", "voiceover", "novel_text", "voiceover_text")
+                            )
+                        )
+                    )
+                    for p in admission.problems:
+                        if p.code in {SpeechProblemCode.PARSE_FAILED, SpeechProblemCode.EMPTY_SPEAKER} or (
+                            p.code is SpeechProblemCode.MIXED_SPEECH and speech_text_authored
+                        ):
+                            row_index = row_entry[0] if row_entry is not None else 0
+                            full_locations = tuple(
+                                ScriptBatchEditLocation(path=(admission_kind, row_index, *loc.path), line=loc.line)
+                                for loc in p.locations
+                            )
+                            first_path = full_locations[0].path if full_locations else (admission_kind, row_index)
+                            raise _AbortEdit(
+                                self._failure(
+                                    script=resolved_script,
+                                    episode=episode_number,
+                                    revision=before_revision,
+                                    code=p.code.value,
+                                    reason=p.reason.value,
+                                    action=_speech_problem_action_hint(p.code),
+                                    unit_id=item_id,
+                                    operation_index=_responsible_operation(item_id, first_path, operations, created_by),
+                                    locations=full_locations,
+                                )
+                            )
+                        warnings.append({"code": p.code.value, "unit_id": item_id})
                 try:
                     final_items, final_id_field, _kind = resolve_items(candidate)
                     final_ids = {
@@ -756,7 +816,7 @@ _BLANK_ITEM_FIELDS: dict[str, dict[str, Any]] = {
         "characters_in_scene": [],
         "scenes": [],
         "props": [],
-        "utterances": [],
+        "voiceover": "",
     },
     "shots": {
         "section": "",
@@ -838,7 +898,7 @@ def _apply_operation(script: dict[str, Any], operation: ScriptBatchOperation, fl
             raise _OperationApplyError(str(exc), location=("id",)) from exc
         item = items[item_index]
         before_content_admission = admit_script_unit(kind, item, ignore_marker=True)
-        for field, value in operation.fields.items():
+        for field, value in (operation.fields or {}).items():
             try:
                 patch_field(script, item_id, field, value)
             except ScriptEditError as exc:
@@ -846,14 +906,24 @@ def _apply_operation(script: dict[str, Any], operation: ScriptBatchOperation, fl
                     f"{field}: {exc}",
                     location=("fields", *_parse_path(field)),
                 ) from exc
-        roots = {field.split(".", 1)[0] for field in operation.fields}
+        for field, replacements in (operation.replacements or {}).items():
+            for rep_index, rep in enumerate(replacements):
+                try:
+                    replace_in_field(script, item_id, field, rep.old_text, rep.new_text)
+                except ScriptEditError as exc:
+                    raise _OperationApplyError(
+                        f"{field}[{rep_index}]: {exc}",
+                        location=("replacements", *_parse_path(field), rep_index),
+                    ) from exc
+        touched_fields = [*(operation.fields or ()), *(operation.replacements or ())]
+        roots = {field.split(".", 1)[0] for field in touched_fields}
         if roots.intersection(VISUAL_LAYER_FIELDS[kind]):
             if visual_layer_complete(kind, item):
                 item.pop(PENDING_AUTHORING_FIELD, None)
             else:
                 item[PENDING_AUTHORING_FIELD] = True
         if kind == "video_units":
-            if roots & {"text", "duration_seconds"}:
+            if roots & {"text", "voiceover", "duration_seconds"}:
                 refresh_video_unit_replan_state(item)
         else:
             after_content_admission = admit_script_unit(kind, item, ignore_marker=True)
@@ -922,6 +992,8 @@ def _prepare_insert(kind: str, item: dict) -> None:
         item[PENDING_AUTHORING_FIELD] = True
     if kind == "video_units":
         refresh_video_unit_replan_state(item)
+    elif admit_script_unit(kind, item, ignore_marker=True).allowed:
+        item.pop("needs_replan", None)
 
 
 def _unregistered_assets(
@@ -942,24 +1014,35 @@ def _unregistered_assets(
                 for pos, name in enumerate(item[field]):
                     if not catalog.lookup(asset_type, name):
                         missing.setdefault(name, (item[key], (kind, index, field, pos)))
-        for pos, line in enumerate(item.get("utterances", [])):
-            if (speaker := line.get("speaker")) and not catalog.lookup("character", speaker):
-                missing.setdefault(speaker, (item[key], (kind, index, "utterances", pos, "speaker")))
         for field in VISUAL_LAYER_FIELDS[kind]:
             text = item.get(field) or ""
-            for name in mention_names(text):
+            for name in referenced_asset_names(text):
                 if not catalog.resolve(name):
                     missing.setdefault(name, (item[key], (kind, index, field)))
-        for name in speech_speaker_references(item.get("text", "")):
-            if not catalog.lookup("character", name):
-                missing.setdefault(name, (item[key], (kind, index, "text")))
+        for speech_field in ("text", "video_prompt"):
+            raw_speech = item.get(speech_field)
+            if isinstance(raw_speech, str) and raw_speech:
+                canonical = canonicalize_speech_tags(raw_speech)
+                if canonical != raw_speech:
+                    item[speech_field] = canonical
+                for name in dialogue_speakers(canonical):
+                    if not catalog.lookup("character", name):
+                        missing.setdefault(name, (item[key], (kind, index, speech_field)))
     return missing
+
+
+def _speech_problem_action_hint(code: SpeechProblemCode) -> str:
+    if code is SpeechProblemCode.EMPTY_SPEAKER:
+        return '请为 <say who="角色名">台词</say> 指定非空的已登记角色名'
+    if code is SpeechProblemCode.MIXED_SPEECH:
+        return "同一镜头不能同时包含角色台词与后期旁白，请拆分为两镜或只保留其一"
+    return '请检查 <say who="角色名">台词</say> 是否成对闭合、属性完整且台词非空；后期旁白请写入独立的 voiceover 字段'
 
 
 def _admissions(script: dict[str, Any]) -> dict[str, SpeechAdmission]:
     items, id_field, kind = resolve_items(script)
     return {
-        str(item.get(id_field)): admit_script_unit(kind, item)
+        str(item.get(id_field)): admit_script_unit(kind, item, ignore_marker=True)
         for item in items
         if isinstance(item, dict) and isinstance(item.get(id_field), str)
     }
@@ -973,8 +1056,13 @@ def _operation_error_location(
     if isinstance(error, _OperationApplyError):
         return ScriptBatchEditLocation(path=("operations", index, *error.location))
     if isinstance(operation, UpdateOperation):
-        field = next(iter(operation.fields), "fields")
-        return ScriptBatchEditLocation(path=("operations", index, "fields", *field.split(".")))
+        if operation.fields:
+            field = next(iter(operation.fields))
+            return ScriptBatchEditLocation(path=("operations", index, "fields", *field.split(".")))
+        if operation.replacements:
+            field = next(iter(operation.replacements))
+            return ScriptBatchEditLocation(path=("operations", index, "replacements", *field.split(".")))
+        return ScriptBatchEditLocation(path=("operations", index, "fields"))
     if isinstance(operation, InsertAfterOperation):
         return ScriptBatchEditLocation(path=("operations", index, "item"))
     return ScriptBatchEditLocation(path=("operations", index, "id"))
@@ -1030,7 +1118,8 @@ def _responsible_operation(
         for index in range(len(operations) - 1, -1, -1):
             operation = operations[index]
             if isinstance(operation, UpdateOperation) and operation.id == item_id:
-                if any(_operation_field_affects_location(field, relative_path) for field in operation.fields):
+                edited_fields = [*(operation.fields or ()), *(operation.replacements or ())]
+                if any(_operation_field_affects_location(field, relative_path) for field in edited_fields):
                     return index
             elif created_by.get(item_id) == index:
                 return index

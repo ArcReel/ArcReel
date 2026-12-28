@@ -23,8 +23,8 @@ def pm(tmp_path: Path) -> ProjectManager:
     manager.upsert_assets("demo", "characters", {"角色A": {"description": "主角"}})
     manager.update_project("demo", lambda project: project.update({"generation_mode": "reference_video"}))
     units: list[dict[str, Any]] = [
-        {"unit_id": "E1U1", "text": "@[角色A]{你好}", "duration_seconds": 4},
-        {"unit_id": "E1U2", "text": "{风起了}", "duration_seconds": 4},
+        {"unit_id": "E1U1", "text": '@[角色A] 站立 <say who="角色A">你好</say>', "duration_seconds": 4},
+        {"unit_id": "E1U2", "text": "风吹草动", "voiceover": "风起了", "duration_seconds": 4},
         {"unit_id": "E1U3", "text": "推门进屋", "duration_seconds": 4},
     ]
     manager.save_script(

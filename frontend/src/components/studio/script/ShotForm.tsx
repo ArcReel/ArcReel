@@ -1,11 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, X } from "lucide-react";
 import { episodesApi } from "@/api/episodes";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { Utterance } from "@/types";
 import { useStudio } from "../studio-context";
 import { shapes, type Kind, type Shot } from "./content";
 
@@ -37,69 +34,6 @@ export function useShotTiming(kind: Kind, value: Shot) {
     };
   }, [id, kind, location.project, value]);
   return estimate;
-}
-
-export function ShotLines({ kind, value, patch }: Props) {
-  const { t } = useTranslation("dashboard");
-  const lines = value.utterances ?? [];
-  const setLines = (utterances: Utterance[]) => patch({ utterances });
-  const updateLine = (index: number, next: Utterance) =>
-    setLines(lines.map((line, i) => (index === i ? next : line)));
-  return (
-    <div className="space-y-2">
-      {lines.map((line, i) => (
-        <div key={i} className="sb-utterance flex flex-wrap items-center gap-2">
-          {line.kind === "dialogue" ? (
-            <Input
-              className="sb-speaker w-24"
-              aria-label={t("script_speaker")}
-              placeholder={t("script_speaker")}
-              value={line.speaker}
-              onChange={(e) => updateLine(i, { ...line, speaker: e.target.value })}
-            />
-          ) : (
-            <span className="text-muted-foreground">{t("script_voiceover")}</span>
-          )}
-          <Textarea
-            rows={1} className="sb-line min-w-32 flex-1"
-            aria-label={t(line.kind === "voiceover" ? "script_voiceover" : "script_line")}
-            value={line.text}
-            onChange={(e) => updateLine(i, { ...line, text: e.target.value })}
-          />
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("script_delete_line")}
-            onClick={() => setLines(lines.filter((_, index) => index !== i))}
-          >
-            <X />
-          </Button>
-        </div>
-      ))}
-      <div className="sb-fold sb-add-lines">
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => setLines([...lines, { kind: "dialogue", speaker: "", text: "" }])}
-          >
-            <Plus />
-            {t("script_line")}
-          </Button>
-          {kind === "scenes" && (
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => setLines([...lines, { kind: "voiceover", speaker: null, text: "" }])}
-            >
-              <Plus />
-              {t("script_voiceover")}
-            </Button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 export function ShotExcerpt({ value, patch }: Pick<Props, "value" | "patch">) {

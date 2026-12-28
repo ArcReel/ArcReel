@@ -34,7 +34,7 @@ def _drama_plan() -> dict:
                 "characters_in_scene": [],
                 "scenes": [],
                 "props": [],
-                "utterances": [{"kind": "voiceover", "speaker": None, "text": "风吹过旷野。"}],
+                "voiceover": "风吹过旷野。",
                 "scene_description": "旷野",
             }
         ]

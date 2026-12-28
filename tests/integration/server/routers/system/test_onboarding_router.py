@@ -188,14 +188,16 @@ async def test_sample_project_seeds_valid_editable_project_and_preserves_edits(
         assert len(script["scenes"]) == 3
         assert all(scene["generated_assets"]["storyboard_image"] for scene in script["scenes"])
 
-        script["scenes"][0]["utterances"][0]["text"] = "Edited sample line"
+        assert "<say " in script["scenes"][0]["video_prompt"]
+        speaker = next(iter(project["characters"]))
+        script["scenes"][0]["video_prompt"] = f'慢推镜头 <say who="{speaker}">Edited sample line</say>'
         project_manager.save_script(name, script, script_file)
 
         again = await onboarding_client.post("/api/v1/onboarding/sample-project", json={"locale": locale})
         assert again.json() == {"name": name, "created": False}
         assert project_manager.list_projects() == [name]
         reloaded = project_manager.load_script(name, script_file)
-        assert reloaded["scenes"][0]["utterances"][0]["text"] == "Edited sample line"
+        assert reloaded["scenes"][0]["video_prompt"] == f'慢推镜头 <say who="{speaker}">Edited sample line</say>'
         assert [e["event"] for e in telemetry._queue] == ["onboarding_sample_opened", "onboarding_sample_opened"]
     finally:
         telemetry._queue.clear()

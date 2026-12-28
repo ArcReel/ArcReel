@@ -74,7 +74,7 @@ Auto-grouping starts a new composite whenever the referenced scene changes, the 
 
 Reference-to-video projects skip storyboard images and edit shot text directly in the **Storyboard** inspector:
 
-1. Type `@` to insert characters, looks (such as `@[Lin/Raincoat]`), scenes, props, or products, and put dialogue inside `{}`. Ad products without sheets automatically use their uploaded original photos. Click **Save and view final prompt** to verify the exact text and images sent to the model.
+1. Type `@` to insert characters, looks (such as `@[Lin/Raincoat]`), scenes, props, or products as visual reference pills; highlight spoken lines or use the dialogue button to mark inline character speech with a speaker badge, and enter post-production narrator voice-over in the separate **Voice-over** field. Ad products without sheets automatically use their uploaded original photos. Click **Save and view final prompt** to verify the exact text and images sent to the model.
 2. Set the shot duration and save. If the model does not offer your planned duration (for example, a 5 s script on an 8 s tier), confirm generating and billing at the model tier while keeping the script duration, or adjust the script duration.
 3. If referenced images exceed the model cap, the inspector displays the limit and overflowing asset names. Reduce `@` mentions, split the shot, or switch to a model with a higher limit before clicking **Generate video**.
 4. If the shot text changes while video generation is running, the new clip saves to version history instead of replacing the selected clip. Click **View versions** to preview or switch.

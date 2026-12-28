@@ -62,6 +62,7 @@ from lib.script.script_skeleton import (
     resolve_declared_kind,
     resolve_script_kind,
 )
+from lib.speech.speech_composition import admit_script_unit
 from lib.speech.speech_rate import (
     MAX_SPEECH_RATE_UPS,
     MIN_SPEECH_RATE_UPS,
@@ -900,6 +901,15 @@ class DataValidator:
                 asset_type="prop",
             )
 
+            if "utterances" in segment:
+                errors.append(
+                    _m(
+                        "val_field_invalid",
+                        field=f"{prefix}: utterances",
+                        detail="utterances has been removed; use inline <say> or voiceover",
+                    )
+                )
+
             if project_dir is not None:
                 self._validate_generated_assets(
                     project_dir,
@@ -982,13 +992,20 @@ class DataValidator:
                 asset_type="prop",
             )
 
-            self._validate_utterances(scene.get("utterances"), prefix, errors)
+            if "utterances" in scene:
+                errors.append(
+                    _m(
+                        "val_field_invalid",
+                        field=f"{prefix}: utterances",
+                        detail="utterances has been removed; use inline <say> or voiceover",
+                    )
+                )
 
             self._warn_scene_speech_overflow(scene, prefix, language, speech_rate_override, warnings)
 
             errors.extend(
                 _m("val_field_must_be_string", field=f"{prefix}: {text_field}")
-                for text_field in ("source_text", "scene_description")
+                for text_field in ("source_text", "scene_description", "voiceover")
                 if text_field in scene and not isinstance(scene[text_field], str)
             )
 
@@ -1002,40 +1019,6 @@ class DataValidator:
                 self._validate_end_frame_image(project_dir, prefix, scene, errors)
 
     @staticmethod
-    def _validate_utterances(utterances: Any, prefix: str, errors: list[ValidationMessage]) -> None:
-        """校验剧情演绎分镜级 utterances 的结构与 kind ⇄ speaker 约束（缺失放行）。
-
-        每条须为 ``{kind, speaker, text}``：kind ∈ {dialogue, voiceover}、text 非空字符串；
-        dialogue 必带非空 speaker、voiceover 不得带 speaker。逐项 append、不 raise。
-        """
-        if utterances is None:
-            return
-        if not isinstance(utterances, list):
-            errors.append(_m("val_field_must_be_array", field=f"{prefix}: utterances"))
-            return
-        for ui, item in enumerate(utterances):
-            uprefix = f"{prefix}: utterances[{ui}]"
-            if not isinstance(item, dict):
-                errors.append(_m("val_utterance_must_be_object", prefix=uprefix))
-                continue
-            kind = item.get("kind")
-            if kind not in ("dialogue", "voiceover"):
-                errors.append(_m("val_utterance_kind_invalid", prefix=uprefix))
-            text = item.get("text")
-            if not isinstance(text, str) or not text.strip():
-                errors.append(_m("val_utterance_text_invalid", prefix=uprefix))
-            speaker = item.get("speaker")
-            if speaker is not None and not isinstance(speaker, str):
-                errors.append(_m("val_utterance_speaker_type", prefix=uprefix))
-                has_speaker = True
-            else:
-                has_speaker = isinstance(speaker, str) and bool(speaker.strip())
-            if kind == "dialogue" and not has_speaker:
-                errors.append(_m("val_utterance_dialogue_speaker", prefix=uprefix))
-            elif kind == "voiceover" and has_speaker:
-                errors.append(_m("val_utterance_voiceover_speaker", prefix=uprefix))
-
-    @staticmethod
     def _warn_scene_speech_overflow(
         scene: dict[str, Any],
         prefix: str,
@@ -1043,26 +1026,13 @@ class DataValidator:
         speech_rate_override: float | None,
         warnings: list[ValidationMessage],
     ) -> None:
-        """场景说话量（台词 + 画外音）估算时长超 ``duration ×（1 + 容差）`` 时仅 warn（单向上界，不阻塞）。
-
-        说话时长按 ``estimate_spoken_seconds``（语速估算单一真相源）对 utterances 逐条求和，与剧情演绎
-        字幕 span 派生同口径；空 / 纯空白 / 脏数据条目估 0 秒。duration 仍由画面驱动、不被此约束反向
-        改写。单向：只警告「说不完」（估算超上界），不管「说话太少」。duration 非正整数、无 utterances
-        时跳过——与 ad 总时长漂移那条同样「只 warn 不阻塞」、不推前端。
-        """
         duration = scene.get("duration_seconds")
         if not isinstance(duration, int) or isinstance(duration, bool) or duration <= 0:
             return
-        utterances = scene.get("utterances")
-        if not isinstance(utterances, list):
+        utterances = admit_script_unit("scenes", scene, ignore_marker=True).preparation.utterances
+        if not utterances:
             return
-        spoken = 0.0
-        for item in utterances:
-            if not isinstance(item, dict):
-                continue
-            text = item.get("text")
-            if isinstance(text, str):
-                spoken += estimate_spoken_seconds(text, language, speech_rate_override)
+        spoken = sum(estimate_spoken_seconds(item.text, language, speech_rate_override) for item in utterances)
         budget = duration * (1 + DRAMA_SPEECH_OVERFLOW_TOLERANCE)
         if spoken > budget:
             warnings.append(
@@ -1160,6 +1130,15 @@ class DataValidator:
                 field_label="products_in_shot",
                 asset_type="product",
             )
+
+            if "utterances" in shot:
+                errors.append(
+                    _m(
+                        "val_field_invalid",
+                        field=f"{prefix}: utterances",
+                        detail="utterances has been removed; use inline <say> or voiceover",
+                    )
+                )
 
             if shot.get("pending_authoring") is not True:
                 if not shot.get("image_prompt"):
@@ -1264,17 +1243,34 @@ class DataValidator:
 
             if "source_text" in unit and not isinstance(unit["source_text"], str):
                 errors.append(_m("val_field_must_be_string", field=f"{prefix}: source_text"))
+            if "voiceover" in unit and not isinstance(unit["voiceover"], str):
+                errors.append(_m("val_field_must_be_string", field=f"{prefix}: voiceover"))
+            if "utterances" in unit:
+                errors.append(
+                    _m(
+                        "val_field_invalid",
+                        field=f"{prefix}: utterances",
+                        detail="utterances has been removed; use inline <say> or voiceover",
+                    )
+                )
 
             blank_shell = needs_replan is True and not str(text or "").strip()
             if duration is not None and (
                 type(duration) is not int or (duration <= 0 and not (duration == 0 and blank_shell))
             ):
                 errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
-            elif duration and isinstance(text, str) and "{" in text:
-                utterances, _ = derive_utterances(text)
-                spoken = sum(estimate_spoken_seconds(line.text, language, speech_rate_override) for line in utterances)
-                if spoken > duration:
-                    warnings.append(_m("val_unit_speech_overflow", prefix=prefix, spoken=spoken, duration=duration))
+            elif duration and isinstance(text, str):
+                voiceover_val = unit.get("voiceover")
+                utterances, _ = derive_utterances(
+                    text,
+                    voiceover=voiceover_val if isinstance(voiceover_val, str) else "",
+                )
+                if utterances:
+                    spoken = sum(
+                        estimate_spoken_seconds(line.text, language, speech_rate_override) for line in utterances
+                    )
+                    if spoken > duration:
+                        warnings.append(_m("val_unit_speech_overflow", prefix=prefix, spoken=spoken, duration=duration))
 
             if project_dir is not None:
                 self._validate_generated_assets(

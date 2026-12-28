@@ -1,10 +1,9 @@
-"""正式脚本的增量编辑操作。"""
-
+from collections.abc import Mapping
 from typing import Annotated, Any, Literal, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from lib.script.script_models import CharacterLine, PromptText, ShotModel, SourceAnchor, Utterance
+from lib.script.script_models import PromptText, ShotModel, SourceAnchor
 
 Duration = Annotated[int, Field(strict=True, gt=0)]
 MENTIONS = "用 @[资产名] 或 @[角色名/造型名] 提及已登记资产。"
@@ -27,7 +26,10 @@ class StoryboardInput(ShotInput):
     image_prompt: PromptText | None = Field(
         default=None, description="首帧画面。" + MENTIONS + "同时在对应的出场列表中列出名称。"
     )
-    video_prompt: PromptText | None = Field(default=None, description="首帧之后的动作与运镜，用纯文本描述。")
+    video_prompt: PromptText | None = Field(
+        default=None,
+        description='首帧之后的动作、运镜与角色现场台词。纯动作描述直接书写，角色现场台词行内写 <say who="角色名">台词</say>。',
+    )
     image_model: ShotModel | None = None
     image_resolution: str | None = None
     extra_reference_materials: list[str] | None = None
@@ -39,9 +41,6 @@ class NarrationSegmentInput(StoryboardInput):
     segment_id: str | None = Field(default=None, description="可选批内临时编号")
     novel_text: str = Field(description="用于旁白配音的小说原文")
     characters_in_segment: list[str] = Field(description="出场角色登记名或角色名/造型名")
-    utterances: list[CharacterLine] = Field(
-        default_factory=list, description="按发声顺序排列的角色台词，旁白写在 novel_text"
-    )
 
 
 class DramaSceneInput(StoryboardInput):
@@ -49,7 +48,10 @@ class DramaSceneInput(StoryboardInput):
 
     scene_id: str | None = Field(default=None, description="可选批内临时编号")
     characters_in_scene: list[str] = Field(description="出场角色登记名或角色名/造型名")
-    utterances: list[Utterance] = Field(default_factory=list, description="按实际发声顺序排列的对白和旁白，无发声填 []")
+    voiceover: str = Field(
+        default="",
+        description="后期叙述者旁白文案，供配音与字幕使用，无旁白填空字符串；不可与 video_prompt 中的 <say> 角色台词同时存在",
+    )
     source_text: str = Field(default="", description="原文摘录或浓缩情节，只用于追溯，可配合 source_anchor 定位")
     scene_description: str = Field(default="", description="视觉改编描述")
 
@@ -63,14 +65,21 @@ class AdShotInput(StoryboardInput):
     source_text: str = Field(default="", description="简报摘录")
     characters_in_shot: list[str] = Field(default_factory=list)
     products_in_shot: list[str] = Field(default_factory=list)
-    utterances: list[CharacterLine] = Field(default_factory=list, description="按发声顺序排列的角色台词")
 
 
 class ReferenceVideoUnitInput(ShotInput):
-    """参考生视频单元。参考图与发声从正文解析。"""
+    """参考生视频单元。参考图与现场角色发声从正文解析，后期旁白存于 voiceover。"""
 
     unit_id: str | None = Field(default=None, description="可选批内临时编号")
-    text: PromptText = Field(description="完整画面、动作和对白正文。" + MENTIONS)
+    text: PromptText = Field(
+        description="完整画面、动作与角色现场台词正文。"
+        + MENTIONS
+        + '角色现场台词写 <say who="角色名">台词</say>（画外音角色只写 <say> 不写 @[角色名]）。'
+    )
+    voiceover: str = Field(
+        default="",
+        description="后期叙述者旁白文案，供配音与字幕使用，无旁白填空字符串；不可与 text 中的 <say> 角色台词同时存在",
+    )
     source_text: str = Field(default="", description="原文摘录或浓缩情节，只用于追溯")
 
 
@@ -86,7 +95,7 @@ class ShotFields(TypedDict, total=False):
     novel_text: str
     scene_description: str
     text: str
-    utterances: list[Utterance]
+    voiceover: str
     characters_in_scene: list[str]
     characters_in_segment: list[str]
     characters_in_shot: list[str]
@@ -119,15 +128,47 @@ class PatchReplaceOperation(BaseModel):
     items: list[AuthoringShot] = Field(description="覆盖整集分镜，空数组清空。须单独提交，所有镜头分配新号。")
 
 
+class TextReplacement(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    old_text: str = Field(min_length=1, description="目标字符串字段当前内容中恰好出现一次的原片段")
+    new_text: str = Field(description="替换后的新片段")
+
+
+NonEmptyReplacementList = Annotated[list[TextReplacement], Field(min_length=1)]
+FieldReplacements = Annotated[dict[str, NonEmptyReplacementList], Field(min_length=1)]
+
+
 class PatchUpdateOperation[Fields = dict[str, Any]](BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     op: Literal["update"]
     id: str = Field(min_length=1, description="要修改的条目 id（segment_id / scene_id / shot_id / unit_id）")
-    fields: Fields = Field(
-        min_length=1,
+    fields: Annotated[Fields, Field(min_length=1)] | None = Field(
+        default=None,
         description="字段名到新值的映射。image_model、video_model 填供应商/模型，null 恢复继承。参考生视频仅支持 video_model",
     )
+    replacements: FieldReplacements | None = Field(
+        default=None,
+        description="对字符串字段按 old_text 替换为 new_text，每条 old_text 须在当前字段值中恰好出现一次，不可与 fields 同时修改同一字段",
+    )
+
+    @model_validator(mode="after")
+    def _validate_changes(self) -> PatchUpdateOperation[Fields]:
+        has_fields = bool(self.fields)
+        has_replacements = bool(self.replacements)
+        if not has_fields and not has_replacements:
+            raise ValueError("update requires non-empty fields or replacements")
+        if self.replacements is not None:
+            for key in self.replacements:
+                if not key.strip():
+                    raise ValueError("replacement field name must be non-empty")
+        if isinstance(self.fields, Mapping) and self.replacements:
+            overlap = set(self.fields).intersection(self.replacements)
+            if overlap:
+                joined = ", ".join(sorted(overlap))
+                raise ValueError(f"fields and replacements cannot modify the same field: {joined}")
+        return self
 
 
 class PatchInsertOperation[Shot = dict[str, Any]](BaseModel):

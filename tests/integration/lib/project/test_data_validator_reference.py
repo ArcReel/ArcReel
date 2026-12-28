@@ -99,9 +99,9 @@ def test_reference_speech_warns_only_when_spoken_lines_exceed_duration(tmp_path:
     project.update(source_language="zh", speech_rate_units_per_second=4)
     script = _valid_reference_script()
     script["video_units"] = [
-        {"unit_id": "E1U1", "text": "@[张三]{快开门啊} {天亮了啊}", "duration_seconds": 1},
+        {"unit_id": "E1U1", "text": '<say who="张三">快开门啊天亮了啊</say>', "duration_seconds": 1},
         {"unit_id": "E1U2", "text": "推门，长时间凝望远方。" * 20, "duration_seconds": 1},
-        {"unit_id": "E1U3", "text": "{好}", "duration_seconds": 8},
+        {"unit_id": "E1U3", "text": "空镜", "voiceover": "好", "duration_seconds": 8},
     ]
     result = DataValidator().validate_episode_payload(tmp_path, project, script)
     assert result.valid
@@ -112,3 +112,38 @@ def test_reference_speech_warns_only_when_spoken_lines_exceed_duration(tmp_path:
     assert warning.params["spoken"] == 2
     project["speech_rate_units_per_second"] = 8
     assert not DataValidator().validate_episode_payload(tmp_path, project, script).warning_messages
+
+
+def test_drama_validator_reports_unhashable_utterance_kind_without_crashing(tmp_path: Path):
+    project = {
+        "title": "Demo",
+        "content_mode": "drama",
+        "generation_mode": "storyboard",
+        "characters": {"张三": {"description": "主角"}},
+        "scenes": {"酒馆": {"description": "老酒馆"}},
+        "props": {},
+        "episodes": [{"episode": 1, "title": "Ep1", "script_file": "scripts/episode_1.json"}],
+    }
+    script = {
+        "episode": 1,
+        "title": "Ep1",
+        "content_mode": "drama",
+        "scenes": [
+            {
+                "scene_id": "E1S01",
+                "duration_seconds": 5,
+                "characters_in_scene": ["张三"],
+                "scenes": ["酒馆"],
+                "props": [],
+                "image_prompt": "木桌特写",
+                "video_prompt": "镜头推进",
+                "utterances": [{"kind": [], "text": "你好"}],
+            }
+        ],
+    }
+    result = DataValidator().validate_episode_payload(tmp_path, project, script)
+    assert not result.valid
+    assert any(
+        msg.key == "val_field_invalid" and "utterances" in str(msg.params.get("field", ""))
+        for msg in result.error_messages
+    )
