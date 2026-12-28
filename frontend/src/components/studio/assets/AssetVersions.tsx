@@ -96,6 +96,7 @@ export function useAssetVersions(
   const { t } = useTranslation("dashboard");
   const history = useVersions(project, resource, id, enabled);
   const [comparison, compare] = useState<string>();
+  if (!enabled && comparison !== undefined) compare(undefined);
   const evaluation = useAssetEvaluations(project)?.[id]?.find(item => item.resource_type === resource);
   const inspection = {
     evaluation,

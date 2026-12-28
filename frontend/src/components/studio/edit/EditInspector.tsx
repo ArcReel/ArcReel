@@ -368,10 +368,10 @@ function ClipFields({ clip, session, inspection }: {
           await dismissEvaluation(session.project, clip.unit_id, flag);
           await refreshAfterWrite(session.project, t);
         }}
-        onLocateTime={sec => {
-          const timelineTime = clip.start + Math.max(0, sec - (trim?.source_in ?? 0));
+        onLocateTime={inspection.state === "ready" ? sec => {
+          const timelineTime = clip.start + (sec - (trim?.source_in ?? 0));
           review({ kind: "clip", timeline_id: readout.timeline.id, clip_id: clip.id }, Number(timelineTime.toFixed(3)));
-        }}
+        } : undefined}
         trimAction={trimAction}
       />}
       {clip.status === "missing" && <RebindMaterial clip={clip.id} audio={false} disabled={!canEdit} />}
