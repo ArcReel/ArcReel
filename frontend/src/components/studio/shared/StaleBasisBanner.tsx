@@ -1,22 +1,18 @@
 import { memo, useId, useState } from "react";
 import { ChevronDown, Clock } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import type { StaleBasisDiff } from "@/types";
-import { AssetImageDialog } from "../assets/dialogs/AssetImageDialog";
 import { diffWords } from "./word-diff";
 
 interface StaleBasisBannerProps {
-  project: string;
-  name: string;
   diff?: Partial<StaleBasisDiff> | null;
   disabled: boolean;
   dirty: boolean;
   onKeep: (token: string) => Promise<boolean>;
 }
 
-export function StaleBasisBanner({ project, name, diff, disabled, dirty, onKeep }: StaleBasisBannerProps) {
+export function StaleBasisBanner({ diff, disabled, dirty, onKeep }: StaleBasisBannerProps) {
   const { t } = useTranslation(["dashboard", "assets"]);
   const [expanded, setExpanded] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -60,35 +56,14 @@ export function StaleBasisBanner({ project, name, diff, disabled, dirty, onKeep 
           </div>
         )}
       </div>
-      {expanded && diff && <BasisComparison project={project} name={name} diff={diff} reason={title} />}
+      {expanded && diff && (
+        <div className="mt-2 wrap-anywhere">
+          <DescriptionDiff before={diff.previous_text} after={diff.current_text} reason={title} />
+        </div>
+      )}
       {dirty && (diff?.keep_token || expanded) && (
-        <p id={hintId} className="mt-1.5 text-muted-foreground">{expanded ? t("shots_keep_draft") : hint}</p>
+        <p id={hintId} className="mt-1.5 text-muted-foreground">{hint}</p>
       )}
-    </div>
-  );
-}
-
-function BasisComparison({ project, name, diff, reason }: {
-  project: string;
-  name: string;
-  diff: Partial<StaleBasisDiff>;
-  reason: string;
-}) {
-  const { t } = useTranslation("assets");
-  const [preview, setPreview] = useState(false);
-  const { snapshot, keep_token: token, previous_text, current_text } = diff;
-  return (
-    <div className="mt-2 space-y-2 wrap-anywhere">
-      <DescriptionDiff before={previous_text} after={current_text} reason={reason} />
-      {snapshot && (
-        <button type="button" className="focus-ring block overflow-hidden rounded-lg" onClick={() => setPreview(true)}
-          aria-label={t("view_image", { name })}>
-          <img src={API.getFileUrl(project, snapshot, token ?? null, { width: 160 })} alt={name}
-            className="surface-media h-12 w-20 object-contain" />
-        </button>
-      )}
-      {snapshot && preview && <AssetImageDialog src={API.getFileUrl(project, snapshot, token ?? null)}
-        title={name} alt={name} onClose={() => setPreview(false)} />}
     </div>
   );
 }

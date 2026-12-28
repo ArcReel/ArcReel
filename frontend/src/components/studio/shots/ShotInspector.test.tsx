@@ -138,7 +138,9 @@ it("only blocks storyboard writes for edits that affect the storyboard", async (
   fireEvent.change(board.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "未保存" } });
   expect(keep).toBeDisabled();
   expect(keep).toHaveAttribute("title", expect.stringContaining("保存"));
+  const imageCount = board.queryAllByRole("img").length;
   fireEvent.click(board.getByRole("button", { name: "查看改动" }));
+  expect(board.queryAllByRole("img")).toHaveLength(imageCount);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(board.getByText("旧画面")).toBeVisible();
   expect(keep).toAppearBefore(board.getByRole("textbox", { name: "分镜图提示词" }));

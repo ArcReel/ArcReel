@@ -48,7 +48,6 @@ export function ShotStaleBanner({ shot, disabled, dirty, onRefresh, onKeepingCha
 
   return (
     <StaleBasisBanner key={JSON.stringify([project, episode, id, diff?.keep_token])}
-      project={project} name={id} diff={diff}
-      disabled={disabled || busy || generating} dirty={dirty} onKeep={keep} />
+      diff={diff} disabled={disabled || busy || generating} dirty={dirty} onKeep={keep} />
   );
 }

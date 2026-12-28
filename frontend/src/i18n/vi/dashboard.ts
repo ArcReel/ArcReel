@@ -272,7 +272,6 @@ export default {
   shots_generated_prompt: "Mô tả lúc tạo",
   shots_current_prompt: "Mô tả hiện đã lưu",
   shots_keep_save_first: "Hãy lưu thay đổi trước",
-  shots_keep_draft: "Bạn còn chỉnh sửa chưa lưu bên dưới. Hãy lưu để giữ ảnh cũ hoặc tạo lại.",
   shots_text_unchanged: "Mô tả không thay đổi. {{reason}}.",
   shots_compare: "So sánh",
   shots_restore: "Dùng phiên bản này",

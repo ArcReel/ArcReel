@@ -56,7 +56,7 @@ In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in sc
 2. Click **Generate storyboard image**, click **Pick storyboard** to reuse an existing image, or drag an image into the frame. Use **Add composition ref** when you want to carry over framing or lighting.
 3. Once approved, click **Generate video**. When the selected video model supports end frames, use **Pick end frame** to set the ending image. Requests with an end frame are rejected if the model does not support them.
 4. Click **Open viewer** or press Space to browse the episode with arrow keys and compare versions in **Side by side** or **Slider** mode. When a shot has both a storyboard and a video, click **Side by side** below the stage to compare the opening frame against playback.
-5. When **Prompt changed** appears above the storyboard prompt, click **Review changes** to compare the text inline. Click the thumbnail to enlarge it. If the image still fits, save your edits and click **Keep existing image** at no cost.
+5. When **Prompt changed** appears above the storyboard prompt, click **Review changes** to compare the original prompt with the saved one. If the image still fits, save your edits and click **Keep existing image** at no cost.
 
 ### Grid storyboards and splitting {#grid-storyboards}
 

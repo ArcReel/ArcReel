@@ -90,7 +90,9 @@ it.each(staleSheets)("沿用设定图时锁定同卡生成，未保存时仍能�
   const input = screen.getByRole("textbox", { name: field });
   fireEvent.change(input, { target: { value: "未保存" } });
   expect(screen.getByRole("button", { name: "沿用旧图" })).toBeDisabled();
+  const imageCount = screen.queryAllByRole("img").length;
   await userEvent.click(screen.getByRole("button", { name: "查看改动" }));
+  expect(screen.queryAllByRole("img")).toHaveLength(imageCount);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByText("当前已保存描述").nextElementSibling).toHaveTextContent(description);
   const toggle = screen.getByRole("button", { name: "查看改动" });

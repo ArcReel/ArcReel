@@ -114,7 +114,6 @@ export function SheetStaleBanner({ project, row, disabled, dirty }: SheetStaleBa
   };
   return (
     <StaleBasisBanner key={JSON.stringify([project, row.unit_id, row.keep_token])}
-      project={project} name={row.derivative ?? row.name} diff={row} disabled={disabled}
-      dirty={dirty} onKeep={(token) => track(keep(token))} />
+      diff={row} disabled={disabled} dirty={dirty} onKeep={(token) => track(keep(token))} />
   );
 }

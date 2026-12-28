@@ -272,7 +272,6 @@ export default {
   shots_generated_prompt: "生成时的描述",
   shots_current_prompt: "当前已保存描述",
   shots_keep_save_first: "请先保存修改",
-  shots_keep_draft: "下方还有未保存的草稿修改，保存后可沿用或重新生成",
   shots_text_unchanged: "描述未改，{{reason}}。",
   shots_compare: "对比",
   shots_restore: "将此版设为当前",

@@ -271,7 +271,6 @@ export default {
   shots_generated_prompt: "Original prompt",
   shots_current_prompt: "Saved description",
   shots_keep_save_first: "Save your changes first",
-  shots_keep_draft: "You have unsaved edits below. Save them to keep or regenerate the image.",
   shots_text_unchanged: "The description is unchanged. {{reason}}.",
   shots_compare: "Compare",
   shots_restore: "Use this version",

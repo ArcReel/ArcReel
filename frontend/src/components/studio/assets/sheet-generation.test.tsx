@@ -26,14 +26,13 @@ it("shows changes on demand and keeps the selected sheet in one click", () => {
   expect(screen.getByRole("button", { name: "沿用旧图" })).toHaveAttribute("title", expect.stringContaining("保存"));
   expect(screen.getByText("白衣")).toBeVisible();
   expect(screen.getByText("黑衣")).toBeVisible();
-  expect(screen.getByRole("img")).toHaveAttribute("src", expect.stringContaining("versions/first.png"));
   expect(keep).not.toHaveBeenCalled();
   view.rerender(sheet("second"));
   const button = screen.getByRole("button", { name: "沿用旧图" });
   fireEvent.click(button);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(button).toBeDisabled();
-  expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  expect(screen.queryByText("黑衣")).not.toBeInTheDocument();
   expect(keep).toHaveBeenCalledExactlyOnceWith("demo", "character/林夕", "second");
 });
 
@@ -50,9 +49,9 @@ it.each(["busy", "network"])("allows retrying in the sheet comparison after a %s
   fireEvent.click(button);
   seedTasks([]);
   await waitFor(() => expect(button).toBeEnabled());
-  expect(screen.getByRole("img")).toBeVisible();
+  expect(screen.getByText("黑衣")).toBeVisible();
   fireEvent.click(button);
-  await waitFor(() => expect(screen.queryByRole("img")).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByText("黑衣")).not.toBeInTheDocument());
   expect(keep).toHaveBeenCalledTimes(reason === "busy" ? 1 : 2);
   expect(keep).toHaveBeenLastCalledWith("demo", "character/林夕", "seen");
 });

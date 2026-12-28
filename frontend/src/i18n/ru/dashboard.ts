@@ -272,7 +272,6 @@ export default {
   shots_generated_prompt: "Описание при генерации",
   shots_current_prompt: "Сохранённое описание",
   shots_keep_save_first: "Сначала сохраните изменения",
-  shots_keep_draft: "Ниже есть несохранённые изменения. Сохраните их, чтобы оставить изображение или создать новое.",
   shots_text_unchanged: "Описание не изменилось. {{reason}}.",
   shots_compare: "Сравнить",
   shots_restore: "Выбрать эту версию",

@@ -11,7 +11,7 @@ const shot = shotFacts({ segment_id: "E1S01", generated_assets: { storyboard_ima
 
 afterEach(() => vi.restoreAllMocks());
 
-it("shows the generation snapshot and lets the user retry with the same token after a failed keep", async () => {
+it("keeps the prompt diff open for a retry with the same token after a failed keep", async () => {
   const keep = vi.spyOn(API, "keepStoryboardImage")
     .mockRejectedValueOnce(new Error("Network error"))
     .mockResolvedValue({ unit_id: shot.id });
@@ -28,14 +28,15 @@ it("shows the generation snapshot and lets the user retry with the same token af
     </StudioContext.Provider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "查看改动" }));
-  expect(screen.getByRole("img")).toHaveAttribute("src", expect.stringContaining("old.png"));
+  expect(screen.getByRole("deletion")).toHaveTextContent("雨夜");
+  expect(screen.getByRole("insertion")).toHaveTextContent("日出");
   const keepButton = screen.getByRole("button", { name: "沿用旧图" });
   fireEvent.click(keepButton);
   await waitFor(() => expect(refresh).toHaveBeenCalled());
   await waitFor(() => expect(keepButton).toBeEnabled());
-  expect(screen.getByRole("img")).toBeVisible();
+  expect(screen.getByRole("insertion")).toBeVisible();
   fireEvent.click(keepButton);
-  await waitFor(() => expect(screen.queryByRole("img")).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole("insertion")).not.toBeInTheDocument());
   expect(keep).toHaveBeenCalledTimes(2);
   expect(keep).toHaveBeenLastCalledWith("demo", { unit_id: shot.id, episode_id: 1, keep_token: "seen" });
 });

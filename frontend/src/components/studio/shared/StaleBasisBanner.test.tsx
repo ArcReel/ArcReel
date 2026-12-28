@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { createDeferred } from "@/test/deferred";
 import type { StaleBasisDiff } from "@/types";
@@ -11,11 +11,11 @@ const diff: StaleBasisDiff = {
   snapshot: "versions/harbor.png",
   keep_token: "seen",
 };
-const props = { project: "demo", name: "港口", disabled: false, dirty: false, diff, onKeep: vi.fn() };
+const props = { disabled: false, dirty: false, diff, onKeep: vi.fn() };
 const toggle = () => screen.getByRole("button", { name: "查看改动" });
 const keep = () => screen.getByRole("button", { name: "沿用旧图" });
 
-it("reveals a single inline phrase replacement and only opens the full image on request", async () => {
+it("shows the phrase replacement inline without a thumbnail or preview button", () => {
   render(<StaleBasisBanner {...props} />);
   expect(screen.getByText("画风已改 · 描述已改")).toBeVisible();
   expect(toggle()).toHaveAttribute("aria-expanded", "false");
@@ -26,15 +26,8 @@ it("reveals a single inline phrase replacement and only opens the full image on 
   expect(screen.getByRole("deletion")).toHaveTextContent("白色");
   expect(screen.getByRole("insertion")).toHaveTextContent("红色");
   expect(screen.getByText(/清晨/)).toHaveTextContent("清晨，港口停着一艘白色红色帆船。");
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.getByRole("img")).toHaveAttribute("src", expect.stringContaining("versions/harbor.png?v=seen&w="));
-  fireEvent.click(screen.getByRole("button", { name: /查看大图/ }));
-  const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByRole("img")).toHaveAttribute("src", expect.stringMatching(/harbor.png\?v=seen$/));
-  expect(dialog.queryByText("红色")).not.toBeInTheDocument();
-  fireEvent.click(dialog.getByRole("button", { name: "关闭" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /查看大图/ })).not.toBeInTheDocument();
   fireEvent.click(toggle());
   expect(screen.queryByRole("insertion")).not.toBeInTheDocument();
 });
@@ -73,7 +66,7 @@ it("keeps the saved comparison accessible during draft edits and other writes", 
   expect(keep()).toHaveAttribute("title", "请先保存修改");
   expect(keep()).toHaveAccessibleDescription("请先保存修改");
   fireEvent.click(toggle());
-  expect(keep()).toHaveAccessibleDescription("下方还有未保存的草稿修改，保存后可沿用或重新生成");
+  expect(keep()).toHaveAccessibleDescription("请先保存修改");
   expect(screen.getByRole("insertion")).toHaveTextContent("红色");
   view.rerender(<StaleBasisBanner {...props} disabled onKeep={onKeep} />);
   expect(keep()).toBeDisabled();
