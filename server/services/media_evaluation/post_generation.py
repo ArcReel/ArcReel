@@ -327,28 +327,38 @@ def best_candidate(tasks: list[Task], history: dict) -> int | None:
     if len(succeeded) < 2:
         return None
     ranked = []
+    evaluated: dict[int, MediaEvaluationRecord] = {}
     profiles = set()
-    all_uncertain = True
     for row in history["versions"]:
         if row.get("candidate_group_id") != tasks[0].candidate_group_id or row["version"] not in succeeded:
             continue
         if not row.get("evaluation"):
-            continue
+            return None
         evaluation = MediaEvaluationRecord.model_validate(row["evaluation"])
         if evaluation.auto_selected:
             return None
+        evaluated[row["version"]] = evaluation
         profiles.add((evaluation.rubric_version, evaluation.input_mode, evaluation.model))
         if evaluation.score < 50 or (evaluation.coverage or {}).get("speech_state") == "missing":
             continue
-        all_uncertain &= evaluation.low_confidence
         ranked.append(
             (0 if evaluation.low_confidence else 1, evaluation.score, -row["candidate_index"], row["version"])
         )
-    if len(profiles) != 1 or not ranked:
+    if len(evaluated) != len(succeeded) or len(profiles) != 1 or not ranked:
         return None
-    if all_uncertain and max(r[1] for r in ranked) - min(r[1] for r in ranked) <= 4:
-        return None
-    return max(ranked)[-1]
+    winner = max(ranked)
+    if winner[0] == 0:
+        runner_up = max(
+            (
+                item.score
+                for ver, item in evaluated.items()
+                if ver != winner[-1] and (item.coverage or {}).get("speech_state") != "missing"
+            ),
+            default=-100,
+        )
+        if winner[1] - runner_up <= 4:
+            return None
+    return winner[-1]
 
 
 async def select_candidate(tasks: list[Task]) -> bool:
