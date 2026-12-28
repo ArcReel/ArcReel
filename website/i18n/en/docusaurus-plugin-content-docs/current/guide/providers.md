@@ -60,7 +60,7 @@ A connection test sends a real yes-or-no question. Evaluation sends media and co
 
 Background evaluation requires a model that supports score questions. It checks visual quality and how well the result matches the saved generation requirements. Scores out of 100 guide version comparisons and automatic selection within a group. Image-only models see timestamped contact sheets. Only models that support video and audio can check the original soundtrack. If you requested character dialogue with audio enabled, a video with a missing or silent track cannot be picked automatically.
 
-When the model accepts images or video, the Agent can use the read-only `evaluate_media` tool to ask about a shot's plot or product details. These questions may incur separate charges and leave the background score unchanged.
+When the model accepts images, video, or audio, the Agent can use the read-only `evaluate_media` tool to ask about plot, audio, or product details. These questions may incur separate charges and leave the background score unchanged.
 
 ### Enable, sync, and retire models {#enable-and-sync}
 

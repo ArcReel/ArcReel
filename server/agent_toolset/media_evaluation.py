@@ -121,11 +121,19 @@ async def _media_slots(path: Path, caps: DecisionFacts, row: dict[str, Any]) -> 
     return [DecisionMediaSlot(f"{name}_sheet{i}", "image", sheet.jpeg, "image/jpeg") for i, sheet in enumerate(sheets)]
 
 
+def supports_media_evaluation(caps: DecisionFacts) -> bool:
+    return bool((caps.image_input or caps.video_input or caps.audio_input) and caps.question_kinds)
+
+
 async def evaluate_media(
     request: ToolRequest[EvaluateMediaRequest], scope: ProjectScope, caller: CallerContext, services: Services
 ) -> ToolOutcome[dict]:
     service = decision_service.active
-    if service is None or (model := await service.current_target()) is None:
+    if (
+        service is None
+        or (model := await service.current_target()) is None
+        or not supports_media_evaluation(model.capabilities)
+    ):
         return tool_problem("没有可用的决策模型", code="decision_unavailable")
     caps = model.capabilities
     args = request.value

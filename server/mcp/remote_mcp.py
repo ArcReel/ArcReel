@@ -29,7 +29,7 @@ from lib.script.source_loader import SourceLoader
 from lib.telemetry.client import telemetry
 from lib.telemetry.normalize import normalize_mcp_client_name
 from server.agent_toolset.agent_memory import MEMORY_TOOL_NAMES
-from server.agent_toolset.media_evaluation import EVALUATE_MEDIA, evaluation_schema
+from server.agent_toolset.media_evaluation import EVALUATE_MEDIA, evaluation_schema, supports_media_evaluation
 from server.agent_toolset.remote import (
     PROJECT_PROPERTY,
     RemoteMcpCallObservation,
@@ -66,7 +66,7 @@ async def adapt_evaluation_tool(tools: list[Tool], *, remote: bool) -> None:
         if tool.name != EVALUATE_MEDIA.name:
             continue
         model = await active_target()
-        if model is None:
+        if model is None or not supports_media_evaluation(model.capabilities):
             tools.pop(index)
             return
         details, schema = evaluation_schema(model.capabilities)

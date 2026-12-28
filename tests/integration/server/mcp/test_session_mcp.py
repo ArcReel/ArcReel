@@ -530,8 +530,11 @@ def test_stdio_bridge_url_validation_rejects_non_loopback_and_embedded_secrets()
 @pytest.mark.local_port
 async def test_decision_model_sunset_notifies_subscribed_clients(tmp_path, db_factory, monkeypatch):
     shutdown = date(2027, 1, 1)
-    entry = CatalogEntry("openai", "judge", "decision", "Judge", DecisionFacts(), shutdown_date=shutdown)
-    install_catalog(monkeypatch, catalog_of((entry,), {}))
+    entry = CatalogEntry(
+        "openai", "judge", "decision", "Judge", DecisionFacts(image_input=True), shutdown_date=shutdown
+    )
+    medialess = CatalogEntry("openai", "text-judge", "decision", "Text Judge", DecisionFacts())
+    install_catalog(monkeypatch, catalog_of((entry, medialess), {}))
     set_catalog_today(monkeypatch, date(2026, 12, 31))
     async with db_factory() as session:
         provider = await CustomProviderRepository(session).create_provider(
@@ -539,9 +542,12 @@ async def test_decision_model_sunset_notifies_subscribed_clients(tmp_path, db_fa
             "openai",
             "https://relay.test/v1",
             "test-key",
-            [{"model_id": "judge", "display_name": "Judge", "endpoint": "systemone"}],
+            [
+                {"model_id": "judge", "display_name": "Judge", "endpoint": "systemone"},
+                {"model_id": "text-judge", "display_name": "Text Judge", "endpoint": "systemone"},
+            ],
         )
-        await ConfigService(session).set_setting("default_decision_backend", f"{provider.provider_id}/judge")
+        await ConfigService(session).set_setting("default_decision_backend", f"{provider.provider_id}/text-judge")
         await session.commit()
     service = decision_service.DecisionService(db_factory, on_change=notify_tools_changed)
     assert await service.current_target()
@@ -554,6 +560,12 @@ async def test_decision_model_sunset_notifies_subscribed_clients(tmp_path, db_fa
         Client(streamable_http_client(loopback.url, http_client=http)) as client,
         client.listen(tools_list_changed=True) as events,
     ):
+        assert "evaluate_media" not in {tool.name for tool in (await client.list_tools()).tools}
+        async with db_factory() as session:
+            await ConfigService(session).set_setting("default_decision_backend", f"{provider.provider_id}/judge")
+            await session.commit()
+        service.invalidate()
+        assert isinstance(await asyncio.wait_for(anext(events), 5), ToolsListChanged)
         assert "evaluate_media" in {tool.name for tool in (await client.list_tools()).tools}
         set_catalog_today(monkeypatch, shutdown)
         assert await service.current_target() is None

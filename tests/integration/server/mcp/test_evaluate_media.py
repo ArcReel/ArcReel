@@ -170,6 +170,10 @@ async def test_reject_unsupported_inputs_and_questions(project):
     service.decide.return_value = DecisionResponse({"t1_plot": BinaryAnswer(0.72)}, DecisionUsage())
     allowed = await run_declared_tool("evaluate_media", ctx, {"targets": [audio], "questions": PLOT})
     assert allowed.value["items"][0]["answers"]["plot"]["probability"] == 0.72
+    service.current_target.return_value = model()
+    medialess = await run_declared_tool("evaluate_media", ctx, {"targets": [VIDEO], "questions": PLOT})
+    assert medialess.problem
+    assert medialess.problem.code == "decision_unavailable"
     with pytest.raises(ValidationError):
         EvaluateMediaRequest.model_validate({"targets": [VIDEO] * 33, "questions": PLOT})
 

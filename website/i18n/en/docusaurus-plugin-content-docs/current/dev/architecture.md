@@ -102,7 +102,7 @@ All projects share `agent_runtime_profile/AGENTS.md`. `lib/agent/skill_files.py`
 
 ### Media evaluation tool {#evaluate-media}
 
-Both MCP hosts expose the read-only `evaluate_media` tool only when the active decision model accepts images or video. Discovery reads the cached target. After configuration changes, clients subscribed to `notifications/tools/list_changed` should refresh the list. Other clients can call `tools/list` again. The schema reflects the active input types and question kinds.
+Both MCP hosts expose the read-only `evaluate_media` tool only when the active decision model accepts images, video, or audio. Discovery reads the cached target. After configuration changes, clients subscribed to `notifications/tools/list_changed` should refresh the list. Other clients can call `tools/list` again. The schema reflects the active input types and question kinds.
 
 Send up to 32 `targets` of kind `target` or `material`, optional shared `context`, and a `questions` map keyed by question name. Each entry has `instructions` and a `kind` of `binary`, `choice` (with `choices`), or `score` (with ordered `levels`). External clients also specify `project`. Each entry in `evaluation.items` contains named answers and, for video, local signals. The ledger records one `media_evaluation` call.
 
