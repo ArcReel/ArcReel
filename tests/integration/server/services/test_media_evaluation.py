@@ -417,6 +417,43 @@ def test_candidate_rank_uses_only_comparable_rubrics_and_preserves_uncertain_tie
     rows[1]["evaluation"].update(coverage={"speech_state": "missing"})
     assert best_candidate(tasks, history) is None
 
+    rows[0]["evaluation"] = {
+        "model": "m",
+        "input_mode": "image",
+        "confidence": None,
+        "score": 30,
+        "low_confidence": True,
+    }
+    rows[1]["evaluation"] = {
+        "model": "m",
+        "input_mode": "image",
+        "confidence": None,
+        "score": 90,
+        "low_confidence": True,
+    }
+    assert best_candidate(tasks, history) == 2
+    rows[0]["evaluation"]["score"] = 48
+    rows[1]["evaluation"]["score"] = 52
+    assert best_candidate(tasks, history) is None
+
+    rows[0]["evaluation"] = {"model": "m", "input_mode": "image", "confidence": 1, "score": 85, "low_confidence": False}
+    rows[1]["evaluation"] = None
+    assert best_candidate(tasks, history) is None
+
+    tasks3 = [Task(candidate_group_id="g", status="succeeded", result_json={"version": v}) for v in (1, 2, 3)]
+    rows3 = [
+        {
+            "version": v,
+            "candidate_group_id": "g",
+            "candidate_index": v - 1,
+            "evaluation": {"model": "m", "input_mode": "image", "confidence": None, "score": s, "low_confidence": True},
+        }
+        for v, s in [(1, 55), (2, 88), (3, 90)]
+    ]
+    assert best_candidate(tasks3, {"versions": rows3}) is None
+    rows3[2]["evaluation"]["score"] = 93
+    assert best_candidate(tasks3, {"versions": rows3}) == 3
+
 
 @pytest.mark.parametrize("sqlite", [True, False])
 def test_winning_current_candidate_is_marked_without_replacing_file(tmp_path, sqlite):
