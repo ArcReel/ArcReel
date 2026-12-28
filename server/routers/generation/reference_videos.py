@@ -92,6 +92,7 @@ router = APIRouter(
 
 class ScriptPreviewRequest(BaseModel):
     prompt: str = ""
+    voiceover: str = ""
 
 
 class AddUnitRequest(BaseModel):
@@ -99,6 +100,7 @@ class AddUnitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     prompt: str
+    voiceover: str = ""
     duration_seconds: int | None = Field(default=None, ge=1)
     note: str | None = None
     after_unit_id: str | None = Field(default=None, min_length=1)
@@ -295,7 +297,9 @@ async def add_unit(
 ) -> dict[str, Any]:
     project, _current, script_file = await _read_episode_script(project_name, episode, _t)
 
-    unit = {"text": req.prompt, "duration_seconds": req.duration_seconds, "note": req.note}
+    unit: dict[str, Any] = {"text": req.prompt, "duration_seconds": req.duration_seconds, "note": req.note}
+    if req.voiceover:
+        unit["voiceover"] = req.voiceover
     result = await _commit_episode_edit(
         project_name,
         episode,
@@ -320,6 +324,7 @@ class PatchUnitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     prompt: str | None = None
+    voiceover: str | None = None
     duration_seconds: int | None = Field(default=None, ge=1)
     video_model: str | None = Field(default=None, min_length=1)
     video_resolution: str | None = Field(default=None, min_length=1)
@@ -510,6 +515,7 @@ async def preview_script(
         req.prompt,
         project,
         VoiceRenderSettings.from_caps(caps),
+        voiceover=req.voiceover,
     )
     return {
         "utterances": [

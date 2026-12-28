@@ -27,7 +27,7 @@ def four_units(pm: ProjectManager, install_video: InstallMedia, install_narratio
     E1U2 的旁白 2.5 秒，从 1 秒起延伸到 c3、c4 上；E1U4 的旁白 1.5 秒，超出 4 秒的时间线末尾。
     """
     script = pm.load_script("demo", "episode_1.json")
-    script["video_units"].append({"unit_id": "E1U4", "text": "{雨停了}", "duration_seconds": 4})
+    script["video_units"].append({"unit_id": "E1U4", "text": "雨后街角", "voiceover": "雨停了", "duration_seconds": 4})
     pm.save_script("demo", script, "episode_1.json")
     for unit_id in ("E1U1", "E1U2", "E1U3", "E1U4"):
         install_video(unit_id, 1.0)

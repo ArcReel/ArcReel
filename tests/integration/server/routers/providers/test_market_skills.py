@@ -267,16 +267,16 @@ def test_local_preflight_export_and_submission(instance, project, metadata):
         assert client.post(SHARE, json=checked).status_code == 409
         for text, code in (
             ("invalid", "skill_frontmatter"),
-            (TEXT + "\nTOKEN=literal-value", "skill_secret"),
-            (TEXT + '\npassword = "my demo passphrase"', "skill_secret"),
+            (TEXT + "\nAPI_KEY=sk-proj-literalvalue123456", "skill_secret"),
+            (TEXT + "\nhttps://user:literal-value@example.org", "skill_secret"),
             (TEXT + "\nAuthorization: Basic dXNlcjpwYXNzd29yZA==", "skill_secret"),
             (TEXT + "\nAuthorization: Bearer eyJhbGciOi...", "skill_secret"),
         ):
             file.write_text(text)
             [issue] = client.post(SHARE + "/check", json=draft).json()["diagnostics"]
             assert issue["code"] == "val_market_" + code
-            assert "literal-value" not in issue["message"]
-            assert "my demo passphrase" not in str(issue)
+            assert "literalvalue123456" not in issue["message"]
+            assert "literal-value" not in str(issue)
             for action in ("", "/export"):
                 assert client.post(SHARE + action, json=checked).status_code == 422
         assert submission.call_count == 1

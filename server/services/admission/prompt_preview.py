@@ -223,7 +223,6 @@ async def preview_item_prompts(
             item.get("video_prompt"),
             lambda prompt: render_storyboard_video_prompt(
                 prompt,
-                item,
                 content_mode=content_mode,
                 voice_characters=voice_characters,
             ),

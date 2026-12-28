@@ -10,7 +10,7 @@ import { ColumnResize } from "./layout/ColumnResize";
 import { MaterialLibrary } from "./materials/MaterialLibrary";
 import { AssetStage } from "./assets/AssetStage";
 import { Button } from "@/components/ui/button";
-import { useStudio } from "./studio-context";
+import { useStudio, useStudioProject } from "./studio-context";
 import { buildStudioPath, type StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { InspectorSkeleton, ProjectSettingsSkeleton, ShotsStageSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
@@ -21,6 +21,7 @@ import { ScriptOutlineInspector, ScriptOutlineTitle } from "./script/ScriptOutli
 import { ScriptEditor } from "./script/ScriptEditor";
 import { ShotReadContext, useEpisodeScript, useShotStageRead } from "./shots/episode-shots";
 import { ShotInspector, ShotInspectorTitle } from "./shots/ShotInspector";
+import { EpisodeGridsProvider } from "./shots/ShotGridSplit";
 import { ShotsStage } from "./shots/ShotsStage";
 import { EditBin } from "./edit/EditBin";
 import { EditInspector, EditInspectorTitle } from "./edit/EditInspector";
@@ -87,7 +88,12 @@ function EpisodeOnly({ children }: { children: ReactNode }) {
 /** 脚本和分镜共用分集脚本投影，只有分镜阶段请求产物状态。 */
 function ShotScope({ children }: { children: ReactNode }) {
   const read = useShotStageRead();
-  return <ShotReadContext.Provider value={read}><PreviewActionsProvider>{children}</PreviewActionsProvider></ShotReadContext.Provider>;
+  const project = useStudioProject();
+  return <ShotReadContext.Provider value={read}>
+    <EpisodeGridsProvider enabled={read.status === "ready" && read.kind !== "video_units" && project?.content_mode !== "ad"}>
+      <PreviewActionsProvider>{children}</PreviewActionsProvider>
+    </EpisodeGridsProvider>
+  </ShotReadContext.Provider>;
 }
 
 function ScriptScope({ children, episode }: { children: ReactNode; episode: number }) {

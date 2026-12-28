@@ -60,12 +60,12 @@ test("原文选段建镜后保留本地草稿，核对另一窗口的修订再�
   expect((await reply).status()).toBe(409);
   await expect(box("分镜图提示词")).toHaveValue("雾中的窗户");
   await click(/基于此版/);
-  await expect(box("视频提示词")).toHaveValue("手持跟拍");
+  await expect(box("视频提示词")).toHaveText("手持跟拍");
   await click("保存");
   await expect(stage.getByRole("button", { name: "添加一镜" })).toBeEnabled();
   await page.reload();
   await expect(box("分镜图提示词")).toHaveValue("雾中的窗户");
-  await expect(box("视频提示词")).toHaveValue("手持跟拍");
+  await expect(box("视频提示词")).toHaveText("手持跟拍");
   await click(/修订历史 #/);
   const history = page.getByRole("dialog", { name: "修订历史" });
   await expect(history.getByText("雾中的窗户", { exact: true })).toBeVisible();

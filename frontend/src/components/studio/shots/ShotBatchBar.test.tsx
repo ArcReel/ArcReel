@@ -25,6 +25,7 @@ it("uses composite call counts and shows conflicting settings before submitting"
   const context = { location: { project: "demo", episode: 1 } } as StudioContextValue;
   render(<StudioContext.Provider value={context}><ShotBatchBar picked={["S01", "S02"]} shots={[]} reference={false} /></StudioContext.Provider>);
   fireEvent.click(screen.getByText("宫格图"));
+  expect(screen.getByText(/整张审阅/)).toBeVisible();
   fireEvent.change(screen.getByLabelText("每项数量"), { target: { value: "4" } });
   const facts = (await screen.findByText("生成项")).closest("dl");
   expect(facts).toHaveTextContent(/生成项2每项数量4预计调用4估算费用.*12/);

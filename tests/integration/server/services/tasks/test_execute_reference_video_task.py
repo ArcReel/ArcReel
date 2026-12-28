@@ -301,7 +301,9 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
         )
         mutate_script_json(
             proj_dir,
-            lambda s: s["video_units"][0].update(text="@[张三] 走进 @[酒馆]。\n@[李四]：{谁请？}\n@[张三]：{我请。}"),
+            lambda s: s["video_units"][0].update(
+                text='@[张三] 走进 @[酒馆]。\n<say who="李四">谁请？</say>\n<say who="张三">我请。</say>'
+            ),
         )
         _wire_context(
             monkeypatch,
@@ -393,7 +395,7 @@ async def test_execute_reference_video_task_sends_reference_audio_in_prompt_orde
     mutate_script_json(
         proj_dir,
         lambda s: s["video_units"][0].__setitem__(
-            "text", "@[张三] 推门而入。\n@[李四]：{你终于来了。}\n@[张三]：{今晚的酒，我请。}"
+            "text", '@[张三] 推门而入。\n<say who="李四">你终于来了。</say>\n<say who="张三">今晚的酒，我请。</say>'
         ),
     )
     generator = _RefVideoGenerator(proj_dir)
@@ -443,7 +445,8 @@ async def test_execute_reference_video_task_aligns_reference_audio_targets_for_p
     mutate_script_json(
         proj_dir,
         lambda s: s["video_units"][0].__setitem__(
-            "text", "@[酒馆] 内景。@[张三] 推门而入。\n@[李四]：{你终于来了。}\n@[张三]：{今晚的酒，我请。}"
+            "text",
+            '@[酒馆] 内景。@[张三] 推门而入。\n<say who="李四">你终于来了。</say>\n<say who="张三">今晚的酒，我请。</say>',
         ),
     )
     generator = _RefVideoGenerator(proj_dir)

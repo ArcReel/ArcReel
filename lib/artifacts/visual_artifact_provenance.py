@@ -7,7 +7,7 @@ Artifact Manifest currency inputs.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import InitVar, dataclass, field, replace
 from pathlib import Path
 
 from lib.artifacts.artifact_manifest import ArtifactBasis
@@ -19,7 +19,7 @@ from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_utils import require_image_prompt
 from lib.prompts.reference_image_numbering import reference_image_label
 from lib.script.grid.prompt_builder import project_grid_image_prompt
-from lib.script.reference_video.text_parser import render_matched_mentions, strip_speech_marks
+from lib.script.reference_video.text_parser import has_say_tag, render_matched_mentions, strip_speech_marks
 from lib.script.script_models import ResolvedReferenceAsset
 
 
@@ -74,9 +74,9 @@ class GridStoryboardVisual:
 
     resource_id: str
     image_prompt: object
-    video_prompt: object
+    video_prompt: InitVar[object] = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, video_prompt: object) -> None:
         _require_non_empty("grid member resource_id", self.resource_id)
 
 
@@ -415,10 +415,13 @@ def build_storyboard_video_artifact_visual_basis(
             raise ValueError("visual_prompt is pending; a storyboard video has no visual basis yet")
         projected_prompt = None
     elif isinstance(visual_prompt, str):
-        visual_text = visual_prompt.strip()
-        if not visual_text:
+        raw_trimmed = visual_prompt.strip()
+        if not raw_trimmed:
             raise ValueError("visual_prompt must not be empty")
-        projected_prompt = visual_text
+        if has_say_tag(raw_trimmed):
+            projected_prompt = "\n".join(strip_speech_marks(line) for line in raw_trimmed.splitlines()).strip()
+        else:
+            projected_prompt = raw_trimmed
     else:
         raise ValueError("visual_prompt must be a string")
     if storyboard_image is None and not absent:
@@ -550,7 +553,7 @@ def project_basis_records_asset_names(project: Mapping[str, object]) -> bool:
 def _build_image_basis(kind: str, inputs: dict[str, object], *, asset_names: bool) -> ArtifactBasis:
     return ArtifactBasis.build(
         kind,
-        kind_version=1,
+        kind_version=2 if kind in {_GRID_COMPOSITE_KIND, _GRID_MEMBER_KIND} else 1,
         inputs=inputs if asset_names else without_asset_names(kind, inputs),
     )
 
@@ -651,28 +654,14 @@ def _validate_grid_members(
 
 
 def _project_grid_cells(members: Sequence[GridStoryboardVisual]) -> list[dict[str, object]]:
-    cells: list[dict[str, object]] = []
-    for index, member in enumerate(members):
-        transition: dict[str, object] | None = None
-        if index:
-            previous = members[index - 1]
-            transition = {
-                "from_resource_id": previous.resource_id,
-                "action": _project_grid_action(previous.video_prompt),
-            }
-        cells.append(
-            {
-                "cell_index": index,
-                "resource_id": member.resource_id,
-                "image_prompt": project_grid_image_prompt(member.image_prompt),
-                "transition": transition,
-            }
-        )
-    return cells
-
-
-def _project_grid_action(video_prompt: object) -> str:
-    return video_prompt if isinstance(video_prompt, str) else ""
+    return [
+        {
+            "cell_index": index,
+            "resource_id": member.resource_id,
+            "image_prompt": project_grid_image_prompt(member.image_prompt),
+        }
+        for index, member in enumerate(members)
+    ]
 
 
 def _reference_evidence(references: Sequence[VisualReference]) -> list[dict[str, object]]:

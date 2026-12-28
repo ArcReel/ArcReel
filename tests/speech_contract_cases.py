@@ -13,6 +13,7 @@ class SpeechContractCase:
     unit_id: str
     mixed_unit: dict[str, Any]
     expected_locations: tuple[tuple[str | int, ...], ...]
+    expected_lines: tuple[int | None, ...]
 
     @property
     def route_id(self) -> str:
@@ -35,9 +36,10 @@ SPEECH_CONTRACT_CASES = (
             "segment_id": "E1S01",
             "duration_seconds": 4,
             "novel_text": "风吹过旷野。",
-            "utterances": [{"kind": "dialogue", "speaker": "阿离", "text": "快走。"}],
+            "video_prompt": '转身 <say who="阿离">快走。</say>',
         },
-        (("utterances", 0, "text"), ("novel_text",)),
+        (("video_prompt",), ("novel_text",)),
+        (0, None),
     ),
     SpeechContractCase(
         "drama",
@@ -47,12 +49,11 @@ SPEECH_CONTRACT_CASES = (
         {
             "scene_id": "E1S01",
             "duration_seconds": 4,
-            "utterances": [
-                {"kind": "dialogue", "speaker": "阿离", "text": "快走。"},
-                {"kind": "voiceover", "speaker": None, "text": "风吹过旷野。"},
-            ],
+            "video_prompt": '转身 <say who="阿离">快走。</say>',
+            "voiceover": "风吹过旷野。",
         },
-        (("utterances", 0, "text"), ("utterances", 1, "text")),
+        (("video_prompt",), ("voiceover",)),
+        (0, None),
     ),
     SpeechContractCase(
         "ad",
@@ -63,9 +64,10 @@ SPEECH_CONTRACT_CASES = (
             "shot_id": "E1S01",
             "duration_seconds": 4,
             "voiceover_text": "风吹过旷野。",
-            "utterances": [{"kind": "dialogue", "speaker": "阿离", "text": "快走。"}],
+            "video_prompt": '转身 <say who="阿离">快走。</say>',
         },
-        (("utterances", 0, "text"), ("voiceover_text",)),
+        (("video_prompt",), ("voiceover_text",)),
+        (0, None),
     ),
     *(
         SpeechContractCase(
@@ -76,9 +78,11 @@ SPEECH_CONTRACT_CASES = (
             {
                 "unit_id": "E1U1",
                 "duration_seconds": 4,
-                "text": "@[阿离]：{快走。}\n{风吹过旷野。}",
+                "text": '旷野长风 <say who="阿离">快走。</say>',
+                "voiceover": "风吹过旷野。",
             },
-            (("text",), ("text",)),
+            (("text",), ("voiceover",)),
+            (0, None),
         )
         for content_mode in ("narration", "drama", "ad")
     ),

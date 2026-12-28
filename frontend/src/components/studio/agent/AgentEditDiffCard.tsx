@@ -6,50 +6,30 @@ import { episodesApi } from "@/api/episodes";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { Button } from "@/components/ui/button";
 import { useAssistantStore } from "@/stores/assistant-store";
+import { diffWords } from "../shared/word-diff";
 import { useStudio } from "../studio-context";
 import type { ScriptReceipt } from "./model/receipts";
 
-// 优先保留共同词序。限制矩阵大小，超长历史回执退回整段对照。
 const InlineDiff = memo(function InlineDiff({ before, after }: { before: string; after: string }) {
   const { i18n } = useTranslation();
-  const segmenter = new Intl.Segmenter(i18n.language, { granularity: "word" });
-  const words = (text: string) => Array.from(segmenter.segment(text), part => part.segment);
-  const a = words(before);
-  const b = words(after);
-  const matches: [number, number][] = [];
-  if (a.length && b.length && a.length * b.length <= 65536) {
-    const lengths = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
-    for (let i = a.length - 1; i >= 0; i--) {
-      for (let j = b.length - 1; j >= 0; j--) {
-        lengths[i][j] = a[i] === b[j] ? lengths[i + 1][j + 1] + 1 : Math.max(lengths[i + 1][j], lengths[i][j + 1]);
-      }
-    }
-    for (let i = 0, j = 0; i < a.length && j < b.length;) {
-      if (a[i] === b[j]) matches.push([i++, j++]);
-      else if (lengths[i + 1][j] > lengths[i][j + 1]) i++;
-      else j++;
-    }
-  }
-  const row = (tokens: string[], side: 0 | 1) => {
-    const Tag = side ? "ins" : "del";
-    const parts = [];
-    let start = 0;
-    for (const match of [...matches, [a.length, b.length]]) {
-      const end = match[side];
-      if (end > start) parts.push(
-        <Tag key={start} className={side ? "rounded bg-(--sg-ok-soft) text-good no-underline" : "rounded bg-(--sg-err-soft) text-destructive"}>
-          {tokens.slice(start, end).join("")}
-        </Tag>,
-      );
-      parts.push(tokens[end]);
-      start = end + 1;
-    }
+  const parts = diffWords(before, after, i18n.language)?.parts ?? [
+    { kind: "delete", text: before }, { kind: "insert", text: after },
+  ];
+  const row = (side: "insert" | "delete") => {
+    const added = side === "insert";
+    const Tag = added ? "ins" : "del";
     return <p className="flex gap-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
-      <span aria-hidden className={side ? "text-good" : "text-destructive"}>{side ? "+" : "−"}</span>
-      <span className="min-w-0">{parts}</span>
+      <span aria-hidden className={added ? "text-good" : "text-destructive"}>{added ? "+" : "−"}</span>
+      <span className="min-w-0">{parts.map(({ kind, text }, index) =>
+        kind === "same" ? text : kind === side && (
+          <Tag key={index} className={added ? "rounded bg-(--sg-ok-soft) text-good no-underline" : "rounded bg-(--sg-err-soft) text-destructive"}>
+            {text}
+          </Tag>
+        ),
+      )}</span>
     </p>;
   };
-  return <>{before && row(a, 0)}{after && row(b, 1)}</>;
+  return <>{before && row("delete")}{after && row("insert")}</>;
 });
 
 export function AgentEditDiffCard({ receipt }: { receipt: ScriptReceipt }) {

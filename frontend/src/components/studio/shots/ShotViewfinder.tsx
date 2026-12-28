@@ -6,9 +6,11 @@ import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/stores/app-store";
 import type { LibraryItem } from "@/types/materials";
 import { errMsg } from "@/utils/async";
+import { humanizePromptText } from "@/utils/reference-mentions";
 import { PickerButton } from "../materials/MaterialPickerDialog";
 import { useStudio } from "../studio-context";
-import { useShotsView, type ShotFacts } from "./episode-shots";
+import { ShotGridSplit } from "./ShotGridSplit";
+import { useShotRead, useShotsView, type ShotFacts } from "./episode-shots";
 import { PreviewActions } from "./ShotPreviewLayout";
 
 export function useShotMaterial(id: string, file: string) {
@@ -27,13 +29,18 @@ export function ShotViewfinder({ shot, file, video, disabled }: {
 }) {
   const { t } = useTranslation("dashboard");
   const { location: { project } } = useStudio();
+  const { shots } = useShotRead();
   const [, , selectPreview] = useShotsView();
   const actions = useContext(PreviewActions);
   const apply = useShotMaterial(shot.id, file);
   const [uploading, setUploading] = useState(false);
   const unavailable = disabled || uploading;
   const needsImage = video && !shot.reference && (!shot.image || shot.status?.storyboard_status === "stale");
-  const prompt = (video ? shot.row.video_prompt : shot.row.image_prompt) || shot.excerpt;
+  const rawPrompt = (video ? shot.row.video_prompt : shot.row.image_prompt) || shot.excerpt;
+  const prompt =
+    video && shot.row.video_prompt
+      ? humanizePromptText(shot.row.video_prompt, { formatMentions: false })
+      : rawPrompt;
   const drop = async (event: DragEvent) => {
     if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     event.preventDefault();
@@ -50,7 +57,7 @@ export function ShotViewfinder({ shot, file, video, disabled }: {
     }
   };
 
-  return <div className="absolute inset-0 bg-background text-foreground dark:bg-muted/80"
+  const empty = <div className="absolute inset-0 bg-background text-foreground dark:bg-muted/80"
     onDragOver={event => {
       if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
       event.preventDefault();
@@ -75,4 +82,5 @@ export function ShotViewfinder({ shot, file, video, disabled }: {
       </div>
     </div>
   </div>;
+  return video ? empty : <ShotGridSplit stage shot={shot} shots={shots} disabled={unavailable}>{empty}</ShotGridSplit>;
 }

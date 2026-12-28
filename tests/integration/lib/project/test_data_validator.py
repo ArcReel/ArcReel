@@ -115,20 +115,22 @@ class TestDataValidator:
         return validate_episode("demo", "episode_2.json", projects_dir=str(tmp_path / "projects"))
 
     @pytest.mark.parametrize(
-        ("utterances", "expected_field"),
+        ("scene_extra", "expected_field"),
         [
-            pytest.param("这不是数组", "utterances", id="non_list"),
+            pytest.param({"utterances": []}, "utterances", id="empty_utterances_list"),
+            pytest.param({"utterances": "这不是数组"}, "utterances", id="non_list_utterances"),
             pytest.param(
-                [{"kind": "dialogue", "speaker": "", "text": "无主台词"}], "speaker", id="dialogue_no_speaker"
+                {"utterances": [{"kind": "dialogue", "speaker": "姜月茴", "text": "你好"}]},
+                "utterances",
+                id="legacy_dialogue_utterances",
             ),
-            pytest.param(
-                [{"kind": "voiceover", "speaker": "旁白人", "text": "解说"}], "speaker", id="voiceover_with_speaker"
-            ),
-            pytest.param([{"kind": "voiceover", "speaker": 123, "text": "解说"}], "speaker", id="non_string_speaker"),
+            pytest.param({"voiceover": ["列表旁白"]}, "voiceover", id="legacy_voiceover_list"),
         ],
     )
-    def test_validate_episode_drama_rejects_invalid_utterances(self, tmp_path, utterances, expected_field):
-        result = self._drama_episode_with_scene(tmp_path, {"utterances": utterances})
+    def test_validate_episode_drama_rejects_legacy_utterances_and_non_string_voiceover(
+        self, tmp_path, scene_extra, expected_field
+    ):
+        result = self._drama_episode_with_scene(tmp_path, scene_extra)
         assert not result.valid
         assert any(expected_field in error for error in result.errors)
 
@@ -136,7 +138,7 @@ class TestDataValidator:
         line = "台词" * 60
         scene = {
             "duration_seconds": 8,
-            "utterances": [{"kind": "dialogue", "speaker": "姜月茴", "text": line}],
+            "video_prompt": f'镜头推近 <say who="姜月茴">{line}</say>',
         }
         slow = self._drama_episode_with_scene(tmp_path / "slow", scene)
         assert any("说话时长" in w for w in slow.warnings)

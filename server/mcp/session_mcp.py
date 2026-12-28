@@ -318,14 +318,26 @@ def patch_episode_script_input_schema(kind: str) -> dict[str, Any]:
     del item["anyOf"]
     item.update(shot_ref)
 
-    update = properties("update")
+    update_node = definitions[operations["update"].removeprefix("#/$defs/")]
+    update = update_node["properties"]
     update["id"]["description"] = f"要修改的条目 {SKELETONS[kind].id_field}"
     update["fields"]["description"] = "只传要修改的字段。模型填供应商/模型，null 恢复继承。"
+    update_node["anyOf"] = [{"required": ["fields"]}, {"required": ["replacements"]}]
     shot = definitions[shot_name]["properties"]
     fields = definitions["ShotFields"]
     fields["properties"] = {key: value for key, value in fields["properties"].items() if key in shot}
-    if "utterances" in shot:
-        fields["properties"]["utterances"]["items"] = shot["utterances"]["items"]
+    fields["minProperties"] = 1
+    string_fields = [
+        key
+        for key, prop in shot.items()
+        if prop.get("type") == "string"
+        or any(isinstance(branch, dict) and branch.get("type") == "string" for branch in prop.get("anyOf", ()))
+    ]
+    if "replacements" in update and string_fields:
+        for branch in update["replacements"].get("anyOf", ()):
+            if isinstance(branch, dict) and branch.get("type") == "object":
+                branch["propertyNames"] = {"enum": string_fields}
+                branch["minProperties"] = 1
     return _compact_input_schema(schema)
 
 

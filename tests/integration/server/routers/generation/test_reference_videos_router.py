@@ -244,7 +244,7 @@ def test_three_reference_route_web_video_entries_share_structured_speech_admissi
     assert detail["unit_id"] == "E1U1"
     assert problem["code"] == "mixed_speech"
     assert [tuple(location["path"]) for location in problem["locations"]] == list(case.expected_locations)
-    assert [location["line"] for location in problem["locations"]] == [0, 1]
+    assert [location["line"] for location in problem["locations"]] == list(case.expected_lines)
     assert problem["reason"] == "character_and_narrator_mixed"
     assert problem["action"] == "replan_unit"
     assert _list_tasks(reference_videos_client) == []

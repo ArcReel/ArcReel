@@ -13,7 +13,7 @@ from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
     ("kind", "identity", "edit"),
     [
         ("segments", {"segment_id": "E1S01"}, {"characters_in_segment": ["Alice"]}),
-        ("scenes", {"scene_id": "E1S01"}, {"utterances": [{"kind": "dialogue", "speaker": "Alice", "text": "等我"}]}),
+        ("scenes", {"scene_id": "E1S01"}, {"voiceover": "等我"}),
         ("shots", {"shot_id": "E1S01"}, {"end_frame_image": "end_frames/E1S01.png"}),
         ("video_units", {"unit_id": "E1U01"}, {"references": [{"type": "character", "name": "Alice"}]}),
     ],

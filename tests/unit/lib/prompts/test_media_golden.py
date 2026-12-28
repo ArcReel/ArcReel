@@ -45,7 +45,7 @@ def _payloads():
                 if index % 2
                 else []
             )
-            for n, body in enumerate(["日落", "{夜幕降临}", "@[甲] 招手，@[乙] 喝 @[茶]。\n@[甲]：{你好}"]):
+            for n, body in enumerate(["日落", "", '@[甲] 招手，@[乙] 喝 @[茶]。\n<say who="甲">你好</say>']):
                 yield f"unit/{mode}/{index}/{n}", render_unit_prompt(body, project, refs, settings).prompt
     yield (
         "image/repeated-header",
@@ -70,13 +70,13 @@ def _payloads():
             render_storyboard_video_prompt(prompt, content_mode="drama", voice_characters=None),
         )
     for content_mode in ("drama", "narration"):
-        for kind in ("dialogue", "voiceover"):
-            item = {"utterances": [{"kind": kind, "speaker": "甲", "text": "你好"}]}
+        for kind, body in (
+            ("dialogue", '转身\n\n<say who="甲">你好</say>\nAvoid: old'),
+            ("voiceover", "转身\nAvoid: old"),
+        ):
             yield (
                 f"video/{content_mode}/{kind}",
-                render_storyboard_video_prompt(
-                    "转身\nAvoid: old", item, content_mode=content_mode, voice_characters=characters
-                ),
+                render_storyboard_video_prompt(body, content_mode=content_mode, voice_characters=characters),
             )
 
 

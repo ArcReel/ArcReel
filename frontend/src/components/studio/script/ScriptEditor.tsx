@@ -9,6 +9,7 @@ import { EpisodeSourceSkeleton, HistorySkeleton, ScriptCardsSkeleton } from "../
 import { Button } from "@/components/ui/button";
 import { useModelCapabilities } from "@/hooks/useModelCapabilities";
 import { buildMentionLookup } from "@/utils/reference-mentions";
+import { buildMentionCandidates } from "../shots/ShotMentionPicker";
 import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelConfig";
 import { useStudio, useStudioProject } from "../studio-context";
 import { ScriptStatus } from "../StageHeader";
@@ -27,10 +28,11 @@ function Manuscript() {
   const { t } = useTranslation("dashboard");
   const script = useScript();
   const { cards, kind, active, setActive, draft, patch, remove, timings, sourceDirty, jump, setJump,
-    paragraphs, locate, view, canEdit, episode } = script;
+    paragraphs, locate, view, canEdit, episode, busy } = script;
   const { location } = useStudio();
   const project = useStudioProject();
   const lookup = useMemo(() => buildMentionLookup(project), [project]);
+  const candidates = useMemo(() => buildMentionCandidates(project), [project]);
   const config = useMediaModelConfig(cards[0]?.id ?? null);
   const reference = kind === "video_units";
   const configured = !!defaultMediaModel("video", project, config?.settings, reference, false);
@@ -67,7 +69,7 @@ function Manuscript() {
     if (!card) return;
     const reduce = document.documentElement.dataset.sgMotion === "reduce";
     card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
-    const target = jump.id === "new" ? card.querySelector("textarea") : card;
+    const target = jump.id === "new" ? card.querySelector<HTMLElement>("textarea, [role='combobox'], [role='textbox']") : card;
     target?.focus({ preventScroll: true });
     setJump(undefined);
   }, [jump, view, setJump]);
@@ -78,7 +80,8 @@ function Manuscript() {
         const locked = sourceDirty || (!canEdit && !draft) || (!!draft && part < 0);
         return <fieldset key={id} className="min-w-0" disabled={locked} title={locked ? t("shot_detail_save_first") : undefined}>
           <ScriptCard id={id} row={row} part={part} kind={kind} active={active === id || part >= 0} select={setActive}
-            first={!i} last={i === cards.length - 1} seconds={timings[id] ?? 0} lookup={lookup} defaults={defaults}
+            first={!i} last={i === cards.length - 1} seconds={timings[id] ?? 0} lookup={lookup} candidates={candidates}
+            projectName={location.project} disabled={locked || busy} defaults={defaults}
             split={part >= 0 && draft?.parts.length === 2} removing={remove?.id === id} action={action} patch={patch} locate={locate}
             actions={draft && part === draft.parts.length - 1 ? <DraftActions /> : null}
             passage={view === "compare" ? paragraphs.findIndex(p => p.shots.includes(id)) : undefined} />

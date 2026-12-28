@@ -38,21 +38,6 @@ it("limits desktop.env to telemetry settings and shares the database identity ac
   ).toMatchObject({
     DO_NOT_TRACK: "1",
   });
-  expect(
-    buildSidecarEnv("darwin", {}, dir, undefined, seed, false),
-  ).toMatchObject({
-    ARCREEL_TELEMETRY_ENABLED: "false",
-  });
-  expect(
-    buildSidecarEnv(
-      "darwin",
-      { ARCREEL_TELEMETRY_FORCE: "1" },
-      dir,
-      undefined,
-      seed,
-      false,
-    ),
-  ).not.toHaveProperty("ARCREEL_TELEMETRY_ENABLED");
   const instanceId = randomUUID();
   const event = parseBootLine(
     "__ARCREEL_BOOT__:" +
@@ -71,6 +56,21 @@ it("limits desktop.env to telemetry settings and shares the database identity ac
   expect(classifyFailure("database is locked").cause).toBe("db_locked");
 });
 
+it("disables unpackaged sidecar telemetry unless forced", ({ onTestFinished }) => {
+  const dir = mkdtempSync(join(tmpdir(), "desktop-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const sidecar = (env: NodeJS.ProcessEnv) =>
+    buildSidecarEnv("darwin", env, dir, undefined, undefined, false);
+  expect(sidecar({})).toHaveProperty("DO_NOT_TRACK", "1");
+  expect(sidecar({ DO_NOT_TRACK: "0" })).toHaveProperty("DO_NOT_TRACK", "1");
+  const forced = { ARCREEL_TELEMETRY_FORCE: "1" };
+  expect(sidecar(forced)).not.toHaveProperty("DO_NOT_TRACK");
+  expect(sidecar({ ...forced, DO_NOT_TRACK: "yes" })).toMatchObject({
+    ARCREEL_TELEMETRY_FORCE: "1",
+    DO_NOT_TRACK: "yes",
+  });
+});
+
 it("honors opt-outs before sending a local boot", async ({
   onTestFinished,
 }) => {
@@ -87,8 +87,9 @@ it("honors opt-outs before sending a local boot", async ({
     });
   await send({}, false);
   for (const env of [
+    { DO_NOT_TRACK: "1" },
+    { DO_NOT_TRACK: "true" },
     { DO_NOT_TRACK: "yes" },
-    { ARCREEL_TELEMETRY_ENABLED: "off" },
     { ARCREEL_OFFICIAL_SERVICE_URL: "" },
     { CI: "1" },
     { VITEST: "true" },

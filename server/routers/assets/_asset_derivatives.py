@@ -23,7 +23,7 @@ from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.infra.api_errors import NotFoundError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project import asset_trash
-from lib.project.asset_derivatives import ensure_derivative_table, find_derivative_name
+from lib.project.asset_derivatives import derivative_artifact_id, ensure_derivative_table, find_derivative_name
 from lib.project.asset_rename import (
     AssetRenameConflictError,
     AssetRenameFileCollisionError,
@@ -40,6 +40,7 @@ from lib.project.asset_types import (
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import ProjectManager
 from server.http.i18n import Translator
+from server.services.assets.asset_sheets import keep_edited_sheets
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,7 @@ class _DerivativeUpdateRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     description: str | None = None
+    keep_existing_images: bool = Field(default=False, strict=True)
     image_model: str | None = Field(default=None, min_length=1)
     image_resolution: str | None = Field(default=None, min_length=1)
     video_model: str | None = Field(default=None, min_length=1)
@@ -203,11 +205,14 @@ def register_derivative_routes(
             derivative = table[key]
             if not isinstance(derivative, dict):
                 raise ValueError(f"derivative {key!r} must be an object")
-            for key, value in req.model_dump(exclude_unset=True).items():
+            for key, value in req.model_dump(exclude_unset=True, exclude={"keep_existing_images"}).items():
                 if value is None:
                     derivative.pop(key, None)
                 else:
                     derivative[key] = value
+
+        def keep(manager: ProjectManager, owner: str) -> None:
+            keep_edited_sheets(manager, project_name, asset_type, {derivative_artifact_id(owner, derivative_name)})
 
         result = await _run(
             project_name,
@@ -216,6 +221,7 @@ def register_derivative_routes(
                 asset_type, project_name, entry_name, _mutate, on_commit=commit
             ),
             _t,
+            on_commit=keep if req.keep_existing_images and req.description is not None else None,
         )
         return {"success": True, asset_type: result}
 

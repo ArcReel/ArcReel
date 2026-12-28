@@ -196,8 +196,7 @@ Add these variables to `.env` or Compose `environment` only when you need to ove
 | `CORS_ORIGINS` | `*` | Allowed browser origins. When restricted, include browser-based MCP client origins |
 | `ARCREEL_LOG_FILE_DISABLED` | `false` | Set `true` to log only to stdout and disable `logs/`. The legacy `ARCREEL_LOG_DIR` variable is ignored |
 | `ARCREEL_OFFICIAL_SERVICE_URL` | Built-in official URL | Official service endpoint for market stats and sharing; set empty to disable |
-| `DO_NOT_TRACK` | Unset | Set `1` to disable telemetry, taking precedence over `ARCREEL_TELEMETRY_ENABLED` |
-| `ARCREEL_TELEMETRY_ENABLED` | `true` | Enables anonymized usage and sanitized failure diagnostics |
+| `DO_NOT_TRACK` | Unset | Set `1` to disable anonymized usage and sanitized failure diagnostics |
 | `ARCREEL_SECRET_ENCRYPTION_KEY` | `runtime/secret-store.key` | Overrides the master key for encrypted third-party MCP credentials |
 
 **Secret and MCP rules.**

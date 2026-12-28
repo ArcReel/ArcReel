@@ -425,9 +425,15 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
             *lines,
             "结尾",
         ]
+        from lib.script.reference_video.text_parser import line_speech_marks, split_prompt_lines
+
         upgraded = json.loads(script.read_bytes())["scenes"][0]
-        assert [line["text"] for line in upgraded["utterances"]] == lines
-        assert all(line not in upgraded["video_prompt"] for line in lines)
+        assert "utterances" not in upgraded
+        assert [
+            mark.text
+            for prompt_line in split_prompt_lines(upgraded["video_prompt"])
+            for mark in line_speech_marks(prompt_line)
+        ] == lines
         project = json.loads((root / "project.json").read_bytes())
         assert project["schema_version"] == 23
         assert "grid_storyboard" not in project
@@ -493,9 +499,12 @@ def _restore_v22_episode(tmp_projects: Path, script: str, conflict: bool):
     assert kept.backup
     assert (root / kept.backup).read_bytes() == deleted
     assert set((root / "scripts").iterdir()) == {root / script, root / kept.backup}
+    from lib.script.reference_video.text_parser import line_speech_marks, split_prompt_lines
+
     scene = json.loads((root / script).read_bytes())["scenes"][0]
-    assert scene["utterances"] == []
+    assert "utterances" not in scene
     assert isinstance(scene["video_prompt"], str)
+    assert [m.text for line in split_prompt_lines(scene["video_prompt"]) for m in line_speech_marks(line)] == []
 
     # 单镜头写回要求使用规范脚本名。同一秒恢复更早删除的镜头，已有的整集原件仍须可取。
     if script != "scripts/episode_2.json":
@@ -527,7 +536,10 @@ def _restore_v22_episode(tmp_projects: Path, script: str, conflict: bool):
         assert list((root / "scripts").glob("*.kept.*")) == [root / kept.backup]
     project_trash.restore(root, entry.id)
     _, restored = json.loads((root / script).read_bytes())["scenes"]
-    assert [u["text"] for u in restored["utterances"]] == ([] if conflict else ["Stay"])
+    assert "utterances" not in restored
+    assert [m.text for line in split_prompt_lines(restored["video_prompt"]) for m in line_speech_marks(line)] == (
+        [] if conflict else ["Stay"]
+    )
     merged = visible_migration_report(root)
     assert merged
     assert (root / kept.backup).read_bytes() == deleted
@@ -590,13 +602,24 @@ def test_prompt_upgrade_respects_edited_speech_and_preserves_conflicting_origina
     foreign = script.with_name("episode_2.json")
     foreign.write_bytes(original)
     assert migrate_project_dir(root)
+    from lib.script.reference_video.text_parser import line_speech_marks, split_prompt_lines
+
     first, second, third = json.loads(script.read_bytes())["scenes"]
-    assert first["utterances"] == [edited, edited]
-    assert second["utterances"] == [
-        dict(edited, text="Stay"),
-        {"kind": "voiceover", "speaker": None, "text": "Morning"},
+    assert "utterances" not in first
+    assert [
+        (m.speaker, m.text) for line in split_prompt_lines(first["video_prompt"]) for m in line_speech_marks(line)
+    ] == [
+        ("Lin", "Go"),
+        ("Lin", "Go"),
     ]
-    assert "voiceover" not in second
+    assert "utterances" not in second
+    assert [
+        (m.speaker, m.text) for line in split_prompt_lines(second["video_prompt"]) for m in line_speech_marks(line)
+    ] == [
+        ("Lin", "Stay"),
+    ]
+    assert second["voiceover"] == "Morning"
+    assert second["needs_replan"] is True
     assert third == scenes[2]
     assert foreign.read_bytes() == original
     report = visible_migration_report(root)

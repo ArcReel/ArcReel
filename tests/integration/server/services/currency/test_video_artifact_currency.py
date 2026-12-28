@@ -598,8 +598,7 @@ def _storyboard_state(tmp_path: Path) -> tuple[Path, dict, dict, dict[str, objec
             {
                 "scene_id": "E1S01",
                 "duration_seconds": 4,
-                "utterances": [{"kind": "dialogue", "speaker": "阿离", "text": "快走。"}],
-                "video_prompt": "她冲出门",
+                "video_prompt": '她冲出门 <say who="阿离">快走。</say>',
                 "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
             }
         ],
@@ -801,7 +800,7 @@ def _reference_video_state(tmp_path: Path) -> tuple[Path, dict, dict, dict[str, 
     unit = {
         "unit_id": "E1U1",
         "duration_seconds": 4,
-        "text": "@[阿离] 冲出门。\n@[阿离]：{快走。}",
+        "text": '@[阿离] 冲出门。\n<say who="阿离">快走。</say>',
         "generated_assets": {"video_clip": "reference_videos/E1U1.mp4", "status": "completed"},
     }
     script = {"content_mode": "drama", "episode": 1, "video_units": [unit]}

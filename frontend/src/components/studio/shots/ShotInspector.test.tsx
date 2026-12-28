@@ -1,10 +1,15 @@
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { materialsApi } from "@/api/materials";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
+import { makeTask } from "@/test/factories";
+import { EpisodeGridsProvider } from "./ShotGridSplit";
 import { episodesApi } from "@/api/episodes";
+import { useTasksStore } from "@/stores/tasks-store";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { StudioContext, type StudioContextValue } from "../studio-context";
@@ -38,7 +43,38 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  useTasksStore.setState(useTasksStore.getInitialState(), true);
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
+});
+
+it("只在舞台未展示联合图时提供检查器审阅入口", async () => {
+  catalogWithoutDefaults();
+  vi.mocked(API.listGrids).mockResolvedValue([{
+    id: "grid-1", episode: 1, script_file: "episode_1.json", scene_ids: read.shots.map(shot => shot.id),
+    grid_image_path: "grids/grid-1.png", rows: 2, cols: 2, cell_count: 4, frame_chain: [],
+    status: "completed", prompt: null, provider: "p", model: "m", grid_size: "grid_4",
+    created_at: "2026-07-16T00:00:00Z", error_message: null, split_at: null,
+  }]);
+  const setPreview = (preview: "image" | "video" | "compare", grid = false) =>
+    act(() => useStudioStore.getState().setViewState(shotsViewKey(1), { filter: "all", query: "", picked: [], grid, preview }));
+  const review = () => screen.queryByRole("button", { name: "查看联合图并切分" });
+  setPreview("video");
+  const view = (script: EpisodeScriptRead) => <StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={script}><EpisodeGridsProvider enabled><ShotInspector /></EpisodeGridsProvider></ShotReadContext.Provider>
+  </StudioContext.Provider>;
+  const { rerender } = render(view(read));
+  expect(await screen.findByRole("button", { name: "查看联合图并切分" })).toBeVisible();
+  setPreview("image");
+  expect(review()).not.toBeInTheDocument();
+  setPreview("compare");
+  expect(review()).not.toBeInTheDocument();
+  setPreview("image", true);
+  expect(review()).toBeVisible();
+  setPreview("image");
+  rerender(view({ ...read, shots: [{ ...read.shots[0], task: makeTask({ status: "failed" }) }] }));
+  expect(review()).toBeVisible();
+  rerender(view(withPreview));
+  expect(review()).toBeVisible();
 });
 
 it("protects a filtered-out shot until the editor explicitly resumes", async () => {
@@ -93,6 +129,103 @@ function catalogWithoutDefaults(image_backends: string[] = [], video_backends: s
 }
 
 const withPreview = { ...read, shots: [{ ...read.shots[0], image: "a.png", video: "a.mp4" }] };
+
+it("用当前集脚本和镜号提交分镜图片编辑，提示词未保存或沿用旧图执行中时禁止编辑", async () => {
+  const edit = vi.spyOn(API, "editImage").mockResolvedValue({ task_id: "edit-1", deduped: false });
+  const { update } = inspector();
+  expect(screen.queryByRole("button", { name: "图片编辑" })).not.toBeInTheDocument();
+  update(withPreview);
+  const trigger = screen.getByRole("button", { name: "图片编辑" });
+  const prompt = screen.getByRole("textbox", { name: "分镜图提示词" });
+  fireEvent.change(prompt, { target: { value: "新构图" } });
+  expect(trigger).toBeDisabled();
+  fireEvent.change(prompt, { target: { value: original.image_prompt } });
+  fireEvent.click(trigger);
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: "  去掉路人  " } });
+  fireEvent.click(dialog.getByRole("button", { name: "提交编辑" }));
+  expect(edit).toHaveBeenCalledWith("demo", {
+    resourceType: "storyboard", resourceId: target.id, scriptFile: read.file, instruction: "去掉路人",
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(trigger).toBeDisabled();
+});
+
+function staleStoryboard(inlineId?: string) {
+  useProjectsStore.setState({ currentProjectName: target.project });
+  vi.mocked(API.estimateGeneration).mockResolvedValue({
+    targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
+  });
+  const retryStatus = vi.fn();
+  inspector({ ...withPreview, retryStatus, shots: [{ ...withPreview.shots[0], status: {
+    storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 1,
+    kept_from_older_prompt: false, storyboard_stale_diff: {
+      previous_text: "原提示词", current_text: "旧画面", reasons: ["prompt_changed"], snapshot: "a.png", keep_token: "seen",
+    },
+  } }] }, inlineId);
+  return retryStatus;
+}
+
+it("resolves a stale storyboard inline even with a video and locks regeneration until keep completes", async () => {
+  const pending = createDeferred<{ unit_id: string }>();
+  vi.spyOn(API, "keepStoryboardImage").mockReturnValue(pending.promise);
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  const retryStatus = staleStoryboard(target.id);
+  const prompt = screen.getByRole("textbox", { name: "分镜图提示词" });
+  expect(prompt).toHaveValue("旧画面");
+  expect(screen.getByRole("button", { name: "查看改动" })).toAppearBefore(prompt);
+  const generate = screen.getByRole("button", { name: /更新分镜图/ });
+  await waitFor(() => expect(generate).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "沿用旧图" }));
+  expect(generate).toBeDisabled();
+  pending.resolve({ unit_id: target.id });
+  await waitFor(() => expect(retryStatus).toHaveBeenCalledOnce());
+});
+
+it("only blocks storyboard writes for edits that affect the storyboard", async () => {
+  const user = userEvent.setup();
+  const pendingKeep = createDeferred<{ unit_id: string }>();
+  vi.spyOn(API, "keepStoryboardImage").mockReturnValue(pendingKeep.promise);
+  staleStoryboard();
+  expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
+  expect(screen.getByText("需先更新或保留分镜图")).toBeVisible();
+  const board = within(screen.getByRole("region", { name: "分镜图" }));
+  const keep = board.getByRole("button", { name: "沿用旧图" });
+  const editTrigger = board.getByRole("button", { name: "图片编辑" });
+  const videoPrompt = screen.getByRole("textbox", { name: "视频提示词" });
+  await user.type(videoPrompt, "镜头拉近");
+  expect(videoPrompt).toHaveTextContent("镜头拉近");
+  expect(keep).toBeEnabled();
+  expect(editTrigger).toBeEnabled();
+  await waitFor(() => expect(board.getByRole("button", { name: /更新分镜图/ })).toBeEnabled());
+  fireEvent.click(keep);
+  expect(editTrigger).toBeDisabled();
+  pendingKeep.reject(new Error("offline"));
+  await waitFor(() => expect(editTrigger).toBeEnabled());
+  fireEvent.change(board.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "未保存" } });
+  expect(keep).toBeDisabled();
+  expect(keep).toHaveAttribute("title", expect.stringContaining("保存"));
+  const imageCount = board.queryAllByRole("img").length;
+  fireEvent.click(board.getByRole("button", { name: "查看改动" }));
+  expect(board.queryAllByRole("img")).toHaveLength(imageCount);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(board.getByText("旧画面")).toBeVisible();
+  expect(keep).toAppearBefore(board.getByRole("textbox", { name: "分镜图提示词" }));
+  expect(keep).toBeDisabled();
+});
+
+it("locks keep while a storyboard submission awaits its receipt", async () => {
+  const pending = createDeferred<Awaited<ReturnType<typeof API.submitGeneration>>>();
+  vi.spyOn(API, "submitGeneration").mockReturnValue(pending.promise);
+  staleStoryboard();
+  const generate = screen.getByRole("button", { name: /更新分镜图/ });
+  await waitFor(() => expect(generate).toBeEnabled());
+  fireEvent.click(generate);
+  const keep = screen.getByRole("button", { name: "沿用旧图" });
+  expect(keep).toBeDisabled();
+  pending.reject(new Error("offline"));
+  await waitFor(() => expect(keep).toBeEnabled());
+});
 
 it("explains the reference limit next to the disabled video button and in its title", async () => {
   useProjectsStore.setState({ currentProjectName: target.project });
@@ -244,9 +377,10 @@ it("shows resolved project default models and effective project params in the me
   expect(screen.getByText("含原生音频")).toBeVisible();
   expect(screen.getByRole("button", { name: "生成视频" })).toBeDisabled();
   expect(screen.getByText("需先生成分镜图")).toBeVisible();
+  const user = userEvent.setup();
   const boardAction = await screen.findByRole("button", { name: /生成分镜图/ });
   await waitFor(() => expect(boardAction).toBeEnabled());
-  fireEvent.change(screen.getByRole("textbox", { name: "视频提示词" }), { target: { value: "推近" } });
+  await user.type(screen.getByRole("textbox", { name: "视频提示词" }), "推近");
   expect(boardAction).toBeEnabled();
   expect(boardAction).toBeVisible();
   fireEvent.change(screen.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "新画面" } });
@@ -334,28 +468,18 @@ it("uses a compact select dropdown for a non-contiguous duration list", async ()
   expect(screen.queryByRole("spinbutton", { name: "时长（秒）" })).not.toBeInTheDocument();
 });
 
-it("分镜图过期时，行内编辑器禁止重新生成视频并提示处理方式", async () => {
-  useProjectsStore.setState({ currentProjectName: target.project });
-  vi.mocked(API.estimateGeneration).mockResolvedValue({
-    targets: [{ unit_id: target.id }], skipped: [], estimated_cost: null, unpriced_count: 0,
-  });
-  const shot = { ...read.shots[0], image: "a.png", video: "a.mp4", status: {
+it("switches inline editing from video to storyboard when the image is missing or becomes stale without a diff", async () => {
+  const { update } = inspector(withPreview, target.id);
+  expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeVisible();
+  update({ ...read, shots: [{ ...withPreview.shots[0], image: null }] });
+  expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeVisible();
+  update({ ...read, shots: [{ ...withPreview.shots[0], status: {
     storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 1,
     kept_from_older_prompt: false, storyboard_stale_diff: null,
-  } } as const;
-  const editor = (storyboard_status: "current" | "stale") => (
-    <StudioContext.Provider value={context}>
-      <ShotReadContext.Provider value={{ ...read, shots: [{ ...shot, status: { ...shot.status, storyboard_status } }] }}>
-        <ShotInspector inlineId={target.id} />
-      </ShotReadContext.Provider>
-    </StudioContext.Provider>
-  );
-  const { rerender } = render(editor("current"));
-  const button = await screen.findByRole("button", { name: /重新生成视频/ });
-  await waitFor(() => expect(button).toBeEnabled());
-  rerender(editor("stale"));
-  expect(button).toBeDisabled();
-  expect(button).toHaveAttribute("title", "需先更新或保留分镜图");
+  } }] });
+  expect(await screen.findByRole("button", { name: /更新分镜图/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /重新生成视频/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "沿用旧图" })).not.toBeInTheDocument();
 });
 
 it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜生成请求送出", async () => {
@@ -422,7 +546,7 @@ it("分镜图和视频提示词表单不重复显示预览区的评分状态", (
     { resource_type: "storyboards", version: 1, score: 31, confidence: 1, auto_selected: false },
   ] }] });
   expect(screen.getByLabelText("分镜图提示词")).toBeVisible();
-  expect(screen.getByLabelText("视频提示词")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "视频提示词" })).toBeVisible();
   expect(screen.queryByText("31分")).not.toBeInTheDocument();
   expect(screen.queryByText(/评估中…/)).not.toBeInTheDocument();
 });
@@ -453,4 +577,126 @@ it("分镜图过期时，行内编辑器显示分镜评分，视频可用后仍�
 
   update({ ...script, shots: [{ ...shot, flags: [board, ...flags] }] });
   expect(screen.getByText("视频 64分")).toBeVisible();
+});
+
+it("renders dedicated voiceover box, alerts on mixed speech, and extracts legacy {} voiceover in reference_video", async () => {
+  const user = userEvent.setup();
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "drama",
+      generation_mode: "reference_video",
+      style: "",
+      episodes: [],
+      characters: { 林晓: { description: "女主" } },
+    },
+  });
+  const refRead: EpisodeScriptRead = {
+    kind: "video_units",
+    file: "episode_1.json",
+    revision: 3,
+    status: "ready",
+    shots: [
+      shotFacts(
+        { unit_id: target.id, text: '@[林晓]转身，<say who="林晓">快走！</say>', voiceover: "", duration_seconds: 5 },
+        "video_units",
+      ),
+    ],
+  };
+  inspector(refRead);
+
+  expect(screen.queryByTestId("mixed-speech-alert")).not.toBeInTheDocument();
+  const voBox = screen.getByRole("textbox", { name: "画外音" });
+  await user.type(voBox, "夜色渐沉。");
+  expect(screen.getByTestId("mixed-speech-alert")).toBeVisible();
+
+  await user.clear(voBox);
+  expect(screen.queryByTestId("mixed-speech-alert")).not.toBeInTheDocument();
+});
+
+it("warns on storyboard drama shots when inline <say> dialogue and dedicated voiceover coexist", () => {
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "drama",
+      generation_mode: "storyboard",
+      style: "",
+      episodes: [],
+      characters: { 林晓: { description: "女主" } },
+    },
+  });
+  const dramaRead: EpisodeScriptRead = {
+    kind: "scenes",
+    file: "episode_1.json",
+    revision: 3,
+    status: "ready",
+    shots: [
+      shotFacts(
+        {
+          scene_id: target.id,
+          scene_description: "雨夜走廊",
+          image_prompt: "中景",
+          video_prompt: '推近 <say who="林晓">谁在那里？</say>',
+          voiceover: "夜色渐沉。",
+        },
+        "scenes",
+      ),
+    ],
+  };
+  inspector(dramaRead);
+
+  expect(screen.getByTestId("mixed-speech-alert")).toBeVisible();
+  expect(screen.getByTestId("say-speaker-badge")).toHaveTextContent("林晓");
+  expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("夜色渐沉。");
+});
+
+it("saves empty string when clearing persisted voiceover", async () => {
+  const user = userEvent.setup();
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
+    success: true,
+    revision: 4,
+    before_revision: 3,
+    affected_ids: [target.id],
+    script: "episode_1.json",
+    episode: 1,
+    problems: [],
+  });
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "drama",
+      generation_mode: "reference_video",
+      style: "",
+      episodes: [],
+      characters: {},
+    },
+  });
+  const refRead: EpisodeScriptRead = {
+    kind: "video_units",
+    file: "episode_1.json",
+    revision: 3,
+    status: "ready",
+    shots: [
+      shotFacts(
+        { unit_id: target.id, text: "远景列车驶离", voiceover: "旧旁白", duration_seconds: 5 },
+        "video_units",
+      ),
+    ],
+  };
+  inspector(refRead);
+  const voBox = screen.getByRole("textbox", { name: "画外音" });
+  expect(voBox).toHaveValue("旧旁白");
+  await user.clear(voBox);
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      target.project,
+      expect.objectContaining({
+        operations: [{ op: "update", id: target.id, fields: { voiceover: "" } }],
+      }),
+    ),
+  );
 });
