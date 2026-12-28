@@ -462,6 +462,17 @@ it("分镜图过期时仍可定位、对比已有视频，检查器只读时禁�
   expect(dismiss).toBeDisabled();
 });
 
+it("分镜图过期时，行内编辑器显示分镜质检，视频可用后仍能看到视频质检", () => {
+  const script = evaluatedVideo();
+  const { flags = [], ...shot } = script.shots[0];
+  const board = { resource_type: "storyboards", version: 1, evaluation_state: "pending" } as const;
+  const { update } = inspector({ ...script, shots: [{ ...shot, video: null, flags: [board] }] }, target.id);
+  expect(screen.getByText("质检中…")).toBeVisible();
+
+  update({ ...script, shots: [{ ...shot, flags: [board, ...flags] }] });
+  expect(screen.getByText("尾段异常")).toBeVisible();
+});
+
 it("剪辑中的内嵌提示词只显示质检并允许忽略，不打开分镜播放器", async () => {
   const script = evaluatedVideo();
   const post = vi.spyOn(apiTransport, "request").mockResolvedValue({});
