@@ -446,15 +446,11 @@ function evaluatedVideo(): EpisodeScriptRead {
   }] };
 }
 
-it("分镜图过期时仍可定位、对比已有视频，检查器只读时禁用忽略", async () => {
+it("分镜图过期时仍显示视频质检，只读时禁用忽略", () => {
   const script = evaluatedVideo();
-  const { update, router } = inspector(script);
-  const locate = await screen.findByRole("button", { name: "跳至 4.0s 查看" });
-  fireEvent.click(locate);
-  expect(router.history).toEqual(["/app/studio/demo/episodes/1/shots?shot=E1S01&preview=video&t=4"]);
-  expect(screen.queryByRole("button", { name: /裁至/ })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "对比版本" }));
-  expect(useStudioStore.getState().viewState[shotsViewKey(1)]).toMatchObject({ viewerMode: "video", viewing: true, compareVersions: true });
+  const { update } = inspector(script);
+  expect(screen.getByText(/约 4.0s 起画面异常/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /跳至|裁至|对比版本/ })).not.toBeInTheDocument();
   const dismiss = screen.getByRole("button", { name: "忽略" });
   expect(dismiss).toBeEnabled();
   expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();

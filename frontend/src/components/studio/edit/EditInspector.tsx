@@ -18,7 +18,6 @@ import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { dismissEvaluation } from "@/api/versions";
 import { MediaInspectionBadge, MediaInspectionCard } from "../shared/MediaInspectionCard";
 import { mediaSeconds } from "../shared/media-time";
-import { useReviewTime } from "../shared/useReviewTime";
 import { useEpisodeScript, useShotEvaluations } from "../shots/episode-shots";
 import { GenerateButton } from "../shots/ShotInspector";
 import { useThumbnails } from "./TrackClipVideo";
@@ -129,7 +128,9 @@ function clipInspection(clip: EditClip, flags: ReturnType<typeof useShotEvaluati
   if (out == null) return { evaluation };
   const start = clip.trim?.source_in ?? 0;
   const end = clip.trim?.source_out ?? clip.source_duration;
-  return { evaluation, out, state: start >= out ? "after_in_point" : end != null && end <= out ? "tightened" : "ready" } as const;
+  if (end != null && end <= out) return;
+  if (start >= out) return { evaluation };
+  return { evaluation, out };
 }
 
 function InspectorContent() {
@@ -153,7 +154,7 @@ function InspectorContent() {
   }
   const flagged = readout.clips.flatMap((item, index) => {
     const inspection = clipInspection(item, flags);
-    if (!inspection || inspection.evaluation.evaluation_state || inspection.state === "tightened") return [];
+    if (!inspection || inspection.evaluation.evaluation_state) return [];
     return [{ id: item.id, label: clipLabel(item, index), evaluation: inspection.evaluation }];
   });
   return (
@@ -309,7 +310,6 @@ function PercentSlider(props: NumericField) {
 function ClipFields({ clip, session, inspection }: {
   clip: EditClip; session: EditSession; inspection: ReturnType<typeof clipInspection>;
 }) {
-  const review = useReviewTime();
   const thumbnails = useThumbnails();
   const image = clip.media_type === "image" && session.view?.media.schedule.clips.find(item => item.clip_id === clip.id);
   const thumb = image && image.video_path
@@ -334,9 +334,8 @@ function ClipFields({ clip, session, inspection }: {
     operation: { op: "set_trim" as const, clip: clip.id, expected_video_version: clip.video_version ?? undefined, trim: { source_in, source_out } },
   });
   const out = inspection?.out;
-  const trimAction = inspection && out != null ? {
+  const trimAction = out != null ? {
     recommendedOutSec: out,
-    state: inspection.state,
     disabled: !canEdit || !!session.numericInput || deleted || !trim,
     onApply: () => {
       const { summary, operation } = setTrim(trim?.source_in ?? 0, out);
@@ -368,10 +367,6 @@ function ClipFields({ clip, session, inspection }: {
           await dismissEvaluation(session.project, clip.unit_id, flag);
           await refreshAfterWrite(session.project, t);
         }}
-        onLocateTime={inspection.state === "ready" ? sec => {
-          const timelineTime = clip.start + (sec - (trim?.source_in ?? 0));
-          review({ kind: "clip", timeline_id: readout.timeline.id, clip_id: clip.id }, Number(timelineTime.toFixed(3)));
-        } : undefined}
         trimAction={trimAction}
       />}
       {clip.status === "missing" && <RebindMaterial clip={clip.id} audio={false} disabled={!canEdit} />}

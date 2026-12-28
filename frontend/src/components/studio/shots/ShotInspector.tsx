@@ -55,7 +55,6 @@ import {
 import { ShotPresence } from "./ShotPresence";
 import { ShotGridSplit } from "./ShotGridSplit";
 import { MediaInspectionCard } from "../shared/MediaInspectionCard";
-import { useReviewTime } from "../shared/useReviewTime";
 import { dismissEvaluation } from "@/api/versions";
 import { ShotStaleNotice } from "./ShotStaleNotice";
 
@@ -125,16 +124,13 @@ export function ShotInspectorTitle() {
 // 这些字段只影响视频，不应清空分镜图报价或改变分镜图操作。
 const videoOnlyFields = new Set(["duration_seconds", "video_prompt", "utterances", "end_frame_image", "video_model", "video_resolution"]);
 
-function ShotInspection({ shot, video, disabled, inline }: {
-  shot: ShotFacts; video: boolean; disabled: boolean; inline?: boolean;
+function ShotInspection({ shot, video, disabled }: {
+  shot: ShotFacts; video: boolean; disabled: boolean;
 }) {
   const { location } = useStudio();
   const { retryStatus } = useShotRead();
-  const [, update] = useShotsView();
-  const review = useReviewTime();
   const resource = video ? shot.reference ? "reference_videos" : "videos" : "storyboards";
   const running = useActiveResourceIds(video ? shot.reference ? "reference_video" : "video" : "storyboard", location.project);
-  const count = video ? shot.status?.video_version_count : shot.status?.storyboard_version_count;
   return <MediaInspectionCard
     evaluation={shot.flags?.find(item => item.resource_type === resource)}
     disabled={disabled || running.has(shot.id)}
@@ -142,10 +138,6 @@ function ShotInspection({ shot, video, disabled, inline }: {
       await dismissEvaluation(location.project, shot.id, flag);
       retryStatus?.();
     }}
-    onLocateTime={video && !inline ? seconds => review({ kind: "shot", shot_id: shot.id }, seconds) : undefined}
-    onCompare={!inline && (count ?? 0) > 1 ? () => update({
-      viewing: true, viewerMode: video ? "video" : "image", compareVersions: true, candidateGroup: undefined,
-    }) : undefined}
   />;
 }
 
@@ -287,8 +279,8 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           video={needsBoard ? undefined : modelMeta.videoSetup} />}
         {inlineId ? (
           <div className="space-y-3 px-2 py-1">
-            {(!needsBoard || shot.video) && <ShotInspection shot={shot} video disabled={readOnly || pending} inline />}
-            {needsBoard && <ShotInspection shot={shot} video={false} disabled={readOnly || pending} inline />}
+            {(!needsBoard || shot.video) && <ShotInspection shot={shot} video disabled={readOnly || pending} />}
+            {needsBoard && <ShotInspection shot={shot} video={false} disabled={readOnly || pending} />}
             <fieldset disabled={readOnly || pending} className="min-w-0">
               {reference ? (
                 referenceEditor

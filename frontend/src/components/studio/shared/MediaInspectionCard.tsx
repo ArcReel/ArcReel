@@ -45,17 +45,14 @@ interface InspectionProps {
   evaluation?: EvaluationFlag;
   disabled?: boolean;
   onDismiss: (evaluation: EvaluationFlag) => Promise<unknown>;
-  onLocateTime?: (seconds: number) => void;
-  onCompare?: () => void;
   trimAction?: {
     recommendedOutSec: number;
-    state: "ready" | "tightened" | "after_in_point";
     disabled?: boolean;
     onApply: () => void;
   };
 }
 
-export function MediaInspectionCard({ evaluation, disabled, onDismiss, onLocateTime, onCompare, trimAction }: InspectionProps) {
+export function MediaInspectionCard({ evaluation, disabled, onDismiss, trimAction }: InspectionProps) {
   const { t } = useTranslation("dashboard");
   const [busy, setBusy] = useState(false);
   if (!evaluation) return null;
@@ -93,15 +90,10 @@ export function MediaInspectionCard({ evaluation, disabled, onDismiss, onLocateT
         </li>
       ))}
     </ul>
-    {((onLocateTime && out != null) || trimAction || onCompare) && (
+    {trimAction && (
       <div className="flex flex-wrap items-center gap-1.5">
-        {onLocateTime && out != null && <Button type="button" size="xs" variant="outline"
-          onClick={() => onLocateTime(out)}>{t("eval_locate", { seconds })}</Button>}
-        {trimAction && (trimAction.state === "ready"
-          ? <Button type="button" size="xs" variant="secondary" disabled={busy || trimAction.disabled}
-              onClick={trimAction.onApply}><Scissors aria-hidden />{t("eval_trim", { seconds: mediaSeconds(trimAction.recommendedOutSec) })}</Button>
-          : <span className="text-muted-foreground">{t(trimAction.state === "tightened" ? "eval_tightened" : "eval_split_tail")}</span>)}
-        {onCompare && <Button type="button" size="xs" variant="ghost" onClick={onCompare}>{t("eval_compare")}</Button>}
+        <Button type="button" size="xs" variant="secondary" disabled={busy || trimAction.disabled}
+          onClick={trimAction.onApply}><Scissors aria-hidden />{t("eval_trim", { seconds: mediaSeconds(trimAction.recommendedOutSec) })}</Button>
       </div>
     )}
   </div>;

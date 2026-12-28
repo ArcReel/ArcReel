@@ -372,7 +372,7 @@ it("loads the project evaluations once and dismisses a derivative through its tw
   );
 });
 
-it("当前设定图只显示一次质检问题，保留优选标记并可对比版本", async () => {
+it("当前设定图只显示一次质检问题，保留优选标记和忽略按钮", async () => {
   const evaluation = { verdict: "defect" as const, tags: ["visual_defect"], score: 1, confidence: 1,
     dismissed: false, recommended_out_sec: null, auto_selected: true };
   vi.spyOn(apiTransport, "request").mockImplementation(async path => {
@@ -391,6 +391,6 @@ it("当前设定图只显示一次质检问题，保留优选标记并可对比�
   await openStage({}, [], "?asset=character:林夕");
   expect(await screen.findByText("已自动优选")).toBeVisible();
   expect(screen.getAllByText("画面异常")).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "对比版本" }));
-  expect(await screen.findByRole("dialog")).toBeVisible();
+  expect(screen.getByRole("button", { name: "忽略" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: /跳至|裁至|对比版本/ })).not.toBeInTheDocument();
 });

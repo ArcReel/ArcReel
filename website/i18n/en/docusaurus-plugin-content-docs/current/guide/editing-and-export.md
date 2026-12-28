@@ -21,7 +21,7 @@ The timeline has four tracks (**Video**, **Narration**, **Subtitles**, and **Mus
 - **Split and delete.** Move the playhead inside a clip and press `S` or click **Split**. Select a clip and press `Delete` to remove it. Undo and redo append new revisions to the active timeline.
 - **Volume, hold, and transitions.** Use the **Inspector** to adjust source audio volume, end **Hold** duration, and the **Transition** to the next clip. Selectable transitions for new cuts are **Hard cut**, **Dissolve**, **Fade through black**, and **Fade through white**.
 - **Fix missing clips and edit shots.** Click the missing-video badge in the toolbar to jump to gaps. If a swapped video is shorter than the clip's out point, the issue list shows the shortfall so you can choose a longer version or trim the out point. Click **Edit prompt** in the inspector to revise and regenerate the underlying shot; every clip reusing that shot receives the new version.
-- **Check video endings.** Clear the selection and choose a clip under **Quality alerts** in the inspector. If the suggested cut falls after the clip’s in point and before its out point, click **Jump to** to inspect the frame. Click **Trim to** to move the selected clip’s out point. You can undo the trim. The in point, source video, and other clips stay unchanged.
+- **Check video endings.** Clear the selection and choose a clip under **Quality alerts** in the inspector. If the suggested cut falls between the in and out points, click **Trim to** to move the out point to the cut. The alert disappears when the clip ends at or before the cut. Undo the trim to restore the alert. The in point, source video, and other clips stay unchanged.
 
 ## Voiceover and character speech {#voiceover-and-speech}
 

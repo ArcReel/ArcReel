@@ -77,12 +77,15 @@ describe("AssetVersions", () => {
       });
     }
 
-    it("重新展开版本历史时保持对比窗口关闭", async () => {
+    it("从版本行打开对比窗口，重新展开版本历史时保持关闭", async () => {
       mockVersions();
       const { rerender } = render(<History />);
       fireEvent.click(await screen.findByRole("button", { name: "v1" }));
       fireEvent.click(screen.getByRole("button", { name: "在查看浮层里对比" }));
-      expect(await screen.findByRole("dialog")).toBeVisible();
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toBeVisible();
+      expect(dialog).toHaveTextContent("A · v2");
+      expect(dialog).toHaveTextContent("B · v3");
       rerender(<History enabled={false} />);
       rerender(<History />);
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
