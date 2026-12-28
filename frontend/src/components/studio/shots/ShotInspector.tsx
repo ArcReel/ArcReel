@@ -287,7 +287,8 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           video={needsBoard ? undefined : modelMeta.videoSetup} />}
         {inlineId ? (
           <div className="space-y-3 px-2 py-1">
-            <ShotInspection shot={shot} video={!needsBoard} disabled={readOnly || pending} inline />
+            {(!needsBoard || shot.video) && <ShotInspection shot={shot} video disabled={readOnly || pending} inline />}
+            {needsBoard && <ShotInspection shot={shot} video={false} disabled={readOnly || pending} inline />}
             <fieldset disabled={readOnly || pending} className="min-w-0">
               {reference ? (
                 referenceEditor
