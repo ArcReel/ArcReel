@@ -89,7 +89,9 @@ Reference-to-video projects skip storyboard images and edit shot text directly i
 
 ### Review media evaluations {#media-evaluation}
 
-Select an asset sheet, character look, storyboard image, or video. Active quality alerts for the current version appear at the top of its card in the inspector. For a false alarm, click **Dismiss** to hide the alert for that version across all stages. If several versions exist, click a thumbnail in the asset version strip or open **Version history** in Storyboard. Then click **Compare in viewer**. For an **Ending defect** with a suggested cut, see [Trim the ending on a timeline](./editing-and-export.md#trim-ending).
+In **Project assets**, look for quality alerts below the asset image preview or character look thumbnail. In **Storyboard**, the alert strip below the stage preview follows your selection of **Storyboard** or **Video**. Choose **Side by side** to see alerts for both, each labeled by media type.
+
+For a false alarm, click **Dismiss** to hide the alert for that version across all stages. If several versions exist, click a thumbnail in the asset version strip or open **Version history** in Storyboard. Then click **Compare in viewer**. For an **Ending defect** with a suggested cut, see [Trim the ending on a timeline](./editing-and-export.md#trim-ending).
 
 With a decision model enabled, ArcReel frees the generation slot as soon as it saves the output and evaluates supported media in the background. You can still use the saved output if evaluation fails. If you switch versions or click **Keep existing image** during generation or evaluation, your choice takes priority.
 

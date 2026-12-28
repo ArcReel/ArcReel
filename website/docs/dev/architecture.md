@@ -110,7 +110,9 @@ flowchart TB
 
 单目标和多候选批次都从最后一项任务结束起共用 8 秒等待时间。到期只结束等待，后台工作继续。唤醒时重读 `generation_result.items[]` 对应的版本与状态。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `list_resource_versions` 免费读取已保存的 `evaluation`，无需再次调用 `evaluate_media`。待定或已忽略（`dismissed=true`）的建议不返回 `recommended_out_sec`。
 
-工作台在资产、分镜图、视频和剪辑片段检查器顶部复用 `MediaInspectionCard`。剪辑阶段按片段的视频版本匹配提示。若片段出点等于或早于建议切点，总览和片段检查器都隐藏该片段的尾段异常提示。若入点等于或晚于建议切点，检查器只显示提示。仅当建议切点严格位于入出点之间时，检查器才提供 `SetTrim` 裁尾操作，沿用时间线的修订检查、撤销与重做。
+工作台用 `MediaInspectionCard` 显示版本的质检提示条。资产页将提示条放在设定图预览或造型缩略图下方。分镜舞台按预览模式在画面下方显示分镜图或视频的提示，对照时分别标明媒体类型。从剪辑打开的提示词弹窗保留质检提示，方便就地复查。
+
+剪辑阶段按片段的视频版本匹配提示，在「剪辑范围」的入点、出点和定格下方显示提示条。若片段出点等于或早于建议切点，总览和片段检查器都隐藏该片段的尾段异常提示。若入点等于或晚于建议切点，检查器只显示提示。仅当建议切点严格位于入出点之间时，检查器才提供 `SetTrim` 裁尾操作，沿用时间线的修订检查、撤销与重做。
 
 对镜头视频执行 `split` 或 `set_trim` 时可传 `expected_video_version`。采用建议时，`set_trim` 必须传评估版本号和 `use_recommended_out=true`，保留 `trim.source_in`，把 `trim.source_out` 收紧到建议值。遇到 409（`video_version_conflict` 或 `recommendation_conflict`），重读 `get_timeline` 和 `list_resource_versions`。只有点「忽略」才会在所有阶段隐藏该版本的提示。
 
