@@ -163,7 +163,6 @@ class GridManager:
         *,
         regenerated: set[str] | None = None,
         abandoned: Collection[str] = (),
-        preserved_grid_ids: Collection[str] = (),
     ) -> int:
         """Delete finished grid records superseded by a regenerate within the group ``scene_ids``.
 
@@ -175,7 +174,7 @@ class GridManager:
         caller has proven to have no active task left (cancelled, lost on restart,
         enqueue failed) and are cleaned up like finished ones. Records of other chunks in the same group
         that the regenerate does not touch are kept; a record spanning the regenerated
-        chunk and an untouched one goes unless preserved_grid_ids marks it for splitting.
+        chunk and an untouched one is obsolete under the current chunk plan and goes.
 
         This is the single cleanup rule shared by the HTTP route and the Agent tool so
         both regenerate paths stop accumulating stale grid generations.
@@ -186,8 +185,7 @@ class GridManager:
         deleted = 0
         for old in self.list_all():
             if (
-                old.id not in preserved_grid_ids
-                and old.script_file == script_file
+                old.script_file == script_file
                 and old.episode == episode
                 and (old.status not in ("pending", "generating") or old.id in abandoned)
                 and old.scene_ids
