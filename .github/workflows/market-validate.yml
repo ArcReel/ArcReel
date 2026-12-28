@@ -51,7 +51,8 @@ jobs:
             -o "${RUNNER_TEMP}/${archive}"
           echo "${checksum}  ${RUNNER_TEMP}/${archive}" | sha256sum --check -
           tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}" gitleaks
-          "${RUNNER_TEMP}/gitleaks" dir --no-banner --redact market
+          printf '[extend]\nuseDefault = true\n' > "${RUNNER_TEMP}/gitleaks.toml"
+          "${RUNNER_TEMP}/gitleaks" dir --no-banner --redact --ignore-gitleaks-allow --config "${RUNNER_TEMP}/gitleaks.toml" market
 
       - name: Generate candidate index (dry run)
         working-directory: arcreel

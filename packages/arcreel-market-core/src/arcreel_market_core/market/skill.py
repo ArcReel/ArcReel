@@ -35,7 +35,7 @@ _PLACEHOLDER = re.compile(
 )
 # Match Authorization header values or standalone quoted/line-delimited Basic/Bearer credentials.
 _AUTH_VALUE = re.compile(
-    rb"""(?:^|authorization["']?[ \t]*[:=][ \t]*|(?:[fbur]{1,2})?(['"]))(basic|bearer)[ \t]+([a-z0-9_~+./-]+={0,2})(?(1)\1|[ \t]*\r?$)""",
+    rb"""(?:(?:[fbur]{1,2})?(['"])(?:authorization["']?[ \t]*[:=][ \t]*)?|(?<![\w])authorization["']?[ \t]*[:=][ \t]*|^)(basic|bearer)[ \t]+([a-z0-9_~+./-]+={0,2})(?(1)\1|[ \t]*\r?$)""",
     re.IGNORECASE | re.MULTILINE,
 )
 
