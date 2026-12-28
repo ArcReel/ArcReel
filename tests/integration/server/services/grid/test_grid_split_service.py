@@ -11,11 +11,14 @@ from PIL import Image
 
 from lib.artifacts.artifact_activation import (
     ArtifactCurrencyResolver,
+    register_artifact_entries_atomically,
     register_current_artifact,
     register_current_resource_artifact,
 )
 from lib.artifacts.artifact_manifest import (
+    ArtifactBasis,
     ArtifactKey,
+    ArtifactManifestEntry,
     ArtifactManifestError,
     ArtifactStatus,
     ProjectArtifactManifestAdapter,
@@ -177,6 +180,47 @@ async def test_split_writes_cells_versions_script_manifest_and_supports_restore(
         )
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_grid_currency_ignores_video_edits_but_tracks_image_edits(project_with_script, grid_with_image, legacy):
+    root, grid = project_with_script, grid_with_image
+    _register_grid(root, grid)
+    await apply_grid_split("test-project", grid)
+    keys = {
+        ArtifactKey.episode_grid(1, grid.id): ("grids", grid.id, grid.grid_image_path),
+        ArtifactKey.episode_storyboard(1, "E1S02"): ("storyboards", "E1S02", "storyboards/scene_E1S02.png"),
+    }
+    if legacy:
+        resolver = ArtifactCurrencyResolver(root)
+        versions = VersionManager(root)
+        for key, (bucket, resource_id, path) in keys.items():
+            basis = resolver.resolve_basis(key)
+            assert basis is not None
+            inputs = basis.to_evidence_dict()["inputs"]
+            assert isinstance(inputs, dict)
+            for cell in inputs["cells"] if "cells" in inputs else [inputs["cell"]]:
+                index = cell["cell_index"]
+                cell["transition"] = (
+                    {"from_resource_id": grid.scene_ids[index - 1], "action": f"action {index}"} if index else None
+                )
+            old = ArtifactBasis.build(basis.kind, kind_version=1, inputs=inputs)
+            versions.add_version(bucket, resource_id, "", root / path, artifact_image_basis=old.to_evidence_dict())
+            register_artifact_entries_atomically(
+                root, {key: ArtifactManifestEntry(artifact_path=path, basis_digest=old.digest)}
+            )
+
+    script_path = root / "scripts" / grid.script_file
+    script = json.loads(script_path.read_text())
+    for field, index, status in [
+        ("video_prompt", 0, ArtifactStatus.CURRENT),
+        ("image_prompt", 1, ArtifactStatus.STALE),
+    ]:
+        script["segments"][index][field] = "changed"
+        script_path.write_text(json.dumps(script))
+        resolver = ArtifactCurrencyResolver(root)
+        for key, (_, _, path) in keys.items():
+            assert resolver.compare(key, artifact_path=path).status is status
+
+
 @pytest.fixture
 async def split_storyboards(project_with_script, grid_with_image, monkeypatch):
     root = project_with_script
@@ -314,7 +358,14 @@ async def test_split_skips_missing_scenes_and_requires_registered_grid_image(
     with caplog.at_level(logging.WARNING, logger="server.services.grid.grid_split"):
         result = await apply_grid_split("test-project", grid_with_image)
 
+    assert result.updated_scene_ids == ["E1S01"]
     assert result.missing_scene_ids == ["E1S02", "E1S03"]
+    saved = GridManager(project_with_script).get(grid_with_image.id)
+    assert saved is not None
+    assert saved.split_at is not None
+    legacy = GridGeneration.from_dict({**saved.to_dict(), "split_scene_ids": ["E1S01"]})
+    assert legacy.split_at == saved.split_at
+    assert "split_scene_ids" not in legacy.to_dict()
     assert (project_with_script / "storyboards" / "scene_E1S01.png").exists()
     assert not (project_with_script / "storyboards" / "scene_E1S02.png").exists()
     assert any("E1S02" in r.getMessage() and "E1S03" in r.getMessage() for r in caplog.records)

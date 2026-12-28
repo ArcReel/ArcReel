@@ -51,7 +51,7 @@ from lib.script.grid.grid_access import ensure_grid_writable
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
 from server.services.grid.grid_error import present_grid_for_agent, sanitize_grid_error_message
-from server.services.grid.grid_split import GridImageNotReadyError, apply_grid_split
+from server.services.grid.grid_split import GridImageNotReadyError, GridReviewConflictError, apply_grid_split
 from server.services.grid.grid_submission import (
     GridChunkAction,
     GridSubmissionPlan,
@@ -450,6 +450,8 @@ async def _split_one(
         try:
             with project_change_source("worker"):
                 split = await apply_grid_split(project_name, grid)
+        except GridReviewConflictError:
+            return {"grid_id": grid_id, "status": "not_ready", "detail": "联合图已变更或镜头已移除，请重新检查"}
         except GridImageNotReadyError:
             return {"grid_id": grid_id, "status": "not_ready", "detail": "尚无可用的联合图，先生成或在面板上传"}
         except Exception:

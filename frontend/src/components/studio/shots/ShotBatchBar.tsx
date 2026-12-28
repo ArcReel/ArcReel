@@ -38,7 +38,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const project = useStudioProject();
   const supportsGrid = !reference && project?.content_mode !== "ad";
-  const grids = useEpisodeGrids(supportsGrid);
+  const grids = useEpisodeGrids();
   const [action, setAction] = useState<BatchAction>(reference ? "video" : "storyboard");
   const [count, setCount] = useState(1);
   const [redo, setRedo] = useState(false);
@@ -132,6 +132,9 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
                   })}
             </p>
             <ShotEstimateFacts state={state} count={count} />
+            {action === "storyboard" && grid && picked.length > 0 && (
+              <p className="text-xs text-muted-foreground">{t("shots_batch_grid_flow")}</p>
+            )}
             {splittable.length > 0 && (
               <p data-testid="shot-batch-grid-hint" className="text-xs text-muted-foreground wrap-anywhere">
                 {t("shots_batch_grid_hint", { ids: splittable.join(t("shots_id_separator")) })}

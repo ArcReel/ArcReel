@@ -242,7 +242,7 @@ async def _apply_grid_split(
                     script_file,
                     sorted(set(missing_ids)),
                 )
-            if expected_sha256 is not None and not updated_ids:
+            if not updated_ids:
                 raise GridReviewConflictError
 
             manifest_entries: dict[ArtifactKey, ArtifactManifestEntry | None] = {}
@@ -291,7 +291,6 @@ async def _apply_grid_split(
                         GridStoryboardVisual(
                             resource_id=resource_id,
                             image_prompt=item_by_id[resource_id].get("image_prompt"),
-                            video_prompt=item_by_id[resource_id].get("video_prompt"),
                         )
                         for resource_id in grid.scene_ids
                     )
@@ -396,7 +395,7 @@ async def _apply_grid_split(
 
                 def _mutate(current: GridGeneration) -> None:
                     if current.to_dict() != initial_grid:
-                        raise RuntimeError("grid changed while its composite was being split")
+                        raise GridReviewConflictError
                     for frame in current.frame_chain:
                         if frame.index in assignment_by_index:
                             frame.image_path = assignment_by_index[frame.index]
@@ -407,26 +406,22 @@ async def _apply_grid_split(
                     raise RuntimeError(f"grid disappeared while being split: {grid.id}")
                 committed_grid_box.append(committed)
 
-            if staged_commits:
+            def _activate_versions(_script_path: Path) -> None:
+                versions.commit_staged_versions(staged_commits, on_commit=_commit_grid)
 
-                def _activate_versions(_script_path: Path) -> None:
-                    versions.commit_staged_versions(staged_commits, on_commit=_commit_grid)
-
-                def _prepare_versions(current_script: dict[str, Any]) -> Callable[[Path], None]:
-                    _prepare_manifest_state(
-                        pm.load_project(project_name),
-                        current_script,
-                    )
-                    return _activate_versions
-
-                pm.batch_update_scene_assets(
-                    project_name=project_name,
-                    script_filename=script_file,
-                    updates=asset_updates,
-                    prepare_on_commit=_prepare_versions,
+            def _prepare_versions(current_script: dict[str, Any]) -> Callable[[Path], None]:
+                _prepare_manifest_state(
+                    pm.load_project(project_name),
+                    current_script,
                 )
-            else:
-                _commit_grid()
+                return _activate_versions
+
+            pm.batch_update_scene_assets(
+                project_name=project_name,
+                script_filename=script_file,
+                updates=asset_updates,
+                prepare_on_commit=_prepare_versions,
+            )
 
             if len(committed_grid_box) != 1:
                 raise RuntimeError("grid split transaction skipped its grid record commit")

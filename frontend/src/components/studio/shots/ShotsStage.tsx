@@ -14,7 +14,7 @@ import { buildStudioPath } from "../studio-location";
 import { StudioFailureCanvas } from "../StudioPendingItems";
 import { ShotsStageSkeleton } from "../shared/StudioSkeleton";
 import { ScriptStatus } from "../StageHeader";
-import { matchesShot, shotPreviewMode, useShotRead, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
+import { hasShotTaskOverlay, matchesShot, shotPreviewMode, useShotRead, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
 import { PreviewCanvas, PreviewGrid, StageFrame } from "./ShotPreviewLayout";
 import { ShotGrid } from "./ShotGrid";
@@ -230,7 +230,7 @@ function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => vo
   const video = preview === "video";
   const compare = preview === "compare";
   const aspect = video ? videoAspect : imageAspect;
-  const overlay = shot?.task?.status === "queued" || shot?.task?.status === "running" || shot?.task?.status === "failed";
+  const overlay = hasShotTaskOverlay(shot);
   const mediaUrl = (path?: string | null) => path ? API.getFileUrl(location.project, path, fingerprint(path)) : null;
   const imageUrl = video ? null : mediaUrl(shot?.image);
   const clipUrl = video || compare ? mediaUrl(shot?.video) : null;
