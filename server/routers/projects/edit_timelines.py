@@ -126,8 +126,6 @@ _ERROR_STATUS: dict[str, int] = {
     "revision_not_found": 404,
     "revision_unchanged": 409,
     "revision_conflict": 409,
-    "video_version_conflict": 409,
-    "recommendation_conflict": 409,
     "operation_invalid": 422,
     "revision_summary_invalid": 422,
     "edit_timeline_render_in_progress": 409,
@@ -279,14 +277,13 @@ async def create_edit_timeline(
 def _record_retained_picks(project_name: str, timeline: EditTimelineReadout) -> None:
     try:
         vm = VersionManager(get_project_manager().get_project_path(project_name))
-        current = vm.get_current_records_bulk(
-            (kind, clip.unit_id)
+        selected = {
+            (clip.video_resource_type, clip.unit_id): clip.video_version
             for clip in timeline.clips
-            if clip.unit_id and clip.video_version
-            for kind in ("videos", "reference_videos")
-        )
-        for row in current.values():
-            if (row.get("evaluation") or {}).get("auto_selected"):
+            if clip.video_resource_type and clip.unit_id and clip.video_version
+        }
+        for key, row in vm.get_current_records_bulk(selected).items():
+            if row["version"] == selected[key] and (row.get("evaluation") or {}).get("auto_selected"):
                 telemetry.media_evaluation(auto_pick_kept=True)
     except Exception:
         logger.warning("Could not read timeline selection feedback")

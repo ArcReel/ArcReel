@@ -200,7 +200,7 @@ class PostGenerationCoordinator:
         target = await self.service.current_target()
         if (
             not target
-            or not {"binary", "score"}.issubset(target.capabilities.question_kinds)
+            or "score" not in target.capabilities.question_kinds
             or not (target.capabilities.image_input or target.capabilities.video_input)
         ):
             return "skipped"
@@ -214,13 +214,18 @@ class PostGenerationCoordinator:
                 media = await SavedMedia.resolve(task)
                 if await media.recorded():
                     return "recorded"
-                dialogue = await run_sync_transaction(media.snapshot, path)
+                grounding = await run_sync_transaction(media.snapshot, path, target.capabilities)
             record = await evaluate_media(
-                self.service, target, path, video=video, dialogue=dialogue, task=task, mark_sending=sending
+                self.service, target, path, video=video, grounding=grounding, task=task, mark_sending=sending
             )
             if record:
                 async with project_file_permit(task.project_name):
-                    if await self._active(task) and (await media.save(record) or await media.recorded()):
+                    if not await self._active(task):
+                        return "skipped"
+                    if await media.save(record):
+                        return "recorded"
+                    latest = await SavedMedia.resolve(task)
+                    if await latest.recorded():
                         return "recorded"
             return "skipped"
         finally:

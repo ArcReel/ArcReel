@@ -43,7 +43,6 @@ async def test_a_plain_moving_clip_has_no_signals(tmp_path: Path) -> None:
 
     assert (signals.black, signals.freeze, signals.cuts) == ((), (), ())
     assert len(signals.shots) == 1
-    assert signals.last_speech_end_seconds is None
 
 
 async def test_second_lookup_of_the_same_video_hits_the_cache(clip: Path, tmp_path: Path) -> None:
@@ -131,15 +130,14 @@ async def test_without_signals_the_sheet_is_unmarked(clip: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("audio", "end"),
+    ("audio", "expected"),
     [
-        ("sine=duration=3.6", 3.6),
-        ("anullsrc=d=5", None),
-        ("sine=duration=5", 5.0),
-        ("aevalsrc='sin(2*PI*440*t)*not(between(t,2,4.9))':d=5", 5.0),
+        ("sine=duration=3.6", "sound"),
+        ("anullsrc=d=5", "silent"),
+        ("aevalsrc='sin(2*PI*440*t)*not(between(t,2,4.9))':d=5", "sound"),
     ],
 )
-async def test_last_speech_end(clip: Path, audio: str, end: float | None) -> None:
+async def test_only_fully_silent_tracks_count_as_silent(clip: Path, audio: str, expected: str) -> None:
     import asyncio
     import subprocess
 
@@ -172,15 +170,12 @@ async def test_last_speech_end(clip: Path, audio: str, end: float | None) -> Non
         capture_output=True,
     )
     signals = await _signals(video)
-    assert signals.last_speech_end_seconds == end
     assert VideoSignals.from_json(signals.to_json()) == signals
-    assert signals.last_sound_end_seconds == end
-    assert signals.audio_state == ("sound" if end else "silent")
+    assert signals.audio_state == expected
     legacy = signals.to_json()
-    del legacy["last_sound_end_seconds"], legacy["audio_state"]
+    del legacy["audio_state"]
     decoded = VideoSignals.from_json(legacy)
     assert decoded
-    assert decoded.last_sound_end_seconds == end
     assert decoded.audio_state == "unknown"
 
 
@@ -203,7 +198,7 @@ async def test_screening_sheet_has_only_source_timestamps(clip: Path):
     assert [sheet.frames[i].time_seconds for i in (0, -1)] == [times[0], times[-1]]
 
 
-async def test_audio_ending_before_video_does_not_hide_a_recoverable_tail(tmp_path: Path):
+async def test_short_audio_track_still_counts_as_sound(tmp_path: Path):
     import asyncio
 
     from tests.factories import make_test_video_with_audio_tail
@@ -212,4 +207,3 @@ async def test_audio_ending_before_video_does_not_hide_a_recoverable_tail(tmp_pa
     await asyncio.to_thread(make_test_video_with_audio_tail, path, video_duration_sec=5, audio_duration_sec=2)
     signals = await _signals(path)
     assert signals.audio_state == "sound"
-    assert signals.last_sound_end_seconds == pytest.approx(2, abs=0.05)

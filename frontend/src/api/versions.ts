@@ -12,13 +12,3 @@ export function assetEvaluations(project: string, signal: AbortSignal) {
     `/projects/${encodeURIComponent(project)}/asset-evaluations`, { signal },
   );
 }
-
-export function dismissEvaluation(project: string, id: string, flag: EvaluationFlag) {
-  const target = flag.resource_type === "character_derivatives"
-    ? `character-derivative/${id.split("/").map(encodeURIComponent).join("/")}`
-    : `${flag.resource_type}/${encodeURIComponent(id)}`;
-  return apiTransport.request(
-    `/projects/${encodeURIComponent(project)}/versions/${target}/evaluation/${flag.version}/dismiss`,
-    { method: "POST" },
-  );
-}

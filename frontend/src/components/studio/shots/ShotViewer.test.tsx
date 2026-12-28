@@ -66,8 +66,7 @@ it("compares video versions when opened from the video pane of a side-by-side st
     current_version: 3, resource_type: "videos", resource_id: id,
     versions: [1, 2, 3].map((version) => ({ version, filename: "a", file: version + ".mp4", file_size: 1,
       created_at: "2026-08-01", is_current: version === 3, candidate_group_id: "group",
-      evaluation: { verdict: version === 1 ? "defect" as const : "pass" as const, auto_selected: version === 3,
-        score: version, confidence: 1, dismissed: false, recommended_out_sec: null, tags: version === 1 ? ["dialogue_cutoff"] : [] },
+      evaluation: { auto_selected: version === 3, score: version * 30, confidence: 1 },
     })),
   });
   const { unmount } = render(<StudioContext.Provider value={context}>
@@ -76,8 +75,9 @@ it("compares video versions when opened from the video pane of a side-by-side st
   </StudioContext.Provider>);
   fireEvent.click(await screen.findByRole("button", { name: "对比" }));
   expect(screen.getByRole("dialog").querySelectorAll("video")).toHaveLength(2);
-  expect(screen.getByText("台词截断")).toBeVisible();
-  expect(screen.getByText("已自动优选")).toBeVisible();
+  expect(screen.getByText("90分")).toBeVisible();
+  expect(screen.getByText("60分")).toBeVisible();
+  expect(screen.getByText("自动优选")).toBeVisible();
   unmount();
 });
 

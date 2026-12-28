@@ -9,7 +9,7 @@ import { Columns2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { mediaModelLabel, useMediaModelConfig } from "../shared/useMediaModelConfig";
 import { StudioSelect } from "../shared/StudioSelect";
-import { MediaInspectionBadge } from "../shared/MediaInspectionCard";
+import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { useVersions } from "../shared/versions";
 import { durationLabel } from "./Gallery";
 
@@ -40,7 +40,8 @@ export function MaterialDarkroomModal({
   const params = "id" in item ? item.generation_params : null;
   const source = "resource_type" in item ? item : null;
   const history = useVersions(project ?? "", source?.resource_type ?? "", source?.resource_id ?? null, !!project && !!source?.version);
-  const evaluation = params?.evaluation ?? history.list?.find(v => v.version === source?.version)?.evaluation;
+  const version = history.list?.find(v => v.version === source?.version);
+  const evaluation = params?.evaluation ?? version?.evaluation;
   const group = params?.candidate_group_id;
   const [siblings, update] = useState<MaterialRecord[]>([]);
   const [refresh, bump] = useState(0);
@@ -99,8 +100,8 @@ export function MaterialDarkroomModal({
   const other = others.find((i) => i.id === compare);
   const second = other && materialUrl(project, other);
   const previewB = other && materialUrl(project, other, 640);
-  const labelA = <>A <MediaInspectionBadge evaluation={evaluation} /></>;
-  const labelB = <>B <MediaInspectionBadge evaluation={other?.generation_params?.evaluation} /></>;
+  const labelA = <>A <MediaScoreBadge evaluation={evaluation} pending={version?.evaluation_state === "pending"} /></>;
+  const labelB = <>B <MediaScoreBadge evaluation={other?.generation_params?.evaluation} /></>;
   const pane = (url: string, previewSrc?: string) => (
     <div className="surface-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl">
       {second && (
@@ -242,7 +243,7 @@ export function MaterialDarkroomModal({
             )}
           </div>
           <aside className="glass-surface flex max-h-[32dvh] shrink-0 flex-col gap-4 overflow-y-auto rounded-2xl p-4 md:max-h-full md:w-72 md:self-start">
-            {!second && <MediaInspectionBadge evaluation={evaluation} />}
+            {!second && <MediaScoreBadge evaluation={evaluation} pending={version?.evaluation_state === "pending"} />}
             {"id" in item ? (
               <>
                 <div className="flex flex-wrap gap-1.5 text-xs tabular-nums">

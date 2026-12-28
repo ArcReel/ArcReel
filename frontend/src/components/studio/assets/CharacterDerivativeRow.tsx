@@ -1,6 +1,8 @@
-import { MediaInspectionCard } from "../shared/MediaInspectionCard";
 import { useAssetDialog } from "./dialogs/useAssetDialog";
 import { SheetControls } from "./SheetControls";
+import { MediaScoreBadge } from "../shared/MediaScoreBadge";
+import { useAssetEvaluations } from "./useAssetEvaluations";
+import { useVersions } from "../shared/versions";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -19,7 +21,7 @@ import {
 import { API, CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivativeResourceId } from "@/api";
 import { ProviderDialog } from "./AssetDialogs";
 import { ImageEditDialog } from "./dialogs/ImageEditDialog";
-import { AssetVersions, useAssetVersions } from "./AssetVersions";
+import { AssetVersions } from "./AssetVersions";
 import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
 import { CopyButton } from "@/components/shared/CopyButton";
 import { UnsavedChangesBar } from "@/components/shared/edit-unit/UnsavedChangesBar";
@@ -178,8 +180,12 @@ export function CharacterDerivativeRow({
     await track(sheet.generate());
   };
 
-  const history = useAssetVersions(projectName, CHARACTER_DERIVATIVE_RESOURCE_TYPE, resourceId, track, studio.derivative === name);
-  const basis = history.list?.find(version => version.is_current)?.artifact_image_basis;
+  const history = useVersions(projectName, CHARACTER_DERIVATIVE_RESOURCE_TYPE, resourceId, studio.derivative === name);
+  const current = history.list?.find(version => version.is_current);
+  const flag = useAssetEvaluations(projectName)?.[resourceId]?.find(item =>
+    item.resource_type === CHARACTER_DERIVATIVE_RESOURCE_TYPE && (!current || item.version === current.version));
+  const evaluation = current?.evaluation ?? flag;
+  const basis = current?.artifact_image_basis;
   const staleConfirm = useStaleRegenerateConfirm({
     original: basis?.inputs?.asset?.description,
     projectName,
@@ -345,6 +351,7 @@ export function CharacterDerivativeRow({
                   <TruncatedText text={name} focusable={false} />
                 </button>
               </h4>
+              <MediaScoreBadge evaluation={evaluation} pending={!evaluation && current?.evaluation_state === "pending"} />
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={<Button variant="ghost" size="icon-sm" className="shrink-0" />}
@@ -411,7 +418,6 @@ export function CharacterDerivativeRow({
         </div>
       </div>
 
-      <MediaInspectionCard {...history.inspection} disabled={rowBusy} />
       {studio.derivative === name && <AssetVersions assetType="character" history={history} key={resourceId} projectName={projectName}
         resourceType={CHARACTER_DERIVATIVE_RESOURCE_TYPE} resourceId={resourceId} busy={busy || saving || importing || pending || unit.dirty}
         checkBusy={() => isAssetBusy("derivative_image", "character", projectName, resourceId)} />}

@@ -48,7 +48,7 @@ const PARAM = {
   time: "t", preview: "preview",
 } as const;
 
-export function reviewTarget({ project, episode, stage, selection }: StudioLocation): string {
+function reviewTarget({ project, episode, stage, selection }: StudioLocation): string {
   return JSON.stringify([project, episode, stage, selection]);
 }
 

@@ -434,7 +434,7 @@ describe("EditStage 60fps playback isolation", () => {
       "demo",
       fixture.timeline.id,
       expect.objectContaining({
-        operations: [{ op: "split", clip: "c1", expected_video_version: 1, source_at: 1 }],
+        operations: [{ op: "split", clip: "c1", source_at: 1 }],
       }),
     );
   });

@@ -1,5 +1,6 @@
 import { aspectValue, previewAspect } from "@/utils/preview-aspect";
-import { GroupHeading, VersionActions } from "../shared/CandidateVersions";
+import { MediaScoreBadge } from "../shared/MediaScoreBadge";
+import { GroupHeading, VersionActions, VersionButtons } from "../shared/CandidateVersions";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, GripVertical, Minus, Pause, Play, Plus, StepBack, StepForward, X } from "lucide-react";
@@ -138,17 +139,17 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
           <ShotPresence className="shot-versions absolute inset-0 flex gap-1">
             {!sliding && (!urlA ? <p className="m-auto">{t(!history.list && !history.retry ? "common:loading" : video ? "shots_no_video" : "shots_no_image")}</p>
               : <>
-                <Pane tag={compare ? `A · v${a?.version ?? ""}${a?.is_current ? ` · ${t("shots_viewer_current")}` : ""}` : undefined}>
+                <Pane tag={compare ? a && <PaneLabel slot="A" info={a} /> : undefined}>
                   {video ? <ShotClip src={urlA} videoRef={compare ? undefined : player} previewRef={compare ? undefined : previewRef} />
                     : <Zoomable src={urlA} view={zoom} onView={setZoom} />}
                 </Pane>
-                {compare && urlB && <Pane tag={`B · v${b?.version ?? ""}${b?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`}>
+                {compare && urlB && <Pane tag={b && <PaneLabel slot="B" info={b} />}>
                   {video ? <ShotClip src={urlB} /> : <Zoomable src={urlB} view={zoom} onView={setZoom} />}
                 </Pane>}
               </>)}
           </ShotPresence>
           <ShotPresence className="shot-versions absolute inset-0 flex">
-            {sliding && urlA && urlB && <Slider a={urlA} b={urlB} labelA={`A · v${a?.version ?? ""}${a?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`} labelB={`B · v${b?.version ?? ""}${b?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`} view={zoom} onView={setZoom} />}
+            {sliding && urlA && urlB && <Slider a={urlA} b={urlB} labelA={a && <PaneLabel slot="A" info={a} />} labelB={b && <PaneLabel slot="B" info={b} />} view={zoom} onView={setZoom} />}
           </ShotPresence>
           <Button size="icon" variant="ghost" className="glass-media absolute top-1/2 left-3 -translate-y-1/2" aria-label={t("studio_glass_dock_prev")}
             disabled={index <= 0} onClick={() => jump(index - 1)}><ChevronLeft /></Button>
@@ -217,7 +218,15 @@ function VersionPick({ label, value, versions, onChange }: {
 /** 缩放与平移只经 CSS 变量传给样式类，对比时两张图共用同一组值。 */
 const PANNED = "translate-x-(--pan-x) translate-y-(--pan-y) scale-(--pan-scale)";
 
-function Pane({ tag, children }: { tag?: string; children: ReactNode }) {
+function PaneLabel({ slot, info }: { slot: string; info: VersionInfo }) {
+  const { t } = useTranslation("dashboard");
+  return <span className="inline-flex flex-wrap items-center gap-1">
+    {slot} · v{info.version}{info.is_current && ` · ${t("shots_viewer_current")}`}
+    <MediaScoreBadge evaluation={info.evaluation} pending={info.evaluation_state === "pending"} />
+  </span>;
+}
+
+function Pane({ tag, children }: { tag?: ReactNode; children: ReactNode }) {
   return (
     <div className="surface-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-lg">
       {children}
@@ -419,7 +428,7 @@ function useComparison(list: VersionInfo[], key: string, groupId?: string) {
   const versions = group.length >= 2 ? group : list;
   const a = versions.find(v => key === picks.key && v.version === picks.a) ?? versions.find(v => v.is_current) ?? versions[0];
   const b = versions.find(v => key === picks.key && v.version === picks.b && v !== a)
-    ?? versions.find(v => v !== a && v.candidate_group_id === a?.candidate_group_id && v.evaluation?.verdict === "defect" && !v.evaluation.dismissed)
+    ?? versions.find(v => v !== a && a?.candidate_group_id && v.candidate_group_id === a.candidate_group_id)
     ?? versions.find(v => v !== a);
   const pick = (slot: "a" | "b", version: number) => setPicks({
     key, a: slot === "b" && version === a.version ? b?.version : a.version,
@@ -451,7 +460,8 @@ function ComparisonControls({ project, resource, id, group, versions, a, b, pick
       {!info.is_current && <Button size="sm" disabled={blocked(info) || info.restorable === false} onClick={() => void restore(info)}>
         {b && (i ? "B · " : "A · ")}{t("shots_restore")}
       </Button>}
-      <VersionActions compact project={project} resource={resource} id={id} info={info} />
+      {b ? <VersionButtons compact project={project} resource={resource} id={id} info={info} />
+        : <VersionActions compact project={project} resource={resource} id={id} info={info} />}
     </div>)}
   </>;
 }
@@ -466,8 +476,8 @@ export function ImageComparison({ list, initialGroup, onClose, ...target }: Comp
   const selected = useComparison(list, target.id, groupId);
   const a = versionUrl(target.project, selected.a);
   const b = versionUrl(target.project, selected.b);
-  const labelA = "A · v" + selected.a?.version;
-  const labelB = "B · v" + selected.b?.version;
+  const labelA = <PaneLabel slot="A" info={selected.a} />;
+  const labelB = selected.b && <PaneLabel slot="B" info={selected.b} />;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent size="viewer" showCloseButton={false} className="shot-darkroom surface-media w-screen max-w-none max-sm:w-screen rounded-none text-white backdrop-blur-md">
       <header className="flex items-center justify-between gap-2 p-3 max-md:pt-safe">

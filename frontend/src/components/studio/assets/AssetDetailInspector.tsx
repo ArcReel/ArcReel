@@ -1,10 +1,11 @@
-import { MediaInspectionCard } from "../shared/MediaInspectionCard";
 import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
 import { materialsApi } from "@/api/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
 import { VersionActions } from "../shared/CandidateVersions";
 import { TargetCatalog } from "../shared/TargetOverrideControls";
 import { SheetControls } from "./SheetControls";
+import { useAssetEvaluations } from "./useAssetEvaluations";
+import { useVersions } from "../shared/versions";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -17,7 +18,7 @@ import { PromptPreview } from "@/components/studio/shared/PromptPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AssetVersions, useAssetVersions } from "./AssetVersions";
+import { AssetVersions } from "./AssetVersions";
 import { AssetAppearances } from "./AssetAppearances";
 import { Textarea } from "@/components/ui/textarea";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -150,8 +151,13 @@ export function AssetDetailInspector({
   const [count, setCount] = useState(1);
   const sheet = useSheetGeneration(projectName, `${assetType}/${name}`, !!gallery.sheetPath && sheetStatus?.status !== "missing", !generating, count, () => setCount(1));
   const submit = () => writes.track(sheet.generate());
-  const history = useAssetVersions(projectName, VERSION_RESOURCE[assetType], name, writes.track);
-  const current = history.list?.find(version => version.is_current);
+  const history = useVersions(projectName, VERSION_RESOURCE[assetType], name);
+  const selected = history.list?.find(version => version.is_current);
+  const fallback = useAssetEvaluations(projectName)?.[name]?.find(item =>
+    item.resource_type === VERSION_RESOURCE[assetType] && item.version === selected?.version);
+  const current = selected && !selected.evaluation && fallback
+    ? { ...selected, evaluation: fallback.evaluation_state ? undefined : fallback, evaluation_state: fallback.evaluation_state }
+    : selected;
   const basis = current?.artifact_image_basis;
   const staleConfirm = useStaleRegenerateConfirm({
     original: basis?.inputs?.asset?.description,
@@ -239,41 +245,37 @@ export function AssetDetailInspector({
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="flex flex-col gap-6">
           <section aria-label={t("assets:sheet_section")} className="flex flex-col gap-3">
-            <div className="space-y-1.5">
-              <div style={sheetPreviewStyle(assetType)}
-                className={cn("relative mx-auto max-h-[300px] overflow-hidden rounded-xl", !imageUrl && "bg-muted/50")}>
-                {imageUrl ? (
-                  <button
-                    type="button"
-                    onClick={() => setViewingSheet(true)}
-                    aria-label={t("assets:view_image", { name: imageAlt })}
-                    className="focus-ring block size-full"
-                  >
-                    <CrossfadeImage
-                      src={imageUrl}
-                      previewSrc={gallery.sheetPath && API.getFileUrl(projectName, gallery.sheetPath, sheetFp, { width: GALLERY_THUMB_WIDTH })}
-                      alt={imageAlt}
-                      className="object-contain"
-                      onError={() => setFailedUrl(imageUrl)}
-                      fallback={null}
-                    />
-                  </button>
-                ) : (
-                  <div className="flex size-full flex-col items-center justify-center gap-2 text-muted-foreground">
-                    <Icon aria-hidden className="size-8" />
-                    <span className="text-sm">{t("assets:no_sheet")}</span>
-                  </div>
-                )}
-                {sheetStatus && <GalleryStatusMarker
-                  marker={markerOf(gallery, sheetStatus, generating)}
-                  className="absolute top-2 left-2"
-                />}
-              </div>
-              <MediaInspectionCard {...history.inspection} disabled={imageBusy} />
+            <div style={sheetPreviewStyle(assetType)}
+              className={cn("relative mx-auto max-h-[300px] overflow-hidden rounded-xl", !imageUrl && "bg-muted/50")}>
+              {imageUrl ? (
+                <button
+                  type="button"
+                  onClick={() => setViewingSheet(true)}
+                  aria-label={t("assets:view_image", { name: imageAlt })}
+                  className="focus-ring block size-full"
+                >
+                  <CrossfadeImage
+                    src={imageUrl}
+                    previewSrc={gallery.sheetPath && API.getFileUrl(projectName, gallery.sheetPath, sheetFp, { width: GALLERY_THUMB_WIDTH })}
+                    alt={imageAlt}
+                    className="object-contain"
+                    onError={() => setFailedUrl(imageUrl)}
+                    fallback={null}
+                  />
+                </button>
+              ) : (
+                <div className="flex size-full flex-col items-center justify-center gap-2 text-muted-foreground">
+                  <Icon aria-hidden className="size-8" />
+                  <span className="text-sm">{t("assets:no_sheet")}</span>
+                </div>
+              )}
+              {sheetStatus && <GalleryStatusMarker
+                marker={markerOf(gallery, sheetStatus, generating)}
+                className="absolute top-2 left-2"
+              />}
             </div>
             <div className="flex flex-wrap items-center gap-1">
-              {current && <VersionActions compact project={projectName} resource={VERSION_RESOURCE[assetType]} id={name} info={current}
-                inspectionShown={current.version === history.inspection.evaluation?.version} />}
+              {current && <VersionActions compact project={projectName} resource={VERSION_RESOURCE[assetType]} id={name} info={current} />}
               <PickerButton purpose="asset_sheet" projectName={projectName} disabled={imageBusy || unit.dirty}
                 onPick={async ([item]) => {
                   if (!("id" in item) || rejectIfAssetBusy("image", assetType, projectName, name, t, "assets:gallery_busy_hint")) return;

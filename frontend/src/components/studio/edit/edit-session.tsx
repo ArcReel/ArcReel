@@ -151,17 +151,11 @@ function byRecentUpdate(timelines: readonly EditTimelineSummary[]): EditTimeline
   return [...timelines].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] ?? null;
 }
 
-function timelineConflict(error: unknown): number | "reread_timeline" | null {
+function revisionConflict(error: unknown): number | null {
   if (!(error instanceof ApiRequestError) || error.status !== 409) return null;
-  const diagnostic = error.diagnostic as { code?: string; action?: string; latest_revision?: unknown } | undefined;
-  if (diagnostic?.code === "revision_conflict" && typeof diagnostic.latest_revision === "number") {
-    return diagnostic.latest_revision;
-  }
-  if (diagnostic?.action === "reread_timeline" &&
-    (diagnostic.code === "video_version_conflict" || diagnostic.code === "recommendation_conflict")) {
-    return "reread_timeline";
-  }
-  return null;
+  const diagnostic = error.diagnostic as { code?: string; latest_revision?: unknown } | undefined;
+  if (diagnostic?.code !== "revision_conflict") return null;
+  return typeof diagnostic.latest_revision === "number" ? diagnostic.latest_revision : null;
 }
 
 async function fetchView(project: string, id: string): Promise<EditView> {
@@ -323,11 +317,10 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
             setManual((n) => n + 1);
             return false;
           }
-          const conflict = timelineConflict(error);
-          // 换版或裁尾建议变化时，旧输入绑定的视频版本已失效，不能作为草稿重放。
-          if (conflict !== null || !rejected(error)) setInput(null);
-          if (typeof conflict === "number") {
-            const latest = conflict;
+          const latest = revisionConflict(error);
+          // 冲突或结果不明时，由整批草稿接管输入。明确拒绝时保留输入以便修正。
+          if (latest !== null || !rejected(error)) setInput(null);
+          if (latest !== null) {
             putDraft(viewKey, { base, summary, operations, reason: "conflict", latest, message: t("edit_draft_conflict", { revision: latest }) });
           } else if (rejected(error)) {
             setNotice(errMsg(error));

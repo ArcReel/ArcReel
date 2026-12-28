@@ -58,7 +58,7 @@ In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in sc
 4. Click **Open viewer** or press Space to browse the episode with arrow keys and compare versions in **Side by side** or **Slider** mode. When a shot has both a storyboard and a video, click **Side by side** below the stage to compare the opening frame against playback.
 5. If a storyboard shows **Prompt changed** after a minor edit, click **Review changes** and then **Keep current image** to confirm without regenerating or paying again.
 
-The inspector shows quality checks for asset sheets, character looks, storyboards, and videos. If a video has an ending defect and a suggested cut, click **Jump to** to play from that point. Click **Compare versions** when several versions are available. **Dismiss** hides the warning for this version across all stages.
+With evaluation enabled, asset sheets, character looks, storyboards, and videos show a score out of 100. Use it to judge visual quality and how closely the result matches the request. Click **Side by side** to see the storyboard and video scores together. When a group has several candidates with comparable scores, ArcReel can mark a suitable version as **Auto-selected**. You can still choose another version.
 
 ### Grid storyboards and splitting {#grid-storyboards}
 

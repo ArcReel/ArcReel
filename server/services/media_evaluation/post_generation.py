@@ -1,17 +1,17 @@
 import asyncio
-import io
 import shutil
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
-from PIL import Image
-
+from arcreel_catalog_core import DecisionFacts
+from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.backends.decision_backends import DecisionMediaSlot
 from lib.db import async_session_factory
+from lib.db.models.material import GlobalMaterial
 from lib.db.models.task import Task
 from lib.db.repositories.material_repo import MaterialRepository
 from lib.generation.result_sink import CandidatePick, MaterialSink, SelectionSuperseded, candidate_pick
@@ -22,19 +22,38 @@ from lib.infra.ffmpeg import ffmpeg_executable, local_file_input
 from lib.infra.media_probe import probe_video_frame_times
 from lib.infra.path_safety import safe_join
 from lib.infra.subprocess_deadline import run_with_deadline
-from lib.material.materials import read_index
+from lib.material.materials import MaterialRecord, read_index
 from lib.material.work_files import hold_work_file
 from lib.project.project_change_hints import emit_project_change_batch, project_change_source
 from lib.project.project_manager import get_project_manager
+from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.video_review.contact_sheet import build_contact_sheets
 from lib.video_review.signals import detect_signals
 from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.services.currency.non_typed_media_restore import restore_non_typed_media_resource
 from server.services.currency.typed_media_restore import restore_typed_media_resource
 from server.services.decision_service import DecisionService
+from server.services.media_evaluation.references import jpeg, reference_images
 from server.services.media_evaluation.rubrics import InputMode, evaluation_record, evaluation_request
 
 _VIDEO = {"videos", "reference_videos"}
+
+
+@dataclass(frozen=True)
+class EvaluationGrounding:
+    purpose: str
+    intent: dict[str, Any]
+    references: tuple[tuple[str, str, bytes], ...] = ()
+    speech_mode: str = "unknown"
+    dialogue: list[str] | None = None
+    audio_disabled: bool = False
+
+
+def _reference_limit(caps: DecisionFacts, *, native_video: bool) -> int:
+    if not caps.image_input:
+        return 0
+    limit = min(caps.max_images_per_question or 4, caps.max_images_per_request or 4)
+    return max(0, min(3, limit - int(not native_video)))
 
 
 @dataclass(frozen=True)
@@ -44,62 +63,130 @@ class SavedMedia:
     kind: str
     resource_id: str
     version: int
-    material: bool
+    material: MaterialRecord | GlobalMaterial | None
 
     @classmethod
     async def resolve(cls, task: Task):
         result = task.result_json or {}
         pm = get_project_manager()
         root = await asyncio.to_thread(pm.get_project_path, task.project_name) if task.project_name else pm.data_root
+        item = None
+        if material_id := result.get("material_id"):
+            if task.scope_kind == "global":
+                async with async_session_factory() as session:
+                    item = await MaterialRepository(session).get(material_id)
+            else:
+                items = await asyncio.to_thread(read_index, root)
+                item = next(i for i in items if i.id == material_id)
         return cls(
             root,
             task,
             result.get("resource_type", ""),
             result.get("material_id") or result["resource_id"],
             result.get("version") or 1,
-            bool(result.get("material_id")),
+            item,
         )
 
     async def recorded(self) -> bool:
-        if not self.material:
+        if self.material is None:
             return (
                 await asyncio.to_thread(
                     VersionManager(self.root).get_evaluation, self.kind, self.resource_id, self.version
                 )
                 is not None
             )
-        if self.task.scope_kind == "global":
-            async with async_session_factory() as session:
-                row = await MaterialRepository(session).get(self.resource_id)
-                return (row.generation_params or {}).get("evaluation") is not None
-        items = await asyncio.to_thread(read_index, self.root)
-        item = next(i for i in items if i.id == self.resource_id)
-        return (item.generation_params or {}).get("evaluation") is not None
+        return (self.material.generation_params or {}).get("evaluation") is not None
 
-    def snapshot(self, path: Path) -> list[str] | None:
-        dialogue = None
+    def snapshot(self, path: Path, caps: DecisionFacts) -> EvaluationGrounding:
         if self.material:
-            source = safe_join(self.root, (self.task.result_json or {})["file_path"])
+            source = safe_join(self.root, self.material.relative_path)
+            params = self.material.generation_params or {}
+            intent = {"prompt": self.material.prompt or params.get("prompt")}
+            intent.update({k: params[k] for k in ("aspect_ratio", "duration") if k in params})
+            if params.get("duration_seconds") is not None:
+                intent["duration"] = params["duration_seconds"]
+            grounding = EvaluationGrounding("material", intent, audio_disabled=params.get("generate_audio") is False)
         else:
             vm = VersionManager(self.root)
-            file = vm.get_version_metadata(self.kind, self.resource_id, self.version, "file")
-            source = vm.resolve_snapshot_path(self.root, self.kind, file)
-            if self.kind in _VIDEO:
-                try:
-                    facts = VideoArtifactCurrencyFacts.from_dict(
-                        vm.get_version_metadata(self.kind, self.resource_id, self.version, "artifact_video_currency")
-                    )
-                except ValueError:
-                    facts = None
-                if facts:
-                    inputs = cast(dict[str, Any], facts.speech_basis.to_evidence_dict()["inputs"])
-                    if inputs.get("mode") == "character_speech":
-                        dialogue = [u["text"] for u in inputs["utterances"]]
-                    elif inputs.get("mode") in ("silent", "narrator_voiceover"):
-                        dialogue = []
+            rows = vm.get_versions(self.kind, self.resource_id)["versions"]
+            record = next(row for row in rows if row["version"] == self.version)
+            source = vm.resolve_snapshot_path(self.root, self.kind, record["file"])
+            limit = _reference_limit(caps, native_video=self.kind in _VIDEO and caps.video_input)
+            grounding = self._video(vm, record, limit) if self.kind in _VIDEO else self._image(vm, record, limit)
         with hold_work_file(source):
             shutil.copyfile(source, path)
-        return dialogue
+        return grounding
+
+    def _image(self, vm: VersionManager, record: dict, limit: int) -> EvaluationGrounding:
+        basis = record.get(IMAGE_ARTIFACT_BASIS_FIELD) or {}
+        inputs = basis.get("inputs") or {}
+        refs = inputs.get("references") or []
+        edit_sources = [ref for ref in refs if ref.get("role") == "edit_source"]
+        canvas = inputs.get("canvas") or {}
+        asset = inputs.get("asset") or {}
+        task_prompt = (self.task.payload_json or {}).get("prompt")
+        prompt = record.get("prompt") or task_prompt
+        intent: dict[str, Any]
+        if edit_sources or self.task.task_type == "image_edit":
+            purpose = "image_edit"
+            refs = edit_sources[:1]
+            instruction = task_prompt or prompt or asset.get("description") or inputs.get("image_prompt")
+            intent = {"edit_instruction": instruction, "aspect_ratio": canvas.get("aspect_ratio")}
+        elif basis.get("kind") == "artifact-visual/asset-sheet":
+            purpose = "asset_sheet"
+            if self.kind == CHARACTER_DERIVATIVE_RESOURCE_TYPE:
+                purpose = "character_derivative"
+                limit = min(limit, 1)
+            intent = {"asset": asset, "canvas": canvas}
+        elif basis.get("kind") == "artifact-visual/grid-composite":
+            purpose = "grid"
+            intent = {
+                "layout": inputs["layout"],
+                "cells": [
+                    {"cell_index": cell["cell_index"], "image_prompt": cell["image_prompt"]} for cell in inputs["cells"]
+                ],
+            }
+        else:
+            purpose = "storyboard"
+            intent = {
+                "image_prompt": inputs.get("image_prompt") or (inputs.get("cell") or {}).get("image_prompt") or prompt,
+                "canvas": canvas,
+            }
+        if purpose != "image_edit":
+            for key in ("style", "style_description"):
+                value = inputs.get(key)
+                if value and (not isinstance(value, dict) or any(value.values())):
+                    intent[key] = value
+        references = reference_images(vm, self.kind, self.resource_id, refs, limit)
+        return EvaluationGrounding(purpose, {k: v for k, v in intent.items() if v}, references)
+
+    def _video(self, vm: VersionManager, record: dict, limit: int) -> EvaluationGrounding:
+        purpose = "video_reference" if self.kind == "reference_videos" else "video_storyboard"
+        try:
+            facts = VideoArtifactCurrencyFacts.from_dict(record.get("artifact_video_currency"))
+        except ValueError:
+            return EvaluationGrounding(purpose, {"visual_prompt": record.get("prompt")})
+        speech = cast(dict[str, Any], facts.speech_basis.to_evidence_dict()["inputs"])
+        mode = speech.get("mode") or "unknown"
+        dialogue = None
+        if mode == "character_speech":
+            dialogue = [u["text"] for u in speech["utterances"]]
+        elif mode in ("narrator_voiceover", "silent"):
+            dialogue = []
+        visual = cast(dict[str, Any], facts.visual_basis.to_evidence_dict()["inputs"])
+        intent = {
+            k: visual[k]
+            for k in ("visual_prompt", "visual_lines", "style", "style_description", "canvas")
+            if visual.get(k)
+        }
+        intent["request_duration_seconds"] = facts.request_duration_seconds
+        key = "frames" if purpose == "video_storyboard" else "request_references"
+        refs = visual.get(key, [])
+        intent[key] = [{k: v for k, v in ref.items() if k != "sha256"} for ref in refs]
+        references = reference_images(vm, self.kind, self.resource_id, refs, limit)
+        return EvaluationGrounding(
+            purpose, intent, references, mode, dialogue, audio_disabled=record.get("execution_generate_audio") is False
+        )
 
     async def save(self, record: MediaEvaluationRecord) -> bool:
         if self.material:
@@ -133,27 +220,20 @@ def notify_evaluation(task: Task) -> None:
         )
 
 
-def _jpeg(path: Path) -> bytes:
-    with Image.open(path) as image:
-        image.thumbnail((768, 768))
-        buffer = io.BytesIO()
-        image.convert("RGB").save(buffer, "JPEG", quality=85)
-        return buffer.getvalue()
-
-
 async def evaluate_media(
     service: DecisionService,
     target: EffectiveDecisionTarget,
     path: Path,
     *,
     video: bool,
-    dialogue: list[str] | None,
+    grounding: EvaluationGrounding,
     task: Task,
     mark_sending: Callable[[], Awaitable[bool]],
 ) -> MediaEvaluationRecord | None:
     caps = target.capabilities
+    if "score" not in caps.question_kinds:
+        return None
     signals = None
-    times: Sequence[float] = ()
     mode: InputMode
     if video:
         times = await probe_video_frame_times(path)
@@ -197,24 +277,29 @@ async def evaluate_media(
             return None
     elif caps.image_input:
         mode = "image"
-        slot = DecisionMediaSlot("image", "image", await asyncio.to_thread(_jpeg, path), "image/jpeg")
+        slot = DecisionMediaSlot(
+            "image",
+            "image",
+            await asyncio.to_thread(jpeg, path, 1024 if grounding.purpose == "grid" else 768),
+            "image/jpeg",
+        )
     else:
         return None
-    result_data = task.result_json or {}
-    purpose = (
-        "material"
-        if result_data.get("material_id")
-        else "storyboard"
-        if result_data.get("resource_type") == "storyboards"
-        else "asset_sheet"
+    params = task.payload_json or {}
+    audio_disabled = (
+        grounding.audio_disabled
+        or params.get("generate_audio") is False
+        or (params.get("generation_options") or {}).get("generate_audio") is False
     )
+    if mode == "contact_sheet":
+        limit = _reference_limit(caps, native_video=False)
+        grounding = replace(grounding, references=grounding.references[:limit])
     resolution = "low" if video else "medium"
     request = evaluation_request(
         slot,
-        signals,
-        dialogue,
+        grounding,
         mode=mode,
-        purpose=purpose,
+        audio_disabled=audio_disabled,
         resolution=resolution if resolution in caps.resolutions else None,
     )
     if not await mark_sending():
@@ -230,7 +315,9 @@ async def evaluate_media(
         )
     if response is None or response.blocked_reason:
         return None
-    return evaluation_record(response, signals, mode=mode, model=target.pair_key, dialogue=dialogue, pts=times)
+    return evaluation_record(
+        response, signals, grounding, mode=mode, model=target.pair_key, audio_disabled=audio_disabled
+    )
 
 
 def best_candidate(tasks: list[Task], history: dict) -> int | None:
@@ -250,20 +337,16 @@ def best_candidate(tasks: list[Task], history: dict) -> int | None:
         evaluation = MediaEvaluationRecord.model_validate(row["evaluation"])
         if evaluation.auto_selected:
             return None
-        if evaluation.verdict != "defect" and evaluation.score is not None:
-            profiles.add((evaluation.rubric_version, evaluation.input_mode, evaluation.model))
-            tier = (
-                2
-                if evaluation.verdict == "pass" and not evaluation.low_confidence
-                else 1
-                if evaluation.verdict == "trim_recoverable"
-                else 0
-            )
-            all_uncertain &= evaluation.low_confidence
-            ranked.append((tier, round(evaluation.score, 4), -row["candidate_index"], row["version"]))
-    if len(profiles) != 1 or (
-        all_uncertain and round(max(r[1] for r in ranked) - min(r[1] for r in ranked), 4) <= 0.15
-    ):
+        profiles.add((evaluation.rubric_version, evaluation.input_mode, evaluation.model))
+        if evaluation.score < 50 or (evaluation.coverage or {}).get("speech_state") == "missing":
+            continue
+        all_uncertain &= evaluation.low_confidence
+        ranked.append(
+            (0 if evaluation.low_confidence else 1, evaluation.score, -row["candidate_index"], row["version"])
+        )
+    if len(profiles) != 1 or not ranked:
+        return None
+    if all_uncertain and max(r[1] for r in ranked) - min(r[1] for r in ranked) <= 4:
         return None
     return max(ranked)[-1]
 

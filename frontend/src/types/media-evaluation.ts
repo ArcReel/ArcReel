@@ -1,11 +1,7 @@
 export interface MediaEvaluation {
-  verdict: "pass" | "trim_recoverable" | "defect";
-  tags: string[];
-  score: number | null;
+  score: number;
   confidence: number | null;
-  recommended_out_sec: number | null;
   auto_selected: boolean;
-  dismissed: boolean;
   low_confidence?: boolean;
   rubric_version?: number;
   input_mode?: string | null;

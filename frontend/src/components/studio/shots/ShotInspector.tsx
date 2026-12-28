@@ -54,8 +54,7 @@ import {
 } from "./shot-draft";
 import { ShotPresence } from "./ShotPresence";
 import { ShotGridSplit } from "./ShotGridSplit";
-import { MediaInspectionCard } from "../shared/MediaInspectionCard";
-import { dismissEvaluation } from "@/api/versions";
+import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { ShotStaleNotice } from "./ShotStaleNotice";
 
 function useCurrentShot(inlineId?: string) {
@@ -124,27 +123,11 @@ export function ShotInspectorTitle() {
 // 这些字段只影响视频，不应清空分镜图报价或改变分镜图操作。
 const videoOnlyFields = new Set(["duration_seconds", "video_prompt", "utterances", "end_frame_image", "video_model", "video_resolution"]);
 
-export function ShotInspection({ shot, video, disabled, subject }: {
-  shot: ShotFacts; video: boolean; disabled: boolean; subject?: string;
-}) {
-  const { location } = useStudio();
-  const { retryStatus } = useShotRead();
-  const resource = video ? shot.reference ? "reference_videos" : "videos" : "storyboards";
-  const running = useActiveResourceIds(video ? shot.reference ? "reference_video" : "video" : "storyboard", location.project);
-  return <MediaInspectionCard
-    subject={subject}
-    evaluation={shot.flags?.find(item => item.resource_type === resource)}
-    disabled={disabled || running.has(shot.id)}
-    onDismiss={async flag => {
-      await dismissEvaluation(location.project, shot.id, flag);
-      retryStatus?.();
-    }}
-  />;
-}
-
 export function ShotInspector({ inlineId }: { inlineId?: string }) {
+  const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const { read, id, shot } = useCurrentShot(inlineId);
+  const project = useStudioProject();
   const [view, updateView] = useShotsView();
   const target: ShotTarget | null =
     id && read.file && location.episode !== null
@@ -152,8 +135,6 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
       : null;
   const draft = useShotDrafts((s) => (target ? s.drafts[shotDraftKey(target)] : undefined));
 
-  const { t } = useTranslation("dashboard");
-  const project = useStudioProject();
   const value: Shot = draft ? { ...draft.original, ...draft.patch } : shot?.row ?? {};
   const config = useMediaModelConfig(shot?.id ?? null);
   const options = config ? config.options : config;
@@ -280,8 +261,10 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           video={needsBoard ? undefined : modelMeta.videoSetup} />}
         {inlineId ? (
           <div className="space-y-3 px-2 py-1">
-            {(!needsBoard || shot.video) && <ShotInspection shot={shot} video disabled={readOnly || pending} />}
-            {needsBoard && <ShotInspection shot={shot} video={false} disabled={readOnly || pending} />}
+            <div className="flex flex-wrap items-center gap-1 empty:hidden">
+              {needsBoard && <MediaScoreBadge evaluation={shot.flags?.find(item => item.resource_type === "storyboards")} prefix={t("shots_preview_image")} />}
+              {(!needsBoard || shot.video) && <MediaScoreBadge evaluation={shot.flags?.find(item => item.resource_type === (reference ? "reference_videos" : "videos"))} prefix={t("shots_preview_video")} />}
+            </div>
             <fieldset disabled={readOnly || pending} className="min-w-0">
               {reference ? (
                 referenceEditor

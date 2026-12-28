@@ -17,7 +17,7 @@ export function canSplit(clip: EditClip, at: number): boolean {
 /** 将时间线上的播放位置换算为源素材切点，由服务端一次分割并继承字幕、定格和转场。 */
 export function splitOperations(clip: EditClip, at: number): TimelineOperation[] {
   if (!clip.trim || !canSplit(clip, at)) return [];
-  return [{ op: "split", clip: clip.id, expected_video_version: clip.video_version ?? undefined, source_at: roundMs(clip.trim.source_in + (at - clip.start)) }];
+  return [{ op: "split", clip: clip.id, source_at: roundMs(clip.trim.source_in + (at - clip.start)) }];
 }
 
 /** 片段在当前素材上可用的出点上限：素材实际长度；视频过短时拖动出点即收回到这里。 */

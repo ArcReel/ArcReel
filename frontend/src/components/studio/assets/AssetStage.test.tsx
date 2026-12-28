@@ -351,33 +351,11 @@ it("项目、出场状态和报价并行加载，首次显示全部分集与正�
   expect(scrollTo).toHaveBeenCalledWith({ top: 240, left: 0 });
 });
 
-it("loads the project evaluations once and dismisses a derivative through its two path segments", async () => {
+it("设定图和造型共用项目评分，版本历史尚未刷新时显示同版评分", async () => {
   const request = vi.spyOn(apiTransport, "request").mockImplementation(async path => {
     if (String(path).endsWith("/asset-evaluations")) return {
-      林夕: [{ resource_type: "characters", version: 1, evaluation_state: "pending" }],
-      "林夕/便装": [{ resource_type: "character_derivatives", version: 3, verdict: "defect", tags: ["visual_defect"] }],
-    };
-    if (String(path).endsWith("/dismiss")) return { success: true };
-    throw new Error("offline");
-  });
-  await openStage();
-  expect(await screen.findByText("画面异常")).toBeVisible();
-  expect(screen.getByText("质检中…")).toBeVisible();
-  expect(screen.getByText("v3")).toBeVisible();
-  expect(request.mock.calls.filter(([path]) => path.endsWith("/asset-evaluations"))).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "忽略" }));
-  expect(request).toHaveBeenCalledWith(
-    `/projects/demo/versions/character-derivative/${encodeURIComponent("林夕")}/${encodeURIComponent("便装")}/evaluation/3/dismiss`,
-    { method: "POST" },
-  );
-});
-
-it("当前设定图只显示一次质检问题，保留优选标记和忽略按钮", async () => {
-  const evaluation = { verdict: "defect" as const, tags: ["visual_defect"], score: 1, confidence: 1,
-    dismissed: false, recommended_out_sec: null, auto_selected: true };
-  vi.spyOn(apiTransport, "request").mockImplementation(async path => {
-    if (String(path).endsWith("/asset-evaluations")) return {
-      林夕: [{ ...evaluation, resource_type: "characters", version: 2 }],
+      林夕: [{ resource_type: "characters", version: 2, score: 92, auto_selected: true }],
+      "林夕/便装": [{ resource_type: "character_derivatives", version: 3, score: 63 }],
     };
     throw new Error("offline");
   });
@@ -385,16 +363,14 @@ it("当前设定图只显示一次质检问题，保留优选标记和忽略按�
     resource_type: "characters", resource_id: "林夕", current_version: 2,
     versions: [1, 2].map(version => ({
       version, filename: "a.png", file_size: 1, file_url: "/" + version, created_at: "2026-02-01",
-      is_current: version === 2, evaluation: version === 2 ? evaluation : undefined,
+      is_current: version === 2, evaluation_state: "pending" as const,
     })),
   });
   await openStage({}, [], "?asset=character:林夕");
-  expect(await screen.findByText("已自动优选")).toBeVisible();
+  expect(await screen.findByText("自动优选")).toBeVisible();
   const sheet = within(screen.getByRole("region", { name: "设定图" }));
-  const preview = sheet.getByRole("button", { name: /查看大图/ });
-  const finding = sheet.getByText("画面异常");
-  expect(preview.compareDocumentPosition(finding) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(finding.compareDocumentPosition(sheet.getByText("已自动优选")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.getByRole("button", { name: "忽略" })).toBeEnabled();
-  expect(screen.queryByRole("button", { name: /跳至|裁至|对比版本/ })).not.toBeInTheDocument();
+  expect(sheet.getByText("92分")).toBeVisible();
+  expect(sheet.queryByText("评估中…")).not.toBeInTheDocument();
+  expect(screen.getByText("63分")).toBeVisible();
+  expect(request.mock.calls.filter(([path]) => path.endsWith("/asset-evaluations"))).toHaveLength(1);
 });

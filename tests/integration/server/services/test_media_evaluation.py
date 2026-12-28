@@ -9,7 +9,7 @@ from sqlalchemy.exc import OperationalError
 
 from arcreel_catalog_core import DecisionFacts
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
-from lib.backends.decision_backends import BinaryAnswer, BinaryQuestion, DecisionResponse, DecisionUsage, ScoreAnswer
+from lib.backends.decision_backends import DecisionResponse, DecisionUsage, ScoreAnswer, ScoreQuestion
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.task import Task
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
@@ -23,9 +23,13 @@ from lib.video_review.signals import VideoSignals, detect_signals
 from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.services.decision_service import DecisionService
 from server.services.media_evaluation.coordinator import PostGenerationCoordinator
-from server.services.media_evaluation.post_generation import best_candidate, evaluate_media
-from server.services.media_evaluation.rubrics import evaluation_record
-from server.services.media_evaluation.trim_rescue import windows
+from server.services.media_evaluation.post_generation import (
+    EvaluationGrounding,
+    SavedMedia,
+    best_candidate,
+    evaluate_media,
+)
+from server.services.media_evaluation.rubrics import evaluation_record, evaluation_request
 from server.services.project.project_retirement import retiring_project
 from tests.factories import image_bytes, make_test_video_with_audio_tail
 from tests.fakes import use_project_manager
@@ -33,75 +37,113 @@ from tests.http_capture import capture_http
 from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
 
 
-def response(**probabilities):
-    return DecisionResponse(
-        {
-            "quality": ScoreAnswer(4),
-            "visual_defect": BinaryAnswer(0.01),
-            **{key: BinaryAnswer(value) for key, value in probabilities.items()},
-        },
-        DecisionUsage(),
-    )
+def response(integrity: float = 4, fulfillment: float | None = 4):
+    answers = {"integrity": ScoreAnswer(integrity, 0.8)}
+    if fulfillment is not None:
+        answers["fulfillment"] = ScoreAnswer(fulfillment, 0.54)
+    return DecisionResponse(answers, DecisionUsage())
 
 
-@pytest.mark.parametrize(("before", "expected"), [(0.20, 2.958), (0.93, 3.791)])
-def test_transition_before_cut_requires_independent_confirmation(before, expected):
-    signals = VideoSignals(5, (), (), (3.83,), audio_state="absent")
-    answers = response(
-        visual_defect=0.98,
-        opening_body_intact=0.85,
-        tail_only_decay=0.92,
-        broken_00=0.01,
-        broken_01=0.02,
-        broken_02=0.10,
-        broken_03=0.55,
-        broken_04=0.95,
-        before_cut_intact=before,
-    )
+@pytest.mark.parametrize(
+    ("integrity", "fulfillment", "score"),
+    [
+        (4, 4, 100),
+        (3, 3, 75),
+        (2, 2, 50),
+        (4, 0, 30),
+        (0, 4, 35),
+        (8, -2, 30),
+        (3, None, 75),
+    ],
+)
+def test_score_rewards_both_integrity_and_fulfillment(integrity, fulfillment, score):
     record = evaluation_record(
-        answers, signals, mode="native_visual", model="m", dialogue=[], pts=[i / 24 for i in range(120)]
-    )
-    assert record.verdict == "trim_recoverable"
-    assert record.tags == ("tail_decay",)
-    assert record.recommended_out_sec == expected
-
-
-@pytest.mark.parametrize(("end", "expected"), [(2.71, 2.96), (2.711, None), (None, None), (5, None)])
-def test_every_sound_track_gets_a_tail_margin(end, expected):
-    signals = VideoSignals(5, (), (), (), end, "sound")
-    answers = response(
-        visual_defect=0.98,
-        opening_body_intact=0.85,
-        tail_only_decay=0.92,
-        broken_00=0.01,
-        broken_01=0.02,
-        broken_02=0.10,
-        broken_03=0.91,
-        broken_04=0.95,
-    )
-    record = evaluation_record(
-        answers, signals, mode="native_av", model="m", dialogue=[], pts=[i / 25 for i in range(125)]
-    )
-    assert record.recommended_out_sec == expected
-    assert record.verdict == ("trim_recoverable" if expected else "defect")
-
-
-def test_question_windows_and_missing_required_audio():
-    assert windows(1.99) == windows(60.01) == []
-    assert windows(2.49) == [(0, 1), (1, 2.49)]
-    assert len(windows(10)) == 10
-    assert windows(26.5) == [(21.5, 22.5), (22.5, 23.5), (23.5, 24.5), (24.5, 25.5), (25.5, 26.5)]
-    signals = VideoSignals(5, (), (), (), audio_state="silent")
-    record = evaluation_record(
-        response(visual_defect=0.9, opening_body_intact=0.9, tail_only_decay=0.01),
-        signals,
-        mode="contact_sheet",
+        response(integrity, fulfillment),
+        None,
+        EvaluationGrounding("material", {}),
+        mode="image",
         model="m",
-        dialogue=["line"],
-        pts=[],
+        audio_disabled=False,
     )
-    assert record.tags == ("dialogue_cutoff", "visual_defect")
-    assert record.recommended_out_sec is None
+    assert record.score == score
+    assert record.confidence == (0.8 if fulfillment is None else 0.54)
+    assert record.low_confidence == (fulfillment is not None)
+    assert record.evidence
+    assert record.evidence["scores"]["integrity"] == integrity
+
+
+def test_promptless_material_only_asks_about_intrinsic_quality():
+    from lib.backends.decision_backends import DecisionMediaSlot
+
+    request = evaluation_request(
+        DecisionMediaSlot("image", "image", b"jpeg", "image/jpeg"),
+        EvaluationGrounding("material", {"aspect_ratio": "1:1"}),
+        mode="image",
+        resolution=None,
+        audio_disabled=False,
+    )
+    assert list(request.questions) == ["integrity"]
+
+
+@pytest.mark.parametrize(
+    ("params", "state", "score"),
+    [
+        ({}, "missing", 35),
+        ({"generate_audio": True}, "missing", 35),
+        ({"generate_audio": False}, "disabled", 100),
+        ({"generation_options": {"generate_audio": False}}, "disabled", 100),
+    ],
+)
+@pytest.mark.parametrize("audio_state", ["absent", "silent"])
+async def test_missing_expected_dialogue_caps_score_unless_disabled(
+    tmp_path, monkeypatch, params, state, score, audio_state
+):
+    from server.services.media_evaluation import post_generation
+
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"video")
+    monkeypatch.setattr(post_generation, "probe_video_frame_times", AsyncMock(return_value=[0, 1]))
+    monkeypatch.setattr(
+        post_generation, "detect_signals", AsyncMock(return_value=VideoSignals(2, (), (), (), audio_state=audio_state))
+    )
+    target = EffectiveDecisionTarget("p", "m", "e", DecisionFacts(video_input=True, audio_input=True))
+    service = AsyncMock()
+    service.decide.return_value = response()
+    record = await evaluate_media(
+        service,
+        target,
+        clip,
+        video=True,
+        task=Task(payload_json=params),
+        grounding=EvaluationGrounding(
+            "video_storyboard", {"visual_prompt": "Run"}, speech_mode="character_speech", dialogue=["Come here"]
+        ),
+        mark_sending=AsyncMock(return_value=True),
+    )
+    assert record
+    assert record.score == score
+    assert record.coverage == {"speech_state": state, "audio_state": audio_state}
+    assert ("Come here" in service.decide.await_args.args[0].shared_text) == (
+        audio_state == "silent" and state != "disabled"
+    )
+
+
+async def test_no_score_capability_skips_before_read_or_billing(tmp_path):
+    service = AsyncMock()
+    target = EffectiveDecisionTarget("p", "m", "e", DecisionFacts(image_input=True, question_kinds=("binary",)))
+    assert (
+        await evaluate_media(
+            service,
+            target,
+            tmp_path / "missing",
+            video=False,
+            grounding=EvaluationGrounding("material", {}),
+            task=Task(),
+            mark_sending=AsyncMock(),
+        )
+        is None
+    )
+    service.decide.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -113,12 +155,7 @@ async def test_video_adapts_to_the_target_without_leaking_local_measurements(tmp
     await asyncio.to_thread(make_test_video_with_audio_tail, clip, video_duration_sec=5, audio_duration_sec=5)
     service = AsyncMock()
 
-    async def decide(request, **kwargs):
-        return response(
-            **{k: 0.99 if k == "opening_body_intact" else 0.01 for k in request.questions if k != "quality"}
-        )
-
-    service.decide.side_effect = decide
+    service.decide.return_value = response()
     target = EffectiveDecisionTarget(
         "provider", "model", "endpoint", DecisionFacts(image_input=True, video_input=video, audio_input=audio)
     )
@@ -127,25 +164,27 @@ async def test_video_adapts_to_the_target_without_leaking_local_measurements(tmp
         target,
         clip,
         video=True,
-        dialogue=["line one"],
+        grounding=EvaluationGrounding(
+            "video_storyboard", {"visual_prompt": "Run."}, speech_mode="character_speech", dialogue=["line one"]
+        ),
         task=Task(resource_id="E1S01"),
         mark_sending=AsyncMock(return_value=True),
     )
     assert record
     assert record.input_mode == mode
-    assert record.verdict == "pass"
+    assert record.score == 100
+    assert record.coverage
+    assert record.coverage["speech_state"] == ("checked" if audio else "unchecked")
     service.decide.assert_awaited_once()
     request = service.decide.await_args.args[0]
     assert all(key not in request.shared_text for key in ('"cuts"', '"freeze"', '"black"', "last_sound", "last_speech"))
     assert ("line one" in request.shared_text) == audio
-    assert ("dialogue_cutoff" in request.questions) == audio
-    assert all(isinstance(q, BinaryQuestion) for k, q in request.questions.items() if k != "quality")
+    assert set(request.questions) == {"integrity", "fulfillment"}
+    assert all(isinstance(q, ScoreQuestion) for q in request.questions.values())
     (slot,) = request.media_slots
     if not video:
-        assert len(request.questions) == 4
         assert slot.data.startswith(b"\xff\xd8")
     else:
-        assert len(request.questions) == 9 + int(audio)
         times = await probe_video_frame_times(slot.data)
         assert (await detect_signals(slot.data, times)).audio_state == ("sound" if audio else "absent")
 
@@ -184,7 +223,7 @@ async def test_saved_image_releases_generation_and_observers_without_cancelling_
             raise RuntimeError("500")
         if outcome == "blocked":
             return DecisionResponse({}, DecisionUsage(), "blocked")
-        return response(visual_defect=0.96)
+        return response(4, 0)
 
     service.decide.side_effect = decide
     coordinator = PostGenerationCoordinator(service, file_db_factory)
@@ -234,11 +273,10 @@ async def test_saved_image_releases_generation_and_observers_without_cancelling_
     elif outcome in ("recorded", "rollback"):
         record = vm.get_evaluation("storyboards", "E1S01", version)
         assert record
-        assert record.verdict == "defect"
+        assert record.score == 30
         assert any(change.get("fields") == ["evaluation", "materials"] for change in events)
-        vm.dismiss_evaluation("storyboards", "E1S01", version)
         assert not vm.put_evaluation_once("storyboards", "E1S01", version, record)
-        assert vm.get_evaluation("storyboards", "E1S01", version).dismissed
+        assert vm.get_evaluation("storyboards", "E1S01", version) == record
     else:
         assert vm.get_evaluation("storyboards", "E1S01", version) is None
 
@@ -250,9 +288,7 @@ async def test_startup_reconciles_disk_without_rebilling_and_closes_group(tmp_pa
     path = root / "source.png"
     path.write_bytes(image_bytes(1))
     version = vm.add_version("storyboards", "E1S01", "test", path)
-    vm.put_evaluation_once(
-        "storyboards", "E1S01", version, MediaEvaluationRecord(verdict="pass", tags=(), confidence=1, score=3)
-    )
+    vm.put_evaluation_once("storyboards", "E1S01", version, MediaEvaluationRecord(score=75))
     async with file_db_factory() as session:
         repo = TaskRepository(session)
         await repo.enqueue(
@@ -296,7 +332,7 @@ def test_candidate_selection_rechecks_manual_choice_under_the_restore_lock(tmp_p
     queued = datetime.now(UTC)
     tasks = []
     key = ("storyboards", "E1S01")
-    for index, verdict, score in [(2, "defect", 5), (0, "trim_recoverable", 4), (1, "pass", 3)]:
+    for index, score in [(2, 35), (0, 50), (1, 90)]:
         file = tmp_path / "candidate.png"
         file.write_bytes(image_bytes(index + 1))
         with claimed_media_task.set(
@@ -305,13 +341,7 @@ def test_candidate_selection_rechecks_manual_choice_under_the_restore_lock(tmp_p
             paid = vm.commit_staged_paid_version(
                 *key, "prompt", staged_file=file, current_file=current, select_current=True
             )
-        record = MediaEvaluationRecord(
-            verdict=verdict,
-            score=score,
-            confidence=1,
-            tags=(),
-            recommended_out_sec=2 if verdict == "trim_recoverable" else None,
-        )
+        record = MediaEvaluationRecord(score=score)
         vm.set_evaluation(*key, paid.version, record)
         tasks.append(Task(candidate_group_id="g", status="succeeded", result_json={"version": paid.version}))
     history = vm.get_versions(*key)
@@ -333,22 +363,17 @@ def test_candidate_selection_rechecks_manual_choice_under_the_restore_lock(tmp_p
             vm.restore_version(*key, winner, current)
     assert vm.get_current_version(*key) == (2 if manual else 3)
     assert current.read_bytes() == image_bytes(1 if manual else 2)
-    vm.dismiss_evaluation(*key, winner)
     evaluation = vm.get_evaluation(*key, winner)
     assert evaluation
-    assert evaluation.dismissed
     assert evaluation.auto_selected is not manual
 
 
 def test_telemetry_only_enqueues_anonymous_boolean_feedback(monkeypatch):
     monkeypatch.setattr("lib.telemetry.client.is_telemetry_enabled", lambda: True)
     client = TelemetryClient()
-    client.media_evaluation(auto_pick_kept=False, eval_flagged_picked=True)
-    client.media_evaluation(trim_rescue_applied=True)
-    assert [e["properties"] for e in client._queue] == [
-        {"auto_pick_kept": False, "eval_flagged_picked": True},
-        {"trim_rescue_applied": True},
-    ]
+    client.media_evaluation(auto_pick_kept=False)
+    client.media_evaluation()
+    assert [e["properties"] for e in client._queue] == [{"auto_pick_kept": False}]
     monkeypatch.setattr("lib.telemetry.client.is_telemetry_enabled", lambda: False)
     disabled = TelemetryClient()
     disabled.media_evaluation(auto_pick_kept=True)
@@ -365,29 +390,29 @@ def test_candidate_rank_uses_only_comparable_rubrics_and_preserves_uncertain_tie
             "evaluation": {
                 "model": "m",
                 "input_mode": "image",
-                "verdict": "pass",
-                "tags": [],
                 "confidence": None,
                 "score": score,
                 "low_confidence": True,
             },
         }
-        for v, score in [(1, 3), (2, 3.15)]
+        for v, score in [(1, 70), (2, 74)]
     ]
     history = {"versions": rows}
     assert best_candidate(tasks, history) is None
-    rows[1]["evaluation"]["score"] = 3.16
+    rows[1]["evaluation"]["score"] = 75
     assert best_candidate(tasks, history) == 2
     rows[0]["evaluation"]["low_confidence"] = False
     assert best_candidate(tasks, history) == 1
     for field, value in [("model", "different"), ("input_mode", "contact_sheet"), ("rubric_version", 1)]:
         rows[1]["evaluation"][field] = value
         assert best_candidate(tasks, history) is None
-        rows[1]["evaluation"][field] = rows[0]["evaluation"].get(field, 2)
-    rows[0]["evaluation"].update(verdict="trim_recoverable", recommended_out_sec=2)
+        rows[1]["evaluation"][field] = rows[0]["evaluation"].get(field, 3)
+    rows[1]["evaluation"].update(low_confidence=False, score=70)
     assert best_candidate(tasks, history) == 1
-    rows[1]["evaluation"].update(low_confidence=False, score=2)
+    rows[0]["evaluation"].update(score=49)
     assert best_candidate(tasks, history) == 2
+    rows[1]["evaluation"].update(coverage={"speech_state": "missing"})
+    assert best_candidate(tasks, history) is None
 
 
 @pytest.mark.parametrize("sqlite", [True, False])
@@ -401,7 +426,7 @@ def test_winning_current_candidate_is_marked_without_replacing_file(tmp_path, sq
     key = ("storyboards", "E1S01")
     queued = datetime.now(UTC)
     v = vm.add_version(*key, "prompt", current, candidate_group_id="g", candidate_index=0, group_auto_selected=True)
-    vm.put_evaluation_once(*key, v, MediaEvaluationRecord(verdict="pass", tags=(), score=3, confidence=1))
+    vm.put_evaluation_once(*key, v, MediaEvaluationRecord(score=75))
     identity = current.stat().st_ino
     with candidate_pick.set(CandidatePick("g", queued)):
         vm.restore_version(*key, v, current)
@@ -412,46 +437,21 @@ def test_winning_current_candidate_is_marked_without_replacing_file(tmp_path, sq
 
 
 def test_video_snapshot_uses_frozen_speech_or_marks_unknown(tmp_path):
-    from server.services.media_evaluation.post_generation import SavedMedia
     from tests.factories import add_typed_video_version
 
     version = add_typed_video_version(tmp_path, "videos", "S1")
     task = Task(media_type="video")
-    media = SavedMedia(tmp_path, task, "videos", "S1", version, False)
-    assert media.snapshot(tmp_path / "narration.mp4") == []
+    media = SavedMedia(tmp_path, task, "videos", "S1", version, None)
+    caps = DecisionFacts(video_input=True)
+    grounding = media.snapshot(tmp_path / "narration.mp4", caps)
+    assert grounding.dialogue == []
+    assert grounding.speech_mode == "narrator_voiceover"
+    assert grounding.intent["visual_prompt"] == "Run."
+    assert grounding.intent["request_duration_seconds"] == 4
     VersionManager(tmp_path).update_version_metadata("videos", "S1", version, artifact_video_currency=None)
-    assert media.snapshot(tmp_path / "unknown.mp4") is None
-
-
-@pytest.mark.parametrize(
-    ("audio_state", "mode", "dialogue", "expected"),
-    [
-        ("silent", "native_av", ["line"], None),
-        ("unknown", "native_visual", None, None),
-        ("sound", "native_visual", ["line"], None),
-        ("sound", "native_visual", [], 3.76),
-        ("absent", "contact_sheet", [], None),
-        ("absent", "native_visual", [], 3.76),
-    ],
-)
-def test_terminal_freeze_requires_verified_audio_coverage(audio_state, mode, dialogue, expected):
-    from lib.video_review.signals import TimeSpan
-
-    signals = VideoSignals(5, (), (TimeSpan(3.8, 5),), (), 2.5 if audio_state == "sound" else None, audio_state)
-    answers = response(
-        visual_defect=0.95,
-        opening_body_intact=0.9,
-        tail_only_decay=0.95,
-        broken_00=0,
-        broken_01=0,
-        broken_02=0,
-        broken_03=0.5,
-        broken_04=1,
-    )
-    record = evaluation_record(
-        answers, signals, mode=mode, model="m", dialogue=dialogue, pts=[i / 25 for i in range(125)]
-    )
-    assert record.recommended_out_sec == expected
+    fallback = media.snapshot(tmp_path / "unknown.mp4", caps)
+    assert fallback.dialogue is None
+    assert fallback.intent["visual_prompt"] == "typed video"
 
 
 async def test_two_receipts_for_one_version_share_one_paid_decision(tmp_path, monkeypatch, file_db_factory):
@@ -467,7 +467,7 @@ async def test_two_receipts_for_one_version_share_one_paid_decision(tmp_path, mo
 
     async def decide(request, **kwargs):
         assert request.media_slots[0].slot_id == "image"
-        assert set(request.questions) == {"quality", "visual_defect"}
+        assert set(request.questions) == {"integrity", "fulfillment"}
         assert "storyboard" in request.shared_text
         entered.set()
         await release.wait()
@@ -505,12 +505,12 @@ async def test_material_writeback_preserves_first_decision(tmp_path, bound_db_fa
     source.write_bytes(image_bytes(2))
     create = create_global_material_from_file if scope == "global" else create_project_material_from_file
     item = await create(tmp_path, source, source_kind="generated", generation_params={"prompt": "frozen"})
-    record = MediaEvaluationRecord(verdict="defect", tags=("visual_defect",), score=1, confidence=1, dismissed=True)
+    media = SavedMedia(tmp_path, Task(scope_kind=scope), "", item.id, 1, item)
+    assert media.snapshot(tmp_path / "snapshot.png", DecisionFacts(image_input=True)).intent == {"prompt": "frozen"}
+    record = MediaEvaluationRecord(score=21)
     task = {"scope_kind": scope}
     assert await MaterialSink.set_evaluation(tmp_path, task, item.id, record)
-    assert not await MaterialSink.set_evaluation(
-        tmp_path, task, item.id, record.model_copy(update={"dismissed": False})
-    )
+    assert not await MaterialSink.set_evaluation(tmp_path, task, item.id, record.model_copy(update={"score": 99}))
     if scope == "global":
         async with bound_db_factory() as session:
             params = (await MaterialRepository(session).get(item.id)).generation_params
@@ -518,7 +518,7 @@ async def test_material_writeback_preserves_first_decision(tmp_path, bound_db_fa
         params = read_index(tmp_path)[0].generation_params
     assert params
     assert params["prompt"] == "frozen"
-    assert params["evaluation"]["dismissed"]
+    assert params["evaluation"]["score"] == 21
 
 
 @pytest.mark.parametrize("pick", [False, True])
@@ -574,7 +574,7 @@ async def test_single_question_endpoint_evaluates_the_whole_image_rubric(tmp_pat
     with capture_http() as router:
         route = router.post("https://relay.test/v1/systemone").respond(
             json={
-                "answers": {"quality": {"score": 3}, "visual_defect": {"probability": 0.01}},
+                "answers": {"integrity": {"score": 3}, "fulfillment": {"score": 3}},
                 "usage": {"input_tokens": 1},
             }
         )
@@ -583,14 +583,192 @@ async def test_single_question_endpoint_evaluates_the_whole_image_rubric(tmp_pat
             target,
             path,
             video=False,
-            dialogue=[],
+            grounding=EvaluationGrounding("storyboard", {"image_prompt": "Run."}),
             task=Task(resource_id="E1S01", user_id=DEFAULT_USER_ID),
             mark_sending=AsyncMock(return_value=True),
         )
     assert record
-    assert record.verdict == "pass"
-    assert record.score == 3
+    assert record.score == 75
     assert sorted(list(json.loads(call.request.content)["questions"]) for call in route.calls) == [
-        ["quality"],
-        ["visual_defect"],
+        ["fulfillment"],
+        ["integrity"],
     ]
+
+
+@pytest.mark.parametrize("sqlite", [True, False])
+async def test_scores_frozen_storyboard_against_numbered_snapshot_within_image_budget(tmp_path, sqlite):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from lib.artifacts.visual_artifact_provenance import VisualReference, build_storyboard_image_visual_basis
+
+    vm = VersionManager(tmp_path)
+    if sqlite:
+        vm.enable_sqlite_history()
+    refs = []
+    for kind, name, color in [("scene", "Room", "green"), ("character", "Alice", "red")]:
+        source = tmp_path / f"{kind}s" / f"{name}.png"
+        source.parent.mkdir()
+        Image.new("RGB", (1280, 720), color).save(source)
+        vm.add_version(f"{kind}s", name, "sheet", source)
+        refs.append(VisualReference(source, "asset_sheet", kind, name))
+    basis = build_storyboard_image_visual_basis(
+        resource_id="S1", image_prompt="图2 walks through 图1", style="oil", aspect_ratio="16:9", references=refs
+    )
+    target_file = tmp_path / "image.png"
+    Image.new("RGB", (1280, 720), "white").save(target_file)
+    version = vm.add_version(
+        "storyboards", "S1", "rendered prompt", target_file, artifact_image_basis=basis.to_evidence_dict()
+    )
+    vm.add_version("storyboards", "S1", "later prompt", target_file)
+    refs[1].path.write_bytes(image_bytes(0))
+    task = Task(resource_id="S1")
+    media = SavedMedia(tmp_path, task, "storyboards", "S1", version, None)
+    caps = DecisionFacts(
+        image_input=True, max_images_per_question=4, max_images_per_request=2, question_kinds=("score",)
+    )
+    path = tmp_path / "copy.png"
+    grounding = media.snapshot(path, caps)
+    service = AsyncMock()
+    service.decide.return_value = response(4, 0)
+    record = await evaluate_media(
+        service,
+        EffectiveDecisionTarget("p", "m", "e", caps),
+        path,
+        video=False,
+        grounding=grounding,
+        task=task,
+        mark_sending=AsyncMock(return_value=True),
+    )
+    assert record
+    assert record.score == 30
+    assert record.coverage == {"references_attached": "1"}
+    request = service.decide.await_args.args[0]
+    assert request.questions["integrity"].media_ids == ("image",)
+    assert request.questions["fulfillment"].media_ids is None
+    target, ref = request.media_slots
+    assert ref.slot_id == "ref_2"
+    assert Image.open(BytesIO(target.data)).width == 768
+    thumbnail = Image.open(BytesIO(ref.data))
+    assert thumbnail.width == 320
+    assert thumbnail.getchannel("R").getextrema()[0] > 240
+    intent = json.loads(request.shared_text.splitlines()[-1])["intent"]
+    assert intent["image_prompt"] == "图2 walks through 图1"
+    assert intent["reference_slots"] == {"ref_2": "图2 character"}
+    assert intent["style"] == "oil"
+
+
+def test_edit_uses_only_instruction_and_matching_sibling_bytes(tmp_path):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from lib.artifacts.visual_artifact_provenance import VisualReference, build_storyboard_image_visual_basis
+
+    vm = VersionManager(tmp_path)
+    source = tmp_path / "image.png"
+    Image.new("RGB", (1024, 1024), "red").save(source)
+    vm.add_version("storyboards", "S1", "Original storyboard", source)
+    basis = build_storyboard_image_visual_basis(
+        resource_id="S1",
+        image_prompt="Original storyboard",
+        style="watercolor",
+        aspect_ratio="1:1",
+        references=[VisualReference(source, "edit_source")],
+    )
+    source.write_bytes(image_bytes(3))
+    version = vm.add_version(
+        "storyboards", "S1", "Change only the hat", source, artifact_image_basis=basis.to_evidence_dict()
+    )
+    media = SavedMedia(tmp_path, Task(task_type="image_edit"), "storyboards", "S1", version, None)
+    caps = DecisionFacts(image_input=True)
+    grounding = media.snapshot(tmp_path / "copy.png", caps)
+    assert grounding.purpose == "image_edit"
+    assert grounding.intent == {"edit_instruction": "Change only the hat", "aspect_ratio": "1:1"}
+    ((slot, _, data),) = grounding.references
+    assert slot == "edit_source"
+    assert Image.open(BytesIO(data)).width == 768
+    first = vm.get_versions("storyboards", "S1")["versions"][0]
+    (tmp_path / first["file"]).write_bytes(image_bytes(4))
+    assert media.snapshot(tmp_path / "copy.png", caps).references == ()
+
+
+def test_numbered_original_without_version_is_verified_and_confined_to_project(tmp_path):
+    from lib.artifacts.visual_artifact_provenance import VisualReference, build_storyboard_image_visual_basis
+
+    root = tmp_path / "project"
+    root.mkdir()
+    original = root / "original.png"
+    original.write_bytes(image_bytes(160))
+    (root / "project.json").write_text(json.dumps({"products": {"Bottle": {"reference_images": ["original.png"]}}}))
+    basis = build_storyboard_image_visual_basis(
+        resource_id="S1",
+        image_prompt="图1",
+        style="",
+        aspect_ratio="1:1",
+        references=[VisualReference(original, "source", "product", "Bottle", kind="original")],
+    )
+    target = root / "target.png"
+    target.write_bytes(image_bytes(25))
+    version = VersionManager(root).add_version(
+        "storyboards", "S1", "render", target, artifact_image_basis=basis.to_evidence_dict()
+    )
+    media = SavedMedia(root, Task(), "storyboards", "S1", version, None)
+    caps = DecisionFacts(image_input=True, max_images_per_question=2)
+    copy = tmp_path / "copy.png"
+    assert media.snapshot(copy, caps).references[0][0] == "ref_1"
+    outside = original.rename(tmp_path / "outside.png")
+    original.symlink_to(outside)
+    assert media.snapshot(copy, caps).references == ()
+
+
+def test_video_uses_frozen_frames_and_dialogue_with_native_image_budget(tmp_path):
+    from dataclasses import replace
+
+    from lib.artifacts.artifact_manifest import ArtifactBasis, compose_video_artifact_basis
+    from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
+    from lib.artifacts.visual_artifact_provenance import build_storyboard_video_artifact_visual_basis
+    from tests.factories import add_typed_video_version
+
+    vm = VersionManager(tmp_path)
+    for shot, shade in [("S1", 10), ("S2", 250)]:
+        source = tmp_path / f"{shot}.png"
+        source.write_bytes(image_bytes(shade))
+        vm.add_version("storyboards", shot, "", source)
+    version = add_typed_video_version(tmp_path, "videos", "S1")
+    facts = VideoArtifactCurrencyFacts.from_dict(
+        vm.get_version_metadata("videos", "S1", version, "artifact_video_currency")
+    )
+    visual = build_storyboard_video_artifact_visual_basis(
+        resource_id="S1",
+        visual_prompt="Run.",
+        aspect_ratio="16:9",
+        storyboard_image=tmp_path / "S1.png",
+        end_frame_image=tmp_path / "S2.png",
+    )
+    speech = ArtifactBasis.build(
+        "artifact-speech/video",
+        kind_version=1,
+        inputs={
+            "mode": "character_speech",
+            "utterances": [{"speaker": "Alice", "text": "Wait!"}],
+            "voices": [{"speaker": "Alice", "voice_style": "", "reference_audio_digest": None}],
+        },
+    )
+    facts = replace(
+        facts,
+        visual_basis=visual,
+        speech_basis=speech,
+        video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=facts.duration_basis),
+    )
+    vm.update_version_metadata("videos", "S1", version, artifact_video_currency=facts.to_dict())
+    media = SavedMedia(tmp_path, Task(), "videos", "S1", version, None)
+    caps = DecisionFacts(video_input=True, image_input=True, max_images_per_question=2)
+    copy = tmp_path / "copy.mp4"
+    native = media.snapshot(copy, caps)
+    assert native.dialogue == ["Wait!"]
+    assert [slot for slot, _, _ in native.references] == ["start_frame", "end_frame"]
+    sheet = media.snapshot(copy, replace(caps, video_input=False))
+    assert [slot for slot, _, _ in sheet.references] == ["start_frame"]
+    assert not media.snapshot(copy, replace(caps, image_input=False)).references
