@@ -1,0 +1,635 @@
+{
+  "title": "一亿从天而降",
+  "scenes": [
+    {
+      "duration_seconds": 6,
+      "segment_break": true,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "盒饭",
+        "手机"
+      ],
+      "scene_description": "竖屏近景：油亮的盒饭摊在键盘旁，塑料筷斜插其中；一只手拇指在手机屏上机械地上划，屏幕上正是一张“水逆退散锦鲤”的转发页面。屏幕骤然爆出刺目红光，把饭粒和指节照得发亮，冷白日光灯下的格子间被这一小片红光劈开。",
+      "utterances": [],
+      "source_text": "画面：格子 1，写字楼工位。小满边吃盒饭边转发“水逆退散锦鲤”。手机突然弹出红色弹窗。",
+      "scene_id": "E1S01"
+    },
+    {
+      "duration_seconds": 4,
+      "segment_break": false,
+      "characters_in_scene": [],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "手机屏幕极近特写：红色弹窗铺满整个画面，白色大字“恭喜你成为本期中国锦鲤，奖品总价值 1 亿元。”，弹窗边框一圈金光闪烁，画面随手机震动轻轻晃。",
+      "utterances": [],
+      "source_text": "画面：格子 2，特写屏幕：“恭喜你成为本期中国锦鲤，奖品总价值 1 亿元。”",
+      "scene_id": "E1S02"
+    },
+    {
+      "duration_seconds": 5,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机",
+        "盒饭"
+      ],
+      "scene_description": "近景：小满嘴里还含着半口饭，慢慢抬起头，红光从下往上映着她的脸，瞳孔骤然收缩；身后的隔断上贴满便签，头顶日光灯轻微嗡响。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S03"
+    },
+    {
+      "duration_seconds": 8,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "近景：小满挑起一侧眉毛，嘴角还挂着油光，眼睛在手机屏幕与四周工位之间来回飘，神情半信半疑。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "中奖？我连公司午休抽奖都只中过‘谢谢参与’。"
+        }
+      ],
+      "source_text": "小满（挑眉）：“中奖？我连公司午休抽奖都只中过‘谢谢参与’。”",
+      "scene_id": "E1S04"
+    },
+    {
+      "duration_seconds": 5,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "手机平放在桌面剧烈震动、原地打转，通知弹窗一层压一层不断涌出，屏幕亮得发白；画面边缘的隔断后探出半张人脸又缩回去。",
+      "utterances": [],
+      "source_text": "音效：消息提示音接连炸响，像放鞭炮。",
+      "scene_id": "E1S05"
+    },
+    {
+      "duration_seconds": 6,
+      "segment_break": false,
+      "characters_in_scene": [],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [],
+      "scene_description": "空镜：桌角的水杯里，水面荡出一圈圈细纹；头顶日光灯管轻颤，冷白光落在贴满便签与便利贴的磨砂隔断上，整片办公区的空气像被震动搅乱。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S06"
+    },
+    {
+      "duration_seconds": 7,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满",
+        "阿乔"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "手机屏幕被视频通话画面占满，阿乔的脸几乎贴到镜头上，头发凌乱，背景是她家的客厅；画面一角缩着小小的自己，镜头随她动作晃个不停。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "阿乔",
+          "text": "林小满，你上热搜了！"
+        }
+      ],
+      "source_text": "画面：格子 3，阿乔的视频电话挤满屏幕。\n阿乔：“林小满，你上热搜了！”",
+      "scene_id": "E1S07"
+    },
+    {
+      "duration_seconds": 6,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "中景：几个同事从格子间隔断后围拢过来，把手机举高对着小满拍照，闪光灯连成一片，人影将她围在中央，办公区的椅子被推开滑出半米。",
+      "utterances": [],
+      "source_text": "画面：格子 4，同事围过来，有人拍照，有人起哄。",
+      "scene_id": "E1S08"
+    },
+    {
+      "duration_seconds": 12,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "近景：小满被围在中间，挤出一个僵硬的笑，肩膀绷得笔直；镜头缓缓下移，她的手藏在桌下，指尖攥紧发抖，袖口被捏出褶皱。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "同事",
+          "text": "一亿啊！还上什么班？"
+        },
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "等等，我看看规则……"
+        }
+      ],
+      "source_text": "小满笑得僵硬，手指却在桌下发抖。\n同事：“一亿啊！还上什么班？”\n小满：“等等，我看看规则……”",
+      "scene_id": "E1S09"
+    },
+    {
+      "duration_seconds": 6,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [],
+      "scene_description": "特写：桌下的手指关节泛白，指甲掐进掌心，掌纹被压出浅红印子，光影在桌板下切成一道暗线。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S10"
+    },
+    {
+      "duration_seconds": 6,
+      "segment_break": false,
+      "characters_in_scene": [],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "手机屏幕特写：页面飞速下滑，酒店、机票、餐厅、美妆、旅行体验一格格掠过，各色虚构品牌标识铺满整屏，越滚越快，快到只剩彩色光带。",
+      "utterances": [],
+      "source_text": "画面：格子 5，页面飞速下滑：酒店、机票、餐厅、美妆、旅行体验，品牌 logo 铺满屏幕。",
+      "scene_id": "E1S11"
+    },
+    {
+      "duration_seconds": 7,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "极近特写：小满的瞳孔里映着飞速滚过的屏幕蓝光，眼白泛红；画面边缘浮出若隐若现的倒计时数字残影，像钟表指针在加速。",
+      "utterances": [],
+      "source_text": "音效：滚动声逐渐变成倒计时“滴答”。",
+      "scene_id": "E1S12"
+    },
+    {
+      "duration_seconds": 8,
+      "segment_break": true,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "内心小剧场"
+      ],
+      "props": [
+        "辞职信"
+      ],
+      "scene_description": "内心小剧场：色调转为浅白水墨，留白的背景里，成叠辞职信像雪花从灯管间飞起，纸片打着旋掠过整齐的格子间，纸面上墨迹晕开。",
+      "utterances": [],
+      "source_text": "画面：格子 6，小满的内心小剧场：辞职信像雪花飞起",
+      "scene_id": "E1S13"
+    },
+    {
+      "duration_seconds": 5,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "内心小剧场"
+      ],
+      "props": [
+        "护照"
+      ],
+      "scene_description": "内心小剧场：一本深红封皮的护照在画面中央翻开，纸页层层展开化作翅膀扇动，气流掀起桌面上散落的便签与文件，墨线随气流拉长。",
+      "utterances": [],
+      "source_text": "护照变成翅膀",
+      "scene_id": "E1S14"
+    },
+    {
+      "duration_seconds": 6,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "内心小剧场"
+      ],
+      "props": [
+        "行李箱",
+        "锦鲤贴纸"
+      ],
+      "scene_description": "内心小剧场：一只浅色硬壳行李箱滑到画面中央，一尾红白锦鲤的贴纸被贴到箱身上，鱼尾在流动的光里轻轻一摆，墨色水纹从箱底荡开。",
+      "utterances": [],
+      "source_text": "行李箱贴上一尾红白锦鲤。",
+      "scene_id": "E1S15"
+    },
+    {
+      "duration_seconds": 8,
+      "segment_break": true,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "回到现实的冷白办公区。中景：小满举着手机对屏幕另一端的阿乔说话，眼睛亮得像被点亮，身后还有同事在起哄推挤。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "如果我有一亿，是不是就不用每天挤地铁了？"
+        }
+      ],
+      "source_text": "小满（对阿乔）：“如果我有一亿，是不是就不用每天挤地铁了？”",
+      "scene_id": "E1S16"
+    },
+    {
+      "duration_seconds": 6,
+      "segment_break": true,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "地铁车厢"
+      ],
+      "props": [],
+      "scene_description": "她脑海里的画面：清晨地铁车厢挤满人，小满被人潮推着向前，脸贴在冰凉的车门玻璃上，玻璃外侧贴着一张褪色的锦鲤广告，冷白灯管在头顶晃动。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S17"
+    },
+    {
+      "duration_seconds": 10,
+      "segment_break": true,
+      "characters_in_scene": [
+        "林小满",
+        "阿乔"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "现实。手机屏幕里阿乔收起笑，把外卖盒推到一边，整个人凑近镜头，眉头皱起，眼神认真得不像玩笑。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "阿乔",
+          "text": "先把活动细则看完。一亿，是奖品价值，还是现金？"
+        }
+      ],
+      "source_text": "阿乔（收起笑）：“先把活动细则看完。一亿，是奖品价值，还是现金？”",
+      "scene_id": "E1S18"
+    },
+    {
+      "duration_seconds": 5,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "特写：食指指尖点在页面上的“活动细则”上，弹出一屏密得像蚂蚁的小字，屏幕的光落在指腹和指甲边缘。",
+      "utterances": [],
+      "source_text": "画面：格子 7，小满点开“活动细则”，字小得像蚂蚁。",
+      "scene_id": "E1S19"
+    },
+    {
+      "duration_seconds": 6,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "近景：小满眯起眼睛把手机凑近，眉头一点点收紧，背景的中央空调出风口在画面上方，冷风让纸角轻翻。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "有效期……365 天？"
+        }
+      ],
+      "source_text": "小满：“有效期……365 天？”\n音效：空调声突然变得很响。",
+      "scene_id": "E1S20"
+    },
+    {
+      "duration_seconds": 6,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "手机屏幕特写：公司群聊窗口从顶端弹出，主管的头像跳出一条短消息，下方一列灰色的“已读”，小满的拇指悬在屏幕上方没有落下。",
+      "utterances": [],
+      "source_text": "画面：格子 8，公司群弹出主管消息：“小满，来一下办公室。”",
+      "scene_id": "E1S21"
+    },
+    {
+      "duration_seconds": 6,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [],
+      "scene_description": "中景：小满抬起头，视线越过一排隔断，落在走廊尽头那扇磨砂玻璃门上，门内灯光亮着，门缝下的光条被走进的人影切了一下。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S22"
+    },
+    {
+      "duration_seconds": 7,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "盒饭"
+      ],
+      "scene_description": "中景背影：她把没吃完的盒饭塞进塑料袋，起身穿过格子间，同事们仍聚在原处低声谈论，视线跟着她一路移动。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S23"
+    },
+    {
+      "duration_seconds": 9,
+      "segment_break": false,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "近景：她停在走廊里，双手握着手机，屏幕上是一串“立即辞职”的搜索记录，嘴唇几乎没动，声音很轻。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "一年而已。够我环游世界了。"
+        }
+      ],
+      "source_text": "画面：格子 9，小满握着手机，屏幕上是“立即辞职”的搜索记录。\n小满（低声）：“一年而已。够我环游世界了。”",
+      "scene_id": "E1S24"
+    },
+    {
+      "duration_seconds": 6,
+      "segment_break": true,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "黑场。只剩手机屏幕一角亮着，“提交辞职申请”的字样在暗处发光，光标悬在上面微微闪动，四周完全没入黑暗。",
+      "utterances": [],
+      "source_text": "画面：格子 10，黑场。手机光标停在“提交辞职申请”上。\n片尾音：一声清脆的鼠标点击。",
+      "scene_id": "E1S25"
+    },
+    {
+      "duration_seconds": 14,
+      "segment_break": true,
+      "characters_in_scene": [
+        "HR"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "辞职信"
+      ],
+      "scene_description": "特写：办公桌另一侧，HR 从电脑屏幕后抬起头，手里捏着那张打印好的辞职申请，神情公事公办；镜头缓缓推近她的脸，背景虚化的办公区安静得反常。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "HR",
+          "text": "你确定？现在就业环境可不太好。"
+        }
+      ],
+      "source_text": "下集钩子：HR 抬头：“你确定？现在就业环境可不太好。”",
+      "scene_id": "E1S26"
+    }
+  ],
+  "new_assets": [
+    {
+      "type": "character",
+      "name": "林小满",
+      "decision": "register",
+      "reason": "本集主角，全场出场并有大量台词，首次登场。",
+      "description": "25 岁都市女性，齐肩黑直发常别在耳后，鹅蛋脸、眼睛圆亮；穿浅灰针织开衫内搭白衬衫，深色工装裤，胸前挂着公司工牌，手边常年放着盒饭和手机。",
+      "aliases": [
+        "小满"
+      ],
+      "target": "",
+      "asset_name": "林小满"
+    },
+    {
+      "type": "character",
+      "name": "阿乔",
+      "decision": "register",
+      "reason": "小满室友兼好友，视频通话与对白多次出现，后续集数延续。",
+      "description": "小满的室友兼好友，浅棕短卷发，穿宽松卫衣，神情鲜活，说话时习惯把脸凑近镜头。",
+      "aliases": [],
+      "target": "",
+      "asset_name": "阿乔"
+    },
+    {
+      "type": "character",
+      "name": "同事",
+      "decision": "skip",
+      "reason": "群体群演，仅本集一次性围拢起哄，无固定外观。",
+      "description": "",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    },
+    {
+      "type": "character",
+      "name": "主管",
+      "decision": "skip",
+      "reason": "仅以公司群聊文字出现，本集无实体画面。",
+      "description": "",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    },
+    {
+      "type": "character",
+      "name": "HR",
+      "decision": "register",
+      "reason": "集尾钩子镜头抬头说话，辞职情节在后续集数延续。",
+      "description": "写字楼人事专员，三十岁上下女性，深灰西装外套配白衬衫，低马尾，细框眼镜，神情公事公办。",
+      "aliases": [],
+      "target": "",
+      "asset_name": "HR"
+    },
+    {
+      "type": "scene",
+      "name": "写字楼工位",
+      "decision": "register",
+      "reason": "本集主要场景，开场与集尾均发生在此。",
+      "description": "开放式写字楼办公区，成排米灰色格子间与磨砂隔断，日光灯管、贴满便签的挡板、堆叠的文件与键盘；靠窗角落是小满的工位，走廊尽头有一扇磨砂玻璃门。",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    },
+    {
+      "type": "scene",
+      "name": "内心小剧场",
+      "decision": "register",
+      "reason": "本集独特的意象空间，后续将反复使用。",
+      "description": "浅白水墨质感的内心意象空间，背景大面积留白，纸片、光带与墨色水纹在其中流动，无实体陈设。",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    },
+    {
+      "type": "scene",
+      "name": "地铁车厢",
+      "decision": "register",
+      "reason": "作为小满日常的意象画面出现，后续通勤情节可复用。",
+      "description": "清晨地铁车厢，拥挤人潮、冷白灯管与金属扶手，车门玻璃上贴着褪色的广告。",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    },
+    {
+      "type": "prop",
+      "name": "手机",
+      "decision": "register",
+      "reason": "贯穿全集的核心道具，弹窗与规则页均在屏上呈现。",
+      "description": "深色外壳的智能手机，屏幕常亮，边角有磨损与细小贴纸。",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    },
+    {
+      "type": "prop",
+      "name": "盒饭",
+      "decision": "register",
+      "reason": "开场工位场景的标志性道具。",
+      "description": "白色泡沫餐盒，油亮的饭菜与一次性塑料筷，盒盖半开。",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    },
+    {
+      "type": "prop",
+      "name": "辞职信",
+      "decision": "register",
+      "reason": "内心小剧场与集尾 HR 手中均出现，指向辞职主线。",
+      "description": "打印好的白色信函，纸面整洁，页首有标题字样。",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    },
+    {
+      "type": "prop",
+      "name": "护照",
+      "decision": "register",
+      "reason": "内心小剧场的关键意象道具。",
+      "description": "深红色封皮的护照，烫金国徽，纸页翻开时略带磨损。",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    },
+    {
+      "type": "prop",
+      "name": "行李箱",
+      "decision": "register",
+      "reason": "内心小剧场与锦鲤贴纸母题相关，后续旅行情节复用。",
+      "description": "浅色硬壳行李箱，带金属拉杆与滚轮，箱面光滑可贴。",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    },
+    {
+      "type": "prop",
+      "name": "锦鲤贴纸",
+      "decision": "register",
+      "reason": "全剧视觉母题的载体之一，需要固定外观。",
+      "description": "红白相间的锦鲤图案贴纸，鱼尾舒展，边缘泛着微光。",
+      "aliases": [],
+      "target": "",
+      "asset_name": ""
+    }
+  ]
+}

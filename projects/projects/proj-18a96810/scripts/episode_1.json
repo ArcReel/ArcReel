@@ -1,0 +1,677 @@
+{
+  "title": "一亿从天而降",
+  "scenes": [
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "盒饭",
+        "手机"
+      ],
+      "scene_description": "竖屏近景：油亮的盒饭摊在键盘旁，塑料筷斜插其中；一只手拇指在手机屏上机械地上划，屏幕上正是一张“水逆退散锦鲤”的转发页面。屏幕骤然爆出刺目红光，把饭粒和指节照得发亮，冷白日光灯下的格子间被这一小片红光劈开。",
+      "utterances": [],
+      "source_text": "画面：格子 1，写字楼工位。小满边吃盒饭边转发“水逆退散锦鲤”。手机突然弹出红色弹窗。",
+      "scene_id": "E1S01",
+      "image_prompt": "Scene: 竖屏近景，@[写字楼工位]的靠窗角落：键盘旁摊着一份半开的@[盒饭]，白色泡沫餐盒里饭菜油亮，一次性塑料筷斜插在饭堆中，盒盖掀在一边；一只@[手机]平放在键盘边缘，屏幕亮着，显示一张红白锦鲤图案的转发页面；女子的手入画，拇指压在屏幕上，指节绷着，手边压着几张写满字的便签。画面被屏幕泛出的红光从下方劈开一片，饭粒和指尖被映得发亮，远处是成排米灰色格子间与磨砂隔断。\nComposition:\n  shot_type: Close-up\n  lighting: 头顶日光灯管的冷白光（约 5000K）自上而下笼罩桌面，手机屏幕的红色光晕自下而上打在饭粒与指节上，冷暖两色在盒饭边缘分界，浅景深让后方隔断虚化\n  ambiance: 办公区空气里浮着细小尘埃，红光与冷白光在磨砂挡板上交叠，桌角压着卷边的便签",
+      "video_prompt": "Action: 拇指在屏幕上机械地向上划了一下便停住，紧接着屏幕骤然爆出刺目红光，光一亮，手指猛地一颤向内缩了半寸；盒饭上的油光随着红光增强被照亮，斜插的塑料筷轻轻晃了一下。\nCamera_Motion: Push In\nAmbiance_Audio: 零星的键盘敲击声、日光灯管的持续电流嗡鸣，一声短促的手机震动",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S01.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 4,
+      "characters_in_scene": [],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "手机屏幕极近特写：红色弹窗铺满整个画面，白色大字“恭喜你成为本期中国锦鲤，奖品总价值 1 亿元。”，弹窗边框一圈金光闪烁，画面随手机震动轻轻晃。",
+      "utterances": [],
+      "source_text": "画面：格子 2，特写屏幕：“恭喜你成为本期中国锦鲤，奖品总价值 1 亿元。”",
+      "scene_id": "E1S02",
+      "image_prompt": "Scene: '@[手机]屏幕的极近特写，整块画面被一张红色弹窗铺满，红色底面上白色大字排成两行，字形硕大边缘齐整；弹窗外框镶着一圈流动的金色光边，屏面玻璃上映出模糊的键盘缝与浅淡指印，屏幕边角有磨损与一枚小贴纸的残边。红色光从屏面溢出，在四周的暗部留出一圈微微发亮的暖边。'\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光为主体光源，红光满溢（偏暖高饱和），金色边框高光沿边缘勾出一圈轮廓，屏面玻璃反光带出细微炫光\n  ambiance: 弹窗金光像呼吸一样流动，屏幕亮得轻微过曝，画面整体泛出刺目的红光晕",
+      "video_prompt": "Action: 红色弹窗从屏幕中心迅速放大直至铺满整个画面，白色大字定格后，金色边框的光沿着四边一圈圈流转；随后整块屏面随手机震动轻微地起伏抖动，红色光晕的亮度一涨一落。\nCamera_Motion: Shake\nAmbiance_Audio: 接连炸响的消息提示音，手机马达震动的低频嗡嗡声",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S02.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 5,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机",
+        "盒饭"
+      ],
+      "scene_description": "近景：小满嘴里还含着半口饭，慢慢抬起头，红光从下往上映着她的脸，瞳孔骤然收缩；身后的隔断上贴满便签，头顶日光灯轻微嗡响。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S03",
+      "image_prompt": "Scene: 近景，@[林小满]坐在@[写字楼工位]前，齐肩黑直发别在耳后，嘴里还含着半口饭，腮帮微微鼓着，浅灰针织开衫的领口有点歪，胸前工牌垂下；她正慢慢抬起头，眼睛圆睁，瞳孔缩着，下颌与颧骨被屏幕的红光从下往上映出暖红边。身后隔断贴满层层叠叠的便签，头顶日光灯管横在画面上缘，桌面还摊着半开的@[盒饭]与亮着屏的@[手机]。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 头顶日光灯管冷白顶光（约 5000K）压在发顶与肩线上，手机屏幕的红光自下方托起下颌与眼窝，形成下亮上暗的冷热夹光，浅景深虚化背后便签墙\n  ambiance: 便签纸角被空气拂得轻颤，工位隔断上的影子随红光微微晃动",
+      "video_prompt": "Action: 咀嚼的动作停住，喉头上下动了一下把饭咽下去，头缓缓抬起，眼睛由屏幕方向移向正前方，瞳孔骤然收缩一下，睫毛跟着一颤；红光在她脸颊上随屏幕闪动明灭。\nCamera_Motion: Push In\nAmbiance_Audio: 日光灯管的轻微嗡鸣，远处稀疏的键盘敲击声，吞咽的细微声响"
+    },
+    {
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机",
+        "盒饭"
+      ],
+      "scene_description": "近景：小满挑起一侧眉毛，嘴角还挂着油光，眼睛在手机屏幕与四周工位之间来回飘，神情半信半疑。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "中奖？我连公司午休抽奖都只中过‘谢谢参与’。"
+        }
+      ],
+      "source_text": "小满（挑眉）：“中奖？我连公司午休抽奖都只中过‘谢谢参与’。”",
+      "scene_id": "E1S04",
+      "image_prompt": "Scene: 近景，@[林小满]坐在@[写字楼工位]前，一侧眉毛高高挑起，嘴角还挂着一点油光，眼睛斜斜飘向手里的@[手机]，浅灰针织开衫的袖口堆在小臂上，工牌垂在胸前微微歪着。左右两侧是成排的米灰色格子间与磨砂隔断，桌上摊着吃了一半的@[盒饭]，盒盖半开。脸上还留着屏幕红光与冷白日光灯混合的浅淡色差。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 头顶日光灯均匀冷白光（约 5000K）为主，手机屏幕自下补一层暖白光，鼻梁与眉骨有一道浅淡的轮廓光，35mm 胶片颗粒感\n  ambiance: 办公区光线平直通亮，隔断上的便签投下浅浅的影子，空气里有细微浮尘",
+      "video_prompt": "Action: 她挑起一侧眉毛，嘴角撇了一下带出半信半疑的神气，视线从手机屏幕移向左侧格子间，又滑到右侧，最后落回屏幕；拇指在手机侧边蹭了两下，肩膀轻轻耸了一下。\nCamera_Motion: Pan Right\nAmbiance_Audio: 邻座的键盘声、打印机运转的低响、中央空调的持续低鸣"
+    },
+    {
+      "duration_seconds": 5,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "手机平放在桌面剧烈震动、原地打转，通知弹窗一层压一层不断涌出，屏幕亮得发白；画面边缘的隔断后探出半张人脸又缩回去。",
+      "utterances": [],
+      "source_text": "音效：消息提示音接连炸响，像放鞭炮。",
+      "scene_id": "E1S05",
+      "image_prompt": "Scene: '@[手机]平放在@[写字楼工位]的桌面上，屏幕亮得发白，一层压一层的通知弹窗叠成密密麻麻的白框，光从屏面溢到桌面上的文件与卷边便签上；手机边缘的磨损与贴纸在高亮下清晰可见。画面边缘，米灰色磨砂隔断后探出半张脸，只露出额头和一只眼睛，被屏幕的白光照出一层冷调，其余办公区静着。'\nComposition:\n  shot_type: Close-up\n  lighting: 手机屏幕近距离过曝的白光向四周放射，压过头顶日光灯的冷白光，桌面文件被强光照出锐利边缘，隔断后的人脸只留一道亮边\n  ambiance: 白光在桌面荡开一圈光晕，隔断后的身影模糊成半透明的暗块",
+      "video_prompt": "Action: 手机在桌面上剧烈震动、原地打转半圈，屏幕上的通知弹窗一层压一层不断涌出堆叠，亮度越来越白；画面边缘隔断后那半张脸探出来瞥了一眼，随即缩回去。\nCamera_Motion: Static\nAmbiance_Audio: 消息提示音接连炸响像放鞭炮，手机与桌面摩擦的哒哒声"
+    },
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [],
+      "scene_description": "空镜：桌角的水杯里，水面荡出一圈圈细纹；头顶日光灯管轻颤，冷白光落在贴满便签与便利贴的磨砂隔断上，整片办公区的空气像被震动搅乱。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S06",
+      "image_prompt": "Scene: 空镜，@[写字楼工位]的桌角放着一只透明水杯，杯里的水面泛起一圈圈细纹，水线在杯壁上微微起伏；上方横着一根日光灯管，灯管表面泛着冷白的光。背景是贴满便签与便利贴的磨砂隔断，纸角竖起，成排格子间空无一人，文件堆与椅背在冷光里排成整齐的暗影。\nComposition:\n  shot_type: Close-up\n  lighting: 头顶日光灯管的冷白直射光（约 5000K）打在杯身与隔断上，水杯在桌面投下一小片透亮的折射光斑，浅景深\n  ambiance: 水面涟漪缓慢扩散，灯管轻颤使冷白光在磨砂隔断上出现细密的抖动，空气像被震动搅乱",
+      "video_prompt": "Action: 杯里的水面荡出一圈圈细纹并缓慢向外扩散，水线在杯壁上来回晃；头顶灯管轻微颤动，冷白光在磨砂隔断与便签上抖出一层层波纹，成排便签的纸角齐齐轻颤。\nCamera_Motion: Tilt Up\nAmbiance_Audio: 低频震动的持续嗡鸣，杯壁与桌面相碰的极轻响声，远处模糊的人声低语"
+    },
+    {
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满",
+        "阿乔"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "手机屏幕被视频通话画面占满，阿乔的脸几乎贴到镜头上，头发凌乱，背景是她家的客厅；画面一角缩着小小的自己，镜头随她动作晃个不停。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "阿乔",
+          "text": "林小满，你上热搜了！"
+        }
+      ],
+      "source_text": "画面：格子 3，阿乔的视频电话挤满屏幕。\n阿乔：“林小满，你上热搜了！”",
+      "scene_id": "E1S07",
+      "image_prompt": "Scene: '@[手机]屏幕被视频通话画面占满，@[阿乔]的脸几乎贴到镜头上，浅棕短卷发凌乱地翘着，穿宽松的卫衣，眼睛睁大，嘴张着像正在喊；背景是她家客厅，沙发靠垫与半开的窗帘虚在后方。画面右下角缩着一格小小的自拍窗，里面是@[林小满]的半张脸，工牌还挂在胸前。屏幕玻璃边缘有磨损与细小反光。'\nComposition:\n  shot_type: Close-up\n  lighting: 手机屏幕自发光带着通话画面的偏冷色温，阿乔脸上是客厅窗户斜进来的自然光与室内顶灯混合，画面对比略显粗糙，带前置摄像头的轻微噪点\n  ambiance: 屏幕光落在画框外的办公桌暗处，画面有手持拍摄的轻微虚焦与晃动",
+      "video_prompt": "Action: 阿乔把脸又往镜头凑近，头发随着动作乱晃，一只手举着手机调整角度，画面因此左右摇动；右下角小窗里的林小满被晃得微微一缩，抬手扶了下耳边的头发。\nCamera_Motion: Shake\nAmbiance_Audio: 通话连接的电流杂音，客厅里远处的电视声，手机被手掌蹭到的窸窣声"
+    },
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "中景：几个同事从格子间隔断后围拢过来，把手机举高对着小满拍照，闪光灯连成一片，人影将她围在中央，办公区的椅子被推开滑出半米。",
+      "utterances": [],
+      "source_text": "画面：格子 4，同事围过来，有人拍照，有人起哄。",
+      "scene_id": "E1S08",
+      "image_prompt": "Scene: 中景，@[林小满]坐在@[写字楼工位]的椅子上，被三个人影半围在中央，浅灰针织开衫的肩膀缩着，胸前工牌被挤得歪斜；围过来的同事把@[手机]高高举起对准她，屏幕与闪光灯连成一片白光。成排米灰色格子间被撞得歪了方向，一把办公椅被推开滑出半米撞在磨砂隔断上，隔断上的便签被气流掀得翻起。\nComposition:\n  shot_type: Medium Shot\n  lighting: 头顶日光灯冷白光为基底，多部手机闪光灯同时爆闪形成密集白色高光点，人物边缘被闪光打出硬朗轮廓，背景稍暗\n  ambiance: 闪光灯的光斑在空气里连成一片，被撞开的椅子还在微微晃动",
+      "video_prompt": "Action: 几个同事从格子间隔断后一步步围拢过来，手臂抬起把手机举高对准中间的人，闪光灯连续爆闪；被撞开的办公椅在地上滑出半米后撞上隔断停住，人影在画面里来回挤动。\nCamera_Motion: Pull Out\nAmbiance_Audio: 快门声连成一片，椅子滚轮摩擦地面，七嘴八舌的起哄人声"
+    },
+    {
+      "duration_seconds": 12,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "近景：小满被围在中间，挤出一个僵硬的笑，肩膀绷得笔直；镜头缓缓下移，她的手藏在桌下，指尖攥紧发抖，袖口被捏出褶皱。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "同事",
+          "text": "一亿啊！还上什么班？"
+        },
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "等等，我看看规则……"
+        }
+      ],
+      "source_text": "小满笑得僵硬，手指却在桌下发抖。\n同事：“一亿啊！还上什么班？”\n小满：“等等，我看看规则……”",
+      "scene_id": "E1S09",
+      "image_prompt": "Scene: 近景，@[林小满]被围在@[写字楼工位]中央，脸上挤出一个僵硬的笑，嘴角绷着不太自然，肩膀挺得笔直，浅灰针织开衫的领口被挤得歪向一边；桌面上她的@[手机]还亮着，四周是探过来的手臂与半张半张的人脸。画面下方露出手腕收进桌沿的动作痕迹，袖口被捏出几道褶皱，背景格子间虚化成一片米灰色块。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 头顶日光灯冷白光正面铺在她脸上，多部手机屏幕与闪光灯的杂散白光从侧面补进来，脸颊泛出偏白的反光，浅景深压虚四周人影\n  ambiance: 四周人影挤成一团模糊的暗色，闪光余晖还残留在空气里",
+      "video_prompt": "Action: 她嘴唇抿出一个僵硬的笑，笑意在眼角没跟上，肩背绷紧向后微缩；镜头向下平移时，她的手悄悄滑到桌下，指尖攥紧成拳并细细发抖，袖口被指节捏出褶皱。\nCamera_Motion: Tilt Down\nAmbiance_Audio: 同事七嘴八舌的起哄声，闪光灯快门声零星响起，空调低鸣"
+    },
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [],
+      "scene_description": "特写：桌下的手指关节泛白，指甲掐进掌心，掌纹被压出浅红印子，光影在桌板下切成一道暗线。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S10",
+      "image_prompt": "Scene: 特写，办公桌下方的暗处，一只攥紧的手贴着桌板内侧，指节泛白，指甲一点点掐进掌心，掌纹被压出几道浅红的印子；腕上是浅灰针织开衫的袖口，布料被捏出深深的褶皱。桌板底边在光里切成一道斜的暗线，手指一半浸在暗部、一半被桌缝漏下的光扫到。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 桌板下几乎没有直射光，只有桌面缝隙漏下的冷白细光斜切过指节，指腹边缘泛出微弱的皮肤透光，浅景深，高对比的暗部\n  ambiance: 桌下的阴影浓重，细小的浮尘在漏下的光缝里浮游",
+      "video_prompt": "Action: 手指一点点收紧，指节由白转红，指甲更深地掐进掌心，掌纹被压出浅红的印子；整只手背轻轻发颤，袖口的褶皱随着用力堆叠起来。\nCamera_Motion: Push In\nAmbiance_Audio: 衣袖布料摩擦的窸窣声，压在桌板外变得闷钝的人声，极力克制的浅浅呼吸"
+    },
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "手机屏幕特写：页面飞速下滑，酒店、机票、餐厅、美妆、旅行体验一格格掠过，各色虚构品牌标识铺满整屏，越滚越快，快到只剩彩色光带。",
+      "utterances": [],
+      "source_text": "画面：格子 5，页面飞速下滑：酒店、机票、餐厅、美妆、旅行体验，品牌 logo 铺满屏幕。",
+      "scene_id": "E1S11",
+      "image_prompt": "Scene: '@[手机]屏幕的特写，页面正在飞速下滑，一格格卡片里是酒店房间、机票行程、餐厅摆盘、美妆瓶罐与旅行体验的方图，各色虚构品牌标识铺满整屏，图标与色块挤成密密的彩色带；屏幕玻璃上有几道指纹油痕，边角磨损与贴纸残边清晰。下方是办公桌的深色木纹，被屏幕光染成浅彩。'\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光为主，彩色卡片的色光混合成偏冷的多色补光溢到桌面，屏幕高光处轻微过曝，四周压暗\n  ambiance: 彩色光带在屏面流动，映射到桌面的光色随之晃动",
+      "video_prompt": "Action: 屏幕上的卡片一格格向上飞速掠过，图标与色块连成一条向下坠的彩色光带，滚速越来越快，到最后只剩下一片模糊流动的彩色条纹，屏幕的亮度随每次翻动跳一下。\nCamera_Motion: Zoom In\nAmbiance_Audio: 连续触屏滑动的刷刷声，零碎的消息提示音"
+    },
+    {
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "极近特写：小满的瞳孔里映着飞速滚过的屏幕蓝光，眼白泛红；画面边缘浮出若隐若现的倒计时数字残影，像钟表指针在加速。",
+      "utterances": [],
+      "source_text": "音效：滚动声逐渐变成倒计时“滴答”。",
+      "scene_id": "E1S12",
+      "image_prompt": "Scene: 极近特写，@[林小满]的一只眼睛占满画面，圆亮的瞳孔里映着飞速滚过的屏幕蓝光，眼白泛出细细的红血丝，睫毛根根清晰；眼下是淡淡的青色，眼皮边缘被屏幕的蓝光照得发亮。画面边缘浮出若隐若现的钟表数字残影，像一根加速转动的指针在虚焦里拖出淡光弧。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 手机屏幕的冷蓝光直射眼底成为主光，虹膜折射出细小亮点，面部其余部分压在暗部，极浅景深，瞳孔中的高光锐利\n  ambiance: 倒计时数字的残影在画面边缘虚散成光尘，蓝光在眼球表面缓慢游移",
+      "video_prompt": "Action: 瞳孔轻微收缩又放开，睫毛颤了两下，眼白逐渐泛起红血丝；瞳孔里映着的蓝光快速向下滚动，画面边缘的倒计时数字残影加速跳动后一段段淡出。\nCamera_Motion: Push In\nAmbiance_Audio: 滴答声由疏到密逐渐加快，纸张翻动般的细碎响动"
+    },
+    {
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "内心小剧场"
+      ],
+      "props": [
+        "辞职信"
+      ],
+      "scene_description": "内心小剧场：色调转为浅白水墨，留白的背景里，成叠辞职信像雪花从灯管间飞起，纸片打着旋掠过整齐的格子间，纸面上墨迹晕开。",
+      "utterances": [],
+      "source_text": "画面：格子 6，小满的内心小剧场：辞职信像雪花飞起",
+      "scene_id": "E1S13",
+      "image_prompt": "Scene: '@[内心小剧场]：背景大面积留白，浅白水墨质感。@[林小满]的侧影站在画面下方，齐肩黑直发别在耳后，穿着浅灰针织开衫与深色工装裤，仰头看向上方；成叠的@[辞职信]像雪花一样从灯管间飞起，纸片打着旋掠过整齐排布的格子间轮廓，纸面上的墨迹被水晕开，向下淌出一缕缕淡墨。光带与墨色水纹在留白里缓缓流动。'\nComposition:\n  shot_type: Long Shot\n  lighting: 无方向性的柔和散射白光充满画面，纸片边缘透出淡淡的暖白光轮廓，墨迹处呈现深浅不一的半透明灰阶\n  ambiance: 纸片旋飞的轨迹留下淡淡墨痕，浅墨雾气在留白中缓慢流动",
+      "video_prompt": "Action: 成叠的辞职信从上方灯管之间涌出、向上再四散飘落，纸片打着旋掠过格子间的轮廓，纸面上的墨迹遇水般一圈圈晕开；下方的林小满仰着头，发梢被气流掀起轻轻摆动，墨色水纹在她脚边慢慢扩散。\nCamera_Motion: Tilt Up\nAmbiance_Audio: 纸页翻飞的哗啦声，空旷空间中带回来的轻微回响",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S13.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 5,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "内心小剧场"
+      ],
+      "props": [
+        "护照"
+      ],
+      "scene_description": "内心小剧场：一本深红封皮的护照在画面中央翻开，纸页层层展开化作翅膀扇动，气流掀起桌面上散落的便签与文件，墨线随气流拉长。",
+      "utterances": [],
+      "source_text": "护照变成翅膀",
+      "scene_id": "E1S14",
+      "image_prompt": "Scene: '@[内心小剧场]：画面中央悬着一本深红色封皮的@[护照]，烫金国徽在柔光里泛出微亮，封面正向外翻开；纸页层层向两侧展开，展开的页缘延展成翅膀的形状带起气流，桌面上散落的便签与文件被吹得翻飞起来。留白的背景里墨线随气流被拉长成丝丝缕缕，@[林小满]的身影在右下方侧立，仰头望着它。'\nComposition:\n  shot_type: Medium Shot\n  lighting: 中央柔和的散射白光包裹护照，烫金国徽反射出细碎的金色高光，纸页边缘被背光透亮，墨线呈半透明灰调\n  ambiance: 气流把便签与文件卷成旋涡，墨线在空中拉成流畅的长弧",
+      "video_prompt": "Action: 护照在画面中央缓缓摊开，纸页一层层向外展开化作翅膀向两侧扇动，气流把散落的便签与文件一整片掀起来向上翻卷，墨线随气流被拉长成大弧；右下方的林小满抬手挡住脸前的风，发梢向后飘起。\nCamera_Motion: Push In\nAmbiance_Audio: 纸页翻动的清脆声，翅膀扇动的呼呼风声"
+    },
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "内心小剧场"
+      ],
+      "props": [
+        "行李箱",
+        "锦鲤贴纸"
+      ],
+      "scene_description": "内心小剧场：一只浅色硬壳行李箱滑到画面中央，一尾红白锦鲤的贴纸被贴到箱身上，鱼尾在流动的光里轻轻一摆，墨色水纹从箱底荡开。",
+      "utterances": [],
+      "source_text": "行李箱贴上一尾红白锦鲤。",
+      "scene_id": "E1S15",
+      "image_prompt": "Scene: '@[内心小剧场]：浅白水墨留白中，一只浅色硬壳@[行李箱]停在画面中央，金属拉杆收起，光滑箱面上贴着一枚@[锦鲤贴纸]，红白相间的鱼身与舒展的鱼尾在光里泛着微光；箱底有一圈圈墨色水纹正向外荡开，水纹边缘晕成淡灰。@[林小满]的手还停在箱面上贴纸旁的位置，浅灰针织开衫的袖口垂着。'\nComposition:\n  shot_type: Medium Shot\n  lighting: 无方向的柔和白光平分在箱面，锦鲤贴纸边缘透出一圈细亮的微光，箱体的浅色被光打成近白，墨色水纹呈深浅灰阶\n  ambiance: 墨色水纹从箱底一圈圈荡漾开来，细小的光点在水纹上浮动",
+      "video_prompt": "Action: 行李箱带着滚轮滑入画面中央停住，箱身轻轻一顿；锦鲤贴纸被贴上箱面后压平，鱼尾在流动的光里轻摆两下，墨色水纹从箱底一圈圈荡开向画面边缘扩散。\nCamera_Motion: Orbit\nAmbiance_Audio: 滚轮划过地面的摩擦声，贴纸粘合的轻微黏响，水面荡开的细碎声响"
+    },
+    {
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满",
+        "阿乔"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "回到现实的冷白办公区。中景：小满举着手机对屏幕另一端的阿乔说话，眼睛亮得像被点亮，身后还有同事在起哄推挤。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "如果我有一亿，是不是就不用每天挤地铁了？"
+        }
+      ],
+      "source_text": "小满（对阿乔）：“如果我有一亿，是不是就不用每天挤地铁了？”",
+      "scene_id": "E1S16",
+      "image_prompt": "Scene: 回到现实的冷白办公区。中景，@[林小满]坐在@[写字楼工位]前，双手举着@[手机]对着屏幕另一端的@[阿乔]说话，眼睛亮得像被点亮，嘴角扬起，浅灰针织开衫的肩线松下来；身后成排米灰色格子间里仍有同事挤在一起起哄推搡，人影与举起的手臂在虚焦里晃动。桌面上残留着吃了一半的盒饭与散落的便签。\nComposition:\n  shot_type: Medium Shot\n  lighting: 头顶日光灯冷白光（约 5000K）均匀铺满，手机屏幕的暖白光从下方照亮她的下巴与鼻尖，背景人影偏虚偏暗\n  ambiance: 办公区光线通亮，背景人群的晃动在浅景深里化成模糊的色块",
+      "video_prompt": "Action: 她把手机举到眼前，身子微微前倾，眼睛发亮、嘴角展开笑着说话，另一只手在胸前轻挥一下；身后同事仍在起哄推挤，人影在画面边缘移来移去，一把椅背被人撞得晃了晃。\nCamera_Motion: Push In\nAmbiance_Audio: 办公区嘈杂人声与零星笑声，椅子滚轮的滑动声，通话中的轻微电流底噪",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S16.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "地铁车厢"
+      ],
+      "props": [],
+      "scene_description": "她脑海里的画面：清晨地铁车厢挤满人，小满被人潮推着向前，脸贴在冰凉的车门玻璃上，玻璃外侧贴着一张褪色的锦鲤广告，冷白灯管在头顶晃动。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S17",
+      "image_prompt": "Scene: '@[地铁车厢]里挤满人潮，@[林小满]被人群挤着向前，侧脸紧贴在冰凉的车门玻璃上，脸颊被压得微微变形，齐肩黑直发贴在鬓角，浅灰针织开衫的袖子被人挤得皱起；玻璃外侧贴着一张褪色的锦鲤广告，纸边翘起、颜色发白。头顶的冷白灯管与金属扶手在画面里排成斜线，车厢过道里全是背影与手臂。'\nComposition:\n  shot_type: Medium Close-up\n  lighting: 车厢顶部冷白灯管（约 6000K）直射下来，车窗外透进偏青的晨光，玻璃上叠出一层她自己被压扁的倒影，冷调低饱和\n  ambiance: 车厢微微晃动使灯管的光在她脸上来回扫动，玻璃上凝着薄薄的水汽",
+      "video_prompt": "Action: 人潮把她往车门方向推挤，她的侧脸贴上玻璃被压得更扁，一只手撑在车门上；玻璃外层那张锦鲤广告的纸角被风掀动，头顶灯管随车厢晃动轻轻摇晃，白光在她脸上扫过。\nCamera_Motion: Shake\nAmbiance_Audio: 地铁行驶的低频轰鸣，含糊的报站广播，人群衣料摩擦与脚步挤压声",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S17.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 10,
+      "characters_in_scene": [
+        "林小满",
+        "阿乔"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "现实。手机屏幕里阿乔收起笑，把外卖盒推到一边，整个人凑近镜头，眉头皱起，眼神认真得不像玩笑。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "阿乔",
+          "text": "先把活动细则看完。一亿，是奖品价值，还是现金？"
+        }
+      ],
+      "source_text": "阿乔（收起笑）：“先把活动细则看完。一亿，是奖品价值，还是现金？”",
+      "scene_id": "E1S18",
+      "image_prompt": "Scene: 现实，@[手机]屏幕里是@[阿乔]的脸，浅棕短卷发贴在额角，宽松卫衣的帽子堆在颈后；她已经收起笑，眉心皱起，眼神定定地看着镜头，一只手把桌边的外卖盒推到画面一边。背景是她家客厅，窗帘与沙发靠垫虚在后方。手机屏幕的外框磨损、边角贴纸破损，画面边缘能看到@[林小满]握持手机的手指。\nComposition:\n  shot_type: Close-up\n  lighting: 屏幕自发光带出偏冷的通话画质，阿乔脸上是客厅窗光与室内顶灯混合的侧光，一侧脸颊略暗，画面轻微噪点\n  ambiance: 屏幕光溢到画框外的办公桌暗处，通话画面有细微的压缩雪花点",
+      "video_prompt": "Action: 阿乔脸上的笑一点点收干净，眉头慢慢皱起，一只手把桌边的外卖盒推到画面外，随后整个人向前凑近镜头，脸在画面里放大，眼神定住不动。\nCamera_Motion: Push In\nAmbiance_Audio: 塑料餐盒被推开的摩擦声，通话的电流底噪，客厅远处风扇转动的低响",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S18.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 5,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "特写：食指指尖点在页面上的“活动细则”上，弹出一屏密得像蚂蚁的小字，屏幕的光落在指腹和指甲边缘。",
+      "utterances": [],
+      "source_text": "画面：格子 7，小满点开“活动细则”，字小得像蚂蚁。",
+      "scene_id": "E1S19",
+      "image_prompt": "Scene: 特写，@[手机]屏幕上一个食指指尖正点在页面上的“活动细则”字样处，屏幕随即弹出一屏密得像蚂蚁的小字，行行排得极密；指腹压在屏面上留下一点油光印，指甲边缘被屏幕光勾出细亮的轮廓，指节皮肤纹理清晰。手机边角的磨损与贴纸在光里显出细微划痕。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光从下方照亮指腹与指甲边缘，透出指甲床的淡粉色，屏面高光在指尖下方形成一小块亮斑，浅景深虚化文字\n  ambiance: 屏幕冷白光在指尖周围形成一圈淡淡的光晕，纸屑般的浮尘在光晕里飘",
+      "video_prompt": "Action: 食指指尖按下屏幕，页面立刻弹出一屏细密小字并向下滚动，指尖沿屏幕缓缓上推，指腹在玻璃上留下一道淡淡的油光痕，最后停在某个字行上方微微一顿。\nCamera_Motion: Push In\nAmbiance_Audio: 触屏点击的清脆一声，指尖在玻璃上滑动的细微摩擦声",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S19.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "近景：小满眯起眼睛把手机凑近，眉头一点点收紧，背景的中央空调出风口在画面上方，冷风让纸角轻翻。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "有效期……365 天？"
+        }
+      ],
+      "source_text": "小满：“有效期……365 天？”\n音效：空调声突然变得很响。",
+      "scene_id": "E1S20",
+      "image_prompt": "Scene: 近景，@[林小满]把@[手机]凑近到眼前，眯起眼睛，眉头一点点收紧挤出一道浅纹，嘴唇轻轻张着，齐肩黑直发从耳后滑下一缕垂在颊边；浅灰针织开衫的领口衬着白衬衫。她头顶上方是中央空调出风口，塑料叶片微微下沉，桌角的便签与纸角被冷风吹得翻起。工位隔断在身后虚成米灰色的一片。\nComposition:\n  shot_type: Close-up\n  lighting: 头顶日光灯冷白光加上空调出风口附近的偏冷气流感，手机屏幕白光从下方补到她眼下，眉骨与鼻梁有明确亮面，浅景深\n  ambiance: 出风口的冷气在画面上方形成若有若无的流动感，纸角被吹得轻翻",
+      "video_prompt": "Action: 她把手机一点点凑近脸，眼睛越眯越细，眉心慢慢收紧，嘴唇轻动像在默读；上方出风口的塑料叶片轻轻颤动，桌角的纸页被冷风吹得一下下翻起又落下。\nCamera_Motion: Push In\nAmbiance_Audio: 中央空调出风口的呼呼风声骤然变得响亮，压在噪声下的零星键盘声",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S20.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "手机屏幕特写：公司群聊窗口从顶端弹出，主管的头像跳出一条短消息，下方一列灰色的“已读”，小满的拇指悬在屏幕上方没有落下。",
+      "utterances": [],
+      "source_text": "画面：格子 8，公司群弹出主管消息：“小满，来一下办公室。”",
+      "scene_id": "E1S21",
+      "image_prompt": "Scene: '@[手机]屏幕的特写，公司群聊窗口从屏幕顶端弹出展开，聊天列表里一个主管头像旁跳出一条短消息气泡；气泡下方排着一列灰色的“已读”小字，一层层往下延伸。@[林小满]的拇指悬在屏幕上方几厘米处，没有落下，指腹的皮肤被屏幕光照得发白。手机外壳的磨损与边角贴纸在画面边缘清晰。'\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光为主光源，冷白光向上照在悬空的拇指上勾出一层亮边，屏面高光处在弹窗边缘形成一道细线，画面其余部分压暗\n  ambiance: 屏幕光在指腹下方投出一小片圆形光晕，画面静得能看见浮尘",
+      "video_prompt": "Action: 群聊窗口从屏幕顶端滑下展开，主管头像旁的消息气泡弹出了一下，下方一排“已读”标记一格格变灰；悬在上方的拇指停住不动，指节微微发颤，最终没有按下去。\nCamera_Motion: Static\nAmbiance_Audio: 一声短促的消息提示音，办公室背景里压低的人声与键盘声",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S21.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [],
+      "scene_description": "中景：小满抬起头，视线越过一排隔断，落在走廊尽头那扇磨砂玻璃门上，门内灯光亮着，门缝下的光条被走进的人影切了一下。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S22",
+      "image_prompt": "Scene: 中景，@[林小满]坐在@[写字楼工位]前抬起头，齐肩黑直发垂在肩头，浅灰针织开衫的肩线绷着，视线越过一排米灰色隔断投向走廊尽头；走廊尽头那扇磨砂玻璃门内亮着灯，门缝下方透出一条明亮的横向光条。成排格子间空出一段安静的距离，文件堆与便签墙在两侧排开，走廊里没有人。\nComposition:\n  shot_type: Medium Shot\n  lighting: 近处头顶日光灯的冷白光打在她的侧脸上，走廊尽头玻璃门内透出的暖白光成为远景亮点，形成前冷后暖的层次，浅景深\n  ambiance: 走廊深处的空气略显朦胧，磨砂玻璃后透出均匀的光雾",
+      "video_prompt": "Action: 她慢慢抬起头，视线从桌上的手机抬起、越过一排隔断投向走廊尽头；磨砂玻璃门内灯光亮着，门缝下的光条被一个走过的人影自左向右切了一下，随即恢复完整。\nCamera_Motion: Push In\nAmbiance_Audio: 走廊远处传来的脚步声，日光灯管的持续嗡鸣，稀疏的键盘声",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S22.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "盒饭"
+      ],
+      "scene_description": "中景背影：她把没吃完的盒饭塞进塑料袋，起身穿过格子间，同事们仍聚在原处低声谈论，视线跟着她一路移动。",
+      "utterances": [],
+      "source_text": "",
+      "scene_id": "E1S23",
+      "image_prompt": "Scene: 中景背影，@[林小满]把没吃完的@[盒饭]塞进一只塑料袋，拎在手里起身穿过成排的米灰色格子间，浅灰针织开衫的下摆随步伐轻摆，深色工装裤的裤脚扫过椅轮；工牌挂在胸前随走动晃。她身后原处还聚着几个同事，站在一起低声交谈，头转向她的方向，椅子被推得歪斜，桌上文件散着。\nComposition:\n  shot_type: Medium Long Shot\n  lighting: 头顶日光灯冷白光沿着通道向远处递减，她走在光与暗的分界上，背影被勾出一道细亮轮廓，背景同事处在略暗的层次里\n  ambiance: 通道里的空气微微发闷，远处办公区的人影缩成模糊的色块",
+      "video_prompt": "Action: 她把半开的盒饭盖回去、塞进塑料袋，起身拎着袋子穿过格子间往前走，塑料袋随步伐轻轻摆动，工牌在胸前晃；身后的同事们停在原处低声交谈，头随她的移动缓缓转动。\nCamera_Motion: Tracking Shot\nAmbiance_Audio: 塑料袋摩擦的窸窣声，椅子滚轮轻响，背后压低的议论声",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S23.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 9,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "近景：她停在走廊里，双手握着手机，屏幕上是一串“立即辞职”的搜索记录，嘴唇几乎没动，声音很轻。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "一年而已。够我环游世界了。"
+        }
+      ],
+      "source_text": "画面：格子 9，小满握着手机，屏幕上是“立即辞职”的搜索记录。\n小满（低声）：“一年而已。够我环游世界了。”",
+      "scene_id": "E1S24",
+      "image_prompt": "Scene: 近景，@[林小满]停在走廊中段，双手把@[手机]捧在胸前，屏幕上是“立即辞职”相关的搜索记录列表，冷白光映在她的指节与下颌；她齐肩黑直发垂在脸侧，眉眼压得低，嘴唇几乎抿成一条线。身后是走廊的浅灰墙面与成排格子间的边缘，磨砂玻璃门的光从走廊尽头透过来。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 走廊顶灯冷白光从上方斜下打在她的额发与肩头，手机屏幕的光从下方托亮下颌与指节，两侧墙面压暗，浅景深\n  ambiance: 走廊空荡，空气里有细微浮尘，远处玻璃门的光晕柔和",
+      "video_prompt": "Action: 她停住脚步站定，双手把手机往胸前收紧，拇指停在屏幕上不动；嘴唇几乎没动地轻轻开合，睫毛向下一垂又抬起，胸口随浅浅的呼吸缓缓起伏。\nCamera_Motion: Push In\nAmbiance_Audio: 走廊里的空旷回响，远处空调出风口的低响，指尖碰触屏幕的极轻一声",
+      "generated_assets": {
+        "storyboard_image": "storyboards/scene_E1S24.png",
+        "storyboard_last_image": null,
+        "video_clip": null,
+        "video_thumbnail": null,
+        "video_uri": null,
+        "narration_audio": null,
+        "grid_id": null,
+        "grid_cell_index": null,
+        "status": "storyboard_ready",
+        "video_generated_at": null
+      }
+    },
+    {
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "黑场。只剩手机屏幕一角亮着，“提交辞职申请”的字样在暗处发光，光标悬在上面微微闪动，四周完全没入黑暗。",
+      "utterances": [],
+      "source_text": "画面：格子 10，黑场。手机光标停在“提交辞职申请”上。\n片尾音：一声清脆的鼠标点击。",
+      "scene_id": "E1S25",
+      "image_prompt": "Scene: 黑场。画面里只剩@[手机]屏幕一角亮着，屏幕上“提交辞职申请”的字样在暗处发出白亮的光，一枚细小的光标悬在字样上方，微微闪动；手机外壳的边缘在暗里勾出一道极细的轮廓光。四周完全没入黑暗，连桌面都只余一层隐约的深灰。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 唯一光源是手机屏幕的一小块自发光，白亮的光在漆黑中形成强烈对比，字样边缘轻微过曝并向外泄出一圈微光\n  ambiance: 黑暗里只剩屏面的亮块，光晕向外极缓慢地淡出",
+      "video_prompt": "Action: 黑暗中的屏幕一角持续亮着，“提交辞职申请”的字样稳定发光，光标在字样上一明一暗地闪动；屏幕的亮度极轻微地起伏，四周的暗部缓慢向中央收拢。\nCamera_Motion: Push In\nAmbiance_Audio: 一声清脆的鼠标点击，随后是极静的环境底噪"
+    },
+    {
+      "duration_seconds": 14,
+      "characters_in_scene": [
+        "HR"
+      ],
+      "scenes": [
+        "写字楼工位"
+      ],
+      "props": [
+        "辞职信"
+      ],
+      "scene_description": "特写：办公桌另一侧，HR 从电脑屏幕后抬起头，手里捏着那张打印好的辞职申请，神情公事公办；镜头缓缓推近她的脸，背景虚化的办公区安静得反常。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "HR",
+          "text": "你确定？现在就业环境可不太好。"
+        }
+      ],
+      "source_text": "下集钩子：HR 抬头：“你确定？现在就业环境可不太好。”",
+      "scene_id": "E1S26",
+      "image_prompt": "Scene: 特写，办公桌另一侧，@[HR]从电脑屏幕后抬起头，深灰西装外套配白衬衫，低马尾，细框眼镜后的目光平直看过来，神情公事公办；她手里捏着一张打印好的@[辞职信]，纸面整洁，页首有标题字样，纸边被指腹压出浅浅折痕。背景是被虚化的安静办公区，座椅与隔断只剩模糊的轮廓。\nComposition:\n  shot_type: Close-up\n  lighting: 桌面台灯与电脑屏幕的冷白光从侧前方打在脸上，镜片上一道细亮反光，背景虚化处亮着一片柔白的日光灯区，浅景深\n  ambiance: 背景办公区静得反常，空气里连浮尘都不见飘动，画面边缘有轻微暗角",
+      "video_prompt": "Action: HR 从电脑屏幕后缓缓抬起头，视线平稳抬到与人平齐的位置，捏着辞职信的手指轻轻收紧、把纸边压出一道折痕，随后肩背不动、嘴唇开合说话。\nCamera_Motion: Push In\nAmbiance_Audio: 纸张被指尖捏出的轻响，办公区异常的安静中零星的键盘声"
+    }
+  ],
+  "episode": 1,
+  "content_mode": "drama",
+  "hook": "HR 抬头：“你确定？现在就业环境可不太好。”——辞职这一步迈出去就没有回头路，观众想知道她会不会真的按下提交。",
+  "next_episode_teaser": "HR 抬头：“你确定？现在就业环境可不太好。”",
+  "novel": {
+    "title": "中国锦鲤",
+    "chapter": "一亿从天而降"
+  },
+  "metadata": {
+    "created_at": "2026-12-02T06:28:20.888702+00:00",
+    "updated_at": "2026-12-02T06:48:26.863186+00:00",
+    "generator": "deepseek-flash",
+    "status": "draft"
+  }
+}

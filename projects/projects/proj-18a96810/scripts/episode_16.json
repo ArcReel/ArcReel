@@ -1,0 +1,557 @@
+{
+  "title": "安静的一天",
+  "episode": 16,
+  "content_mode": "drama",
+  "hook": "手机重新开机，第一条消息不是兑奖提醒，而是社区教育中心的一则招聘信息——生活递来一个很小的出口。",
+  "next_episode_teaser": "手机重新开机，第一条消息不是兑奖，是社区教育中心发布的一则招聘信息。",
+  "novel": {
+    "title": "中国锦鲤",
+    "chapter": "安静的一天"
+  },
+  "metadata": {
+    "generator": "deepseek-flash",
+    "status": "draft",
+    "created_at": "2026-12-28T03:39:34.660930+00:00",
+    "updated_at": "2026-12-28T03:39:34.660930+00:00",
+    "revision_source_digest": "263fc673679893304eac6d74deb5911d2449b9c5e0eec187ede4edaaea3afd3c",
+    "revision": 1
+  },
+  "scenes": [
+    {
+      "scene_id": "E16S01",
+      "duration_seconds": 9,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏远景：清晨的出租屋，窗帘缝透进一线灰白的天光，小满坐在床沿，双手捧着亮屏的手机，屏幕的光映在她脸上；旧木地板落着窗格的光，房间安静。",
+      "utterances": [],
+      "source_text": "画面：格子 1，返租的小公寓。清晨，小满关掉所有通知，房间只剩窗帘摩擦声。",
+      "image_prompt": "Scene: 竖屏 9:16 远景，清晨的@[出租屋]：浅色墙面与旧木地板，靠窗一张小书桌，单人床贴着另一面墙，浅色窗帘垂着；@[林小满]坐在床沿，齐肩黑直发别在耳后，穿着浅灰针织开衫与深色家居裤，微微弓着背，双手捧着一部亮着屏的@[手机]，屏幕的光映在她脸上；窗外透进一线灰白的天光，在地板上切出一道窗格。\nComposition:\n  shot_type: Long Shot\n  lighting: 清晨窗帘缝透进的灰白冷光（约 6000K）落在旧木地板与床角，形成一道斜亮，房间其余部分笼在浅灰的暗里，手机屏幕在脸上补出一点冷白\n  ambiance: 清晨的屋子很静，窗帘边缘被风轻轻掀了一下，空气清冷",
+      "video_prompt": "Action: 清晨的光从窗帘缝里慢慢移进来，小满坐在床沿低头看着手机，拇指在屏幕上往下拉了一下通知栏，又停住；窗帘的下摆被风轻轻吹动，贴着地板来回摩擦，房间里没有别的声音。\nCamera_Motion: Push In\nAmbiance_Audio: 窗帘布料摩擦的轻响，远处清晨模糊的鸟叫与车声",
+      "source_anchor": {
+        "start": 64,
+        "end": 101
+      }
+    },
+    {
+      "scene_id": "E16S02",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏特写：手机屏幕上的通知栏被一条条未读消息塞满，顶端红字提示“未读消息 999+”；拇指从屏幕上方划过，把静音开关拨到最末，通知一条条向左滑掉。",
+      "utterances": [
+        {
+          "kind": "voiceover",
+          "speaker": null,
+          "text": "未读消息 999+"
+        }
+      ],
+      "source_text": "手机屏幕：未读消息 999+。",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[林小满]的双手捧着一部@[手机]，屏幕被通知栏塞满：通知一条压一条向下排开，顶端一行红字写着“未读消息 999+”，下方是各种兑奖与活动提醒的小图标；她的拇指正按在屏幕上的静音开关位置；手机外壳边角的磨损与细小贴纸清晰，屏面映出指尖的淡影。背景是虚化的@[出租屋]浅色墙面。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光为主，冷白的屏光向上照亮她的指尖与掌纹，清晨的天光在手机边缘勾出薄薄一层亮，四周略暗\n  ambiance: 屏幕的冷白光在指腹下晕开一小圈，边界隐约能看见浮尘",
+      "video_prompt": "Action: 她把静音开关拨到最末，一条条通知被滑到屏幕左侧消失；顶端的“未读消息 999+”红字闪了一下，随后整块屏面暗了下去，只剩一行“已关闭通知”的小字。\nCamera_Motion: Zoom In\nAmbiance_Audio: 触屏点击的清脆轻声，通知消失的细碎提示音接连响起后骤然停下",
+      "source_anchor": {
+        "start": 102,
+        "end": 117
+      }
+    },
+    {
+      "scene_id": "E16S03",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：小满把手机屏幕按灭，抬起头，眼下还带着没睡好的淡青，对着黑下去的屏幕轻声说了一句；晨光从侧面落在她的发顶，房间安静。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "今天，你们先等等。"
+        }
+      ],
+      "source_text": "小满：“今天，你们先等等。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[出租屋]的床沿，齐肩黑直发别在耳后，一缕碎发垂在颊边，浅灰针织开衫的领口松着；她双手捧着@[手机]，屏幕朝上刚刚暗下去，脸被晨光与屏幕余光的交界切成冷暖两半，抬起眼看向前方的空气，嘴唇轻轻开合，眼下有淡淡的青。背景是虚化的浅色窗帘与小书桌。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 窗帘缝的灰白冷光（约 6000K）从左侧落在她的脸与发顶，手机屏幕暗下去的一点余光照在掌心，浅景深\n  ambiance: 清晨的光很淡，窗帘在她身后轻轻晃动",
+      "video_prompt": "Action: 她按灭屏幕，抬起头，对着手里黑掉的屏幕轻声说了一句，说完嘴角松了一下，肩膀缓缓落下来，把手机放到床边的被子上。\nCamera_Motion: Static\nAmbiance_Audio: 一声按键的轻响，窗帘摩擦声，房间忽然安静下来",
+      "source_anchor": {
+        "start": 118,
+        "end": 132
+      }
+    },
+    {
+      "scene_id": "E16S04",
+      "duration_seconds": 6,
+      "characters_in_scene": [],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [],
+      "scene_description": "竖屏空镜：浅色窗帘被风掀起一角又落下，布料在地板上轻轻摩擦；旧木地板上落着一小块窗格的光，光里的细小浮尘慢慢飘，房间里的声音都退了下去。",
+      "utterances": [],
+      "source_text": "音效：世界忽然安静。",
+      "image_prompt": "Scene: 竖屏 9:16 空镜，@[出租屋]的窗边：浅色窗帘垂到旧木地板上，下摆被风掀起一角又落下，布料在地板上轻轻堆叠；地板上一小块窗格的光斑里有细小的浮尘缓缓飘动，窗台角放着一只空的玻璃杯；画面里没有人物。\nComposition:\n  shot_type: Close-up\n  lighting: 清晨的灰白天光（约 6000K）透过窗帘变得柔散，落在地板上只有一小块亮斑，房间其余处笼在浅灰里，空气中有柔和的光晕\n  ambiance: 窗帘轻轻摩擦，浮尘在光斑里慢慢转，整个世界像被按了静音",
+      "video_prompt": "Action: 窗帘的下摆被风掀起、贴着地板慢慢滑动半寸又落下，地板上的光斑随之扩开又合拢；光斑里的浮尘缓缓上升、打转，随后轻轻落回原地。\nCamera_Motion: Static\nAmbiance_Audio: 几乎听不见的窗帘布料摩擦声，极静的房间底噪",
+      "source_anchor": {
+        "start": 133,
+        "end": 143
+      }
+    },
+    {
+      "scene_id": "E16S05",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "行李箱",
+        "锦鲤贴纸"
+      ],
+      "scene_description": "竖屏特写：浅色行李箱立在床脚，箱面上那枚红白锦鲤贴纸的边角已经翘起发白；小满的双手捏住贴纸的一角，慢慢把它从箱面上揭下来。",
+      "utterances": [],
+      "source_text": "画面：格子 2，她撕下行李箱上的锦鲤贴纸，贴在书桌前。",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[出租屋]床脚立着的浅色@[行李箱]，箱面光滑，金属拉杆收着；箱面中段贴着一枚@[锦鲤贴纸]，红白相间的鱼身与舒展的鱼尾，边缘已经泛白卷起；@[林小满]的双手入画，拇指与食指捏住贴纸翘起的一角，手背微微用力；清晨的光从侧面落在箱面上，贴纸的膜反出一道细亮。\nComposition:\n  shot_type: Close-up\n  lighting: 清晨的柔散天光（约 6000K）从左侧斜照在箱面，贴纸的膜因卷起而产生不均匀的反光，手指在箱面投下浅影，浅景深\n  ambiance: 房间安静，贴纸边缘的胶痕在光里显出发白的纹路",
+      "video_prompt": "Action: 她的拇指捏住贴纸翘起的一角，一点一点把它从箱面上揭起来，贴纸的膜被拉出细纹、发出轻响；揭到一半时她停了一下，把余下的一角慢慢揭离箱面，贴纸完整地落在她掌心。\nCamera_Motion: Push In\nAmbiance_Audio: 贴纸胶面被剥开的细碎黏响，布料轻擦，窗外清晨的安静",
+      "source_anchor": {
+        "start": 162,
+        "end": 189
+      }
+    },
+    {
+      "scene_id": "E16S06",
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满",
+        "阿乔"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "锦鲤贴纸"
+      ],
+      "scene_description": "竖屏中景：小满把那枚锦鲤贴纸按在小书桌正面的木板上，指尖把它压平；阿乔穿着宽松卫衣从小厨房那侧走过来，手里捧着一只杯子，靠在门框边看着她。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "阿乔",
+          "text": "不转运了？"
+        }
+      ],
+      "source_text": "阿乔：“不转运了？”",
+      "image_prompt": "Scene: 竖屏 9:16 中景，@[出租屋]靠窗的小书桌前，@[林小满]蹲在桌边，穿着浅灰针织开衫与深色家居裤，双手把那枚@[锦鲤贴纸]按在小书桌正面的木板上，指尖压着贴纸的边缘；她侧后方的小厨房前，@[阿乔]穿着宽松的浅色卫衣，浅棕短卷发翘着，捧着一只杯子靠在门框边，挑着眉看向小满；清晨的光从窗口落在书桌与地板上。\nComposition:\n  shot_type: Medium Shot\n  lighting: 窗外的清晨天光（约 6000K）从左侧照进来，在小书桌与两人身上铺出柔和的亮，室内未开灯，阴影偏浅\n  ambiance: 房间里很安静，窗外光线柔和，贴纸的红白色在木桌上很显眼",
+      "video_prompt": "Action: 小满把贴纸按在书桌正面，用指腹从中间向四周抹平；站在门框边的阿乔抿了一口杯子里的水，身体离开门框向她走了半步，开口问了一句，眉梢微挑。\nCamera_Motion: Pan Right\nAmbiance_Audio: 贴纸被压平的轻响，陶瓷杯底与手指相碰的轻响，拖鞋踩在地板上的声音",
+      "source_anchor": {
+        "start": 190,
+        "end": 200
+      }
+    },
+    {
+      "scene_id": "E16S07",
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "锦鲤贴纸"
+      ],
+      "scene_description": "竖屏近景：小满蹲在书桌边，仰起脸看着阿乔，手还按在贴纸上，嘴角带着一点极浅的笑，语气很平；晨光落在她的发顶与肩头。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "它已经够累了。让它休息。"
+        }
+      ],
+      "source_text": "小满：“它已经够累了。让它休息。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]蹲在@[出租屋]的小书桌边，齐肩黑直发别在耳后，浅灰针织开衫的肩线放松，一只手还按在桌板上的@[锦鲤贴纸]上，另一只手搭在膝盖；她仰起脸看向画面上方阿乔的方向，嘴角带着一点极浅的笑，眼神平静；清晨的窗光在桌面的木纹上铺开。\nComposition:\n  shot_type: Close-up\n  lighting: 窗外的清晨天光（约 6000K）从左侧照在她的脸与手背，眼窝柔和，浅景深虚化书桌边缘\n  ambiance: 房间里光线清淡，木桌的木纹在光里清晰",
+      "video_prompt": "Action: 她仰起脸看着阿乔，手掌还按在贴纸上，说话时语气很平，说完笑了一下，轻轻拍了拍贴纸旁边的木板，像在安抚什么东西。\nCamera_Motion: Static\nAmbiance_Audio: 手掌轻拍木板的轻响，窗外清晨的鸟叫，房间里的安静",
+      "source_anchor": {
+        "start": 201,
+        "end": 218
+      }
+    },
+    {
+      "scene_id": "E16S08",
+      "duration_seconds": 9,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [],
+      "scene_description": "竖屏中景：小满走到窗边，两只手抓住窗帘往两边拉开，阳光一下子铺满旧木地板；她站在光里仰起脸，站了一会儿，随后退回床边重新坐下。",
+      "utterances": [],
+      "source_text": "画面：格子 3，她拉开窗帘，阳光落在地板上。小满站了一会儿，又坐回去。",
+      "image_prompt": "Scene: 竖屏 9:16 中景，@[出租屋]的窗边：@[林小满]站在窗前，双手抓着浅色窗帘的两侧，齐肩黑直发别在耳后，浅灰针织开衫被阳光照成暖白色，深色家居裤的裤脚落在旧木地板上；窗帘被拉开一道缝，阳光从缝里斜着泻进来，在地板上铺出一大片暖黄的光斑；床沿与搭在床上的薄被落在画面的右侧边缘。\nComposition:\n  shot_type: Medium Shot\n  lighting: 拉开窗帘后涌入的阳光（约 4500K 暖白）斜铺在地板与她的身上，形成明暗分明的窗格投影，发梢被逆光勾出一圈金边，浅景深\n  ambiance: 光柱里有细小的浮尘被照得发亮，房间里一下子暖了起来",
+      "video_prompt": "Action: 小满走到窗边，两手抓住窗帘往两侧拉开，阳光一下涌进来铺满地板；她把手放下，站在光里仰起脸，眼睛眯了一下，站了几秒，随后慢慢转身退回床边坐下，光斑落在她刚才站的位置。\nCamera_Motion: Static\nAmbiance_Audio: 窗帘滑过轨道的哗啦声，布料落地，窗外清晨的鸟叫与远处车声",
+      "source_anchor": {
+        "start": 219,
+        "end": 254
+      }
+    },
+    {
+      "scene_id": "E16S09",
+      "duration_seconds": 10,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：小满坐在光斑边缘的床沿，手肘撑在膝上托着下巴，脸被斜进来的阳光照亮一半，望着地板上那片光轻声说了一句；浮尘在光柱里慢慢地转。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "阳光是免费的，我以前怎么没发现？"
+        }
+      ],
+      "source_text": "小满：“阳光是免费的，我以前怎么没发现？”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[出租屋]的床沿，齐肩黑直发别在耳后，一缕碎发被阳光照得发亮，手肘撑在膝上，手掌托着下巴；她微微仰起脸望向地板上的阳光，嘴角慢慢松开，眼神里有柔软的东西；斜射的阳光落在她的半张脸与肩上，其余部分在浅影里。\nComposition:\n  shot_type: Close-up\n  lighting: 斜射的清晨阳光（约 4500K 暖白）从左侧照在她的脸颊与发丝，形成半亮半暗的明暗交界，空气中的浮尘在光柱里发光，浅景深\n  ambiance: 光柱柔和，浮尘在光里慢慢飘动，画面安静",
+      "video_prompt": "Action: 她托着下巴看着地板上的光，眼睛慢慢弯起一点，嘴角轻轻上扬，说完这句话后眯起眼看光柱里的浮尘，呼吸放得很缓。\nCamera_Motion: Push In\nAmbiance_Audio: 清晨窗外远处的鸟叫，房间极静的环境声，被子轻响",
+      "source_anchor": {
+        "start": 255,
+        "end": 276
+      }
+    },
+    {
+      "scene_id": "E16S10",
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "阿乔"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "咖啡杯"
+      ],
+      "scene_description": "竖屏近景：阿乔靠在窗边的旧木桌旁，双手捧着一只白色咖啡杯，浅棕短卷发被阳光照得发亮，笑着看向小满的方向，语气轻快。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "阿乔",
+          "text": "因为你以前都在赶飞机。"
+        }
+      ],
+      "source_text": "阿乔：“因为你以前都在赶飞机。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[出租屋]窗边，@[阿乔]靠在旧木桌沿，穿着宽松的浅色卫衣，浅棕短卷发翘着，双手捧着一只白色的@[咖啡杯]贴在胸前，杯口还留着一圈咖啡渍；她侧过脸看向画面左下方小满的方向，眉毛微挑，嘴角带着笑，清晨的阳光从窗外照在她的侧脸与卷发上；背景是虚化的窗帘与浅色墙面。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 窗外斜进的阳光（约 4500K 暖白）照亮她的侧脸与卷发，发梢泛出金边，背光的一侧落在柔和的影里，浅景深\n  ambiance: 光柱里的浮尘在两人之间慢慢飘，画面温暖",
+      "video_prompt": "Action: 阿乔把杯子往胸前收了收，偏头看着小满，笑着说出这句话，说完轻轻耸了一下肩，抬眼望向窗外亮起来的天，嘴角一直挂着笑。\nCamera_Motion: Static\nAmbiance_Audio: 杯子与掌心相碰的轻响，窗外清晨的鸟叫，远处隐约的车流声",
+      "source_anchor": {
+        "start": 277,
+        "end": 293
+      }
+    },
+    {
+      "scene_id": "E16S11",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏特写：小满的手机躺在旧木桌上，屏幕亮着，通知一条接一条从顶端弹出：品牌方的合作邀约、粉丝的私信、商家的兑奖提醒，红点越堆越多；手机被震得轻轻移动。",
+      "utterances": [],
+      "source_text": "画面：格子 4，品牌方、粉丝、商家轮番发消息。小满没有点开。",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[出租屋]的旧木桌面上平放着一部@[手机]，屏幕亮着，顶端连续弹出三条通知：一条来自品牌方的合作邀约、一条来自粉丝的私信、一条来自商家的兑奖提醒，每条通知右上角的红点清晰，锁屏上的未读数字一行行往上叠；手机边角的磨损与细小贴纸在光里可见，桌面木纹被屏幕光照亮一小块；@[林小满]的一只手入画，指尖悬在屏幕上方却没有落下。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光为冷白光，照亮桌面一小块木纹与她悬空的指尖，清晨窗光从左侧补一层暖白，浅景深\n  ambiance: 桌面上的屏幕光晕随着通知弹出轻轻闪动，空气安静",
+      "video_prompt": "Action: 屏幕顶端一条通知弹出、接着第二条、第三条，锁屏上的红点越堆越多，手机在桌面上被震得轻轻挪了半厘米；悬在屏幕上方的手指停了一下，随后慢慢收了回去，没有点开任何一条。\nCamera_Motion: Static\nAmbiance_Audio: 消息提示音一声接一声，手机震动与木桌的闷响，窗外远处的车声",
+      "source_anchor": {
+        "start": 312,
+        "end": 342
+      }
+    },
+    {
+      "scene_id": "E16S12",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：小满坐在桌边低头看着屏幕上的通知，两个呼吸之后伸手把手机翻过来扣在桌面上，手掌在背面按了一下；阳光落在她的手背上。",
+      "utterances": [],
+      "source_text": "",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[出租屋]的小书桌前，齐肩黑直发别在耳后，浅灰针织开衫的袖子堆在腕上，低头看着手里那部@[手机]；屏幕的光映在她的下颌与指尖，她的表情平静、嘴唇轻抿；桌面被斜射的阳光照亮，旁边放着一只空碗。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 左侧窗外的暖白阳光（约 4500K）落在她的侧脸与手背，手机屏幕的冷光从下方托亮下颌，冷暖在脸颊处交界，浅景深\n  ambiance: 光斑里有浮尘，房间安静，屏幕光随通知轻轻闪",
+      "video_prompt": "Action: 她低头看着屏幕里的通知，脸上没有表情，停了两个呼吸，伸手把手机翻过来屏幕朝下扣在桌面上，手掌在手机背面按了一下便收回去，抬头望向窗外。\nCamera_Motion: Static\nAmbiance_Audio: 手机扣上桌面的轻响，提示音被闷在桌面上变轻，窗外鸟叫"
+    },
+    {
+      "scene_id": "E16S13",
+      "duration_seconds": 5,
+      "characters_in_scene": [],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏特写：旧木桌面上一部手机屏幕朝下扣着，通知还在响，震得手机在桌面上轻轻挪动，屏幕的光从机身与桌面的缝隙里透出一线；旁边搁着一只空的玻璃杯。",
+      "utterances": [],
+      "source_text": "",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[出租屋]旧木桌的桌面上，一部@[手机]屏幕朝下扣着，机身在木纹上轻轻挪动，屏幕漏出的冷白光从机身与桌面的缝隙里透出来，在桌面切出一道细亮；旁边搁着一只空的玻璃杯，窗外的暖白阳光落在桌面的一角。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕从缝隙漏出的冷白光在木纹上划出一道细亮，窗外的暖白阳光（约 4500K）从左侧照出木纹的沟槽，冷暖对比\n  ambiance: 手机在桌面上轻轻震动，缝隙里的光一闪一灭，空气安静",
+      "video_prompt": "Action: 手机在桌面上又震了几下，机身贴着木纹挪动了一小段，缝隙里漏出的光跟着一闪一灭，最后彻底熄灭，桌面恢复安静，只剩窗外的一小片阳光。\nCamera_Motion: Static\nAmbiance_Audio: 手机在木桌上闷闷的震动声，几声被闷住的提示音后归于安静"
+    },
+    {
+      "scene_id": "E16S14",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [],
+      "scene_description": "竖屏中景：出租屋角落的简易厨房，小满站在小灶前，用筷子搅着锅里翻滚的汤面，白色的蒸汽从锅里升起来，侧脸被蒸汽和窗光柔和地笼住。",
+      "utterances": [],
+      "source_text": "画面：格子 5，她给自己煮了一碗面，坐在桌边慢慢吃完。",
+      "image_prompt": "Scene: 竖屏 9:16 中景，@[出租屋]角落的简易厨房：一口小锅放在小灶上，锅里的汤面翻滚，白色的蒸汽升起来；@[林小满]站在灶前，齐肩黑直发别在耳后，浅灰针织开衫的袖子挽到小臂，一手握着筷子在锅里慢慢搅动，另一只手扶着锅柄，侧脸被蒸汽笼着；灶台旁放着盐罐与一只空碗，窗外的光从右侧斜进来穿过蒸汽。\nComposition:\n  shot_type: Medium Shot\n  lighting: 右侧窗户的暖白阳光（约 4500K）穿过升起的蒸汽，在蒸汽里形成柔和的亮带，灶台的小火苗泛着蓝光，浅景深\n  ambiance: 锅里翻滚的汤面冒着热气，蒸汽在光里缓慢上升",
+      "video_prompt": "Action: 她用筷子在锅里慢慢搅开面条，锅里的水翻起一串泡泡，蒸汽腾地升到她的下巴前；她伸手拧小火，把锅盖半盖上去，蒸汽从锅盖缝里继续往外冒。\nCamera_Motion: Static\nAmbiance_Audio: 锅里汤水翻滚的咕嘟声，筷子碰锅的轻响，抽油烟机的低鸣",
+      "source_anchor": {
+        "start": 343,
+        "end": 370
+      }
+    },
+    {
+      "scene_id": "E16S15",
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏中景：小满端着一碗热汤面坐到小书桌边，挑起一箸慢慢吹了吹；手机扣在桌角，屏幕没有亮，她低头一口一口吃着，没有拍照，也没有说话。",
+      "utterances": [],
+      "source_text": "她给自己煮了一碗面，坐在桌边慢慢吃完。没有拍照，没有配文，没有“感谢幸运”。",
+      "image_prompt": "Scene: 竖屏 9:16 中景，@[出租屋]靠窗的小书桌前，@[林小满]坐在一把木椅上，面前摆着一只盛满热汤面的白碗，热气从碗口升起；她一手拿筷子挑起一箸面，低头吹了吹；桌角放着屏幕朝下扣着的@[手机]，屏幕没有亮；窗外阳光斜照在桌面上，把碗沿与她的手指照成暖色，桌面还摆着一只小碟。\nComposition:\n  shot_type: Medium Shot\n  lighting: 窗口斜射的暖白阳光（约 4500K）照亮桌面与碗里的热气，形成温暖的光斑，人物背光的一侧有柔和的补光，浅景深\n  ambiance: 热气在光柱里慢慢升起，房间里只有筷子的声音",
+      "video_prompt": "Action: 她坐直一些，挑起一箸面吹了两下送进嘴里，慢慢地嚼，额头轻轻抬起望了一眼窗外，又低了头，再挑一箸；桌角扣着的手机一直没亮，她也没有伸手。\nCamera_Motion: Static\nAmbiance_Audio: 筷子碰到碗沿的轻响，轻轻的咀嚼与吹气声，窗外隐约的车声",
+      "source_anchor": {
+        "start": 351,
+        "end": 389
+      }
+    },
+    {
+      "scene_id": "E16S16",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：小满含着半口面，眉头轻轻皱了一下，抿了抿嘴唇，认真地尝出了味道；碗沿的热气在画面下方升起来，阳光落在她的侧脸上。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "这面有点咸。"
+        }
+      ],
+      "source_text": "小满：“这面有点咸。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[出租屋]的小书桌前，齐肩黑直发别在耳后，一缕碎发垂在颊边，手里还握着筷子，碗沿上升起的热气模糊了画面下缘；她含着半口面，眉头轻轻皱了一下，嘴唇抿着，眼睛看向桌上那只碗；窗外的阳光落在她的侧脸与发梢。\nComposition:\n  shot_type: Close-up\n  lighting: 窗外的暖白阳光（约 4500K）从左侧落在她的脸与发梢，碗里升起的热气被光照成柔白的雾，浅景深\n  ambiance: 热气在光里缓缓上升，画面温暖而安静",
+      "video_prompt": "Action: 她含着面嚼了两下，眉头微微皱起，抿了抿嘴唇，咽下去后用筷子在碗沿敲了一下，低头看着碗里，慢慢说出这句话，说完自己先轻轻笑了一下。\nCamera_Motion: Push In\nAmbiance_Audio: 筷子轻敲碗沿的脆响，轻轻的笑声，窗外的鸟叫",
+      "source_anchor": {
+        "start": 390,
+        "end": 401
+      }
+    },
+    {
+      "scene_id": "E16S17",
+      "duration_seconds": 9,
+      "characters_in_scene": [
+        "阿乔"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：阿乔坐在小书桌的另一侧，一只手托着下巴，另一只手搭在桌沿，面前摆着一只碗，笑着看向小满，语气随意；窗外的光落在两人之间的桌面上。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "阿乔",
+          "text": "那就下次少放点盐。今天已经很好。"
+        }
+      ],
+      "source_text": "阿乔：“那就下次少放点盐。今天已经很好。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[出租屋]的小书桌另一侧，@[阿乔]坐在木椅上，穿着宽松的浅色卫衣，浅棕短卷发被阳光照得发亮，一只手托着下巴，另一只手搭在桌沿，面前摆着一只碗；她侧头看向画面左下方小满的方向，眼睛里带着笑，嘴角自然地上扬；桌面上的阳光把两人之间的一小段木纹照得发亮。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 窗口的暖白阳光（约 4500K）从左后方照过来，在她的卷发边缘泛出金边，脸上是柔和的侧光，浅景深\n  ambiance: 热气在两人之间升起来，画面里的光很温和",
+      "video_prompt": "Action: 阿乔托着下巴看着小满，眼睛弯起来，说话时语气很随意，说到“今天已经很好”时把搭在桌沿的手轻轻一动，点了点头，视线落在窗外的光上。\nCamera_Motion: Static\nAmbiance_Audio: 碗筷的轻碰，窗外清晨的鸟叫，房间里安静",
+      "source_anchor": {
+        "start": 402,
+        "end": 423
+      }
+    },
+    {
+      "scene_id": "E16S18",
+      "duration_seconds": 10,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏中景：夜里的出租屋，小满平躺在床上，被子拉到腰上，两只手交叠放在腹部，睁着眼睛看着天花板；床头小书桌上的手机扣着没有亮，窗帘缝透进一线街灯的凉光。",
+      "utterances": [],
+      "source_text": "画面：格子 6，夜里，小满躺在床上，仍清醒。",
+      "image_prompt": "Scene: 竖屏 9:16 中景，夜里的@[出租屋]：@[林小满]平躺在床上，浅色被子拉到腰际，齐肩黑直发散在枕头上，两只手交叠放在腹部，睁着眼睛看向上方的天花板；床边的小书桌上，那部@[手机]屏幕朝下扣着，没有亮；台灯关着，只有窗帘缝里透进一线街灯的淡蓝光，在天花板上留下一块模糊的光影。\nComposition:\n  shot_type: Medium Shot\n  lighting: 窗帘缝透进的街灯冷光（约 5500K）在墙面与天花板留出一线淡蓝，房间其余部分低照度，被沿泛着极淡的柔光，暖色几乎完全退去\n  ambiance: 夜里安静，窗帘被风轻轻吹动一下，手机静静地扣在桌面",
+      "video_prompt": "Action: 她睁着眼睛平躺着，一动不动，目光停在天花板上的那一点光，胸口随着呼吸缓缓起伏；窗外偶尔有车灯的光扫过天花板从一侧移到另一侧，她的眼睛跟着眨了一下。\nCamera_Motion: Static\nAmbiance_Audio: 窗外远处偶尔的车声，房间里的寂静，被子轻微的摩擦声",
+      "source_anchor": {
+        "start": 441,
+        "end": 463
+      }
+    },
+    {
+      "scene_id": "E16S19",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：黑暗里小满睁着眼，侧了侧头，手指在被子边缘轻轻松开，没有去摸手机，也没有皱眉；街灯的微光从窗帘缝落在她的眼睛上。",
+      "utterances": [],
+      "source_text": "她允许自己清醒，没有责怪自己。",
+      "image_prompt": "Scene: 竖屏 9:16 近景，夜里的@[出租屋]，@[林小满]躺在床上，齐肩黑直发铺在枕头上，眼睛睁着，目光安静地落在前方的黑暗里，眉头舒展，嘴角放松；被子拉到胸口，一只手搭在被沿上；窗帘缝透进的一线街灯光落在她的眼睛与颧骨上，其余部分沉在柔和的暗部。\nComposition:\n  shot_type: Close-up\n  lighting: 窗帘缝的街灯冷光（约 5500K）在眼睛与颧骨上留下一道窄亮，面部其余部分落在低照度的柔暗里，瞳孔里映着一点光，浅景深\n  ambiance: 暗部柔和，空气里有夜晚的静，呼吸的起伏很轻",
+      "video_prompt": "Action: 她轻轻侧了一下头，把脸埋进枕头一点，又抬起来，眼睛仍睁着；搭在被沿上的手指松松地摊开，没有去摸床边的桌，呼吸慢慢变长，嘴角松了下来。\nCamera_Motion: Push In\nAmbiance_Audio: 极轻的呼吸声，被子轻微的摩擦，远处偶尔的车声",
+      "source_anchor": {
+        "start": 463,
+        "end": 478
+      }
+    },
+    {
+      "scene_id": "E16S20",
+      "duration_seconds": 6,
+      "characters_in_scene": [],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏空镜：夜色里的出租屋，床头小书桌上那部手机屏幕朝下扣着，一动不动；窗帘被风轻轻掀起一线，街灯的冷光落在地板上，慢慢移动。",
+      "utterances": [],
+      "source_text": "",
+      "image_prompt": "Scene: 竖屏 9:16 空镜，夜里的@[出租屋]：床头小书桌的桌面上，一部@[手机]屏幕朝下扣着，一动不动；桌面一角的台灯关着，旁边放着一只空杯子；窗帘缝里透进一线街灯的冷光，落在旧木地板上拉出一道细长的亮，随着窗帘的摆动慢慢移动。\nComposition:\n  shot_type: Close-up\n  lighting: 窗帘缝的街灯冷光（约 5500K）落在地板上形成一道窄亮，桌面上只有手机边缘一点微弱的反光，整体低照度偏冷\n  ambiance: 夜里安静，窗帘轻轻摆动，光斑在地板上一明一暗",
+      "video_prompt": "Action: 窗帘被风掀起一线又落下，地板上的那道街灯光跟着宽了一点又收回去；桌上的手机始终牢牢扣着，一动不动，屏幕没有任何亮起。\nCamera_Motion: Static\nAmbiance_Audio: 窗帘摩擦的极轻响声，窗外远处的夜声，冰箱的低鸣"
+    },
+    {
+      "scene_id": "E16S21",
+      "duration_seconds": 11,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏中景：晨光从窗帘缝里漫进来落在床上，小满睁开眼，从桌边拿起扣着的手机点亮屏幕，睡眠记录显示断断续续睡了五个小时，她看了一会儿，神情松下来。",
+      "utterances": [],
+      "source_text": "画面：格子 7，晨光透进来时，她发现自己断断续续睡了五个小时。",
+      "image_prompt": "Scene: 竖屏 9:16 中景，清晨的@[出租屋]：浅色窗帘缝里透进一道明亮的晨光，斜斜落在床上；@[林小满]侧躺着刚醒来，齐肩黑直发散在枕头上，一只手从被子里伸出来去够床边小书桌上的@[手机]，屏幕已经点亮，屏幕上显示着一条睡眠记录，时间分成几段，合计约五个小时；她的脸被晨光照亮，眼睛微微眯着。\nComposition:\n  shot_type: Medium Shot\n  lighting: 晨光从窗帘缝斜射进来（约 5000K），在床单上铺出一道暖白的光带，手机屏幕的冷白光映在她脸上，形成柔和的冷暖对比，浅景深\n  ambiance: 光带里有细微的浮尘，房间里清晨的空气很轻",
+      "video_prompt": "Action: 晨光从窗帘缝一点点变亮，她睁开眼，眨了眨，伸手把桌上的手机拿过来点亮，眯着眼看屏幕上的睡眠记录，手指在屏幕上轻轻划了一下，随后嘴角慢慢松开，长长地呼出一口气。\nCamera_Motion: Push In\nAmbiance_Audio: 窗外清晨的鸟叫，被子翻身与摩擦的轻响，手机解锁的一声轻响",
+      "source_anchor": {
+        "start": 479,
+        "end": 510
+      }
+    },
+    {
+      "scene_id": "E16S22",
+      "duration_seconds": 10,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：小满坐在床沿，手机握在膝头，抬起头望向镜头方向，眼下还带着一点淡青，神情平静里带着一点笑意；晨光从侧面落在她的脸上，发丝被照得发亮。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "没有痊愈。但比昨天多了一点。"
+        }
+      ],
+      "source_text": "小满（对镜头）：“没有痊愈。但比昨天多了一点。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[出租屋]的床沿，齐肩黑直发别在耳后，一缕碎发垂在颊边，浅灰针织开衫的领口整齐，双手把@[手机]握在膝头；她抬起头直视镜头方向，眼下还有一点淡青，神情平静，嘴角带着一点很浅的笑意；窗帘缝里的晨光从侧面照在她的脸上。\nComposition:\n  shot_type: Close-up\n  lighting: 晨光（约 5000K）从左侧斜照在她的脸上，鼻梁与发丝泛出暖白，另一侧落在柔和的影里，眼神光清晰，浅景深\n  ambiance: 清晨的光很淡，空气温柔，画面静得能听见呼吸",
+      "video_prompt": "Action: 她握着手机坐在床沿，抬头看向镜头，眼睛先眨了一下，随后说话，语气很轻，说完嘴角的笑意扩开了一点，肩膀放松地沉下去。\nCamera_Motion: Static\nAmbiance_Audio: 窗外清晨的鸟叫，房间里极静的底噪，她一声轻轻的呼气",
+      "source_anchor": {
+        "start": 511,
+        "end": 535
+      }
+    },
+    {
+      "scene_id": "E16S23",
+      "duration_seconds": 9,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏特写：小满按下手机侧键重新开机，屏幕亮起，转圈之后弹出的第一条消息不是兑奖提醒，而是社区教育中心发来的招聘信息；她的拇指停在屏幕上，随后轻轻点开。",
+      "utterances": [
+        {
+          "kind": "voiceover",
+          "speaker": null,
+          "text": "社区教育中心：招聘兼职助教，半天班。"
+        }
+      ],
+      "source_text": "下集钩子：手机重新开机，第一条消息不是兑奖，是社区教育中心发布的一则招聘信息。",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[林小满]的双手捧着@[手机]，屏幕正从黑屏亮起来，中央一条通知从顶端弹出：发送方是“社区教育中心”，通知标题写着“招聘信息”，下方一行小字写着“兼职助教，半天班”，通知旁边是社区教育中心的标志；屏幕下方没有再弹出兑奖提醒。她的拇指停在屏幕右侧，没有划掉。手机外壳的磨损与贴纸清晰，背景是虚化的@[出租屋]晨光。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光为冷白光，向上照亮她的指尖与掌纹，晨光从左侧在手机边缘勾出暖白亮边，浅景深\n  ambiance: 屏面上那道通知的白光在指腹下晕开，房间安静",
+      "video_prompt": "Action: 屏幕从黑屏亮起，开机标志转了一圈，顶端弹出一条来自“社区教育中心”的招聘信息通知，红色的兑奖提醒没有出现；小满的拇指停在屏幕右侧，慢慢移到那条通知上，轻轻点开。\nCamera_Motion: Push In\nAmbiance_Audio: 手机开机的提示音，一声消息通知的轻响，窗外清晨的鸟叫",
+      "source_anchor": {
+        "start": 536,
+        "end": 575
+      }
+    }
+  ]
+}

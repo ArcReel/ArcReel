@@ -1,0 +1,551 @@
+{
+  "title": "不是想太多",
+  "episode": 15,
+  "content_mode": "drama",
+  "hook": "她拿到第一张预约卡贴在冰箱上，当晚第一次没有靠刷兑奖清单入睡——重建从最小的一步开始。",
+  "next_episode_teaser": "当晚，她第一次没有靠刷兑奖清单入睡。",
+  "novel": {
+    "title": "中国锦鲤",
+    "chapter": "不是想太多"
+  },
+  "metadata": {
+    "generator": "deepseek-flash",
+    "status": "draft",
+    "created_at": "2026-12-28T03:39:33.452618+00:00",
+    "updated_at": "2026-12-28T03:39:33.452618+00:00",
+    "revision_source_digest": "f22cd6a270316f37c06a89df5e22bb724fae47f83bbe643fb1ac8562e17f9703",
+    "revision": 1
+  },
+  "scenes": [
+    {
+      "scene_id": "E15S01",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满",
+        "周医生"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏远景：心理咨询室里，两张浅米色沙发相对摆开，中间小圆几上放着纸巾盒与水杯；小满坐在靠窗一侧，双手放在膝上，周医生坐在对面，膝上摊着记录本；窗外树影在墙上轻轻晃。",
+      "utterances": [],
+      "source_text": "画面：格子 1，心理咨询室。窗外有树，室内只有挂钟声。",
+      "image_prompt": "Scene: 竖屏 9:16 远景，@[心理咨询室]：浅米色的两张沙发相对摆开，中间一张小圆几上放着纸巾盒与一只水杯；@[林小满]坐在靠窗一侧的沙发上，齐肩黑直发别在耳后，穿浅灰针织开衫与白衬衫，双手交叠放在膝上，膝边搁着一只帆布包；@[周医生]坐在对面，及肩黑发，米色针织开衫配浅色衬衫，膝上摊着一本记录本，手里握着笔，膝盖朝向小满；窗外树影投在浅米色墙上，墙上的挂钟指针清晰。\nComposition:\n  shot_type: Long Shot\n  lighting: 窗外透过树叶的柔白自然光（约 5000K）从左侧斜进来，在沙发与地板上铺出柔光，室内暖色落地灯补一层浅黄，挂钟玻璃反出一点亮\n  ambiance: 空气安静，树影在墙上缓缓摇动，光线柔和得没有硬边",
+      "video_prompt": "Action: 周医生坐在对面，把记录本在膝上摊平，握着笔的手轻轻搁下，抬眼看向小满，等她开口；小满低着头坐着，双手在膝上慢慢绞了一下，窗外的树影在水杯的杯壁上轻轻晃动。\nCamera_Motion: Push In\nAmbiance_Audio: 房间里挂钟的秒针声，窗外风吹树叶的沙沙声，一声很轻的呼吸",
+      "source_anchor": {
+        "start": 64,
+        "end": 91
+      }
+    },
+    {
+      "scene_id": "E15S02",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满",
+        "周医生"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：周医生坐在对面沙发上，身体微微前倾，双手交叠放在膝上，目光平稳地注视着小满，声音温和；窗外的树影从她肩头滑过，眼角带着安静的笑意。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "周医生",
+          "text": "你想从哪里开始？"
+        }
+      ],
+      "source_text": "周医生：“你想从哪里开始？”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[心理咨询室]内，@[周医生]坐在浅米色沙发的靠背前，及肩黑发垂在颈侧，米色针织开衫内搭浅色衬衫，身体微微向前倾，双手交叠放在膝头，眼睛里带着安静的神色直视画面下方的@[林小满]方向，嘴角有一点温和的弧度；背景是浅米色墙面与窗边透进来的树影。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）落在她的脸颊与肩头，右侧暖色灯补出浅黄，眼神光柔和，浅景深虚化背景\n  ambiance: 树影在墙上缓慢摇晃，空气里浮着细小的光尘",
+      "video_prompt": "Action: 周医生把交叠的双手在膝上放稳，上身向前倾了一点，看着对面，说话时语速很慢，尾音轻轻上扬，说完便安静地等着。\nCamera_Motion: Static\nAmbiance_Audio: 挂钟秒针的滴答声，窗外风过树叶的轻响，室内极静的环境底噪",
+      "source_anchor": {
+        "start": 92,
+        "end": 106
+      }
+    },
+    {
+      "scene_id": "E15S03",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：小满坐在沙发上，视线落在地板上，嘴角扯出一个自嘲的弧度，说这句话时没有抬头；窗外的树影在她膝盖上晃，浅灰针织开衫的袖口被一只手攥着。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "从为什么我这么倒霉开始。"
+        }
+      ],
+      "source_text": "小满：“从为什么我这么倒霉开始。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[心理咨询室]的浅米色沙发上，齐肩黑直发别在耳后，一缕碎发垂在颊边，浅灰针织开衫的袖口被一只手攥着；她的视线落向画面左下方的地板，嘴角扯出一点自嘲的弧度，眼皮半垂；身后是浅米色墙面与窗边投下的斑驳树影。\nComposition:\n  shot_type: Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）从侧前方照亮她的半张脸，另一侧落在浅暖的影子里，眼下略带青色，浅景深\n  ambiance: 树影的斑块落在她的肩与手背上，空气安静",
+      "video_prompt": "Action: 她垂着眼睛，把攥着袖口的手松开又捏紧，嘴角往上扯了一下，说这句话时头没有抬，说完后睫毛颤了一下，才慢慢把视线从地板抬起来。\nCamera_Motion: Push In\nAmbiance_Audio: 挂钟的滴答声，衣料被捏出的细微声响，窗外风吹树叶",
+      "source_anchor": {
+        "start": 107,
+        "end": 124
+      }
+    },
+    {
+      "scene_id": "E15S04",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏中近景：小满坐在沙发上上身前倾，双手交握在膝前，盯着地板上一块被窗格切出的光斑，很久没有动；沙发扶手与窗边漏进来的树影落在画面边缘。",
+      "utterances": [],
+      "source_text": "画面：格子 2，小满盯着地板。",
+      "image_prompt": "Scene: 竖屏 9:16 中近景，@[林小满]坐在@[心理咨询室]的浅米色沙发上，上身前倾，手肘支在膝盖上，双手交握，齐肩黑直发从耳后滑下来遮住半边脸，眼睛直直盯着地板上一块被窗格切出的浅亮光斑；浅灰针织开衫的下摆垂在沙发边缘，深色工装裤的膝盖并拢；背景是浅米色沙发扶手与窗边漏进来的树影。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 窗外柔白自然光（约 5000K）从左侧落在地板与她的膝头，她的脸处在半侧的浅影中，挂钟的玻璃反光在画面边缘亮着，浅景深\n  ambiance: 地板的光斑里有细微浮尘，房间里只有挂钟在走",
+      "video_prompt": "Action: 她保持着前倾的姿势一动不动，喉头上下动了一下，交握的手指收紧又松开，视线始终钉在地板的光斑上；窗外的树影缓缓移过光斑的边缘。\nCamera_Motion: Static\nAmbiance_Audio: 挂钟秒针清晰的滴答声，窗外树叶的沙沙声，室内极静",
+      "source_anchor": {
+        "start": 143,
+        "end": 158
+      }
+    },
+    {
+      "scene_id": "E15S05",
+      "duration_seconds": 12,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：小满仍低着头，声音平得像在念别人的事，双手在膝前越攥越紧；说到“亲手辞掉”时嘴角抽了一下，眼眶慢慢红起来，窗外的光落在她的发顶。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "我中了一亿，却没钱、没工作、没朋友。连原来那份普通的工作，都是我亲手辞掉的。"
+        }
+      ],
+      "source_text": "小满：“我中了一亿，却没钱、没工作、没朋友。连原来那份普通的工作，都是我亲手辞掉的。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[心理咨询室]的沙发上，上身前倾，双手交握在膝前，齐肩黑直发别在耳后，一缕碎发垂在面颊；她低着头看着地板，嘴唇微微开合，眼眶开始泛红，鼻翼轻轻发红；浅灰针织开衫的肩线绷着，白衬衫的领口微微起伏。背景是虚化的浅米色沙发与窗边树影。\nComposition:\n  shot_type: Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）落在她的发顶与鼻梁，眼窝压在浅影里，脸颊泛出一层薄薄的湿光，浅景深\n  ambiance: 光线柔和，树影在她的发梢上微微移动，挂钟在背景虚成一团暖色",
+      "video_prompt": "Action: 她低着头说话，声音不高，交握的手指一根根收紧，说到“亲手辞掉的”时嘴角抽动了一下，喉咙哽了一下，停顿两秒才把后半句说完；睫毛一直垂着没有抬。\nCamera_Motion: Push In\nAmbiance_Audio: 挂钟的滴答声，压抑的呼吸声，窗外偶尔的风声",
+      "source_anchor": {
+        "start": 159,
+        "end": 202
+      }
+    },
+    {
+      "scene_id": "E15S06",
+      "duration_seconds": 11,
+      "characters_in_scene": [
+        "林小满",
+        "周医生"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：周医生看着小满，把那句话说得又轻又准，说到“责怪别人的资格”时停了下来；手里的笔轻轻点在记录本上，窗外树影从她的膝头滑到地毯。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "周医生",
+          "text": "所以你现在觉得自己不仅失去了生活，还失去了责怪别人的资格。"
+        }
+      ],
+      "source_text": "周医生：“所以你现在觉得自己不仅失去了生活，还失去了责怪别人的资格。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[心理咨询室]内，@[周医生]坐在浅米色沙发上，及肩黑发垂在肩头，米色针织开衫袖口挽到腕上，膝上的记录本摊开，握着笔的手悬在纸页上方；她注视着画面下方的@[林小满]方向，眉心放松，嘴唇开合，神情平静而专注；背景是窗户与晃动的树影。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）从侧面铺在她的脸颊与记录本上，笔尖在纸上投下一道细影，右侧暖灯补出浅黄，浅景深\n  ambiance: 树影在墙面缓慢流动，纸页的白在暖光里显得温和",
+      "video_prompt": "Action: 周医生看着对面，把笔停在记录本的纸页上，说到一半时轻轻点了一下纸面，语速放慢，落在那句话的末尾，然后安静地看着小满，眼里没有评判。\nCamera_Motion: Static\nAmbiance_Audio: 笔尖轻点纸面的声音，挂钟的滴答，窗外树影的沙沙声",
+      "source_anchor": {
+        "start": 203,
+        "end": 238
+      }
+    },
+    {
+      "scene_id": "E15S07",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：小满慢慢抬起头，眼眶红得发亮，眼里蓄着一层水光，望向对面又微微避开；窗外的光正好落在她的眼睛上，墙上的挂钟指针清晰地走着。",
+      "utterances": [],
+      "source_text": "画面：格子 3，小满抬头，眼眶发红。",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[心理咨询室]的沙发上缓缓抬起头，齐肩黑直发别在耳后，眼眶泛红，眼里蓄着一层薄薄的水光，鼻尖也红着，嘴唇轻轻抿住；她的视线望向画面右上方周医生的方向，又有一点发虚；背景是虚化的浅米色墙面与墙上的挂钟，指针清晰。\nComposition:\n  shot_type: Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）落在她的眼睛里映出一点水光，脸上的薄影被暖灯提亮，眼下泛红清晰，浅景深\n  ambiance: 光线柔和，眼中的水光几乎要落下来，房间里只有钟声",
+      "video_prompt": "Action: 她慢慢抬起头，眼睛先抬起来，眼眶的红色跟着浮出，视线在对面停了一下又避开了半分，睫毛湿着颤了一下，下唇被牙齿轻轻咬住。\nCamera_Motion: Push In\nAmbiance_Audio: 挂钟的滴答声，一声被压住的抽气，窗外风吹树叶",
+      "source_anchor": {
+        "start": 239,
+        "end": 257
+      }
+    },
+    {
+      "scene_id": "E15S08",
+      "duration_seconds": 9,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：小满抬着眼，眼泪在眼眶里打转，声音发哑，说到“不知足”时苦笑了一下；窗外的光落在她发红的眼眶上，身后的挂钟被虚成一片暖色。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "大家都说我运气好。我连难过都像不知足。"
+        }
+      ],
+      "source_text": "小满：“大家都说我运气好。我连难过都像不知足。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[心理咨询室]的沙发上，齐肩黑直发别在耳后，眼眶通红，睫毛被泪水沾得发亮，眼里浮着一层水光，嘴角勉强扯出一点苦笑；浅灰针织开衫的领口随着吸鼻子轻轻一动。背景是虚化的浅米色墙面与窗边的树影。\nComposition:\n  shot_type: Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）从侧面照在她的脸颊，泪光在眼下与鼻尖泛出细亮的反光，暖灯在背景里晕开一片浅黄，浅景深\n  ambiance: 空气安静，脸上的光柔和，眼中的泪没有落下来",
+      "video_prompt": "Action: 她看着对面，吸了一下鼻子，嘴角向上牵出一个苦笑，说话时声音发哑，说到最后几个字时眼眶里的泪晃了一下，还是没有掉下来。\nCamera_Motion: Static\nAmbiance_Audio: 压抑的抽气声，挂钟滴答，窗外树叶的轻响",
+      "source_anchor": {
+        "start": 258,
+        "end": 282
+      }
+    },
+    {
+      "scene_id": "E15S09",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满",
+        "周医生"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏特写：小圆几上，一只穿着米色针织袖口的手把纸巾盒朝小满的方向推近了几厘米，纸巾盒在浅木桌面上滑过；桌角的玻璃杯底映着窗外的树影。",
+      "utterances": [],
+      "source_text": "画面：格子 4，周医生把纸巾盒推近。",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[心理咨询室]的小圆几上，@[周医生]的一只手从米色针织开衫的袖口伸出来，把一盒纸巾朝画面下方推近，纸巾盒在浅木色桌面上滑过一段，盒口抽出一角白色的纸巾；桌面上放着一只装着温水的玻璃杯，杯底映着窗外的树影；画面下缘虚着@[林小满]膝头的一角浅灰针织衣料。\nComposition:\n  shot_type: Close-up\n  lighting: 窗外柔白自然光（约 5000K）从左侧落在桌面，纸巾盒与杯壁上泛出柔亮的反光，暖灯在右侧补出浅黄，浅景深\n  ambiance: 桌面的木纹在柔光里清晰，树影在杯底轻轻晃动",
+      "video_prompt": "Action: 那只手把纸巾盒轻轻往前推，盒子贴着桌面滑动几步停在靠近小满的一侧，手指在盒盖上按了一下，收回时带起盒口的一角纸巾轻轻晃动。\nCamera_Motion: Pan Right\nAmbiance_Audio: 纸巾盒与木桌面的摩擦声，挂钟的滴答声，窗外树叶的沙沙",
+      "source_anchor": {
+        "start": 301,
+        "end": 319
+      }
+    },
+    {
+      "scene_id": "E15S10",
+      "duration_seconds": 11,
+      "characters_in_scene": [
+        "林小满",
+        "周医生"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：周医生收回手，在沙发上坐正，看着小满的眼睛，语速平稳；窗外的树影落在她的肩头，记录本摊在膝头，笔夹在纸页之间。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "周医生",
+          "text": "我们先不讨论幸运，也不讨论失败。只讨论你现在的感受。"
+        }
+      ],
+      "source_text": "周医生：“我们先不讨论幸运，也不讨论失败。只讨论你现在的感受。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[心理咨询室]内，@[周医生]坐在浅米色沙发上，身体坐正，双手轻轻交叠放在摊开的记录本上，及肩黑发垂在颈侧，米色针织开衫的袖口盖到腕骨；她看着画面下方的@[林小满]方向，眼神平稳而专注，嘴唇轻轻开合；背景窗边的树影落在她的肩头。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）照出她的轮廓，头顶暖色灯在发顶留下柔亮的一圈，浅景深虚化浅米色墙面\n  ambiance: 光线平稳温柔，树影在墙上缓缓移动",
+      "video_prompt": "Action: 周医生坐正身子，把交叠的手在记录本上放平，目光一直落在对面，说话时语速平缓，每个短句之间都留一点空隙，说完轻轻点了一下头。\nCamera_Motion: Push In\nAmbiance_Audio: 挂钟的滴答声，纸页被手掌压住的轻响，窗外风过树梢",
+      "source_anchor": {
+        "start": 320,
+        "end": 352
+      }
+    },
+    {
+      "scene_id": "E15S11",
+      "duration_seconds": 11,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：小满垂下眼，两只手在膝上绞着从纸巾盒抽出的纸巾，说到“还得撑”时肩膀塌了一下；窗外的光落在她的发顶与手背上，睫毛湿着。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "我每天醒来，第一反应是后悔。第二反应是还得撑。"
+        }
+      ],
+      "source_text": "小满：“我每天醒来，第一反应是后悔。第二反应是还得撑。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[心理咨询室]的沙发上，垂着眼睛，齐肩黑直发别在耳后，睫毛被泪水沾得贴在眼睑上，两手在膝上捏着一张从纸巾盒抽出的白色纸巾，纸巾被绞出褶皱；浅灰针织开衫的肩线塌着，白衬衫领口微微起伏；背景是虚化的浅米色墙面与窗边树影。\nComposition:\n  shot_type: Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）从侧前方落在她的脸与手背，眼下带着泪光的湿亮，暖灯在背景晕开，浅景深\n  ambiance: 纸巾被绞动的细响里，房间静得只剩挂钟",
+      "video_prompt": "Action: 她垂着眼，双手把纸巾绞紧又松开，说话的声音很轻，说到“还得撑”时肩膀往下塌了一下，鼻尖吸了一下，眼睛始终看着膝头。\nCamera_Motion: Static\nAmbiance_Audio: 纸巾揉皱的细碎声，挂钟滴答，压抑的抽气声",
+      "source_anchor": {
+        "start": 353,
+        "end": 381
+      }
+    },
+    {
+      "scene_id": "E15S12",
+      "duration_seconds": 12,
+      "characters_in_scene": [
+        "林小满",
+        "周医生"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：周医生微微倾身，把这句话说完后停了一下，目光温和地落在小满身上；窗外的树影在她的记录本上移动，墙上的挂钟指针清晰。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "周医生",
+          "text": "这两句话都很重要。因为它们说明，你已经撑得太久。"
+        }
+      ],
+      "source_text": "周医生：“这两句话都很重要。因为它们说明，你已经撑得太久。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[心理咨询室]内，@[周医生]坐在对面沙发上，身体向前倾了一点，双臂放松地搁在膝上，记录本在膝头摊开；她看着画面下方的@[林小满]，眉心舒展，眼里带着温和的坚定，嘴唇开合；窗边的树影落在她米色针织开衫的肩上。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）落在她的脸颊与发丝，头顶暖灯勾出柔亮的边际，浅景深\n  ambiance: 树影在墙面缓慢移动，空气安静，挂钟在画面边缘虚着",
+      "video_prompt": "Action: 周医生身体向前倾了一点，双手在膝上轻轻交握，看着小满的眼睛一字一句地说，说到“撑得太久”时语气放得更轻，说完停了几秒没有移开视线。\nCamera_Motion: Push In\nAmbiance_Audio: 挂钟的滴答声显得更近，远处窗外隐约的鸟鸣，室内极静",
+      "source_anchor": {
+        "start": 382,
+        "end": 412
+      }
+    },
+    {
+      "scene_id": "E15S13",
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏特写：小满的脸占满画面，眼睛睁着，泪水在眼眶里积满，睫毛抖了两下，第一滴泪越过下眼睑滑下来；窗外的光把泪痕照得发亮。",
+      "utterances": [],
+      "source_text": "",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[林小满]的脸占满画面，齐肩黑直发别在耳后，眼睛睁着，眼眶通红，泪水在眼眶里积满，睫毛根根湿着，下唇被轻轻咬住；浅灰针织开衫的领口露在画面下缘。背景是虚化的@[心理咨询室]浅米色墙面与一点暖色灯光。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）斜照在脸颊，泪水在皮肤上泛出细亮的反光，瞳孔里有柔和的亮点，浅景深\n  ambiance: 空气凝住，泪光在睫毛上晃，房间里能听见挂钟",
+      "video_prompt": "Action: 她的睫毛颤了两下，眼眶里的水光越积越满，第一滴泪越过下眼睑顺着脸颊滑下来，她咽了一下，肩膀跟着轻轻抽动。\nCamera_Motion: Push In\nAmbiance_Audio: 挂钟的滴答声，一声很轻的哽咽，鼻息声"
+    },
+    {
+      "scene_id": "E15S14",
+      "duration_seconds": 11,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏中近景：小满弓着背哭出声，双手捂着脸，肩膀一下一下地颤；墙上的挂钟在她身后一格一格走，窗外树影静静摇着，纸巾盒就在她手边。",
+      "utterances": [],
+      "source_text": "画面：格子 5，小满哭出声，挂钟仍在走。",
+      "image_prompt": "Scene: 竖屏 9:16 中近景，@[林小满]坐在@[心理咨询室]的浅米色沙发上，上身弓下去，双手捂着脸，肩膀一下一下地颤，齐肩黑直发从耳后滑下来垂在面颊两侧，浅灰针织开衫的肩线蜷着；膝上绞着的纸巾落在地毯上，小圆几上的纸巾盒就在她手边；身后的墙上挂着挂钟，指针清晰。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）落在她的背与手臂，暖色灯在墙面铺出浅黄，挂钟的细金色指针反着一点光，浅景深\n  ambiance: 树影在墙面缓缓晃动，房间里只有她的哭声和钟声",
+      "video_prompt": "Action: 她弯下腰，两只手捂住脸，哭声从喉咙里出来，肩膀跟着一阵阵地颤，头越埋越低；身后的挂钟指针一格一格地走，窗外的树影慢慢移过墙面。\nCamera_Motion: Static\nAmbiance_Audio: 压抑后放出的哭声，挂钟清楚的滴答声，窗外风吹树叶",
+      "source_anchor": {
+        "start": 413,
+        "end": 433
+      }
+    },
+    {
+      "scene_id": "E15S15",
+      "duration_seconds": 5,
+      "characters_in_scene": [],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏特写：墙上的挂钟指针一格一格地走，秒针在表盘上轻轻一顿又继续；钟面下方的浅米色墙面落着窗外的树影，室内的光缓慢移动。",
+      "utterances": [],
+      "source_text": "",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[心理咨询室]浅米色墙面上挂着一只圆形挂钟，白色表盘配细金色指针，秒针正走过一个刻度，表壳边缘泛着哑光的金属色；钟面玻璃映出窗外的树影，钟面下方的墙面被树叶切出斑驳的光斑；画面下缘露出一点沙发靠背的浅米色。\nComposition:\n  shot_type: Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）斜照在钟面上，指针在玻璃上投出细影，暖灯在墙面留下浅黄，浅景深\n  ambiance: 树影在钟面边缘轻轻晃动，空气安静",
+      "video_prompt": "Action: 秒针一格一格地往前走，指针每次跳动都轻轻一顿；钟面玻璃上的树影跟着窗外的风慢慢晃，墙面的光斑也随之移动。\nCamera_Motion: Static\nAmbiance_Audio: 挂钟秒针清晰的滴答声，窗外风吹树叶的沙沙声"
+    },
+    {
+      "scene_id": "E15S16",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "周医生"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [
+        "预约卡"
+      ],
+      "scene_description": "竖屏特写：周医生膝上摊着记录本，手指抽出一张预约卡，笔尖在卡面上写下一行日期与时间，纸上留下浅浅的墨迹；窗外的光落在卡片边缘。",
+      "utterances": [],
+      "source_text": "画面：格子 6，周医生写下下一次预约时间。",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[心理咨询室]的沙发上，@[周医生]的膝头放着一本摊开的记录本，她的手指把一张@[预约卡]按在记录本上，另一只手握着笔在卡面写下一行日期与时间，笔尖压出一点墨迹；卡面印着咨询预约的字样与表格，边角干净；米色针织开衫的袖口挽在腕上。背景是虚化的浅米色沙发与窗边树影。\nComposition:\n  shot_type: Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）落在卡片与手背，纸面的白泛着暖调，笔尖的影子在卡面上细细移动，浅景深\n  ambiance: 房间里只有笔尖划过纸面的声音，树影在记录本的纸页上晃",
+      "video_prompt": "Action: 周医生把预约卡从记录本里抽出来压在膝上，握着笔在卡面的空格里一笔一划写下日期与时间，写完停下笔尖，看了一眼卡片，又轻轻点了一下时间的末尾。\nCamera_Motion: Push In\nAmbiance_Audio: 笔尖划过纸面的沙沙声，挂钟隐约的滴答，窗外树叶轻响",
+      "source_anchor": {
+        "start": 454,
+        "end": 475
+      }
+    },
+    {
+      "scene_id": "E15S17",
+      "duration_seconds": 10,
+      "characters_in_scene": [
+        "林小满",
+        "周医生"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [
+        "预约卡"
+      ],
+      "scene_description": "竖屏近景：周医生把写好的预约卡拿在手里，抬眼看向小满，语气温和而笃定；卡片在她指间转了一点，卡面上印着日期与刚写下的字，窗外的光落在她手上。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "周医生",
+          "text": "恢复不是一周变好。是每周多一点点安全感。"
+        }
+      ],
+      "source_text": "周医生：“恢复不是一周变好。是每周多一点点安全感。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[心理咨询室]内，@[周医生]坐在沙发前，一手捏着那张@[预约卡]的边角举在膝前，卡面上印着日期与刚写下的一行手写字，另一只手轻轻压着记录本；她抬眼看向画面下方的@[林小满]方向，嘴角有温和的笑意，眼神平稳；背景是虚化的浅米色墙面与窗边的树影。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）落在她的脸与卡片上，卡片纸面反着柔白的光，暖灯在背景晕开浅黄，浅景深\n  ambiance: 房间安静，窗外的树影在卡片背面轻轻晃",
+      "video_prompt": "Action: 周医生把预约卡在指间转了一点，看着小满说话，语速不快，说到“多一点点安全感”时把卡片往前送了送，又收回膝前，神情温和。\nCamera_Motion: Static\nAmbiance_Audio: 卡片在指间摩擦的轻响，挂钟滴答，窗外的风声",
+      "source_anchor": {
+        "start": 476,
+        "end": 502
+      }
+    },
+    {
+      "scene_id": "E15S18",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：小满用手背擦了一下眼角，抬起一双还红着的眼睛，声音很轻，像在确认一件没把握的事；窗外的光落在她湿着的睫毛上。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "如果我还是很难过呢？"
+        }
+      ],
+      "source_text": "小满：“如果我还是很难过呢？”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[林小满]坐在@[心理咨询室]的沙发上，齐肩黑直发别在耳后，眼眶还红着，鼻尖泛红，睫毛湿着；她抬起眼看向画面右上方的周医生方向，一只手的手背还贴在眼角，浅灰针织开衫的袖口垂在腕上；背景是虚化的浅米色墙面与挂在墙上的挂钟。\nComposition:\n  shot_type: Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）照在她湿润的眼睫上泛出细亮，脸颊的红在冷暖之间，浅景深\n  ambiance: 空气安静，树影在墙上轻晃",
+      "video_prompt": "Action: 她用手背在眼角按了一下，吸了一下鼻子，抬起那双红着的眼睛望向对面，嘴唇轻开说出这句话，声音很轻，话音刚落手指就在眼角停住。\nCamera_Motion: Push In\nAmbiance_Audio: 手背摩擦衣料的轻响，一声吸鼻子的声音，挂钟滴答",
+      "source_anchor": {
+        "start": 503,
+        "end": 518
+      }
+    },
+    {
+      "scene_id": "E15S19",
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满",
+        "周医生"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [
+        "预约卡"
+      ],
+      "scene_description": "竖屏近景：周医生笑了一下，把预约卡往前递到两人之间，目光坚定而柔和，语气不重却很确定；窗台的树影落在卡片边上，挂钟在背景虚着。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "周医生",
+          "text": "那就再来。我们慢慢处理。"
+        }
+      ],
+      "source_text": "周医生：“那就再来。我们慢慢处理。”",
+      "image_prompt": "Scene: 竖屏 9:16 近景，@[心理咨询室]内，@[周医生]坐在对面沙发上，身体向前倾，把那张@[预约卡]从膝前递向画面下方的@[林小满]，卡片停在两人之间；她看着小满，眉眼舒展，嘴角带着一点温和的笑，米色针织开衫的袖口垂在腕上；背景是窗边的树影与虚化的浅米色墙面。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）落在她的脸与卡片上，暖灯在发顶补出柔亮，浅景深\n  ambiance: 光线柔和，卡片的白在暖光里显得安稳",
+      "video_prompt": "Action: 周医生笑了一下，把预约卡往前递出去，手停在两人之间没有催，说“那就再来”时点了点头，接着把后半句说得很慢，眼神一直落在小满身上。\nCamera_Motion: Static\nAmbiance_Audio: 卡片纸边轻响，挂钟滴答，窗外风过树叶",
+      "source_anchor": {
+        "start": 519,
+        "end": 537
+      }
+    },
+    {
+      "scene_id": "E15S20",
+      "duration_seconds": 5,
+      "characters_in_scene": [
+        "林小满",
+        "周医生"
+      ],
+      "scenes": [
+        "心理咨询室"
+      ],
+      "props": [
+        "预约卡"
+      ],
+      "scene_description": "竖屏特写：小满伸出双手接过预约卡，指尖捏住卡片两侧，卡面朝上，日期与时间清晰可见；周医生的手在画面上方松开，两只手在柔光里交接。",
+      "utterances": [],
+      "source_text": "",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[心理咨询室]的两人之间，@[林小满]伸出双手接过@[周医生]递来的那张@[预约卡]，她的指尖捏住卡片两侧，卡面朝上，印着日期与一行手写的时间清晰可见；周医生的手在画面上方松开；浅灰针织开衫的袖口与米色针织开衫的袖口在画面两侧相对。\nComposition:\n  shot_type: Close-up\n  lighting: 左侧窗外的柔白自然光（约 5000K）落在卡片与两只手上，卡面的纸色泛着暖白，浅景深虚化背景的沙发\n  ambiance: 纸卡在指间轻轻一沉，空气安静",
+      "video_prompt": "Action: 小满的双手接住卡片，指尖捏稳两侧往回收，周医生的手在画面上方慢慢松开收回；小满把卡片举到眼前看了一眼上面写的日期，拇指在纸边上轻轻按住。\nCamera_Motion: Push In\nAmbiance_Audio: 卡片轻响，衣袖摩擦的窸窣声，挂钟的滴答"
+    },
+    {
+      "scene_id": "E15S21",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "预约卡"
+      ],
+      "scene_description": "竖屏中景：傍晚的出租屋，小满站在角落的小冰箱前，用磁贴把预约卡压在同一扇冰箱门上，退后一步看了看；窗外天光偏暖，台灯照亮一角。",
+      "utterances": [],
+      "source_text": "画面：格子 7，小满把预约卡贴在冰箱上，旁边写着“先照顾自己”。",
+      "image_prompt": "Scene: 竖屏 9:16 中景，傍晚的@[出租屋]：角落的简易厨房旁立着一台白色小冰箱，@[林小满]站在冰箱前，穿着浅灰针织开衫与深色家居裤，齐肩黑直发别在耳后，手里捏着那张@[预约卡]，正用一枚小磁贴把它压在冰箱门的中段；冰箱门上已经贴着一张手写的便签，纸上写着“先照顾自己”；窗边透进暖黄的天光，台灯在旁边亮着。\nComposition:\n  shot_type: Medium Shot\n  lighting: 窗外的傍晚暖光（约 3500K）从右侧斜进来，台灯的暖黄补在冰箱门上，室内整体偏暖，冰箱的白被染成浅黄，浅景深\n  ambiance: 傍晚的屋子安静，暖光在冰箱门上铺开一小片",
+      "video_prompt": "Action: 小满把预约卡按在冰箱门上，用磁贴压住卡的上角，退后半步，歪头看了看那张卡和旁边写着“先照顾自己”的便签，伸手把卡片抚平，然后转身走向窗边。\nCamera_Motion: Pan Left\nAmbiance_Audio: 磁贴吸上冰箱门的轻响，拖鞋在地板上的声音，窗外傍晚隐约的车声",
+      "source_anchor": {
+        "start": 538,
+        "end": 570
+      }
+    },
+    {
+      "scene_id": "E15S22",
+      "duration_seconds": 4,
+      "characters_in_scene": [],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "预约卡"
+      ],
+      "scene_description": "竖屏特写：冰箱门上，磁贴压着预约卡，卡面的日期与手写时间清清楚楚；旁边一张手写便签写着“先照顾自己”，字迹歪斜，纸角翘起。",
+      "utterances": [],
+      "source_text": "",
+      "image_prompt": "Scene: 竖屏 9:16 特写，@[出租屋]里白色小冰箱的冷藏门，一枚浅色磁贴压着一张@[预约卡]的上角，卡面印着日期与一行手写的时间；旁边贴着一张裁得不太齐的便签纸，手写着“先照顾自己”四个字，字迹歪斜，纸角微微翘起；冰箱门表面泛着哑光的白，倒映着一点台灯的暖光。\nComposition:\n  shot_type: Close-up\n  lighting: 侧面台灯的暖黄光（约 3000K）斜照在纸面上，卡片的纸纹与便签的折痕清晰，浅景深虚化冰箱边缘\n  ambiance: 冰箱压缩机轻微的嗡鸣，画面静得温柔",
+      "video_prompt": "Action: 磁贴把卡片压得服帖，便签的纸角被冰箱门缝透出的气流轻轻掀了一下又落下；卡片面上的手写时间在暖光里清晰稳定。\nCamera_Motion: Static\nAmbiance_Audio: 冰箱压缩机的低鸣，偶尔一声磁贴轻微的吸附声，窗外远处的夜声"
+    },
+    {
+      "scene_id": "E15S23",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "出租屋"
+      ],
+      "props": [
+        "手机",
+        "奖品清单"
+      ],
+      "scene_description": "竖屏中景：夜里，小满侧躺在床上，被子拉到胸口，手机扣在床头的小书桌上，屏幕已经熄了；桌上那份卷边的奖品清单被合上压平，台灯调得很暗。",
+      "utterances": [],
+      "source_text": "下集钩子：当晚，她第一次没有靠刷兑奖清单入睡。",
+      "image_prompt": "Scene: 竖屏 9:16 中景，夜里的@[出租屋]：@[林小满]侧躺在床上，浅色被子拉到胸口，齐肩黑直发散在枕头上，眼睛轻轻闭着，呼吸平稳；床边的小书桌上，一部@[手机]屏幕朝下扣着，屏幕边缘透出一线微光；旁边放着那份卷边的@[奖品清单]，纸页被合起来压平，台灯调到最暗，暖黄的光只照亮桌角一小块；窗帘缝里透进一线街灯的凉光。\nComposition:\n  shot_type: Medium Shot\n  lighting: 床头台灯极暗的暖光（约 2700K）只勾出被角与桌面轮廓，手机屏幕边缘漏出一线冷光，窗帘缝的街灯在墙面留一道淡蓝，整体低照度\n  ambiance: 房间安静，被子随呼吸轻轻起伏，空气里有夜晚的静",
+      "video_prompt": "Action: 她侧躺着，睫毛轻轻动了一下，呼吸慢慢变沉，手从被沿放松地滑下来；桌上扣着的手机震了一下又安静，屏幕边缘的微光闪了一瞬便熄掉，她没有伸手去拿。\nCamera_Motion: Pull Out\nAmbiance_Audio: 窗外远处的夜声，被子轻响，手机震动一下的闷响，冰箱的低鸣",
+      "source_anchor": {
+        "start": 571,
+        "end": 594
+      }
+    }
+  ]
+}

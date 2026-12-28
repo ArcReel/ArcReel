@@ -1,0 +1,667 @@
+{
+  "title": "过期",
+  "episode": 10,
+  "content_mode": "drama",
+  "hook": "她把手机扣在地上，黑暗吞掉提示音；母亲连续 7 个未接来电亮在屏幕上——家里要打进来了。",
+  "next_episode_teaser": "母亲打来电话，屏幕上显示“已连续未接 7 次”。",
+  "novel": {
+    "title": "中国锦鲤",
+    "chapter": "过期"
+  },
+  "metadata": {
+    "generator": "deepseek-flash",
+    "status": "draft",
+    "created_at": "2026-12-28T03:39:28.368845+00:00",
+    "updated_at": "2026-12-28T03:39:28.368845+00:00",
+    "revision_source_digest": "0b0843026165ff9a0f5afc9fb1734f8f83fdd5dfab27227e95e3f09b34e60638",
+    "revision": 1
+  },
+  "scenes": [
+    {
+      "scene_id": "E10S01",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏中景：深夜的商铺门口，店内灯已熄，招牌灯还亮着；小满站在玻璃门前低头看手机，屏幕跳到 23:58，她的眉头轻轻一皱，玻璃上叠出自己的倒影。",
+      "utterances": [],
+      "source_text": "画面：格子 1，商铺门口。小满看时间：23:58。",
+      "image_prompt": "Scene: 竖屏中景，深夜的@[城市街道]边一家商铺的玻璃门前，店内灯已熄，只有招牌灯箱还亮着，把门楣与台阶照出一层冷白；@[林小满]站在门前，齐肩黑直发别在耳后，浅灰针织开衫外搭一件薄外套，肩上斜挎着帆布包，低头看着手里的@[手机]，屏幕的冷白光映在她的下巴与指尖上，屏幕上显示时间“23:58”；门内漆黑，玻璃上叠出她自己的倒影，街边梧桐的影子落在人行道上。\nComposition:\n  shot_type: Medium Shot\n  lighting: 招牌灯箱的冷白光从上方罩下来，把她的影子压在地面上，手机屏幕的冷光从下方补亮她的下颌，街边路灯的暖黄在远处虚成光斑，整体偏冷\n  ambiance: 深夜的街道空荡，玻璃门映出她的倒影与街灯的一点亮，夜风把她的头发吹动",
+      "video_prompt": "Action: 她走到玻璃门前停下，抬手点亮手机看了一眼，屏幕上跳出时间“23:58”，眉头轻轻皱了一下，随即抬眼看向玻璃门内黑掉的店铺；门里一点光都没有，招牌灯的冷光落在她仰起的脸上。\nCamera_Motion: Push In\nAmbiance_Audio: 深夜街道的空旷底噪，远处一辆车驶过，鞋底踩在人行道上的轻响",
+      "source_anchor": {
+        "start": 61,
+        "end": 86
+      }
+    },
+    {
+      "scene_id": "E10S02",
+      "duration_seconds": 5,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [],
+      "scene_description": "极近特写：玻璃门上贴着一张白色营业牌，黑字写着“营业时间 10:00—22:00。”，边角翘起；玻璃里映着招牌的冷光与她半张脸的倒影，指尖正按在牌子旁。",
+      "utterances": [],
+      "source_text": "门上的牌子：“营业时间 10:00—22:00。”",
+      "image_prompt": "Scene: 极近特写，@[城市街道]边商铺的玻璃门上贴着一张白色营业牌，牌面上一行黑字写着“营业时间 10:00—22:00。”，纸边被潮气翘起；玻璃里映着招牌灯箱的冷白反光与@[林小满]的半张脸倒影，她的指尖正按在牌子旁的玻璃上，指腹被冷光照得发白。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 招牌灯箱的冷白从上方斜照在牌子上，白底泛着青，玻璃反光在她的倒影上叠出一层薄亮，浅景深\n  ambiance: 玻璃上凝着一层夜雾，牌子翘起的纸边被风吹得轻颤",
+      "video_prompt": "Action: 她的指尖顺着牌子上的那行字滑过去，在“22:00”后面停下，指腹在“22:00”上按了一下；玻璃里的倒影跟着动，招牌灯的冷光在玻璃上慢慢晃。\nCamera_Motion: Tilt Down\nAmbiance_Audio: 深夜街道的安静，远处卷帘门落下的声响被拉得很远，指尖擦过玻璃的轻响",
+      "source_anchor": {
+        "start": 87,
+        "end": 112
+      }
+    },
+    {
+      "scene_id": "E10S03",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：小满站在暗掉的店门前，把手机上的导航页面朝玻璃门举了举，嘴角扯出一个无奈的自嘲；招牌的冷光照着她，眼底有掩不住的倦色。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "导航让我来的。"
+        }
+      ],
+      "source_text": "小满：“导航让我来的。”",
+      "image_prompt": "Scene: 竖屏近景，@[林小满]站在@[城市街道]边商铺的玻璃门前，齐肩黑直发别在耳后，浅灰针织开衫外套着薄外套，肩上的帆布包带勒在肩上，一只手把@[手机]举起来朝向玻璃门，屏幕上还亮着导航页面；她偏头看着门上的营业牌，嘴角扯出一个无奈的自嘲，眼下的青色在冷光里清清楚楚。玻璃门内一片黑，门楣招牌灯从上方照下来。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 招牌灯箱的冷白光从上方落在她的额发与鼻梁，手机屏幕的冷白从手中照到她的指尖与下颌，背景夜色偏蓝暗，浅景深\n  ambiance: 玻璃上她的倒影与真身叠在一起，夜风把她额前的碎发吹动",
+      "video_prompt": "Action: 她把手机屏幕朝玻璃门举了举，又低头看了一眼，抬眼看向门上的营业牌，嘴角扯了一下，摇着头说出那句话；说完把手机收回，指尖在屏幕上轻轻敲了一下。\nCamera_Motion: Static\nAmbiance_Audio: 她带着苦笑的声音在空街上显得很轻，远处一声车鸣，夜风声",
+      "source_anchor": {
+        "start": 113,
+        "end": 125
+      }
+    },
+    {
+      "scene_id": "E10S04",
+      "duration_seconds": 4,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "极近特写：手机屏幕顶端的时间从 23:58 跳成 23:59，兑奖券详情页上“有效期至 今日 24:00”一行字亮着；她的拇指压在屏幕下缘，一动不动。",
+      "utterances": [],
+      "source_text": "音效：倒计时最后一秒。",
+      "image_prompt": "Scene: 极近特写，@[手机]屏幕上是兑奖券的详情页面，上方一栏写着“有效期至 今日 24:00”，屏幕顶端的时间显示“23:59”，页面上还有一张红白色的券面与几行小字规则；@[林小满]的拇指压在屏幕下缘，指腹绷着没有滑动。屏幕边角的磨损与细小贴纸清晰，背景是@[城市街道]夜色虚化的店招光影。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光是主光源，冷白光向上照亮拇指与掌缘，屏幕高光在时间数字上形成一小点亮斑，四周压暗，浅景深\n  ambiance: 屏面的冷光在指腹下投出一小圈光晕，屏幕的光随秒数跳动微微闪了一下",
+      "video_prompt": "Action: 屏幕顶端的时间从“23:58”跳到“23:59”，最后一位数字亮了一下；她的拇指压在屏幕下缘一动不动，屏幕的光在她指腹上晃了一下。\nCamera_Motion: Static\nAmbiance_Audio: 一声像秒针落定的滴答声，深夜街道的风声，远处模糊的车流",
+      "source_anchor": {
+        "start": 126,
+        "end": 137
+      }
+    },
+    {
+      "scene_id": "E10S05",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏中景：玻璃门从里面推开一道缝，穿围裙的年轻店员探出半个身子；小满连忙上前半步，把手机屏幕朝门缝举过去，语气小心而恳切。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "我就用一张券，两分钟。"
+        }
+      ],
+      "source_text": "画面：格子 2，店员从门内探头。\n小满：“我就用一张券，两分钟。”",
+      "image_prompt": "Scene: 竖屏中景，@[城市街道]边商铺的玻璃门被从里面推开一道缝，一个穿深色围裙的年轻店员探出半个身子，一只手扶着门边，脸上带着被打扰的疲惫与防备；@[林小满]站在门外的台阶上，上前半步，把@[手机]的屏幕朝向门缝举过去，屏幕上亮着兑奖券页面，她微微弯着腰，语气小心；门里是漆黑的店铺，只有柜台后一盏小灯亮着。\nComposition:\n  shot_type: Medium Shot\n  lighting: 门缝里漏出的暖黄小灯打在店员半张脸上，门外招牌灯的冷白罩着她的肩与举起的手机，屏幕的冷白从中间亮开，三种光在门缝处交叠，浅景深\n  ambiance: 门缝里的浮尘在暖光里飘动，夜风绕过门框吹动她的发丝",
+      "video_prompt": "Action: 玻璃门被拉开一道缝，店员探出半个身子，扶着门边往外看；小满立刻上前半步，弯下腰把手机屏幕举到门缝前，指尖点了点屏幕上的券，恳切地说着；店员的视线落在屏幕上，眉头没有松开。\nCamera_Motion: Push In\nAmbiance_Audio: 门锁“咔”地一声弹开，门轴摩擦的轻响，她略快的话音，街边远远的车声",
+      "source_anchor": {
+        "start": 157,
+        "end": 190
+      }
+    },
+    {
+      "scene_id": "E10S06",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：从她肩后拍向玻璃门缝，穿围裙的店员半张脸偏出来，眼皮垂着，语气客套而冷淡；前景是她举着手机的手与半侧肩头，僵在门外。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "店员",
+          "text": "系统关了，明天再来。"
+        }
+      ],
+      "source_text": "店员：“系统关了，明天再来。”",
+      "image_prompt": "Scene: 竖屏近景，从@[林小满]的肩后拍向玻璃门缝：她的浅灰针织开衫肩线与举着@[手机]的手占住画面右下前景，虚着；门缝里，穿深色围裙的年轻店员半张脸偏出来，一只手扶在门框边，眼皮垂着，嘴角没有笑，正开口回话。门里柜台后那盏暖黄小灯映在店员的侧脸上，玻璃门上还贴着营业牌的一角；她身后是夜色里的@[城市街道]，路灯的暖黄与招牌的冷白在她肩头交叠。\nComposition:\n  shot_type: Close-up\n  lighting: 门缝内的暖黄小灯打在店员脸上，门外招牌灯的冷白从上方勾出门框与前景肩头的轮廓，冷暖在门缝处切开，浅景深\n  ambiance: 门缝很窄，空气在缝里慢慢流动，玻璃上凝着一层夜雾",
+      "video_prompt": "Action: 店员扶着门边，眼皮都没抬，肩头往门后缩了一点，语气平平地丢下一句；说着手已经要往回带门，门缝一点点变窄。\nCamera_Motion: Static\nAmbiance_Audio: 店员略带不耐烦的声音，门轴轻响，夜里一阵风穿过街道",
+      "source_anchor": {
+        "start": 191,
+        "end": 206
+      }
+    },
+    {
+      "scene_id": "E10S07",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：小满一只手抵在门边上，另一只手把手机往门缝里再递近一点，声音抬高了些，眉眼里有一点急；招牌的冷光落在她仰起的脸上。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "可明天它就过期了。"
+        }
+      ],
+      "source_text": "小满：“可明天它就过期了。”",
+      "image_prompt": "Scene: 竖屏近景，@[林小满]站在@[城市街道]边商铺的玻璃门前，一只手掌抵在门边上，另一只手把@[手机]往门缝方向再递近一点，屏幕上亮着兑奖券的页面；她微微仰着脸，眉头蹙起，眼睛里有一点急，齐肩黑直发被夜风吹到颊边，浅灰针织开衫的领口松着。门缝里透出一线暖黄，玻璃上她的倒影被门框切成两半。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 招牌灯箱的冷白从上方落在她仰起的脸上，门缝漏出的暖黄细细一条扫在她的手背与手机边缘，屏幕的冷白从手中映着下颌，浅景深\n  ambiance: 门缝里的暖光落在她的指尖上，夜风把她的碎发吹乱了一点",
+      "video_prompt": "Action: 她把手掌抵在门边，另一只手把手机往门缝里再递近一点，抬高了声音，眉头皱得更紧；说完嘴唇还张着，眼睛盯着门缝里的那张脸，等一个回答。\nCamera_Motion: Push In\nAmbiance_Audio: 她的声音抬高又发紧，门轴的轻响，远处车流像隔着一层夜雾",
+      "source_anchor": {
+        "start": 207,
+        "end": 221
+      }
+    },
+    {
+      "scene_id": "E10S08",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：门缝里，店员的脸往后收了收，嘴唇一撇丢下一句，手已经搭在门把上；前景是她虚化的肩与举着手机的手，门缝随门合拢一点点收窄。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "店员",
+          "text": "那没办法。"
+        }
+      ],
+      "source_text": "店员：“那没办法。”",
+      "image_prompt": "Scene: 竖屏近景，@[城市街道]边商铺的玻璃门缝里，穿深色围裙的年轻店员把脸往后收了收，一只手搭在门把上，眼神避开，嘴角一撇，正说完最后一句；画面左下前景是@[林小满]虚化的半侧肩与举着@[手机]的手。门缝内的暖黄小灯随着门合拢一点点收窄，玻璃上贴着营业牌的一角，门外的招牌灯照在玻璃上。\nComposition:\n  shot_type: Close-up\n  lighting: 门缝里漏出的暖黄小灯照在店员的脸与门把上，门外招牌灯的冷白勾出门框与玻璃上的雾气，前景压成暗色，浅景深\n  ambiance: 门缝里最后一线暖光正在变窄，玻璃门上她的倒影只剩半张脸",
+      "video_prompt": "Action: 店员撇了下嘴，脸往门后收回去，手往回一带，门缝一寸寸收窄，最后“咔”地一声合上；玻璃门上只剩小满自己的倒影和招牌灯的反光。\nCamera_Motion: Static\nAmbiance_Audio: 店员那句冷淡的话，门锁“咔”的一声，随后是街上的风",
+      "source_anchor": {
+        "start": 222,
+        "end": 232
+      }
+    },
+    {
+      "scene_id": "E10S09",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏中景：小满抬手拍在玻璃门上，掌心一下下落下去；门里一片漆黑，只有招牌灯的冷光照着她的背影，玻璃被拍出闷响，门板轻轻震动。",
+      "utterances": [],
+      "source_text": "画面：格子 3，小满拍门、打电话，无人回应。",
+      "image_prompt": "Scene: 竖屏中景，@[城市街道]边商铺的玻璃门前，@[林小满]侧身站着，一只手抬起掌心拍在玻璃门上，另一只手攥着@[手机]垂在身侧，齐肩黑直发被动作甩起又落下，浅灰针织开衫的肩线绷着；门内漆黑一片，柜台后那盏小灯也已经灭了，玻璃门被拍得映出她掌心的影子。招牌灯箱的冷白光从上方罩下来，她的影子在地上一颠一颠。\nComposition:\n  shot_type: Medium Shot\n  lighting: 招牌灯箱的冷白顶光把她的身影压在玻璃与地面上，门内几乎没有光，只有玻璃的反光把她的轮廓勾出一层，街灯暖黄在远处虚成一点，浅景深\n  ambiance: 玻璃门上蒙着一层夜雾，被她的掌心压出一个雾印",
+      "video_prompt": "Action: 她抬起手掌拍在玻璃门上，掌心一下下落下去，门板被拍得轻轻震动；她停下来侧耳听了听，门里一点反应也没有，她又抬起手，这回掌根砸得更重，随后手停在门板上没有收回。\nCamera_Motion: Shake\nAmbiance_Audio: 手掌拍在玻璃上的闷响一下接一下，门框的轻震声，店铺里死一样的安静",
+      "source_anchor": {
+        "start": 233,
+        "end": 255
+      }
+    },
+    {
+      "scene_id": "E10S10",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：小满把手机贴在耳边，另一只手还撑着门，肩膀慢慢垂下去；听筒里的等待音一声声响着，没人接，她的目光从门缝落到地面。",
+      "utterances": [],
+      "source_text": "画面：格子 3，小满拍门、打电话，无人回应。",
+      "image_prompt": "Scene: 竖屏近景，@[林小满]站在@[城市街道]边商铺的玻璃门前，一只手把@[手机]贴在耳边，另一只手撑着玻璃门面，屏幕上亮着拨号界面；她的肩膀慢慢垂下来，齐肩黑直发遮了半边脸，眼睛从门缝往下移到地面，招牌灯的冷白照着她的侧脸。门内一片黑。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 招牌灯箱的冷白从上方打在她的发顶与侧脸上，手机屏幕的微光从耳边映到她的颧骨，背景夜色偏蓝，浅景深\n  ambiance: 玻璃门上的雾气贴着她的掌心，夜风从街角卷过来",
+      "video_prompt": "Action: 她把手机贴紧耳朵，另一只手撑着门，听了很久，听筒里只有等待音；她拿下手机看了一眼屏幕，又贴回去，肩膀一点点塌下来，撑着门的手也慢慢滑了下去。\nCamera_Motion: Static\nAmbiance_Audio: 听筒里规律的等待音，一声无人接听的提示，街上的风声",
+      "source_anchor": {
+        "start": 233,
+        "end": 255
+      }
+    },
+    {
+      "scene_id": "E10S11",
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：小满背靠着玻璃门，垂下手里的手机，另一只手抹了一把脸；她眼里的火一点点熄成无力，轻声问出那句话，夜风把她的发丝吹到唇边。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "规则写得那么小，怎么让人看得到？"
+        }
+      ],
+      "source_text": "小满：“规则写得那么小，怎么让人看得到？”",
+      "image_prompt": "Scene: 竖屏近景，@[林小满]站在@[城市街道]边商铺的玻璃门前，背靠着门板，一只手垂在身侧攥着@[手机]，屏幕上还亮着那张兑奖券的小字规则页；她抬起另一只手抹了一下脸，齐肩黑直发别在耳后，眉眼里那股火气一点点散掉，嘴角往下垮，招牌灯箱的冷白从上方压在她的额头与肩线上，眼下疲惫得发青。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 招牌灯箱的冷白顶光从上方直压，脸上的阴影往下落，手机屏幕的冷白从身侧微微补一点，整体偏冷低饱和，浅景深\n  ambiance: 玻璃门上的雾气映出她半边的轮廓，街角的夜风轻轻卷过",
+      "video_prompt": "Action: 她攥着手机的手抬起来想再敲一下门，抬到一半却停在半空，慢慢垂下去；她抬手抹了一把脸，声音从急促一点点低下去，最后一句几乎是对着自己说；眼里那点火一点点灭了。\nCamera_Motion: Push In\nAmbiance_Audio: 她的声音由急转低，尾音发涩；街角的风声，远处一声店门铃响",
+      "source_anchor": {
+        "start": 267,
+        "end": 288
+      }
+    },
+    {
+      "scene_id": "E10S12",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏中景：小满蹲在马路牙子边，帆布包搁在脚边，手机的光照着她的脸；她在兑奖页面底部翻出主办方的客服电话，指尖停了一下才按下去。",
+      "utterances": [],
+      "source_text": "画面：格子 4，她蹲在路边，翻出主办方客服电话。",
+      "image_prompt": "Scene: 竖屏中景，深夜的@[城市街道]边，@[林小满]蹲在马路牙子旁，膝盖并拢，浅灰针织开衫的下摆堆在腿边，帆布包搁在脚边的地上；她双手捧着@[手机]，屏幕的光从下方照亮她的脸与指尖，屏幕上是一个兑奖页面底部，一串客服电话被点开；身后店铺的玻璃门暗着，路灯的暖黄把她的影子压成一团。\nComposition:\n  shot_type: Medium Shot\n  lighting: 路灯的暖黄从上方落在她的发顶与肩头，手机屏幕的冷白从下方照着脸，两种光在她鼻梁交界，路面泛着湿润的反光，浅景深\n  ambiance: 夜风把地上的落叶推着走，光里的浮尘缓缓飘",
+      "video_prompt": "Action: 她慢慢蹲下去，把手机捧到眼前，拇指在页面上往上滑，翻到页面底部的客服电话那一行，指尖停了一下才按下去；蹲姿让她的肩膀显得更小，屏幕的光把她的脸照得很白。\nCamera_Motion: Tilt Down\nAmbiance_Audio: 鞋底蹭过路沿的摩擦声，电话拨出的等待音，远处车流低沉",
+      "source_anchor": {
+        "start": 308,
+        "end": 332
+      }
+    },
+    {
+      "scene_id": "E10S13",
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：客服的机械语音一句一顿地从听筒里传出，小满蹲在路边举着手机，眼睛盯着地面；屏幕上的通话计时在跳，背景是空旷的黑夜街道。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "客服",
+          "text": "最终解释权归主办方所有。"
+        }
+      ],
+      "source_text": "客服（机械音）：“最终解释权归主办方所有。”",
+      "image_prompt": "Scene: 竖屏近景，@[林小满]蹲在@[城市街道]的路边，一只手把@[手机]贴在耳边，屏幕上显示通话中与跳动的计时数字；她的眼睛垂着盯在地面，齐肩黑直发垂在脸侧，浅灰针织开衫的领口松着，脸上被路灯的暖黄与屏幕的冷白一起照着，唇线绷紧；身后是空荡的人行道与远远的店招霓虹。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 路灯的暖黄从上方罩住她的头肩，手机屏幕的冷白从耳边映在颧骨与指节上，背景的夜色偏蓝，浅景深\n  ambiance: 夜风把她的头发吹得轻轻贴在脸颊，路面有零星的湿光",
+      "video_prompt": "Action: 听筒里传出一段机械而平稳的女声，一句一句公式化地念着；她蹲着没有动，握手机的手一点点收紧，指节泛白，嘴唇抿了一下，视线从地面抬起来一点又落回去。\nCamera_Motion: Static\nAmbiance_Audio: 听筒里略带电流的机械女声，一字一顿；街上的夜风，远处一声车笛",
+      "source_anchor": {
+        "start": 333,
+        "end": 355
+      }
+    },
+    {
+      "scene_id": "E10S14",
+      "duration_seconds": 9,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：小满蹲在路边，手机贴耳，声音忽然抬高又哽住，眼睛红了一圈；路灯的暖光落在她发抖的睫毛上，脚边搁着那只帆布包。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "那我算什么？一个负责奔跑的奖品使用者？"
+        }
+      ],
+      "source_text": "小满：“那我算什么？一个负责奔跑的奖品使用者？”",
+      "image_prompt": "Scene: 竖屏近景，@[林小满]蹲在@[城市街道]的路边，@[手机]贴着耳朵，齐肩黑直发被风吹乱，浅灰针织开衫的肩线缩着，她抬起眼看向前方，眼眶红了一圈，嘴唇张开正说话；路灯光从上方落在她发抖的睫毛与鼻尖上，另一侧的夜色偏蓝，她脚边搁着那只帆布包。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 路灯暖黄从上方斜落，把她的眼眶与鼻梁照出一点亮，背景商户的冷白灯箱光在远处虚成光斑，脸上半明半暗，浅景深\n  ambiance: 夜风把她额前的碎发吹动，空气里浮着细小的尘埃",
+      "video_prompt": "Action: 她握着手机的手从耳边挪开半寸，声音忽然抬高，说着一半哽住，喉头动了一下才把后半句说完；说完嘴唇发抖，眼睛红着盯向前方，胸口起伏。\nCamera_Motion: Push In\nAmbiance_Audio: 她的声音发颤、尾音破了一下，听筒里电流的轻响，夜里空旷的风",
+      "source_anchor": {
+        "start": 356,
+        "end": 380
+      }
+    },
+    {
+      "scene_id": "E10S15",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：听筒里的机械女声又响起，礼貌而空洞；小满举着手机停在耳边，眼神空了一下，像是没听见；街灯的光落在她肩上。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "客服",
+          "text": "请问还有什么可以帮您？"
+        }
+      ],
+      "source_text": "客服：“请问还有什么可以帮您？”",
+      "image_prompt": "Scene: 竖屏近景，@[林小满]蹲在@[城市街道]的路边，举着@[手机]的手停在耳边，屏幕还亮着通话界面；她的眼睛望着前方某个虚空的位置，脸上没什么表情，齐肩黑直发贴在颊边，浅灰针织开衫的肩头塌着；路灯光从上方落在她半张脸上，背景的街道空旷，远处卷帘门与招牌虚成暗色块。\nComposition:\n  shot_type: Close-up\n  lighting: 路灯暖黄从上方勾出她的发顶与肩线，手机屏幕的冷白从手边漏出一点，面部大半在柔和的暗部里，浅景深\n  ambiance: 夜风把她的衣角吹得轻轻响，路面的湿光映着路灯",
+      "video_prompt": "Action: 听筒里机械的女声又响起一句客套话，语气一成不变；她举着手机没有应声，眼睛空了一下，睫毛慢慢垂下来，握着手机的手指松松地垂着，没有挂断也没有回答。\nCamera_Motion: Static\nAmbiance_Audio: 听筒里公式化的女声与一声电流轻响，夜风声，远远的车流",
+      "source_anchor": {
+        "start": 381,
+        "end": 397
+      }
+    },
+    {
+      "scene_id": "E10S16",
+      "duration_seconds": 5,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "极近特写：她的拇指按在屏幕的红色挂断键上，通话计时定格，屏幕一暗；手指在按键上停了一拍才移开，屏幕的光从指缝里一点点灭掉。",
+      "utterances": [],
+      "source_text": "画面：格子 5，小满挂断电话。",
+      "image_prompt": "Scene: 极近特写，@[手机]屏幕的通话界面上，红色挂断键位于屏幕下方，@[林小满]的拇指正压在上面，屏幕一暗，通话计时数字定格在一串数字上；背景是@[城市街道]路面的暗色与路灯的暖黄散焦光斑，指节被屏幕最后的一点光照得发白。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光是主光源，冷白光在挂断的瞬间收暗，路灯暖黄从背景渗进来落在指节边缘，高对比，浅景深\n  ambiance: 屏幕的光灭掉后画面暗了一档，路面的反光还在指边微亮",
+      "video_prompt": "Action: 拇指压在红色挂断键上，屏幕上的通话计时停住，界面随即暗下去；她的拇指在按键上停了一拍才移开，屏幕的冷光从指缝里一点点灭掉。\nCamera_Motion: Static\nAmbiance_Audio: 通话被切断的“嘟”一声，随后是夜风与远处车流，很空",
+      "source_anchor": {
+        "start": 398,
+        "end": 413
+      }
+    },
+    {
+      "scene_id": "E10S17",
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [],
+      "scene_description": "竖屏中景：街边一块巨大的广告屏亮着，画面是金色光点与一尾红白锦鲤的剪影，屏下方一行白色标语“拥抱幸运，享受生活”；整条街被屏光染成蓝紫，蹲在路边的她仰起头。",
+      "utterances": [
+        {
+          "kind": "voiceover",
+          "speaker": null,
+          "text": "拥抱幸运，享受生活"
+        }
+      ],
+      "source_text": "画面：格子 5，小满挂断电话。街边大屏正在播“拥抱幸运，享受生活”。",
+      "image_prompt": "Scene: 竖屏中景，深夜@[城市街道]的街口，一块巨大的户外广告屏高挂在楼体上，屏幕里是金色光点与一尾红白锦鲤的剪影，屏幕下方一行白色标语清晰写着“拥抱幸运，享受生活”；屏光把路面、树影与对面店铺的墙面染成一片流动的蓝紫与金。画面下方，@[林小满]蹲在路边的身影只占一小块，仰着头看着那块屏。\nComposition:\n  shot_type: Medium Long Shot\n  lighting: 大屏的强烈自发光是主光源，蓝紫与金色的光从高处漫下来照亮整条街，路面反光把光铺开，人物在光里缩成小小一团剪影，高对比\n  ambiance: 广告屏的色彩缓慢流动，空气里浮着细尘，夜风把树影摇碎",
+      "video_prompt": "Action: 广告屏上的光点缓缓流动，锦鲤剪影摆了一下尾，标语一行字稳定地亮着；画面下方，蹲在路边的林小满慢慢抬起头，视线被那块屏拉了上去，脸被屏光染成蓝紫色。\nCamera_Motion: Tilt Up\nAmbiance_Audio: 广告屏扬声器里传出一段明亮的广告女声与轻快配乐，在空街上显得格外刺耳，夜风穿过",
+      "source_anchor": {
+        "start": 398,
+        "end": 432
+      }
+    },
+    {
+      "scene_id": "E10S18",
+      "duration_seconds": 6,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：小满蹲在路边仰着头看广告，广告屏的蓝紫光落在她脸上；她的嘴角慢慢牵起一个笑，眼里却没有一点笑意，比哭还难看。",
+      "utterances": [],
+      "source_text": "她抬头看广告，忽然笑了一下，比哭还难看。",
+      "image_prompt": "Scene: 竖屏近景，@[城市街道]的路边，@[林小满]蹲着仰起头，齐肩黑直发垂在颊侧，浅灰针织开衫的领口松着，脸被远处广告屏的蓝紫色光打亮，路灯光从另一侧勾出她的轮廓；她的嘴角慢慢牵起一个笑，眼睛却没有笑，眼底泛着发涩的红。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 广告屏的蓝紫冷光从侧上方照在她大半张脸上，路灯的暖黄在另一侧勾边，冷暖在她脸侧交界，背景夜色深蓝，浅景深\n  ambiance: 远处的广告光在她脸上缓缓流动，夜风把她的发丝吹起",
+      "video_prompt": "Action: 她仰着脸看着广告屏，嘴唇先动了一下，随后嘴角一点点牵起来，牵成一个笑，笑意在眼睛里完全落了空；笑到一半，她的嘴唇微微发抖，眼睫颤了两下。\nCamera_Motion: Push In\nAmbiance_Audio: 广告里明亮的女声与配乐继续响着，和她的沉默贴在一起，夜风很轻",
+      "source_anchor": {
+        "start": 433,
+        "end": 453
+      }
+    },
+    {
+      "scene_id": "E10S19",
+      "duration_seconds": 9,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [],
+      "scene_description": "竖屏近景：广告屏的光在她脸上流动，小满蹲着仰头，嘴角的笑慢慢垮下去，轻声问出那句话；声音散在空街的夜风里，没有人回答。",
+      "utterances": [
+        {
+          "kind": "dialogue",
+          "speaker": "林小满",
+          "text": "幸运……就是让我证明规则没错吗？"
+        }
+      ],
+      "source_text": "小满：“幸运……就是让我证明规则没错吗？”",
+      "image_prompt": "Scene: 竖屏近景，@[城市街道]的路灯与广告屏光下，@[林小满]蹲在路边仰着头，齐肩黑直发被风吹散，浅灰针织开衫的肩线塌着，嘴角那点笑已经垮下去，眼睛半垂着，嘴唇微张正轻声说话；一半脸被广告屏的蓝紫光照着，另一半浸在路灯光里，路沿与树影斜在她的身后。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 广告屏的蓝紫冷光从侧上方照在她一半脸上，路灯的暖黄从另一侧兜住她的肩与发梢，冷暖在她鼻梁上交界，背景夜色深蓝，浅景深\n  ambiance: 光斑在她脸上随着广告画面缓缓流动，风把她的发丝吹到唇边",
+      "video_prompt": "Action: 她的笑一点点垮下去，眼睛垂了半寸，嘴唇轻轻张开，说得很慢，声音散在夜里；说完她没有动，广告屏的光在她脸上流过一层又一层，远处的大屏还在亮。\nCamera_Motion: Static\nAmbiance_Audio: 她的声音很轻、几乎被广告的配乐盖过去，配乐仍在响，夜风空荡",
+      "source_anchor": {
+        "start": 454,
+        "end": 475
+      }
+    },
+    {
+      "scene_id": "E10S20",
+      "duration_seconds": 7,
+      "characters_in_scene": [],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "极近特写：她托着手机蹲在路边，屏幕中央弹出一张灰底通知：“3 张券已过期”，下面的券面依次变灰；屏光映在她指腹上，路面的反光冷着。",
+      "utterances": [
+        {
+          "kind": "voiceover",
+          "speaker": null,
+          "text": "3 张券已过期"
+        }
+      ],
+      "source_text": "画面：格子 6，手机连续弹出：3 张券已过期、2 张券已过期、1 张券已过期。",
+      "image_prompt": "Scene: 极近特写，@[手机]屏幕被一只手掌托在@[城市街道]路边，屏幕中央弹出一张灰底的系统通知，白字写着“3 张券已过期”，通知下方是几张已经变灰的兑奖券缩略图；拇指停在屏幕下缘，指腹被屏光照得发白。背景是虚化的路沿与路灯暖黄光斑，屏幕边角磨损与细小贴纸入画。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光是主光源，冷白光向上照亮掌纹与拇指，灰色通知压暗了屏幕整体亮度，背景路灯光斑散成暖黄，浅景深\n  ambiance: 屏幕的冷光在掌心里铺开一小片，通知一条条往上顶",
+      "video_prompt": "Action: 屏幕亮了一下，一条灰底通知从上方落下：“3 张券已过期”，在屏幕中央停了一瞬；她的拇指悬在屏幕下方没有动，掌心里能看见的只有一层冷光。\nCamera_Motion: Static\nAmbiance_Audio: 一声短促干脆的提示音，带着一点空落的回响；夜风与远处车流垫在底下",
+      "source_anchor": {
+        "start": 494,
+        "end": 533
+      }
+    },
+    {
+      "scene_id": "E10S21",
+      "duration_seconds": 6,
+      "characters_in_scene": [],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "极近特写：第二张灰底通知滑下来压在第一张上面：“2 张券已过期”，屏幕的光暗了一档；她托着手机的手往下一沉，拇指仍没有动。",
+      "utterances": [
+        {
+          "kind": "voiceover",
+          "speaker": null,
+          "text": "2 张券已过期"
+        }
+      ],
+      "source_text": "画面：格子 6，手机连续弹出：3 张券已过期、2 张券已过期、1 张券已过期。",
+      "image_prompt": "Scene: 极近特写，@[手机]屏幕被托在@[城市街道]路边，屏幕上的通知叠了一层，最上面一张灰底白字写着“2 张券已过期”，下面那张“3 张券已过期”还压着；屏幕的亮度又暗了一截，几张券的缩略图依次变灰。拇指停在屏幕边缘没有滑动，背景是虚化的路灯光斑与蹲着时露出的一截膝盖。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光是主光源，冷白光被灰色通知压得发闷，照亮拇指的指腹与掌缘，背景路灯光斑暖黄虚化，浅景深\n  ambiance: 屏幕的光又沉下去一层，通知的边缘叠出一线灰影",
+      "video_prompt": "Action: 第二张灰色通知从上方滑下来，压在上一张上面：“2 张券已过期”；屏幕的光随之暗了一档，她托着手机的手微微往下一沉，拇指没有动。\nCamera_Motion: Static\nAmbiance_Audio: 又一声提示音，比上一声更短，夜风从手机边掠过",
+      "source_anchor": {
+        "start": 494,
+        "end": 533
+      }
+    },
+    {
+      "scene_id": "E10S22",
+      "duration_seconds": 6,
+      "characters_in_scene": [],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "极近特写：第三张灰底通知滑下来：“1 张券已过期”，通知叠了满屏，兑奖券列表整片变灰；屏幕的光降到最低，只剩文字的一层白。",
+      "utterances": [
+        {
+          "kind": "voiceover",
+          "speaker": null,
+          "text": "1 张券已过期"
+        }
+      ],
+      "source_text": "画面：格子 6，手机连续弹出：3 张券已过期、2 张券已过期、1 张券已过期。",
+      "image_prompt": "Scene: 极近特写，@[手机]屏幕被托在@[城市街道]路边，三张灰底通知叠在一起，最上面一张白字写着“1 张券已过期”；屏幕底下的兑奖券列表已经全部变灰，屏幕整体亮度降到最低，几乎只剩文字的一层白。拇指停在屏幕下缘，指节没有用力，背景夜色压得很暗。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 屏幕自发光降到最低的一档，冷白光在黑暗里只剩一处灰亮的方块，照亮拇指的一点边缘，四周几乎全黑，高对比\n  ambiance: 屏幕的光像被抽走一样，通知一层层压在屏面上，空气安静",
+      "video_prompt": "Action: 最后一条灰色通知慢慢滑下来，压在最上面：“1 张券已过期”；屏面亮度沉着地降下去，整块屏幕灰成一片，她的拇指始终没有动。\nCamera_Motion: Static\nAmbiance_Audio: 第三声提示音低而短，随后是很长的一段安静，只有夜风",
+      "source_anchor": {
+        "start": 494,
+        "end": 533
+      }
+    },
+    {
+      "scene_id": "E10S23",
+      "duration_seconds": 7,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏近景：小满蹲在路边，垂眼看着屏幕上叠成一片的灰色通知，拇指抬起来又停住，最终没有点下去；广告屏的残光在她脸上一点点暗下去。",
+      "utterances": [],
+      "source_text": "画面：格子 7，小满没有再去抢。",
+      "image_prompt": "Scene: 竖屏近景，@[城市街道]的路边，@[林小满]蹲着，双手捧着@[手机]，屏幕上叠着几张灰色的过期通知，冷白的光照在她脸上；她的拇指抬到屏幕上方又停住，眼睛垂着，脸上没有一点动作的欲望，齐肩黑直发垂在颊侧，浅灰针织开衫的肩头垮着；身后是空旷的人行道与远处渐渐暗下的广告屏光。\nComposition:\n  shot_type: Medium Close-up\n  lighting: 手机屏幕的冷白从下方照着她的脸，远处广告屏的蓝紫残光从侧上方慢慢减弱，路灯光落在她的发顶，整体转暗，浅景深\n  ambiance: 夜风把她的头发吹起一线，空气安静下来，屏幕的光不再闪烁",
+      "video_prompt": "Action: 她垂眼看着屏幕上叠成一片的灰色通知，拇指抬起来，停在屏幕上方，停了两三秒，又慢慢放回膝盖上；她没有去点任何按钮，远处广告屏的残光在她脸上一点点退下去。\nCamera_Motion: Static\nAmbiance_Audio: 极静，远处广告的音乐被风扯得断断续续，一声很轻的呼气",
+      "source_anchor": {
+        "start": 534,
+        "end": 550
+      }
+    },
+    {
+      "scene_id": "E10S24",
+      "duration_seconds": 8,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "竖屏中景：小满蹲在路边，双手把手机翻过来，屏幕朝下扣在粗糙的水泥地上；屏光从她指缝里被压灭，手在机背上停了一下才慢慢松开。",
+      "utterances": [],
+      "source_text": "她把手机扣在地上，黑暗吞掉所有提示音。",
+      "image_prompt": "Scene: 竖屏中景，@[城市街道]的路边，@[林小满]蹲着，双手捧着@[手机]向下翻转，屏幕朝下扣在粗糙的水泥地面上，屏幕的光从她指缝间被压灭；她的齐肩黑直发垂下来遮住半张脸，浅灰针织开衫的袖子堆在手腕，膝盖抵着路沿，脚边的帆布包倒了一半。路灯光落在她拱起的肩背上，地上扬起一小层灰。\nComposition:\n  shot_type: Medium Shot\n  lighting: 路灯的暖黄顶光落在她的肩背与地面上，手机屏幕的光在扣下的瞬间从指缝里溢出一道亮边随即灭掉，画面暗一档，浅景深\n  ambiance: 地面粗糙的水泥颗粒在光里清晰，被手机压出一小片尘",
+      "video_prompt": "Action: 她双手拿着手机，慢慢把它翻过去，掌心朝下，把屏幕扣在水泥地上；屏幕上最后一点光被她自己的手掌压灭，她的手指在机背上按了一下，才慢慢松开。\nCamera_Motion: Tilt Down\nAmbiance_Audio: 手机壳磕在水泥地上的一声闷响，屏幕熄灭后最后的提示音被闷在地里，夜风",
+      "source_anchor": {
+        "start": 550,
+        "end": 569
+      }
+    },
+    {
+      "scene_id": "E10S25",
+      "duration_seconds": 6,
+      "characters_in_scene": [],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "极近特写：扣在地上的手机屏幕朝下，边框缝里最后一丝光灭了；机身在地面上闷闷地震了一下又停住，四周的夜色一点点合拢。",
+      "utterances": [],
+      "source_text": "她把手机扣在地上，黑暗吞掉所有提示音。",
+      "image_prompt": "Scene: 极近特写，@[城市街道]的路边水泥地上，@[手机]屏幕朝下扣着，只露出磨损的金属边框与一角细小的贴纸，边框缝里透出的最后一丝光正在变暗；机身在地面上投出一小片阴影，路沿的混凝土颗粒与一片枯叶入画，四周的夜色浓重。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 唯一的光是手机边框缝里漏出的那一点冷白，正迅速变暗；路灯光只扫到机身的一侧金属边，画面大部分沉在暗部，高对比\n  ambiance: 暗处的空气几乎凝固，一片枯叶的边缘被风掀了一下",
+      "video_prompt": "Action: 扣在地上的手机边框缝里那丝光暗下去，机身在地面上闷闷地震了一下、又震了一下，随后彻底停住；四周的暗部一点点合拢，把那点光吞干净。\nCamera_Motion: Pull Out\nAmbiance_Audio: 一阵被压在地里的闷响震动，随后提示音被彻底掐断，只剩夜风越来越清晰",
+      "source_anchor": {
+        "start": 550,
+        "end": 569
+      }
+    },
+    {
+      "scene_id": "E10S26",
+      "duration_seconds": 12,
+      "characters_in_scene": [
+        "林小满"
+      ],
+      "scenes": [
+        "城市街道"
+      ],
+      "props": [
+        "手机"
+      ],
+      "scene_description": "极近特写：扣在地上的手机忽然震动亮屏，来电界面显示“林母”与一行“已连续未接 7 次”；手机在地面上嗡嗡打转，她的指尖伸过来停在半寸外，没有碰它。",
+      "utterances": [
+        {
+          "kind": "voiceover",
+          "speaker": null,
+          "text": "已连续未接 7 次"
+        }
+      ],
+      "source_text": "下集钩子：母亲打来电话，屏幕上显示“已连续未接 7 次”。",
+      "image_prompt": "Scene: 极近特写，@[城市街道]路边水泥地上的@[手机]忽然震动亮屏，机身在地面上轻轻打转，屏幕翻亮的一瞬照亮了地上的混凝土颗粒与一片枯叶；来电界面上方显示“林母”两个字，下面一行字清清楚楚：“已连续未接 7 次”；屏幕的光映在@[林小满]伸过来又停住的手指上，她的手停在机身半寸之外。\nComposition:\n  shot_type: Extreme Close-up\n  lighting: 手机屏幕的冷白是主光源，从地面上向上打亮周边的水泥与她的指尖，来电界面的白字轻微过曝，四周夜色浓黑，高对比\n  ambiance: 屏幕的光随震动在地面上晃动，暗处的空气像被这阵震动搅开",
+      "video_prompt": "Action: 扣在地上的手机忽然震动起来，机身在地面上嗡鸣打转，屏幕被震得翻亮，来电界面亮起“林母”与“已连续未接 7 次”；一只手指伸过来停在机身半寸外，没有碰它，手机还在震，屏幕的光在街面上一跳一跳。\nCamera_Motion: Shake\nAmbiance_Audio: 手机压在地面上的一阵阵蜂鸣震动，来电铃声闷闷地响着，夜风从空街上穿过",
+      "source_anchor": {
+        "start": 570,
+        "end": 599
+      }
+    }
+  ]
+}
