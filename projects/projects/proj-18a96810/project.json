@@ -6,9 +6,9 @@
   "style": "真人电视剧风格，精品短剧画风，大师级构图",
   "episodes": [
     {
-      "episode": 31,
+      "episode": 1,
       "title": "一亿从天而降",
-      "script_file": "scripts/episode_31.json",
+      "script_file": "scripts/episode_1.json",
       "source_origin": "own",
       "hook": "HR 抬头：“你确定？现在就业环境可不太好。”——辞职这一步迈出去就没有回头路，观众想知道她会不会真的按下提交。",
       "outline": {
@@ -20,13 +20,13 @@
         ],
         "next_episode_teaser": "HR 抬头：“你确定？现在就业环境可不太好。”"
       },
-      "item_id_high_water": 52,
+      "item_id_high_water": 26,
       "source_kind": "screenplay"
     },
     {
-      "episode": 32,
+      "episode": 2,
       "title": "辞职以后",
-      "script_file": "scripts/episode_32.json",
+      "script_file": "scripts/episode_2.json",
       "source_origin": "own",
       "hook": "辞职申请已交、倒计时已跳，机场广播响起，她第一次发现自己的目的地不止一个——观众等着看她如何面对第一张“自费”机票。",
       "outline": {
@@ -38,12 +38,13 @@
         ],
         "next_episode_teaser": "机场广播响起，她第一次发现，自己的目的地不止一个。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 20
     },
     {
-      "episode": 33,
+      "episode": 3,
       "title": "第一张机票",
-      "script_file": "scripts/episode_33.json",
+      "script_file": "scripts/episode_3.json",
       "source_origin": "own",
       "hook": "落地后第一条奖品提醒就是“6 小时后到期”的海边晚餐券——自由的旅程刚起步，倒计时已经贴到脸上。",
       "outline": {
@@ -55,12 +56,13 @@
         ],
         "next_episode_teaser": "落地后，她收到第一条奖品提醒：“您的海边晚餐券将在 6 小时后到期。”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 22
     },
     {
-      "episode": 34,
+      "episode": 4,
       "title": "一亿有多重",
-      "script_file": "scripts/episode_34.json",
+      "script_file": "scripts/episode_4.json",
       "source_origin": "own",
       "hook": "她算完账、决定“先去眼前的”，打车到甜品店门口却发现店还没开门——第一场规则博弈即将开始。",
       "outline": {
@@ -72,12 +74,13 @@
         ],
         "next_episode_teaser": "她打车到店门口，发现甜品店还没开门。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 19
     },
     {
-      "episode": 35,
+      "episode": 5,
       "title": "免费甜品",
-      "script_file": "scripts/episode_35.json",
+      "script_file": "scripts/episode_5.json",
       "source_origin": "own",
       "hook": "她刚学会“发五分钟呆”，手机就震动：下一张券 47 分钟后到期——喘息永远比提醒迟到一步。",
       "outline": {
@@ -89,12 +92,13 @@
         ],
         "next_episode_teaser": "手机震了一下——“您的下一张券将在 47 分钟后到期。”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 24
     },
     {
-      "episode": 36,
+      "episode": 6,
       "title": "下班时间",
-      "script_file": "scripts/episode_36.json",
+      "script_file": "scripts/episode_6.json",
       "source_origin": "own",
       "hook": "商场闭店音乐里，她打开购票软件，发现下一站航班在凌晨四点——身体的第一道裂缝已经出现。",
       "outline": {
@@ -106,12 +110,13 @@
         ],
         "next_episode_teaser": "她打开购票软件，发现下一站航班在凌晨四点。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 24
     },
     {
-      "episode": 37,
+      "episode": 7,
       "title": "时差追着我跑",
-      "script_file": "scripts/episode_37.json",
+      "script_file": "scripts/episode_7.json",
       "source_origin": "own",
       "hook": "她第一次希望目的地远到没有兑奖提醒，银行短信却亮起：账户余额不足——钱的问题正面撞上来。",
       "outline": {
@@ -123,12 +128,13 @@
         ],
         "next_episode_teaser": "银行短信亮起——账户余额不足。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 25
     },
     {
-      "episode": 38,
+      "episode": 8,
       "title": "奖品开始花我的钱",
-      "script_file": "scripts/episode_38.json",
+      "script_file": "scripts/episode_8.json",
       "source_origin": "own",
       "hook": "余额归零、手指悬在借款“申请”上时，身后有人拍她肩膀喊出她的名字——她最不想被谁看见的处境要被人看见了。",
       "outline": {
@@ -140,12 +146,13 @@
         ],
         "next_episode_teaser": "身后有人拍她肩膀：“小满？真的是你？”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 26
     },
     {
-      "episode": 39,
+      "episode": 9,
       "title": "人生赢家",
-      "script_file": "scripts/episode_39.json",
+      "script_file": "scripts/episode_9.json",
       "source_origin": "own",
       "hook": "品牌方追问“中国锦鲤从未后悔”这个话题——她被要求替所有运气背书，撒谎的代价开始计价。",
       "outline": {
@@ -157,12 +164,13 @@
         ],
         "next_episode_teaser": "品牌方追问：“请问您对‘中国锦鲤从未后悔’这个话题怎么看？”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 26
     },
     {
-      "episode": 40,
+      "episode": 10,
       "title": "过期",
-      "script_file": "scripts/episode_40.json",
+      "script_file": "scripts/episode_10.json",
       "source_origin": "own",
       "hook": "她把手机扣在地上，黑暗吞掉提示音；母亲连续 7 个未接来电亮在屏幕上——家里要打进来了。",
       "outline": {
@@ -174,12 +182,13 @@
         ],
         "next_episode_teaser": "母亲打来电话，屏幕上显示“已连续未接 7 次”。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 26
     },
     {
-      "episode": 41,
+      "episode": 11,
       "title": "妈，我挺好的",
-      "script_file": "scripts/episode_41.json",
+      "script_file": "scripts/episode_11.json",
       "source_origin": "own",
       "hook": "母亲发来的回程机票就在眼前，她却迟迟没点“确认出票”，下一条兑奖提醒又跳了出来。",
       "outline": {
@@ -191,12 +200,13 @@
         ],
         "next_episode_teaser": "信用卡弹出红色提示——“交易失败，额度不足”。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 25
     },
     {
-      "episode": 42,
+      "episode": 12,
       "title": "一亿富翁",
-      "script_file": "scripts/episode_42.json",
+      "script_file": "scripts/episode_12.json",
       "source_origin": "own",
       "hook": "雨里没有伞，她对着语音说“妈……我想回家”，锦鲤贴纸被泡软卷角——退场开始了。",
       "outline": {
@@ -208,12 +218,13 @@
         ],
         "next_episode_teaser": "黑场字幕——“回家，并不意味着失败。有时，它只是终于听见了自己。”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 26
     },
     {
-      "episode": 43,
+      "episode": 13,
       "title": "雨夜机场",
-      "script_file": "scripts/episode_43.json",
+      "script_file": "scripts/episode_13.json",
       "source_origin": "own",
       "hook": "终于停下来的人被广播引导向医疗点——她第一次在机场不是奔跑，而是被人陪着慢慢走。",
       "outline": {
@@ -225,12 +236,13 @@
         ],
         "next_episode_teaser": "广播响起——“前往医疗点的旅客，请沿绿色标识通行。”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 26
     },
     {
-      "episode": 44,
+      "episode": 14,
       "title": "身体不会硬撑",
-      "script_file": "scripts/episode_44.json",
+      "script_file": "scripts/episode_14.json",
       "source_origin": "own",
       "hook": "她把心理科转介单折好放进护照夹层，登机口开始广播——这一次她没有因为“来不及”而奔跑。",
       "outline": {
@@ -242,12 +254,13 @@
         ],
         "next_episode_teaser": "登机口开始广播，她第一次没有因为“来不及”而奔跑。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 23
     },
     {
-      "episode": 45,
+      "episode": 15,
       "title": "不是想太多",
-      "script_file": "scripts/episode_45.json",
+      "script_file": "scripts/episode_15.json",
       "source_origin": "own",
       "hook": "她拿到第一张预约卡贴在冰箱上，当晚第一次没有靠刷兑奖清单入睡——重建从最小的一步开始。",
       "outline": {
@@ -259,12 +272,13 @@
         ],
         "next_episode_teaser": "当晚，她第一次没有靠刷兑奖清单入睡。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 23
     },
     {
-      "episode": 46,
+      "episode": 16,
       "title": "安静的一天",
-      "script_file": "scripts/episode_46.json",
+      "script_file": "scripts/episode_16.json",
       "source_origin": "own",
       "hook": "手机重新开机，第一条消息不是兑奖提醒，而是社区教育中心的一则招聘信息——生活递来一个很小的出口。",
       "outline": {
@@ -276,12 +290,13 @@
         ],
         "next_episode_teaser": "手机重新开机，第一条消息不是兑奖，是社区教育中心发布的一则招聘信息。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 23
     },
     {
-      "episode": 47,
+      "episode": 17,
       "title": "有些奖，不兑了",
-      "script_file": "scripts/episode_47.json",
+      "script_file": "scripts/episode_17.json",
       "source_origin": "own",
       "hook": "她擦净行李箱、只带一个小背包回家，出站口母亲举着牌子等她——回家的第一顿饭在等着。",
       "outline": {
@@ -293,12 +308,13 @@
         ],
         "next_episode_teaser": "出站口，母亲举着一块牌子：“小满同志，请吃面。”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 23
     },
     {
-      "episode": 48,
+      "episode": 18,
       "title": "回来就好",
-      "script_file": "scripts/episode_48.json",
+      "script_file": "scripts/episode_18.json",
       "source_origin": "own",
       "hook": "她说“明天去看医生，可能还要一段时间”，母亲答“不知道就慢慢来”——日历上写下第一项计划。",
       "outline": {
@@ -310,12 +326,13 @@
         ],
         "next_episode_teaser": "日历上，小满写下第一项计划——“明天，按时起床”。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 23
     },
     {
-      "episode": 49,
+      "episode": 19,
       "title": "慢慢来，也是进度",
-      "script_file": "scripts/episode_49.json",
+      "script_file": "scripts/episode_19.json",
       "source_origin": "own",
       "hook": "简历投递进度条走到 100%，两小时后电话响起：“请问是林小满吗？”——她重新被世界点名，但这次不是中奖。",
       "outline": {
@@ -327,12 +344,13 @@
         ],
         "next_episode_teaser": "两小时后，电话响起：“请问是林小满吗？我们想约您聊聊。”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 24
     },
     {
-      "episode": 50,
+      "episode": 20,
       "title": "从半天开始",
-      "script_file": "scripts/episode_50.json",
+      "script_file": "scripts/episode_20.json",
       "source_origin": "own",
       "hook": "陈姐说“四周以后再想，一次只想一步”，同事却递来一摞教辅：“可以顺便准备教师资格证。”",
       "outline": {
@@ -344,12 +362,13 @@
         ],
         "next_episode_teaser": "同事递来一摞教辅：“对了，陈姐说你可以顺便准备教师资格证。”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 22
     },
     {
-      "episode": 51,
+      "episode": 21,
       "title": "重新学一遍",
-      "script_file": "scripts/episode_51.json",
+      "script_file": "scripts/episode_21.json",
       "source_origin": "own",
       "hook": "笔试通过，通知写着“请准备面试”——她要把“我不是废物”这句话，说给教室里的人听。",
       "outline": {
@@ -361,12 +380,13 @@
         ],
         "next_episode_teaser": "手机通知——“笔试通过，请准备面试”。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 22
     },
     {
-      "episode": 52,
+      "episode": 22,
       "title": "小满老师",
-      "script_file": "scripts/episode_52.json",
+      "script_file": "scripts/episode_22.json",
       "source_origin": "own",
       "hook": "她把“小满老师”写在教案封面，许舟随即发来消息：“我整理了一组旅途照片，想请你看看。”",
       "outline": {
@@ -378,12 +398,13 @@
         ],
         "next_episode_teaser": "许舟发来消息：“我整理了一组旅途照片，想请你看看。”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 25
     },
     {
-      "episode": 53,
+      "episode": 23,
       "title": "照片里的我",
-      "script_file": "scripts/episode_53.json",
+      "script_file": "scripts/episode_23.json",
       "source_origin": "own",
       "hook": "海报存进相册的那一刻，后台弹出最后一条提醒：“您的奖品有效期将在今晚 24:00 结束。”",
       "outline": {
@@ -395,12 +416,13 @@
         ],
         "next_episode_teaser": "后台弹出最后一条提醒——“您的奖品有效期将在今晚 24:00 结束”。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 25
     },
     {
-      "episode": 54,
+      "episode": 24,
       "title": "最后一页",
-      "script_file": "scripts/episode_54.json",
+      "script_file": "scripts/episode_24.json",
       "source_origin": "own",
       "hook": "奖品清零，她却收到一条陌生私信：“请问，你还愿意讲讲真实的锦鲤经历吗？”",
       "outline": {
@@ -412,12 +434,13 @@
         ],
         "next_episode_teaser": "手机却收到一条陌生私信：“请问，你还愿意讲讲真实的锦鲤经历吗？”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 25
     },
     {
-      "episode": 55,
+      "episode": 25,
       "title": "一亿清零",
-      "script_file": "scripts/episode_55.json",
+      "script_file": "scripts/episode_25.json",
       "source_origin": "own",
       "hook": "旧采访冲上热搜，当事人坦言没钱、没工作、状态极差——她要面对全网的第二次围观。",
       "outline": {
@@ -429,12 +452,13 @@
         ],
         "next_episode_teaser": "一条旧采访冲上热搜——“中国锦鲤”当事人坦言：没钱、没工作、状态极差。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 25
     },
     {
-      "episode": 56,
+      "episode": 26,
       "title": "不中奖的生活",
-      "script_file": "scripts/episode_56.json",
+      "script_file": "scripts/episode_26.json",
       "source_origin": "own",
       "hook": "她在“小满”节气旁画了个小圆时，一封“青年生活分享会”的邀请函到了——她得再次站到人前。",
       "outline": {
@@ -446,12 +470,13 @@
         ],
         "next_episode_teaser": "她收到一封邀请函——“青年生活分享会，希望邀请你谈一谈运气与选择”。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 23
     },
     {
-      "episode": 57,
+      "episode": 27,
       "title": "不卖运气",
-      "script_file": "scripts/episode_57.json",
+      "script_file": "scripts/episode_27.json",
       "source_origin": "own",
       "hook": "现场最后一个问题砸下来：“如果当初没有中奖，你会不会过得更好？”她沉默地看向台下。",
       "outline": {
@@ -463,12 +488,13 @@
         ],
         "next_episode_teaser": "她缓缓开口：“会，也不会。但我知道，现在的我不想回到过去。”"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 23
     },
     {
-      "episode": 58,
+      "episode": 28,
       "title": "把伞递出去",
-      "script_file": "scripts/episode_58.json",
+      "script_file": "scripts/episode_28.json",
       "source_origin": "own",
       "hook": "第二天她收到一张手绘卡片，一尾锦鲤和一句“谢谢你”——她给出的东西被接住了。",
       "outline": {
@@ -480,12 +506,13 @@
         ],
         "next_episode_teaser": "第二天，小满收到一张手绘卡片，上面是一尾锦鲤和一句“谢谢你”。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 23
     },
     {
-      "episode": 59,
+      "episode": 29,
       "title": "三十岁，小满",
-      "script_file": "scripts/episode_59.json",
+      "script_file": "scripts/episode_29.json",
       "source_origin": "own",
       "hook": "生日愿望是明年开一门“教人怎么把日子过下去”的生活课，窗外风吹窗帘，像水波——鱼缸里的锦鲤转身了。",
       "outline": {
@@ -497,12 +524,13 @@
         ],
         "next_episode_teaser": "社区中心的鱼缸里，一尾红白锦鲤轻轻转身，游向光的方向。"
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 24
     },
     {
-      "episode": 60,
+      "episode": 30,
       "title": "游向自己的水",
-      "script_file": "scripts/episode_60.json",
+      "script_file": "scripts/episode_30.json",
       "source_origin": "own",
       "hook": "全剧收尾：她不再拿话筒，只站在鱼缸旁讲完最后一课——运气是风，生活是自己的舵。",
       "outline": {
@@ -514,7 +542,8 @@
         ],
         "next_episode_teaser": null
       },
-      "source_kind": "screenplay"
+      "source_kind": "screenplay",
+      "item_id_high_water": 23
     }
   ],
   "whole_source_files": [
@@ -555,6 +584,56 @@
       "voice_notice_dismissed_at": "",
       "aliases": [],
       "derivatives": {}
+    },
+    "许舟": {
+      "description": "28 岁左右的自由摄影师，深色短发，穿卡其色多功能外套与深色长裤，脖子上挂着相机背带，手指常搭在快门上；看人时目光专注，嘴角带一点克制的笑意，说话简洁。",
+      "character_sheet": "",
+      "voice_style": "",
+      "reference_image": "",
+      "reference_audio": "",
+      "voice_notice_dismissed_at": "",
+      "aliases": [],
+      "derivatives": {}
+    },
+    "林母": {
+      "description": "55 岁左右的母亲，圆脸，短发别在耳后，穿柔软的烟灰色针织开衫与家居裤，眼角有细纹，笑起来温和，手上常带着做饭的水汽。",
+      "character_sheet": "",
+      "voice_style": "",
+      "reference_image": "",
+      "reference_audio": "",
+      "voice_notice_dismissed_at": "",
+      "aliases": [],
+      "derivatives": {}
+    },
+    "周医生": {
+      "description": "40 岁左右的心理咨询师，及肩黑发，穿米色针织开衫与浅色衬衫，坐姿平稳，神情平静温和，说话时注视对方的眼睛。",
+      "character_sheet": "",
+      "voice_style": "",
+      "reference_image": "",
+      "reference_audio": "",
+      "voice_notice_dismissed_at": "",
+      "aliases": [],
+      "derivatives": {}
+    },
+    "陈姐": {
+      "description": "40 岁左右的社区教育中心负责人，利落短发，穿素色衬衫与卡其长裤，胸前别着工作牌，说话干脆，笑容务实亲切。",
+      "character_sheet": "",
+      "voice_style": "",
+      "reference_image": "",
+      "reference_audio": "",
+      "voice_notice_dismissed_at": "",
+      "aliases": [],
+      "derivatives": {}
+    },
+    "小宇": {
+      "description": "10 岁左右的小学男生，圆脸，短发，穿蓝白校服或浅色卫衣，眼睛亮，爱举手，书包上挂着卡通挂件。",
+      "character_sheet": "",
+      "voice_style": "",
+      "reference_image": "",
+      "reference_audio": "",
+      "voice_notice_dismissed_at": "",
+      "aliases": [],
+      "derivatives": {}
     }
   },
   "scenes": {
@@ -571,6 +650,101 @@
     "地铁车厢": {
       "description": "清晨地铁车厢，冷白灯管与金属扶手，车门玻璃上贴着褪色的广告，过道与扶手杆空着。",
       "scene_sheet": "scenes/地铁车厢.png",
+      "aliases": []
+    },
+    "写字楼会议室": {
+      "description": "写字楼内的小会议室，浅木色长桌与黑色转椅，磨砂玻璃墙透进冷白灯光，桌上有笔记本电脑与几张打印文件，环境安静克制。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "机场出发大厅": {
+      "description": "宽阔明亮的机场出发大厅，落地玻璃幕墙、成排值机柜台与蓝色航班信息屏，行李箱滚轮来回滚动，广播声在穹顶下回荡。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "机场候机区": {
+      "description": "机场候机区，一排排深色联排座椅与巨大的落地窗，窗外是停机坪与低垂的云层，电子屏与广播不断提示登机口。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "酒店房间": {
+      "description": "简洁的商务酒店房间，白色床单铺得平整，落地窗透进浅色天光，木质书桌与暖色台灯靠墙，角落立着行李箱。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "甜品店": {
+      "description": "街角玻璃门甜品店，原木桌椅与暖黄吊灯，柜台里陈列着精致蛋糕，门口有遮阳棚与小黑板菜单，午后阳光落在木地板上。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "商场中庭": {
+      "description": "现代商场一楼中庭，光洁的地砖映着灯箱，玻璃护栏与店铺招牌层层排开，卷帘门落下后人群渐渐散尽。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "咖啡店": {
+      "description": "安静街角咖啡店，靠窗的木质小桌与暖光吊灯，玻璃窗上凝着薄薄水汽，吧台后传来研磨声，窗外街景模糊。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "出租屋": {
+      "description": "返租的小公寓单间，浅色墙面与旧木地板，靠窗一张小书桌、单人床与浅色窗帘，角落有简易厨房和小冰箱，生活气息朴素整洁。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "老家车站": {
+      "description": "小城火车站出站口，水泥广场与旧站牌，接站人群举着牌子来回张望，傍晚天光泛着暖黄。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "老家房间": {
+      "description": "老家旧卧室，靠墙一张旧书桌和旧床，母亲新换的浅色床单，窗棂外是树影与暖色天光，家具带着岁月的磨痕。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "社区教育中心": {
+      "description": "社区教育中心的明亮前台与走廊，玻璃门上贴着招聘与课程表，浅木色桌椅摆在一侧，墙上贴着学生作品与活动照片。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "社区教室": {
+      "description": "社区教室，白板与整齐的课桌椅，窗边一只透明鱼缸里游着一尾红白锦鲤，墙上贴着学生的画与课程表，阳光从窗外斜照进来。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "心理咨询室": {
+      "description": "安静的心理咨询室，浅米色沙发与小圆几，纸巾盒放在手边，窗外有树影，墙上挂钟的指针清晰，光线柔和。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "医院走廊": {
+      "description": "医院走廊，白色墙面与浅灰地砖，长椅贴着墙排开，头顶冷白灯管明亮，诊室门半开，空气里有消毒水味。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "医院诊室": {
+      "description": "医院诊室，白色诊桌与电脑，墙上挂着人体挂图，医生坐在桌后，检查单摊在桌面上，窗外透进偏冷的天光。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "城市街道": {
+      "description": "城市街边人行道，梧桐树与连排店铺招牌，车灯和霓虹映在路面，行人匆匆走过，天色可随剧情由日至夜变化。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "分享会现场": {
+      "description": "小型分享会现场，暖色舞台灯照着简洁背景板与一排排观众席，台前立着话筒架，灯光在观众脸上落下柔和的亮边。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "分享会后台": {
+      "description": "分享会后台，化妆镜环绕的灯带、折叠桌与提词器，幕布缝隙里透出舞台的暖光，忙碌而安静。",
+      "scene_sheet": "",
+      "aliases": []
+    },
+    "青年旅舍前台": {
+      "description": "青年旅舍前台，木质柜台与自助入住牌，墙上贴着城市地图与旅人留言，行李堆在脚边，灯光偏暖。",
+      "scene_sheet": "",
       "aliases": []
     }
   },
@@ -604,18 +778,98 @@
       "description": "红白相间的锦鲤图案贴纸，鱼尾舒展，边缘泛着微光。",
       "prop_sheet": "props/锦鲤贴纸.png",
       "aliases": []
+    },
+    "相机": {
+      "description": "黑色复古旁轴相机，金属机身与圆形镜头，背带磨得发亮，快门按键在右手食指下。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "奖品清单": {
+      "description": "打印出来的 A4 奖品清单，密密麻麻列着券种与有效期，纸边被反复翻看而卷起，部分行被荧光笔划过。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "日历": {
+      "description": "浅色纸质桌面日历，格子里写着手写计划与小勾，某一页被红笔圈出。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "咖啡杯": {
+      "description": "白色陶瓷咖啡杯与浅碟，杯口有一圈咖啡渍，旁边搁着小勺。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "蛋糕": {
+      "description": "一块精致的小蛋糕放在白色瓷盘上，奶油与水果装饰完整，叉子搁在盘边。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "工牌": {
+      "description": "挂绳工牌，塑料卡套里插着印有姓名与岗位的卡片，边缘有些磨损。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "教案": {
+      "description": "装订好的纸质教案本，封面写着课程名称，内页夹着便签与红笔批注。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "教材": {
+      "description": "教师资格证考试教材，浅色封面印着书名，书页被翻得微卷，夹着彩色标签纸。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "鱼缸": {
+      "description": "窗边的透明玻璃鱼缸，里面有清水、水草与一尾红白锦鲤，阳光透过水面在墙上投下波光。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "锦鲤画": {
+      "description": "画在图画纸上的一尾红白锦鲤，蜡笔线条稚拙，旁边歪歪扭扭写着字，纸角被胶带贴在墙上。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "泡面": {
+      "description": "一桶掀开盖子的热泡面，白色热气往上冒，塑料叉插在面里，旁边压着手机。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "转介单": {
+      "description": "一张医院心理科转介单，白纸黑字盖着红章，纸面被手指捏出折痕。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "预约卡": {
+      "description": "一张心理咨询预约卡，卡面印着日期与时间，随手记着一行字，被贴在冰箱门上。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "登机牌": {
+      "description": "一张窄长的纸质登机牌，印着航班与座位信息，边角被汗湿的手指捏软。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "笔记本": {
+      "description": "一本翻旧的软皮笔记本，页面上手写着清单与日期，夹着一张泡软的贴纸。",
+      "prop_sheet": "",
+      "aliases": []
+    },
+    "药盒": {
+      "description": "几盒白色药盒与铝箔药板，摆在桌角，盒身贴着处方标签。",
+      "prop_sheet": "",
+      "aliases": []
     }
   },
   "narration_delivery": "post_production",
   "metadata": {
     "created_at": "2026-12-02T06:14:31.582469+00:00",
-    "updated_at": "2026-12-02T06:48:26.930200+00:00"
+    "updated_at": "2026-12-28T03:39:49.622859+00:00"
   },
   "episode_target_duration": 180,
   "style_template_id": "live_premium_drama",
   "generation_mode": "storyboard",
   "source_remaining": false,
-  "episode_id_high_water": 60,
+  "episode_id_high_water": 30,
   "split_position": {
     "source_file": "source/中国锦鲤.txt",
     "offset": 18833
