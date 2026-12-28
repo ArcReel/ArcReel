@@ -111,10 +111,6 @@ EDIT_TIMELINE = ToolDeclaration(
     description=(
         "按 base_revision 原子执行一批片段/多轨音频/字幕操作（insert/split/delete/move/set_trim/set_volume/set_hold/set_transition/place_narration、insert 支持 material_id、rebind_material、add_audio/update_audio/delete_audio 与 set_subtitle），"
         "提交为新修订。split 按源素材秒数 source_at 分割 clip，后段继承字幕改字，普通 insert 不继承。"
-        "对镜头视频执行 split 或 set_trim 时，传 expected_video_version 校验版本。"
-        "采用 recommended_out_sec 时，set_trim 必须传评估对应的 expected_video_version 和 use_recommended_out=true，"
-        "保留 trim.source_in，仅收紧 trim.source_out。遇到 video_version_conflict 或 recommendation_conflict（409），"
-        "重读 get_timeline 和 list_resource_versions，重新核对建议。"
         "撤销失效改字时按 subtitle_overrides 的 clip、index、source 提交 set_subtitle，text 传 null。"
         "任一操作非法整批不落盘并返回 operation_invalid（带 operation_index 与 allowed）；只接受最新基线，revision_conflict 时用 get_timeline(view=detail) 重读，再重新规划整批操作。"
     ),

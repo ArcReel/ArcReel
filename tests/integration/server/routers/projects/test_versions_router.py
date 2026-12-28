@@ -539,7 +539,7 @@ def test_grid_cell_history_uses_frozen_prompt_only_for_matching_shot(tmp_path, m
         assert prompts == {1: "冷雨\n夜景", 2: "provider prompt"}
 
 
-def test_bulk_evaluations_and_two_segment_derivative_dismiss(tmp_path, monkeypatch, db_factory):
+def test_bulk_evaluations_include_high_scores_and_two_segment_derivatives(tmp_path, monkeypatch, db_factory):
     from lib.artifacts.version_manager import MediaEvaluationRecord
 
     pm, root = _create_project(tmp_path)
@@ -551,14 +551,12 @@ def test_bulk_evaluations_and_two_segment_derivative_dismiss(tmp_path, monkeypat
     source.write_bytes(b"picture")
     for kind, key in [("characters", "Alice"), ("character_derivatives", "Alice/Coat")]:
         version = vm.add_version(kind, key, "test", source)
-        vm.put_evaluation_once(
-            kind, key, version, MediaEvaluationRecord(verdict="defect", tags=("visual_defect",), confidence=1, score=1)
-        )
+        vm.put_evaluation_once(kind, key, version, MediaEvaluationRecord(score=92 if kind == "characters" else 37))
     with _make_client(monkeypatch, pm, db_factory) as client:
         url = "/api/v1/projects/demo"
-        assert set(client.get(url + "/asset-evaluations").json()) == {"Alice", "Alice/Coat"}
-        assert client.post(url + "/versions/character-derivative/Alice/Coat/evaluation/1/dismiss").status_code == 200
-        assert set(client.get(url + "/asset-evaluations").json()) == {"Alice"}
+        flags = client.get(url + "/asset-evaluations").json()
+        assert flags["Alice"][0]["score"] == 92
+        assert flags["Alice/Coat"][0]["score"] == 37
 
 
 async def test_asset_and_version_projections_only_report_matching_pending_version(

@@ -106,15 +106,13 @@ flowchart TB
 
 传入最多 32 个 `targets`（`target` 或 `material`）、可选共享上下文 `context` 和按问题名组织的 `questions`。每题填写 `instructions` 和 `kind`，题型可为 `binary`、带 `choices` 的 `choice` 或带有序 `levels` 的 `score`。外部客户端还须传 `project`。`evaluation.items` 按目标返回各题答案和本地视频检测信号。账本记录一次 `media_evaluation` 调用。
 
-生成结果保存后立即释放生成并发名额。`PostGenerationCoordinator` 在后台评估各版本，待同组任务和评估结束后择优。每版自动评估在同一次请求中提交评分和独立的是非题（`BinaryQuestion`，端点类型为 `noul`）。原生视频按约 1 秒的窗口检查画面。模型看不到本地检测结论。系统结合模型回答、FFmpeg 检测结果和帧显示时间戳（PTS）确定安全出点。用切点定位前，须通过 `before_cut_intact` 确认切点前画面完好、之后持续异常。联系表只筛查画面，不能核验台词或给出建议出点。
+生成结果保存后立即释放生成名额。`PostGenerationCoordinator` 在后台对每个版本评分。专用决策端点的 `integrity` 题只绑定目标媒体。`fulfillment` 题按该版生成时固定的要求，结合可用的参考图、首尾帧、编辑原图和预期台词核对目标。系统把结果换算为 0 到 100 分的辅助评分。同组任务和评估结束后，系统在可比的候选中自动优选，保留作者的手动选择。
 
-单目标和多候选批次都从最后一项任务结束起共用 8 秒等待时间。到期只结束等待，后台工作继续。唤醒时重读 `generation_result.items[]` 对应的版本与状态。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `list_resource_versions` 免费读取已保存的 `evaluation`，无需再次调用 `evaluate_media`。待定或已忽略（`dismissed=true`）的建议不返回 `recommended_out_sec`。
+视频按能力使用原生音视频 `native_av`、无声画面 `native_visual` 或联系表 `contact_sheet`。`coverage.audio_state` 记录本地音轨状态，`coverage.speech_state` 说明台词是否核实。要求生成角色台词且启用音频时，若缺音轨或全程静音，系统将评分限制在 35 分以内，并排除该版本。
 
-工作台用 `MediaInspectionCard` 显示版本的质检提示条。资产页将提示条放在设定图预览或造型缩略图下方。分镜舞台按预览模式在画面下方显示分镜图或视频的提示，对照时分别标明媒体类型。从剪辑打开的提示词弹窗保留质检提示，方便就地复查。
+批次从最后一项任务结束起最多等 8 秒再唤醒 Agent。到期后后台工作继续。`generation_result.items[]` 中的 `evaluation` 摘要包含版本号、`score`、`auto_selected`、可用的 `input_mode` 和 `coverage`，置信度低时附 `low_confidence=true`。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `list_resource_versions` 查询版本化资源，或用 `list_materials` 查询自由生成的素材。两者都免费。
 
-剪辑阶段按片段的视频版本匹配提示，在「剪辑范围」的入点、出点和定格下方显示提示条。若片段出点等于或早于建议切点，总览和片段检查器都隐藏该片段的尾段异常提示。若入点等于或晚于建议切点，检查器只显示提示。仅当建议切点严格位于入出点之间时，检查器才提供 `SetTrim` 裁尾操作，沿用时间线的修订检查、撤销与重做。
-
-对镜头视频执行 `split` 或 `set_trim` 时可传 `expected_video_version`。采用建议时，`set_trim` 必须传评估版本号和 `use_recommended_out=true`，保留 `trim.source_in`，把 `trim.source_out` 收紧到建议值。遇到 409（`video_version_conflict` 或 `recommendation_conflict`），重读 `get_timeline` 和 `list_resource_versions`。只有点「忽略」才会在所有阶段隐藏该版本的提示。
+Agent 可用 `evaluate_media` 追加针对镜头的问题，回答不会改写后台评分。用 `inspect_media` 查看原图或视频联系表，传 `detect_signals=true` 可定位黑帧、冻结和切镜。台词须另听原声。工作台用 `MediaScoreBadge` 显示「92分」和「自动优选」等版本信息。剪辑入出点只影响片段，不改变源视频评分。
 
 ## 项目数据与素材 {#project-and-asset-model}
 

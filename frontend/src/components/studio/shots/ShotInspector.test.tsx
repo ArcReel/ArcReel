@@ -4,7 +4,6 @@ import { materialsApi } from "@/api/materials";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
-import { apiTransport } from "@/api/transport";
 import { episodesApi } from "@/api/episodes";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -416,56 +415,42 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
   await waitFor(() => expect(count).toHaveValue("1"));
 });
 
-it("分镜图和视频提示词表单不重复显示预览区的质检状态", () => {
+it("分镜图和视频提示词表单不重复显示预览区的评分状态", () => {
   const shot = shotFacts({ ...original, generated_assets: { storyboard_image: "board.png", video_clip: "clip.mp4" } }, "segments");
   inspector({ ...read, shots: [{ ...shot, flags: [
     { resource_type: "videos", version: 2, evaluation_state: "pending" },
-    { resource_type: "storyboards", version: 1, verdict: "defect", tags: ["visual_defect"], dismissed: false,
-      score: 1, confidence: 1, recommended_out_sec: null, auto_selected: false },
+    { resource_type: "storyboards", version: 1, score: 31, confidence: 1, auto_selected: false },
   ] }] });
   expect(screen.getByLabelText("分镜图提示词")).toBeVisible();
   expect(screen.getByLabelText("视频提示词")).toBeVisible();
-  expect(screen.queryByText("画面异常")).not.toBeInTheDocument();
-  expect(screen.queryByText("质检中…")).not.toBeInTheDocument();
+  expect(screen.queryByText("31分")).not.toBeInTheDocument();
+  expect(screen.queryByText(/评估中…/)).not.toBeInTheDocument();
 });
 
 function evaluatedVideo(): EpisodeScriptRead {
   catalogWithoutDefaults();
-  const retryStatus = vi.fn();
-  return { ...read, retryStatus, shots: [{
+  return { ...read, shots: [{
     ...read.shots[0], image: "board.png", video: "clip.mp4", status: {
       storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
       kept_from_older_prompt: false, storyboard_stale_diff: null,
     },
-    flags: [{ resource_type: "videos", version: 2, verdict: "trim_recoverable", tags: ["tail_decay"], dismissed: false,
-      score: 3, confidence: 1, recommended_out_sec: 4, auto_selected: false }],
+    flags: [{ resource_type: "videos", version: 2, score: 64, confidence: 1, auto_selected: false }],
   }] };
 }
 
-it("分镜图过期时禁用视频重生成，质检提示留在预览区", () => {
+it("分镜图过期时禁用视频重生成，评分提示留在预览区", () => {
   inspector(evaluatedVideo());
   expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
-  expect(screen.queryByText("尾段异常")).not.toBeInTheDocument();
+  expect(screen.queryByText("视频 64分")).not.toBeInTheDocument();
 });
 
-it("分镜图过期时，行内编辑器显示分镜质检，视频可用后仍能看到视频质检", () => {
+it("分镜图过期时，行内编辑器显示分镜评分，视频可用后仍能看到视频评分", () => {
   const script = evaluatedVideo();
   const { flags = [], ...shot } = script.shots[0];
   const board = { resource_type: "storyboards", version: 1, evaluation_state: "pending" } as const;
   const { update } = inspector({ ...script, shots: [{ ...shot, video: null, flags: [board] }] }, target.id);
-  expect(screen.getByText("质检中…")).toBeVisible();
+  expect(screen.getByText("分镜图 评估中…")).toBeVisible();
 
   update({ ...script, shots: [{ ...shot, flags: [board, ...flags] }] });
-  expect(screen.getByText("尾段异常")).toBeVisible();
-});
-
-it("剪辑中的内嵌提示词只显示质检并允许忽略，不打开分镜播放器", async () => {
-  const script = evaluatedVideo();
-  const post = vi.spyOn(apiTransport, "request").mockResolvedValue({});
-  inspector(script, target.id);
-  expect(screen.getByText("尾段异常")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /跳至|裁至|对比版本/ })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "忽略" }));
-  await waitFor(() => expect(script.retryStatus).toHaveBeenCalledOnce());
-  expect(post).toHaveBeenCalledWith("/projects/demo/versions/videos/E1S01/evaluation/2/dismiss", { method: "POST" });
+  expect(screen.getByText("视频 64分")).toBeVisible();
 });

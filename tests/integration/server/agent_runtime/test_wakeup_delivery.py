@@ -1046,7 +1046,7 @@ async def test_expired_wakeup_leaves_background_work_for_free_version_lookup(
             started.set()
             await release.wait()
         return MediaEvaluationRecord(
-            verdict="trim_recoverable", score=4, confidence=0.95, tags=("tail_decay",), recommended_out_sec=3
+            score=82, confidence=0.95, input_mode="native_av", coverage={"speech_state": "checked"}
         )
 
     async def pick(tasks):
@@ -1073,7 +1073,6 @@ async def test_expired_wakeup_leaves_background_work_for_free_version_lookup(
             await coordinator.reconcile_on_startup()
         [item] = dispatcher.envelopes[0].terminal_payload["generation_result"]["items"]
         assert item["evaluation_state"] == ("pending" if count == 1 else "recorded")
-        assert "recommended_out_sec" not in item.get("evaluation", {})
         if count == 2:
             assert item["selection_state"] == "pending"
         else:
@@ -1091,20 +1090,21 @@ async def test_expired_wakeup_leaves_background_work_for_free_version_lookup(
             pending = await current()
             assert pending["evaluation_state"] == item["evaluation_state"]
             assert pending.get("selection_state") == item.get("selection_state")
-            assert "recommended_out_sec" not in (pending.get("evaluation") or {})
+            if count == 2:
+                assert pending["evaluation"]["score"] == item["evaluation"]["score"] == 82
+            else:
+                assert pending.get("evaluation") is None
+                assert "evaluation" not in item
             release.set()
             assert await post.wait_for_batch(
                 "demo", ids, [group] if group else [], asyncio.get_running_loop().time() + 3
             )
             settled = await current()
             assert settled["evaluation_state"] == "recorded"
-            assert settled["evaluation"]["recommended_out_sec"] == 3
+            assert settled["evaluation"]["score"] == 82
+            assert settled["evaluation"]["confidence"] == 0.95
             if count == 2:
                 assert settled["selection_state"] == "unchanged"
-            assert await asyncio.to_thread(versions.dismiss_evaluation, "videos", "E1S01", count)
-            dismissed = (await current())["evaluation"]
-            assert dismissed["dismissed"]
-            assert "recommended_out_sec" not in dismissed
     finally:
         release.set()
         await post.stop()
@@ -1147,10 +1147,10 @@ async def test_wakeup_waits_for_new_batch_and_reports_terminal_states(tmp_path, 
         await post.stop()
 
 
-@pytest.mark.parametrize("dismissed", [False, True])
+@pytest.mark.parametrize("low_confidence", [False, True])
 @pytest.mark.parametrize(("count", "current", "expected"), [(1, 2, 1), (2, 2, 2), (2, 3, 1)])
 async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_result(
-    tmp_path, db_factory, count, current, expected, dismissed, monkeypatch
+    tmp_path, db_factory, count, current, expected, low_confidence, monkeypatch
 ):
     def compare(self, key, *, artifact_path):
         assert key == ArtifactKey.episode_video(1, "E1S01")
@@ -1167,13 +1167,12 @@ async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_resu
         clip.write_bytes(str(number).encode())
         assert versions.add_version("videos", "E1S01", str(number), clip) == number
     record = MediaEvaluationRecord(
-        verdict="trim_recoverable",
-        score=4,
-        confidence=0.97,
-        tags=("tail_decay",),
-        recommended_out_sec=4.0,
-        auto_selected=True,
-        dismissed=dismissed,
+        score=92,
+        confidence=0.42 if low_confidence else 0.97,
+        input_mode="native_av",
+        coverage={"audio_state": "sound", "speech_state": "checked"},
+        auto_selected=count == 2,
+        low_confidence=low_confidence,
     )
     snapshot = next(
         row["file"] for row in versions.get_versions("videos", "E1S01")["versions"] if row["version"] == expected
@@ -1202,11 +1201,11 @@ async def test_wakeup_reports_the_current_successful_candidate_or_the_batch_resu
         assert item["artifact_status"] == "stale"
     assert item["evaluation"] == {
         "version": expected,
-        "verdict": "trim_recoverable",
-        "score": 4,
-        "tags": ["tail_decay"],
-        **({"dismissed": True} if dismissed else {"recommended_out_sec": 4.0}),
-        "auto_selected": True,
+        "score": 92,
+        "input_mode": "native_av",
+        "coverage": {"audio_state": "sound", "speech_state": "checked"},
+        **({"low_confidence": True} if low_confidence else {}),
+        "auto_selected": count == 2,
     }
     async with db_factory() as db:
         [delivery] = await WakeupDeliveryRepository(db).list_by_batch(batch.batch_id)

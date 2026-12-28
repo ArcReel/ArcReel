@@ -58,7 +58,9 @@ When adding a catalog entry manually, set the media type to **Decision**. In the
 
 A connection test sends a real yes-or-no question. Evaluation sends media and context to the provider and can incur charges. Check decision calls in usage records. Reading a saved version evaluation makes no further model call.
 
-Image-only models screen video through timestamped contact sheets. They cannot verify audio or suggest an out-point. Checking scripted dialogue requires a model that accepts both video and audio and a clip with sound. Check for missing lines separately if the clip is silent or lacks an audio track.
+Background evaluation requires a model that supports score questions. It checks visual quality and how well the result matches the saved generation requirements. Scores out of 100 guide version comparisons and automatic selection within a group. Image-only models see timestamped contact sheets. Only models that support video and audio can check the original soundtrack. If you requested character dialogue with audio enabled, a video with a missing or silent track cannot be picked automatically.
+
+When the model accepts images or video, the Agent can use the read-only `evaluate_media` tool to ask about a shot's plot or product details. These questions may incur separate charges and leave the background score unchanged.
 
 ### Enable, sync, and retire models {#enable-and-sync}
 

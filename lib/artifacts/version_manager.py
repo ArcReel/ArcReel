@@ -17,7 +17,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, assert_never
+from typing import TYPE_CHECKING, Any, ClassVar, assert_never
 
 import portalocker
 from pydantic import BaseModel, ConfigDict, Field
@@ -77,21 +77,17 @@ class UnmanagedSnapshotPathError(BadRequestError):
 
 
 class MediaEvaluationRecord(BaseModel):
-    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False, extra="ignore")
 
-    verdict: Literal["pass", "trim_recoverable", "defect"]
-    score: float | None
-    confidence: float | None = Field(ge=0, le=1)
-    tags: tuple[str, ...]
-    recommended_out_sec: float | None = Field(default=None, ge=1)
-    rubric_version: int = 2
+    score: int = Field(ge=0, le=100)
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    rubric_version: int = 3
     low_confidence: bool = False
     model: str | None = None
     input_mode: str | None = None
     coverage: dict[str, str] | None = None
     evidence: dict[str, Any] | None = None
     auto_selected: bool = False
-    dismissed: bool = False
 
     def mark_auto_selected(self) -> MediaEvaluationRecord:
         return self.model_copy(update={"auto_selected": True})
@@ -2009,15 +2005,6 @@ class VersionManager:
         return self.update_version_metadata(
             resource_type, resource_id, version, evaluation=evaluation.model_dump(mode="json")
         )
-
-    def dismiss_evaluation(self, resource_type: str, resource_id: str, version: int) -> bool:
-        with project_metadata_lock(self.project_path, journal=False), self._lock:
-            record = self.get_evaluation(resource_type, resource_id, version)
-            if record is None:
-                return False
-            return self.set_evaluation(
-                resource_type, resource_id, version, record.model_copy(update={"dismissed": True})
-            )
 
     def put_evaluation_once(
         self, resource_type: str, resource_id: str, version: int, evaluation: MediaEvaluationRecord

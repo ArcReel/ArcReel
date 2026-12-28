@@ -125,9 +125,9 @@ async def test_video_adaptation_and_named_answers(project, video, audio):
     assert row["answers"]["quality"]["score"] == 1
     sent = service.decide.await_args.args[0]
     assert "A turns left" in sent.shared_text
-    assert "last_sound_end_seconds" in row["signals"]
-    assert "last_sound_end_seconds" not in sent.shared_text
-    assert "last_speech_end_seconds" not in sent.shared_text
+    assert row["signals"]["audio_state"] == "sound"
+    assert "audio_state" not in sent.shared_text
+    assert ("Video audio unavailable" in sent.shared_text) == (not audio)
     slot = sent.media_slots[0]
     if not video:
         assert slot.kind == "image"
@@ -184,5 +184,6 @@ def test_prompt_only_adds_rework_policy_for_visual_decisions(tmp_path):
         assert "evaluate_media" not in prompt(target)
     text = prompt(model(image_input=True))
     assert "evaluate_media" in text
-    assert "recommended_out_sec" in text
+    assert "0-100" in text
+    assert "inspect_media" in text
     assert "one autonomous rework per target per user delegation" in text

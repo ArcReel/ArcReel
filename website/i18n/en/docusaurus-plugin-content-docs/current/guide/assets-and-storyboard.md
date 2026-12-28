@@ -89,15 +89,13 @@ Reference-to-video projects skip storyboard images and edit shot text directly i
 
 ### Review media evaluations {#media-evaluation}
 
-In **Project assets**, look for quality alerts below the asset image preview or character look thumbnail. In **Storyboard**, the alert strip below the stage preview follows your selection of **Storyboard** or **Video**. Choose **Side by side** to see alerts for both, each labeled by media type.
+With a [decision model](./providers.md#decision-model) enabled, ArcReel releases the generation slot when it saves the output and evaluates supported images and videos in the background. Each version gets a score out of 100, such as **92/100**. Use it as a guide to visual quality and how well the result matches the saved generation requirements, reference images, and expected dialogue. You can still use the saved version if evaluation fails.
 
-For a false alarm, click **Dismiss** to hide the alert for that version across all stages. If several versions exist, click a thumbnail in the asset version strip or open **Version history** in Storyboard. Then click **Compare in viewer**. For an **Ending defect** with a suggested cut, see [Trim the ending on a timeline](./editing-and-export.md#trim-ending).
+In **Project assets**, check scores for asset images and character looks. On the Storyboard stage, switch between **Storyboard** and **Video** to see their scores or choose **Side by side** to see both. To compare versions, open **Version history** and click **Compare in viewer**. The material library preview also shows available scores for individual items and side-by-side comparisons.
 
-With a decision model enabled, ArcReel frees the generation slot as soon as it saves the output and evaluates supported media in the background. You can still use the saved output if evaluation fails. If you switch versions or click **Keep existing image** during generation or evaluation, your choice takes priority.
+When a group has several candidates with comparable scores, ArcReel marks a suitable choice **Auto-picked**. It prioritizes confidence, then score. If all eligible candidates have low confidence and similar scores, the original selection stays active. Switching versions or clicking **Keep existing image** during generation or evaluation takes priority.
 
-ArcReel ranks high-confidence passes first, followed by clips that need only an end trim, then low-confidence passes. If all candidates have low confidence and similar scores, or if ArcReel skips evaluation or cannot compare the results, the initial version stays active without the **Auto-selected** badge.
-
-If the Agent receives a batch completion notice while evaluation or selection is pending, it can check version history later for free.
+Review low scores and key shots first. Ask the Agent to compare candidates on a specific detail, such as whether the character hands the key to her sister before opening the door. Listen to the original audio to verify dialogue. Contact sheets show only the visuals.
 
 ## Artifact currency rules {#artifact-currency}
 

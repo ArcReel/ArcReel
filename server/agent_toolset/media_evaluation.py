@@ -29,7 +29,7 @@ from lib.video_review.signals import detect_signals
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk
 from server.agent_toolset.materials import Input, Material, Target, _safe, _target_file
 from server.services import decision_service
-from server.services.media_evaluation.post_generation import _jpeg
+from server.services.media_evaluation.references import jpeg
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolRequest, tool_problem
 
 Text = Annotated[str, Field(min_length=1)]
@@ -100,7 +100,7 @@ async def _media_slots(path: Path, caps: DecisionFacts, row: dict[str, Any]) -> 
         mime = await asyncio.to_thread(mimetypes.guess_file_type, path)
         return [DecisionMediaSlot(name, "audio", await asyncio.to_thread(path.read_bytes), mime[0] or "audio/mpeg")]
     if kind == "image" and caps.image_input:
-        return [DecisionMediaSlot(name, "image", await asyncio.to_thread(_jpeg, path), "image/jpeg")]
+        return [DecisionMediaSlot(name, "image", await asyncio.to_thread(jpeg, path), "image/jpeg")]
     if kind != "video" or not (caps.video_input or caps.image_input):
         raise ValueError(f"当前决策模型不支持 {kind}")
     times = await probe_video_frame_times(path)
@@ -183,7 +183,7 @@ async def evaluate_media(
 
 EVALUATE_MEDIA = ToolDeclaration(
     name="evaluate_media",
-    description="按自定问题批量评估最多 32 个目标或素材，按输入顺序返回概率、选项或分数及视频检测信号。调用决策模型可能计费。后台评估或择优仍为 pending 时，稍后用 list_resource_versions 免费查询。",
+    description="按剧情或商品要求自定问题，只读评估最多 32 个目标或素材，按输入顺序返回概率、选项或分数及视频检测信号。调用决策模型可能计费。后台评估或自动优选仍为 pending 时，稍后用 list_resource_versions 或 list_materials 免费查询。",
     risk=ToolRisk.READ_ONLY,
     migration=BLOCKED,
     request_model=EvaluateMediaRequest,
@@ -209,7 +209,7 @@ def evaluation_schema(caps: DecisionFacts) -> tuple[str, dict[str, Any]]:
     if caps.video_input:
         media.append("video（可读取原有音轨）" if caps.audio_input else "video（静音画面和检测信号）")
     elif caps.image_input:
-        media.append("video（带时间戳的联系表，仅筛查画面，不能核实台词或建议出点）")
+        media.append("video（带时间戳的联系表，仅筛查画面，不能核实台词）")
     if caps.audio_input:
         media.append("audio")
     description = f"支持输入：{'、'.join(media)}。题型：{'、'.join(mapping)}。"

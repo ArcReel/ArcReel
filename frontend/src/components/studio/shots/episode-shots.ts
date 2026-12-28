@@ -234,7 +234,7 @@ export function isFiltered(view: Pick<ShotsView, "query" | "filter">) {
 export function matchesShot(shot: ShotFacts, view: Pick<ShotsView, "query" | "filter">) {
   const missingImage = !shot.image || shot.status?.storyboard_status === "missing";
   const missingVideo = !shot.video || shot.status?.video_status === "missing";
-  if (view.filter === "attention" && !shot.flags?.some(flag => !flag.evaluation_state && !flag.dismissed && flag.verdict !== "pass") && shot.task?.status !== "failed" && shot.status?.storyboard_status !== "stale"
+  if (view.filter === "attention" && shot.task?.status !== "failed" && shot.status?.storyboard_status !== "stale"
     && !(shot.reference ? missingVideo : missingImage)) return false;
   if (view.filter === "no_image" && !missingImage) return false;
   if (view.filter === "no_video" && !missingVideo) return false;

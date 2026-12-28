@@ -23,11 +23,11 @@ from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, MediaEvaluati
 from lib.edit_timeline.sources import load_episode_script_units
 from lib.generation.asset_admission import AssetTarget, asset_admission_locks, check_asset_write
 from lib.generation.generation_queue import get_generation_queue
-from lib.infra.api_errors import BadRequestError, NotFoundError
+from lib.infra.api_errors import BadRequestError
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.work_files import local_work_files
 from lib.project.asset_derivatives import derivative_artifact_id, split_derivative_artifact_id
-from lib.project.project_change_hints import emit_project_change_hint, project_change_source
+from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.grid.grid_access import ensure_grid_writable
@@ -104,8 +104,7 @@ async def _flags(project_name: str, keys: list[tuple[str, str]]) -> dict[str, li
         entry = {"resource_type": kind, "version": version}
         if raw := row.get("evaluation"):
             evaluation = MediaEvaluationRecord.model_validate(raw)
-            if not evaluation.dismissed and evaluation.verdict != "pass":
-                flags.setdefault(key, []).append({**entry, **evaluation.model_dump()})
+            flags.setdefault(key, []).append({**entry, **evaluation.model_dump()})
         elif (kind, key, version) in pending:
             flags.setdefault(key, []).append({**entry, "evaluation_state": "pending"})
     return flags
@@ -122,25 +121,6 @@ async def shot_evaluations(project_name: str, episode: int) -> dict[str, list[di
 async def asset_evaluations(project_name: str) -> dict[str, list[dict[str, Any]]]:
     project = await asyncio.to_thread(get_project_manager().load_project, project_name)
     return await _flags(project_name, [(unit.resource_type, unit.name) for unit in project_asset_sheet_units(project)])
-
-
-@router.post(
-    "/projects/{project_name}/versions/character-derivative/{owner_name}/{derivative_name}/evaluation/{version}/dismiss"
-)
-def dismiss_derivative_evaluation(
-    project_name: str, owner_name: str, derivative_name: str, version: int
-) -> dict[str, bool]:
-    return dismiss_evaluation(
-        project_name, CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_artifact_id(owner_name, derivative_name), version
-    )
-
-
-@router.post("/projects/{project_name}/versions/{resource_type}/{resource_id}/evaluation/{version}/dismiss")
-def dismiss_evaluation(project_name: str, resource_type: str, resource_id: str, version: int) -> dict[str, bool]:
-    if not get_version_manager(project_name).dismiss_evaluation(resource_type, resource_id, version):
-        raise NotFoundError("version_not_found", version=version)
-    emit_project_change_hint(project_name, source="webui")
-    return {"success": True}
 
 
 @router.get("/projects/{project_name}/versions/{resource_type}/{resource_id}")
@@ -288,10 +268,8 @@ async def restore_resource_version(
                         row.get("candidate_group_id") == group and (row.get("evaluation") or {}).get("auto_selected")
                         for row in history
                     )
-                    telemetry.media_evaluation(
-                        auto_pick_kept=bool(evaluation.get("auto_selected")) if ranked else None,
-                        eval_flagged_picked=evaluation["verdict"] != "pass",
-                    )
+                    if ranked:
+                        telemetry.media_evaluation(auto_pick_kept=bool(evaluation.get("auto_selected")))
 
             try:
                 await asyncio.to_thread(feedback)

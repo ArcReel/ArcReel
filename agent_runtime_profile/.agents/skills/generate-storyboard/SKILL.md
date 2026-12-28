@@ -22,9 +22,11 @@ description: 逐张或用宫格制作分镜图，选尾帧，生成分镜图生�
 
 用 `mcp__arcreel__estimate_generation` 核对可做、跳过和受阻的镜头、分组与费用。预检不扣费。用 `mcp__arcreel__submit_generation` 提交对应的 `submit_arguments`。跨档时长要核对编排秒数、实际申请档位和费用，获授权的映射按原值带回 `confirmed_request_durations`。已有 `stale` 产物仍可用。只有委托重做时才点名并用 `force=true`。
 
-先审关键镜头再扩批。逐项查看唤醒摘要中的 `evaluation`。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `mcp__arcreel__list_resource_versions` 免费查询，勿重复调用可能收费的 `mcp__arcreel__evaluate_media`。
+先审关键镜头再扩批。读唤醒摘要中的 `evaluation`，用 `score`（0 到 100 分）安排复查顺序。复查标有 `auto_selected` 的版本，留意 `low_confidence` 和 `coverage` 中未核实的台词。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `mcp__arcreel__list_resource_versions` 免费查询。
 
-按剧本核对剧情、人物和动作连续性。用 `mcp__arcreel__inspect_media` 复查存疑或缺少评估的关键镜头。对比分镜图与设定图，用原图核对商品标识，抽看视频开头、切点与结尾。联系表只筛查画面，不能核实台词或给出 `recommended_out_sec`。有角色台词时听原声逐句核对，静音或缺音轨要报告，无法核听时标明「音频未核实」。切分后若只有个别镜头有瑕疵，按委托对该镜做图片编辑，或改稿后单镜重新生成。图片编辑用 `target="image_edits"`、`resource_type="storyboard"`，传入 `episode_id`，在 `edits` 中填写镜号 `id` 和修改要求 `instruction`。换版前核对其他剪辑时间线的引用。裁尾时选中剪辑时间线上的目标片段，按[审片与选版](../edit-video/SKILL.md#审片与选版)核对版本和建议。
+用 `mcp__arcreel__inspect_media` 复查低分版本、缺少评估的镜头和关键剧情或商品镜头。对照设定图检查身份和动作连续性，用原图核对商品标识，抽看视频开头、切点与结尾。比较候选时可用 `mcp__arcreel__evaluate_media` 逐镜提问，如「递出钥匙的是姐姐吗？」调用可能收费。有角色台词时逐句核听原声。静音或缺音轨要报告，只有联系表或无法核听时标明「音频未核实」。
+
+切分后若只有个别镜头有瑕疵，按委托对该镜做图片编辑，或改稿后单镜重新生成。图片编辑用 `target="image_edits"`、`resource_type="storyboard"`，传入 `episode_id`，在 `edits` 中填写镜号 `id` 和修改要求 `instruction`。换版前核对其他剪辑时间线的引用。调整入出点前按[审片与选版](../edit-video/SKILL.md#审片与选版)核对版本、画面和原声。
 
 ## 按回执恢复
 

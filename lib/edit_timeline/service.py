@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from lib.artifacts.formal_write import project_metadata_lock
-from lib.artifacts.version_manager import VersionManager
 from lib.edit_timeline.errors import EditTimelineError
 from lib.edit_timeline.materials import references
 from lib.edit_timeline.model import (
@@ -27,8 +26,6 @@ from lib.edit_timeline.model import (
 from lib.edit_timeline.operations import (
     InsertClip,
     SetSubtitle,
-    SetTrim,
-    SplitClip,
     TimelineOperation,
     apply_operations,
     default_source_volume,
@@ -56,7 +53,6 @@ from lib.generation.render_lane import is_render_task_type
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager
-from lib.telemetry.client import telemetry
 
 if TYPE_CHECKING:
     from lib.generation.generation_queue import GenerationQueue
@@ -529,9 +525,6 @@ class EditTimelineService:
             unit_ids,
             author,
         )
-        for operation in operations:
-            if isinstance(operation, SetTrim) and operation.use_recommended_out:
-                telemetry.media_evaluation(trim_rescue_applied=True)
         await self.reconcile_render_pins(project_name, timeline_id)
         return self._write_result(sources, written)
 
@@ -584,9 +577,7 @@ class EditTimelineService:
                     action="correct_operations",
                 )
             if any(
-                (isinstance(operation, (SetTrim, SplitClip)) and operation.expected_video_version is not None)
-                or isinstance(operation, SetSubtitle)
-                or getattr(operation, "material_id", None)
+                isinstance(operation, SetSubtitle) or getattr(operation, "material_id", None)
                 for operation in operations
             ):
                 # 取回素材时脚本或素材库可独立改写。按时间线 → 项目顺序锁到落盘，由批内操作逐句核对原文与素材。
@@ -597,14 +588,6 @@ class EditTimelineService:
                     mid for operation in operations if isinstance(mid := getattr(operation, "material_id", None), str)
                 }
                 sources = episode_sources(self._projects, project_name, script, unit_ids, material_ids=material_ids)
-
-            def recommendation(unit_id: str, version: int) -> float | None:
-                vm = VersionManager(self._projects.get_project_path(project_name))
-                record = vm.get_evaluation(sources.script.video_resource_type, unit_id, version)
-                if not record or record.dismissed or record.verdict != "trim_recoverable":
-                    return None
-                return record.recommended_out_sec
-
             try:
                 applied = apply_operations(
                     latest.content,
@@ -612,11 +595,9 @@ class EditTimelineService:
                     operations,
                     sources,
                     next_audio_number=document.next_audio_number,
-                    recommendation=recommendation,
                 )
             except EditTimelineError as exc:
-                exc.params.update(latest_revision=latest.number)
-                exc.params.setdefault("action", "correct_operations")
+                exc.params.update(latest_revision=latest.number, action="correct_operations")
                 raise
             revision = TimelineRevision(
                 number=latest.number + 1,

@@ -21,13 +21,8 @@ def evaluation_fields(
     if record is not None:
         include = None
         if summary:
-            include = {"verdict", "score", "tags", "auto_selected", "recommended_out_sec", "input_mode", "coverage"}
-            if record.dismissed:
-                include.add("dismissed")
+            include = {"score", "auto_selected", "input_mode", "coverage"}
             if record.low_confidence:
                 include.add("low_confidence")
-        evaluation = record.model_dump(mode="json", include=include, exclude_none=True)
-        if record.dismissed or eval_state in PENDING_EVALUATIONS or pick_state in PENDING_PICKS:
-            evaluation.pop("recommended_out_sec", None)
-        fields["evaluation"] = evaluation
+        fields["evaluation"] = record.model_dump(mode="json", include=include, exclude_none=True)
     return fields

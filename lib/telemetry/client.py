@@ -330,20 +330,9 @@ class TelemetryClient:
                 duration_ms=duration_ms,
             )
 
-    def media_evaluation(
-        self,
-        *,
-        auto_pick_kept: bool | None = None,
-        eval_flagged_picked: bool | None = None,
-        trim_rescue_applied: bool | None = None,
-    ) -> None:
-        values = {
-            "auto_pick_kept": auto_pick_kept,
-            "eval_flagged_picked": eval_flagged_picked,
-            "trim_rescue_applied": trim_rescue_applied,
-        }
-        if flags := {key: value for key, value in values.items() if isinstance(value, bool)}:
-            self.record("media_evaluation", flags)
+    def media_evaluation(self, *, auto_pick_kept: bool | None = None) -> None:
+        if auto_pick_kept is not None:
+            self.record("media_evaluation", {"auto_pick_kept": auto_pick_kept})
 
     def rework(self, action: str, project: str, target: str, *, resource_type: str | None = None) -> None:
         self.record(

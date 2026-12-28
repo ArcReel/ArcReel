@@ -12,16 +12,17 @@ import { EDIT_TRANSITIONS, type AudioClip, type EditClip, type TimelineOperation
 import { useStudioGlassReduced } from "@/studio-glass";
 import { roundMs } from "./edit-operations";
 import { useEditSession, type EditSession } from "./edit-session";
-import { IssueButton, IssueList, issueLabels } from "./EditIssues";
+import { IssueList, issueLabels } from "./EditIssues";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../shots/shot-draft";
-import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
-import { dismissEvaluation } from "@/api/versions";
-import { MediaInspectionBadge, MediaInspectionCard } from "../shared/MediaInspectionCard";
-import { mediaSeconds } from "../shared/media-time";
+import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { useEpisodeScript, useShotEvaluations } from "../shots/episode-shots";
 import { GenerateButton } from "../shots/ShotInspector";
 import { useThumbnails } from "./TrackClipVideo";
 import { clipLabel, formatSeconds, timecode } from "./timeline-format";
+
+function seconds(value: number) {
+  return value.toFixed(2).replace(/(\.\d)0$/, "$1") + "s";
+}
 
 export function EditInspectorTitle() {
   const { t } = useTranslation("dashboard");
@@ -46,7 +47,7 @@ export function EditInspectorTitle() {
     <h2 className={title}>{t("edit_subtitle_title", { n: selection.index + 1 })}</h2>
   </>;
   if (!clip) return <h2 className={title}>{t("edit_overview")}</h2>;
-  const timing = timecode(clip.start) + " · " + mediaSeconds(clip.duration);
+  const timing = timecode(clip.start) + " · " + seconds(clip.duration);
   return <>
     <h2 className="flex min-w-0 flex-1 items-center gap-2">
       {pill}
@@ -119,25 +120,10 @@ function GenerationFooter({ clip }: { clip: EditClip }) {
   </footer>;
 }
 
-function clipInspection(clip: EditClip, flags: ReturnType<typeof useShotEvaluations>) {
-  if (clip.source_kind !== "shot") return;
-  const evaluation = flags?.[clip.unit_id]?.find(flag =>
-    flag.resource_type === clip.video_resource_type && flag.version === clip.video_version);
-  if (!evaluation || (!evaluation.evaluation_state && (evaluation.dismissed || evaluation.verdict === "pass"))) return;
-  const out = !evaluation.evaluation_state && evaluation.verdict === "trim_recoverable" ? evaluation.recommended_out_sec : null;
-  if (out == null) return { evaluation };
-  const start = clip.trim?.source_in ?? 0;
-  const end = clip.trim?.source_out ?? clip.source_duration;
-  if (end != null && end <= out) return;
-  if (start >= out) return { evaluation };
-  return { evaluation, out };
-}
-
 function InspectorContent() {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const { view, selection } = session;
-  const flags = useShotEvaluations(session.project, session.episode);
   if (!view) return <p className="text-sm text-muted-foreground">{t("edit_view_loading")}</p>;
   const readout = session.numericInput?.readout ?? view.readout;
   const input = session.subtitleInput;
@@ -146,17 +132,12 @@ function InspectorContent() {
   }
   const clip = selection?.kind === "clip" ? readout.clips.find((item) => item.id === selection.id) : undefined;
   const sound = selection?.kind === "audio" ? readout.audio_clips.find((item) => item.id === selection.id) : undefined;
-  if (clip) return <ClipFields key={clip.id} clip={clip} session={session} inspection={clipInspection(clip, flags)} />;
+  if (clip) return <ClipFields key={clip.id} clip={clip} session={session} />;
   if (sound) return <AudioFields key={sound.id} item={sound} session={session} />;
   if (selection?.kind === "subtitle") {
     const { clipId, index, source } = selection;
     return <SubtitleFields key={`${clipId}:${index}`} clipId={clipId} index={index} source={source} session={session} />;
   }
-  const flagged = readout.clips.flatMap((item, index) => {
-    const inspection = clipInspection(item, flags);
-    if (!inspection || inspection.evaluation.evaluation_state) return [];
-    return [{ id: item.id, label: clipLabel(item, index), evaluation: inspection.evaluation }];
-  });
   return (
     <div className="flex flex-col gap-3">
       <div className="surface-well space-y-1 rounded-xl p-3">
@@ -170,19 +151,6 @@ function InspectorContent() {
         labels={issueLabels(view.readout, t("edit_audio"))}
         onSelectClip={(id) => session.select({ kind: view.readout.audio_clips.some((item) => item.id === id) ? "audio" : "clip", id })}
       />
-      {flagged.length > 0 && <section>
-        <h3 className="mb-2 text-sm font-medium">{t("eval_overview", { count: flagged.length })}</h3>
-        <ul className="space-y-2">
-          {flagged.map(item => <li key={item.id}>
-            <IssueButton onClick={() => session.select({ kind: "clip", id: item.id })}>
-              <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warn" />
-              <span className="flex min-w-0 flex-wrap items-center gap-1">
-                {item.label}<MediaInspectionBadge evaluation={item.evaluation} />
-              </span>
-            </IssueButton>
-          </li>)}
-        </ul>
-      </section>}
     </div>
   );
 }
@@ -307,9 +275,10 @@ function PercentSlider(props: NumericField) {
   );
 }
 
-function ClipFields({ clip, session, inspection }: {
-  clip: EditClip; session: EditSession; inspection: ReturnType<typeof clipInspection>;
-}) {
+function ClipFields({ clip, session }: { clip: EditClip; session: EditSession }) {
+  const flags = useShotEvaluations(session.project, clip.source_kind === "shot" ? session.episode : null);
+  const clipEval = clip.source_kind === "shot" ? flags?.[clip.unit_id]?.find(item =>
+    item.resource_type === clip.video_resource_type && item.version === clip.video_version) : undefined;
   const thumbnails = useThumbnails();
   const image = clip.media_type === "image" && session.view?.media.schedule.clips.find(item => item.clip_id === clip.id);
   const thumb = image && image.video_path
@@ -331,17 +300,8 @@ function ClipFields({ clip, session, inspection }: {
   const carrier = readout.clips.find((item) => item.unit_id === clip.unit_id && item.carries_narration);
   const setTrim = (source_in: number, source_out: number) => ({
     summary: t("edit_summary_trim", { clip: name, in: formatSeconds(source_in), out: formatSeconds(source_out) }),
-    operation: { op: "set_trim" as const, clip: clip.id, expected_video_version: clip.video_version ?? undefined, trim: { source_in, source_out } },
+    operation: { op: "set_trim" as const, clip: clip.id, trim: { source_in, source_out } },
   });
-  const out = inspection?.out;
-  const trimAction = out != null ? {
-    recommendedOutSec: out,
-    disabled: !canEdit || !!session.numericInput || deleted || !trim,
-    onApply: () => {
-      const { summary, operation } = setTrim(trim?.source_in ?? 0, out);
-      commit(summary, [{ ...operation, use_recommended_out: true }]);
-    },
-  } : undefined;
   const change = session.numericInput?.change?.operation;
   const range = change?.op === "set_trim" ? change.trim : trim;
   const hold = change?.op === "set_hold" ? change.hold : clip.hold;
@@ -353,9 +313,11 @@ function ClipFields({ clip, session, inspection }: {
           {thumb ? <img className="size-full object-cover" src={thumb} alt="" /> : <ImageOff aria-hidden className="size-4 text-muted-foreground" />}
         </div>
         <div className="min-w-0 flex-1 space-y-1 tabular-nums">
-          {trim && <p className="text-sm font-medium">{mediaSeconds(trim.source_in)} – {mediaSeconds(trim.source_out)}</p>}
+          {trim && <p className="text-sm font-medium">{seconds(trim.source_in)} – {seconds(trim.source_out)}</p>}
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {t("edit_view_source_length", { duration: formatSeconds(clip.duration) })}
+            {clip.video_version != null && <span className="font-mono">v{clip.video_version}</span>}
+            <MediaScoreBadge evaluation={clipEval} />
             {clip.status !== "ready" && <span className="rounded-md bg-warn/10 px-1.5 py-0.5 text-warn">{t(`edit_clip_status_${clip.status}`)}</span>}
           </div>
         </div>
@@ -367,9 +329,9 @@ function ClipFields({ clip, session, inspection }: {
             disabled={!canEdit || deleted} prepare={(next) => setTrim(0, next)} />
         </Section>
       ) : <>
-      <Section label={t("edit_trim")} icon={<Scissors aria-hidden />} detail={duration >= 0 ? mediaSeconds(duration) : "—"}>
+      <Section label={t("edit_trim")} icon={<Scissors aria-hidden />} detail={duration >= 0 ? seconds(duration) : "—"}>
         {clip.status === "range_unknown" ? <p className="text-xs text-warn">{t("edit_clip_range_unknown_hint")}</p> : null}
-        <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground not-last:mb-2">
+        <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
           {!deleted && <>
             <label className="grid min-w-0 gap-1">{t("edit_field_in")}
               <SecondsInput
@@ -407,15 +369,6 @@ function ClipFields({ clip, session, inspection }: {
             />
           </label>
         </div>
-        {inspection && clip.source_kind === "shot" && <MediaInspectionCard
-          evaluation={inspection.evaluation}
-          disabled={!canEdit || !!session.numericInput}
-          onDismiss={async flag => {
-            await dismissEvaluation(session.project, clip.unit_id, flag);
-            await refreshAfterWrite(session.project, t);
-          }}
-          trimAction={trimAction}
-        />}
       </Section>
       <PercentSlider
         field="volume"
@@ -514,7 +467,7 @@ function AudioFields({ item, session }: { item: AudioClip; session: EditSession 
         const { summary, operation } = set({ role });
         void session.commit(summary, [operation]);
       }} />
-      <Section label={t("edit_trim")} icon={<Scissors aria-hidden />} detail={mediaSeconds(item.source_out - item.source_in)}>
+      <Section label={t("edit_trim")} icon={<Scissors aria-hidden />} detail={seconds(item.source_out - item.source_in)}>
         <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
           {(["start", "in", "out", "fade_in", "fade_out"] as const).map((field) => {
             const key = field === "in" ? "source_in" : field === "out" ? "source_out" : field;

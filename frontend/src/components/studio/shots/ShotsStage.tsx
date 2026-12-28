@@ -17,7 +17,7 @@ import { ScriptStatus } from "../StageHeader";
 import { matchesShot, shotPreviewMode, useShotRead, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
 import { PreviewCanvas, PreviewGrid, StageFrame } from "./ShotPreviewLayout";
-import { ShotInspection } from "./ShotInspector";
+import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { ShotGrid } from "./ShotGrid";
 import { ShotFilmstripDock } from "./ShotFilmstripDock";
 import { ShotClip } from "./ShotClip";
@@ -237,11 +237,12 @@ function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => vo
   const clipUrl = video || compare ? mediaUrl(shot?.video) : null;
 
   const resource = video ? videoResource(read.kind) : "storyboards";
+  const boardScore = shot?.flags?.find(item => item.resource_type === "storyboards");
+  const videoScore = shot?.flags?.find(item => item.resource_type === videoResource(read.kind));
   const history = useVersions(location.project, resource, shot?.id ?? null);
   const unselected = video && !shot?.video ? history.list?.[0] : undefined;
   const draft = useShotDrafts((s) => id && location.episode ? s.drafts[shotDraftKey({ project: location.project, episode: location.episode, id })] : undefined);
-  const inspectDisabled = !shot || !matchesShot(shot, view) || read.revision === null || isShotDraftPending(draft);
-  const disabled = inspectDisabled || isDirty(draft);
+  const disabled = !shot || !matchesShot(shot, view) || read.revision === null || isDirty(draft) || isShotDraftPending(draft);
   const openImage = () => updateView({ viewing: true, viewerMode: "image" });
   const openVideo = () => updateView({ viewing: true, viewerMode: "video" });
   const open = video ? openVideo : openImage;
@@ -285,14 +286,12 @@ function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => vo
           </PreviewGrid>}
       {shot && <ShotStateOverlay shot={shot} video={video} comparingMedia={compare} disabled={disabled} />}
     </PreviewCanvas>
-    {shot && <div className="shrink-0 space-y-1 px-3 pt-2 empty:hidden">
-      {!video && <ShotInspection shot={shot} video={false} disabled={inspectDisabled} subject={compare ? t("shots_preview_image") : undefined} />}
-      {(video || compare) && <ShotInspection shot={shot} video disabled={inspectDisabled} subject={compare ? t("shots_preview_video") : undefined} />}
-    </div>}
     <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2 max-md:justify-between max-md:gap-x-0.5">
-      <div className={`mr-auto flex min-w-0 flex-1 items-center gap-2 text-sm max-md:min-w-12 ${note ? "max-md:basis-full" : ""}`}>
+      <div className={`mr-auto flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm max-md:min-w-12 ${note ? "max-md:basis-full" : ""}`}>
         <b className="rounded-lg bg-muted px-2 py-1 font-mono text-xs max-md:max-w-full max-md:shrink-0 max-md:truncate max-md:px-1">{shot?.id}</b>
-        {note && <span className="truncate">{note}</span>}
+        {!video && <MediaScoreBadge evaluation={boardScore} prefix={compare ? t("shots_preview_image") : undefined} />}
+        {(video || compare) && <MediaScoreBadge evaluation={videoScore} prefix={compare ? t("shots_preview_video") : undefined} />}
+        {note && <span className="min-w-0 flex-1 truncate">{note}</span>}
       </div>
       {!reference && <SegmentedControl className="shot-seg" label={t("shots_preview_media")} value={preview}
         onChange={(mode) => {

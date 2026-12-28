@@ -22,15 +22,11 @@ The timeline has four tracks (**Video**, **Narration**, **Subtitles**, and **Mus
 - **Volume, hold, and transitions.** Use the **Inspector** to adjust source audio volume, end **Hold** duration, and the **Transition** to the next clip. Selectable transitions for new cuts are **Hard cut**, **Dissolve**, **Fade through black**, and **Fade through white**.
 - **Fix missing clips and edit shots.** Click the missing-video badge in the toolbar to jump to gaps. If a swapped video is shorter than the clip's out point, the issue list shows the shortfall so you can choose a longer version or trim the out point. Click **Edit prompt** in the inspector to revise and regenerate the underlying shot; every clip reusing that shot receives the new version.
 
-### Trim the ending on a timeline {#trim-ending}
+### Check the source video and cut points {#trim-ending}
 
-1. In **Edit**, select a flagged clip on the timeline. You can also clear the selection and pick a clip under **Quality alerts** in the inspector. In **Trim & hold**, the alert strip below **In**, **Out**, and **Hold** shows issues with the current video version.
-2. If you see an alert such as **Tail anomaly from 3.79s**, play the clip to check the final action and listen for the end of the last line. If the clip is silent or lacks an audio track, check for missing dialogue separately.
-3. If the suggested cut falls between the clip’s in and out points, click **Trim to** on the strip to move the out point to the cut. The in point, source video, and other clips that use the same video stay unchanged.
+Select a shot clip on the timeline. The top of the inspector shows the source video version and its [media evaluation](./assets-and-storyboard.md#media-evaluation) score when available, such as **92/100**. A version chosen automatically carries the **Auto-picked** badge. The score covers the entire source video and stays the same when you trim a clip.
 
-When the clip ends at or before the cut, the alert disappears from the clip inspector and the **Quality alerts** list. Click **Undo** in the toolbar to restore the original out point and the alert. If a split clip starts at or after the cut, the inspector shows the alert without a **Trim to** button.
-
-ArcReel rejects the trim if the video version or recommendation has changed. Review the clip and the current recommendation before trying again. For **Dialogue cut off** or **Visual defect**, compare other versions before regenerating.
+Play through the cut to check that the action finishes and listen for the end of the last line. Drag the clip edges to adjust the in and out points. If you need different footage, compare existing versions first. Check which clips share the shot before switching versions.
 
 ## Voiceover and character speech {#voiceover-and-speech}
 
