@@ -8,7 +8,8 @@ import type { LibraryItem } from "@/types/materials";
 import { errMsg } from "@/utils/async";
 import { PickerButton } from "../materials/MaterialPickerDialog";
 import { useStudio } from "../studio-context";
-import { useShotsView, type ShotFacts } from "./episode-shots";
+import { ShotGridSplit } from "./ShotGridSplit";
+import { useShotRead, useShotsView, type ShotFacts } from "./episode-shots";
 import { PreviewActions } from "./ShotPreviewLayout";
 
 export function useShotMaterial(id: string, file: string) {
@@ -27,6 +28,7 @@ export function ShotViewfinder({ shot, file, video, disabled }: {
 }) {
   const { t } = useTranslation("dashboard");
   const { location: { project } } = useStudio();
+  const { shots } = useShotRead();
   const [, , selectPreview] = useShotsView();
   const actions = useContext(PreviewActions);
   const apply = useShotMaterial(shot.id, file);
@@ -50,7 +52,7 @@ export function ShotViewfinder({ shot, file, video, disabled }: {
     }
   };
 
-  return <div className="absolute inset-0 bg-background text-foreground dark:bg-muted/80"
+  const empty = <div className="absolute inset-0 bg-background text-foreground dark:bg-muted/80"
     onDragOver={event => {
       if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
       event.preventDefault();
@@ -75,4 +77,5 @@ export function ShotViewfinder({ shot, file, video, disabled }: {
       </div>
     </div>
   </div>;
+  return video ? empty : <ShotGridSplit stage shot={shot} shots={shots} disabled={unavailable}>{empty}</ShotGridSplit>;
 }

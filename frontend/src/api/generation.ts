@@ -273,11 +273,18 @@ export const generationApi = {
     return { blob: await response.blob(), digest };
   },
 
+  async discardGrid(projectName: string, gridId: string): Promise<{ success: boolean }> {
+    return apiTransport.request(
+      `/projects/${encodeURIComponent(projectName)}/grids/${encodeURIComponent(gridId)}`,
+      { method: "DELETE" },
+    );
+  },
+
   /** 带上预览摘要时，联合图被替换会返回 409，不写任何镜头。 */
   async splitGrid(
     projectName: string,
     gridId: string,
-    options?: { expectedSha256?: string; sceneIds?: string[] },
+    options?: { expectedSha256: string },
   ): Promise<{
     success: boolean;
     split_at: string | null;
@@ -288,7 +295,7 @@ export const generationApi = {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/grids/${encodeURIComponent(gridId)}/split`,
       options
-        ? { method: "POST", body: JSON.stringify({ expected_sha256: options.expectedSha256, scene_ids: options.sceneIds }) }
+        ? { method: "POST", body: JSON.stringify({ expected_sha256: options.expectedSha256 }) }
         : { method: "POST" }
     );
   },

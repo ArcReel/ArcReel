@@ -9,7 +9,7 @@ import type { MaterialRecord } from "@/types/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
 import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Plus, Scissors, Settings2, Trash2, X } from "lucide-react";
+import { ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, PenLine, Plus, Scissors, Settings2, Trash2, X } from "lucide-react";
 import { cn } from "cn";
 import { API } from "@/api";
 import { enqueueGeneration } from "@/actions/generation";
@@ -53,7 +53,9 @@ import {
   type ShotTarget,
 } from "./shot-draft";
 import { ShotPresence } from "./ShotPresence";
-import { ShotGridSplit } from "./ShotGridSplit";
+import { ImageEditDialog } from "../assets/dialogs/ImageEditDialog";
+import { useAssetDialog } from "../assets/dialogs/useAssetDialog";
+import { ShotGridSplit, useReviewableGrids } from "./ShotGridSplit";
 import { ShotStaleNotice } from "./ShotStaleNotice";
 
 function useCurrentShot(inlineId?: string) {
@@ -379,13 +381,23 @@ function StoryboardFields({
     lines.some(line => line.kind === "voiceover") && t("script_voiceover"),
     lines.some(line => line.kind === "dialogue") && t("script_line"),
   ].filter(Boolean).join(" · ");
+  const { dialog, showDialog, control } = useAssetDialog<"edit">();
+  const editDisabled = useActiveResourceIds("storyboard", project).has(shot.id) || disabled || storyboardDirty;
+  const hasGrid = useReviewableGrids(shot).length > 0;
   const contextPreview = (bodyText || value.source_text || "").replace(/\s+/g, " ").trim();
   return <div className="space-y-3.5 text-sm">
     <ModelSetupStrip image={modelSetup(value.image_model || defaultImage, modelMeta.options?.image_backends)} video={dock.videoSetup} />
     <section className={cardClass} aria-label={t("shots_preview_image")}>
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-        <ImageIcon aria-hidden className="size-4" />{t("shots_preview_image")}
-      </h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+          <ImageIcon aria-hidden className="size-4" />{t("shots_preview_image")}
+        </h3>
+        {shot.image && <Button size="xs" variant="ghost" disabled={editDisabled} onClick={() => showDialog("edit")}>
+          <PenLine aria-hidden className="size-3.5" />{t("shots_image_edit")}
+        </Button>}
+        {dialog === "edit" && <ImageEditDialog {...control} projectName={project} resourceType="storyboard"
+          resourceId={shot.id} scriptFile={file} hasImage={!!shot.image} busy={editDisabled} />}
+      </div>
       {statusFailed && (
         <div role="status" className="flex items-center justify-between gap-2 rounded-xl bg-warn/10 px-2.5 py-1.5 text-xs text-muted-foreground">
           <span>{t("common:load_failed")}</span>
@@ -418,7 +430,7 @@ function StoryboardFields({
           </div>
         )}
       </div>
-      <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} />
+      <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} secondary={hasGrid} />
     </section>
     <section className={cardClass} aria-label={t("shots_preview_video")}>
       <h3 className="flex items-center gap-1.5 text-sm font-semibold">
@@ -671,7 +683,7 @@ function ModelSetupStrip({ image, video }: { image: ModelSetup; video: ModelSetu
 
 function MediaActionDock({
   extraIds, media, options, settings, project, value, patch, defaultImage, defaultVideo, videoSetup,
-  shot, disabled, dirty, videoReady, capsLoading, reference, snap,
+  shot, disabled, dirty, videoReady, capsLoading, reference, snap, secondary,
 }: ModelProps & Pick<EditorProps, "value" | "patch"> & {
   extraIds?: string[];
   media: "image" | "video";
@@ -681,6 +693,7 @@ function MediaActionDock({
   videoReady: boolean;
   capsLoading: boolean;
   reference?: boolean;
+  secondary?: boolean;
   snap?: (seconds: number) => void;
 }) {
   const { t } = useTranslation("dashboard");
@@ -738,7 +751,7 @@ function MediaActionDock({
         </div>
       )}
       <GenerateButton resource={video ? reference ? "reference_video" : "video" : "storyboard"}
-        extraIds={extraIds} secondary={!video && videoReady} shot={shot} dirty={dirty} snap={snap}
+        extraIds={extraIds} secondary={!video && (videoReady || secondary)} shot={shot} dirty={dirty} snap={snap}
         disabled={disabled || waiting || needsImage || (video && !!setup)}
         setupHint={setupHint} preview={setup ? null : preview} />
       {needsImage && !setup && !shot.image && <p className="text-xs text-muted-foreground">{t("shots_video_needs_image")}</p>}

@@ -1,27 +1,30 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { ShotViewfinder } from "./ShotViewfinder";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { createDeferred } from "@/test/deferred";
 import type { GridGeneration } from "@/types/generation/grid";
 import { StudioContext, type StudioContextValue } from "../studio-context";
-import { shotFacts } from "./episode-shots";
-import { ShotGridSplit } from "./ShotGridSplit";
+import { ShotReadContext, shotFacts } from "./episode-shots";
+import { EpisodeGridsProvider, ShotGridSplit } from "./ShotGridSplit";
 
 const context = { location: { project: "demo", episode: 1 } } as StudioContextValue;
 const grid: GridGeneration = {
   id: "grid-1", episode: 1, script_file: "episode_1.json", scene_ids: ["E1S01", "E1S02"],
   grid_image_path: "grids/grid-1.png", rows: 2, cols: 2, cell_count: 4, frame_chain: [],
   status: "completed", prompt: null, provider: "p", model: "m", grid_size: "grid_4",
-  created_at: "2026-07-16T00:00:00Z", error_message: null, split_at: null, split_scene_ids: [],
+  created_at: "2026-07-16T00:00:00Z", error_message: null, split_at: null,
 };
-const [first, second, other] = [...grid.scene_ids, "E1S03"].map((segment_id) => shotFacts({ segment_id }, "segments"));
+const [first, second, other] = [...grid.scene_ids, "E1S03"].map((segment_id) => shotFacts({ segment_id, image_prompt: "月色下的灯塔" }, "segments"));
 
 function inspector(shot = first, shots = [first, second, other]) {
   return (
     <StudioContext.Provider value={context}>
-      <ShotGridSplit shot={shot} shots={shots} disabled={false} />
+      <EpisodeGridsProvider enabled>
+        <ShotGridSplit shot={shot} shots={shots} disabled={false} />
+      </EpisodeGridsProvider>
     </StudioContext.Provider>
   );
 }
@@ -31,6 +34,7 @@ beforeEach(() => {
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   useAppStore.setState(useAppStore.getInitialState(), true);
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
+  vi.spyOn(API, "getVersions").mockResolvedValue({ current_version: 0, resource_type: "grids", resource_id: grid.id, versions: [] });
   vi.spyOn(API, "listGrids").mockResolvedValue([grid]);
   vi.spyOn(API, "getGridPreview").mockResolvedValue({ blob: new Blob(), digest: "a".repeat(64) });
 });
@@ -44,11 +48,12 @@ it("审阅期间删除成员后只计入仍可写的镜头，全部删除时禁�
   const view = render(inspector());
   await review();
   view.rerender(inspector(first, [first, other]));
-  expect(screen.getByText("E1S02 · 已不在本集")).toBeInTheDocument();
-  expect(screen.getByText(/写入下面 1 个镜头/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "切分到这 1 镜" })).toBeEnabled();
+  expect(screen.getByText("已从脚本移除").closest("li")).toHaveTextContent("E1S02");
+  expect(screen.getByText("月色下的灯塔")).toBeVisible();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "切分应用到 1 镜" })).toBeEnabled();
   view.rerender(inspector(other, [other]));
-  expect(screen.getByRole("button", { name: "切分到这 0 镜" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "切分应用到 0 镜" })).toBeDisabled();
 });
 
 it.each(["换镜", "离开再返回"])("%s后收到回执就移除待切分入口，刷新失败后仍可审阅同号新图", async (navigation) => {
@@ -58,7 +63,7 @@ it.each(["换镜", "离开再返回"])("%s后收到回执就移除待切分入�
   vi.spyOn(API, "getWorkspace").mockReturnValue(refresh.promise);
   const view = render(inspector());
   await review();
-  fireEvent.click(screen.getByRole("button", { name: "切分到这 2 镜" }));
+  fireEvent.click(screen.getByRole("button", { name: "切分应用到 2 镜" }));
   if (navigation === "换镜") {
     view.rerender(inspector(second));
   } else {
@@ -79,28 +84,66 @@ it.each(["换镜", "离开再返回"])("%s后收到回执就移除待切分入�
 
   act(() => useAppStore.getState().invalidateGrids());
   await review();
-  expect(screen.getByRole("button", { name: "切分到这 2 镜" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "切分应用到 2 镜" })).toBeEnabled();
 });
 
-it("只提交勾选的在册镜号和预览摘要", async () => {
+function stage() {
+  return render(<StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={{ kind: "segments", file: grid.script_file, revision: 1, status: "ready", shots: [first, second] }}>
+      <EpisodeGridsProvider enabled>
+        <ShotViewfinder shot={second} file={grid.script_file} video={false} disabled={false} />
+      </EpisodeGridsProvider>
+    </ShotReadContext.Provider>
+  </StudioContext.Provider>);
+}
+
+it("舞台标出当前镜号，图片加载后才可按预览摘要切分整组", async () => {
   const split = vi.spyOn(API, "splitGrid").mockReturnValue(createDeferred<Awaited<ReturnType<typeof API.splitGrid>>>().promise);
-  render(inspector());
-  await review();
-  const checkbox = screen.getByRole("checkbox", { name: "E1S02" });
-  expect(checkbox).toBeChecked();
-  fireEvent.click(checkbox);
-  fireEvent.click(screen.getByRole("button", { name: "切分到这 1 镜" }));
-  expect(split).toHaveBeenCalledWith("demo", grid.id, { expectedSha256: "a".repeat(64), sceneIds: ["E1S01"] });
+  stage();
+  const image = await screen.findByRole("img", { name: "联合图待切分" });
+  expect(screen.queryByText("还没有分镜图")).not.toBeInTheDocument();
+  expect(screen.getByText("2 · E1S02")).toBeVisible();
+  const apply = screen.getByRole("button", { name: "切分应用到 2 镜" });
+  expect(apply).toBeDisabled();
+  fireEvent.load(image);
+  fireEvent.click(apply);
+  expect(split).toHaveBeenCalledWith("demo", grid.id, { expectedSha256: "a".repeat(64) });
 });
 
-it("重新打开时只勾选尚未落格的镜头", async () => {
-  vi.mocked(API.listGrids).mockResolvedValue([{ ...grid, split_at: "2026-07-17T00:00:00Z", split_scene_ids: ["E1S01"] }]);
-  render(inspector(second));
+it.each(["stage", "dialog"])("在 %s 不采用整张联合图后回到空画框", async (surface) => {
+  const discard = vi.spyOn(API, "discardGrid").mockResolvedValue({ success: true });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  stage();
+  fireEvent.load(await screen.findByRole("img", { name: "联合图待切分" }));
+  if (surface === "dialog") {
+    fireEvent.click(screen.getByRole("button", { name: "放大审阅" }));
+    await screen.findByRole("dialog");
+  }
+  vi.mocked(API.listGrids).mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: surface === "stage" ? "不采用" : "不采用此联合图" }));
+  expect(discard).toHaveBeenCalledWith("demo", grid.id);
+  expect(await screen.findByText("还没有分镜图")).toBeVisible();
+});
+
+it("在审阅弹窗切换版本后，等新图加载再按新摘要写入已有分镜", async () => {
+  vi.mocked(API.getVersions).mockResolvedValue({ current_version: 2, resource_type: "grids", resource_id: grid.id,
+    versions: [1, 2].map(version => ({ version, filename: "grid.png", file_size: 10, is_current: version === 2, created_at: grid.created_at })) });
+  const restore = vi.spyOn(API, "restoreVersion").mockResolvedValue({ success: true });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  const split = vi.spyOn(API, "splitGrid").mockReturnValue(createDeferred<Awaited<ReturnType<typeof API.splitGrid>>>().promise);
+  render(inspector(first, [first, { ...second, image: "second.png" }]));
   await review();
-  expect(screen.getByText(/已落格/)).toBeInTheDocument();
-  expect(screen.getByRole("checkbox", { name: "E1S01" })).toBeDisabled();
-  const remaining = screen.getByRole("checkbox", { name: "E1S02" });
-  expect(remaining).toBeChecked();
-  fireEvent.click(remaining);
-  expect(screen.getByRole("button", { name: "切分到这 0 镜" })).toBeDisabled();
+  expect(screen.getByText("将新增版本").closest("li")).toHaveTextContent(second.id);
+  fireEvent.click(await screen.findByRole("button", { name: "历史版本" }));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:v1");
+  vi.mocked(API.getGridPreview).mockResolvedValue({ blob: new Blob(), digest: "b".repeat(64) });
+  fireEvent.click(await screen.findByText("v1"));
+  expect(restore).toHaveBeenCalledWith("demo", "grids", grid.id, 1);
+  await waitFor(() => expect(screen.getByRole("img", { name: "联合图待切分" })).toHaveAttribute("src", "blob:v1"));
+  const image = screen.getByRole("img", { name: "联合图待切分" });
+  const button = screen.getByRole("button", { name: "切分应用到 2 镜" });
+  expect(button).toBeDisabled();
+  fireEvent.load(image);
+  fireEvent.click(button);
+  expect(split).toHaveBeenCalledWith("demo", grid.id, { expectedSha256: "b".repeat(64) });
 });

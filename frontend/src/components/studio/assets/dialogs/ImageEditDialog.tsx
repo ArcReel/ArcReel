@@ -19,17 +19,19 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAppStore } from "@/stores/app-store";
-import type { AssetSheetType } from "@/types";
+import { isResourceBusy, type ImageEditResourceKind } from "@/stores/tasks-store";
 
 interface ImageEditTarget {
   projectName: string;
-  resourceType: AssetSheetType | "character_derivative";
+  resourceType: ImageEditResourceKind;
+  scriptFile?: string | null;
   resourceId: string;
   hasImage: boolean;
   busy?: boolean;
 }
 
 function isImageEditBusy({ projectName, resourceType, resourceId }: ImageEditTarget) {
+  if (resourceType === "storyboard") return isResourceBusy("storyboard", projectName, resourceId);
   if (resourceType === "character_derivative") {
     return isAssetBusy("derivative_image", "character", projectName, resourceId);
   }
@@ -40,6 +42,7 @@ export function ImageEditDialog({
   projectName,
   resourceType,
   resourceId,
+  scriptFile = null,
   hasImage,
   busy = false,
   open,
@@ -65,7 +68,7 @@ export function ImageEditDialog({
         resourceType,
         resourceId,
         instruction: trimmed,
-        scriptFile: null,
+        scriptFile,
       });
       setInstruction("");
       onOpenChange(false);
@@ -87,7 +90,7 @@ export function ImageEditDialog({
     >
       <DialogContent showCloseButton={!submitting}>
         <DialogHeader>
-          <DialogTitle>{t("image_edit_modal_title")}</DialogTitle>
+          <DialogTitle>{t(resourceType === "storyboard" ? "shots_image_edit" : "image_edit_modal_title")}</DialogTitle>
           <DialogDescription>{t("image_edit_modal_desc", { name: resourceId })}</DialogDescription>
         </DialogHeader>
         <DialogBody>

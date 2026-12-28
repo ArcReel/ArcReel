@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
+import { useTasksStore } from "@/stores/tasks-store";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { StudioContext, type StudioContextValue } from "../studio-context";
@@ -38,6 +39,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  useTasksStore.setState(useTasksStore.getInitialState(), true);
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
 });
 
@@ -93,6 +95,27 @@ function catalogWithoutDefaults(image_backends: string[] = [], video_backends: s
 }
 
 const withPreview = { ...read, shots: [{ ...read.shots[0], image: "a.png", video: "a.mp4" }] };
+
+it("用当前集脚本和镜号提交分镜图片编辑，提示词未保存时禁止编辑", async () => {
+  const edit = vi.spyOn(API, "editImage").mockResolvedValue({ task_id: "edit-1", deduped: false });
+  const { update } = inspector();
+  expect(screen.queryByRole("button", { name: "图片编辑" })).not.toBeInTheDocument();
+  update(withPreview);
+  const trigger = screen.getByRole("button", { name: "图片编辑" });
+  const prompt = screen.getByRole("textbox", { name: "分镜图提示词" });
+  fireEvent.change(prompt, { target: { value: "新构图" } });
+  expect(trigger).toBeDisabled();
+  fireEvent.change(prompt, { target: { value: original.image_prompt } });
+  fireEvent.click(trigger);
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: "  去掉路人  " } });
+  fireEvent.click(dialog.getByRole("button", { name: "提交编辑" }));
+  expect(edit).toHaveBeenCalledWith("demo", {
+    resourceType: "storyboard", resourceId: target.id, scriptFile: read.file, instruction: "去掉路人",
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(trigger).toBeDisabled();
+});
 
 it("explains the reference limit next to the disabled video button and in its title", async () => {
   useProjectsStore.setState({ currentProjectName: target.project });

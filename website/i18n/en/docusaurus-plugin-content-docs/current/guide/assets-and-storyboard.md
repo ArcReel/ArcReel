@@ -64,7 +64,9 @@ In non-ad storyboard-to-video projects, you can draw consecutive shots on one co
 
 1. Click **All shots** (`G` or `Alt+G`), click **Select**, and check the target shots.
 2. Set **Image method** to **Grid**, review the estimated call count (each composite counts as 1 call), and submit. Existing storyboard images remain active until you split.
-3. When the composite finishes, open any shot in that group and click **Review and split composite**. Check each cell and shot ID before confirming. Shots with an existing storyboard receive a new version while older versions stay in history.
+3. Open a shot without a storyboard image. The stage shows the composite and outlines the current cell. Click **Enlarge for review** to check shot IDs and prompts or switch versions in the header. For a shot that already has an image, click **Review and split composite** in the inspector.
+4. Click **Split and apply to N shots** to update all shots still in the script. ArcReel crops detected solid dividers and borders and keeps previous storyboard versions. To reject the entire composite, click **Discard** to move it and its versions to Project Trash.
+5. To fix an individual shot, split the composite first. Click **Edit image** next to the storyboard heading, describe the change, and submit. Changing only a video prompt leaves the composite and its storyboard images current.
 
 Grids automatically size to `2×2` or `3×3` matching the project aspect ratio, splitting larger selections across multiple composites. Denser `4×4` and `5×5` grids unlock only when the image model's resolution tier is set to `4K` so per-cell detail stays high enough for video generation.
 

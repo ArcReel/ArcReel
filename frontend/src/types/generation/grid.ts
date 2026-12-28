@@ -33,6 +33,5 @@ export interface GridGeneration {
   error_message: string | null;
   reference_images?: ReferenceImage[] | null;
   split_at: string | null;
-  split_scene_ids: string[];
   video_aspect_ratio?: string | null;
 }
