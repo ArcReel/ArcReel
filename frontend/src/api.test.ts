@@ -164,8 +164,8 @@ describe("API", () => {
             code: "mixed_speech" as const,
             unit_id: "E1U2",
             locations: [
-              { path: ["utterances", 0, "text"], line: null },
-              { path: ["utterances", 1, "text"], line: null },
+              { path: ["text"], line: 0 },
+              { path: ["voiceover"], line: null },
             ],
             reason: "character_and_narrator_mixed",
             action: "replan_unit",
@@ -179,7 +179,7 @@ describe("API", () => {
       const error: SpeechAdmissionError = await API.submitGeneration("demo", { action: "video", episode_id: 1, scope: "single", unit_ids: ["E1U2"] }).catch((e) => e);
       expect(error).toBeInstanceOf(SpeechAdmissionError);
       expect(error.admission).toEqual(admission);
-      expect(error.message).toContain("视频单元 2 在 utterances.0.text, utterances.1.text 同时包含角色台词和旁白");
+      expect(error.message).toContain("视频单元 2 在 text:1, voiceover 同时包含角色台词和旁白");
       expect(error.message).not.toContain("U2");
     });
 
@@ -195,7 +195,7 @@ describe("API", () => {
           code: "mixed_speech",
           operation_index: 2,
           unit_id: "E1S01",
-          locations: [{ path: ["utterances", 0, "text"], line: null }],
+          locations: [{ path: ["video_prompt"], line: 0 }],
           reason: "character_and_narrator_mixed",
           action: "replan_unit",
         }],

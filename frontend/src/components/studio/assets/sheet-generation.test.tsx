@@ -1,40 +1,59 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
+import { useProjectsStore } from "@/stores/projects-store";
 import { createDeferred } from "@/test/deferred";
+import { makeTask } from "@/test/factories";
+import { seedTasks } from "@/test/task-state";
 import { EpisodeSheets } from "./EpisodeSheets";
-import { KeepSheet } from "./sheet-generation";
+import { SheetStaleBanner } from "./sheet-generation";
 
 afterEach(() => vi.restoreAllMocks());
 
-it("预览失败后须重新加载，换版不能沿用上次预览的确认状态", () => {
+const sheet = (token: string, dirty = false) => <SheetStaleBanner project="demo" dirty={dirty} disabled={false} row={{
+  asset_type: "character", unit_id: "character/林夕", name: "林夕", derivative: null,
+  status: "stale", description_missing: false, image_to_image: false,
+  previous_text: "白衣", current_text: "黑衣", reasons: ["description_changed", "style_changed"],
+  snapshot: `versions/${token}.png`, keep_token: token,
+}} />;
+
+it("shows changes on demand and keeps the selected sheet in one click", () => {
   const keep = vi.spyOn(API, "keepAssetSheet").mockReturnValue(createDeferred<{ unit_id: string }>().promise);
-  const sheet = (token: string) => <KeepSheet project="demo" disabled={false} row={{
-    asset_type: "character", unit_id: "character/林夕", name: "林夕", derivative: null,
-    status: "stale", description_missing: false, image_to_image: false,
-    description: "白衣", snapshot: `versions/${token}.png`, keep_token: token,
-  }} />;
-  const view = render(sheet("first"));
-  const open = () => fireEvent.click(screen.getByRole("button", { name: "沿用旧图" }));
-  open();
-  const confirm = () => within(screen.getByRole("dialog")).getByRole("button", { name: "沿用旧图" });
-  const broken = screen.getByRole("img");
-  fireEvent.error(broken);
-  expect(screen.getByRole("alert")).toHaveTextContent("预览");
-  expect(confirm()).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
-  fireEvent.load(broken);
-  expect(confirm()).toBeDisabled();
-  fireEvent.load(screen.getByRole("img"));
-  expect(confirm()).toBeEnabled();
-  view.rerender(sheet("second"));
-  open();
-  fireEvent.click(confirm());
+  const view = render(sheet("first", true));
+  expect(screen.getByRole("button", { name: "沿用旧图" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "查看改动" }));
+  expect(screen.getByRole("button", { name: "沿用旧图" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "沿用旧图" })).toHaveAttribute("title", expect.stringContaining("保存"));
+  expect(screen.getByText("白衣")).toBeVisible();
+  expect(screen.getByText("黑衣")).toBeVisible();
   expect(keep).not.toHaveBeenCalled();
-  expect(screen.getByRole("img")).toHaveAttribute("src", expect.stringContaining("versions/second.png"));
-  fireEvent.load(screen.getByRole("img"));
-  fireEvent.click(confirm());
-  expect(keep).toHaveBeenCalledWith("demo", "character/林夕", "second");
+  view.rerender(sheet("second"));
+  const button = screen.getByRole("button", { name: "沿用旧图" });
+  fireEvent.click(button);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(button).toBeDisabled();
+  expect(screen.queryByText("黑衣")).not.toBeInTheDocument();
+  expect(keep).toHaveBeenCalledExactlyOnceWith("demo", "character/林夕", "second");
+});
+
+it.each(["busy", "network"])("allows retrying in the sheet comparison after a %s error", async (reason) => {
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  const keep = vi.spyOn(API, "keepAssetSheet").mockResolvedValue({ unit_id: "character/林夕" });
+  if (reason === "network") keep.mockRejectedValueOnce(new Error("Network error"));
+  render(sheet("seen"));
+  fireEvent.click(screen.getByRole("button", { name: "查看改动" }));
+  const button = screen.getByRole("button", { name: "沿用旧图" });
+  if (reason === "busy") {
+    seedTasks([makeTask({ project_name: "demo", task_type: "character", resource_id: "林夕", status: "running" })]);
+  }
+  fireEvent.click(button);
+  seedTasks([]);
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(screen.getByText("黑衣")).toBeVisible();
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.queryByText("黑衣")).not.toBeInTheDocument());
+  expect(keep).toHaveBeenCalledTimes(reason === "busy" ? 1 : 2);
+  expect(keep).toHaveBeenLastCalledWith("demo", "character/林夕", "seen");
 });
 
 it("only quotes the selected sheets, multiplying unit prices by the number of candidates", async () => {

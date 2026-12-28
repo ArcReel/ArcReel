@@ -84,12 +84,16 @@ def prepare_formal_scripts(upgrade: Upgrade) -> Apply | None:
         if not isinstance(script, dict):
             continue
         items, _, kind = resolve_kind_items(script)
-        if kind == "video_units" or not isinstance(items, list):
+        if not isinstance(items, list):
             continue
-        if legacy_basis:
+        if kind != "video_units" and legacy_basis:
             current.update(current_storyboards(upgrade.root, upgrade.original, number, script))
         changed = keep = False
-        if upgrade.original.get("generation_mode") == "storyboard" and script.get("episode") == number:
+        if (
+            kind != "video_units"
+            and upgrade.original.get("generation_mode") == "storyboard"
+            and script.get("episode") == number
+        ):
             changed = files.prepare(number, script)
         for item in items:
             if isinstance(item, dict):

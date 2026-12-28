@@ -1,9 +1,9 @@
 import { ShotVersionPopover, useRestore } from "./ShotVersionPopover";
 import { ImageComparison } from "./ShotViewer";
 import { useVersions } from "../shared/versions";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { LayoutGrid, Scissors } from "lucide-react";
+import { LayoutGrid, Maximize2, Scissors } from "lucide-react";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { Button } from "@/components/ui/button";
@@ -19,8 +19,14 @@ import { errMsg } from "@/utils/async";
 import { useStudio } from "../studio-context";
 import type { ShotFacts } from "./episode-shots";
 
-/** 检查器与批量栏同时响应联合图失效，写后项目刷新失败时也不再使用旧列表。 */
-export function useEpisodeGrids(enabled = true) {
+const EpisodeGrids = createContext<GridGeneration[] | null>(null);
+
+export function useEpisodeGrids() {
+  return useContext(EpisodeGrids);
+}
+
+/** 舞台、检查器和批量栏共用本集待审列表。写后即使项目刷新失败也不再使用旧列表。 */
+export function EpisodeGridsProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
   const { location } = useStudio();
   const project = location.project;
   const revision = useProjectsStore((s) => s.projectSnapshotRevisions[project] ?? 0);
@@ -37,57 +43,61 @@ export function useEpisodeGrids(enabled = true) {
       .catch(() => { if (!controller.signal.aborted) setGrids({ key, list: [] }); });
     return () => controller.abort();
   }, [enabled, key, location.episode, project]);
-  return grids?.key === key ? grids.list : null;
+  return <EpisodeGrids.Provider value={enabled && grids?.key === key ? grids.list : null}>{children}</EpisodeGrids.Provider>;
 }
 
-/**
- * 可审阅的联合图：已完成、最新一版尚未切分且包含该镜。镜头已有分镜图时，只有联合图文件比当前分镜图新才提示，
- * 作者之后换过、恢复过或切分过的单镜图不会被旧联合图反复打扰。比较的是项目快照里同一文件系统的写入时间。
- */
 export function reviewableGrids(grids: GridGeneration[], shot: ShotFacts, fingerprint: (path: string) => number | null) {
   const current = shot.image ? fingerprint(shot.image) : null;
   return grids.filter((grid) => {
-    if (grid.status !== "completed" || grid.split_at || !grid.grid_image_path || !grid.scene_ids.includes(shot.id)) return false;
+    if (grid.status !== "completed" || grid.split_at !== null || !grid.grid_image_path || !grid.scene_ids.includes(shot.id)) return false;
     if (!shot.image) return true;
     const composite = fingerprint(grid.grid_image_path);
     return current === null || composite === null || composite > current;
   });
 }
 
-/**
- * 待审阅的联合图：切分会写入整组镜头，先列出作用对象和已有分镜图的镜头，再由作者确认。
- * 对话框锁定打开时的那一张，列表刷新也不会悄悄换成另一张。
- */
-export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shots: ShotFacts[]; disabled: boolean }) {
-  const { t } = useTranslation(["dashboard", "common"]);
-  const { location } = useStudio();
-  const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
+export function useReviewableGrids(shot: ShotFacts) {
+  const fingerprint = useProjectsStore(s => s.getAssetFingerprint);
+  return reviewableGrids(useEpisodeGrids() ?? [], shot, fingerprint);
+}
+
+type GridAction = { type: "split"; digest: string } | { type: "discard"; digest?: string };
+
+export function ShotGridSplit({ shot, shots, disabled, stage, stageVisible, children }: {
+  shot: ShotFacts; shots: ShotFacts[]; disabled: boolean; stage?: boolean; stageVisible?: boolean; children?: ReactNode;
+}) {
+  const { t } = useTranslation("dashboard");
+  const { location: { project } } = useStudio();
   const pending = useEpisodeGrids();
-  const grids = reviewableGrids(pending ?? [], shot, fingerprint);
+  const latest = useReviewableGrids(shot).at(-1);
+  const revision = useAppStore(s => s.gridsRevision);
   const [open, setOpen] = useState<GridGeneration | null>(null);
   const [busy, setBusy] = useState(false);
-  const active = useActiveResourceIds("grid", location.project);
-  if (!grids.length && !open) return null;
-  const generating = (grid: GridGeneration) => {
-    if (!isResourceBusy("grid", location.project, grid.id)) return false;
-    useAppStore.getState().pushToast(t("grid_regenerate_busy"), "info");
-    return true;
-  };
-  const split = async (grid: GridGeneration, digest: string) => {
-    if (busy || generating(grid)) return;
+  const active = useActiveResourceIds("grid", project);
+  if (!latest && !open) return children ?? null;
+
+  const commit = async (grid: GridGeneration, action: GridAction) => {
+    if (busy || disabled || !pending) return;
+    if (isResourceBusy("grid", project, grid.id)) {
+      useAppStore.getState().pushToast(t("grid_regenerate_busy"), "info");
+      return;
+    }
     setBusy(true);
     try {
-      const result = await API.splitGrid(location.project, grid.id, { expectedSha256: digest });
+      let message: string;
+      if (action.type === "discard") {
+        await API.discardGrid(project, grid.id, { expectedSha256: action.digest });
+        message = t("shots_grid_discarded");
+      } else {
+        const result = await API.splitGrid(project, grid.id, { expectedSha256: action.digest });
+        message = t("shots_grid_split_done", { ids: result.updated_scene_ids.join(t("shots_id_separator")) });
+      }
       setOpen(null);
       useAppStore.getState().invalidateGrids();
-      // 写后刷新门控：刷新成功才报告完成，失败时由刷新提示接管。
-      const refreshed = await refreshAfterWrite(location.project, t, { scope: { episodes: [grid.episode] } });
-      if (refreshed === "success") {
-        useAppStore.getState().pushToast(t("shots_grid_split_done", { ids: result.updated_scene_ids.join(t("shots_id_separator")) }), "success");
-      }
+      const refreshed = await refreshAfterWrite(project, t, { scope: { episodes: [grid.episode] } });
+      if (refreshed === "success") useAppStore.getState().pushToast(message, "success");
     } catch (error) {
-      // 审阅期间换图或已在别处切分，重新读取当前待审阅列表。
-      if (error instanceof ApiRequestError && error.status === 409) {
+      if (error instanceof ApiRequestError && (error.status === 409 || error.status === 404)) {
         setOpen(null);
         useAppStore.getState().invalidateGrids();
       }
@@ -96,44 +106,43 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
       setBusy(false);
     }
   };
-  return (
-    <div data-testid="shot-grid-pending" className="mb-3 space-y-2 rounded-xl bg-primary/5 p-3 text-sm">
-      <p className="flex items-center gap-1.5 font-medium">
-        <LayoutGrid aria-hidden className="size-4" />{t(shot.image ? "shots_grid_ready" : "shots_grid_pending")}
-      </p>
-      {shot.image && <p className="text-muted-foreground">{t("shots_grid_ready_keep")}</p>}
-      <ul className="space-y-2">
-        {grids.map((grid) => (
-          <li key={grid.id} className="space-y-1">
-            <p className="text-muted-foreground wrap-anywhere">
-              {t("shots_grid_members", { ids: grid.scene_ids.join(t("shots_id_separator")) })}
-              {grids.length > 1 ? ` ${t("shots_grid_created", { time: new Date(grid.created_at).toLocaleString() })}` : ""}
-            </p>
-            <GridVersions project={location.project} id={grid.id} disabled={disabled || busy} />
-            <Button size="sm" variant="outline" disabled={disabled || busy || active.has(grid.id)} onClick={() => { if (!generating(grid)) setOpen(grid); }}>{t("shots_grid_review")}</Button>
-          </li>
-        ))}
-      </ul>
-      {open && (
-        <GridReview project={location.project} grid={open} shots={shots} disabled={disabled || !pending || active.has(open.id)} busy={busy}
-          unavailable={!!pending && !pending.some((grid) => grid.id === open.id)}
-          close={() => setOpen(null)} split={(digest) => void split(open, digest)} />
-      )}
-    </div>
+
+  const status = t(shot.image ? "shots_grid_ready" : "shots_grid_pending");
+  const review = (grid: GridGeneration, inline: boolean) => (
+    <GridReview key={`${grid.id}:${revision}:${inline}`} project={project} grid={grid} shots={shots}
+      focus={inline ? shot.id : undefined} disabled={disabled || !pending || active.has(grid.id)} busy={busy}
+      unavailable={!!pending && !pending.some(item => item.id === grid.id)}
+      close={() => setOpen(null)} expand={() => setOpen(grid)}
+      commit={action => void commit(grid, action)} />
   );
+
+  return <>
+    {stage && latest && review(latest, true)}
+    {!stage && !stageVisible && latest && (
+      <div data-testid="shot-grid-pending" className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-primary/5 p-2 text-sm">
+        <p className="flex min-w-0 items-center gap-1.5 font-medium">
+          <LayoutGrid aria-hidden className="size-4 shrink-0" />
+          <span className="truncate" title={status}>{status}</span>
+        </p>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => setOpen(latest)}>{t("shots_grid_review")}</Button>
+      </div>
+    )}
+    {open && review(open, false)}
+  </>;
 }
 
-/** 每次打开独立读取一次。关闭时取消未完成的读取并释放预览，晚到的响应不能更新下一次审阅。 */
-function GridReview({ project, grid, shots, disabled, busy, unavailable, close, split }: {
-  project: string; grid: GridGeneration; shots: ShotFacts[]; disabled: boolean; busy: boolean; unavailable: boolean;
-  close: () => void; split: (digest: string) => void;
+function GridReview({ project, grid, shots, focus, disabled, busy, unavailable, close, expand, commit }: {
+  project: string; grid: GridGeneration; shots: ShotFacts[]; focus?: string;
+  disabled: boolean; busy: boolean; unavailable: boolean;
+  close: () => void; expand: () => void; commit: (action: GridAction) => void;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [preview, setPreview] = useState<{ src: string; digest: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const members = grid.scene_ids.map((id) => ({ id, shot: shots.find((item) => item.id === id) }));
-  const count = members.filter(({ shot }) => shot).length;
+  const members = grid.scene_ids.map(id => ({ id, shot: shots.find(item => item.id === id) }));
+  const count = members.filter(member => member.shot).length;
+  const blocked = busy || disabled || unavailable;
   useEffect(() => {
     const controller = new AbortController();
     let src: string | undefined;
@@ -152,37 +161,68 @@ function GridReview({ project, grid, shots, disabled, busy, unavailable, close, 
     };
   }, [project, grid.id]);
 
-  return (
-    <Dialog open onOpenChange={(next) => { if (!next && !busy) close(); }}>
-      <DialogContent size="lg">
-        <DialogHeader><DialogTitle>{t("shots_grid_review")}</DialogTitle></DialogHeader>
-        <DialogBody>
-          <div className="space-y-3">
-            {error ? (
-              <p role="alert">{error}</p>
-            ) : preview ? (
-              <img className="max-h-[50dvh] w-full rounded-lg bg-muted object-contain" src={preview.src}
-                alt={t("shots_grid_pending")} onLoad={() => setLoaded(true)} onError={() => setError(t("common:load_failed"))} />
-            ) : (
-              <p role="status" className="text-muted-foreground">{t("common:loading")}</p>
-            )}
-            {unavailable ? <p role="alert" className="text-warn">{t("shots_grid_unavailable")}</p>
-              : <p>{t("shots_grid_split_scope", { count })}</p>}
-            <ul className="flex flex-wrap gap-1.5">
-              {members.map(({ id, shot }) => (
-                <li key={id} className="rounded-md border border-border px-2 py-0.5 font-mono text-xs">
-                  {id}
-                  {!shot ? ` · ${t("shots_grid_member_gone")}` : shot.image ? ` · ${t("shots_grid_member_new_version")}` : ""}
-                </li>
-              ))}
-            </ul>
+  const image = error ? <p role="alert">{error}</p> : preview ? (
+    <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-lg">
+      <img className={focus ? "block max-h-[100cqh] max-w-full" : "block max-h-[78dvh] max-w-full"}
+        src={preview.src} alt={t("shots_grid_pending")} onLoad={() => setLoaded(true)} onError={() => setError(t("common:load_failed"))} />
+      <div className="pointer-events-none absolute inset-0 grid" style={{
+        gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))`,
+        gridTemplateRows: `repeat(${grid.rows}, minmax(0, 1fr))`,
+      }}>
+        {members.map(({ id }, index) => (
+          <div key={id} className={focus === id ? "overflow-hidden p-1 text-left ring-2 ring-inset ring-white" : "overflow-hidden p-1 text-left"}>
+            {(!focus || focus === id) && <span className="inline-block max-w-full truncate rounded bg-black/70 px-1.5 py-0.5 font-mono text-xs text-white">
+              {focus ? `${index + 1} · ${id}` : index + 1}
+            </span>}
           </div>
+        ))}
+      </div>
+    </div>
+  ) : <p role="status" className="text-muted-foreground">{t("common:loading")}</p>;
+
+  const apply = (
+    <Button size={focus ? "sm" : "default"} disabled={blocked || !count || !loaded || !!error}
+      onClick={() => preview && commit({ type: "split", digest: preview.digest })}>
+      <Scissors aria-hidden />{t("shots_grid_split", { count })}
+    </Button>
+  );
+  const discard = (
+    <Button size={focus ? "sm" : "default"} className={focus ? undefined : "mr-auto text-destructive"} variant="ghost"
+      disabled={blocked || (!loaded && !error)} onClick={() => commit({ type: "discard", digest: error ? undefined : preview?.digest })}>
+      {t(focus ? "shots_grid_discard" : "shots_grid_discard_full")}
+    </Button>
+  );
+
+  if (focus) return (
+    <div className="absolute inset-0 flex flex-col gap-2 overflow-y-auto bg-background p-2 text-foreground">
+      <div className="flex min-h-20 flex-1 items-center justify-center [container-type:size]">{image}</div>
+      <div className="flex flex-wrap items-center justify-center gap-1">
+        {apply}
+        <Button size="sm" variant="outline" onClick={expand}><Maximize2 aria-hidden />{t("shots_grid_expand")}</Button>
+        {discard}
+      </div>
+    </div>
+  );
+
+  const missingIds = members.filter(member => !member.shot).map(member => member.id);
+  return (
+    <Dialog open onOpenChange={next => { if (!next && !busy) close(); }}>
+      <DialogContent size="xl" className="data-[size=xl]:max-w-6xl">
+        <DialogHeader className="flex-row items-center justify-between">
+          <DialogTitle>{t("shots_grid_review")}</DialogTitle>
+          <GridVersions project={project} id={grid.id} disabled={blocked} />
+        </DialogHeader>
+        <DialogBody className="space-y-3">
+          {image}
+          {unavailable && <p role="alert" className="text-warn">{t("shots_grid_unavailable")}</p>}
+          {missingIds.length > 0 && (
+            <p className="text-xs text-warn">{t("shots_grid_members_gone", { ids: missingIds.join(t("shots_id_separator")) })}</p>
+          )}
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="flex-wrap">
+          {discard}
           <DialogClose render={<Button variant="outline" disabled={busy} />}>{t("common:cancel")}</DialogClose>
-          <Button disabled={busy || disabled || unavailable || !count || !loaded || !!error} onClick={() => preview && split(preview.digest)}>
-            <Scissors aria-hidden />{t("shots_grid_split", { count })}
-          </Button>
+          {apply}
         </DialogFooter>
       </DialogContent>
     </Dialog>

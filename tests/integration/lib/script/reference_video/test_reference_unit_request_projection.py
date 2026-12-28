@@ -203,7 +203,7 @@ async def test_projection_is_identical_for_tts_and_post_production_projects(endp
     if endpoint_fixed:
         facts = replace(facts, supported_durations=(), allowed_durations=(), duration_endpoint_fixed=True)
     projector = ReferenceUnitRequestProjector(_fixed_request_facts(facts), _FakeAssets(set()))
-    unit = {"unit_id": "E1U1", "text": "海面翻涌。\n{旁白内容很长很长。}", "duration_seconds": 6}
+    unit = {"unit_id": "E1U1", "text": "海面翻涌。", "voiceover": "旁白内容很长很长。", "duration_seconds": 6}
     script = {"episode": 1, "video_units": [unit]}
     tts_project = {
         "generation_mode": "reference_video",
@@ -432,7 +432,7 @@ def test_unit_reference_declarations_follow_first_mention_order(tmp_path: Path) 
 def test_unit_reference_declarations_skip_unregistered_and_speaker_positions() -> None:
     """未登记的名字不产生引用；只出现在台词记号说话人位的角色也不进参考图。"""
     project = {"characters": {"阿离": {}}}
-    unit = {"text": "@[未登记] 出现。\n@[阿离]{我来了}"}
+    unit = {"text": '@[未登记] 出现。\n<say who="阿离">我来了</say>'}
 
     assert unit_reference_declarations(project, unit) == ()
 

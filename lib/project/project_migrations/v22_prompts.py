@@ -1,11 +1,13 @@
-"""The v22 renderer's author-owned YAML sections, without request-time decoration."""
-
 import re
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import yaml
 
+from lib.project.asset_types import asset_name_comparison_key
 from lib.prompts.prompt_utils import yaml_section
+from lib.references.reference_catalog import split_derivative_reference
+from lib.script.reference_video.text_parser import format_say_tag, normalize_prompt_source, normalize_speaker_name
 
 
 def _image_body(prompt: dict) -> str:
@@ -34,6 +36,8 @@ def _video_body(prompt: dict) -> str:
 
 # v22 的「转文本」曾直接复制预览。只取出与旧渲染器逐字往返的声明段，不解析自由正文。
 _DECLARATION = re.compile(r"^(Dialogue|Voice_Profiles):\n(?:- Speaker: [^\n]*(?:\n|$)|  [^\n]*(?:\n|$)|\n)+", re.M)
+_V22_MENTION_RE = re.compile(r"(?<![A-Za-z0-9_])@(?:\[([^\]\n]+)\]|([A-Za-z0-9_\u4e00-\u9fff]+))")
+_V22_NARRATOR_PREFIX_RE = re.compile(r"(?:^|[\s。！？；，、,.!?;])((?:旁白|画外音)\s*[：:]\s*)$")
 
 
 def _unpack_preview(text: str) -> tuple[str, list[dict]]:
@@ -70,8 +74,138 @@ def _unpack_preview(text: str) -> tuple[str, list[dict]]:
     return body.rstrip().removesuffix("\nAvoid: BGM、文字字幕、水印、Logo").rstrip(), lines
 
 
+@dataclass(frozen=True, slots=True)
+class _V22UnitFragment:
+    kind: Literal["prose", "dialogue", "voiceover"]
+    text: str
+    speaker: str = ""
+
+
+def _parse_v22_unit_line(line: str) -> list[_V22UnitFragment]:
+    mentions = [(m.start(), m.end(), (m.group(1) or m.group(2) or "").strip()) for m in _V22_MENTION_RE.finditer(line)]
+    out: list[_V22UnitFragment] = []
+    cursor = 0
+    scan = 0
+    n = len(line)
+    while scan < n:
+        open_idx = line.find("{", scan)
+        if open_idx < 0:
+            break
+        enclosing = next((m for m in mentions if m[0] < open_idx < m[1]), None)
+        if enclosing is not None:
+            scan = enclosing[1]
+            continue
+        close_idx = line.find("}", open_idx + 1)
+        while close_idx >= 0 and any(m[0] < close_idx < m[1] for m in mentions):
+            close_idx = line.find("}", close_idx + 1)
+        if close_idx < 0:
+            break
+        inner = line[open_idx + 1 : close_idx]
+        if "{" in inner or not inner.strip():
+            scan = open_idx + 1 if "{" in inner else close_idx + 1
+            continue
+
+        head = open_idx
+        while head > cursor and line[head - 1].isspace():
+            head -= 1
+        has_colon = False
+        if head > cursor and line[head - 1] in "：:":
+            head -= 1
+            has_colon = True
+            while head > cursor and line[head - 1].isspace():
+                head -= 1
+
+        mention = next((m for m in mentions if m[1] == head and m[0] >= cursor), None)
+        if mention is not None:
+            speaker, _derivative = split_derivative_reference(asset_name_comparison_key(mention[2]))
+            if not speaker:
+                scan = close_idx + 1
+                continue
+            if mention[0] > cursor:
+                out.append(_V22UnitFragment(kind="prose", text=line[cursor : mention[0]]))
+            out.append(
+                _V22UnitFragment(
+                    kind="dialogue",
+                    speaker=speaker,
+                    text=inner.strip(),
+                )
+            )
+            cursor = close_idx + 1
+            scan = cursor
+            continue
+
+        if head > cursor and (line[head - 1] == "]" or (has_colon and line[head - 1] in "：:")):
+            scan = close_idx + 1
+            continue
+
+        prefix = line[cursor:open_idx]
+        label_match = _V22_NARRATOR_PREFIX_RE.search(prefix)
+        prose_end = cursor + label_match.start(1) if label_match is not None else open_idx
+        if prose_end > cursor:
+            out.append(_V22UnitFragment(kind="prose", text=line[cursor:prose_end]))
+        out.append(_V22UnitFragment(kind="voiceover", text=inner.strip()))
+        cursor = close_idx + 1
+        scan = cursor
+
+    if cursor < n:
+        out.append(_V22UnitFragment(kind="prose", text=line[cursor:]))
+    return out
+
+
+def _convert_video_unit(item: dict[str, Any]) -> bool:
+    raw_text = item.get("text")
+    if not isinstance(raw_text, str) or "{" not in raw_text:
+        return False
+    normalized = normalize_prompt_source(raw_text)
+    parsed_lines = [_parse_v22_unit_line(line) for line in normalized.split("\n")]
+    if not any(frag.kind != "prose" for line in parsed_lines for frag in line):
+        return False
+
+    next_lines: list[str] = []
+    vo_lines: list[str] = []
+    has_dialogue = False
+    for line in parsed_lines:
+        pieces: list[str] = []
+        for frag in line:
+            if frag.kind == "prose":
+                pieces.append(frag.text)
+            elif frag.kind == "dialogue":
+                has_dialogue = True
+                tag = format_say_tag(frag.speaker, frag.text)
+                if pieces and pieces[-1] and not pieces[-1][-1].isspace():
+                    pieces.append(" ")
+                pieces.append(tag)
+            else:
+                vo_lines.append(frag.text)
+        joined = "".join(pieces).strip()
+        if joined:
+            next_lines.append(joined)
+
+    keep = False
+    if next_lines:
+        item["text"] = "\n".join(next_lines)
+    else:
+        item["text"] = ""
+        item["pending_authoring"] = True
+        item["needs_replan"] = True
+        keep = True
+
+    if vo_lines:
+        existing_vo = item.get("voiceover")
+        vo_parts = [existing_vo.strip()] if isinstance(existing_vo, str) and existing_vo.strip() else []
+        vo_parts.extend(vo_lines)
+        item["voiceover"] = "\n".join(vo_parts)
+        if has_dialogue:
+            item["needs_replan"] = True
+            keep = True
+    return keep
+
+
 def convert_item(item: dict[str, Any], kind: str) -> bool:
     """Return whether the original must be kept for manual recovery."""
+    if kind == "video_units":
+        return _convert_video_unit(item)
+
     image = item.get("image_prompt")
     video = item.get("video_prompt")
     keep = False
@@ -97,10 +231,9 @@ def convert_item(item: dict[str, Any], kind: str) -> bool:
         item["pending_authoring"] = True
         keep = True
 
-    # 同一份列表里的重复可以是刻意复读。只比较不同来源，绝不按台词全局去重。
     narrator = item.get("novel_text" if kind == "segments" else "voiceover_text") if kind != "scenes" else None
     narrator = narrator.strip() if isinstance(narrator, str) else ""
-    extra = []
+    extra: list[dict[str, Any]] = []
     if not isinstance(dialogue, list):
         keep = True
         dialogue = []
@@ -114,6 +247,9 @@ def convert_item(item: dict[str, Any], kind: str) -> bool:
             keep = True
             continue
         speaker = speaker.strip()
+        if speaker and not normalize_speaker_name(speaker):
+            keep = True
+            continue
         if line == narrator or any(
             f"{left}{line}{right}" in narrator for left, right in (("“", "”"), ("「", "」"), ('"', '"'))
         ):
@@ -124,21 +260,72 @@ def convert_item(item: dict[str, Any], kind: str) -> bool:
         extra.append(
             {"kind": "dialogue" if speaker else "voiceover", "speaker": speaker or None, "text": entry["line"]}
         )
-    if kind == "scenes":
-        voiceover = item.pop("voiceover", [])
-        if not isinstance(voiceover, list):
-            keep = True
-            voiceover = []
-        for text in voiceover:
+    if kind == "scenes" and isinstance(item.get("voiceover"), list):
+        raw_vo = item.pop("voiceover")
+        for text in raw_vo:
             if isinstance(text, str) and text.strip():
                 extra.append({"kind": "voiceover", "speaker": None, "text": text})
             else:
                 keep = True
-    if extra:
-        if "utterances" in item:
-            # v22 已经编辑过的列表（包括主动清空）优先。冲突的旧副本只留在报告备份里。
-            original = item["utterances"]
-            keep |= not isinstance(original, list) or any(line not in original for line in extra)
+
+    had_utterances = "utterances" in item
+    raw_utterances = item.pop("utterances", None)
+    rows: list[dict[str, Any]] = []
+    if had_utterances:
+        if not isinstance(raw_utterances, list):
+            keep = True
+            rows = extra
         else:
-            item["utterances"] = extra
+            if any(line not in raw_utterances for line in extra):
+                keep = True
+            for entry in raw_utterances:
+                if (
+                    not isinstance(entry, dict)
+                    or entry.get("kind") not in ("dialogue", "voiceover")
+                    or not isinstance(entry.get("text"), str)
+                    or not entry["text"].strip()
+                ):
+                    keep = True
+                    continue
+                if entry["kind"] == "dialogue":
+                    sp = entry.get("speaker")
+                    base_sp = normalize_speaker_name(sp) if isinstance(sp, str) else ""
+                    if not base_sp:
+                        keep = True
+                        continue
+                    rows.append({"kind": "dialogue", "speaker": base_sp, "text": entry["text"].strip()})
+                else:
+                    if entry.get("speaker") not in (None, ""):
+                        keep = True
+                    rows.append({"kind": "voiceover", "speaker": None, "text": entry["text"].strip()})
+    else:
+        rows = extra
+
+    say_tags = [format_say_tag(row["speaker"], row["text"]) for row in rows if row["kind"] == "dialogue"]
+    vo_lines = [row["text"] for row in rows if row["kind"] == "voiceover"]
+
+    if say_tags:
+        joined_say = "\n".join(say_tags)
+        current_vp = item.get("video_prompt")
+        if isinstance(current_vp, str) and current_vp.strip():
+            item["video_prompt"] = f"{current_vp.rstrip()}\n{joined_say}"
+        else:
+            item["video_prompt"] = joined_say
+            item.pop("pending_authoring", None)
+        if narrator:
+            item["needs_replan"] = True
+            keep = True
+
+    if vo_lines:
+        if kind == "scenes":
+            existing_vo = item.get("voiceover")
+            vo_parts = [existing_vo.strip()] if isinstance(existing_vo, str) and existing_vo.strip() else []
+            vo_parts.extend(vo_lines)
+            item["voiceover"] = "\n".join(vo_parts)
+            if say_tags:
+                item["needs_replan"] = True
+                keep = True
+        else:
+            keep = True
+
     return keep

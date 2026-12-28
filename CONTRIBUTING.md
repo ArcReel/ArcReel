@@ -62,6 +62,50 @@ pnpm build                 # 构建中英文站点并校验链接和锚点
 
 站内搜索仅在构建产物中可用，构建后运行 `pnpm serve` 预览。
 
+### 桌面端打包
+
+仅需安装使用时，直接从 [GitHub Releases](https://github.com/ArcReel/ArcReel/releases/latest) 下载预构建安装包，无需自行打包。
+
+桌面端位于 `desktop/`，支持 Windows（x64）与 macOS（Apple Silicon，`arm64`）。打包时必须在目标操作系统和架构上本机执行，不支持跨平台打包，因为内置运行环境会按当前系统拉取独立 Python、原生依赖 wheel 与独立版 Pi。
+
+在仓库根目录执行以下命令（前置工具为 Node.js 26.14.0+、`pnpm` 与 `uv`）：
+
+```bash
+# 1. 安装前端与桌面端依赖
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir desktop install --frozen-lockfile
+
+# 2. 构建前端并组装内置运行环境（输出到 desktop/staging/runtime）
+pnpm --dir desktop package:runtime
+
+# 3. 打包桌面安装包（输出到 desktop/dist/）
+pnpm --dir desktop package
+```
+
+`package:runtime` 会从 GitHub 下载固定版本的 `python-build-standalone` 与独立版 Pi 归档并缓存到 `desktop/.cache/downloads`。受限网络环境下可提前下载这两个归档，先构建前端再直接组装运行环境（其余 Python、pnpm、uv 与 Electron 打包依赖仍需网络或本地缓存）：
+
+```bash
+pnpm --dir frontend build
+uv run --no-project --python 3.14 python desktop/scripts/bundle_runtime.py \
+  --out-dir desktop/staging/runtime --include-frontend \
+  --pbs-archive <pbs 归档路径> --pi-archive <pi 归档路径>
+```
+
+打包产物与签名行为：
+
+- **Windows（x64）**：输出 `desktop/dist/ArcReel-<版本>-x64-setup.exe`（NSIS 安装包，默认未签名）。
+- **macOS（Apple Silicon，`arm64`）**：输出 `desktop/dist/ArcReel-<版本>-arm64.dmg` 与 `ArcReel-<版本>-arm64-mac.zip`。未设置 `MACOS_IDENTITY` 时默认配置为 ad-hoc 签名，未配置 Apple 公证环境变量时不执行公证。
+
+打包完成后运行以下校验命令：
+
+```bash
+pnpm --dir desktop verify:packaged
+pnpm --dir desktop smoke:packaged
+# macOS 验证 DMG：pnpm --dir desktop smoke:packaged --dmg
+```
+
+Windows 上如需连同 NSIS 安装流程一起冒烟验证，请在未安装 ArcReel 的独立测试环境运行 `pnpm --dir desktop smoke:packaged --installer`。该模式会执行真实的当前用户静默安装与卸载，可能卸载本机已有的 ArcReel 安装。
+
 ## 测试
 
 开发时运行 `uv run python scripts/gate.py --changed`，push 前追加 `--full` 完整校验受影响域。后端增量快检通过共享的 `testmon` 种子缓存（默认 `~/.cache/arcreel/testmon-seeds/`，可用 `ARCREEL_TESTMON_SEED_DIR` 覆盖）加速，新 worktree 会自动复用最近父提交基线。选域规则与测试命令见 [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md)。

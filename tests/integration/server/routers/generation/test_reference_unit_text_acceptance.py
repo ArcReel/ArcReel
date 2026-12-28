@@ -191,7 +191,7 @@ _BODY_CASES = [
         id="product-images-follow-mention-order",
     ),
     pytest.param(
-        "@[阿离]{你终于来了} 门外 @[陆沉] 撑着伞",
+        '<say who="阿离">你终于来了</say> 门外 @[陆沉] 撑着伞',
         [("character", "陆沉")],
         ["陆沉.png"],
         id="speaker-slot-binds-voice-only",

@@ -935,7 +935,7 @@ def storyboard_video_prompt(
     if not prompt:
         item_id = item.get("segment_id") or item.get("scene_id")
         raise ValueError(f"分镜缺少 video_prompt 字段: {item_id}")
-    return render_storyboard_video_prompt(prompt, item, content_mode=content_mode, voice_characters=voice_characters)
+    return render_storyboard_video_prompt(prompt, content_mode=content_mode, voice_characters=voice_characters)
 
 
 async def resolve_voice_context(project: dict[str, Any], content_mode: str) -> dict[str, Any] | None:

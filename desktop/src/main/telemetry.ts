@@ -20,7 +20,6 @@ export async function sendTelemetry(
     !url ||
     (!packaged && env.ARCREEL_TELEMETRY_FORCE !== "1") ||
     /^(1|true|yes)$/i.test(env.DO_NOT_TRACK?.trim() ?? "") ||
-    /^(0|false|no|off)$/i.test(env.ARCREEL_TELEMETRY_ENABLED?.trim() ?? "") ||
     env.CI ||
     env.GITHUB_ACTIONS ||
     env.VITEST ||

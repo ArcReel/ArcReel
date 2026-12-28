@@ -213,12 +213,14 @@ def test_grid_composite_and_member_bases_keep_member_changes_local(tmp_path: Pat
     first = member_basis(members, 0)
     second = member_basis(members, 1)
 
+    assert group.kind_version == first.kind_version == second.kind_version == 2
+    assert composite_basis(_grid_members(first_action="跳跃")).digest == group.digest
     assert composite_basis(changed_second).digest != group.digest
     assert member_basis(changed_second, 0).digest == first.digest
     assert member_basis(changed_second, 1).digest != second.digest
 
 
-def test_grid_member_tracks_transition_source_and_replaced_composite(tmp_path: Path) -> None:
+def test_grid_member_ignores_video_prompt_but_tracks_replaced_composite(tmp_path: Path) -> None:
     composite = tmp_path / "grid.png"
     composite.write_bytes(b"grid-v1")
     members = _grid_members()
@@ -240,7 +242,7 @@ def test_grid_member_tracks_transition_source_and_replaced_composite(tmp_path: P
     changed_transition = _grid_members(first_action="阿黎跃下屋顶")
 
     assert build(changed_transition, 0).digest == first.digest
-    assert build(changed_transition, 1).digest != second.digest
+    assert build(changed_transition, 1).digest == second.digest
 
     composite.write_bytes(b"grid-v2")
 
@@ -295,8 +297,8 @@ def _style_bound_bases(tmp_path: Path, *, style_description: str | None) -> tupl
 
 
 _EMPTY_DESCRIPTION_STYLE_BOUND_DIGESTS = (
-    "sha256-v1:eaf28bb72f41ab67d7daf35e09c76f0d06dbd38c16c67bf5636d63bbb63d7345",
-    "sha256-v1:70883f8af46101d39ce92c4297b51bd381e8c24ec5f72ce0b939929c7209214c",
+    "sha256-v1:f8ec734c85e4e1ff36a116c7c98e851aa41eef42e9d65570408f860e6e28ab04",
+    "sha256-v1:a2861acae90f01ea4a13748a10ae29d567ea1c6e5d417c972ce7a57b06804908",
     "sha256-v1:32958d73d0a053a82bc86176f62ea977e5f9c10d97498c09b5a99f683d62b575",
 )
 
@@ -380,12 +382,12 @@ def test_reference_video_visual_basis_uses_unit_visual_text_and_actual_request_a
     scene.write_bytes(b"scene")
     unit = {
         "unit_id": "E1U01",
-        "text": "中景，@[阿黎]站在屋檐下\n@[阿黎]：{快走。}\n特写，雨滴划过窗面\n{夜色吞没街道。}",
+        "text": '中景，@[阿黎]站在屋檐下\n<say who="阿黎">快走。</say>\n特写，雨滴划过窗面',
+        "voiceover": "夜色吞没街道。",
         "shot_ids": ["legacy-shot"],
         "source_signature": "legacy-source",
         "derived_group": "legacy-group",
         "duration_seconds": 8,
-        "utterances": [{"kind": "voiceover", "text": "声音事实"}],
     }
     request_assets = (
         _request_asset(character, asset_type="character", name="阿黎", kind="sheet"),
@@ -410,20 +412,20 @@ def test_reference_video_visual_basis_uses_unit_visual_text_and_actual_request_a
     changed_speech_and_legacy = build(
         current_unit={
             **unit,
-            "text": "中景，@[阿黎]站在屋檐下\n@[阿黎]：{别走。}\n特写，雨滴划过窗面\n{另一句画外音。}",
+            "text": '中景，@[阿黎]站在屋檐下\n<say who="阿黎">别走。</say>\n特写，雨滴划过窗面',
+            "voiceover": "另一句画外音。",
             "shot_ids": ["other-legacy-shot"],
             "source_signature": "other-source",
             "derived_group": "other-group",
             "duration_seconds": 12,
-            "utterances": [{"kind": "dialogue", "text": "另一声音事实"}],
         }
     )
     with_speech_only_line = build(
         current_unit={
             **unit,
             "text": (
-                "中景，@[阿黎]站在屋檐下\n@[阿黎]：{快走。}\n@[阿黎]：{新插入的台词。}\n"
-                "{新插入的画外音。}\n特写，雨滴划过窗面\n{夜色吞没街道。}"
+                '中景，@[阿黎]站在屋檐下\n<say who="阿黎">快走。</say>\n'
+                '<say who="阿黎">新插入的台词。</say>\n特写，雨滴划过窗面'
             ),
         }
     )
@@ -434,7 +436,7 @@ def test_reference_video_visual_basis_uses_unit_visual_text_and_actual_request_a
         build(
             current_unit={
                 **unit,
-                "text": "近景，@[阿黎]跑出屋檐\n@[阿黎]：{快走。}\n特写，雨滴划过窗面\n{夜色吞没街道。}",
+                "text": '近景，@[阿黎]跑出屋檐\n<say who="阿黎">快走。</say>\n特写，雨滴划过窗面',
             }
         ).digest
         != baseline.digest
@@ -532,7 +534,7 @@ _COMPLETE_INPUT_DIGESTS = {
     "asset": "sha256-v1:cef57d4f7802240b4d935f5bdeaf53bb2fc9f26d38f3b64f29895d17db3f8d8f",
     "storyboard": "sha256-v1:8338dd08f5bfcc42c53a595d7924dd74d94e9d055960741925158546b8b8a451",
     "derivative": "sha256-v1:7ef038ef4a89c540b44daad246ec90c458c664ac950a818bb0a1815f5ee64e7d",
-    "grid": "sha256-v1:25c6b6d5359f1bd550316f449e0ce888332ecc0c994dd64d039de34eb6b03141",
+    "grid": "sha256-v1:4697b56ccfba0c6207a3275fdf7fde7357b3693874a058f4bc132af03f18d966",
     "video_visual": "sha256-v1:58f75885f2a848814644d9459147a6474987bed67b1eb05399f6ed25a7da25eb",
 }
 

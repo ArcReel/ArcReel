@@ -29,7 +29,7 @@ The desktop app is in beta and fits single-machine use. Download the installer f
 
 To verify an installer, compare its SHA-256 hash against `SHA256SUMS.txt` from the same release using `shasum -a 256 <file>` on macOS or `Get-FileHash <file>` in Windows PowerShell.
 
-The desktop app runs in **Local workspace** mode without login and opens straight into the project lobby. Projects and the database are stored in `~/Library/Application Support/ArcReel/data` on macOS and `%LOCALAPPDATA%\ArcReel\data` on Windows. To change the data folder or connect to a remote instance, see [Desktop app](../ops/deployment.md#desktop-app). If you already run Docker or a source checkout, read [Move to the desktop app](../ops/deployment.md#migrate-to-desktop) first.
+The desktop app runs in **Local workspace** mode without login and opens straight into the project lobby. Projects and the database are stored in `~/Library/Application Support/ArcReel/data` on macOS and `%LOCALAPPDATA%\ArcReel\data` on Windows. To change the data folder or connect to a remote instance, see [Desktop app](../ops/deployment.md#desktop-app). If you already run Docker or a source checkout, read [Move to the desktop app](../ops/deployment.md#migrate-to-desktop) first. To package a Windows `.exe` or macOS `.dmg` installer from source, see [Desktop app packaging in the Contributing guide](../dev/contributing.md#desktop-packaging).
 
 ### Docker quick start {#docker-quick-start}
 

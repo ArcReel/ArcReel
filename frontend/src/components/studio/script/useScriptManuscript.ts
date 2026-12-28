@@ -262,8 +262,8 @@ function useManuscriptTiming(project: string, cards: { id: string; row: Shot }[]
   rate?: number | null, language?: string | null) {
   const [estimates, setEstimates] = useState(() => new Map<string, { key: string; seconds: number }>());
   const entries = useMemo(() => cards.map(({ id, row }) => {
-    const speech = { [shapes[kind].id]: id, novel_text: row.novel_text, utterances: row.utterances,
-      voiceover_text: row.voiceover_text, text: row.text };
+    const speech = { [shapes[kind].id]: id, novel_text: row.novel_text,
+      voiceover_text: row.voiceover_text, voiceover: row.voiceover, video_prompt: row.video_prompt, text: row.text };
     const key = JSON.stringify([project, kind, rate, language, speech]);
     return { id, key, speech };
   }), [project, cards, kind, rate, language]);

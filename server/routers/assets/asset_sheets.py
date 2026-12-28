@@ -21,6 +21,7 @@ from lib.generation.generation_queue import get_generation_queue
 from lib.infra.api_errors import ApiError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_derivatives import split_derivative_artifact_id
+from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
 from server.http.auth import CurrentUser
 from server.http.conditional_json import json_etag_response
@@ -127,8 +128,9 @@ async def get_asset_sheet_status(
 @router.post("/projects/{project_name}/asset-sheets/keep")
 async def keep_sheet(project_name: str, request: KeepAssetSheetRequest):
     try:
-        if not await run_sync_transaction(keep_asset_sheet, get_project_manager(), project_name, request):
-            raise ApiError("asset_sheet_changed", status_code=409)
+        with project_change_source("webui"):
+            if not await run_sync_transaction(keep_asset_sheet, get_project_manager(), project_name, request):
+                raise ApiError("asset_sheet_changed", status_code=409)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
     return {"unit_id": request.unit_id}

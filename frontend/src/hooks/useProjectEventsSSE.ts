@@ -328,9 +328,7 @@ export function useProjectEventsSSE(
           buildEntityRevisionKey(change.entity_type, change.entity_id),
         );
 
-        const hasGridEvent = entityChanges.some(
-          (c) => c.action === "grid_ready" || c.action === "grid_split_done",
-        );
+        const hasGridEvent = entityChanges.some((c) => c.entity_type === "grid");
         const refreshScope = entityChanges.length > 0 ? deriveRefreshScope(entityChanges) : null;
 
         if (taskChanges.length) onTerminal?.(taskChanges.map((change) => change.entity_id));

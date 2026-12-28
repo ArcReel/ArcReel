@@ -52,9 +52,9 @@ _SOFT = VoiceRenderSettings()
 _TEXT = "\n".join(
     [
         "镜头1：夜色下的 @[酒馆]，@[张三] 推门而入，手按 @[长剑]。",
-        "@[张三]：{今晚的酒，我请。}",
+        '<say who="张三">今晚的酒，我请。</say>',
         "镜头2：吧台后有人抬头。",
-        "@[李四]：{你终于来了。}",
+        '<say who="李四">你终于来了。</say>',
     ]
 )
 
@@ -171,20 +171,34 @@ def test_reference_audio_overflow_truncates_and_warns():
 
 
 def test_inline_speech_keeps_the_description_around_it_in_place():
-    """记号就地重组，两侧描述留在原处——一行的行文顺序原样传给供应商。"""
     rendered = render_unit_prompt(
-        "镜头1：@[张三] 推门，@[张三]{我来了。}，他按住 @[长剑]。",
+        '镜头1：@[张三] 推门，<say who="张三">我来了。</say>，他按住 @[长剑]。',
         _project(),
         _refs(("character", "张三"), ("prop", "长剑")),
         _SOFT,
     )
-    assert "<张三> 推门，<张三>说 {我来了。}，他按住 <长剑>。" in rendered.prompt
+    assert "<张三> 推门，<张三>说：“我来了。”，他按住 <长剑>。" in rendered.prompt
 
 
-def test_unregistered_speaker_line_is_sent_verbatim_with_warning():
-    rendered = render_unit_prompt("镜头1：黑场。\n@[路人]：{你好。}", _project(), [], _SOFT)
-    assert "@[路人]：{你好。}" in rendered.prompt
-    assert "说 {你好。}" not in rendered.prompt
+def test_inline_say_offscreen_binds_voice_without_reference_image():
+    rendered = render_unit_prompt(
+        '镜头1：@[酒馆] 空镜，门外传来声音，<say who="李四">开门！</say>',
+        _project(),
+        _refs(("scene", "酒馆")),
+        VoiceRenderSettings(voice_consistency="native", max_reference_audio=3, audio_ready={"李四"}),
+    )
+    assert rendered.audio_speakers == ["李四"]
+    assert rendered.audio_speaker_reference_index == [None]
+    assert "<酒馆>@图片1。" in rendered.prompt
+    assert "<李四>@图片" not in rendered.prompt
+    assert "<李四>的台词音色参考 @音频1" in rendered.prompt
+    assert "<李四>说：“开门！”" in rendered.prompt
+
+
+def test_unregistered_speaker_line_renders_plain_speaker_name_with_warning():
+    rendered = render_unit_prompt('镜头1：黑场。\n<say who="路人">你好。</say>', _project(), [], _SOFT)
+    assert "路人说：“你好。”" in rendered.prompt
+    assert "<路人>" not in rendered.prompt
     assert {"key": WARN_UNREGISTERED_SPEAKER, "params": {"name": "路人"}} in rendered.warnings
 
 
@@ -235,7 +249,7 @@ def test_combining_char_name_renders_identically_in_every_encoding_pairing(regis
         "scenes": {},
         "props": {},
     }
-    text = f"镜头1：夜色下，@[{written}] 推门而入。\n@[{written}]：{{Tôi đến rồi.}}"
+    text = f'镜头1：夜色下，@[{written}] 推门而入。\n<say who="{written}">Tôi đến rồi.</say>'
 
     rendered = render_unit_prompt(
         text,
@@ -253,7 +267,7 @@ def test_combining_char_name_renders_identically_in_every_encoding_pairing(regis
         in rendered.prompt
     )
     assert f"<{_NAME_NFC}> 推门而入" in rendered.prompt
-    assert f"<{_NAME_NFC}>说 {{Tôi đến rồi.}}" in rendered.prompt
+    assert f"<{_NAME_NFC}>说：“Tôi đến rồi.”" in rendered.prompt
     assert "@[" not in rendered.prompt
 
 
@@ -288,7 +302,7 @@ def test_out_of_bounds_audio_path_also_degrades_as_unavailable(tmp_path):
     assert audio_ready == {}
 
     rendered = render_unit_prompt(
-        "镜头1：开场。\n@[张三]：{我来了}",
+        '镜头1：开场。\n<say who="张三">我来了</say>',
         project,
         _refs(("character", "张三")),
         VoiceRenderSettings(
@@ -336,15 +350,44 @@ def test_two_characters_still_trigger_the_twin_exclusion_when_one_is_a_derivativ
     assert _avoid_line(rendered.prompt) == f"{_video_avoid_line()}、外形着装完全一致的分身或双胞胎"
 
 
-def test_unregistered_speaker_derivative_falls_back_to_the_ontology_mark():
+def test_single_onscreen_derivative_aligns_speaker_subject_and_reference_audio_index():
     rendered = render_unit_prompt(
-        "@[张三/不存在]：{今晚的酒，我请。}",
+        '@[酒馆] @[张三/劲装] 推门。<say who="张三">今晚的酒，我请。</say>',
         _project_with_derivatives(),
-        _refs(("character", "张三")),
-        _SOFT,
+        _refs(("scene", "酒馆"), ("character", "张三/劲装")),
+        VoiceRenderSettings(
+            voice_consistency="native",
+            max_reference_audio=3,
+            requires_reference_image=True,
+            audio_ready={"张三"},
+        ),
     )
 
-    assert "<张三>说 {今晚的酒，我请。}" in rendered.prompt
+    assert rendered.audio_speakers == ["张三"]
+    assert rendered.audio_speaker_reference_index == [1]
+    assert rendered.warnings == []
+    assert "<酒馆>@图片1、<张三/劲装>@图片2。" in rendered.prompt
+    assert (
+        "<张三/劲装>的台词音色参考 @音频1，只取音色、语速与情绪，台词以正文为准，声音特征：低沉沙哑的男声。"
+        in rendered.prompt
+    )
+    assert "<张三/劲装>说：“今晚的酒，我请。”" in rendered.prompt
+
+    co_present = render_unit_prompt(
+        '@[酒馆] @[张三/劲装] 与 @[张三] 对峙。<say who="张三">今晚的酒，我请。</say>',
+        _project_with_derivatives(),
+        _refs(("scene", "酒馆"), ("character", "张三/劲装"), ("character", "张三")),
+        VoiceRenderSettings(
+            voice_consistency="native",
+            max_reference_audio=3,
+            requires_reference_image=True,
+            audio_ready={"张三"},
+        ),
+    )
+    assert co_present.audio_speakers == ["张三"]
+    assert co_present.audio_speaker_reference_index == [2]
+    assert "<张三>的台词音色参考 @音频1" in co_present.prompt
+    assert "<张三>说：“今晚的酒，我请。”" in co_present.prompt
 
 
 def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
@@ -353,7 +396,10 @@ def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
     from lib.script.reference_video.prompt_render import render_video_unit_prompt
 
     project = _project_with_derivatives()
-    unit = {"unit_id": "E1U001", "text": "@[酒馆] 里，@[张三] 与 @[张三/劲装] 对峙。\n@[张三]：{今晚的酒，我请。}"}
+    unit = {
+        "unit_id": "E1U001",
+        "text": '@[酒馆] 里，@[张三] 与 @[张三/劲装] 对峙。\n<say who="张三">今晚的酒，我请。</say>',
+    }
     settings = VoiceRenderSettings(voice_consistency="native", max_reference_audio=3, model_id="doubao-seedance-2-0")
     refs = _refs(("scene", "酒馆"), ("character", "张三"), ("character", "张三/劲装"))
     catalog = build_reference_catalog(project)

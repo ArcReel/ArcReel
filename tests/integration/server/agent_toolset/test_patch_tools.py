@@ -571,8 +571,7 @@ async def test_rejects_unregistered_assets_without_changing_project_or_script(ct
                             "characters_in_segment": ["角色A/夜装", "角色B"],
                             "scenes": ["小屋"],
                             "props": ["钟"],
-                            "utterances": [{"kind": "dialogue", "speaker": "访客", "text": "你好"}],
-                            "video_prompt": "@[街道]",
+                            "video_prompt": '@[街道] <say who="访客">你好</say>',
                         }
                     ],
                 },

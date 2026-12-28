@@ -56,7 +56,7 @@ def _speech(mode: SpeechMode, *utterances: tuple[str | None, str]) -> SpeechPrep
                 owner=owner,
                 speaker=speaker,
                 text=text,
-                location=SpeechFieldLocation(("utterances", index, "text")),
+                location=SpeechFieldLocation(("video_prompt",), index),
             )
             for index, (speaker, text) in enumerate(utterances)
         ),

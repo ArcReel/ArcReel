@@ -217,7 +217,6 @@ class UpdateSegmentRequest(BaseModel):
     base_revision: int = Field(ge=1, strict=True)
     duration_seconds: int | None = None
     novel_text: str | None = None
-    utterances: list[dict] | None = None
     image_model: str | None = None
     video_model: str | None = None
     video_resolution: str | None = None
