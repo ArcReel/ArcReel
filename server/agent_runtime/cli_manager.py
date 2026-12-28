@@ -263,7 +263,7 @@ class CliLifecycleManager:
         updates = await self._update_checker.check_engines(installed, force=force, proxy_prefix=proxy_prefix)
         return [status.with_update_info(updates.get(status.engine_kind)) for status in statuses]
 
-    def start_job(self, engine: str, action: Literal["install", "update"]) -> CliJob | None:
+    def start_job(self, engine: str, action: Literal["install", "update"], *, proxy_prefix: str = "") -> CliJob | None:
         # No await between checking and registering on the application event loop.
         if not supports_install(engine):
             raise ValueError(engine)
@@ -271,7 +271,7 @@ class CliLifecycleManager:
             return None
         job = CliJob(action)
         self.jobs[engine] = job
-        task = asyncio.create_task(install_cli(DataRootLayout(self.data_root), engine, job))
+        task = asyncio.create_task(install_cli(DataRootLayout(self.data_root), engine, job, proxy_prefix=proxy_prefix))
         task.add_done_callback(lambda _t, kind=engine: self._invalidate_version_cache(kind))
         self._tasks[engine] = task
         return job

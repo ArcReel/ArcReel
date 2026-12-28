@@ -149,11 +149,12 @@ async def start_cli_job(
     engine_kind: str, action: Literal["install", "update"], db: DbDep, manager: CliManagerDep
 ) -> CliJob:
     _require_engine_spec(engine_kind)
-    paths = get_explicit_cli_paths_from_settings(await SystemSettingRepository(db).get_all())
+    settings = await SystemSettingRepository(db).get_all()
+    paths = get_explicit_cli_paths_from_settings(settings)
     resolved = await asyncio.to_thread(manager.resolve, engine_kind, explicit_path=paths.get(engine_kind))
     if not supports_install(engine_kind) or resolved.source == "explicit":
         raise UnprocessableError("cli_manual_required")
-    job = manager.start_job(engine_kind, action)
+    job = manager.start_job(engine_kind, action, proxy_prefix=settings.get(PROXY_PREFIX_SETTING, ""))
     if not job:
         raise ConflictError("cli_job_conflict")
     return job

@@ -40,6 +40,6 @@ export function ShotClip({ src, videoRef, covered = false, previewRef, onExpand 
     controls={!previewRef && (!onExpand || controlsFor === src)} onError={showControls} onSuspend={showControls}
     playsInline className="size-full object-contain" />;
   return onExpand ? <div className="relative size-full">{clip}
-    <button type="button" aria-label={t("shots_preview_video")} onClick={onExpand} className="absolute inset-x-0 top-0 bottom-14 cursor-zoom-in" />
+    <button type="button" data-preview-media aria-label={t("shots_preview_video")} onClick={onExpand} className="absolute inset-x-0 top-0 bottom-14 cursor-zoom-in" />
   </div> : clip;
 }

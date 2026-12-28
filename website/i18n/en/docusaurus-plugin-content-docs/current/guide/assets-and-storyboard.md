@@ -1,0 +1,111 @@
+---
+id: assets-and-storyboard
+title: Assets and storyboard production
+description: Manage character looks, merge or delete assets, generate single or grid storyboards and reference videos, and track artifact currency.
+sidebar_position: 3
+---
+
+# Assets and storyboard production {#assets-and-storyboard}
+
+This guide covers hands-on production in **Project assets** and **Storyboard**, including reference sheets, character looks, asset merging and deletion, grid storyboards, reference-to-video, batch queues, and artifact currency rules. If you are still choosing a workflow, read [Workflows and modes](./workflows.md) first.
+
+## Manage project assets and sheets {#manage-project-assets}
+
+Open **Project assets** in the left sidebar to create and manage characters, scenes, props, and ad products. You can add assets before creating episodes.
+
+- **Filter and fill missing sheets.** Filter cards by type, name, or status. When you select an episode, referenced assets appear first and unused cards show **Not in this episode**. Click **Fill missing sheets for this episode** or switch to **All episodes** and click **Fill missing project sheets** to review counts and estimates before batch submitting. Items that already have a sheet, are generating, or are locked by image editing are skipped automatically.
+- **Upload and switch versions.** Click **Upload Asset Sheet** in the inspector to replace a sheet with finished artwork. Click version thumbnails to preview and restore past versions. Click any shot ID under **Appearances** to jump to that shot, then click **Back to where I was** to return.
+- **Handle description edits.** After editing a description, the card shows **Description changed**, though the existing sheet remains usable. If the existing sheet still fits, save the description and click **Keep existing sheet** at no cost. Style or reference image changes still mark generated sheets as stale.
+- **Custom visual style.** Under **Project settings**, **Style**, choose **Preset templates** or write a **Custom style** description with an optional reference image. With a vision-capable **Auxiliary text model** configured, click **Extract style from image** to draft the description from the reference image.
+- **Cross-project reuse and sandbox generation.** Choose **Add to Library** to copy an asset's sheet, description, and looks into the **Global asset library**, then use **Import from library** in another project. To experiment with prompts outside a shot, open **Materials** to generate candidate images or clips, then click **Use as reference** or **Apply to** a shot.
+
+### Character looks {#character-looks}
+
+Manage alternate outfits or forms under **Derivatives** inside a character's details. Reference a look in scripts and reference-to-video text as `@[character/look]`.
+
+- **Generate a look sheet.** Generated from the base look's sheet using the **Appearance change** text. The base look must have a sheet first, and regenerating the base sheet marks generated look sheets stale.
+- **Upload a look sheet.** Choose **Upload derivative sheet** from the look menu. Uploaded sheets do not require a base sheet and do not go stale when you edit descriptions or regenerate the base sheet. The appearance change text still combines with the base description in shot prompts.
+
+Tasks for a character's base sheet and look sheets serialize on that character. Wait for an active generation or image edit to finish before starting another conflicting sheet task.
+
+### Merge duplicate assets {#merge-assets}
+
+When the same person, location, or prop is registered twice, open the duplicate's menu, choose **Merge into…**, and select the asset to keep. Products cannot be merged.
+
+Characters support two **Merge as** modes:
+
+- **Base asset.** The merged asset's name and aliases become aliases of the kept asset. Script and prompt references rewrite to the kept asset, and looks move under the kept character (same-named looks fold together case-insensitively). The kept asset's description and sheet stay unchanged.
+- **Derivative.** The merged character becomes a look of the kept character using its description, with its sheet awaiting generation (or folds into an existing same-named look). Visual references point to the look, dialogue speakers move to the kept character, and the merged name is not added as an alias.
+
+Before confirming, the dialog lists rewritten references per episode and counts of storyboard images and videos that will become stale. Discarded descriptions, sheets, version history, voice settings, and reference audio move to project trash for 30 days. See [Files view and project trash](./files-and-trash.md).
+
+### Delete assets {#delete-assets}
+
+Choose **Delete** in the asset menu. ArcReel checks script and prompt references before confirming:
+
+- If references exist, the dialog lists affected episodes and counts. Deleting does not rewrite references and blocks generation on those shots. Click **Merge instead…** to keep references intact (unavailable for products).
+- Deleted assets move to **Project trash** with their sheets, version history, and looks for 30 days.
+
+## Storyboard and video generation {#storyboard-and-video}
+
+In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in script order and supports drag reordering when no filter is active. Each shot keeps a stable ID, using `E1S01` in storyboard-to-video projects and `E1U1` in reference-to-video projects. Reordering never changes shot IDs, deleted IDs are never reused, and you can cite IDs directly in Agent chat.
+
+### Single-shot storyboards and video {#single-shot-generation}
+
+1. Select a shot and check prompts, referenced assets, duration, and model in the **Inspector**. Shots follow project defaults unless you override the model per shot. Save changes before generating.
+2. Click **Generate storyboard image**, click **Pick storyboard** to reuse an existing image, or drag an image into the frame. Use **Add composition ref** when you want to carry over framing or lighting.
+3. Once approved, click **Generate video**. When the selected video model supports end frames, use **Pick end frame** to set the ending image. Requests with an end frame are rejected if the model does not support them.
+4. Click **Open viewer** or press Space to browse the episode with arrow keys and compare versions in **Side by side** or **Slider** mode. When a shot has both a storyboard and a video, click **Side by side** below the stage to compare the opening frame against playback.
+5. If a storyboard shows **Prompt changed** after a minor edit, click **Review changes** and then **Keep current image** to confirm without regenerating or paying again.
+
+### Grid storyboards and splitting {#grid-storyboards}
+
+In non-ad storyboard-to-video projects, you can draw consecutive shots on one composite grid image to keep style and framing aligned, then split the grid into individual frames:
+
+1. Click **All shots** (`G` or `Alt+G`), click **Select**, and check the target shots.
+2. Set **Image method** to **Grid**, review the estimated call count (each composite counts as 1 call), and submit. Existing storyboard images remain active until you split.
+3. When the composite finishes, open any shot in that group and click **Review and split composite**. Check each cell and shot ID before confirming. Shots with an existing storyboard receive a new version while older versions stay in history.
+
+Grids automatically size to `2×2` or `3×3` matching the project aspect ratio, splitting larger selections across multiple composites. Denser `4×4` and `5×5` grids unlock only when the image model's resolution tier is set to `4K` so per-cell detail stays high enough for video generation.
+
+Auto-grouping starts a new composite whenever the referenced scene changes, the image model differs (including project-default versus per-shot overrides), or deduplicated reference images would exceed the model limit. Manual selection allows grouping across scenes.
+
+### Reference to video {#reference-to-video}
+
+Reference-to-video projects skip storyboard images and edit shot text directly in the **Storyboard** inspector:
+
+1. Type `@` to insert characters, looks (such as `@[Lin/Raincoat]`), scenes, props, or products, and put dialogue inside `{}`. Ad products without sheets automatically use their uploaded original photos. Click **Save and view final prompt** to verify the exact text and images sent to the model.
+2. Set the shot duration and save. If the model does not offer your planned duration (for example, a 5 s script on an 8 s tier), confirm generating and billing at the model tier while keeping the script duration, or adjust the script duration.
+3. If referenced images exceed the model cap, the inspector displays the limit and overflowing asset names. Reduce `@` mentions, split the shot, or switch to a model with a higher limit before clicking **Generate video**.
+4. If the shot text changes while video generation is running, the new clip saves to version history instead of replacing the selected clip. Click **View versions** to preview or switch.
+
+## Batch queues, checks, and recovery {#batch-and-recovery}
+
+- **Batch runs.** In **All shots**, click **Select**, pick shots, and choose **Fill missing** or **Regenerate**. The summary lists fresh runs, regenerations, skipped reasons, and call counts. If selected shots already have an unsplit composite, ArcReel reminds you to split it first to avoid paying for single-shot images. Clicking **Hand off to Agent** drafts the ready and skipped lists in chat without auto-sending.
+- **Gap checks.** Click **Next step** in the top bar to open **Pending items** grouped by stage. Click any item to jump straight to it, then click **Back to where I was** to restore your previous view, filters, and selection.
+- **Queue control and recovery.** Open **Tasks** in the sidebar to inspect queued, running, and failed jobs. Only queued tasks can be cancelled with **Cancel task** or **Cancel all**; running tasks complete so spend is not wasted. When a video finishes upstream but fails to download, click **Retry download** to fetch the result with no new submission or charge.
+
+## Artifact currency rules {#artifact-currency}
+
+ArcReel evaluates each official artifact against its direct inputs at generation time:
+
+| Status | Meaning | Touched by default Fill missing |
+|---|---|---|
+| Current | Matches the current script, prompt, style, and upstream media | Kept unchanged |
+| Stale | Usable for preview and export, but inputs changed after generation | Kept unchanged (use **Regenerate** to refresh) |
+| Missing | No usable official artifact exists | Generated |
+| Blocked | Broken reference or record requiring manual repair | Skipped, never auto-billed |
+
+Manually uploaded sheets, storyboards, and videos track file content rather than prompt inputs, so editing prompts does not make them stale. Switching back to an AI-generated version re-evaluates its generation inputs.
+
+## Limits at a glance {#limits-at-a-glance}
+
+| Item | Rule or limit |
+|---|---|
+| Grid sizes | `2×2` and `3×3` by default; `4×4` and `5×5` require image model `4K` tier |
+| Grid availability | Non-ad storyboard-to-video projects only |
+| Shot ID format | `E1S01` for storyboard-to-video, `E1U1` for reference-to-video; stable on reorder, never reused after delete |
+| Asset merge support | Characters, scenes, and props only; products cannot be merged |
+| Reference image overflow | Blocks submission and lists overflowing assets |
+| Product reference fallback | Uses uploaded product originals directly when no sheet exists |
+| Trash retention | 30 days in project trash |

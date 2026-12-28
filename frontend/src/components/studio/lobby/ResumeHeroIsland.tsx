@@ -16,7 +16,7 @@ export function ResumeHeroIsland(props: LobbyProjectCardProps) {
   const stage = target?.view === "assets" ? t("studio_assets") : target?.view === "source" ? t("studio_source")
     : target && position ? `${t("common:episode_position_name", { position })} · ${t(`studio_stage_${target.stage}`)}` : null;
   return <LobbyProjectCard {...props} href={href} resume={
-    <span className={buttonVariants({ size: "lg", className: "ml-auto max-w-full" })}>
+    <span className={buttonVariants({ size: "lg", className: "ml-auto max-w-full max-sm:min-h-[44px] max-sm:w-full" })}>
       <span className="truncate">{t("lobby_resume")}{stage && ` · ${stage}`}</span>
       <ArrowRight aria-hidden data-icon="inline-end" />
     </span>

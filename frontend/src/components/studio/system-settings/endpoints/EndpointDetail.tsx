@@ -499,7 +499,7 @@ export function EndpointDetail({
               (draft || installation) && (
                 <>
                   {draft && selection.mode !== "new" && (
-                    <span className="whitespace-nowrap">
+                    <span className="max-md:wrap-anywhere md:whitespace-nowrap">
                       {draft.meta.author} · v{draft.meta.version}
                     </span>
                   )}
@@ -518,7 +518,7 @@ export function EndpointDetail({
         }
         footer={editable && (unit.dirty || unit.status === "saving" || unit.status === "error") && <SaveBar unit={{ ...unit, discard }} />}
       >
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-6 py-6">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-4 sm:p-6">
           {selection.mode === "new" && (
             <Alert>
               <AlertDescription>
@@ -581,7 +581,7 @@ export function EndpointDetail({
                       if (typeof value === "string") applyTemplate(value);
                     }}
                   >
-                    <SelectTrigger aria-labelledby={templateLabelId} className="w-72">
+                    <SelectTrigger aria-labelledby={templateLabelId} className="w-72 max-md:max-w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

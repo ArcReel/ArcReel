@@ -36,7 +36,7 @@ function PopoverContent({
         sideOffset={sideOffset}
         collisionAvoidance={collisionAvoidance}
         collisionBoundary={collisionBoundary}
-        collisionPadding={collisionPadding}
+        collisionPadding={collisionPadding ?? 8}
         anchor={anchor}
         positionMethod={positionMethod}
         className="isolate z-overlay"
@@ -44,7 +44,7 @@ function PopoverContent({
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           className={cn(
-            "relative z-overlay flex max-h-(--available-height) w-72 origin-(--transform-origin) flex-col gap-2.5 overflow-y-auto rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-overlay sg-popup outline-hidden",
+            "relative z-overlay flex max-h-(--available-height) w-72 max-w-[calc(100vw-1rem)] origin-(--transform-origin) flex-col gap-2.5 overflow-y-auto rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-overlay sg-popup outline-hidden",
             className
           )}
           {...props}

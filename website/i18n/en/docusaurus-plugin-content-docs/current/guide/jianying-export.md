@@ -1,121 +1,121 @@
 ---
 id: jianying-export
-title: Jianying Draft Export
-sidebar_position: 7
+title: Export Jianying drafts
+description: Export an episode edit timeline as a Jianying draft, inspect tracks, and fix import issues.
+sidebar_position: 5
 ---
 
-# Jianying Draft Export {#jianying-export}
+# Export Jianying drafts {#jianying-export}
 
-Export an episode's edit timeline as a Jianying draft, then open it in Jianying Desktop to keep refining the pacing, subtitle styles, transitions, voice-over, and more. Jianying drafts and final cuts are built from the same edit timeline, so trims, clip order, source volume, holds, and transition types match the final cut.
+Export an episode edit timeline as a Jianying draft to refine pacing, subtitle styles, transitions, and audio in Jianying Desktop. The draft shares the same timeline schedule as the final cut, so clip order, in and out trims, source volume, freeze-frame holds, and transitions match.
 
-ArcReel currently exports the draft format for the mainland-China edition of Jianying Desktop. CapCut is Jianying's international counterpart, but it is a separate product; ArcReel has not verified draft compatibility with CapCut.
+ArcReel exports the Mainland China Jianying Desktop draft format. CapCut is a separate product, and ArcReel has not verified compatibility with it.
 
 ## Prerequisites {#prerequisites}
 
-- Video covers every clip’s in and out points on the selected timeline.
-- **Jianying Desktop** (5.x or 6+) is installed locally
+Meet these requirements before exporting.
+
+- Every clip on the timeline has video covering its in and out points.
+- Every BGM clip references a BGM track that still exists in the project. Missing BGM blocks export.
+- To export the **With narration** version, the project must use TTS narration and every clip carrying narration must have generated audio. Non-TTS projects only export the **Without narration** version.
+- **Jianying Desktop** (5.x or 6.0 and above) is installed on your machine.
 
 ## Steps {#steps}
 
 ### 1. Locate the Jianying draft directory {#locate-draft-directory}
 
-Before downloading, you need to know where local Jianying drafts are stored.
+Find your local Jianying draft directory before downloading. Check the draft location in Jianying's settings if you moved it from the default path.
 
-**macOS:**
-```
+Default macOS path.
+
+```text
 /Users/<username>/Movies/JianyingPro/User Data/Projects/com.lveditor.draft
 ```
 
-**Windows:**
-```
+Default Windows path.
+
+```text
 C:\Users\<username>\AppData\Local\JianyingPro\User Data\Projects\com.lveditor.draft
 ```
 
-> **Tip**: You can find it in Jianying under Settings → Draft location. If you changed the default location, use the actual draft directory.
+### 2. Open the episode edit view {#open-edit-view}
 
-### 2. Open the episode's edit view {#open-edit-view}
+Open the **Edit** stage for the target episode and select the edit timeline to export. If the episode has no timeline yet, create one from the script. You can arrange clips before all videos exist, then fill missing videos before export.
 
-Open **Edit** for the episode and select a timeline. You can create one from the script and start editing before videos are available. Supply missing footage before exporting a Jianying draft.
+### 3. Export the draft {#start-export}
 
-### 3. Export the Jianying draft {#start-export}
+1. Save changes to the edit timeline, then click **Export**.
+2. Select **Jianying draft**. For TTS projects, choose **With narration** or **Without narration**. ArcReel stores both versions separately.
+3. If an up-to-date draft already exists, download it directly. Otherwise click **Export Jianying draft** or **Re-export** and wait for rendering to finish. Download the previous draft first if you want to keep it.
 
-1. Select the timeline, save your changes, and click **Export**.
-2. In the dialog, select Jianying Draft. Projects using TTS narration can also select With Narration or Without Narration. ArcReel saves the two versions separately.
-3. Download an up-to-date draft directly. If the draft is missing or out of date, choose Export Jianying Draft or Export Again and wait for it to finish. Download the old draft first if you need to keep it.
+If export is blocked, see [Troubleshoot blocked exports](#render-blocked).
 
-If export is unavailable, check [footage and narration](#render-blocked).
+### 4. Fill in download parameters and download {#export-parameters}
 
-### 4. Enter the download parameters and download {#export-parameters}
+ArcReel substitutes the draft directory path and Jianying version only when packaging the download. To open the same draft on another computer, enter the new values and download again without re-exporting.
 
 | Parameter | Description |
-|------|------|
-| **Draft Directory Path** | Enter the Jianying draft path from step 1 (it is remembered automatically after the first entry) |
-| **Jianying Version** | Select **Jianying 6.0 and above** or **Jianying 5.x** to match the locally installed Jianying version |
+| --- | --- |
+| Draft directory path | Enter the local Jianying draft folder from Step 1. ArcReel remembers it after the first entry. |
+| Jianying version | Select **Jianying 6.0 and above** or **Jianying 5.x** to match your installed app. |
 
-Click **Download**. The browser downloads a ZIP file. The draft directory and Jianying version are applied only when you download, so on another computer you can download the same draft with that computer's settings.
+In the desktop app, click **Install draft** to write the draft directly into your selected Jianying draft folder and skip Step 5. In the browser version, click **Download** to save the ZIP archive and continue to Step 5.
 
-### 5. Extract into the draft directory {#unzip-to-draft-directory}
+### 5. Extract to the draft directory {#unzip-to-draft-directory}
 
-Extract the downloaded ZIP file into the Jianying draft directory entered above. The extracted structure is as follows:
+Extract the ZIP directly into the draft directory from Step 1 so the layout matches this tree.
 
-```
+```text
 com.lveditor.draft/
 ├── ... (other existing drafts)
-└── {two-digit airing position}_{episode title}_{edit timeline name}/   ← the extracted folder
-    ├── draft_info.json        (Jianying 6+) or draft_content.json (5.x)
+└── {two-digit-order}_{episode-title}_{timeline-name}/
+    ├── draft_info.json        (Jianying 6.0+) or draft_content.json (5.x)
     ├── draft_meta_info.json
-    ├── draft_cover.jpg        (cover on the Jianying home page)
+    ├── draft_cover.jpg
     └── assets/
-        └── ...                 (video, audio, and hold frames)
+        └── ...                (videos, audio, and freeze-frame stills)
 ```
 
-The folder name starts with the episode's position in the airing order (two digits, such as `01`) and the episode title; an episode without a title uses `第 N 集` instead. The edit timeline name follows. The version with narration adds a `_带旁白` suffix.
+The folder name starts with the two-digit episode order and episode title (or `Episode N` when untitled), followed by the timeline name. Choosing **With narration** appends `_带旁白` to the folder name.
 
 ### 6. Open in Jianying {#open-in-jianying}
 
-1. Open (or restart) Jianying Desktop
-2. Find the newly added draft in the "Drafts" list
-3. Double-click it to see all clips on the timeline
+1. Open or restart Jianying Desktop.
+2. Find the new entry in the drafts list.
+3. Double-click the draft to inspect and edit all tracks on the timeline.
 
-## Exported Content {#export-contents}
+## Export contents {#export-contents}
 
-The Jianying draft is generated from a revision of the edit timeline and follows the same rules as the final cut:
+The draft follows the selected timeline revision and uses the same playback rules as final cut export. See [Editing and export](./editing-and-export.md).
 
-- **Video track**: clips appear in the edit timeline's order, keeping trims, source volume, and holds; each clip uses the video version currently selected for its video unit
-- **Subtitle track**: subtitles are generated from narration and dialogue, and their style, position, and timing remain adjustable in Jianying
-- **Narration track**: appears only in the version with narration. TTS narration projects export the version with narration by default and can switch to the version without narration; other projects export only the version without narration
-- **BGM track**: appears when the edit timeline has BGM clips. Each BGM clip keeps its start, trimmed section, and fades; its volume is the loudness-matching gain multiplied by the clip volume, and remains adjustable in Jianying
+- **Video track.** Clips appear in timeline order with trims, source volume, freeze-frame holds, and transitions preserved. Each clip uses the shot's current video version. Uploaded videos keep their original audio and do not go stale when prompts change.
+- **Subtitle track.** Generated from narration and dialogue. Subtitles follow narration duration in the narration version and video duration otherwise. Overlapping subtitles stack onto extra tracks (`字幕 2`, and so on) shifted upward.
+- **Narration track.** Included only in the **With narration** version. Narration starts with its host clip at full length and trims only past the end of the timeline. Overlapping narration stacks onto extra tracks (`旁白 2`, and so on).
+- **BGM track.** Included when the timeline has BGM clips, preserving start time, trim range, fades, and loudness-normalized gain multiplied by clip volume. Audio past the end of the timeline is trimmed with a 1-second fade-out.
 
-Narration starts at its carrier clip and plays for the actual length of its audio. A narration longer than its clip keeps its full length; it is not shortened, and later narrations are not shifted. Only the part that runs past the end of the edit timeline is cut off. When narrations or subtitles overlap in time, the draft adds tracks such as "旁白 2" (narration 2) and "字幕 2" (subtitles 2) as needed so every overlapping part is kept; each extra subtitle track is raised by a fixed distance to stay clear of the subtitles on the first track.
+### Canvas size {#canvas-size}
 
-Uploaded videos retain their original audio. Adjust its volume on the timeline. When you include TTS narration, subtitles follow the narration duration. With post-production narration, subtitles follow the video duration. Editing prompts does not make the uploaded video stale.
+ArcReel calculates the draft canvas from the project aspect ratio with a fixed `1080` pixel short edge and an even long edge. For example, `9:16` becomes `1080×1920`, `16:9` becomes `1920×1080`, and other ratios scale proportionally to a `1080` short edge.
 
-Any part of the BGM past the end of the edit timeline is cut off with a 1-second fade-out at the cut. When a BGM clip refers to BGM that is no longer in the project, the issue list reports it, and the draft cannot be exported until it is fixed.
-
-### Canvas Size {#canvas-size}
-
-Determined automatically from the project settings:
-- Portrait (9:16) → 1080×1920
-- Landscape (16:9) → 1920×1080
-
-If the project has no aspect ratio configured, it is detected automatically from the first video file.
+If no aspect ratio is set on the project, ArcReel falls back by content mode. Narration and ad projects default to `9:16`, and other projects default to `16:9`.
 
 ## Troubleshooting {#troubleshooting}
 
-### The exported draft does not appear in Jianying {#draft-not-visible}
+### Draft does not appear in Jianying {#draft-not-visible}
 
-- Confirm that the ZIP was extracted into the correct draft directory
-- Confirm that the extracted folder is directly inside the draft directory (do not add an extra enclosing folder)
-- Try restarting Jianying
+- Confirm that you extracted the ZIP into the active Jianying draft directory.
+- Confirm that the draft folder sits directly inside `com.lveditor.draft/` without an extra wrapper folder.
+- Restart Jianying Desktop to reload the draft list.
 
-### What if the versions do not match? {#version-mismatch}
+### Version mismatch {#version-mismatch}
 
-The Jianying version selected when downloading must match the locally installed version:
-- Jianying 6.0 or later → select **Jianying 6.0 and above**
-- Jianying 5.x → select **Jianying 5.x**
+Jianying 6.0 and above read `draft_info.json`, while Jianying 5.x reads `draft_content.json`. If you chose the wrong version, select the matching version in the export dialog and download again without re-exporting.
 
-If you selected the wrong version, select the correct one in the dialog and download again. There is no need to export again.
+### Troubleshoot blocked exports {#render-blocked}
 
-### Why can’t I export a Jianying draft? {#render-blocked}
+Switch to **Final cut** in the **Export** dialog to inspect per-clip gaps and blockers.
 
-Under **Export**, select **Final cut** to see gaps by clip. Click a shot ID to generate or replace its video, or click a clip to adjust its in and out points. Replace or remove clips whose shots have been deleted. If only the narration is missing, select **Without narration**.
+- If a clip is missing video or its trim exceeds source duration, click the shot number to generate, switch versions, or adjust in and out points.
+- If the source shot was deleted, replace or remove the clip.
+- If a BGM clip references a deleted track, replace or remove that BGM clip.
+- Missing narration audio blocks only the **With narration** version. Generate the missing audio or choose **Without narration**.

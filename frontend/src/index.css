@@ -9,6 +9,47 @@
 @import "./css/studio-glass.css";
 @source "../node_modules/streamdown/dist/*.js";
 
+:root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+}
+
+@utility pt-safe { padding-top: var(--safe-top); }
+@utility pb-safe { padding-bottom: var(--safe-bottom); }
+@utility px-safe { padding-inline: var(--safe-left) var(--safe-right); }
+
+@media (pointer: coarse) and (width < 768px) {
+    html { -webkit-tap-highlight-color: transparent; }
+
+    /* Studio 的根字号为 14px，触控尺寸和 Safari 聚焦缩放阈值都按 CSS 像素计算。 */
+    :where([data-slot="button"], [data-slot="dialog-close"], [data-slot="sheet-close"],
+           [role="tab"], .sg-seg button, nav button, nav a):not(.size-6, .h-6) {
+        min-height: 40px;
+        min-width: 40px;
+    }
+
+    /* 紧凑的行内按钮仅扩展命中区，保留图标和行高。 */
+    @layer base {
+        [data-slot="button"]:is(.size-6, .h-6) { position: relative; }
+        [data-slot="button"]:is(.size-6, .h-6)::after {
+            content: "";
+            position: absolute;
+            inset: 50% auto auto 50%;
+            translate: -50% -50%;
+            min-width: 40px;
+            min-height: 40px;
+            width: 100%;
+            height: 100%;
+        }
+    }
+
+    :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select) {
+        font-size: max(1rem, 16px);
+    }
+}
+
 :root[data-theme-switching] {
     &, *, *::before, *::after {
         transition: none !important;
@@ -101,6 +142,7 @@
 
 
 @theme {
+    --breakpoint-md: 768px;
     --font-sans: "Inter Variable", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     --font-editorial: "Instrument Serif", "Songti SC", "Noto Serif SC", Georgia, serif;

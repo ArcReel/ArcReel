@@ -1,4 +1,5 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import * as viewport from "@/hooks/useIsMobile";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
@@ -14,6 +15,28 @@ function restoreResult(
 ): RestoreResult {
   return { object, restored, degraded, download_only };
 }
+
+it("previews a file in a mobile sheet and returns to the expanded directory", async () => {
+  const mobile = vi.spyOn(viewport, "useIsMobile").mockReturnValue(true);
+  onTestFinished(() => mobile.mockRestore());
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://localhost").searchParams.get("path");
+    if (path === "scripts/notes.txt") return new Response("场景说明");
+    const entry = path
+      ? { name: "notes.txt", path: "scripts/notes.txt", type: "file" }
+      : { name: "scripts", path: "scripts", type: "directory" };
+    return Response.json({ path, entries: [{ ...entry, size: 10, modified_at: "2026-01-01T00:00:00Z" }] });
+  });
+  const user = userEvent.setup();
+  render(<FileView projectName="demo" openOwner={() => null} />);
+  await user.click(await screen.findByRole("button", { name: /scripts/ }));
+  await user.click(await screen.findByRole("button", { name: /notes.txt/ }));
+  const sheet = await screen.findByRole("dialog", { name: "notes.txt" });
+  expect(await within(sheet).findByText("场景说明")).toBeVisible();
+  await user.click(within(sheet).getByRole("button", { name: "关闭" }));
+  expect(await screen.findByRole("button", { name: /scripts/ })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
 
 it("deletes checked files individually, retains a failed selection and restores one record", async () => {
   const entry = (name: string, role: FileViewEntry["role"] = "unreferenced"): FileViewEntry => ({

@@ -38,7 +38,7 @@
 - **规范与运行指令**只保留实际有效的约定，靠近执行入口。内嵌创作 Agent 指令属于产品运行时，迁移说明前先验证目标文件随 profile 分发且能被读到。
 - **第三方 skill** 按 [skills-lock.json](../../skills-lock.json) 中的来源维护。ArcReel 特有约定写在仓库入口、规范或自有指令中。
 - **研究**保留仍有复用价值的证据、出处和观察边界。写明时间或适用版本。落地后的当前行为回到对应的公开文档、约定或代码。
-- **公开文档**按读者任务组织。一个主题有一个维护位置，其他入口链接到相关段落。操作步骤按实际界面、命令、配置和权限验证。
+- **公开文档**按读者任务和 Diátaxis 模式组织。一个主题只有一个维护位置，其他入口通过链接指向该段，不把零散补丁追加到无关段落。面向用户的指南不写入无公开承诺的内部 REST API、类名、算法细节或「ArcReel X.Y.Z 将…」式发版措辞；每页必须提供准确的双语 `description` frontmatter。操作步骤按实际界面、命令、配置和权限验证。
 
 ## 随改动同步多语文档
 
@@ -54,7 +54,7 @@ pnpm --dir website check:docs                            # 等价快检（需已
 pnpm --dir website check                                 # 改站点文案或脚本时跑完整检查
 ```
 
-`status` 列出异常及对应译文。逐对核对内容后，`record` 更新已确认的源文指纹。同时删除源文和译文时，从 `website/i18n/translation.lock.json` 删除对应源文的条目。编辑站点文案时，用 `pnpm --dir website write-translations --locale en` 生成键，补齐[英文文案](../../website/i18n/en/)，运行 `node website/scripts/ui-messages.mjs` 检查。修改页面结构、链接或导航时，另跑 `pnpm --dir website build` 验证双语构建。
+`status` 列出异常及对应译文。逐对核对内容后，`record` 更新已确认的源文指纹。同时删除源文和译文时，从 `website/i18n/translation.lock.json` 删除对应源文的条目；移动对外公开路径时，在 [doc-pages.mjs](../../website/scripts/doc-pages.mjs) 的 `REDIRECTS` 登记兼容跳转。编辑站点文案时，用 `pnpm --dir website write-translations --locale en` 生成键，补齐[英文文案](../../website/i18n/en/)，运行 `node website/scripts/ui-messages.mjs` 检查。修改页面结构、链接或导航时，另跑 `pnpm --dir website build` 验证双语构建并生成双语 `llms.txt` 与逐页 `.md` 镜像。
 
 ## 盘点与清理
 

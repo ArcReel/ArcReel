@@ -164,7 +164,10 @@ export function ShotsStage() {
   }
   return <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
     <div inert={view.grid} className="contents">
-      <ShotPreview read={read} videoRef={videoRef} />
+      <ShotPreview read={read} videoRef={videoRef} onStep={delta => {
+        const next = visible[index + delta];
+        if (next) go({ ...location, selection: { kind: "shot", shot_id: next.id } });
+      }} />
       <ShotFilmstripDock read={read} />
     </div>
     <ShotGrid read={read} open={view.grid} instant={instantGrid} />
@@ -211,13 +214,14 @@ export function useShotDraftGuard(read: EpisodeScriptRead, inlineId?: string) {
   }, [target, revision, draft?.written]);
 }
 
-function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {
+function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => void; read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {
   const { t } = useTranslation("dashboard");
-  const { location } = useStudio();
+  const { location, layout } = useStudio();
   const [view, updateView, selectPreview] = useShotsView();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const shot = id ? read.shots.find((item) => item.id === id) : undefined;
+  const note = shot?.row.note || (read.kind === "segments" && shot?.excerpt.slice(0, 80));
   const reference = read.kind === "video_units";
   const project = useStudioProject();
   const imageAspect = previewAspect(project);
@@ -250,7 +254,7 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
     if (saved.playing && !document.hidden) void clip.play().catch(() => {});
   }, [preview, videoRef]);
   return <>
-    <PreviewCanvas shotId={shot?.id}>
+    <PreviewCanvas shotId={shot?.id} onStep={onStep} trackSwipe={layout.mode === "mobile"}>
       {!shot ? (
         <Button variant="secondary" onClick={() => updateView({ grid: true })}>
           <Grid2X2 />{t("shots_grid_title", { count: read.shots.length })}
@@ -258,7 +262,7 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
       ) : imageUrl || clipUrl ? (
         <PreviewGrid compare={compare} portrait={aspectValue(aspect) < 1}>
           {imageUrl && <StageFrame key="image" aspect={imageAspect} tag={compare ? t("shots_preview_image") : undefined}>
-            <button type="button" className="relative size-full cursor-zoom-in" aria-label={t("shots_view", { id })} onClick={openImage}>
+            <button type="button" data-preview-media className="relative size-full cursor-zoom-in" aria-label={t("shots_view", { id })} onClick={openImage}>
               <CrossfadeImage src={imageUrl} alt={shot.id} className="object-contain" fallback={null} />
             </button>
           </StageFrame>}
@@ -279,10 +283,10 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
           </PreviewGrid>}
       {shot && <ShotStateOverlay shot={shot} video={video} comparingMedia={compare} disabled={disabled} />}
     </PreviewCanvas>
-    <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2">
-      <div className="mr-auto flex min-w-0 flex-1 items-center gap-2 text-sm">
-        <b className="rounded-lg bg-muted px-2 py-1 font-mono text-xs">{shot?.id}</b>
-        <span className="truncate">{shot?.row.note || (read.kind === "segments" && shot?.excerpt.slice(0, 80))}</span>
+    <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2 max-md:justify-between max-md:gap-x-0.5">
+      <div className={`mr-auto flex min-w-0 flex-1 items-center gap-2 text-sm max-md:min-w-12 ${note ? "max-md:basis-full" : ""}`}>
+        <b className="rounded-lg bg-muted px-2 py-1 font-mono text-xs max-md:max-w-full max-md:shrink-0 max-md:truncate max-md:px-1">{shot?.id}</b>
+        {note && <span className="truncate">{note}</span>}
       </div>
       {!reference && <SegmentedControl className="shot-seg" label={t("shots_preview_media")} value={preview}
         onChange={(mode) => {
@@ -296,8 +300,8 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
           { value: "video", label: t("shots_preview_video") },
           { value: "compare", label: t("shots_preview_compare"), disabled: !shot?.image || !shot.video, title: t("shots_preview_compare_hint") },
         ]} />}
-      <Button size="sm" variant="ghost" aria-keyshortcuts="Space" disabled={!imageUrl && !clipUrl && !unselected} onClick={open}>
-        <Expand />{t("shots_view_short")}
+      <Button size="sm" variant="ghost" aria-label={t("shots_view_short")} aria-keyshortcuts="Space" disabled={!imageUrl && !clipUrl && !unselected} onClick={open}>
+        <Expand className="max-md:size-5" /><span className="max-md:hidden">{t("shots_view_short")}</span>
       </Button>
       {shot && <ShotVersionPopover key={resource + shot.id} resource={resource} id={shot.id} history={history} disabled={disabled}
         compare={candidateGroup => updateView({ candidateGroup, viewing: true, viewerMode: video ? "video" : "image", compareVersions: true })} />}

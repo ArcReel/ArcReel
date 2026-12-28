@@ -202,7 +202,7 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
             <span className={LABEL_CLS}>{t("ce_auth_headers")}</span>
             <div className="space-y-2">
               {Object.entries(authHeaders).map(([name, value]) => (
-                <div key={headerIds.idOf(name)} className="grid grid-cols-[180px_1fr_32px] items-center gap-3">
+                <div key={headerIds.idOf(name)} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 md:grid-cols-[180px_1fr_32px] md:gap-3">
                   <div className="min-w-0">
                     <Input
                       type="text"
@@ -267,7 +267,7 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
 
       <FormSection id="inputs" step={3} title={t("ce_section_inputs")} desc={t("ce_section_inputs_desc")}>
         <div className="space-y-2">
-          <div className="grid grid-cols-[1fr_180px_150px_110px_32px] gap-3 text-xs text-muted-foreground">
+          <div className="hidden grid-cols-[1fr_180px_150px_110px_32px] gap-3 text-xs md:grid text-muted-foreground">
             <span className="px-1">{t("ce_input_variable")}</span>
             <span className="px-1">{t("ce_input_source")}</span>
             <span className="px-1">{t("ce_input_encoding")}</span>
@@ -275,7 +275,8 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
             <span />
           </div>
           {Object.entries(inputs).map(([name, spec]) => (
-            <div key={inputIds.idOf(name)} className="grid grid-cols-[1fr_180px_150px_110px_32px] items-center gap-3">
+            <div key={inputIds.idOf(name)} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 max-md:border-b max-md:pb-2 max-md:[&>button:last-child]:justify-self-end md:grid-cols-[1fr_180px_150px_110px_32px]">
+              <span className="text-xs text-muted-foreground md:hidden">{t("ce_input_variable")}</span>
               <div className="min-w-0">
                 <Input
                   type="text"
@@ -288,6 +289,7 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
                   spellCheck={false}
                 />
               </div>
+              <span className="text-xs text-muted-foreground md:hidden">{t("ce_input_source")}</span>
               <SelectField<EndpointInputSource>
                 value={spec.source}
                 disabled={readOnly}
@@ -299,6 +301,7 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
                   patch({ inputs: { ...inputs, [name]: { ...spec, source, encoding } } });
                 }}
               />
+              <span className="text-xs text-muted-foreground md:hidden">{t("ce_input_encoding")}</span>
               <SelectField<EndpointInputEncoding>
                 value={spec.encoding}
                 disabled={readOnly}
@@ -346,7 +349,7 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
       </FormSection>
 
       <FormSection id="submit" step={4} title={t("ce_section_submit")} desc={t("ce_section_submit_desc")}>
-        <div className="grid grid-cols-[120px_1fr] gap-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-[120px_1fr]">
           <div>
             <span className={LABEL_CLS}>{t("ce_request_method")}</span>
             <SelectField
@@ -395,7 +398,7 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
       </FormSection>
 
       <FormSection id="poll" step={5} title={t("ce_section_poll")} desc={mediaCopy("ce_section_poll_desc")}>
-        <div className="grid grid-cols-[120px_1fr] gap-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-[120px_1fr]">
           <div>
             <span className={LABEL_CLS}>{t("ce_request_method")}</span>
             <SelectField
@@ -509,14 +512,14 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
 
       <FormSection id="status" step={6} title={t("ce_section_status")} desc={t("ce_section_status_desc")}>
         <div className="space-y-2">
-          <div className="grid grid-cols-[1fr_16px_180px_32px] gap-3 text-xs text-muted-foreground">
+          <div className="grid grid-cols-[minmax(0,1fr)_16px_minmax(0,1fr)_40px] md:grid-cols-[1fr_16px_180px_32px] gap-3 text-xs text-muted-foreground">
             <span className="px-1">{t("ce_status_provider_value")}</span>
             <span />
             <span className="px-1">{t("ce_status_standard")}</span>
             <span />
           </div>
           {Object.entries(statusMap).map(([from, to]) => (
-            <div key={statusIds.idOf(from)} className="grid grid-cols-[1fr_16px_180px_32px] items-center gap-3">
+            <div key={statusIds.idOf(from)} className="grid grid-cols-[minmax(0,1fr)_16px_minmax(0,1fr)_40px] md:grid-cols-[1fr_16px_180px_32px] items-center gap-3">
               <div className="min-w-0">
                 <Input
                   type="text"

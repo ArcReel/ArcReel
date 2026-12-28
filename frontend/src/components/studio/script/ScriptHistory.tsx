@@ -144,7 +144,7 @@ export default function RevisionPair({ file, cache }: Props) {
   const after = right && cache.get(right);
   const changes = useMemo(() => before && after ? differences(before, after, kind) : null, [before, after, kind]);
   const header = <>
-    <SheetHeader className="flex-row items-center gap-2 border-0 px-5 pt-4 pb-3">
+    <SheetHeader className="flex-row items-center gap-2 border-0 px-5 pt-4 pb-3 max-md:flex-wrap max-md:pr-12">
       <SheetTitle>{t("script_history")}</SheetTitle>
       {latest && <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
         {t("script_history_count", { count: latest.history.length })}
@@ -173,7 +173,7 @@ export default function RevisionPair({ file, cache }: Props) {
   };
   return <>
     {header}
-    <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 gap-3 px-4 pb-4 max-md:flex-col">
+    <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 gap-3 px-4 pb-4 max-md:flex-col max-md:px-2">
       <nav aria-label={t("script_target")} className="w-[17rem] shrink-0 space-y-1.5 overflow-y-auto p-1 max-md:max-h-1/4 max-md:w-full">
         {versions.slice(0, limit).map((rev, index) => (
           <button key={rev.number} type="button" aria-current={rev.number === right ? "true" : undefined}

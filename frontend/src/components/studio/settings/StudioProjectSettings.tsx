@@ -143,7 +143,7 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
   const nav = (
     <nav
       aria-label={t("studio_project_settings")}
-      className="relative flex min-w-0 gap-0.5 overflow-x-auto @3xl/settings:flex-col @3xl/settings:overflow-visible"
+      className="relative flex min-w-0 gap-0.5 overflow-x-auto max-md:flex-wrap max-md:overflow-visible md:@3xl/settings:flex-col @3xl/settings:overflow-visible"
     >
       {STUDIO_SETTINGS_TABS.map((id) => {
         const Icon = TABS[id].icon;
@@ -157,13 +157,13 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
             aria-current={current ? "page" : undefined}
             onClick={() => go({ ...location, settingsTab: id }, { replace: true })}
             className={cn(
-              "flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm whitespace-nowrap transition-colors outline-none",
+              "flex min-h-9 max-md:min-h-11 max-md:grow max-md:basis-[23%] max-md:justify-center max-md:gap-1 max-md:px-2 max-md:whitespace-normal shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm whitespace-nowrap transition-colors outline-none",
               "hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
               current ? "bg-primary/12 font-medium text-foreground" : "text-subtle-foreground",
             )}
           >
             <Icon aria-hidden className="size-4 shrink-0" />
-            <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 @3xl/settings:whitespace-normal">
+            <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 max-md:flex-initial @3xl/settings:whitespace-normal">
               <span>{t(TABS[id].labelKey)}</span>
               {overrides > 0 ? (
                 <span className="text-xs text-muted-foreground tabular-nums">
@@ -184,7 +184,7 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
       <span role="status" className="sr-only">{editor.unit.status === "saved" && t("common:save_status_saved")}</span>
       <ShotPresence className="sg-save-bar shrink-0">
         {editor.unit.dirty && (
-          <div className="glass-surface rounded-2xl px-5 py-3">
+          <div className="glass-surface rounded-2xl px-5 py-3 max-md:px-3">
             {editor.unit.externallyUpdated && editor.unit.status === "error" && (
               <Button variant="link" size="sm" onClick={editor.unit.discard}>{t("common:adopt_new_content")}</Button>
             )}

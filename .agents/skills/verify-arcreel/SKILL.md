@@ -5,7 +5,7 @@ description: Launch an isolated local ArcReel instance, run the read-only Doctor
 
 # Verify ArcReel
 
-Drive a real, isolated ArcReel instance from user entry points instead of mocks or Vite dev proxies. Start from the feature map at [features/README.md](features/README.md) to pick the journey that matches your change. Local troubleshooting lives in [references/local-run.md](references/local-run.md); deployed staging smoke rules live in [references/deployed-smoke.md](references/deployed-smoke.md).
+Drive a real, isolated ArcReel instance from user entry points instead of mocks or Vite dev proxies. Start from the feature map at [features/README.md](features/README.md) to pick the journey that matches your change. Local troubleshooting lives in [references/local-run.md](references/local-run.md).
 
 ## Surfaces and isolation
 

@@ -48,6 +48,7 @@ from lib.backends.gemini_shared import (
     load_vertex_credentials,
     resolve_gemini_api_key,
 )
+from lib.backends.http_status_errors import InvalidProviderResponseError, ProviderTaskFailedError
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.metering import video_usage
@@ -331,15 +332,21 @@ class GeminiVideoBackend(
         if not operation.response or not operation.response.generated_videos:
             error_detail = getattr(operation, "error", None)
             metadata = getattr(operation, "metadata", None)
+            rai_filtered = bool(
+                getattr(operation.response, "rai_media_filtered_count", 0)
+                or getattr(operation.response, "rai_media_filtered_reasons", None)
+            )
             logger.error(
                 "视频生成返回空结果: operation=%s, error=%s, metadata=%s",
                 op_name,
                 error_detail,
                 metadata,
             )
+            if rai_filtered:
+                raise ProviderTaskFailedError("视频生成被安全策略拦截", provider_code="content_filter")
             if error_detail:
-                raise RuntimeError(f"视频生成失败: {error_detail}")
-            raise RuntimeError("视频生成失败: API 返回空结果")
+                raise ProviderTaskFailedError(f"视频生成失败: {error_detail}", body=error_detail)
+            raise InvalidProviderResponseError("视频生成失败: API 返回空结果")
 
         generated_video = operation.response.generated_videos[0]
         video_ref = generated_video.video

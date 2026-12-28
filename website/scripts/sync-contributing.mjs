@@ -14,6 +14,7 @@ const ANCHORS = new Map([
   ["# 贡献指南", "contributing"],
   ["## 本地开发环境", "local-development"],
   ["### 文档站", "docs-site"],
+  ["### 桌面端打包", "desktop-packaging"],
   ["## 测试", "testing"],
   ["### 前端全栈实机测试", "frontend-page-tests"],
   ["## 依赖管理", "dependency-management"],
@@ -27,9 +28,8 @@ const ANCHORS = new Map([
   ["### Squash merge", "squash-merge"],
   ["## 提交规范", "commit-convention"],
   ["## 发版流程", "release-process"],
-  ["### 工作流程", "release-workflow"],
-  ["### commit type → 版本步进", "commit-type-version-bump"],
-  ["### commit 示例", "commit-examples"],
+  ["### 发布自动化步骤", "release-workflow"],
+  ["### commit type 与版本步进", "commit-type-version-bump"],
 ]);
 
 function injectAnchors(markdown) {
@@ -66,6 +66,7 @@ const frontmatter = [
   "---",
   "id: contributing",
   "title: 贡献指南",
+  "description: 搭建 ArcReel 本地开发环境、运行门禁测试，并按分支与提交规范提交贡献。",
   "sidebar_position: 2",
   "custom_edit_url: https://github.com/ArcReel/ArcReel/blob/main/CONTRIBUTING.md",
   "---",

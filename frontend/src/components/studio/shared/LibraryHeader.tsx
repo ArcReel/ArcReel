@@ -28,15 +28,15 @@ export function LibraryHeader({
   return (
     <header
       className={cn(
-        "max-h-[35dvh] shrink-0 space-y-4 overflow-auto",
+        "max-h-[35dvh] shrink-0 space-y-4 overflow-auto max-md:space-y-2 max-md:px-3 max-md:pt-2 max-md:[&_button]:min-h-9 max-md:[&_.sg-seg>button]:px-2",
         compact ? "px-5 py-2" : "px-5 pt-4 pb-2 md:px-7",
       )}
     >
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {leading && <div className="mr-auto flex max-w-full overflow-x-auto">{leading}</div>}
+        {leading && <div className="mr-auto flex max-w-full overflow-x-auto max-md:min-w-0">{leading}</div>}
         <div
           className={cn(
-            "flex h-9 min-w-[min(100%,9rem)] items-center gap-2 rounded-full bg-muted/70 pr-1.5 pl-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring/60",
+            "flex h-9 max-md:h-10 max-md:flex-1 min-w-[min(100%,9rem)] items-center gap-2 rounded-full bg-muted/70 pr-1.5 pl-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring/60",
             compact ? "flex-1" : "w-56 sm:w-64",
           )}
         >
@@ -44,7 +44,7 @@ export function LibraryHeader({
           <input
             ref={input}
             type="search"
-            className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+            className="min-w-0 flex-1 bg-transparent text-sm max-md:text-base text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
             aria-label={label}
             placeholder={placeholder}
             value={query}

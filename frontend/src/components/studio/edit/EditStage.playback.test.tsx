@@ -268,6 +268,37 @@ describe("EditStage 60fps playback isolation", () => {
     expect(clock).toHaveTextContent("00:04.0");
   });
 
+  it.each([false, true])("waits for the active mobile frame before showing subtitles (image=%s)", async (allImages) => {
+    setupMediaPlaybackStubs(0);
+    createManualRaf();
+    const fixture = buildTimelineFixture({ clipCount: 2, allImages });
+    mockTimelineApi(fixture);
+    const location = { project: "demo", episode: 1, stage: "edit" };
+    const context = { location, go: vi.fn(), layout: { mode: "mobile" } } as unknown as StudioContextValue;
+    render(
+      <StudioContext.Provider value={context}>
+        <EditSessionProvider episode={1}><EditStageBody /></EditSessionProvider>
+      </StudioContext.Provider>,
+    );
+    const preview = await screen.findByTestId("edit-preview");
+    expect(screen.queryByTestId("edit-player-subtitle")).not.toBeInTheDocument();
+    const load = (id: number) => {
+      const media = preview.querySelector(`[src*="shot_${id}."]`)!;
+      if (allImages) {
+        Object.defineProperty(media, "naturalWidth", { value: 320 });
+        fireEvent.load(media);
+      } else {
+        fireEvent.loadedData(media);
+      }
+    };
+    load(1);
+    expect(screen.getByTestId("edit-player-subtitle")).toHaveTextContent("字幕-1");
+    fireEvent.click(screen.getByRole("button", { name: /^(下一片段|Next clip)$/i }));
+    expect(screen.queryByTestId("edit-player-subtitle")).not.toBeInTheDocument();
+    load(2);
+    expect(screen.getByTestId("edit-player-subtitle")).toHaveTextContent("字幕-2");
+  });
+
   it("updates subtitle overlay accurately across overlapping, adjacent, and gap boundaries", async () => {
     setupMediaPlaybackStubs();
     createManualRaf();

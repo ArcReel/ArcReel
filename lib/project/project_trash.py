@@ -596,6 +596,8 @@ def _load(record_dir: Path) -> TrashRecord | None:
         return None
     try:
         data = json.loads((record_dir / _RECORD_FILE).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
         raw_locators = data.get("media_locators")
         parsed_locators: list[dict[str, Any]] = []
         if raw_locators is not None:

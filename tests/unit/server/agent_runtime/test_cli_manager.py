@@ -259,7 +259,8 @@ async def test_cli_version_cache_bounded_and_cleared_after_install_job(tmp_path:
     assert len(manager._version_cache) == limit
 
     # Job completion invalidates cached entries for that engine.
-    async def fake_install(layout, engine, job):
+    async def fake_install(layout, engine, job, *, proxy_prefix=""):
+        assert proxy_prefix == "https://ghproxy.example"
         job.phase = "completed"
 
     monkeypatch.setattr(cli_manager_mod, "supports_install", lambda engine: True)
@@ -269,7 +270,7 @@ async def test_cli_version_cache_bounded_and_cleared_after_install_job(tmp_path:
     assert before.version == f"v{probe_calls}"
     before_calls = probe_calls
 
-    job = manager.start_job("pi", "update")
+    job = manager.start_job("pi", "update", proxy_prefix="https://ghproxy.example")
     assert job is not None
     await manager._tasks["pi"]
 

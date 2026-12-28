@@ -29,6 +29,7 @@ from lib.backends.backend_runtime import (
     should_retry_poll,
     submit_sdk,
 )
+from lib.backends.http_status_errors import InvalidProviderResponseError, ProviderTaskFailedError
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.video_backends.gemini import GeminiVideoBackend, write_atomically
 from lib.backends.video_backends.metering import video_usage
@@ -247,7 +248,7 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
             )
         failure = _failure_message(interaction)
         if failure is not None:
-            raise RuntimeError(failure)
+            raise ProviderTaskFailedError(failure, body=interaction)
         return interaction
 
     async def _collect_interaction(self, interaction: Any, request: VideoGenerationRequest) -> VideoGenerationResult:
@@ -255,7 +256,7 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
         data = getattr(video, "data", None)
         if not data:
             logger.error("Interactions 视频完成但没有成片数据: interaction=%s", interaction.id)
-            raise RuntimeError("视频生成失败: API 未返回视频数据")
+            raise InvalidProviderResponseError("视频生成失败: API 未返回视频数据")
 
         await run_noninterruptible_sync(request.output_path.parent.mkdir, parents=True, exist_ok=True)
         await run_noninterruptible_sync(

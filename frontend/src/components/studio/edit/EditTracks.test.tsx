@@ -81,3 +81,29 @@ it("同一时刻的四段音频分轨显示，静图只调整时长", async () =
   expect(screen.getByLabelText("静图时长")).toBeVisible();
   expect(screen.queryByLabelText("入点")).not.toBeInTheDocument();
 });
+
+it("触摸滑过轨道和片段保留原播放位置，拖动标尺和鼠标点击轨道仍可定位", async () => {
+  const clip = await renderTracks();
+  const ruler = screen.getByTestId("edit-ruler");
+  const canvas = clip.closest<HTMLElement>("[style*='--tracks-w']")!;
+  canvas.setPointerCapture = vi.fn();
+  clip.setPointerCapture = vi.fn();
+  const head = screen.getByTestId("edit-playhead");
+  const drag = (target: HTMLElement, pointerType: string, clientX: number) => {
+    const pointer = { pointerType, pointerId: 1, button: 0, clientX };
+    fireEvent.pointerDown(target, pointer);
+    fireEvent.pointerMove(target, { ...pointer, clientX: clientX + 10 });
+    fireEvent.pointerUp(target, { ...pointer, clientX: clientX + 10 });
+    fireEvent.lostPointerCapture(target, pointer);
+  };
+  const start = head.style.transform;
+  drag(ruler, "touch", 25);
+  const scrubbed = head.style.transform;
+  expect(scrubbed).not.toBe(start);
+  drag(canvas, "touch", 50);
+  expect(head).toHaveStyle({transform:scrubbed});
+  drag(clip, "touch", 15);
+  expect(head).toHaveStyle({transform:scrubbed});
+  drag(canvas, "mouse", 50);
+  expect(head).not.toHaveStyle({transform:scrubbed});
+});

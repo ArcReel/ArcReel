@@ -119,6 +119,24 @@ it.each([
     "ENOENT",
     "open",
   ],
+  [
+    "sqlite3.DatabaseError: database disk image is malformed",
+    "db_corrupt",
+    undefined,
+    undefined,
+  ],
+  [
+    "sqlite3.OperationalError: attempt to write a readonly database",
+    "data_dir",
+    undefined,
+    undefined,
+  ],
+  [
+    "sqlalchemy.exc.OperationalError: no such column: projects.legacy",
+    "migration_failed",
+    undefined,
+    undefined,
+  ],
   ["Error: ESECRET: /private/token", "unknown", undefined, undefined],
 ])("only returns known diagnostic codes for %s", (error, cause, errno, op) => {
   expect(classifyFailure(error)).toMatchObject({ cause, errno, op });

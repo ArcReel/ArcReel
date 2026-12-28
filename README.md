@@ -157,7 +157,7 @@ ArcReel 支持旁白、剧情和广告三类创作。创作者可以让 Agent �
 - **macOS**：仅支持 Apple Silicon（`arm64`），下载 `.dmg`。应用已签名并经过 Apple 公证。
 - **Windows**：支持 x64，下载 `-x64-setup.exe`。安装包暂未签名，首次运行时 Windows SmartScreen 可能弹出警告。
 
-桌面版目前处于 Beta 阶段。安装步骤和数据目录见[安装桌面版](https://docs.arc-reel.com/guide/getting-started#install-desktop)。已有 Docker 或源码部署时，见[迁移到桌面版](https://docs.arc-reel.com/guide/upgrade-1.0#migrate-to-desktop)。
+桌面版目前处于 Beta 阶段。安装步骤和数据目录见[安装桌面版](https://docs.arc-reel.com/guide/getting-started#install-desktop)。已有 Docker 或源码部署时，见[迁移到桌面版](https://docs.arc-reel.com/ops/deployment#migrate-to-desktop)。
 
 ### Docker 自托管
 

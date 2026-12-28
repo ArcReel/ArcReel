@@ -4,18 +4,18 @@ import { episodesApi } from "@/api/episodes";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
-import { SegmentedControl } from "@/components/ui/segmented-control";
-import type { ArtifactCount, EpisodeMeta } from "@/types/project";
+import { MobileSidebarTrigger } from "./mobile/MobileStudioDock";
+import type { EpisodeMeta } from "@/types/project";
 import { episodeDisplayName } from "@/utils/episode-display";
 import { useTranslation } from "react-i18next";
-import { Check, CornerUpLeft, PanelRightOpen, X } from "lucide-react";
+import { CornerUpLeft, PanelRightOpen, X } from "lucide-react";
 import { cn } from "cn";
 import { MigrationReportDialog } from "./shared/MigrationReportDialog";
 import { WorkspaceNotifications } from "./shared/WorkspaceNotifications";
 import { Button } from "@/components/ui/button";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "./studio-context";
-import { STUDIO_STAGES, switchStage } from "./studio-location";
+import { StudioStageNavigation } from "./StudioStageNavigation";
 import { StudioNextStep } from "./StudioPendingItems";
 import { useStudioStore } from "./studio-store";
 
@@ -24,12 +24,12 @@ const NO_EPISODES: never[] = [];
 /**
  * 单行玻璃顶栏：当前集、三阶段切换与「下一步」位置。
  * 「下一步」位置在有返回点时由「返回原处」占用（同一位置、同一时间只放一个去向）。
- * 检查器收成抽屉且未打开时，这里给出唯一的打开入口；抽屉打开后由检查器自身的关闭按钮收回。
+ * 手机上的阶段导航和检查器入口移到底栏，给标题留出空间。
  */
 export function StudioTopBar() {
   const chrome = useTopBarChrome("studio");
   const { t } = useTranslation("dashboard");
-  const { location, layout, go, openNotification, canReturn, returnToOrigin, dismissReturn } = useStudio();
+  const { location, layout, openNotification, canReturn, returnToOrigin, dismissReturn } = useStudio();
   const project = useStudioProject();
   const episodes = project?.episodes ?? NO_EPISODES;
   const report = useProjectsStore((s) => s.currentProjectName === location.project ? s.migrationReport : null);
@@ -42,15 +42,17 @@ export function StudioTopBar() {
       : episode
         ? episodeDisplayName(episodes, episode.episode, t, true)
         : "";
-  const showInspectorToggle = location.view !== "materials" && layout.inspector === "drawer" && !drawerOpen;
+  const mobile = layout.mode === "mobile";
+  const showInspectorToggle = !mobile && location.view !== "materials" && layout.inspector === "drawer" && !drawerOpen;
   const inspectorLabel = t(location.view === "source" ? "source_open_overview" : "studio_inspector_open");
 
   return (
     <header
       data-testid="studio-topbar"
-      {...chrome}
-      className={cn("sg-topbar z-sticky flex shrink-0 items-center gap-3 pr-2 pl-4", chrome.className)}
+      {...(mobile ? {} : chrome)}
+      className={mobile ? "sg-topbar z-sticky flex h-12 shrink-0 items-center gap-1.5 px-2" : cn("sg-topbar z-sticky flex shrink-0 items-center gap-3 pr-2 pl-4", chrome.className)}
     >
+      {mobile && <MobileSidebarTrigger />}
       <div className="@container/header flex min-w-0 flex-1 items-center gap-1">
         <div className="min-w-0 flex-1 leading-tight">
           <h2 className="truncate font-semibold">
@@ -58,7 +60,7 @@ export function StudioTopBar() {
               ? <EpisodeTitle key={episode.episode} episode={episode} heading={heading} />
               : heading || project?.title || location.project}
           </h2>
-          {layout.sidebar === "rail" && heading && <p className="truncate text-xs text-muted-foreground">{project?.title || location.project}</p>}
+          {(layout.sidebar === "rail" || (mobile && location.view === "workbench")) && heading && <p className="truncate text-xs text-muted-foreground">{project?.title || location.project}</p>}
         </div>
         {report && (
           <MigrationReportDialog
@@ -69,32 +71,15 @@ export function StudioTopBar() {
           />
         )}
       </div>
-      {location.view === "workbench" && location.episode !== null ? (
-        <nav aria-label={t("studio_stages")} data-onboarding="studio-stages" className="shrink-0">
-          <SegmentedControl navigation label={t("studio_stages")} value={location.stage}
-            onChange={(stage) => go(switchStage(location, stage))}
-            options={STUDIO_STAGES.map((stage, index) => {
-              const current = stage === location.stage;
-              const done = stageComplete(stage, episode);
-              return {
-                value: stage,
-                label: t(`studio_stage_${stage}`),
-                badge: <span aria-hidden className={cn("grid size-[1.43rem] shrink-0 place-items-center rounded-full text-xs font-bold leading-none tabular-nums",
-                  current ? "bg-primary text-primary-foreground" : done ? "bg-(--sg-ok-soft) text-good" : "bg-card/60 text-muted-foreground")}>
-                  {done ? <Check className="size-3.5" /> : index + 1}
-                </span>,
-              };
-            })} />
-        </nav>
-      ) : null}
-      <div className="flex min-w-fit flex-1 items-center justify-end gap-1">
+      {!mobile && location.view === "workbench" && location.episode !== null && <StudioStageNavigation />}
+      <div className={cn("flex items-center justify-end gap-1", mobile ? "shrink-0" : "min-w-fit flex-1")}>
         {canReturn ? (
           <span className="flex items-center gap-0.5 rounded-full bg-primary/10 p-0.5" data-testid="studio-return">
-            <Button size="sm" className="rounded-full" onClick={returnToOrigin}>
+            <Button size="sm" className={mobile ? "h-9 rounded-full" : "rounded-full"} aria-label={t("studio_return_origin")} onClick={returnToOrigin}>
               <CornerUpLeft aria-hidden data-icon="inline-start" />
-              {t("studio_return_origin")}
+              {mobile ? t("common:back") : t("studio_return_origin")}
             </Button>
-            <Button variant="ghost" size="icon-sm" aria-label={t("studio_return_dismiss")} onClick={dismissReturn}>
+            <Button variant="ghost" size="icon-sm" className={mobile ? "size-9" : undefined} aria-label={t("studio_return_dismiss")} onClick={dismissReturn}>
               <X aria-hidden />
             </Button>
           </span>
@@ -118,17 +103,6 @@ export function StudioTopBar() {
       </div>
     </header>
   );
-}
-
-function isCountDone(count?: ArtifactCount): boolean {
-  return Boolean(count && count.total > 0 && count.available === count.total && !count.stale);
-}
-
-function stageComplete(stage: typeof STUDIO_STAGES[number], episode?: EpisodeMeta): boolean {
-  if (!episode) return false;
-  if (stage === "script") return episode.script_status === "generated" && !episode.needs_replan;
-  if (stage === "shots") return isCountDone(episode.videos) && (!episode.storyboards?.total || isCountDone(episode.storyboards));
-  return episode.status === "completed";
 }
 
 function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: string }) {

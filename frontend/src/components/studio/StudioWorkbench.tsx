@@ -26,6 +26,7 @@ import { useStudioChanges } from "./useStudioChanges";
 import { useBatchNotifications } from "./useBatchNotifications";
 import { useOpenNotification } from "./useOpenNotification";
 import { entryEpisode, rememberEpisode, useStudioStore } from "./studio-store";
+import { MobileStudioDock } from "./mobile/MobileStudioDock";
 import { StudioSidebar } from "./StudioSidebar";
 import { StudioWorkArea } from "./StudioStage";
 import { StudioTopBar } from "./StudioTopBar";
@@ -95,10 +96,16 @@ function StudioProject({
   const href = buildStudioPath(location);
   const appLinkId = useHistoryState<{ appLinkId?: number } | null>()?.appLinkId;
 
+  const inspectorDrawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
+  const layout = useStudioLayout(location, projectData, inspectorDrawerOpen);
+
+  const mobile = layout.mode === "mobile";
   const confirmLeave = useConfirmLeave();
 
   const go = useCallback<StudioContextValue["go"]>(
     (next, options) => {
+      const store = useStudioStore.getState();
+      if (mobile && location.session === null && store.mobileOverlay === "sidebar") store.setMobileOverlay("none");
       const target = buildStudioPath(next);
       const navOptions = next.review && appLinkId !== undefined ? { ...options, state: { appLinkId } } : options;
       const shouldPushReturn =
@@ -111,7 +118,7 @@ function StudioProject({
       if (shouldPushReturn) confirmLeave(proceed);
       else proceed();
     },
-    [appLinkId, confirmLeave, href, location.view, location.episode, navigate],
+    [appLinkId, confirmLeave, href, mobile, location.session, location.view, location.episode, navigate],
   );
 
   const setLastWorkbenchHref = useStudioStore((s) => s.setLastWorkbenchHref);
@@ -142,6 +149,10 @@ function StudioProject({
   const openFocus = useCallback(
     (target: FocusTarget, stage?: StudioLocation["stage"]) => {
       const next = resolveStudioFocus(target, location);
+      if (mobile && target.kind !== "session" && target.kind !== "approval") {
+        next.session = null;
+        next.approvalId = null;
+      }
       if (stage && target.kind === "episode") next.stage = stage;
       const nextHref = buildStudioPath(next);
       const store = useStudioStore.getState();
@@ -154,7 +165,7 @@ function StudioProject({
       if (target.kind === "asset") confirmLeave(follow);
       else follow();
     },
-    [confirmLeave, go, href, location],
+    [confirmLeave, go, href, location, mobile],
   );
   const openNotification = useOpenNotification(location, openFocus);
   const markChanges = useStudioChanges(location);
@@ -167,9 +178,6 @@ function StudioProject({
   }), [confirmLeave, navigate]);
   const dismissReturn = useStudioStore((s) => s.clearReturnPoints);
 
-  const inspectorDrawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
-  const layout = useStudioLayout(location, projectData, inspectorDrawerOpen);
-
   // 新选择自动打开窄屏抽屉，手动关闭时保留选择与草稿。
   const assetId = location.view === "assets" && location.selection?.kind === "asset"
     ? `${location.selection.asset_type}/${location.selection.asset_id}` : null;
@@ -180,6 +188,22 @@ function StudioProject({
     }
     previousAsset.current = assetId;
   }, [assetId, layout.inspector]);
+
+  // 会话由地址控制，其他面板由 store 控制。先处理地址变化，再响应会话期间新的面板请求。
+  const overlay = useStudioStore(s => s.mobileOverlay);
+  useLayoutEffect(() => {
+    if (mobile && location.session !== null) useStudioStore.getState().setMobileOverlay("none");
+  }, [mobile, location.session]);
+  useLayoutEffect(() => {
+    const store = useStudioStore.getState();
+    if (overlay === "none" || overlay !== store.mobileOverlay) return;
+    if ((overlay === "sidebar" && !mobile) || (overlay === "bin" && layout.bin !== "sheet") ||
+      (mobile && overlay === "inspector" && layout.inspector === "off")) {
+      store.setMobileOverlay("none");
+    } else if (mobile && location.session !== null) {
+      go({ ...location, session: null, approvalId: null });
+    }
+  }, [go, layout.bin, layout.inspector, location, mobile, overlay]);
 
   useStudioSessionRoute(location, go, agent);
   // 浏览器后退、布局偏好变更或离开项目时，旧面板的终点已不再有效。
@@ -209,7 +233,7 @@ function StudioProject({
     openSession(NEW_SESSION);
   }, [agentKnown, agentReady, openSession, project, projectData, rootRedirect, sessionOpen]);
   const closeInspector = useCallback(() => useStudioStore.getState().setInspectorDrawerOpen(false), []);
-  useDrawerEscape(layout.agent === "drawer", layout.inspector === "drawer" && inspectorDrawerOpen, closeAgent, closeInspector);
+  useDrawerEscape(!mobile && layout.agent === "drawer", !mobile && layout.inspector === "drawer" && inspectorDrawerOpen, closeAgent, closeInspector);
 
   const value = useMemo<StudioContextValue>(
     () => ({
@@ -252,17 +276,26 @@ function StudioProject({
         data-steps={layout.steps.join(" ")}
         data-stage-min={layout.stageMin}
         style={shellVars}
-        className={chrome
+        className={mobile
+          ? "surface-canvas relative flex h-dvh w-full flex-col overflow-hidden pt-safe"
+          : chrome
           ? "surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) grid-rows-[50px_minmax(0,1fr)] gap-x-(--studio-gap) gap-y-0 overflow-hidden px-(--studio-gap) pb-(--studio-gap) pt-0"
           : "surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) gap-(--studio-gap) overflow-hidden p-(--studio-gap)"}
       >
-        {chrome && <StudioTopBar />}
-        <StudioSidebar />
-        <div hidden data-agent-echo><BrandOrb size="sm" /></div>
-        {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}
-        {layout.agentPx > 0 && <ColumnResize column="agent" />}
-        <StudioWorkArea />
-        {layout.agent === "drawer" ? <StudioAgentPanel drawer /> : null}
+        {mobile ? <>
+          <StudioWorkArea key="workarea" />
+          <MobileStudioDock />
+          <StudioSidebar />
+          <StudioAgentPanel drawer />
+        </> : <>
+          {chrome && <StudioTopBar />}
+          <StudioSidebar />
+          <div hidden data-agent-echo><BrandOrb size="sm" /></div>
+          {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}
+          {layout.agentPx > 0 && <ColumnResize column="agent" />}
+          <StudioWorkArea key="workarea" />
+          {layout.agent === "drawer" ? <StudioAgentPanel drawer /> : null}
+        </>}
       </div>
       </StudioPendingProvider>
       </StudioAgentContext.Provider>

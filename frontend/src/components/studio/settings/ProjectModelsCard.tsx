@@ -74,8 +74,8 @@ export interface ProjectModelsCardProps {
 
 function ChannelCard({ title, source, children }: { title: string; source?: ReactNode; children: ReactNode }) {
   return (
-    <section className="surface-island flex flex-col gap-4 p-5">
-      <div className="flex min-w-0 items-center justify-between gap-3">
+    <section className="surface-island flex flex-col gap-4 p-5 max-md:p-3 max-md:wrap-anywhere">
+      <div className="flex min-w-0 items-center justify-between gap-3 max-md:flex-wrap">
         <h3 className="shrink-0 text-sm font-medium">{title}</h3>
         {source}
       </div>
