@@ -4456,8 +4456,8 @@ export default {
   agent_cli_explicit_path_hint: "Введите полный абсолютный путь к исполняемому файлу на этом компьютере.",
   agent_cli_clear_path: "Вернуть автоопределение",
   agent_cli_path_saved: "Путь сохранён",
-  rich_prompt_insert_mention: "@ Ассет",
-  rich_prompt_insert_say: "+ Реплика",
+  rich_prompt_insert_mention: "Ассет",
+  rich_prompt_insert_say: "Реплика",
   rich_prompt_wrap_say: "Сделать репликой",
   rich_prompt_say_sample: "реплика",
   rich_prompt_speak_action: "Реплика",
@@ -4468,6 +4468,6 @@ export default {
   rich_prompt_toolbar_hint_ref: "@ добавляет визуальный референс; подсветка реплик привязывает только голос",
   rich_prompt_toolbar_hint_sb: "Выделите текст или нажмите «+ Реплика» для привязки диалога",
   shots_voiceover_label: "Закадровая озвучка",
-  shots_voiceover_placeholder: "Только для кадров без реплик персонажей; озвучивается отдельно и не передаётся видеомодели",
+  shots_voiceover_placeholder: "Закадровая озвучка для кадров без реплик",
   shots_mixed_speech_warning: "Один кадр не может содержать и реплику персонажа, и закадровую озвучку. Оставьте одно или разделите кадр.",
 } satisfies Record<keyof typeof enDashboard, string> & Record<string, string>;

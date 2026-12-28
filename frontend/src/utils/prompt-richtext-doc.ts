@@ -39,7 +39,7 @@ export function formatMentionToken(name: string, preservedRaw?: string): string 
 
 export const PromptParagraph = Paragraph.configure({
   HTMLAttributes: {
-    class: "m-0 min-h-[1.5rem]",
+    class: "m-0",
   },
 });
 
@@ -77,8 +77,7 @@ export const PromptMention = Mention.extend({
         "data-raw": raw,
         "data-testid": `mention-pill-${name}`,
         contenteditable: "false",
-        class:
-          "ar-mention-pill mx-0.5 inline-flex cursor-pointer items-center rounded-md border px-1.5 py-0.5 align-baseline text-xs leading-5 font-medium select-none",
+        class: "ar-mention-pill",
       }),
       `@${formatReferenceName(name)}`,
     ];
@@ -147,8 +146,7 @@ export const SayMark = Mark.create({
     return [
       "span",
       mergeAttributes(HTMLAttributes, {
-        class:
-          "ar-say-span rounded-md bg-asset-character/12 px-1 py-0.5 text-foreground underline decoration-asset-character/55 decoration-2 underline-offset-4",
+        class: "ar-say-span",
       }),
       0,
     ];

@@ -169,9 +169,9 @@ function VoiceoverField({
       <Textarea
         aria-label={t("script_voiceover")}
         placeholder={t("shots_voiceover_placeholder")}
-        rows={2}
+        rows={1}
         disabled={disabled}
-        className="min-h-14 rounded-xl border border-border/50 bg-background/85 text-sm leading-relaxed focus-visible:border-primary/50 dark:bg-background/85"
+        className="min-h-10 rounded-xl border border-border/55 bg-card py-2 text-sm leading-relaxed shadow-2xs focus-visible:border-primary/55 dark:bg-background/75"
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -454,7 +454,7 @@ function StoryboardFields({
 }) {
   const { t } = useTranslation("dashboard");
   const { body } = shapes[kind];
-  const well = "rounded-xl border border-border/50 bg-background/85 leading-relaxed focus-visible:border-primary/50 dark:bg-background/85";
+  const well = "rounded-xl border border-border/55 bg-card leading-relaxed shadow-2xs focus-visible:border-primary/55 dark:bg-background/75";
   const { location } = useStudio();
   const [extra, setExtra] = useState<MaterialRecord[]>([]);
   const extraIds = useMemo(() => extra.map(item => item.id), [extra]);

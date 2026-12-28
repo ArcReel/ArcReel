@@ -4394,8 +4394,8 @@ export default {
   agent_cli_explicit_path_hint: "Nhập đường dẫn tuyệt đối đầy đủ đến tệp thực thi trên máy này.",
   agent_cli_clear_path: "Khôi phục tự động phát hiện",
   agent_cli_path_saved: "Đã lưu đường dẫn",
-  rich_prompt_insert_mention: "@ Tham chiếu",
-  rich_prompt_insert_say: "+ Lời thoại",
+  rich_prompt_insert_mention: "Tham chiếu",
+  rich_prompt_insert_say: "Lời thoại",
   rich_prompt_wrap_say: "Đặt làm lời thoại",
   rich_prompt_say_sample: "lời thoại",
   rich_prompt_speak_action: "Nói",
@@ -4406,6 +4406,6 @@ export default {
   rich_prompt_toolbar_hint_ref: "@ chỉ gắn ảnh tham chiếu; đánh dấu lời thoại chỉ gắn giọng nói",
   rich_prompt_toolbar_hint_sb: "Bôi đen chữ hoặc nhấn “+ Lời thoại” để gắn thoại nhân vật",
   shots_voiceover_label: "Lời dẫn hậu kỳ",
-  shots_voiceover_placeholder: "Chỉ dùng cho cảnh không có thoại nhân vật; lồng tiếng hậu kỳ, không gửi cho mô hình video",
+  shots_voiceover_placeholder: "Lời dẫn hậu kỳ cho cảnh không có thoại",
   shots_mixed_speech_warning: "Một cảnh không thể vừa có thoại nhân vật vừa có lời dẫn hậu kỳ. Hãy giữ một loại hoặc tách thành hai cảnh.",
 } satisfies Record<keyof typeof enDashboard, string>;

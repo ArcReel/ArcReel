@@ -4392,8 +4392,8 @@ export default {
   agent_cli_explicit_path_hint: "Enter the full absolute path to the executable on this machine.",
   agent_cli_clear_path: "Restore automatic detection",
   agent_cli_path_saved: "Path saved",
-  rich_prompt_insert_mention: "@ Reference",
-  rich_prompt_insert_say: "+ Dialogue",
+  rich_prompt_insert_mention: "Reference",
+  rich_prompt_insert_say: "Add dialogue",
   rich_prompt_wrap_say: "Mark as dialogue",
   rich_prompt_say_sample: "line",
   rich_prompt_speak_action: "Speak",
@@ -4404,6 +4404,6 @@ export default {
   rich_prompt_toolbar_hint_ref: "@ attaches visual references; highlighted lines bind voice only",
   rich_prompt_toolbar_hint_sb: "Select text or click + Dialogue to bind character lines",
   shots_voiceover_label: "Post voiceover",
-  shots_voiceover_placeholder: "For visuals-only shots without character lines; voiced in post TTS and omitted from video prompt",
+  shots_voiceover_placeholder: "Optional post-TTS voiceover for silent shots",
   shots_mixed_speech_warning: "A single shot cannot mix character dialogue and post voiceover. Keep one or split the shot.",
 };

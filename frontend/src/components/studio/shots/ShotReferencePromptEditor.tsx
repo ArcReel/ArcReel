@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, ImageOff } from "lucide-react";
+import { AlertTriangle, ImageOff, Mic } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { buildMentionCandidates } from "./ShotMentionPicker";
@@ -164,12 +164,17 @@ function CurrentReferenceListItem({
       : null;
 
   return (
-    <li className={cn("flex shrink-0 items-center gap-2 rounded-xl border bg-card/80 px-2 py-1", styles.cardClass)}>
+    <li
+      className={cn(
+        "flex shrink-0 items-center gap-1.5 rounded-lg border bg-card py-1 pr-2.5 pl-1 shadow-2xs dark:bg-background/75",
+        styles.cardClass,
+      )}
+    >
       {previewItem ? (
         <ThumbnailPreviewButton
           item={previewItem}
           className={cn(
-            "size-8 shrink-0 overflow-hidden rounded-sm border hover:ring-2 hover:ring-ring",
+            "size-6 shrink-0 overflow-hidden rounded-[5px] border hover:ring-2 hover:ring-ring",
             palette.borderClass,
           )}
         >
@@ -186,24 +191,22 @@ function CurrentReferenceListItem({
         <span
           aria-hidden="true"
           className={cn(
-            "flex size-8 shrink-0 items-center justify-center rounded-sm border border-dashed",
+            "flex size-6 shrink-0 items-center justify-center rounded-[5px] border border-dashed",
             styles.placeholderClass,
           )}
         >
-          {variant === "unknown" ? <AlertTriangle className="size-3.5" /> : <ImageOff className="size-3.5" />}
+          {variant === "unknown" ? <AlertTriangle className="size-3" /> : <ImageOff className="size-3" />}
         </span>
       )}
-      <div className="flex min-w-0 flex-col">
-        <div className="flex items-center gap-1.5 text-xs">
-          <span className="num shrink-0 font-medium text-muted-foreground">{indexLabel}</span>
-          {styles.statusKey && (
-            <span className={cn("shrink-0 font-medium", styles.statusClass)}>{t(styles.statusKey)}</span>
-          )}
-        </div>
+      <div className="flex min-w-0 items-center gap-1.5 text-xs">
+        <span className="num shrink-0 text-[11px] font-medium text-muted-foreground">{indexLabel}</span>
         <TruncatedText
           text={item.displayName}
-          className={cn("max-w-32 text-xs font-medium", styles.nameClass)}
+          className={cn("max-w-28 text-xs font-medium", styles.nameClass)}
         />
+        {styles.statusKey && (
+          <span className={cn("shrink-0 text-[11px] font-medium", styles.statusClass)}>{t(styles.statusKey)}</span>
+        )}
       </div>
     </li>
   );
@@ -226,10 +229,8 @@ function CurrentReferencesStrip({
   if (items.length === 0) {
     return (
       <div className="mb-2 flex shrink-0 flex-wrap items-center gap-1.5">
-        <span
-          data-testid="offscreen-voices-badge"
-          className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
-        >
+        <span data-testid="offscreen-voices-badge" className="ar-voice-chip">
+          <Mic aria-hidden className="size-3 shrink-0 opacity-80" />
           {t("reference_editor_offscreen_voices", { names: offscreenSpeakers.join("、") })}
         </span>
       </div>
@@ -239,22 +240,20 @@ function CurrentReferencesStrip({
   return (
     <section
       aria-label={t("reference_editor_current_refs_label")}
-      className="mb-2 shrink-0 rounded-xl bg-muted/50 px-2.5 py-2"
+      className="mb-2 shrink-0 space-y-1.5"
     >
-      <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         <span className="font-medium">{t("reference_editor_current_refs_label")}</span>
-        <span className="num">{items.length}</span>
+        <span className="num rounded-full bg-background/85 px-1.5 py-0.2 text-[11px] font-medium">{items.length}</span>
         {offscreenSpeakers.length > 0 && (
-          <span
-            data-testid="offscreen-voices-badge"
-            className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
-          >
+          <span data-testid="offscreen-voices-badge" className="ar-voice-chip ml-auto">
+            <Mic aria-hidden className="size-3 shrink-0 opacity-80" />
             {t("reference_editor_offscreen_voices", { names: offscreenSpeakers.join("、") })}
           </span>
         )}
       </div>
       <ThumbnailPreviewGroup side="top">
-        <ol className="relative flex items-center gap-2 overflow-x-auto scroll-fade-x pb-0.5">
+        <ol className="relative flex flex-wrap items-center gap-1.5">
           {items.map((item) => (
             <CurrentReferenceListItem
               key={JSON.stringify([item.name, item.index])}
@@ -283,12 +282,19 @@ export function ShotReferencePromptEditor({
 }: ShotReferencePromptEditorProps) {
   const { t } = useTranslation("dashboard");
   const currentText = value;
+  const [activeMentionQuery, setActiveMentionQuery] = useState<string | null>(null);
   const project = useProjectsStore((s) => s.currentProjectData);
   const lookup = useMemo(() => buildMentionLookup(project), [project]);
 
   const candidates = useMemo(() => buildMentionCandidates(project), [project]);
 
-  const mentionedNames = useMemo(() => extractMentions(currentText), [currentText]);
+  const mentionedNames = useMemo(() => {
+    const raw = extractMentions(currentText);
+    if (!activeMentionQuery) return raw;
+    const activeKey = normalizeAssetName(activeMentionQuery.trim());
+    if (!activeKey || Object.hasOwn(lookup, activeKey)) return raw;
+    return raw.filter((name) => name !== activeKey);
+  }, [activeMentionQuery, currentText, lookup]);
 
   const offscreenSpeakers = useMemo(() => {
     const visualCharacters = new Set(
@@ -374,6 +380,7 @@ export function ShotReferencePromptEditor({
       <RichPromptEditor
         value={currentText}
         onChange={onChange}
+        onActiveQueryChange={setActiveMentionQuery}
         lookup={lookup}
         candidates={candidates}
         enableMentions

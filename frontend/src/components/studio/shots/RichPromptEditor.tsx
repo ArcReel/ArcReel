@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AtSign, Check, MessageSquarePlus, Mic, X } from "lucide-react";
+import { AtSign, Check, Mic, X } from "lucide-react";
 import { Extension } from "@tiptap/core";
 import Document from "@tiptap/extension-document";
 import Text from "@tiptap/extension-text";
@@ -112,13 +112,17 @@ function matchAtSuggestion({ $position }: Trigger): SuggestionMatch {
   return null;
 }
 
+const SPEAKER_MIC_SVG =
+  '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="shrink-0 opacity-80"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+const SPEAKER_CHEVRON_SVG =
+  '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="shrink-0 opacity-65"><path d="m6 9 6 6 6-6"/></svg>';
+
 function createSpeakerBadgeElement(
   span: { from: number; to: number; who: string },
   lookup: MentionLookup,
   hasAnyAssets: boolean,
 ): HTMLButtonElement {
   const registered = !hasAnyAssets || (Object.hasOwn(lookup, span.who) && lookup[span.who] === "character");
-  const palette = assetColor(registered ? "character" : "unknown");
   const btn = document.createElement("button");
   btn.type = "button";
   btn.tabIndex = -1;
@@ -127,20 +131,23 @@ function createSpeakerBadgeElement(
   btn.setAttribute("data-say-from", String(span.from));
   btn.setAttribute("data-say-to", String(span.to));
   btn.setAttribute("data-say-who", span.who);
-  btn.className = [
-    "ar-say-badge mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline text-xs leading-4 font-medium select-none transition-colors hover:brightness-95",
-    palette.textClass,
-    palette.bgClass,
-    palette.borderClass,
-  ].join(" ");
+  if (!registered) btn.setAttribute("data-invalid", "true");
+  btn.className = "ar-say-badge";
+
+  const iconWrap = document.createElement("span");
+  iconWrap.setAttribute("aria-hidden", "true");
+  iconWrap.className = "inline-flex items-center";
+  iconWrap.innerHTML = SPEAKER_MIC_SVG;
 
   const label = document.createElement("span");
   label.textContent = formatReferenceName(span.who);
+
   const caret = document.createElement("span");
   caret.setAttribute("aria-hidden", "true");
-  caret.className = "opacity-70";
-  caret.textContent = "▾";
-  btn.append(label, caret);
+  caret.className = "inline-flex items-center";
+  caret.innerHTML = SPEAKER_CHEVRON_SVG;
+
+  btn.append(iconWrap, label, caret);
   return btn;
 }
 
@@ -220,6 +227,7 @@ interface ActiveSuggestion {
 export interface RichPromptEditorProps {
   value: string;
   onChange: (next: string) => void;
+  onActiveQueryChange?: (query: string | null) => void;
   lookup?: MentionLookup;
   candidates?: Partial<Record<AssetKind, MentionCandidate[]>>;
   characterOptions?: MentionCandidate[];
@@ -231,6 +239,7 @@ export interface RichPromptEditorProps {
   ariaDescribedBy?: string;
   disabled?: boolean;
   compact?: boolean;
+  variant?: "well" | "inline";
   className?: string;
 }
 
@@ -243,9 +252,11 @@ function buildEditorAttributes(opts: {
   ariaDescribedBy?: string;
   disabled: boolean;
   compact: boolean;
+  variant: "well" | "inline";
   hasSuggestion: boolean;
   activeOptionId: string | null;
 }): Record<string, string> {
+  const isInline = opts.variant === "inline";
   const attrs: Record<string, string> = {
     style: "white-space: pre-wrap;",
     role: opts.enableMentions ? "combobox" : "textbox",
@@ -253,9 +264,14 @@ function buildEditorAttributes(opts: {
     "aria-label": opts.ariaLabel,
     spellcheck: "false",
     class: cn(
-      "ar-prosemirror w-full px-3 py-2.5 font-sans text-sm leading-6 break-words whitespace-pre-wrap outline-none",
+      "ar-prosemirror w-full font-sans break-words whitespace-pre-wrap outline-none",
       "[&_.ProseMirror-selectednode]:ring-2 [&_.ProseMirror-selectednode]:ring-ring [&_.ProseMirror-selectednode]:ring-offset-1",
-      opts.compact ? "min-h-20" : "min-h-48",
+      isInline
+        ? "min-h-[1.95rem] px-1.5 py-0.5 text-base leading-[1.78]"
+        : cn(
+            "px-3 pt-2.5 pb-1.5 text-sm leading-[1.9]",
+            opts.compact ? "min-h-16" : "min-h-36",
+          ),
       opts.disabled && "cursor-not-allowed opacity-70",
     ),
   };
@@ -275,6 +291,7 @@ function buildEditorAttributes(opts: {
 export function RichPromptEditor({
   value,
   onChange,
+  onActiveQueryChange,
   lookup = EMPTY_LOOKUP,
   candidates = EMPTY_CANDIDATES,
   characterOptions,
@@ -286,6 +303,7 @@ export function RichPromptEditor({
   ariaDescribedBy,
   disabled = false,
   compact = false,
+  variant = "well",
   className,
 }: RichPromptEditorProps) {
   const { t } = useTranslation("dashboard");
@@ -323,9 +341,12 @@ export function RichPromptEditor({
   const [selectionRange, setSelectionRange] = useState<{ from: number; to: number } | null>(null);
   const [speakerMenu, setSpeakerMenu] = useState<SpeakerMenuTarget | null>(null);
   const [customSpeaker, setCustomSpeaker] = useState("");
+  const [isFocused, setIsFocused] = useState(false);
+  const onActiveQueryChangeRef = useRef(onActiveQueryChange);
 
   useLayoutEffect(() => {
     onChangeRef.current = onChange;
+    onActiveQueryChangeRef.current = onActiveQueryChange;
     disabledRef.current = disabled;
     enableMentionsRef.current = enableMentions;
     suggestionRef.current = suggestion;
@@ -337,6 +358,7 @@ export function RichPromptEditor({
       query: event.query,
       anchor: (event.decorationNode as HTMLElement | null) ?? event.editor.view.dom,
     });
+    onActiveQueryChangeRef.current?.(event.query);
   }, []);
 
   const extensions = useMemo(
@@ -371,6 +393,7 @@ export function RichPromptEditor({
             onExit: () => {
               setSuggestion(null);
               setActiveOptionId(null);
+              onActiveQueryChangeRef.current?.(null);
             },
           }),
         },
@@ -433,7 +456,12 @@ export function RichPromptEditor({
         return false;
       },
       handleDOMEvents: {
+        focus() {
+          setIsFocused(true);
+          return false;
+        },
         blur(view: EditorView) {
+          setIsFocused(false);
           if (!mentionPreviewOpenRef.current && suggestionRef.current) {
             exitSuggestion(view, MENTION_SUGGESTION_KEY);
           }
@@ -458,6 +486,7 @@ export function RichPromptEditor({
           ariaDescribedBy,
           disabled,
           compact,
+          variant,
           hasSuggestion: false,
           activeOptionId: null,
         }),
@@ -545,6 +574,7 @@ export function RichPromptEditor({
           ariaDescribedBy,
           disabled,
           compact,
+          variant,
           hasSuggestion: Boolean(suggestion),
           activeOptionId,
         }),
@@ -563,6 +593,7 @@ export function RichPromptEditor({
     hasAnyAssets,
     lookup,
     suggestion,
+    variant,
   ]);
 
   useEffect(() => {
@@ -587,6 +618,7 @@ export function RichPromptEditor({
     }
     setSuggestion(null);
     setActiveOptionId(null);
+    onActiveQueryChangeRef.current?.(null);
   }, [editor]);
 
   const insertSayAtRange = useCallback(
@@ -709,37 +741,48 @@ export function RichPromptEditor({
     [editor],
   );
 
+  const isInline = variant === "inline";
+  const showActions =
+    (enableMentions || enableSpeech) &&
+    (!isInline || isFocused || Boolean(selectionRange) || Boolean(speakerMenu));
+
   return (
     <div
       className={cn(
-        "relative flex flex-col rounded-xl border border-input bg-muted/50 transition-colors duration-fast focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50",
+        "relative flex flex-col transition-colors duration-fast",
+        isInline
+          ? "rounded-lg border border-transparent bg-transparent focus-within:border-input focus-within:bg-muted"
+          : "rounded-xl border border-border/55 bg-card shadow-2xs focus-within:border-primary/55 dark:bg-background/75",
         className,
       )}
     >
-      {(enableMentions || enableSpeech) && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-border/45 px-2.5 py-1.5 text-xs">
+      <EditorContent editor={editor} className="relative flex-1" />
+
+      {showActions && (
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-1",
+            isInline ? "px-1.5 pb-1 pt-0.5" : "px-2 pb-1.5 pt-0.5",
+          )}
+        >
           {enableMentions && (
-            <Button
+            <button
               type="button"
-              size="xs"
-              variant="ghost"
               disabled={disabled}
               data-testid="rich-prompt-insert-mention"
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleInsertMentionTrigger}
-              className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+              className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-muted-foreground/85 transition-colors hover:bg-muted/85 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
             >
-              <AtSign className="size-3" />
+              <AtSign className="size-3 opacity-75" />
               {t("rich_prompt_insert_mention")}
-            </Button>
+            </button>
           )}
           {enableSpeech &&
             (selectionRange ? (
-              <Button
+              <button
                 ref={wrapSayBtnRef}
                 type="button"
-                size="xs"
-                variant="secondary"
                 disabled={disabled}
                 data-testid="rich-prompt-wrap-say"
                 onMouseDown={(e) => e.preventDefault()}
@@ -753,17 +796,15 @@ export function RichPromptEditor({
                     anchor: wrapSayBtnRef.current,
                   });
                 }}
-                className="h-6 gap-1 rounded-md bg-primary/15 px-2 text-xs font-medium text-primary hover:bg-primary/20"
+                className="inline-flex h-6 items-center gap-1 rounded-full bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground shadow-2xs transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
               >
                 <Mic className="size-3" />
                 {t("rich_prompt_wrap_say")}
-              </Button>
+              </button>
             ) : (
-              <Button
+              <button
                 ref={insertSayBtnRef}
                 type="button"
-                size="xs"
-                variant="ghost"
                 disabled={disabled}
                 data-testid="rich-prompt-insert-say"
                 onMouseDown={(e) => e.preventDefault()}
@@ -772,19 +813,14 @@ export function RichPromptEditor({
                   setCustomSpeaker("");
                   setSpeakerMenu({ mode: "insert", anchor: insertSayBtnRef.current });
                 }}
-                className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-muted-foreground/85 transition-colors hover:bg-muted/85 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
               >
-                <MessageSquarePlus className="size-3" />
+                <Mic className="size-3 opacity-75" />
                 {t("rich_prompt_insert_say")}
-              </Button>
+              </button>
             ))}
-          <span className="ml-auto hidden truncate text-[11px] text-muted-foreground/80 sm:inline">
-            {t(enableMentions ? "rich_prompt_toolbar_hint_ref" : "rich_prompt_toolbar_hint_sb")}
-          </span>
         </div>
       )}
-
-      <EditorContent editor={editor} className="relative flex-1" />
 
       {enableMentions && suggestion && (
         <MentionPicker

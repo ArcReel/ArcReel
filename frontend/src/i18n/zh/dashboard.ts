@@ -4392,8 +4392,8 @@ export default {
   agent_cli_explicit_path_hint: "填写本机可执行文件的完整绝对路径。",
   agent_cli_clear_path: "恢复自动检测",
   agent_cli_path_saved: "路径已保存",
-  rich_prompt_insert_mention: "@ 引用资产",
-  rich_prompt_insert_say: "+ 台词",
+  rich_prompt_insert_mention: "引用资产",
+  rich_prompt_insert_say: "插入台词",
   rich_prompt_wrap_say: "设为台词",
   rich_prompt_say_sample: "台词",
   rich_prompt_speak_action: "说台词",
@@ -4404,6 +4404,6 @@ export default {
   rich_prompt_toolbar_hint_ref: "@ 仅代表入画参考图；台词高亮仅绑音色与口型",
   rich_prompt_toolbar_hint_sb: "选中文字或点击“+ 台词”绑定角色对白",
   shots_voiceover_label: "后期旁白",
-  shots_voiceover_placeholder: "仅无角色开口的纯画面镜头填写，由后期配音朗读，不发给视频模型",
+  shots_voiceover_placeholder: "纯画面镜头可填后期配音旁白",
   shots_mixed_speech_warning: "同一镜头不能同时包含角色台词与后期旁白，请保留其一或拆成两镜。",
 } satisfies Record<keyof typeof enDashboard, string>;

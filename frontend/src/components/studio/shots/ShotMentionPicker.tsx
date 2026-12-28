@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { Mic } from "lucide-react";
 import { cn } from "cn";
 import { assetColor } from "@/utils/asset-colors";
 import { Popover, PopoverContent } from "@/components/ui/popover";
@@ -139,8 +140,8 @@ function MentionOptionRow({
         }
       }}
       className={cn(
-        "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-fast",
-        active ? "bg-primary/15 text-foreground" : "text-subtle-foreground hover:bg-muted",
+        "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors duration-fast",
+        active ? "bg-primary/14 text-foreground" : "text-subtle-foreground hover:bg-muted/80",
       )}
     >
       {previewItem ? (
@@ -197,8 +198,9 @@ function MentionOptionRow({
             e.stopPropagation();
             onSelectSpeech();
           }}
-          className="shrink-0 rounded-md border border-border/70 bg-background/85 px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-primary"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/65 bg-background/85 px-2 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-amber-500/45 hover:bg-amber-500/12 hover:text-foreground"
         >
+          <Mic aria-hidden className="size-3 opacity-75" />
           {t("rich_prompt_speak_action")}
         </button>
       )}
@@ -359,7 +361,7 @@ export function MentionPicker({
           finalFocus={returnFocusRef}
           onFullscreenOpenChange={handlePreviewOpenChange}
         >
-          <div role="tablist" aria-label={t("reference_picker_title")} className="flex flex-wrap border-b border-border">
+          <div role="tablist" aria-label={t("reference_picker_title")} className="flex flex-wrap border-b border-border/60 px-2.5 pt-1">
             {TAB_ORDER.map((tab) => {
               const count =
                 tab === "all"
@@ -374,14 +376,14 @@ export function MentionPicker({
                   aria-selected={isActive}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setActiveTab(tab)}
-                  className={`focus-ring flex items-center gap-1 border-b-2 px-1.5 py-1.5 text-xs transition-colors duration-fast ${
+                  className={`focus-ring flex items-center gap-1 border-b-2 px-2 py-1.5 text-xs transition-colors duration-fast ${
                     isActive
                       ? "border-primary font-medium text-foreground"
                       : "border-transparent text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   <span>{t(`reference_picker_tab_${tab}`)}</span>
-                  <span className="tabular-nums">{count}</span>
+                  <span className="tabular-nums opacity-75">{count}</span>
                 </button>
               );
             })}
@@ -390,7 +392,7 @@ export function MentionPicker({
             id={listboxId ?? MENTION_PICKER_DEFAULT_ID}
             role="listbox"
             aria-label={t("reference_picker_title")}
-            className={`relative max-h-60 overflow-y-auto ${className ?? ""}`}
+            className={`relative max-h-60 overflow-y-auto p-1.5 ${className ?? ""}`}
           >
             {empty && (
               <p className="px-3 py-4 text-center text-xs text-muted-foreground">{t("reference_picker_empty")}</p>

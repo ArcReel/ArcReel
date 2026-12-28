@@ -77,7 +77,7 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
               placeholder={t("shots_manuscript_hint")}
               ariaLabel={t(`script_${body}`)}
               disabled={disabled}
-              compact
+              variant="inline"
             />
           ) : (
             <button
@@ -91,7 +91,7 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
           )}
         </div>
       ) : (
-        <label className="sb-field"><span>{t(`script_${body}`)}</span>
+        <label className="sb-field sb-headline"><span>{t(`script_${body}`)}</span>
           <Textarea rows={1} value={row[body] ?? ""} placeholder={t("script_edit")}
             onChange={e => edit({ [body]: e.target.value })}/>
         </label>
@@ -129,7 +129,7 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
                     placeholder={t("script_video_prompt")}
                     ariaLabel={t("script_video_prompt")}
                     disabled={disabled}
-                    compact
+                    variant="inline"
                   />
                 </div>
               ) : (
