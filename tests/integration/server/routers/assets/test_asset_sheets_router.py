@@ -3,6 +3,7 @@
 预览与提交使用真实项目、产物清单、队列与供应商配置；费用按测试数据库中的各通道单价计算。
 """
 
+from collections import deque
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from lib.custom_provider import make_provider_id
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
+from lib.telemetry.client import telemetry
 from server.http.error_handlers import register_error_handlers
 from server.routers.assets import asset_sheets
 from server.routers.generation import storyboard_batches
@@ -236,7 +238,7 @@ async def test_episode_sheet_selection_prices_each_call_and_never_adds_unchecked
     }
 
 
-async def test_keep_acknowledges_full_basis_for_selected_version(sheet_client, sheet_projects, tmp_path):
+async def test_keep_acknowledges_full_basis_for_selected_version(sheet_client, sheet_projects, tmp_path, monkeypatch):
     from lib.artifacts.version_manager import VersionManager
     from server.services.tasks.formal_image_commit import asset_sheet_formal_image_callback
 
@@ -273,6 +275,8 @@ async def test_keep_acknowledges_full_basis_for_selected_version(sheet_client, s
     assert style["keep_token"]
     pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="红裙"))
     body = {"unit_id": "character/Alice", "keep_token": (await status())["keep_token"]}
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
     pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="蓝裙"))
     assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 409
     changed = await status()
@@ -282,8 +286,20 @@ async def test_keep_acknowledges_full_basis_for_selected_version(sheet_client, s
     body["keep_token"] = changed["keep_token"]
     (root / path).write_bytes(b"changed")
     assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 409
+    assert not telemetry._queue
     (root / path).write_bytes(b"image one")
     assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 200
+    assert [e["properties"] for e in telemetry._queue if e["event"] == "rework_performed"] == [
+        {
+            "action": "basis_keep",
+            "source": "webui",
+            "resource_type": "characters",
+            "project_hash": telemetry.anon_ref(PROJECT),
+            "target_hash": telemetry.anon_ref("Alice"),
+        }
+    ]
+    assert PROJECT not in str(telemetry._queue)
+    assert "Alice" not in str(telemetry._queue)
     after = await status()
     assert after["status"] == "current"
     assert "keep_token" not in after

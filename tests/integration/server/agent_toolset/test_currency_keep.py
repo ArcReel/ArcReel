@@ -1,3 +1,4 @@
+from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from lib.artifacts.version_manager import VersionManager
 from lib.generation.result_sink import CandidateSelection
 from lib.project.project_manager import ProjectManager
 from lib.script.script_history import script_revision
+from lib.telemetry.client import telemetry
 from server.services.admission.asset_sheet_batch import collect_asset_sheet_statuses
 from server.services.currency.shot_currency import episode_shot_status
 from tests.factories import add_typed_video_version
@@ -128,8 +130,19 @@ async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(ctx,
     def status():
         return episode_shot_status(pm, "demo", 1)["shots"]["E1S01"]
 
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
     first = await edit(image_prompt="细雨")
     assert first.value.success
+    assert [e["properties"] for e in telemetry._queue if e["event"] == "rework_performed"] == [
+        {
+            "action": "basis_keep",
+            "source": "agent",
+            "resource_type": "storyboards",
+            "project_hash": telemetry.anon_ref("demo"),
+            "target_hash": telemetry.anon_ref("E1S01"),
+        }
+    ]
     assert not first.value.regeneration_required_ids
     assert status()["storyboard_status"] == "current"
     assert status()["video_status"] == ("current" if with_video else "missing")
@@ -146,6 +159,8 @@ async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(ctx,
     assert status()["storyboard_status"] == "current"
     before = pm.load_script("demo", filename)
     monkeypatch.setattr(VersionManager, "commit_sheet_keep", lambda *_args, **_kwargs: False)
+    telemetry._queue.clear()
     assert not (await edit(image_prompt="晴天")).value.success
+    assert not telemetry._queue
     assert pm.load_script("demo", filename) == before
     assert status()["storyboard_status"] == "current"
