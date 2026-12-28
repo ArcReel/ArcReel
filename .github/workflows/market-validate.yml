@@ -41,6 +41,19 @@ jobs:
         working-directory: arcreel
         run: uv sync --locked --no-dev --package arcreel-market-core
 
+      - name: Scan market source for secrets (gitleaks)
+        run: |
+          version="8.30.1"
+          archive="gitleaks_${version}_linux_x64.tar.gz"
+          checksum="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          curl --fail --silent --show-error --location \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${archive}" \
+            -o "${RUNNER_TEMP}/${archive}"
+          echo "${checksum}  ${RUNNER_TEMP}/${archive}" | sha256sum --check -
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}" gitleaks
+          printf '[extend]\nuseDefault = true\n' > "${RUNNER_TEMP}/gitleaks.toml"
+          "${RUNNER_TEMP}/gitleaks" dir --no-banner --redact --ignore-gitleaks-allow --config "${RUNNER_TEMP}/gitleaks.toml" market
+
       - name: Generate candidate index (dry run)
         working-directory: arcreel
         run: |
