@@ -416,21 +416,17 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
   await waitFor(() => expect(count).toHaveValue("1"));
 });
 
-it("分镜图和视频各自在提示词之前显示对应的质检状态", async () => {
+it("分镜图和视频提示词表单不重复显示预览区的质检状态", () => {
   const shot = shotFacts({ ...original, generated_assets: { storyboard_image: "board.png", video_clip: "clip.mp4" } }, "segments");
   inspector({ ...read, shots: [{ ...shot, flags: [
     { resource_type: "videos", version: 2, evaluation_state: "pending" },
     { resource_type: "storyboards", version: 1, verdict: "defect", tags: ["visual_defect"], dismissed: false,
       score: 1, confidence: 1, recommended_out_sec: null, auto_selected: false },
   ] }] });
-  const warning = await screen.findByText("画面异常");
-  const pending = screen.getByText("质检中…");
-  const image = screen.getByRole("region", { name: "分镜图" });
-  const video = screen.getByRole("region", { name: "视频" });
-  expect(image).toContainElement(warning);
-  expect(video).toContainElement(pending);
-  expect(warning.compareDocumentPosition(within(image).getByLabelText("分镜图提示词")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(pending.compareDocumentPosition(within(video).getByLabelText("视频提示词")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByLabelText("分镜图提示词")).toBeVisible();
+  expect(screen.getByLabelText("视频提示词")).toBeVisible();
+  expect(screen.queryByText("画面异常")).not.toBeInTheDocument();
+  expect(screen.queryByText("质检中…")).not.toBeInTheDocument();
 });
 
 function evaluatedVideo(): EpisodeScriptRead {
@@ -446,16 +442,10 @@ function evaluatedVideo(): EpisodeScriptRead {
   }] };
 }
 
-it("分镜图过期时仍显示视频质检，只读时禁用忽略", () => {
-  const script = evaluatedVideo();
-  const { update } = inspector(script);
-  expect(screen.getByText(/约 4.0s 起画面异常/)).toBeVisible();
-  expect(screen.queryByRole("button", { name: /跳至|裁至|对比版本/ })).not.toBeInTheDocument();
-  const dismiss = screen.getByRole("button", { name: "忽略" });
-  expect(dismiss).toBeEnabled();
+it("分镜图过期时禁用视频重生成，质检提示留在预览区", () => {
+  inspector(evaluatedVideo());
   expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
-  update({ ...script, revision: null });
-  expect(dismiss).toBeDisabled();
+  expect(screen.queryByText("尾段异常")).not.toBeInTheDocument();
 });
 
 it("分镜图过期时，行内编辑器显示分镜质检，视频可用后仍能看到视频质检", () => {

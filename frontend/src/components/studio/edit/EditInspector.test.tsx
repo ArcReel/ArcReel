@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as versions from "@/api/versions";
 import type { MediaEvaluation, ShotEvaluation } from "@/types/media-evaluation";
@@ -113,7 +113,10 @@ it("按精确切点裁尾后隐藏提示，工具栏撤销后恢复提示", asyn
   vi.spyOn(versions, "shotEvaluations").mockResolvedValue({ E1S01: [warning] });
   vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   const { read, write, list } = openInspector(shot);
-  const trim = await screen.findByRole("button", { name: "裁至 3.79s" });
+  const range = within((await screen.findByRole("heading", { name: "剪辑范围" })).closest("section")!);
+  const trim = await range.findByRole("button", { name: "裁至 3.79s" });
+  expect(range.getByText("3.79s 起尾段异常")).toBeVisible();
+  expect(range.getByRole("button", { name: "忽略" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: /跳至|对比版本/ })).not.toBeInTheDocument();
   const original = await read.mock.results[0].value;
   const { timelines } = await list.mock.results[0].value;
@@ -134,14 +137,13 @@ it("按精确切点裁尾后隐藏提示，工具栏撤销后恢复提示", asyn
       trim: { source_in: 1, source_out: 3.791 } }],
   });
   expect(await screen.findByText("1.0s – 3.79s")).toBeVisible();
-  expect(screen.queryByText("质检提示 · v2")).not.toBeInTheDocument();
-  expect(screen.queryByText("尾段异常")).not.toBeInTheDocument();
+  expect(screen.queryByText("3.79s 起尾段异常")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "裁至 3.79s" })).not.toBeInTheDocument();
   const undo = screen.getByRole("button", { name: "撤销" });
   await waitFor(() => expect(undo).toBeEnabled());
   fireEvent.click(undo);
-  expect(await screen.findByText("质检提示 · v2")).toBeVisible();
-  expect(screen.getByText("尾段异常")).toBeVisible();
-  expect(screen.getByRole("button", { name: "裁至 3.79s" })).toBeEnabled();
+  expect(await range.findByText("3.79s 起尾段异常")).toBeVisible();
+  await waitFor(() => expect(range.getByRole("button", { name: "裁至 3.79s" })).toBeEnabled());
 });
 
 it.each([3.791, 4])("分割片段入点 %s 已在异常尾段内，显示提示但不能裁尾", async (start) => {

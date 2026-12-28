@@ -13,10 +13,12 @@ import { StudioContext, type StudioContextValue } from "../studio-context";
 import { useStudioStore } from "../studio-store";
 import { matchesShot, shotFacts, ShotReadContext, shotsViewKey, type EpisodeScriptRead } from "./episode-shots";
 import { CredentialList } from "../system-settings/CredentialList";
+import { editShotDraft, useShotDrafts } from "./shot-draft";
 import { ShotsStage } from "./ShotsStage";
 
 afterEach(() => {
   vi.restoreAllMocks();
+  useShotDrafts.setState({ drafts: {} });
   useStudioStore.setState(useStudioStore.getInitialState(), true);
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
 });
@@ -56,6 +58,39 @@ it("compares current media and falls back per shot without losing the comparison
   rerender(stage("image"));
   fireEvent.keyDown(modes.getByRole("button", { pressed: true }), { key: "ArrowLeft" });
   expect(modes.getByRole("button", { pressed: true })).toHaveAccessibleName("视频");
+});
+
+it("质检跟随预览内容，对照时标明两种媒体，提示词有草稿时仍可忽略", () => {
+  vi.spyOn(API, "getVersions").mockResolvedValue({ current_version: 0, resource_type: "storyboards", resource_id: "S1", versions: [] });
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const row = { segment_id: "S1", generated_assets: { storyboard_image: "a.png", video_clip: "a.mp4" } };
+  const defect = { verdict: "defect" as const, dismissed: false, score: 1, confidence: 1, auto_selected: false };
+  const read: EpisodeScriptRead = {
+    kind: "segments", file: "episode_1.json", revision: 1, status: "ready",
+    shots: [{ ...shotFacts(row, "segments"), flags: [
+      { ...defect, resource_type: "storyboards", version: 1, tags: ["visual_defect"], recommended_out_sec: null },
+      { ...defect, resource_type: "videos", version: 2, tags: ["tail_decay"], recommended_out_sec: 4 },
+    ] }],
+  };
+  const context = { layout: { stagePx: 800 }, location: { project: "demo", episode: 1, selection: { kind: "shot", shot_id: "S1" } } } as StudioContextValue;
+  const stage = (revision: number | null) => <StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={{ ...read, revision }}><ShotsStage /></ShotReadContext.Provider>
+  </StudioContext.Provider>;
+  editShotDraft({ project: "demo", episode: 1, id: "S1", file: "episode_1.json", kind: "segments" }, row, 1, { image_prompt: "雨后" });
+  const { rerender } = render(stage(1));
+  const modes = within(screen.getByRole("group", { name: "预览内容" }));
+  expect(screen.getByText("画面异常")).toBeVisible();
+  expect(screen.queryByText("尾段异常")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "忽略" })).toBeEnabled();
+  fireEvent.click(modes.getByRole("button", { name: "视频" }));
+  expect(screen.queryByText("画面异常")).not.toBeInTheDocument();
+  expect(screen.getByText(/约 4.0s 起画面异常/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /裁至/ })).not.toBeInTheDocument();
+  rerender(stage(null));
+  expect(screen.getByRole("button", { name: "忽略" })).toBeDisabled();
+  fireEvent.click(modes.getByRole("button", { name: "对照" }));
+  expect(screen.getByText("v1").parentElement).toHaveTextContent("分镜图v1画面异常");
+  expect(screen.getByText("v2").parentElement).toHaveTextContent("视频v2尾段异常");
 });
 
 it("selects the first visible shot on entry and shows the visual prompt inside the empty frame", () => {

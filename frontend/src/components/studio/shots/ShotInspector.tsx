@@ -124,14 +124,15 @@ export function ShotInspectorTitle() {
 // 这些字段只影响视频，不应清空分镜图报价或改变分镜图操作。
 const videoOnlyFields = new Set(["duration_seconds", "video_prompt", "utterances", "end_frame_image", "video_model", "video_resolution"]);
 
-function ShotInspection({ shot, video, disabled }: {
-  shot: ShotFacts; video: boolean; disabled: boolean;
+export function ShotInspection({ shot, video, disabled, subject }: {
+  shot: ShotFacts; video: boolean; disabled: boolean; subject?: string;
 }) {
   const { location } = useStudio();
   const { retryStatus } = useShotRead();
   const resource = video ? shot.reference ? "reference_videos" : "videos" : "storyboards";
   const running = useActiveResourceIds(video ? shot.reference ? "reference_video" : "video" : "storyboard", location.project);
   return <MediaInspectionCard
+    subject={subject}
     evaluation={shot.flags?.find(item => item.resource_type === resource)}
     disabled={disabled || running.has(shot.id)}
     onDismiss={async flag => {
@@ -301,7 +302,6 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             <h3 className="flex items-center gap-1.5 text-sm font-semibold">
               <Film aria-hidden className="size-4" />{t("shots_preview_video")}
             </h3>
-            <ShotInspection shot={shot} video disabled={readOnly || pending} />
             <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
               {referenceEditor}
             </fieldset>
@@ -418,7 +418,6 @@ function StoryboardFields({
           )}
         </div>
       )}
-      <ShotInspection shot={shot} video={false} disabled={disabled} />
       <ShotStaleNotice shot={shot} disabled={disabled} onRefresh={onRefreshStatus} />
       <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
         <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
@@ -447,7 +446,6 @@ function StoryboardFields({
       <h3 className="flex items-center gap-1.5 text-sm font-semibold">
         <Film aria-hidden className="size-4" />{t("shots_preview_video")}
       </h3>
-      <ShotInspection shot={shot} video disabled={disabled} />
       <fieldset disabled={disabled} className="min-w-0 space-y-3">
         <Textarea aria-label={t("script_video_prompt")} placeholder={t("script_video_prompt")} className={`${well} min-h-[4.25rem]`}
           value={value.video_prompt ?? ""} onChange={(e) => patch({ video_prompt: e.target.value || null })} />

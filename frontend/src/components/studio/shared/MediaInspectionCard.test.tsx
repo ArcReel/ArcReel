@@ -19,12 +19,12 @@ it("待检时只显示进度，通过或忽略后不占位", () => {
   expect(container).toBeEmptyDOMElement();
 });
 
-it("逐项列出缺陷，忽略提交期间防止重复操作", () => {
+it("显示媒体名称、版本和每项缺陷，忽略提交期间防止重复操作", () => {
   const onDismiss = vi.fn(() => new Promise<void>(() => {}));
   const flag = { ...evaluation, verdict: "defect" as const, tags: ["visual_defect", "tail_decay", "dialogue_cutoff"], recommended_out_sec: null };
-  render(<MediaInspectionCard evaluation={flag} onDismiss={onDismiss} />);
-  expect(screen.getByText("质检提示 · v7")).toBeVisible();
-  expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  render(<MediaInspectionCard evaluation={flag} subject="视频" onDismiss={onDismiss} />);
+  expect(screen.getByText("视频")).toBeVisible();
+  expect(screen.getByText("v7")).toBeVisible();
   expect(screen.getByText("片尾存在画面损坏，未能自动定位安全切点")).toBeVisible();
   expect(screen.getByText("音频未完整说出预期台词")).toBeVisible();
   expect(screen.getByText("画面主体存在明显崩坏或畸变")).toBeVisible();
@@ -47,6 +47,8 @@ it("禁用裁剪或正在忽略时不能提交裁剪", () => {
     trimAction={{ recommendedOutSec: 3.791, disabled, onApply: vi.fn() }} />;
   const { rerender } = render(view(true));
   const trim = screen.getByRole("button", { name: "裁至 3.79s" });
+  expect(screen.getByText("3.79s 起尾段异常")).toBeVisible();
+  expect(screen.queryByText(/可在剪辑时裁掉/)).not.toBeInTheDocument();
   expect(trim).toBeDisabled();
   rerender(view(false));
   expect(trim).toBeEnabled();

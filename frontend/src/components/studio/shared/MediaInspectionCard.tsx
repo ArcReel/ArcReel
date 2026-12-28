@@ -43,6 +43,7 @@ export function MediaInspectionBadge({ evaluation, showFindings = true }: { eval
 
 interface InspectionProps {
   evaluation?: EvaluationFlag;
+  subject?: string;
   disabled?: boolean;
   onDismiss: (evaluation: EvaluationFlag) => Promise<unknown>;
   trimAction?: {
@@ -52,12 +53,12 @@ interface InspectionProps {
   };
 }
 
-export function MediaInspectionCard({ evaluation, disabled, onDismiss, trimAction }: InspectionProps) {
+export function MediaInspectionCard({ evaluation, subject, disabled, onDismiss, trimAction }: InspectionProps) {
   const { t } = useTranslation("dashboard");
   const [busy, setBusy] = useState(false);
   if (!evaluation) return null;
   if (evaluation.evaluation_state === "pending") {
-    return <div role="status" className="flex items-center gap-2 rounded-xl border border-border/50 bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
+    return <div role="status" className="flex items-center gap-2 rounded-lg bg-muted/45 px-2.5 py-1.5 text-xs text-muted-foreground ring-1 ring-border/50">
       <span aria-hidden className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" />
       {t("eval_pending")}
     </div>;
@@ -75,26 +76,25 @@ export function MediaInspectionCard({ evaluation, disabled, onDismiss, trimActio
       setBusy(false);
     }
   };
-  return <div className="@container space-y-2 rounded-xl border border-warn/25 bg-warn/8 px-3 py-2 text-xs">
-    <div className="flex items-center gap-1.5">
-      <TriangleAlert className="size-3.5 shrink-0 text-warn" aria-hidden />
-      <span className="font-medium">{t("eval_title", { version: evaluation.version })}</span>
-      <Button type="button" className="ml-auto" size="xs" variant="ghost" disabled={disabled || busy}
-        onClick={() => void dismiss()}>{t("eval_dismiss")}</Button>
-    </div>
-    <ul className="space-y-1.5">
-      {buildInspectionFindings(evaluation).map(({ label, detail }) => (
-        <li key={label} className="flex flex-wrap items-start gap-x-2 gap-y-1 leading-relaxed">
-          <FindingBadge label={label} />
-          <span className="min-w-32 flex-1 text-subtle-foreground">{t(detail, { seconds })}</span>
-        </li>
-      ))}
-    </ul>
-    {trimAction && (
-      <div className="flex flex-wrap items-center gap-1.5">
+  return <div className="@container flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/55 px-2.5 py-1.5 text-xs ring-1 ring-border/60">
+    <TriangleAlert className="size-3.5 shrink-0 text-warn" aria-hidden />
+    {subject && <span className="font-medium text-foreground">{subject}</span>}
+    <span className="font-mono text-muted-foreground">v{evaluation.version}</span>
+    {trimAction ? (
+      <span className="text-foreground">{t("eval_tail_short", { seconds })}</span>
+    ) : buildInspectionFindings(evaluation).map(({ label, detail }) => (
+      <span key={label} className="inline-flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        <FindingBadge label={label} />
+        <span className="min-w-24 flex-1 text-subtle-foreground">{t(detail, { seconds })}</span>
+      </span>
+    ))}
+    <div className="ml-auto flex shrink-0 items-center gap-1">
+      {trimAction && (
         <Button type="button" size="xs" variant="secondary" disabled={busy || trimAction.disabled}
           onClick={trimAction.onApply}><Scissors aria-hidden />{t("eval_trim", { seconds: mediaSeconds(trimAction.recommendedOutSec) })}</Button>
-      </div>
-    )}
+      )}
+      <Button type="button" size="xs" variant="ghost" disabled={disabled || busy}
+        onClick={() => void dismiss()}>{t("eval_dismiss")}</Button>
+    </div>
   </div>;
 }
