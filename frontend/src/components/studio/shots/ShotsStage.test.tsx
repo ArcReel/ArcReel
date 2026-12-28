@@ -88,7 +88,7 @@ it("selects the first visible shot on entry and shows the visual prompt inside t
   expect(asFragment().querySelector('span[aria-hidden][class*="border-foreground/35"]')).toBeNull();
 
   const narration = shotFacts(
-    { segment_id: "E1S01", novel_text: "旁白", utterances: [{ kind: "dialogue", speaker: "角色", text: "你好世界" }] },
+    { segment_id: "E1S01", novel_text: "旁白", video_prompt: '<say who="角色">你好世界</say>' },
     "segments",
   );
   expect(narration.excerpt).toBe("旁白");

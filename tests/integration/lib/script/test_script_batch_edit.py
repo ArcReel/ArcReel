@@ -994,7 +994,7 @@ def test_reference_unit_say_voiceover_and_fail_loud_write_boundary(tmp_path: Pat
 
     for bad_fields, expected_code in [
         ({"text": '@[站台] 中景，<say who="林晓">未闭合'}, "parse_failed"),
-        ({"text": "@[林晓]（焦急）：{快跑！}"}, "parse_failed"),
+        ({"text": "@[站台] 中景，@[未闭合角色"}, "parse_failed"),
         ({"text": '@[站台] 中景，<say who="">谁在说话</say>'}, "empty_speaker"),
         ({"text": '@[站台] 中景，<say who="路人甲">你好</say>'}, "references_invalid"),
         (
@@ -1002,10 +1002,6 @@ def test_reference_unit_say_voiceover_and_fail_loud_write_boundary(tmp_path: Pat
                 "text": '@[站台] 中景，<say who="林晓">车来了！</say>',
                 "voiceover": "与此同时旁白响起。",
             },
-            "mixed_speech",
-        ),
-        (
-            {"text": "@[林晓]：{快走} {这年冬天}"},
             "mixed_speech",
         ),
     ]:
@@ -1041,7 +1037,6 @@ def test_drama_scene_inline_say_and_voiceover_fail_loud_write_boundary(tmp_path:
                     "image_prompt": "@[沈青] 站在走廊窗前",
                     "video_prompt": '镜头推近，沈青侧身，<say who="沈青">别回头。</say>',
                     "voiceover": "",
-                    "utterances": [],
                     "generated_assets": {},
                 }
             ],

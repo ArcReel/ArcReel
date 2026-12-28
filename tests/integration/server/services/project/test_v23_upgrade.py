@@ -139,9 +139,11 @@ async def test_formal_speech_survives_upgrade_once(upgraded_v22, kind, key, dige
         assert json.dumps(item).count("Wait here") == 1
         speech = admit_script_unit(kind, item).preparation
         assert [cue.text for cue in project_subtitle_utterances(speech)] == ["Wait here"]
+        assert "utterances" not in item
         if kind == "video_units":
             assert item["unit_id"] == "E1U1"
             assert item["source_text"] == "Lantern"
+            assert item["text"] == 'Harbor\n@[Lin] <say who="Lin">Wait here</say>'
             preview = build_script_preview(item["text"], project, VoiceRenderSettings())
             assert [u.text for u in preview.utterances] == ["Wait here"]
             assert render_video_unit_prompt(item, project, VoiceRenderSettings()).prompt.count("Wait here") == 1
@@ -160,7 +162,10 @@ async def test_formal_speech_survives_upgrade_once(upgraded_v22, kind, key, dige
             "Hand edit",
             "Scene: '@[Lin] at dusk'\nComposition:\n  shot_type: Close-up\n  lighting: Warm\n  ambiance: Calm",
         )
-        assert item["video_prompt"] == "Action: Wave\nCamera_Motion: Pan Left\nAmbiance_Audio: Wind"
+        expected_video_prompt = "Action: Wave\nCamera_Motion: Pan Left\nAmbiance_Audio: Wind"
+        if kind != "segments":
+            expected_video_prompt += '\n<say who="Lin">Wait here</say>'
+        assert item["video_prompt"] == expected_video_prompt
         preview = await preview_item_prompts(root.name, "episode_1.json", item[f"{key}_id"], projects=manager)
         request = storyboard_video_prompt(item, content_mode=script["content_mode"], voice_characters=None)
         assert preview.video.text == request

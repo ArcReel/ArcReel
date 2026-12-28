@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AtSign, Check, MessageSquarePlus, Mic, X } from "lucide-react";
-import { baseKeymap, deleteSelection } from "prosemirror-commands";
-import { history, redo, undo } from "prosemirror-history";
-import { keymap } from "prosemirror-keymap";
-import { Slice, type Node as PMNode } from "prosemirror-model";
-import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection, type Transaction } from "prosemirror-state";
-import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
-import "prosemirror-view/style/prosemirror.css";
+import { Extension } from "@tiptap/core";
+import Document from "@tiptap/extension-document";
+import Text from "@tiptap/extension-text";
+import { Placeholder, UndoRedo } from "@tiptap/extensions";
+import { Slice, type Node as PMNode } from "@tiptap/pm/model";
+import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import { EditorContent, useEditor } from "@tiptap/react";
+import { exitSuggestion, type SuggestionMatch, type SuggestionProps, type Trigger } from "@tiptap/suggestion";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,8 +19,11 @@ import {
   collectSaySpans,
   createMentionNode,
   createSayMark,
+  parsePromptToContent,
   parsePromptToDoc,
-  promptRichTextSchema,
+  PromptMention,
+  PromptParagraph,
+  SayMark,
   serializeDocToPrompt,
 } from "@/utils/prompt-richtext-doc";
 import {
@@ -33,81 +38,76 @@ import type { AssetKind } from "@/types/generation/reference-video";
 import { MENTION_PICKER_DEFAULT_ID, MentionPicker, type MentionCandidate } from "./ShotMentionPicker";
 
 const DECORATION_PLUGIN_KEY = new PluginKey("rich-prompt-decorations");
+const MENTION_SUGGESTION_KEY = new PluginKey("rich-prompt-mention-suggestion");
 
-interface AtTriggerMatch {
-  from: number;
-  to: number;
-  query: string;
+interface PromptRuntimeStorage {
+  lookup: MentionLookup;
+  hasAnyAssets: boolean;
+  enableMentions: boolean;
+  disabled: boolean;
 }
 
-function findUniformSayMarkInRange(doc: PMNode, from: number, to: number) {
+function getRuntimeStorage(storage: unknown): PromptRuntimeStorage {
+  const bucket = (storage as { richPromptRuntime?: PromptRuntimeStorage } | undefined)?.richPromptRuntime;
+  return (
+    bucket ?? {
+      lookup: EMPTY_LOOKUP,
+      hasAnyAssets: false,
+      enableMentions: true,
+      disabled: false,
+    }
+  );
+}
+
+function findUniformSayMark(doc: PMNode, from: number, to: number) {
   if (to <= from) return null;
   let uniform: ReturnType<typeof createSayMark> | null = null;
   let invalid = false;
-  let blockCount = 0;
+  let blocks = 0;
   doc.nodesBetween(from, to, (node) => {
     if (invalid) return false;
     if (node.isTextblock) {
-      blockCount += 1;
-      if (blockCount > 1) {
-        invalid = true;
-        return false;
-      }
-      return true;
+      blocks += 1;
+      if (blocks > 1) invalid = true;
+      return !invalid;
     }
     if (!node.isLeaf) return true;
     if (!node.isText) {
       invalid = true;
       return false;
     }
-    const m = promptRichTextSchema.marks.say.isInSet(node.marks);
-    if (!m) {
+    const say = node.marks.find((m) => m.type.name === "say");
+    const who = say ? String(say.attrs.who ?? "") : "";
+    if (!say || !who || (uniform !== null && String(uniform.attrs.who ?? "") !== who)) {
       invalid = true;
       return false;
     }
-    if (!uniform) {
-      uniform = m;
-    } else if (String(uniform.attrs.who ?? "") !== String(m.attrs.who ?? "")) {
-      invalid = true;
-      return false;
-    }
+    uniform = say;
     return true;
   });
   return invalid ? null : uniform;
 }
 
-function detectAtTrigger(state: EditorState): AtTriggerMatch | null {
-  if (!state.selection.empty) return null;
-  const { $from } = state.selection;
-  if (!$from.parent.isTextblock) return null;
-  const sayInCursor = promptRichTextSchema.marks.say.isInSet($from.marks());
-  if (sayInCursor) return null;
-
-  const nodeBefore = $from.nodeBefore;
-  if (!nodeBefore || !nodeBefore.isText) return null;
-  if (promptRichTextSchema.marks.say.isInSet(nodeBefore.marks)) return null;
-
+function matchAtSuggestion({ $position }: Trigger): SuggestionMatch {
+  if (!$position.parent.isTextblock) return null;
+  const nodeBefore = $position.nodeBefore;
+  if (!nodeBefore?.isText || nodeBefore.marks.some((m) => m.type.name === "say")) return null;
   const text = nodeBefore.text ?? "";
-  let i = text.length - 1;
-  while (i >= 0) {
+  for (let i = text.length - 1; i >= 0; i -= 1) {
     const ch = text[i];
     if (ch === "@") {
-      const prev = text[i - 1];
-      if (i === 0 || !/\w/.test(prev ?? "")) {
-        const rawQuery = text.slice(i + 1);
-        const isWrapped = rawQuery.startsWith("[");
-        if (!isWrapped && !/^[\p{L}\p{M}\p{N}_/]*$/u.test(rawQuery)) return null;
-        const tokenLen = text.length - i;
-        return {
-          from: $from.pos - tokenLen,
-          to: $from.pos,
-          query: isWrapped ? rawQuery.slice(1) : rawQuery,
-        };
-      }
-      return null;
+      if (i > 0 && /\w/.test(text[i - 1] ?? "")) return null;
+      const rawQuery = text.slice(i + 1);
+      const wrapped = rawQuery.startsWith("[");
+      if (!wrapped && !/^[\p{L}\p{M}\p{N}_/]*$/u.test(rawQuery)) return null;
+      const tokenLen = text.length - i;
+      return {
+        range: { from: $position.pos - tokenLen, to: $position.pos },
+        query: wrapped ? rawQuery.slice(1) : rawQuery,
+        text: text.slice(i),
+      };
     }
     if (ch === "]" || /\s/.test(ch)) return null;
-    i -= 1;
   }
   return null;
 }
@@ -134,62 +134,20 @@ function createSpeakerBadgeElement(
     palette.borderClass,
   ].join(" ");
 
-  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  icon.setAttribute("viewBox", "0 0 24 24");
-  icon.setAttribute("fill", "none");
-  icon.setAttribute("stroke", "currentColor");
-  icon.setAttribute("stroke-width", "2");
-  icon.setAttribute("stroke-linecap", "round");
-  icon.setAttribute("stroke-linejoin", "round");
-  icon.setAttribute("aria-hidden", "true");
-  icon.setAttribute("class", "size-3 shrink-0");
-  const path1 = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path1.setAttribute("d", "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z");
-  const path2 = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path2.setAttribute("d", "M19 10v2a7 7 0 0 1-14 0v-2");
-  const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-  line.setAttribute("x1", "12");
-  line.setAttribute("x2", "12");
-  line.setAttribute("y1", "19");
-  line.setAttribute("y2", "22");
-  icon.append(path1, path2, line);
-
   const label = document.createElement("span");
   label.textContent = formatReferenceName(span.who);
-
   const caret = document.createElement("span");
   caret.setAttribute("aria-hidden", "true");
   caret.className = "opacity-70";
   caret.textContent = "▾";
-
-  btn.append(icon, label, caret);
+  btn.append(label, caret);
   return btn;
 }
 
-function buildEditorDecorations(
-  doc: PMNode,
-  lookup: MentionLookup,
-  placeholder: string,
-  hasAnyAssets: boolean,
-): DecorationSet {
+function buildDecorations(doc: PMNode, lookup: MentionLookup, hasAnyAssets: boolean): DecorationSet {
   const decorations: Decoration[] = [];
-  const isEmpty =
-    doc.childCount === 1 &&
-    doc.firstChild !== null &&
-    doc.firstChild.content.size === 0;
-
-  if (isEmpty && placeholder) {
-    decorations.push(
-      Decoration.node(0, doc.firstChild.nodeSize, {
-        "data-placeholder": placeholder,
-        class:
-          "before:pointer-events-none before:float-left before:h-0 before:text-muted-foreground before:content-[attr(data-placeholder)]",
-      }),
-    );
-  }
-
   doc.descendants((node, pos) => {
-    if (node.type === promptRichTextSchema.nodes.mention) {
+    if (node.type.name === "mention") {
       const name = normalizeAssetName(String(node.attrs.name ?? ""));
       const kind = Object.hasOwn(lookup, name) ? lookup[name] : "unknown";
       const palette = assetColor(kind);
@@ -202,28 +160,62 @@ function buildEditorDecorations(
     }
     return true;
   });
-
   for (const span of collectSaySpans(doc)) {
     decorations.push(
-      Decoration.widget(
-        span.from,
-        () => createSpeakerBadgeElement(span, lookup, hasAnyAssets),
-        {
-          side: -1,
-          key: `say-badge-${span.from}-${span.to}-${span.who}-${Object.hasOwn(lookup, span.who)}`,
-          stopEvent: () => true,
-        },
-      ),
+      Decoration.widget(span.from, () => createSpeakerBadgeElement(span, lookup, hasAnyAssets), {
+        side: -1,
+        key: `say-badge-${span.from}-${span.to}-${span.who}-${Object.hasOwn(lookup, span.who)}`,
+        stopEvent: () => true,
+      }),
     );
   }
-
   return DecorationSet.create(doc, decorations);
 }
+
+const RichPromptRuntimeExtension = Extension.create<Record<string, never>, PromptRuntimeStorage>({
+  name: "richPromptRuntime",
+
+  addStorage() {
+    return {
+      lookup: EMPTY_LOOKUP,
+      hasAnyAssets: false,
+      enableMentions: true,
+      disabled: false,
+    };
+  },
+
+  addProseMirrorPlugins() {
+    const runtime = this.storage;
+    return [
+      new Plugin({
+        key: DECORATION_PLUGIN_KEY,
+        state: {
+          init: (_, state) => buildDecorations(state.doc, runtime.lookup, runtime.hasAnyAssets),
+          apply: (tr, oldSet, _oldState, newState) =>
+            tr.docChanged || tr.getMeta(DECORATION_PLUGIN_KEY)
+              ? buildDecorations(newState.doc, runtime.lookup, runtime.hasAnyAssets)
+              : oldSet,
+        },
+        props: {
+          decorations(state) {
+            return DECORATION_PLUGIN_KEY.getState(state) as DecorationSet | undefined;
+          },
+        },
+      }),
+    ];
+  },
+});
 
 type SpeakerMenuTarget =
   | { mode: "insert"; anchor: HTMLElement }
   | { mode: "wrap"; from: number; to: number; anchor: HTMLElement }
   | { mode: "edit"; from: number; to: number; currentWho: string; anchor: HTMLElement };
+
+interface ActiveSuggestion {
+  range: { from: number; to: number };
+  query: string;
+  anchor: HTMLElement | null;
+}
 
 export interface RichPromptEditorProps {
   value: string;
@@ -244,6 +236,41 @@ export interface RichPromptEditorProps {
 const EMPTY_LOOKUP: MentionLookup = Object.create(null) as MentionLookup;
 const EMPTY_CANDIDATES: Partial<Record<AssetKind, MentionCandidate[]>> = {};
 
+function buildEditorAttributes(opts: {
+  enableMentions: boolean;
+  ariaLabel: string;
+  ariaDescribedBy?: string;
+  disabled: boolean;
+  compact: boolean;
+  hasSuggestion: boolean;
+  activeOptionId: string | null;
+}): Record<string, string> {
+  const attrs: Record<string, string> = {
+    style: "white-space: pre-wrap;",
+    role: opts.enableMentions ? "combobox" : "textbox",
+    "aria-multiline": "true",
+    "aria-label": opts.ariaLabel,
+    spellcheck: "false",
+    class: cn(
+      "ar-prosemirror w-full px-3 py-2.5 font-sans text-sm leading-6 break-words whitespace-pre-wrap outline-none",
+      "[&_.ProseMirror-selectednode]:ring-2 [&_.ProseMirror-selectednode]:ring-ring [&_.ProseMirror-selectednode]:ring-offset-1",
+      opts.compact ? "min-h-20" : "min-h-48",
+      opts.disabled && "cursor-not-allowed opacity-70",
+    ),
+  };
+  if (opts.enableMentions) {
+    attrs["aria-expanded"] = String(opts.hasSuggestion);
+    attrs["aria-controls"] = MENTION_PICKER_DEFAULT_ID;
+    attrs["aria-autocomplete"] = "list";
+    if (opts.hasSuggestion && opts.activeOptionId) {
+      attrs["aria-activedescendant"] = opts.activeOptionId;
+    }
+  }
+  if (opts.ariaDescribedBy) attrs["aria-describedby"] = opts.ariaDescribedBy;
+  if (opts.disabled) attrs["aria-disabled"] = "true";
+  return attrs;
+}
+
 export function RichPromptEditor({
   value,
   onChange,
@@ -260,14 +287,9 @@ export function RichPromptEditor({
   className,
 }: RichPromptEditorProps) {
   const { t } = useTranslation("dashboard");
-  const containerRef = useRef<HTMLDivElement>(null);
-  const mountRef = useRef<HTMLDivElement>(null);
   const editorDomRef = useRef<HTMLElement | null>(null);
-  const [atAnchorEl, setAtAnchorEl] = useState<HTMLSpanElement | null>(null);
-  const atAnchorRef = useRef<HTMLSpanElement | null>(null);
   const insertSayBtnRef = useRef<HTMLButtonElement>(null);
   const wrapSayBtnRef = useRef<HTMLButtonElement>(null);
-  const viewRef = useRef<EditorView | null>(null);
 
   const lastEmittedRef = useRef<string>(value);
   const recentEmittedRef = useRef<Set<string>>(new Set([value]));
@@ -280,11 +302,9 @@ export function RichPromptEditor({
     }
   }, []);
   const onChangeRef = useRef(onChange);
-  const lookupRef = useRef(lookup);
-  const placeholderRef = useRef(placeholder);
   const disabledRef = useRef(disabled);
   const enableMentionsRef = useRef(enableMentions);
-  const ariaLabelRef = useRef(ariaLabel);
+  const mentionPreviewOpenRef = useRef(false);
 
   const resolvedCharacters = useMemo(
     () => characterOptions ?? candidates.character ?? [],
@@ -294,320 +314,196 @@ export function RichPromptEditor({
     () => Object.keys(lookup).length > 0 || resolvedCharacters.length > 0,
     [lookup, resolvedCharacters.length],
   );
-  const hasAnyAssetsRef = useRef(hasAnyAssets);
 
-  const [atMatch, setAtMatch] = useState<AtTriggerMatch | null>(null);
-  const atMatchRef = useRef<AtTriggerMatch | null>(null);
+  const [suggestion, setSuggestion] = useState<ActiveSuggestion | null>(null);
+  const suggestionRef = useRef<ActiveSuggestion | null>(null);
   const [activeOptionId, setActiveOptionId] = useState<string | null>(null);
-  const mentionPreviewOpenRef = useRef(false);
-
-  useLayoutEffect(() => {
-    onChangeRef.current = onChange;
-    lookupRef.current = lookup;
-    placeholderRef.current = placeholder;
-    disabledRef.current = disabled;
-    enableMentionsRef.current = enableMentions;
-    ariaLabelRef.current = ariaLabel;
-    hasAnyAssetsRef.current = hasAnyAssets;
-    atMatchRef.current = atMatch;
-  });
-
   const [selectionRange, setSelectionRange] = useState<{ from: number; to: number } | null>(null);
   const [speakerMenu, setSpeakerMenu] = useState<SpeakerMenuTarget | null>(null);
   const [customSpeaker, setCustomSpeaker] = useState("");
 
-  const closeAtPicker = useCallback(() => {
-    setAtMatch(null);
-    setActiveOptionId(null);
+  useLayoutEffect(() => {
+    onChangeRef.current = onChange;
+    disabledRef.current = disabled;
+    enableMentionsRef.current = enableMentions;
+    suggestionRef.current = suggestion;
+  });
+
+  const handleSuggestionChange = useCallback((event: SuggestionProps) => {
+    setSuggestion({
+      range: event.range,
+      query: event.query,
+      anchor: (event.decorationNode as HTMLElement | null) ?? event.editor.view.dom,
+    });
   }, []);
 
-  const positionAtAnchor = useCallback((view: EditorView, pos: number) => {
-    const anchor = atAnchorRef.current;
-    const container = containerRef.current;
-    if (!anchor || !container) return;
-    try {
-      const coords = view.coordsAtPos(pos);
-      const box = container.getBoundingClientRect();
-      anchor.style.left = `${Math.max(8, coords.left - box.left)}px`;
-      anchor.style.top = `${Math.max(8, coords.bottom - box.top)}px`;
-    } catch {
-      anchor.style.left = "12px";
-      anchor.style.top = "36px";
-    }
-  }, []);
-
-  const syncSelectionAndTrigger = useCallback(
-    (view: EditorView) => {
-      const { state } = view;
-      if (!state.selection.empty && !(state.selection instanceof NodeSelection)) {
-        const selectedText = state.doc.textBetween(state.selection.from, state.selection.to, " ");
-        setSelectionRange(selectedText.trim() ? { from: state.selection.from, to: state.selection.to } : null);
-      } else {
-        setSelectionRange(null);
-      }
-
-      if (!enableMentionsRef.current || view.composing || disabledRef.current) {
-        setAtMatch(null);
-        return;
-      }
-      const match = detectAtTrigger(state);
-      if (match) {
-        positionAtAnchor(view, match.from);
-        setAtMatch(match);
-      } else {
-        setAtMatch(null);
-      }
-    },
-    [positionAtAnchor],
-  );
-
-  const buildPlugins = useCallback(
+  const extensions = useMemo(
     () => [
-      history(),
-      keymap({
-        "Mod-z": undo,
-        "Mod-y": redo,
-        "Mod-Shift-z": redo,
-        Backspace: (state, dispatch) => {
-          if (!state.selection.empty) {
-            return deleteSelection(state, dispatch);
-          }
-          const { $from } = state.selection;
-          if ($from.nodeBefore?.type === promptRichTextSchema.nodes.mention) {
-            const pillPos = $from.pos - $from.nodeBefore.nodeSize;
-            dispatch?.(state.tr.setSelection(NodeSelection.create(state.doc, pillPos)));
-            return true;
-          }
-          return false;
-        },
-        Delete: (state, dispatch) => {
-          if (!state.selection.empty) {
-            return deleteSelection(state, dispatch);
-          }
-          const { $from } = state.selection;
-          if ($from.nodeAfter?.type === promptRichTextSchema.nodes.mention) {
-            dispatch?.(state.tr.setSelection(NodeSelection.create(state.doc, $from.pos)));
-            return true;
-          }
-          return false;
-        },
-        Escape: (state, dispatch) => {
-          if (atMatchRef.current) {
-            closeAtPicker();
-            return true;
-          }
-          if (state.storedMarks && state.storedMarks.length > 0) {
-            dispatch?.(state.tr.setStoredMarks([]));
-            return true;
-          }
-          return false;
-        },
-        ArrowRight: (state, dispatch) => {
-          if (!state.selection.empty) return false;
-          const { $from } = state.selection;
-          const hasStoredSay = Boolean(state.storedMarks && promptRichTextSchema.marks.say.isInSet(state.storedMarks));
-          if (hasStoredSay) {
-            dispatch?.(state.tr.setStoredMarks([]));
-            return true;
-          }
-          const beforeHasSay = Boolean(
-            $from.nodeBefore?.isText && promptRichTextSchema.marks.say.isInSet($from.nodeBefore.marks),
-          );
-          const afterHasSay = Boolean(
-            $from.nodeAfter?.isText && promptRichTextSchema.marks.say.isInSet($from.nodeAfter.marks),
-          );
-          if (beforeHasSay && !afterHasSay && state.storedMarks === null) {
-            dispatch?.(state.tr.setStoredMarks([]));
-            return true;
-          }
-          return false;
-        },
+      Document,
+      PromptParagraph,
+      Text,
+      UndoRedo,
+      SayMark,
+      Placeholder.configure({
+        placeholder,
+        emptyNodeClass:
+          "before:pointer-events-none before:float-left before:h-0 before:text-muted-foreground before:content-[attr(data-placeholder)]",
       }),
-      keymap(baseKeymap),
-      new Plugin({
-        key: DECORATION_PLUGIN_KEY,
-        state: {
-          init(_, state) {
-            return buildEditorDecorations(
-              state.doc,
-              lookupRef.current,
-              placeholderRef.current,
-              hasAnyAssetsRef.current,
+      PromptMention.configure({
+        suggestion: {
+          pluginKey: MENTION_SUGGESTION_KEY,
+          char: "@",
+          findSuggestionMatch: matchAtSuggestion,
+          allow: ({ editor: instance, state, range }) => {
+            const runtime = getRuntimeStorage(instance.storage);
+            return (
+              runtime.enableMentions &&
+              !runtime.disabled &&
+              !state.doc.rangeHasMark(range.from, range.to, state.schema.marks.say) &&
+              !state.selection.$from.marks().some((m) => m.type.name === "say")
             );
           },
-          apply(tr, oldSet, _oldState, newState) {
-            if (tr.docChanged || tr.getMeta(DECORATION_PLUGIN_KEY)) {
-              return buildEditorDecorations(
-                newState.doc,
-                lookupRef.current,
-                placeholderRef.current,
-                hasAnyAssetsRef.current,
-              );
-            }
-            return oldSet;
-          },
-        },
-        props: {
-          decorations(state) {
-            return DECORATION_PLUGIN_KEY.getState(state) as DecorationSet | undefined;
-          },
+          render: () => ({
+            onStart: handleSuggestionChange,
+            onUpdate: handleSuggestionChange,
+            onExit: () => {
+              setSuggestion(null);
+              setActiveOptionId(null);
+            },
+          }),
         },
       }),
+      RichPromptRuntimeExtension,
     ],
-    [closeAtPicker],
+    [handleSuggestionChange, placeholder],
   );
 
-  useEffect(() => {
-    const mount = mountRef.current;
-    if (!mount) return;
-
-    const initialDoc = parsePromptToDoc(lastEmittedRef.current, {
-      parseMentions: enableMentionsRef.current,
-    });
-
-    const state = EditorState.create({
-      schema: promptRichTextSchema,
-      doc: initialDoc,
-      selection: TextSelection.atEnd(initialDoc),
-      plugins: buildPlugins(),
-    });
-
-    const view = new EditorView(mount, {
-      state,
-      editable: () => !disabledRef.current,
-      attributes: {
-        style: "white-space: pre-wrap;",
-        role: enableMentionsRef.current ? "combobox" : "textbox",
-        "aria-multiline": "true",
-        "aria-label": ariaLabelRef.current,
-        spellcheck: "false",
-      },
-      clipboardTextSerializer(slice) {
-        const wrapper = promptRichTextSchema.nodes.doc.create(
+  const baseEditorCallbacks = useMemo(
+    () => ({
+      clipboardTextSerializer(slice: Slice) {
+        const schema = slice.content.firstChild?.type.schema;
+        if (!schema) return "";
+        const wrapper = schema.nodes.doc.create(
           null,
-          slice.content.firstChild?.type === promptRichTextSchema.nodes.paragraph
+          slice.content.firstChild?.type.name === "paragraph"
             ? slice.content
-            : [promptRichTextSchema.nodes.paragraph.create(null, slice.content)],
+            : [schema.nodes.paragraph.create(null, slice.content)],
         );
         return serializeDocToPrompt(wrapper);
       },
-      handleTextInput(currentView, from, to, text) {
-        const sayMark =
-          promptRichTextSchema.marks.say.isInSet(currentView.state.storedMarks ?? []) ??
-          (to > from ? findUniformSayMarkInRange(currentView.state.doc, from, to) : null);
-        if (sayMark) {
-          let tr = currentView.state.tr.insertText(text, from, to);
-          tr = tr.addMark(from, from + text.length, sayMark);
-          tr = tr.setStoredMarks([sayMark]);
-          currentView.dispatch(tr.scrollIntoView());
+      handleTextInput(view: EditorView, from: number, to: number, text: string) {
+        const sayType = view.state.schema.marks.say;
+        const activeSay =
+          view.state.storedMarks?.find((m) => m.type === sayType) ?? findUniformSayMark(view.state.doc, from, to);
+        if (activeSay) {
+          const tr = view.state.tr
+            .insertText(text, from, to)
+            .addMark(from, from + text.length, activeSay)
+            .setStoredMarks([activeSay]);
+          view.dispatch(tr.scrollIntoView());
           return true;
         }
-        if (to > from && currentView.state.doc.rangeHasMark(from, to, promptRichTextSchema.marks.say)) {
-          let tr = currentView.state.tr.insertText(text, from, to);
-          tr = tr.removeMark(from, from + text.length, promptRichTextSchema.marks.say);
-          tr = tr.setStoredMarks([]);
-          currentView.dispatch(tr.scrollIntoView());
+        if (to > from && view.state.doc.rangeHasMark(from, to, sayType)) {
+          const tr = view.state.tr
+            .insertText(text, from, to)
+            .removeMark(from, from + text.length, sayType)
+            .setStoredMarks([]);
+          view.dispatch(tr.scrollIntoView());
           return true;
         }
         return false;
       },
-      handlePaste( currentView, event ) {
+      handlePaste(view: EditorView, event: ClipboardEvent) {
         const raw = event.clipboardData?.getData("text/plain");
         if (!raw) return false;
-        const containsStructuredTokens =
-          hasSayTag(raw) ||
-          (enableMentionsRef.current && new RegExp(MENTION_RE.source).test(raw));
-        if (!containsStructuredTokens) return false;
+        const hasTokens = hasSayTag(raw) || (enableMentionsRef.current && new RegExp(MENTION_RE.source).test(raw));
+        if (!hasTokens) return false;
         const parsed = parsePromptToDoc(raw, { parseMentions: enableMentionsRef.current });
-        const tr = currentView.state.tr.replaceSelection(new Slice(parsed.content, 1, 1));
-        currentView.dispatch(tr.scrollIntoView());
+        const remapped = view.state.schema.nodeFromJSON(parsed.toJSON());
+        view.dispatch(view.state.tr.replaceSelection(new Slice(remapped.content, 1, 1)).scrollIntoView());
         return true;
       },
-      handleClickOn(currentView, _pos, node, nodePos) {
-        if (node.type === promptRichTextSchema.nodes.mention) {
-          currentView.dispatch(currentView.state.tr.setSelection(NodeSelection.create(currentView.state.doc, nodePos)));
+      handleClickOn(view: EditorView, _pos: number, node: PMNode, nodePos: number) {
+        if (node.type.name === "mention") {
+          view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, nodePos)));
           return true;
         }
         return false;
       },
       handleDOMEvents: {
-        blur: () => {
-          if (!mentionPreviewOpenRef.current) {
-            closeAtPicker();
+        blur(view: EditorView) {
+          if (!mentionPreviewOpenRef.current && suggestionRef.current) {
+            exitSuggestion(view, MENTION_SUGGESTION_KEY);
           }
           return false;
         },
       },
-      dispatchTransaction(tr: Transaction) {
-        const nextState = view.state.apply(tr);
-        view.updateState(nextState);
-        if (tr.docChanged && !view.composing) {
-          const serialized = serializeDocToPrompt(nextState.doc);
-          if (serialized !== lastEmittedRef.current) {
-            recordEmission(serialized);
-            onChangeRef.current(serialized);
-          }
-        }
-        syncSelectionAndTrigger(view);
+    }),
+    [],
+  );
+
+  const editor = useEditor(
+    {
+      extensions,
+      content: parsePromptToContent(value, { parseMentions: enableMentions }),
+      editable: !disabled,
+      immediatelyRender: true,
+      editorProps: {
+        ...baseEditorCallbacks,
+        attributes: buildEditorAttributes({
+          enableMentions,
+          ariaLabel,
+          ariaDescribedBy,
+          disabled,
+          compact,
+          hasSuggestion: false,
+          activeOptionId: null,
+        }),
       },
-    });
-
-    viewRef.current = view;
-    editorDomRef.current = view.dom;
-
-    let pendingImeSay: {
-      from: number;
-      mark: ReturnType<typeof createSayMark> | null;
-      beforeDoc: PMNode;
-    } | null = null;
-
-    const handleCompositionStart = () => {
-      if (view.isDestroyed) return;
-      const { from, to } = view.state.selection;
-      const sayMark =
-        promptRichTextSchema.marks.say.isInSet(view.state.storedMarks ?? []) ??
-        (to > from ? findUniformSayMarkInRange(view.state.doc, from, to) : null);
-      if (sayMark) {
-        pendingImeSay = { from, mark: sayMark, beforeDoc: view.state.doc };
-      } else if (to > from && view.state.doc.rangeHasMark(from, to, promptRichTextSchema.marks.say)) {
-        pendingImeSay = { from, mark: null, beforeDoc: view.state.doc };
-      } else {
-        pendingImeSay = null;
-      }
-    };
-
-    const handleCompositionEnd = (event: CompositionEvent) => {
-      if (view.isDestroyed) return;
-      if (pendingImeSay) {
-        const { from, mark, beforeDoc } = pendingImeSay;
-        pendingImeSay = null;
-        const docChanged = !view.state.doc.eq(beforeDoc);
-        const committedText = event.data ?? "";
-        const end = view.state.selection.to;
-        if (docChanged && committedText.length > 0) {
-          if (mark) {
-            if (end > from && !view.state.doc.rangeHasMark(from, end, promptRichTextSchema.marks.say)) {
-              const tr = view.state.tr.addMark(from, end, mark).setStoredMarks([mark]);
-              view.updateState(view.state.apply(tr));
-            }
-          } else if (end >= from) {
-            let tr = view.state.tr;
-            if (end > from) {
-              tr = tr.removeMark(from, end, promptRichTextSchema.marks.say);
-            }
-            tr = tr.setStoredMarks([]);
-            view.updateState(view.state.apply(tr));
-          }
+      onCreate({ editor: instance }) {
+        editorDomRef.current = instance.view.dom;
+        const runtime = getRuntimeStorage(instance.storage);
+        runtime.lookup = lookup;
+        runtime.hasAnyAssets = hasAnyAssets;
+        runtime.enableMentions = enableMentions;
+        runtime.disabled = disabled;
+        let tr = instance.state.tr.setMeta(DECORATION_PLUGIN_KEY, true);
+        tr = tr.setSelection(TextSelection.atEnd(instance.state.doc)).setStoredMarks([]);
+        instance.view.updateState(instance.state.apply(tr));
+      },
+      onUpdate({ editor: instance }) {
+        if (instance.view.composing) return;
+        const serialized = serializeDocToPrompt(instance.state.doc);
+        if (serialized !== lastEmittedRef.current) {
+          recordEmission(serialized);
+          onChangeRef.current(serialized);
         }
-      }
-      const serialized = serializeDocToPrompt(view.state.doc);
+      },
+      onSelectionUpdate({ editor: instance }) {
+        const { selection, doc } = instance.state;
+        if (!selection.empty && !(selection instanceof NodeSelection)) {
+          const selected = doc.textBetween(selection.from, selection.to, " ");
+          setSelectionRange(selected.trim() ? { from: selection.from, to: selection.to } : null);
+        } else {
+          setSelectionRange(null);
+        }
+      },
+    },
+    [extensions],
+  );
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const view = editor.view;
+    editorDomRef.current = view.dom;
+    const handleCompositionEnd = () => {
+      if (editor.isDestroyed) return;
+      const serialized = serializeDocToPrompt(editor.state.doc);
       if (serialized !== lastEmittedRef.current) {
         recordEmission(serialized);
         onChangeRef.current(serialized);
       }
-      syncSelectionAndTrigger(view);
     };
-
     const handleBadgeClick = (event: MouseEvent) => {
       if (disabledRef.current) return;
       const target = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-testid='say-speaker-badge']");
@@ -622,138 +518,115 @@ export function RichPromptEditor({
         setSpeakerMenu({ mode: "edit", from, to, currentWho, anchor: target });
       }
     };
-
-    view.dom.addEventListener("compositionstart", handleCompositionStart);
     view.dom.addEventListener("compositionend", handleCompositionEnd);
-    mount.addEventListener("click", handleBadgeClick);
-
+    view.dom.parentElement?.addEventListener("click", handleBadgeClick);
     return () => {
-      view.dom.removeEventListener("compositionstart", handleCompositionStart);
       view.dom.removeEventListener("compositionend", handleCompositionEnd);
-      mount.removeEventListener("click", handleBadgeClick);
-      view.destroy();
-      viewRef.current = null;
-      editorDomRef.current = null;
+      view.dom.parentElement?.removeEventListener("click", handleBadgeClick);
     };
-  }, [buildPlugins, closeAtPicker, recordEmission, syncSelectionAndTrigger]);
+  }, [editor, recordEmission]);
 
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view || view.isDestroyed) return;
-    const dom = view.dom;
-    dom.setAttribute("role", enableMentions ? "combobox" : "textbox");
-    dom.setAttribute("aria-multiline", "true");
-    dom.setAttribute("aria-label", ariaLabel);
-    dom.setAttribute("spellcheck", "false");
-    if (enableMentions) {
-      dom.setAttribute("aria-expanded", String(Boolean(atMatch)));
-      dom.setAttribute("aria-controls", MENTION_PICKER_DEFAULT_ID);
-      dom.setAttribute("aria-autocomplete", "list");
-      if (atMatch && activeOptionId) {
-        dom.setAttribute("aria-activedescendant", activeOptionId);
-      } else {
-        dom.removeAttribute("aria-activedescendant");
-      }
-    } else {
-      dom.removeAttribute("aria-expanded");
-      dom.removeAttribute("aria-controls");
-      dom.removeAttribute("aria-autocomplete");
-      dom.removeAttribute("aria-activedescendant");
-    }
-    if (ariaDescribedBy) {
-      dom.setAttribute("aria-describedby", ariaDescribedBy);
-    } else {
-      dom.removeAttribute("aria-describedby");
-    }
-    if (disabled) {
-      dom.setAttribute("aria-disabled", "true");
-    } else {
-      dom.removeAttribute("aria-disabled");
-    }
-    dom.className = cn(
-      "ar-prosemirror w-full px-3 py-2.5 font-sans text-sm leading-6 break-words whitespace-pre-wrap outline-none",
-      "[&_.ProseMirror-selectednode]:ring-2 [&_.ProseMirror-selectednode]:ring-ring [&_.ProseMirror-selectednode]:ring-offset-1",
-      compact ? "min-h-20" : "min-h-48",
-      disabled && "cursor-not-allowed opacity-70",
-    );
-    view.setProps({ editable: () => !disabledRef.current });
-  }, [activeOptionId, ariaDescribedBy, ariaLabel, atMatch, compact, disabled, enableMentions]);
+    if (!editor || editor.isDestroyed) return;
+    const runtime = getRuntimeStorage(editor.storage);
+    runtime.lookup = lookup;
+    runtime.hasAnyAssets = hasAnyAssets;
+    runtime.enableMentions = enableMentions;
+    runtime.disabled = disabled;
+    editor.setOptions({
+      editable: !disabled,
+      editorProps: {
+        ...baseEditorCallbacks,
+        attributes: buildEditorAttributes({
+          enableMentions,
+          ariaLabel,
+          ariaDescribedBy,
+          disabled,
+          compact,
+          hasSuggestion: Boolean(suggestion),
+          activeOptionId,
+        }),
+      },
+    });
+    editor.view.dispatch(editor.state.tr.setMeta(DECORATION_PLUGIN_KEY, true));
+  }, [
+    activeOptionId,
+    ariaDescribedBy,
+    ariaLabel,
+    baseEditorCallbacks,
+    compact,
+    disabled,
+    editor,
+    enableMentions,
+    hasAnyAssets,
+    lookup,
+    suggestion,
+  ]);
 
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view || view.isDestroyed) return;
+    if (!editor || editor.isDestroyed) return;
     if (value === lastEmittedRef.current) {
       recentEmittedRef.current.clear();
       recentEmittedRef.current.add(value);
       return;
     }
-    if (recentEmittedRef.current.has(value) || serializeDocToPrompt(view.state.doc) === value) {
-      return;
-    }
+    if (recentEmittedRef.current.has(value) || serializeDocToPrompt(editor.state.doc) === value) return;
     lastEmittedRef.current = value;
     recentEmittedRef.current.clear();
     recentEmittedRef.current.add(value);
-    const nextDoc = parsePromptToDoc(value, { parseMentions: enableMentions });
-    const nextState = EditorState.create({
-      schema: promptRichTextSchema,
-      doc: nextDoc,
-      selection: TextSelection.atEnd(nextDoc),
-      plugins: buildPlugins(),
-    });
-    view.updateState(nextState);
-    setAtMatch(null);
-    setSelectionRange(null);
-  }, [buildPlugins, enableMentions, value]);
+    editor.commands.setContent(parsePromptToContent(value, { parseMentions: enableMentions }), { emitUpdate: false });
+    const endTr = editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)).setStoredMarks([]);
+    editor.view.updateState(editor.state.apply(endTr));
+  }, [editor, enableMentions, recordEmission, value]);
 
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view || view.isDestroyed) return;
-    view.dispatch(view.state.tr.setMeta(DECORATION_PLUGIN_KEY, true));
-  }, [lookup, placeholder, hasAnyAssets]);
-
-  const handleMentionSelect = useCallback(
-    (ref: { type: AssetKind; name: string }) => {
-      const view = viewRef.current;
-      const match = atMatchRef.current;
-      if (!view || !match) {
-        closeAtPicker();
-        return;
-      }
-      const pill = createMentionNode(ref.name);
-      const trailingSpace = promptRichTextSchema.text(" ");
-      let tr = view.state.tr.replaceWith(match.from, match.to, [pill, trailingSpace]);
-      const cursorPos = match.from + pill.nodeSize + trailingSpace.nodeSize;
-      tr = tr.setSelection(TextSelection.create(tr.doc, cursorPos)).setStoredMarks([]);
-      view.dispatch(tr.scrollIntoView());
-      view.focus();
-      closeAtPicker();
-    },
-    [closeAtPicker],
-  );
+  const closeAtPicker = useCallback(() => {
+    if (editor && !editor.isDestroyed) {
+      exitSuggestion(editor.view, MENTION_SUGGESTION_KEY);
+    }
+    setSuggestion(null);
+    setActiveOptionId(null);
+  }, [editor]);
 
   const insertSayAtRange = useCallback(
     (who: string, replaceFrom: number, replaceTo: number) => {
-      const view = viewRef.current;
+      if (!editor || editor.isDestroyed) return;
       const normalizedWho = normalizeAssetName(who);
-      if (!view || !normalizedWho) return;
+      if (!normalizedWho) return;
       const sample = t("rich_prompt_say_sample");
-      const mark = createSayMark(normalizedWho);
-      const sayNode = promptRichTextSchema.text(sample, [mark]);
-      let tr = view.state.tr.replaceWith(replaceFrom, replaceTo, sayNode);
-      tr = tr.setSelection(TextSelection.create(tr.doc, replaceFrom, replaceFrom + sayNode.nodeSize));
-      tr = tr.setStoredMarks([mark]);
-      view.dispatch(tr.scrollIntoView());
-      view.focus();
+      const mark = createSayMark(normalizedWho, editor.state.schema);
+      const sayNode = editor.state.schema.text(sample, [mark]);
+      let tr = editor.state.tr.replaceWith(replaceFrom, replaceTo, sayNode);
+      tr = tr.setSelection(TextSelection.create(tr.doc, replaceFrom, replaceFrom + sayNode.nodeSize)).setStoredMarks([mark]);
+      editor.view.dispatch(tr.scrollIntoView());
+      editor.commands.focus();
     },
-    [t],
+    [editor, t],
+  );
+
+  const handleMentionSelect = useCallback(
+    (ref: { type: AssetKind; name: string }) => {
+      const active = suggestionRef.current;
+      if (!editor || editor.isDestroyed || !active) {
+        closeAtPicker();
+        return;
+      }
+      const pill = createMentionNode(ref.name, undefined, editor.state.schema);
+      const space = editor.state.schema.text(" ");
+      let tr = editor.state.tr.replaceWith(active.range.from, active.range.to, [pill, space]);
+      tr = tr.setSelection(TextSelection.create(tr.doc, active.range.from + pill.nodeSize + space.nodeSize)).setStoredMarks([]);
+      editor.view.dispatch(tr.scrollIntoView());
+      closeAtPicker();
+      editor.commands.focus();
+    },
+    [closeAtPicker, editor],
   );
 
   const handleMentionSelectSpeech = useCallback(
     (characterName: string) => {
-      const match = atMatchRef.current;
+      const active = suggestionRef.current;
       closeAtPicker();
-      if (!match) return;
-      insertSayAtRange(characterName, match.from, match.to);
+      if (!active) return;
+      insertSayAtRange(characterName, active.range.from, active.range.to);
     },
     [closeAtPicker, insertSayAtRange],
   );
@@ -761,30 +634,29 @@ export function RichPromptEditor({
   const applySpeakerChoice = useCallback(
     (rawWho: string) => {
       const who = normalizeAssetName(rawWho);
-      const view = viewRef.current;
       const target = speakerMenu;
-      if (!view || !target || !who) return;
-      const mark = createSayMark(who);
+      if (!editor || editor.isDestroyed || !target || !who) return;
+      const mark = createSayMark(who, editor.state.schema);
+      const sayType = editor.state.schema.marks.say;
+
+      const wrapRange = (rawFrom: number, rawTo: number) => {
+        const maxPos = editor.state.doc.content.size;
+        const from = Math.max(0, Math.min(rawFrom, maxPos));
+        const to = Math.max(from, Math.min(rawTo, maxPos));
+        if (to > from) {
+          let tr = editor.state.tr.removeMark(from, to, sayType).addMark(from, to, mark);
+          tr = tr.setSelection(TextSelection.create(tr.doc, to)).setStoredMarks([]);
+          editor.view.dispatch(tr.scrollIntoView());
+        }
+        editor.commands.focus();
+      };
 
       if (target.mode === "edit" || target.mode === "wrap") {
-        const maxPos = view.state.doc.content.size;
-        const from = Math.max(0, Math.min(target.from, maxPos));
-        const to = Math.max(from, Math.min(target.to, maxPos));
-        if (to > from) {
-          let tr = view.state.tr.removeMark(from, to, promptRichTextSchema.marks.say);
-          tr = tr.addMark(from, to, mark);
-          tr = tr.setSelection(TextSelection.create(tr.doc, to)).setStoredMarks([]);
-          view.dispatch(tr.scrollIntoView());
-        }
-        view.focus();
+        wrapRange(target.from, target.to);
       } else {
-        const { from, to } = view.state.selection;
-        if (to > from && !(view.state.selection instanceof NodeSelection)) {
-          let tr = view.state.tr.removeMark(from, to, promptRichTextSchema.marks.say);
-          tr = tr.addMark(from, to, mark);
-          tr = tr.setSelection(TextSelection.create(tr.doc, to)).setStoredMarks([]);
-          view.dispatch(tr.scrollIntoView());
-          view.focus();
+        const { from, to } = editor.state.selection;
+        if (to > from && !(editor.state.selection instanceof NodeSelection)) {
+          wrapRange(from, to);
         } else {
           insertSayAtRange(who, from, to);
         }
@@ -792,58 +664,51 @@ export function RichPromptEditor({
       setSpeakerMenu(null);
       setCustomSpeaker("");
     },
-    [insertSayAtRange, speakerMenu],
+    [editor, insertSayAtRange, speakerMenu],
   );
 
   const unwrapSaySpan = useCallback(() => {
-    const view = viewRef.current;
-    if (!view || !speakerMenu || speakerMenu.mode !== "edit") return;
-    const maxPos = view.state.doc.content.size;
+    if (!editor || editor.isDestroyed || !speakerMenu || speakerMenu.mode !== "edit") return;
+    const maxPos = editor.state.doc.content.size;
     const from = Math.max(0, Math.min(speakerMenu.from, maxPos));
     const to = Math.max(from, Math.min(speakerMenu.to, maxPos));
     if (to > from) {
-      const tr = view.state.tr
-        .removeMark(from, to, promptRichTextSchema.marks.say)
-        .setStoredMarks([]);
-      view.dispatch(tr);
+      editor.view.dispatch(editor.state.tr.removeMark(from, to, editor.state.schema.marks.say).setStoredMarks([]));
     }
     setSpeakerMenu(null);
     setCustomSpeaker("");
-    view.focus();
-  }, [speakerMenu]);
+    editor.commands.focus();
+  }, [editor, speakerMenu]);
 
   const handleInsertMentionTrigger = useCallback(() => {
-    const view = viewRef.current;
-    if (!view || disabledRef.current) return;
-    const { from, to } = view.state.selection;
-    const needLeadingSpace =
-      from === to &&
-      (() => {
-        const $pos = view.state.doc.resolve(from);
-        const prevChar = $pos.nodeBefore?.isText ? ($pos.nodeBefore.text ?? "").slice(-1) : "";
-        return Boolean(prevChar && /\w/.test(prevChar));
-      })();
-    const insertText = needLeadingSpace ? " @" : "@";
-    const tr = view.state.tr.insertText(insertText, from, to).setStoredMarks([]);
-    view.dispatch(tr.scrollIntoView());
-    view.focus();
-  }, []);
+    if (!editor || editor.isDestroyed || disabledRef.current) return;
+    const { from, to } = editor.state.selection;
+    const prevChar =
+      from === to && editor.state.doc.resolve(from).nodeBefore?.isText
+        ? (editor.state.doc.resolve(from).nodeBefore?.text ?? "").slice(-1)
+        : "";
+    const text = prevChar && /\w/.test(prevChar) ? " @" : "@";
+    editor.view.dispatch(editor.state.tr.insertText(text, from, to).setStoredMarks([]).scrollIntoView());
+    editor.commands.focus();
+  }, [editor]);
 
-  const handleMentionPreviewOpenChange = useCallback((isOpen: boolean) => {
-    if (isOpen) {
-      mentionPreviewOpenRef.current = true;
-      return;
-    }
-    viewRef.current?.focus();
-    queueMicrotask(() => {
-      viewRef.current?.focus();
-      mentionPreviewOpenRef.current = false;
-    });
-  }, []);
+  const handleMentionPreviewOpenChange = useCallback(
+    (isOpen: boolean) => {
+      if (isOpen) {
+        mentionPreviewOpenRef.current = true;
+        return;
+      }
+      editor?.commands.focus();
+      queueMicrotask(() => {
+        editor?.commands.focus();
+        mentionPreviewOpenRef.current = false;
+      });
+    },
+    [editor],
+  );
 
   return (
     <div
-      ref={containerRef}
       className={cn(
         "relative flex flex-col rounded-xl border border-input bg-muted/50 transition-colors duration-fast focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50",
         className,
@@ -914,24 +779,15 @@ export function RichPromptEditor({
         </span>
       </div>
 
-      <div ref={mountRef} className="relative flex-1" />
+      <EditorContent editor={editor} className="relative flex-1" />
 
-      <span
-        ref={(el) => {
-          atAnchorRef.current = el;
-          setAtAnchorEl(el);
-        }}
-        aria-hidden="true"
-        className="pointer-events-none absolute h-0 w-0"
-      />
-
-      {enableMentions && atMatch && (
+      {enableMentions && suggestion && (
         <MentionPicker
           open
-          query={atMatch.query}
+          query={suggestion.query}
           candidates={candidates}
           projectName={projectName}
-          anchorElement={atAnchorEl}
+          anchorElement={suggestion.anchor}
           returnFocusRef={editorDomRef}
           onPreviewOpenChange={handleMentionPreviewOpenChange}
           onSelect={handleMentionSelect}

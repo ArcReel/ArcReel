@@ -11,7 +11,7 @@ import type { MentionCandidate } from "../shots/ShotMentionPicker";
 import { ShotPresence } from "../shots/ShotPresence";
 import { shapes, shotAssetFields, type Kind, type Shot } from "./content";
 import { DialogueOverflowBanner, type DefaultTiers } from "./DialogueOverflowBanner";
-import { NamesInput, ShotExcerpt, ShotLines } from "./ShotForm";
+import { NamesInput, ShotExcerpt } from "./ShotForm";
 import { references } from "./manuscript";
 import type { useScript } from "./useScriptManuscript";
 
@@ -139,7 +139,6 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
               ))}
           </ShotPresence>
         </div>
-        {(row.utterances?.length ?? 0) > 0 && <div className="sb-lines"><ShotLines kind={kind} value={row} patch={edit} /></div>}
       </>}
       <footer className="mt-2 flex flex-wrap items-center gap-1.5">
         {refs.map(({ type, name }) => <button type="button" key={type + name} className="sb-chip"

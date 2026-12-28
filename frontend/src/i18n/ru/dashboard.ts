@@ -4470,6 +4470,4 @@ export default {
   shots_voiceover_label: "Закадровая озвучка",
   shots_voiceover_placeholder: "Только для кадров без реплик персонажей; озвучивается отдельно и не передаётся видеомодели",
   shots_mixed_speech_warning: "Один кадр не может содержать и реплику персонажа, и закадровую озвучку. Оставьте одно или разделите кадр.",
-  shots_extract_legacy_voiceover: "Перенести старую озвучку {} в поле озвучки",
-  shots_migrate_legacy_utterances: "Перенести в строчные реплики и озвучку",
 } satisfies Record<keyof typeof enDashboard, string> & Record<string, string>;

@@ -4406,6 +4406,4 @@ export default {
   shots_voiceover_label: "后期旁白",
   shots_voiceover_placeholder: "仅无角色开口的纯画面镜头填写，由后期配音朗读，不发给视频模型",
   shots_mixed_speech_warning: "同一镜头不能同时包含角色台词与后期旁白，请保留其一或拆成两镜。",
-  shots_extract_legacy_voiceover: "将旧版 {} 旁白移入旁白栏",
-  shots_migrate_legacy_utterances: "迁入行内台词与旁白栏",
 } satisfies Record<keyof typeof enDashboard, string>;

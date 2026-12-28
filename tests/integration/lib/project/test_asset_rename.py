@@ -310,14 +310,14 @@ class TestDerivativeReferenceCascade:
         self._register(pm_with_assets, "劲装")
         pm_with_assets.save_script("demo", self._script_with_derivative_references(), "episode_1.json")
         reference_script = make_reference_script(2)
-        reference_script["video_units"][0]["text"] = "@[角色A/劲装] 推门。@[角色A/劲装]{我来了}"
+        reference_script["video_units"][0]["text"] = '@[角色A/劲装] 推门。<say who="角色A/劲装">我来了</say>'
         pm_with_assets.save_script("demo", reference_script, "episode_2.json")
 
         pm_with_assets.rename_asset("demo", "characters", "角色A", "主角甲")
 
         assert _load_script(pm_with_assets)["segments"][0]["characters_in_segment"] == ["主角甲", "主角甲/劲装"]
         unit = pm_with_assets.load_script("demo", "episode_2.json")["video_units"][0]
-        assert unit["text"] == "@[主角甲/劲装] 推门。@[主角甲/劲装]{我来了}"
+        assert unit["text"] == '@[主角甲/劲装] 推门。<say who="主角甲/劲装">我来了</say>'
         assert list(pm_with_assets.load_project("demo")["characters"]["主角甲"]["derivatives"]) == ["劲装"]
 
     def test_derivative_rename_rewrites_only_that_form(self, pm_with_assets: ProjectManager) -> None:
@@ -341,13 +341,12 @@ class TestDerivativeReferenceCascade:
         assert unit["text"] == "@[角色A] @[角色A/夜行衣] @[角色A/兽化]"
 
     def test_derivative_rename_leaves_the_speaker_field_alone(self, pm_with_assets: ProjectManager) -> None:
-        """``speaker`` 只承载本体名，衍生改名不该动它。"""
         self._register(pm_with_assets, "劲装")
         pm_with_assets.save_script("demo", drama_script(), "episode_1.json")
 
         pm_with_assets.rename_asset_derivative("character", "demo", "角色A", "劲装", "夜行衣")
 
-        assert _load_script(pm_with_assets)["scenes"][0]["utterances"][0]["speaker"] == "角色A"
+        assert _load_script(pm_with_assets)["scenes"][0]["video_prompt"] == '转身 <say who="角色A">台词</say>'
 
 
 class TestAssetDeletionPreview:

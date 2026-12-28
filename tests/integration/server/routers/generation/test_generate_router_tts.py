@@ -206,8 +206,8 @@ class TestGenerateTtsSingle:
             "episode": 1,
             "content_mode": "drama",
             "video_units": [
-                {"unit_id": "E1U1", "text": "镜头推进。\n{独立旁白。}", "generated_assets": {}},
-                {"unit_id": "E1U2", "text": "@[阿离]：{快走。}", "generated_assets": {}},
+                {"unit_id": "E1U1", "text": "镜头推进。", "voiceover": "独立旁白。", "generated_assets": {}},
+                {"unit_id": "E1U2", "text": '镜头推进 <say who="阿离">快走。</say>', "generated_assets": {}},
             ],
         }
         pm, _dir = _seed_tts_project(
@@ -352,11 +352,12 @@ class TestGenerateTtsBatch:
             "episode": 1,
             "content_mode": "drama",
             "video_units": [
-                {"unit_id": "E1U1", "text": "镜头推进。\n{独立旁白。}", "generated_assets": {}},
-                {"unit_id": "E1U2", "text": "@[阿离]：{快走。}", "generated_assets": {}},
+                {"unit_id": "E1U1", "text": "镜头推进。", "voiceover": "独立旁白。", "generated_assets": {}},
+                {"unit_id": "E1U2", "text": '镜头推进 <say who="阿离">快走。</say>', "generated_assets": {}},
                 {
                     "unit_id": "E1U3",
-                    "text": "{已有旁白。}",
+                    "text": "镜头推进。",
+                    "voiceover": "已有旁白。",
                     "generated_assets": {"narration_audio": "audio/segment_E1U3.wav"},
                 },
             ],

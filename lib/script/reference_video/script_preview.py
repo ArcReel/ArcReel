@@ -1,6 +1,6 @@
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from lib.project.asset_types import BUCKET_KEY, asset_name_comparison_key, normalize_asset_bucket
 from lib.references.reference_catalog import (
@@ -12,17 +12,16 @@ from lib.script.reference_video.text_parser import (
     derive_references_from_text,
     inspect_say_residue,
     speech_speaker_references,
+    split_prompt_lines,
     split_speech_line,
     strip_non_empty_mentions,
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
-from lib.script.script_models import ReferenceResource, Utterance
+from lib.script.script_models import ReferenceResource
 
 _EXCERPT_LEN = 30
 
 WARN_UNREGISTERED_MENTION = "ref_warn_unregistered_mention"
-WARN_UNCLOSED_BRACE = "ref_warn_unclosed_brace"
-WARN_BRACES_NOT_SPEECH = "ref_warn_braces_not_speech"
 WARN_MALFORMED_SPEECH = "ref_warn_malformed_speech"
 WARN_UNREGISTERED_SPEAKER = "ref_warn_unregistered_speaker"
 WARN_SPEAKER_WITHOUT_AUDIO = "ref_warn_speaker_without_audio"
@@ -34,11 +33,18 @@ WARN_SPEAKER_AUDIO_NEEDS_IMAGE = "ref_warn_speaker_audio_needs_image"
 WARN_UNIT_WITHOUT_SCENE = "ref_warn_unit_without_scene"
 
 
+@dataclass(frozen=True, slots=True)
+class SpokenCue:
+    kind: Literal["dialogue", "voiceover"]
+    text: str
+    speaker: str | None = None
+
+
 @dataclass(frozen=True)
 class ScriptPreview:
     """一份视频单元正文的读时派生结果，即编辑器「解析预览面板」的内容源。"""
 
-    utterances: list[Utterance]
+    utterances: list[SpokenCue]
     warnings: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -46,27 +52,20 @@ def _warning(key: str, **params: Any) -> dict[str, Any]:
     return {"key": key, "params": params}
 
 
-def derive_utterances(text: str, *, voiceover: str = "") -> tuple[list[Utterance], list[dict[str, Any]]]:
-    utterances: list[Utterance] = []
+def derive_utterances(text: str, *, voiceover: str = "") -> tuple[list[SpokenCue], list[dict[str, Any]]]:
+    utterances: list[SpokenCue] = []
     warnings: list[dict[str, Any]] = []
-    for index, line in enumerate(text.splitlines(), start=1):
+    for index, line in enumerate(split_prompt_lines(text), start=1):
         parts = split_speech_line(line)
         for part in parts:
             if isinstance(part, str):
                 continue
-            if part.speaker:
-                utterances.append(Utterance(kind="dialogue", speaker=part.speaker, text=part.text))
-            else:
-                utterances.append(Utterance(kind="voiceover", text=part.text))
+            utterances.append(SpokenCue(kind="dialogue", speaker=part.speaker, text=part.text))
         rest = "".join(strip_non_empty_mentions(part) for part in parts if isinstance(part, str))
         if inspect_say_residue(rest) is not None:
             warnings.append(_warning(WARN_MALFORMED_SPEECH, line=index, excerpt=line.strip()[:_EXCERPT_LEN]))
-        elif rest.count("{") != rest.count("}"):
-            warnings.append(_warning(WARN_UNCLOSED_BRACE, line=index, excerpt=line.strip()[:_EXCERPT_LEN]))
-        elif "{" in rest or "}" in rest:
-            warnings.append(_warning(WARN_BRACES_NOT_SPEECH, line=index))
     if voiceover.strip():
-        utterances.append(Utterance(kind="voiceover", text=voiceover.strip()))
+        utterances.append(SpokenCue(kind="voiceover", text=voiceover.strip()))
     return utterances, warnings
 
 
@@ -85,7 +84,7 @@ class VoiceBindings:
 
 
 def derive_voice_bindings(
-    utterances: list[Utterance],
+    utterances: Sequence[SpokenCue],
     characters: dict,
     settings: VoiceRenderSettings,
     *,

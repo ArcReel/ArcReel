@@ -3,7 +3,7 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from lib.script.script_models import CharacterLine, PromptText, ShotModel, SourceAnchor, Utterance
+from lib.script.script_models import PromptText, ShotModel, SourceAnchor
 
 Duration = Annotated[int, Field(strict=True, gt=0)]
 MENTIONS = "用 @[资产名] 或 @[角色名/造型名] 提及已登记资产。"
@@ -41,9 +41,6 @@ class NarrationSegmentInput(StoryboardInput):
     segment_id: str | None = Field(default=None, description="可选批内临时编号")
     novel_text: str = Field(description="用于旁白配音的小说原文")
     characters_in_segment: list[str] = Field(description="出场角色登记名或角色名/造型名")
-    utterances: list[CharacterLine] = Field(
-        default_factory=list, description="按发声顺序排列的角色台词，旁白写在 novel_text"
-    )
 
 
 class DramaSceneInput(StoryboardInput):
@@ -54,10 +51,6 @@ class DramaSceneInput(StoryboardInput):
     voiceover: str = Field(
         default="",
         description="后期叙述者旁白文案，供配音与字幕使用，无旁白填空字符串；不可与 video_prompt 中的 <say> 角色台词同时存在",
-    )
-    utterances: list[Utterance] = Field(
-        default_factory=list,
-        description="按实际发声顺序排列的历史发声兼容列表，新稿请在 video_prompt 用 <say> 或填写 voiceover",
     )
     source_text: str = Field(default="", description="原文摘录或浓缩情节，只用于追溯，可配合 source_anchor 定位")
     scene_description: str = Field(default="", description="视觉改编描述")
@@ -72,7 +65,6 @@ class AdShotInput(StoryboardInput):
     source_text: str = Field(default="", description="简报摘录")
     characters_in_shot: list[str] = Field(default_factory=list)
     products_in_shot: list[str] = Field(default_factory=list)
-    utterances: list[CharacterLine] = Field(default_factory=list, description="按发声顺序排列的角色台词")
 
 
 class ReferenceVideoUnitInput(ShotInput):
@@ -104,7 +96,6 @@ class ShotFields(TypedDict, total=False):
     scene_description: str
     text: str
     voiceover: str
-    utterances: list[Utterance]
     characters_in_scene: list[str]
     characters_in_segment: list[str]
     characters_in_shot: list[str]

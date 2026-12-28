@@ -4408,6 +4408,4 @@ export default {
   shots_voiceover_label: "Lời dẫn hậu kỳ",
   shots_voiceover_placeholder: "Chỉ dùng cho cảnh không có thoại nhân vật; lồng tiếng hậu kỳ, không gửi cho mô hình video",
   shots_mixed_speech_warning: "Một cảnh không thể vừa có thoại nhân vật vừa có lời dẫn hậu kỳ. Hãy giữ một loại hoặc tách thành hai cảnh.",
-  shots_extract_legacy_voiceover: "Chuyển lời dẫn {} cũ sang ô lời dẫn",
-  shots_migrate_legacy_utterances: "Chuyển vào thoại nội dòng và ô lời dẫn",
 } satisfies Record<keyof typeof enDashboard, string>;

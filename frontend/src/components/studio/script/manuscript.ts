@@ -47,7 +47,6 @@ export function references(shot: Shot, kind: Kind, lookup: MentionLookup) {
     const type = key === "scenes" ? "scene" : key === "props" ? "prop" : key === "products_in_shot" ? "product" : "character";
     for (const name of (shot[key] as string[] | undefined) ?? []) add(type, name);
   }
-  for (const line of shot.utterances ?? []) if (line.speaker) add("character", line.speaker);
   if (kind === "video_units") {
     for (const name of extractMentions(shot.text ?? "")) if (lookup[name]) add(lookup[name], name);
     for (const line of splitScriptLines(shot.text ?? "")) {

@@ -258,8 +258,8 @@ it("pages old revisions separately from large shot changes", async () => {
   expect(timeline.getByText("#1")).toBeVisible();
 });
 
-it("keeps a scene mention separate from narration on the next line", () => {
-  expect(references({ text: "@[车站]\n{旁白}\n@[小雨]：{你好}" }, "video_units", { 车站: "scene" }))
+it("keeps a scene mention separate from inline dialogue on the next line", () => {
+  expect(references({ text: '@[车站]\n<say who="小雨">你好</say>' }, "video_units", { 车站: "scene" }))
     .toEqual([{ type: "scene", name: "车站" }, { type: "character", name: "小雨" }]);
 });
 

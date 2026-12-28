@@ -4406,6 +4406,4 @@ export default {
   shots_voiceover_label: "Post voiceover",
   shots_voiceover_placeholder: "For visuals-only shots without character lines; voiced in post TTS and omitted from video prompt",
   shots_mixed_speech_warning: "A single shot cannot mix character dialogue and post voiceover. Keep one or split the shot.",
-  shots_extract_legacy_voiceover: "Move legacy {} voiceover to voiceover box",
-  shots_migrate_legacy_utterances: "Move into inline dialogue & voiceover",
 };

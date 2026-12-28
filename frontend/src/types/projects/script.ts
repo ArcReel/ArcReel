@@ -4,20 +4,6 @@ export type { RenderedPromptPreview };
 export type DurationSeconds = number | null;
 export type AssetStatus = "pending" | "storyboard_ready" | "completed";
 
-export interface DialogueUtterance {
-  kind: "dialogue";
-  speaker: string;
-  text: string;
-}
-
-export interface VoiceoverUtterance {
-  kind: "voiceover";
-  speaker?: null;
-  text: string;
-}
-
-export type Utterance = DialogueUtterance | VoiceoverUtterance;
-
 export interface GeneratedAssets {
   storyboard_image: string | null;
   storyboard_last_image: string | null;
@@ -31,7 +17,6 @@ export interface GeneratedAssets {
 }
 
 export interface NarrationSegment {
-  utterances?: DialogueUtterance[];
   segment_id: string;
   episode: number;
   duration_seconds: DurationSeconds;
@@ -65,7 +50,6 @@ export interface DramaScene {
   image_prompt: string | null;
   video_prompt: string | null;
   voiceover?: string;
-  utterances?: Utterance[];
   scene_description?: string;
   source_text?: string;
   source_anchor?: SourceAnchor;
@@ -99,7 +83,6 @@ export interface DramaEpisodeScript {
 }
 
 export interface AdShot {
-  utterances?: DialogueUtterance[];
   source_text?: string;
   source_anchor?: SourceAnchor;
   shot_id: string;

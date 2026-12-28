@@ -1,6 +1,5 @@
 """Unified speech ownership for video generation units."""
 
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -9,6 +8,7 @@ from lib.script.reference_video.text_parser import (
     SpeechMark,
     find_malformed_mention,
     inspect_say_residue,
+    split_prompt_lines,
     split_speech_line,
     strip_non_empty_mentions,
 )
@@ -210,7 +210,6 @@ class SpeechComposition:
         return SpeechPreparation(snapshot.unit_id, mode, tuple(utterances), tuple(problems))
 
 
-_EMPTY_SPEAKER_LINE = re.compile(r"^\s*@\[\s*\]\s*[:：]\s*\{([^{}]+)\}\s*$")
 _MISSING = object()
 
 
@@ -251,70 +250,9 @@ def _initial_problems(source: Mapping[str, object], unit_id: str, id_field: str)
         )
     elif needs_replan is not None and not isinstance(needs_replan, bool):
         problems.append(_parse_problem(unit_id, SpeechFieldLocation(("needs_replan",))))
-    return problems
-
-
-def _append_structured_entry(
-    entries: list[SpeechInputUtterance],
-    problems: list[SpeechProblem],
-    unit_id: str,
-    *,
-    text: object,
-    speaker: object,
-    speaker_required: bool,
-    text_location: SpeechFieldLocation,
-    speaker_location: SpeechFieldLocation,
-) -> None:
-    """Translate one structured utterance without assigning its final owner."""
-
-    if not isinstance(text, str) or not text.strip():
-        problems.append(_parse_problem(unit_id, text_location))
-        return
-    if speaker is not None and not isinstance(speaker, str):
-        problems.append(_parse_problem(unit_id, speaker_location))
-        return
-    named_speaker = speaker.strip() if isinstance(speaker, str) else ""
-    if not speaker_required and named_speaker:
-        problems.append(_parse_problem(unit_id, speaker_location))
-        return
-    entries.append(
-        SpeechInputUtterance(
-            speaker=named_speaker or None,
-            speaker_required=speaker_required,
-            text=text,
-            location=speaker_location if speaker_required and not named_speaker else text_location,
-        )
-    )
-
-
-def _append_utterances(
-    entries: list[SpeechInputUtterance],
-    problems: list[SpeechProblem],
-    unit_id: str,
-    source: Mapping[str, object],
-) -> None:
-    raw_entries = source.get("utterances", [])
-    if isinstance(raw_entries, list):
-        for index, raw in enumerate(raw_entries):
-            if not isinstance(raw, Mapping):
-                problems.append(_parse_problem(unit_id, SpeechFieldLocation(("utterances", index))))
-                continue
-            kind = raw.get("kind")
-            if not isinstance(kind, str) or kind not in ("dialogue", "voiceover"):
-                problems.append(_parse_problem(unit_id, SpeechFieldLocation(("utterances", index, "kind"))))
-                continue
-            _append_structured_entry(
-                entries,
-                problems,
-                unit_id,
-                text=raw.get("text"),
-                speaker=raw.get("speaker"),
-                speaker_required=kind == "dialogue",
-                text_location=SpeechFieldLocation(("utterances", index, "text")),
-                speaker_location=SpeechFieldLocation(("utterances", index, "speaker")),
-            )
-    else:
+    if "utterances" in source:
         problems.append(_parse_problem(unit_id, SpeechFieldLocation(("utterances",))))
+    return problems
 
 
 def _append_inline_say_speech(
@@ -323,10 +261,12 @@ def _append_inline_say_speech(
     unit_id: str,
     prompt_text: object,
     field_name: str,
+    *,
+    check_mentions: bool = False,
 ) -> None:
     if not isinstance(prompt_text, str):
         return
-    for line_index, line in enumerate(prompt_text.splitlines()):
+    for line_index, line in enumerate(split_prompt_lines(prompt_text)):
         location = SpeechFieldLocation((field_name,), line_index)
         parts = split_speech_line(line)
         entries.extend(
@@ -337,11 +277,11 @@ def _append_inline_say_speech(
                 location=location,
             )
             for part in parts
-            if isinstance(part, SpeechMark) and part.syntax == "say"
+            if isinstance(part, SpeechMark)
         )
-        prose = "".join(
-            strip_non_empty_mentions(part) if isinstance(part, str) else ("" if part.syntax == "say" else part.raw)
-            for part in parts
+        prose = "".join(strip_non_empty_mentions(part) for part in parts if isinstance(part, str))
+        has_malformed_mention = check_mentions and any(
+            find_malformed_mention(part) is not None for part in parts if isinstance(part, str)
         )
         say_issue = inspect_say_residue(prose)
         if say_issue is not None:
@@ -356,6 +296,8 @@ def _append_inline_say_speech(
                 )
             else:
                 problems.append(_parse_problem(unit_id, location))
+        elif has_malformed_mention:
+            problems.append(_parse_problem(unit_id, location))
 
 
 def _append_optional_voiceover(
@@ -389,7 +331,6 @@ def adapt_narration_segment(segment: Mapping[str, object]) -> SpeechUnitSnapshot
     problems = _initial_problems(segment, normalized_unit_id, "segment_id")
     entries: list[SpeechInputUtterance] = []
     _append_inline_say_speech(entries, problems, normalized_unit_id, segment.get("video_prompt"), "video_prompt")
-    _append_utterances(entries, problems, normalized_unit_id, segment)
     if isinstance(text, str) and text.strip():
         entries.append(
             SpeechInputUtterance(
@@ -410,7 +351,6 @@ def adapt_drama_scene(scene: Mapping[str, object]) -> SpeechUnitSnapshot:
     entries: list[SpeechInputUtterance] = []
     problems = _initial_problems(scene, normalized_unit_id, "scene_id")
     _append_inline_say_speech(entries, problems, normalized_unit_id, scene.get("video_prompt"), "video_prompt")
-    _append_utterances(entries, problems, normalized_unit_id, scene)
     _append_optional_voiceover(entries, problems, normalized_unit_id, scene)
     return SpeechUnitSnapshot(normalized_unit_id, tuple(entries), tuple(problems))
 
@@ -423,7 +363,6 @@ def adapt_ad_shot(shot: Mapping[str, object]) -> SpeechUnitSnapshot:
     entries: list[SpeechInputUtterance] = []
     problems = _initial_problems(shot, normalized_unit_id, "shot_id")
     _append_inline_say_speech(entries, problems, normalized_unit_id, shot.get("video_prompt"), "video_prompt")
-    _append_utterances(entries, problems, normalized_unit_id, shot)
     voiceover = shot.get("voiceover_text", _MISSING)
     if isinstance(voiceover, str):
         if voiceover.strip():
@@ -449,53 +388,7 @@ def adapt_video_unit(unit: Mapping[str, object]) -> SpeechUnitSnapshot:
     if not isinstance(text, str):
         problems.append(_parse_problem(normalized_unit_id, SpeechFieldLocation(("text",))))
         return SpeechUnitSnapshot(normalized_unit_id, tuple(entries), tuple(problems))
-    for line_index, line in enumerate(text.splitlines()):
-        location = SpeechFieldLocation(("text",), line_index)
-        parts = split_speech_line(line)
-        for part in parts:
-            if isinstance(part, str):
-                continue
-            entries.append(
-                SpeechInputUtterance(
-                    speaker=part.speaker or None,
-                    speaker_required=bool(part.speaker),
-                    text=part.text,
-                    location=location,
-                )
-            )
-        prose = "".join(strip_non_empty_mentions(part) for part in parts if isinstance(part, str))
-        has_malformed_mention = any(find_malformed_mention(part) is not None for part in parts if isinstance(part, str))
-        say_issue = inspect_say_residue(prose)
-        if say_issue is not None:
-            if say_issue[0] == "empty_speaker":
-                entries.append(
-                    SpeechInputUtterance(
-                        speaker=None,
-                        speaker_required=True,
-                        text=say_issue[1],
-                        location=location,
-                    )
-                )
-            else:
-                problems.append(_parse_problem(normalized_unit_id, location))
-            continue
-        empty_speaker = _EMPTY_SPEAKER_LINE.match(prose.replace("\ufeff", ""))
-        if empty_speaker is not None:
-            spoken = empty_speaker.group(1)
-            if not spoken.strip():
-                problems.append(_parse_problem(normalized_unit_id, location))
-                continue
-            entries.append(
-                SpeechInputUtterance(
-                    speaker=None,
-                    speaker_required=True,
-                    text=spoken,
-                    location=location,
-                )
-            )
-            continue
-        if "{" in prose or "}" in prose or "｛" in prose or "｝" in prose or has_malformed_mention:
-            problems.append(_parse_problem(normalized_unit_id, location))
+    _append_inline_say_speech(entries, problems, normalized_unit_id, text, "text", check_mentions=True)
     _append_optional_voiceover(entries, problems, normalized_unit_id, unit)
     return SpeechUnitSnapshot(normalized_unit_id, tuple(entries), tuple(problems))
 

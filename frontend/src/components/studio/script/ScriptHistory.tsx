@@ -44,7 +44,6 @@ function ChangedFields({ before, after, kind }: { before: Shot; after: Shot; kin
     { key: shapes[kind].body, label: "script_" + shapes[kind].body },
     { key: "duration_seconds", label: "script_seconds" },
     { key: "voiceover", label: "script_voiceover" },
-    { key: "utterances", label: "script_line" },
     ...shotAssetFields(kind),
     ...["source_text", "image_prompt", "video_prompt", "section", "note"].map(key => ({ key, label: "script_" + key })),
     { key: "image_model", label: "shots_image_model" },
@@ -58,8 +57,6 @@ function ChangedFields({ before, after, kind }: { before: Shot; after: Shot; kin
     return t(label);
   }
   function display(shot: Shot, key: string) {
-    if (key === "utterances") return shot.utterances?.map(line =>
-      [line.speaker || t("script_voiceover"), line.text].join(" · ")).join("\n") || "—";
     const value = shot[key];
     if (Array.isArray(value)) return value.join(", ") || "—";
     if (typeof value === "string" && (key === "text" || key === "video_prompt")) {

@@ -325,8 +325,6 @@ def patch_episode_script_input_schema(kind: str) -> dict[str, Any]:
     fields = definitions["ShotFields"]
     fields["properties"] = {key: value for key, value in fields["properties"].items() if key in shot}
     fields["minProperties"] = 1
-    if "utterances" in shot:
-        fields["properties"]["utterances"]["items"] = shot["utterances"]["items"]
     string_fields = [
         key
         for key, prop in shot.items()

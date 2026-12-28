@@ -9,7 +9,7 @@ import type { MaterialRecord } from "@/types/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
 import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Scissors, Settings2, Trash2, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Scissors, Settings2, Trash2 } from "lucide-react";
 import { cn } from "cn";
 import { API } from "@/api";
 import { enqueueGeneration } from "@/actions/generation";
@@ -26,26 +26,17 @@ import { CandidateCount } from "../shared/CandidateControls";
 import { Button } from "@/components/ui/button";
 import { RichPromptEditor } from "./RichPromptEditor";
 import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
-import { extractLegacyVoiceoverFromPrompt } from "@/utils/prompt-richtext-doc";
 import {
   buildMentionLookup,
   characterReferenceForms,
-  formatSayTag,
-  isSpeechMark,
-  lineSpeechMarks,
-  normalizeAssetName,
-  PROMPT_LINE_SPLIT_RE,
   promptHasCharacterSpeech,
-  speakerReferenceOf,
-  splitScriptLines,
-  splitSpeechLine,
 } from "@/utils/reference-mentions";
 import { ShotEstimateFacts, NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
 import { useModelCapabilities, type ModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
-import type { GenerationEstimateRequest, ProjectData, SystemConfigOptions, SystemConfigSettings, Utterance } from "@/types";
+import type { GenerationEstimateRequest, ProjectData, SystemConfigOptions, SystemConfigSettings } from "@/types";
 import { errMsg } from "@/utils/async";
 import { estimateTotalText, memberReceiptText, skipReasonText, shotSkipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -230,10 +221,6 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
       })),
     [project?.characters],
   );
-  const legacyRefVoiceover = useMemo(
-    () => (reference ? extractLegacyVoiceoverFromPrompt(value.text ?? "") : null),
-    [reference, value.text],
-  );
 
   if (read.status === "missing") {
     return (
@@ -267,7 +254,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const referenceMixedSpeech =
     reference &&
     promptHasCharacterSpeech(value.text) &&
-    (Boolean((value.voiceover ?? "").trim()) || Boolean(legacyRefVoiceover));
+    Boolean((value.voiceover ?? "").trim());
 
   const referenceEditor = (
     <div className="space-y-3">
@@ -284,21 +271,6 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
         disabled={readOnly || draft?.saving === "split"}
         beforePreview={() => saveShotDraft(target)}
       />
-      {legacyRefVoiceover && (
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          disabled={readOnly || pending}
-          data-testid="extract-legacy-voiceover"
-          onClick={() => {
-            const combinedVo = [legacyRefVoiceover.voiceover, value.voiceover?.trim()].filter(Boolean).join("\n");
-            patch({ text: legacyRefVoiceover.cleanedPrompt, voiceover: combinedVo });
-          }}
-        >
-          {t("shots_extract_legacy_voiceover")}
-        </Button>
-      )}
       <VoiceoverField
         value={value.voiceover ?? ""}
         disabled={readOnly || pending}
@@ -481,10 +453,6 @@ function StoryboardFields({
 }) {
   const { t } = useTranslation("dashboard");
   const { body } = shapes[kind];
-  const lines = value.utterances ?? [];
-  const setLines = (utterances: Utterance[]) => patch({ utterances });
-  const updateLine = (index: number, next: Utterance) =>
-    setLines(lines.map((line, i) => (index === i ? next : line)));
   const well = "rounded-xl border border-border/50 bg-background/85 leading-relaxed focus-visible:border-primary/50 dark:bg-background/85";
   const { location } = useStudio();
   const [extra, setExtra] = useState<MaterialRecord[]>([]);
@@ -505,10 +473,8 @@ function StoryboardFields({
     [modelMeta.project?.characters],
   );
   const bodyText = value[body] ?? "";
-  const hasInlineDialogue =
-    promptHasCharacterSpeech(value.video_prompt) || lines.some((line) => line.kind === "dialogue");
-  const hasSceneVoiceover =
-    Boolean((value.voiceover ?? "").trim()) || lines.some((line) => line.kind === "voiceover");
+  const hasInlineDialogue = promptHasCharacterSpeech(value.video_prompt);
+  const hasSceneVoiceover = Boolean((value.voiceover ?? "").trim());
   const hasNarratorVoiceover =
     (kind === "segments" && Boolean(bodyText.trim())) ||
     (kind === "shots" && Boolean(bodyText.trim())) ||
@@ -521,295 +487,6 @@ function StoryboardFields({
     hasInlineDialogue && t("script_line"),
   ].filter(Boolean).join(" · ");
   const contextPreview = (bodyText || value.source_text || "").replace(/\s+/g, " ").trim();
-
-  const migrateLegacyUtterances = () => {
-    // eslint-disable-next-line no-control-regex -- 对齐 formatSayTag 的单行归一规则
-    const normalizeSpokenText = (raw: string) => raw.replace(/[\r\n\x0b\x0c\x1c-\x1e\x85\u2028\u2029]+/gu, " ").trim();
-    const rawPromptLines = value.video_prompt ? splitScriptLines(value.video_prompt) : [];
-    const avoidPromptLines: string[] = [];
-    const bodyPromptLines: string[] = [];
-    for (const rawLine of rawPromptLines) {
-      if (/^\s*Avoid:/.test(rawLine)) {
-        avoidPromptLines.push(rawLine.trimStart());
-        continue;
-      }
-      const upgradedLine = splitSpeechLine(rawLine)
-        .map((part) =>
-          isSpeechMark(part) && part.syntax === "legacy" && part.speaker
-            ? formatSayTag(speakerReferenceOf(part), part.text)
-            : isSpeechMark(part)
-              ? part.raw
-              : part,
-        )
-        .join("");
-      bodyPromptLines.push(upgradedLine);
-    }
-    while (bodyPromptLines.length > 0 && !bodyPromptLines[0].trim()) bodyPromptLines.shift();
-    while (bodyPromptLines.length > 0 && !bodyPromptLines[bodyPromptLines.length - 1].trim()) bodyPromptLines.pop();
-
-    const inlineSlots: { fullRef: string; baseSpeaker: string; textKey: string; consumed: boolean }[] = [];
-    for (const bodyLine of bodyPromptLines) {
-      for (const mark of lineSpeechMarks(bodyLine)) {
-        if (mark.syntax !== "say" || !mark.speaker) continue;
-        inlineSlots.push({
-          fullRef: normalizeAssetName(speakerReferenceOf(mark)),
-          baseSpeaker: normalizeAssetName(mark.speaker),
-          textKey: normalizeSpokenText(mark.text),
-          consumed: false,
-        });
-      }
-    }
-
-    const dialogueEntries = lines
-      .filter(
-        (line): line is Extract<Utterance, { kind: "dialogue" }> =>
-          line.kind === "dialogue" && Boolean(line.speaker.trim()) && Boolean(line.text.trim()),
-      )
-      .map((line) => ({
-        rawSpeaker: line.speaker.trim(),
-        speaker: normalizeAssetName(line.speaker.trim()),
-        rawText: line.text.trim(),
-        textKey: normalizeSpokenText(line.text),
-        matched: false,
-      }));
-
-    for (const entry of dialogueEntries) {
-      const exactSlot = inlineSlots.find(
-        (s) => !s.consumed && s.textKey === entry.textKey && s.fullRef === entry.speaker,
-      );
-      if (exactSlot) {
-        exactSlot.consumed = true;
-        entry.matched = true;
-      }
-    }
-    for (const entry of dialogueEntries) {
-      if (entry.matched || entry.speaker.includes("/")) continue;
-      const baseSlot = inlineSlots.find(
-        (s) => !s.consumed && s.textKey === entry.textKey && s.baseSpeaker === entry.speaker,
-      );
-      if (baseSlot) {
-        baseSlot.consumed = true;
-        entry.matched = true;
-      }
-    }
-    const dialogueTags = dialogueEntries
-      .filter((entry) => !entry.matched)
-      .map((entry) => formatSayTag(entry.rawSpeaker, entry.rawText));
-
-    const existingVoRaw = (kind === "scenes" ? (value.voiceover ?? "") : bodyText)
-      .replace(PROMPT_LINE_SPLIT_RE, "\n")
-      .trim();
-    const existingVoLines = existingVoRaw ? existingVoRaw.split("\n") : [];
-    const voEntries = lines
-      .filter((line) => line.kind === "voiceover" && Boolean(line.text.trim()))
-      .map((line, index) => {
-        const normalizedBlock = line.text.replace(PROMPT_LINE_SPLIT_RE, "\n").trim();
-        const blockLines = normalizedBlock.split("\n");
-        const positions: number[] = [];
-        const k = blockLines.length;
-        if (k > 0 && k <= existingVoLines.length) {
-          for (let i = 0; i <= existingVoLines.length - k; i += 1) {
-            let ok = true;
-            for (let j = 0; j < k; j += 1) {
-              if (existingVoLines[i + j] !== blockLines[j]) {
-                ok = false;
-                break;
-              }
-            }
-            if (ok) positions.push(i);
-          }
-        }
-        return { index, normalizedBlock, len: k, positions, matched: false };
-      });
-
-    if (existingVoLines.length > 0 && voEntries.length > 0) {
-      const n = existingVoLines.length;
-      const m = voEntries.length;
-      const dpLines = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
-      const dpCount = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
-      const choice = Array.from({ length: m }, () => new Int32Array(n + 1).fill(-2));
-      for (let e = m - 1; e >= 0; e -= 1) {
-        const { len, positions } = voEntries[e];
-        for (let pos = n; pos >= 0; pos -= 1) {
-          let bestL = dpLines[e + 1][pos];
-          let bestC = dpCount[e + 1][pos];
-          let bestAct = -1;
-          if (pos < n) {
-            const advL = dpLines[e][pos + 1];
-            const advC = dpCount[e][pos + 1];
-            if (advL > bestL || (advL === bestL && advC > bestC)) {
-              bestL = advL;
-              bestC = advC;
-              bestAct = -3;
-            }
-          }
-          if (positions.includes(pos)) {
-            const takeL = len + dpLines[e + 1][pos + len];
-            const takeC = 1 + dpCount[e + 1][pos + len];
-            if (takeL > bestL || (takeL === bestL && takeC >= bestC)) {
-              bestL = takeL;
-              bestC = takeC;
-              bestAct = pos;
-            }
-          }
-          dpLines[e][pos] = bestL;
-          dpCount[e][pos] = bestC;
-          choice[e][pos] = bestAct;
-        }
-      }
-      const bestMatched = new Set<number>();
-      let eCursor = 0;
-      let pCursor = 0;
-      while (eCursor < m && pCursor <= n) {
-        const act = choice[eCursor][pCursor];
-        if (act >= 0) {
-          bestMatched.add(eCursor);
-          pCursor = act + voEntries[eCursor].len;
-          eCursor += 1;
-        } else if (act === -3) {
-          pCursor += 1;
-        } else {
-          eCursor += 1;
-        }
-      }
-      let bestTotalLines = dpLines[0][0];
-      let bestTotalCount = dpCount[0][0];
-
-      const active = voEntries.filter((entry) => entry.positions.length > 0);
-      if (bestTotalCount < active.length) {
-        interface VoGroup {
-          len: number;
-          positions: number[];
-          entryIndices: number[];
-          maxMatches: number;
-          maxFromPos: Int32Array;
-        }
-        const byBlock = new Map<string, { len: number; positions: number[]; entryIndices: number[] }>();
-        for (const entry of active) {
-          const existingGroup = byBlock.get(entry.normalizedBlock);
-          if (existingGroup) {
-            existingGroup.entryIndices.push(entry.index);
-          } else {
-            byBlock.set(entry.normalizedBlock, {
-              len: entry.len,
-              positions: entry.positions,
-              entryIndices: [entry.index],
-            });
-          }
-        }
-        const groups: VoGroup[] = Array.from(byBlock.values())
-          .map((g) => {
-            const maxFromPos = new Int32Array(g.positions.length + 1);
-            for (let p = g.positions.length - 1; p >= 0; p -= 1) {
-              let nextIdx = p + 1;
-              while (nextIdx < g.positions.length && g.positions[nextIdx] < g.positions[p] + g.len) {
-                nextIdx += 1;
-              }
-              maxFromPos[p] = Math.max(maxFromPos[p + 1], 1 + maxFromPos[nextIdx]);
-            }
-            const maxMatches = Math.min(g.entryIndices.length, maxFromPos[0]);
-            return { ...g, maxMatches, maxFromPos };
-          })
-          .filter((g) => g.maxMatches > 0)
-          .sort((a, b) => b.len - a.len || a.positions.length - b.positions.length);
-
-        if (groups.length > 0 && groups.length <= 24) {
-          const suffixLines = new Int32Array(groups.length + 1);
-          const suffixCount = new Int32Array(groups.length + 1);
-          for (let gIdx = groups.length - 1; gIdx >= 0; gIdx -= 1) {
-            suffixLines[gIdx] = suffixLines[gIdx + 1] + groups[gIdx].maxMatches * groups[gIdx].len;
-            suffixCount[gIdx] = suffixCount[gIdx + 1] + groups[gIdx].maxMatches;
-          }
-          const used = new Uint8Array(n);
-          const groupChosenCounts = new Int32Array(groups.length);
-          let steps = 0;
-
-          const searchGroup = (
-            gIdx: number,
-            pIdx: number,
-            chosenInGroup: number,
-            accLines: number,
-            accCount: number,
-          ) => {
-            if (steps > 16384) return;
-            steps += 1;
-            if (gIdx === groups.length) {
-              if (accLines > bestTotalLines || (accLines === bestTotalLines && accCount > bestTotalCount)) {
-                bestTotalLines = accLines;
-                bestTotalCount = accCount;
-                bestMatched.clear();
-                for (let k = 0; k < groups.length; k += 1) {
-                  const take = groupChosenCounts[k];
-                  for (let c = 0; c < take; c += 1) {
-                    bestMatched.add(groups[k].entryIndices[c]);
-                  }
-                }
-              }
-              return;
-            }
-            const grp = groups[gIdx];
-            const remAllowed = Math.min(grp.maxMatches - chosenInGroup, grp.maxFromPos[pIdx]);
-            const maxL = accLines + remAllowed * grp.len + suffixLines[gIdx + 1];
-            const maxC = accCount + remAllowed + suffixCount[gIdx + 1];
-            if (maxL < bestTotalLines || (maxL === bestTotalLines && maxC <= bestTotalCount)) {
-              return;
-            }
-            if (chosenInGroup === grp.maxMatches || pIdx === grp.positions.length) {
-              groupChosenCounts[gIdx] = chosenInGroup;
-              searchGroup(gIdx + 1, 0, 0, accLines, accCount);
-              groupChosenCounts[gIdx] = 0;
-              return;
-            }
-            const startPos = grp.positions[pIdx];
-            let free = true;
-            for (let j = 0; j < grp.len; j += 1) {
-              if (used[startPos + j]) {
-                free = false;
-                break;
-              }
-            }
-            if (free) {
-              for (let j = 0; j < grp.len; j += 1) used[startPos + j] = 1;
-              let nextP = pIdx + 1;
-              while (nextP < grp.positions.length && grp.positions[nextP] < startPos + grp.len) {
-                nextP += 1;
-              }
-              searchGroup(gIdx, nextP, chosenInGroup + 1, accLines + grp.len, accCount + 1);
-              for (let j = 0; j < grp.len; j += 1) used[startPos + j] = 0;
-            }
-            searchGroup(gIdx, pIdx + 1, chosenInGroup, accLines, accCount);
-          };
-
-          searchGroup(0, 0, 0, 0, 0);
-        }
-      }
-
-      for (const entry of voEntries) {
-        if (bestMatched.has(entry.index)) entry.matched = true;
-      }
-    }
-    const voiceoverLines = voEntries.filter((entry) => !entry.matched).map((entry) => entry.normalizedBlock);
-
-    if (dialogueTags.length > 0) {
-      const joinedTags = dialogueTags.join(" ");
-      if (bodyPromptLines.length > 0) {
-        const lastIdx = bodyPromptLines.length - 1;
-        bodyPromptLines[lastIdx] = [bodyPromptLines[lastIdx].trimEnd(), joinedTags].filter(Boolean).join(" ");
-      } else {
-        bodyPromptLines.push(joinedTags);
-      }
-    }
-    const nextVideoPrompt = [...bodyPromptLines, ...avoidPromptLines].join("\n").replace(/^\n+|\n+$/g, "") || null;
-    const nextFields: Shot = { video_prompt: nextVideoPrompt, utterances: [] };
-    if (voiceoverLines.length > 0) {
-      if (kind === "scenes") {
-        nextFields.voiceover = [existingVoRaw, ...voiceoverLines].filter(Boolean).join("\n");
-      } else {
-        nextFields[body] = [existingVoRaw, ...voiceoverLines].filter(Boolean).join("\n");
-      }
-    }
-    patch(nextFields);
-  };
   return <div className="space-y-3.5 text-sm">
     <ModelSetupStrip image={modelSetup(value.image_model || defaultImage, modelMeta.options?.image_backends)} video={dock.videoSetup} />
     <section className={cardClass} aria-label={t("shots_preview_image")}>
@@ -873,40 +550,6 @@ function StoryboardFields({
             disabled={disabled}
             onChange={(voiceover) => patch({ voiceover })}
           />
-        )}
-        {lines.length > 0 && (
-          <div className="space-y-2 border-t border-border/50 pt-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
-              <span className="font-medium">{speech || t("shots_no_lines")}</span>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                data-testid="migrate-legacy-utterances"
-                onClick={migrateLegacyUtterances}
-              >
-                {t("shots_migrate_legacy_utterances")}
-              </Button>
-            </div>
-            <div className="space-y-1.5">
-              {lines.map((line, i) => (
-                <div key={i} className="flex items-start gap-1.5 rounded-xl bg-background/70 p-1.5 ring-1 ring-border/40">
-                  {line.kind === "dialogue" ? (
-                    <Input className="h-7 w-20 shrink-0 rounded-lg border-transparent bg-muted/60 px-2 text-xs font-medium"
-                      aria-label={t("script_speaker")} placeholder={t("script_speaker")} value={line.speaker}
-                      onChange={(e) => updateLine(i, { ...line, speaker: e.target.value })} />
-                  ) : (
-                    <span className="flex h-7 shrink-0 items-center rounded-lg bg-primary/10 px-2 text-xs font-medium text-primary">{t("script_voiceover")}</span>
-                  )}
-                  <Textarea className="min-h-7 flex-1 resize-none rounded-lg border-transparent bg-transparent px-1.5 py-1 text-xs leading-relaxed shadow-none focus-visible:ring-0"
-                    rows={1} aria-label={t("script_line")} value={line.text}
-                    onChange={(e) => updateLine(i, { ...line, text: e.target.value })} />
-                  <Button variant="ghost" size="icon-xs" className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground" aria-label={t("script_delete_line")}
-                    onClick={() => setLines(lines.filter((_, index) => index !== i))}><X className="size-3.5" /></Button>
-                </div>
-              ))}
-            </div>
-          </div>
         )}
         {storyboardMixedSpeech && <MixedSpeechAlert />}
         <div className="border-t border-border/50 pt-2.5">

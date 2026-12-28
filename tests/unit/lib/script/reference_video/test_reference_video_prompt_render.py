@@ -52,9 +52,9 @@ _SOFT = VoiceRenderSettings()
 _TEXT = "\n".join(
     [
         "镜头1：夜色下的 @[酒馆]，@[张三] 推门而入，手按 @[长剑]。",
-        "@[张三]：{今晚的酒，我请。}",
+        '<say who="张三">今晚的酒，我请。</say>',
         "镜头2：吧台后有人抬头。",
-        "@[李四]：{你终于来了。}",
+        '<say who="李四">你终于来了。</say>',
     ]
 )
 
@@ -195,10 +195,10 @@ def test_inline_say_offscreen_binds_voice_without_reference_image():
     assert "<李四>说：“开门！”" in rendered.prompt
 
 
-def test_unregistered_speaker_line_is_sent_verbatim_with_warning():
-    rendered = render_unit_prompt("镜头1：黑场。\n@[路人]：{你好。}", _project(), [], _SOFT)
-    assert "@[路人]：{你好。}" in rendered.prompt
-    assert "说 {你好。}" not in rendered.prompt
+def test_unregistered_speaker_line_renders_plain_speaker_name_with_warning():
+    rendered = render_unit_prompt('镜头1：黑场。\n<say who="路人">你好。</say>', _project(), [], _SOFT)
+    assert "路人说：“你好。”" in rendered.prompt
+    assert "<路人>" not in rendered.prompt
     assert {"key": WARN_UNREGISTERED_SPEAKER, "params": {"name": "路人"}} in rendered.warnings
 
 
@@ -249,7 +249,7 @@ def test_combining_char_name_renders_identically_in_every_encoding_pairing(regis
         "scenes": {},
         "props": {},
     }
-    text = f"镜头1：夜色下，@[{written}] 推门而入。\n@[{written}]：{{Tôi đến rồi.}}"
+    text = f'镜头1：夜色下，@[{written}] 推门而入。\n<say who="{written}">Tôi đến rồi.</say>'
 
     rendered = render_unit_prompt(
         text,
@@ -302,7 +302,7 @@ def test_out_of_bounds_audio_path_also_degrades_as_unavailable(tmp_path):
     assert audio_ready == {}
 
     rendered = render_unit_prompt(
-        "镜头1：开场。\n@[张三]：{我来了}",
+        '镜头1：开场。\n<say who="张三">我来了</say>',
         project,
         _refs(("character", "张三")),
         VoiceRenderSettings(
@@ -367,7 +367,10 @@ def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
     from lib.script.reference_video.prompt_render import render_video_unit_prompt
 
     project = _project_with_derivatives()
-    unit = {"unit_id": "E1U001", "text": "@[酒馆] 里，@[张三] 与 @[张三/劲装] 对峙。\n@[张三]：{今晚的酒，我请。}"}
+    unit = {
+        "unit_id": "E1U001",
+        "text": '@[酒馆] 里，@[张三] 与 @[张三/劲装] 对峙。\n<say who="张三">今晚的酒，我请。</say>',
+    }
     settings = VoiceRenderSettings(voice_consistency="native", max_reference_audio=3, model_id="doubao-seedance-2-0")
     refs = _refs(("scene", "酒馆"), ("character", "张三"), ("character", "张三/劲装"))
     catalog = build_reference_catalog(project)

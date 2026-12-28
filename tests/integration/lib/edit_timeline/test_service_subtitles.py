@@ -29,7 +29,7 @@ def _lines(media) -> list[tuple[str, int, str, str | None]]:
 
 def _voiceover(pm: ProjectManager, text: str) -> None:
     script = pm.load_script("demo", "episode_1.json")
-    script["video_units"][1]["text"] = text
+    script["video_units"][1]["voiceover"] = text
     pm.save_script("demo", script, "episode_1.json")
 
 
@@ -75,7 +75,7 @@ async def test_override_follows_the_revision_without_touching_the_script(
 async def test_only_the_selected_sentence_changes_among_repeats_reuse_and_split(
     pm: ProjectManager, service: EditTimelineService, install_video: Callable[[str, float], None]
 ) -> None:
-    _voiceover(pm, "{等等。船来了。等等。}")
+    _voiceover(pm, "等等。船来了。等等。")
     install_video("E1U2", 1.5)
     created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
     timeline_id = created.timeline.id
@@ -133,11 +133,11 @@ async def test_only_the_selected_sentence_changes_among_repeats_reuse_and_split(
     assert readout.clips[1].subtitles[-1].text == "等一下。"
 
     # 台词变了：第 2 句不再是原句时改字失效，不会套到别的句子上；台词改回后恢复
-    _voiceover(pm, "{船来了。等等。}")
+    _voiceover(pm, "船来了。等等。")
     readout = await service.read("demo", timeline_id)
     assert [item.active for item in readout.subtitle_overrides] == [False]
     assert [line.text for line in readout.clips[1].subtitles] == ["船来了。", "等等。"]
-    _voiceover(pm, "{等等。船来了。等等。}")
+    _voiceover(pm, "等等。船来了。等等。")
     assert [item.active for item in (await service.read("demo", timeline_id)).subtitle_overrides] == [True]
 
 
@@ -161,7 +161,7 @@ async def test_script_change_during_media_load_rejects_entire_subtitle_batch(
 ) -> None:
     created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
     timeline_id = created.timeline.id
-    editor = _editor_with_concurrent_script_change(pm, "{下雨了}")
+    editor = _editor_with_concurrent_script_change(pm, "下雨了")
     with pytest.raises(EditTimelineError) as error:
         await _edit(
             editor,
@@ -184,7 +184,7 @@ async def test_unique_source_moves_during_media_load_and_receipt_uses_current_se
     pm: ProjectManager, service: EditTimelineService
 ) -> None:
     created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
-    editor = _editor_with_concurrent_script_change(pm, "{下雨了。风起了}")
+    editor = _editor_with_concurrent_script_change(pm, "下雨了。风起了")
 
     written = await _edit(editor, created.timeline.id, created.revision, _subtitle("c2", "风起了", "起风了"))
 
@@ -227,13 +227,13 @@ async def test_revoke_inactive_override_only_by_saved_source(pm: ProjectManager,
     created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
     timeline_id = created.timeline.id
     changed = await _edit(service, timeline_id, created.revision, _subtitle("c2", "风起了", "起风了"))
-    _voiceover(pm, "{下雨了}")
+    _voiceover(pm, "下雨了")
     for source, text in (("风起了", "大风"), ("下雨了", None)):
         with pytest.raises(EditTimelineError) as error:
             await _edit(service, timeline_id, changed.revision, _subtitle("c2", source, text, 0))
         assert error.value.params["field"] == "source"
     await _edit(service, timeline_id, changed.revision, _subtitle("c2", "风起了", None, 0))
-    _voiceover(pm, "{风起了}")
+    _voiceover(pm, "风起了")
     detail = await service.read("demo", timeline_id)
     assert not detail.subtitle_overrides
     assert detail.clips[1].subtitles[0].text == "风起了"
@@ -243,7 +243,7 @@ async def test_revoke_inactive_override_only_by_saved_source(pm: ProjectManager,
 async def test_missing_glyphs_follow_visible_subtitles_per_clip(
     pm: ProjectManager, service: EditTimelineService, source: str, text: str, affected: str
 ) -> None:
-    _voiceover(pm, "{" + source + "}")
+    _voiceover(pm, source)
     created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
     await _edit(
         service,

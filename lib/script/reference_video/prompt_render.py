@@ -16,6 +16,7 @@ from lib.script.reference_video.text_parser import (
     extract_mentions,
     render_mentions_as_subjects,
     resolve_references,
+    split_prompt_lines,
     split_speech_line,
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
@@ -306,19 +307,15 @@ _MARK_SPACES = " \t\u3000"
 
 def _render_segment_two(text: str, subjects: Collection[str], characters: dict, catalog: ReferenceCatalog) -> str:
     lines: list[str] = []
-    for line in text.splitlines():
+    for line in split_prompt_lines(text):
         pieces: list[str | None] = []
         for part in split_speech_line(line):
             if isinstance(part, str):
                 pieces.append(render_mentions_as_subjects(part, subjects))
-            elif not part.speaker:
-                pieces.append(None)
             elif part.speaker in characters:
                 pieces.append(f"<{_speaker_subject(part, catalog)}>说：“{part.text}”")
-            elif part.syntax == "say":
-                pieces.append(f"{part.speaker_reference}说：“{part.text}”")
             else:
-                pieces.append(render_mentions_as_subjects(part.raw, subjects))
+                pieces.append(f"{part.speaker_reference}说：“{part.text}”")
         lines.append(_join_line_pieces(pieces))
     return "\n".join(line for line in lines if line.strip())
 

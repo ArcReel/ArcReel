@@ -56,7 +56,7 @@ from lib.script.patch_operations import PatchMoveOperation as MoveAfterOperation
 from lib.script.patch_operations import PatchRemoveOperation as RemoveOperation
 from lib.script.patch_operations import PatchUpdateOperation as UpdateOperation
 from lib.script.prompt_authoring_scope import VISUAL_LAYER_FIELDS, visual_layer_complete
-from lib.script.reference_video.text_parser import has_say_tag, referenced_asset_names, speech_speaker_references
+from lib.script.reference_video.text_parser import referenced_asset_names, speech_speaker_references
 from lib.script.script_editor import (
     ScriptEditError,
     new_item_id,
@@ -607,10 +607,10 @@ class ScriptBatchEditor:
                         not is_history_op
                         and row_entry is not None
                         and (
-                            _uses_say_or_voiceover(row_entry[1])
-                            or (
-                                admission_kind == "video_units"
-                                and (before_row is None or before_row.get("text") != row_entry[1].get("text"))
+                            before_row is None
+                            or any(
+                                before_row.get(f) != row_entry[1].get(f)
+                                for f in ("text", "video_prompt", "voiceover", "novel_text", "voiceover_text")
                             )
                         )
                     )
@@ -799,7 +799,7 @@ _BLANK_ITEM_FIELDS: dict[str, dict[str, Any]] = {
         "characters_in_scene": [],
         "scenes": [],
         "props": [],
-        "utterances": [],
+        "voiceover": "",
     },
     "shots": {
         "section": "",
@@ -995,9 +995,6 @@ def _unregistered_assets(
                 for pos, name in enumerate(item[field]):
                     if not catalog.lookup(asset_type, name):
                         missing.setdefault(name, (item[key], (kind, index, field, pos)))
-        for pos, line in enumerate(item.get("utterances", [])):
-            if (speaker := line.get("speaker")) and not catalog.lookup("character", speaker):
-                missing.setdefault(speaker, (item[key], (kind, index, "utterances", pos, "speaker")))
         for field in VISUAL_LAYER_FIELDS[kind]:
             text = item.get(field) or ""
             for name in referenced_asset_names(text):
@@ -1008,15 +1005,6 @@ def _unregistered_assets(
                 if not catalog.lookup("character", name):
                     missing.setdefault(name, (item[key], (kind, index, speech_field)))
     return missing
-
-
-def _uses_say_or_voiceover(item: Mapping[str, Any]) -> bool:
-    for field in ("text", "video_prompt"):
-        value = item.get(field)
-        if isinstance(value, str) and has_say_tag(value):
-            return True
-    voiceover = item.get("voiceover")
-    return isinstance(voiceover, str) and bool(voiceover.strip())
 
 
 def _speech_problem_action_hint(code: SpeechProblemCode) -> str:

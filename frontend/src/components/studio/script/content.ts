@@ -1,21 +1,20 @@
 import {
-  escapePlainPromptText,
   formatSayTag,
   hasSpokenText,
   humanizePromptText,
   isSpeechMark,
   lineSpeechMarks,
+  normalizePromptSource,
   speakerReferenceOf,
   splitScriptLines,
   splitSpeechLine,
 } from "@/utils/reference-mentions";
 import type { SourceAnchor } from "@/types/projects/script-shared";
-import type { EpisodeScript, ProjectData, Utterance } from "@/types";
+import type { EpisodeScript, ProjectData } from "@/types";
 
 export type Kind = "segments" | "scenes" | "shots" | "video_units";
 export type Shot = Record<string, unknown> & {
   duration_seconds?: number | null;
-  utterances?: Utterance[];
   voiceover?: string;
   end_frame_image?: string | null;
   section?: string;
@@ -83,7 +82,7 @@ export function blank(kind: Kind, excerpt = ""): Shot {
     ...(kind === "segments" ? {} : { source_text: excerpt }),
     ...(kind === "video_units" || kind === "scenes" ? { voiceover: "" } : {}),
     ...(kind === "shots" ? { section: "", products_in_shot: [] } : {}),
-    ...(cast ? { [cast]: [], scenes: [], props: [], image_prompt: null, video_prompt: null, utterances: [] } : {}),
+    ...(cast ? { [cast]: [], scenes: [], props: [], image_prompt: null, video_prompt: null } : {}),
   };
 }
 
@@ -96,28 +95,18 @@ export function textFor(shot: Shot, kind: Kind): string {
   const inlineVideoLines =
     kind !== "video_units" && shot.video_prompt
       ? splitScriptLines(shot.video_prompt).flatMap((line) =>
-          lineSpeechMarks(line)
-            .filter((mark) => Boolean(mark.speaker))
-            .map((mark) => `${speakerReferenceOf(mark)} · ${mark.text}`),
+          lineSpeechMarks(line).map((mark) => `${speakerReferenceOf(mark)} · ${mark.text}`),
         )
       : [];
   return (
-    [
-      formattedBody,
-      shot.voiceover,
-      ...inlineVideoLines,
-      ...(shot.utterances ?? []).map((line) => (line.speaker ? line.speaker + " · " + line.text : line.text)),
-    ]
-      .filter(Boolean)
-      .join("\n") ||
+    [formattedBody, shot.voiceover, ...inlineVideoLines].filter(Boolean).join("\n") ||
     shot.image_prompt ||
     shot.source_text ||
     ""
   );
 }
 
-// eslint-disable-next-line no-control-regex -- 对齐跨语言换行符集合
-const SENTENCE_END_SPLIT_RE = /(?<=[。！？.!?\r\n\v\f\x1c-\x1e\x85\u2028\u2029])/u;
+const SENTENCE_END_SPLIT_RE = /(?<=[。！？.!?\n])/u;
 
 function splitAtNonBlankMidpoint(units: string[]): [string, string] | null {
   const nonBlank = units.flatMap((unit, index) => (hasSpokenText(unit) ? [index] : []));
@@ -131,21 +120,22 @@ function splitAtNonBlankMidpoint(units: string[]): [string, string] | null {
   return [units.slice(0, splitAfter + 1).join(""), units.slice(splitAfter + 1).join("")];
 }
 
-function halve(text: string): [string, string] {
+function halve(rawText: string): [string, string] {
+  const text = normalizePromptSource(rawText);
   return (
     splitAtNonBlankMidpoint(text.split(SENTENCE_END_SPLIT_RE)) ??
     splitAtNonBlankMidpoint(Array.from(text)) ?? [text, ""]
   );
 }
 
-function splitReference(text: string) {
-  const lines = splitScriptLines(text);
+function splitPromptText(rawText: string): [string, string] {
+  const lines = splitScriptLines(rawText);
   const nonBlankIndices = lines.flatMap((line, index) => (hasSpokenText(line) ? [index] : []));
   if (nonBlankIndices.length > 1) {
     const splitAfter = nonBlankIndices[Math.ceil(nonBlankIndices.length / 2) - 1];
     return [lines.slice(0, splitAfter + 1).join("\n") + "\n", lines.slice(splitAfter + 1).join("\n")];
   }
-  const activeLine = nonBlankIndices.length === 1 ? lines[nonBlankIndices[0]] : text;
+  const activeLine = nonBlankIndices.length === 1 ? lines[nonBlankIndices[0]] : normalizePromptSource(rawText);
   const parts = splitSpeechLine(activeLine);
   const firstMarkIndex = parts.findIndex(isSpeechMark);
   if (firstMarkIndex < 0) return activeLine.includes("@[") ? [activeLine, ""] : halve(activeLine);
@@ -164,33 +154,12 @@ function splitReference(text: string) {
     return [before + mark.raw, after];
   }
   const [a, b] = halve(mark.text);
-  if (!hasSpokenText(b) && !hasSpokenText(after)) {
-    if (!mark.speaker) {
-      // eslint-disable-next-line no-control-regex -- 对齐行内空白定义
-      const labelMatch = /(?:^|[\s\x1f。！？；，、,.!?;])((?:旁白|画外音)[\s\x1f]*[：:][\s\x1f]*)$/u.exec(before);
-      if (labelMatch) {
-        const labelStart = before.length - labelMatch[1].length;
-        const proseBeforeLabel = before.slice(0, labelStart);
-        if (hasSpokenText(proseBeforeLabel)) {
-          return [proseBeforeLabel, before.slice(labelStart) + mark.raw + after];
-        }
-        return [before + mark.raw, after];
-      }
-    }
-    if (hasSpokenText(before)) {
-      return [before, mark.raw + after];
-    }
+  if (!hasSpokenText(b) && !hasSpokenText(after) && hasSpokenText(before)) {
+    return [before, mark.raw + after];
   }
-  if (mark.syntax === "say" && mark.speaker) {
-    const who = speakerReferenceOf(mark);
-    const first = hasSpokenText(a) ? formatSayTag(who, a) : a;
-    const second = hasSpokenText(b) ? formatSayTag(who, b) : b;
-    return [before + first, second + after];
-  }
-  const searchFrom = mark.speaker && mark.raw.startsWith("@[") ? mark.raw.indexOf("]") + 1 : 0;
-  const prefix = mark.raw.slice(0, mark.raw.indexOf("{", searchFrom) + 1);
-  const first = hasSpokenText(a) ? `${prefix}${escapePlainPromptText(a)}}` : "";
-  const second = hasSpokenText(b) ? `${prefix}${escapePlainPromptText(b)}}` : "";
+  const who = speakerReferenceOf(mark);
+  const first = hasSpokenText(a) ? formatSayTag(who, a) : a;
+  const second = hasSpokenText(b) ? formatSayTag(who, b) : b;
   return [before + first, second + after];
 }
 
@@ -202,14 +171,14 @@ export function splitDuration(duration: Shot["duration_seconds"], index: number)
 export function splitShot(shot: Shot, kind: Kind): Shot[] {
   const { body } = shapes[kind];
   const parts: Shot[] = [0, 1].map((i) => ({ ...shot, duration_seconds: splitDuration(shot.duration_seconds, i) }));
-  const lines = shot.utterances ?? [];
   const text = shot[body] ?? "";
-  const hasInlinePromptSpeech =
+  const hasInlineSpeech =
     kind === "video_units"
       ? splitScriptLines(text).some((line) => lineSpeechMarks(line).length > 0)
       : Boolean(shot.video_prompt && splitScriptLines(shot.video_prompt).some((line) => lineSpeechMarks(line).length > 0));
+
   if (shot.voiceover && hasSpokenText(shot.voiceover)) {
-    if (lines.length > 0 || hasInlinePromptSpeech) {
+    if (hasInlineSpeech) {
       parts[0].voiceover = "";
       parts[1].voiceover = shot.voiceover;
     } else {
@@ -218,12 +187,16 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
       parts[1].voiceover = voSecond || "";
     }
   }
-  if (kind !== "video_units" && hasInlinePromptSpeech && shot.video_prompt) {
-    const [vp0, vp1] = splitReference(shot.video_prompt);
+
+  if (kind === "video_units") {
+    [parts[0][body], parts[1][body]] = splitPromptText(text);
+    return parts;
+  }
+
+  if (hasInlineSpeech && shot.video_prompt) {
+    const [vp0, vp1] = splitPromptText(shot.video_prompt);
     parts[0].video_prompt = vp0 || null;
     parts[1].video_prompt = vp1 || null;
-    parts[0].utterances = [];
-    parts[1].utterances = lines;
     if (body === "voiceover_text") {
       parts[0][body] = "";
       parts[1][body] = text;
@@ -232,26 +205,7 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
     }
     return parts;
   }
-  const singleUtteranceSplit = lines.length === 1 ? halve(lines[0].text) : null;
-  if (lines.length > 1) {
-    const at = Math.ceil(lines.length / 2);
-    parts[0].utterances = lines.slice(0, at);
-    parts[1].utterances = lines.slice(at);
-    if (body === "voiceover_text") parts[0][body] = "";
-    else if (body !== "scene_description") parts[1][body] = "";
-  } else if (singleUtteranceSplit && hasSpokenText(singleUtteranceSplit[0]) && hasSpokenText(singleUtteranceSplit[1])) {
-    const [first, second] = singleUtteranceSplit;
-    parts[0].utterances = [{ ...lines[0], text: first }];
-    parts[1].utterances = [{ ...lines[0], text: second }];
-    if (body === "voiceover_text") parts[0][body] = "";
-    else if (body !== "scene_description") parts[1][body] = "";
-  } else if (lines.length === 1 && body === "voiceover_text") {
-    parts[1].utterances = [];
-    parts[0][body] = "";
-    parts[1][body] = text;
-  } else {
-    [parts[0][body], parts[1][body]] = kind === "video_units" ? splitReference(text) : halve(text);
-    if (lines.length) parts[1].utterances = [];
-  }
+
+  [parts[0][body], parts[1][body]] = halve(text);
   return parts;
 }

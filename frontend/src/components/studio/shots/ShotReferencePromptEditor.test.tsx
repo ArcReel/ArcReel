@@ -239,7 +239,7 @@ describe("ShotReferencePromptEditor current reference images strip", () => {
     render(
       <ControlledCard
         unit={mkUnit({
-          text: "@[酒馆]里，@[张三]：{来了} @[主角]拔剑，再次望向@[酒馆]，身旁是@[张三]和@[路人]。",
+          text: '@[酒馆]里，<say who="张三">来了</say> @[主角]拔剑，再次望向@[酒馆]，身旁是@[张三]和@[路人]。',
         })}
       />,
     );
@@ -347,11 +347,29 @@ describe("MentionPicker", () => {
 
 it("highlights speech, keeps the source read-only and closes suggestions with Escape", async () => {
   const user = userEvent.setup();
-  render(<ControlledCard unit={mkUnit({ text: "@[主角]：{到家了}", source_text: "旧城的傍晚" })} />);
+  render(<ControlledCard unit={mkUnit({ text: '<say who="主角">到家了</say>', source_text: "旧城的傍晚" })} />);
   expect(screen.getByTitle("主角")).toHaveTextContent("到家了");
   expect(screen.getByText("旧城的傍晚").closest("details")).not.toHaveAttribute("open");
   await user.type(screen.getByRole("combobox"), " @");
   await screen.findByRole("listbox");
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+});
+
+it("exits active say mark with ArrowRight at the end of a paragraph", async () => {
+  const user = userEvent.setup();
+  let latest = "";
+  render(
+    <ControlledCard
+      unit={mkUnit({ text: "" })}
+      onChange={(next) => {
+        latest = next;
+      }}
+    />,
+  );
+  const editor = screen.getByRole("combobox");
+  await user.type(editor, "车窗内传来 @主");
+  await user.click(await screen.findByTestId("picker-say-主角"));
+  await user.keyboard("别等我了{ArrowRight}，汽笛长鸣。");
+  expect(latest).toBe('车窗内传来 <say who="主角">别等我了</say>，汽笛长鸣。');
 });

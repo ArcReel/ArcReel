@@ -99,9 +99,9 @@ def test_reference_speech_warns_only_when_spoken_lines_exceed_duration(tmp_path:
     project.update(source_language="zh", speech_rate_units_per_second=4)
     script = _valid_reference_script()
     script["video_units"] = [
-        {"unit_id": "E1U1", "text": "@[张三]{快开门啊} {天亮了啊}", "duration_seconds": 1},
+        {"unit_id": "E1U1", "text": '<say who="张三">快开门啊天亮了啊</say>', "duration_seconds": 1},
         {"unit_id": "E1U2", "text": "推门，长时间凝望远方。" * 20, "duration_seconds": 1},
-        {"unit_id": "E1U3", "text": "{好}", "duration_seconds": 8},
+        {"unit_id": "E1U3", "text": "空镜", "voiceover": "好", "duration_seconds": 8},
     ]
     result = DataValidator().validate_episode_payload(tmp_path, project, script)
     assert result.valid
@@ -143,4 +143,7 @@ def test_drama_validator_reports_unhashable_utterance_kind_without_crashing(tmp_
     }
     result = DataValidator().validate_episode_payload(tmp_path, project, script)
     assert not result.valid
-    assert any(msg.key == "val_utterance_kind_invalid" for msg in result.error_messages)
+    assert any(
+        msg.key == "val_field_invalid" and "utterances" in str(msg.params.get("field", ""))
+        for msg in result.error_messages
+    )

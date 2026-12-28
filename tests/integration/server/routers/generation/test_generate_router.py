@@ -422,6 +422,7 @@ class TestGenerateRouter:
         assert detail["unit_id"] == "E1S01"
         assert problem["code"] == "mixed_speech"
         assert [tuple(location["path"]) for location in problem["locations"]] == list(case.expected_locations)
+        assert [location["line"] for location in problem["locations"]] == list(case.expected_lines)
         assert problem["reason"] == "character_and_narrator_mixed"
         assert problem["action"] == "replan_unit"
         assert (await queue.list_tasks(project_name="demo"))["items"] == []

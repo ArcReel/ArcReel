@@ -74,8 +74,7 @@ def _narration_script() -> dict[str, Any]:
                 "scenes": ["杂货店"],
                 "props": [],
                 "image_prompt": "@[老王] 推开 @[杂货店] 的门",
-                "video_prompt": "推门",
-                "utterances": [{"speaker": "老王", "kind": "dialogue", "text": "开张了"}],
+                "video_prompt": '推门 <say who="老王">开张了</say>',
             }
         ],
     }
@@ -89,7 +88,11 @@ def _reference_script() -> dict[str, Any]:
         "summary": "摘要",
         "novel": {"title": "小说", "chapter": "第二章"},
         "video_units": [
-            {"unit_id": "E2U1", "text": "@[老王] 走进 @[杂货店]\n@[老王]{今天进货}", "duration_seconds": 8}
+            {
+                "unit_id": "E2U1",
+                "text": '@[老王] 走进 @[杂货店]\n<say who="老王">今天进货</say>',
+                "duration_seconds": 8,
+            }
         ],
     }
 
@@ -112,8 +115,8 @@ class TestMergeIntoAsset:
         segment = _script(pm, 1)["segments"][0]
         assert segment["characters_in_segment"] == ["王建国"]
         assert segment["image_prompt"] == "@[王建国] 推开 @[杂货店] 的门"
-        assert segment["utterances"][0]["speaker"] == "王建国"
-        assert _script(pm, 2)["video_units"][0]["text"] == "@[王建国] 走进 @[杂货店]\n@[王建国]{今天进货}"
+        assert segment["video_prompt"] == '推门 <say who="王建国">开张了</say>'
+        assert _script(pm, 2)["video_units"][0]["text"] == '@[王建国] 走进 @[杂货店]\n<say who="王建国">今天进货</say>'
 
     def test_dry_run_reports_per_episode_without_writing_and_matches_the_execution(self, pm: ProjectManager) -> None:
         pm.save_script(PROJECT, _narration_script(), "episode_1.json")
@@ -125,7 +128,7 @@ class TestMergeIntoAsset:
         assert preview.dry_run is True
         assert preview.aliases_added == ("老王", "王叔")
         assert preview.episodes == (
-            AssetMergeEpisodeImpact(episode=1, script=1, prompt_text=1, speaker=1),
+            AssetMergeEpisodeImpact(episode=1, script=1, prompt_text=2),
             AssetMergeEpisodeImpact(episode=2, prompt_text=2),
         )
         assert pm.load_project(PROJECT) == project_before
@@ -152,9 +155,8 @@ def _drama_script() -> dict[str, Any]:
                 "characters_in_scene": ["黑衣人"],
                 "scenes": ["杂货店"],
                 "props": [],
-                "utterances": [{"kind": "dialogue", "speaker": "黑衣人", "text": "站住"}],
                 "image_prompt": "@[黑衣人] 立在 @[杂货店] 门外",
-                "video_prompt": "抬头",
+                "video_prompt": '抬头 <say who="黑衣人">站住</say>',
             }
         ],
     }
@@ -169,7 +171,7 @@ class TestMergeAsDerivative:
     def test_visual_references_point_at_the_derivative_and_speakers_at_the_base(self, stranger: ProjectManager) -> None:
         stranger.save_script(PROJECT, _drama_script(), "episode_1.json")
         reference = _reference_script()
-        reference["video_units"][0]["text"] = "@[黑衣人] 现身\n@[黑衣人]{把货交出来}"
+        reference["video_units"][0]["text"] = '@[黑衣人] 现身\n<say who="黑衣人">把货交出来</say>'
         stranger.save_script(PROJECT, reference, "episode_2.json")
 
         report = stranger.merge_asset(PROJECT, "characters", "黑衣人", "王建国", as_derivative=True)
@@ -181,9 +183,11 @@ class TestMergeAsDerivative:
         assert kept["derivatives"] == {"黑衣人": {"description": "一身黑衣，斗笠遮面", "character_sheet": ""}}
         scene = _script(stranger, 1)["scenes"][0]
         assert scene["characters_in_scene"] == ["王建国/黑衣人"]
-        assert scene["utterances"][0]["speaker"] == "王建国"
+        assert scene["video_prompt"] == '抬头 <say who="王建国">站住</say>'
         assert scene["image_prompt"] == "@[王建国/黑衣人] 立在 @[杂货店] 门外"
-        assert _script(stranger, 2)["video_units"][0]["text"] == "@[王建国/黑衣人] 现身\n@[王建国]{把货交出来}"
+        assert _script(stranger, 2)["video_units"][0]["text"] == (
+            '@[王建国/黑衣人] 现身\n<say who="王建国">把货交出来</say>'
+        )
 
 
 _ALICE_COAT = {"description": "旧大衣", "character_sheet": "characters/derivatives/Alice/coat.png"}
@@ -212,7 +216,7 @@ class TestMergeFoldsCaseOnlyDerivatives:
         segment = script["segments"][0]
         segment["characters_in_segment"] = cast
         segment["image_prompt"] = scene
-        segment["utterances"] = []
+        segment["video_prompt"] = "推门"
         pm.save_script(PROJECT, script, "episode_1.json")
 
     def test_the_merged_asset_derivatives_fold_into_the_derivative_it_becomes(self, cast: ProjectManager) -> None:
@@ -368,7 +372,7 @@ class TestMergeWithProducedArtifacts:
         units = [
             _unit("E2U1", "@[老王] 推门"),
             _unit("E2U2", "@[王建国] 等候"),
-            _unit("E2U3", "@[王建国] 点头\n@[老王]{来两斤米}"),
+            _unit("E2U3", '@[王建国] 点头\n<say who="老王">来两斤米</say>'),
         ]
         _write_episode(projects, 2, {"episode": 2, "video_units": units})
         for unit in units:

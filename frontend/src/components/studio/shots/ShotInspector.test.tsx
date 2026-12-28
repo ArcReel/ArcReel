@@ -453,48 +453,7 @@ it("renders dedicated voiceover box, alerts on mixed speech, and extracts legacy
   expect(screen.queryByTestId("mixed-speech-alert")).not.toBeInTheDocument();
 });
 
-it("prepends extracted inline legacy voiceover before existing voiceover to preserve backend reading order", async () => {
-  useProjectsStore.setState({
-    currentProjectName: target.project,
-    currentProjectData: {
-      title: "Demo",
-      content_mode: "drama",
-      generation_mode: "reference_video",
-      style: "",
-      episodes: [],
-      characters: {},
-      props: { "海报 旁白：{你好}": { description: "海报" } },
-    },
-  });
-  const refRead: EpisodeScriptRead = {
-    kind: "video_units",
-    file: "episode_1.json",
-    revision: 3,
-    status: "ready",
-    shots: [
-      shotFacts(
-        {
-          unit_id: target.id,
-          text: "Pan{第一句}{第二句}@[海报 旁白：{你好}]",
-          voiceover: "第三句",
-          duration_seconds: 5,
-        },
-        "video_units",
-      ),
-    ],
-  };
-  inspector(refRead);
-
-  fireEvent.click(screen.getByTestId("extract-legacy-voiceover"));
-  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch).toEqual({
-    text: "Pan @[海报 旁白：{你好}]",
-    voiceover: "第一句\n第二句\n第三句",
-  });
-  expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("第一句\n第二句\n第三句");
-  expect(screen.queryByTestId("extract-legacy-voiceover")).not.toBeInTheDocument();
-});
-
-it("migrates legacy storyboard utterances into inline <say> video_prompt and dedicated voiceover", async () => {
+it("warns on storyboard drama shots when inline <say> dialogue and dedicated voiceover coexist", () => {
   useProjectsStore.setState({
     currentProjectName: target.project,
     currentProjectData: {
@@ -517,19 +476,8 @@ it("migrates legacy storyboard utterances into inline <say> video_prompt and ded
           scene_id: target.id,
           scene_description: "雨夜走廊",
           image_prompt: "中景",
-          video_prompt: "  Avoid:字幕",
-          voiceover: "A\nB\nA\nA\nA\nA\nA\nA",
-          utterances: [
-            { kind: "dialogue", speaker: "林晓/少年", text: "喂？" },
-            { kind: "dialogue", speaker: "林晓/成年", text: "喂？" },
-            { kind: "voiceover", speaker: null, text: "A" },
-            { kind: "voiceover", speaker: null, text: "A" },
-            { kind: "voiceover", speaker: null, text: "A" },
-            { kind: "voiceover", speaker: null, text: "A" },
-            { kind: "voiceover", speaker: null, text: "A" },
-            { kind: "voiceover", speaker: null, text: "A" },
-            { kind: "voiceover", speaker: null, text: "A\nB" },
-          ],
+          video_prompt: '推近 <say who="林晓">谁在那里？</say>',
+          voiceover: "夜色渐沉。",
         },
         "scenes",
       ),
@@ -538,14 +486,8 @@ it("migrates legacy storyboard utterances into inline <say> video_prompt and ded
   inspector(dramaRead);
 
   expect(screen.getByTestId("mixed-speech-alert")).toBeVisible();
-  fireEvent.click(screen.getByTestId("migrate-legacy-utterances"));
-
-  expect(screen.getAllByTestId("say-speaker-badge")).toHaveLength(2);
-  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch.video_prompt).toBe(
-    '<say who="林晓/少年">喂？</say> <say who="林晓/成年">喂？</say>\nAvoid:字幕',
-  );
-  expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("A\nB\nA\nA\nA\nA\nA\nA");
-  expect(screen.queryByTestId("migrate-legacy-utterances")).not.toBeInTheDocument();
+  expect(screen.getByTestId("say-speaker-badge")).toHaveTextContent("林晓");
+  expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("夜色渐沉。");
 });
 
 it("saves empty string when clearing persisted voiceover", async () => {
