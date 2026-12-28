@@ -15,7 +15,10 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
 import { dismissOnEscape, dismissOnFocusLeave } from "@/utils/inline-confirm";
 import { AssetRowsSkeleton } from "../shared/StudioSkeleton";
-import { useActiveCandidateGroup, type useVersions, VersionReadFailure, versionUrl } from "../shared/versions";
+import { useActiveCandidateGroup, useVersions, VersionReadFailure, versionUrl } from "../shared/versions";
+import { dismissEvaluation } from "@/api/versions";
+import type { EvaluationFlag } from "@/types/media-evaluation";
+import { useAssetEvaluations } from "./useAssetEvaluations";
 import { useTrackWrite } from "./model/useAssetWrites";
 
 interface VersionDeleteButtonProps {
@@ -87,13 +90,27 @@ function VersionDeleteButton({ version, blocked, deleting, onConfirm }: VersionD
   );
 }
 
+export function useAssetVersions(
+  project: string, resource: string, id: string, track: ReturnType<typeof useTrackWrite>, enabled = true,
+) {
+  const { t } = useTranslation("dashboard");
+  const history = useVersions(project, resource, id, enabled);
+  const [comparison, compare] = useState<string>();
+  const evaluation = useAssetEvaluations(project)?.[id]?.find(item => item.resource_type === resource);
+  const inspection = {
+    evaluation,
+    onDismiss: (flag: EvaluationFlag) => track(dismissEvaluation(project, id, flag).then(() => refreshAfterWrite(project, t))),
+    onCompare: enabled && (history.list?.length ?? 0) > 1 ? () => compare("") : undefined,
+  };
+  return { ...history, comparison, compare, inspection };
+}
+
 export function AssetVersions({ assetType, projectName, resourceType, resourceId, history, busy, checkBusy }: {
-  assetType: AssetSheetType; projectName: string; resourceType: string; resourceId: string; history: ReturnType<typeof useVersions>;
+  assetType: AssetSheetType; projectName: string; resourceType: string; resourceId: string; history: ReturnType<typeof useAssetVersions>;
   busy?: boolean; checkBusy: () => boolean;
 }) {
   const { t } = useTranslation("dashboard");
-  const { list, retry, refresh } = history;
-  const [comparison, compare] = useState<string>();
+  const { list, retry, refresh, comparison, compare } = history;
   const [selected, setSelected] = useState<number>();
   const [writing, setWriting] = useState(false);
   const track = useTrackWrite();
@@ -179,7 +196,7 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
             {preview.prompt || t(preview.source === "manual_upload" ? "version_manual_upload" : "version_no_notes")}
           </p>
           {list.length > 1 && <Button size="sm" variant="ghost" onClick={() => compare("")}>{t("shots_compare_in_viewer")}</Button>}
-          {(!preview.is_current || resourceType === "character_derivatives") && <VersionActions project={projectName} resource={resourceType} id={resourceId} info={preview} />}
+          {(!preview.is_current || resourceType === "character_derivatives") && <VersionActions project={projectName} resource={resourceType} id={resourceId} info={preview} inspectionShown={preview.version === history.inspection.evaluation?.version} />}
           {!preview.is_current && preview.restorable !== false && <Button size="sm" variant="outline" disabled={busy || writing}
             onClick={() => void track(write(preview, "switch"))}>{t("switch_to_version")}</Button>}
         </div>

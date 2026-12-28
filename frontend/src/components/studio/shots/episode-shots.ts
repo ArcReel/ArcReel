@@ -113,23 +113,35 @@ export function useShotRead() {
   return read;
 }
 
-export function useEpisodeShotStatus(project: string, episode: number | null, enabled: boolean) {
+export function useShotEvaluations(project: string, episode: number | null, attempt = 0) {
   const snapshot = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
   const revision = useProjectsStore((s) => s.activeEpisodeScript.revision);
   const [evaluations, setEvaluations] = useState<{ project: string; episode: number; data: Record<string, ShotEvaluation[]> }>();
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<
-    | { project: string; episode: number; ok: true; data: EpisodeShotStatusResponse }
-    | { project: string; episode: number; ok: false }
-  >();
   useEffect(() => {
-    if (!enabled || episode === null) return;
+    if (episode === null) return;
     const controller = new AbortController();
     void shotEvaluations(project, episode, controller.signal).then(data => {
       if (!controller.signal.aborted) setEvaluations({ project, episode, data });
     }).catch(() => {
       if (!controller.signal.aborted) setEvaluations(undefined);
     });
+    return () => controller.abort();
+  }, [project, episode, snapshot, revision, attempt]);
+  return evaluations?.project === project && evaluations.episode === episode ? evaluations.data : undefined;
+}
+
+export function useEpisodeShotStatus(project: string, episode: number | null, enabled: boolean) {
+  const snapshot = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
+  const revision = useProjectsStore((s) => s.activeEpisodeScript.revision);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<
+    | { project: string; episode: number; ok: true; data: EpisodeShotStatusResponse }
+    | { project: string; episode: number; ok: false }
+  >();
+  const flags = useShotEvaluations(project, enabled ? episode : null, attempt);
+  useEffect(() => {
+    if (!enabled || episode === null) return;
+    const controller = new AbortController();
     void API.getEpisodeShotStatus(project, episode, { signal: controller.signal })
       .then((data) => { if (!controller.signal.aborted) setResult({ project, episode, ok: true, data }); })
       .catch(() => { if (!controller.signal.aborted) setResult({ project, episode, ok: false }); });
@@ -138,7 +150,7 @@ export function useEpisodeShotStatus(project: string, episode: number | null, en
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const matched = enabled && episode !== null && result?.project === project && result.episode === episode ? result : undefined;
   return {
-    flags: evaluations?.project === project && evaluations.episode === episode ? evaluations.data : undefined,
+    flags,
     shots: matched?.ok ? matched.data.shots : undefined,
     failed: matched ? !matched.ok : false,
     retry,

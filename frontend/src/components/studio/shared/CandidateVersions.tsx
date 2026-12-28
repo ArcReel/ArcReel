@@ -1,7 +1,7 @@
 import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BookmarkPlus, FlaskConical } from "lucide-react";
-import type { MediaEvaluation } from "@/types/media-evaluation";
+import { MediaInspectionBadge } from "./MediaInspectionCard";
 import type { VersionInfo } from "@/api";
 import { materialsApi } from "@/api/materials";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
@@ -11,19 +11,6 @@ import type { FreeGenerationEstimateRequest, ReferenceInput } from "@/types/mate
 import { errMsg } from "@/utils/async";
 import { StudioContext } from "../studio-context";
 import { useStudioStore } from "../studio-store";
-
-export function EvaluationTags({ evaluation }: { evaluation?: MediaEvaluation }) {
-  const { t } = useTranslation("dashboard");
-  if (!evaluation) return null;
-  return <>
-    {evaluation.auto_selected && <span className="rounded-md bg-primary/15 px-1.5 py-0.5 text-xs">{t("eval_auto_selected")}</span>}
-    {!evaluation.dismissed && evaluation.verdict !== "pass" && evaluation.tags.map(tag => (
-      <span key={tag} className="rounded-md bg-warn/15 px-1.5 py-0.5 text-xs text-warn">
-        {tag === "dialogue_cutoff" ? t("eval_dialogue_cutoff") : tag === "tail_decay" ? t("eval_tail_decay") : t("eval_visual_defect")}
-      </span>
-    ))}
-  </>;
-}
 
 export function groupedVersions(list: VersionInfo[]) {
   const groups = new Map<string | number, VersionInfo[]>();
@@ -69,8 +56,8 @@ function historicalDraft(info: VersionInfo, resource: string): FreeGenerationEst
   };
 }
 
-export function VersionActions({ project, resource, id, info, compact }: {
-  project: string; resource: string; id: string; info: VersionInfo; compact?: boolean;
+export function VersionActions({ project, resource, id, info, compact, inspectionShown }: {
+  project: string; resource: string; id: string; info: VersionInfo; compact?: boolean; inspectionShown?: boolean;
 }) {
   const { t } = useTranslation("dashboard");
   const studio = useContext(StudioContext);
@@ -96,9 +83,9 @@ export function VersionActions({ project, resource, id, info, compact }: {
   });
   const size = compact ? "icon-sm" : "xs";
   return <div className="flex flex-wrap items-center gap-1">
-    {info.evaluation_state === "pending" && <span className="text-xs text-muted-foreground">{t("eval_pending")}</span>}
+    {!inspectionShown && info.evaluation_state === "pending" && <span className="text-xs text-muted-foreground">{t("eval_pending")}</span>}
     {info.evaluation?.low_confidence && <span className="text-xs text-muted-foreground">{t("eval_uncertain")}</span>}
-    <EvaluationTags evaluation={info.evaluation} />
+    <MediaInspectionBadge evaluation={info.evaluation} showFindings={!inspectionShown} />
     <Button size={size} variant="ghost" title={t("mat_save")} aria-label={t("mat_save") + " · v" + info.version}
       disabled={busy} onClick={() => void save()}><BookmarkPlus aria-hidden />{!compact && t("mat_save")}</Button>
     {studio && <Button size={size} variant="ghost" title={t("candidate_continue")} aria-label={t("candidate_continue") + " · v" + info.version}

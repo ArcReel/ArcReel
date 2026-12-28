@@ -1,12 +1,12 @@
-import { useVersions } from "../shared/versions";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
-import { AssetVersions } from "./AssetVersions";
+import { AssetVersions, useAssetVersions } from "./AssetVersions";
+import { useTrackWrite } from "./model/useAssetWrites";
 import { useAppStore } from "@/stores/app-store";
 
 function History({ checkBusy = () => false }: { checkBusy?: () => boolean }) {
-  const history = useVersions("demo", "characters", "Alice");
+  const history = useAssetVersions("demo", "characters", "Alice", useTrackWrite());
   return <AssetVersions assetType="character" projectName="demo" resourceType="characters" resourceId="Alice" history={history} checkBusy={checkBusy} />;
 }
 

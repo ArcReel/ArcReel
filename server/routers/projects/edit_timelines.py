@@ -16,7 +16,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.manifest_types import StoryboardFormat
 from lib.artifacts.version_manager import VersionManager
@@ -30,7 +30,6 @@ from lib.edit_timeline import (
     TimelineSummary,
 )
 from lib.edit_timeline.errors import edit_timeline_message
-from lib.edit_timeline.operations import SetTrim, TrimSpec
 from lib.final_cut.basis import FinalCutVariant, SubtitleMode, final_cut_download_url
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.overview import EpisodeEditOverview, episode_edit_overview
@@ -38,7 +37,7 @@ from lib.final_cut.service import FinalCutService, FinalCutStatus
 from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.i18n import _
-from lib.infra.api_errors import ApiError, BadRequestError
+from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_sync_transaction
 from lib.jianying_draft.basis import DraftNarration
 from lib.jianying_draft.errors import JianyingDraftError
@@ -364,70 +363,6 @@ async def list_edit_timeline_revisions(
 ) -> RevisionHistory:
     try:
         return await service.list_revisions(project_name, timeline_id)
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
-
-
-class TrimRescueBody(BaseModel):
-    resource_type: Literal["videos", "reference_videos"]
-    resource_id: str
-    expected_video_version: int = Field(
-        ge=1, strict=True, validation_alias=AliasChoices("expected_video_version", "version")
-    )
-    use_recommended_out: Literal[True] = True
-    base_revision: int = Field(ge=1)
-
-
-@router.post("/projects/{project_name}/edit-timelines/{timeline_id}/trim-rescue")
-async def trim_rescue(
-    project_name: str, timeline_id: str, body: TrimRescueBody, service: EditTimelineServiceDep, user: CurrentUser
-) -> EditTimelineWriteResult:
-    target = (body.resource_type, body.resource_id, body.expected_video_version)
-    vm = VersionManager(await asyncio.to_thread(get_project_manager().get_project_path, project_name))
-    evaluation = await asyncio.to_thread(vm.get_evaluation, *target)
-    try:
-        if (
-            not evaluation
-            or evaluation.dismissed
-            or evaluation.verdict != "trim_recoverable"
-            or not evaluation.recommended_out_sec
-        ):
-            raise EditTimelineError("recommendation_conflict", "当前版本没有裁尾建议", action="reread_timeline")
-        out = evaluation.recommended_out_sec
-        read = await service.read(project_name, timeline_id)
-        operations = []
-        for clip in read.clips:
-            if clip.source_kind != "shot" or clip.unit_id != body.resource_id:
-                continue
-            if clip.video_resource_type != body.resource_type or clip.video_version != body.expected_video_version:
-                raise EditTimelineError("video_version_conflict", "视频版本已变更", action="reread_timeline")
-            start = clip.trim.source_in if clip.trim else 0.0
-            end = clip.trim.source_out if clip.trim else clip.source_duration
-            if start >= out:
-                raise BadRequestError("trim_rescue_split_tail", clip=clip.id)
-            if end and out < end:
-                operations.append(
-                    SetTrim(
-                        op="set_trim",
-                        clip=clip.id,
-                        expected_video_version=body.expected_video_version,
-                        use_recommended_out=True,
-                        trim=TrimSpec(source_in=start, source_out=out),
-                    )
-                )
-        if not operations:
-            raise EditTimelineError("recommendation_conflict", "没有可收紧的片段", action="reread_timeline")
-        with project_change_source("webui"):
-            result = await service.edit(
-                project_name,
-                timeline_id,
-                base_revision=body.base_revision,
-                summary=f"裁尾至 {out} 秒",
-                operations=operations,
-                author=RevisionAuthor(kind="creator", user_id=user.id),
-            )
-        telemetry.media_evaluation(trim_rescue_applied=True)
-        return result
     except EditTimelineError as exc:
         raise edit_timeline_api_error(exc) from exc
 

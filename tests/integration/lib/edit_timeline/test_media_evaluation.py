@@ -5,9 +5,11 @@ from lib.edit_timeline import RevisionAuthor
 from lib.edit_timeline.errors import EditTimelineError
 from lib.edit_timeline.operations import SetTrim, SplitClip, TrimSpec
 from lib.infra.api_errors import ApiError
+from lib.telemetry.client import telemetry
 from server.http.auth import CurrentUserInfo
-from server.routers.projects.edit_timelines import TrimRescueBody, edit_timeline_api_error, trim_rescue
+from server.routers.projects.edit_timelines import edit_timeline, edit_timeline_api_error
 from server.routers.projects.versions import shot_evaluations
+from server.services.presentation.edit_timelines import EditTimelineBody
 from tests.fakes import use_project_manager
 
 
@@ -15,6 +17,8 @@ async def test_trim_rescue_preserves_source_and_existing_in_point(
     pm, service, install_video, monkeypatch, bound_db_factory
 ):
     use_project_manager(monkeypatch, pm)
+    events = []
+    monkeypatch.setattr(telemetry, "media_evaluation", lambda **event: events.append(event))
     install_video("E1U1", 5.0)
     vm = VersionManager(pm.get_project_path("demo"))
     target = ("reference_videos", "E1U1", 1)
@@ -37,13 +41,26 @@ async def test_trim_rescue_preserves_source_and_existing_in_point(
     )
     assert set(await shot_evaluations("demo", 1)) == {"E1U1"}
     user = CurrentUserInfo(id="user", sub="user")
-    body = TrimRescueBody(
-        resource_type="reference_videos", resource_id="E1U1", expected_video_version=1, base_revision=1
+    body = EditTimelineBody(
+        base_revision=1,
+        summary="trim to recommendation",
+        operations=[
+            SetTrim(
+                op="set_trim",
+                clip="c1",
+                expected_video_version=1,
+                use_recommended_out=True,
+                trim=TrimSpec(source_in=1, source_out=4),
+            )
+        ],
     )
-    with pytest.raises(ApiError):
-        await trim_rescue("demo", tid, body, service, user)
+    with pytest.raises(ApiError) as caught:
+        await edit_timeline("demo", tid, body, service, user)
+    assert caught.value.status_code == 409
+    assert not events
     assert await shot_evaluations("demo", 1)
-    await trim_rescue("demo", tid, body.model_copy(update={"base_revision": 2}), service, user)
+    await edit_timeline("demo", tid, body.model_copy(update={"base_revision": 2}), service, user)
+    assert events == [{"trim_rescue_applied": True}]
     current = await service.read("demo", tid)
     clip = current.clips[0]
     assert clip.trim
@@ -126,11 +143,27 @@ async def test_trim_rescue_rejects_split_tail_without_partial_edits(pm, service,
         author=author,
         operations=[SplitClip(op="split", clip="c1", source_at=cut)],
     )
-    body = TrimRescueBody(
-        resource_type="reference_videos", resource_id="E1U1", expected_video_version=1, base_revision=2
-    )
-    with pytest.raises(ApiError) as caught:
-        await trim_rescue("demo", tid, body, service, CurrentUserInfo(id="user", sub="user"))
-    assert caught.value.status_code == 400
-    assert caught.value.key == "trim_rescue_split_tail"
-    assert (await service.read("demo", tid)).revision == 2
+    before = (await service.read("demo", tid)).clips
+    head, tail = before[:2]
+    with pytest.raises(EditTimelineError) as caught:
+        await service.edit(
+            "demo",
+            tid,
+            base_revision=2,
+            summary="trim split tail",
+            author=author,
+            operations=[
+                SetTrim(op="set_trim", clip=head.id, trim=TrimSpec(source_in=1, source_out=cut)),
+                SetTrim(
+                    op="set_trim",
+                    clip=tail.id,
+                    expected_video_version=1,
+                    use_recommended_out=True,
+                    trim=TrimSpec(source_in=cut, source_out=4),
+                ),
+            ],
+        )
+    assert caught.value.code == "recommendation_conflict"
+    current = await service.read("demo", tid)
+    assert current.revision == 2
+    assert current.clips == before

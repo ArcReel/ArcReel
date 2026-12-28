@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 import type { EditTimelineIssue, EditTimelineIssueCode, EditTimelineReadout } from "@/types/edit-timeline";
@@ -27,6 +27,13 @@ export function issueLabels(readout: EditTimelineReadout, audioName: string): Re
     ...readout.clips.map((clip, index) => [clip.id, clipLabel(clip, index)] as const),
     ...readout.audio_clips.map((sound) => [sound.id, sound.name || audioName] as const),
   ]);
+}
+
+export function IssueButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return <button type="button" onClick={onClick}
+    className="focus-ring flex w-full items-start gap-2 rounded-xl border border-border/60 bg-muted/30 p-2.5 text-left text-xs leading-relaxed text-subtle-foreground hover:bg-muted">
+    {children}
+  </button>;
 }
 
 interface IssueListProps {
@@ -69,14 +76,7 @@ export function IssueList({ title, listClassName, issues, labels, onSelectClip }
             return (
               <li key={JSON.stringify([issue.code, cause, issue.unit_id, issue.clip_ids])}>
                 {clipId ? (
-                  <button
-                    type="button"
-                    onClick={() => onSelectClip(clipId)}
-                    className="focus-ring flex w-full items-start gap-2 rounded-xl border border-border/60 bg-muted/30 p-2.5 text-left text-xs leading-relaxed text-subtle-foreground hover:bg-muted"
-                  >
-                    {dot}
-                    {text}
-                  </button>
+                  <IssueButton onClick={() => onSelectClip(clipId)}>{dot}{text}</IssueButton>
                 ) : (
                   <p className="flex items-start gap-2 px-1.5 py-1 text-xs text-subtle-foreground">
                     {dot}
