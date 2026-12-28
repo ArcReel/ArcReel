@@ -82,20 +82,29 @@ pnpm --dir desktop package:runtime
 pnpm --dir desktop package
 ```
 
-`package:runtime` 会从 GitHub 下载固定版本的 `python-build-standalone` 与独立版 Pi 归档并缓存到 `desktop/.cache/downloads`。离线或受限网络环境下，可提前下载归档并在直接调用 `desktop/scripts/bundle_runtime.py` 时传入 `--pbs-archive` 与 `--pi-archive`。
+`package:runtime` 会从 GitHub 下载固定版本的 `python-build-standalone` 与独立版 Pi 归档并缓存到 `desktop/.cache/downloads`。受限网络环境下可提前下载这两个归档，先构建前端再直接组装运行环境（其余 Python、pnpm、uv 与 Electron 打包依赖仍需网络或本地缓存）：
+
+```bash
+pnpm --dir frontend build
+uv run --no-project --python 3.14 python desktop/scripts/bundle_runtime.py \
+  --out-dir desktop/staging/runtime --include-frontend \
+  --pbs-archive <pbs 归档路径> --pi-archive <pi 归档路径>
+```
 
 打包产物与签名行为：
 
 - **Windows（x64）**：输出 `desktop/dist/ArcReel-<版本>-x64-setup.exe`（NSIS 安装包，默认未签名）。
-- **macOS（Apple Silicon，`arm64`）**：输出 `desktop/dist/ArcReel-<版本>-arm64.dmg` 与 `ArcReel-<版本>-arm64-mac.zip`。未设置 `MACOS_IDENTITY` 时使用 ad-hoc 签名，未配置 Apple 公证环境变量时不执行公证。
+- **macOS（Apple Silicon，`arm64`）**：输出 `desktop/dist/ArcReel-<版本>-arm64.dmg` 与 `ArcReel-<版本>-arm64-mac.zip`。未设置 `MACOS_IDENTITY` 时默认配置为 ad-hoc 签名，未配置 Apple 公证环境变量时不执行公证。
 
 打包完成后运行以下校验命令：
 
 ```bash
 pnpm --dir desktop verify:packaged
-# Windows 冒烟验证：pnpm --dir desktop smoke:packaged --installer
-# macOS 冒烟验证：pnpm --dir desktop smoke:packaged --dmg
+pnpm --dir desktop smoke:packaged
+# macOS 验证 DMG：pnpm --dir desktop smoke:packaged --dmg
 ```
+
+Windows 上如需连同 NSIS 安装流程一起冒烟验证，请在未安装 ArcReel 的独立测试环境运行 `pnpm --dir desktop smoke:packaged --installer`。该模式会执行真实的当前用户静默安装与卸载，可能卸载本机已有的 ArcReel 安装。
 
 ## 测试
 

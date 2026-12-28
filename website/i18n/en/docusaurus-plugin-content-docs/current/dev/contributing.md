@@ -90,20 +90,29 @@ pnpm --dir desktop package:runtime
 pnpm --dir desktop package
 ```
 
-`package:runtime` downloads pinned `python-build-standalone` and standalone Pi archives from GitHub into `desktop/.cache/downloads`. In offline or restricted networks, pre-download those archives and pass `--pbs-archive` and `--pi-archive` when calling `desktop/scripts/bundle_runtime.py` directly.
+`package:runtime` downloads pinned `python-build-standalone` and standalone Pi archives from GitHub into `desktop/.cache/downloads`. In restricted networks, pre-download both archives, build the frontend, and assemble the runtime directly (Python, pnpm, uv, and Electron packaging dependencies still require network access or local caches):
+
+```bash
+pnpm --dir frontend build
+uv run --no-project --python 3.14 python desktop/scripts/bundle_runtime.py \
+  --out-dir desktop/staging/runtime --include-frontend \
+  --pbs-archive <pbs-archive-path> --pi-archive <pi-archive-path>
+```
 
 Output artifacts and signing behavior:
 
 - **Windows (x64).** Produces `desktop/dist/ArcReel-<version>-x64-setup.exe` (NSIS installer, unsigned by default).
-- **macOS (Apple Silicon `arm64`).** Produces `desktop/dist/ArcReel-<version>-arm64.dmg` and `ArcReel-<version>-arm64-mac.zip`. Without `MACOS_IDENTITY`, the build uses ad-hoc signing. Without Apple notarization environment variables, notarization is skipped.
+- **macOS (Apple Silicon `arm64`).** Produces `desktop/dist/ArcReel-<version>-arm64.dmg` and `ArcReel-<version>-arm64-mac.zip`. Without `MACOS_IDENTITY`, the build defaults to ad-hoc signing. Without Apple notarization environment variables, notarization is skipped.
 
 Verify the packaged output after building:
 
 ```bash
 pnpm --dir desktop verify:packaged
-# Windows smoke test: pnpm --dir desktop smoke:packaged --installer
-# macOS smoke test: pnpm --dir desktop smoke:packaged --dmg
+pnpm --dir desktop smoke:packaged
+# macOS DMG smoke test: pnpm --dir desktop smoke:packaged --dmg
 ```
+
+To test the Windows NSIS installer flow as well, run `pnpm --dir desktop smoke:packaged --installer` only in a clean test environment where ArcReel is not installed. That mode performs a real silent per-user install and uninstall and can remove an existing ArcReel installation on the machine.
 
 ## Testing {#testing}
 
