@@ -14,6 +14,7 @@ const ANCHORS = new Map([
   ["# 贡献指南", "contributing"],
   ["## 本地开发环境", "local-development"],
   ["### 文档站", "docs-site"],
+  ["### 桌面端打包", "desktop-packaging"],
   ["## 测试", "testing"],
   ["### 前端全栈实机测试", "frontend-page-tests"],
   ["## 依赖管理", "dependency-management"],

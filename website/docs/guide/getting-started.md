@@ -29,7 +29,7 @@ sidebar_position: 1
 
 如需校验文件完整性，用 `shasum -a 256 <文件>`（macOS）或 `Get-FileHash <文件>`（Windows PowerShell）比对同一 Release 中的 `SHA256SUMS.txt`。
 
-桌面版默认以「本机模式」运行，无需登录，启动后直接进入项目大厅。项目与数据库默认保存在 macOS 的 `~/Library/Application Support/ArcReel/data` 或 Windows 的 `%LOCALAPPDATA%\ArcReel\data`。更改数据目录或连接远程实例见[桌面版说明](../ops/deployment.md#desktop-app)；已有 Docker 或源码部署时，先阅读[迁移到桌面版](../ops/deployment.md#migrate-to-desktop)。
+桌面版默认以「本机模式」运行，无需登录，启动后直接进入项目大厅。项目与数据库默认保存在 macOS 的 `~/Library/Application Support/ArcReel/data` 或 Windows 的 `%LOCALAPPDATA%\ArcReel\data`。更改数据目录或连接远程实例见[桌面版说明](../ops/deployment.md#desktop-app)；已有 Docker 或源码部署时，先阅读[迁移到桌面版](../ops/deployment.md#migrate-to-desktop)。如需从源码自行打包 Windows `.exe` 或 macOS `.dmg` 安装包，见[贡献指南的桌面端打包说明](../dev/contributing.md#desktop-packaging)。
 
 ### Docker 快速启动 {#docker-quick-start}
 
