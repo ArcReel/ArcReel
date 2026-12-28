@@ -99,3 +99,12 @@ def test_convert_item_upgrades_reference_video_units_dialogue_and_voiceover_brac
     assert mixed_unit["needs_replan"] is True
     assert mixed_unit["text"] == '<say who="张三">快走！</say>'
     assert mixed_unit["voiceover"] == "风暴将至。"
+
+    bad_speaker_scene = {
+        "scene_id": "E1S03",
+        "video_prompt": "推近",
+        "utterances": [{"kind": "dialogue", "speaker": "/劲装", "text": "无本体角色"}],
+    }
+    assert convert_item(bad_speaker_scene, "scenes") is True
+    assert "<say" not in bad_speaker_scene["video_prompt"]
+    assert admit_script_unit("scenes", bad_speaker_scene).allowed is True

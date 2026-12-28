@@ -373,6 +373,22 @@ def test_single_onscreen_derivative_aligns_speaker_subject_and_reference_audio_i
     )
     assert "<张三/劲装>说：“今晚的酒，我请。”" in rendered.prompt
 
+    co_present = render_unit_prompt(
+        '@[酒馆] @[张三/劲装] 与 @[张三] 对峙。<say who="张三">今晚的酒，我请。</say>',
+        _project_with_derivatives(),
+        _refs(("scene", "酒馆"), ("character", "张三/劲装"), ("character", "张三")),
+        VoiceRenderSettings(
+            voice_consistency="native",
+            max_reference_audio=3,
+            requires_reference_image=True,
+            audio_ready={"张三"},
+        ),
+    )
+    assert co_present.audio_speakers == ["张三"]
+    assert co_present.audio_speaker_reference_index == [2]
+    assert "<张三>的台词音色参考 @音频1" in co_present.prompt
+    assert "<张三>说：“今晚的酒，我请。”" in co_present.prompt
+
 
 def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
     from lib.references.reference_catalog import build_reference_catalog

@@ -7,7 +7,7 @@ import yaml
 from lib.project.asset_types import asset_name_comparison_key
 from lib.prompts.prompt_utils import yaml_section
 from lib.references.reference_catalog import split_derivative_reference
-from lib.script.reference_video.text_parser import format_say_tag, normalize_prompt_source
+from lib.script.reference_video.text_parser import format_say_tag, normalize_prompt_source, normalize_speaker_name
 
 
 def _image_body(prompt: dict) -> str:
@@ -247,6 +247,9 @@ def convert_item(item: dict[str, Any], kind: str) -> bool:
             keep = True
             continue
         speaker = speaker.strip()
+        if speaker and not normalize_speaker_name(speaker):
+            keep = True
+            continue
         if line == narrator or any(
             f"{left}{line}{right}" in narrator for left, right in (("“", "”"), ("「", "」"), ('"', '"'))
         ):
@@ -286,10 +289,11 @@ def convert_item(item: dict[str, Any], kind: str) -> bool:
                     continue
                 if entry["kind"] == "dialogue":
                     sp = entry.get("speaker")
-                    if not isinstance(sp, str) or not sp.strip():
+                    base_sp = normalize_speaker_name(sp) if isinstance(sp, str) else ""
+                    if not base_sp:
                         keep = True
                         continue
-                    rows.append({"kind": "dialogue", "speaker": sp.strip(), "text": entry["text"].strip()})
+                    rows.append({"kind": "dialogue", "speaker": base_sp, "text": entry["text"].strip()})
                 else:
                     if entry.get("speaker") not in (None, ""):
                         keep = True

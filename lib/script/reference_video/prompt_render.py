@@ -125,8 +125,10 @@ def _render_unit_prompt(
             continue
         entry = catalog.lookup("character", ref.name)
         base_name = entry.asset_name if entry is not None else split_derivative_reference(ref.name)[0]
-        if base_name:
-            character_image_no.setdefault(base_name, i)
+        if not base_name:
+            continue
+        if ref.name == base_name or base_name not in character_image_no:
+            character_image_no[base_name] = i
 
     characters = _character_bucket(project)
     bindings = derive_voice_bindings(
