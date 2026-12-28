@@ -78,7 +78,7 @@ export function MediaInspectionCard({ evaluation, disabled, onDismiss, onLocateT
       setBusy(false);
     }
   };
-  return <div className="@container space-y-2 rounded-xl border border-warn/25 bg-warn/8 px-3 py-2.5 text-xs">
+  return <div className="@container space-y-2 rounded-xl border border-warn/25 bg-warn/8 px-3 py-2 text-xs">
     <div className="flex items-center gap-1.5">
       <TriangleAlert className="size-3.5 shrink-0 text-warn" aria-hidden />
       <span className="font-medium">{t("eval_title", { version: evaluation.version })}</span>
