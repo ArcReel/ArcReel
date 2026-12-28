@@ -70,6 +70,41 @@ pnpm build                 # Build Chinese and English locales and verify links 
 
 Site search works only in production builds; run `pnpm serve` after `pnpm build` to test it.
 
+### Desktop app packaging {#desktop-packaging}
+
+If you only want to install and use ArcReel, download a pre-built installer from [GitHub Releases](https://github.com/ArcReel/ArcReel/releases/latest) instead of packaging from source.
+
+The desktop shell lives under `desktop/` and supports Windows (x64) and macOS (Apple Silicon `arm64`). Build each installer natively on its target OS and architecture. Cross-compiling is not supported because `bundle_runtime.py` installs native Python wheels alongside the embedded Python and standalone Pi runtimes for the host platform.
+
+From the repository root, install dependencies and build the installer (requires Node.js 26.14.0+, `pnpm`, and `uv`):
+
+```bash
+# 1. Install frontend and desktop dependencies
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir desktop install --frozen-lockfile
+
+# 2. Build the frontend and assemble the embedded runtime under desktop/staging/runtime
+pnpm --dir desktop package:runtime
+
+# 3. Package the desktop installer under desktop/dist/
+pnpm --dir desktop package
+```
+
+`package:runtime` downloads pinned `python-build-standalone` and standalone Pi archives from GitHub into `desktop/.cache/downloads`. In offline or restricted networks, pre-download those archives and pass `--pbs-archive` and `--pi-archive` when calling `desktop/scripts/bundle_runtime.py` directly.
+
+Output artifacts and signing behavior:
+
+- **Windows (x64).** Produces `desktop/dist/ArcReel-<version>-x64-setup.exe` (NSIS installer, unsigned by default).
+- **macOS (Apple Silicon `arm64`).** Produces `desktop/dist/ArcReel-<version>-arm64.dmg` and `ArcReel-<version>-arm64-mac.zip`. Without `MACOS_IDENTITY`, the build uses ad-hoc signing. Without Apple notarization environment variables, notarization is skipped.
+
+Verify the packaged output after building:
+
+```bash
+pnpm --dir desktop verify:packaged
+# Windows smoke test: pnpm --dir desktop smoke:packaged --installer
+# macOS smoke test: pnpm --dir desktop smoke:packaged --dmg
+```
+
 ## Testing {#testing}
 
 Run `uv run python scripts/gate.py --changed` during development and add `--full` before pushing to verify all affected domains. Incremental backend checks reuse shared `testmon` seed caches (default `~/.cache/arcreel/testmon-seeds/`, overridable with `ARCREEL_TESTMON_SEED_DIR`) so new worktrees inherit recent parent baselines. For domain rules and test commands, see [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md).
