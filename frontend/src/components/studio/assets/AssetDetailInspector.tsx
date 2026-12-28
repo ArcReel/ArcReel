@@ -27,7 +27,7 @@ import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { ASSET_SHEET_TYPE_ICON, sheetPreviewStyle } from "./model/asset-type-icons";
 import { isAssetBusy, rejectIfAssetBusy, useAssetBusy } from "./model/assetBusyGuard";
 import { AssetDialogs } from "./AssetDialogs";
-import { type SheetSelection, KeepSheet, sheetReason, useSheetGeneration } from "./sheet-generation";
+import { type SheetSelection, SheetStaleBanner, sheetReason, useSheetGeneration } from "./sheet-generation";
 import { AssetAliasesField } from "./AssetAliasesField";
 import { AssetImageDialog } from "./dialogs/AssetImageDialog";
 import { AssetOriginalsField } from "./AssetOriginalsField";
@@ -268,6 +268,8 @@ export function AssetDetailInspector({
                 className="absolute top-2 left-2"
               />}
             </div>
+            <SheetStaleBanner project={projectName} row={sheetStatus} dirty={unit.dirty}
+              disabled={imageBusy || !imageUrl || sheetStatus?.current_text !== value.description.trim()} />
             <div className="flex flex-wrap items-center gap-1">
               {current && <VersionActions compact project={projectName} resource={VERSION_RESOURCE[assetType]} id={name} info={current} />}
               <PickerButton purpose="asset_sheet" projectName={projectName} disabled={imageBusy || unit.dirty}
@@ -290,9 +292,6 @@ export function AssetDetailInspector({
                 label={sheet.price && !sheet.skipped ? `${generateLabel} · ${sheet.price}` : generateLabel}
                 className="h-auto min-h-9 w-full whitespace-normal py-1.5"
               />
-              {sheetStatus?.keep_token && (
-                <KeepSheet project={projectName} row={sheetStatus} disabled={imageBusy || unit.dirty || !imageUrl || sheetStatus.description !== value.description.trim()} />
-              )}
               {describable && sheet.skipped && !sheet.needsDescription && !generating && (
                 <p className="text-xs text-muted-foreground">{sheetReason(sheet.skipped)}</p>
               )}

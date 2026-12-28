@@ -53,6 +53,60 @@ afterEach(() => {
   useStudioStore.setState(useStudioStore.getInitialState(), true);
 });
 
+const staleSheets = [
+  { derivative: null, description: "少女", field: "描述", generate: /重新生成设定图 ·/ },
+  { derivative: "便装", description: "白衣", field: "「便装」的外观变化", generate: /重新生成 ·/ },
+];
+
+async function openStaleSheet({ derivative, description }: typeof staleSheets[number]) {
+  const unit_id = derivative ? "character/林夕/便装" : "character/林夕";
+  await openStage({}, [{
+    asset_type: "character", name: "林夕", derivative, unit_id, status: "stale", description_missing: false,
+    image_to_image: false, previous_text: "旧描述", current_text: description, reasons: ["description_changed"],
+    snapshot: "v1.png", keep_token: "seen",
+  }]);
+  return unit_id;
+}
+
+it.each(staleSheets)("提交生成后不能同时沿用旧图 $field", async (sheet) => {
+  vi.spyOn(API, "getAssetRegenerationImpact").mockResolvedValue({ stale: true, storyboards: 1, videos: 0, derivatives: 0 });
+  const submit = vi.spyOn(API, "submitGeneration").mockReturnValue(createDeferred<Awaited<ReturnType<typeof API.submitGeneration>>>().promise);
+  const keep = vi.spyOn(API, "keepAssetSheet");
+  await openStaleSheet(sheet);
+  await userEvent.click(await screen.findByRole("button", { name: sheet.generate }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  await userEvent.click(await dialog.findByRole("button", { name: "重新生成" }));
+  expect(submit).toHaveBeenCalledOnce();
+  const button = screen.getByRole("button", { name: "沿用旧图" });
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(keep).not.toHaveBeenCalled();
+});
+
+it.each(staleSheets)("沿用设定图时锁定同卡生成，未保存时仍能核对已保存描述 $field", async (sheet) => {
+  const { description, field, generate } = sheet;
+  const keep = vi.spyOn(API, "keepAssetSheet").mockReturnValue(createDeferred<{ unit_id: string }>().promise);
+  const unit_id = await openStaleSheet(sheet);
+  const input = screen.getByRole("textbox", { name: field });
+  fireEvent.change(input, { target: { value: "未保存" } });
+  expect(screen.getByRole("button", { name: "沿用旧图" })).toBeDisabled();
+  const imageCount = screen.queryAllByRole("img").length;
+  await userEvent.click(screen.getByRole("button", { name: "查看改动" }));
+  expect(screen.queryAllByRole("img")).toHaveLength(imageCount);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByText("当前已保存描述").nextElementSibling).toHaveTextContent(description);
+  const toggle = screen.getByRole("button", { name: "查看改动" });
+  expect(toggle).toAppearBefore(input);
+  await userEvent.click(toggle);
+  fireEvent.change(input, { target: { value: description } });
+  const paid = await screen.findByRole("button", { name: generate });
+  expect(toggle).toAppearBefore(paid);
+  expect(paid).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "沿用旧图" }));
+  expect(keep).toHaveBeenCalledWith("demo", unit_id, "seen");
+  expect(paid).toBeDisabled();
+});
+
 it("造型重生成核对影响期间角色被占用，停止提交", async () => {
   const impact = createDeferred<Awaited<ReturnType<typeof API.getAssetRegenerationImpact>>>();
   vi.spyOn(API, "getAssetRegenerationImpact").mockReturnValue(impact.promise);
