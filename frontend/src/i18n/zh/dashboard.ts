@@ -2638,6 +2638,7 @@ export default {
   'endpoint_dashscope_qwen_image_display': '阿里百炼（Qwen 融合）',
   'endpoint_dashscope_wan_image_display': '阿里百炼（Wan）',
   'endpoint_dashscope_qwen_image_edit_display': '阿里百炼（Qwen 编辑）',
+  'endpoint_dashscope_z_image_display': '阿里百炼（Z-Image 文生图）',
   'endpoint_dashscope_vidu_image_display': '阿里百炼（Vidu 异步图片）',
   'endpoint_dashscope_kling_image_display': '阿里百炼（可灵异步图片）',
   'endpoint_agnes_image_pixels_display': 'Agnes（像素尺寸）',

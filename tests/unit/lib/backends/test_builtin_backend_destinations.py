@@ -22,6 +22,7 @@ from lib.backends.image_backends.dashscope import (
     DashScopeImageBackend,
     DashScopeKlingImageBackend,
     DashScopeViduImageBackend,
+    DashScopeZImageBackend,
 )
 from lib.backends.image_backends.kling import KlingImageBackend
 from lib.backends.image_backends.kling_model_path import KlingModelPathImageBackend
@@ -62,6 +63,9 @@ _CALLS: dict[str, Call] = {
         _image(tmp_path)
     ),
     "dashscope-qwen-image": lambda tmp_path: DashScopeImageBackend(api_key="k", base_url=METADATA_BASE_URL).generate(
+        _image(tmp_path)
+    ),
+    "dashscope-z-image": lambda tmp_path: DashScopeZImageBackend(api_key="k", base_url=METADATA_BASE_URL).generate(
         _image(tmp_path)
     ),
     "dashscope-vidu-image": lambda tmp_path: DashScopeViduImageBackend(
