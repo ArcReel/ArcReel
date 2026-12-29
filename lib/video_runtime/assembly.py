@@ -59,6 +59,9 @@ def build_video(spec: VideoAssemblySpec) -> VideoBackend:
     backend = build_builtin_video(spec.config, model, spec.snapshot.provider_id, spec.registry_backend, spec.definition)
     if isinstance(backend, EntryBoundCapabilities):
         backend = backend.with_catalog_entry(spec.entry)
+    bind_snapshot = getattr(backend, "with_snapshot", None)
+    if callable(bind_snapshot):
+        backend = cast(VideoBackend, bind_snapshot(spec.snapshot))
     if spec.prefer_image_url:
         rebind = getattr(backend, "with_prefer_image_url", None)
         if callable(rebind):

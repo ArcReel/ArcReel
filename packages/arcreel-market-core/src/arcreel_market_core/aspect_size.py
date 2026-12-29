@@ -2,7 +2,7 @@
 
 媒体生成的输出比例只有一个来源——项目的 ``aspect_ratio``，永远优先；分辨率
 （预设档位或自定义值）只决定清晰度规模，**不决定比例**。本模块把这条原则收口成
-两个纯函数 + 一组档位短边表，供各「用像素尺寸」的后端复用：
+纯函数与档位短边表，供各「用像素尺寸」的后端复用：
 
 - :func:`aspect_size` —— 给定比例 + 短边目标，算出精确遵循比例、且被 ``round_to``
   整除的 ``(宽, 高)``。合法尺寸取 ``(aw·round_to, ah·round_to)`` 的整数倍，故比例
@@ -31,6 +31,15 @@ _WH_RE = re.compile(r"^\s*(\d+)\s*[xX×*]\s*(\d+)\s*$")
 _RATIO_SEP_RE = re.compile(r"[:：]")
 
 
+def parse_pixel_size(value: str) -> tuple[int, int] | None:
+    """解析明确的像素宽高，保留宽高顺序。"""
+    match = _WH_RE.match(value)
+    if not match:
+        return None
+    width, height = map(int, match.groups())
+    return (width, height) if width > 0 and height > 0 else None
+
+
 def parse_aspect_ratio(aspect_ratio: str, *, strict: bool = False) -> tuple[int, int]:
     """把比例约简成互质整数。非法值默认回退到 9:16，严格模式下抛出 ValueError。"""
     try:
@@ -54,6 +63,7 @@ def aspect_size(
     short_edge: int,
     *,
     round_to: int = 16,
+    round_down: bool = False,
     max_long_edge: int | None = None,
     min_total_pixels: int | None = None,
     max_total_pixels: int | None = None,
@@ -94,7 +104,7 @@ def aspect_size(
 
     unit_pixels = aw * ah * round_to * round_to
     min_t = math.isqrt((min_total_pixels - 1) // unit_pixels) + 1 if min_total_pixels else 1
-    t = max(min_t, round(short_edge / short_unit))
+    t = max(min_t, short_edge // short_unit if round_down else round(short_edge / short_unit))
     if max_long_edge is not None:
         t = min(t, max_long_edge // (round_to * long_comp))
     if max_total_pixels is not None:
@@ -129,9 +139,9 @@ def resolution_to_short_edge(
     if s.lower() in norm:
         return norm[s.lower()]
 
-    m = _WH_RE.match(s)
-    if m:
-        return min(int(m.group(1)), int(m.group(2)))
+    size = parse_pixel_size(s)
+    if size is not None:
+        return min(size)
 
     if s.isdigit():
         return int(s)

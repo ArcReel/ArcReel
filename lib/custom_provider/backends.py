@@ -30,6 +30,7 @@ from lib.backends.image_backends.base import (
 )
 from lib.backends.provider_assets import InferenceCredentialRef, inference_credential, provider_asset_roles
 from lib.backends.text_backends.base import TextBackend, TextCapability, TextGenerationRequest, TextGenerationResult
+from lib.backends.video_backends.metering import with_metering_capabilities
 from lib.backends.video_backends.name_family import catalog_entry_of
 from lib.backends.video_capabilities import effective_video_capabilities, projected_video_capabilities
 from lib.billing.metering import Usage
@@ -254,6 +255,9 @@ class CustomVideoBackend:
         backend = copy(self)
         backend._snapshot = snapshot
         backend._video_capabilities = projected_video_capabilities(snapshot)
+        forward = getattr(self._delegate, "with_snapshot", None)
+        if callable(forward):
+            backend._delegate = cast(VideoBackend, forward(snapshot))
         return backend
 
     def with_endpoint(self, endpoint: str, *, path_overrides: PathOverrides = NO_PATH_OVERRIDES) -> CustomVideoBackend:
@@ -396,8 +400,9 @@ class CustomVideoBackend:
         ``entry`` 是模型对应的条目，结算经 ``backend_metered_usage`` 调用时取 :attr:`catalog_entry`，被包装的调用通道
         按它认定模型。见 :mod:`lib.custom_provider.metering`。
         """
-        if result is None and request.video_capabilities is None and self._video_capabilities is not None:
-            request = replace(request, video_capabilities=self._video_capabilities)
+        caps = self._video_capabilities
+        if caps is not None and (result is None or caps.resolutions is not None):
+            request = with_metering_capabilities(request, caps)
         return custom_video_usage(getattr(self._delegate, "metered_usage", None), model, request, result, entry=entry)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:

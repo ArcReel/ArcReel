@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 from arcreel_market_core.endpoint_definition import COMFYUI_KIND
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest, VideoGenerationResult
 from lib.backends.image_backends.base import ImageRequestFacts, per_image_usage
-from lib.backends.video_backends.metering import video_usage
+from lib.backends.video_backends.metering import video_usage, with_metering_capabilities
 from lib.billing.catalog_pricing import price_custom_call
 from lib.billing.metering import Cost, Usage
 from lib.custom_provider import is_custom_provider
@@ -181,7 +181,9 @@ class CustomPriceSource:
         from lib.custom_provider.model_facts import model_entry
 
         entry = model_entry(model, spec.media_type, self.pricing.entry_binding)
-        if request.video_capabilities is None and self.pricing.endpoint:
+        if self.pricing.endpoint and (
+            request.video_capabilities is None or request.video_capabilities.resolutions is None
+        ):
             from lib.custom_provider.capabilities import synthesize_video_capabilities
 
             try:
@@ -195,7 +197,7 @@ class CustomPriceSource:
             except ValueError:
                 logger.debug("自定义模型 %s 的视频能力判定不出，预估按不带能力计量", model, exc_info=True)
             else:
-                request = replace(request, video_capabilities=caps)
+                request = with_metering_capabilities(request, caps)
         return custom_video_usage(
             video_metering_for(spec.metering_backend, spec.definition), model, request, entry=entry
         )

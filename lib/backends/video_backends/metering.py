@@ -14,10 +14,20 @@
 """
 
 from collections.abc import Mapping
+from dataclasses import replace
 
-from arcreel_market_core.video_backend_contract import VideoGenerationRequest, VideoGenerationResult
+from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoGenerationRequest, VideoGenerationResult
 from lib.billing.metering import Usage
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
+
+
+def with_metering_capabilities(request: VideoGenerationRequest, fallback: VideoCapabilities) -> VideoGenerationRequest:
+    caps = request.video_capabilities
+    if caps is None:
+        return replace(request, video_capabilities=fallback)
+    if caps.resolutions is None and fallback.resolutions is not None:
+        return replace(request, video_capabilities=replace(caps, resolutions=fallback.resolutions))
+    return request
 
 
 def video_usage(
