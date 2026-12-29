@@ -26,6 +26,7 @@ import socket
 import sqlite3
 import tempfile
 import threading
+import urllib.request
 import uuid as _uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Mapping
 from contextlib import asynccontextmanager
@@ -97,6 +98,13 @@ if TYPE_CHECKING:
     from server.agent_runtime.session_store import SessionMetaStore
 
 pytest_plugins = ["tests.blocking_guard", "tests.hang_watchdog", "tests.invariant_profiles"]
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if hasattr(urllib.request, "getproxies_macosx_sysconf"):
+        patch = pytest.MonkeyPatch()
+        patch.setattr(urllib.request, "getproxies_macosx_sysconf", dict)
+        config.add_cleanup(patch.undo)
 
 
 @pytest.fixture
