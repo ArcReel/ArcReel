@@ -16,7 +16,7 @@ ArcReel exports the Mainland China Jianying Desktop draft format. CapCut is a se
 Meet these requirements before exporting.
 
 - Every clip on the timeline has video covering its in and out points.
-- Every BGM clip references a BGM track that still exists in the project. Missing BGM blocks export.
+- Every audio clip references a project audio material that still exists in the project. Missing materials block export.
 - To export the **With narration** version, the project must use TTS narration and every clip carrying narration must have generated audio. Non-TTS projects only export the **Without narration** version.
 - **Jianying Desktop** (5.x or 6.0 and above) is installed on your machine.
 
@@ -91,7 +91,7 @@ The draft follows the selected timeline revision and uses the same playback rule
 - **Video track.** Clips appear in timeline order with trims, source volume, freeze-frame holds, and transitions preserved. Each clip uses the shot's current video version. Uploaded videos keep their original audio and do not go stale when prompts change.
 - **Subtitle track.** Generated from narration and dialogue. Subtitles follow narration duration in the narration version and video duration otherwise. Overlapping subtitles stack onto extra tracks (`字幕 2`, and so on) shifted upward.
 - **Narration track.** Included only in the **With narration** version. Narration starts with its host clip at full length and trims only past the end of the timeline. Overlapping narration stacks onto extra tracks (`旁白 2`, and so on).
-- **BGM track.** Included when the timeline has BGM clips, preserving start time, trim range, fades, and loudness-normalized gain multiplied by clip volume. Audio past the end of the timeline is trimmed with a 1-second fade-out.
+- **Audio tracks (BGM, SFX, Ambience, Voiceover).** Included when the timeline has audio clips. Tracks are named by role (`BGM`, `音效`, `环境音`, `外部配音`, or `音频` when a lane mixes roles) and overlapping clips split onto extra lanes. Each clip preserves start time, trim range, fades, and clip volume (multiplied by loudness-normalized gain for **Music** clips). Audio past the timeline end is trimmed, and truncated **Music** clips receive a `1 s` fade-out.
 
 ### Canvas size {#canvas-size}
 
@@ -117,5 +117,5 @@ Switch to **Final cut** in the **Export** dialog to inspect per-clip gaps and bl
 
 - If a clip is missing video or its trim exceeds source duration, click the shot number to generate, switch versions, or adjust in and out points.
 - If the source shot was deleted, replace or remove the clip.
-- If a BGM clip references a deleted track, replace or remove that BGM clip.
+- If an audio clip references a deleted material, use **Rebind material** in the right inspector or remove that audio clip.
 - Missing narration audio blocks only the **With narration** version. Generate the missing audio or choose **Without narration**.
