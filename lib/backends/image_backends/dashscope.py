@@ -689,7 +689,6 @@ class DashScopeViduI25ImageBackend(DashScopeAsyncImageBackend):
         image_in = _token_count(inputs, "image_tokens")
         text_out = _token_count(outputs, "text_tokens")
         image_out = _token_count(outputs, "image_tokens")
-        # 只有缺少整组明细时才用总数计量，原始明细仍保留未知。
         quantities = {
             key: value
             for key, value in (

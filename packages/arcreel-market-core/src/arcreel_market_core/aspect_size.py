@@ -93,7 +93,6 @@ def aspect_size(
     short_unit = round_to * short_comp
 
     unit_pixels = aw * ah * round_to * round_to
-    # 满足 unit_pixels * t² >= min_total_pixels 的最小整数 t。
     min_t = math.isqrt((min_total_pixels - 1) // unit_pixels) + 1 if min_total_pixels else 1
     t = max(min_t, round(short_edge / short_unit))
     if max_long_edge is not None:
