@@ -98,7 +98,8 @@ def _candidate_source_urls(raw_url: str, prefix: str) -> tuple[str, ...]:
 def _no_proxy_mounts(rules: Sequence[str]) -> dict[str, None]:
     """Route matching requests, including redirects, through the client's direct transport."""
     mounts: dict[str, None] = {}
-    for rule in rules:
+    for raw_rule in rules:
+        rule = raw_rule.strip()
         if "://" in rule:
             pattern = rule
         elif rule.startswith("[") or rule.lower() == "localhost":
@@ -151,7 +152,7 @@ async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
     proxy_env, from_system_proxy = await asyncio.to_thread(resolve_cli_proxy_env)
     env = {key.lower(): proxy_env.get(key.lower(), value).strip() for key, value in proxy_env.items()}
     proxy_url = env.get("https_proxy") or env.get("all_proxy")
-    rules = env.get("no_proxy", "").split(",")
+    rules = [entry.strip() for entry in env.get("no_proxy", "").split(",") if entry.strip()]
     if proxy_url and "*" not in rules:
         try:
             async with (

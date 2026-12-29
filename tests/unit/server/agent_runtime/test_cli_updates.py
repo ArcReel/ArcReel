@@ -223,6 +223,20 @@ async def test_release_check_proxy_routes(
     assert result == version
 
 
+@pytest.mark.parametrize("no_proxy", ["localhost, downloads.claude.ai", " * ", "localhost, * ,example.org"])
+async def test_release_check_trims_no_proxy_entries(monkeypatch, release_transport, no_proxy):
+    # Supply raw entries so the resolver's own normalization cannot mask a routing error.
+    env = {"HTTPS_PROXY": "http://proxy.example", "NO_PROXY": no_proxy}
+    monkeypatch.setattr(cli_updates, "resolve_cli_proxy_env", lambda: (env, False))
+
+    def respond(request, proxy_host):
+        assert proxy_host is None
+        return httpx2.Response(200, text="1.2.3")
+
+    release_transport(respond)
+    assert await cli_updates._fetch_latest("claude_code") == "1.2.3"
+
+
 @pytest.mark.parametrize(
     ("no_proxy", "target"),
     [
