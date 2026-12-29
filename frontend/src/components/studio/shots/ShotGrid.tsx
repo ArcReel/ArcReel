@@ -19,7 +19,7 @@ import { ShotPresence } from "./ShotPresence";
 import { ShotBatchBar } from "./ShotBatchBar";
 
 /**
- * 全集网格：只盖住舞台。点「选择」后才出现勾选；图片和视频按勾选集合生成，旁白按整集补缺。
+ * 全集网格：只盖住舞台。点「选择」后才出现勾选；批量生成仅处理勾选的镜头。
  */
 export function ShotGrid({ read, open = true, instant }: { read: EpisodeScriptRead; open?: boolean; instant?: boolean }) {
   return <ShotPresence className="shot-grid absolute inset-0 z-sticky" instant={instant}>

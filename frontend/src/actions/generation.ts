@@ -90,25 +90,12 @@ export async function enqueueGeneration(projectName: string, request: Generation
   return result;
 }
 
-export async function enqueueNarration(project: string, file: string, target: string | string[]) {
-  if (typeof target === "string") {
-    const result = await submitSingle(
-      [markResource(project, "tts", target, "tts")],
-      () => API.generateTts(project, file, target),
-    );
-    notifyEnqueued(result.deduped, result.message ?? null);
-  } else {
-    const result = await submit(
-      target.map(id => markResource(project, "tts", id, "tts")),
-      () => API.generateMissingTts(project, file),
-      (response, index) => {
-        const id = response.task_ids_by_segment[target[index]];
-        return id ? [id] : [];
-      },
-    );
-    if (result.success) notifyEnqueued(result.deduped, result.message);
-    else useAppStore.getState().pushToast(result.message, "error");
-  }
+export async function enqueueNarration(project: string, file: string, unit: string) {
+  const result = await submitSingle(
+    [markResource(project, "tts", unit, "tts")],
+    () => API.generateTts(project, file, unit),
+  );
+  notifyEnqueued(result.deduped, result.message ?? null);
   void useTasksStore.getState().refreshTasks();
 }
 

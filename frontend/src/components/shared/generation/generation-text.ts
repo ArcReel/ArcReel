@@ -38,6 +38,7 @@ export function quotedCostText(item: GenerationEstimate["targets"][number]) {
 const SKIP_REASON_KEYS: Record<string, string> = {
   external_image_supply_unavailable: "errors:external_image_supply_unavailable",
   asset_resource_busy: "errors:asset_resource_busy",
+  tts_not_applicable: "dashboard:narration_no_text",
   generating: "dashboard:storyboard_batch_skip.generating",
   unsplit: "dashboard:storyboard_batch_skip.unsplit",
   unsaved: "dashboard:storyboard_batch_skip.unsaved",
@@ -70,7 +71,11 @@ export function skipReasonText({ reason, params }: SkipReason, fallback = "workf
 }
 
 /** 视频也使用待填写码。只有分镜图请求能确认缺的是图像提示词，联合图还可能被同组其他镜头阻塞。 */
-export function shotSkipReasonText(item: SkipReason, action: "storyboard" | "video", grid = false): string {
+export function shotSkipReasonText(item: SkipReason, action: "storyboard" | "video" | "narration", grid = false): string {
+  if (action === "narration") {
+    if (item.reason === "reuse") return i18n.t("dashboard:narration_reuse");
+    if (item.reason === "unsaved") return i18n.t("dashboard:narration_unsaved");
+  }
   if (action === "storyboard" && item.reason === "script_prompt_pending") {
     return i18n.t(grid ? "dashboard:storyboard_batch_skip.grid_missing_prompt" : "dashboard:storyboard_batch_skip.missing_prompt");
   }

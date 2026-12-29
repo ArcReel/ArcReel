@@ -685,7 +685,7 @@ export default function ExportSelection({ open = true, project, episode, id, rev
     </Dialog>
   );
   const onlyGaps = read.issues.every((issue) => issue.severity !== "blocking" ||
-    ["unit_deleted", "range_unknown", "video_missing", "video_short", "video_unreadable"].includes(issue.code));
+    ["unit_deleted", "range_unknown", "video_missing", "video_short", "video_unreadable", "narration_missing"].includes(issue.code));
   return <ExportCompositionDialog open={open} onClose={close} onClosed={onClosed} projectName={project} timelineId={id} timelineName={read.timeline.name}
     counts={composition(read.clips, view?.media.schedule?.clips ?? [])}
     revision={read.revision} narrationAvailable={settings.narration_delivery === "use_tts"}

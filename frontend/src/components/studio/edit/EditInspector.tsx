@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { Blend, Captions, ImageOff, Music, Pencil, Scissors, Trash2, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, Blend, Captions, ImageOff, Music, Pencil, Scissors, Trash2, Volume2, VolumeX } from "lucide-react";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +16,7 @@ import { IssueList, issueLabels } from "./EditIssues";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../shots/shot-draft";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { useEpisodeScript, useShotEvaluations } from "../shots/episode-shots";
-import { NarrationAction } from "../shots/NarrationAction";
+import { NarrationAction, narrationPath, narrationText } from "../shots/NarrationAction";
 import { GenerateButton } from "../shots/ShotInspector";
 import { useThumbnails } from "./TrackClipVideo";
 import { clipLabel, formatSeconds, timecode } from "./timeline-format";
@@ -325,7 +325,6 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
           </div>
         </div>
       </div>
-      {shot && !deleted && <NarrationAction read={read} target={shot} disabled={session.exportRevision === null || !!session.prompt} />}
       {clip.status === "missing" && <RebindMaterial clip={clip.id} audio={false} disabled={!canEdit} />}
       {clip.media_type === "image" && trim ? (
         <Section label={t("edit_duration")} icon={<Scissors aria-hidden />}>
@@ -432,6 +431,14 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
             ) : null}
           </div>
           {legacy && <p className="text-xs text-muted-foreground">{t("edit_transition_legacy")}</p>}
+        </Section>
+      )}
+      {shot && !deleted && clip.carries_narration && (narrationText(read.kind, shot.row) || narrationPath(shot.row)) && (
+        <Section label={t("narration_section")} icon={<AudioLines aria-hidden />}
+          detail={clip.narration?.end != null ? t("narration_ready")
+            : readout.issues.some(issue => issue.code === "narration_missing" && issue.unit_id === shot.id)
+              ? <span className="rounded-md bg-warn/10 px-1.5 py-0.5 text-warn">{t("narration_absent")}</span> : null}>
+          <NarrationAction read={read} shot={shot} disabled={session.exportRevision === null || !!session.prompt} />
         </Section>
       )}
       {!!clip.subtitles?.length && <Section label={t("edit_view_track_subtitles")} icon={<Captions aria-hidden />}

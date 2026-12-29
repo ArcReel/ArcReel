@@ -20,7 +20,7 @@ The timeline contains **Video**, **Narration**, **Subtitles**, and one or more *
 - **Insert and trim.** Drag shots from the media bin or click **+** to insert after the selected clip (or at the end if none is selected). Drag clips to reorder or drag their edges to trim in and out points. Toggle snapping in the toolbar, or hold `Alt` while dragging to disable snapping temporarily.
 - **Split and delete.** Move the playhead inside a clip and press `S` or click **Split**. Select a clip and press `Delete` to remove it. Undo and redo append new revisions to the active timeline.
 - **Source volume, hold, and transitions.** Select a shot clip on the **Video** track, then use the right **Inspector** to drag the **Volume** slider (`0%` to `100%`) or click **Mute** for the shot's original audio (voiceover shots default to `30%`, and other shots default to `100%`). Set end **Hold** duration and the **Transition** to the next clip in the same panel. Selectable transitions for new cuts are **Hard cut**, **Dissolve**, **Fade through black**, and **Fade through white**.
-- **Fix missing clips and edit shots.** Click the missing-video badge in the toolbar to jump to gaps. If a swapped video is shorter than the clip's out point, the issue list shows the shortfall so you can choose a longer version or trim the out point. Click **Edit prompt** in the inspector to revise and regenerate the underlying shot; every clip reusing that shot receives the new version.
+- **Fix missing clips and edit shots.** Click the missing-video badge in the toolbar to jump to gaps. If a swapped video is shorter than the clip's out point, the issue list shows the shortfall so you can choose a longer version or trim the out point. Click **Edit prompt** to revise and regenerate the shot. Every clip using that shot receives the new version.
 
 ### Check the source video and cut points {#trim-ending}
 
@@ -30,14 +30,14 @@ Play through the cut to check that the action finishes and listen for the end of
 
 ## Voiceover and character speech {#voiceover-and-speech}
 
-Drama, Narration/Commentary, and Ad projects all support separate narration. The video model receives character dialogue, but the narrator's words stay out of the video prompt. Put dialogue and narration in separate shots.
+Drama, Narration, and Ad projects all support separate narration. The video model receives character dialogue, but the narrator's words stay out of the video prompt. Put dialogue and narration in separate shots.
 
 1. Open **Voice** in project settings and select **TTS narration**. **Follow global settings** uses the global TTS model, voice, and speed. To change the voice for this project, choose **Project override**, select a model, then pick a voice or enter the provider's **Narration Voice ID**. Set the speed if the model supports it. Save the settings.
-2. In **Storyboard**, select a shot. For Drama or Reference to Video, enter **Post voiceover**. For storyboard-based Narration/Commentary and Ad projects, open **Script & source** and edit **Narration text** or **Voiceover copy**, respectively. Save your changes.
-3. Click **Generate narration** in the inspector. When the task finishes, play the audio to check pronunciation. If you change the text or voice, click **Regenerate narration** for that shot.
-4. To fill gaps, open **All shots**, click **Select**, then **Fill missing narration for this episode**. This covers the entire episode, including unselected shots. It keeps existing usable audio.
+2. In **Storyboard**, select a shot. For Drama or Reference to Video, enter the **Voiceover** in the **Narration** card. In storyboard-based Narration and Ad projects, open **Script & source** to edit **Narration text** or **Voiceover copy**. Save your changes.
+3. In **Narration**, click **Generate narration**. Play the result to check pronunciation and pacing. After changing the text or voice, click **Regenerate narration**.
+4. To work on several shots, open **All shots**, click **Select**, check the shots you want, then choose **Narration**. **Fill missing** keeps usable audio. **Regenerate** also replaces narration on selected shots that already have it. Review the counts and skipped shots before submitting.
 
-In **Edit**, click a missing narration issue to select its clip. Use the inspector to generate narration even if the video is ready. When exporting **With narration**, you can also fill missing narration for the whole episode in the export dialog. Choose **Without narration** to skip it.
+In **Edit**, click a missing narration issue to select the clip that plays the narration. You can generate and preview it in **Narration** even when the video is ready. When exporting **With narration**, click **Fill 2 missing narration clips** if this timeline needs two recordings. Shots outside the timeline stay unchanged. Choose **Without narration** to skip them.
 
 If a line runs past its clip, ArcReel warns about overlaps and trims only the part past the end of the timeline. Choose **Post-production voiceover** if you plan to record the narration yourself.
 
@@ -47,7 +47,7 @@ TTS and media calls are recorded under **Global settings**, **Usage & cost**. Se
 
 ## Proof subtitles {#subtitles}
 
-Select a clip or a line on the **Subtitles** track to edit displayed text in the inspector, then save.
+Select a clip or a line on the **Subtitles** track to edit the displayed text, then save.
 
 - Edits apply only to that single line in the active edit timeline. Script dialogue and synthesized narration stay unchanged.
 - Click **Restore original** to revert an edit. If the script dialogue changes later, the override stops applying and the new line appears.
@@ -98,6 +98,6 @@ Click **Download** once rendering finishes. Re-exporting the same format and opt
 | Selectable transitions | **Hard cut**, **Dissolve**, **Fade through black**, **Fade through white** |
 | Burned-in subtitle font | Bundled Noto Sans CJK (drawn into frames, cannot be toggled off) |
 | Timeline name | Unique per episode, max `40` characters |
-| Standalone TTS narration | Narrator text in Drama, Narration/Commentary, and Ad projects |
+| Standalone TTS narration | Narrator text in Drama, Narration, and Ad projects |
 | Character reference audio | Reference-to-video projects with a model that supports reference audio |
 | Storyboard exports | **Preview MP4**, **Images ZIP**, and **Storyboard PDF** are unavailable in reference-to-video projects |

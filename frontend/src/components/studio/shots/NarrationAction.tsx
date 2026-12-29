@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { AudioLines, Settings2 } from "lucide-react";
+import { AlertTriangle, AudioLines, Settings2 } from "lucide-react";
 import { enqueueNarration } from "@/actions/generation";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -11,116 +11,140 @@ import { isResourceBusy, useActiveResourceIds, useLatestTasksByResource } from "
 import { errMsg } from "@/utils/async";
 import { hasSpokenText, promptHasCharacterSpeech } from "@/utils/reference-mentions";
 import type { Kind, Shot } from "../script/content";
+import { InlineAudioPlayer } from "../shared/InlineAudioPlayer";
 import { useMediaModelConfig } from "../shared/useMediaModelConfig";
 import { useStudio, useStudioProject } from "../studio-context";
 import type { EpisodeScriptRead, ShotFacts } from "./episode-shots";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
 import { ShotEstimateFailure } from "./ShotEstimate";
 
-function narrationText(kind: Kind, row: Shot) {
-  if (row.needs_replan || promptHasCharacterSpeech(kind === "video_units" ? row.text : row.video_prompt)) return null;
+export function narrationText(kind: Kind, row: Shot) {
   const text = kind === "segments" ? row.novel_text : kind === "shots" ? row.voiceover_text : row.voiceover;
   return text && hasSpokenText(text) ? text : null;
 }
 
-interface Props {
-  read: EpisodeScriptRead;
-  target: ShotFacts | "episode";
-  disabled?: boolean;
-  checkSelection?: () => Promise<boolean>;
-  close?: () => void;
+export function narrationPath(row: Shot) {
+  return (row.generated_assets as { narration_audio?: string } | undefined)?.narration_audio;
 }
 
-export function NarrationAction({ read, target, disabled, checkSelection, close }: Props) {
-  const { t } = useTranslation("dashboard");
-  const { location, go } = useStudio();
-  const { project, episode } = location;
-  const settings = useStudioProject();
-  const { file, kind } = read;
-  const shot = target === "episode" ? null : target;
-  const drafts = useShotDrafts(s => s.drafts);
-  const key = (id: string) => shotDraftKey({ project, episode: episode!, id });
-  const draft = shot && drafts[key(shot.id)];
-  const text = shot && narrationText(kind, draft ? { ...draft.original, ...draft.patch } : shot.row);
-  const eligible = shot ? !!text : read.shots.some(item => narrationText(kind, item.row));
-  const path = (shot?.row.generated_assets as { narration_audio?: string } | undefined)?.narration_audio;
-  const fingerprint = useProjectsStore(s => path ? s.getAssetFingerprint(path) : null);
-  const inherit = settings?.narration_delivery === "use_tts" && !settings.audio_backend;
-  const config = useMediaModelConfig(inherit && eligible ? file : null);
-  const configured = settings?.narration_delivery === "use_tts" && (inherit
+export function useNarrationSetup(enabled = true) {
+  const project = useStudioProject();
+  const inherit = project?.narration_delivery === "use_tts" && !project.audio_backend;
+  const config = useMediaModelConfig(enabled && inherit ? "narration" : null);
+  if (!project || !enabled || (inherit && config === undefined)) return "loading";
+  if (project.narration_delivery !== "use_tts") return "post";
+  const configured = inherit
     ? config?.settings.default_audio_backend && config.settings.narration_voice?.trim()
-    : settings.audio_backend && settings.narration_voice?.trim());
-  const checkAudio = eligible && configured && (!shot || !!path);
-  const request = useMemo(() => checkAudio && episode
-    ? { scope: "batch", action: "narration_audio", episode_id: episode } as const : null,
-    [checkAudio, episode]);
-  const state = useGenerationEstimate(request, project);
-  const estimate = state?.status === "ready" ? state.estimate : null;
-  const active = useActiveResourceIds("tts", project);
-  const tasks = useLatestTasksByResource(project, "tts");
-  const [checking, setChecking] = useState(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  if (!eligible || !file || !episode || !settings || (inherit && config === undefined)) return null;
+    : project.audio_backend && project.narration_voice?.trim();
+  return configured ? "ready" : "setup";
+}
 
-  const ids = shot ? [shot.id] : estimate?.targets.map(row => row.unit_id) ?? [];
-  const busy = shot ? active.has(shot.id) : read.shots.some(item => active.has(item.id));
-  const queued = shot && tasks.get(shot.id)?.status === "queued";
-  const unsaved = (values: typeof drafts) => ids.some(id => {
-    const current = values[key(id)];
-    return isDirty(current) || isShotDraftPending(current);
-  });
-  const dirty = unsaved(drafts);
-  const audio = shot && path && (configured
-    ? estimate?.skipped.some(row => row.unit_id === shot.id && row.reason === "reuse")
-    : fingerprint != null);
-  const blocked = disabled || checking || busy || dirty || read.revision === null || !ids.length || state?.status === "loading";
-  const generate = async () => {
-    if (blocked) return;
-    setChecking(true);
-    try {
-      if (checkSelection && !await checkSelection()) return;
-      if (!mounted.current) return;
-      if (unsaved(useShotDrafts.getState().drafts) || ids.some(id => isResourceBusy("tts", project, id))) return;
-      await enqueueNarration(project, file, shot ? shot.id : ids);
-    } catch (error) {
-      useAppStore.getState().pushToast(errMsg(error), "error");
-    } finally {
-      if (mounted.current) setChecking(false);
-    }
-  };
-
+export function NarrationSetup({ mode, surface, close, disabled }: {
+  mode: ReturnType<typeof useNarrationSetup>;
+  surface: "shot" | "batch" | "export";
+  close?: () => void;
+  disabled?: boolean;
+}) {
+  const { location, go } = useStudio();
+  const { t } = useTranslation("dashboard");
   const configure = () => {
     close?.();
     go({ ...location, view: "settings", settingsTab: "voice" });
   };
-  if (!busy && state?.status === "failed") return <ShotEstimateFailure failure={state} />;
-  if (!shot && configured && !busy && !ids.length) return null;
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-      {!configured && !busy ? (
-        <Button size="sm" variant="outline" disabled={disabled} onClick={configure}>
-          <Settings2 aria-hidden />{t("narration_configure")}
-        </Button>
-      ) : (
-        <Button size="sm" variant="outline" className="h-auto min-h-7 whitespace-normal" disabled={blocked} onClick={() => void generate()}>
-          <AudioLines aria-hidden />
-          {busy ? t(queued ? "narration_queued" : "narration_generating")
-            : !shot ? t("narration_fill", { total: ids.length })
-            : t(audio ? "narration_regenerate" : "narration_generate")}
-        </Button>
-      )}
-      {dirty && <span className="text-muted-foreground">{t("narration_save_first")}</span>}
-      {audio && !dirty && (
-        // eslint-disable-next-line jsx-a11y/media-has-caption -- 单镜配音没有定时字幕轨，直接提供合成原文。
-        <audio controls preload="none" className="h-9 w-full" aria-label={t("narration_preview")}
-          aria-description={text ?? undefined} src={API.getFileUrl(project, path, fingerprint)} />
-      )}
+  if (mode === "loading" || mode === "ready") return null;
+  if (surface === "export") return mode === "post"
+    ? <span className="text-xs text-muted-foreground">{t("narration_post_export")}</span>
+    : <Button size="sm" disabled={disabled} onClick={configure}>{t("narration_configure")}</Button>;
+  if (mode === "post") return (
+    <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+      <span>{t(surface === "batch" ? "narration_post_batch" : "narration_post_shot")}</span>
+      <Button size="xs" variant="ghost" onClick={configure}>{t("narration_settings")}</Button>
     </div>
   );
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warn/25 bg-warn/8 py-2 pr-2 pl-3">
+      <span className="text-xs font-medium text-foreground/90">{t("narration_setup_hint")}</span>
+      <Button size="xs" variant="outline" className="rounded-full" onClick={configure}>
+        <Settings2 aria-hidden />{t("narration_configure")}
+      </Button>
+    </div>
+  );
+}
+
+function MixedSpeechAlert() {
+  const { t } = useTranslation("dashboard");
+  return (
+    <div
+      role="alert"
+      data-testid="mixed-speech-alert"
+      className="flex items-start gap-2 rounded-xl border border-warn/35 bg-warn/10 px-3 py-2 text-xs leading-relaxed text-warn"
+    >
+      <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span>{t("shots_mixed_speech_warning")}</span>
+    </div>
+  );
+}
+
+interface Props {
+  read: EpisodeScriptRead;
+  shot: ShotFacts;
+  disabled: boolean;
+}
+
+export function NarrationAction({ read, shot, disabled }: Props) {
+  const { t } = useTranslation("dashboard");
+  const { location: { project, episode } } = useStudio();
+  const { file, kind } = read;
+  const draft = useShotDrafts(s => s.drafts[shotDraftKey({ project, episode: episode!, id: shot.id })]);
+  const dirty = isDirty(draft) || isShotDraftPending(draft);
+  const row = draft ? { ...draft.original, ...draft.patch } : shot.row;
+  const text = narrationText(kind, row);
+  const path = narrationPath(shot.row);
+  const fingerprint = useProjectsStore(s => path ? s.getAssetFingerprint(path) : null);
+  const mixed = text && promptHasCharacterSpeech(kind === "video_units" ? row.text : row.video_prompt);
+  const setup = useNarrationSetup(!mixed);
+  const request = useMemo(() => setup === "ready" && path && episode
+    ? { scope: "batch" as const, action: "narration_audio" as const, episode_id: episode, unit_ids: [shot.id], force: false }
+    : null, [setup, path, episode, shot.id]);
+  const state = useGenerationEstimate(request, project);
+  const busy = useActiveResourceIds("tts", project).has(shot.id);
+  const queued = useLatestTasksByResource(project, "tts").get(shot.id)?.status === "queued";
+  const usable = path && setup !== "loading" && (setup === "ready"
+    ? state?.status === "ready" && state.estimate.skipped.some(item => item.unit_id === shot.id && item.reason === "reuse")
+    : fingerprint != null);
+  const generate = async () => {
+    if (!file || isResourceBusy("tts", project, shot.id)) return;
+    try {
+      await enqueueNarration(project, file, shot.id);
+    } catch (error) {
+      useAppStore.getState().pushToast(errMsg(error), "error");
+    }
+  };
+
+  if (mixed) return <MixedSpeechAlert />;
+  const canSpeak = text && !row.needs_replan;
+  if (!busy && state?.status === "failed") return <ShotEstimateFailure failure={state} />;
+  if (!usable && !canSpeak) return null;
+  const src = usable && API.getFileUrl(project, path, fingerprint);
+  return <>
+    {src && (
+      <div className="flex items-center gap-2 rounded-xl border border-border/50 bg-background/70 px-2.5 py-1.5">
+        <InlineAudioPlayer key={src} src={src} label={t("narration_preview")} description={narrationText(kind, shot.row) ?? undefined} />
+      </div>
+    )}
+    {canSpeak && (setup !== "ready" ? (
+      !(setup === "post" && usable) && <NarrationSetup mode={setup} surface="shot" />
+    ) : (
+      <div className="space-y-1.5 border-t border-border/45 pt-2.5">
+        <Button variant={usable ? "outline" : "default"} className="h-auto min-h-9 w-full whitespace-normal"
+          disabled={disabled || dirty || busy || !file || read.revision === null || state?.status === "loading"}
+          onClick={() => void generate()}>
+          <AudioLines aria-hidden />
+          {busy ? t(queued ? "narration_queued" : "narration_generating")
+            : t(usable ? "narration_regenerate" : "narration_generate")}
+        </Button>
+        {dirty && <p className="text-xs text-muted-foreground">{t("narration_save_first")}</p>}
+      </div>
+    ))}
+  </>;
 }

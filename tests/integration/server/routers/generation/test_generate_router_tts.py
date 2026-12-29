@@ -4,12 +4,15 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from httpx2 import ASGITransport, AsyncClient
 
 from lib.artifacts.artifact_activation import forget_current_resource_artifact
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
 from lib.i18n import _ as i18n_message
 from lib.project.project_manager import ProjectManager
+from server.routers.generation import storyboard_batches
+from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import activate_project_manifest, wav_bytes
 from tests.integration.server.routers.generation.app_support import build_generation_app
 
@@ -104,6 +107,39 @@ def _seed_tts_project(
                     ),
                 )
     return pm, project_dir
+
+
+@pytest.mark.parametrize("force", [False, True])
+async def test_selected_narration_estimate_and_submission(tmp_path, monkeypatch, db_factory, force):
+    segments = _default_segments()
+    segments[2]["novel_text"] = "未勾选的旁白。"
+    pm, _ = _seed_tts_project(
+        tmp_path, script_payload={"episode": 1, "content_mode": "narration", "segments": segments}
+    )
+    app, queue = build_generation_app(monkeypatch, pm, db_factory)
+    app.include_router(storyboard_batches.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    monkeypatch.setattr(storyboard_batches, "get_generation_queue", lambda: queue)
+    request = {
+        "scope": "batch",
+        "action": "narration_audio",
+        "episode_id": 1,
+        "unit_ids": ["E1S01", "E1S02"],
+        "force": force,
+    }
+    expected = [{"unit_id": "E1S01", "kind": "new"}]
+    if force:
+        expected.append({"unit_id": "E1S02", "kind": "redo"})
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        estimate = await client.post("/api/v1/projects/demo/generation/estimate", json=request)
+        assert estimate.status_code == 200, estimate.text
+        assert estimate.json()["targets"] == expected
+        assert estimate.json()["skipped"] == ([] if force else [{"unit_id": "E1S02", "reason": "reuse"}])
+        submitted = await client.post("/api/v1/projects/demo/generation/submit", json=request)
+        assert submitted.status_code == 200, submitted.text
+        batch = submitted.json()["generation_batch"]
+        assert [m["unit_id"] for m in batch["members"]] == [row["unit_id"] for row in expected]
+        assert all(m["receipt"] == "submitted" and m["task_id"] for m in batch["members"])
+        assert [s["unit_id"] for s in batch["skipped"]] == ([] if force else ["E1S02"])
 
 
 class TestGenerateTtsSingle:

@@ -103,7 +103,7 @@ Approve reference sheets before batching storyboards and videos, verify asset me
 
 ### What voiceover and character voice options does ArcReel support? {#voice-over-support}
 
-Drama, Narration/Commentary, and Ad projects can all use TTS narration. Video generation leaves out the narrator's voice. Open **Voice** in project settings to choose a TTS model and voice. Save the shot text, then click **Generate narration** in **Storyboard** or **Edit**. You can fill missing narration for the episode in **All shots** or before export. See [Voiceover and character speech](./editing-and-export.md#voiceover-and-speech).
+Drama, Narration, and Ad projects can all use TTS narration. Video generation leaves out the narrator’s voice. Choose a TTS model and voice in project settings, save the shot text, then click **Generate narration** in the **Narration** section of **Storyboard** or **Edit**. In **All shots**, check the shots you want to narrate. At export, you can fill just the gaps on the current timeline. See [Voiceover and character speech](./editing-and-export.md#voiceover-and-speech).
 
 For character dialogue, the video model uses a voice description by default. **Reference audio** requires a Reference to Video project, a compatible video model, and reference audio for each speaking character.
 

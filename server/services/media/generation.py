@@ -823,7 +823,7 @@ async def _special(
             )
         return result
     assert script
-    narration = GenerateNarrationAudioRequest(script=script, segment_ids=args.unit_ids)
+    narration = GenerateNarrationAudioRequest(script=script, segment_ids=args.unit_ids, force=args.force)
     return await generate_narration_audio(ToolRequest(narration), scope, caller, services, preview=preview)
 
 

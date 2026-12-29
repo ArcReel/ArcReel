@@ -53,19 +53,6 @@ export const generationApi = {
     });
   },
 
-  /** @enqueue */
-  async generateMissingTts(project: string, file: string): Promise<{
-    success: boolean;
-    task_ids_by_segment: Record<string, string>;
-    deduped: boolean;
-    message: string;
-  }> {
-    return apiTransport.request(`/projects/${encodeURIComponent(project)}/generate/tts`, {
-      method: "POST",
-      body: JSON.stringify({ script_file: file }),
-    });
-  },
-
   async getAudioBackendVoices(
     projectName: string,
     options: { signal?: AbortSignal } = {}

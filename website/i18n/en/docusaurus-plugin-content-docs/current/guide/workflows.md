@@ -20,16 +20,16 @@ When you create a project, you choose both a **content mode** and a **generation
 
 | Goal | Content mode | Recommended generation method |
 |---|---|---|
-| Novel recaps, storytelling, commentary shorts | Narration/Commentary | Storyboard to Video to approve each frame before animating |
+| Novel recaps, storytelling, commentary shorts | Narration | Storyboard to Video to approve each frame before animating |
 | Serialized drama, character dialogue, scripted shorts | Drama | Storyboard to Video to lock framing, or Reference to Video to anchor characters directly from asset sheets |
 | Product demos, conversion spots, fixed-length ads | Ad | Match your video model's image-input support and validate product accuracy with real photos first |
-| Multiple shots in one scene that need shared framing and style | Narration/Commentary or Drama | Storyboard to Video with Grid composites during batch image generation |
+| Multiple shots in one scene that need shared framing and style | Narration or Drama | Storyboard to Video with Grid composites during batch image generation |
 
 Before creating a project, verify that your video model supports the chosen generation method and input limits in [Provider and model configuration](./providers.md).
 
 ## Content modes compared {#content-modes}
 
-| Aspect | Drama | Narration/Commentary | Ad |
+| Aspect | Drama | Narration | Ad |
 |---|---|---|---|
 | Narrative unit | Scenes, character action, and dialogue | Voiceover pacing paired with visuals | Audience, selling points, and call to action |
 | Episode count | Multiple episodes | Multiple episodes | Single episode |
@@ -69,8 +69,8 @@ flowchart LR
 
 1. **Script.** Import source text, split episodes, and write shot text, dialogue, durations, and asset mentions. You can complete scripts without configuring a video model.
 2. **Assets.** Set the appearance of characters, looks, scenes, props, and products across episodes in **Project assets**. Compare versions using the reference images and scores out of 100.
-3. **Storyboard.** Generate storyboard images and videos individually or in batches. Check **Auto-picked** versions against the script and first frame. After a batch finishes, ArcReel waits up to 8 seconds before waking the Agent with the available [evaluation summary](./assets-and-storyboard.md#media-evaluation). The Agent can check pending evaluations or selections later for free. It can ask shot-specific plot or product questions with `evaluate_media`, which may incur charges.
-4. **Edit.** Assemble the timeline, arrange clips, and [check the source video and cut points](./editing-and-export.md#trim-ending) in the inspector. Adjust transitions, add narration, subtitles, and music, then export a final video or Jianying draft.
+3. **Storyboard.** Generate storyboard images, videos, and narration for individual shots or in batches. Check **Auto-picked** versions against the script and first frame. After a batch finishes, ArcReel waits up to 8 seconds before waking the Agent with the available [evaluation summary](./assets-and-storyboard.md#media-evaluation). The Agent can check pending evaluations or selections later for free. It can ask shot-specific plot or product questions with `evaluate_media`, which may incur charges.
+4. **Edit.** Assemble the timeline, arrange clips, and [check the source video and cut points](./editing-and-export.md#trim-ending). Adjust transitions, [preview narration](./editing-and-export.md#voiceover-and-speech), proofread subtitles, and add music. You can fill missing narration on this timeline before exporting a final video or Jianying draft.
 
 You can collaborate with the embedded Agent in any stage. State the exact stopping point in your prompt, such as drafting the first scene and registering assets without generating images yet. To apply genre or model-specific guidelines, enable skills under [creative skills](./agent-engines.md#skills).
 
@@ -83,7 +83,7 @@ Reviewing early prevents expensive rework downstream.
 | Script check | Clear episode arc, accurate asset mentions, realistic line lengths | Edit shots or split long lines instead of generating all sheets |
 | Asset sheet check | Accurate character identity, outfit, and product details | Regenerate or upload sheets instead of batching storyboards on flawed references |
 | Small sample | 2 to 4 shots hit target framing, style, motion, and duration | Refine prompts, references, or models instead of running the full episode |
-| Narration audition | Natural voice, pace, and pronunciation on proper nouns | Fix copy, voice, or speed instead of synthesizing the whole episode |
+| Narration audition | Natural voice, pace, and pronunciation on proper nouns | Adjust the text, voice, or speed. Preview one shot before selecting the rest for batch generation. |
 | Edit preview | Smooth pacing, accurate subtitles, balanced music, target runtime | Fill gaps, trim clips, or adjust transitions before final render |
 
 ## Consistency practices {#consistency-practices}
