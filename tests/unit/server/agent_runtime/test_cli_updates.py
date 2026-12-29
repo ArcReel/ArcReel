@@ -1,4 +1,5 @@
 import asyncio
+import ssl
 
 import httpx2
 import pytest
@@ -141,6 +142,20 @@ async def test_upstream_releases(http_mock, monkeypatch, fallback, system, machi
     assert all(call.request.headers["user-agent"] == "ArcReel" for call in http_mock.calls)
 
 
+@pytest.fixture
+def release_transport(monkeypatch):
+    def install(respond):
+        def transport(*, verify, trust_env, proxy=None, **kwargs):
+            assert trust_env is False
+            assert isinstance(verify, ssl.SSLContext)
+            return httpx2.MockTransport(lambda request: respond(request, proxy.url.host if proxy else None))
+
+        monkeypatch.setattr("httpx2._utils.getproxies", lambda: pytest.fail("unexpected proxy discovery"))
+        monkeypatch.setattr("httpx2._client.AsyncHTTPTransport", transport)
+
+    return install
+
+
 @pytest.mark.parametrize(
     ("environ", "system_proxy", "expected_hosts", "version"),
     [
@@ -148,6 +163,16 @@ async def test_upstream_releases(http_mock, monkeypatch, fallback, system, machi
         ({}, "127.0.0.1:7890", ["downloads.claude.ai"], "1.2.3"),
         ({"NO_PROXY": "claude.ai"}, "proxy.example", ["downloads.claude.ai"], "1.2.3"),
         ({"HTTPS_PROXY": "http://proxy.example", "NO_PROXY": "claude.ai"}, "", ["downloads.claude.ai"], "1.2.3"),
+        (
+            {"HTTPS_PROXY": "proxy.example", "NO_PROXY": "https://downloads.claude.ai"},
+            "",
+            ["downloads.claude.ai"],
+            "1.2.3",
+        ),
+        ({"HTTPS_PROXY": "proxy.example", "NO_PROXY": "http://downloads.claude.ai"}, "", ["proxy.example"], None),
+        ({"HTTPS_PROXY": "proxy.example", "NO_PROXY": "downloads.claude.ai:8443"}, "", ["proxy.example"], None),
+        ({"HTTPS_PROXY": "proxy.example", "NO_PROXY": "*.claude.ai"}, "", ["downloads.claude.ai"], "1.2.3"),
+        ({"HTTPS_PROXY": "invalid://proxy.example", "NO_PROXY": "*"}, "", ["downloads.claude.ai"], "1.2.3"),
         ({"ARCREEL_CLI_PROXY": "http://proxy.example"}, "", ["proxy.example"], None),
         ({"HTTPS_PROXY": "http://proxy.example"}, "", ["proxy.example"], None),
         ({"https_proxy": "proxy.example:8080", "HTTPS_PROXY": "http://other.example"}, "", ["proxy.example"], None),
@@ -159,6 +184,11 @@ async def test_upstream_releases(http_mock, monkeypatch, fallback, system, machi
         "dead-loopback",
         "system-bypass",
         "env-bypass",
+        "matching-scheme",
+        "other-scheme",
+        "other-port",
+        "wildcard-domain",
+        "bypass-all",
         "cli-proxy",
         "https-proxy",
         "lowercase",
@@ -166,7 +196,9 @@ async def test_upstream_releases(http_mock, monkeypatch, fallback, system, machi
         "http-only",
     ],
 )
-async def test_release_check_proxy_routes(monkeypatch, environ, system_proxy, expected_hosts, version):
+async def test_release_check_proxy_routes(
+    monkeypatch, release_transport, environ, system_proxy, expected_hosts, version
+):
     def resolve():
         return cli_proxy.resolve_cli_proxy_env(
             environ, system_proxies=lambda: {"https": system_proxy}, probe=lambda host, port: False
@@ -174,26 +206,61 @@ async def test_release_check_proxy_routes(monkeypatch, environ, system_proxy, ex
 
     hosts = []
 
-    def transport(*, proxy=None, **kwargs):
-        def respond(request):
-            if proxy is not None:
-                hosts.append(proxy.url.host)
-                raise httpx2.ConnectTimeout("proxy timed out")
-            hosts.append(request.url.host)
-            return httpx2.Response(200, text="1.2.3")
-
-        return httpx2.MockTransport(respond)
+    def respond(request, proxy_host):
+        hosts.append(proxy_host or request.url.host)
+        if proxy_host:
+            raise httpx2.ConnectTimeout("proxy timed out")
+        return httpx2.Response(200, text="1.2.3")
 
     monkeypatch.setattr(cli_updates, "resolve_cli_proxy_env", resolve)
     monkeypatch.setenv("ARCREEL_CLI_PROXY", environ.get("ARCREEL_CLI_PROXY", ""))
-    discovered = environ.get("HTTPS_PROXY", "http://127.0.0.1:7890")
-    monkeypatch.setattr("httpx2._utils.getproxies", lambda: {"https": discovered})
-    monkeypatch.setattr("httpx2._client.AsyncHTTPTransport", transport)
-    async with httpx2.AsyncClient() as shared:
+    shared_transport = httpx2.MockTransport(lambda request: pytest.fail("unexpected shared client request"))
+    async with httpx2.AsyncClient(transport=shared_transport) as shared:
+        release_transport(respond)
         monkeypatch.setattr(httpx_shared, "_client", shared)
         result = await cli_updates._fetch_latest("claude_code")
     assert hosts == expected_hosts
     assert result == version
+
+
+@pytest.mark.parametrize(
+    ("no_proxy", "target"),
+    [
+        ("cdn.example", "https://cdn.example/latest"),
+        ("downloads.claude.ai:8443", "https://downloads.claude.ai:8443/latest"),
+    ],
+)
+async def test_release_redirect_bypasses_proxy(monkeypatch, release_transport, no_proxy, target):
+    env = {"HTTPS_PROXY": "http://proxy.example", "NO_PROXY": no_proxy}
+    monkeypatch.setattr(cli_updates, "resolve_cli_proxy_env", lambda: cli_proxy.resolve_cli_proxy_env(env))
+    routes = []
+
+    def respond(request, proxy_host):
+        routes.append((str(request.url), proxy_host))
+        if len(routes) == 1:
+            return httpx2.Response(302, headers={"Location": target})
+        return httpx2.Response(200, text="1.2.3")
+
+    release_transport(respond)
+    assert await cli_updates._fetch_latest("claude_code") == "1.2.3"
+    assert routes == [("https://downloads.claude.ai/claude-code-releases/latest", "proxy.example"), (target, None)]
+
+
+async def test_hanging_system_proxy_leaves_time_for_direct_codex_retry(monkeypatch, release_transport):
+    monkeypatch.setattr(cli_updates, "_TIMEOUT", 0.1)
+    monkeypatch.setattr(cli_updates, "resolve_cli_proxy_env", lambda: ({"https_proxy": "http://proxy.example"}, True))
+    hosts = []
+
+    async def respond(request, proxy_host):
+        hosts.append(proxy_host or request.url.host)
+        if proxy_host:
+            await asyncio.Event().wait()
+        return httpx2.Response(200, json={"tag_name": "rust-v1.2.3"})
+
+    release_transport(respond)
+    result = await CliUpdateChecker().check_engines(["codex"], proxy_prefix="https://mirror.example")
+    assert result["codex"].latest_version == "1.2.3"
+    assert hosts == ["proxy.example", "proxy.example", "releases.openai.com"]
 
 
 async def test_slow_primary_leaves_time_for_proxied_github_fallback(http_mock, monkeypatch):
