@@ -1,5 +1,38 @@
 # Changelog
 
+## [1.2.0](https://github.com/ArcReel/ArcReel/compare/v1.1.0...v1.2.0) (2026-12-29)
+
+
+### ✨ 新功能
+
+* **agent:** 在批次唤醒时显示百分制评分和自动优选结果，支持按镜头提问 ([#4736](https://github.com/ArcReel/ArcReel/issues/4736)) ([14958a1](https://github.com/ArcReel/ArcReel/commit/14958a123a9b62e09cd7828d8c4289660849e50b))
+* **assets:** allow deleting uploaded reference images in AssetOriginalsField ([#4764](https://github.com/ArcReel/ArcReel/issues/4764)) ([067107b](https://github.com/ArcReel/ArcReel/commit/067107ba03280ac1c616affd0e070099adcdba48))
+* **catalog:** 支持多模态决策模型、自动分批和输入计费 ([#4731](https://github.com/ArcReel/ArcReel/issues/4731)) ([7c3205b](https://github.com/ArcReel/ArcReel/commit/7c3205b77c8c880867e334172f869b3de22d2188))
+* **comfyui:** support direct duration binding in seconds for video workflows ([#4776](https://github.com/ArcReel/ArcReel/issues/4776)) ([31de229](https://github.com/ArcReel/ArcReel/commit/31de2293c0b1a4f3b7e7803f86b24b5a195e3804))
+* **dashscope:** add DashScopeKlingVideoBackend endpoints for Kling 4.5 and 4.0 Flash ([#4773](https://github.com/ArcReel/ArcReel/issues/4773)) ([fbc6db3](https://github.com/ArcReel/ArcReel/commit/fbc6db3fcd6e4b51a48dee01c5a1f07676ff4299))
+* **dashscope:** add DashScopePixVerseReferenceVideoBackend for PixVerse V7 R2V ([#4775](https://github.com/ArcReel/ArcReel/issues/4775)) ([3e0e01d](https://github.com/ArcReel/ArcReel/commit/3e0e01d53c3a52bef1b64bc467d90c25fd52070b))
+* **dashscope:** add DashScopeViduI25ImageBackend for Vidu I2.5 async image generation ([#4774](https://github.com/ArcReel/ArcReel/issues/4774)) ([cd90e9d](https://github.com/ArcReel/ArcReel/commit/cd90e9d42b4dd466f9e8165e0e72650cbf38826b))
+* **dashscope:** 支持百炼 Z-Image-Turbo 同步文生图 ([#4771](https://github.com/ArcReel/ArcReel/issues/4771)) ([914e60c](https://github.com/ArcReel/ArcReel/commit/914e60caf1b982ee48319e80b35f1e4d5c0e2fbd)), refs [#4748](https://github.com/ArcReel/ArcReel/issues/4748)
+* **frontend:** add mobile layout mode (planStudioLayout) and touch UX across Web Studio ([#4738](https://github.com/ArcReel/ArcReel/issues/4738)) ([92c32dd](https://github.com/ArcReel/ArcReel/commit/92c32dd6f9ae1ec712fcbc67acc87a7d006edb81))
+* **grid:** 整图切分或丢弃联合图，裁去分隔线，解耦视频提示词并支持单镜图片编辑 ([#4732](https://github.com/ArcReel/ArcReel/issues/4732)) ([56ac1d4](https://github.com/ArcReel/ArcReel/commit/56ac1d4cd1eedf601cf203360a3b91a40b68b981))
+* **kling:** support Kling 4.5 Preview default resolutions and multi-image references ([#4772](https://github.com/ArcReel/ArcReel/issues/4772)) ([a0e59ae](https://github.com/ArcReel/ArcReel/commit/a0e59ae1fe0602c8e75a4d28c3fd68a4b781d5d1))
+* **settings:** 管理和测试决策模型，设置实例默认模型并筛选用量 ([#4733](https://github.com/ArcReel/ArcReel/issues/4733)) ([2efaf84](https://github.com/ArcReel/ArcReel/commit/2efaf84c8d71b9d7e1362f664d9f090f693ae564))
+* **studio:** 升级镜头富文本提示词编辑器、行内角色台词与独立后期旁白栏 ([#4739](https://github.com/ArcReel/ArcReel/issues/4739)) ([f2280b6](https://github.com/ArcReel/ArcReel/commit/f2280b6305c337189cccb7f69ad78d13fb8a728e))
+* **studio:** 结合生成要求给出百分制辅助评分并自动优选候选版本 ([#4735](https://github.com/ArcReel/ArcReel/issues/4735)) ([89e0119](https://github.com/ArcReel/ArcReel/commit/89e0119f850aa5597a90b42ce9592a1c1673189d))
+* **studio:** 设定图和分镜图支持一键沿用旧图并查看新旧描述 ([#4730](https://github.com/ArcReel/ArcReel/issues/4730)) ([4c48c4a](https://github.com/ArcReel/ArcReel/commit/4c48c4a95a24d5f544a81a2f9d3d61532144f5ed))
+* **video:** resolve OpenAI-compatible video sizes from model capabilities ([#4770](https://github.com/ArcReel/ArcReel/issues/4770)) ([da6bffb](https://github.com/ArcReel/ArcReel/commit/da6bffbf45f810961f70785a6a57bdfe652de006))
+
+
+### 🐛 Bug 修复
+
+* **agent:** support system proxy and GitHub mirror fallback in CLI installer ([#4725](https://github.com/ArcReel/ArcReel/issues/4725)) ([78e530a](https://github.com/ArcReel/ArcReel/commit/78e530aa0b77edbc9c6f5f452abb8fcda474fd11))
+* **agent:** use trust_env=False direct client for CLI update checks ([#4761](https://github.com/ArcReel/ArcReel/issues/4761)) ([6249939](https://github.com/ArcReel/ArcReel/commit/624993980c4266daf3f33b50ab46ecba1a128435))
+* **diagnostics:** classify boundary fault origins and map missing-resource MCP errors ([#4726](https://github.com/ArcReel/ArcReel/issues/4726)) ([2e861ac](https://github.com/ArcReel/ArcReel/commit/2e861ac26d04ce07c5da70358f2d5e70d5d6f409))
+* **image:** pass watermark=False in ArkImageBackend requests ([#4760](https://github.com/ArcReel/ArcReel/issues/4760)) ([63db2e8](https://github.com/ArcReel/ArcReel/commit/63db2e86480c63401cb6e9b64d412c9f643fc4de))
+* **release:** preserve downloads and collapsed changes when applying highlights ([#4715](https://github.com/ArcReel/ArcReel/issues/4715)) ([e2ce971](https://github.com/ArcReel/ArcReel/commit/e2ce971a3ba17683003f9dd51537e0e6d933afde))
+* **studio:** add manual narration TTS actions across shots, edit, and export ([#4766](https://github.com/ArcReel/ArcReel/issues/4766)) ([d00672b](https://github.com/ArcReel/ArcReel/commit/d00672b644116a362c9d97a4417e3ba6c2294881))
+* **tests:** disable macOS system proxy discovery in pytest sessions ([#4763](https://github.com/ArcReel/ArcReel/issues/4763)) ([903212e](https://github.com/ArcReel/ArcReel/commit/903212ec56d93d2feddb6bd4522c68fe63bb9518))
+
 ## [1.1.0](https://github.com/ArcReel/ArcReel/compare/v1.0.0...v1.1.0) (2026-12-25)
 
 
