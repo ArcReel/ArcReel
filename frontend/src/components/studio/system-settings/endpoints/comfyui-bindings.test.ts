@@ -18,6 +18,7 @@ import {
   rowStatus,
   saveBlockers,
   statusTally,
+  testRefused,
   toggleListTarget,
   workflowNodes,
 } from "./comfyui-bindings";
@@ -130,11 +131,13 @@ describe("classTypeCounts", () => {
 });
 
 describe("bindingKeysFor", () => {
-  it("drops the two frames and the timeline pair for an image endpoint", () => {
+  it("keeps duration and frame bindings exclusive to video", () => {
     expect(bindingKeysFor("image")).not.toContain("start_image");
     expect(bindingKeysFor("image")).not.toContain("frames");
     expect(bindingKeysFor("image")).toHaveLength(8);
-    expect(bindingKeysFor("video")).toHaveLength(13);
+    expect(bindingKeysFor("image")).not.toContain("duration");
+    expect(bindingKeysFor("video")).toContain("duration");
+    expect(bindingKeysFor("video")).toHaveLength(14);
   });
 });
 
@@ -347,6 +350,17 @@ describe("saveBlockers", () => {
     );
 
     expect(blockers).toEqual([]);
+  });
+
+  it("blocks saving and testing only when both duration and frames have targets", () => {
+    const duration = [{ node: "5", input: "duration", class_type: "Video" }];
+    const frames = [{ node: "5", input: "length", class_type: "Video" }];
+    const fps = [{ node: "9", input: "fps", class_type: "SaveVideo", direction: "read" as const }];
+    const blockers = saveBlockers({ ...bound, duration, frames }, inference(), definition(), "");
+    expect(blockers).toEqual([{ code: "duration_frames_conflict" }]);
+    expect(testRefused(blockers)).toBe(true);
+    expect(saveBlockers({ ...bound, duration, frames: [], fps }, inference(), definition(), "")).toEqual([]);
+    expect(saveBlockers({ ...bound, duration: [], frames, fps }, inference(), definition(), "")).toEqual([]);
   });
 
   it("ignores the keys the current media type has no place for", () => {

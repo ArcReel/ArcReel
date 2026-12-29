@@ -17,7 +17,7 @@ ComfyUI 没有任何官方参数化约定，导出物每个节点只有 ``inputs
 
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 
@@ -102,6 +102,7 @@ class BindingState(StrEnum):
     AUTO_SELECTED = "auto_selected"
     AMBIGUOUS = "ambiguous"
     NOT_FOUND = "not_found"
+    UNBOUND = "unbound"
     UNSUPPORTED = "unsupported"
     NEEDS_CONFIRMATION = "needs_confirmation"
 
@@ -218,13 +219,11 @@ class BindingInference:
 
     @property
     def savable(self) -> bool:
-        """照这份结果直接落盘能不能过校验。
-
-        三条：任何键处于歧义或待确认都不行——用户要么选一个，要么把它清空为显式不支持；提示词
-        与产物必须有着落；两个语义键不能写同一个字段。三条都是校验器的硬闸门，这里报的是同一件事。
-        """
+        """推断结果须满足必填、无歧义、写入目标唯一和时长绑定互斥。"""
         blocked = {BindingState.AMBIGUOUS, BindingState.NEEDS_CONFIRMATION}
         if any(result.state in blocked for result in self.keys.values()):
+            return False
+        if self.keys.get("duration", _MISSING).selected_targets and self.keys.get("frames", _MISSING).selected_targets:
             return False
         landings = [
             landing
@@ -268,7 +267,37 @@ def infer_bindings(definition: Mapping[str, Any]) -> BindingInference:
         else:
             results[key] = engine.infer_key(key)
     _resolve_target_collisions(results)
+    _resolve_duration_bindings(results)
     return BindingInference(media_type, results, engine.workflow_notes())
+
+
+def _demote_unbound(results: dict[str, KeyInference], key: str) -> None:
+    result = results[key]
+    if not result.candidates:
+        return
+    results[key] = KeyInference(
+        BindingState.UNBOUND, tuple(replace(c, selected=False) for c in result.candidates), result.notes
+    )
+
+
+def _resolve_duration_bindings(results: dict[str, KeyInference]) -> None:
+    duration = results.get("duration", _MISSING)
+    frames = results.get("frames", _MISSING)
+    duration_saved = _from_saved_bindings(duration)
+    frames_saved = _from_saved_bindings(frames)
+    if duration_saved and frames_saved:
+        return
+    if duration_saved or frames_saved:
+        _demote_unbound(results, "frames" if duration_saved else "duration")
+        return
+    if duration.selected_targets and frames.selected_targets:
+        loser = "frames" if duration.candidates[0].score > frames.candidates[0].score else "duration"
+        _demote_unbound(results, loser)
+        return
+    if frames.selected_targets and duration.candidates and duration.candidates[0].score <= frames.candidates[0].score:
+        _demote_unbound(results, "duration")
+    elif duration.selected_targets and frames.candidates and frames.candidates[0].score < duration.candidates[0].score:
+        _demote_unbound(results, "frames")
 
 
 def _target_landing(target: Mapping[str, Any]) -> tuple[str, str] | None:

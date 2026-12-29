@@ -111,6 +111,8 @@ def _semantic_issues(document: Mapping[str, Any]) -> Iterator[DefinitionIssue]:
     yield from _media_type_issues(bindings, media_type)
     yield from _target_issues(bindings, workflow, media_type)
     yield from _collision_issues(bindings, media_type)
+    if media_type == "video":
+        yield from _duration_frames_conflict_issues(bindings)
     yield from _fps_issues(bindings, workflow, media_type)
     yield from _api_key_outside_auth_issues(document)
 
@@ -125,7 +127,6 @@ def _required_binding_issues(bindings: Mapping[str, Any]) -> Iterator[Definition
 
 
 def _media_type_issues(bindings: Mapping[str, Any], media_type: str) -> Iterator[DefinitionIssue]:
-    """语义键按媒体类型走白名单：图像端点没有首尾帧，也没有帧数与帧率。"""
     allowed = BINDING_KEYS_BY_MEDIA_TYPE[media_type]
     for key in bindings:
         if key not in allowed:
@@ -274,6 +275,11 @@ def _collision_issues(bindings: Mapping[str, Any], media_type: str) -> Iterator[
                 )
                 continue
             owners[landing] = key
+
+
+def _duration_frames_conflict_issues(bindings: Mapping[str, Any]) -> Iterator[DefinitionIssue]:
+    if targets_of(bindings.get("duration")) and targets_of(bindings.get("frames")):
+        yield DefinitionIssue(join_path("bindings", "duration"), DefinitionErrorCode.COMFYUI_DURATION_FRAMES_CONFLICT)
 
 
 def _fps_issues(bindings: Mapping[str, Any], workflow: Mapping[str, Any], media_type: str) -> Iterator[DefinitionIssue]:

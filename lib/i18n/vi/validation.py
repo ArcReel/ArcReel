@@ -363,6 +363,7 @@ MESSAGES = {
         "Luồng từ node ảnh tham chiếu {node} không hề đến đầu vào {input} của node {consumer}: ghi sai node tiêu "
         "thụ, khi số ảnh giảm đi hệ thống sẽ sửa một đầu vào không liên quan"
     ),
+    "val_ce_comfyui_duration_frames_conflict": "Không thể liên kết cả thời lượng (duration) và số khung hình (frames). Hãy bỏ một trong hai liên kết.",
     "val_ce_comfyui_fps_conflict": (
         "Tốc độ khung hình có nhiều nguồn mâu thuẫn ({values}): việc quy đổi thời lượng thành số khung hình chỉ "
         "dùng được một tốc độ, hãy chỉ giữ lại một nguồn"

@@ -129,6 +129,61 @@ describe("ComfyuiEndpointDetail", () => {
     vi.restoreAllMocks();
   });
 
+  it("selects multiple seconds inputs and resolves a frame conflict before saving", async () => {
+    const duration = { node: "51", input: "duration", class_type: "Video" };
+    const extra = { node: "52", input: "seconds", class_type: "Video" };
+    const frames = { node: "50", input: "length", class_type: "WanImageToVideo" };
+    const draft = definition({ workflow: {
+      ...WORKFLOW,
+      "51": { class_type: "Video", inputs: { duration: 5 } },
+      "52": { class_type: "Video", inputs: { seconds: 5 } },
+    } });
+    const create = vi.spyOn(API, "createCustomEndpoint").mockResolvedValue(savedRecord(draft));
+    renderDetail({ definition: draft, inference: inference({ bindings: {
+      prompt: picked(PROMPT), output: picked(OUTPUT), frames: picked(frames),
+      duration: { state: "unbound", candidates: [candidate(duration)], notes: [] },
+    } }) });
+    await userEvent.click(within(row("duration")).getByRole("button"));
+    const checkbox = screen.getByRole("checkbox");
+    await userEvent.click(checkbox);
+    expect(screen.getByText(/时长（duration）和帧数（frames）不能同时绑定/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "渲染 /prompt 请求体" })).toBeDisabled();
+    await userEvent.click(checkbox);
+    expect(screen.getByRole("button", { name: "渲染 /prompt 请求体" })).toBeEnabled();
+    await userEvent.click(checkbox);
+    await userEvent.click(screen.getByRole("combobox", { name: "为 duration 手选落点" }));
+    await userEvent.click(await screen.findByRole("option", { name: /#52 Video.seconds/ }));
+    expect(within(row("duration")).getByText("2 个入口")).toBeInTheDocument();
+    await userEvent.click(within(row("duration")).getByRole("button"));
+    await userEvent.click(within(row("frames")).getByRole("button"));
+    await userEvent.click(screen.getByRole("button", { name: "标为不支持" }));
+    await userEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(create.mock.calls[0][0]).toMatchObject({ bindings: { duration: [duration, extra], frames: [] } });
+  });
+
+  it.each([
+    { duration: 5, frames: null, label: "时长", written: "5 秒" },
+    { duration: null, frames: 81, label: "帧数", written: "81 帧" },
+    { duration: null, frames: null, label: "帧数", written: "未驱动这份 workflow，保留它自己的值" },
+  ])("previews the requested seconds and the written value $written", async ({ duration, frames, label, written }) => {
+    vi.spyOn(API, "previewEndpointRequest").mockResolvedValue({
+      submit: { method: "POST", url: "/prompt", headers: {}, body: {} },
+      poll: { method: "GET", url: "/history", headers: {}, body: null },
+      result: null,
+      conversions: {
+        workflow_sha256: "abc", aspect_ratio: "16:9", resolution: null, width: null, height: null,
+        duration_seconds: 5, duration, frames, seed: null, negative_prompt: "", dropped_nodes: [],
+      },
+    });
+    renderDetail();
+    await userEvent.click(screen.getByRole("button", { name: "渲染 /prompt 请求体" }));
+    const term = await screen.findByText(label, { selector: "dt" });
+    expect(term.nextElementSibling).toHaveTextContent("5 秒→" + written);
+    expect(screen.queryByText(duration === null ? "时长" : "帧数", { selector: "dt" })).not.toBeInTheDocument();
+  });
+
   it("keeps a new pick when retrying recognition of a single row", async () => {
     let release: (value: ComfyuiInferResponse) => void = () => {};
     const pending = new Promise<ComfyuiInferResponse>((resolve) => {

@@ -46,12 +46,7 @@ _TRIAL_RUN_LABEL_PREFIX = "endpoint-test-"
 
 @dataclass(frozen=True)
 class ComfyuiConversions:
-    """预览请求附的换算说明：这份 workflow 里的几个值是怎么从一次生成请求算出来的。
-
-    ``width`` / ``height`` / ``frames`` / ``seed`` 为 ``None`` 表示这一维没有驱动这份 workflow
-    （未绑定，或尺寸这一维只绑了一侧因而判为固定），workflow 里的字面值原样保留——这正是用户最
-    需要看见的一格：他在项目页选的分辨率对这个端点根本不起作用。
-    """
+    """请求预览中的换算结果。duration_seconds 是请求值，duration 和 frames 分别是实际写入的秒数和帧数。"""
 
     workflow_sha256: str
     aspect_ratio: str
@@ -63,6 +58,7 @@ class ComfyuiConversions:
     seed: int | None
     negative_prompt: str
     dropped_nodes: tuple[str, ...]
+    duration: int | None = None
 
     @classmethod
     def of(cls, built: BuiltWorkflow, parameters: EndpointTestParameters) -> ComfyuiConversions:
@@ -74,6 +70,7 @@ class ComfyuiConversions:
             width=built.width,
             height=built.height,
             frames=built.frames,
+            duration=built.duration,
             seed=built.seed,
             negative_prompt=built.negative_prompt,
             dropped_nodes=built.dropped_nodes,
@@ -88,6 +85,7 @@ class ComfyuiConversions:
             "width": self.width,
             "height": self.height,
             "frames": self.frames,
+            "duration": self.duration,
             "seed": self.seed,
             "negative_prompt": self.negative_prompt,
             "dropped_nodes": list(self.dropped_nodes),

@@ -37,6 +37,7 @@ const STATUS_CLS: Record<ComfyuiRowStatus, string> = {
   manual: "border-primary/40 bg-primary/12 text-primary",
   ambiguous: "border-warn/50 bg-warn/10 text-warn",
   not_found: "border-input text-muted-foreground",
+  unbound: "border-input text-muted-foreground",
   unsupported: "border-border/50 text-muted-foreground line-through",
   required_unbound: "border-destructive/50 bg-destructive/10 text-destructive",
 };
@@ -361,7 +362,7 @@ export function ComfyuiBindingTable({
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs wrap-anywhere">
                   {targets && targets.length > 0 ? (
                     <>
-                      {isListBindingKey(key) && targets.length > 1 ? (
+                      {(isListBindingKey(key) || isMultiTargetBindingKey(key)) && targets.length > 1 ? (
                         <span className="text-subtle-foreground">{t("ce_cf_target_count", { n: targets.length })}</span>
                       ) : (
                         <TargetLabel target={targets[0]} />

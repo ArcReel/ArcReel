@@ -527,6 +527,12 @@
             "$ref": "#/$defs/steppedTarget"
           }
         },
+        "duration": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/writeTarget"
+          }
+        },
         "frames": {
           "type": "array",
           "items": {

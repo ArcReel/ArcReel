@@ -365,15 +365,24 @@ function ConversionsTable({
     },
   ];
   if (mediaType === "video") {
-    rows.push({
-      key: "frames",
-      label: t("ce_cf_test_conv_frames"),
-      from:
-        conversions.duration_seconds === null
-          ? "—"
-          : t("ce_cf_test_conv_duration", { seconds: conversions.duration_seconds }),
-      to: conversions.frames === null ? null : t("ce_cf_test_conv_frame_count", { n: conversions.frames }),
-    });
+    const from = conversions.duration_seconds === null
+      ? "—"
+      : t("ce_cf_test_conv_duration", { seconds: conversions.duration_seconds });
+    if (conversions.duration != null) {
+      rows.push({
+        key: "duration",
+        label: t("ce_cf_key_duration"),
+        from,
+        to: t("ce_cf_test_conv_duration", { seconds: conversions.duration }),
+      });
+    } else {
+      rows.push({
+        key: "frames",
+        label: t("ce_cf_test_conv_frames"),
+        from,
+        to: conversions.frames === null ? null : t("ce_cf_test_conv_frame_count", { n: conversions.frames }),
+      });
+    }
   }
   rows.push({
     key: "seed",

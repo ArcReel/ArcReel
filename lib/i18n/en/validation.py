@@ -355,6 +355,7 @@ MESSAGES = {
         "The flow from reference image node {node} never reaches input {input} of node {consumer}: with the wrong "
         "consumer recorded, a request with fewer images would rewire an unrelated input"
     ),
+    "val_ce_comfyui_duration_frames_conflict": "Both duration and frames are bound. Clear one of the two bindings.",
     "val_ce_comfyui_fps_conflict": (
         "The frame rate has several conflicting sources ({values}): converting a duration into a frame count needs "
         "exactly one frame rate, so keep only one of them"

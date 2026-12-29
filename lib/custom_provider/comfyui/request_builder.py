@@ -1,7 +1,7 @@
 """实发 workflow 的构造：在底稿深拷贝上按节点绑定填值、换算尺寸与帧数、定种子、按张数改图。
 
 一次生成请求要变成一份 ComfyUI 能提交的 workflow，中间隔着四件换算：项目只给比例与分辨率档，
-workflow 要的是像素；项目只给时长，workflow 要的是帧数；种子按绑定条目的策略或随机或保留；参考
+workflow 要的是像素；时长按绑定写成秒数或帧数；种子按绑定条目的策略或随机或保留；参考
 图张数少于 workflow 预留的格子时得把多余的读图节点连同它们的下游一起删掉，而不是把最后一张
 重复填满。四件都只依赖入参，不读配置、不碰数据库、不发请求——上传素材由调用方先做完，传进来的
 是服务端已认得的引用名。
@@ -65,11 +65,10 @@ class MediaInputs:
 
 @dataclass(frozen=True)
 class BuiltWorkflow:
-    """一次构造的产出：实发 workflow、它的摘要，以及三项换算的落地值。
+    """实发工作流、摘要和预览所需的写入结果。
 
-    ``width`` / ``height`` / ``frames`` / ``seed`` 为 ``None`` 表示该维度没有绑定、值以 workflow
-    字面值为准。端点测试的预览请求按这几项给出换算说明，``dropped_nodes`` 则说明这次改图删掉了
-    哪些节点，故它们与 workflow 一并回传而不是只留在日志里。
+    ``None`` 表示本次未写入该值。时长只会写入秒数（``duration``）或帧数（``frames``）其中一项。
+    ``dropped_nodes`` 记录本次删除的节点。
 
     ``negative_prompt`` 是从正文里拆出的排除项文本本身，不是负向节点最终的值——后者还带着
     workflow 作者写在那里的字面值，未绑定负向入口时更是一个字也没写进去。
@@ -83,6 +82,7 @@ class BuiltWorkflow:
     frames: int | None = None
     negative_prompt: str = ""
     dropped_nodes: tuple[str, ...] = ()
+    duration: int | None = None
 
 
 def build_workflow(
@@ -123,7 +123,12 @@ def build_workflow(
     _write_negative_prompt(workflow, bindings.get("negative_prompt"), avoid_text)
     width, height = _write_size(workflow, bindings, aspect_ratio=aspect_ratio, resolution=resolution, media=media_type)
     driven = duration_seconds if duration_seconds is not None and native_duration(definition) is not None else None
-    frames = _write_frames(workflow, bindings, duration_seconds=driven)
+    if _targets(bindings.get("duration")):
+        duration = _write_duration(workflow, bindings, duration_seconds=driven)
+        frames = None
+    else:
+        duration = None
+        frames = _write_frames(workflow, bindings, duration_seconds=driven)
     actual_seed = _write_seed(workflow, bindings, requested=seed, rng=rng or Random())
 
     return BuiltWorkflow(
@@ -133,6 +138,7 @@ def build_workflow(
         width=width,
         height=height,
         frames=frames,
+        duration=duration,
         negative_prompt=avoid_text,
         dropped_nodes=dropped,
     )
@@ -259,6 +265,17 @@ def _write_stepped(workflow: dict[str, Any], targets: Sequence[Mapping[str, Any]
 def _align_down(value: int, step: int) -> int:
     """向下对齐到 ``step`` 的整数倍，下限一个 ``step``——零尺寸提交上去必然报错。"""
     return max(step, value - value % step)
+
+
+def _write_duration(
+    workflow: dict[str, Any], bindings: Mapping[str, Any], *, duration_seconds: float | None
+) -> int | None:
+    targets = _targets(bindings.get("duration"))
+    if duration_seconds is None or not targets:
+        return None
+    value = round(duration_seconds)
+    _write_all(workflow, targets, value)
+    return value
 
 
 def _write_frames(
