@@ -29,7 +29,8 @@ def reference_limit_of(backend_class: object) -> int | None:
     declared = getattr(backend_class, "CHANNEL_REFERENCE_LIMIT", _UNDECLARED)
     if declared is _UNDECLARED:
         raise ValueError(f"image backend {backend_class!r} does not declare CHANNEL_REFERENCE_LIMIT")
-    if declared is not None and (not isinstance(declared, int) or isinstance(declared, bool) or declared <= 0):
+    minimum = 0 if getattr(backend_class, "CHANNEL_CAPABILITIES", None) == {ImageCapability.TEXT_TO_IMAGE} else 1
+    if declared is not None and (not isinstance(declared, int) or isinstance(declared, bool) or declared < minimum):
         raise ValueError(f"image backend {backend_class!r} declares invalid CHANNEL_REFERENCE_LIMIT {declared!r}")
     return declared
 

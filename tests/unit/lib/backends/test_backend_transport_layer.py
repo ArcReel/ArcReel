@@ -26,6 +26,7 @@ from lib.backends.image_backends.dashscope import (
     DashScopeImageBackend,
     DashScopeKlingImageBackend,
     DashScopeViduImageBackend,
+    DashScopeZImageBackend,
 )
 from lib.backends.image_backends.gemini import GeminiImageBackend
 from lib.backends.image_backends.kling import KlingImageBackend
@@ -98,6 +99,9 @@ _CALLS: dict[str, Call] = {
         api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_image(tmp_path)),
     "dashscope-qwen-image": lambda layer, tmp_path: DashScopeImageBackend(
+        api_key="k", base_url=BASE, transport_layer=layer
+    ).generate(_image(tmp_path)),
+    "dashscope-z-image": lambda layer, tmp_path: DashScopeZImageBackend(
         api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_image(tmp_path)),
     "dashscope-vidu-image": lambda layer, tmp_path: DashScopeViduImageBackend(

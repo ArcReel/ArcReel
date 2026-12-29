@@ -1,7 +1,7 @@
 """DashScopeImageBackend — 阿里百炼图像生成后端（同步 multimodal 与异步 Vidu image-generation）。
 
-同步端点走原生 ``multimodal-generation/generation``，T2I 与 I2I 共用同一请求体，只差 content 是否含
-image 元素；覆盖 qwen-image-2.0 融合系列、qwen-image-edit 编辑系列与 wan2.7-image 系列。
+同步端点走原生 ``multimodal-generation/generation``。Qwen 与 Wan 支持文生图和图生图，
+Z-Image 仅支持单张文生图。
 异步 Vidu 与可灵端点走原生 ``image-generation/generation``（带 ``X-DashScope-Async: enable``）与
 ``GET /tasks/{task_id}`` 轮询，各端点分别声明参考图与参数契约。
 schema 依据 docs/api-docs/providers/dashscope.md 所列一手官方文档。
@@ -64,8 +64,6 @@ from lib.billing.metering import Usage
 from lib.infra.logging_utils import format_kwargs_for_log
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_MODEL = "qwen-image-2.1-pro"
 
 _IMAGE_ENDPOINT = "/services/aigc/multimodal-generation/generation"
 ASYNC_IMAGE_ENDPOINT = "/services/aigc/image-generation/generation"
@@ -133,6 +131,7 @@ def _extract_async_resolution_tier(payload: dict) -> str | None:
 class DashScopeImageBackend(UrlImageInputMixin):
     """阿里百炼图像后端（同步 multimodal 端点）。"""
 
+    DEFAULT_MODEL: ClassVar[str] = "qwen-image-2.1-pro"
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
     URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
@@ -151,7 +150,7 @@ class DashScopeImageBackend(UrlImageInputMixin):
         self._base_url = dashscope_native_base_url(base_url)
         cleaned_maas = (wan3_base_url or "").strip()
         self._wan3_base_url = dashscope_native_base_url(cleaned_maas) if cleaned_maas else None
-        self._model = model or DEFAULT_MODEL
+        self._model = model or self.DEFAULT_MODEL
         self._http_timeout = http_timeout
         self._transport_layer = transport_layer
 
@@ -198,10 +197,7 @@ class DashScopeImageBackend(UrlImageInputMixin):
         """预估只报张数：百炼图片按张统一价，尺寸不影响费用。"""
         return per_image_usage(output_images=1, input_images=facts.reference_count)
 
-    async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        has_refs = bool(request.reference_images)
-        size = self._resolve_size(request, has_refs)
-
+    def _build_parameters(self, request: ImageGenerationRequest, size: str) -> dict:
         parameters: dict = {
             "n": 1,
             "watermark": False,
@@ -210,6 +206,14 @@ class DashScopeImageBackend(UrlImageInputMixin):
         }
         if request.seed is not None:
             parameters["seed"] = request.seed
+        return parameters
+
+    async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
+        has_refs = bool(request.reference_images)
+        if has_refs and ImageCapability.IMAGE_TO_IMAGE not in self.CHANNEL_CAPABILITIES:
+            raise ImageCapabilityError("image_endpoint_mismatch_no_i2i", model=self._model)
+        size = self._resolve_size(request, has_refs)
+        parameters = self._build_parameters(request, size)
 
         async with external_image_url_session(task_id=request.task_id) as url_session:
             if has_refs and self.image_input_uses_url("reference_images"):
@@ -331,6 +335,26 @@ class DashScopeQwenEditImageBackend(DashScopeImageBackend):
         )
         w, h = aspect_size(aspect, short, round_to=16, max_long_edge=_EDIT_MAX_LONG_EDGE, max_ratio=_EDIT_MAX_RATIO)
         return f"{w}*{h}"
+
+
+class DashScopeZImageBackend(DashScopeImageBackend):
+    """Z-Image 同步文生图，每次只生成一张图片。"""
+
+    DEFAULT_MODEL = "z-image-turbo"
+    CHANNEL_CAPABILITIES = frozenset({ImageCapability.TEXT_TO_IMAGE})
+    CHANNEL_REFERENCE_LIMIT = 0
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
+
+    def _build_parameters(self, request: ImageGenerationRequest, size: str) -> dict:
+        width, height = map(int, size.split("*"))
+        if not 512 * 512 <= width * height <= _STANDARD_PIXEL_BUDGET:
+            raise ImageCapabilityError(
+                "image_resolution_not_supported", model=self._model, resolution=size, supported="512² ≤ W×H ≤ 2048²"
+            )
+        parameters: dict = {"prompt_extend": False, "size": size}
+        if request.seed is not None:
+            parameters["seed"] = request.seed
+        return parameters
 
 
 class DashScopeAsyncImageBackend(DashScopeImageBackend):
@@ -617,4 +641,5 @@ DASHSCOPE_IMAGE_BACKENDS = {
     "dashscope-qwen-image": DashScopeImageBackend,
     "dashscope-wan-image": DashScopeWanImageBackend,
     "dashscope-qwen-image-edit": DashScopeQwenEditImageBackend,
+    "dashscope-z-image": DashScopeZImageBackend,
 }

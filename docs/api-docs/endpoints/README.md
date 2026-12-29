@@ -27,6 +27,7 @@
 - [dashscope-wan-image](dashscope-wan-image.md)
 - [dashscope-happywan-video](dashscope-happywan-video.md)
 - [dashscope-wan3-video](dashscope-wan3-video.md)
+- [dashscope-z-image](dashscope-z-image.md)
 - [gemini-generate](gemini-generate.md)
 - [gemini-image](gemini-image.md)
 - [gemini-tts](gemini-tts.md)

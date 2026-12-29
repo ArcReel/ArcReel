@@ -1150,7 +1150,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
             display_name_key=f"endpoint_{key.replace('-', '_')}_display",
             request_method="POST",
             request_path_template="/api/v1/services/aigc/multimodal-generation/generation",
-            image_capabilities=frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}),
+            image_capabilities=backend_class.CHANNEL_CAPABILITIES,
             build_backend=partial(_build_dashscope_image, endpoint=key),
             requests=_DASHSCOPE_GENERATION_REQUESTS,
             metering_backend=backend_class,

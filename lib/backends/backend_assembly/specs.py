@@ -110,6 +110,7 @@ _IMAGE_ENDPOINTS = {
         "dashscope-qwen-image",
         "dashscope-wan-image",
         "dashscope-qwen-image-edit",
+        "dashscope-z-image",
         "dashscope-vidu-image",
         "dashscope-kling-image",
     ),

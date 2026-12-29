@@ -112,6 +112,8 @@ def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
     if provider_id in ("ark", "ark-agent-plan"):
         return "ark-seedream-3" if "seedream-3" in lowered else "ark-seedream-4"
     if provider_id == "dashscope":
+        if lowered.strip() in {"z-image", "z-image-turbo"}:
+            return "dashscope-z-image"
         if lowered.startswith("wan"):
             return "dashscope-wan-image"
         if _is_vidu_resolution_image_name(lowered):

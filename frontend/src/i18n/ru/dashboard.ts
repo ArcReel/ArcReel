@@ -2667,6 +2667,7 @@ export default {
   'endpoint_dashscope_qwen_image_display': 'Qwen Image',
   'endpoint_dashscope_wan_image_display': 'Wan Image',
   'endpoint_dashscope_qwen_image_edit_display': 'Qwen Image Edit',
+  'endpoint_dashscope_z_image_display': 'Alibaba Model Studio (Z-Image, изображение по тексту)',
   'endpoint_dashscope_vidu_image_display': 'Alibaba Model Studio (Vidu асинхронные изображения)',
   'endpoint_dashscope_kling_image_display': 'Alibaba Model Studio (Kling, асинхронные изображения)',
   'endpoint_agnes_image_pixels_display': 'Agnes (ширина × высота)',
