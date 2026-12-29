@@ -95,7 +95,20 @@ def request_profile_endpoint_for_name(provider_id: str, name: str) -> str | None
 
 _HAPPYWAN_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])happywan(?![a-z0-9])")
 _PIXVERSE_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])pixverse[-_]?(?:v6[-_]?max|v7[-_]i?t2v)(?![a-z0-9])")
-_PIXVERSE_REFERENCE_PATTERN = re.compile(r"(?<![a-z0-9])pixverse(?:/|[-_])[a-z0-9._-]+[-_]r2v(?![a-z0-9])")
+
+
+def _is_pixverse_reference_video_name(name: str) -> bool:
+    for token in name.split():
+        for prefix in ("pixverse/", "pixverse-", "pixverse_"):
+            idx = token.find(prefix)
+            if idx < 0 or (idx > 0 and token[idx - 1].isalnum()):
+                continue
+            rest = token[idx + len(prefix) :]
+            if len(rest) > 4 and rest.endswith(("-r2v", "_r2v")):
+                return True
+    return False
+
+
 _KLING_V4_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])kling[-_]?v4[-_]?image[-_]?generation(?![a-z0-9])")
 _KLING_NAMESPACED_V4_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])kling/kling[-_]?v4[-_]?image[-_]?generation(?![a-z0-9])")
 _VIDU_I25_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])vidu-i2\.5(?![a-z0-9])")
@@ -142,7 +155,7 @@ def _dashscope_kling_video_endpoint(name: str, *, namespaced: bool = False) -> s
 
 
 def _pixverse_video_endpoint(name: str) -> str | None:
-    if _PIXVERSE_REFERENCE_PATTERN.search(name):
+    if _is_pixverse_reference_video_name(name):
         return "dashscope-pixverse-reference-video"
     if _PIXVERSE_VIDEO_PATTERN.search(name):
         return "dashscope-pixverse-video"

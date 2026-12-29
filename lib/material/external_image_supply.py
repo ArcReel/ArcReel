@@ -86,7 +86,7 @@ PURPOSE_BY_HOLDER_KIND: dict[HolderKind, str] = {
 VALID_LEASE_PURPOSES: frozenset[str] = frozenset(PURPOSE_BY_HOLDER_KIND.values())
 
 _RELAY_CONTENT_TYPES = IMAGE_CONTENT_TYPES | AUDIO_CONTENT_TYPES
-_PUBLIC_RELAY_FILENAME_RE = re.compile(r"^([0-9a-f]{32})(" + "|".join(map(re.escape, _RELAY_CONTENT_TYPES)) + r")$")
+_PUBLIC_RELAY_FILENAME_RE = re.compile(r"^([0-9a-f]{32})\.(png|jpg|jpeg|webp|mp3|wav|m4a)$")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _RETRY_BASE = timedelta(minutes=5)
 _RETRY_CAP = timedelta(hours=6)
@@ -933,7 +933,8 @@ async def verify_and_read_public_relay(
     ):
         return "denied", None
 
-    lease_id, expected_ext = match.groups()
+    lease_id, ext_no_dot = match.groups()
+    expected_ext = f".{ext_no_dot}"
     provided_sha256 = hashlib.sha256(token.encode("ascii")).hexdigest()
 
     lease = (
