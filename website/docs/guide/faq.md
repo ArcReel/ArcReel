@@ -61,6 +61,8 @@ docker compose up -d --force-recreate
 
 中转视频模型在选择器中显示「不接受参考图」，通常是因为当前所选调用端点不声明参考图输入，或模型信息、供应商参数限制将参考图上限设为 `0`。例如「NewAPI Video」（`POST /v1/video/generations`）仅支持文生视频和首帧图生视频，不能用于参考生视频。需要参考生视频时，请检查模型参数限制并按中转站实际支持的协议切换为对应原生端点、「V2 Video Generations」（`POST /v2/video/generations`，端点声明支持首尾帧、默认最多 `4` 张参考图，实际能力以模型配置为准）或「OpenAI 视频 (Sora)」（`POST /v1/videos`，最多 `1` 张参考图且与首帧互斥），也可到[市场](./market.md)查找或在「自定义端点」新建声明式端点。详见[中转站与聚合视频接口](./providers.md#custom-providers)。
 
+如果 `POST /v1/videos` 返回 `size` 不受支持，请在[模型设置](./providers.md#model-capabilities)中按中转站要求填写具体的像素宽高。横屏和竖屏都要用时，请分别列出两种尺寸。
+
 ### Agent 无法启动或提示「服务器无法创建子进程」怎么办？ {#agent-startup-failure}
 
 先依次核对文本模型凭证或订阅登录状态、「全局设置 → Agent」中的 Harness 探测状态、容器到上游 API 的网络与 TLS，以及 OAuth 对应的状态卷是否挂载。如果在 Windows 从源码运行后端时看到「服务器无法创建子进程」，请按[贡献指南](../dev/contributing.md)中的说明关闭热重载后启动。

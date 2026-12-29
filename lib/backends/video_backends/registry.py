@@ -9,6 +9,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationRequest,
     VideoGenerationResult,
 )
+from lib.backends.video_backends.metering import with_metering_capabilities
 from lib.backends.video_backends.name_family import catalog_entry_of
 from lib.backends.video_capabilities import VideoEndpointCapabilities, video_endpoint
 from lib.billing.metering import Usage
@@ -89,6 +90,9 @@ def backend_metered_usage(
     metered_usage = getattr(backend, "metered_usage", None)
     if metered_usage is None:
         return None
+    caps = getattr(backend, "snapshot_capabilities", None)
+    if isinstance(caps, VideoCapabilities) and caps.resolutions is not None:
+        request = with_metering_capabilities(request, caps)
     usage = metered_usage(backend.model, request, result, entry=catalog_entry_of(backend))
     if not isinstance(usage, Usage):
         raise ValueError(f"video backend {backend.name!r} metered_usage returned {type(usage).__name__}")

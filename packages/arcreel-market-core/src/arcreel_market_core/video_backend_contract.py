@@ -295,6 +295,7 @@ class VideoCapabilities:
     first_frame_ratio_adaptive_only: bool = False
     audio_track: VideoAudioMode = VideoAudioMode.CONTROLLABLE
     reference_route_audio_track: VideoAudioMode | None = None
+    resolutions: tuple[str, ...] | None = None
 
     def audio_track_for_route(self, route: VideoRoute) -> VideoAudioMode:
         """该执行路径上成片音轨的实际形态。

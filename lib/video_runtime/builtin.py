@@ -1,7 +1,6 @@
 """从已装载的凭证和调用端点构造内置视频通道。"""
 
 from collections.abc import Mapping
-from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from lib.backends.kling_shared import kling_auth_mode
@@ -306,11 +305,12 @@ def builtin_video_metered_usage(
         if definition is None:
             raise ValueError(f"builtin declarative definition missing for {provider_id}/{model_id}")
         return declarative_video_usage(definition, request, result)
+    from lib.backends.video_backends.metering import with_metering_capabilities
     from lib.backends.video_backends.registry import metered_usage_for_model
     from lib.catalog import query as catalog
 
-    if request.video_capabilities is None:
-        request = replace(request, video_capabilities=builtin_video_capabilities_for_model(provider_id, model_id))
+    if request.video_capabilities is None or request.video_capabilities.resolutions is None:
+        request = with_metering_capabilities(request, builtin_video_capabilities_for_model(provider_id, model_id))
     return metered_usage_for_model(
         spec.registry_backend,
         model_id,

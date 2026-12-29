@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from arcreel_market_core.video_backend_contract import VideoGenerationRequest, VideoGenerationResult
+from arcreel_market_core.video_backend_contract import (
+    VideoAudioMode,
+    VideoCapabilities,
+    VideoGenerationRequest,
+    VideoGenerationResult,
+)
 from lib.backends.video_backends.agnes import AgnesVideoBackend
 from lib.backends.video_backends.ark import (
     Seedance2VideoBackend,
@@ -75,6 +80,16 @@ class TestVideoUsage:
         )
 
         assert usage.dimensions["audio"] is False
+
+
+@pytest.mark.parametrize("aspect", ["16:9", "9:16"])
+def test_openai_meters_the_selected_pixel_short_edge(aspect):
+    request = _request(
+        aspect_ratio=aspect,
+        resolution="720p",
+        video_capabilities=VideoCapabilities(resolutions=("704x1280", "1280x704")),
+    )
+    assert OpenAIVideoBackend.metered_usage("sora-2", request).dimensions["resolution"] == "704p"
 
 
 class TestArkVideoTokens:
@@ -171,8 +186,6 @@ def test_custom_kling_estimate_preserves_actual_audio_tier(resolution, expected)
     ],
 )
 def test_silent_model_override_is_shared_by_estimate_and_settlement(backend, model):
-    from arcreel_market_core.video_backend_contract import VideoAudioMode, VideoCapabilities
-
     request = _request(video_capabilities=VideoCapabilities(audio_track=VideoAudioMode.ALWAYS_OFF))
     assert backend.metered_usage(model, request).dimensions["audio"] is False
     assert backend.metered_usage(model, request, _result(generate_audio=False)).dimensions["audio"] is False

@@ -1,15 +1,24 @@
-"""OpenAIVideoBackend — OpenAI Sora 视频生成后端。"""
+"""OpenAIVideoBackend — OpenAI 兼容视频生成后端。"""
 
 import asyncio
 import logging
+import math
+from collections.abc import Sequence
 from contextlib import ExitStack
+from copy import copy
 from pathlib import Path
 from types import EllipsisType
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Self
 from uuid import uuid4
 
 from arcreel_catalog_core import CatalogEntry
-from arcreel_market_core.aspect_size import VIDEO_TIER_SHORT_EDGE, parse_aspect_ratio, resolution_to_short_edge
+from arcreel_market_core.aspect_size import (
+    VIDEO_TIER_SHORT_EDGE,
+    aspect_size,
+    parse_aspect_ratio,
+    parse_pixel_size,
+    resolution_to_short_edge,
+)
 from arcreel_market_core.video_backend_contract import (
     TERMINAL_PROVIDER_STATUSES,
     ProviderJobStatus,
@@ -35,12 +44,10 @@ from lib.backends.input_limits import excess_image_names
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.metering import video_usage
-from lib.backends.video_backends.name_family import (
-    EntryBoundCapabilities,
-)
-from lib.backends.video_capabilities import VideoEndpointCapabilities
+from lib.backends.video_backends.name_family import EntryBoundCapabilities
+from lib.backends.video_capabilities import VideoEndpointCapabilities, entry_video_facts, projected_video_capabilities
 from lib.billing.metering import Usage
-from lib.capabilities.kernel import AudioProtocol, Endpoint
+from lib.capabilities.kernel import AudioProtocol, CapabilitySnapshot, Endpoint
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.logging_utils import format_kwargs_for_log
 
@@ -50,21 +57,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _INPUT_REFERENCE_SLOTS = 1
-
-
-_SORA_SIZES_720P: tuple[str, ...] = ("720x1280", "1280x720")
-_SORA_SIZES_1080P: tuple[str, ...] = ("1080x1920", "1920x1080")
-_SORA_LEGAL_SIZES: tuple[str, ...] = _SORA_SIZES_720P + _SORA_SIZES_1080P
-_SORA_1080P_MIN_SHORT = 1080
+_SAME_FRAMING_LOG_RATIO_GAP = 0.05
+_STANDARD_VIDEO_PIXEL_ALIGNMENT = 8
+_TIER_SHORTS = {label.lower(): edge for label, edge in VIDEO_TIER_SHORT_EDGE.items()}
 
 
 def _video_status(video: object) -> ProviderJobStatus:
-    """SDK Video 对象 → canonical 状态。
-
-    本端点同时服务内置 Sora 与自定义供应商的 openai-video 协议：官方 Sora 只发
-    ``queued`` / ``in_progress`` / ``completed`` / ``failed``，而 OpenAI 兼容代理网关转发
-    非 Sora 型号时会透传底层厂商的状态串（如 ``succeeded``），故一律过共享归一。
-    """
     return normalize_provider_status(getattr(video, "status", None))
 
 
@@ -94,55 +92,68 @@ def _video_error_message(video: object) -> str:
 
 
 def _resolve_size(
-    model: str, resolution: str | None, aspect_ratio: str, *, entry: CatalogEntry | EllipsisType | None
+    model: str,
+    resolution: str | None,
+    aspect_ratio: str,
+    *,
+    entry: CatalogEntry | EllipsisType | None,
+    effective_resolutions: Sequence[str] | None = None,
 ) -> str:
-    """按条目上的分辨率与端点合法尺寸吸附，比例优先；未收录时只受端点约束。"""
-    aw, ah = parse_aspect_ratio(aspect_ratio)
-    target = aw / ah
-    short = resolution_to_short_edge(resolution, tier_map=VIDEO_TIER_SHORT_EDGE)
-    from lib.backends.video_capabilities import entry_video_facts
-    from lib.catalog import query as catalog
+    if effective_resolutions is None:
+        if isinstance(entry, EllipsisType):
+            from lib.catalog import query as catalog
 
-    facts = entry_video_facts(
-        catalog.find_entry(model, media_type="video") if isinstance(entry, EllipsisType) else entry
-    )
-    ceiling = max(
-        (resolution_to_short_edge(r, tier_map=VIDEO_TIER_SHORT_EDGE) for r in facts.resolutions), default=1080
-    )
-    supported_shorts = [720, _SORA_1080P_MIN_SHORT] if ceiling >= 1080 else [720]
-    achieved_short = min(supported_shorts, key=lambda s: (abs(s - short), -s))
-    legal = _SORA_SIZES_1080P if achieved_short == _SORA_1080P_MIN_SHORT else _SORA_SIZES_720P
-    if short > achieved_short:
-        logger.warning(
-            "OpenAI video: model=%s 无法满足分辨率请求 %s（短边 %d），输出封顶到 %dp 档（清晰度让位比例）",
-            model,
-            resolution,
-            short,
-            achieved_short,
-        )
+            entry = catalog.find_entry(model, media_type="video")
+        effective_resolutions = entry_video_facts(entry).resolutions
 
-    def _score(size: str) -> tuple[float, int]:
-        w, h = (int(x) for x in size.split("x"))
-        return abs(w / h - target), -(w * h)
+    requested_short = resolution_to_short_edge(resolution, tier_map=VIDEO_TIER_SHORT_EDGE)
+    pixels: list[tuple[int, int]] = []
+    tiers: list[int] = []
+    for value in effective_resolutions:
+        size = parse_pixel_size(value)
+        if size is not None:
+            pixels.append(size)
+            continue
+        label = value.strip().lower()
+        edge = int(label) if label.isdecimal() else _TIER_SHORTS.get(label)
+        if edge:
+            tiers.append(edge)
 
-    chosen = min(legal, key=_score)
-    cw, ch = (int(x) for x in chosen.split("x"))
-    if abs(cw / ch - target) > 0.01:
-        logger.warning(
-            "OpenAI video: aspect_ratio=%s 无精确 sora 档，吸附到 %s（比例偏差，输出非项目设定比例）",
-            aspect_ratio,
-            chosen,
-        )
-    assert chosen in _SORA_LEGAL_SIZES, f"_resolve_size produced illegal sora size: {chosen}"
-    return chosen
+    if pixels:
+        aw, ah = parse_aspect_ratio(aspect_ratio)
+        target_ratio = aw / ah
+
+        def ratio_error(size: tuple[int, int]) -> float:
+            width, height = size
+            return abs(math.log((width / height) / target_ratio))
+
+        best_error = min(map(ratio_error, pixels))
+        comparable = (size for size in pixels if ratio_error(size) <= best_error + _SAME_FRAMING_LOG_RATIO_GAP)
+        chosen = min(comparable, key=lambda size: (abs(min(size) - requested_short), -min(size), ratio_error(size)))
+        width, height = chosen
+        if ratio_error(chosen) > _SAME_FRAMING_LOG_RATIO_GAP:
+            logger.warning(
+                "OpenAI video: model=%s 选用的声明尺寸 %dx%d 偏离项目比例 aspect_ratio=%s",
+                model,
+                width,
+                height,
+                aspect_ratio,
+            )
+    else:
+        short = min(tiers, key=lambda edge: (abs(edge - requested_short), -edge), default=requested_short)
+        if short < requested_short:
+            logger.warning("OpenAI video: model=%s 请求短边 %d，选用 %dp 档", model, requested_short, short)
+        width, height = aspect_size(aspect_ratio, short, round_to=_STANDARD_VIDEO_PIXEL_ALIGNMENT)
+    return f"{width}x{height}"
 
 
 class OpenAIVideoBackend(
     UrlImageInputMixin, VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin
 ):
-    """OpenAI Sora 视频生成后端（multipart 字节上传，不支持外部图片 URL）。"""
+    """OpenAI 兼容视频生成后端（multipart 字节上传，不支持外部图片 URL）。"""
 
     URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
+    _snapshot: CapabilitySnapshot | None = None
 
     def __init__(
         self,
@@ -158,6 +169,15 @@ class OpenAIVideoBackend(
         if not model:
             raise ValueError("OpenAIVideoBackend 需要指定模型")
         self._model = model
+
+    def with_snapshot(self, snapshot: CapabilitySnapshot) -> Self:
+        backend = copy(self)
+        backend._snapshot = snapshot
+        return backend
+
+    @property
+    def snapshot_capabilities(self) -> VideoCapabilities | None:
+        return projected_video_capabilities(self._snapshot) if self._snapshot is not None else None
 
     @property
     def name(self) -> str:
@@ -212,10 +232,17 @@ class OpenAIVideoBackend(
     ) -> Usage:
         """这次请求的计量（见 :mod:`lib.backends.video_backends.metering`）。
 
-        分辨率取下发的 ``size`` 的短边档（如 ``1024x1792`` 记为 1024p），``size`` 与请求构造按模型对应的同一个
-        条目（``entry``）求得。请求没有音轨开关，通道本身不声明音轨维度；模型无声覆盖由共享计量层处理。
+        分辨率取下发的 ``size`` 的短边档（如 ``1024x1792`` 记为 1024p），``size`` 与请求构造共用生效分辨率，
+        请求未携带时回读模型条目。请求没有音轨开关，通道本身不声明音轨维度；模型无声覆盖由共享计量层处理。
         """
-        width, _, height = _resolve_size(model, request.resolution, request.aspect_ratio, entry=entry).partition("x")
+        caps = request.video_capabilities
+        width, _, height = _resolve_size(
+            model,
+            request.resolution,
+            request.aspect_ratio,
+            entry=entry,
+            effective_resolutions=caps.resolutions if caps is not None else None,
+        ).partition("x")
         return video_usage(
             request,
             result,
@@ -255,11 +282,15 @@ class OpenAIVideoBackend(
             "model": self._model,
             "seconds": str(request.duration_seconds),
         }
+        caps = request.video_capabilities
+        if caps is None or caps.resolutions is None:
+            caps = self.snapshot_capabilities
         kwargs["size"] = _resolve_size(
             self._model,
             request.resolution,
             request.aspect_ratio,
             entry=self.catalog_entry,
+            effective_resolutions=caps.resolutions if caps is not None else None,
         )
 
         refs = await asyncio.to_thread(_encode_input_references, request, self._model)
@@ -276,7 +307,7 @@ class OpenAIVideoBackend(
         final = await self._poll_until_complete(self._client, video.id, request.poll_timeout_seconds)
 
         if _video_status(final) is ProviderJobStatus.EXPIRED:
-            raise RuntimeError(f"OpenAI Sora job expired during generate: {final.id}")
+            raise RuntimeError(f"OpenAI video job expired during generate: {final.id}")
 
         return await self._download_and_build_result(self._client, final, request, kwargs)
 
@@ -294,7 +325,7 @@ class OpenAIVideoBackend(
             raise ResumeExpiredError(
                 job_id=job_id,
                 provider=PROVIDER_OPENAI,
-                message=f"OpenAI Sora job expired: {final.id}",
+                message=f"OpenAI video job expired: {final.id}",
             )
 
         return await self._download_and_build_result(client, final, request, {"seconds": str(request.duration_seconds)})
@@ -345,7 +376,7 @@ class OpenAIVideoBackend(
             poll_fn=lambda: client.videos.retrieve(video_id),  # pyright: ignore[reportDeprecated]  # 兼容网关仍提供 Videos API
             is_done=lambda v: _video_status(v) in TERMINAL_PROVIDER_STATUSES,
             is_failed=lambda v: (
-                f"Sora 视频生成失败: {_video_error_message(v)}"
+                f"OpenAI 视频生成失败: {_video_error_message(v)}"
                 if _video_status(v) is ProviderJobStatus.FAILED
                 else None
             ),
@@ -394,7 +425,7 @@ def _encode_input_references(request: VideoGenerationRequest, model: str) -> lis
 
 
 def _is_openai_not_found(exc: BaseException) -> bool:
-    """识别 OpenAI/Sora 「job 不存在」响应（NotFoundError / HTTP 404）。
+    """识别 OpenAI 视频任务不存在的响应（NotFoundError / HTTP 404）。
 
     不做 ``"not found"`` / ``"expired"`` 子串兜底：``status='expired'`` 由 ``resume_video`` 在轮询
     返回终态后直接转 ``ResumeExpiredError``，宽泛字串会把诸如 ``"file not found in storage"`` 等

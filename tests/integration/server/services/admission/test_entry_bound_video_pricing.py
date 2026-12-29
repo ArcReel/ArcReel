@@ -5,15 +5,22 @@
 不替换请求事实，不发出网络请求。
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from arcreel_market_core.video_backend_contract import VideoGenerationRequest, VideoGenerationResult
+from arcreel_market_core.video_backend_contract import (
+    VideoAudioMode,
+    VideoCapabilities,
+    VideoGenerationRequest,
+    VideoGenerationResult,
+)
 from lib.backends.video_backends.registry import backend_metered_usage
 from lib.catalog import query as catalog
 from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.custom_provider import make_provider_id
+from lib.custom_provider.metering import load_custom_price_source
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.video_request_facts import (
@@ -21,8 +28,11 @@ from lib.generation.video_request_facts import (
     VideoRequestFacts,
 )
 from lib.video_runtime.assembly import assemble_video
+from lib.video_runtime.builtin import builtin_video_metered_usage
 from lib.video_runtime.resolution import VideoRuntime, read_video_request_facts
 from server.services.admission.cost_estimation import quote_video_request
+from tests.fakes import bounded_poll_clock
+from tests.http_capture import capture_http, only_request, request_form_fields
 
 OPAQUE = "ep-20261103-opaque"
 SEEDANCE_2 = "doubao-seedance-2-0-260128"
@@ -191,3 +201,63 @@ async def test_custom_kling_id_bound_to_v2_6_meters_720p_as_silent(db_factory, m
     assert usage is not None
     assert usage.dimensions["audio"] is False
     assert usage.dimensions["resolution"] == "720p"
+
+
+@pytest.mark.parametrize("custom", [True, False], ids=["custom", "builtin"])
+async def test_openai_size_override_drives_submission_estimate_and_resume(db_factory, tmp_path, custom):
+    overrides = {"resolutions": ["704x1280", "1280x704"]}
+    if custom:
+        provider_id = await _custom_provider(
+            db_factory,
+            "openai-video",
+            [
+                {
+                    "model_id": OPAQUE,
+                    "is_default": True,
+                    "entry_binding": SEEDANCE_2_ENTRY,
+                    "capability_overrides": overrides,
+                }
+            ],
+        )
+    else:
+        provider_id = "openai"
+        async with db_factory() as session:
+            await CredentialRepository(session).create(provider=provider_id, name="Key", api_key="TEST-openai-key-0001")
+            await session.commit()
+        catalog.install_user_added_models(
+            [
+                catalog.UserAddedModel(
+                    provider_id, OPAQUE, "video", entry_binding=SEEDANCE_2_ENTRY, capability_overrides=overrides
+                )
+            ]
+        )
+
+    target = await VideoRuntime(ConfigResolver(db_factory)).materialized(ProviderModel(provider_id, OPAQUE))
+    backend = await assemble_video(target.spec)
+    request = VideoGenerationRequest(
+        prompt="p", output_path=tmp_path / "out.mp4", aspect_ratio="16:9", resolution="720p", duration_seconds=4
+    )
+    resumed = replace(request, video_capabilities=VideoCapabilities(audio_track=VideoAudioMode.ALWAYS_OFF))
+    if custom:
+        async with db_factory() as session:
+            source = await load_custom_price_source(session, provider_id, OPAQUE)
+        assert source is not None
+        estimates = [source.video_usage(OPAQUE, req) for req in (request, resumed)]
+    else:
+        estimates = [builtin_video_metered_usage(provider_id, OPAQUE, req) for req in (request, resumed)]
+
+    with capture_http() as router, bounded_poll_clock():
+        job = {"id": "vid", "model": OPAQUE, "seconds": "4", "status": "completed"}
+        create = router.post(url__regex=r"/v1/videos$").respond(200, json=job)
+        router.get(url__regex=r"/v1/videos/vid$").respond(200, json=job)
+        router.get(url__regex=r"/v1/videos/vid/content$").respond(200, content=b"video")
+        result = await backend.generate(request)
+        resumed_result = await backend.resume_video("vid", resumed)
+    assert request_form_fields(only_request(create))["size"] == "1280x704"
+    settled = backend_metered_usage(backend, request, result)
+    resume_usage = backend_metered_usage(backend, resumed, resumed_result)
+    for usage in [*estimates, settled, resume_usage]:
+        assert usage is not None
+        assert usage.dimensions["resolution"] == "704p"
+    assert resume_usage is not None
+    assert estimates[1].dimensions["audio"] is resume_usage.dimensions["audio"] is False

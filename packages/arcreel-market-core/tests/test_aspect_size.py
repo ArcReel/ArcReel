@@ -12,8 +12,19 @@ from arcreel_market_core.aspect_size import (
     VIDEO_TIER_SHORT_EDGE,
     aspect_size,
     parse_aspect_ratio,
+    parse_pixel_size,
     resolution_to_short_edge,
 )
+
+
+@pytest.mark.parametrize("separator", ["x", "X", "×", "*"])
+def test_parse_pixel_size_preserves_orientation(separator):
+    assert parse_pixel_size(f" 1280 {separator} 704 ") == (1280, 704)
+
+
+@pytest.mark.parametrize("invalid", ["", "720p", "720", "16:9", "0x720", "1280x0", "-1x2", "1x2x3"])
+def test_parse_pixel_size_rejects_non_sizes(invalid):
+    assert parse_pixel_size(invalid) is None
 
 
 @pytest.mark.parametrize("bad", ["", "abc", "9:0", "0:16", "-9:16", "9", "9:16:1"])

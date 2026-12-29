@@ -136,6 +136,7 @@ def projected_video_capabilities(snapshot: CapabilitySnapshot, *, base: bool = F
         max_reference_audio_total_seconds=float(total_seconds) if total_seconds is not None else None,
         reference_audio_per_image=values.get("reference_audio_per_image", False),
         first_frame_ratio_adaptive_only=values.get("first_frame_ratio_adaptive_only", False),
+        resolutions=tuple(values["resolutions"]) if values.get("resolutions") else None,
         audio_track=primary,
         reference_route_audio_track=reference if explicit_reference or reference != primary else None,
     )

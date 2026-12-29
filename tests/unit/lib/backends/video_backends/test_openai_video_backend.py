@@ -8,13 +8,16 @@ import httpx2
 import pytest
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AuthenticationError, InternalServerError
 
+from arcreel_catalog_core import CatalogEntry, VideoFacts
 from arcreel_market_core.video_backend_contract import (
     ResumeExpiredError,
+    VideoCapabilities,
     VideoGenerationRequest,
 )
 from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.video_backends.openai import OpenAIVideoBackend
+from lib.backends.video_capabilities import projected_video_capabilities, resolve_video_model
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
 from tests.factories import image_bytes
 from tests.fakes import blocking_file_read_gate, bounded_poll_clock
@@ -29,6 +32,8 @@ from tests.unit.lib.backends.write_cancel_gate import WriteGate, cancel_during_w
 
 _BASE = "https://relay-a.example.com/v1"
 _RELAY_B = "https://relay-b.example.com/v1"
+_PIXELS = ("704x1280", "1280x704")
+_MULTI_TIER = ("704X1280", "1280×704", "1080*1920", "1920x1080")
 
 
 def _video_json(
@@ -73,6 +78,86 @@ def _wire_completed(
     )
     content = router.get(f"{base_url}/videos/{video_id}/content").respond(200, content=data)
     return create, retrieve, content
+
+
+def _entry(resolutions: tuple[str, ...]) -> CatalogEntry:
+    return CatalogEntry("relay", "video", "video", "Video", VideoFacts(resolutions=resolutions))
+
+
+@pytest.mark.parametrize("catalog_sizes", [(), ("720p",)])
+@pytest.mark.parametrize("override", [False, True])
+def test_resolution_projection(catalog_sizes, override):
+    endpoint = OpenAIVideoBackend.describe_video_endpoint("relay")
+    snapshot = resolve_video_model(
+        endpoint, VideoFacts(resolutions=catalog_sizes), {"resolutions": list(_PIXELS)} if override else {}
+    )
+    assert projected_video_capabilities(snapshot).resolutions == (_PIXELS if override else catalog_sizes or None)
+    assert projected_video_capabilities(snapshot, base=True).resolutions == (catalog_sizes or None)
+
+
+class TestVideoSize:
+    @pytest.mark.parametrize("source", ["entry", "request"])
+    @pytest.mark.parametrize(("aspect", "expected"), [("16:9", "1280x704"), ("9:16", "704x1280")])
+    @pytest.mark.parametrize("resolution", [None, "720p", "704x1280", "1280x704"])
+    async def test_project_aspect_takes_precedence_over_resolution(
+        self, tmp_path, source, aspect, expected, resolution
+    ):
+        backend = _backend("relay").with_catalog_entry(_entry(_PIXELS if source == "entry" else ("720p",)))
+        caps = backend.video_capabilities if source == "entry" else VideoCapabilities(resolutions=_PIXELS)
+        request = VideoGenerationRequest(
+            prompt="p",
+            output_path=tmp_path / "out.mp4",
+            aspect_ratio=aspect,
+            resolution=resolution,
+            video_capabilities=caps,
+        )
+        with capture_http() as router, bounded_poll_clock():
+            create, _, _ = _wire_completed(router)
+            await backend.generate(request)
+        assert request_form_fields(only_request(create))["size"] == expected
+
+    @pytest.mark.parametrize(
+        ("declared", "aspect", "resolution", "expected"),
+        [
+            (_MULTI_TIER, "9:16", "720p", "704x1280"),
+            (_MULTI_TIER, "16:9", "720p", "1280x704"),
+            (_MULTI_TIER, "9:16", "1080p", "1080x1920"),
+            (_MULTI_TIER, "16:9", "1080p", "1920x1080"),
+            (("1152x720", "1920x1080", "720p"), "16:9", "720p", "1920x1080"),
+            (("720p",), "16:9", "1080p", "1280x720"),
+            (("720p", "1080p"), "9:16", "720p", "720x1280"),
+            (("720p", "1080P"), "16:9", "900", "1920x1080"),
+            (("invalid", "0x720", "1080"), "9:16", "720p", "1080x1920"),
+            (("720p",), "1:1", "1080p", "720x720"),
+            (("720p", "1080p"), "4:3", "720p", "960x720"),
+            ((), "16:9", None, "1280x720"),
+            ((), "9:16", "720p", "720x1280"),
+            ((), "16:9", "1080p", "1920x1080"),
+            ((), "21:9", None, "1680x720"),
+            ((), "9:16", "1080p", "1080x1920"),
+            ((), "16:9", "4K", "3840x2160"),
+        ],
+    )
+    async def test_declared_sizes_and_tiers(self, tmp_path, declared, aspect, resolution, expected):
+        backend = _backend("relay").with_catalog_entry(_entry(declared))
+        with capture_http() as router, bounded_poll_clock():
+            create, _, _ = _wire_completed(router)
+            await backend.generate(
+                VideoGenerationRequest(
+                    prompt="p", output_path=tmp_path / "out.mp4", aspect_ratio=aspect, resolution=resolution
+                )
+            )
+        assert request_form_fields(only_request(create))["size"] == expected
+
+    async def test_warns_when_only_the_other_orientation_is_declared(self, tmp_path, caplog):
+        backend = _backend("relay").with_catalog_entry(_entry(("704x1280",)))
+        with capture_http() as router, bounded_poll_clock():
+            create, _, _ = _wire_completed(router)
+            await backend.generate(
+                VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", aspect_ratio="16:9")
+            )
+        assert request_form_fields(only_request(create))["size"] == "704x1280"
+        assert any("16:9" in message and "704x1280" in message for message in caplog.messages)
 
 
 class TestOutboundWireAndGeneration:
