@@ -260,6 +260,8 @@ export default {
   "original_section": "Ảnh gốc",
   "original_upload": "Tải ảnh gốc lên",
   "original_replace": "Thay ảnh gốc",
+  "original_remove": "Gỡ ảnh gốc của \"{{name}}\"",
+  "original_remove_indexed": "Gỡ ảnh gốc sản phẩm {{index}} của \"{{name}}\"",
   "original_alt": "Ảnh gốc của \"{{name}}\"",
   "original_alt_indexed": "Ảnh gốc sản phẩm {{index}} của \"{{name}}\"",
   "reference_audio_replace": "Thay âm thanh tham chiếu",

@@ -274,6 +274,8 @@ export default {
   'original_section': 'Референс',
   'original_upload': 'Загрузить референс',
   'original_replace': 'Заменить референс',
+  'original_remove': 'Убрать референс «{{name}}»',
+  'original_remove_indexed': 'Убрать референс товара {{index}} для «{{name}}»',
   'original_alt': 'Референс «{{name}}»',
   'original_alt_indexed': 'Референс товара {{index}} для «{{name}}»',
   'reference_audio_replace': 'Заменить образец голоса',
