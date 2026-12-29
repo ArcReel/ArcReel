@@ -271,20 +271,33 @@ def infer_bindings(definition: Mapping[str, Any]) -> BindingInference:
     return BindingInference(media_type, results, engine.workflow_notes())
 
 
+def _demote_unbound(results: dict[str, KeyInference], key: str) -> None:
+    result = results[key]
+    if not result.candidates:
+        return
+    results[key] = KeyInference(
+        BindingState.UNBOUND, tuple(replace(c, selected=False) for c in result.candidates), result.notes
+    )
+
+
 def _resolve_duration_bindings(results: dict[str, KeyInference]) -> None:
     duration = results.get("duration", _MISSING)
     frames = results.get("frames", _MISSING)
-    if not duration.selected_targets or not frames.selected_targets:
+    duration_saved = _from_saved_bindings(duration)
+    frames_saved = _from_saved_bindings(frames)
+    if duration_saved and frames_saved:
         return
-    if _from_saved_bindings(duration) and _from_saved_bindings(frames):
+    if duration_saved or frames_saved:
+        _demote_unbound(results, "frames" if duration_saved else "duration")
         return
-    duration_rank = (_from_saved_bindings(duration), duration.candidates[0].score)
-    frames_rank = (_from_saved_bindings(frames), frames.candidates[0].score)
-    loser = "frames" if duration_rank > frames_rank else "duration"
-    result = results[loser]
-    results[loser] = KeyInference(
-        BindingState.UNBOUND, tuple(replace(c, selected=False) for c in result.candidates), result.notes
-    )
+    if duration.selected_targets and frames.selected_targets:
+        loser = "frames" if duration.candidates[0].score > frames.candidates[0].score else "duration"
+        _demote_unbound(results, loser)
+        return
+    if frames.selected_targets and duration.candidates and duration.candidates[0].score <= frames.candidates[0].score:
+        _demote_unbound(results, "duration")
+    elif duration.selected_targets and frames.candidates and frames.candidates[0].score < duration.candidates[0].score:
+        _demote_unbound(results, "frames")
 
 
 def _target_landing(target: Mapping[str, Any]) -> tuple[str, str] | None:

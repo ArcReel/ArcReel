@@ -245,3 +245,20 @@ def test_duration_or_frames_keeps_the_stronger_choice_and_offers_the_other(saved
             assert landings(result, key) == []
             assert result.keys[key].state is BindingState.UNBOUND
     assert result.savable is (winner is not None)
+
+
+def test_saved_frames_demotes_ambiguous_duration_candidates_without_blocking_save():
+    workflow = {
+        "1": {"class_type": "WanImageToVideo", "inputs": {"length": 81}},
+        "2": {"class_type": "AudioHelper", "inputs": {"duration": 5}},
+        "3": {"class_type": "VideoHelper", "inputs": {"duration": 5}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": "p"}, "_meta": {"title": "ARCREEL:prompt"}},
+        "5": {"class_type": "SaveVideo", "inputs": {"images": ["1", 0]}},
+    }
+    bindings = {"frames": [{"node": "1", "class_type": "WanImageToVideo", "input": "length"}]}
+    result = infer_sample("wan21_t2v", workflow=workflow, bindings=bindings)
+    assert landings(result, "frames") == [("1", "length")]
+    assert landings(result, "duration") == []
+    assert result.keys["duration"].state is BindingState.UNBOUND
+    assert set(offered(result, "duration")) == {("2", "duration"), ("3", "duration")}
+    assert result.savable is True
