@@ -66,6 +66,7 @@ export default {
   "video_kling_api_key_required": "Model {{model}} only supports API Key authentication (not Access Key / Secret Key JWT); enter your Kling API Key in system settings and try again",
   "video_last_frame_requires_pro": "{{provider}}/{{model}} only supports first+last frame at the pro tier; switch to the pro tier or remove the last frame",
   "video_last_frame_unsupported": "{{provider}}/{{model}} does not support a last frame under the current configuration; generation aborted. Remove the shot's last frame, or switch to a model or tier that supports it",
+  "video_weighted_prompt_too_long": "Shorten the prompt for {{model}} so that English characters ÷ {{english}} + non-English characters ÷ {{other}} ≤ 1",
   "video_prompt_too_long": "{{provider}}/{{model}} accepts prompts of at most {{limit}} characters but received {{count}}; the provider would silently truncate the excess, so generation was aborted. Shorten the prompt",
   "video_reference_audio_duration_exceeded": "Model {{model}} supports at most {{limit, number}} seconds of combined reference audio but received {{total, number(minimumFractionDigits: 1; maximumFractionDigits: 1)}} seconds; use fewer reference audio clips or shorter clips",
   "video_reference_audio_exceeded": "Model {{model}} supports at most {{limit}} reference audio clips but received {{count}}; reduce the number of characters with reference audio",

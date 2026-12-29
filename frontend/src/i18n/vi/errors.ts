@@ -67,6 +67,7 @@ export default {
   "video_kling_api_key_required": "Mô hình {{model}} chỉ hỗ trợ xác thực bằng API Key (không hỗ trợ Access Key / Secret Key JWT); hãy điền API Key của Kling trong trang cấu hình hệ thống rồi thử lại",
   "video_last_frame_requires_pro": "{{provider}}/{{model}} chỉ hỗ trợ khung đầu+cuối ở gói pro; hãy chuyển sang gói pro hoặc bỏ khung hình cuối",
   "video_last_frame_unsupported": "{{provider}}/{{model}} không hỗ trợ khung hình cuối với cấu hình hiện tại; đã hủy tạo. Hãy bỏ khung hình cuối của cảnh quay này, hoặc chuyển sang mô hình hoặc gói có hỗ trợ",
+  "video_weighted_prompt_too_long": "Rút ngắn câu lệnh cho {{model}} để số ký tự tiếng Anh ÷ {{english}} + số ký tự khác ÷ {{other}} ≤ 1",
   "video_prompt_too_long": "{{provider}}/{{model}} chỉ chấp nhận câu lệnh tối đa {{limit}} ký tự nhưng nhận được {{count}}; phần vượt quá sẽ bị nhà cung cấp cắt bỏ âm thầm nên đã hủy tạo. Hãy rút ngắn câu lệnh",
   "video_reference_audio_duration_exceeded": "Mô hình {{model}} hỗ trợ tổng thời lượng âm thanh tham chiếu tối đa {{limit, number}} giây nhưng nhận được {{total, number(minimumFractionDigits: 1; maximumFractionDigits: 1)}} giây; hãy giảm số đoạn âm thanh tham chiếu hoặc dùng đoạn ngắn hơn",
   "video_reference_audio_exceeded": "Mô hình {{model}} hỗ trợ tối đa {{limit}} đoạn âm thanh tham chiếu nhưng nhận được {{count}}; hãy giảm số nhân vật có âm thanh tham chiếu",

@@ -67,6 +67,7 @@ export default {
   "video_kling_api_key_required": "Модель {{model}} поддерживает только аутентификацию по API-ключу (без Access Key / Secret Key JWT); укажите API-ключ Kling на странице системных настроек и повторите попытку",
   "video_last_frame_requires_pro": "{{provider}}/{{model}} поддерживает первый и последний кадр только на уровне pro; переключитесь на уровень pro или уберите последний кадр",
   "video_last_frame_unsupported": "{{provider}}/{{model}} не поддерживает последний кадр в текущей конфигурации; генерация прервана. Уберите последний кадр или переключитесь на модель или уровень, которые его поддерживают",
+  "video_weighted_prompt_too_long": "Сократите промпт для {{model}}, чтобы число английских символов ÷ {{english}} + остальных символов ÷ {{other}} ≤ 1",
   "video_prompt_too_long": "{{provider}}/{{model}} принимает промпты не длиннее {{limit}} символов, а получено {{count}}; провайдер молча обрежет лишнее, поэтому генерация прервана. Сократите промпт",
   "video_reference_audio_duration_exceeded": "Модель {{model}} принимает образцы голоса общей длительностью не более {{limit, number}} с, а получено {{total, number(minimumFractionDigits: 1; maximumFractionDigits: 1)}} с; используйте меньше образцов или более короткие",
   "video_reference_audio_exceeded": "Модель {{model}} принимает не более {{limit}} образцов голоса, а получено {{count}}; уменьшите число персонажей с образцами голоса",

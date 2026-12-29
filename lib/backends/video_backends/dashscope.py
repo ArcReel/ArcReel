@@ -915,7 +915,6 @@ class DashScopeKlingVideoBackend(DashScopeVideoBackend):
         )
 
     async def _build_payload_async(self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession) -> dict:
-        # 调用方的生效能力可以进一步收窄输入，但不能放宽协议硬限制。
         for caps in (self.video_capabilities, request.video_capabilities):
             if caps is None:
                 continue

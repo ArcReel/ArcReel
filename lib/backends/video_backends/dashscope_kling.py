@@ -34,7 +34,8 @@ class DashScopeKlingVideoContract:
         return Endpoint("video", self.slots, limits=limits, exclusive_inputs=exclusive_inputs)
 
     def resolution(self, request: VideoGenerationRequest) -> str:
-        return self.resolutions[0] if request.resolution is None else request.resolution.lower()
+        raw = (request.resolution or "").strip()
+        return self.resolutions[0] if not raw else raw.lower()
 
     def parameters(self, request: VideoGenerationRequest, model: str) -> dict:
         resolution = self.resolution(request)
@@ -75,7 +76,6 @@ class DashScopeKlingVideoContract:
             raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=model)
         if not request.prompt.strip() and (self.prompt_required_with_frames or not request.start_image):
             raise VideoCapabilityError("prompt_text_empty")
-        # 用整数交叉相乘，避免混合提示词恰好达到上限时的浮点误差。
         english = sum(char.isascii() for char in request.prompt)
         other = len(request.prompt) - english
         if english * self.max_non_english + other * self.max_english > self.max_english * self.max_non_english:
@@ -98,8 +98,16 @@ def validate_kling_images(images: list[tuple[str, Path]], model: str) -> None:
         if metadata is None:
             extension, size = external_image_extension_and_size(path)
             fmt = extension.removeprefix(".").upper()
+            if fmt and fmt not in {"JPG", "JPEG", "PNG"}:
+                raise VideoCapabilityError(
+                    "image_reference_image_format_unsupported", model=model, name=name, supported="JPG, JPEG, PNG"
+                )
         else:
             fmt, width, height, size = metadata
+            if fmt not in {"JPG", "JPEG", "PNG"}:
+                raise VideoCapabilityError(
+                    "image_reference_image_format_unsupported", model=model, name=name, supported="JPG, JPEG, PNG"
+                )
             if min(width, height) < 300:
                 raise VideoCapabilityError("image_reference_image_too_small", model=model, name=name, min_edge=300)
             if max(width, height) > 2.5 * min(width, height):
@@ -110,9 +118,5 @@ def validate_kling_images(images: list[tuple[str, Path]], model: str) -> None:
                     min_ratio="2:5",
                     max_ratio="5:2",
                 )
-        if fmt not in {"JPG", "JPEG", "PNG"}:
-            raise VideoCapabilityError(
-                "image_reference_image_format_unsupported", model=model, name=name, supported="JPG, JPEG, PNG"
-            )
         if size is not None and size > 30 * 1024 * 1024:
             raise VideoCapabilityError("image_reference_image_size_exceeded", model=model, max_mb=30)
