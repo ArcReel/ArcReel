@@ -108,8 +108,7 @@ const COMPONENTS = { [APP_LINK_TAG]: AppLink };
 // 聚焦后用方向键滚动。Streamdown 把代码块 `code` 元素上的属性透传给外层的滚动容器，
 // 标成可聚焦的区域；表格的滚动容器是它外层的包裹元素，属性只能落在表格上，因此只让
 // 表格可聚焦（保留表格语义），聚焦后方向键滚动的是最近的滚动祖先。
-// 排在默认插件之后，不会被清洗掉。区域名称作为插件参数随界面语言传入；Streamdown 外层的
-// memo 不比较 rehypePlugins，所以切换语言时以语言作 key 重新挂载，已渲染的块随之换成新名称。
+// 排在默认插件之后，不会被清洗掉。区域名称作为插件参数随界面语言传入。
 
 interface HastNode {
   type: string;
@@ -229,7 +228,7 @@ export const StreamMarkdown = memo(function StreamMarkdown({
   size = "default",
   streaming = false,
 }: StreamMarkdownProps) {
-  const { t, i18n } = useTranslation("dashboard");
+  const { t } = useTranslation("dashboard");
   const delegated = useContext(CodeBlockFocusDelegatedContext);
   const [streamdown, setStreamdown] = useState<LoadedStreamdown | null>(() => cachedStreamdown);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -294,7 +293,6 @@ export const StreamMarkdown = memo(function StreamMarkdown({
   return (
     <div ref={delegated ? undefined : setRoot} className="contents">
       <streamdown.Component
-        key={i18n.resolvedLanguage}
         className={size === "compact" ? "markdown-body text-xs leading-5" : "markdown-body text-sm leading-6"}
         parseIncompleteMarkdown={streaming}
         remarkPlugins={streamdown.remarkPlugins}

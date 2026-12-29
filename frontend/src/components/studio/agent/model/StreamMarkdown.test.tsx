@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/i18n";
 import { StreamMarkdown } from "./StreamMarkdown";
 
 const URL_ATTRS = ["href", "src", "xlink:href", "action", "formaction", "srcdoc", "data"];
@@ -45,8 +46,8 @@ function clickableElements(root: HTMLElement): string[] {
   );
 }
 
-async function renderLoaded(content: string) {
-  const view = render(<StreamMarkdown content={content} />);
+async function renderLoaded(content: string, streaming = false) {
+  const view = render(<StreamMarkdown content={content} streaming={streaming} />);
   // 等实际按需模块加载完成，再断言 Markdown 结构，不把加载耗时计入查询超时。
   await act(async () => { await import("streamdown"); });
   await waitFor(() => {
@@ -103,6 +104,42 @@ const PAYLOADS: Record<string, string> = {
   "form formaction": '<form><button formaction="javascript:window.__marker=1">x</button></form>',
   "style 标签": "<style>body{background:url(javascript:window.__marker=1)}</style>",
 };
+
+describe("StreamMarkdown 切换语言", () => {
+  afterEach(async () => {
+    await act(async () => { await i18n.changeLanguage("zh"); });
+  });
+
+  it.each([false, true])("原地更新区域和复制按钮名称并保留滚动位置 (streaming=%s)", async (streaming) => {
+    await renderLoaded("```js\nconst x = 1;\n```\n\n| A |\n| --- |\n| B |", streaming);
+    const code = screen.getByRole("region", { name: "代码块" });
+    const table = screen.getByRole("table", { name: "表格" });
+    const tableScroller = table.parentElement!;
+    const copyCode = screen.getByRole("button", { name: "复制代码" });
+    const copyTable = screen.getByTitle("复制表格");
+    code.scrollTop = 40;
+    code.scrollLeft = 20;
+    tableScroller.scrollTop = 30;
+    tableScroller.scrollLeft = 10;
+
+    for (const labels of [
+      { language: "en", code: "Code block", table: "Table", copyCode: "Copy code", copyTable: "Copy table" },
+      { language: "zh", code: "代码块", table: "表格", copyCode: "复制代码", copyTable: "复制表格" },
+    ]) {
+      await act(async () => { await i18n.changeLanguage(labels.language); });
+
+      expect(screen.getByRole("region", { name: labels.code })).toBe(code);
+      expect(screen.getByRole("table", { name: labels.table })).toBe(table);
+      expect(screen.getByRole("button", { name: labels.copyCode })).toBe(copyCode);
+      expect(screen.getByTitle(labels.copyTable)).toBe(copyTable);
+      expect(table.parentElement).toBe(tableScroller);
+      expect(code.scrollTop).toBe(40);
+      expect(code.scrollLeft).toBe(20);
+      expect(tableScroller.scrollTop).toBe(30);
+      expect(tableScroller.scrollLeft).toBe(10);
+    }
+  });
+});
 
 describe("StreamMarkdown 混合 HTML 和 Markdown", () => {
   it("保留未闭合标签中的文本和后续加粗段落", async () => {
