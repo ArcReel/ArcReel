@@ -9,14 +9,14 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from ipaddress import ip_network
 from typing import Literal
-from urllib.parse import urlsplit
 
 import httpx2
 from packaging.version import InvalidVersion, Version
 
 from lib.infra.httpx_shared import default_ssl_context
-from server.agent_runtime.cli_proxy import resolve_cli_proxy_env, should_bypass_proxy
+from server.agent_runtime.cli_proxy import resolve_cli_proxy_env
 
 logger = logging.getLogger(__name__)
 _TIMEOUT = 5.0
@@ -95,23 +95,40 @@ def _candidate_source_urls(raw_url: str, prefix: str) -> tuple[str, ...]:
     return (raw_url,)
 
 
-async def _fetch_from_client(
-    direct_client: httpx2.AsyncClient,
-    engine_kind: str,
-    prefix: str,
-    *,
-    no_proxy: str = "",
-    proxy_client: httpx2.AsyncClient | None = None,
-) -> str | None:
+def _no_proxy_mounts(rules: Sequence[str]) -> dict[str, None]:
+    """Route matching requests, including redirects, through the client's direct transport."""
+    mounts: dict[str, None] = {}
+    for rule in rules:
+        if "://" in rule:
+            pattern = rule
+        elif rule.startswith("[") or rule.lower() == "localhost":
+            pattern = f"all://{rule}"
+        else:
+            try:
+                network = ip_network(rule, strict=False)
+            except ValueError:
+                if not rule or "/" in rule:
+                    continue
+                pattern = f"all://{rule}" if rule.startswith("*.") else f"all://*{rule}"
+            else:
+                host, slash, prefix = rule.partition("/")
+                literal = f"[{host}]" if network.version == 6 else host
+                pattern = f"all://{literal}{slash}{prefix}"
+        try:
+            httpx2.URL(pattern)
+        except httpx2.InvalidURL:
+            continue
+        mounts[pattern] = None
+    return mounts
+
+
+async def _fetch_from_client(client: httpx2.AsyncClient, engine_kind: str, prefix: str) -> str | None:
     for source in _SOURCES.get(engine_kind, ()):
         base_url = source.url.format(platform=_antigravity_platform()) if engine_kind == "acp" else source.url
         for url in _candidate_source_urls(base_url, prefix):
-            active_client = direct_client
-            if proxy_client is not None and not should_bypass_proxy(urlsplit(url).hostname or "", no_proxy):
-                active_client = proxy_client
             try:
                 async with asyncio.timeout(_TIMEOUT):
-                    response = await active_client.get(
+                    response = await client.get(
                         url, headers={"User-Agent": "ArcReel"}, timeout=_TIMEOUT, follow_redirects=True
                     )
                 if not response.is_success:
@@ -134,33 +151,28 @@ async def _fetch_latest(engine_kind: str, proxy_prefix: str = "") -> str | None:
     proxy_env, from_system_proxy = await asyncio.to_thread(resolve_cli_proxy_env)
     env = {key.lower(): proxy_env.get(key.lower(), value).strip() for key, value in proxy_env.items()}
     proxy_url = env.get("https_proxy") or env.get("all_proxy")
-    async with httpx2.AsyncClient(timeout=_TIMEOUT, verify=default_ssl_context(), trust_env=False) as direct_client:
-        if not proxy_url:
-            return await _fetch_from_client(direct_client, engine_kind, prefix)
-
+    rules = env.get("no_proxy", "").split(",")
+    if proxy_url and "*" not in rules:
         try:
             async with (
                 httpx2.AsyncClient(
                     timeout=_TIMEOUT,
                     verify=default_ssl_context(),
                     proxy=proxy_url if "://" in proxy_url else f"http://{proxy_url}",
+                    mounts=_no_proxy_mounts(rules),
                     trust_env=False,
-                ) as proxy_client,
+                ) as client,
                 asyncio.timeout(2 * _TIMEOUT if from_system_proxy else None),
             ):
-                version = await _fetch_from_client(
-                    direct_client,
-                    engine_kind,
-                    prefix,
-                    no_proxy=env.get("no_proxy", ""),
-                    proxy_client=proxy_client,
-                )
+                version = await _fetch_from_client(client, engine_kind, prefix)
                 if version is not None:
                     return version
-        except httpx2.HTTPError, ValueError, TimeoutError:
+        except httpx2.HTTPError, httpx2.InvalidURL, ValueError, TimeoutError:
             logger.debug("CLI proxy update check failed for %s", engine_kind, exc_info=True)
         if not from_system_proxy:
             return None
+
+    async with httpx2.AsyncClient(timeout=_TIMEOUT, verify=default_ssl_context(), trust_env=False) as direct_client:
         return await _fetch_from_client(direct_client, engine_kind, prefix)
 
 
