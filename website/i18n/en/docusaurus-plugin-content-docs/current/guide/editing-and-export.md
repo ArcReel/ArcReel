@@ -49,17 +49,17 @@ Select a clip or a line on the **Subtitles** track to edit displayed text in the
 Upload project audio from the left media bin and place it on the **Audio** tracks to add background music (BGM), sound effects, ambience, or external voiceover. Use the right **Inspector** to adjust volume and fades.
 
 1. **Open Project materials and upload audio.** In the left media bin, switch to the **Project materials** tab (in narrow layouts, click the music-note **Project materials** button to open the popover). Click **Upload material** to upload `.mp3`, `.wav`, or `.m4a` files. Uploaded materials are shared across all episodes in the project. The same uploader also accepts `.mp4` videos and `.png`, `.jpeg`, `.jpg`, or `.webp` images for the video track.
-2. **Choose an audio role and insert at the playhead.** Once audio files are listed, select an **Audio role** (**Music**, **SFX**, **Ambience**, or **Voiceover**). Click play to audition a file, move the playhead to the target timestamp, and click **+** to place it on an **Audio** track (the timeline must have at least one video clip first). You can also ask the Agent to place music or sound effects.
+2. **Choose an audio role and insert at the playhead.** Once audio files are listed, select an **Audio role** (**Music**, **SFX**, **Ambience**, or **Voiceover**). Click play to audition a file, move the playhead to the target timestamp, and click **+** to place it on an **Audio** track (the timeline must have at least one clip with non-zero duration first). You can also ask the Agent to place music or sound effects.
 3. **Arrange and layer overlapping audio.** Multiple audio clips can play at the same time. Overlapping clips stack onto extra lanes (**Audio 1**, **Audio 2**, and so on). Drag an audio clip on the track to move its start time, or drag its left and right edges to trim.
 4. **Adjust volume and fades in the Inspector.** Click an audio clip on the track to open its controls in the right **Inspector**:
    - Change **Audio role**.
    - Edit **Start**, **In**, **Out**, **Fade in**, and **Fade out** (in seconds) under **Trim & hold**.
    - Drag the **Volume** slider (`0%` to `100%`) or click **Mute** and **Unmute**.
-   - Click **Delete** (or press `Delete` while the track clip is selected) to remove the audio clip. If the source file was deleted from the project, the inspector shows **Rebind material** so you can switch to another audio file.
+   - Click **Delete** (or press `Delete` while the track clip is selected) to remove the audio clip. If the source file was deleted from the project, the inspector shows **Rebind material** so you can switch to another audio file long enough to cover the original trim range.
 
 Default volume and loudness behavior depend on the role:
 
-- **Music.** New clips default to `25%` volume with `1 s` fade-in and `1 s` fade-out. ArcReel measures integrated loudness during upload and normalizes **Music** clips louder than `-70 LUFS` to `-16 LUFS` before applying clip volume. Near-silent files still upload and play without loudness boost. Music extending past the timeline end is trimmed with a `1 s` fade-out.
+- **Music.** New clips default to `25%` volume with `1 s` fade-in and `1 s` fade-out. ArcReel measures integrated loudness during upload and normalizes **Music** clips louder than `-70 LUFS` to `-16 LUFS` before applying clip volume. Near-silent files still upload and play without loudness boost. Music extending past the timeline end is trimmed with a fade-out of up to `1 s` (or the remaining clip length when shorter than `1 s`).
 - **SFX, Ambience, and Voiceover.** New clips default to `100%` volume with `0 s` fade and do not apply music loudness normalization. Clips extending past the timeline end are trimmed at the end.
 
 All placed audio clips are mixed into **Final cut MP4**, **Preview MP4**, and **Jianying draft** exports. To lower or mute a shot's original video sound instead, select the clip on the **Video** track and adjust **Volume** in the right **Inspector**.
@@ -84,7 +84,7 @@ Click **Download** once rendering finishes. Re-exporting the same format and opt
 | Item | Rule or limit |
 |---|---|
 | Project audio formats | `.mp3`, `.wav`, `.m4a` (shared across the project) |
-| Audio tracks and cutoff | Overlapping clips stack onto extra lanes; clips past timeline end are trimmed, and **Music** gets a `1 s` cutoff fade-out |
+| Audio tracks and cutoff | Overlapping clips stack onto extra lanes; clips past timeline end are trimmed, and **Music** gets a fade-out of up to `1 s` |
 | Selectable transitions | **Hard cut**, **Dissolve**, **Fade through black**, **Fade through white** |
 | Burned-in subtitle font | Bundled Noto Sans CJK (drawn into frames, cannot be toggled off) |
 | Timeline name | Unique per episode, max `40` characters |

@@ -91,7 +91,7 @@ The draft follows the selected timeline revision and uses the same playback rule
 - **Video track.** Clips appear in timeline order with trims, source volume, freeze-frame holds, and transitions preserved. Each clip uses the shot's current video version. Uploaded videos keep their original audio and do not go stale when prompts change.
 - **Subtitle track.** Generated from narration and dialogue. Subtitles follow narration duration in the narration version and video duration otherwise. Overlapping subtitles stack onto extra tracks (`字幕 2`, and so on) shifted upward.
 - **Narration track.** Included only in the **With narration** version. Narration starts with its host clip at full length and trims only past the end of the timeline. Overlapping narration stacks onto extra tracks (`旁白 2`, and so on).
-- **Audio tracks (BGM, SFX, Ambience, Voiceover).** Included when the timeline has audio clips. Tracks are named by role (`BGM`, `音效`, `环境音`, `外部配音`, or `音频` when a lane mixes roles) and overlapping clips split onto extra lanes. Each clip preserves start time, trim range, fades, and clip volume (multiplied by loudness-normalized gain for **Music** clips). Audio past the timeline end is trimmed, and truncated **Music** clips receive a `1 s` fade-out.
+- **Audio tracks (BGM, SFX, Ambience, Voiceover).** Included when the timeline has audio clips. Tracks are named by role (`BGM`, `音效`, `环境音`, `外部配音`, or `音频` when a lane mixes roles); overlapping clips split onto extra lanes, and lanes sharing a name are numbered sequentially (`BGM 2`, `音效 2`, and so on). Each clip preserves start time, trim range, fades, and clip volume (multiplied by loudness-normalized gain for **Music** clips). Audio past the timeline end is trimmed, and truncated **Music** clips receive a fade-out of up to `1 s`.
 
 ### Canvas size {#canvas-size}
 
@@ -117,5 +117,5 @@ Switch to **Final cut** in the **Export** dialog to inspect per-clip gaps and bl
 
 - If a clip is missing video or its trim exceeds source duration, click the shot number to generate, switch versions, or adjust in and out points.
 - If the source shot was deleted, replace or remove the clip.
-- If an audio clip references a deleted material, use **Rebind material** in the right inspector or remove that audio clip.
+- If an audio clip references a deleted material, use **Rebind material** in the right inspector to pick an audio file covering the original trim range, or remove that audio clip.
 - Missing narration audio blocks only the **With narration** version. Generate the missing audio or choose **Without narration**.
