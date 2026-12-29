@@ -598,6 +598,7 @@ MESSAGES = {
     "video_reference_audio_slots_insufficient": "模型 {model} 的参考音频需逐段挂在参考素材上，当前只有 {slots} 个参考素材却收到 {count} 段音频；请为这些角色补齐参考图，或减少带参考音频的角色数量",
     "video_reference_audio_unreadable": "模型 {model} 有参考音频缺失或无法读取，已中止生成：{names}；请检查参考音频路径",
     "video_reference_audio_format_unsupported": "参考音频 {name} 的格式不受支持（仅支持 {supported}）；请更换音频文件",
+    "video_weighted_prompt_too_long": "模型 {model} 的提示词超出长度限制。请缩短提示词，使英文字符数 ÷ {english} + 非英文字符数 ÷ {other} ≤ 1",
     "video_prompt_too_long": "{provider}/{model} 的提示词最多 {limit} 个字符，当前 {count} 个；超出部分会被供应商静默截断，已中止生成。请缩短提示词",
     "video_request_conflicts_with_active_task": "单元「{resource_id}」已有确认申请时长不同的视频任务在处理中；请等待任务完成后重试（仍在排队的任务可先取消）",
     "audio_restore_conflicts_with_active_task": "单元「{resource_id}」的旁白配音正在生成；请等待任务完成后再切换音频版本（仍在排队的任务可先取消）",

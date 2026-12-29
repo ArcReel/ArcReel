@@ -647,6 +647,7 @@ MESSAGES = {
     "video_reference_audio_slots_insufficient": "Model {model} attaches each reference audio clip to a reference asset, but only {slots} reference assets are available for {count} clips; add reference images for those characters, or reduce the number of characters with reference audio",
     "video_reference_audio_unreadable": "Model {model} has reference audio that is missing or unreadable; generation aborted: {names}; check the reference audio paths",
     "video_reference_audio_format_unsupported": "Reference audio {name} has an unsupported format (only {supported}); use a different audio file",
+    "video_weighted_prompt_too_long": "Shorten the prompt for {model} so that English characters ÷ {english} + non-English characters ÷ {other} ≤ 1",
     "video_prompt_too_long": "{provider}/{model} accepts prompts of at most {limit} characters but received {count}; the provider would silently truncate the excess, so generation was aborted. Shorten the prompt",
     "video_request_conflicts_with_active_task": "Unit '{resource_id}' already has a video task with a different confirmed request duration; wait for it to finish before retrying (a task that is still queued can be cancelled first).",
     "audio_restore_conflicts_with_active_task": "Unit '{resource_id}' has narration audio being generated; wait for it to finish before switching audio versions (a task that is still queued can be cancelled first).",

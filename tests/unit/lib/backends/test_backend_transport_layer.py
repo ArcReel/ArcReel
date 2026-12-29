@@ -44,6 +44,9 @@ from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.ark import Seedance2VideoBackend
 from lib.backends.video_backends.dashscope import (
     DashScopeHappyWanVideoBackend,
+    DashScopeKlingFlashVideoBackend,
+    DashScopeKlingOmniVideoBackend,
+    DashScopeKlingV45VideoBackend,
     DashScopePixVerseVideoBackend,
     DashScopeVideoBackend,
 )
@@ -162,6 +165,15 @@ _CALLS: dict[str, Call] = {
         api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_video(tmp_path)),
     "dashscope-happywan-video": lambda layer, tmp_path: DashScopeHappyWanVideoBackend(
+        api_key="k", base_url=BASE, transport_layer=layer
+    ).generate(_video(tmp_path)),
+    "dashscope-kling-v45-video": lambda layer, tmp_path: DashScopeKlingV45VideoBackend(
+        api_key="k", base_url=BASE, transport_layer=layer
+    ).generate(_video(tmp_path)),
+    "dashscope-kling-flash-video": lambda layer, tmp_path: DashScopeKlingFlashVideoBackend(
+        api_key="k", base_url=BASE, transport_layer=layer
+    ).generate(_video(tmp_path)),
+    "dashscope-kling-omni-video": lambda layer, tmp_path: DashScopeKlingOmniVideoBackend(
         api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_video(tmp_path)),
     "kling-video-pro-silent": lambda layer, tmp_path: KlingVideoBackend(

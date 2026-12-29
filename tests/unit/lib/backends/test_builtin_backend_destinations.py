@@ -31,6 +31,9 @@ from lib.backends.image_backends.vidu import ViduImageBackend
 from lib.backends.video_backends.agnes import AgnesVideoBackend
 from lib.backends.video_backends.dashscope import (
     DashScopeHappyWanVideoBackend,
+    DashScopeKlingFlashVideoBackend,
+    DashScopeKlingOmniVideoBackend,
+    DashScopeKlingV45VideoBackend,
     DashScopePixVerseVideoBackend,
     DashScopeVideoBackend,
 )
@@ -105,6 +108,15 @@ _CALLS: dict[str, Call] = {
         api_key="k", base_url=METADATA_BASE_URL
     ).generate(_video(tmp_path)),
     "dashscope-happywan-video": lambda tmp_path: DashScopeHappyWanVideoBackend(
+        api_key="k", base_url=METADATA_BASE_URL
+    ).generate(_video(tmp_path)),
+    "dashscope-kling-v45-video": lambda tmp_path: DashScopeKlingV45VideoBackend(
+        api_key="k", base_url=METADATA_BASE_URL
+    ).generate(_video(tmp_path)),
+    "dashscope-kling-flash-video": lambda tmp_path: DashScopeKlingFlashVideoBackend(
+        api_key="k", base_url=METADATA_BASE_URL
+    ).generate(_video(tmp_path)),
+    "dashscope-kling-omni-video": lambda tmp_path: DashScopeKlingOmniVideoBackend(
         api_key="k", base_url=METADATA_BASE_URL
     ).generate(_video(tmp_path)),
     "vidu-video-q3-turbo": lambda tmp_path: ViduVideoBackend(

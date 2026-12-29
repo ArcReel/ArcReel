@@ -191,9 +191,9 @@ def extract_billing_duration(payload: dict, *, field: str = "duration") -> int |
     return value if value > 0 else None
 
 
-def extract_output_video_seconds(payload: dict) -> float | None:
-    """HappyWan 的输出秒数独立于输入加输出总秒数；保留供应商计量精度。"""
-    raw = _as_dict(payload.get("usage")).get("output_video_duration")
+def extract_output_video_seconds(payload: dict, *, field: str = "output_video_duration") -> float | None:
+    """按协议指定的用量字段读取输出秒数，保留供应商计量精度。"""
+    raw = _as_dict(payload.get("usage")).get(field)
     try:
         value = Decimal(str(raw))
         return float(value) if 0 < value <= MAX_BILLED_DURATION_SECONDS else None

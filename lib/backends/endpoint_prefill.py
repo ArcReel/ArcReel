@@ -55,6 +55,11 @@ _VIDU_PROFILES = {
     "vidu2.0": "2",
     "viduq4-preview": "q4",
 }
+_DASHSCOPE_KLING_VIDEO_ENDPOINTS = {
+    "kling-v4.5-preview-video-generation": "dashscope-kling-v45-video",
+    "kling-v4-flash-video-generation": "dashscope-kling-flash-video",
+    "kling-v4-flash-omni-reference-video-generation": "dashscope-kling-omni-video",
+}
 _KLING_PROFILES = {
     "kling-v2-5-turbo": "pro-silent",
     "kling-v2-6": "pro-audio",
@@ -124,9 +129,18 @@ def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
     return "agnes-image-tier" if model_id.startswith("agnes-image-2.5") else "agnes-image-pixels"
 
 
+def _dashscope_kling_video_endpoint(name: str, *, namespaced: bool = False) -> str | None:
+    normalized = name.strip().lower()
+    if namespaced and not normalized.startswith("kling/"):
+        return None
+    return _DASHSCOPE_KLING_VIDEO_ENDPOINTS.get(normalized.removeprefix("kling/"))
+
+
 def dashscope_video_endpoint_for_name(name: str) -> str:
     """按名字预填百炼请求契约；执行时只读取已经选定的端点。"""
     normalized = name.strip().lower()
+    if endpoint := _dashscope_kling_video_endpoint(normalized):
+        return endpoint
     if _HAPPYWAN_VIDEO_PATTERN.search(normalized):
         return "dashscope-happywan-video"
     if _PIXVERSE_RESOLUTION_VIDEO_PATTERN.search(normalized):
@@ -171,6 +185,8 @@ def infer_builtin_endpoint(provider_id: str, media_type: str, model_id: str) -> 
     if media_type == "image" and provider_id in _PROVIDER_IMAGE_PREFILL:
         return image_endpoint_for_name(provider_id, model_id)
     declared = get_provider_endpoints(provider_id, media_type)
+    if media_type == "video" and provider_id == "dashscope" and (endpoint := _dashscope_kling_video_endpoint(model_id)):
+        return endpoint
     if media_type == "video" and provider_id == "grok":
         entry = catalog.find_entry(model_id, media_type="video")
         names = (entry.name, *entry.aliases) if entry is not None else (model_id,)
@@ -340,6 +356,8 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
         return "dashscope-pixverse-video"
     if _is_vidu_resolution_image_name(lowered, namespaced=True):
         return "dashscope-vidu-image"
+    if endpoint := _dashscope_kling_video_endpoint(lowered, namespaced=True):
+        return endpoint
     if _KLING_NAMESPACED_V4_IMAGE_PATTERN.search(lowered):
         return "dashscope-kling-image"
 
