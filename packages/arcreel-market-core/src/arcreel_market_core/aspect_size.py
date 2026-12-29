@@ -31,8 +31,8 @@ _WH_RE = re.compile(r"^\s*(\d+)\s*[xX×*]\s*(\d+)\s*$")
 _RATIO_SEP_RE = re.compile(r"[:：]")
 
 
-def parse_aspect_ratio(aspect_ratio: str) -> tuple[int, int]:
-    """把 ``"9:16"`` 解析成约简互质的 ``(9, 16)``；非法值回退 ``(9, 16)`` 并 warn。"""
+def parse_aspect_ratio(aspect_ratio: str, *, strict: bool = False) -> tuple[int, int]:
+    """把比例约简成互质整数。非法值默认回退到 9:16，严格模式下抛出 ValueError。"""
     try:
         parts = _RATIO_SEP_RE.split(aspect_ratio.strip())
         if len(parts) != 2:
@@ -41,6 +41,8 @@ def parse_aspect_ratio(aspect_ratio: str) -> tuple[int, int]:
         if aw <= 0 or ah <= 0:
             raise ValueError(aspect_ratio)
     except AttributeError, ValueError, IndexError:
+        if strict:
+            raise ValueError(aspect_ratio) from None
         logger.warning("无法解析 aspect_ratio=%r，回退默认 %d:%d", aspect_ratio, *_DEFAULT_ASPECT)
         return _DEFAULT_ASPECT
     g = math.gcd(aw, ah)
@@ -53,8 +55,10 @@ def aspect_size(
     *,
     round_to: int = 16,
     max_long_edge: int | None = None,
+    min_total_pixels: int | None = None,
     max_total_pixels: int | None = None,
     max_ratio: float | None = None,
+    strict: bool = False,
 ) -> tuple[int, int]:
     """按比例 + 短边目标算出精确遵循比例、且被 ``round_to`` 整除的 ``(宽, 高)``。
 
@@ -64,15 +68,19 @@ def aspect_size(
     最小合法尺寸超出约束也不取 0，留最小合法尺寸由上游/API 判定。
 
     - ``max_long_edge``：长边像素上限（如 gpt-image-2 的 4K=3840；qwen-edit 单边 2048）。
+    - ``min_total_pixels``：总像素下限，按完整的比例单位向上取整。
     - ``max_total_pixels``：总像素预算上限（如 DashScope 标准 2048²、4K 4096²）。
     - ``max_ratio``：后端支持的最极端比例（gpt-image-2=3 即 1:3~3:1，DashScope=8 即
-      1:8~8:1）；超出仅 warn 不抛错，留 API 判定。
+      1:8~8:1）；默认仅记录越界警告。
+    - ``strict``：比例非法、越界或无精确解时抛出 ValueError。
     """
-    aw, ah = parse_aspect_ratio(aspect_ratio)
+    aw, ah = parse_aspect_ratio(aspect_ratio, strict=strict)
 
     if max_ratio is not None:
         ratio = max(aw / ah, ah / aw)
         if ratio > max_ratio + 1e-9:
+            if strict:
+                raise ValueError(aspect_ratio)
             logger.warning(
                 "aspect_ratio=%s 比例 %.2f 超出后端支持上限 %.2f，可能被 API 拒绝或裁剪",
                 aspect_ratio,
@@ -84,17 +92,16 @@ def aspect_size(
     long_comp = max(aw, ah)
     short_unit = round_to * short_comp
 
-    t = max(1, round(short_edge / short_unit))
-
+    unit_pixels = aw * ah * round_to * round_to
+    # 满足 unit_pixels * t² >= min_total_pixels 的最小整数 t。
+    min_t = math.isqrt((min_total_pixels - 1) // unit_pixels) + 1 if min_total_pixels else 1
+    t = max(min_t, round(short_edge / short_unit))
     if max_long_edge is not None:
-        max_t_long = max_long_edge // (round_to * long_comp)
-        t = min(t, max(1, max_t_long))
-
+        t = min(t, max_long_edge // (round_to * long_comp))
     if max_total_pixels is not None:
-        denom = aw * ah * round_to * round_to
-        max_t_pixels = math.isqrt(max_total_pixels // denom) if denom > 0 else 0
-        t = min(t, max(1, max_t_pixels))
-
+        t = min(t, math.isqrt(max_total_pixels // unit_pixels))
+    if strict and t < min_t:
+        raise ValueError(aspect_ratio)
     t = max(1, t)
     return aw * round_to * t, ah * round_to * t
 
