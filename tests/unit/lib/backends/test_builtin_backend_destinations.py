@@ -35,6 +35,7 @@ from lib.backends.video_backends.dashscope import (
     DashScopeKlingFlashVideoBackend,
     DashScopeKlingOmniVideoBackend,
     DashScopeKlingV45VideoBackend,
+    DashScopePixVerseReferenceVideoBackend,
     DashScopePixVerseVideoBackend,
     DashScopeVideoBackend,
 )
@@ -106,6 +107,9 @@ _CALLS: dict[str, Call] = {
         _video(tmp_path)
     ),
     "dashscope-video-resume": lambda tmp_path: DashScopeVideoBackend(
+        api_key="k", base_url=METADATA_BASE_URL
+    ).resume_video("job-1", _video(tmp_path)),
+    "dashscope-pixverse-reference-video": lambda tmp_path: DashScopePixVerseReferenceVideoBackend(
         api_key="k", base_url=METADATA_BASE_URL
     ).resume_video("job-1", _video(tmp_path)),
     "dashscope-pixverse-video": lambda tmp_path: DashScopePixVerseVideoBackend(

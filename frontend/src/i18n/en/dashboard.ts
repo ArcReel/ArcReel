@@ -2699,6 +2699,7 @@ export default {
   'endpoint_dashscope_kling_v45_video_display': 'Alibaba Model Studio (Kling 4.5 Preview Video)',
   'endpoint_dashscope_kling_flash_video_display': 'Alibaba Model Studio (Kling 4.0 Flash Video)',
   'endpoint_dashscope_kling_omni_video_display': 'Alibaba Model Studio (Kling 4.0 Flash Omni Video)',
+  'endpoint_dashscope_pixverse_reference_video_display': 'Alibaba Model Studio (PixVerse Reference to Video)',
   'endpoint_dashscope_pixverse_video_display': 'Alibaba Model Studio (PixVerse Video)',
   'endpoint_agnes_video_2_display': 'Agnes (Video 2.0)',
   'endpoint_agnes_video_2_5_display': 'Agnes (Video 2.5)',

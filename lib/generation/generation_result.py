@@ -244,6 +244,7 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "image_reference_images_total_size_exceeded": GenerationAction.FIX_INPUT,
     "image_reference_image_size_exceeded": GenerationAction.FIX_INPUT,
     "image_reference_image_too_small": GenerationAction.FIX_INPUT,
+    "video_reference_image_dimensions_exceeded": GenerationAction.FIX_INPUT,
     "video_reference_images_exceeded": GenerationAction.FIX_INPUT,
     "video_image_constraints_invalid": GenerationAction.FIX_INPUT,
     "video_start_image_dimensions_exceeded": GenerationAction.FIX_INPUT,

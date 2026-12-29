@@ -63,6 +63,7 @@ export default {
   "video_capability_missing_t2v": "{{provider}}/{{model}} không hỗ trợ text-to-video; hãy cung cấp ảnh khung hình đầu hoặc chuyển sang mô hình có hỗ trợ text-to-video",
   "video_duration_invalid": "Thời lượng video {{duration}} không phải là số giây nguyên hợp lệ",
   "video_duration_not_supported": "Thời lượng video {{duration}}s không nằm trong các thời lượng mà mô hình này hỗ trợ ({{supported}})",
+  "video_reference_image_dimensions_exceeded": "Mô hình {{model}} giới hạn mỗi cạnh của ảnh tham chiếu {{name}} ở {{max_edge}} pixel. Hãy thu nhỏ ảnh và thử lại.",
   "video_end_image_requires_start_image": "Mô hình {{model}} không hỗ trợ khung hình cuối độc lập; hãy cung cấp thêm khung hình đầu (chế độ khung đầu+cuối) hoặc bỏ khung hình cuối",
   "video_end_image_unreadable": "Ảnh khung hình cuối của mô hình {{model}} không đọc được; đã hủy tạo: {{name}}; hãy kiểm tra đường dẫn ảnh khung hình cuối",
   "video_first_frame_unsupported": "{{provider}}/{{model}} không hỗ trợ khung hình đầu với cấu hình hiện tại; đã hủy tạo. Hãy bỏ khung hình đầu của cảnh quay này, hoặc chuyển sang mô hình hoặc gói có hỗ trợ",

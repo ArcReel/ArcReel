@@ -16,17 +16,22 @@ from arcreel_market_core.video_backend_contract import (
     VideoCapabilityError,
     VideoGenerationRequest,
 )
+from lib.backends.backend_assembly.loaded_config import LoadedConfig
+from lib.backends.backend_assembly.specs import get_provider_spec
 from lib.backends.external_image_inputs import (
     ExternalImageHolderKind,
     ExternalImageLeaseOutcome,
     external_image_lease_context,
 )
-from lib.backends.video_backends.dashscope import DashScopePixVerseVideoBackend
+from lib.backends.video_backends.dashscope import DashScopePixVerseReferenceVideoBackend, DashScopePixVerseVideoBackend
 from lib.backends.video_capabilities import entry_video_facts, projected_video_capabilities, resolve_video_model
+from lib.config.registry import PROVIDER_REGISTRY
 from lib.material.frozen_images import FrozenImageDescriptor, frozen_image_descriptors
 from lib.material.storage import ObjectLocator
+from lib.video_runtime.builtin import build_builtin_backend
+from tests.factories import run_bundled_ffmpeg, wav_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
-from tests.http_capture import capture_http
+from tests.http_capture import capture_http, only_request, request_json
 
 MAAS_HOST = "https://ws-4199.cn-beijing.maas.aliyuncs.com"
 SUBMIT_URL = f"{MAAS_HOST}/api/v1/services/aigc/video-generation/video-synthesis"
@@ -428,3 +433,290 @@ class TestPixVerseRetryResumeAndPricing:
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "r.mp4", submitted_base_url=old_base),
                 )
         assert poll_route.call_count == 1
+
+
+_R2V_MODEL = "pixverse/pixverse-v7-r2v"
+
+
+@pytest.fixture
+def reference_backend() -> DashScopePixVerseReferenceVideoBackend:
+    return build_builtin_backend(
+        get_provider_spec("dashscope", "video", "dashscope-pixverse-reference-video"),
+        LoadedConfig(
+            credentials={"api_key": "test", "base_url": "https://fallback.example", "wan3_base_url": MAAS_HOST},
+            provider_meta=PROVIDER_REGISTRY["dashscope"],
+            rate_limiter=None,
+        ),
+        _R2V_MODEL,
+    )
+
+
+async def test_reference_media_bindings_poll_and_billing(tmp_path, reference_backend, fake_url_supply):
+    images = [_make_image(tmp_path / "a.jpg", fmt="JPEG"), _make_image(tmp_path / "b.webp", fmt="WEBP")]
+    voice = tmp_path / "speech.wav"
+    voice.write_bytes(wav_bytes(3))
+    request = VideoGenerationRequest(
+        prompt="<街景>@图片2、<主角>@图片1，@图1 说话。台词音色参考 @音频1，只取音色。",
+        output_path=tmp_path / "out.mp4",
+        duration_seconds=60,
+        resolution="2k",
+        aspect_ratio="auto",
+        reference_images=images,
+        reference_audio_files=[voice],
+        generate_audio=False,
+        seed=0,
+        task_id="task-1",
+    )
+    estimate = reference_backend.metered_usage(_R2V_MODEL, request)
+    assert estimate.quantities["output_seconds"] == 60
+    assert estimate.quantities["input_images"] == 2
+    assert estimate.dimensions["audio"] is False
+    assert estimate.dimensions["resolution"] == "2K"
+    assert estimate.dimensions["reference_to_video"] is True
+    with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
+        submit = router.post(SUBMIT_URL).mock(return_value=_submit_resp())
+        poll = router.get(f"{MAAS_HOST}/api/v1/tasks/pv-task-1").mock(
+            side_effect=[_poll_resp("RUNNING"), _poll_resp(duration=58)]
+        )
+        router.get(VIDEO_DOWNLOAD_URL).respond(200, content=b"movie")
+        result = await reference_backend.generate(request)
+    assert persisted[0]["base_url"] == f"{MAAS_HOST}/api/v1"
+    assert poll.call_count == 2
+    assert result.video_path.read_bytes() == b"movie"
+    assert result.generate_audio is False
+    assert reference_backend.metered_usage(_R2V_MODEL, request, result).quantities["output_seconds"] == 58
+    sent = only_request(submit)
+    assert sent.headers["X-DashScope-Async"] == "enable"
+    assert request_json(sent) == {
+        "model": _R2V_MODEL,
+        "input": {
+            "prompt": "<街景>@图片2 、<主角>@图片1 ，@图片1 说话。台词音色参考 @音频1 ，只取音色。",
+            "media": [
+                {"type": "image_url", "url": f"{fake_url_supply.base_url}/1-a.jpg?sig=ok", "ref_name": "图片1"},
+                {"type": "image_url", "url": f"{fake_url_supply.base_url}/2-b.webp?sig=ok", "ref_name": "图片2"},
+                {"type": "audio_url", "url": f"{fake_url_supply.base_url}/3-speech.wav?sig=ok", "ref_name": "音频1"},
+            ],
+        },
+        "parameters": {
+            "resolution": "2K",
+            "duration": 60,
+            "aspect_ratio": "auto",
+            "audio": False,
+            "seed": 0,
+            "watermark": False,
+        },
+    }
+    assert fake_url_supply.outcomes == [(("lease-1", "lease-2", "lease-3"), "settled")]
+
+
+@pytest.mark.parametrize(("resolution", "sent_resolution"), [(None, "720P"), ("480p", "480P"), ("1080p", "1080P")])
+async def test_reference_images_natural_prompt_and_fallback_host(
+    tmp_path, fake_url_supply, resolution, sent_resolution
+):
+    backend = DashScopePixVerseReferenceVideoBackend(api_key="test", model=_R2V_MODEL, base_url=MAAS_HOST)
+    image = _make_image(tmp_path / "ref.png", size=(10000, 1))
+    request = VideoGenerationRequest(
+        prompt="雪" * 20000,
+        output_path=tmp_path / "out.mp4",
+        duration_seconds=3,
+        resolution=resolution,
+        reference_images=[image] * 30,
+        aspect_ratio="21:9",
+    )
+    with capture_http() as router, bounded_poll_clock():
+        submit = router.post(SUBMIT_URL).mock(return_value=_submit_resp())
+        router.get(f"{MAAS_HOST}/api/v1/tasks/pv-task-1").mock(return_value=_poll_resp(duration=None))
+        router.get(VIDEO_DOWNLOAD_URL).respond(200, content=b"movie")
+        result = await backend.generate(request)
+    assert result.duration_seconds == 3
+    payload = request_json(only_request(submit))
+    assert payload["input"]["prompt"] == request.prompt
+    assert payload["input"]["media"] == [
+        {"type": "image_url", "url": f"{fake_url_supply.base_url}/{i}-ref.png?sig=ok"} for i in range(1, 31)
+    ]
+    assert payload["parameters"] == {
+        "duration": 3,
+        "resolution": sent_resolution,
+        "aspect_ratio": "21:9",
+        "watermark": False,
+        "audio": True,
+    }
+
+
+async def test_partial_reference_names_and_audio_limit(tmp_path, reference_backend, fake_url_supply):
+    remote = tmp_path / "scene.handle"
+    audio = tmp_path / "voice.wav"
+    audio.write_bytes(wav_bytes(6))
+    request = VideoGenerationRequest(
+        prompt="@图片10 说话，音色参考 @音频5 。",
+        output_path=tmp_path / "out.mp4",
+        reference_images=[remote] * 10,
+        reference_audio_files=[audio] * 5,
+    )
+    with (
+        frozen_image_descriptors({remote: _remote_descriptor(remote, 10 * 1024 * 1024)}),
+        capture_http() as router,
+        bounded_poll_clock(),
+    ):
+        submit = router.post(SUBMIT_URL).mock(return_value=_submit_resp())
+        router.get(f"{MAAS_HOST}/api/v1/tasks/pv-task-1").mock(return_value=_poll_resp())
+        router.get(VIDEO_DOWNLOAD_URL).respond(200, content=b"movie")
+        await reference_backend.generate(request)
+    media = request_json(only_request(submit))["input"]["media"]
+    assert len(media) == 15
+    assert [(index, item["ref_name"]) for index, item in enumerate(media) if "ref_name" in item] == [
+        (9, "图片10"),
+        (14, "音频5"),
+    ]
+
+
+@pytest.mark.parametrize("ext", ["mp3", "m4a", "wav"])
+async def test_audio_only_is_a_reference_request(tmp_path, reference_backend, fake_url_supply, ext):
+    audio = tmp_path / f"voice.{ext}"
+    if ext == "wav":
+        audio.write_bytes(wav_bytes(30))
+    else:
+        run_bundled_ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=4", str(audio))
+    request = VideoGenerationRequest(prompt="跟随节奏", output_path=tmp_path / "out.mp4", reference_audio_files=[audio])
+    with capture_http() as router, bounded_poll_clock():
+        submit = router.post(SUBMIT_URL).mock(return_value=_submit_resp())
+        router.get(f"{MAAS_HOST}/api/v1/tasks/pv-task-1").mock(return_value=_poll_resp())
+        router.get(VIDEO_DOWNLOAD_URL).respond(200, content=b"movie")
+        result = await reference_backend.generate(request)
+    assert request_json(only_request(submit))["input"]["media"] == [
+        {"type": "audio_url", "url": f"{fake_url_supply.base_url}/1-voice.{ext}?sig=ok"}
+    ]
+    usage = reference_backend.metered_usage(_R2V_MODEL, request, result)
+    assert usage.dimensions["reference_to_video"] is True
+    assert usage.quantities["input_images"] == 0
+
+
+@pytest.mark.parametrize(
+    ("fields", "code"),
+    [
+        ({"reference_images": None}, "video_capability_missing_t2v"),
+        ({"start_image": Path("start.png")}, "video_first_frame_unsupported"),
+        ({"end_image": Path("end.png")}, "video_last_frame_unsupported"),
+        ({"duration_seconds": 2}, "video_duration_not_supported"),
+        ({"duration_seconds": 61}, "video_duration_not_supported"),
+        ({"duration_seconds": 3.5}, "video_duration_invalid"),
+        ({"resolution": "4k"}, "video_resolution_not_supported"),
+        ({"aspect_ratio": "5:4"}, "video_aspect_ratio_not_supported"),
+        ({"prompt": " "}, "prompt_text_empty"),
+        ({"prompt": "a" * 20001}, "video_prompt_too_long"),
+        ({"prompt": "@图片1" + "a" * 19996}, "video_prompt_too_long"),
+        ({"reference_images": [Path("a.png")] * 31}, "video_reference_images_exceeded"),
+        ({"reference_audio_files": [Path("a.wav")] * 6}, "video_reference_audio_exceeded"),
+        ({"reference_audio_files": [Path("a.ogg")]}, "video_reference_audio_format_unsupported"),
+        ({"reference_audio_files": [Path("missing.wav")]}, "video_reference_audio_unreadable"),
+    ],
+)
+async def test_r2v_invalid_inputs_never_issue_urls(tmp_path, reference_backend, fake_url_supply, fields, code):
+    data = {"prompt": "p", "reference_images": [_make_image(tmp_path / "a.png")], **fields}
+    with pytest.raises(VideoCapabilityError) as error:
+        await reference_backend.generate(VideoGenerationRequest(output_path=tmp_path / "o.mp4", **data))
+    assert error.value.code == code
+    assert fake_url_supply.issued_paths == []
+
+
+@pytest.mark.parametrize(
+    ("durations", "code"),
+    [
+        ([2], "audio_duration_out_of_range"),
+        ([31], "audio_duration_out_of_range"),
+        ([16, 15], "video_reference_audio_duration_exceeded"),
+    ],
+)
+async def test_reference_audio_durations_before_upload(tmp_path, reference_backend, fake_url_supply, durations, code):
+    paths = []
+    for index, seconds in enumerate(durations):
+        path = tmp_path / f"voice{index}.wav"
+        path.write_bytes(wav_bytes(seconds))
+        paths.append(path)
+    with pytest.raises(VideoCapabilityError) as error:
+        await reference_backend.generate(
+            VideoGenerationRequest(
+                prompt="p",
+                output_path=tmp_path / "o.mp4",
+                reference_images=[_make_image(tmp_path / "a.png")],
+                reference_audio_files=paths,
+            )
+        )
+    assert error.value.code == code
+    assert fake_url_supply.issued_paths == []
+
+
+async def test_reference_files_checked_before_any_url(tmp_path, reference_backend, fake_url_supply):
+    image = _make_image(tmp_path / "ref.png")
+    large = _make_image(tmp_path / "large.png")
+    audio = tmp_path / "voice.wav"
+    for path, mb in [(large, 10), (audio, 15)]:
+        with path.open("ab") as out:
+            out.truncate(mb * 1024 * 1024 + 1)
+    fake_mp3 = tmp_path / "wrong.mp3"
+    fake_mp3.write_bytes(wav_bytes(4))
+    for ref, voice, code in [
+        (_make_image(tmp_path / "bad.bmp", fmt="BMP"), None, "image_reference_image_format_unsupported"),
+        (_make_image(tmp_path / "big.png", size=(1, 10001)), None, "video_reference_image_dimensions_exceeded"),
+        (large, None, "image_reference_image_size_exceeded"),
+        (image, audio, "upload_too_large"),
+        (image, fake_mp3, "video_reference_audio_format_unsupported"),
+    ]:
+        with pytest.raises(VideoCapabilityError) as error:
+            await reference_backend.generate(
+                VideoGenerationRequest(
+                    prompt="p",
+                    output_path=tmp_path / "o.mp4",
+                    reference_images=[ref],
+                    reference_audio_files=[voice] if voice else None,
+                )
+            )
+        assert error.value.code == code
+    assert fake_url_supply.issued_paths == []
+
+
+async def test_reference_resume_uses_submitted_host_without_reissuing_media(
+    tmp_path, reference_backend, fake_url_supply
+):
+    base = "https://previous.example/api/v1"
+    request = VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", submitted_base_url=base)
+    with capture_http() as router, bounded_poll_clock():
+        router.get(f"{base}/tasks/old").mock(return_value=_poll_resp(duration=7))
+        router.get(VIDEO_DOWNLOAD_URL).respond(200, content=b"movie")
+        result = await reference_backend.resume_video("old", request)
+        assert result.duration_seconds == 7
+        router.get(f"{base}/tasks/gone").mock(return_value=_poll_resp("UNKNOWN"))
+        with pytest.raises(ResumeExpiredError):
+            await reference_backend.resume_video("gone", request)
+    assert fake_url_supply.issued_paths == []
+
+
+@pytest.mark.parametrize("with_image", [False, True])
+async def test_reference_audio_supply_checked_before_submission(tmp_path, db_factory, with_image):
+    from types import SimpleNamespace
+
+    from lib.custom_provider.endpoints import get_endpoint_spec
+    from lib.generation.media_generator import MediaGenerator
+    from lib.material.external_image_supply import ExternalImageSupplyUnavailableError
+
+    provider = SimpleNamespace(provider_id="custom-test", api_key="test", base_url=MAAS_HOST)
+    backend = get_endpoint_spec("dashscope-pixverse-reference-video").build_backend(provider, _R2V_MODEL)
+    generator = MediaGenerator(tmp_path, video_backend=backend, video_provider_id=provider.provider_id)
+    audio = tmp_path / "voice.wav"
+    audio.write_bytes(wav_bytes(4))
+
+    async def unexpected_submit():
+        pytest.fail("external URL supply should have been checked before submission")
+
+    with (
+        external_image_lease_context(holder_kind="task", holder_id="no-relay", session_factory=db_factory),
+        pytest.raises(ExternalImageSupplyUnavailableError),
+    ):
+        await generator.generate_video_async(
+            prompt="p",
+            resource_type="reference_videos",
+            resource_id="E1U1",
+            reference_images=[_make_image(tmp_path / "a.png")] if with_image else None,
+            reference_audio_files=[audio],
+            before_submit=unexpected_submit,
+        )

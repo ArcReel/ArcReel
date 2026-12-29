@@ -638,6 +638,7 @@ MESSAGES = {
     "video_start_image_unreadable": "Ảnh khung hình đầu của mô hình {model} không đọc được; đã hủy tạo: {name}; hãy kiểm tra đường dẫn ảnh khung hình đầu",
     "video_start_image_format_unsupported": "Mô hình {model} không hỗ trợ định dạng của ảnh khung hình đầu {name} (chỉ hỗ trợ {supported}); hãy chuyển đổi định dạng rồi thử lại",
     "video_start_image_too_large": "Mô hình {model} giới hạn dung lượng ảnh khung hình đầu {name} tối đa {max_mb} MB; hãy nén ảnh rồi thử lại",
+    "video_reference_image_dimensions_exceeded": "Mô hình {model} giới hạn mỗi cạnh của ảnh tham chiếu {name} ở {max_edge} pixel. Hãy thu nhỏ ảnh và thử lại.",
     "video_start_image_dimensions_exceeded": "Mô hình {model} giới hạn mỗi cạnh của ảnh khung hình đầu {name} tối đa {max_edge} px (hiện {width}×{height}); hãy thu nhỏ ảnh rồi thử lại",
     "video_end_image_unreadable": "Ảnh khung hình cuối của mô hình {model} không đọc được; đã hủy tạo: {name}; hãy kiểm tra đường dẫn ảnh khung hình cuối",
     "video_end_image_requires_start_image": "Mô hình {model} không hỗ trợ khung hình cuối độc lập; hãy cung cấp thêm khung hình đầu (chế độ khung đầu+cuối) hoặc bỏ khung hình cuối",

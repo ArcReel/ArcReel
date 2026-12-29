@@ -1,4 +1,4 @@
-"""统一外部图片 URL 供给服务与泛化外部取图租约生命周期（见 ADR 0028）。
+"""统一外部图片和参考音频 URL 供给服务与泛化外部取图租约生命周期（见 ADR 0028）。
 
 屏蔽对象存储直签、对象存储中转与实例公网单文件回源三种实现细节，同时服务于：
 - 供应商素材库入库（``ingest:``）
@@ -56,7 +56,7 @@ from lib.material.formal_objects import (
     same_connection,
 )
 from lib.material.storage import ObjectLocator
-from lib.object_storage.client import IMAGE_CONTENT_TYPES, ObjectStorageClient, run_storage_io
+from lib.object_storage.client import AUDIO_CONTENT_TYPES, IMAGE_CONTENT_TYPES, ObjectStorageClient, run_storage_io
 from lib.object_storage.connection import config_from_connection
 from lib.object_storage.relay import (
     RELAY_URL_TTL,
@@ -85,8 +85,8 @@ PURPOSE_BY_HOLDER_KIND: dict[HolderKind, str] = {
 }
 VALID_LEASE_PURPOSES: frozenset[str] = frozenset(PURPOSE_BY_HOLDER_KIND.values())
 
-_ALLOWED_EXTENSIONS: frozenset[str] = frozenset(IMAGE_CONTENT_TYPES)
-_PUBLIC_RELAY_FILENAME_RE = re.compile(r"^([0-9a-f]{32})\.(png|jpg|jpeg|webp)$")
+_RELAY_CONTENT_TYPES = IMAGE_CONTENT_TYPES | AUDIO_CONTENT_TYPES
+_PUBLIC_RELAY_FILENAME_RE = re.compile(r"^([0-9a-f]{32})\.(png|jpg|jpeg|webp|mp3|wav|m4a)$")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _RETRY_BASE = timedelta(minutes=5)
 _RETRY_CAP = timedelta(hours=6)
@@ -166,7 +166,7 @@ class IssuedExternalImageUrl:
 
 @dataclass(frozen=True)
 class PublicRelayPayload:
-    """校验通过后供公网单文件回源路由返回的只读图片字节与媒体类型。"""
+    """校验通过后供公网单文件回源路由返回的只读媒体字节与媒体类型。"""
 
     lease_id: str
     data: bytes
@@ -207,8 +207,8 @@ def _normalize_file_ext(ext: str) -> str:
     normalized = ext.strip().lower()
     if not normalized.startswith("."):
         normalized = f".{normalized}"
-    if normalized not in _ALLOWED_EXTENSIONS:
-        raise ValueError(f"unsupported image extension: {ext!r}")
+    if normalized not in _RELAY_CONTENT_TYPES:
+        raise ValueError(f"unsupported relay extension: {ext!r}")
     return normalized
 
 
@@ -721,7 +721,7 @@ async def _issue_public_relay(
     raw_token = secrets.token_urlsafe(32)
     token_sha256 = hashlib.sha256(raw_token.encode("ascii")).hexdigest()
     filename = f"{lease_id}{file_ext}"
-    relay_dir = _resolve_relay_dir(data_root)
+    relay_dir = await asyncio.to_thread(_resolve_relay_dir, data_root)
 
     async def _run() -> IssuedExternalImageUrl:
         async with session_factory() as session:
@@ -844,7 +844,7 @@ async def issue_external_image_url(
         raise ValueError(f"unsupported lease purpose: {resolved_purpose!r}")
     digest = _validate_digest(source.content_digest)
     file_ext = _normalize_file_ext(source.file_ext)
-    content_type = IMAGE_CONTENT_TYPES[file_ext]
+    content_type = _RELAY_CONTENT_TYPES[file_ext]
 
     async with session_factory() as session:
         connection = await ObjectStorageConnectionRepository(session).get()
@@ -933,7 +933,7 @@ async def verify_and_read_public_relay(
     ):
         return "denied", None
 
-    lease_id, ext_no_dot = match.group(1), match.group(2)
+    lease_id, ext_no_dot = match.groups()
     expected_ext = f".{ext_no_dot}"
     provided_sha256 = hashlib.sha256(token.encode("ascii")).hexdigest()
 
@@ -967,7 +967,7 @@ async def verify_and_read_public_relay(
         return "denied", None
 
     content_type = (
-        lease.content_type if lease.content_type in IMAGE_CONTENT_TYPES.values() else "application/octet-stream"
+        lease.content_type if lease.content_type in _RELAY_CONTENT_TYPES.values() else "application/octet-stream"
     )
     return "ok", PublicRelayPayload(
         lease_id=lease.lease_id,
@@ -1272,7 +1272,7 @@ def _resolve_local_image_ext(path: Path, data: bytes) -> str:
     if mime is not None and mime in _MIME_TO_IMAGE_EXT:
         return _MIME_TO_IMAGE_EXT[mime]
     suffix = path.suffix.lower()
-    if suffix in IMAGE_CONTENT_TYPES:
+    if suffix in _RELAY_CONTENT_TYPES:
         return suffix
     return ".png"
 
@@ -1326,7 +1326,7 @@ def _resolve_frozen_source_sync(
     if direct is not None:
         _project_path, work_file = direct
         ext = work_file.extension or Path(work_file.path).suffix.lower()
-        file_ext = normalize_media_extension(ext) if ext in IMAGE_CONTENT_TYPES else ".png"
+        file_ext = normalize_media_extension(ext) if ext in _RELAY_CONTENT_TYPES else ".png"
         return FrozenImageSource(
             content_digest=work_file.digest,
             file_ext=file_ext,
@@ -1344,7 +1344,7 @@ def _resolve_frozen_source_sync(
             _project_path, work_file = remote
             if hmac.compare_digest(work_file.digest, frozen_digest):
                 ext = work_file.extension or Path(work_file.path).suffix.lower()
-                file_ext = normalize_media_extension(ext) if ext in IMAGE_CONTENT_TYPES else ".png"
+                file_ext = normalize_media_extension(ext) if ext in _RELAY_CONTENT_TYPES else ".png"
                 return FrozenImageSource(
                     content_digest=frozen_digest,
                     file_ext=file_ext,

@@ -287,6 +287,7 @@ def _object_info(output: Any) -> ObjectInfo:
 
 
 IMAGE_CONTENT_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+AUDIO_CONTENT_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4"}
 
 
 def create_sdk_client(config: ObjectStorageConfig) -> Any:

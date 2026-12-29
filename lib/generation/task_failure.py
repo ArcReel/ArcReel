@@ -65,6 +65,7 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "prompt_text_empty",
         "video_prompt_too_long",
         "video_weighted_prompt_too_long",
+        "video_reference_image_dimensions_exceeded",
         "video_reference_images_exceeded",
         "video_reference_images_required",
         "video_reference_images_unreadable",

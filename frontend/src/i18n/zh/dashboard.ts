@@ -2699,6 +2699,7 @@ export default {
   'endpoint_dashscope_kling_v45_video_display': '阿里百炼（可灵 4.5 Preview 视频）',
   'endpoint_dashscope_kling_flash_video_display': '阿里百炼（可灵 4.0 Flash 视频）',
   'endpoint_dashscope_kling_omni_video_display': '阿里百炼（可灵 4.0 Flash Omni 视频）',
+  'endpoint_dashscope_pixverse_reference_video_display': '阿里百炼（PixVerse 参考生视频）',
   'endpoint_dashscope_pixverse_video_display': '阿里百炼（PixVerse 视频）',
   'endpoint_agnes_video_2_display': 'Agnes（视频 2.0）',
   'endpoint_agnes_video_2_5_display': 'Agnes（视频 2.5）',

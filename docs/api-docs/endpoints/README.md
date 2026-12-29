@@ -14,6 +14,7 @@
 - [ark-seedream-4](ark-seedream-4.md)
 - [dashscope-always-on-video](dashscope-always-on-video.md)
 - [dashscope-chat](dashscope-chat.md)
+- [dashscope-pixverse-reference-video](dashscope-pixverse-reference-video.md)
 - [dashscope-pixverse-video](dashscope-pixverse-video.md)
 - [dashscope-qwen-image](dashscope-qwen-image.md)
 - [dashscope-qwen-image-edit](dashscope-qwen-image-edit.md)

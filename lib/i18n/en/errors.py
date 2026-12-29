@@ -636,6 +636,7 @@ MESSAGES = {
     "video_start_image_unreadable": "The first-frame image for model {model} is unreadable; generation aborted: {name}; check the first-frame image path",
     "video_start_image_format_unsupported": "Model {model} does not support the format of first-frame image {name} (only {supported}); convert the image and try again",
     "video_start_image_too_large": "Model {model} limits first-frame image {name} to {max_mb} MB; compress the image and try again",
+    "video_reference_image_dimensions_exceeded": "Model {model} limits each side of reference image {name} to {max_edge} pixels. Resize the image and try again.",
     "video_start_image_dimensions_exceeded": "Model {model} limits each side of first-frame image {name} to {max_edge} pixels (got {width}x{height}); resize the image and try again",
     "video_end_image_unreadable": "The last-frame image for model {model} is unreadable; generation aborted: {name}; check the last-frame image path",
     "video_end_image_requires_start_image": "Model {model} does not support a standalone last frame; also provide a first frame (first+last keyframes) or remove the last frame",

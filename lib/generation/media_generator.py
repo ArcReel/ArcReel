@@ -1274,7 +1274,10 @@ class MediaGenerator:
                     slot_plan.specs[slot_plan.reference_start_index + offset].provider_asset = True
         uses_url_fn = getattr(self._video_backend, "image_input_uses_url", None)
         skips_comp_fn = getattr(self._video_backend, "image_input_skips_inline_compression", None)
-        needs_external_url_supply = False
+        audio_requires_url = bool(
+            reference_audio_files and getattr(self._video_backend, "requires_reference_audio_url", False)
+        )
+        needs_external_url_supply = audio_requires_url
         if callable(uses_url_fn):
             skip_fn = skips_comp_fn if callable(skips_comp_fn) else uses_url_fn
             if slot_plan.start_index is not None and uses_url_fn("start_image"):
@@ -1297,7 +1300,7 @@ class MediaGenerator:
             provider=self._video_backend.name,
             model=model_name,
             prompt=prompt,
-            has_image=bool(slot_plan.specs),
+            has_image=bool(slot_plan.specs) or audio_requires_url,
             has_first_frame=slot_plan.start_index is not None,
             end_image=end_image,
             reference_images=reference_images,
