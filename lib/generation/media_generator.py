@@ -1521,6 +1521,7 @@ class MediaGenerator:
         task_id: str | None = None,
         submitted_base_url: str | None = None,
         audio_track: VideoAudioMode | None = None,
+        reference_images: list[Path] | None = None,
         poll_timeout_seconds: int = DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS,
         formal_output: bool = False,
         before_formal_commit: Callable[[Path, int, Mapping[str, Any]], Awaitable[None]] | None = None,
@@ -1588,6 +1589,7 @@ class MediaGenerator:
             duration_seconds=duration_int,
             resolution=resolution,
             generate_audio=effective_generate_audio,
+            reference_images=reference_images or None,
             poll_timeout_seconds=poll_timeout_seconds,
             project_name=self.project_name,
             task_id=task_id,
@@ -1600,7 +1602,10 @@ class MediaGenerator:
             seed=version_metadata.get("seed"),
             submitted_base_url=submitted_base_url,
             billed_audio=billed_audio_for_request(
-                self._video_provider_id, checkpoint_caps, "i2v", effective_generate_audio
+                self._video_provider_id,
+                checkpoint_caps,
+                "r2v" if reference_images else "i2v",
+                effective_generate_audio,
             ),
             video_capabilities=checkpoint_caps,
         )

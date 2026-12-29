@@ -7,6 +7,7 @@ job 已经在跑，本地分镜图 / 参考图是否存在不该影响接续轮�
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import Any
 
 from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError
@@ -148,9 +149,11 @@ async def execute_resume_video_task(
         service_tier = checkpoint.service_tier
         prompt_text = checkpoint.prompt
         resolution = checkpoint.resolution
+        reference_images = [Path(item.source_locator) for item in checkpoint.media if item.role == "reference_image"]
         optional_kwargs: dict[str, Any] = {
             "generate_audio": checkpoint.generate_audio,
             "audio_track": checkpoint.audio_track,
+            "reference_images": reference_images or None,
             "formal_output": True,
             "visual_basis_digest": checkpoint.visual_basis_digest,
             **checkpoint_version_metadata(checkpoint),
