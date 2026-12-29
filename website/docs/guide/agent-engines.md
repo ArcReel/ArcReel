@@ -124,6 +124,8 @@ ArcReel 支持三种接入方式，包括「供应商模型」（复用「设置
 - **「自动配置」**。复制提示词给外部 Agent，自动安装 `ArcReel/skills`、配置 `/mcp` 并调用 `list_projects` 验证连接。
 - **「手动配置」**。按客户端复制对应命令或配置，支持 Claude Code、Codex（`~/.codex/config.toml`）、Cursor（`.cursor/mcp.json`）以及通用 Streamable HTTP 客户端。看到 `<YOUR_ARC_TOKEN>` 时手动替换完整令牌，不要提交到代码仓库。
 
+如果你自行实现客户端，请通过 `POST /mcp` 发送请求，并从同一响应流读取进度通知和结果。该端点采用无状态模式，已认证的 `GET /mcp` 请求会返回 `405 Method Not Allowed`。
+
 远程经反向代理开放 `/mcp` 时的 HTTPS、SSE、CORS 与令牌要求见[环境变量](../ops/deployment.md#env-vars)。
 
 ### 为内嵌 Agent 登记第三方 MCP 服务 {#third-party-mcp}
