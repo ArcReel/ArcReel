@@ -1,13 +1,13 @@
 ---
 id: editing-and-export
 title: Editing, voiceover, and export
-description: Assemble multi-track timelines, configure voiceover, subtitles, and background music, and export preview MP4s, final cuts, or Jianying drafts.
+description: Assemble multi-track timelines, configure voiceover, subtitles, and background audio (music, SFX, ambience, and external voiceover), and export preview MP4s, final cuts, or Jianying drafts.
 sidebar_position: 4
 ---
 
 # Editing, voiceover, and export {#editing-and-export}
 
-This guide covers assembling timelines in the **Edit** stage, configuring voiceover, proofing subtitles, adding background music, and exporting deliverables.
+This guide covers assembling timelines in the **Edit** stage, configuring voiceover, proofing subtitles, adding background audio and adjusting volume, and exporting deliverables.
 
 ## Assemble and edit a timeline {#assemble-and-edit-timeline}
 
@@ -15,11 +15,11 @@ Switch to **Edit** in the episode top bar. Each episode supports multiple named 
 
 Initial assembly uses each shot's measured video duration when available, falls back to script duration for storyboard stills, and estimates duration from speech rate when untimed. Reordering shots in **Storyboard** later does not alter an existing timeline, newly added shots appear in the media bin, and deleted shots stay in place as **Shot deleted** gaps keeping their duration.
 
-The timeline has four tracks (**Video**, **Narration**, **Subtitles**, and **Music**):
+The timeline contains **Video**, **Narration**, **Subtitles**, and one or more **Audio** tracks (**Audio 1**, **Audio 2**, and more when audio clips overlap).
 
 - **Insert and trim.** Drag shots from the media bin or click **+** to insert after the selected clip (or at the end if none is selected). Drag clips to reorder or drag their edges to trim in and out points. Toggle snapping in the toolbar, or hold `Alt` while dragging to disable snapping temporarily.
 - **Split and delete.** Move the playhead inside a clip and press `S` or click **Split**. Select a clip and press `Delete` to remove it. Undo and redo append new revisions to the active timeline.
-- **Volume, hold, and transitions.** Use the **Inspector** to adjust source audio volume, end **Hold** duration, and the **Transition** to the next clip. Selectable transitions for new cuts are **Hard cut**, **Dissolve**, **Fade through black**, and **Fade through white**.
+- **Source volume, hold, and transitions.** Select a shot clip on the **Video** track, then use the right **Inspector** to drag the **Volume** slider (`0%` to `100%`) or click **Mute** for the shot's original audio (voiceover shots default to `30%`, and other shots default to `100%`). Set end **Hold** duration and the **Transition** to the next clip in the same panel. Selectable transitions for new cuts are **Hard cut**, **Dissolve**, **Fade through black**, and **Fade through white**.
 - **Fix missing clips and edit shots.** Click the missing-video badge in the toolbar to jump to gaps. If a swapped video is shorter than the clip's out point, the issue list shows the shortfall so you can choose a longer version or trim the out point. Click **Edit prompt** in the inspector to revise and regenerate the underlying shot; every clip reusing that shot receives the new version.
 
 ### Check the source video and cut points {#trim-ending}
@@ -44,11 +44,25 @@ Select a clip or a line on the **Subtitles** track to edit displayed text in the
 - Splitting a clip carries the edited text to the second half; deleting a clip deletes its overrides.
 - Subtitle styling is global across the project. **Burn in subtitles** draws text directly into the video with bundled Noto Sans CJK; pre-export checks flag any missing characters.
 
-## Add background music {#background-music}
+## Add background audio, music, and SFX {#background-music}
 
-Open the **Audio** tab in the media bin and click **Upload BGM** to upload `.mp3`, `.wav`, or `.m4a` files up to `100 MB`. ArcReel normalizes loudness once during upload and rejects near-silent files.
+Upload project audio from the left media bin and place it on the **Audio** tracks to add background music (BGM), sound effects, ambience, or external voiceover. Use the right **Inspector** to adjust volume and fades.
 
-Uploaded BGM is shared across all episodes in the project. Click **+** next to a track to place it at the playhead, drag to move or trim on the **Music** track, and adjust start time, volume, and fade-in or fade-out in the inspector, or ask the Agent to place BGM. Only one BGM track plays at a time. Music extending past the timeline end is trimmed with a `1 s` fade-out. BGM is mixed into both final cut MP4s and Jianying drafts.
+1. **Open Project materials and upload audio.** In the left media bin, switch to the **Project materials** tab (in narrow layouts, click the music-note **Project materials** button to open the popover). Click **Upload material** to upload `.mp3`, `.wav`, or `.m4a` files. Uploaded materials are shared across all episodes in the project. The same uploader also accepts `.mp4` videos and `.png`, `.jpeg`, `.jpg`, or `.webp` images for the video track.
+2. **Choose an audio role and insert at the playhead.** Once audio files are listed, select an **Audio role** (**Music**, **SFX**, **Ambience**, or **Voiceover**). Click play to audition a file, move the playhead to the target timestamp, and click **+** to place it on an **Audio** track (the timeline must have at least one clip with non-zero duration first). You can also ask the Agent to place music or sound effects.
+3. **Arrange and layer overlapping audio.** Multiple audio clips can play at the same time. Overlapping clips stack onto extra lanes (**Audio 1**, **Audio 2**, and so on). Drag an audio clip on the track to move its start time, or drag its left and right edges to trim.
+4. **Adjust volume and fades in the Inspector.** Click an audio clip on the track to open its controls in the right **Inspector**:
+   - Change **Audio role**.
+   - Edit **Start**, **In**, **Out**, **Fade in**, and **Fade out** (in seconds) under **Trim & hold**.
+   - Drag the **Volume** slider (`0%` to `100%`) or click **Mute** and **Unmute**.
+   - Click **Delete** (or press `Delete` while the track clip is selected) to remove the audio clip. If the source file was deleted from the project, the inspector shows **Rebind material** so you can switch to another audio file long enough to cover the original trim range.
+
+Default volume and loudness behavior depend on the role:
+
+- **Music.** New clips default to `25%` volume with `1 s` fade-in and `1 s` fade-out. ArcReel measures integrated loudness during upload and normalizes **Music** clips louder than `-70 LUFS` to `-16 LUFS` before applying clip volume. Near-silent files still upload and play without loudness boost. Music extending past the timeline end is trimmed with a fade-out of up to `1 s` (or the remaining clip length when shorter than `1 s`).
+- **SFX, Ambience, and Voiceover.** New clips default to `100%` volume with `0 s` fade and do not apply music loudness normalization. Clips extending past the timeline end are trimmed at the end.
+
+All placed audio clips are mixed into **Final cut MP4**, **Preview MP4**, and **Jianying draft** exports. To lower or mute a shot's original video sound instead, select the clip on the **Video** track and adjust **Volume** in the right **Inspector**.
 
 ## Preview and export deliverables {#preview-and-export}
 
@@ -58,7 +72,7 @@ Save your timeline edits and click **Export** to review the revision number, cli
 |---|---|
 | **Final cut MP4** | Publishable MP4 video. Requires video covering every clip's in and out points. TTS narration projects can choose **With narration** or **Without narration**, and **Burn in subtitles** is enabled by default. |
 | **Jianying draft** | Draft package for further editing in Jianying desktop. Requires video for every clip. See [Jianying draft export](./jianying-export.md). |
-| **Preview MP4** | Animatic built from storyboard frames with holds, transitions, available narration, subtitles, and music. Needs no video model. Storyboard-to-video projects only. |
+| **Preview MP4** | Animatic built from storyboard frames with holds, transitions, available narration, subtitles, and audio tracks. Needs no video model. Storyboard-to-video projects only. |
 | **Images ZIP** and **Storyboard PDF** | Original storyboard frames in clip order, or a shot sheet with shot IDs, start times, and durations. Storyboard-to-video projects only. |
 
 When **Final cut MP4** or **Jianying draft** detects missing videos, the dialog lists gaps and per-shot estimates. You can submit a separate batch to generate those missing shots (a shot reused multiple times is generated and billed once). Clicking export never triggers paid video generation automatically.
@@ -69,8 +83,8 @@ Click **Download** once rendering finishes. Re-exporting the same format and opt
 
 | Item | Rule or limit |
 |---|---|
-| BGM formats and size | `.mp3`, `.wav`, `.m4a`, max `100 MB` per file |
-| BGM tracks and cutoff | 1 track active at a time; cutoff past timeline end gets a `1 s` fade-out |
+| Project audio formats | `.mp3`, `.wav`, `.m4a` (shared across the project) |
+| Audio tracks and cutoff | Overlapping clips stack onto extra lanes; clips past timeline end are trimmed, and **Music** gets a fade-out of up to `1 s` |
 | Selectable transitions | **Hard cut**, **Dissolve**, **Fade through black**, **Fade through white** |
 | Burned-in subtitle font | Bundled Noto Sans CJK (drawn into frames, cannot be toggled off) |
 | Timeline name | Unique per episode, max `40` characters |
