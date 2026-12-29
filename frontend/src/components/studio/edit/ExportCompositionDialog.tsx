@@ -59,7 +59,7 @@ interface ExportOptions {
   verificationError?: string | null;
   verificationPending?: boolean;
   checkSelection?: () => Promise<boolean>;
-  gaps?: ReactNode;
+  gaps?: (withNarration: boolean) => ReactNode;
   onlyGaps?: boolean;
   reference?: boolean;
 }
@@ -441,7 +441,7 @@ function RenderPanel({
           )}
 
           {blockedReason !== null && (boards || !gaps || !onlyGaps) && <ErrorLine text={blockedReason} />}
-          {!boards && gaps}
+          {!boards && gaps?.(narration === "with_narration")}
           {otherTask ? (
             <p role="status" className="text-sm text-warn">{t("export_other_revision_running")}</p>
           ) : !requesting && !state.submitError && (
@@ -696,5 +696,5 @@ export default function ExportSelection({ open = true, project, episode, id, rev
       select({ kind: read.audio_clips.some((sound) => sound.id === clipId) ? "audio" : "clip", id: clipId });
     }}
     refresh={snapshot} verificationError={problem ?? null} verificationPending={!ready && !problem} checkSelection={checkSelection}
-    onlyGaps={onlyGaps} gaps={<ExportGaps view={read} close={close} disabled={!ready} checkSelection={checkSelection} />} />;
+    onlyGaps={onlyGaps} gaps={withNarration => <ExportGaps withNarration={withNarration} view={read} close={close} disabled={!ready} checkSelection={checkSelection} />} />;
 }

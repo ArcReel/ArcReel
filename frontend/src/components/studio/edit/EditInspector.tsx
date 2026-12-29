@@ -16,6 +16,7 @@ import { IssueList, issueLabels } from "./EditIssues";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../shots/shot-draft";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { useEpisodeScript, useShotEvaluations } from "../shots/episode-shots";
+import { NarrationAction } from "../shots/NarrationAction";
 import { GenerateButton } from "../shots/ShotInspector";
 import { useThumbnails } from "./TrackClipVideo";
 import { clipLabel, formatSeconds, timecode } from "./timeline-format";
@@ -276,6 +277,8 @@ function PercentSlider(props: NumericField) {
 }
 
 function ClipFields({ clip, session }: { clip: EditClip; session: EditSession }) {
+  const read = useEpisodeScript();
+  const shot = read.shots.find(item => item.id === clip.unit_id);
   const flags = useShotEvaluations(session.project, clip.source_kind === "shot" ? session.episode : null);
   const clipEval = clip.source_kind === "shot" ? flags?.[clip.unit_id]?.find(item =>
     item.resource_type === clip.video_resource_type && item.version === clip.video_version) : undefined;
@@ -322,6 +325,7 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
           </div>
         </div>
       </div>
+      {shot && !deleted && <NarrationAction read={read} target={shot} disabled={session.exportRevision === null || !!session.prompt} />}
       {clip.status === "missing" && <RebindMaterial clip={clip.id} audio={false} disabled={!canEdit} />}
       {clip.media_type === "image" && trim ? (
         <Section label={t("edit_duration")} icon={<Scissors aria-hidden />}>

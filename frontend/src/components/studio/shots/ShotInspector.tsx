@@ -58,6 +58,7 @@ import {
   useShotDrafts,
   type ShotTarget,
 } from "./shot-draft";
+import { NarrationAction } from "./NarrationAction";
 import { ShotPresence } from "./ShotPresence";
 import { ImageEditDialog } from "../assets/dialogs/ImageEditDialog";
 import { useAssetDialog } from "../assets/dialogs/useAssetDialog";
@@ -260,6 +261,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
     promptHasCharacterSpeech(value.text) &&
     hasSpokenText(value.voiceover ?? "");
 
+  const narration = <NarrationAction read={read} target={shot} disabled={readOnly || pending} />;
   const referenceEditor = (
     <div className="space-y-3">
       <ShotReferencePromptEditor
@@ -280,7 +282,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
         disabled={readOnly || pending}
         onChange={(voiceover) => patch({ voiceover })}
       />
-      {referenceMixedSpeech && <MixedSpeechAlert />}
+      {referenceMixedSpeech ? <MixedSpeechAlert /> : narration}
     </div>
   );
   const modelMeta: ModelProps = {
@@ -409,7 +411,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             />
           </section>
         ) : (
-          <StoryboardFields key={shotDraftKey(target)} file={target.file}
+          <StoryboardFields key={shotDraftKey(target)} file={target.file} narration={narration}
             {...fields}
             {...modelMeta}
             shot={shot}
@@ -457,9 +459,10 @@ type ModelProps = {
 };
 
 function StoryboardFields({
-  file, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, capsLoading, statusFailed, onRefreshStatus, ...modelMeta
+  file, narration, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, capsLoading, statusFailed, onRefreshStatus, ...modelMeta
 }: EditorProps & ModelProps & {
   file: string;
+  narration: ReactNode;
   storyboardDirty: boolean;
   disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean; capsLoading: boolean;
   statusFailed?: boolean; onRefreshStatus?: () => void;
@@ -578,7 +581,7 @@ function StoryboardFields({
             onChange={(voiceover) => patch({ voiceover })}
           />
         )}
-        {storyboardMixedSpeech && <MixedSpeechAlert />}
+        {storyboardMixedSpeech ? <MixedSpeechAlert /> : narration}
         <div className="border-t border-border/50 pt-2.5">
           <Duration kind={kind} value={value} patch={patch} caps={caps} speech={speech} />
         </div>

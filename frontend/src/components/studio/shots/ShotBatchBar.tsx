@@ -1,5 +1,6 @@
 import { CandidateCount } from "../shared/CandidateControls";
-import { useShotsView, type ShotFacts } from "./episode-shots";
+import { NarrationAction } from "./NarrationAction";
+import { useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import type { WorkflowAdmission } from "@/types/workflow";
 import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { useMemo, useState } from "react";
@@ -23,7 +24,9 @@ import { reviewableGrids, useEpisodeGrids } from "./ShotGridSplit";
 
 type BatchAction = "storyboard" | "video";
 
-export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: string[]; shots: ShotFacts[]; reference: boolean }) {
+export function ShotBatchBar({ picked: chosen, read }: { picked: string[]; read: EpisodeScriptRead }) {
+  const { shots } = read;
+  const reference = read.kind === "video_units";
   const { t } = useTranslation("dashboard");
   const { location, openFocus } = useStudio();
   const episode = location.episode!;
@@ -170,6 +173,9 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
               </Button>
             </>
           )}
+        </div>
+        <div className="flex justify-end border-t pt-2 empty:hidden">
+          <NarrationAction read={read} target="episode" />
         </div>
       </div>
     </div>

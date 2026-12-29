@@ -14,14 +14,35 @@ import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../../
 
 import { useThumbnails } from "../TrackClipVideo";
 import { clipLabel } from "../timeline-format";
+import { NarrationAction } from "../../shots/NarrationAction";
 import { useEpisodeScript } from "../../shots/episode-shots";
 import { missingShots } from "./edit-render-model";
 
 type Submission = { result: GenerationSubmission; estimate: GenerationEstimate };
 
-export function ExportGaps({ view, close, disabled, checkSelection }: {
-  view: EditTimelineReadout; close: () => void; disabled: boolean; checkSelection: () => Promise<boolean>;
-}) {
+interface GapProps {
+  view: EditTimelineReadout;
+  close: () => void;
+  disabled: boolean;
+  checkSelection: () => Promise<boolean>;
+}
+
+export function ExportGaps({ withNarration, ...props }: GapProps & { withNarration: boolean }) {
+  const { t } = useTranslation("dashboard");
+  const read = useEpisodeScript();
+  const missing = props.view.issues.filter(issue => issue.code === "narration_missing");
+  return <>
+    {withNarration && missing.length > 0 && (
+      <section className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+        <strong>{t("narration_missing", { total: missing.length })}</strong>
+        <NarrationAction read={read} target="episode" disabled={props.disabled} close={props.close} checkSelection={props.checkSelection} />
+      </section>
+    )}
+    <VideoGaps {...props} />
+  </>;
+}
+
+function VideoGaps({ view, close, disabled, checkSelection }: GapProps) {
   const [checking, setChecking] = useState(false);
   const { t } = useTranslation("dashboard");
   const { location, openNotification, go } = useStudio();
