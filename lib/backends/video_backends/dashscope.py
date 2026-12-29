@@ -1059,7 +1059,7 @@ class DashScopePixVerseReferenceVideoBackend(DashScopeVideoBackend):
                 raise VideoCapabilityError("video_reference_images_unreadable", model=self.model, names=name) from exc
             if metadata is None:
                 extension, size = external_image_extension_and_size(path)
-                supported = extension in DASHSCOPE_URL_IMAGE_EXTENSIONS
+                supported = not extension or extension in DASHSCOPE_URL_IMAGE_EXTENSIONS
             else:
                 fmt, width, height, size = metadata
                 supported = fmt in DASHSCOPE_URL_IMAGE_FORMATS

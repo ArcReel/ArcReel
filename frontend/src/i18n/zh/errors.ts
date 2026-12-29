@@ -63,6 +63,7 @@ export default {
   "video_capability_missing_t2v": "{{provider}}/{{model}} 不支持文生视频；请提供首帧图，或换一个支持文生视频的模型",
   "video_duration_invalid": "视频时长 {{duration}} 不是合法的整数秒数",
   "video_duration_not_supported": "视频时长 {{duration}}s 不在该模型支持的时长（{{supported}}）内",
+  "video_reference_image_dimensions_exceeded": "模型 {{model}} 要求参考图 {{name}} 的宽和高均不超过 {{max_edge}} 像素，请缩小图片后重试",
   "video_end_image_requires_start_image": "模型 {{model}} 不支持单独的尾帧；请同时提供首帧（首尾帧模式），或移除尾帧",
   "video_end_image_unreadable": "模型 {{model}} 的尾帧图无法读取，已中止生成：{{name}}；请检查尾帧图路径",
   "video_first_frame_unsupported": "{{provider}}/{{model}} 当前配置不支持首帧，已中止生成；请移除该分镜的首帧，或改用支持首帧的模型/档位",

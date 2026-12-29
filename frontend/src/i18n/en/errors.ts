@@ -62,6 +62,7 @@ export default {
   "video_capability_missing_t2v": "{{provider}}/{{model}} does not support text-to-video; provide a first-frame image or switch to a model that supports text-to-video",
   "video_duration_invalid": "Video duration {{duration}} is not a valid integer number of seconds",
   "video_duration_not_supported": "Video duration {{duration}}s is not within the durations supported by this model ({{supported}})",
+  "video_reference_image_dimensions_exceeded": "Model {{model}} limits each side of reference image {{name}} to {{max_edge}} pixels. Resize the image and try again.",
   "video_end_image_requires_start_image": "Model {{model}} does not support a standalone last frame; also provide a first frame (first+last keyframes) or remove the last frame",
   "video_end_image_unreadable": "The last-frame image for model {{model}} is unreadable; generation aborted: {{name}}; check the last-frame image path",
   "video_first_frame_unsupported": "{{provider}}/{{model}} does not support a first frame under the current configuration; generation aborted. Remove the shot's first frame, or switch to a model or tier that supports it",
