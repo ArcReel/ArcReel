@@ -18,6 +18,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lib.asset_library import ingest
+from lib.backends.external_image_inputs import external_image_url_session
 from lib.db import get_async_session
 from lib.db.base import utc_now
 from lib.db.models.asset_library import AssetLibraryAccount, ProviderAssetLink
@@ -66,6 +67,7 @@ LINKS = "/api/v1/projects/demo/provider-asset-links"
 class _MemoryBucket:
     def __init__(self) -> None:
         self.objects: dict[tuple[str, str], bytes] = {}
+        self.content_types: dict[tuple[str, str], str | None] = {}
         self.calls: list[tuple[str, str, str]] = []
         self.fail_put = False
 
@@ -82,6 +84,7 @@ class _MemoryBucket:
                 if store.fail_put:
                     raise s3_client_error(503, "ServiceUnavailable")
                 store.objects[(Bucket, Key)] = Body
+                store.content_types[(Bucket, Key)] = ContentType
                 return {"ETag": "etag"}
 
             def get_object(self, *, Bucket: str, Key: str):
@@ -300,6 +303,37 @@ async def test_supply_priority_formal_object_zero_get_put_and_no_silent_fallback
             data_root=project.data_root,
         )
     assert not relay_dir.exists() or list(relay_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize(("ext", "mime"), [(".mp3", "audio/mpeg"), (".wav", "audio/wav"), (".m4a", "audio/mp4")])
+async def test_reference_audio_url_preserves_bytes_and_mime_on_both_relays(
+    tmp_path, supply_api, supply_sessions, supply_project, supply_bucket, ext, mime
+):
+    audio = tmp_path / f"voice{ext}"
+    audio.write_bytes(b"reference audio")
+    assert supply_api.put(
+        "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://relay.example.com"}
+    ).is_success
+    async with external_image_url_session(session_factory=supply_sessions, data_root=supply_project.data_root) as urls:
+        public = urlsplit(await urls.issue_url(audio))
+        assert public.scheme == "https"
+        assert public.hostname == "relay.example.com"
+        assert public.path.endswith(ext)
+        response = supply_api.get(f"{public.path}?{public.query}")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == mime
+        assert response.content == b"reference audio"
+        assert supply_api.get(f"{public.path[:-4]}.png?{public.query}").status_code == 403
+
+    assert supply_api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
+    async with external_image_url_session(session_factory=supply_sessions, data_root=supply_project.data_root) as urls:
+        signed = urlsplit(await urls.issue_url(audio))
+        assert signed.scheme == "https"
+        assert "X-Amz-Signature" in signed.query
+        assert signed.path.endswith(ext)
+        key = (BUCKET, signed.path.lstrip("/"))
+        assert supply_bucket.objects[key] == b"reference audio"
+        assert supply_bucket.content_types[key] == mime
 
 
 async def test_public_relay_security_boundary_auth_disabled_restart_and_project_deletion(
