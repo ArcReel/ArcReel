@@ -54,7 +54,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-i18next": "^18.0.4",
-    "streamdown": "^2.8.2",
+    "streamdown": "^2.8.3",
     "tw-animate-css": "^1.5.0",
     "wouter": "^3.13.0",
     "yaml": "2.9.1",
