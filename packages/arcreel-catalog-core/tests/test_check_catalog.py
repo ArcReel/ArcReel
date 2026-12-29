@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from catalog_factories import catalog, text_entry, video_entry
 
-from arcreel_catalog_core import check_catalog, check_entry
+from arcreel_catalog_core import check_catalog, check_entry, endpoint_version_floor
 
 
 def _codes(raw: object) -> list[tuple[str, str]]:
@@ -92,10 +92,13 @@ def test_image_priced_by_output_tokens_without_estimation_rules_is_rejected():
     assert _codes(data) == [("entries[2].facts", "missing_output_token_rules")]
 
 
-def test_non_openai_image_priced_by_output_tokens_allows_unknown_estimate():
+@pytest.mark.parametrize(
+    ("provider", "endpoint"), [("minimax", "minimax-h3-image"), ("dashscope", "dashscope-vidu-i25-image")]
+)
+def test_non_openai_image_priced_by_output_tokens_allows_unknown_estimate(provider, endpoint):
     """挂在不带输出 token 公式的端点（如 minimax-h3-image）或单条校验时，允许省略估算规则。"""
     data = catalog()
-    entry = _priced_by_output_tokens(data, provider="minimax", endpoint="minimax-h3-image")
+    entry = _priced_by_output_tokens(data, provider=provider, endpoint=endpoint)
 
     assert _codes(data) == []
     assert check_entry(entry) == []
@@ -290,3 +293,7 @@ def test_bad_resolution_map_reports_the_nested_field():
     data = catalog()
     data["entries"][1]["facts"]["duration_constraints"]["by_resolution"] = []
     assert ("entries[1].facts.duration_constraints.by_resolution", "not_object") in _codes(data)
+
+
+def test_dashscope_vidu_i25_requires_its_first_supported_app_version():
+    assert endpoint_version_floor("dashscope", "image", "dashscope-vidu-i25-image") == "1.2.0"

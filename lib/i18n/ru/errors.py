@@ -598,6 +598,8 @@ MESSAGES = {
     "image_reference_images_total_size_exceeded": "Модель {model} ограничивает суммарный размер всех референсов до {max_mb} МБ; сожмите изображения или уменьшите число референсов",
     "image_resolution_not_supported": "Модель {model} не поддерживает разрешение {resolution} (только {supported}); выберите поддерживаемое разрешение",
     "image_aspect_ratio_not_supported": "Модель {model} не поддерживает соотношение сторон {aspect_ratio} (только {supported}); выберите поддерживаемое соотношение сторон",
+    "image_prompt_too_long": "Модель {model} принимает до {limit} символов. Сократите промпт, в нём {count} символов.",
+    "image_seed_out_of_range": "Для модели {model} укажите целое значение seed от 0 до {maximum}.",
     "image_reference_images_exceeded": "Модель {model} принимает до {limit} референсов. В запросе {count}. Сверх лимита: {names}. Уменьшите число материалов или упоминаний, разделите сцену либо выберите модель с большим лимитом.",
     "image_edit_resource_type_invalid": "Тип ресурса «{resource_type}» не поддерживает редактирование изображений",
     "image_edit_instruction_required": "Инструкция для редактирования не может быть пустой",

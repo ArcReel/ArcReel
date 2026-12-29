@@ -21,6 +21,7 @@ from lib.backends.image_backends.base import ImageGenerationRequest
 from lib.backends.image_backends.dashscope import (
     DashScopeImageBackend,
     DashScopeKlingImageBackend,
+    DashScopeViduI25ImageBackend,
     DashScopeViduImageBackend,
     DashScopeZImageBackend,
 )
@@ -69,6 +70,9 @@ _CALLS: dict[str, Call] = {
         _image(tmp_path)
     ),
     "dashscope-vidu-image": lambda tmp_path: DashScopeViduImageBackend(
+        api_key="k", base_url=METADATA_BASE_URL
+    ).generate(_image(tmp_path)),
+    "dashscope-vidu-i25-image": lambda tmp_path: DashScopeViduI25ImageBackend(
         api_key="k", base_url=METADATA_BASE_URL
     ).generate(_image(tmp_path)),
     "dashscope-kling-image": lambda tmp_path: DashScopeKlingImageBackend(

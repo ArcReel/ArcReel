@@ -11,12 +11,18 @@ import asyncio
 import logging
 from pathlib import Path
 from typing import ClassVar
+from urllib.parse import urlsplit
 
 import httpx2
 from PIL import Image
 
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, aspect_size, resolution_to_short_edge
-from arcreel_market_core.dashscope_image_contract import KLING_IMAGE_CONTRACT, VIDU_IMAGE_CONTRACT, AsyncImageContract
+from arcreel_market_core.dashscope_image_contract import (
+    KLING_IMAGE_CONTRACT,
+    VIDU_I25_IMAGE_CONTRACT,
+    VIDU_IMAGE_CONTRACT,
+    AsyncImageContract,
+)
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.backend_runtime import (
     SYNC_SUBMIT_TIMEOUT_SECONDS,
@@ -104,6 +110,11 @@ def _resolve_async_aspect_ratio(aspect_ratio: str | None, model: str, contract: 
             supported=", ".join(contract.aspect_ratios),
         )
     return normalized
+
+
+def _token_count(data: object, key: str) -> int | None:
+    value = data.get(key) if isinstance(data, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _extract_async_image_count(payload: dict) -> int | None:
@@ -475,23 +486,19 @@ class DashScopeAsyncImageBackend(DashScopeImageBackend):
                 "image_reference_image_size_exceeded", model=self._model, max_mb=limit // (1024 * 1024)
             )
 
+    def _validate_and_size(self, request: ImageGenerationRequest) -> dict[str, str]:
+        return {
+            "resolution": _sent_async_resolution(request.image_size, self.CONTRACT, self._model),
+            "aspect_ratio": _resolve_async_aspect_ratio(request.aspect_ratio, self._model, self.CONTRACT),
+        }
+
     def _build_async_payload(
-        self,
-        request: ImageGenerationRequest,
-        *,
-        resolution: str,
-        aspect_ratio: str,
-        reference_urls: list[str],
+        self, request: ImageGenerationRequest, size_parameters: dict[str, str], reference_urls: list[str]
     ) -> dict:
         content: list[dict[str, str]] = [{"text": request.prompt}]
         content.extend({"image": url} for url in reference_urls)
 
-        parameters: dict[str, object] = {
-            "resolution": resolution,
-            "aspect_ratio": aspect_ratio,
-            "n": 1,
-            "watermark": False,
-        }
+        parameters: dict[str, object] = {**size_parameters, "n": 1, "watermark": False}
         if self.CONTRACT.send_seed and request.seed is not None:
             parameters["seed"] = request.seed
 
@@ -521,8 +528,7 @@ class DashScopeAsyncImageBackend(DashScopeImageBackend):
         return resp.json()
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        resolution = _sent_async_resolution(request.image_size, self.CONTRACT, self._model)
-        aspect_ratio = _resolve_async_aspect_ratio(request.aspect_ratio, self._model, self.CONTRACT)
+        size_parameters = self._validate_and_size(request)
         refs = request.reference_images
         if len(refs) > self.CONTRACT.max_references:
             raise ImageCapabilityError(
@@ -538,12 +544,7 @@ class DashScopeAsyncImageBackend(DashScopeImageBackend):
 
         async with external_image_url_session(task_id=request.task_id) as url_session:
             reference_urls = [await url_session.issue_url(path) for path in ref_paths]
-            payload = self._build_async_payload(
-                request,
-                resolution=resolution,
-                aspect_ratio=aspect_ratio,
-                reference_urls=reference_urls,
-            )
+            payload = self._build_async_payload(request, size_parameters, reference_urls)
             logger.info(
                 "调用 %s 异步图像 API model=%s body=%s",
                 self.name,
@@ -595,18 +596,23 @@ class DashScopeAsyncImageBackend(DashScopeImageBackend):
             )
             logger.info("DashScope 异步图像下载完成: %s", request.output_path)
 
+        return self._async_result(request.output_path, url, final, size_parameters, len(ref_paths))
+
+    def _async_result(
+        self, output_path: Path, url: str, final: dict, size_parameters: dict[str, str], input_images: int
+    ) -> ImageGenerationResult:
         output_images = _extract_async_image_count(final) or 1
-        billed_resolution = _extract_async_resolution_tier(final) or resolution
+        billed_resolution = _extract_async_resolution_tier(final) or size_parameters["resolution"]
         return ImageGenerationResult(
-            image_path=request.output_path,
+            image_path=output_path,
             provider=PROVIDER_DASHSCOPE,
             model=self._model,
             image_uri=url,
             usage=per_image_usage(
                 output_images=output_images,
-                input_images=_extract_input_image_count(final, len(ref_paths))
+                input_images=_extract_input_image_count(final, input_images)
                 if self.CONTRACT.report_input_count
-                else len(ref_paths),
+                else input_images,
                 dimensions={"resolution": billed_resolution.upper()},
             ),
         )
@@ -614,6 +620,104 @@ class DashScopeAsyncImageBackend(DashScopeImageBackend):
 
 class DashScopeViduImageBackend(DashScopeAsyncImageBackend):
     """百炼 Vidu 异步图片端点。"""
+
+
+class DashScopeViduI25ImageBackend(DashScopeAsyncImageBackend):
+    """百炼 Vidu I2.5 按项目比例发送像素尺寸，完成后才有 token 用量。"""
+
+    CONTRACT = VIDU_I25_IMAGE_CONTRACT
+    CHANNEL_REFERENCE_LIMIT = VIDU_I25_IMAGE_CONTRACT.max_references
+
+    @classmethod
+    def estimate_usage(cls, facts: ImageRequestFacts) -> Usage:
+        return Usage()
+
+    def _validate_and_size(self, request: ImageGenerationRequest) -> dict[str, str]:
+        if len(request.prompt) > 32_000:
+            raise ImageCapabilityError(
+                "image_prompt_too_long", model=self.model, limit=32_000, count=len(request.prompt)
+            )
+        if request.seed is not None and (type(request.seed) is not int or not 0 <= request.seed <= 2_147_483_647):
+            raise ImageCapabilityError("image_seed_out_of_range", model=self.model, maximum=2_147_483_647)
+        short = resolution_to_short_edge(
+            request.image_size,
+            tier_map=IMAGE_TIER_SHORT_EDGE,
+            default_short=IMAGE_TIER_SHORT_EDGE[self.CONTRACT.default_resolution],
+        )
+        try:
+            w, h = aspect_size(
+                request.aspect_ratio,
+                short,
+                round_to=16,
+                max_long_edge=3840,
+                min_total_pixels=655_360,
+                max_total_pixels=8_294_400,
+                max_ratio=3.0,
+                strict=True,
+            )
+        except ValueError as exc:
+            raise ImageCapabilityError(
+                "image_aspect_ratio_not_supported",
+                model=self.model,
+                aspect_ratio=request.aspect_ratio,
+                supported="1:3 ~ 3:1",
+            ) from exc
+        return {"size": f"{w}*{h}"}
+
+    def _build_async_payload(
+        self, request: ImageGenerationRequest, size_parameters: dict[str, str], reference_urls: list[str]
+    ) -> dict:
+        for ref, url in zip(request.reference_images, reference_urls, strict=True):
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                    raise ValueError
+            except ValueError:
+                raise ImageCapabilityError(
+                    "image_reference_images_unreadable", model=self.model, names=reference_image_name(Path(ref.path))
+                ) from None
+        return super()._build_async_payload(request, size_parameters, reference_urls)
+
+    def _async_result(
+        self, output_path: Path, url: str, final: dict, size_parameters: dict[str, str], input_images: int
+    ) -> ImageGenerationResult:
+        usage = final.get("usage")
+        usage = usage if isinstance(usage, dict) else {}
+        inputs = usage.get("input_tokens_details")
+        outputs = usage.get("output_tokens_details")
+        text_in = _token_count(inputs, "text_tokens")
+        image_in = _token_count(inputs, "image_tokens")
+        text_out = _token_count(outputs, "text_tokens")
+        image_out = _token_count(outputs, "image_tokens")
+        # 只有缺少整组明细时才用总数计量，原始明细仍保留未知。
+        quantities = {
+            key: value
+            for key, value in (
+                ("uncached_input_tokens", text_in if inputs is not None else _token_count(usage, "input_tokens")),
+                ("uncached_image_input_tokens", image_in),
+                ("output_tokens", text_out if outputs is not None else _token_count(usage, "output_tokens")),
+                ("image_output_tokens", image_out),
+                ("input_images", input_images),
+                ("output_images", _extract_async_image_count(final) or 1),
+            )
+            if value is not None
+        }
+        size = usage.get("size")
+        size = size.strip() if isinstance(size, str) else ""
+        if not size or size.lower() == "auto":
+            size = size_parameters["size"]
+        return ImageGenerationResult(
+            image_path=output_path,
+            provider=self.name,
+            model=self.model,
+            image_uri=url,
+            text_input_tokens=text_in,
+            image_input_tokens=image_in,
+            text_output_tokens=text_out,
+            image_output_tokens=image_out,
+            usage_tokens=_token_count(usage, "total_tokens"),
+            usage=Usage(quantities=quantities, dimensions={"resolution": size}),
+        )
 
 
 class DashScopeKlingImageBackend(DashScopeAsyncImageBackend):
@@ -625,6 +729,7 @@ class DashScopeKlingImageBackend(DashScopeAsyncImageBackend):
 
 DASHSCOPE_ASYNC_IMAGE_BACKENDS = {
     "dashscope-vidu-image": DashScopeViduImageBackend,
+    "dashscope-vidu-i25-image": DashScopeViduI25ImageBackend,
     "dashscope-kling-image": DashScopeKlingImageBackend,
 }
 

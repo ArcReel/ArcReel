@@ -48,6 +48,8 @@ export default {
   "image_reference_images_unreadable": "Model {{model}} has reference images that are missing or unreadable; generation aborted: {{names}}; check the reference image paths",
   "image_resolution_not_supported": "Model {{model}} does not support {{resolution}} resolution (only {{supported}}); choose a supported resolution",
   "image_aspect_ratio_not_supported": "Model {{model}} does not support aspect ratio {{aspect_ratio}} (only {{supported}}); choose a supported aspect ratio",
+  "image_prompt_too_long": "Model {{model}} accepts up to {{limit}} characters. Shorten the prompt, which has {{count}} characters.",
+  "image_seed_out_of_range": "The seed for {{model}} must be an integer between 0 and {{maximum}}.",
   "image_seedream_edits_unavailable": "The current call endpoint for model {{model}} does not support generation with reference images; change it to “Seedream (1K) / Seedream (2K)” in model settings and try again",
   "image_kling_api_key_required": "Model {{model}} only supports API Key authentication (not Access Key / Secret Key JWT); enter your Kling API Key in system settings and try again",
   "narration_tts_speed_out_of_range": "The selected TTS model supports voice speeds from {{minimum}} to {{maximum}}, but the current value is {{speed}}. Change or clear the voice speed",

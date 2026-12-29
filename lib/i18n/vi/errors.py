@@ -603,6 +603,8 @@ MESSAGES = {
     "image_reference_images_total_size_exceeded": "Mô hình {model} giới hạn tổng dung lượng tất cả ảnh tham chiếu tối đa {max_mb} MB; hãy nén ảnh hoặc giảm số lượng ảnh tham chiếu",
     "image_resolution_not_supported": "Mô hình {model} không hỗ trợ độ phân giải {resolution} (chỉ hỗ trợ {supported}); hãy chọn một độ phân giải được hỗ trợ",
     "image_aspect_ratio_not_supported": "Mô hình {model} không hỗ trợ tỷ lệ khung hình {aspect_ratio} (chỉ hỗ trợ {supported}); hãy chọn một tỷ lệ được hỗ trợ",
+    "image_prompt_too_long": "Mô hình {model} cho phép tối đa {limit} ký tự. Hãy rút ngắn lời nhắc hiện có {count} ký tự.",
+    "image_seed_out_of_range": "Giá trị seed của mô hình {model} phải là số nguyên từ 0 đến {maximum}.",
     "image_reference_images_exceeded": "Mô hình {model} nhận tối đa {limit} ảnh tham chiếu. Yêu cầu có {count} ảnh. Ảnh vượt giới hạn: {names}. Hãy giảm số tài sản hoặc lượt nhắc, chia cảnh hoặc chọn mô hình có giới hạn cao hơn.",
     "image_edit_resource_type_invalid": "Loại tài nguyên '{resource_type}' không hỗ trợ chỉnh sửa ảnh",
     "image_edit_instruction_required": "Chỉ dẫn chỉnh sửa không được để trống",

@@ -552,6 +552,8 @@ MESSAGES = {
     "image_reference_images_total_size_exceeded": "模型 {model} 要求全部参考图总大小不超过 {max_mb} MB；请压缩图片或减少参考图数量",
     "image_resolution_not_supported": "模型 {model} 不支持 {resolution} 分辨率（仅支持 {supported}）；请选择支持的分辨率",
     "image_aspect_ratio_not_supported": "模型 {model} 不支持 {aspect_ratio} 比例（仅支持 {supported}）；请选择支持的比例",
+    "image_prompt_too_long": "模型 {model} 的提示词最多 {limit} 个字符，当前为 {count} 个。请缩短提示词。",
+    "image_seed_out_of_range": "模型 {model} 的随机种子必须是 0 到 {maximum} 之间的整数。",
     "image_reference_images_exceeded": "模型 {model} 最多接受 {limit} 张参考图，本次共 {count} 张。超出的参考图：{names}。请减少出场资产或 @ 引用、拆分镜头，或换用上限更高的模型。",
     "image_edit_resource_type_invalid": "资源类型「{resource_type}」不支持图片编辑",
     "image_edit_instruction_required": "编辑指令不能为空",

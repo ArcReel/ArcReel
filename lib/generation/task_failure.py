@@ -33,6 +33,8 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
     {
         "audio_duration_out_of_range",
         "image_aspect_ratio_not_supported",
+        "image_prompt_too_long",
+        "image_seed_out_of_range",
         "image_capability_missing_i2i",
         "image_capability_missing_t2i",
         "image_dashscope_4k_t2i_only",

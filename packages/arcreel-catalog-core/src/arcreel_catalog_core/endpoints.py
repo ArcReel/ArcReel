@@ -129,6 +129,7 @@ BUILTIN_ENDPOINTS: Final[Mapping[str, BuiltinEndpoint]] = MappingProxyType(
         "dashscope-pixverse-video": BuiltinEndpoint("video", since="0.39.1"),
         "dashscope-happywan-video": BuiltinEndpoint("video", since="0.40.1"),
         "dashscope-vidu-image": BuiltinEndpoint("image", since="0.39.1"),
+        "dashscope-vidu-i25-image": BuiltinEndpoint("image", since="1.2.0"),
         "dashscope-kling-image": BuiltinEndpoint("image", since="0.40.1"),
         "dashscope-z-image": BuiltinEndpoint("image", since="1.2.0"),
     }
@@ -164,6 +165,7 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
                     "dashscope-qwen-image-edit",
                     "dashscope-z-image",
                     "dashscope-vidu-image",
+                    "dashscope-vidu-i25-image",
                     "dashscope-kling-image",
                 ),
                 "dashscope-qwen-image",

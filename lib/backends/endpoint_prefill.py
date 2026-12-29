@@ -92,6 +92,8 @@ _HAPPYWAN_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])happywan(?![a-z0-9])")
 _PIXVERSE_RESOLUTION_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])pixverse[-_]?v6[-_]?max(?![a-z0-9])")
 _KLING_V4_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])kling[-_]?v4[-_]?image[-_]?generation(?![a-z0-9])")
 _KLING_NAMESPACED_V4_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])kling/kling[-_]?v4[-_]?image[-_]?generation(?![a-z0-9])")
+_VIDU_I25_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])vidu-i2\.5(?![a-z0-9])")
+_VIDU_NAMESPACED_I25_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])vidu/vidu-i2\.5(?![a-z0-9])")
 _VIDU_RESOLUTION_PREFIX_PATTERN = re.compile(r"(?<![a-z0-9])viduq3\.1[-_]")
 _VIDU_NAMESPACED_RESOLUTION_PREFIX_PATTERN = re.compile(r"(?<![a-z0-9])vidu/viduq3\.1[-_]")
 
@@ -116,6 +118,8 @@ def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
             return "dashscope-z-image"
         if lowered.startswith("wan"):
             return "dashscope-wan-image"
+        if _VIDU_I25_IMAGE_PATTERN.search(lowered):
+            return "dashscope-vidu-i25-image"
         if _is_vidu_resolution_image_name(lowered):
             return "dashscope-vidu-image"
         if _KLING_V4_IMAGE_PATTERN.search(lowered):
@@ -338,6 +342,8 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
         return "dashscope-happywan-video"
     if _PIXVERSE_RESOLUTION_VIDEO_PATTERN.search(lowered):
         return "dashscope-pixverse-video"
+    if _VIDU_NAMESPACED_I25_IMAGE_PATTERN.search(lowered):
+        return "dashscope-vidu-i25-image"
     if _is_vidu_resolution_image_name(lowered, namespaced=True):
         return "dashscope-vidu-image"
     if _KLING_NAMESPACED_V4_IMAGE_PATTERN.search(lowered):
