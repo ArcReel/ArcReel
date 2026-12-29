@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from arcreel_market_core.video_backend_contract import (
     VideoCapabilities,
+    VideoCapabilityError,
     VideoGenerationRequest,
     VideoGenerationResult,
 )
@@ -40,6 +42,7 @@ from lib.backends.video_backends.ark import Seedance2VideoBackend
 from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 from lib.backends.video_backends.grok import GrokMixedVideoBackend, GrokVideoBackend
 from lib.backends.video_backends.kling import KlingVideoBackend
+from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
 from lib.backends.video_backends.vidu import ViduVideoBackend
 from lib.billing.ledger import Ledger
 from lib.custom_provider.builtin_definitions import builtin_definitions
@@ -339,6 +342,102 @@ async def test_minimax_h3_json_url_variant_frozen_fetch_after_delete_and_log_red
     relay_resp = await _fetch_public_relay_without_cookie(monkeypatch, db_factory, data_root, issued_url)
     assert relay_resp.status_code == 200
     assert hashlib.sha256(relay_resp.content).hexdigest() == PNG_SHA256
+
+
+@pytest.mark.parametrize("count", range(1, 10))
+async def test_kling_preview_signed_references(tmp_path, db_factory, bucket_store, caplog, count):
+    await _configure_s3(db_factory)
+    refs = [tmp_path / f"ref-{i}.png" for i in range(count)]
+    for i, path in enumerate(refs):
+        path.write_bytes(_solid_png((i, 120, 210)))
+    model = "kling-4.5-preview"
+    backend = KlingModelPathVideoBackend(
+        api_key="key", model=model, base_url="https://kling.test"
+    ).with_prefer_image_url(True)
+    assert backend.image_input_skips_inline_compression("reference_images")
+    request = VideoGenerationRequest(prompt="", output_path=tmp_path / "out.mp4", reference_images=refs)
+    url = "https://cdn.test/out.mp4"
+    with (
+        external_image_lease_context(
+            holder_kind="task", holder_id="preview", session_factory=db_factory, data_root=tmp_path
+        ),
+        capture_http() as router,
+        caplog.at_level(logging.INFO, logger="lib.backends.video_backends.kling_model_path"),
+    ):
+        submit = router.post(f"https://kling.test/image-to-video/{model}").respond(
+            json={"code": 0, "data": {"id": "job", "status": "submitted"}}
+        )
+        router.get("https://kling.test/tasks").respond(
+            json={"code": 0, "data": [{"id": "job", "status": "succeeded", "outputs": [{"type": "video", "url": url}]}]}
+        )
+        router.get(url).respond(content=b"mp4")
+        await backend.generate(request)
+    payload = request_json(only_request(submit))
+    assert payload["settings"] == {"resolution": "1080p", "duration": 5, "aspect_ratio": "9:16"}
+    assert [item["type"] for item in payload["contents"]] == ["refer_image"] * count
+    for item, ref in zip(payload["contents"], refs, strict=True):
+        signed = urlsplit(item["url"])
+        assert signed.netloc == f"{BUCKET}.s3.example"
+        assert "X-Amz-Signature=" in signed.query
+        assert bucket_store.objects[BUCKET, signed.path.lstrip("/")] == ref.read_bytes()
+    assert "top-secret-sig" not in caplog.text
+    async with db_factory() as session:
+        assert (await session.scalars(select(ExternalImageLease.outcome))).all() == ["settled"] * count
+
+
+@pytest.mark.parametrize("prefer_image_url", [False, True])
+@pytest.mark.parametrize(
+    ("frame", "count", "limit", "error"),
+    [
+        ("start_image", 1, None, "video_reference_images_with_frames_unsupported"),
+        ("end_image", 1, None, "video_reference_images_with_frames_unsupported"),
+        (None, 10, None, "video_reference_images_exceeded"),
+        (None, 4, 3, "video_reference_images_exceeded"),
+        (None, 1, 0, "video_reference_images_unsupported"),
+    ],
+)
+async def test_kling_invalid_references_fail_before_read_or_lease(
+    tmp_path, db_factory, prefer_image_url, frame, count, limit, error
+):
+    async with db_factory() as session:
+        await set_public_base_url(session, PUBLIC_BASE_URL)
+        await session.commit()
+    backend = KlingModelPathVideoBackend(api_key="key", model="kling-4.5-preview").with_prefer_image_url(
+        prefer_image_url
+    )
+    refs = [tmp_path / f"ref-{i}.png" for i in range(count)]
+    if prefer_image_url:
+        for path in refs:
+            path.write_bytes(PNG_BYTES)
+    request = VideoGenerationRequest(
+        prompt="p",
+        output_path=tmp_path / "out.mp4",
+        reference_images=refs,
+        start_image=refs[0] if frame == "start_image" else None,
+        end_image=refs[0] if frame == "end_image" else None,
+        video_capabilities=replace(backend.video_capabilities, max_reference_images=limit)
+        if limit is not None
+        else None,
+    )
+    with (
+        external_image_lease_context(
+            holder_kind="task", holder_id="invalid", session_factory=db_factory, data_root=tmp_path
+        ),
+        capture_http() as router,
+        pytest.raises(VideoCapabilityError) as caught,
+    ):
+        await backend.generate(request)
+    assert caught.value.code == error
+    if error == "video_reference_images_exceeded":
+        assert caught.value.params == {
+            "model": backend.model,
+            "names": refs[-1].name,
+            "count": count,
+            "limit": count - 1,
+        }
+    assert router.calls.call_count == 0
+    async with db_factory() as session:
+        assert (await session.scalars(select(ExternalImageLease))).first() is None
 
 
 async def test_grok_video_sdk_url_params_and_frozen_fetch(

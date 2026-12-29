@@ -1,5 +1,6 @@
 """KlingModelPathVideoBackend 契约测试（capture_http() 传输层拦截，公开边界验证）。"""
 
+import base64
 import json
 import logging
 from dataclasses import replace
@@ -10,12 +11,15 @@ from typing import Any
 import httpx2
 import pytest
 
+from arcreel_catalog_core import CatalogEntry, VideoFacts
 from arcreel_market_core.video_backend_contract import (
     ResumeExpiredError,
     VideoAudioMode,
     VideoCapabilityError,
     VideoGenerationRequest,
+    VideoGenerationResult,
 )
+from lib.backends.endpoint_prefill import infer_builtin_endpoint, infer_endpoint, request_profile_endpoint_for_name
 from lib.backends.providers import PROVIDER_KLING
 from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
 from lib.backends.video_backends.registry import (
@@ -29,6 +33,7 @@ from lib.generation.task_failure import parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import SUPPORTED_LOCALES
 from lib.i18n import _ as translate_message
+from tests.catalog_support import catalog_of, install_catalog
 from tests.custom_backend_support import create_custom_backend
 from tests.factories import image_bytes, make_display_names
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
@@ -37,6 +42,29 @@ from tests.http_capture import capture_http, only_request, request_json
 _BASE = "https://api-beijing.klingai.com"
 _DOWNLOAD_URL = "https://cdn.test/final.mp4"
 _ENDPOINT = "kling-video-model-path"
+_PREVIEW = "kling-4.5-preview"
+_EARLIER_MODELS = ("kling-4.0", "kling-4.0-flash", "kling-3.0-turbo")
+
+
+def _entry(model: str = _PREVIEW, resolutions: tuple[str, ...] | None = None) -> CatalogEntry:
+    if resolutions is None:
+        resolutions = {
+            _PREVIEW: ("480p", "1080p"),
+            "kling-4.0": ("1080p", "720p", "4k"),
+            "kling-4.0-flash": ("720p",),
+            "kling-3.0-turbo": ("720p", "1080p"),
+        }[model]
+    return CatalogEntry(
+        maker="kling",
+        name=model,
+        media_type="video",
+        display_name=model,
+        facts=VideoFacts(
+            resolutions=resolutions,
+            max_reference_images=9 if model == _PREVIEW else 0,
+            last_frame=model in (_PREVIEW, "kling-4.0"),
+        ),
+    )
 
 
 def _submitted(task_id: str = "893605946402811985") -> httpx2.Response:
@@ -85,16 +113,16 @@ def _frame(tmp_path: Path, name: str) -> Path:
 
 async def _submit_wire(
     backend: KlingModelPathVideoBackend, request: VideoGenerationRequest, *, expected_base: str = _BASE
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[str, dict[str, Any], VideoGenerationResult]:
     with capture_http() as router, bounded_poll_clock():
         submit = router.post(url__regex=rf"^{expected_base.replace('.', r'\.')}/(text|image)-to-video/").mock(
             return_value=_submitted()
         )
         router.get(f"{expected_base}/tasks").mock(return_value=_succeeded())
         router.get(_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"mp4"))
-        await backend.generate(request)
+        result = await backend.generate(request)
     req = only_request(submit)
-    return str(req.url).removeprefix(f"{expected_base}/"), request_json(req)
+    return str(req.url).removeprefix(f"{expected_base}/"), request_json(req), result
 
 
 class TestConstructionAndCapabilities:
@@ -111,7 +139,7 @@ class TestConstructionAndCapabilities:
     async def test_base_url_normalization_at_http_boundary(
         self, tmp_path: Path, configured: str | None, expected_base: str
     ):
-        path, _ = await _submit_wire(_backend(base_url=configured), _request(tmp_path), expected_base=expected_base)
+        path, _, _ = await _submit_wire(_backend(base_url=configured), _request(tmp_path), expected_base=expected_base)
         assert path == "text-to-video/kling-4.0"
 
     def test_jwt_auth_rejected_with_i18n_error_and_invalid_auth_modes(self):
@@ -136,13 +164,19 @@ class TestConstructionAndCapabilities:
         with pytest.raises(ValueError, match="API Key"):
             KlingModelPathVideoBackend(api_key=None)
 
+    @pytest.mark.parametrize("model", [*_EARLIER_MODELS, _PREVIEW])
+    def test_prefill_model_path_for_builtin_and_custom_providers(self, model: str):
+        assert request_profile_endpoint_for_name(PROVIDER_KLING, model) == _ENDPOINT
+        assert infer_builtin_endpoint(PROVIDER_KLING, "video", model) == _ENDPOINT
+        assert infer_endpoint(f"relay/{model.upper()}", "openai", "video") == _ENDPOINT
+
     def test_registered_capabilities_and_factory(self):
-        caps = video_capabilities_for_model(_ENDPOINT, "kling-4.0")
+        caps = video_capabilities_for_model(_ENDPOINT, _PREVIEW)
         assert (caps.text_to_video, caps.first_frame, caps.last_frame, caps.max_reference_images) == (
             True,
             True,
             True,
-            0,
+            9,
         )
         assert caps.audio_track is VideoAudioMode.ALWAYS_ON
         assert effective_generate_audio_for_model(_ENDPOINT, "kling-3.0-turbo") is True
@@ -153,23 +187,72 @@ class TestConstructionAndCapabilities:
 
 
 class TestWirePayloadAndValidation:
-    async def test_text_to_video_and_default_resolution_wire_body(self, tmp_path: Path):
-        path, payload = await _submit_wire(_backend(), _request(tmp_path))
-        assert path == "text-to-video/kling-4.0"
+    @pytest.mark.parametrize("model", _EARLIER_MODELS)
+    async def test_catalog_models_without_references(self, tmp_path: Path, model: str, monkeypatch):
+        entry = _entry(model)
+        install_catalog(monkeypatch, catalog_of((entry,), {}))
+        backend = _backend(model)
+        request = _request(tmp_path, resolution=None)
+        path, payload, _ = await _submit_wire(backend, request)
+        assert path == f"text-to-video/{model}"
         assert payload == {
-            "prompt": "a girl on the train",
-            "settings": {"resolution": "1080p", "duration": 12, "aspect_ratio": "21:9"},
+            "prompt": request.prompt,
+            "settings": {"resolution": "720p", "duration": 12, "aspect_ratio": "21:9"},
         }
+        assert backend.metered_usage(model, request).dimensions["resolution"] == "720p"
+        first = _frame(tmp_path, "first.png")
+        path, payload, _ = await _submit_wire(backend, replace(request, start_image=first))
+        assert path == f"image-to-video/{model}"
+        assert payload["settings"] == {"resolution": "720p", "duration": 12}
+        assert [item["type"] for item in payload["contents"]] == ["prompt", "first_frame"]
+        assert backend.video_capabilities.max_reference_images == 0
+        with capture_http() as router, pytest.raises(VideoCapabilityError) as caught:
+            await backend.generate(replace(request, reference_images=[first]))
+        assert caught.value.code == "video_reference_images_unsupported"
+        assert router.calls.call_count == 0
 
-        _, default_res = await _submit_wire(_backend(), _request(tmp_path, resolution=None))
-        assert default_res["settings"]["resolution"] == "720p"
+    @pytest.mark.parametrize(
+        ("entry", "requested", "expected"),
+        [
+            (_entry(), None, "1080p"),
+            (_entry(resolutions=()), None, "1080p"),
+            (_entry(resolutions=("1080p", "480p")), " ", "1080p"),
+            (_entry(resolutions=("480p",)), None, "480p"),
+            (_entry(), " 480P ", "480p"),
+            (None, None, "1080p"),
+        ],
+    )
+    async def test_preview_resolution_matches_estimate_and_settlement(
+        self, tmp_path: Path, entry: CatalogEntry | None, requested: str | None, expected: str
+    ):
+        backend = _backend(_PREVIEW).with_catalog_entry(entry)
+        request = _request(tmp_path, resolution=requested)
+        estimate = metered_usage_for_model(_ENDPOINT, _PREVIEW, request, entry=entry)
+        path, payload, result = await _submit_wire(backend, request)
+        assert path == f"text-to-video/{_PREVIEW}"
+        assert payload == {
+            "prompt": request.prompt,
+            "settings": {"resolution": expected, "duration": 12, "aspect_ratio": "21:9"},
+        }
+        settled = backend.metered_usage(_PREVIEW, request, result, entry=entry)
+        assert estimate.dimensions["resolution"] == settled.dimensions["resolution"] == expected
 
-    async def test_image_to_video_contents_and_log_redaction(self, tmp_path: Path, caplog):
+    def test_metering_distinguishes_catalog_lookup_from_explicit_no_entry(self, tmp_path: Path, monkeypatch):
+        install_catalog(monkeypatch, catalog_of((_entry(resolutions=("480p",)),), {}))
+        request = _request(tmp_path, resolution=None)
+        usage = KlingModelPathVideoBackend.metered_usage
+        assert usage(_PREVIEW, request).dimensions["resolution"] == "480p"
+        assert usage(_PREVIEW, request, entry=None).dimensions["resolution"] == "1080p"
+        assert usage("relay:KLING-4.5-PREVIEW", request, entry=None).dimensions["resolution"] == "1080p"
+
+    @pytest.mark.parametrize("model", ["kling-4.0", _PREVIEW])
+    async def test_image_to_video_contents_and_log_redaction(self, tmp_path: Path, caplog, model: str):
         first, last = _frame(tmp_path, "first.png"), _frame(tmp_path, "last.png")
+        backend = _backend(model).with_catalog_entry(_entry(model))
         with caplog.at_level(logging.INFO, logger="lib.backends.video_backends.kling_model_path"):
-            path, payload = await _submit_wire(_backend(), _request(tmp_path, start_image=first, end_image=last))
+            path, payload, _ = await _submit_wire(backend, _request(tmp_path, start_image=first, end_image=last))
 
-        assert path == "image-to-video/kling-4.0"
+        assert path == f"image-to-video/{model}"
         assert [c["type"] for c in payload["contents"]] == ["prompt", "first_frame", "last_frame"]
         assert payload["contents"][0]["text"] == "a girl on the train"
         assert payload["contents"][1]["url"]
@@ -180,6 +263,32 @@ class TestWirePayloadAndValidation:
         assert "a girl on the train" not in log_text
         assert payload["contents"][1]["url"] not in log_text
 
+    @pytest.mark.parametrize("count", range(1, 10))
+    async def test_inline_reference_images_in_order(self, tmp_path: Path, count: int, caplog):
+        refs = [_frame(tmp_path, f"ref-{i}.png") for i in range(count)]
+        backend = _backend(_PREVIEW).with_catalog_entry(_entry()).with_prefer_image_url(False)
+        request = _request(tmp_path, reference_images=refs, resolution=None)
+        with caplog.at_level(logging.INFO, logger="lib.backends.video_backends.kling_model_path"):
+            path, payload, result = await _submit_wire(backend, request)
+        assert path == f"image-to-video/{_PREVIEW}"
+        assert payload["settings"] == {"resolution": "1080p", "duration": 12, "aspect_ratio": "21:9"}
+        assert payload["contents"][0] == {"type": "prompt", "text": request.prompt}
+        images = payload["contents"][1:]
+        assert [item["type"] for item in images] == ["refer_image"] * count
+        assert [base64.b64decode(item["url"]) for item in images] == [p.read_bytes() for p in refs]
+        assert all(item["url"] not in caplog.text for item in images)
+        for completion in (None, result):
+            usage = backend.metered_usage(_PREVIEW, request, completion, entry=backend.catalog_entry)
+            assert usage.quantities["input_images"] == count
+            assert usage.dimensions["reference_to_video"] is True
+
+    async def test_inline_read_error_precedes_last_frame_capability_error(self, tmp_path: Path):
+        backend = _backend("kling-4.0-flash").with_catalog_entry(_entry("kling-4.0-flash"))
+        request = _request(tmp_path, start_image=_frame(tmp_path, "first.png"), end_image=tmp_path / "missing.png")
+        with pytest.raises(VideoCapabilityError) as caught:
+            await backend.generate(request)
+        assert caught.value.code == "video_end_image_unreadable"
+
     @pytest.mark.parametrize("prefer_image_url", [False, True])
     @pytest.mark.parametrize(
         ("overrides_kind", "expected_code"),
@@ -188,7 +297,6 @@ class TestWirePayloadAndValidation:
             ("mute", "video_audio_switch_not_supported"),
             ("audio", "video_reference_audio_unsupported"),
             ("end_only", "video_end_image_requires_start_image"),
-            ("refs", "video_reference_images_unsupported"),
         ],
     )
     async def test_unsendable_inputs_refused_before_submit(
@@ -211,8 +319,6 @@ class TestWirePayloadAndValidation:
             overrides = {"reference_audio_files": [Path("voice.wav")]}
         elif overrides_kind == "end_only":
             overrides = {"end_image": _frame(tmp_path, "end.png")}
-        elif overrides_kind == "refs":
-            overrides = {"reference_images": [_frame(tmp_path, "ref.png")]}
 
         with capture_http() as router:
             with pytest.raises(VideoCapabilityError) as caught:
@@ -283,18 +389,21 @@ class TestGenerateMeteringAndResume:
             with pytest.raises(RuntimeError, match="invalid duration"):
                 await _backend().generate(_request(tmp_path))
 
-    async def test_resume_polls_replays_base_url_and_handles_404_and_foreign_job_ids(self, tmp_path: Path):
+    @pytest.mark.parametrize("model", ["kling-4.0", _PREVIEW])
+    async def test_resume_polls_without_resubmission(self, tmp_path: Path, model: str):
         with capture_http() as router:
             submit = router.post(url__regex=rf"^{_BASE}/(text|image)-to-video/")
             poll = router.get(f"{_BASE}/tasks").mock(return_value=_succeeded(task_id="task-r"))
             router.get(_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"resumed"))
-            result = await _backend().resume_video("tasks:task-r", _request(tmp_path))
+            result = await _backend(model).resume_video("tasks:task-r", _request(tmp_path))
+            assert result.model == model
             assert submit.call_count == 0
             assert dict(only_request(poll).url.params) == {"task_ids": "task-r"}
         assert result.task_id == "task-r"
         assert result.generate_audio is True
         assert result.video_path.read_bytes() == b"resumed"
 
+    async def test_resume_replays_base_url_and_handles_404_and_foreign_job_ids(self, tmp_path: Path):
         for foreign in ("text2video:task-1:1", "image2video:task-1", "bare-task-id", "tasks:"):
             with capture_http() as router:
                 with pytest.raises(ValueError, match="不是由本调用端点提交的"):

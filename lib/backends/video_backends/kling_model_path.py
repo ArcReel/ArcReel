@@ -4,19 +4,22 @@
 
 - 文生视频 ``POST /text-to-video/<模型名>``：顶层 ``prompt`` 加 ``settings.{resolution,duration,aspect_ratio}``。
 - 图生视频 ``POST /image-to-video/<模型名>``：``contents[]`` 放提示词（``prompt``）、首帧（``first_frame``）与可选的
-  尾帧（``last_frame``），``settings`` 只有 ``resolution`` 与 ``duration``，画面比例跟随首帧。
+  尾帧（``last_frame``），画面比例跟随首帧。多图参考走同一路径，用 1～9 个 ``refer_image`` 代替首尾帧，
+  并在 ``settings`` 中传入 ``aspect_ratio``。
 - 提交响应取 ``data.id``；``GET /tasks?task_ids=<id>`` 轮询到 ``status=succeeded``，取 ``outputs[type=video].url``，
   计费时长取 ``usage.output_duration``。
 
 请求体没有音轨开关，成片固定有声（官方「音画同步与智能分镜无开关，默认开启。API 也同样默认开启」）。
-本通道不接参考图、参考视频与主体（全能参考 ``/omni-video``）：带输入视频时官方按「输出×2」与「输入+输出」取大计费，
+本通道不接参考视频与主体（全能参考 ``/omni-video``）：带输入视频时官方按「输出×2」与「输入+输出」取大计费，
 现有计量表达不了。各型号接受哪些输入、时长与分辨率记在模型条目上，与本通道的声明两侧求值（ADR 0015）。
 """
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar, cast
+from types import EllipsisType
+from typing import ClassVar, Literal
 
 import httpx2
 
@@ -41,6 +44,7 @@ from lib.backends.external_image_inputs import (
     external_image_url_session,
 )
 from lib.backends.http_status_errors import raise_for_status_redacted
+from lib.backends.input_limits import excess_image_names
 from lib.backends.kling_backend_base import KlingBackendBase
 from lib.backends.kling_shared import (
     extract_kling_model_path_video_url,
@@ -54,10 +58,17 @@ from lib.backends.kling_shared import (
 from lib.backends.providers import PROVIDER_KLING
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.metering import video_usage
-from lib.backends.video_backends.name_family import EntryBoundCapabilities
-from lib.backends.video_capabilities import VideoEndpointCapabilities
+from lib.backends.video_backends.name_family import EntryBoundCapabilities, capability_names
+from lib.backends.video_capabilities import (
+    VideoEndpointCapabilities,
+    entry_video_facts,
+    projected_video_capabilities,
+    reference_image_limit,
+    resolve_video_model,
+)
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import AudioProtocol, Endpoint
+from lib.catalog import query as catalog
 
 logger = logging.getLogger(__name__)
 
@@ -71,18 +82,37 @@ TASKS_PATH = "tasks"
 _JOB_ID_PREFIX = "tasks:"
 
 _DEFAULT_RESOLUTION = "720p"
+_MODEL_DEFAULT_RESOLUTIONS = {"kling-4.5-preview": "1080p"}
+_MAX_REFERENCE_IMAGES = 9
+
+
+@dataclass(frozen=True, slots=True)
+class _ImageContentItem:
+    content_type: Literal["first_frame", "last_frame", "refer_image"]
+    path: Path
 
 
 def _has_image(value: object) -> bool:
     return value is not None
 
 
-def _route_for(request: VideoGenerationRequest) -> str:
-    return IMAGE_TO_VIDEO if _has_image(request.start_image) else TEXT_TO_VIDEO
+def _resolve_resolution(model: str, requested: str | None, *, entry: CatalogEntry | EllipsisType | None = ...) -> str:
+    if resolution := (requested or "").strip():
+        return resolution.lower()
+    resolved_entry = catalog.find_entry(model, media_type="video") if isinstance(entry, EllipsisType) else entry
+    facts = entry_video_facts(resolved_entry)
+    supported = [value.strip().lower() for value in facts.resolutions if value.strip()]
+    if supported:
+        if _DEFAULT_RESOLUTION in supported:
+            return _DEFAULT_RESOLUTION
+        return "1080p" if "1080p" in supported else supported[0]
 
-
-def _resolution_for(request: VideoGenerationRequest) -> str:
-    return (request.resolution or _DEFAULT_RESOLUTION).lower()
+    names = capability_names(model, resolved_entry) if resolved_entry is not None else (model,)
+    for name in names:
+        bare = name.replace(":", "/").rsplit("/", 1)[-1].strip().lower()
+        if bare in _MODEL_DEFAULT_RESOLUTIONS:
+            return _MODEL_DEFAULT_RESOLUTIONS[bare]
+    return _DEFAULT_RESOLUTION
 
 
 def encode_job_id(task_id: str) -> str:
@@ -108,7 +138,7 @@ class KlingModelPathVideoBackend(
 
     _media_label = "视频"
     endpoint_key = ENDPOINT_KEY
-    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"start_image", "end_image"})
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"start_image", "end_image", "reference_images"})
 
     def __init__(
         self,
@@ -142,7 +172,14 @@ class KlingModelPathVideoBackend(
     @classmethod
     def describe_video_endpoint(cls, model: str, entry: CatalogEntry | None = None) -> Endpoint:
         return Endpoint(
-            "video", frozenset({"text_to_video", "first_frame", "last_frame"}), audio=AudioProtocol.NO_SWITCH
+            "video",
+            frozenset({"text_to_video", "first_frame", "last_frame", "reference_images"}),
+            audio=AudioProtocol.NO_SWITCH,
+            limits={"max_reference_images": _MAX_REFERENCE_IMAGES},
+            exclusive_inputs=(
+                frozenset({"first_frame", "reference_images"}),
+                frozenset({"last_frame", "reference_images"}),
+            ),
         )
 
     @classmethod
@@ -151,7 +188,11 @@ class KlingModelPathVideoBackend(
 
     @property
     def video_capabilities(self) -> VideoCapabilities:
-        return self.video_capabilities_for_model(self._model, self._catalog_entry)
+        entry = self._request_entry(self._model)
+        if entry is None:
+            return self.video_capabilities_for_model(self._model, self._catalog_entry)
+        endpoint = self.describe_video_endpoint(self._model, entry)
+        return projected_video_capabilities(resolve_video_model(endpoint, entry_video_facts(entry)))
 
     @classmethod
     def metered_usage(
@@ -160,20 +201,19 @@ class KlingModelPathVideoBackend(
         request: VideoGenerationRequest,
         result: VideoGenerationResult | None = None,
         *,
-        entry: CatalogEntry | None = None,
+        entry: CatalogEntry | EllipsisType | None = ...,
     ) -> Usage:
         """这次请求的计量（见 :mod:`lib.backends.video_backends.metering`）。
 
-        分辨率取实际下发的 ``settings.resolution``（未指定时下发 720p），成片固定有声；结算的输出秒数取
-        ``usage.output_duration``（官方计费时长，只有 kling-4.0 系列回报），缺失时取下发的时长。
+        分辨率取实际下发的 ``settings.resolution``，成片固定有声；结算的输出秒数取
+        ``usage.output_duration``，缺失时取下发的时长。
         """
         return video_usage(
             request,
             result,
             seconds=request.duration_seconds,
-            resolution=_resolution_for(request),
+            resolution=_resolve_resolution(model, request.resolution, entry=entry),
             audio=True,
-            reference_images=0,
         )
 
     def _task_id_from(self, submit_payload: dict) -> str:
@@ -188,74 +228,85 @@ class KlingModelPathVideoBackend(
     def _failure_reason(self, payload: dict) -> str | None:
         return kling_model_path_failure_reason(payload)
 
-    def _prepare_payload(self, request: VideoGenerationRequest) -> tuple[str, dict, list[Path], VideoCapabilities]:
-        """Resolve the route and validate its non-frame capabilities."""
+    def _prepare_payload(
+        self, request: VideoGenerationRequest
+    ) -> tuple[str, dict, list[_ImageContentItem], VideoCapabilities]:
         if request.reference_audio_files:
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
-        if request.reference_images:
-            raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
+        if request.reference_images and (_has_image(request.start_image) or _has_image(request.end_image)):
+            raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self._model)
+
+        caps = request.video_capabilities or self.video_capabilities
         if (
             not request.generate_audio
-            and (request.video_capabilities or self.video_capabilities)
-            .audio_track_for_route("r2v" if request.reference_images else "i2v")
-            .has_audio_track
+            and caps.audio_track_for_route("r2v" if request.reference_images else "i2v").has_audio_track
         ):
             raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
 
-        caps = request.video_capabilities or self.video_capabilities
-        settings: dict = {"resolution": _resolution_for(request), "duration": int(request.duration_seconds)}
-        route = _route_for(request)
-        model_path = f"{route}/{self._model}"
-
-        if route == TEXT_TO_VIDEO:
+        settings: dict = {
+            "resolution": _resolve_resolution(self._model, request.resolution, entry=self._request_entry(self._model)),
+            "duration": int(request.duration_seconds),
+        }
+        if request.reference_images:
+            limit = reference_image_limit(caps)
+            if not limit.accepts_input:
+                raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
+            count = len(request.reference_images)
+            if (bound := limit.clamp_bound()) is not None and count > bound:
+                raise VideoCapabilityError(
+                    "video_reference_images_exceeded",
+                    names=excess_image_names(bound, count, request.reference_images),
+                    model=self._model,
+                    count=count,
+                    limit=bound,
+                )
+            settings["aspect_ratio"] = request.aspect_ratio
+            items = [_ImageContentItem("refer_image", Path(path)) for path in request.reference_images]
+        elif request.start_image is not None:
+            items = [_ImageContentItem("first_frame", Path(request.start_image))]
+            if request.end_image is not None:
+                items.append(_ImageContentItem("last_frame", Path(request.end_image)))
+        else:
             if not caps.text_to_video:
                 raise VideoCapabilityError("video_capability_missing_t2v", provider=self.name, model=self._model)
             if _has_image(request.end_image):
                 raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
             settings["aspect_ratio"] = request.aspect_ratio
-            return model_path, {"prompt": request.prompt, "settings": settings}, [], caps
+            return f"{TEXT_TO_VIDEO}/{self._model}", {"prompt": request.prompt, "settings": settings}, [], caps
 
-        frames = [Path(cast(Path, request.start_image))]
-        if _has_image(request.end_image):
-            frames.append(Path(cast(Path, request.end_image)))
-        contents: list[dict] = []
-        if request.prompt:
-            contents.append({"type": "prompt", "text": request.prompt})
-        return model_path, {"contents": contents, "settings": settings}, frames, caps
+        contents = [{"type": "prompt", "text": request.prompt}] if request.prompt else []
+        return f"{IMAGE_TO_VIDEO}/{self._model}", {"contents": contents, "settings": settings}, items, caps
 
     def _validate_last_frame(self, request: VideoGenerationRequest, caps: VideoCapabilities) -> None:
         if _has_image(request.end_image) and not caps.last_frame:
             raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
 
     @staticmethod
-    def _assemble_payload(model_path: str, payload: dict, images: list[str]) -> tuple[str, dict]:
-        if images:
-            payload["contents"].append({"type": "first_frame", "url": images[0]})
-            if len(images) > 1:
-                payload["contents"].append({"type": "last_frame", "url": images[1]})
+    def _assemble_payload(
+        model_path: str, payload: dict, items: list[_ImageContentItem], images: list[str]
+    ) -> tuple[str, dict]:
+        for item, value in zip(items, images, strict=True):
+            payload["contents"].append({"type": item.content_type, "url": value})
         return model_path, payload
 
     async def _build_payload_async(
         self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession
     ) -> tuple[str, dict]:
-        model_path, payload, frames, caps = self._prepare_payload(request)
-        if frames:
-            self._validate_last_frame(request, caps)
-        images = [await url_session.issue_url(frame) for frame in frames]
-        return self._assemble_payload(model_path, payload, images)
+        model_path, payload, items, caps = self._prepare_payload(request)
+        self._validate_last_frame(request, caps)
+        images = [await url_session.issue_url(item.path) for item in items]
+        return self._assemble_payload(model_path, payload, items, images)
 
     def _build_payload(self, request: VideoGenerationRequest) -> tuple[str, dict]:
-        model_path, payload, frames, caps = self._prepare_payload(request)
-        images = read_video_images(request, self.model) if frames else {}
-        encoded = [images[frame].base64() for frame in frames]
+        model_path, payload, items, caps = self._prepare_payload(request)
+        images = read_video_images(request, self.model) if items else {}
+        encoded = [images[item.path].base64() for item in items]
         # Inline reads retain their error precedence; URL inputs validate before signing.
-        if frames:
-            self._validate_last_frame(request, caps)
-        return self._assemble_payload(model_path, payload, encoded)
+        self._validate_last_frame(request, caps)
+        return self._assemble_payload(model_path, payload, items, encoded)
 
     @staticmethod
     def _safe_log_view(path: str, payload: dict) -> dict:
-        """预脱敏标量视图：帧图 base64 与提示词不展开。"""
         raw_settings = payload.get("settings")
         settings: dict = raw_settings if isinstance(raw_settings, dict) else {}
         raw_contents = payload.get("contents")

@@ -679,3 +679,145 @@ async def test_resume_settles_frozen_audio_after_override_change(chain_project, 
         assert call.status == "success"
         assert call.generate_audio is (submitted == "always_on")
     assert [p.read_bytes() for p in (chain_project / "versions" / "videos").glob("E1S01_v*.mp4")] == [b"paid-result"]
+
+
+@pytest.mark.parametrize("ref_count", [0, 2])
+async def test_kling_4_5_resume_preserves_reference_image_metering(
+    chain_project, session_factory, monkeypatch, ref_count
+):
+    from lib.artifacts.artifact_manifest import ArtifactBasis
+    from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts, compose_video_artifact_basis
+    from lib.billing.ledger import Ledger
+    from lib.script.reference_video.execution_checkpoint import ReferenceSubmissionCheckpoint, StagedProviderMedia
+
+    model = "kling-4.5-preview"
+    provider_id = await _seed_relay_model(session_factory, endpoint="kling-video-model-path", model_id=model)
+    task_id = f"T-kling-r2v-{ref_count}"
+    visual = ArtifactBasis.build(
+        "artifact-visual/video-reference",
+        kind_version=1,
+        inputs={
+            "unit_id": "R1",
+            "visual_lines": ["p"],
+            "style": "anime",
+            "canvas": {"aspect_ratio": "16:9"},
+            "request_references": [],
+        },
+    )
+    speech = ArtifactBasis.build("artifact-speech/video", kind_version=1, inputs={"mode": "silent"})
+    duration = ArtifactBasis.build(
+        "artifact-speech/video-duration", kind_version=1, inputs={"request_duration_seconds": 5}
+    )
+    media = tuple(
+        StagedProviderMedia(
+            index=i,
+            role="reference_image",
+            logical_type="character",
+            logical_name=f"Ref{i}",
+            kind="image",
+            source_locator=f"assets/ref_{i}.png",
+            staged_locator=f".arcreel/tasks/{task_id}/provider_media/ref_{i}.png",
+            sha256="a" * 64,
+            size_bytes=12,
+        )
+        for i in range(ref_count)
+    )
+    checkpoint = ReferenceSubmissionCheckpoint.create(
+        task_id=task_id,
+        project_name="demo",
+        script_file="scripts/episode_1.json",
+        unit_id="R1",
+        generation_type="r2v" if ref_count else "i2v",
+        provider_id=provider_id,
+        provider_model_id=model,
+        backend_model_id=model,
+        endpoint_guard="kling-video-model-path",
+        prompt="p",
+        duration_seconds=5,
+        aspect_ratio="16:9",
+        resolution=None,
+        generate_audio=True,
+        audio_track=VideoAudioMode.ALWAYS_ON,
+        service_tier="default",
+        seed=None,
+        visual_basis_digest="b" * 64,
+        artifact_currency=VideoArtifactCurrencyFacts(
+            episode=1,
+            request_duration_seconds=5,
+            visual_basis=visual,
+            speech_basis=speech,
+            duration_basis=duration,
+            video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
+            voice_style_speakers=(),
+            duration_tiers=(5,),
+            reference_image_limit=9,
+            parent_version=0,
+        ),
+        media=media,
+        reference_audio_targets=None,
+    )
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    async with session_factory() as session:
+        session.add(
+            Task(
+                task_id=task_id,
+                task_type="reference_video",
+                media_type="video",
+                project_name="demo",
+                resource_id="R1",
+                script_file="scripts/episode_1.json",
+                status="running",
+                provider_id=provider_id,
+                provider_job_id="tasks:job-45",
+                execution_checkpoint_json=checkpoint.to_dict(),
+                queued_at=now,
+                started_at=now,
+                updated_at=now,
+            )
+        )
+        await UsageRepository(session).start_call(
+            project_name="demo",
+            call_type="video",
+            model=model,
+            provider=provider_id,
+            task_id=task_id,
+            generate_audio=True,
+        )
+        await session.commit()
+
+    recorded_usages = []
+    original_resume_success = Ledger.resume_success
+
+    async def _capture_resume_success(self, *, call_id, result, usage=None):
+        recorded_usages.append(usage)
+        return await original_resume_success(self, call_id=call_id, result=result, usage=usage)
+
+    monkeypatch.setattr(Ledger, "resume_success", _capture_resume_success)
+
+    with capture_http() as router:
+        router.get("https://ark-relay.test/tasks", params={"task_ids": "job-45"}).mock(
+            return_value=httpx2.Response(
+                200,
+                json={
+                    "code": 0,
+                    "data": [
+                        {
+                            "id": "job-45",
+                            "status": "succeeded",
+                            "outputs": [{"type": "video", "url": "https://cdn.kling.test/45.mp4"}],
+                            "usage": {"output_duration": "5"},
+                        }
+                    ],
+                },
+            )
+        )
+        router.get("https://cdn.kling.test/45.mp4").mock(return_value=httpx2.Response(200, content=b"kling-45"))
+        await _run_orphan_recovery(session_factory)
+
+    assert (await _load_task_row(session_factory, task_id)).status == "succeeded"
+    assert len(recorded_usages) == 1
+    assert recorded_usages[0].quantities["input_images"] == ref_count
+    assert recorded_usages[0].dimensions["reference_to_video"] is (ref_count > 0)
+    assert recorded_usages[0].dimensions["resolution"] == "1080p"
