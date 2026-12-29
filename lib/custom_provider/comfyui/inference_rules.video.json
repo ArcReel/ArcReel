@@ -71,6 +71,10 @@
         "ImageScale"
       ]
     },
+    "duration": {
+      "input_names": ["duration", "duration_seconds"],
+      "class_types": []
+    },
     "frames": {
       "input_names": ["length", "num_frames", "video_frames"],
       "class_types": [

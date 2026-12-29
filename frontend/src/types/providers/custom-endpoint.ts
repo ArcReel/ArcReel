@@ -130,6 +130,7 @@ export const COMFYUI_VIDEO_BINDING_KEYS = [
   "aspect_ratio",
   "width",
   "height",
+  "duration",
   "frames",
   "fps",
   "seed",
@@ -196,6 +197,7 @@ export type ComfyuiBindingState =
   | "auto_selected"
   | "ambiguous"
   | "not_found"
+  | "unbound"
   | "unsupported"
   | "needs_confirmation";
 
@@ -330,6 +332,7 @@ export interface ComfyuiRequestConversions {
   duration_seconds: number | null;
   width: number | null;
   height: number | null;
+  duration: number | null;
   frames: number | null;
   seed: number | null;
   negative_prompt: string;

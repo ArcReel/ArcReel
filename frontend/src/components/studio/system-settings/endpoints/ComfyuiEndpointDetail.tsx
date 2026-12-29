@@ -226,6 +226,8 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
   const blockerText = (blocker: ComfyuiSaveBlocker): string => {
     const name = blocker.key ? t(`ce_cf_key_${blocker.key}`) : "";
     switch (blocker.code) {
+      case "duration_frames_conflict":
+        return t("ce_cf_blocked_duration_frames_conflict");
       case "aspect_mapping":
         return t("ce_cf_blocked_aspect_mapping");
       case "placeholder_name":

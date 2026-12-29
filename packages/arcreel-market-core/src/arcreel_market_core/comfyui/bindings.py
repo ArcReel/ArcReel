@@ -6,6 +6,7 @@
 """
 
 import logging
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -23,6 +24,7 @@ VIDEO_BINDING_KEYS = (
     "aspect_ratio",
     "width",
     "height",
+    "duration",
     "frames",
     "fps",
     "seed",
@@ -77,6 +79,16 @@ def int_literal_of(workflow: Mapping[str, Any], target: Mapping[str, Any]) -> in
     """字面值取整数；布尔不算数——``True`` 是 ``int`` 的子类，当尺寸或帧数用会静默变成 1。"""
     raw = literal_of(workflow, target)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+
+
+def whole_positive_seconds_of(workflow: Mapping[str, Any], target: Mapping[str, Any]) -> int | None:
+    """秒数必须是正整数。接受浮点输入的 5.0，但不对非整秒值取整。"""
+    value = literal_of(workflow, target)
+    if type(value) is int and value > 0:
+        return value
+    if type(value) is float and value > 0 and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
 
 
 def positive_number(raw: object) -> float | None:

@@ -28,7 +28,7 @@ export function isListBindingKey(key: ComfyuiBindingKey): boolean {
 }
 
 export function isMultiTargetBindingKey(key: ComfyuiBindingKey): boolean {
-  return key === "aspect_ratio" || key === "width" || key === "height" || key === "frames" || key === "fps";
+  return key === "aspect_ratio" || key === "width" || key === "height" || key === "duration" || key === "frames" || key === "fps";
 }
 
 export function toggleSetTarget(
@@ -45,6 +45,7 @@ export type ComfyuiRowStatus =
   | "manual"
   | "ambiguous"
   | "not_found"
+  | "unbound"
   | "unsupported"
   | "required_unbound";
 
@@ -229,6 +230,7 @@ export function rowStatus(
   }
   if (targets === undefined) {
     if (state === "ambiguous" || state === "needs_confirmation") return "ambiguous";
+    if (state === "unbound") return "unbound";
     return isRequiredBindingKey(key) ? "required_unbound" : "not_found";
   }
   if (options.touched) return "manual";
@@ -264,14 +266,21 @@ export function statusTally(statuses: ComfyuiRowStatus[]): {
   return {
     bound: statuses.filter((s) => s === "auto" || s === "manual").length,
     ambiguous: statuses.filter((s) => s === "ambiguous").length,
-    notFound: statuses.filter((s) => s === "not_found" || s === "required_unbound").length,
+    notFound: statuses.filter((s) => s === "not_found" || s === "unbound" || s === "required_unbound").length,
     unsupported: statuses.filter((s) => s === "unsupported").length,
   };
 }
 
 
 export interface ComfyuiSaveBlocker {
-  code: "required_unbound" | "needs_choice" | "needs_binding" | "target_taken" | "placeholder_name" | "aspect_mapping";
+  code:
+    | "required_unbound"
+    | "needs_choice"
+    | "needs_binding"
+    | "target_taken"
+    | "placeholder_name"
+    | "aspect_mapping"
+    | "duration_frames_conflict";
   key?: ComfyuiBindingKey;
   otherKey?: ComfyuiBindingKey;
 }
@@ -301,6 +310,9 @@ export function saveBlockers(
     if (result.state !== "ambiguous" && result.state !== "needs_confirmation") continue;
     blockers.push({ code: result.candidates.length > 0 ? "needs_choice" : "needs_binding", key });
   }
+  if (definition.media_type === "video" && bindings.duration?.length && bindings.frames?.length) {
+    blockers.push({ code: "duration_frames_conflict" });
+  }
   const seen = new Map<string, ComfyuiBindingKey>();
   for (const key of bindingKeysFor(definition.media_type)) {
     for (const target of bindings[key] ?? []) {
@@ -315,7 +327,9 @@ export function saveBlockers(
 }
 
 export function testRefused(blockers: readonly ComfyuiSaveBlocker[]): boolean {
-  return blockers.some((blocker) => blocker.code === "required_unbound" || blocker.code === "target_taken" || blocker.code === "aspect_mapping");
+  return blockers.some(({ code }) =>
+    code === "required_unbound" || code === "target_taken" || code === "aspect_mapping" || code === "duration_frames_conflict",
+  );
 }
 
 export function definitionFingerprint(definition: object): string {

@@ -104,6 +104,7 @@ class DefinitionErrorCode(StrEnum):
     COMFYUI_TARGET_COLLISION = "comfyui_target_collision"
     COMFYUI_CLASS_TYPE_MISMATCH = "comfyui_class_type_mismatch"
     COMFYUI_CONSUMER_NOT_FED = "comfyui_consumer_not_fed"
+    COMFYUI_DURATION_FRAMES_CONFLICT = "comfyui_duration_frames_conflict"
     COMFYUI_FPS_CONFLICT = "comfyui_fps_conflict"
 
     COMFYUI_UI_FORMAT_WORKFLOW = "comfyui_ui_format_workflow"

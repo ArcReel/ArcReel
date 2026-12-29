@@ -191,3 +191,57 @@ def test_a_result_is_savable_only_when_nothing_is_pending_and_the_two_required_k
     assert infer_sample("wan21_t2v").savable is True
     assert infer_sample("kijai_wanvideo_flf2v").savable is False
     assert infer_sample("two_stage_sdxl_svd").savable is False
+
+
+@pytest.mark.parametrize(
+    ("node", "field", "signal"),
+    [
+        (
+            {"class_type": "PrimitiveInt", "inputs": {"value": 5}, "_meta": {"title": "ARCREEL:duration"}},
+            "value",
+            BindingSignal.TITLE_MARKER,
+        ),
+        (
+            {"class_type": "ServingInputInt", "inputs": {"argument": "duration", "value": 5}},
+            "value",
+            BindingSignal.EXTERNAL_NODE_FAMILY,
+        ),
+        ({"class_type": "Video", "inputs": {"duration": 5}}, "duration", BindingSignal.ALIAS_ONLY),
+        ({"class_type": "Video", "inputs": {"duration_seconds": 5}}, "duration_seconds", BindingSignal.ALIAS_ONLY),
+    ],
+)
+def test_duration_signal_selects_a_seconds_input(node, field, signal):
+    result = infer_sample("wan21_t2v", workflow={"1": node})
+    assert landings(result, "duration") == [("1", field)]
+    assert graded_on(result, "duration") == {signal.value}
+
+
+@pytest.mark.parametrize(
+    ("saved", "marked_duration", "winner"),
+    [
+        ((), False, "frames"),
+        ((), True, "duration"),
+        (("duration",), False, "duration"),
+        (("frames",), True, "frames"),
+        (("duration", "frames"), False, None),
+    ],
+)
+def test_duration_or_frames_keeps_the_stronger_choice_and_offers_the_other(saved, marked_duration, winner):
+    workflow = {
+        "1": {"class_type": "Video", "inputs": {"duration": 5, "length": 81}},
+        "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "p"}, "_meta": {"title": "ARCREEL:prompt"}},
+        "3": {"class_type": "SaveVideo", "inputs": {"images": ["1", 0]}},
+    }
+    if marked_duration:
+        marked(workflow, "1", "ARCREEL:duration")
+    fields = {"duration": "duration", "frames": "length"}
+    bindings = {key: [{"node": "1", "class_type": "Video", "input": fields[key]}] for key in saved}
+    result = infer_sample("wan21_t2v", workflow=workflow, bindings=bindings)
+    for key, field in fields.items():
+        assert offered(result, key) == [("1", field)]
+        if winner is None or key == winner:
+            assert landings(result, key) == [("1", field)]
+        else:
+            assert landings(result, key) == []
+            assert result.keys[key].state is BindingState.UNBOUND
+    assert result.savable is (winner is not None)

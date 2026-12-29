@@ -65,6 +65,7 @@ class TestMediaTypeWhitelist:
         [
             ("start_image", {"node": "4", "input": "ckpt_name", "class_type": "CheckpointLoaderSimple"}),
             ("end_image", {"node": "4", "input": "ckpt_name", "class_type": "CheckpointLoaderSimple"}),
+            ("duration", {"node": "5", "input": "batch_size", "class_type": "EmptyLatentImage"}),
             ("frames", {"node": "5", "input": "batch_size", "class_type": "EmptyLatentImage"}),
             ("fps", {"node": "9", "input": "fps", "class_type": "SaveVideo", "direction": "read"}),
         ],
@@ -123,6 +124,31 @@ class TestTargetsAgainstTheWorkflow:
         definition["workflow"]["3"]["inputs"]["model"] = {"__value__": ["4", 0]}
         definition["bindings"]["seed"][0]["input"] = "model"
 
+        assert validate_definition(definition).valid
+
+
+class TestDurationBinding:
+    @pytest.mark.parametrize("with_fps", [True, False])
+    def test_seconds_do_not_need_frames_or_fps(self, with_fps):
+        definition = comfyui_endpoint_definition()
+        definition["workflow"]["5"]["inputs"]["duration"] = 5
+        bindings = definition["bindings"]
+        bindings["duration"] = [{"node": "5", "input": "duration", "class_type": "EmptyLatentImage"}]
+        if not with_fps:
+            del bindings["fps"]
+        assert validate_definition(definition).valid
+        bindings["frames"] = []
+        assert validate_definition(definition).valid
+
+    def test_duration_and_frames_are_exclusive_even_on_distinct_inputs(self):
+        definition = comfyui_endpoint_definition()
+        definition["workflow"]["5"]["inputs"].update(duration=5, length=81)
+        bindings = definition["bindings"]
+        bindings["duration"] = [{"node": "5", "input": "duration", "class_type": "EmptyLatentImage"}]
+        bindings["frames"] = [{"node": "5", "input": "length", "class_type": "EmptyLatentImage"}]
+
+        assert _codes(validate_definition(definition)) == [("bindings.duration", "comfyui_duration_frames_conflict")]
+        bindings["duration"] = []
         assert validate_definition(definition).valid
 
 

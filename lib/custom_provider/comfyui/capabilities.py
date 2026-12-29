@@ -9,7 +9,7 @@ ComfyUI 端点的定义里没有 ``capabilities`` 节（ADR 0014）：一份 wor
   能做什么。本模块只回答「绑定表说了什么」，把结论装进 :class:`VideoCapabilities` /
   :class:`ImageCapability` 是 ``lib/custom_provider/endpoints.py`` 的事：子包受「不依赖声明式
   运行时」的 import 契约约束（``pyproject.toml``），而 backend 层的那两个类型间接够得到它。
-* **参数约束**：宽高与帧数这两维 ArcReel 驱不驱动得了，取决于对应的语义键有没有绑定。驱动不了
+* **参数约束**：宽高与时长这两维 ArcReel 驱不驱动得了，取决于对应的语义键有没有绑定。驱动不了
   的维度对应的选择器在界面上禁用并明示，而不是照收用户的选择再静默丢掉。
 
 推导只读定义，不读库、不发请求，也不写回定义。
@@ -26,6 +26,7 @@ from arcreel_market_core.comfyui.bindings import (
     positive_number,
     step_of,
     targets_of,
+    whole_positive_seconds_of,
 )
 from arcreel_market_core.comfyui.graph import class_type_of, link_of
 from arcreel_market_core.comfyui.workflow import is_link, node_inputs
@@ -170,8 +171,8 @@ def native_short_edge(definition: Mapping[str, Any]) -> int | None:
 
 
 def duration_is_fixed(bindings: Mapping[str, Any]) -> bool:
-    """时长这一维 ArcReel 驱动不动：``frames`` 没有绑定，帧数只能是 workflow 的字面值。"""
-    return not targets_of(bindings.get("frames"))
+    """秒数和帧数均未绑定时，时长由工作流决定。"""
+    return not targets_of(bindings.get("duration")) and not targets_of(bindings.get("frames"))
 
 
 def frame_rate_is_missing(definition: Mapping[str, Any]) -> bool:
@@ -182,6 +183,8 @@ def frame_rate_is_missing(definition: Mapping[str, Any]) -> bool:
     听的话不同：只有这一支缺的是帧率来源本身，界面据此指向补哪里，而不是说这份 workflow 时长天生固定。
     """
     bindings: Mapping[str, Any] = definition["bindings"]
+    if targets_of(bindings.get("duration")):
+        return False
     workflow: Mapping[str, Any] = definition["workflow"]
     targets = targets_of(bindings.get("frames"))
     if not targets or bound_fps(workflow, bindings) is not None:
@@ -190,7 +193,9 @@ def frame_rate_is_missing(definition: Mapping[str, Any]) -> bool:
 
 
 def native_duration(definition: Mapping[str, Any]) -> int | None:
-    """这份 workflow 自己那一档时长（秒），取整。
+    """工作流的原生时长。直接绑定秒数时，每个入口都必须给出相同的正整秒值。
+
+    若只绑定帧数，则按以下规则换算。
 
     ``round((字面 frames − 1) / fps)``：ComfyUI 的视频模型按「首帧 + 若干段间隔」计帧，与构造层
     ``frames = round(时长 × 帧率) + 1`` 是同一个换算的逆向，两处必须同源，否则默认档位一提交就
@@ -209,6 +214,11 @@ def native_duration(definition: Mapping[str, Any]) -> int | None:
     """
     bindings: Mapping[str, Any] = definition["bindings"]
     workflow: Mapping[str, Any] = definition["workflow"]
+    duration_targets = targets_of(bindings.get("duration"))
+    if duration_targets:
+        values = [whole_positive_seconds_of(workflow, target) for target in duration_targets]
+        return values[0] if len(set(values)) == 1 else None
+
     frames_targets = targets_of(bindings.get("frames"))
     literals = [
         (target, value)
@@ -241,10 +251,7 @@ def default_supported_durations(definition: Mapping[str, Any]) -> list[int]:
     不走 ``duration_presets.infer_supported_durations`` 的模型名启发式：模型行的名字由用户随手填，
     与 workflow 实际能出多长毫无关系（``my-wan-workflow`` 这样的名字在预设表里会命中 ``[4, 8]``）。
 
-    原生时长推不出来时是空集——``frames`` 未绑定必然落在这一支（读不到字面帧数），绑了却没有帧率
-    来源也落在这一支。空集在这条通道上是合法状态而非缺陷（见 ``lib/config/resolver.py`` 对
-    ``kind: comfyui`` 的分叉）：时长这一维不由 ArcReel 驱动，界面禁用时长控件、提交时不下发时长，
-    让 workflow 出它自己那一档。
+    推不出原生时长时返回空集。界面禁用时长控件，提交时保留工作流原值。
     """
     native = native_duration(definition)
     return [] if native is None or native <= 0 else [native]

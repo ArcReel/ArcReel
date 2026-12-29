@@ -254,7 +254,7 @@ class EndpointSpec:
 
     @property
     def duration_fixed(self) -> bool:
-        """时长这一维是不是由端点固定：ComfyUI 端点上 ``frames`` 未绑定即为真。
+        """时长这一维是不是由端点固定：ComfyUI 端点上 ``duration`` 和 ``frames`` 都未绑定即为真。
 
         绑定了 ``frames`` 却读不到帧率时，档位也为空，但可通过补充 ``fps`` 绑定或手填帧率修复。
         """
@@ -268,9 +268,7 @@ class EndpointSpec:
     def duration_frame_rate_missing(self) -> bool:
         """档位为空的成因是不是「读不到帧率来源」：``frames`` 绑了却既无 ``fps`` 绑定也没手填帧率。
 
-        与 :attr:`duration_fixed` 一样只挑文案，不参与只读 / 禁用判据（那一律取
-        :attr:`duration_tier_empty`）。两位都为假而档位仍为空，说的是第三支：帧数已绑定、帧率也
-        读得到，只是换算不出一档能原样写回的整秒时长——那一支既不是「天生固定」也补不出帧率来。
+        两种提示都不适用且档位仍为空时，秒数或帧数无法原样回写为同一档整秒时长。
         """
         return (
             self.kind == COMFYUI_KIND
@@ -297,11 +295,7 @@ class EndpointSpec:
     def duration_tier_empty(self) -> bool:
         """时长这一维根本给不出档位：ComfyUI 端点上原生时长推不出来即为真。
 
-        三支都落在这里——``frames`` 未绑定（读不到字面帧数）、绑了 ``frames`` 却没有帧率来源
-        （既无 ``fps`` 只读绑定、也无条目手填 fps），以及帧率读得到但换算不出整秒档位。界面的
-        只读与禁用判据是本属性而不是 :attr:`duration_fixed`：用户编不动的是「档位为空」这件事，
-        说给用户听的是哪一句则由 :attr:`duration_fixed` 与 :attr:`duration_frame_rate_missing`
-        挑——「时长天生固定」、「没提供帧率」，两位都为假时是「帧数与帧率都在、换算不出整秒档位」。
+        界面据此禁用时长控件，再按绑定缺失、帧率缺失或无法推导整秒时长分别提示。
         """
         return self.endpoint_durations == []
 

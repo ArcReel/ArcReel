@@ -261,6 +261,7 @@ MESSAGES = {
         "参考图节点 {node} 的图流并没有接到节点 {consumer} 的 {input} 入口：记错了消费者，"
         "张数变少时会按一个不相干的入口去改图"
     ),
+    "val_ce_comfyui_duration_frames_conflict": "时长（duration）和帧数（frames）不能同时绑定。请取消其中一项绑定。",
     "val_ce_comfyui_fps_conflict": (
         "帧率有多个互相矛盾的来源（{values}）：时长换算成帧数只能按一个帧率，请只保留一处帧率来源"
     ),

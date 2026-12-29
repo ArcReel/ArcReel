@@ -57,8 +57,9 @@ ArcReel ranks candidate nodes during import. A unique top match is marked **Auto
 | Reference audio | Uploads request audio clips in binding order into the audio loader nodes |
 | Aspect ratio | Maps the project ratio to the node's enum value and saves the mapping with the binding |
 | Width, height | Computes pixels from aspect ratio and resolution tier, aligned down to each step |
-| Frames | Computes frames from duration and fps, aligned to `step × n + 1` |
-| FPS | Read-only binding used to calculate duration without modifying the workflow |
+| Duration (`duration`) | Writes whole seconds directly to one or more video inputs such as `duration` or `duration_seconds`. No frame rate is required |
+| Frames (`frames`) | Computes frames from duration and fps, aligned to `step × n + 1` |
+| FPS (`fps`) | Read-only input for frame conversion. Can remain bound alongside duration |
 | Seed | Controlled per binding by its seed policy |
 | Output node | Reads the final image or video from this node's output (required) |
 
@@ -77,7 +78,7 @@ To keep automatic inference accurate across re-imports, mark nodes directly in y
 ## Runtime rules and behavior {#rules}
 
 - **Size and resolution.** Bind both width and height to enable resolution tiers (`512px`, `1K`, `2K`, `4K` for images; `480p`, `720p`, `1080p`, `4K` for video). Leaving the tier empty uses the workflow's native size. If either side is unbound, ArcReel treats size as fixed and uses the workflow's own dimensions.
-- **Duration and frames.** ArcReel derives a default duration tier only when `frames` is bound, a valid `fps` value is available (bound or manual), and converting back matches the workflow's literal frame count. Otherwise duration is fixed to the workflow's frames, and script planning uses reference durations only for pacing.
+- **Duration and frames.** Bind either `duration` or `frames` in a video workflow. For `duration`, all bound inputs must specify the same positive whole number of seconds (for example, `5` and `5.0`). For `frames`, bind `fps` or enter a frame rate manually. Converting whole seconds back to frames with that rate and step must reproduce the original frame count. When the chosen binding meets these conditions, ArcReel provides a default duration tier and you can edit the tiers in model settings. Otherwise the duration stays fixed, generation preserves the workflow values, and script planning uses reference durations only for pacing.
 - **Seed policies.** Set each seed binding independently. Unbound or `keep` leaves the workflow value untouched. `random` uses the request seed if given, or writes one shared random seed across all `random` bindings in the workflow per run. Video results record the effective seed used.
 - **Missing image inputs.** When a bound start or end frame is omitted, ArcReel removes its loader node and dead downstream branch. When fewer reference images are supplied than bound slots, ArcReel drops confirmed optional slots and repeats the last supplied image for required slots; when none are supplied, loader literals stay unchanged. If dropping a branch reaches the output path, submission fails with `comfyui_image_drop_unsupported`. Supply the image or use a matching workflow.
 - **Prompts.** ArcReel sends prompt text verbatim in the language your model expects. `Avoid:` lines append to the bound negative prompt node and are stripped otherwise.
