@@ -11,3 +11,12 @@
 `z-image-turbo` 使用 [dashscope-z-image](../endpoints/dashscope-z-image.md)，每次根据一条文本提示词同步生成一张图片。
 
 普通可灵 V4 图片使用 [dashscope-kling-image](../endpoints/dashscope-kling-image.md)，与 Vidu 异步图片端点分别维护参数映射和输入约束；组图与长图暂不接入。HappyWan / HappyWan Prime 公共视频生成使用 [dashscope-happywan-video](../endpoints/dashscope-happywan-video.md)；参考视频、编辑与延长暂不接入。
+
+## 百炼可灵视频
+
+[可灵视频生成 API](https://help.aliyun.com/zh/model-studio/kling-video-generation-api-reference)的常规直出按请求协议分为 [4.5 Preview](../endpoints/dashscope-kling-v45-video.md)、[4.0 Flash](../endpoints/dashscope-kling-flash-video.md) 和 [4.0 Flash Omni](../endpoints/dashscope-kling-omni-video.md)。预填端点后，运行时按端点决定请求字段，代理模型可使用别名。
+
+- 内置百炼优先使用 `wan3_base_url`，未配置时使用 `base_url`。自定义供应商使用自身的 `base_url`。提交到 `POST /services/aigc/video-generation/video-synthesis` 时设置 `X-DashScope-Async: enable`。续跑沿用提交地址和任务号，通过 `GET /tasks/{task_id}` 取回 `output.video_url`。任务过期时停止取件。
+- 首帧、尾帧和参考图均使用外部 HTTP(S) URL。签发前检查本地图片的实际格式、尺寸、宽高比和大小。远端正式对象按已有格式和大小检查，像素限制由上游校验。提示词按英文和非英文字符加权，时长使用整数秒。各档限制见官方文档的请求参数章节。
+- 成片固定有声，不接受参考音频。发送 `watermark=false`，省略音轨开关、随机种子和分镜控制参数。按实际清晰度和有声档估算。结算优先用 `usage.output_video_duration`，缺失或无效时依次采用 `usage.duration` 和请求时长，保留小数秒。
+- 共享实现见 `lib/backends/video_backends/dashscope.py::DashScopeKlingVideoBackend`、`lib/backends/video_backends/dashscope_kling.py::DashScopeKlingVideoContract` 和 `lib/backends/video_backends/dashscope_kling.py::validate_kling_images`。

@@ -649,6 +649,7 @@ MESSAGES = {
     "video_reference_audio_slots_insufficient": "Mô hình {model} gắn mỗi đoạn âm thanh tham chiếu vào một tư liệu tham chiếu, nhưng chỉ có {slots} tư liệu cho {count} đoạn; hãy bổ sung ảnh tham chiếu cho các nhân vật đó, hoặc giảm số nhân vật có âm thanh tham chiếu",
     "video_reference_audio_unreadable": "Mô hình {model} có âm thanh tham chiếu bị thiếu hoặc không đọc được; đã hủy tạo: {names}; hãy kiểm tra đường dẫn âm thanh tham chiếu",
     "video_reference_audio_format_unsupported": "Âm thanh tham chiếu {name} có định dạng không được hỗ trợ (chỉ {supported}); hãy dùng tệp âm thanh khác",
+    "video_weighted_prompt_too_long": "Rút ngắn câu lệnh cho {model} để số ký tự tiếng Anh ÷ {english} + số ký tự khác ÷ {other} ≤ 1",
     "video_prompt_too_long": "{provider}/{model} chỉ chấp nhận câu lệnh tối đa {limit} ký tự nhưng nhận được {count}; phần vượt quá sẽ bị nhà cung cấp cắt bỏ âm thầm nên đã hủy tạo. Hãy rút ngắn câu lệnh",
     "video_request_conflicts_with_active_task": "Đơn vị '{resource_id}' đã có tác vụ video đang xử lý với thời lượng yêu cầu đã xác nhận khác; hãy đợi tác vụ hoàn tất rồi thử lại (tác vụ còn đang xếp hàng có thể hủy trước).",
     "audio_restore_conflicts_with_active_task": "Đơn vị '{resource_id}' đang tạo âm thanh thuyết minh; hãy đợi hoàn tất trước khi chuyển phiên bản âm thanh (tác vụ còn đang xếp hàng có thể hủy trước).",

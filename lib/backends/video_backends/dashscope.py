@@ -1,9 +1,9 @@
-"""DashScopeVideoBackend — 阿里百炼 HappyWan / HappyHorse / 万相视频生成后端（异步两步式）。
+"""DashScopeVideoBackend — 阿里百炼视频生成后端（异步两步式）。
 
 走原生 video-generation/video-synthesis 异步端点：submit 取 task_id → 轮询
 GET /tasks/{id} 至 SUCCEEDED → 下载 video_url。覆盖 happyhorse-1.0 / happyhorse-1.1
 与 wan2.7 系列的 t2v / i2v / r2v，以及单模型通吃三条路径的 wan3.0。
-HappyWan 公共生成协议单独声明，官方出处见 docs/api-docs/endpoints/dashscope-happywan-video.md。
+HappyWan、PixVerse 与可灵的独立协议及官方出处见 docs/api-docs/providers/dashscope.md。
 
 schema 的确权程度按型号分两档：happyhorse 与 wan2.7 依据 docs/api-docs/providers/dashscope.md 所列一手
 官方文档核实；wan3.0 无可用官方页面，其请求形态按 2.7 形状类推，出处与类推范围见 _WAN3_*
@@ -80,6 +80,7 @@ from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.input_limits import excess_image_names, reference_image_name
 from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.transport_layer import TransportLayer
+from lib.backends.video_backends.dashscope_kling import DashScopeKlingVideoContract, validate_kling_images
 from lib.backends.video_backends.metering import video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities, match_by_names
 from lib.backends.video_capabilities import (
@@ -139,7 +140,7 @@ class DashScopeVideoEndpoint:
     reference_audio_per_image: bool = False
     wan3_host: bool = False
     send_seed: bool = True
-    output_seconds_only: bool = False
+    output_seconds_fields: tuple[str, ...] = ()
     first_frame_media_type: str = "first_frame"
     aspect_ratio_param: str = "ratio"
     protocol_slots: frozenset[str] = _DEFAULT_PROTOCOL_SLOTS
@@ -670,10 +671,13 @@ class DashScopeVideoBackend(
         await download_resumable_video(video_url, request.output_path, label="DashScope")
         logger.info("DashScope 视频下载完成: %s", request.output_path)
 
-        output_seconds = extract_output_video_seconds(final) if self.endpoint.output_seconds_only else None
-        billing_duration = extract_billing_duration(
-            final, field="output_video_duration" if self.endpoint.output_seconds_only else "duration"
-        )
+        output_seconds = None
+        duration_field = "duration"
+        for duration_field in self.endpoint.output_seconds_fields:
+            output_seconds = extract_output_video_seconds(final, field=duration_field)
+            if output_seconds is not None:
+                break
+        billing_duration = extract_billing_duration(final, field=duration_field)
         return VideoGenerationResult(
             video_path=request.output_path,
             provider=PROVIDER_DASHSCOPE,
@@ -722,7 +726,7 @@ class DashScopeHappyWanVideoBackend(DashScopeVideoBackend):
         audio_switch=True,
         wan3_host=True,
         send_seed=False,
-        output_seconds_only=True,
+        output_seconds_fields=("output_video_duration",),
         allowed_aspect_ratios=("adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"),
         default_max_prompt_chars=25000,
     )
@@ -881,6 +885,98 @@ class DashScopePixVerseVideoBackend(DashScopeVideoBackend):
     )
 
 
+class DashScopeKlingVideoBackend(DashScopeVideoBackend):
+    """百炼可灵直出。提交、任务断点与取件沿用百炼异步视频流程。"""
+
+    endpoint = DashScopeVideoEndpoint(
+        wan3_host=True, send_seed=False, output_seconds_fields=("output_video_duration", "duration")
+    )
+    contract: ClassVar[DashScopeKlingVideoContract]
+
+    @classmethod
+    def describe_video_endpoint(cls, model: str, entry: CatalogEntry | EllipsisType | None = ...) -> Endpoint:
+        return cls.contract.describe()
+
+    @classmethod
+    def metered_usage(
+        cls,
+        model: str,
+        request: VideoGenerationRequest,
+        result: VideoGenerationResult | None = None,
+        *,
+        entry: CatalogEntry | None = None,
+    ) -> Usage:
+        return video_usage(
+            request,
+            result,
+            seconds=request.duration_seconds,
+            resolution=cls.contract.resolution(request).upper(),
+            audio=True,
+        )
+
+    async def _build_payload_async(self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession) -> dict:
+        # 调用方的生效能力可以进一步收窄输入，但不能放宽协议硬限制。
+        for caps in (self.video_capabilities, request.video_capabilities):
+            if caps is None:
+                continue
+            gate_video_request(
+                caps=caps,
+                provider=self.name,
+                model=self.model,
+                prompt=request.prompt,
+                has_image=bool(request.start_image or request.end_image or request.reference_images),
+                has_first_frame=bool(request.start_image),
+                end_image=request.end_image,
+                reference_images=request.reference_images,
+                reference_audio_files=request.reference_audio_files,
+            )
+        if not request.generate_audio:
+            raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self.model)
+        self.contract.validate_inputs(request, self.model)
+        parameters = self.contract.parameters(request, self.model)
+        images: list[tuple[str, Path]] = []
+        if request.start_image:
+            images.append(("first_frame", request.start_image))
+        if request.end_image:
+            images.append(("last_frame", request.end_image))
+        images.extend(("refer", path) for path in request.reference_images or ())
+        inputs: dict = {}
+        if request.prompt.strip():
+            inputs["prompt"] = request.prompt
+        if images:
+            await asyncio.to_thread(validate_kling_images, images, self.model)
+            inputs["media"] = [{"type": role, "url": await url_session.issue_url(path)} for role, path in images]
+        return {"model": self.model, "input": inputs, "parameters": parameters}
+
+
+class DashScopeKlingV45VideoBackend(DashScopeKlingVideoBackend):
+    URL_IMAGE_SLOTS = REQUIRED_URL_IMAGE_SLOTS = frozenset({"start_image", "end_image"})
+    contract = DashScopeKlingVideoContract(
+        slots=frozenset({"text_to_video", "first_frame", "last_frame"}),
+        resolutions=("1080p", "480p"),
+        mode=None,
+        ratios=("21:9", "16:9", "9:16", "1:1", "4:3", "3:4"),
+        max_duration=45,
+        max_english=52000,
+        max_non_english=22000,
+    )
+
+
+class DashScopeKlingFlashVideoBackend(DashScopeKlingVideoBackend):
+    URL_IMAGE_SLOTS = REQUIRED_URL_IMAGE_SLOTS = frozenset({"start_image"})
+    contract = DashScopeKlingVideoContract(slots=frozenset({"text_to_video", "first_frame"}))
+
+
+class DashScopeKlingOmniVideoBackend(DashScopeKlingVideoBackend):
+    URL_IMAGE_SLOTS = REQUIRED_URL_IMAGE_SLOTS = frozenset({"start_image", "end_image", "reference_images"})
+    contract = DashScopeKlingVideoContract(
+        slots=frozenset({"text_to_video", "first_frame", "last_frame", "reference_images"}),
+        standalone_last_frame=True,
+        prompt_required_with_frames=True,
+        ratio_with_first_frame=True,
+    )
+
+
 DASHSCOPE_VIDEO_BACKENDS = {
     "dashscope-video": DashScopeVideoBackend,
     "dashscope-always-on-video": DashScopeAlwaysOnVideoBackend,
@@ -888,5 +984,8 @@ DASHSCOPE_VIDEO_BACKENDS = {
     "dashscope-reference-voice-video": DashScopeReferenceVoiceVideoBackend,
     "dashscope-wan3-video": DashScopeWan3VideoBackend,
     "dashscope-happywan-video": DashScopeHappyWanVideoBackend,
+    "dashscope-kling-v45-video": DashScopeKlingV45VideoBackend,
+    "dashscope-kling-flash-video": DashScopeKlingFlashVideoBackend,
+    "dashscope-kling-omni-video": DashScopeKlingOmniVideoBackend,
     "dashscope-pixverse-video": DashScopePixVerseVideoBackend,
 }
