@@ -96,3 +96,21 @@ it("项目继承的全局 TTS 为空时，从导出直接进入项目配音设�
   expect(await screen.findByText("voice")).toBeVisible();
   expect(submit).not.toHaveBeenCalled();
 });
+
+it("导出复核返回前切换为不带旁白时，不再提交整集旁白配音", async () => {
+  const submit = vi.spyOn(API, "generateMissingTts");
+  openTimeline();
+  const open = screen.getByRole("button", { name: "导出" });
+  await waitFor(() => expect(open).toBeEnabled());
+  fireEvent.click(open);
+  const fill = await screen.findByRole("button", { name: /补齐本集旁白配音/ });
+  let resolveCheck!: (value: EditTimelineReadout) => void;
+  const readout = await API.getEditTimeline("demo", "tl-1");
+  vi.spyOn(API, "getEditTimeline").mockReturnValueOnce(new Promise(resolve => { resolveCheck = resolve; }));
+  fireEvent.click(fill);
+  fireEvent.click(screen.getByRole("radio", { name: "不带旁白" }));
+  resolveCheck(readout);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(submit).not.toHaveBeenCalled();
+});

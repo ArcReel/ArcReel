@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, Settings2 } from "lucide-react";
 import { enqueueNarration } from "@/actions/generation";
@@ -59,6 +59,13 @@ export function NarrationAction({ read, target, disabled, checkSelection, close 
   const active = useActiveResourceIds("tts", project);
   const tasks = useLatestTasksByResource(project, "tts");
   const [checking, setChecking] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   if (!eligible || !file || !episode || !settings || (inherit && config === undefined)) return null;
 
   const ids = shot ? [shot.id] : estimate?.targets.map(row => row.unit_id) ?? [];
@@ -78,12 +85,13 @@ export function NarrationAction({ read, target, disabled, checkSelection, close 
     setChecking(true);
     try {
       if (checkSelection && !await checkSelection()) return;
+      if (!mounted.current) return;
       if (unsaved(useShotDrafts.getState().drafts) || ids.some(id => isResourceBusy("tts", project, id))) return;
       await enqueueNarration(project, file, shot ? shot.id : ids);
     } catch (error) {
       useAppStore.getState().pushToast(errMsg(error), "error");
     } finally {
-      setChecking(false);
+      if (mounted.current) setChecking(false);
     }
   };
 
