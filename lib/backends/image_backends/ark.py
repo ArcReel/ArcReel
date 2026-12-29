@@ -110,6 +110,7 @@ class ArkImageBackend(UrlImageInputMixin):
         kwargs: dict = {
             "model": self._model,
             "prompt": request.prompt,
+            "watermark": False,
         }
 
         kwargs["size"] = self._size(request.image_size, request.aspect_ratio)
