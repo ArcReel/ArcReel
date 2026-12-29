@@ -27,6 +27,12 @@ def test_parse_pixel_size_rejects_non_sizes(invalid):
     assert parse_pixel_size(invalid) is None
 
 
+def test_aspect_size_round_down_never_exceeds_target_short_edge():
+    assert aspect_size("5:4", 1080, round_to=8, round_down=True) == (1320, 1056)
+    assert aspect_size("16:9", 480, round_to=8, round_down=True) == (768, 432)
+    assert aspect_size("16:9", 1080, round_to=8, round_down=True) == (1920, 1080)
+
+
 @pytest.mark.parametrize("bad", ["", "abc", "9:0", "0:16", "-9:16", "9", "9:16:1"])
 def test_parse_aspect_ratio_invalid_falls_back(bad, caplog):
     with caplog.at_level(logging.WARNING):

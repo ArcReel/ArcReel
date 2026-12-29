@@ -63,6 +63,7 @@ def aspect_size(
     short_edge: int,
     *,
     round_to: int = 16,
+    round_down: bool = False,
     max_long_edge: int | None = None,
     min_total_pixels: int | None = None,
     max_total_pixels: int | None = None,
@@ -103,7 +104,7 @@ def aspect_size(
 
     unit_pixels = aw * ah * round_to * round_to
     min_t = math.isqrt((min_total_pixels - 1) // unit_pixels) + 1 if min_total_pixels else 1
-    t = max(min_t, round(short_edge / short_unit))
+    t = max(min_t, short_edge // short_unit if round_down else round(short_edge / short_unit))
     if max_long_edge is not None:
         t = min(t, max_long_edge // (round_to * long_comp))
     if max_total_pixels is not None:

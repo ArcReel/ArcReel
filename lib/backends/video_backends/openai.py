@@ -143,7 +143,7 @@ def _resolve_size(
         short = min(tiers, key=lambda edge: (abs(edge - requested_short), -edge), default=requested_short)
         if short < requested_short:
             logger.warning("OpenAI video: model=%s 请求短边 %d，选用 %dp 档", model, requested_short, short)
-        width, height = aspect_size(aspect_ratio, short, round_to=_STANDARD_VIDEO_PIXEL_ALIGNMENT)
+        width, height = aspect_size(aspect_ratio, short, round_to=_STANDARD_VIDEO_PIXEL_ALIGNMENT, round_down=True)
     return f"{width}x{height}"
 
 
