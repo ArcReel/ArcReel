@@ -7,7 +7,7 @@ import httpx2
 import pytest
 
 from lib.backends.ark_shared import ARK_BASE_URL
-from lib.backends.image_backends.ark import ArkImageBackend
+from lib.backends.image_backends.ark import ArkImageBackend, ArkSeedream3ImageBackend
 from lib.backends.image_backends.base import (
     ImageGenerationRequest,
     ImageRequestFacts,
@@ -105,6 +105,13 @@ class TestArkImageBackendGenerate:
         await backend.generate(request)
         assert request_json(generate_route.calls.last.request)["size"] == "2K"
 
+    @pytest.mark.parametrize("backend_cls", [ArkImageBackend, ArkSeedream3ImageBackend])
+    async def test_t2i_disables_watermark(self, backend_cls, generate_route, tmp_path: Path):
+        backend = backend_cls(api_key="test-key")
+        await backend.generate(ImageGenerationRequest(prompt="a cat", output_path=tmp_path / "out.png"))
+
+        assert request_json(only_request(generate_route))["watermark"] is False
+
     async def test_i2i_single_ref(self, backend, generate_route, tmp_path: Path):
 
         ref_file = tmp_path / "ref.png"
@@ -122,6 +129,7 @@ class TestArkImageBackendGenerate:
 
         call_kwargs = request_json(generate_route.calls.last.request)
         assert call_kwargs["image"] == expected_data_uri
+        assert call_kwargs["watermark"] is False
 
     async def test_i2i_multiple_refs(self, backend, generate_route, tmp_path: Path):
 
