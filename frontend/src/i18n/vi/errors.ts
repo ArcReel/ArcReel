@@ -49,6 +49,8 @@ export default {
   "image_reference_images_unreadable": "Mô hình {{model}} có ảnh tham chiếu bị thiếu hoặc không đọc được; đã hủy tạo: {{names}}; hãy kiểm tra đường dẫn ảnh tham chiếu",
   "image_resolution_not_supported": "Mô hình {{model}} không hỗ trợ độ phân giải {{resolution}} (chỉ hỗ trợ {{supported}}); hãy chọn một độ phân giải được hỗ trợ",
   "image_aspect_ratio_not_supported": "Mô hình {{model}} không hỗ trợ tỷ lệ khung hình {{aspect_ratio}} (chỉ hỗ trợ {{supported}}); hãy chọn một tỷ lệ được hỗ trợ",
+  "image_prompt_too_long": "Mô hình {{model}} cho phép tối đa {{limit}} ký tự. Hãy rút ngắn lời nhắc hiện có {{count}} ký tự.",
+  "image_seed_out_of_range": "Giá trị seed của mô hình {{model}} phải là số nguyên từ 0 đến {{maximum}}.",
   "image_seedream_edits_unavailable": "Endpoint gọi hiện tại của mô hình {{model}} không hỗ trợ tạo ảnh có ảnh tham chiếu; hãy đổi thành «Seedream (1K) / Seedream (2K)» trong cài đặt mô hình rồi thử lại",
   "image_kling_api_key_required": "Mô hình {{model}} chỉ hỗ trợ xác thực bằng API Key (không hỗ trợ Access Key / Secret Key JWT); hãy điền API Key của Kling trong trang cấu hình hệ thống rồi thử lại",
   "narration_tts_speed_out_of_range": "Mô hình TTS đã chọn hỗ trợ tốc độ giọng đọc từ {{minimum}} đến {{maximum}}, giá trị hiện tại là {{speed}}. Hãy thay đổi hoặc xóa tốc độ giọng đọc",

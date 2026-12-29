@@ -112,6 +112,7 @@ _IMAGE_ENDPOINTS = {
         "dashscope-qwen-image-edit",
         "dashscope-z-image",
         "dashscope-vidu-image",
+        "dashscope-vidu-i25-image",
         "dashscope-kling-image",
     ),
     "agnes": ("agnes-image-pixels", "agnes-image-tier"),

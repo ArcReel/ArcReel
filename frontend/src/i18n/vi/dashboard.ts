@@ -2631,6 +2631,7 @@ export default {
   'endpoint_dashscope_qwen_image_edit_display': 'Qwen Image Edit',
   'endpoint_dashscope_z_image_display': 'Alibaba Model Studio (Z-Image, tạo ảnh từ văn bản)',
   'endpoint_dashscope_vidu_image_display': 'Alibaba Model Studio (Ảnh bất đồng bộ Vidu)',
+  'endpoint_dashscope_vidu_i25_image_display': 'Alibaba Model Studio (Ảnh bất đồng bộ Vidu I2.5)',
   'endpoint_dashscope_kling_image_display': 'Alibaba Model Studio (Ảnh bất đồng bộ Kling)',
   'endpoint_agnes_image_pixels_display': 'Agnes (WxH)',
   'endpoint_agnes_image_tier_display': 'Agnes (mức kích thước + tỉ lệ)',

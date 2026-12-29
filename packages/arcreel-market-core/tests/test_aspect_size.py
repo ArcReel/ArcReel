@@ -84,3 +84,14 @@ def test_resolution_unparseable_falls_back_with_warning(caplog):
     with caplog.at_level(logging.WARNING):
         assert resolution_to_short_edge("garbage", tier_map=IMAGE_TIER_SHORT_EDGE) == 720
     assert any("无法解析 resolution" in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize(("ratio", "expected"), [("16:9", (1280, 720)), ("1:1", (816, 816)), ("5:2", (1280, 512))])
+def test_minimum_pixels_rounds_up_to_first_exact_multiple(ratio, expected):
+    assert aspect_size(ratio, 1, min_total_pixels=655_360, strict=True) == expected
+
+
+@pytest.mark.parametrize("ratio", ["0:1", "auto", "301:100", "241:240", "201:200"])
+def test_strict_size_rejects_invalid_or_infeasible_ratios(ratio):
+    with pytest.raises(ValueError, match=ratio):
+        aspect_size(ratio, 1024, max_ratio=3, max_long_edge=3840, max_total_pixels=8_294_400, strict=True)

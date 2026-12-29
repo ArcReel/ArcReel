@@ -233,6 +233,8 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "video_weighted_prompt_too_long": GenerationAction.FIX_INPUT,
     "video_aspect_ratio_not_supported": GenerationAction.FIX_INPUT,
     "image_aspect_ratio_not_supported": GenerationAction.FIX_INPUT,
+    "image_prompt_too_long": GenerationAction.FIX_INPUT,
+    "image_seed_out_of_range": GenerationAction.FIX_INPUT,
     "image_resolution_not_supported": GenerationAction.FIX_INPUT,
     "video_resolution_not_supported": GenerationAction.FIX_INPUT,
     "video_reference_resolution_unsupported": GenerationAction.FIX_INPUT,

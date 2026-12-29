@@ -1,6 +1,6 @@
 """百炼异步图片端点的协议事实；按端点选择，不按模型名称推断。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,13 @@ VIDU_IMAGE_CONTRACT = AsyncImageContract(
     send_seed=True,
     max_input_ratio=4,
     max_total_bytes=50 * 1024 * 1024,
+)
+
+VIDU_I25_IMAGE_CONTRACT = replace(
+    VIDU_IMAGE_CONTRACT,
+    default_model="vidu/vidu-i2.5-fos_reference2image",
+    aspect_ratios=(),
+    max_references=16,
 )
 
 KLING_IMAGE_CONTRACT = AsyncImageContract(

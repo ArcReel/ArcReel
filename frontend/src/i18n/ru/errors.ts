@@ -49,6 +49,8 @@ export default {
   "image_reference_images_unreadable": "У модели {{model}} есть отсутствующие или нечитаемые референсы; генерация прервана: {{names}}; проверьте пути к референсам",
   "image_resolution_not_supported": "Модель {{model}} не поддерживает разрешение {{resolution}} (только {{supported}}); выберите поддерживаемое разрешение",
   "image_aspect_ratio_not_supported": "Модель {{model}} не поддерживает соотношение сторон {{aspect_ratio}} (только {{supported}}); выберите поддерживаемое соотношение сторон",
+  "image_prompt_too_long": "Модель {{model}} принимает до {{limit}} символов. Сократите промпт, в нём {{count}} символов.",
+  "image_seed_out_of_range": "Для модели {{model}} укажите целое значение seed от 0 до {{maximum}}.",
   "image_seedream_edits_unavailable": "Текущий эндпоинт модели {{model}} не поддерживает генерацию с референсами. Измените его на «Seedream (1K) / Seedream (2K)» в настройках модели и повторите попытку",
   "image_kling_api_key_required": "Модель {{model}} поддерживает только аутентификацию по API-ключу (без Access Key / Secret Key JWT); укажите API-ключ Kling на странице системных настроек и повторите попытку",
   "narration_tts_speed_out_of_range": "Выбранная модель TTS поддерживает скорость голоса от {{minimum}} до {{maximum}}, текущее значение: {{speed}}. Измените или очистите скорость голоса",

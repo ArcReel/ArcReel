@@ -24,7 +24,8 @@ from lib.backends.image_backends.base import (
     ImageTaskExpiredError,
     ReferenceImage,
 )
-from lib.backends.image_backends.dashscope import DashScopeViduImageBackend
+from lib.backends.image_backends.dashscope import DashScopeViduI25ImageBackend, DashScopeViduImageBackend
+from lib.billing.metering import Usage
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import _ as translate_key
@@ -205,16 +206,13 @@ class TestViduRequestsAndUrlSupply:
         assert result.usage.quantities == {"output_images": 1, "input_images": 14}
         assert result.usage.dimensions == {"resolution": "4K"}
 
+    @pytest.mark.parametrize("backend_cls", [DashScopeViduImageBackend, DashScopeViduI25ImageBackend])
     async def test_remote_formal_object_references_skip_local_disk_read(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, backend_cls, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
         remote_ref = tmp_path / "remote.handle"
-        descriptor = _remote_descriptor(remote_ref, 1024)
-        backend = DashScopeViduImageBackend(
-            api_key="sk-test",
-            model="vidu/viduq3.1-fast_reference2image",
-            wan3_base_url=MAAS_HOST,
-        )
+        descriptor = _remote_descriptor(remote_ref, 50 * 1024 * 1024)
+        backend = backend_cls(api_key="sk-test", wan3_base_url=MAAS_HOST)
 
         with frozen_image_descriptors({remote_ref: descriptor}), capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("vidu-remote"))
@@ -234,15 +232,14 @@ class TestViduRequestsAndUrlSupply:
         assert urlparse(content[1]["image"]).scheme in {"http", "https"}
         assert fake_url_supply.issued_paths == [remote_ref]
 
+    @pytest.mark.parametrize("backend_cls", [DashScopeViduImageBackend, DashScopeViduI25ImageBackend])
     async def test_rejects_oversized_frozen_input_before_url_issue(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, backend_cls, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
         remote = tmp_path / "remote.png"
         local = _make_image(tmp_path / "local.png")
         descriptor = _remote_descriptor(remote, 50 * 1024 * 1024)
-        backend = DashScopeViduImageBackend(
-            api_key="sk-test", model="vidu/viduq3.1-fast_reference2image", wan3_base_url=MAAS_HOST
-        )
+        backend = backend_cls(api_key="sk-test", wan3_base_url=MAAS_HOST)
         with frozen_image_descriptors({remote: descriptor}), capture_http() as router:
             with pytest.raises(ImageCapabilityError) as error:
                 await backend.generate(
@@ -337,12 +334,9 @@ class TestViduValidationAndSpecs:
 
 
 class TestViduFailureRetryAndPricing:
-    async def test_expired_task_raises_localized_error_without_leaking_task_id(self, tmp_path: Path):
-        backend = DashScopeViduImageBackend(
-            api_key="sk-test",
-            model="vidu/viduq3.1-fast_reference2image",
-            wan3_base_url=MAAS_HOST,
-        )
+    @pytest.mark.parametrize("backend_cls", [DashScopeViduImageBackend, DashScopeViduI25ImageBackend])
+    async def test_expired_task_raises_localized_error_without_leaking_task_id(self, backend_cls, tmp_path: Path):
+        backend = backend_cls(api_key="sk-test", wan3_base_url=MAAS_HOST)
 
         with capture_http() as router, bounded_poll_clock():
             router.post(SUBMIT_URL).mock(return_value=_submit_resp("secret-task-999"))
@@ -362,7 +356,7 @@ class TestViduFailureRetryAndPricing:
                 DisplayNames(providers={}, models={}, deleted_provider="deleted"),
             )
             assert rendered is not None
-            assert "vidu/viduq3.1-fast_reference2image" in rendered
+            assert backend.model in rendered
             assert "secret-task-999" not in rendered
 
     async def test_missing_output_raises_image_output_missing_error(self, tmp_path: Path):
@@ -381,15 +375,12 @@ class TestViduFailureRetryAndPricing:
                     ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", aspect_ratio="1:1")
                 )
 
+    @pytest.mark.parametrize("backend_cls", [DashScopeViduImageBackend, DashScopeViduI25ImageBackend])
     async def test_read_timeout_retries_and_download_retry_does_not_resubmit(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, backend_cls, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
         ref = _make_image(tmp_path / "ref.png")
-        backend = DashScopeViduImageBackend(
-            api_key="sk-test",
-            model="vidu/viduq3.1-fast_reference2image",
-            wan3_base_url=MAAS_HOST,
-        )
+        backend = backend_cls(api_key="sk-test", wan3_base_url=MAAS_HOST)
 
         with capture_http() as router, bounded_poll_clock():
             timeout_route = router.post(SUBMIT_URL).mock(side_effect=httpx2.ReadTimeout("timeout"))
@@ -624,3 +615,200 @@ def test_kling_endpoint_prefill_matches_standard_v4_only():
         infer_builtin_endpoint("dashscope", "image", "kling/kling-v4-long-image-generation") != "dashscope-kling-image"
     )
     assert infer_endpoint("kling/kling-v4-long-image-generation", "openai", "image") != "dashscope-kling-image"
+
+
+@pytest.mark.parametrize(
+    ("ratio", "size", "sent"),
+    [
+        ("16:9", "4K", "3840*2160"),
+        ("9:16", "9999*9999", "2160*3840"),
+        ("3:1", "4K", "3840*1280"),
+        ("1:3", "4K", "1280*3840"),
+        ("4:3", "9000", "3264*2448"),
+        ("1:1", "512px", "816*816"),
+        ("5:2", "16*16", "1280*512"),
+        ("21:9", "16*16", "1344*576"),
+        ("9:16", "1920*1080", "1152*2048"),
+        ("1:1", None, "1024*1024"),
+    ],
+)
+async def test_i25_sends_only_pixel_size_for_project_ratio(tmp_path: Path, ratio, size, sent):
+    backend = DashScopeViduI25ImageBackend(api_key="sk-test", base_url=MAAS_HOST)
+    with capture_http() as router, bounded_poll_clock():
+        submit = router.post(SUBMIT_URL).mock(return_value=_submit_resp())
+        router.get(f"{MAAS_HOST}/api/v1/tasks/vidu-task-1").mock(return_value=_poll_resp())
+        router.get(IMAGE_DOWNLOAD_URL).respond(200, content=b"img")
+        result = await backend.generate(
+            ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", aspect_ratio=ratio, image_size=size)
+        )
+    body = json.loads(submit.calls[0].request.content)
+    assert body == {
+        "model": "vidu/vidu-i2.5-fos_reference2image",
+        "input": {"messages": [{"role": "user", "content": [{"text": "p"}]}]},
+        "parameters": {"size": sent, "n": 1, "watermark": False},
+    }
+    assert result.usage == Usage(quantities={"output_images": 1, "input_images": 0}, dimensions={"resolution": sent})
+
+
+@pytest.mark.parametrize(("custom", "seed"), [(False, 0), (True, 2_147_483_647)])
+async def test_i25_url_references_and_raw_token_usage(
+    tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, custom, seed
+):
+    from lib.backends.image_backends.registry import create_backend
+    from lib.custom_provider.endpoints import ProviderConnectionSnapshot, get_endpoint_spec
+
+    endpoint = "dashscope-vidu-i25-image"
+    model = "vidu/vidu-i2.5-solis_reference2image"
+    backend = (
+        get_endpoint_spec(endpoint).build_backend(
+            ProviderConnectionSnapshot(None, "relay", MAAS_HOST, "sk-test"), model
+        )
+        if custom
+        else create_backend(
+            endpoint, api_key="sk-test", model=model, base_url="https://unused.invalid", wan3_base_url=MAAS_HOST
+        )
+    )
+    paths = [_make_image(tmp_path / f"ref-{i}.png", size=(400, 100)) for i in range(14)]
+    paths += [_make_image(tmp_path / "a.jpg", fmt="JPEG"), _make_image(tmp_path / "b.webp", fmt="WEBP")]
+    prompt = "画" * 32_000
+    response = _poll_resp().json()
+    response["usage"] = {
+        "SR": "1080",
+        "size": "2048*2048",
+        "image_count": 2,
+        "input_tokens": 120,
+        "input_tokens_details": {"image_tokens": 20, "text_tokens": 100},
+        "output_tokens": 180,
+        "output_tokens_details": {"image_tokens": 180, "text_tokens": 0},
+        "total_tokens": 300,
+        "credits_consumed": 1.29,
+    }
+    with capture_http() as router, bounded_poll_clock():
+        submit = router.post(SUBMIT_URL).mock(return_value=_submit_resp())
+        poll = router.get(f"{MAAS_HOST}/api/v1/tasks/vidu-task-1").mock(
+            side_effect=[_poll_resp("RUNNING"), httpx2.Response(200, json=response)]
+        )
+        router.get(IMAGE_DOWNLOAD_URL).respond(200, content=b"image")
+        result = await backend.generate(
+            ImageGenerationRequest(
+                prompt=prompt,
+                output_path=tmp_path / "o.png",
+                aspect_ratio="1:1",
+                seed=seed,
+                reference_images=[ReferenceImage(str(path)) for path in paths],
+            )
+        )
+    assert submit.call_count == 1
+    assert poll.call_count == 2
+    request = submit.calls[0].request
+    assert request.headers["X-DashScope-Async"] == "enable"
+    body = json.loads(request.content)
+    assert body["model"] == model
+    assert body["parameters"] == {"size": "1024*1024", "n": 1, "watermark": False, "seed": seed}
+    assert fake_url_supply.issued_paths == paths
+    images = [{"image": f"https://signed.example.invalid/media/{i}-{p.name}?sig=ok"} for i, p in enumerate(paths, 1)]
+    assert body["input"]["messages"] == [{"role": "user", "content": [{"text": prompt}, *images]}]
+    assert (
+        result.text_input_tokens,
+        result.image_input_tokens,
+        result.text_output_tokens,
+        result.image_output_tokens,
+        result.usage_tokens,
+    ) == (100, 20, 0, 180, 300)
+    assert result.usage == Usage(
+        quantities={
+            "input_images": 16,
+            "output_images": 2,
+            "uncached_input_tokens": 100,
+            "uncached_image_input_tokens": 20,
+            "output_tokens": 0,
+            "image_output_tokens": 180,
+        },
+        dimensions={"resolution": "2048*2048"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("usage", "meters", "image_out"),
+    [
+        (None, {}, None),
+        (
+            {"input_tokens": 10, "output_tokens": 15, "output_tokens_details": {"image_tokens": 12}},
+            {"uncached_input_tokens": 10, "image_output_tokens": 12},
+            12,
+        ),
+        (
+            {"input_tokens": 10, "output_tokens": 15, "size": "auto", "image_count": False},
+            {"uncached_input_tokens": 10, "output_tokens": 15},
+            None,
+        ),
+        ({"input_tokens": True, "output_tokens": "33", "total_tokens": False, "image_count": 0}, {}, None),
+        (
+            {
+                "input_tokens": 10,
+                "input_tokens_details": {"text_tokens": False, "image_tokens": "10"},
+                "output_tokens": 15,
+                "output_tokens_details": {"image_tokens": 1.5},
+                "size": "  ",
+            },
+            {},
+            None,
+        ),
+    ],
+)
+async def test_i25_does_not_invent_token_details(tmp_path: Path, usage, meters, image_out):
+    response = _poll_resp().json()
+    response["usage"] = usage
+    with capture_http() as router, bounded_poll_clock():
+        router.post(SUBMIT_URL).mock(return_value=_submit_resp())
+        router.get(f"{MAAS_HOST}/api/v1/tasks/vidu-task-1").respond(200, json=response)
+        router.get(IMAGE_DOWNLOAD_URL).respond(200, content=b"image")
+        result = await DashScopeViduI25ImageBackend(api_key="sk-test", wan3_base_url=MAAS_HOST).generate(
+            ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", aspect_ratio="1:1")
+        )
+    assert result.text_input_tokens is result.image_input_tokens is None
+    assert result.text_output_tokens is result.usage_tokens is None
+    assert result.image_output_tokens == image_out
+    assert result.usage == Usage(
+        quantities={"output_images": 1, "input_images": 0, **meters}, dimensions={"resolution": "1024*1024"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "code"),
+    [
+        ("4:1", "image_aspect_ratio_not_supported"),
+        ("1:4", "image_aspect_ratio_not_supported"),
+        ("241:240", "image_aspect_ratio_not_supported"),
+        ("auto", "image_aspect_ratio_not_supported"),
+        ("prompt", "image_prompt_too_long"),
+        ("bool_seed", "image_seed_out_of_range"),
+        ("negative_seed", "image_seed_out_of_range"),
+        ("large_seed", "image_seed_out_of_range"),
+        ("count", "image_reference_images_exceeded"),
+        ("format", "image_reference_image_format_unsupported"),
+        ("ratio", "image_reference_image_aspect_ratio_out_of_range"),
+        ("url", "image_reference_images_unreadable"),
+    ],
+)
+async def test_i25_rejects_invalid_inputs_before_submit(
+    tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, case, code
+):
+    path = _make_image(
+        tmp_path / "ref.png", size=(401, 100) if case == "ratio" else (64, 64), fmt="BMP" if case == "format" else "PNG"
+    )
+    if case == "url":
+        fake_url_supply.base_url = "data:image/png;base64,abcd"
+    request = ImageGenerationRequest(
+        prompt="p" * 32_001 if case == "prompt" else "p",
+        output_path=tmp_path / "o.png",
+        aspect_ratio=case if ":" in case or case == "auto" else "1:1",
+        seed={"bool_seed": True, "negative_seed": -1, "large_seed": 2_147_483_648}.get(case),
+        reference_images=[ReferenceImage(str(path))] * (17 if case == "count" else 1),
+    )
+    with capture_http() as router, pytest.raises(ImageCapabilityError) as exc:
+        await DashScopeViduI25ImageBackend(api_key="sk-test").generate(request)
+    assert exc.value.code == code
+    assert len(router.calls) == 0
+    if case != "url":
+        assert fake_url_supply.issued_paths == []

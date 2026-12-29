@@ -49,6 +49,8 @@ export default {
   "image_reference_images_unreadable": "模型 {{model}} 有参考图缺失或无法读取，已中止生成：{{names}}；请检查参考图路径",
   "image_resolution_not_supported": "模型 {{model}} 不支持 {{resolution}} 分辨率（仅支持 {{supported}}）；请选择支持的分辨率",
   "image_aspect_ratio_not_supported": "模型 {{model}} 不支持 {{aspect_ratio}} 比例（仅支持 {{supported}}）；请选择支持的比例",
+  "image_prompt_too_long": "模型 {{model}} 的提示词最多 {{limit}} 个字符，当前为 {{count}} 个。请缩短提示词。",
+  "image_seed_out_of_range": "模型 {{model}} 的随机种子必须是 0 到 {{maximum}} 之间的整数。",
   "image_seedream_edits_unavailable": "模型 {{model}} 当前的调用端点不支持带参考图生成；请在模型设置里把调用端点改为「Seedream (1K) / Seedream (2K)」后重试",
   "image_kling_api_key_required": "模型 {{model}} 仅支持 API Key 鉴权，不支持 Access Key / Secret Key（JWT）；请在系统配置页填写可灵 Kling 的 API Key 后重试",
   "narration_tts_speed_out_of_range": "所选 TTS 模型的配音语速范围是 {{minimum}}～{{maximum}}，当前为 {{speed}}。请调整或清空配音语速",

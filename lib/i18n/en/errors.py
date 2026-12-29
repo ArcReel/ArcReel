@@ -601,6 +601,8 @@ MESSAGES = {
     "image_reference_images_total_size_exceeded": "Model {model} limits the combined size of all reference images to {max_mb} MB; compress the images or use fewer references",
     "image_resolution_not_supported": "Model {model} does not support {resolution} resolution (only {supported}); choose a supported resolution",
     "image_aspect_ratio_not_supported": "Model {model} does not support aspect ratio {aspect_ratio} (only {supported}); choose a supported aspect ratio",
+    "image_prompt_too_long": "Model {model} accepts up to {limit} characters. Shorten the prompt, which has {count} characters.",
+    "image_seed_out_of_range": "The seed for {model} must be an integer between 0 and {maximum}.",
     "image_reference_images_exceeded": "Model {model} accepts {limit} reference images. This request has {count}. Excess images: {names}. Reduce assets or mentions, split the shot, or choose a model with a higher limit.",
     "image_edit_resource_type_invalid": "Resource type '{resource_type}' does not support image editing",
     "image_edit_instruction_required": "Edit instruction must not be empty",

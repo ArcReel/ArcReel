@@ -23,6 +23,7 @@
 - [dashscope-tts](dashscope-tts.md)
 - [dashscope-video](dashscope-video.md)
 - [dashscope-vidu-image](dashscope-vidu-image.md)
+- [dashscope-vidu-i25-image](dashscope-vidu-i25-image.md)
 - [dashscope-kling-image](dashscope-kling-image.md)
 - [dashscope-kling-v45-video](dashscope-kling-v45-video.md)
 - [dashscope-kling-flash-video](dashscope-kling-flash-video.md)
