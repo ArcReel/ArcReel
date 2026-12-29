@@ -654,97 +654,97 @@
     },
     "写字楼会议室": {
       "description": "写字楼内的小会议室，浅木色长桌与黑色转椅，磨砂玻璃墙透进冷白灯光，桌上有笔记本电脑与几张打印文件，环境安静克制。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/写字楼会议室.png",
       "aliases": []
     },
     "机场出发大厅": {
       "description": "宽阔明亮的机场出发大厅，落地玻璃幕墙、成排值机柜台与蓝色航班信息屏，行李箱滚轮来回滚动，广播声在穹顶下回荡。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/机场出发大厅.png",
       "aliases": []
     },
     "机场候机区": {
       "description": "机场候机区，一排排深色联排座椅与巨大的落地窗，窗外是停机坪与低垂的云层，电子屏与广播不断提示登机口。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/机场候机区.png",
       "aliases": []
     },
     "酒店房间": {
       "description": "简洁的商务酒店房间，白色床单铺得平整，落地窗透进浅色天光，木质书桌与暖色台灯靠墙，角落立着行李箱。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/酒店房间.png",
       "aliases": []
     },
     "甜品店": {
       "description": "街角玻璃门甜品店，原木桌椅与暖黄吊灯，柜台里陈列着精致蛋糕，门口有遮阳棚与小黑板菜单，午后阳光落在木地板上。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/甜品店.png",
       "aliases": []
     },
     "商场中庭": {
       "description": "现代商场一楼中庭，光洁的地砖映着灯箱，玻璃护栏与店铺招牌层层排开，卷帘门落下后人群渐渐散尽。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/商场中庭.png",
       "aliases": []
     },
     "咖啡店": {
       "description": "安静街角咖啡店，靠窗的木质小桌与暖光吊灯，玻璃窗上凝着薄薄水汽，吧台后传来研磨声，窗外街景模糊。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/咖啡店.png",
       "aliases": []
     },
     "出租屋": {
       "description": "返租的小公寓单间，浅色墙面与旧木地板，靠窗一张小书桌、单人床与浅色窗帘，角落有简易厨房和小冰箱，生活气息朴素整洁。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/出租屋.png",
       "aliases": []
     },
     "老家车站": {
       "description": "小城火车站出站口，水泥广场与旧站牌，接站人群举着牌子来回张望，傍晚天光泛着暖黄。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/老家车站.png",
       "aliases": []
     },
     "老家房间": {
       "description": "老家旧卧室，靠墙一张旧书桌和旧床，母亲新换的浅色床单，窗棂外是树影与暖色天光，家具带着岁月的磨痕。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/老家房间.png",
       "aliases": []
     },
     "社区教育中心": {
       "description": "社区教育中心的明亮前台与走廊，玻璃门上贴着招聘与课程表，浅木色桌椅摆在一侧，墙上贴着学生作品与活动照片。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/社区教育中心.png",
       "aliases": []
     },
     "社区教室": {
       "description": "社区教室，白板与整齐的课桌椅，窗边一只透明鱼缸里游着一尾红白锦鲤，墙上贴着学生的画与课程表，阳光从窗外斜照进来。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/社区教室.png",
       "aliases": []
     },
     "心理咨询室": {
       "description": "安静的心理咨询室，浅米色沙发与小圆几，纸巾盒放在手边，窗外有树影，墙上挂钟的指针清晰，光线柔和。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/心理咨询室.png",
       "aliases": []
     },
     "医院走廊": {
       "description": "医院走廊，白色墙面与浅灰地砖，长椅贴着墙排开，头顶冷白灯管明亮，诊室门半开，空气里有消毒水味。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/医院走廊.png",
       "aliases": []
     },
     "医院诊室": {
       "description": "医院诊室，白色诊桌与电脑，墙上挂着人体挂图，医生坐在桌后，检查单摊在桌面上，窗外透进偏冷的天光。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/医院诊室.png",
       "aliases": []
     },
     "城市街道": {
       "description": "城市街边人行道，梧桐树与连排店铺招牌，车灯和霓虹映在路面，行人匆匆走过，天色可随剧情由日至夜变化。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/城市街道.png",
       "aliases": []
     },
     "分享会现场": {
       "description": "小型分享会现场，暖色舞台灯照着简洁背景板与一排排观众席，台前立着话筒架，灯光在观众脸上落下柔和的亮边。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/分享会现场.png",
       "aliases": []
     },
     "分享会后台": {
       "description": "分享会后台，化妆镜环绕的灯带、折叠桌与提词器，幕布缝隙里透出舞台的暖光，忙碌而安静。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/分享会后台.png",
       "aliases": []
     },
     "青年旅舍前台": {
       "description": "青年旅舍前台，木质柜台与自助入住牌，墙上贴着城市地图与旅人留言，行李堆在脚边，灯光偏暖。",
-      "scene_sheet": "",
+      "scene_sheet": "scenes/青年旅舍前台.png",
       "aliases": []
     }
   },
@@ -781,89 +781,89 @@
     },
     "相机": {
       "description": "黑色复古旁轴相机，金属机身与圆形镜头，背带磨得发亮，快门按键在右手食指下。",
-      "prop_sheet": "",
+      "prop_sheet": "props/相机.png",
       "aliases": []
     },
     "奖品清单": {
       "description": "打印出来的 A4 奖品清单，密密麻麻列着券种与有效期，纸边被反复翻看而卷起，部分行被荧光笔划过。",
-      "prop_sheet": "",
+      "prop_sheet": "props/奖品清单.png",
       "aliases": []
     },
     "日历": {
       "description": "浅色纸质桌面日历，格子里写着手写计划与小勾，某一页被红笔圈出。",
-      "prop_sheet": "",
+      "prop_sheet": "props/日历.png",
       "aliases": []
     },
     "咖啡杯": {
       "description": "白色陶瓷咖啡杯与浅碟，杯口有一圈咖啡渍，旁边搁着小勺。",
-      "prop_sheet": "",
+      "prop_sheet": "props/咖啡杯.png",
       "aliases": []
     },
     "蛋糕": {
       "description": "一块精致的小蛋糕放在白色瓷盘上，奶油与水果装饰完整，叉子搁在盘边。",
-      "prop_sheet": "",
+      "prop_sheet": "props/蛋糕.png",
       "aliases": []
     },
     "工牌": {
       "description": "挂绳工牌，塑料卡套里插着印有姓名与岗位的卡片，边缘有些磨损。",
-      "prop_sheet": "",
+      "prop_sheet": "props/工牌.png",
       "aliases": []
     },
     "教案": {
       "description": "装订好的纸质教案本，封面写着课程名称，内页夹着便签与红笔批注。",
-      "prop_sheet": "",
+      "prop_sheet": "props/教案.png",
       "aliases": []
     },
     "教材": {
       "description": "教师资格证考试教材，浅色封面印着书名，书页被翻得微卷，夹着彩色标签纸。",
-      "prop_sheet": "",
+      "prop_sheet": "props/教材.png",
       "aliases": []
     },
     "鱼缸": {
       "description": "窗边的透明玻璃鱼缸，里面有清水、水草与一尾红白锦鲤，阳光透过水面在墙上投下波光。",
-      "prop_sheet": "",
+      "prop_sheet": "props/鱼缸.png",
       "aliases": []
     },
     "锦鲤画": {
       "description": "画在图画纸上的一尾红白锦鲤，蜡笔线条稚拙，旁边歪歪扭扭写着字，纸角被胶带贴在墙上。",
-      "prop_sheet": "",
+      "prop_sheet": "props/锦鲤画.png",
       "aliases": []
     },
     "泡面": {
       "description": "一桶掀开盖子的热泡面，白色热气往上冒，塑料叉插在面里，旁边压着手机。",
-      "prop_sheet": "",
+      "prop_sheet": "props/泡面.png",
       "aliases": []
     },
     "转介单": {
       "description": "一张医院心理科转介单，白纸黑字盖着红章，纸面被手指捏出折痕。",
-      "prop_sheet": "",
+      "prop_sheet": "props/转介单.png",
       "aliases": []
     },
     "预约卡": {
       "description": "一张心理咨询预约卡，卡面印着日期与时间，随手记着一行字，被贴在冰箱门上。",
-      "prop_sheet": "",
+      "prop_sheet": "props/预约卡.png",
       "aliases": []
     },
     "登机牌": {
       "description": "一张窄长的纸质登机牌，印着航班与座位信息，边角被汗湿的手指捏软。",
-      "prop_sheet": "",
+      "prop_sheet": "props/登机牌.png",
       "aliases": []
     },
     "笔记本": {
       "description": "一本翻旧的软皮笔记本，页面上手写着清单与日期，夹着一张泡软的贴纸。",
-      "prop_sheet": "",
+      "prop_sheet": "props/笔记本.png",
       "aliases": []
     },
     "药盒": {
       "description": "几盒白色药盒与铝箔药板，摆在桌角，盒身贴着处方标签。",
-      "prop_sheet": "",
+      "prop_sheet": "props/药盒.png",
       "aliases": []
     }
   },
   "narration_delivery": "post_production",
   "metadata": {
     "created_at": "2026-12-02T06:14:31.582469+00:00",
-    "updated_at": "2026-12-28T10:20:40.845174+00:00"
+    "updated_at": "2026-12-29T02:10:03.327175+00:00"
   },
   "episode_target_duration": 180,
   "style_template_id": "live_premium_drama",
