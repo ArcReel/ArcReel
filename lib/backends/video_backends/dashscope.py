@@ -906,12 +906,14 @@ class DashScopeKlingVideoBackend(DashScopeVideoBackend):
         *,
         entry: CatalogEntry | None = None,
     ) -> Usage:
+        caps = request.video_capabilities or cls.video_capabilities_for_model(model, entry)
+        has_audio = caps.audio_track_for_route("r2v" if request.reference_images else "i2v").has_audio_track
         return video_usage(
             request,
             result,
             seconds=request.duration_seconds,
             resolution=cls.contract.resolution(request).upper(),
-            audio=True,
+            audio=has_audio,
         )
 
     async def _build_payload_async(self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession) -> dict:
@@ -929,7 +931,11 @@ class DashScopeKlingVideoBackend(DashScopeVideoBackend):
                 reference_images=request.reference_images,
                 reference_audio_files=request.reference_audio_files,
             )
-        if not request.generate_audio:
+        effective_caps = request.video_capabilities or self.video_capabilities
+        if (
+            not request.generate_audio
+            and effective_caps.audio_track_for_route("r2v" if request.reference_images else "i2v").has_audio_track
+        ):
             raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self.model)
         self.contract.validate_inputs(request, self.model)
         parameters = self.contract.parameters(request, self.model)
