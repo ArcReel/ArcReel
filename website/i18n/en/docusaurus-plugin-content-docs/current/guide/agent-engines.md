@@ -124,6 +124,8 @@ Open **Settings → Agent → External access** and create an access token start
 - **Auto setup.** Copy the setup prompt to an external Agent to install `ArcReel/skills`, configure `/mcp`, and verify the connection with `list_projects`.
 - **Manual setup.** Copy ready-made commands or snippets for Claude Code, Codex (`~/.codex/config.toml`), Cursor (`.cursor/mcp.json`), or any Streamable HTTP MCP client. Replace `<YOUR_ARC_TOKEN>` with your full token and keep tokens out of version control.
 
+If you build your own client, send requests to `POST /mcp` and read progress notifications and results from the same response stream. The endpoint is stateless. Authenticated `GET /mcp` requests return `405 Method Not Allowed`.
+
 For HTTPS, SSE, CORS, and token requirements behind a reverse proxy, see [Environment variables](../ops/deployment.md#env-vars).
 
 ### Register third-party MCP servers {#third-party-mcp}

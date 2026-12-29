@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import signal
 import sqlite3
@@ -7,6 +8,32 @@ from contextlib import AsyncExitStack
 
 import httpx2
 import pytest
+
+
+async def _start_mcp_call(client: httpx2.AsyncClient, streams: AsyncExitStack, key: str):
+    mcp = await streams.enter_async_context(
+        client.stream(
+            "POST",
+            "/mcp",
+            headers={"Accept": "application/json, text/event-stream", "Authorization": f"Bearer {key}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "wait_for_cancellation", "_meta": {"progressToken": "shutdown"}},
+            },
+        )
+    )
+    mcp.raise_for_status()
+    assert mcp.headers["content-type"].startswith("text/event-stream")
+    mcp_lines = mcp.aiter_lines()
+    async for line in mcp_lines:
+        if line.startswith("data:"):
+            progress = json.loads(line.removeprefix("data:"))
+            assert progress["method"] == "notifications/progress"
+            assert progress["params"]["progressToken"] == "shutdown"
+            return mcp_lines
+    pytest.fail("MCP stream ended before the tool reported progress")
 
 
 @pytest.mark.local_port
@@ -58,7 +85,6 @@ async def test_one_sigterm_ends_three_streams_and_drains_only_the_running_task(t
                 paths = [
                     ("/api/v1/projects/demo/events/stream", "snapshot"),
                     ("/api/v1/projects/demo/assistant/sessions/session/entries/stream", "status"),
-                    ("/mcp", None),
                 ]
                 async with AsyncExitStack() as streams:
                     readers = []
@@ -71,15 +97,18 @@ async def test_one_sigterm_ends_three_streams_and_drains_only_the_running_task(t
                         response.raise_for_status()
                         assert response.headers["content-type"].startswith("text/event-stream")
                         reader = response.aiter_lines()
-                        if first_event:
-                            async for line in reader:
-                                if line == f"event: {first_event}":
-                                    break
-                            else:
-                                pytest.fail(f"{path} ended during handshake")
+                        async for line in reader:
+                            if line == f"event: {first_event}":
+                                break
+                        else:
+                            pytest.fail(f"{path} ended during handshake")
                         readers.append(reader)
+
+                    mcp_lines = await _start_mcp_call(client, streams, key)
                     proc.send_signal(signal.SIGTERM)
                     async with asyncio.timeout(4):
+                        async for line in mcp_lines:
+                            assert not line.startswith("data:"), line
                         for reader in readers:
                             async for _ in reader:
                                 pass

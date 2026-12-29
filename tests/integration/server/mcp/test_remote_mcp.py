@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 from pathlib import Path
@@ -271,6 +272,21 @@ async def test_remote_mcp_always_rejects_anonymous(remote_server, monkeypatch, a
     response = await _post_initialize(_mounted(remote_server))
 
     assert response.status_code == 401
+
+
+async def test_stateless_remote_mcp_rejects_authenticated_get(remote_server) -> None:
+    app = _mounted(remote_server)
+    async with (
+        remote_server.session_manager.run(),
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://localhost") as client,
+        asyncio.timeout(5),
+    ):
+        response = await client.get(
+            "/mcp", headers={"Accept": "text/event-stream", "Authorization": "Bearer arc-valid"}
+        )
+
+    assert response.status_code == 405
+    assert response.headers["allow"] == "POST"
 
 
 @pytest.mark.parametrize("path", ["/mcp", "/mcp/"])

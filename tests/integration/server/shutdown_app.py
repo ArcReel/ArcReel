@@ -7,12 +7,25 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from mcp.server.mcpserver import Context
 
 import server.app as server
 from lib.generation.generation_worker import WorkerStoppingError
 from lib.project.project_manager import get_project_manager
+from server.mcp.remote_mcp import build_remote_mcp_server
 
 app = server.app
+
+
+def shutdown_mcp_server():
+    mcp = build_remote_mcp_server()
+
+    @mcp.tool()
+    async def wait_for_cancellation(ctx: Context):
+        await ctx.report_progress(0)
+        await asyncio.Event().wait()
+
+    return mcp
 
 
 async def slow_render(task, *, claimed_provider_id):
@@ -48,6 +61,7 @@ async def seeded_lifespan(app):
 
 
 def create_app():
+    server.remote_mcp_host._server_factory = shutdown_mcp_server
     server.execute_generation_task = slow_render
     server.check_sandbox_available = lambda: False
     server.start_catalog_sync = lambda *_: None
