@@ -37,7 +37,7 @@ Drama, Narration, and Ad projects all support separate narration. The video mode
 3. In **Narration**, click **Generate narration**. Play the result to check pronunciation and pacing. After changing the text or voice, click **Regenerate narration**.
 4. To work on several shots, open **All shots**, click **Select**, check the shots you want, then choose **Narration**. **Fill missing** keeps usable audio. **Regenerate** also replaces narration on selected shots that already have it. Review the counts and skipped shots before submitting.
 
-In **Edit**, click a missing narration issue to select the clip that plays the narration. You can generate and preview it in **Narration** even when the video is ready. When exporting **With narration**, click **Fill 2 missing narration clips** if this timeline needs two recordings. Shots outside the timeline stay unchanged. Choose **Without narration** to skip them.
+In **Edit**, click a missing narration issue to select the clip that plays the narration. Click **Generate** under **Narration** even if the video is ready. Once the audio is ready, play it back or click **Regenerate** beside the heading. When exporting **With narration**, click **Fill 2 missing narration clips** if this timeline needs two recordings. Shots outside the timeline stay unchanged. Choose **Without narration** to skip them.
 
 If a line runs past its clip, ArcReel warns about overlaps and trims only the part past the end of the timeline. Choose **Post-production voiceover** if you plan to record the narration yourself.
 

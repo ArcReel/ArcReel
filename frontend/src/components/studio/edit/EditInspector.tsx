@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { AudioLines, Blend, Captions, ImageOff, Music, Pencil, Scissors, Trash2, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, Blend, Captions, ImageOff, Loader2, Music, Pencil, RotateCw, Scissors, Trash2, Volume2, VolumeX } from "lucide-react";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,8 +15,9 @@ import { useEditSession, type EditSession } from "./edit-session";
 import { IssueList, issueLabels } from "./EditIssues";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../shots/shot-draft";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
-import { useEpisodeScript, useShotEvaluations } from "../shots/episode-shots";
-import { NarrationAction, narrationPath, narrationText } from "../shots/NarrationAction";
+import { type EpisodeScriptRead, type ShotFacts, useEpisodeScript, useShotEvaluations } from "../shots/episode-shots";
+import { MixedSpeechAlert, NarrationPreview, NarrationSetup, narrationPath, narrationText, useShotNarration } from "../shots/NarrationAction";
+import { ShotEstimateFailure } from "../shots/ShotEstimate";
 import { GenerateButton } from "../shots/ShotInspector";
 import { useThumbnails } from "./TrackClipVideo";
 import { clipLabel, formatSeconds, timecode } from "./timeline-format";
@@ -276,6 +277,47 @@ function PercentSlider(props: NumericField) {
   );
 }
 
+function EditNarrationSection({ read, shot, clip, disabled }: {
+  read: EpisodeScriptRead;
+  shot: ShotFacts;
+  clip: EditClip;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation("dashboard");
+  const { mixed, canSpeak, setup, state, src, busy, queued, dirty, blocked, failure, generate } = useShotNarration(read, shot);
+  const section = { label: t("narration_section"), icon: <AudioLines aria-hidden /> };
+  if (mixed) return <Section {...section}><MixedSpeechAlert /></Section>;
+  if (failure) return <Section {...section}><ShotEstimateFailure failure={failure} /></Section>;
+  if (!src && (!canSpeak || setup === "loading" || (!busy && state?.status === "loading"))) return null;
+  if (!src && setup !== "ready") return <Section {...section}><NarrationSetup mode={setup} surface="shot" /></Section>;
+
+  const busyLabel = t(queued ? "narration_queued" : "narration_generating");
+  const regenerate = src && setup === "ready" && (
+    <Button size="xs" variant="ghost" disabled={disabled || blocked} onClick={() => void generate()}>
+      {busy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <RotateCw aria-hidden className="size-3" />}
+      {busy ? busyLabel : t("narration_regenerate_short")}
+    </Button>
+  );
+  return (
+    <Section {...section} detail={regenerate}>
+      {src ? <NarrationPreview src={src} description={narrationText(read.kind, shot.row)} /> : (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warn/25 bg-warn/8 py-2 pr-2 pl-3">
+          <span role="status" className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground/90">
+            {busy ? <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-warn" />
+              : <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn" />}
+            {busy ? busyLabel : t("narration_missing_hint")}
+          </span>
+          <Button size="xs" variant={clip.status === "ready" ? "default" : "outline"} className="shrink-0 rounded-full"
+            disabled={disabled || blocked} onClick={() => void generate()}>
+            <AudioLines aria-hidden />{t("narration_generate_short")}
+          </Button>
+        </div>
+      )}
+      {dirty && <p className="text-xs text-muted-foreground">{t("narration_save_first")}</p>}
+    </Section>
+  );
+}
+
 function ClipFields({ clip, session }: { clip: EditClip; session: EditSession }) {
   const read = useEpisodeScript();
   const shot = read.shots.find(item => item.id === clip.unit_id);
@@ -434,12 +476,7 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
         </Section>
       )}
       {shot && !deleted && clip.carries_narration && (narrationText(read.kind, shot.row) || narrationPath(shot.row)) && (
-        <Section label={t("narration_section")} icon={<AudioLines aria-hidden />}
-          detail={clip.narration?.end != null ? t("narration_ready")
-            : readout.issues.some(issue => issue.code === "narration_missing" && issue.unit_id === shot.id)
-              ? <span className="rounded-md bg-warn/10 px-1.5 py-0.5 text-warn">{t("narration_absent")}</span> : null}>
-          <NarrationAction read={read} shot={shot} disabled={session.exportRevision === null || !!session.prompt} />
-        </Section>
+        <EditNarrationSection read={read} shot={shot} clip={clip} disabled={session.exportRevision === null || !!session.prompt} />
       )}
       {!!clip.subtitles?.length && <Section label={t("edit_view_track_subtitles")} icon={<Captions aria-hidden />}
         detail={<span className="rounded-md bg-muted px-1.5 py-0.5">{clip.subtitles.length}</span>}>
