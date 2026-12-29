@@ -541,6 +541,42 @@ def test_preview_propagates_database_failure_in_existing_project(media_env: _Env
         )
 
 
+def test_patch_removes_only_displaced_character_and_product_originals(media_env: _Env) -> None:
+    media_env.enable_object_storage()
+
+    def upload(target: str, color: tuple[int, int, int]) -> str:
+        response = media_env.client.post(
+            f"/api/v1/projects/demo/upload/{target}",
+            files={"file": ("ref.png", _img_bytes("PNG", color), "image/png")},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["path"]
+
+    character = upload("character_ref?name=Alice", (10, 0, 0))
+    first = upload("product_ref?name=Mug", (0, 10, 0))
+    second = upload("product_ref?name=Mug", (0, 0, 10))
+    assert len(media_env.bucket.objects) == 3
+
+    cleared = media_env.client.patch("/api/v1/projects/demo/characters/Alice", json={"reference_image": ""})
+    assert cleared.status_code == 200, cleared.text
+    assert media_env.pm.load_project("demo")["characters"]["Alice"]["reference_image"] == ""
+    assert not (media_env.project_dir / character).exists()
+    assert get_unversioned_media_locator(media_env.project_dir, character) is None
+    assert len(media_env.bucket.objects) == 2
+
+    updated = media_env.client.patch("/api/v1/projects/demo/products/Mug", json={"reference_images": [second]})
+    assert updated.status_code == 200, updated.text
+    assert media_env.pm.load_project("demo")["products"]["Mug"]["reference_images"] == [second]
+    assert not (media_env.project_dir / first).exists()
+    assert get_unversioned_media_locator(media_env.project_dir, first) is None
+    retained = get_unversioned_media_locator(media_env.project_dir, second)
+    assert retained
+    assert retained.stored
+    assert media_env.bucket.objects == {
+        (OLD_BUCKET, retained.stored.key): (media_env.project_dir / second).read_bytes()
+    }
+
+
 def test_product_ref_sequence_does_not_collide_after_cache_eviction(media_env: _Env) -> None:
     """清掉商品原图本地工作缓存后再上传多格式新图，不撞序号、不覆盖远端旧图。"""
     media_env.enable_object_storage()
