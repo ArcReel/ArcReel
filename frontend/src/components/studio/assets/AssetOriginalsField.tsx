@@ -1,6 +1,6 @@
 import { materialsApi } from "@/api/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImagePlus, Loader2, Upload, X } from "lucide-react";
 import { API } from "@/api";
@@ -19,6 +19,7 @@ import { useTrackWrite } from "./model/useAssetWrites";
 const IMAGE_ACCEPT = ".png,.jpg,.jpeg,.webp";
 
 type OriginalsAssetType = "character" | "product";
+type Removal = { kind: "remove"; index: number; path: string };
 
 interface AssetOriginalsFieldProps {
   projectName: string;
@@ -37,12 +38,31 @@ export function AssetOriginalsField({
 }: AssetOriginalsFieldProps) {
   const { t } = useTranslation(["assets", "dashboard"]);
   const inputRef = useRef<HTMLInputElement>(null);
-  const [pending, setPending] = useState<"upload" | "remove" | null>(null);
+  const uploadButton = useRef<HTMLButtonElement>(null);
+  const removeButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const focusAfterRemoval = useRef<Removal | null>(null);
+  const [pending, setPending] = useState<"upload" | Removal | null>(null);
   const uploading = pending === "upload";
   const disabled = busy || pending !== null;
   const [viewing, setViewing] = useState<string | null>(null);
   const viewingIndex = viewing === null ? -1 : paths.indexOf(viewing);
-  if (viewing !== null && viewingIndex < 0) setViewing(null);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 外部刷新移除预览图时清除选择，避免同路径重新上传后自动打开
+    if (viewing !== null && viewingIndex < 0) setViewing(null);
+  }, [viewing, viewingIndex]);
+
+  useLayoutEffect(() => {
+    const removed = focusAfterRemoval.current;
+    if (!removed || disabled || paths.includes(removed.path)) return;
+    focusAfterRemoval.current = null;
+    if (document.activeElement !== document.body) return;
+    const target = paths.length === 0
+      ? uploadButton.current
+      : removeButtons.current[Math.min(removed.index, paths.length - 1)];
+    target?.focus();
+  }, [disabled, paths]);
+
   const track = useTrackWrite();
   const fingerprints = useProjectsStore((s) => s.assetFingerprints);
   const multiple = assetType === "product";
@@ -64,14 +84,16 @@ export function AssetOriginalsField({
   const refresh = () =>
     refreshAfterWrite(projectName, t, { invalidateKeys: [buildEntityRevisionKey(assetType, name)] });
 
-  const remove = async (index: number) => {
+  const remove = async (index: number, restoreFocus: boolean) => {
     if (disabled || rejectIfImageBusy()) return;
     const patch = multiple
       ? { reference_images: paths.filter((_, i) => i !== index) }
       : { reference_image: "" };
-    setPending("remove");
+    const removal: Removal = { kind: "remove", index, path: paths[index] };
+    setPending(removal);
     try {
-      await track(updateAssetFields(projectName, assetType, name, patch).then(refresh));
+      const result = await track(updateAssetFields(projectName, assetType, name, patch).then(refresh));
+      if (restoreFocus && result === "success") focusAfterRemoval.current = removal;
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
@@ -122,6 +144,7 @@ export function AssetOriginalsField({
       {urls.length > 0 ? (
         <ul className="flex flex-wrap gap-2">
           {thumbUrls.map((url, index) => {
+            const removing = pending !== "upload" && pending?.index === index && pending.path === paths[index];
             const removeLabel = multiple
               ? t("assets:original_remove_indexed", { name, index: index + 1 })
               : t("assets:original_remove", { name });
@@ -141,12 +164,22 @@ export function AssetOriginalsField({
                 </button>
                 <Tooltip>
                   <TooltipTrigger
-                    render={<button type="button" disabled={disabled} />}
+                    render={
+                      <button
+                        ref={(button) => { removeButtons.current[index] = button; }}
+                        type="button"
+                        disabled={disabled}
+                      />
+                    }
                     aria-label={removeLabel}
-                    onClick={() => void remove(index)}
-                    className="focus-ring absolute right-1 top-1 flex size-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-50"
+                    aria-busy={removing}
+                    onClick={(event) => {
+                      const keyboard = event.detail === 0 && event.currentTarget === document.activeElement;
+                      void remove(index, keyboard);
+                    }}
+                    className="focus-ring absolute right-1 top-1 flex size-6 items-center justify-center rounded-full bg-black/65 text-white transition-transform active:scale-95 hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <X aria-hidden className="size-4" />
+                    {removing ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <X aria-hidden className="size-4" />}
                   </TooltipTrigger>
                   <TooltipContent>{removeLabel}</TooltipContent>
                 </Tooltip>
@@ -156,6 +189,7 @@ export function AssetOriginalsField({
         </ul>
       ) : (
         <button
+          ref={uploadButton}
           type="button"
           onClick={openFilePicker}
           disabled={disabled}
