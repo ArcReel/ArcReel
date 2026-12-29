@@ -129,9 +129,8 @@ async def test_upstream_releases(http_mock, monkeypatch, fallback, system, machi
         codex.respond(json={"tag_name": "rust-v0.180.0"})
         pi.respond(json={"tag_name": "v1.10.0"})
 
-    async with httpx2.AsyncClient() as client:
-        monkeypatch.setattr(cli_updates, "get_http_client", lambda: client)
-        result = await CliUpdateChecker().check_engines(["claude_code", "codex", "acp", "pi"])
+    monkeypatch.setattr(cli_updates, "resolve_cli_proxy_env", lambda: ({}, False))
+    result = await CliUpdateChecker().check_engines(["claude_code", "codex", "acp", "pi"])
     assert {kind: info.latest_version for kind, info in result.items()} == {
         "claude_code": "2.1.357",
         "codex": "0.180.0",
@@ -207,9 +206,8 @@ async def test_slow_primary_leaves_time_for_proxied_github_fallback(http_mock, m
     http_mock.get("https://proxy.example/https://api.github.com/repos/openai/codex/releases/latest").respond(
         json={"tag_name": "rust-v1.2.3"}
     )
-    async with httpx2.AsyncClient() as client:
-        monkeypatch.setattr(cli_updates, "get_http_client", lambda: client)
-        result = await CliUpdateChecker().check_engines(["codex"], proxy_prefix="https://proxy.example/")
+    monkeypatch.setattr(cli_updates, "resolve_cli_proxy_env", lambda: ({}, False))
+    result = await CliUpdateChecker().check_engines(["codex"], proxy_prefix="https://proxy.example/")
     assert result["codex"].latest_version == "1.2.3"
 
 
