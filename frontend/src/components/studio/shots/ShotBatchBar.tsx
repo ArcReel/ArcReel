@@ -1,5 +1,6 @@
 import { CandidateCount } from "../shared/CandidateControls";
-import { useShotsView, type ShotFacts } from "./episode-shots";
+import { NarrationSetup, narrationText, useNarrationSetup } from "./NarrationAction";
+import { useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import type { WorkflowAdmission } from "@/types/workflow";
 import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { useMemo, useState } from "react";
@@ -21,9 +22,11 @@ import { useStudio, useStudioProject } from "../studio-context";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
 import { reviewableGrids, useEpisodeGrids } from "./ShotGridSplit";
 
-type BatchAction = "storyboard" | "video";
+type BatchAction = "storyboard" | "video" | "narration";
 
-export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: string[]; shots: ShotFacts[]; reference: boolean }) {
+export function ShotBatchBar({ picked: chosen, read }: { picked: string[]; read: EpisodeScriptRead }) {
+  const { shots } = read;
+  const reference = read.kind === "video_units";
   const { t } = useTranslation("dashboard");
   const { location, openFocus } = useStudio();
   const episode = location.episode!;
@@ -40,22 +43,35 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
   const supportsGrid = !reference && project?.content_mode !== "ad";
   const grids = useEpisodeGrids();
   const [action, setAction] = useState<BatchAction>(reference ? "video" : "storyboard");
+  const narration = action === "narration";
+  const setup = useNarrationSetup(narration);
+  const needsSetup = narration && setup !== "ready";
+  const actions: { value: BatchAction; label: string }[] = [];
+  if (!reference) actions.push({ value: "storyboard", label: t("shots_preview_image") });
+  actions.push({ value: "video", label: t("shots_preview_video") });
+  if (narration || project?.content_mode !== "drama" || project.narration_delivery === "use_tts" ||
+      shots.some(shot => narrationText(read.kind, shot.row))) {
+    actions.push({ value: "narration", label: t("narration_section") });
+  }
   const [count, setCount] = useState(1);
   const [redo, setRedo] = useState(false);
   const [gridSelected, setGrid] = useState(false);
-  const grid = supportsGrid && gridSelected;
+  const grid = action === "storyboard" && supportsGrid && gridSelected;
   // 退场时仍在显示上次勾选，异步回执从退出选择这一刻起交给通知。
   const [{ selecting }] = useShotsView();
   const key = JSON.stringify([selecting, location.project, episode, action, redo, grid, chosen, picked]);
   const { busy, receipt: shown, clear, submit } = useBatchReceipt<ShotReceipt>(location.project, key);
   // 空选不请求：unit_ids 省略即全集，不能作为空选的退化。
   const selection = useMemo<GenerationEstimateRequest | null>(() => {
-    if (!picked.length) return null;
+    if (!picked.length || needsSetup) return null;
+    if (action === "narration") return {
+      scope: "batch", action: "narration_audio", episode_id: episode, unit_ids: picked, force: redo,
+    };
     const base = { scope: "batch", episode_id: episode, unit_ids: picked, force: redo, ...(count > 1 ? { count } : {}) } as const;
     return action === "storyboard"
       ? { ...base, action, ...(grid ? { storyboard_method: "grid" as const } : {}) }
       : { ...base, action };
-  }, [action, count, episode, grid, picked, redo]);
+  }, [action, count, episode, grid, needsSetup, picked, redo]);
   const { request, state, tiers } = useShotEstimate(selection, chosen);
   const priced = state?.status === "ready" ? state.estimate : null;
   const estimate: GenerationEstimate | null = unsaved.length
@@ -111,16 +127,16 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
     <div data-testid="shot-batch" className="glass-surface relative flex min-h-0 flex-col overflow-hidden rounded-2xl text-sm">
       <div className="min-h-0 space-y-2 overflow-y-auto p-3 max-md:overscroll-contain max-md:wrap-anywhere max-md:[&_.shot-seg]:max-w-full max-md:[&_.sg-seg-label]:whitespace-normal">
         <div className="flex flex-wrap items-center gap-2">
-          {!shown && <CandidateCount count={count} change={setCount} disabled={busy} />}
-          {!reference && <SegmentedControl<BatchAction> className="shot-seg" label={t("shots_batch_action")} value={action} onChange={setAction}
-            options={[{ value: "storyboard", label: t("shots_preview_image") }, { value: "video", label: t("shots_preview_video") }]} />}
+          {!shown && !narration && <CandidateCount count={count} change={setCount} disabled={busy} />}
+          {actions.length > 1 && <SegmentedControl<BatchAction> className="shot-seg" label={t("shots_batch_action")} value={action} onChange={setAction}
+            options={actions} />}
           <SegmentedControl className="shot-seg" label={t("shots_batch_mode")} value={redo ? "redo" : "missing"} onChange={(v) => setRedo(v === "redo")}
             options={[{ value: "missing", label: t("shots_batch_missing") }, { value: "redo", label: t("shots_batch_redo") }]} />
           {supportsGrid && action === "storyboard" && <SegmentedControl className="shot-seg" label={t("shots_batch_method")}
             value={grid ? "grid" : "single"} onChange={(v) => setGrid(v === "grid")}
             options={[{ value: "single", label: t("shots_batch_single") }, { value: "grid", label: t("shots_batch_grid") }]} />}
         </div>
-        {shown ? <BatchReceipt result={shown} /> : (
+        {shown ? <BatchReceipt result={shown} /> : needsSetup ? <NarrationSetup mode={setup} surface="batch" /> : (
           <>
             {tiers && <ShotDurationConfirmation tiers={tiers} />}
             <p data-testid="shot-batch-summary" className="tabular-nums" aria-live="polite">
@@ -131,7 +147,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
                     picked: chosen.length, fresh: counts.fresh, redone: counts.redone, skipped: counts.skipped,
                   })}
             </p>
-            <ShotEstimateFacts state={state} count={count} />
+            {!narration && <ShotEstimateFacts state={state} count={count} />}
             {action === "storyboard" && grid && picked.length > 0 && (
               <p className="text-xs text-muted-foreground">{t("shots_batch_grid_flow")}</p>
             )}
@@ -157,7 +173,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
         <div className="flex flex-wrap items-center justify-end gap-2">
           {shown ? (
             <Button size="sm" variant="outline" onClick={clear}>{t("common:close")}</Button>
-          ) : (
+          ) : needsSetup ? null : (
             <>
               <Button size="sm" variant="outline" disabled={!estimate?.targets.length || busy || (tiers && !tiers.checked)} onClick={handoff}>
                 <Bot aria-hidden />{t("shots_handoff")}
@@ -165,8 +181,9 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
               <Button size="sm" className="h-auto min-h-7 whitespace-normal max-md:max-w-full max-md:flex-wrap" disabled={!estimate?.targets.length || busy || (tiers && !tiers.checked)}
                 onClick={generate}>
                 <Sparkles aria-hidden />
-                <span>{t(redo ? "shots_batch_submit_redo" : "shots_batch_submit", { count: estimate?.targets.length ?? 0 })}</span>
-                {state && state.status !== "failed" && <span className="tabular-nums">{estimateTotalText(state)}</span>}
+                <span>{t(narration ? "narration_batch_generate" : redo ? "shots_batch_submit_redo" : "shots_batch_submit",
+                  { count: estimate?.targets.length ?? 0 })}</span>
+                {!narration && state && state.status !== "failed" && <span className="tabular-nums">{estimateTotalText(state)}</span>}
               </Button>
             </>
           )}
@@ -212,7 +229,8 @@ function handoffText(
   scope: { episode: number; action: BatchAction; redo: boolean; grid: boolean },
   t: TFunction<"dashboard">,
 ) {
-  const action = t(scope.action === "storyboard" ? (scope.grid ? "shots_handoff_action_grid" : "shots_handoff_action_storyboard") : "shots_handoff_action_video");
+  const action = t(scope.action === "narration" ? "narration_section" : scope.action === "video" ? "shots_handoff_action_video"
+    : scope.grid ? "shots_handoff_action_grid" : "shots_handoff_action_storyboard");
   const mode = t(scope.redo ? "shots_batch_redo" : "shots_batch_missing");
   // 只交接可执行的镜头；没有可执行镜头时按钮不可用。
   const lines = [

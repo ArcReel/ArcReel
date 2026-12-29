@@ -45,6 +45,14 @@ export const generationApi = {
     });
   },
 
+  /** @enqueue */
+  async generateTts(project: string, file: string, unit: string): Promise<SingleTaskSubmission> {
+    return apiTransport.request(`/projects/${encodeURIComponent(project)}/generate/tts/${encodeURIComponent(unit)}`, {
+      method: "POST",
+      body: JSON.stringify({ script_file: file }),
+    });
+  },
+
   async getAudioBackendVoices(
     projectName: string,
     options: { signal?: AbortSignal } = {}

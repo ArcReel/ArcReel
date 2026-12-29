@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import i18n, { SUPPORTED_LANGUAGES } from "@/i18n";
-import { skipReasonText } from "./generation-text";
+import { shotSkipReasonText, skipReasonText } from "./generation-text";
 
 afterEach(async () => { await i18n.changeLanguage("zh"); });
 
@@ -18,4 +18,13 @@ it.each(SUPPORTED_LANGUAGES)("renders actionable video skip reasons in %s", asyn
     expect(brief).not.toBe(i18n.t("workflow:problem_fallback_unknown"));
     expect(brief).not.toContain("{{");
   }
+});
+
+it.each(SUPPORTED_LANGUAGES)("explains skipped narration without exposing problem codes in %s", async (language) => {
+  await i18n.changeLanguage(language);
+  const reasons = ["tts_not_applicable", "reuse", "unsaved", "mixed_speech"];
+  const labels = reasons.map(reason => shotSkipReasonText({ reason }, "narration"));
+  expect(new Set(labels).size).toBe(reasons.length);
+  expect(labels).not.toContain(i18n.t("workflow:problem_fallback_unknown"));
+  expect(shotSkipReasonText({ reason: "reuse" }, "narration")).not.toBe(skipReasonText({ reason: "reuse" }));
 });

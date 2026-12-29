@@ -7,6 +7,7 @@ missing-only 选择只服务于用户显式要求生成旁白配音的这个入�
 """
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,9 +28,11 @@ from lib.generation.generation_result import (
     GenerationProblemCode,
     GenerationResultBuilder,
     GenerationSelection,
+    artifact_is_reusable,
     normalize_requested_ids,
     record_batch_outcomes,
     select_generation_targets,
+    select_observed_targets,
 )
 from lib.i18n import _ as i18n_message
 from lib.infra.api_errors import UnprocessableError
@@ -140,6 +143,7 @@ class GenerateNarrationAudioRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     script: ScriptFilename = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
+    force: bool = True
     segment_ids: RequestedIds | SkipJsonSchema[None] = Field(
         default=None,
         description="当前剧本骨架的单元 ID 列表；省略则只选缺旁白配音的 narrator 单元",
@@ -206,6 +210,13 @@ async def generate_narration_audio(
                 requested_ids=segment_ids,
                 resolver=resolver,
             )
+            if segment_ids is not None and not request.value.force:
+                # 先限定镜号，再复用清单判断，保留查无此镜的逐项回执。
+                selection = replace(
+                    select_observed_targets(selection.targets, None),
+                    mode=selection.mode,
+                    unmatched_ids=selection.unmatched_ids,
+                )
             return resolver, selection, admission_problems
 
         resolver, selection, admission_problems = await asyncio.to_thread(select_targets)
@@ -244,7 +255,10 @@ async def generate_narration_audio(
             preflight = builder.build()
             return ToolOutcome(
                 value={
-                    "targets": [{"unit_id": spec.unit_id or spec.resource_id} for spec in specs],
+                    "targets": [
+                        {"unit_id": state.unit_id, "kind": "redo" if artifact_is_reusable(state) else "new"}
+                        for state in targets
+                    ],
                     "skipped": [estimate_skip(item.unit_id, item.problem) for item in preflight.items if item.problem]
                     + [{"unit_id": item.unit_id, "reason": "reuse"} for item in preflight.skipped],
                     "estimated_cost": None,

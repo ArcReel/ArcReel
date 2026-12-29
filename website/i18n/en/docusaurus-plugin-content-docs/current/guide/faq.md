@@ -49,7 +49,7 @@ Configure API keys under **Global settings → Providers & Models** to share one
 2. **Video generation.** At least one ready video provider. Likewise, keep automatic selection when it already covers Storyboard to Video and Reference to Video, and select a manual default under **Default Models** only when needed.
 3. **ArcReel Agent.** When no Agent exists yet, enabling a supported text model on a compatible provider automatically creates a default Agent; you can also add a subscription or local program connection under **My Agents**. If an existing Agent's bound provider becomes unavailable, enabling a text model on another provider will not repair that Agent automatically—open **My Agents** and rebind the provider Agent to a ready compatible provider (subscription and local program Agents cannot be rebound; delete and recreate them, or add a new ready Agent).
 
-Voiceover (TTS) is optional for the basic configuration check, but an audio provider is still required for Narration/Commentary projects using **TTS narration** or when generating character reference audio with TTS. Text, image, video, and audio can mix different providers. Do not paste third-party relay keys into built-in vendor cards, and do not call image or video models with text-only subscription keys (such as Coding Plan). When the missing-provider banner appears at the top of the **Providers** page, click a capability chip (such as **Image** or **Video**) to filter providers by that missing capability. See [Providers and models](./providers.md).
+Voiceover (TTS) is optional for the basic configuration check, but an audio provider is still required for any project using **TTS narration** or when generating character reference audio with TTS. Text, image, video, and audio can mix different providers. Do not paste third-party relay keys into built-in vendor cards, and do not call image or video models with text-only subscription keys (such as Coding Plan). When the missing-provider banner appears at the top of the **Providers** page, click a capability chip (such as **Image** or **Video**) to filter providers by that missing capability. See [Providers and models](./providers.md).
 
 ### Can I run ArcReel Agent with an OpenAI-compatible API only? {#openai-compatible-agent}
 
@@ -103,7 +103,9 @@ Approve reference sheets before batching storyboards and videos, verify asset me
 
 ### What voiceover and character voice options does ArcReel support? {#voice-over-support}
 
-Standalone TTS narration is available for **Narration/Commentary** projects via **TTS narration** or **Post-production voiceover** in project settings. For in-video character speech, text descriptions work across modes, while **Reference audio** requires a reference-to-video project, a video model that supports reference audio, and reference audio configured on every speaking character. See [Editing, voiceover, and export](./editing-and-export.md).
+Drama, Narration, and Ad projects can all use TTS narration. Video generation leaves out the narrator’s voice. Choose a TTS model and voice in project settings, save the shot text, then click **Generate narration** in **Storyboard**. In **Edit**, select the clip that carries the narration and click **Generate** under **Narration**. In **All shots**, check the shots you want to narrate. At export, you can fill just the gaps on the current timeline. See [Voiceover and character speech](./editing-and-export.md#voiceover-and-speech).
+
+For character dialogue, the video model uses a voice description by default. **Reference audio** requires a Reference to Video project, a compatible video model, and reference audio for each speaking character.
 
 ### Where can I check spend, and how do I control costs? {#view-and-control-cost}
 

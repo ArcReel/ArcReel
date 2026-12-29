@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import { makeTask } from "@/test/factories";
+import { seedTasks } from "@/test/task-state";
 import { EpisodeGridsProvider } from "./ShotGridSplit";
 import { episodesApi } from "@/api/episodes";
 import { useTasksStore } from "@/stores/tasks-store";
@@ -648,6 +649,7 @@ it("warns on storyboard drama shots when inline <say> dialogue and dedicated voi
   inspector(dramaRead);
 
   expect(screen.getByTestId("mixed-speech-alert")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /旁白配音/ })).not.toBeInTheDocument();
   expect(screen.getByTestId("say-speaker-badge")).toHaveTextContent("林晓");
   expect(screen.getByRole("textbox", { name: "画外音" })).toHaveValue("夜色渐沉。");
 });
@@ -699,4 +701,91 @@ it("saves empty string when clearing persisted voiceover", async () => {
       }),
     ),
   );
+});
+
+const voicedProject = {
+  title: "Demo", content_mode: "drama", style: "", characters: {},
+  narration_delivery: "use_tts", audio_backend: "provider/model", narration_voice: "Alice",
+} as const;
+
+it("只提交已保存的画外音，提交中、排队和运行时都不能重复生成", async () => {
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: { ...voicedProject, episodes: [] } });
+  const request = vi.spyOn(API, "request").mockResolvedValue({ task_id: "tts-1", deduped: false });
+  const scene = { scene_id: target.id, voiceover: "夜色渐沉。" };
+  inspector({ ...read, kind: "scenes", shots: [shotFacts(scene, "scenes")] });
+  const card = screen.getByRole("region", { name: "旁白配音" });
+  expect(screen.getByRole("region", { name: "视频" })).not.toContainElement(card);
+  const input = within(card).getByRole("textbox", { name: "画外音" });
+  fireEvent.change(input, { target: { value: "天亮了。" } });
+  const button = screen.getByRole("button", { name: "生成旁白配音" });
+  expect(button).toBeDisabled();
+  expect(screen.getByText("保存改动后再生成")).toBeVisible();
+  fireEvent.change(input, { target: { value: scene.voiceover } });
+  fireEvent.click(button);
+  expect(button).toBeDisabled();
+  expect(request).toHaveBeenCalledWith("/projects/demo/generate/tts/E1S01", {
+    method: "POST", body: JSON.stringify({ script_file: "episode_1.json" }),
+  });
+  for (const status of ["queued", "running"] as const) {
+    const task = makeTask({ project_name: "demo", resource_id: target.id, task_id: "tts-1", task_type: "tts", media_type: "audio", status });
+    await act(async () => seedTasks([task]));
+    expect(screen.getByRole("button", { name: status === "queued" ? "旁白配音排队中" : "正在生成旁白配音" })).toBeDisabled();
+  }
+});
+
+it("只试听可复用的旁白音频，使用全局模型和音色重新生成", async () => {
+  catalogWithoutDefaults();
+  vi.mocked(API.getSystemConfig).mockResolvedValue({
+    settings: { default_image_backend: "", default_video_backend: "", default_audio_backend: "provider/model", narration_voice: "Alice", video_generate_audio: true, video_poll_timeout_seconds: 60 },
+    options: { image_backends: [], video_backends: [], text_backends: [] },
+  });
+  useProjectsStore.setState({
+    currentProjectData: { ...voicedProject, episodes: [], audio_backend: null, narration_voice: null },
+    assetFingerprints: { "audio/E1S01.wav": 37 },
+  });
+  const generate = vi.spyOn(API, "generateTts").mockResolvedValue({ task_id: "tts", deduped: false });
+  vi.mocked(API.estimateGeneration).mockImplementation(async (_, request) => ({
+    targets: [], estimated_cost: null, unpriced_count: 0,
+    skipped: request.action === "narration_audio" ? [{ unit_id: target.id, reason: "reuse" }] : [],
+  }));
+  const unit = { unit_id: target.id, text: "远景", voiceover: "列车驶离。", generated_assets: { narration_audio: "audio/E1S01.wav" } };
+  inspector({ ...read, kind: "video_units", shots: [shotFacts(unit, "video_units")] });
+  const card = screen.getByRole("region", { name: "旁白配音" });
+  expect(within(card).getByRole("textbox", { name: "画外音" })).toHaveValue("列车驶离。");
+  await within(card).findByRole("button", { name: "播放" });
+  const audio = card.querySelector("audio");
+  expect(audio).not.toHaveAttribute("controls");
+  expect(audio).toHaveAttribute("preload", "metadata");
+  expect(audio).toHaveAttribute("src", expect.stringMatching(/\/files\/demo\/audio\/E1S01.wav\?v=37$/));
+  fireEvent.click(screen.getByRole("button", { name: "重新生成配音" }));
+  expect(generate).toHaveBeenCalledWith("demo", "episode_1.json", target.id);
+});
+
+it("后期配音项目可试听已有音频", () => {
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: { ...voicedProject, episodes: [], narration_delivery: "post_production" } });
+  useProjectsStore.setState({ assetFingerprints: { "audio/old.wav": 12 } });
+  inspector({ ...read, shots: [shotFacts({ ...original, generated_assets: { narration_audio: "audio/old.wav" } }, "segments")] });
+  const card = screen.getByRole("region", { name: "旁白配音" });
+  expect(card.querySelector("audio")).toHaveAttribute("src", expect.stringContaining("audio/old.wav?v=12"));
+  expect(within(card).queryByRole("button", { name: /生成/ })).not.toBeInTheDocument();
+});
+
+it("后期配音没有音频时解释交付方式，设置入口直达配音页", () => {
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: { ...voicedProject, episodes: [], narration_delivery: "post_production" } });
+  inspector();
+  expect(screen.getByText(/当前使用后期配音/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "配音设置" }));
+  expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "voice" }));
+  expect(screen.queryByRole("button", { name: "生成旁白配音" })).not.toBeInTheDocument();
+});
+
+
+it("画外音为空时只显示输入框，有文案但缺音色时提示配置", () => {
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: { ...voicedProject, episodes: [], narration_voice: "" } });
+  inspector({ ...read, kind: "scenes", shots: [shotFacts({ scene_id: target.id }, "scenes")] });
+  const card = within(screen.getByRole("region", { name: "旁白配音" }));
+  expect(card.queryByRole("button")).not.toBeInTheDocument();
+  fireEvent.change(card.getByRole("textbox", { name: "画外音" }), { target: { value: "夜幕降临。" } });
+  expect(card.getByText("需先配置配音模型和音色")).toBeVisible();
+  expect(card.getByRole("button", { name: "去配音设置" })).toBeEnabled();
 });

@@ -90,6 +90,15 @@ export async function enqueueGeneration(projectName: string, request: Generation
   return result;
 }
 
+export async function enqueueNarration(project: string, file: string, unit: string) {
+  const result = await submitSingle(
+    [markResource(project, "tts", unit, "tts")],
+    () => API.generateTts(project, file, unit),
+  );
+  notifyEnqueued(result.deduped, result.message ?? null);
+  void useTasksStore.getState().refreshTasks();
+}
+
 export async function enqueueCharacterVoiceSample(
   projectName: string,
   name: string,

@@ -19,7 +19,7 @@ import { ShotPresence } from "./ShotPresence";
 import { ShotBatchBar } from "./ShotBatchBar";
 
 /**
- * 全集网格：只盖住舞台。点「选择」后才出现勾选；批量栏只作用于勾选集合，与付费按钮共用同一份逐镜估算。
+ * 全集网格：只盖住舞台。点「选择」后才出现勾选；批量生成仅处理勾选的镜头。
  */
 export function ShotGrid({ read, open = true, instant }: { read: EpisodeScriptRead; open?: boolean; instant?: boolean }) {
   return <ShotPresence className="shot-grid absolute inset-0 z-sticky" instant={instant}>
@@ -50,7 +50,6 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
     const chosen = new Set(view.picked);
     return read.shots.filter((shot) => chosen.has(shot.id)).map((shot) => shot.id);
   }, [read.shots, view.picked]);
-  const reference = read.kind === "video_units";
   const scrollKey = `shots.grid:${location.episode}`;
   const scroll = useStudioScrollMemory<HTMLDivElement>(scrollKey);
   const [restoring] = useState(() => !!useStudioStore.getState().pendingScroll[scrollKey]);
@@ -165,7 +164,7 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
         )}
       </div>
       <ShotPresence className="shot-batch mx-2.5 mb-2.5 flex max-h-[60%] shrink-0 flex-col">
-        {view.selecting && <ShotBatchBar picked={pickedIds} shots={read.shots} reference={reference} />}
+        {view.selecting && <ShotBatchBar picked={pickedIds} read={read} />}
       </ShotPresence>
     </section>
   );

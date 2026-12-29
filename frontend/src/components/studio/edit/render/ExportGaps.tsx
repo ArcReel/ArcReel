@@ -1,8 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ImageOff } from "lucide-react";
+import { ImageOff, Loader2 } from "lucide-react";
+import { enqueueGeneration } from "@/actions/generation";
+import { useAppStore } from "@/stores/app-store";
+import { errMsg } from "@/utils/async";
 import { Button } from "@/components/ui/button";
-import { type SkipReason, estimateTotalText, quotedCostText, memberReceiptText, skipReasonText } from "@/components/shared/generation/generation-text";
+import { type SkipReason, estimateTotalText, quotedCostText, memberReceiptText, shotSkipReasonText, skipReasonText } from "@/components/shared/generation/generation-text";
 import { isResourceBusy, useActiveResourceIds, useTasksStore } from "@/stores/tasks-store";
 import type { FocusTarget, GenerationEstimate, GenerationSubmission } from "@/types";
 import type { EditTimelineReadout } from "@/types/edit-timeline";
@@ -14,14 +17,83 @@ import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../../
 
 import { useThumbnails } from "../TrackClipVideo";
 import { clipLabel } from "../timeline-format";
+import { NarrationSetup, useNarrationSetup } from "../../shots/NarrationAction";
 import { useEpisodeScript } from "../../shots/episode-shots";
-import { missingShots } from "./edit-render-model";
+import { issueUnitIds, missingShots } from "./edit-render-model";
 
 type Submission = { result: GenerationSubmission; estimate: GenerationEstimate };
 
-export function ExportGaps({ view, close, disabled, checkSelection }: {
-  view: EditTimelineReadout; close: () => void; disabled: boolean; checkSelection: () => Promise<boolean>;
-}) {
+interface GapProps {
+  view: EditTimelineReadout;
+  close: () => void;
+  disabled: boolean;
+  checkSelection: () => Promise<boolean>;
+}
+
+export function ExportGaps({ withNarration, ...props }: GapProps & { withNarration: boolean }) {
+  // 时间线按片段顺序报告缺口。同一镜号只需合成一次。
+  const ids = issueUnitIds(props.view.issues.filter(issue => issue.code === "narration_missing"));
+  return <>
+    {withNarration && ids.length > 0 && (
+      <NarrationGaps key={JSON.stringify(ids)} {...props} ids={ids} />
+    )}
+    <VideoGaps {...props} />
+  </>;
+}
+
+function NarrationGaps({ view, ids, close, disabled, checkSelection }: GapProps & { ids: string[] }) {
+  const { t } = useTranslation("dashboard");
+  const { location: { project } } = useStudio();
+  const { episode } = view.timeline;
+  const setup = useNarrationSetup();
+  const [checking, setChecking] = useState(false);
+  const active = useActiveResourceIds("tts", project);
+  const busy = checking || ids.some(id => active.has(id));
+  const dirty = useShotDrafts(s => ids.some(id => {
+    const draft = s.drafts[shotDraftKey({ project, episode, id })];
+    return isDirty(draft) || isShotDraftPending(draft);
+  }));
+  const available = !disabled && !dirty && setup === "ready";
+  const current = useRef(false);
+  useLayoutEffect(() => {
+    current.current = available;
+    return () => { current.current = false; };
+  }, [available]);
+
+  const generate = async () => {
+    if (!available || busy) return;
+    setChecking(true);
+    try {
+      if (!await checkSelection() || !current.current || ids.some(id => isResourceBusy("tts", project, id))) return;
+      const { generation_batch } = await enqueueGeneration(project, {
+        scope: "batch", action: "narration_audio", episode_id: episode, unit_ids: ids, force: false,
+      });
+      const problems = generation_batch.members.filter(m => !m.task_id || m.receipt === "conflict");
+      if (problems.length) {
+        const messages = problems.map(m => m.unit_id + " · " + memberReceiptText(m, item => shotSkipReasonText(item, "narration")));
+        useAppStore.getState().pushToast(messages.join("\n"), "error");
+      }
+    } catch (error) {
+      useAppStore.getState().pushToast(errMsg(error), "error");
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <section className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+      <strong role="status">{t("narration_missing", { count: ids.length })}</strong>
+      {setup !== "ready" ? <NarrationSetup mode={setup} surface="export" close={close} disabled={disabled} /> : (
+        <Button size="sm" disabled={!available || busy} onClick={() => void generate()}>
+          {busy && <Loader2 aria-hidden className="animate-spin" />}
+          {busy ? t("narration_generating") : t("narration_fill", { count: ids.length })}
+        </Button>
+      )}
+      {dirty && <p className="w-full text-xs text-muted-foreground">{t("narration_save_first")}</p>}
+    </section>
+  );
+}
+
+function VideoGaps({ view, close, disabled, checkSelection }: GapProps) {
   const [checking, setChecking] = useState(false);
   const { t } = useTranslation("dashboard");
   const { location, openNotification, go } = useStudio();

@@ -9,7 +9,7 @@ import type { MaterialRecord } from "@/types/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
 import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, PenLine, Scissors, Settings2, Trash2 } from "lucide-react";
+import { AudioLines, ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, PenLine, Scissors, Settings2, Trash2 } from "lucide-react";
 import { cn } from "cn";
 import { API } from "@/api";
 import { enqueueGeneration } from "@/actions/generation";
@@ -58,6 +58,7 @@ import {
   useShotDrafts,
   type ShotTarget,
 } from "./shot-draft";
+import { NarrationAction, narrationText } from "./NarrationAction";
 import { ShotPresence } from "./ShotPresence";
 import { ImageEditDialog } from "../assets/dialogs/ImageEditDialog";
 import { useAssetDialog } from "../assets/dialogs/useAssetDialog";
@@ -140,20 +141,6 @@ const storyboardImageFields = new Set([
   "products_in_shot",
   "extra_reference_materials",
 ]);
-
-function MixedSpeechAlert() {
-  const { t } = useTranslation("dashboard");
-  return (
-    <div
-      role="alert"
-      data-testid="mixed-speech-alert"
-      className="flex items-start gap-2 rounded-xl border border-warn/35 bg-warn/10 px-3 py-2 text-xs leading-relaxed text-warn"
-    >
-      <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-      <span>{t("shots_mixed_speech_warning")}</span>
-    </div>
-  );
-}
 
 function VoiceoverField({
   value,
@@ -255,33 +242,36 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const fields = { kind: read.kind, value, patch, caps };
   const needsBoard = !reference && (!shot.image || shot.status?.storyboard_status === "stale");
   const prompt = needsBoard ? "image_prompt" : "video_prompt";
-  const referenceMixedSpeech =
-    reference &&
-    promptHasCharacterSpeech(value.text) &&
-    hasSpokenText(value.voiceover ?? "");
-
+  const editableVoiceover = reference || read.kind === "scenes";
+  const narrationCopy = narrationText(read.kind, value);
+  const narration = (editableVoiceover || narrationCopy) && (
+    <section className={cardClass} aria-label={t("narration_section")}>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+        <AudioLines aria-hidden className="size-4" />{t("narration_section")}
+      </h3>
+      {editableVoiceover ? (
+        <VoiceoverField value={value.voiceover ?? ""} disabled={readOnly || pending}
+          onChange={(voiceover) => patch({ voiceover })} />
+      ) : <p className="line-clamp-3 text-sm leading-relaxed wrap-anywhere">{narrationCopy}</p>}
+      {narrationCopy && (
+        <NarrationAction read={read} shot={shot} disabled={readOnly || pending} />
+      )}
+    </section>
+  );
   const referenceEditor = (
-    <div className="space-y-3">
-      <ShotReferencePromptEditor
-        key={shotDraftKey(target)}
-        unit={{ unit_id: shot.id, source_text: value.source_text, pending_authoring: value.pending_authoring === true }}
-        projectName={target.project}
-        episode={target.episode}
-        value={value.text ?? ""}
-        onChange={(text) => patch({ text })}
-        label={t("reference_editor_view_script")}
-        dirty={dirty}
-        saving={pending}
-        disabled={readOnly || draft?.saving === "split"}
-        beforePreview={() => saveShotDraft(target)}
-      />
-      <VoiceoverField
-        value={value.voiceover ?? ""}
-        disabled={readOnly || pending}
-        onChange={(voiceover) => patch({ voiceover })}
-      />
-      {referenceMixedSpeech && <MixedSpeechAlert />}
-    </div>
+    <ShotReferencePromptEditor
+      key={shotDraftKey(target)}
+      unit={{ unit_id: shot.id, source_text: value.source_text, pending_authoring: value.pending_authoring === true }}
+      projectName={target.project}
+      episode={target.episode}
+      value={value.text ?? ""}
+      onChange={(text) => patch({ text })}
+      label={t("reference_editor_view_script")}
+      dirty={dirty}
+      saving={pending}
+      disabled={readOnly || draft?.saving === "split"}
+      beforePreview={() => saveShotDraft(target)}
+    />
   );
   const modelMeta: ModelProps = {
     options,
@@ -382,34 +372,38 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             <MediaActionDock {...modelMeta} media={needsBoard ? "image" : "video"} shot={shot} value={value} patch={patch}
               disabled={readOnly || pending || keeping} dirty={needsBoard ? storyboardDirty : dirty} videoReady={videoReady}
               capsLoading={caps.loading} reference={reference} />
+            {reference && narration}
           </div>
         ) : reference ? (
-          <section className={cardClass} aria-label={t("shots_preview_video")}>
-            <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-              <Film aria-hidden className="size-4" />{t("shots_preview_video")}
-            </h3>
-            <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
-              {referenceEditor}
-            </fieldset>
-            <fieldset disabled={readOnly || pending} className="min-w-0">
-              <Duration {...fields} />
-            </fieldset>
-            <MediaActionDock
-              key={shotDraftKey(target)} media="video"
-              {...modelMeta}
-              value={value}
-              patch={patch}
-              shot={shot}
-              disabled={readOnly || pending}
-              dirty={dirty}
-              videoReady={videoReady}
-              capsLoading={caps.loading}
-              reference
-              snap={(duration_seconds) => patch({ duration_seconds })}
-            />
-          </section>
+          <div className="space-y-3.5">
+            <section className={cardClass} aria-label={t("shots_preview_video")}>
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+                <Film aria-hidden className="size-4" />{t("shots_preview_video")}
+              </h3>
+              <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
+                {referenceEditor}
+              </fieldset>
+              <fieldset disabled={readOnly || pending} className="min-w-0">
+                <Duration {...fields} />
+              </fieldset>
+              <MediaActionDock
+                key={shotDraftKey(target)} media="video"
+                {...modelMeta}
+                value={value}
+                patch={patch}
+                shot={shot}
+                disabled={readOnly || pending}
+                dirty={dirty}
+                videoReady={videoReady}
+                capsLoading={caps.loading}
+                reference
+                snap={(duration_seconds) => patch({ duration_seconds })}
+              />
+            </section>
+            {narration}
+          </div>
         ) : (
-          <StoryboardFields key={shotDraftKey(target)} file={target.file}
+          <StoryboardFields key={shotDraftKey(target)} file={target.file} narration={narration}
             {...fields}
             {...modelMeta}
             shot={shot}
@@ -457,9 +451,10 @@ type ModelProps = {
 };
 
 function StoryboardFields({
-  file, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, capsLoading, statusFailed, onRefreshStatus, ...modelMeta
+  file, narration, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, capsLoading, statusFailed, onRefreshStatus, ...modelMeta
 }: EditorProps & ModelProps & {
   file: string;
+  narration: ReactNode;
   storyboardDirty: boolean;
   disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean; capsLoading: boolean;
   statusFailed?: boolean; onRefreshStatus?: () => void;
@@ -490,11 +485,6 @@ function StoryboardFields({
   const hasInlineDialogue = promptHasCharacterSpeech(value.video_prompt);
   const hasSceneVoiceover = hasSpokenText(value.voiceover ?? "");
   const hasBodySpeech = hasSpokenText(bodyText);
-  const hasNarratorVoiceover =
-    (kind === "segments" && hasBodySpeech) ||
-    (kind === "shots" && hasBodySpeech) ||
-    hasSceneVoiceover;
-  const storyboardMixedSpeech = hasInlineDialogue && hasNarratorVoiceover;
   const speech = [
     kind === "segments" && hasBodySpeech && t("shots_narration"),
     kind === "shots" && hasBodySpeech && t("script_voiceover_text"),
@@ -571,14 +561,6 @@ function StoryboardFields({
           disabled={disabled}
           compact
         />
-        {kind === "scenes" && (
-          <VoiceoverField
-            value={value.voiceover ?? ""}
-            disabled={disabled}
-            onChange={(voiceover) => patch({ voiceover })}
-          />
-        )}
-        {storyboardMixedSpeech && <MixedSpeechAlert />}
         <div className="border-t border-border/50 pt-2.5">
           <Duration kind={kind} value={value} patch={patch} caps={caps} speech={speech} />
         </div>
@@ -598,6 +580,7 @@ function StoryboardFields({
       </div>
       <MediaActionDock media="video" {...dock} dirty={dirty} />
     </section>
+    {narration}
     <details className="group rounded-xl bg-muted/30 px-3 py-2">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
         <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" />

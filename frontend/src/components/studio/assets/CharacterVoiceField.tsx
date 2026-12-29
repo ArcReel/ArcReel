@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Loader2, Pause, Play, Trash2, Upload } from "lucide-react";
+import { ChevronRight, Loader2, Trash2, Upload } from "lucide-react";
 import { useStudio, useStudioProject } from "../studio-context";
 import { normalizeRoute } from "@/utils/generation-mode";
 import { API } from "@/api";
@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Progress } from "@/components/ui/progress";
+import { InlineAudioPlayer } from "../shared/InlineAudioPlayer";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { CharacterVoiceBinding } from "@/types";
@@ -31,61 +31,6 @@ import { useTrackWrite } from "./model/useAssetWrites";
 import { VoiceSampleButton } from "./VoiceSampleButton";
 
 const AUDIO_ACCEPT = ".wav,.mp3";
-
-function formatAudioDuration(seconds: number | null): string {
-  if (seconds == null || !Number.isFinite(seconds)) return "--:--";
-  const total = Math.round(seconds);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
-
-function AudioPlayer({ src }: { src: string }) {
-  const { t } = useTranslation(["dashboard", "assets"]);
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const [playing, setPlaying] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [duration, setDuration] = useState<number | null>(null);
-
-  return (
-    <>
-      <Button
-        variant="outline"
-        size="icon-sm"
-        onClick={() => {
-          const el = audioRef.current;
-          if (!el) return;
-          if (playing) el.pause();
-          else void el.play();
-        }}
-        aria-label={playing ? t("dashboard:pause_audio_sample") : t("dashboard:play_audio_sample")}
-      >
-        {playing ? <Pause aria-hidden /> : <Play aria-hidden />}
-      </Button>
-      <Progress value={Math.round(progress * 100)} aria-label={t("assets:reference_audio")} className="min-w-0 flex-1" />
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatAudioDuration(duration)}</span>
-      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- 角色参考音频样本，无对白内容，无字幕源 */}
-      <audio
-        ref={audioRef}
-        src={src}
-        preload="metadata"
-        className="hidden"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-        onTimeUpdate={(e) => {
-          const el = e.currentTarget;
-          setProgress(el.duration ? el.currentTime / el.duration : 0);
-        }}
-        onEnded={(e) => {
-          e.currentTarget.currentTime = 0;
-          setPlaying(false);
-          setProgress(0);
-        }}
-      />
-    </>
-  );
-}
 
 interface CharacterVoiceFieldProps {
   projectName: string;
@@ -173,7 +118,7 @@ export function CharacterVoiceField({
     <div className="flex flex-col gap-1.5">
       {audioUrl ? (
         <div className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5">
-          <AudioPlayer key={audioUrl} src={audioUrl} />
+          <InlineAudioPlayer key={audioUrl} src={audioUrl} label={t("assets:reference_audio")} />
           <Button
             variant="ghost"
             size="icon-sm"
