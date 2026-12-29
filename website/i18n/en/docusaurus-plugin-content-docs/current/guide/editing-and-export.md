@@ -30,8 +30,18 @@ Play through the cut to check that the action finishes and listen for the end of
 
 ## Voiceover and character speech {#voiceover-and-speech}
 
-- **Narration audio (TTS).** Available for **Narration/Commentary** projects. In project settings, pick **TTS narration** or **Post-production voiceover**. **TTS narration** defaults to **Follow global settings** for TTS model, voice ID, and speed, or you can switch to **Project override** (some models do not support speed control). Audition one line to check pronunciation on names before batching an episode. If a narration clip runs longer than its video clip, ArcReel mixes it at full length with an overlap warning and trims only audio extending past the end of the timeline. **Post-production voiceover** skips audio generation so you can record externally.
-- **Character speech.** Video generation defaults to text-described voices written into prompts. To reuse a specific character voice, set **Character voice binding** in project settings to **Reference audio**. This requires a reference-to-video project, a video model that supports reference audio, and reference audio configured on every speaking character.
+Drama, Narration/Commentary, and Ad projects all support separate narration. The video model receives character dialogue, but the narrator's words stay out of the video prompt. Put dialogue and narration in separate shots.
+
+1. Open **Voice** in project settings and select **TTS narration**. **Follow global settings** uses the global TTS model, voice, and speed. To change the voice for this project, choose **Project override**, select a model, then pick a voice or enter the provider's **Narration Voice ID**. Set the speed if the model supports it. Save the settings.
+2. In **Storyboard**, select a shot. For Drama or Reference to Video, enter **Post voiceover**. For storyboard-based Narration/Commentary and Ad projects, open **Script & source** and edit **Narration text** or **Voiceover copy**, respectively. Save your changes.
+3. Click **Generate narration** in the inspector. When the task finishes, play the audio to check pronunciation. If you change the text or voice, click **Regenerate narration** for that shot.
+4. To fill gaps, open **All shots**, click **Select**, then **Fill missing narration for this episode**. This covers the entire episode, including unselected shots. It keeps existing usable audio.
+
+In **Edit**, click a missing narration issue to select its clip. Use the inspector to generate narration even if the video is ready. When exporting **With narration**, you can also fill missing narration for the whole episode in the export dialog. Choose **Without narration** to skip it.
+
+If a line runs past its clip, ArcReel warns about overlaps and trims only the part past the end of the timeline. Choose **Post-production voiceover** if you plan to record the narration yourself.
+
+**Character speech.** Video generation defaults to text-described voices written into prompts. To reuse a specific character voice, set **Character voice binding** in project settings to **Reference audio**. This requires a reference-to-video project, a video model that supports reference audio, and reference audio configured on every speaking character.
 
 TTS and media calls are recorded under **Global settings**, **Usage & cost**. See [Billing and cost estimation](./providers.md#billing).
 
@@ -88,6 +98,6 @@ Click **Download** once rendering finishes. Re-exporting the same format and opt
 | Selectable transitions | **Hard cut**, **Dissolve**, **Fade through black**, **Fade through white** |
 | Burned-in subtitle font | Bundled Noto Sans CJK (drawn into frames, cannot be toggled off) |
 | Timeline name | Unique per episode, max `40` characters |
-| Standalone TTS narration | **Narration/Commentary** projects only |
+| Standalone TTS narration | Narrator text in Drama, Narration/Commentary, and Ad projects |
 | Character reference audio | Reference-to-video projects with a model that supports reference audio |
 | Storyboard exports | **Preview MP4**, **Images ZIP**, and **Storyboard PDF** are unavailable in reference-to-video projects |
