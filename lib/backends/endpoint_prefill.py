@@ -61,6 +61,7 @@ _KLING_PROFILES = {
     "kling-v3": "audio",
     "kling-v3-omni": "audio",
     "kling-video-o1": "silent",
+    "kling-4.5-preview": "model-path",
     "kling-4.0": "model-path",
     "kling-4.0-flash": "model-path",
     "kling-3.0-turbo": "model-path",
