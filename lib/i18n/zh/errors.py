@@ -587,6 +587,7 @@ MESSAGES = {
     "video_start_image_unreadable": "模型 {model} 的首帧图无法读取，已中止生成：{name}；请检查首帧图路径",
     "video_start_image_format_unsupported": "模型 {model} 不支持首帧图 {name} 的格式（仅支持 {supported}）；请转换格式后重试",
     "video_start_image_too_large": "模型 {model} 要求首帧图 {name} 不超过 {max_mb} MB；请压缩首帧图后重试",
+    "video_reference_image_dimensions_exceeded": "模型 {model} 要求参考图 {name} 的宽和高均不超过 {max_edge} 像素，请缩小图片后重试",
     "video_start_image_dimensions_exceeded": "模型 {model} 要求首帧图 {name} 单边不超过 {max_edge} 像素（当前 {width}×{height}）；请缩放首帧图后重试",
     "video_end_image_unreadable": "模型 {model} 的尾帧图无法读取，已中止生成：{name}；请检查尾帧图路径",
     "video_end_image_requires_start_image": "模型 {model} 不支持单独的尾帧；请同时提供首帧（首尾帧模式），或移除尾帧",

@@ -94,7 +94,8 @@ def request_profile_endpoint_for_name(provider_id: str, name: str) -> str | None
 
 
 _HAPPYWAN_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])happywan(?![a-z0-9])")
-_PIXVERSE_RESOLUTION_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])pixverse[-_]?v6[-_]?max(?![a-z0-9])")
+_PIXVERSE_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])pixverse[-_]?(?:v6[-_]?max|v7[-_]i?t2v)(?![a-z0-9])")
+_PIXVERSE_REFERENCE_PATTERN = re.compile(r"(?<![a-z0-9])pixverse(?:/|[-_])[a-z0-9._-]+[-_]r2v(?![a-z0-9])")
 _KLING_V4_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])kling[-_]?v4[-_]?image[-_]?generation(?![a-z0-9])")
 _KLING_NAMESPACED_V4_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])kling/kling[-_]?v4[-_]?image[-_]?generation(?![a-z0-9])")
 _VIDU_I25_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])vidu-i2\.5(?![a-z0-9])")
@@ -140,6 +141,14 @@ def _dashscope_kling_video_endpoint(name: str, *, namespaced: bool = False) -> s
     return _DASHSCOPE_KLING_VIDEO_ENDPOINTS.get(normalized.removeprefix("kling/"))
 
 
+def _pixverse_video_endpoint(name: str) -> str | None:
+    if _PIXVERSE_REFERENCE_PATTERN.search(name):
+        return "dashscope-pixverse-reference-video"
+    if _PIXVERSE_VIDEO_PATTERN.search(name):
+        return "dashscope-pixverse-video"
+    return None
+
+
 def dashscope_video_endpoint_for_name(name: str) -> str:
     """按名字预填百炼请求契约；执行时只读取已经选定的端点。"""
     normalized = name.strip().lower()
@@ -147,8 +156,8 @@ def dashscope_video_endpoint_for_name(name: str) -> str:
         return endpoint
     if _HAPPYWAN_VIDEO_PATTERN.search(normalized):
         return "dashscope-happywan-video"
-    if _PIXVERSE_RESOLUTION_VIDEO_PATTERN.search(normalized):
-        return "dashscope-pixverse-video"
+    if endpoint := _pixverse_video_endpoint(normalized):
+        return endpoint
     if re.search(r"(?<![a-z0-9])wan[-_]?3(?![a-z0-9])", normalized):
         return "dashscope-wan3-video"
     wan27 = re.search(r"(?<![a-z0-9])wan[-_]?2\.7(?![a-z0-9])", normalized)
@@ -356,8 +365,8 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
         return dashscope_video_endpoint_for_name(model_id)
     if _HAPPYWAN_VIDEO_PATTERN.search(lowered):
         return "dashscope-happywan-video"
-    if _PIXVERSE_RESOLUTION_VIDEO_PATTERN.search(lowered):
-        return "dashscope-pixverse-video"
+    if endpoint := _pixverse_video_endpoint(lowered):
+        return endpoint
     if _VIDU_NAMESPACED_I25_IMAGE_PATTERN.search(lowered):
         return "dashscope-vidu-i25-image"
     if _is_vidu_resolution_image_name(lowered, namespaced=True):

@@ -293,6 +293,10 @@ class CustomVideoBackend:
             path_overrides=self._path_overrides,
         )
 
+    @property
+    def requires_reference_audio_url(self) -> bool:
+        return bool(getattr(self._delegate, "requires_reference_audio_url", False))
+
     def image_input_uses_url(self, slot: str) -> bool:
         probe = getattr(self._delegate, "image_input_uses_url", None)
         return bool(probe(slot)) if callable(probe) else False

@@ -16,6 +16,7 @@ schema 的确权程度按型号分两档：happyhorse 与 wan2.7 依据 docs/api
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import EllipsisType
@@ -91,7 +92,9 @@ from lib.backends.video_capabilities import (
 from lib.backends.video_frame_slots import gate_video_request
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import Endpoint
+from lib.infra.ffmpeg import FfmpegUnavailableError
 from lib.infra.logging_utils import format_kwargs_for_log
+from lib.infra.media_probe import MediaProbeError, probe_media
 from lib.speech.audio_utils import probe_existing_media_duration_seconds
 
 logger = logging.getLogger(__name__)
@@ -982,6 +985,175 @@ class DashScopeKlingOmniVideoBackend(DashScopeKlingVideoBackend):
     )
 
 
+def _pixverse_reference_prompt(request: VideoGenerationRequest) -> tuple[str, set[str]]:
+    """只给提示词点名的素材设置 ref_name。百炼要求 @引用 后有空格，ArcReel 常紧接中文标点。"""
+    if type(request.prompt) is not str or not request.prompt.strip():
+        raise VideoCapabilityError("prompt_text_empty")
+    names: set[str] = set()
+    counts = {"图片": len(request.reference_images or ()), "音频": len(request.reference_audio_files or ())}
+
+    def bind(match: re.Match[str]) -> str:
+        kind = "图片" if match[1] == "图" else match[1]
+        if int(match[2]) > counts[kind]:
+            return match[0]
+        name = kind + match[2]
+        names.add(name)
+        return f"@{name}" + ("" if request.prompt.startswith(" ", match.end()) else " ")
+
+    prompt = re.sub(r"@(图片?|音频)([1-9][0-9]?)(?![0-9])", bind, request.prompt)
+    return prompt, names
+
+
+class DashScopePixVerseReferenceVideoBackend(DashScopeVideoBackend):
+    """百炼 PixVerse V7 参考生视频，参考图片和音频均通过公网 URL 提交。"""
+
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
+    REQUIRED_URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = URL_IMAGE_SLOTS
+    requires_reference_audio_url: ClassVar[bool] = True
+    endpoint = DashScopeVideoEndpoint(
+        audio_switch=True,
+        wan3_host=True,
+        aspect_ratio_param="aspect_ratio",
+        protocol_slots=frozenset({"reference_images", "reference_audio"}),
+        allowed_aspect_ratios=("auto", *_PIXVERSE_ASPECT_RATIOS),
+    )
+
+    @classmethod
+    def describe_video_endpoint(cls, model: str, entry: CatalogEntry | EllipsisType | None = ...) -> Endpoint:
+        return Endpoint(
+            "video",
+            cls.endpoint.protocol_slots,
+            audio=audio_protocol(cls.endpoint.audio_track),
+            limits={
+                "max_reference_images": 30,
+                "max_reference_audio_count": 5,
+                "max_reference_audio_total_seconds": 30,
+                "max_prompt_chars": 20000,
+            },
+        )
+
+    @classmethod
+    def metered_usage(
+        cls,
+        model: str,
+        request: VideoGenerationRequest,
+        result: VideoGenerationResult | None = None,
+        *,
+        entry: CatalogEntry | None = None,
+    ) -> Usage:
+        return video_usage(
+            request,
+            result,
+            seconds=request.duration_seconds,
+            resolution=_sent_resolution(request),
+            audio=request.generate_audio,
+            reference_to_video=True,
+        )
+
+    def _validate_reference_images(self, paths: list[Path]) -> None:
+        for path in paths:
+            name = reference_image_name(path)
+            try:
+                metadata = inspect_local_image_metadata(path)
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+                raise VideoCapabilityError("video_reference_images_unreadable", model=self.model, names=name) from exc
+            if metadata is None:
+                extension, size = external_image_extension_and_size(path)
+                supported = extension in DASHSCOPE_URL_IMAGE_EXTENSIONS
+            else:
+                fmt, width, height, size = metadata
+                supported = fmt in DASHSCOPE_URL_IMAGE_FORMATS
+                if max(width, height) > _PIXVERSE_MAX_IMAGE_EDGE:
+                    raise VideoCapabilityError(
+                        "video_reference_image_dimensions_exceeded",
+                        model=self.model,
+                        name=name,
+                        max_edge=_PIXVERSE_MAX_IMAGE_EDGE,
+                    )
+            if not supported:
+                raise VideoCapabilityError(
+                    "image_reference_image_format_unsupported",
+                    model=self.model,
+                    name=name,
+                    supported=DASHSCOPE_URL_IMAGE_SUPPORTED_TEXT,
+                )
+            if size is not None and size > 10 * 1024 * 1024:
+                raise VideoCapabilityError("image_reference_image_size_exceeded", model=self.model, max_mb=10)
+
+    async def _reference_audio_seconds(self, path: Path) -> float:
+        suffix = path.suffix.lower()
+        if suffix not in (".mp3", ".m4a", ".wav"):
+            raise VideoCapabilityError(
+                "video_reference_audio_format_unsupported", name=path.name, supported="MP3, M4A, WAV"
+            )
+        try:
+            if (await asyncio.to_thread(path.stat)).st_size > 15 * 1024 * 1024:
+                raise VideoCapabilityError("upload_too_large", max_mb=15)
+            probe = await probe_media(path)
+        except (OSError, FfmpegUnavailableError, MediaProbeError) as exc:
+            raise VideoCapabilityError("video_reference_audio_unreadable", model=self.model, names=path.name) from exc
+        if probe.first_stream("audio") is None or probe.duration_seconds is None:
+            raise VideoCapabilityError("video_reference_audio_unreadable", model=self.model, names=path.name)
+        if suffix[1:] not in probe.container_formats:
+            raise VideoCapabilityError(
+                "video_reference_audio_format_unsupported", name=path.name, supported="MP3, M4A, WAV"
+            )
+        if not 3 <= probe.duration_seconds <= 30:
+            raise VideoCapabilityError("audio_duration_out_of_range", min_seconds=3, max_seconds=30)
+        return probe.duration_seconds
+
+    async def _build_payload_async(self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession) -> dict:
+        self._validate_request_before_issue(request)
+        if type(request.duration_seconds) is not int:
+            raise VideoCapabilityError("video_duration_invalid", duration=request.duration_seconds)
+        if not 3 <= request.duration_seconds <= 60:
+            raise VideoCapabilityError(
+                "video_duration_not_supported", duration=request.duration_seconds, supported="3–60"
+            )
+        if _sent_resolution(request) not in ("480P", "720P", "1080P", "2K"):
+            raise VideoCapabilityError(
+                "video_resolution_not_supported",
+                model=self.model,
+                resolution=request.resolution,
+                supported="480P, 720P, 1080P, 2K",
+            )
+        prompt, names = _pixverse_reference_prompt(request)
+        images = request.reference_images or []
+        audio = request.reference_audio_files or []
+        caps = request.video_capabilities or self.video_capabilities
+        gate_video_request(
+            caps=caps,
+            provider=self.name,
+            model=self.model,
+            prompt=prompt,
+            has_image=bool(images or audio),
+            reference_audio_files=audio,
+        )
+        await asyncio.to_thread(self._validate_reference_images, images)
+        total = 0.0
+        for path in audio:
+            total += await self._reference_audio_seconds(path)
+        limit = caps.max_reference_audio_total_seconds
+        if limit is not None and total > limit:
+            raise VideoCapabilityError(
+                "video_reference_audio_duration_exceeded",
+                provider=self.name,
+                model=self.model,
+                limit=limit,
+                total=total,
+            )
+
+        media = []
+        for kind, label, paths in (("image_url", "图片", images), ("audio_url", "音频", audio)):
+            for index, path in enumerate(paths, 1):
+                item = {"type": kind, "url": await url_session.issue_url(path)}
+                name = f"{label}{index}"
+                if name in names:
+                    item["ref_name"] = name
+                media.append(item)
+        return self._assemble_payload(replace(request, prompt=prompt), media)
+
+
 DASHSCOPE_VIDEO_BACKENDS = {
     "dashscope-video": DashScopeVideoBackend,
     "dashscope-always-on-video": DashScopeAlwaysOnVideoBackend,
@@ -992,5 +1164,6 @@ DASHSCOPE_VIDEO_BACKENDS = {
     "dashscope-kling-v45-video": DashScopeKlingV45VideoBackend,
     "dashscope-kling-flash-video": DashScopeKlingFlashVideoBackend,
     "dashscope-kling-omni-video": DashScopeKlingOmniVideoBackend,
+    "dashscope-pixverse-reference-video": DashScopePixVerseReferenceVideoBackend,
     "dashscope-pixverse-video": DashScopePixVerseVideoBackend,
 }
