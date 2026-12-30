@@ -155,6 +155,7 @@ async def test_auto_packs_only_multiple_images_and_respects_edge_limits(library,
     assert max(Image.open(io.BytesIO(many.images[0].data)).size) <= 1600
     full = (await run_declared_tool("inspect_media", library, {"targets": [image] * 2, "mode": "full"})).value
     assert len(full.images) == 2
+    assert Image.open(io.BytesIO(full.images[0].data)).size == (1800, 900)
 
 
 async def test_signals_only_returns_metadata_without_images(library, clip):

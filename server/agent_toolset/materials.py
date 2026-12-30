@@ -244,7 +244,7 @@ async def inspect_media(
                 else:
                     await ensure_work_file(root, rel)
                 if kind == "image":
-                    edge = 420 if args.mode == "contact_sheet" or tiles else 1280
+                    edge = 420 if args.mode == "contact_sheet" or tiles else (1280 if args.mode == "auto" else 1800)
                     image, size = await asyncio.to_thread(_image, path, None if args.mode == "signals_only" else edge)
                     row.update(size)
                     if image is not None and args.mode == "full":
