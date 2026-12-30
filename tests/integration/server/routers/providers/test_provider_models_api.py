@@ -1227,3 +1227,76 @@ async def test_only_changed_model_enablement_records_configuration(models_client
         assert models_client.patch(f"{path}/private_model", json={"enabled": False}).status_code == 200
     assert [e["properties"]["has_enabled_model"] for e in telemetry._queue] == [False, True, False]
     assert "private" not in str(telemetry._queue)
+
+
+def test_video_model_detail_preserves_draft_facts_across_edit(
+    models_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from arcreel_catalog_core import (
+        BuiltinProviderListing,
+        BuiltinProviderModel,
+        CatalogData,
+        CatalogEntry,
+        VideoDraftFacts,
+        VideoFacts,
+    )
+
+    seedance_25 = CatalogEntry(
+        maker="bytedance",
+        name="doubao-seedance-2.5",
+        media_type="video",
+        display_name="Seedance 2.5",
+        facts=VideoFacts(
+            durations=(4, 5, 10),
+            resolutions=("480p", "720p", "1080p", "4k"),
+            draft=VideoDraftFacts(resolutions=("480p",), upgrade_resolutions=("1080p", "4k"), ttl_hours=336),
+        ),
+    )
+    install_catalog(
+        monkeypatch,
+        CatalogData(
+            dataset_version="2026-12-30T00:00:00Z",
+            entries=(seedance_25,),
+            builtin_providers={
+                "ark": BuiltinProviderListing(
+                    models=(
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-2-5-260628",
+                            entry="bytedance/doubao-seedance-2.5",
+                            endpoint="ark-seedance-2-5",
+                        ),
+                    ),
+                    defaults={"video": "doubao-seedance-2-5-260628"},
+                )
+            },
+        ),
+    )
+
+    expected_draft = {
+        "resolutions": ["480p"],
+        "upgrade_resolutions": ["1080p", "4k"],
+        "ttl_hours": 336,
+    }
+    url = "/api/v1/providers/ark/models/doubao-seedance-2-5-260628"
+    initial = models_client.get(url)
+    assert initial.status_code == 200
+    initial_entry = initial.json()["entry"]
+    assert initial_entry["facts"]["draft"] == expected_draft
+
+    patched = models_client.patch(
+        url,
+        json={
+            "entry": {
+                "maker": "bytedance",
+                "name": "doubao-seedance-2.5",
+                "media_type": "video",
+                "display_name": "Seedance 2.5 Custom",
+                "facts": initial_entry["facts"],
+            }
+        },
+    )
+    assert patched.status_code == 200
+    patched_entry = patched.json()["entry"]
+    assert patched_entry["display_name"] == "Seedance 2.5 Custom"
+    assert patched_entry["facts"]["draft"] == expected_draft
+    assert patched_entry["official"]["facts"]["draft"] == expected_draft

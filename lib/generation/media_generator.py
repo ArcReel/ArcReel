@@ -22,6 +22,7 @@ import tempfile
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -1156,6 +1157,8 @@ class MediaGenerator:
         reference_sources: Mapping[str, Path] | None = None,
         frozen_images: Mapping[Path, FrozenImageDescriptor] | None = None,
         billed_audio: bool | None = None,
+        draft: bool = False,
+        draft_binding: Any | None = None,
         **version_metadata,
     ) -> tuple[Path, int, Any, str | None]:
         """
@@ -1455,6 +1458,7 @@ class MediaGenerator:
                     seed=version_metadata.get("seed"),
                     video_capabilities=video_caps,
                     billed_audio=billed_audio,
+                    draft=draft,
                 )
                 sent_request[:] = [request]
                 return video_backend.generate(request)
@@ -1491,7 +1495,35 @@ class MediaGenerator:
             video_uri = result.video_uri
             _merge_result_provenance(version_metadata, result)
             _collect_result_warnings(warnings, result)
-            call.success(result, usage=backend_metered_usage(video_backend, sent_request[0], result))
+            draft_output = getattr(result, "draft_output", None)
+            if draft_output is not None and draft_binding is not None:
+                from lib.artifacts.video_draft import VIDEO_STAGE_METADATA_KEY, build_draft_stage_metadata
+
+                submitted_base = (
+                    draft_binding.base_url
+                    or getattr(video_backend, "_base_url", None)
+                    or getattr(video_backend, "base_url", None)
+                )
+                stage_meta = build_draft_stage_metadata(
+                    draft_output=draft_output,
+                    provider_id=draft_binding.provider_id,
+                    endpoint_key=draft_binding.endpoint_key,
+                    provider_model_id=draft_binding.provider_model_id,
+                    backend_model_id=draft_binding.backend_model_id,
+                    submitted_base_url=str(submitted_base or ""),
+                    cred_fingerprint=draft_binding.credential_fingerprint,
+                    duration_seconds=result.duration_seconds or duration_int,
+                    aspect_ratio=aspect_ratio,
+                    generate_audio=effective_generate_audio if billed_audio is None else billed_audio,
+                    ttl_hours=draft_binding.ttl_hours,
+                )
+                version_metadata[VIDEO_STAGE_METADATA_KEY] = stage_meta.model_dump(mode="json")
+            metered_request = (
+                replace(sent_request[0], draft=True)
+                if draft_output is not None and not sent_request[0].draft
+                else sent_request[0]
+            )
+            call.success(result, usage=backend_metered_usage(video_backend, metered_request, result))
 
         committed = await self._finalize_video_output(
             resource_type=resource_type,
@@ -1510,6 +1542,135 @@ class MediaGenerator:
         )
 
         return output_path, committed.version, video_ref, video_uri
+
+    async def upgrade_video_draft_async(
+        self,
+        *,
+        resource_type: str,
+        resource_id: str,
+        provider_draft_id: str,
+        target_resolution: str,
+        duration_seconds: int,
+        aspect_ratio: str = "9:16",
+        generate_audio: bool = True,
+        prompt: str = "",
+        task_id: str | None = None,
+        before_submit: Callable[[], Awaitable[Mapping[str, object] | None]] | None = None,
+        formal_output: bool = False,
+        before_formal_commit: Callable[[Path, int, Mapping[str, Any]], Awaitable[None]] | None = None,
+        commit_formal_output: Callable[[Path, Path, int, Mapping[str, Any]], PaidVersionCommit] | None = None,
+        poll_timeout_seconds: int = DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS,
+        warnings: list[dict[str, Any]] | None = None,
+        billed_audio: bool | None = None,
+        submitted_base_url: str | None = None,
+        execution_endpoint: str | None = None,
+        source_version: int | None = None,
+        **version_metadata,
+    ) -> tuple[Path, int, Any, str | None]:
+        """基于已保存样片的厂商引用 ID 发起独立转高清正片调用（ADR 0030）。"""
+        output_path = await run_sync_transaction(
+            self._prepare_video_target_sync,
+            resource_type,
+            resource_id,
+            track_existing=not formal_output,
+        )
+        if self._video_backend is None:
+            raise RuntimeError("video_backend not configured")
+
+        model_name = self._video_backend.model
+        staged_output_owned = before_submit is None
+        staged_output_path, backend_output_path = await run_sync_transaction(
+            self._prepare_video_output,
+            output_path,
+            formal_output=formal_output,
+            task_id=task_id,
+            clear_existing=staged_output_owned,
+        )
+        if before_formal_commit is not None and staged_output_path is None:
+            raise ValueError("before_formal_commit requires formal video output")
+
+        from arcreel_market_core.video_backend_contract import VideoDraftUpgradeRequest
+        from lib.backends.video_backends.registry import backend_metered_upgrade_usage
+
+        effective_audio = generate_audio if billed_audio is None else billed_audio
+        video_uri: str | None = None
+        async with (
+            _remove_staged_output_on_error(staged_output_path, should_remove=lambda: staged_output_owned),
+            self.ledger.record(
+                project_name=self.project_name,
+                call_type="video",
+                model=model_name,
+                prompt=prompt,
+                resolution=target_resolution,
+                duration_seconds=duration_seconds,
+                aspect_ratio=aspect_ratio,
+                generate_audio=effective_audio,
+                provider=cast(str, self._video_provider_id),
+                user_id=self._user_id,
+                segment_id=segment_id_for("video", resource_type, resource_id),
+                output_path=_project_relative_path(self.project_path, output_path),
+                task_id=task_id,
+                purpose=CallPurpose.GENERATION_TASK,
+                inputs=_ledger_inputs(
+                    parameters=_ledger_inputs(
+                        video_operation="draft_upgrade",
+                        source_version=source_version,
+                        service_tier=version_metadata.get("service_tier"),
+                    )
+                ),
+            ) as call,
+        ):
+            if before_submit is not None:
+                checkpoint_metadata = await before_submit()
+                if checkpoint_metadata is not None:
+                    version_metadata.update(checkpoint_metadata)
+                if staged_output_path is not None and not staged_output_owned:
+                    await run_sync_transaction(_remove_task_staging_path, staged_output_path)
+                    staged_output_owned = True
+
+            request = VideoDraftUpgradeRequest(
+                provider_draft_id=provider_draft_id,
+                output_path=backend_output_path,
+                target_resolution=target_resolution,
+                duration_seconds=duration_seconds,
+                aspect_ratio=aspect_ratio,
+                generate_audio=generate_audio,
+                poll_timeout_seconds=poll_timeout_seconds,
+                project_name=self.project_name,
+                task_id=task_id,
+                on_provider_response=lambda _stage, body: self.ledger.record_provider_response(
+                    call_id=call.call_id, body=body
+                ),
+                execution_endpoint=execution_endpoint,
+                submitted_base_url=submitted_base_url,
+                service_tier=version_metadata.get("service_tier", "default"),
+                billed_audio=effective_audio,
+            )
+            upgrade_fn = getattr(self._video_backend, "upgrade_draft", None)
+            if not callable(upgrade_fn):
+                raise NotImplementedError(f"video backend {self._video_backend.name!r} does not support draft upgrade")
+            result = await cast(Awaitable[Any], upgrade_fn(request))
+            video_uri = result.video_uri
+            _merge_result_provenance(version_metadata, result)
+            _collect_result_warnings(warnings, result)
+            call.success(result, usage=backend_metered_upgrade_usage(self._video_backend, request, result))
+
+        committed = await self._finalize_video_output(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            prompt=prompt,
+            output_path=output_path,
+            staged_output_path=staged_output_path,
+            duration_seconds=duration_seconds,
+            version_metadata=version_metadata,
+            formal_output=formal_output,
+            task_id=task_id,
+            video_uri=video_uri,
+            warnings=warnings,
+            before_formal_commit=before_formal_commit,
+            commit_formal_output=commit_formal_output,
+        )
+        return output_path, committed.version, None, video_uri
 
     async def resume_video_async(
         self,
@@ -1530,6 +1691,9 @@ class MediaGenerator:
         before_formal_commit: Callable[[Path, int, Mapping[str, Any]], Awaitable[None]] | None = None,
         commit_formal_output: Callable[[Path, Path, int, Mapping[str, Any]], PaidVersionCommit] | None = None,
         warnings: list[dict[str, Any]] | None = None,
+        draft: bool = False,
+        draft_upgrade_request: Any | None = None,
+        draft_binding: Any | None = None,
         **version_metadata,
     ) -> tuple[Path, int, Any, str | None]:
         """接续 provider 上已发起的 video job：调 backend.resume_video 而非 generate。
@@ -1591,6 +1755,7 @@ class MediaGenerator:
             aspect_ratio=aspect_ratio,
             duration_seconds=duration_int,
             resolution=resolution,
+            draft=draft,
             generate_audio=effective_generate_audio,
             reference_images=reference_images or None,
             poll_timeout_seconds=poll_timeout_seconds,
@@ -1632,13 +1797,47 @@ class MediaGenerator:
         video_uri = result.video_uri
         _merge_result_provenance(version_metadata, result)
         _collect_result_warnings(warnings, result)
+        draft_output = getattr(result, "draft_output", None)
+        if draft_output is not None and draft_binding is not None and draft_upgrade_request is None:
+            from lib.artifacts.video_draft import VIDEO_STAGE_METADATA_KEY, build_draft_stage_metadata
+
+            submitted_base = (
+                draft_binding.base_url
+                or submitted_base_url
+                or getattr(self._video_backend, "_base_url", None)
+                or getattr(self._video_backend, "base_url", None)
+            )
+            stage_meta = build_draft_stage_metadata(
+                draft_output=draft_output,
+                provider_id=draft_binding.provider_id,
+                endpoint_key=draft_binding.endpoint_key,
+                provider_model_id=draft_binding.provider_model_id,
+                backend_model_id=draft_binding.backend_model_id,
+                submitted_base_url=str(submitted_base or ""),
+                cred_fingerprint=draft_binding.credential_fingerprint,
+                duration_seconds=result.duration_seconds or duration_int,
+                aspect_ratio=aspect_ratio,
+                generate_audio=effective_generate_audio,
+                ttl_hours=draft_binding.ttl_hours,
+            )
+            version_metadata[VIDEO_STAGE_METADATA_KEY] = stage_meta.model_dump(mode="json")
 
         if api_call_id is not None:
+            from lib.backends.video_backends.registry import backend_metered_upgrade_usage
+
+            metered_request = (
+                replace(request, draft=True) if draft_output is not None and not request.draft else request
+            )
+            metered = (
+                backend_metered_upgrade_usage(self._video_backend, draft_upgrade_request, result)
+                if draft_upgrade_request is not None
+                else backend_metered_usage(self._video_backend, metered_request, result)
+            )
             async with _remove_staged_output_on_error(staged_output_path):
                 await self.ledger.resume_success(
                     call_id=api_call_id,
                     result=result,
-                    usage=backend_metered_usage(self._video_backend, request, result),
+                    usage=metered,
                 )
         else:
             logger.warning(

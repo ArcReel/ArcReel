@@ -22,6 +22,7 @@ from arcreel_catalog_core import (
     MEDIA_TYPES,
     METERS,
     SERVICE_TIERS,
+    VIDEO_STAGES,
 )
 
 OUTPUT_PATH = (
@@ -41,6 +42,7 @@ def render() -> str:
         "",
         f"export const PRICE_CURRENCIES = {_list(CURRENCIES)} as const;",
         f"export const PRICE_SERVICE_TIERS = {_list(SERVICE_TIERS)} as const;",
+        f"export const PRICE_VIDEO_STAGES = {_list(VIDEO_STAGES)} as const;",
         f"export const CJK_DOUBLE_METER = {json.dumps(CJK_DOUBLE_METER)};",
         "",
         "/** 计量项：`kind` 为 token 的是同一份 token 总量拆出的各部分；`per` 是单价对应的计数量。 */",

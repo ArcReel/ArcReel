@@ -260,10 +260,14 @@ async def read_video_request_facts(
     resolution_override: ResolutionOverride | None = None,
     uses_end_frame: bool = False,
     service_tier: str = "default",
+    draft: bool | None = None,
 ) -> VideoRequestFacts | VideoRequestFactsFailure:
+    from lib.generation.spec import generation_options
+
     read = await _read_bucket_or_fail(project, route=route, generation_type=generation_type, resolver=resolver)
     if isinstance(read, VideoRequestFactsFailure):
         return read
+    effective_draft = bool(generation_options.get().get("draft")) if draft is None else draft
     return snapshot_video_request_facts(
         read.snapshot,
         project,
@@ -273,6 +277,7 @@ async def read_video_request_facts(
         uses_end_frame=uses_end_frame,
         service_tier=service_tier,
         resolution_override=resolution_override,
+        draft=effective_draft,
     )
 
 
@@ -283,17 +288,22 @@ async def read_video_facts_pair(
     generation_type: VideoGenerationType,
     resolver: ConfigResolver,
     include_end_frame: bool,
+    draft: bool | None = None,
 ) -> tuple[VideoRequestFacts | VideoRequestFactsFailure, VideoRequestFacts | VideoRequestFactsFailure | None]:
     """单次解析快照后同步求值无尾帧事实，以及按需同源求值带尾帧事实。"""
+    from lib.generation.spec import generation_options
+
     read = await _read_bucket_or_fail(project, route=route, generation_type=generation_type, resolver=resolver)
     if isinstance(read, VideoRequestFactsFailure):
         return read, read if include_end_frame else None
+    effective_draft = bool(generation_options.get().get("draft")) if draft is None else draft
     base = snapshot_video_request_facts(
         read.snapshot,
         project,
         route=route,
         generation_type=generation_type,
         requested_audio=read.requested_audio,
+        draft=effective_draft,
     )
     end_frame = (
         snapshot_video_request_facts(
@@ -303,6 +313,7 @@ async def read_video_facts_pair(
             generation_type=generation_type,
             requested_audio=read.requested_audio,
             uses_end_frame=True,
+            draft=effective_draft,
         )
         if include_end_frame
         else None

@@ -10,17 +10,19 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError
+from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError, VideoDraftUpgradeRequest
 from lib.backends.resume_guard import resume_guard_accepts
 from lib.config.resolver import ProviderModel
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.generation.deleted_target import GenerationTargetDeletedError
 from lib.project.project_change_hints import project_change_source
 from lib.script.reference_video.execution_checkpoint import (
+    DraftUpgradeSubmissionCheckpoint,
     FormalVideoSubmissionCheckpoint,
     ReferenceExecutionIdentityError,
     checkpoint_version_metadata,
     cleanup_staged_provider_media_async,
+    draft_upgrade_checkpoint_version_metadata,
     load_task_video_checkpoint,
 )
 from server.services.currency.video_artifact_currency import (
@@ -40,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 
 def _ensure_checkpoint_endpoint_unchanged(
-    checkpoint: FormalVideoSubmissionCheckpoint,
+    checkpoint: FormalVideoSubmissionCheckpoint | DraftUpgradeSubmissionCheckpoint,
     current_endpoint: str | None,
     *,
     job_id: str,
@@ -60,7 +62,9 @@ def _ensure_checkpoint_endpoint_unchanged(
     )
 
 
-def _validate_resolved_checkpoint_identity(checkpoint: FormalVideoSubmissionCheckpoint, video: Any) -> None:
+def _validate_resolved_checkpoint_identity(
+    checkpoint: FormalVideoSubmissionCheckpoint | DraftUpgradeSubmissionCheckpoint, video: Any
+) -> None:
     actual = (
         video.provider_model.provider_id,
         video.provider_model.model_id,
@@ -123,7 +127,7 @@ async def execute_resume_video_task(
         raise NotImplementedError(f"resume not supported for task_type={task_type}")
 
     checkpoint = load_task_video_checkpoint(task)
-    assert isinstance(checkpoint, FormalVideoSubmissionCheckpoint)
+    assert isinstance(checkpoint, FormalVideoSubmissionCheckpoint | DraftUpgradeSubmissionCheckpoint)
     video_request = SubmittedVideoLaneRequest(
         ProviderModel(checkpoint.provider_id, checkpoint.provider_model_id), checkpoint.endpoint_guard, job_id
     )
@@ -145,22 +149,58 @@ async def execute_resume_video_task(
         _ensure_checkpoint_endpoint_unchanged(checkpoint, ctx.video.endpoint, job_id=job_id)
         aspect_ratio = checkpoint.aspect_ratio
         duration_seconds = checkpoint.duration_seconds
-        seed = checkpoint.seed
         service_tier = checkpoint.service_tier
         prompt_text = checkpoint.prompt
-        resolution = checkpoint.resolution
-        reference_images = [Path(item.source_locator) for item in checkpoint.media if item.role == "reference_image"]
-        optional_kwargs: dict[str, Any] = {
-            "generate_audio": checkpoint.generate_audio,
-            "audio_track": checkpoint.audio_track,
-            "reference_images": reference_images or None,
-            "formal_output": True,
-            "visual_basis_digest": checkpoint.visual_basis_digest,
-            **checkpoint_version_metadata(checkpoint),
-        }
         resource_type = "reference_videos" if task_type == "reference_video" else "videos"
         script_file = checkpoint.script_file
         event_payload: dict[str, Any] = {"script_file": checkpoint.script_file}
+        draft_upgrade_request: VideoDraftUpgradeRequest | None = None
+        if isinstance(checkpoint, DraftUpgradeSubmissionCheckpoint):
+            seed = None
+            resolution = checkpoint.target_resolution
+            draft_upgrade_request = VideoDraftUpgradeRequest(
+                provider_draft_id=checkpoint.provider_draft_id,
+                output_path=Path("resume.mp4"),
+                target_resolution=checkpoint.target_resolution,
+                duration_seconds=checkpoint.duration_seconds,
+                aspect_ratio=checkpoint.aspect_ratio,
+                generate_audio=checkpoint.generate_audio,
+                project_name=project_name,
+                task_id=task_id,
+                execution_endpoint=checkpoint.endpoint_guard,
+                submitted_base_url=_submitted_base_url(task),
+                service_tier=checkpoint.service_tier,
+                billed_audio=checkpoint.generate_audio,
+            )
+            optional_kwargs: dict[str, Any] = {
+                "generate_audio": checkpoint.generate_audio,
+                "audio_track": checkpoint.audio_track,
+                "reference_images": None,
+                "formal_output": True,
+                "draft_upgrade_request": draft_upgrade_request,
+                **draft_upgrade_checkpoint_version_metadata(checkpoint),
+            }
+        else:
+            seed = checkpoint.seed
+            resolution = checkpoint.resolution
+            raw_payload = task.get("payload")
+            task_payload = raw_payload if isinstance(raw_payload, dict) else {}
+            raw_gen_opts = task_payload.get("generation_options")
+            gen_opts = raw_gen_opts if isinstance(raw_gen_opts, dict) else {}
+            draft_requested = bool(task_payload.get("draft") or gen_opts.get("draft"))
+            reference_images = [
+                Path(item.source_locator) for item in checkpoint.media if item.role == "reference_image"
+            ]
+            optional_kwargs = {
+                "generate_audio": checkpoint.generate_audio,
+                "audio_track": checkpoint.audio_track,
+                "reference_images": reference_images or None,
+                "formal_output": True,
+                "visual_basis_digest": checkpoint.visual_basis_digest,
+                "draft": draft_requested,
+                "draft_binding": ctx.video.draft_binding,
+                **checkpoint_version_metadata(checkpoint),
+            }
         artifact_committer = VideoArtifactCommitter(
             project_manager=get_project_manager(),
             project_name=project_name,

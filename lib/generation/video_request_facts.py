@@ -12,7 +12,13 @@ from arcreel_catalog_core import DurationConstraints
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.providers import is_custom_provider
 from lib.backends.video_capabilities import projected_video_capabilities
-from lib.capabilities.kernel import CapabilitySnapshot, FixedDuration, IncompatibleInputsError, RequestConditions
+from lib.capabilities.kernel import (
+    CapabilitySnapshot,
+    EffectiveDraftCapabilities,
+    FixedDuration,
+    IncompatibleInputsError,
+    RequestConditions,
+)
 from lib.config.resolver import (
     DurationExclusionReason,
     VideoGenerationType,
@@ -106,6 +112,8 @@ class VideoRequestFacts:
     reference_audio_per_image: bool
     uses_end_frame: bool = False
     service_tier: str = "default"
+    draft: bool = False
+    draft_capabilities: EffectiveDraftCapabilities | None = None
     request_snapshot: CapabilitySnapshot | None = field(default=None, repr=False)
 
 
@@ -146,6 +154,7 @@ class VideoRequestCostFacts:
             start_image=Path("first-frame.png") if self.has_first_frame else None,
             reference_images=[Path(f"reference-{index}.png") for index in range(self.reference_image_count)] or None,
             generate_audio=facts.requested_generate_audio,
+            draft=facts.draft,
         )
 
     @property
@@ -260,15 +269,40 @@ def snapshot_video_request_facts(
     uses_end_frame: bool = False,
     service_tier: str = "default",
     resolution_override: ResolutionOverride | None = None,
+    draft: bool = False,
 ) -> VideoRequestFacts | VideoRequestFactsFailure:
     provider, model = snapshot.provider_id, snapshot.model_id
-    resolution = _effective_resolution(snapshot, project, resolution_override)
+    identity_params = (("provider", provider), ("model", model))
+    draft_caps = snapshot.draft_capabilities
+    if draft:
+        if draft_caps is None or not draft_caps.can_generate_draft:
+            return VideoRequestFactsFailure("video_draft_unsupported", identity_params, action="fix_input")
+        requested_res = (
+            resolution_override.resolution.strip().lower()
+            if resolution_override is not None and resolution_override.resolution
+            else None
+        )
+        if requested_res is not None:
+            if requested_res not in draft_caps.draft_resolutions:
+                return VideoRequestFactsFailure(
+                    "video_draft_resolution_unsupported",
+                    (
+                        *identity_params,
+                        ("resolution", requested_res),
+                        ("supported", ", ".join(draft_caps.draft_resolutions)),
+                    ),
+                    action="fix_input",
+                )
+            resolution: str | None = requested_res
+        else:
+            resolution = draft_caps.draft_resolutions[0]
+    else:
+        resolution = _effective_resolution(snapshot, project, resolution_override)
     inputs: set[str] = {"reference_images"} if generation_type == "r2v" else set()
     if route == "storyboard":
         inputs.add("first_frame")
     if uses_end_frame:
         inputs.add("last_frame")
-    identity_params = (("provider", provider), ("model", model))
     try:
         req_snapshot = snapshot.for_request(
             RequestConditions(generation_type, resolution, service_tier, frozenset(inputs))
@@ -316,6 +350,8 @@ def snapshot_video_request_facts(
         resolution=resolution,
         uses_end_frame=uses_end_frame,
         service_tier=service_tier,
+        draft=draft,
+        draft_capabilities=req_snapshot.draft_capabilities,
         request_snapshot=req_snapshot,
         supported_durations=supported,
         allowed_durations=durations[0],
@@ -450,6 +486,18 @@ def project_video_capabilities_with_facts(
         "voice_consistency": facts.voice_consistency,
         "duration_constraints": duration_constraints_payload(facts, include_planning=include_planning),
         "end_frame_unit_durations": end_frame_unit_durations_payload(facts, with_end_frame),
+        "draft": (
+            facts.draft_capabilities.to_payload()
+            if facts.draft_capabilities is not None
+            else {
+                "supported": False,
+                "can_upgrade": False,
+                "trigger": None,
+                "draft_resolutions": [],
+                "upgrade_resolutions": [],
+                "ttl_hours": None,
+            }
+        ),
     }
     return payload, facts
 

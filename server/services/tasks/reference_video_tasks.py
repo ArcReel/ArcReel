@@ -256,6 +256,23 @@ async def execute_reference_video_task(
 
     resource_id 即 unit_id（E{集}U{序号}）；所有创作类型都从自包含 ``video_units`` 读取。
     """
+    from lib.artifacts.video_draft import VIDEO_OPERATION_DRAFT_UPGRADE
+
+    if payload.get("video_operation") == VIDEO_OPERATION_DRAFT_UPGRADE:
+        from server.services.tasks.draft_upgrade_tasks import execute_draft_upgrade_task
+
+        return await execute_draft_upgrade_task(
+            project_name,
+            resource_id,
+            payload,
+            resource_type="reference_videos",
+            script_file=script_file,
+            user_id=user_id,
+            task_id=task_id,
+            claimed_provider_id=claimed_provider_id,
+            poll_timeout_seconds=poll_timeout_seconds,
+        )
+
     payload_script_file = payload.get("script_file")
     if script_file is None and isinstance(payload_script_file, str):
         script_file = payload_script_file
@@ -319,13 +336,20 @@ async def execute_reference_video_task(
         with_references=bool(hydration.available or hydration.unreadable_files)
     )
     execution_payload = without_reference_video_execution_identity(payload)
+    from lib.generation.spec import generation_options
+
     request_options = ReferenceRequestOptions.from_payload(payload, legacy_duration_confirmed=True)
+    draft_requested = bool(payload.get("draft") or generation_options.get().get("draft"))
     ctx = await resolve_generation_context(
         project_name,
         execution_payload,
         project=project,
         user_id=user_id,
-        video=VideoLaneRequest(generation_type=execution_generation_type, route="reference_video"),
+        video=VideoLaneRequest(
+            generation_type=execution_generation_type,
+            route="reference_video",
+            draft=draft_requested,
+        ),
     )
     generator = ctx.generator
     video = ctx.video
@@ -657,6 +681,8 @@ async def execute_reference_video_task(
                     visual_basis_digest=visual_basis_digest,
                     billed_audio=request_facts.generate_audio,
                     generate_audio=request_facts.requested_generate_audio,
+                    draft=draft_requested,
+                    draft_binding=ctx.video.draft_binding,
                     poll_timeout_seconds=poll_timeout_seconds,
                     warnings=warnings,
                 ),
@@ -687,6 +713,8 @@ async def execute_reference_video_task(
                         visual_basis_digest=visual_basis_digest,
                         billed_audio=request_facts.generate_audio,
                         generate_audio=request_facts.requested_generate_audio,
+                        draft=draft_requested,
+                        draft_binding=ctx.video.draft_binding,
                         poll_timeout_seconds=poll_timeout_seconds,
                         warnings=warnings,
                     ),

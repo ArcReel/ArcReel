@@ -70,6 +70,9 @@ CJK_DOUBLE_METER: Final = "characters"
 ServiceTier = Literal["standard", "flex", "fast"]
 SERVICE_TIERS: Final[tuple[ServiceTier, ...]] = ("standard", "flex", "fast")
 
+VideoStage = Literal["direct", "draft", "draft_upgrade"]
+VIDEO_STAGES: Final[tuple[VideoStage, ...]] = ("direct", "draft", "draft_upgrade")
+
 ReasoningEffort = Literal["off", "low", "medium", "high", "xhigh", "max"]
 REASONING_EFFORTS: Final[tuple[ReasoningEffort, ...]] = ("off", "low", "medium", "high", "xhigh", "max")
 
@@ -81,7 +84,7 @@ AGENT_WIRE_PROTOCOLS: Final[tuple[AgentWireProtocol, ...]] = (
     "gemini",
 )
 
-DimensionKind = Literal["tier", "label", "flag", "seconds", "service_tier"]
+DimensionKind = Literal["tier", "label", "flag", "seconds", "service_tier", "video_stage"]
 
 DIMENSIONS: Final[Mapping[str, DimensionKind]] = MappingProxyType(
     {
@@ -93,6 +96,7 @@ DIMENSIONS: Final[Mapping[str, DimensionKind]] = MappingProxyType(
         "duration": "seconds",
         "input_video": "flag",
         "reference_to_video": "flag",
+        "video_stage": "video_stage",
     }
 )
 
@@ -106,6 +110,7 @@ DIMENSION_MEDIA_TYPES: Final[Mapping[str, frozenset[MediaType]]] = MappingProxyT
         "duration": frozenset({"video"}),
         "input_video": frozenset({"video"}),
         "reference_to_video": frozenset({"video"}),
+        "video_stage": frozenset({"video"}),
     }
 )
 
@@ -123,5 +128,7 @@ def is_valid_dimension_value(dimension: str, value: object) -> bool:
             return type(value) is bool
         case "service_tier":
             return value in SERVICE_TIERS
+        case "video_stage":
+            return value in VIDEO_STAGES
         case None:
             return False

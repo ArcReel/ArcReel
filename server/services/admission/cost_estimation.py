@@ -212,6 +212,113 @@ async def quote_video_request(
         return None
 
 
+def quote_video_upgrade_from_price(
+    provider_id: str,
+    model_id: str,
+    request: Any,
+    source: VideoPriceSource,
+) -> VideoRequestQuote:
+    """按与结算同一个目录与计算器为一次样片转正片请求报价；缺价保持未知，不按 0 计。"""
+    from lib.backends.video_backends.metering import video_upgrade_usage
+    from lib.video_runtime.builtin import builtin_video_metered_upgrade_usage
+
+    is_subscription = source.billing_mode == "subscription"
+    if is_builtin_provider(provider_id):
+        usage = builtin_video_metered_upgrade_usage(provider_id, model_id, request)
+        cost = price_builtin_call(
+            provider=provider_id,
+            model=model_id,
+            media_type="video",
+            requests=(usage,),
+            provider_multiplier=1.0 if is_subscription else source.provider_multiplier,
+            model_multiplier=1.0 if is_subscription else None,
+            estimate=True,
+        )
+    else:
+        custom = source.custom or CustomPriceSource(CustomModelPricing())
+        usage = video_upgrade_usage(request, None)
+        if is_subscription:
+            from lib.billing.catalog_pricing import price_custom_call
+
+            cost = price_custom_call(
+                model=model_id,
+                media_type="video",
+                entry_binding=custom.pricing.entry_binding,
+                requests=(usage,),
+                provider_multiplier=1.0,
+                model_multiplier=1.0,
+                estimate=True,
+            )
+        else:
+            cost = custom.price(
+                model=model_id,
+                media_type="video",
+                requests=(usage,),
+                provider_multiplier=source.provider_multiplier,
+                estimate=True,
+            )
+    if is_subscription:
+        equiv = round(cost.amount, 6) if isinstance(cost, Priced) else None
+        currency = cost.currency if isinstance(cost, Priced) else None
+        return VideoRequestQuote(
+            amount=None,
+            currency=currency,
+            provider_id=provider_id,
+            model_id=model_id,
+            request_duration_seconds=request.duration_seconds,
+            unpriced_reason=None,
+            billing_mode="subscription",
+            api_equivalent_amount=equiv,
+        )
+    if isinstance(cost, Priced):
+        return VideoRequestQuote(
+            amount=round(cost.amount, 6),
+            currency=cost.currency,
+            provider_id=provider_id,
+            model_id=model_id,
+            request_duration_seconds=request.duration_seconds,
+            unpriced_reason=None,
+            billing_mode="metered",
+        )
+    return VideoRequestQuote(
+        amount=None,
+        currency=None,
+        provider_id=provider_id,
+        model_id=model_id,
+        request_duration_seconds=request.duration_seconds,
+        unpriced_reason=str(cost.reason),
+        billing_mode="metered",
+    )
+
+
+async def quote_video_upgrade(
+    provider_id: str,
+    model_id: str,
+    request: Any,
+    session_factory: AsyncSessionFactory,
+    *,
+    price_cache: dict[tuple[str, str], VideoPriceSource] | None = None,
+) -> VideoRequestQuote | None:
+    """读取（或复用缓存的）价格来源为一次样片转正片请求报价。"""
+    key = (provider_id, model_id)
+    try:
+        source = price_cache.get(key) if price_cache is not None else None
+        if source is None:
+            async with session_factory() as session:
+                source = await load_video_price_source(session, provider_id, model_id)
+            if price_cache is not None:
+                price_cache[key] = source
+        return quote_video_upgrade_from_price(provider_id, model_id, request, source)
+    except SQLAlchemyError, ValueError:
+        logger.warning(
+            "无法为 draft upgrade 计算精确费用 provider=%s model=%s",
+            provider_id,
+            model_id,
+            exc_info=True,
+        )
+        return None
+
+
 def _quote_image(
     provider: str,
     model: str,

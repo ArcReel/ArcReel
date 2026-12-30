@@ -16,7 +16,12 @@
 from collections.abc import Mapping
 from dataclasses import replace
 
-from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoGenerationRequest, VideoGenerationResult
+from arcreel_market_core.video_backend_contract import (
+    VideoCapabilities,
+    VideoDraftUpgradeRequest,
+    VideoGenerationRequest,
+    VideoGenerationResult,
+)
 from lib.billing.metering import Usage
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 
@@ -82,10 +87,55 @@ def video_usage(
         "duration": seconds,
         "input_video": False,
         "reference_to_video": bool(reference_images) if reference_to_video is None else reference_to_video,
+        "video_stage": "draft" if request.draft else "direct",
         **(dimensions or {}),
     }
     if resolution is not None:
         dims["resolution"] = resolution
     if audio is not None:
         dims["audio"] = audio
+    return Usage(quantities=quantities, dimensions=dims)
+
+
+def video_upgrade_usage(
+    request: VideoDraftUpgradeRequest,
+    result: VideoGenerationResult | None,
+    *,
+    resolution: str | None = None,
+    audio: bool | None = None,
+    video_tokens: float | None = None,
+    dimensions: Mapping[str, object] | None = None,
+) -> Usage:
+    """按转正片请求与结果组装独立用量，固定标记 ``video_stage="draft_upgrade"``。"""
+    seconds = request.duration_seconds
+    reported = (
+        (result.usage_output_seconds if result.usage_output_seconds is not None else result.duration_seconds)
+        if result is not None
+        else None
+    )
+    output_seconds = reported if reported is not None and 0 < reported <= MAX_BILLED_DURATION_SECONDS else seconds
+    effective_audio = request.generate_audio if audio is None else audio
+    if result is not None and result.generate_audio is not None:
+        effective_audio = result.generate_audio
+    if request.billed_audio is not None:
+        effective_audio = request.billed_audio
+    quantities: dict[str, float] = {
+        "output_seconds": output_seconds,
+        "input_images": 0,
+        "input_video_seconds": 0,
+        "requests": 1,
+    }
+    if video_tokens is not None:
+        quantities["video_tokens"] = video_tokens
+    effective_resolution = resolution if resolution is not None else request.target_resolution
+    dims: dict[str, object] = {
+        "duration": seconds,
+        "input_video": False,
+        "reference_to_video": False,
+        "video_stage": "draft_upgrade",
+        **(dimensions or {}),
+    }
+    if effective_resolution:
+        dims["resolution"] = effective_resolution
+    dims["audio"] = effective_audio
     return Usage(quantities=quantities, dimensions=dims)

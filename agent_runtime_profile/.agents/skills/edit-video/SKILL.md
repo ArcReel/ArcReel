@@ -27,6 +27,6 @@ description: 审看素材、挑选版本、剪辑时间线，调整配音、配�
 
 ## 交付
 
-以最新 `issues` 核对导出范围。先处理适用的 `blocking`，`with_narration` 只挡带旁白版。说明剩余 `warning` 后按委托用 `mcp__arcreel__export_timeline` 导出成片（`final_cut`）或剪映草稿（`jianying_draft`）。仅有分镜图时，可在工作台交付图片包、分镜表 PDF 或预演 MP4。
+以最新 `issues` 核对导出范围。导出正式成片前，用 `mcp__arcreel__list_resource_versions` 核查时间线引用的镜头是否仍停留在低分辨率样片（`video_stage.role="draft"`）；若创作者需要高清成片，先通过 `target="video_upgrades"` 批量转正片后再导出。先处理适用的 `blocking`，`with_narration` 只挡带旁白版。说明剩余 `warning` 后按委托用 `mcp__arcreel__export_timeline` 导出成片（`final_cut`）或剪映草稿（`jianying_draft`）。仅有分镜图时，可在工作台交付图片包、分镜表 PDF 或预演 MP4。
 
 提交回执不代表完成。内嵌会话等待唤醒，外部宿主按 `poll_after_seconds` 查 `mcp__arcreel__get_generation_status` 至终态。中断按 [生成回执](../generate-storyboard/SKILL.md#按回执恢复) 处理。成功后核对产物与时间线时长，抽检片头、关键切点、声画和片尾。给出成片下载链接，或说明如何在工作台下载草稿。报告改动、未核验项和剩余问题，注明镜号、时间线与时间点。

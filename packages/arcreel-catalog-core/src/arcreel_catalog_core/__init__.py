@@ -41,6 +41,7 @@ from .model import (
     PriceTable,
     ScaledOutputTokenBase,
     TextFacts,
+    VideoDraftFacts,
     VideoFacts,
 )
 from .names import normalize_model_name
@@ -63,12 +64,14 @@ from .vocabulary import (
     METERS,
     REASONING_EFFORTS,
     SERVICE_TIERS,
+    VIDEO_STAGES,
     AgentWireProtocol,
     Currency,
     MediaType,
     MeterKind,
     MeterSpec,
     ReasoningEffort,
+    VideoStage,
     is_valid_dimension_value,
 )
 from .writing import dump_entry
@@ -88,6 +91,7 @@ __all__ = [
     "METERS",
     "REASONING_EFFORTS",
     "SERVICE_TIERS",
+    "VIDEO_STAGES",
     "AgentWireProtocol",
     "AudioFacts",
     "BuiltinEndpoint",
@@ -114,7 +118,9 @@ __all__ = [
     "ReasoningEffort",
     "ScaledOutputTokenBase",
     "TextFacts",
+    "VideoDraftFacts",
     "VideoFacts",
+    "VideoStage",
     "app_version_key",
     "check_catalog",
     "check_catalog_files",

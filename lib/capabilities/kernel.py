@@ -168,6 +168,51 @@ class PathRestriction:
 
 
 @dataclass(frozen=True)
+class DraftProtocol:
+    """调用端点对视频样片与一键转高清正片协议的声明（ADR 0030）。"""
+
+    trigger: Literal["flag", "resolution"]
+    can_upgrade: bool = True
+    draft_resolutions: tuple[str, ...] = ()
+    upgrade_resolutions: tuple[str, ...] = ()
+    default_ttl_hours: int | None = None
+
+    def __post_init__(self):
+        object.__setattr__(
+            self, "draft_resolutions", tuple(r.strip().lower() for r in self.draft_resolutions if r.strip())
+        )
+        object.__setattr__(
+            self, "upgrade_resolutions", tuple(r.strip().lower() for r in self.upgrade_resolutions if r.strip())
+        )
+        if self.default_ttl_hours is not None and (
+            type(self.default_ttl_hours) is not int or self.default_ttl_hours <= 0
+        ):
+            raise ValueError("default_ttl_hours must be a positive int")
+
+
+@dataclass(frozen=True)
+class EffectiveDraftCapabilities:
+    """经模型条目与调用端点两侧求值后的生效样片能力。"""
+
+    can_generate_draft: bool
+    can_upgrade_draft: bool
+    trigger: Literal["flag", "resolution"]
+    draft_resolutions: tuple[str, ...]
+    upgrade_resolutions: tuple[str, ...]
+    ttl_hours: int | None = None
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "supported": self.can_generate_draft,
+            "can_upgrade": self.can_upgrade_draft,
+            "trigger": self.trigger,
+            "draft_resolutions": list(self.draft_resolutions),
+            "upgrade_resolutions": list(self.upgrade_resolutions),
+            "ttl_hours": self.ttl_hours,
+        }
+
+
+@dataclass(frozen=True)
 class Endpoint:
     """槽位与硬上限描述所有可达请求，paths 按本次请求收窄。defaults 只参与软默认合成。"""
 
@@ -183,6 +228,7 @@ class Endpoint:
     context_free_disabled_slots: frozenset[str] = frozenset()
     binding_owned: bool = False
     reasoning_efforts: tuple[str, ...] = ()
+    draft: DraftProtocol | None = None
 
     def __post_init__(self):
         if set(self.defaults) - (OVERRIDE_KEYS[self.media] | {"qualities"} | VIDEO_CHANNEL_FLAG_KEYS):
@@ -203,6 +249,8 @@ class Endpoint:
             )
         else:
             object.__setattr__(self, "reasoning_efforts", ())
+        if self.draft is not None and self.media != "video":
+            raise ValueError("draft protocol only applies to video endpoints")
         object.__setattr__(self, "context_free_disabled_slots", frozenset(self.context_free_disabled_slots))
         slots = frozenset(self.slots)
         if self.media == "image":
@@ -371,6 +419,7 @@ class CapabilitySnapshot:
     model_id: str
     always_bill_audio: bool
     legacy_primary_always_on: bool
+    draft_capabilities: EffectiveDraftCapabilities | None = None
 
     def override_dict(self) -> dict[str, Any]:
         def unpack(value: Any) -> Any:
@@ -502,6 +551,44 @@ def bucket_fit(media: Media, snapshot: CapabilitySnapshot | None) -> dict[str, t
     return result
 
 
+def _resolve_draft(endpoint: Endpoint, facts: Values) -> EffectiveDraftCapabilities | None:
+    protocol = endpoint.draft
+    if protocol is None or endpoint.media != "video":
+        return None
+    raw_facts = facts.get("draft")
+    if not isinstance(raw_facts, Mapping):
+        return None
+    model_draft_res = tuple(
+        dict.fromkeys(str(r).strip().lower() for r in raw_facts.get("resolutions", ()) if str(r).strip())
+    )
+    model_upgrade_res = tuple(
+        dict.fromkeys(str(r).strip().lower() for r in raw_facts.get("upgrade_resolutions", ()) if str(r).strip())
+    )
+    if protocol.draft_resolutions:
+        allowed_draft = set(protocol.draft_resolutions)
+        draft_res = tuple(r for r in model_draft_res if r in allowed_draft)
+    else:
+        draft_res = model_draft_res
+    if protocol.upgrade_resolutions:
+        allowed_upgrade = set(protocol.upgrade_resolutions)
+        upgrade_res = tuple(r for r in model_upgrade_res if r in allowed_upgrade)
+    else:
+        upgrade_res = model_upgrade_res
+    if not draft_res:
+        return None
+    can_upgrade = protocol.can_upgrade and bool(upgrade_res)
+    ttl_raw = raw_facts.get("ttl_hours")
+    ttl_hours = ttl_raw if type(ttl_raw) is int and ttl_raw > 0 else protocol.default_ttl_hours
+    return EffectiveDraftCapabilities(
+        can_generate_draft=True,
+        can_upgrade_draft=can_upgrade,
+        trigger=protocol.trigger,
+        draft_resolutions=draft_res,
+        upgrade_resolutions=upgrade_res if can_upgrade else (),
+        ttl_hours=ttl_hours,
+    )
+
+
 def resolve(
     endpoint: Endpoint,
     *,
@@ -519,7 +606,7 @@ def resolve(
     if endpoint.media == "image":
         allowed_facts |= {"qualities", "resolutions"}
     elif endpoint.media == "video":
-        allowed_facts |= {"reference_audio"}
+        allowed_facts |= {"reference_audio", "draft"}
     facts = {k: v for k, v in (facts or {}).items() if k in allowed_facts}
     if endpoint.binding_owned:
         facts = {}
@@ -587,4 +674,5 @@ def resolve(
         model_id=model_id,
         always_bill_audio=always_bill_audio,
         legacy_primary_always_on=legacy_primary_always_on,
+        draft_capabilities=_resolve_draft(endpoint, facts),
     )

@@ -6,10 +6,11 @@ from typing import TYPE_CHECKING, Any
 from arcreel_market_core.video_backend_contract import (
     VideoBackend,
     VideoCapabilities,
+    VideoDraftUpgradeRequest,
     VideoGenerationRequest,
     VideoGenerationResult,
 )
-from lib.backends.video_backends.metering import with_metering_capabilities
+from lib.backends.video_backends.metering import video_upgrade_usage, with_metering_capabilities
 from lib.backends.video_backends.name_family import catalog_entry_of
 from lib.backends.video_capabilities import VideoEndpointCapabilities, video_endpoint
 from lib.billing.metering import Usage
@@ -121,6 +122,40 @@ def metered_usage_for_model(
     if not isinstance(usage, Usage):
         raise ValueError(f"video backend {name!r} metered_usage returned {type(usage).__name__}")
     return usage
+
+
+def backend_metered_upgrade_usage(
+    backend: VideoBackend, request: VideoDraftUpgradeRequest, result: VideoGenerationResult | None = None
+) -> Usage:
+    """转正片调用通道上报的独立计量；通道未覆写 ``metered_upgrade_usage`` 时走通用口径。"""
+    metered_fn = getattr(backend, "metered_upgrade_usage", None)
+    if metered_fn is not None:
+        usage = metered_fn(backend.model, request, result, entry=catalog_entry_of(backend))
+        if not isinstance(usage, Usage):
+            raise ValueError(f"video backend {backend.name!r} metered_upgrade_usage returned {type(usage).__name__}")
+        return usage
+    return video_upgrade_usage(request, result)
+
+
+def metered_upgrade_usage_for_model(
+    name: str,
+    model_id: str,
+    request: VideoDraftUpgradeRequest,
+    result: VideoGenerationResult | None = None,
+    *,
+    entry: CatalogEntry | None = None,
+) -> Usage:
+    """按 registry 名计算转正片请求的预估或结算计量。"""
+    factory = _BACKEND_FACTORIES.get(name)
+    if factory is None:
+        raise ValueError(f"Unknown video backend: {name}")
+    metered_fn = getattr(factory, "metered_upgrade_usage", None)
+    if metered_fn is not None:
+        usage = metered_fn(model_id, request, result, entry=entry)
+        if not isinstance(usage, Usage):
+            raise ValueError(f"video backend {name!r} metered_upgrade_usage returned {type(usage).__name__}")
+        return usage
+    return video_upgrade_usage(request, result)
 
 
 def url_image_slots_of(backend_class: object) -> frozenset[str]:

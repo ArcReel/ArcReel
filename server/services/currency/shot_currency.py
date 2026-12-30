@@ -23,7 +23,13 @@ def _status(resolver: ArtifactCurrencyResolver | None, key: ArtifactKey, path: o
     return status or ArtifactStatus.MISSING
 
 
-def episode_shot_status(projects: ProjectManager, project_name: str, episode: int) -> dict[str, Any] | None:
+def episode_shot_status(
+    projects: ProjectManager,
+    project_name: str,
+    episode: int,
+    *,
+    draft_bindings: dict[tuple[str, str], Any] | None = None,
+) -> dict[str, Any] | None:
     project = projects.load_project(project_name)
     filename = (find_episode(project, episode) or {}).get("script_file")
     if not filename:
@@ -55,13 +61,57 @@ def episode_shot_status(projects: ProjectManager, project_name: str, episode: in
                     diff = {**asdict(change), "prompt_changed": "prompt_changed" in change.reasons}
                 except ArtifactManifestError, OSError, ValueError:
                     status = ArtifactStatus.BLOCKED
+            video_history = histories.get(video, {}).get(uid, {})
+            video_record = selected_media_record(video_history)
+            video_stage_summary = None
+            if video_record is not None:
+                from lib.artifacts.video_draft import (
+                    DraftUpgradeBinding,
+                    parse_video_stage,
+                    project_video_stage_summary,
+                )
+
+                stage = parse_video_stage(video_record)
+                binding: DraftUpgradeBinding | None = None
+                if stage.role == "draft" and stage.draft_ref is not None:
+                    if draft_bindings is not None:
+                        binding = draft_bindings.get((stage.draft_ref.provider_id, stage.draft_ref.provider_model_id))
+                    else:
+                        binding = DraftUpgradeBinding(
+                            provider_id=stage.draft_ref.provider_id,
+                            endpoint_key=stage.draft_ref.endpoint_key,
+                            provider_model_id=stage.draft_ref.provider_model_id,
+                            backend_model_id=stage.draft_ref.backend_model_id,
+                            base_url=stage.draft_ref.submitted_base_url,
+                            credential_fingerprint=stage.draft_ref.credential_fingerprint,
+                            can_upgrade=True,
+                            upgrade_resolutions=("1080p",),
+                        )
+                video_stage_summary = project_video_stage_summary(video_record, binding=binding)
             rows[uid] = {
                 "storyboard_status": status,
                 "video_status": _status(resolver, ArtifactKey.episode_video(episode, uid), assets.get("video_clip")),
                 "storyboard_version_count": len(image.get("versions", [])),
-                "video_version_count": len(histories.get(video, {}).get(uid, {}).get("versions", [])),
+                "video_version_count": len(video_history.get("versions", [])),
                 "kept_from_older_prompt": bool(record.get(KEPT_SHEET_BASIS_DIGEST)),
                 "storyboard_stale_diff": diff,
+                "current_video_role": video_stage_summary["role"] if video_stage_summary else None,
+                "current_video_draft_status": video_stage_summary["draft_status"] if video_stage_summary else None,
+                "current_video_draft_expires_at": (
+                    video_stage_summary["draft_expires_at"] if video_stage_summary else None
+                ),
+                "current_video_draft_resolution": (
+                    video_stage_summary["draft_resolution"] if video_stage_summary else None
+                ),
+                "current_video_draft_upgrade_resolutions": (
+                    video_stage_summary["draft_upgrade_resolutions"] if video_stage_summary else []
+                ),
+                "current_video_draft_unavailable_reason": (
+                    video_stage_summary["draft_unavailable_reason"] if video_stage_summary else None
+                ),
+                "current_video_upgraded_from_version": (
+                    video_stage_summary["upgraded_from_version"] if video_stage_summary else None
+                ),
             }
     return {"episode": episode, "shots": rows}
 

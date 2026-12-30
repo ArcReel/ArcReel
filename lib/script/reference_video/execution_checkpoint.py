@@ -51,6 +51,7 @@ ProviderMediaRole = Literal["reference_image", "reference_audio", "start_image",
 ReferenceGenerationType = Literal["i2v", "r2v"]
 
 _SCHEMA_VERSION = 7
+_DRAFT_UPGRADE_SCHEMA_VERSION = 8
 _AUDIO_TRACK_SCHEMA_VERSION = 6
 _PROVIDER_ASSET_SCHEMA_VERSION = 5
 _NO_NARRATION_SCHEMA_VERSION = 4
@@ -81,6 +82,7 @@ _PROVIDER_ASSET_URI_PREFIX = "asset://"
 
 _CHECKPOINT_KIND = "reference_video_submit"
 _STORYBOARD_CHECKPOINT_KIND = "storyboard_video_submit"
+_DRAFT_UPGRADE_CHECKPOINT_KIND = "draft_video_upgrade"
 _STAGING_MANIFEST_VERSION = 2
 _LEGACY_STAGING_MANIFEST_VERSION = 1
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -1178,7 +1180,285 @@ def free_staging_path(task: dict[str, Any]) -> Path:
 
 
 FormalVideoSubmissionCheckpoint = ReferenceSubmissionCheckpoint | StoryboardSubmissionCheckpoint
-VideoSubmissionCheckpoint = FormalVideoSubmissionCheckpoint | FreeVideoSubmissionCheckpoint
+
+
+@dataclass(frozen=True, slots=True)
+class DraftUpgradeSubmissionCheckpoint:
+    """样片转高清正片的不可变提交断点（ADR 0011 / ADR 0030）。"""
+
+    CHECKPOINT_KIND: ClassVar[str] = _DRAFT_UPGRADE_CHECKPOINT_KIND
+
+    schema_version: int
+    kind: str
+    task_id: str
+    project_name: str
+    script_file: str
+    unit_id: str
+    resource_type: Literal["videos", "reference_videos"]
+    provider_id: str
+    endpoint_key: str
+    provider_model_id: str
+    backend_model_id: str
+    endpoint_guard: str | None
+    source_version: int
+    source_content_version_id: str | None
+    provider_draft_id: str
+    target_resolution: str
+    duration_seconds: int
+    aspect_ratio: str
+    generate_audio: bool
+    service_tier: str
+    prompt: str
+    artifact_currency: VideoArtifactCurrencyFacts | None
+    request_digest: str
+    audio_track: VideoAudioMode | None = None
+
+    _FIELDS = frozenset(
+        {
+            "schema_version",
+            "kind",
+            "task_id",
+            "project_name",
+            "script_file",
+            "unit_id",
+            "resource_type",
+            "provider_id",
+            "endpoint_key",
+            "provider_model_id",
+            "backend_model_id",
+            "endpoint_guard",
+            "source_version",
+            "source_content_version_id",
+            "provider_draft_id",
+            "target_resolution",
+            "duration_seconds",
+            "aspect_ratio",
+            "generate_audio",
+            "service_tier",
+            "prompt",
+            "artifact_currency",
+            "audio_track",
+            "request_digest",
+        }
+    )
+
+    @property
+    def media(self) -> tuple[StagedProviderMedia, ...]:
+        return ()
+
+    def __post_init__(self) -> None:
+        if self.schema_version != _DRAFT_UPGRADE_SCHEMA_VERSION or self.kind != self.CHECKPOINT_KIND:
+            raise ValueError("unsupported draft upgrade checkpoint version or kind")
+        _require_task_id(self.task_id)
+        _require_nonempty_string(self.project_name, "project_name")
+        _require_relative_locator(self.script_file, "script_file")
+        _require_nonempty_string(self.unit_id, "unit_id")
+        if self.resource_type not in ("videos", "reference_videos"):
+            raise ValueError(f"unsupported draft upgrade resource_type: {self.resource_type!r}")
+        _require_nonempty_string(self.provider_id, "provider_id")
+        _require_nonempty_string(self.endpoint_key, "endpoint_key")
+        _require_nonempty_string(self.provider_model_id, "provider_model_id")
+        _require_nonempty_string(self.backend_model_id, "backend_model_id")
+        _require_optional_string(self.endpoint_guard, "endpoint_guard")
+        if not is_int(self.source_version, minimum=1):
+            raise ValueError("source_version must be a positive integer")
+        _require_optional_string(self.source_content_version_id, "source_content_version_id")
+        _require_nonempty_string(self.provider_draft_id, "provider_draft_id")
+        _require_nonempty_string(self.target_resolution, "target_resolution")
+        if not is_int(self.duration_seconds, minimum=1):
+            raise ValueError("duration_seconds must be a positive integer")
+        _require_nonempty_string(self.aspect_ratio, "aspect_ratio")
+        if not is_bool(self.generate_audio):
+            raise ValueError("generate_audio must be a boolean")
+        _require_nonempty_string(self.service_tier, "service_tier")
+        if self.audio_track is not None and type(self.audio_track) is not VideoAudioMode:
+            raise ValueError("audio_track must be a video audio mode or null")
+        _require_digest(self.request_digest, "request_digest")
+        if self.request_digest != self._computed_digest():
+            raise ValueError("draft upgrade checkpoint request_digest does not match checkpoint contents")
+
+    def _digest_payload(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "kind": self.kind,
+            "task_id": self.task_id,
+            "project_name": self.project_name,
+            "script_file": self.script_file,
+            "unit_id": self.unit_id,
+            "resource_type": self.resource_type,
+            "provider_id": self.provider_id,
+            "endpoint_key": self.endpoint_key,
+            "provider_model_id": self.provider_model_id,
+            "backend_model_id": self.backend_model_id,
+            "endpoint_guard": self.endpoint_guard,
+            "source_version": self.source_version,
+            "source_content_version_id": self.source_content_version_id,
+            "provider_draft_id": self.provider_draft_id,
+            "target_resolution": self.target_resolution,
+            "duration_seconds": self.duration_seconds,
+            "aspect_ratio": self.aspect_ratio,
+            "generate_audio": self.generate_audio,
+            "service_tier": self.service_tier,
+            "prompt": self.prompt,
+            "artifact_currency": self.artifact_currency.to_dict() if self.artifact_currency is not None else None,
+            "audio_track": self.audio_track.value if self.audio_track is not None else None,
+        }
+
+    def _computed_digest(self) -> str:
+        return canonical_json_digest(self._digest_payload())
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        task_id: str,
+        project_name: str,
+        script_file: str,
+        unit_id: str,
+        resource_type: Literal["videos", "reference_videos"],
+        provider_id: str,
+        endpoint_key: str,
+        provider_model_id: str,
+        backend_model_id: str,
+        endpoint_guard: str | None,
+        source_version: int,
+        source_content_version_id: str | None,
+        provider_draft_id: str,
+        target_resolution: str,
+        duration_seconds: int,
+        aspect_ratio: str,
+        generate_audio: bool,
+        service_tier: str = "default",
+        prompt: str = "",
+        artifact_currency: VideoArtifactCurrencyFacts | None = None,
+        audio_track: VideoAudioMode | None = None,
+    ) -> Self:
+        payload = {
+            "schema_version": _DRAFT_UPGRADE_SCHEMA_VERSION,
+            "kind": cls.CHECKPOINT_KIND,
+            "task_id": task_id,
+            "project_name": project_name,
+            "script_file": script_file,
+            "unit_id": unit_id,
+            "resource_type": resource_type,
+            "provider_id": provider_id,
+            "endpoint_key": endpoint_key,
+            "provider_model_id": provider_model_id,
+            "backend_model_id": backend_model_id,
+            "endpoint_guard": endpoint_guard,
+            "source_version": source_version,
+            "source_content_version_id": source_content_version_id,
+            "provider_draft_id": provider_draft_id,
+            "target_resolution": target_resolution.strip().lower(),
+            "duration_seconds": duration_seconds,
+            "aspect_ratio": aspect_ratio,
+            "generate_audio": generate_audio,
+            "service_tier": service_tier,
+            "prompt": prompt,
+            "artifact_currency": artifact_currency.to_dict() if artifact_currency is not None else None,
+            "audio_track": audio_track.value if audio_track is not None else None,
+        }
+        return cls(
+            schema_version=_DRAFT_UPGRADE_SCHEMA_VERSION,
+            kind=cls.CHECKPOINT_KIND,
+            task_id=task_id,
+            project_name=project_name,
+            script_file=script_file,
+            unit_id=unit_id,
+            resource_type=resource_type,
+            provider_id=provider_id,
+            endpoint_key=endpoint_key,
+            provider_model_id=provider_model_id,
+            backend_model_id=backend_model_id,
+            endpoint_guard=endpoint_guard,
+            source_version=source_version,
+            source_content_version_id=source_content_version_id,
+            provider_draft_id=provider_draft_id,
+            target_resolution=target_resolution.strip().lower(),
+            duration_seconds=duration_seconds,
+            aspect_ratio=aspect_ratio,
+            generate_audio=generate_audio,
+            service_tier=service_tier,
+            prompt=prompt,
+            artifact_currency=artifact_currency,
+            audio_track=audio_track,
+            request_digest=canonical_json_digest(payload),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**self._digest_payload(), "request_digest": self.request_digest}
+
+    @classmethod
+    def from_dict(cls, raw: object) -> Self:
+        if not isinstance(raw, dict):
+            raise ValueError("draft upgrade checkpoint must be a JSON object")
+        if frozenset(raw.keys()) != cls._FIELDS:
+            raise ValueError("draft upgrade checkpoint keys mismatch")
+        raw_currency = raw["artifact_currency"]
+        currency = VideoArtifactCurrencyFacts.from_dict(raw_currency) if raw_currency is not None else None
+        raw_audio = raw["audio_track"]
+        audio_track = VideoAudioMode(raw_audio) if raw_audio is not None else None
+        return cls(
+            schema_version=raw["schema_version"],
+            kind=raw["kind"],
+            task_id=raw["task_id"],
+            project_name=raw["project_name"],
+            script_file=raw["script_file"],
+            unit_id=raw["unit_id"],
+            resource_type=raw["resource_type"],
+            provider_id=raw["provider_id"],
+            endpoint_key=raw["endpoint_key"],
+            provider_model_id=raw["provider_model_id"],
+            backend_model_id=raw["backend_model_id"],
+            endpoint_guard=raw["endpoint_guard"],
+            source_version=raw["source_version"],
+            source_content_version_id=raw["source_content_version_id"],
+            provider_draft_id=raw["provider_draft_id"],
+            target_resolution=raw["target_resolution"],
+            duration_seconds=raw["duration_seconds"],
+            aspect_ratio=raw["aspect_ratio"],
+            generate_audio=raw["generate_audio"],
+            service_tier=raw["service_tier"],
+            prompt=raw["prompt"],
+            artifact_currency=currency,
+            audio_track=audio_track,
+            request_digest=raw["request_digest"],
+        )
+
+
+def draft_upgrade_checkpoint_version_metadata(checkpoint: DraftUpgradeSubmissionCheckpoint) -> dict[str, object]:
+    """正常转正片与续跑转正片共用的版本元数据。"""
+    from lib.artifacts.video_draft import VIDEO_STAGE_METADATA_KEY, build_upgraded_stage_metadata
+
+    metadata: dict[str, object] = {
+        "execution_checkpoint_schema_version": checkpoint.schema_version,
+        "execution_task_id": checkpoint.task_id,
+        "execution_script_file": checkpoint.script_file,
+        "execution_request_digest": checkpoint.request_digest,
+        "execution_provider_id": checkpoint.provider_id,
+        "execution_provider_model_id": checkpoint.provider_model_id,
+        "execution_backend_model_id": checkpoint.backend_model_id,
+        "execution_endpoint_guard": checkpoint.endpoint_guard,
+        "execution_duration_seconds": checkpoint.duration_seconds,
+        "execution_aspect_ratio": checkpoint.aspect_ratio,
+        "execution_resolution": checkpoint.target_resolution,
+        "execution_generate_audio": checkpoint.generate_audio,
+        "execution_service_tier": checkpoint.service_tier,
+        VIDEO_STAGE_METADATA_KEY: build_upgraded_stage_metadata(
+            source_version=checkpoint.source_version,
+            source_content_version_id=checkpoint.source_content_version_id,
+            provider_draft_id=checkpoint.provider_draft_id,
+            target_resolution=checkpoint.target_resolution,
+        ).model_dump(mode="json"),
+    }
+    if checkpoint.artifact_currency is not None:
+        metadata["artifact_video_currency"] = checkpoint.artifact_currency.to_dict()
+    return metadata
+
+
+VideoSubmissionCheckpoint = (
+    FormalVideoSubmissionCheckpoint | DraftUpgradeSubmissionCheckpoint | FreeVideoSubmissionCheckpoint
+)
 
 
 def checkpoint_version_metadata(checkpoint: FormalVideoSubmissionCheckpoint) -> dict[str, object]:
@@ -1231,6 +1511,25 @@ def load_task_video_checkpoint(task: dict[str, Any]) -> VideoSubmissionCheckpoin
     kind = raw.get("kind")
     if kind == "free_video_submit":
         return FreeVideoSubmissionCheckpoint.load(task)
+    if kind == _DRAFT_UPGRADE_CHECKPOINT_KIND:
+        upgrade_cp = DraftUpgradeSubmissionCheckpoint.from_dict(raw)
+        expected_task_type = "reference_video" if upgrade_cp.resource_type == "reference_videos" else "video"
+        row_task_type = task.get("task_type")
+        if row_task_type is not None and row_task_type != expected_task_type:
+            raise ReferenceExecutionIdentityError(
+                f"checkpoint kind={upgrade_cp.kind!r} does not match task type {row_task_type!r}"
+            )
+        for field, frozen, row_value in (
+            ("task_id", upgrade_cp.task_id, task.get("task_id")),
+            ("project_name", upgrade_cp.project_name, task.get("project_name")),
+            ("script_file", upgrade_cp.script_file, task.get("script_file")),
+            ("unit_id", upgrade_cp.unit_id, str(task.get("resource_id"))),
+        ):
+            if frozen != row_value:
+                raise ReferenceExecutionIdentityError(
+                    f"checkpoint {field}={frozen!r} does not match task row {row_value!r}"
+                )
+        return upgrade_cp
     checkpoint_type: type[ReferenceSubmissionCheckpoint] | type[StoryboardSubmissionCheckpoint]
     if kind == _CHECKPOINT_KIND:
         checkpoint_type = ReferenceSubmissionCheckpoint
@@ -1284,6 +1583,7 @@ def classify_video_resume_state(
 
 __all__ = [
     "CURRENCY_CHECKPOINT_SCHEMA_VERSIONS",
+    "DraftUpgradeSubmissionCheckpoint",
     "FormalVideoSubmissionCheckpoint",
     "FreeVideoSubmissionCheckpoint",
     "ProviderAssetReference",
@@ -1298,6 +1598,7 @@ __all__ = [
     "classify_video_resume_state",
     "cleanup_staged_provider_media",
     "cleanup_staged_provider_media_async",
+    "draft_upgrade_checkpoint_version_metadata",
     "free_staging_path",
     "load_task_video_checkpoint",
     "stage_provider_media",

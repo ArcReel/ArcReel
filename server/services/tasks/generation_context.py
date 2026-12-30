@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from lib.artifacts.video_draft import DraftUpgradeBinding, credential_fingerprint, normalize_base_url
 from lib.backends.audio_backends.base import VoiceOption
 from lib.backends.gemini_shared import get_shared_rate_limiter
 from lib.backends.image_capabilities import (
@@ -186,6 +187,7 @@ class VideoLaneRequest:
     route: VideoRoute | None = None
     uses_end_frame: bool = False
     service_tier: str = "default"
+    draft: bool = False
 
 
 @dataclass(frozen=True)
@@ -237,6 +239,7 @@ class VideoLaneResult:
     resolution: str | None
     request_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None
     endpoint: str | None = None
+    draft_binding: DraftUpgradeBinding | None = None
 
     @property
     def is_silent(self) -> bool:
@@ -298,6 +301,46 @@ class GenerationContext:
         if self.audio_lane is None:
             raise _lane_not_declared("audio", "audio=AudioLaneRequest()")
         return self.audio_lane
+
+
+def draft_binding_from_video_target(
+    target: VideoTarget,
+    *,
+    backend_model: str,
+) -> DraftUpgradeBinding:
+    """从已解析的视频目标提取非敏感的样片归属与升级能力绑定。"""
+    from lib.video_runtime.assembly import BuiltinVideoSpec
+
+    spec = target.spec
+    snapshot = target.snapshot
+    draft_caps = snapshot.draft_capabilities
+    if isinstance(spec, BuiltinVideoSpec):
+        creds = spec.config.credentials
+        base_url = (
+            creds.get("wan3_base_url")
+            or creds.get("base_url")
+            or (spec.config.provider_meta.default_base_url if spec.config.provider_meta else None)
+            or ""
+        )
+        fingerprint = credential_fingerprint(
+            creds.get("api_key"),
+            creds.get("access_key"),
+            creds.get("secret_key"),
+        )
+    else:
+        base_url = spec.connection.base_url or ""
+        fingerprint = credential_fingerprint(spec.connection.api_key)
+    return DraftUpgradeBinding(
+        provider_id=snapshot.provider_id,
+        endpoint_key=spec.endpoint,
+        provider_model_id=snapshot.model_id,
+        backend_model_id=backend_model,
+        base_url=normalize_base_url(base_url),
+        credential_fingerprint=fingerprint,
+        can_upgrade=bool(draft_caps is not None and draft_caps.can_upgrade_draft),
+        upgrade_resolutions=draft_caps.upgrade_resolutions if draft_caps is not None else (),
+        ttl_hours=draft_caps.ttl_hours if draft_caps is not None else None,
+    )
 
 
 async def resolve_generation_context(
@@ -413,6 +456,7 @@ async def resolve_generation_context(
                         uses_end_frame=video.uses_end_frame,
                         service_tier=video.service_tier,
                         requested_audio=requested_audio,
+                        draft=video.draft,
                     )
                 video_limits = target.reference_payload_limits or await r.reference_payload_limits(snapshot.provider_id)
             video_backend = await _video_backend_for(target)
@@ -423,6 +467,10 @@ async def resolve_generation_context(
                 resolution=request_facts.resolution if isinstance(request_facts, VideoRequestFacts) else None,
                 request_facts=request_facts,
                 endpoint=target.endpoint_guard,
+                draft_binding=draft_binding_from_video_target(
+                    target,
+                    backend_model=video_backend.model,
+                ),
             )
 
         if audio is not None:
