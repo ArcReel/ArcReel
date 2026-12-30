@@ -173,7 +173,7 @@ export function useShotStageRead(inline = false): EpisodeScriptRead {
   return enabled ? { ...read, shots, statusFailed: status.failed, retryStatus: status.retry } : read;
 }
 
-export const SHOT_FILTERS = ["all", "attention", "no_image", "no_video", "has_video"] as const;
+export const SHOT_FILTERS = ["all", "attention", "no_image", "no_video", "draft_video", "has_video"] as const;
 export type ShotFilter = (typeof SHOT_FILTERS)[number];
 
 /** 本集浏览状态：写进 viewState，「返回原处」时随返回点一起恢复。 */
@@ -243,6 +243,7 @@ export function matchesShot(shot: ShotFacts, view: Pick<ShotsView, "query" | "fi
     && !(shot.reference ? missingVideo : missingImage)) return false;
   if (view.filter === "no_image" && !missingImage) return false;
   if (view.filter === "no_video" && !missingVideo) return false;
+  if (view.filter === "draft_video" && shot.status?.current_video_role !== "draft") return false;
   if (view.filter === "has_video" && missingVideo) return false;
   return matchesEpisodeItemSearch(view.query, { id: shot.id, text: shot.searchText });
 }

@@ -318,3 +318,27 @@ def builtin_video_metered_usage(
         result,
         entry=catalog.provider_model_entry(provider_id, model_id, "video"),
     )
+
+
+def builtin_video_metered_upgrade_usage(
+    provider_id: str,
+    model_id: str,
+    request: Any,
+    result: VideoGenerationResult | None = None,
+) -> Usage:
+    """内置供应商转正片请求的独立计量（ADR 0016 / ADR 0030）。"""
+    from lib.backends.backend_assembly.specs import builtin_model_spec
+    from lib.backends.video_backends.metering import video_upgrade_usage
+    from lib.backends.video_backends.registry import metered_upgrade_usage_for_model
+    from lib.catalog import query as catalog
+
+    spec = builtin_model_spec(provider_id, "video", model_id)
+    if spec.registry_backend == "declarative":
+        return video_upgrade_usage(request, result)
+    return metered_upgrade_usage_for_model(
+        spec.registry_backend,
+        model_id,
+        request,
+        result,
+        entry=catalog.provider_model_entry(provider_id, model_id, "video"),
+    )

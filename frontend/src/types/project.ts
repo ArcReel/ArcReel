@@ -302,6 +302,15 @@ export interface VideoCapabilityProblem {
   action: string;
 }
 
+export interface VideoDraftCapabilities {
+  supported: boolean;
+  can_upgrade: boolean;
+  trigger: "flag" | "resolution" | null;
+  draft_resolutions: string[];
+  upgrade_resolutions: string[];
+  ttl_hours: number | null;
+}
+
 export interface VideoCapabilities {
   provider_id: string;
   model: string;
@@ -324,4 +333,5 @@ export interface VideoCapabilities {
   };
   duration_endpoint_fixed?: boolean;
   duration_endpoint_fixed_reason?: "endpoint" | null;
+  draft?: VideoDraftCapabilities;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { API, ApiRequestError } from "@/api";
 import { useAppStore } from "@/stores/app-store";
-import type { DurationExclusionReason, VideoCapabilities, VoiceConsistencyTier } from "@/types";
+import type { DurationExclusionReason, VideoCapabilities, VideoDraftCapabilities, VoiceConsistencyTier } from "@/types";
 import { reportNonAbortError } from "@/utils/async";
 
 export interface ModelCapabilitiesInput {
@@ -20,9 +20,11 @@ export interface ModelCapabilities {
   excludedDurations: Record<string, DurationExclusionReason>;
   durationEndpointFixed: boolean;
   resolvedVideoBackend: string | null;
+  resolvedResolution: string | null;
   firstFrame: boolean | null;
   lastFrame: boolean | null;
   voiceConsistency: VoiceConsistencyTier | null;
+  draft: VideoDraftCapabilities | null;
   videoModelUnresolved: boolean;
   videoModelError: string | null;
   loading: boolean;
@@ -77,10 +79,12 @@ export function projectModelCapabilities(
     planningDurations: constraints ? (constraints.planning ?? constraints.allowed) : null,
     excludedDurations: endFrameDurations ? endFrameDurations.excluded : (constraints?.excluded ?? EMPTY_EXCLUSIONS),
     durationEndpointFixed: caps?.duration_endpoint_fixed ?? false,
+    resolvedResolution: fresh ? constraints?.resolution ?? null : null,
     resolvedVideoBackend: caps ? `${caps.provider_id}/${caps.model}` : null,
     firstFrame: caps ? caps.first_frame : null,
     lastFrame: caps ? caps.last_frame : null,
     voiceConsistency: caps ? caps.voice_consistency : null,
+    draft: caps?.draft ?? null,
     videoModelUnresolved: fresh && (result.unresolved || Boolean(endFrameDurations?.problem)),
     videoModelError: fresh ? result.error : null,
     loading: key !== null && !fresh,

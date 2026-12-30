@@ -74,6 +74,15 @@ def _facts(facts: ModelFacts) -> dict[str, object]:
                     "reference_audio": facts.reference_audio,
                     "max_reference_audio_count": facts.max_reference_audio_count,
                     "max_reference_audio_total_seconds": facts.max_reference_audio_total_seconds,
+                    "draft": (
+                        {
+                            "resolutions": list(facts.draft.resolutions),
+                            "upgrade_resolutions": list(facts.draft.upgrade_resolutions),
+                            **({"ttl_hours": facts.draft.ttl_hours} if facts.draft.ttl_hours is not None else {}),
+                        }
+                        if facts.draft is not None
+                        else None
+                    ),
                 },
             )
             return raw

@@ -53,6 +53,8 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "ref_payload_floor_exceeded",
         "upload_too_large",
         "video_capability_missing_t2v",
+        "video_draft_resolution_unsupported",
+        "video_draft_unsupported",
         "video_duration_invalid",
         "video_duration_not_supported",
         "video_end_image_requires_start_image",

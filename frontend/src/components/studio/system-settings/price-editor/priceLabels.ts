@@ -102,6 +102,8 @@ export function conditionValueText(t: TFunction, dim: string, value: DimValue | 
       return t(`pm_pe_value_${dim}_${value ? "true" : "false"}`);
     case "service_tier":
       return t(`pm_pe_tier_${String(value)}`, { defaultValue: String(value) });
+    case "video_stage":
+      return t(`pm_pe_video_stage_${String(value)}`, { defaultValue: String(value) });
     case "seconds":
       return t("pm_pe_value_seconds", { value });
     case "tier":

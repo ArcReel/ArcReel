@@ -62,7 +62,7 @@ ESTIMATE_GENERATION = ToolDeclaration(
     name="estimate_generation",
     risk=ToolRisk.READ_ONLY,
     migration=BLOCKED,
-    description="按 target（asset_sheets/storyboards/videos/reference_videos/narration_audio/image_edits/free_image/free_video）估算费用与阻断，勿与 action 同传。分镜/视频传 episode_id，自由生成只传 prompt。不提交任务；返回 submit_arguments 可直接传 submit_generation，跨档时长另传 confirmed_request_durations。",
+    description="按 target（asset_sheets/storyboards/videos/reference_videos/video_upgrades/narration_audio/image_edits/free_image/free_video）估算费用与阻断，勿与 action 同传。分镜/视频传 episode_id，支持样片的模型可传 draft=true 预估样片，转高清正片传 target=video_upgrades（可选 unit_ids、source_versions、resolution），自由生成只传 prompt。不提交任务；返回 submit_arguments 可直接传 submit_generation，跨档时长另传 confirmed_request_durations。",
     request_model=GenerationRequest,
     domain_key="generation_estimate",
     handler=estimate_generation,
@@ -78,7 +78,7 @@ SUBMIT_GENERATION = ToolDeclaration(
     projection=generation_structured,
     is_error=generation_is_error,
     name="submit_generation",
-    description="提交付费生成。可直接传入 estimate_generation 返回的 submit_arguments 中的字段。free_image/free_video 进入当前项目素材库。按目标返回任务和提交回执。force 只用于点名重做。批量出图用 storyboard_method=grid 生成联合图，经审阅后用 split_grids 切分。",
+    description="提交付费生成。可直接传入 estimate_generation 返回的 submit_arguments 中的字段。支持样片的视频模型可先传 draft=true 生成低成本样片，审片通过后再以 target=video_upgrades 将指定或当前样片版本一键转为高清正片（独立计费）。free_image/free_video 进入当前项目素材库。按目标返回任务和提交回执。force 只用于点名重做。批量出图用 storyboard_method=grid 生成联合图，经审阅后用 split_grids 切分。",
     request_model=GenerationRequest,
     handler=submit_generation,
 )

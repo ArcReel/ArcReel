@@ -76,7 +76,7 @@ All placed audio clips are mixed into **Final cut MP4**, **Preview MP4**, and **
 
 ## Preview and export deliverables {#preview-and-export}
 
-Save your timeline edits and click **Export** to review the revision number, clip counts, and pre-export checks. Yellow warnings (such as overlapping narration or missing subtitle glyphs) do not block export. Red blockers (such as missing video or missing narration when exporting with narration) must be resolved first.
+Save your timeline edits and click **Export** to review the revision number, clip counts, and pre-export checks. Yellow warnings (such as overlapping narration, missing subtitle glyphs, or draft videos still on the timeline) do not block export. Red blockers (such as missing video or missing narration when exporting with narration) must be resolved first. When draft clips remain on the timeline, the warning banner links straight to **Go to draft shots**, while still allowing preview export.
 
 | Deliverable | Purpose and requirements |
 |---|---|

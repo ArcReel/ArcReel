@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -6,8 +6,6 @@ import { useGenerationEstimate, type EstimateState } from "@/hooks/useGeneration
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { GenerationEstimateRequest } from "@/types";
-import { estimateTotalText } from "@/components/shared/generation/generation-text";
-import { CandidateEstimate } from "../shared/CandidateControls";
 import { useStudio } from "../studio-context";
 
 /** 估算返回这些原因时，视频操作改为「需要视频模型」并给出配置入口。 */
@@ -49,12 +47,13 @@ export function useShotEstimate(selection: GenerationEstimateRequest | null, cho
   return { request, state, tiers };
 }
 
-export function ShotEstimateFacts({ state, count }: { state: EstimateState | null; count: number }) {
-  if (state?.status !== "ready") return null;
-  const estimate = state.estimate;
-  const perTarget = estimate.count_per_target ?? count;
-  return <CandidateEstimate targets={estimate.target_count ?? estimate.targets.length} count={perTarget}
-    calls={estimate.total_calls ?? (estimate.calls?.length ?? estimate.targets.length) * perTarget} cost={estimateTotalText(state)} />;
+export function ShotSubmitButton({ label, cost, ...props }: ComponentProps<typeof Button> & {
+  label: string; cost?: string | null;
+}) {
+  return <Button {...props} aria-label={cost ? `${label} · ${cost}` : label}>
+    <span>{label}</span>
+    {cost && <span className="tabular-nums opacity-80"> · {cost}</span>}
+  </Button>;
 }
 
 export function ShotEstimateFailure({ failure }: { failure: Extract<EstimateState, { status: "failed" }> }) {

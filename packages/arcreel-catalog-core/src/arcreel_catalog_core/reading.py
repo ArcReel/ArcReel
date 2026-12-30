@@ -31,6 +31,7 @@ from .model import (
     PriceTable,
     ScaledOutputTokenBase,
     TextFacts,
+    VideoDraftFacts,
     VideoFacts,
     matching_entries,
 )
@@ -119,11 +120,13 @@ _FACT_FIELDS: Mapping[MediaType, frozenset[str]] = {
             "reference_audio",
             "max_reference_audio_count",
             "max_reference_audio_total_seconds",
+            "draft",
         }
     ),
     "audio": frozenset(),
     "decision": frozenset(f.name for f in fields(DecisionFacts)),
 }
+_VIDEO_DRAFT_FIELDS = frozenset({"resolutions", "upgrade_resolutions", "ttl_hours"})
 _SCALED_OUTPUT_TOKEN_BASE_FIELDS = frozenset({"base", "multiplier"})
 _CONSTRAINT_FIELDS = frozenset({"by_resolution", "with_reference_images", "with_end_frame"})
 _PRICE_FIELDS = frozenset({"currency", "meters"})
@@ -439,6 +442,7 @@ class CatalogReader:
                     max_reference_audio_total_seconds=self.nonnegative_seconds(
                         data, "max_reference_audio_total_seconds", path
                     ),
+                    draft=self.video_draft_facts(data.get("draft"), _at(path, "draft")),
                 )
             case "decision":
                 kinds = (
@@ -494,6 +498,24 @@ class CatalogReader:
             elif base is not None:
                 result[quality] = ScaledOutputTokenBase(base=base, multiplier=multiplier)
         return result
+
+    def video_draft_facts(self, raw: object, path: str) -> VideoDraftFacts | None:
+        if raw is None:
+            return None
+        data = self.obj(raw, path)
+        self.known_fields(data, path, _VIDEO_DRAFT_FIELDS)
+        draft_resolutions = self.texts(data.get("resolutions"), _at(path, "resolutions"))
+        upgrade_resolutions = self.texts(data.get("upgrade_resolutions"), _at(path, "upgrade_resolutions"))
+        if not draft_resolutions:
+            self.flag(_at(path, "resolutions"), "empty_draft_resolutions", "样片分辨率列表不能为空")
+        if not upgrade_resolutions:
+            self.flag(_at(path, "upgrade_resolutions"), "empty_upgrade_resolutions", "转正片分辨率列表不能为空")
+        ttl_hours = self.positive_int(data, "ttl_hours", path)
+        return VideoDraftFacts(
+            resolutions=draft_resolutions,
+            upgrade_resolutions=upgrade_resolutions,
+            ttl_hours=ttl_hours,
+        )
 
     def duration_constraints(
         self, raw: object, durations: tuple[int, ...], resolutions: tuple[str, ...], path: str
@@ -581,6 +603,12 @@ class CatalogReader:
             self.flag(_at(path, "rows"), "empty_rows", "计量项至少要有一行单价")
         defaults = {} if data.get("defaults") is None else self.obj(data["defaults"], _at(path, "defaults"))
         self.check_dimension_values(defaults, dims, _at(path, "defaults"))
+        if "video_stage" in defaults:
+            self.flag(
+                _at(path, "defaults.video_stage"),
+                "video_stage_default_forbidden",
+                "video_stage 不得设置默认值，缺失单价档位须保持未知",
+            )
         free_allowance = None
         if data.get("free_allowance") is not None:
             free_allowance = self.number(data["free_allowance"], _at(path, "free_allowance"))
@@ -610,6 +638,10 @@ class CatalogReader:
         带着这些档位进入计费，价目表要能给它们定价。条目没有声明分辨率时不查。
         """
         resolutions = facts.resolutions if isinstance(facts, ImageFacts | VideoFacts | DecisionFacts) else ()
+        if isinstance(facts, VideoFacts) and facts.draft is not None:
+            resolutions = tuple(
+                dict.fromkeys((*resolutions, *facts.draft.resolutions, *facts.draft.upgrade_resolutions))
+            )
         by_casefold = {resolution.casefold(): resolution for resolution in resolutions}
         for meter_index, meter in enumerate(price.meters):
             if "resolution" not in meter.dims:

@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
@@ -216,7 +217,7 @@ it("uses the newly configured image model when returning to the shot after addin
   expect(await screen.findByText(credential.name)).toBeVisible();
 
   rerender(shot);
-  expect(await screen.findByLabelText("图像模型")).toBeEnabled();
+  expect(await screen.findByRole("button", { name: /gpt-image-2/ })).toBeEnabled();
   await waitFor(() => {
     const actions = screen.getAllByRole("button", { name: /生成分镜图/ });
     expect(actions).toHaveLength(2);
@@ -272,7 +273,9 @@ it("submits the inspector candidate count from the viewfinder", async () => {
   const submit = vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
     batch_id: "batch", project: "demo", done: false, skipped: [], members: [],
   } });
-  fireEvent.change(await screen.findByLabelText("每项数量"), { target: { value: "3" } });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("combobox", { name: "生成数量" }));
+  await user.click(await screen.findByRole("option", { name: "3 张" }));
   const generate = await stage.findByRole("button", { name: /生成分镜图.*3/ });
   await waitFor(() => expect(generate).toBeEnabled());
   fireEvent.click(generate);
@@ -324,4 +327,38 @@ it("swipes across the preview to the next visible shot, leaving vertical gesture
   fireEvent.pointerUp(image, { ...touch, clientX: 80 });
   expect(frame).toHaveStyle({ transform: "none" });
   expect(go).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: { kind: "shot", shot_id: "C" } }));
+});
+
+it("舞台和历史版本只展示样片状态，不提供转正片操作", async () => {
+  const id = "S01";
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(API, "getVersions").mockResolvedValue({
+    resource_type: "videos", resource_id: id, current_version: 1,
+    versions: [{ version: 1, filename: "draft.mp4", file_size: 1, created_at: "2026-08-01", is_current: true,
+      video_stage: { role: "draft", draft_status: "upgradable", draft_resolution: "480p",
+        draft_expires_at: null, draft_remaining_seconds: 864000, draft_upgrade_resolutions: ["1080p"],
+        draft_unavailable_reason: null, upgraded_from_version: null, upgraded_target_resolution: null } }],
+  });
+  const read: EpisodeScriptRead = {
+    kind: "segments", file: "episode_1.json", revision: 1, status: "ready",
+    shots: [{ ...shotFacts({ segment_id: id, generated_assets: { video_clip: "draft.mp4" } }, "segments"),
+      status: { storyboard_status: "missing", video_status: "current", storyboard_version_count: 0,
+        video_version_count: 1, kept_from_older_prompt: false, storyboard_stale_diff: null,
+        current_video_role: "draft", current_video_draft_status: "upgradable",
+        current_video_draft_resolution: "480p", current_video_draft_upgrade_resolutions: ["1080p"] } }],
+  };
+  const context = { layout: { stagePx: 800 }, location: { project: "demo", episode: 1,
+    selection: { kind: "shot", shot_id: id } } } as StudioContextValue;
+  render(<StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={read}><ShotsStage /></ShotReadContext.Provider>
+  </StudioContext.Provider>);
+  fireEvent.click(screen.getByRole("button", { name: "视频" }));
+  expect(screen.getByText("样片 480p")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /转.*正片|转高清/ })).not.toBeInTheDocument();
+  const history = screen.getByRole("button", { name: "历史版本" });
+  await waitFor(() => expect(history).toBeEnabled());
+  fireEvent.click(history);
+  const versions = within(await screen.findByRole("dialog"));
+  expect(versions.getByText("样片 480p")).toBeVisible();
+  expect(versions.queryByRole("button", { name: /转.*正片|转高清/ })).not.toBeInTheDocument();
 });

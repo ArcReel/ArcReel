@@ -16,6 +16,7 @@ import { ShotFilterControls } from "./ShotFilter";
 import { SortableHandle, SortableItem, SortableList } from "@/components/shared/sortable/SortableList";
 import { InsertShot, ShotMarks, useShotOrder } from "./ShotFilmstripDock";
 import { ShotPresence } from "./ShotPresence";
+import { resolveRemainingSeconds } from "../shared/DraftBadge";
 import { ShotBatchBar } from "./ShotBatchBar";
 
 /**
@@ -118,6 +119,15 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
                 const thumb = shot.thumbnail
                   ? API.getFileUrl(location.project, shot.thumbnail, fingerprint(shot.thumbnail), { width: 320 })
                   : null;
+                const draft = shot.video && shot.status?.current_video_role === "draft" ? shot.status : null;
+                const status = draft?.current_video_draft_status;
+                const remaining = status === "expiring_soon" ? resolveRemainingSeconds(draft?.current_video_draft_expires_at) : null;
+                const expired = status === "expired" || status === "invalidated";
+                const warning = status === "expiring_soon" || status === "incompatible";
+                const activity = shot.task?.status === "failed" ? t("shots_failed")
+                  : shot.status?.storyboard_status === "stale" ? t("shots_prompt_changed")
+                  : shot.task?.status === "running" ? t("shots_generating")
+                  : shot.task?.status === "queued" ? t("shots_queued") : null;
                 const checked = picked.has(shot.id);
                 return (
                   <SortableItem key={shot.id} id={shot.id} className="group min-w-0">
@@ -147,10 +157,20 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
                       </span>
                       <span className="flex w-full items-center gap-1 px-2 py-1 text-xs">
                         <span className="font-mono font-semibold max-md:truncate">{shot.id}</span>
-                        <span className="ml-auto truncate text-muted-foreground">
-                          {t(shot.task?.status === "failed" ? "shots_failed" : shot.status?.storyboard_status === "stale" ? "shots_prompt_changed"
-                            : shot.task?.status === "running" ? "shots_generating" : shot.task?.status === "queued" ? "shots_queued"
-                            : shot.video ? "shots_badge_video" : shot.image ? "shots_badge_image" : "shots_pending")}
+                        <span className={cn(
+                          "ml-auto inline-flex items-center gap-1 truncate text-muted-foreground",
+                          draft && !activity && (expired ? "text-destructive" : warning ? "text-warn" : "text-foreground/80"),
+                        )}>
+                          {draft && !activity && <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full",
+                            expired || warning ? "bg-current" : "bg-amber-500")} />}
+                          <span className="truncate">
+                            {activity ?? (!draft ? t(shot.video ? "shots_badge_video" : shot.image ? "shots_badge_image" : "shots_pending")
+                              : status === "invalidated" ? t("video_draft_badge_invalidated")
+                              : status === "incompatible" ? t("video_draft_badge_incompatible")
+                              : expired ? t("shots_badge_video_draft_expired")
+                              : remaining ? t("shots_badge_video_hours", { hours: Math.ceil(remaining / 3600) })
+                              : t("shots_badge_video_draft"))}
+                          </span>
                         </span>
                       </span>
                     </button>

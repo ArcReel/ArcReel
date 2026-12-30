@@ -68,6 +68,16 @@ _VIDEO_EXECUTION_IDENTITY_KEYS = frozenset({"video_provider_i2v", "video_provide
 _REFERENCE_VIDEO_ENQUEUE_PAYLOAD_KEYS = frozenset(
     {"script_file", "reference_request_options", "count", "generation_options"}
 )
+_DRAFT_UPGRADE_ENQUEUE_PAYLOAD_KEYS = frozenset(
+    {
+        "video_operation",
+        "source_version",
+        "source_content_version_id",
+        "target_resolution",
+        "video_provider",
+        "video_model",
+    }
+)
 
 
 def _render_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -227,7 +237,10 @@ def reference_video_enqueue_payload(
     不经过该入队边界。
     """
 
-    normalized = {key: value for key, value in (payload or {}).items() if key in _REFERENCE_VIDEO_ENQUEUE_PAYLOAD_KEYS}
+    allowed_keys = _REFERENCE_VIDEO_ENQUEUE_PAYLOAD_KEYS
+    if (payload or {}).get("video_operation") == "draft_upgrade":
+        allowed_keys = allowed_keys | _DRAFT_UPGRADE_ENQUEUE_PAYLOAD_KEYS
+    normalized = {key: value for key, value in (payload or {}).items() if key in allowed_keys}
     if "reference_request_options" in normalized:
         from lib.script.reference_video.request_projection import ReferenceRequestOptions
 

@@ -22,6 +22,8 @@ description: 逐张或用宫格制作分镜图，选尾帧，生成分镜图生�
 
 用 `mcp__arcreel__estimate_generation` 核对可做、跳过和受阻的镜头、分组与费用。预检不扣费。用 `mcp__arcreel__submit_generation` 提交对应的 `submit_arguments`。跨档时长要核对编排秒数、实际申请档位和费用，获授权的映射按原值带回 `confirmed_request_durations`。已有 `stale` 产物仍可用。只有委托重做时才点名并用 `force=true`。
 
+若 `mcp__arcreel__get_model_capabilities` 显示当前视频模型 `draft.supported=true`，可先传 `draft=true` 生成低成本样片，结合后台评估（`evaluation`）与 `mcp__arcreel__inspect_media`/`mcp__arcreel__evaluate_media` 审片筛选；通过后用 `mcp__arcreel__list_resource_versions` 确认样片的 `video_stage.draft_status` 与剩余有效期，再调用 `target="video_upgrades"`（可按需指定 `unit_ids`、`source_versions` 与目标 `resolution`）一键升级为高清正片。转正片为独立付费生成，过期或归属变更时重新生成。
+
 先审关键镜头再扩批。读唤醒摘要中的 `evaluation`，用 `score`（0 到 100 分）安排复查顺序。复查标有 `auto_selected` 的版本，留意 `low_confidence` 和 `coverage` 中未核实的台词。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `mcp__arcreel__list_resource_versions` 免费查询。
 
 用 `mcp__arcreel__inspect_media` 复查低分版本、缺少评估的镜头和关键剧情或商品镜头。对照设定图检查身份和动作连续性，用原图核对商品标识，抽看视频开头、切点与结尾。比较候选时可用 `mcp__arcreel__evaluate_media` 逐镜提问，如「递出钥匙的是姐姐吗？」调用可能收费。有角色台词时逐句核听原声。静音或缺音轨要报告，只有联系表或无法核听时标明「音频未核实」。

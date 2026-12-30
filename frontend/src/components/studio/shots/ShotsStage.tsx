@@ -18,6 +18,7 @@ import { hasShotTaskOverlay, matchesShot, shotPreviewMode, useShotRead, videoRes
 import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
 import { PreviewCanvas, PreviewGrid, StageFrame } from "./ShotPreviewLayout";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
+import { DraftBadge } from "../shared/DraftBadge";
 import { ShotGrid } from "./ShotGrid";
 import { ShotFilmstripDock } from "./ShotFilmstripDock";
 import { ShotClip } from "./ShotClip";
@@ -291,6 +292,16 @@ function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => vo
         <b className="rounded-lg bg-muted px-2 py-1 font-mono text-xs max-md:max-w-full max-md:shrink-0 max-md:truncate max-md:px-1">{shot?.id}</b>
         {!video && <MediaScoreBadge evaluation={boardScore} prefix={compare ? t("shots_preview_image") : undefined} />}
         {(video || compare) && <MediaScoreBadge evaluation={videoScore} prefix={compare ? t("shots_preview_video") : undefined} />}
+        {(video || compare) && shot?.status && (
+          <DraftBadge
+            stageRole={shot.status.current_video_role}
+            draftStatus={shot.status.current_video_draft_status}
+            draftResolution={shot.status.current_video_draft_resolution}
+            expiresAt={shot.status.current_video_draft_expires_at}
+            upgradedFromVersion={shot.status.current_video_upgraded_from_version}
+            showExpiry
+          />
+        )}
         {note && <span className="min-w-0 flex-1 truncate">{note}</span>}
       </div>
       {!reference && <SegmentedControl className="shot-seg" label={t("shots_preview_media")} value={preview}

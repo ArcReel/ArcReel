@@ -1,13 +1,12 @@
 import { createPortal } from "react-dom";
 import { useLocation } from "wouter";
 import { settingsSectionPath } from "@/app-routes";
-import { previewAspect } from "@/utils/preview-aspect";
 import { PreviewActions } from "./ShotPreviewLayout";
 import { useStudioStore } from "../studio-store";
 import { useShotMaterial } from "./ShotViewfinder";
 import type { MaterialRecord } from "@/types/materials";
 import { PickerButton } from "../materials/MaterialPickerDialog";
-import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, PenLine, Scissors, Settings2, Trash2 } from "lucide-react";
 import { cn } from "cn";
@@ -21,8 +20,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { ShotAssetRefsStrip } from "./ShotAssetRefsStrip";
 import { useShotOrder } from "./ShotFilmstripDock";
-import { TargetCatalog, TargetOverrideControls } from "../shared/TargetOverrideControls";
-import { CandidateCount } from "../shared/CandidateControls";
+import { TargetCatalog, useVideoOutput } from "../shared/TargetOverrideControls";
+import { MediaSpecControl, ShotCountSelect, type MediaSpecProps } from "./MediaSpecControl";
 import { Button } from "@/components/ui/button";
 import { RichPromptEditor } from "./RichPromptEditor";
 import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
@@ -31,14 +30,14 @@ import {
   hasSpokenText,
   promptHasCharacterSpeech,
 } from "@/utils/reference-mentions";
-import { ShotEstimateFacts, NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
+import { NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, ShotSubmitButton, useShotEstimate } from "./ShotEstimate";
 import { useModelCapabilities, type ModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import type { GenerationEstimateRequest, ProjectData, SystemConfigOptions, SystemConfigSettings } from "@/types";
 import { errMsg } from "@/utils/async";
-import { estimateTotalText, memberReceiptText, skipReasonText, shotSkipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
+import { estimateButtonCostText, memberReceiptText, skipReasonText, shotSkipReasonText } from "@/components/shared/generation/generation-text";
 import { useStudio, useStudioProject } from "../studio-context";
 import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelConfig";
 import { ShotSummary } from "../script/ShotSummary";
@@ -64,7 +63,27 @@ import { ImageEditDialog } from "../assets/dialogs/ImageEditDialog";
 import { useAssetDialog } from "../assets/dialogs/useAssetDialog";
 import { ShotGridSplit, useReviewableGrids } from "./ShotGridSplit";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
+import { DraftBadge, isDraftUpgradable } from "../shared/DraftBadge";
+import { DraftRecoveryNotice, DraftUpgradeDock, VideoIntentControl, type VideoDockIntent } from "./DraftUpgradeControls";
 import { ShotStaleBanner } from "./ShotStaleBanner";
+
+const VIDEO_DRAFT_MODE_STORAGE_KEY = "arcreel.video_draft_mode";
+
+function readVideoDraftMode(): "final" | "draft" {
+  try {
+    return window.localStorage.getItem(VIDEO_DRAFT_MODE_STORAGE_KEY) === "draft" ? "draft" : "final";
+  } catch {
+    return "final";
+  }
+}
+
+function writeVideoDraftMode(mode: "final" | "draft"): void {
+  try {
+    window.localStorage.setItem(VIDEO_DRAFT_MODE_STORAGE_KEY, mode);
+  } catch {
+    // ignore storage errors in private mode
+  }
+}
 
 function useCurrentShot(inlineId?: string) {
   const { location } = useStudio();
@@ -241,7 +260,6 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   };
   const fields = { kind: read.kind, value, patch, caps };
   const needsBoard = !reference && (!shot.image || shot.status?.storyboard_status === "stale");
-  const prompt = needsBoard ? "image_prompt" : "video_prompt";
   const editableVoiceover = reference || read.kind === "scenes";
   const narrationCopy = narrationText(read.kind, value);
   const narration = (editableVoiceover || narrationCopy) && (
@@ -342,64 +360,41 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             </div>
             {needsBoard && <ShotStaleBanner shot={shot} disabled={readOnly || pending} dirty={storyboardDirty}
               onRefresh={read.retryStatus} onKeepingChange={setKeeping} />}
-            <fieldset disabled={readOnly || pending} className="min-w-0">
-              {reference ? (
-                referenceEditor
-              ) : needsBoard ? (
-                <label className="grid gap-2 text-sm font-medium">
-                  {t("script_image_prompt")}
-                  <Textarea className="min-h-36 leading-relaxed" value={value[prompt] ?? ""}
-                    onChange={(event) => patch({ [prompt]: event.target.value || null })} />
-                </label>
-              ) : (
-                <div className="grid gap-2">
-                  <span className="text-sm font-medium">{t("script_video_prompt")}</span>
-                  <RichPromptEditor
-                    value={value.video_prompt ?? ""}
-                    onChange={(next) => patch({ video_prompt: next || null })}
-                    lookup={lookup}
-                    characterOptions={characterOptions}
-                    enableMentions={false}
-                    projectName={target.project}
-                    placeholder={t("script_video_prompt")}
-                    ariaLabel={t("script_video_prompt")}
-                    disabled={readOnly || pending}
-                    compact
-                  />
-                </div>
-              )}
-            </fieldset>
-            <MediaActionDock {...modelMeta} media={needsBoard ? "image" : "video"} shot={shot} value={value} patch={patch}
-              disabled={readOnly || pending || keeping} dirty={needsBoard ? storyboardDirty : dirty} videoReady={videoReady}
-              capsLoading={caps.loading} reference={reference} />
+            {needsBoard && <>
+              <label className="grid gap-2 text-sm font-medium">
+                {t("script_image_prompt")}
+                <Textarea disabled={readOnly || pending} className="min-h-36 leading-relaxed" value={value.image_prompt ?? ""}
+                  onChange={(event) => patch({ image_prompt: event.target.value || null })} />
+              </label>
+              <MediaActionDock {...modelMeta} media="image" shot={shot} value={value} patch={patch}
+                disabled={readOnly || pending || keeping} dirty={storyboardDirty} videoReady={videoReady} caps={caps} />
+            </>}
+            {(!needsBoard || shot.status?.current_video_role === "draft") && (
+              <VideoCard key={shotDraftKey(target)} {...modelMeta} inline shot={shot} file={target.file} kind={read.kind} value={value} patch={patch}
+                disabled={readOnly || pending} dirty={dirty} videoReady={videoReady} caps={caps} reference={reference}>
+                <fieldset disabled={readOnly || pending} className="min-w-0">
+                  {reference ? referenceEditor : (
+                    <div className="grid gap-2">
+                      <span className="text-sm font-medium">{t("script_video_prompt")}</span>
+                      <RichPromptEditor value={value.video_prompt ?? ""} onChange={(next) => patch({ video_prompt: next || null })}
+                        lookup={lookup} characterOptions={characterOptions} enableMentions={false} projectName={target.project}
+                        placeholder={t("script_video_prompt")} ariaLabel={t("script_video_prompt")} disabled={readOnly || pending} compact />
+                    </div>
+                  )}
+                </fieldset>
+              </VideoCard>
+            )}
             {reference && narration}
           </div>
         ) : reference ? (
           <div className="space-y-3.5">
-            <section className={cardClass} aria-label={t("shots_preview_video")}>
-              <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-                <Film aria-hidden className="size-4" />{t("shots_preview_video")}
-              </h3>
+            <VideoCard key={shotDraftKey(target)} {...modelMeta} kind={read.kind} file={target.file} shot={shot} value={value} patch={patch}
+              disabled={readOnly || pending} dirty={dirty} videoReady={videoReady} caps={caps}
+              reference snap={(duration_seconds) => patch({ duration_seconds })}>
               <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
                 {referenceEditor}
               </fieldset>
-              <fieldset disabled={readOnly || pending} className="min-w-0">
-                <Duration {...fields} />
-              </fieldset>
-              <MediaActionDock
-                key={shotDraftKey(target)} media="video"
-                {...modelMeta}
-                value={value}
-                patch={patch}
-                shot={shot}
-                disabled={readOnly || pending}
-                dirty={dirty}
-                videoReady={videoReady}
-                capsLoading={caps.loading}
-                reference
-                snap={(duration_seconds) => patch({ duration_seconds })}
-              />
-            </section>
+            </VideoCard>
             {narration}
           </div>
         ) : (
@@ -410,7 +405,6 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             disabled={readOnly || pending}
             dirty={dirty}
             videoReady={videoReady}
-            capsLoading={caps.loading}
             storyboardDirty={storyboardDirty}
             statusFailed={read.statusFailed}
             onRefreshStatus={read.retryStatus}
@@ -440,7 +434,7 @@ function ShotAction({ children }: { children: ReactNode }) {
 
 type EditorProps = { kind: ShotTarget["kind"]; value: Shot; patch: (fields: Shot) => void };
 
-const cardClass = "space-y-3 rounded-2xl bg-muted/45 p-3 ring-1 ring-border/60";
+const cardClass = "space-y-2.5 rounded-2xl bg-muted/45 p-3 ring-1 ring-border/60";
 type ModelProps = {
   options: SystemConfigOptions | null | undefined;
   settings: SystemConfigSettings | undefined;
@@ -451,12 +445,12 @@ type ModelProps = {
 };
 
 function StoryboardFields({
-  file, narration, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, capsLoading, statusFailed, onRefreshStatus, ...modelMeta
+  file, narration, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, statusFailed, onRefreshStatus, ...modelMeta
 }: EditorProps & ModelProps & {
   file: string;
   narration: ReactNode;
   storyboardDirty: boolean;
-  disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean; capsLoading: boolean;
+  disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean;
   statusFailed?: boolean; onRefreshStatus?: () => void;
 }) {
   const { t } = useTranslation("dashboard");
@@ -467,11 +461,10 @@ function StoryboardFields({
   const [extra, setExtra] = useState<MaterialRecord[]>([]);
   const extraIds = useMemo(() => extra.map(item => item.id), [extra]);
   const project = location.project;
-  const endFingerprint = useProjectsStore(s => value.end_frame_image ? s.getAssetFingerprint(value.end_frame_image) : null);
   const apply = useShotMaterial(shot.id, file);
   const defaultImage = extraIds.length
     ? defaultMediaModel("image", modelMeta.project, modelMeta.settings, false, true) : modelMeta.defaultImage;
-  const dock = { ...modelMeta, defaultImage, value, patch, shot, disabled, videoReady, capsLoading };
+  const dock = { ...modelMeta, defaultImage, value, patch, shot, disabled, videoReady, caps };
   const lookup = useMemo(() => buildMentionLookup(modelMeta.project), [modelMeta.project]);
   const characterOptions = useMemo(
     () =>
@@ -523,31 +516,23 @@ function StoryboardFields({
       <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
         <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
-        <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled} />
-      </fieldset>
-      <div className="space-y-2 border-t border-border/50 pt-2.5">
-        <div className="grid grid-cols-2 gap-1.5">
-          <PickerButton compact projectName={project} purpose="storyboard" label={t("shots_pick_storyboard")} disabled={disabled || storyboardDirty} onPick={([item]) => apply("storyboard", item)} />
-          <PickerButton compact projectName={project} purpose="extra_ref" label={t("shots_pick_extra_ref")} multiple disabled={disabled}
+        <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled}>
+          {extra.map((item, i) => <Button key={i} size="xs" variant="secondary"
+            className="h-7 max-w-full rounded-full border border-dashed border-primary/40 px-2 text-xs" disabled={disabled}
+            onClick={() => setExtra(extra.filter((_, j) => j !== i))}><span className="truncate">{item.name}</span> ×</Button>)}
+          <PickerButton dashed projectName={project} purpose="extra_ref" label={t("shots_add_comp_ref")} multiple disabled={disabled}
             onPick={items => {
               if (!items.every((item): item is MaterialRecord => "id" in item)) throw new Error(t("mat_invalid"));
               setExtra(previous => [...previous, ...items]);
             }} />
-        </div>
-        {extra.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {extra.map((item, i) => <Button key={i} size="xs" variant="secondary" className="h-6 rounded-full px-2 text-xs" disabled={disabled}
-              onClick={() => setExtra(extra.filter((_, j) => j !== i))}>{item.name} ×</Button>)}
-          </div>
-        )}
-      </div>
-      <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} disabled={disabled || keeping} secondary={hasGrid} />
+        </ShotAssetRefsStrip>
+      </fieldset>
+      <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} disabled={disabled || keeping} secondary={hasGrid}
+        library={<PickerButton compact projectName={project} purpose="storyboard" label={t("shots_pick_storyboard_short")}
+          disabled={disabled || storyboardDirty} onPick={([item]) => apply("storyboard", item)} />} />
     </section>
-    <section className={cardClass} aria-label={t("shots_preview_video")}>
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-        <Film aria-hidden className="size-4" />{t("shots_preview_video")}
-      </h3>
-      <fieldset disabled={disabled} className="min-w-0 space-y-3">
+    <VideoCard {...dock} kind={kind} file={file} speech={speech} dirty={dirty}>
+      <fieldset disabled={disabled} className="min-w-0">
         <RichPromptEditor
           value={value.video_prompt ?? ""}
           onChange={(next) => patch({ video_prompt: next || null })}
@@ -561,25 +546,8 @@ function StoryboardFields({
           disabled={disabled}
           compact
         />
-        <div className="border-t border-border/50 pt-2.5">
-          <Duration kind={kind} value={value} patch={patch} caps={caps} speech={speech} />
-        </div>
       </fieldset>
-      <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-xs">
-        <span className="font-medium text-muted-foreground">{t("mat_end_frame")}</span>
-        <div className="flex items-center gap-1.5">
-          {value.end_frame_image && (
-            <>
-              <img className="h-8 rounded-md ring-1 ring-border/60" src={API.getFileUrl(project, value.end_frame_image, endFingerprint, { width: 160 })} alt={t("mat_end_frame")} />
-              <Button variant="ghost" size="xs" className="h-7 rounded-full px-2 text-xs" disabled={disabled || dirty} onClick={() => void apply("end_frame")
-                .catch((e: unknown) => useAppStore.getState().pushToast(errMsg(e), "error"))}>{t("mat_clear_end")}</Button>
-            </>
-          )}
-          <PickerButton compact projectName={project} purpose="end_frame" label={t("shots_pick_end_frame")} disabled={disabled || dirty} onPick={([item]) => apply("end_frame", item)} />
-        </div>
-      </div>
-      <MediaActionDock media="video" {...dock} dirty={dirty} />
-    </section>
+    </VideoCard>
     {narration}
     <details className="group rounded-xl bg-muted/30 px-3 py-2">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
@@ -767,23 +735,111 @@ function ModelSetupStrip({ image, video }: { image: ModelSetup; video: ModelSetu
   );
 }
 
-function MediaActionDock({
-  extraIds, media, options, settings, project, value, patch, defaultImage, defaultVideo, videoSetup,
-  shot, disabled, dirty, videoReady, capsLoading, reference, snap, secondary,
-}: ModelProps & Pick<EditorProps, "value" | "patch"> & {
+type DockProps = ModelProps & Pick<EditorProps, "value" | "patch"> & {
   extraIds?: string[];
-  media: "image" | "video";
+  library?: ReactNode;
   shot: ShotFacts;
   disabled: boolean;
   dirty: boolean;
   videoReady: boolean;
-  capsLoading: boolean;
+  caps: ModelCapabilities;
   reference?: boolean;
   secondary?: boolean;
   snap?: (seconds: number) => void;
+};
+
+function VideoCard({ children, inline, file, kind, speech, ...dock }: DockProps & {
+  children: ReactNode; inline?: boolean; file: string; kind: EditorProps["kind"]; speech?: string;
 }) {
   const { t } = useTranslation("dashboard");
-  const { location, go, layout } = useStudio();
+  const { shot, dirty, disabled, reference, caps, value, patch } = dock;
+  const { location: { project } } = useStudio();
+  const apply = useShotMaterial(shot.id, file);
+  const endFingerprint = useProjectsStore(s => value.end_frame_image ? s.getAssetFingerprint(value.end_frame_image) : null);
+  const status = shot.status;
+  const currentDraft = status?.current_video_role === "draft";
+  const canUpgrade = currentDraft && isDraftUpgradable(status.current_video_draft_status);
+  const [preference, setPreference] = useState(readVideoDraftMode);
+  const [upgradeSelected, setUpgradeSelected] = useState(true);
+  const intent: VideoDockIntent = canUpgrade && upgradeSelected && !dirty ? "upgrade"
+    : caps.draft?.supported ? preference : "final";
+  const focusGenerateRef = useRef(false);
+  const change = (next: VideoDockIntent) => {
+    setUpgradeSelected(next === "upgrade");
+    if (next !== "upgrade") {
+      setPreference(next);
+      writeVideoDraftMode(next);
+    }
+  };
+  const output = useVideoOutput({
+    caps, project: dock.project, model: value.video_model || dock.defaultVideo,
+    selected: value.video_resolution, mode: preference,
+  });
+  const switchToFinal = () => {
+    focusGenerateRef.current = true;
+    change("final");
+  };
+  return (
+    <section className={inline ? "space-y-2.5" : cardClass} aria-label={t("shots_preview_video")}>
+      {(!inline || currentDraft || status?.current_video_upgraded_from_version != null) && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+            <Film aria-hidden className="size-4" />{t("shots_preview_video")}
+          </h3>
+          <DraftBadge showExpiry stageRole={status?.current_video_role} draftStatus={status?.current_video_draft_status}
+            draftResolution={status?.current_video_draft_resolution} expiresAt={status?.current_video_draft_expires_at}
+            upgradedFromVersion={status?.current_video_upgraded_from_version} />
+        </div>
+      )}
+      {children}
+      <fieldset disabled={disabled} className="min-w-0">
+        <Duration kind={kind} value={value} patch={patch} caps={caps} speech={speech} />
+      </fieldset>
+      {!reference && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-muted-foreground">{t("mat_end_frame")}</span>
+          <div className="flex items-center gap-1.5">
+            {value.end_frame_image && (
+              <>
+                <img className="h-8 rounded-md ring-1 ring-border/60" src={API.getFileUrl(project, value.end_frame_image, endFingerprint, { width: 160 })} alt={t("mat_end_frame")} />
+                <Button variant="ghost" size="xs" className="h-7 rounded-full px-2 text-xs" disabled={disabled || dirty} onClick={() => void apply("end_frame")
+                  .catch((e: unknown) => useAppStore.getState().pushToast(errMsg(e), "error"))}>{t("mat_clear_end")}</Button>
+              </>
+            )}
+            <PickerButton dashed projectName={project} purpose="end_frame" label={t("shots_pick_end_frame")} disabled={disabled || dirty} onPick={([item]) => apply("end_frame", item)} />
+          </div>
+        </div>
+      )}
+      <div className="space-y-2.5 border-t border-border/50 pt-2.5">
+        {(canUpgrade || output) && <VideoIntentControl full value={intent} onChange={change}
+          upgrade={canUpgrade} draft={output?.draft} dirty={dirty} />}
+        {intent === "upgrade" && status ? (
+          <DraftUpgradeDock id={shot.id} status={status} resource={reference ? "reference_video" : "video"} disabled={disabled} />
+        ) : <>
+          {currentDraft && !canUpgrade ? (
+            <DraftRecoveryNotice status={status} onUseFinal={intent === "draft" && !disabled ? switchToFinal : undefined} />
+          ) : intent === "draft" && caps.draft?.can_upgrade && !!caps.draft.ttl_hours && (
+            <p className="rounded-lg border border-border/50 bg-muted/40 px-2 py-1.5 text-xs text-muted-foreground">
+              {t("video_draft_ttl", { days: caps.draft.ttl_hours / 24, resolution: output?.draft })}
+            </p>
+          )}
+          <MediaActionDock {...dock} media="video" videoOutput={output} focusGenerateRef={focusGenerateRef} />
+        </>}
+      </div>
+    </section>
+  );
+}
+
+function MediaActionDock({
+  extraIds, library, media, options, settings, project, value, patch, defaultImage, defaultVideo, videoSetup,
+  shot, disabled, dirty, videoReady, caps, reference, snap, secondary, videoOutput, focusGenerateRef,
+}: DockProps & {
+  media: "image" | "video";
+  videoOutput?: ReturnType<typeof useVideoOutput>;
+  focusGenerateRef?: RefObject<boolean>;
+}) {
+  const { t } = useTranslation("dashboard");
+  const { layout } = useStudio();
   const video = media === "video";
   const field = video ? "video_model" : "image_model";
   const defaultModel = video ? defaultVideo : defaultImage;
@@ -791,53 +847,33 @@ function MediaActionDock({
   const setup = video ? videoSetup : modelSetup(activeModel, options?.image_backends);
   const preview = useContext(PreviewActions)?.[media];
   const [, navigate] = useLocation();
-  const dock = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const focusPicker = () => {
     if (layout.inspector === "drawer") useStudioStore.getState().setInspectorDrawerOpen(true);
     requestAnimationFrame(() => {
-      const picker = dock.current?.querySelector<HTMLElement>('[data-slot="combobox-trigger"]');
-      picker?.scrollIntoView({ block: "center" });
-      picker?.focus();
+      triggerRef.current?.scrollIntoView({ block: "center" });
+      triggerRef.current?.click();
     });
   };
-  const openModels = () => go({ ...location, view: "settings", settingsTab: "models" });
-
-  const setting = activeModel ? project?.model_settings?.[activeModel] : undefined;
   const audio = project?.video_generate_audio ?? settings?.video_generate_audio;
-  const aspectRatio = project ? previewAspect(project) : null;
-  const params = (video
-    ? [audio !== undefined && audio !== null ? t(audio ? "shots_param_audio_on" : "shots_param_audio_off") : null]
-    : [aspectRatio, setting?.quality]
-  ).filter((item): item is string => Boolean(item));
-
-  const waiting = options === undefined || (video && capsLoading);
+  const waiting = options === undefined || (video && caps.loading);
   const needsImage = video && !reference && (!shot.image || shot.status?.storyboard_status === "stale");
   const setupHint = setup === "providers" ? t(video ? "shots_setup_video_hint" : "shots_setup_image_hint")
     : setup === "select" ? t(video ? "shots_choose_video_hint" : "shots_choose_image_hint") : null;
   return (
-    <div ref={dock} className="space-y-2 border-t border-border/45 pt-2.5">
+    <div className={video ? "space-y-2.5" : "space-y-2.5 border-t border-border/50 pt-2.5"}>
       {preview && setup && createPortal(
         <Button size="sm" className="rounded-full px-4" disabled={disabled}
           onClick={setup === "providers" ? () => navigate(settingsSectionPath("providers")) : focusPicker}>
           {setup === "providers" ? t(video ? "shots_setup_video" : "shots_setup_image")
             : t(video ? "shots_select_video_model" : "shots_select_image_model")}
         </Button>, preview)}
-      {setup !== "providers" && (options || params.length > 0) && (
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          {options && <TargetOverrideControls media={media} options={options} project={project} defaultModel={defaultModel}
-            disabled={disabled} value={value} patch={patch} />}
-          {params.length > 0 && (
-            <Button size="xs" variant="ghost" aria-label={t("shots_project_params")} title={t("shots_project_params")}
-              className="shrink-0 gap-1 rounded-full px-2 text-xs text-muted-foreground tabular-nums hover:text-foreground"
-              onClick={openModels}>
-              <span>{params.join(" · ")}</span>
-              <Settings2 aria-hidden className="size-3" />
-            </Button>
-          )}
-        </div>
-      )}
       <GenerateButton resource={video ? reference ? "reference_video" : "video" : "storyboard"}
-        extraIds={extraIds} secondary={!video && (videoReady || secondary)} shot={shot} dirty={dirty} snap={snap}
+        spec={setup === "providers" ? undefined : { media, options, project, defaultModel, disabled, value, patch,
+          videoOutput, audio, resolvedResolution: video ? caps.resolvedResolution : undefined }}
+        triggerRef={triggerRef} library={library} extraIds={extraIds} secondary={!video && !!shot.image && (videoReady || secondary)}
+        shot={shot} dirty={dirty} snap={snap}
+        videoMode={videoOutput?.mode} resolution={videoOutput?.resolution} focusGenerateRef={focusGenerateRef}
         disabled={disabled || waiting || needsImage || (video && !!setup)}
         setupHint={setupHint} preview={setup ? null : preview} />
       {needsImage && !setup && !shot.image && <p className="text-xs text-muted-foreground">{t("shots_video_needs_image")}</p>}
@@ -845,13 +881,19 @@ function MediaActionDock({
   );
 }
 
-export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap, retry, secondary, footer, setupHint, preview }: {
+export function GenerateButton({ spec, triggerRef, library, extraIds, resource, shot, disabled, dirty, snap, retry, secondary, footer, setupHint, preview, videoMode, resolution, focusGenerateRef }: {
   extraIds?: string[];
+  spec?: MediaSpecProps;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
+  library?: ReactNode;
   footer?: boolean;
   setupHint?: string | null;
   preview?: HTMLElement | null;
   secondary?: boolean;
   retry?: boolean;
+  videoMode?: "final" | "draft";
+  resolution?: string;
+  focusGenerateRef?: RefObject<boolean>;
   resource: "storyboard" | "video" | "reference_video"; shot: ShotFacts; disabled: boolean; dirty: boolean; snap?: (seconds: number) => void;
 }) {
   const { t } = useTranslation("dashboard");
@@ -863,13 +905,17 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
   const running = useActiveResourceIds(resource, project).has(shot.id);
   const [busy, setBusy] = useState(false);
   const [count, setCount] = useState(1);
+  const button = useRef<HTMLButtonElement>(null);
+  const draftMode = videoMode === "draft";
   const stale = shot.status?.storyboard_status === "stale";
   const needsFreshImage = resource === "video" && stale;
   // 估算与提交共用这一份请求；换镜后键变化，旧镜的报价不会显示在新镜上。
   const selection = useMemo<GenerationEstimateRequest | null>(
     () => (episode === null || disabled || dirty || needsFreshImage ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing, ...(count > 1 ? { count } : {}),
+      ...(draftMode ? { draft: true } : {}),
+      ...(resolution ? { resolution } : {}),
       ...(action === "storyboard" && extraIds?.length ? { extra_ref_material_ids: extraIds } : {}) }),
-    [action, count, extraIds, disabled, dirty, episode, existing, needsFreshImage, shot.id],
+    [action, count, draftMode, resolution, extraIds, disabled, dirty, episode, existing, needsFreshImage, shot.id],
   );
   const { request, state, tiers } = useShotEstimate(selection);
   const estimate = state?.status === "ready" ? state.estimate : null;
@@ -878,7 +924,15 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
     action === "video"
       ? !!skipped && NEEDS_VIDEO_MODEL.has(skipped.reason)
       : skipped?.reason === "image_default_model_not_set";
-  const label = retry ? t("common:retry") : action === "storyboard" && stale ? t("shots_storyboard_update") : t(`shots_${action}_${existing ? "redo" : "new"}`);
+  const redo = existing && !(videoMode === "final" && shot.status?.current_video_role === "draft");
+  const videoLabel = draftMode ? "shots_video_draft" : videoMode === "final" ? "shots_video_final" : "shots_video";
+  const label = retry ? t("common:retry")
+    : action === "video" ? t(`${videoLabel}_${redo ? "redo" : "new"}${count > 1 ? "_multiple" : ""}`, { count })
+    : stale ? t("shots_storyboard_update")
+    : !existing ? t("shots_storyboard_new")
+    : count > 1 ? t("shots_storyboard_redo_multiple", { count }) : t("shots_storyboard_redo");
+  const cost = estimateButtonCostText(state);
+  const unit = action === "storyboard" ? "shots_count_images" : "shots_count_videos";
 
   const submit = async () => {
     if (!request || busy) return;
@@ -901,35 +955,44 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
     }
   };
   const blocked = !!setupHint || needsFreshImage || disabled || dirty || running || busy || !estimate?.targets.length;
+  useEffect(() => {
+    if (!focusGenerateRef?.current || state?.status === "loading") return;
+    focusGenerateRef.current = false;
+    if (!blocked) button.current?.focus();
+  }, [blocked, focusGenerateRef, state, videoMode]);
   const estimateFailure = !running && state?.status === "failed" && <ShotEstimateFailure failure={state} />;
   const skipHint = skipped && !(setupHint && needsModel) && !running && !skipped.request_duration_seconds
     ? shotSkipReasonText(skipped, action) : undefined;
   const title = needsFreshImage ? t("shots_video_needs_fresh_image") : skipHint;
   const hints = <>
     {setupHint && <p className="text-xs text-muted-foreground">{setupHint}</p>}
-    {count > 1 && !running && <ShotEstimateFacts state={state} count={count} />}
     {needsFreshImage && !setupHint && <p className="text-xs text-muted-foreground">{t("shots_video_needs_fresh_image")}</p>}
     {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
     {estimateFailure}
     {skipHint && <p className="text-xs text-muted-foreground wrap-anywhere">{skipHint}</p>}
   </>;
+  const countPicker = !retry && !setupHint && (footer || !disabled || running || !!spec?.options) && <ShotCountSelect unit={unit} count={count}
+    change={setCount} disabled={disabled || running || busy} />;
   const actionButton = (
-    <div className={footer ? "mt-auto flex w-full flex-col gap-2.5" : "min-w-28 flex-1 space-y-1"}>
+    <div className={footer ? "mt-auto flex w-full flex-col gap-2.5" : "min-w-0 flex-1 space-y-2.5"}>
       {footer && hints}
-      <div className="flex items-center gap-1.5">
-        {!retry && !setupHint && (footer || !disabled || running) && <CandidateCount count={count} change={setCount} disabled={disabled || running || busy} />}
-        <Button
-          variant={setupHint || secondary || (!estimate && !running) ? "outline" : "default"}
-          className={cn("h-auto min-h-9 min-w-0 flex-1 flex-wrap justify-center px-2 whitespace-normal", footer && "py-2 disabled:opacity-90")}
+      {spec && <div className="flex min-h-8 items-center justify-between gap-2">
+        <MediaSpecControl spec={spec} triggerRef={triggerRef} unpriced={!!estimate?.targets.length && !cost &&
+          !estimate.targets.every(target => target.billing_mode === "subscription")} />
+        {countPicker}
+      </div>}
+      <div className="flex items-center gap-2">
+        {library}
+        {!spec && countPicker}
+        <ShotSubmitButton
+          label={running ? t("shots_generating") : label} cost={setupHint || running ? null : cost}
+          ref={button}
+          variant={setupHint || secondary ? "outline" : "default"}
+          className={cn("h-auto min-h-9 min-w-0 flex-1 flex-wrap justify-center px-2 text-[0.8rem] whitespace-normal", footer && "py-2 disabled:opacity-90")}
           disabled={blocked}
           title={title}
           onClick={() => void submit()}
-        >
-          <span>{running ? t("shots_generating") : label}</span>
-          {!setupHint && !running && state && state.status !== "failed" && (!skipped || skipped.request_duration_seconds) && (
-            <span className="tabular-nums">{skipped ? quotedCostText(skipped) : estimateTotalText(state)}</span>
-          )}
-        </Button>
+        />
       </div>
       {!footer && hints}
     </div>
@@ -939,7 +1002,7 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
     {preview && createPortal(
       <div className="flex min-w-0 flex-col items-center gap-1">
         <Button size="sm" className="rounded-full px-4" disabled={blocked} title={title} onClick={() => void submit()}>
-          {label}{count > 1 && ` × ${count}`}
+          {label}{count > 1 && action === "storyboard" && (!existing || stale) && ` · ${t(unit, { count })}`}
         </Button>
         {estimateFailure}
       </div>, preview)}

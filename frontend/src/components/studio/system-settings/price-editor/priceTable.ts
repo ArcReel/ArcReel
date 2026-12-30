@@ -1,6 +1,6 @@
 import type { MediaType } from "@/types/providers/custom-provider";
 import type { CatalogPriceTable, PriceDimensionValue } from "@/types/providers/provider";
-import { DIMENSIONS, METERS, PRICE_CURRENCIES, PRICE_SERVICE_TIERS } from "./priceVocabulary.generated";
+import { DIMENSIONS, METERS, PRICE_CURRENCIES, PRICE_SERVICE_TIERS, PRICE_VIDEO_STAGES } from "./priceVocabulary.generated";
 
 
 export type MeterKey = keyof typeof METERS;
@@ -61,6 +61,8 @@ function initialDimensionValue(dim: DimKey, resolutions: readonly string[]): Dim
       return 0;
     case "service_tier":
       return PRICE_SERVICE_TIERS[0];
+    case "video_stage":
+      return undefined;
     case "label":
       return dim === "resolution" ? resolutions[0] : undefined;
     case "flag":
@@ -96,6 +98,8 @@ export function enumerableValues(dim: DimKey): DimValue[] | null {
       return [true, false];
     case "service_tier":
       return [...PRICE_SERVICE_TIERS];
+    case "video_stage":
+      return [...PRICE_VIDEO_STAGES];
     default:
       return null;
   }

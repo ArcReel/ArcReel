@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ImageOff, Loader2 } from "lucide-react";
+import { AlertTriangle, ImageOff, Loader2 } from "lucide-react";
 import { enqueueGeneration } from "@/actions/generation";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
@@ -10,7 +10,7 @@ import { isResourceBusy, useActiveResourceIds, useTasksStore } from "@/stores/ta
 import type { FocusTarget, GenerationEstimate, GenerationSubmission } from "@/types";
 import type { EditTimelineReadout } from "@/types/edit-timeline";
 import { useStudio, useStudioProject } from "../../studio-context";
-import { useStudioScrollMemory } from "../../studio-store";
+import { useStudioScrollMemory, useStudioStore } from "../../studio-store";
 import { useBatchReceipt } from "../../useBatchReceipt";
 import { NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "../../shots/ShotEstimate";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../../shots/shot-draft";
@@ -18,7 +18,7 @@ import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../../
 import { useThumbnails } from "../TrackClipVideo";
 import { clipLabel } from "../timeline-format";
 import { NarrationSetup, useNarrationSetup } from "../../shots/NarrationAction";
-import { useEpisodeScript } from "../../shots/episode-shots";
+import { shotsViewKey, useEpisodeScript, useEpisodeShotStatus, type ShotsView } from "../../shots/episode-shots";
 import { issueUnitIds, missingShots } from "./edit-render-model";
 
 type Submission = { result: GenerationSubmission; estimate: GenerationEstimate };
@@ -34,11 +34,86 @@ export function ExportGaps({ withNarration, ...props }: GapProps & { withNarrati
   // 时间线按片段顺序报告缺口。同一镜号只需合成一次。
   const ids = issueUnitIds(props.view.issues.filter(issue => issue.code === "narration_missing"));
   return <>
+    <DraftVideoNotice view={props.view} close={props.close} />
     {withNarration && ids.length > 0 && (
       <NarrationGaps key={JSON.stringify(ids)} {...props} ids={ids} />
     )}
     <VideoGaps {...props} />
   </>;
+}
+
+function DraftVideoNotice({ view, close }: { view: EditTimelineReadout; close: () => void }) {
+  const { t } = useTranslation("dashboard");
+  const { location, go } = useStudio();
+  const { episode } = view.timeline;
+  const status = useEpisodeShotStatus(location.project, episode, true);
+  const draftUnitIds = useMemo(() => {
+    const map = status.shots;
+    if (!map) return [];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const clip of view.clips) {
+      if (!clip.unit_id || seen.has(clip.unit_id)) continue;
+      if (map[clip.unit_id]?.current_video_role === "draft") {
+        seen.add(clip.unit_id);
+        list.push(clip.unit_id);
+      }
+    }
+    return list;
+  }, [status.shots, view.clips]);
+
+  if (!draftUnitIds.length) return null;
+
+  const jumpToDraftShots = () => {
+    const key = shotsViewKey(episode);
+    const store = useStudioStore.getState();
+    const current = (store.viewState[key] as ShotsView | undefined) ?? {
+      query: "",
+      filter: "all" as const,
+      grid: false,
+      selecting: false,
+      picked: [],
+      preview: "image" as const,
+      viewing: false,
+    };
+    store.setViewState(key, {
+      ...current,
+      filter: "draft_video",
+      grid: true,
+      selecting: false,
+      picked: [],
+    });
+    close();
+    go({
+      ...location,
+      stage: "shots",
+      episode,
+      selection: { kind: "shot", shot_id: draftUnitIds[0] },
+    });
+  };
+
+  return (
+    <section
+      data-testid="export-draft-video-warning"
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-warn/25 bg-warn/8 px-3 py-2.5 text-xs"
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-2">
+        <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-warn" />
+        <p className="min-w-0 leading-relaxed text-foreground/90">
+          {t("export_draft_video_warning", { count: draftUnitIds.length })}
+        </p>
+      </div>
+      <Button
+        size="xs"
+        variant="ghost"
+        className="shrink-0 rounded-full border border-warn/30 bg-background/75 px-2.5 text-foreground hover:bg-background"
+        onClick={jumpToDraftShots}
+      >
+        {t("export_draft_video_jump")}
+      </Button>
+    </section>
+  );
 }
 
 function NarrationGaps({ view, ids, close, disabled, checkSelection }: GapProps & { ids: string[] }) {

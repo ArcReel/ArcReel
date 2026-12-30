@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { API } from "@/api";
+import { useProjectsStore } from "@/stores/projects-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import { makeTask } from "@/test/factories";
 import { StudioContext, type StudioContextValue } from "../studio-context";
@@ -43,4 +45,28 @@ it("retires the previous shot's task controls immediately and lets a new task in
   expect(cancelTask).toHaveBeenCalledWith("new");
   rerender(overlay({ id: "E1S02" }));
   await waitFor(() => expect(screen.queryByText("取消")).not.toBeInTheDocument());
+});
+
+it("preserves draft mode and upgrade target when retrying failed video tasks", async () => {
+  useProjectsStore.setState({ currentProjectName: "demo" });
+  const estimate = vi.spyOn(API, "estimateGeneration").mockResolvedValue({
+    targets: [{ unit_id: "E1S01", source_version: 2 }], skipped: [], estimated_cost: { CNY: 0.73 }, unpriced_count: 0,
+  });
+  const draftTask = makeTask({
+    task_id: "t-draft", task_type: "video", status: "failed", error_message: "boom",
+    payload: { generation_options: { draft: true, resolution: "480p" } },
+  });
+  const { rerender } = render(overlay({ task: draftTask }));
+  await waitFor(() => expect(estimate).toHaveBeenCalledWith(
+    "demo", expect.objectContaining({ action: "video", draft: true, resolution: "480p" }), expect.anything(),
+  ));
+
+  const upgradeTask = makeTask({
+    task_id: "t-up", task_type: "video", status: "failed", error_message: "boom",
+    payload: { video_operation: "draft_upgrade", source_version: 2, target_resolution: "1080p" },
+  });
+  rerender(overlay({ task: upgradeTask }));
+  await waitFor(() => expect(estimate).toHaveBeenCalledWith(
+    "demo", expect.objectContaining({ action: "video_upgrade", source_versions: { E1S01: 2 }, resolution: "1080p" }), expect.anything(),
+  ));
 });

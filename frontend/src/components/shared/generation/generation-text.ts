@@ -1,7 +1,7 @@
 import i18n from "@/i18n";
 import type { EstimateState } from "@/hooks/useGenerationEstimate";
 import type { GenerationEstimate, GenerationMember } from "@/types";
-import { formatCost } from "@/utils/providers/cost-format";
+import { costEntries, formatCost } from "@/utils/providers/cost-format";
 
 /**
  * 付费按钮和批量栏共用的估算文案。金额只取响应的合计（联合图按调用计价，不能逐行相加）；
@@ -24,6 +24,14 @@ export function estimateTotalText(state: EstimateState | null): string {
   return estimate.targets.every((item) => item.billing_mode === "subscription")
     ? i18n.t("workflow:tier_subscription")
     : i18n.t("dashboard:agent_approval_estimate_unknown");
+}
+
+/** 按钮仅显示完整的本次合计，避免把部分报价当成总价。 */
+export function estimateButtonCostText(state: EstimateState | null): string | null {
+  if (state?.status !== "ready") return null;
+  const { targets, estimated_cost, unpriced_count } = state.estimate;
+  if (!targets.length || unpriced_count || !estimated_cost || !costEntries(estimated_cost).length) return null;
+  return formatCost(estimated_cost);
 }
 
 /** 时长待确认时，单镜报价还未计入本次合计。 */
@@ -50,6 +58,22 @@ const SKIP_REASON_KEYS: Record<string, string> = {
   derivative_description_required: "assets:sheet_description_required",
   derivative_owner_sheet_missing: "assets:derivative_owner_sheet_required",
   image_default_model_not_set: "dashboard:image_default_model_not_set",
+  already_final: "dashboard:video_upgrade_skip_already_final",
+  no_video: "dashboard:video_upgrade_skip_no_video",
+  already_upgraded: "dashboard:video_upgrade_skip_already_upgraded",
+  not_draft: "errors:not_draft",
+  draft_ref_missing: "errors:draft_ref_missing",
+  draft_invalidated: "errors:draft_invalidated",
+  draft_expired: "errors:draft_expired",
+  draft_upgrade_unsupported: "errors:draft_upgrade_unsupported",
+  draft_provider_mismatch: "errors:draft_provider_mismatch",
+  draft_endpoint_mismatch: "errors:draft_endpoint_mismatch",
+  draft_model_mismatch: "errors:draft_model_mismatch",
+  draft_base_url_mismatch: "errors:draft_base_url_mismatch",
+  draft_credential_mismatch: "errors:draft_credential_mismatch",
+  draft_resolution_unsupported: "errors:draft_resolution_unsupported",
+  video_draft_unsupported: "errors:video_draft_unsupported",
+  video_draft_resolution_unsupported: "errors:video_draft_resolution_unsupported",
 };
 
 export type SkipReason = Pick<GenerationEstimate["skipped"][number], "reason" | "params">;
@@ -71,7 +95,11 @@ export function skipReasonText({ reason, params }: SkipReason, fallback = "workf
 }
 
 /** 视频也使用待填写码。只有分镜图请求能确认缺的是图像提示词，联合图还可能被同组其他镜头阻塞。 */
-export function shotSkipReasonText(item: SkipReason, action: "storyboard" | "video" | "narration", grid = false): string {
+export function shotSkipReasonText(
+  item: SkipReason,
+  action: "storyboard" | "video" | "video_upgrade" | "narration",
+  grid = false,
+): string {
   if (action === "narration") {
     if (item.reason === "reuse") return i18n.t("dashboard:narration_reuse");
     if (item.reason === "unsaved") return i18n.t("dashboard:narration_unsaved");

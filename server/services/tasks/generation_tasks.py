@@ -948,6 +948,23 @@ async def execute_video_task(
     claimed_provider_id: str | None = None,
     poll_timeout_seconds: int = DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
+    from lib.artifacts.video_draft import VIDEO_OPERATION_DRAFT_UPGRADE
+
+    if payload.get("video_operation") == VIDEO_OPERATION_DRAFT_UPGRADE:
+        from server.services.tasks.draft_upgrade_tasks import execute_draft_upgrade_task
+
+        return await execute_draft_upgrade_task(
+            project_name,
+            resource_id,
+            payload,
+            resource_type="videos",
+            script_file=script_file,
+            user_id=user_id,
+            task_id=task_id,
+            claimed_provider_id=claimed_provider_id,
+            poll_timeout_seconds=poll_timeout_seconds,
+        )
+
     payload_script_file = payload.get("script_file")
     if script_file is None and isinstance(payload_script_file, str):
         script_file = payload_script_file
@@ -992,6 +1009,7 @@ async def execute_video_task(
     requested_visual_prompt = copy.deepcopy(prompt)
     execution_payload = without_video_execution_identity(payload) if task_id is not None else payload
     service_tier = payload.get("video_provider_settings", {}).get("service_tier", "default")
+    draft_requested = bool(payload.get("draft") or generation_options.get().get("draft"))
     ctx = await resolve_generation_context(
         project_name,
         execution_payload,
@@ -1002,6 +1020,7 @@ async def execute_video_task(
             route="storyboard",
             uses_end_frame=bool(item.get("end_frame_image")),
             service_tier=service_tier,
+            draft=draft_requested,
         ),
     )
     generator = ctx.generator
@@ -1283,6 +1302,8 @@ async def execute_video_task(
                 visual_basis_digest=visual_basis_digest,
                 billed_audio=request_facts.generate_audio,
                 generate_audio=requested_generate_audio,
+                draft=draft_requested,
+                draft_binding=ctx.video.draft_binding,
                 poll_timeout_seconds=poll_timeout_seconds,
                 warnings=warnings,
             )
@@ -1313,6 +1334,8 @@ async def execute_video_task(
                     visual_basis_digest=visual_basis_digest,
                     billed_audio=request_facts.generate_audio,
                     generate_audio=requested_generate_audio,
+                    draft=draft_requested,
+                    draft_binding=ctx.video.draft_binding,
                     poll_timeout_seconds=poll_timeout_seconds,
                     warnings=warnings,
                 )
