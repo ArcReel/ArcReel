@@ -15,8 +15,8 @@ from lib.generation.deleted_target import GenerationTargetDeletedError, trash_re
 from lib.project import asset_trash, project_trash, trash_restore
 from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
-from server.routers.assets import asset_sheets, characters, scenes
-from server.routers.projects import files
+from server.routers.assets import asset_sheets, characters, derivative_uploads, scenes
+from server.routers.projects import files, versions
 from server.routers.projects import project_trash as trash_router
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.factories import export_exchange_history
@@ -49,7 +49,7 @@ def asset_client(asset_pm: ProjectManager, monkeypatch: pytest.MonkeyPatch) -> T
     use_project_manager(monkeypatch, asset_pm)
     monkeypatch.setattr(scenes, "get_project_manager", lambda: asset_pm)
     app = FastAPI()
-    for module in (characters, scenes, trash_router, asset_sheets, files):
+    for module in (characters, scenes, trash_router, asset_sheets, files, derivative_uploads, versions):
         app.include_router(module.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     register_error_handlers(app)
     override_auth(app)
@@ -572,3 +572,39 @@ def test_owner_rename_keeps_derivative_snapshot_identity(asset_client, asset_pm,
     assert moved["content_version_id"] == prior["content_version_id"]
     assert (asset_dir / moved["file"]).read_bytes() == b"armor"
     assert not (asset_dir / prior["file"]).exists()
+
+
+def test_scene_view_restores_uploaded_versions_after_owner_and_view_rename(asset_client, asset_pm, asset_dir):
+    asset_pm.add_project_scene("demo", "客厅", "落地窗")
+    project = "/api/v1/projects/demo"
+    views = f"{project}/scenes/客厅/derivatives"
+    created = asset_client.post(views, json={"name": "反打", "description": "朝门口看"})
+    assert created.status_code == 200, created.text
+    assert asset_client.patch(f"{views}/反打", json={"description": "从窗边朝门口看"}).status_code == 200
+    first, second = solid_png_bytes((10, 20, 30)), solid_png_bytes((40, 50, 60))
+    for data in (first, second):
+        uploaded = asset_client.post(f"{views}/反打/upload", files={"file": ("view.png", data, "image/png")})
+        assert uploaded.status_code == 200, uploaded.text
+        assert uploaded.json()["path"] == "scenes/derivatives/客厅/反打.png"
+    assert asset_client.post(f"{views}/反打/rename", json={"new_name": "窗边"}).status_code == 200
+    asset_pm.rename_asset("demo", "scenes", "客厅", "大厅")
+    views = f"{project}/scenes/大厅/derivatives"
+    relative = "scenes/derivatives/大厅/窗边.png"
+    view = asset_client.get(views).json()["derivatives"]["窗边"]
+    assert (view["description"], view["scene_sheet"], view["artifact_status"]) == (
+        "从窗边朝门口看",
+        relative,
+        "current",
+    )
+    history = f"{project}/versions/scene-derivative/大厅/窗边"
+    assert asset_client.get(history).json()["current_version"] == 2
+    assert asset_client.post(f"{history}/restore/1").status_code == 200
+    assert (asset_dir / relative).read_bytes() == first
+    assert asset_client.delete(f"{views}/窗边").status_code == 200
+    record = _only_record(asset_client)
+    assert record["object"] == {"kind": "asset_derivative", "asset_type": "scene", "owner": "大厅", "name": "窗边"}
+    assert not (asset_dir / relative).exists()
+    assert asset_client.post(f"{TRASH}/{record['id']}/restore").status_code == 200
+    assert asset_client.get(views).json()["derivatives"]["窗边"]["scene_sheet"] == relative
+    assert asset_client.post(f"{history}/restore/2").status_code == 200
+    assert (asset_dir / relative).read_bytes() == second

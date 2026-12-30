@@ -2,7 +2,7 @@
 
 一次请求按范围选出目标：
 
-- **类型范围**（画廊各类型页）：该类型 × 全项目；角色类型含其衍生。
+- **类型范围**（画廊各类型页）：该类型 × 全项目；角色与场景含其衍生。
 - **集范围**（集层下一步、Agent 的 ``episode_id``）：本集引用的资产与衍生
   （:func:`lib.project.episode_asset_references.episode_asset_shot_ids`，唯一的计算点）。
 - **点名**（Agent 的 ``names``）：显式选择，已有资产图的也照常重生。
@@ -43,10 +43,11 @@ from lib.generation.generation_result import (
 )
 from lib.i18n import _ as translate_default
 from lib.project.asset_derivatives import (
-    DERIVATIVE_TASK_TYPE,
     derivative_artifact_id,
     derivative_artifact_key,
+    derivative_resource_type,
     derivative_table,
+    derivative_task_type,
     split_derivative_artifact_id,
 )
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, normalize_asset_name
@@ -56,8 +57,7 @@ from lib.project.episode_asset_references import (
     episode_asset_shot_ids,
 )
 from lib.project.project_manager import ProjectManager, find_episode
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
-from lib.prompts.prompt_builders import build_character_derivative_prompt
+from lib.prompts.prompt_builders import build_derivative_prompt
 from lib.references.reference_catalog import derivative_reference
 from lib.script.script_models import get_generated_assets
 from lib.script.script_references import payload_reference_names
@@ -129,8 +129,14 @@ class AssetSheetUnit:
         return self.owner is not None
 
     @property
+    def task_type(self) -> str:
+        return derivative_task_type(self.asset_type) if self.is_derivative else self.asset_type
+
+    @property
     def resource_type(self) -> str:
-        return CHARACTER_DERIVATIVE_RESOURCE_TYPE if self.is_derivative else ASSET_SPECS[self.asset_type].bucket_key
+        return (
+            derivative_resource_type(self.asset_type) if self.is_derivative else ASSET_SPECS[self.asset_type].bucket_key
+        )
 
     @property
     def owner_unit_id(self) -> str | None:
@@ -202,7 +208,9 @@ def project_asset_sheet_units(project: Mapping[str, Any], asset_type: str | None
                         candidate=GenerationCandidate(
                             unit_id=asset_unit_id(spec.asset_type, derivative_artifact_id(name, derivative_name)),
                             artifact_key=derivative_artifact_key(
-                                asset_name_comparison_key(name), asset_name_comparison_key(derivative_name)
+                                spec.asset_type,
+                                asset_name_comparison_key(name),
+                                asset_name_comparison_key(derivative_name),
                             ),
                             artifact_path=(
                                 derivative_sheet if isinstance(derivative_sheet, str) and derivative_sheet else None
@@ -265,10 +273,10 @@ class AssetSheetBatchPlan:
                 dependency = self.dependencies.get(unit.unit_id)
                 specs.append(
                     TaskSpec.from_request(
-                        task_type=DERIVATIVE_TASK_TYPE,
+                        task_type=unit.task_type,
                         media_type="image",
                         resource_id=unit.name,
-                        prompt=build_character_derivative_prompt(unit.description or ""),
+                        prompt=build_derivative_prompt(unit.asset_type, unit.description or ""),
                         unit_id=unit.unit_id,
                         source=source,
                         dependency_resource_id=asset_name_of(dependency) if dependency is not None else None,
@@ -362,7 +370,7 @@ def plan_asset_sheet_batch(
                 problem=(
                     _problem(
                         DERIVATIVE_DESCRIPTION_REQUIRED,
-                        f"衍生 '{unit.name}' 缺少外观变化描述，无法生成资产图",
+                        f"衍生 '{unit.name}' 缺少变化描述，无法生成资产图",
                         GenerationAction.FIX_INPUT,
                         name=unit.name,
                     )
@@ -406,7 +414,7 @@ def plan_asset_sheet_batch(
                     unit.unit_id,
                     problem=_problem(
                         DERIVATIVE_OWNER_SHEET_MISSING,
-                        f"角色 '{unit.owner}' 还没有可用的资产图，衍生 '{unit.name}' 无从生成",
+                        f"{label} '{unit.owner}' 还没有可用的资产图，衍生 '{unit.name}' 无从生成",
                         GenerationAction.GENERATE_DEPENDENCY,
                         name=unit.owner,
                     ),
@@ -475,7 +483,7 @@ async def active_asset_unit_ids(
 
     by_task_type: dict[str, dict[str, str]] = {}
     for unit in units:
-        task_type = DERIVATIVE_TASK_TYPE if unit.is_derivative else unit.asset_type
+        task_type = unit.task_type
         by_task_type.setdefault(task_type, {})[unit.name] = unit.unit_id
     active: set[str] = set()
     for task_type, names in by_task_type.items():
@@ -521,15 +529,12 @@ async def load_asset_sheet_batch_plan(
     editing = set()
     target_limits = {}
     for unit in project_asset_sheet_units(project, scope.asset_type):
-        kind = DERIVATIVE_TASK_TYPE if unit.is_derivative else unit.asset_type
-        target = asset_task_target(kind, None, unit.name)
+        target = asset_task_target(unit.task_type, None, unit.name)
         if target and any(target.overlaps(edit) for edit in edits.get(target.owner, ())):
             editing.add(unit.unit_id)
             continue
         if unit.image_to_image:
-            effective = asset_settings(
-                project, "character_derivative" if unit.is_derivative else unit.asset_type, unit.name
-            )
+            effective = asset_settings(project, unit.task_type, unit.name)
             if effective is not project:
                 target_limits[unit.unit_id] = await reference_image_limit(project_name, effective, project_path)
     draft = await asyncio.to_thread(

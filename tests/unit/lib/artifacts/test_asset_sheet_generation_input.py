@@ -90,7 +90,9 @@ class _Fixture:
         return asset_sheet_input(self.project, asset_type=asset_type, name=name, observation=self.observation())
 
     def derivative(self, owner: str = "张三", derivative: str = "劲装") -> DerivativeSheetInput:
-        return derivative_sheet_input(self.project, owner=owner, derivative=derivative, observation=self.observation())
+        return derivative_sheet_input(
+            self.project, asset_type="character", owner=owner, derivative=derivative, observation=self.observation()
+        )
 
 
 def _references(generation_input: AssetSheetInput | DerivativeSheetInput) -> list[tuple[str, str, str | None]]:

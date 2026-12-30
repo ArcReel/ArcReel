@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from lib.db import async_session_factory
 from lib.db.models.task import PENDING_EVALUATIONS, Task
+from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES, derivative_asset_type_for_resource
 from server.services.admission.asset_sheet_batch import project_asset_sheet_units
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ from lib.material.work_files import local_work_files
 from lib.project.asset_derivatives import derivative_artifact_id, split_derivative_artifact_id
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
+from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, SCENE_DERIVATIVE_RESOURCE_TYPE
 from lib.script.grid.grid_access import ensure_grid_writable
 from lib.telemetry.client import telemetry
 from lib.telemetry.project_events import record_rework
@@ -54,7 +55,7 @@ _RESTORABLE_RESOURCE_TYPES = frozenset(
         "products",
         "reference_videos",
         "grids",
-        CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+        *DERIVATIVE_RESOURCE_TYPES,
     }
 )
 
@@ -174,8 +175,38 @@ async def restore_derivative_version(
     )
 
 
+@router.get("/projects/{project_name}/versions/scene-derivative/{owner_name}/{derivative_name}")
+async def get_scene_derivative_versions(
+    project_name: str,
+    owner_name: str,
+    derivative_name: str,
+):
+    """获取一个场景变体资产图的版本列表。"""
+    return await read_resource_versions(
+        project_name,
+        SCENE_DERIVATIVE_RESOURCE_TYPE,
+        derivative_artifact_id(owner_name, derivative_name),
+    )
+
+
+@router.post("/projects/{project_name}/versions/scene-derivative/{owner_name}/{derivative_name}/restore/{version}")
+async def restore_scene_derivative_version(
+    project_name: str,
+    owner_name: str,
+    derivative_name: str,
+    version: int,
+):
+    """把一个场景变体资产图切回指定历史版本。"""
+    return await restore_resource_version(
+        project_name,
+        SCENE_DERIVATIVE_RESOURCE_TYPE,
+        derivative_artifact_id(owner_name, derivative_name),
+        version,
+    )
+
+
 async def read_resource_versions(project_name: str, resource_type: str, resource_id: str) -> dict[str, Any]:
-    """版本列表的读取实现。资源 id 带层级（角色衍生）的路由不能走单段路径参数，共用此函数。"""
+    """版本列表的读取实现。资源 id 带层级（衍生）的路由不能走单段路径参数，共用此函数。"""
     try:
 
         def _sync():
@@ -276,7 +307,7 @@ async def restore_resource_version(
     resource_id: str,
     version: int,
 ) -> dict[str, Any]:
-    """版本还原的实现。资源 id 带层级（角色衍生）的路由不能走单段路径参数，共用此函数。"""
+    """版本还原的实现。资源 id 带层级（衍生）的路由不能走单段路径参数，共用此函数。"""
 
     async def restored(response: dict[str, Any]) -> dict[str, Any]:
         if telemetry.enabled:
@@ -372,9 +403,9 @@ async def restore_resource_version(
             }
 
         targets = []
-        if resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE:
+        if derivative_type := derivative_asset_type_for_resource(resource_type):
             owner, derivative = split_derivative_artifact_id(resource_id)
-            targets.append(AssetTarget("character", owner, "derivative_image", derivative))
+            targets.append(AssetTarget(derivative_type, owner, "derivative_image", derivative))
         elif (asset_type := _RESOURCE_TO_ASSET_TYPE.get(resource_type)) is not None:
             targets.append(AssetTarget(asset_type, resource_id, "image"))
         async with asset_admission_locks(project_name, *targets):

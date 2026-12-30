@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useProjectsStore } from "@/stores/projects-store";
-import { characterReferenceForms, normalizeAssetName } from "@/utils/reference-mentions";
+import { characterReferenceForms, sceneReferenceForms, normalizeAssetName } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "../studio-context";
 import { shotAssetFields, type Kind, type Shot } from "../script/content";
 import { NamesInput } from "../script/ShotForm";
@@ -25,7 +25,9 @@ export function ShotAssetRefsStrip({ kind, value, patch, disabled, children }: {
     const type = key === "scenes" ? "scene" : key === "props" ? "prop" : key === "products_in_shot" ? "product" : "character";
     const options = type === "character" ? characterReferenceForms(project?.characters).map((form) => ({
       name: form.name, id: form.name, path: form.asset.character_sheet,
-    })) : type === "scene" ? Object.entries(project?.scenes ?? {}).map(([name, row]) => ({ name, id: name, path: row.scene_sheet }))
+    })) : type === "scene" ? sceneReferenceForms(project?.scenes).map((form) => ({
+      name: form.name, id: form.name, path: form.asset.scene_sheet,
+    }))
       : type === "prop" ? Object.entries(project?.props ?? {}).map(([name, row]) => ({ name, id: name, path: row.prop_sheet }))
       : Object.entries(project?.products ?? {}).map(([name, row]) => ({ name, id: name, path: row.product_sheet }));
     return { key, label, type, options, names: (value[key] as string[] | undefined) ?? [] } as const;

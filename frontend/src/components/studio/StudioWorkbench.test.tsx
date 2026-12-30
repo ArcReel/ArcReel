@@ -584,6 +584,7 @@ it("从历史设定图带参进入项目素材库，保留失效模型并返回�
   const estimate = vi.spyOn(materialsApi, "estimate").mockRejectedValue(new Error("旧模型不可用"));
   const save = vi.spyOn(API, "restoreVersion");
   const router = await openWorkbench("live/assets?asset=character:Alice");
+  fireEvent.click(await screen.findByRole("button", { name: /v2.*共2版/, expanded: false }));
   fireEvent.click(await screen.findByRole("button", { name: "v1" }));
   fireEvent.click(screen.getByRole("button", { name: "带参数到素材库继续生成 · v1" }));
   expect(await screen.findByLabelText("描述想生成的画面")).toHaveValue("历史光线1");

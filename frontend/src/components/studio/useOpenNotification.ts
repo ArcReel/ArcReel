@@ -54,9 +54,11 @@ export function useOpenNotification(location: StudioLocation, openFocus: StudioC
         }
       }
     } else if (target.kind === "asset") {
-      const [owner, look] = splitDerivativeReference(target.asset_id);
+      const [owner, derivative] = splitDerivativeReference(target.asset_id);
       const assets = project[`${target.asset_type}s`];
-      if (!assets || !Object.hasOwn(assets, owner) || (look && !Object.hasOwn(project.characters[owner]?.derivatives ?? {}, look))) return gone();
+      if (!assets || !Object.hasOwn(assets, owner)) return gone();
+      const asset = assets[owner];
+      if (derivative && (!("derivatives" in asset) || !Object.hasOwn(asset.derivatives ?? {}, derivative))) return gone();
     }
     const href = buildStudioPath(location);
     const destination = resolveStudioFocus(target, location);

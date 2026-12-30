@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 
 class _DerivativeCreateRequest(BaseModel):
-    """新增衍生：名字在所属本体内唯一，描述是相对本体的外观变化。"""
+    """新增衍生：名字在所属本体内唯一，描述是相对本体的变化。"""
 
     name: str
     description: str = ""
@@ -279,7 +279,9 @@ def register_derivative_routes(
             )
 
         def _trash(manager: ProjectManager, owner_key: str) -> None:
-            asset_trash.trash_asset_derivative(manager.get_project_path(project_name), owner_key, deleted[0], before)
+            asset_trash.trash_asset_derivative(
+                manager.get_project_path(project_name), asset_type, owner_key, deleted[0], before
+            )
 
         await _run(project_name, entry_name, _write, _t, _trash, guarded_derivative=derivative_name)
         return {"success": True, "message": _t("asset_derivative_deleted", name=derivative_name)}

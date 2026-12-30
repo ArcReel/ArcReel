@@ -24,9 +24,9 @@ from lib.infra.path_safety import safe_join
 from lib.infra.subprocess_deadline import run_with_deadline
 from lib.material.materials import MaterialRecord, read_index
 from lib.material.work_files import hold_work_file
+from lib.project.asset_derivatives import derivative_asset_type_for_resource, derivative_task_type
 from lib.project.project_change_hints import emit_project_change_batch, project_change_source
 from lib.project.project_manager import get_project_manager
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.telemetry.client import telemetry
 from lib.video_review.contact_sheet import build_contact_sheets
 from lib.video_review.signals import detect_signals
@@ -135,8 +135,8 @@ class SavedMedia:
             intent = {"edit_instruction": instruction, "aspect_ratio": canvas.get("aspect_ratio")}
         elif basis.get("kind") == "artifact-visual/asset-sheet":
             purpose = "asset_sheet"
-            if self.kind == CHARACTER_DERIVATIVE_RESOURCE_TYPE:
-                purpose = "character_derivative"
+            if asset_type := derivative_asset_type_for_resource(self.kind):
+                purpose = derivative_task_type(asset_type)
                 limit = min(limit, 1)
             intent = {"asset": asset, "canvas": canvas}
         elif basis.get("kind") == "artifact-visual/grid-composite":

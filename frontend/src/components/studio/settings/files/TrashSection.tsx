@@ -82,7 +82,8 @@ function objectTitle(
     return t(`trash_object_asset.${object.asset_type}`, { name: object.name });
   }
   if (object.kind === "asset_derivative" && typeof object.name === "string") {
-    return t("trash_object_asset_derivative", { name: object.name, owner: object.owner });
+    const assetType = object.asset_type ?? "character";
+    return t(assetType === "scene" ? "trash_object_scene_derivative" : "trash_object_asset_derivative", { name: object.name, owner: object.owner });
   }
   if (object.kind === "source_file" && typeof object.path === "string") {
     return t("trash_object_source_file", { name: object.path.split("/").pop() });

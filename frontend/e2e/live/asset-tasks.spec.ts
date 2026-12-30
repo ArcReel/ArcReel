@@ -78,8 +78,8 @@ async function openCharacter(page: Page, name: string) {
   return page.getByRole("complementary", { name: "检查器" });
 }
 
-function derivative(sheet: Locator, name: string) {
-  return sheet.getByRole("listitem").filter({ has: sheet.page().getByRole("heading", { name, exact: true }) });
+async function selectLook(sheet: Locator, name: string) {
+  await sheet.getByRole("button", { name, exact: true }).click();
 }
 
 test("an older active image appears in usage and blocks asset writes while allowing alias edits and previews", async ({ page, request }) => {
@@ -192,18 +192,22 @@ test("sibling derivatives can run together and voice can finish off the first ta
 
   await page.goto(`/app/studio/${project}/assets`);
   const sheet = await openCharacter(page, HERO);
-  await expect(derivative(sheet, first).getByRole("button", { name: "生成中…", exact: true })).toBeDisabled();
+  await selectLook(sheet, first);
+  await expect(sheet.getByRole("button", { name: "生成中…", exact: true })).toBeDisabled();
+  await selectLook(sheet, second);
   const { generation_batch: { members: [{ task_id: siblingId }] } } = await submit<Submission>(
-    derivative(sheet, second).getByRole("button", { name: "生成造型设定图" }),
+    sheet.getByRole("button", { name: "生成造型设定图" }),
     `${projectApi}/generation/submit`,
   );
   await expectRunningTogether(request, projectApi, [a.task_id, siblingId]);
-  await expect(derivative(sheet, second).getByRole("button", { name: "生成中…", exact: true })).toBeDisabled();
+  await expect(sheet.getByRole("button", { name: "生成中…", exact: true })).toBeDisabled();
   await release(request, [a.task_id, siblingId]);
 
-  await expect(derivative(sheet, second).getByRole("button", { name: "生成造型设定图" })).toBeEnabled();
+  await expect(sheet.getByRole("button", { name: "生成造型设定图" })).toBeEnabled();
+  await selectLook(sheet, "基础造型");
   const { generation_batch: { members: [base] } } = await submit<Submission>(sheet.getByRole("button", { name: "重新生成设定图" }), `${projectApi}/generation/submit`);
-  await expect(derivative(sheet, second).getByRole("button", { name: "生成造型设定图" })).toBeDisabled();
+  await selectLook(sheet, second);
+  await expect(sheet.getByRole("button", { name: "生成造型设定图" })).toBeDisabled();
   await expectBusy(await request.post(generateDerivative(HERO.normalize("NFD"), first.normalize("NFD"))));
 
   await sheet.getByRole("button", { name: "可选：参考音频" }).click();

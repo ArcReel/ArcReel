@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { Mic } from "lucide-react";
+import { ChevronDown, Mic } from "lucide-react";
 import { cn } from "cn";
 import { assetColor } from "@/utils/asset-colors";
 import { Popover, PopoverContent } from "@/components/ui/popover";
@@ -13,6 +13,7 @@ import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useProjectsStore } from "@/stores/projects-store";
 import {
   characterReferenceForms,
+  sceneReferenceForms,
   formatReferenceName,
   normalizeAssetName,
   splitDerivativeReference,
@@ -36,9 +37,9 @@ export function buildMentionCandidates(
     imagePath: item.product_sheet || item.reference_images?.[0] || null,
     originals: item.product_sheet ? undefined : item.reference_images,
   }));
-  const scene = Object.entries(project?.scenes ?? {}).map(([name, item]) => ({
-    name,
-    imagePath: item.scene_sheet || null,
+  const scene = sceneReferenceForms(project?.scenes).map((form) => ({
+    name: form.name,
+    imagePath: form.asset.scene_sheet ?? null,
   }));
   const prop = Object.entries(project?.props ?? {}).map(([name, item]) => ({
     name,
@@ -74,12 +75,35 @@ function optionId(kind: AssetKind, name: string): string {
   return `reference-option-${kind}-${safe}`;
 }
 
-interface FlatItem {
-  type: AssetKind;
-  name: string;
-  imagePath: string | null;
-  globalIndex: number;
+interface MentionFamily {
+  key: string;
+  owner: string;
+  parent?: MentionCandidate;
+  children: MentionCandidate[];
 }
+
+function groupCandidates(kind: AssetKind, items: MentionCandidate[], query: string) {
+  const families = new Map<string, MentionFamily>();
+  for (const item of items) {
+    if (query && !normalizeAssetName(item.name).toLowerCase().includes(query)) continue;
+    const [owner, child] = splitDerivativeReference(item.name);
+    let family = families.get(owner);
+    if (!family) {
+      family = { key: `${kind}:${owner}`, owner, children: [] };
+      families.set(owner, family);
+    }
+    if (child) family.children.push(item);
+    else family.parent = item;
+  }
+  return [...families.values()];
+}
+
+const THUMB_SIZE = {
+  scene: "h-6 w-11",
+  character: "h-8 w-6",
+  product: "size-7",
+  prop: "size-7",
+};
 
 const GROUP_ORDER: AssetKind[] = ["product", "character", "scene", "prop"];
 const TAB_ORDER: TabKey[] = ["all", "product", "character", "scene", "prop"];
@@ -87,6 +111,7 @@ const TAB_ORDER: TabKey[] = ["all", "product", "character", "scene", "prop"];
 interface MentionOptionRowProps {
   kind: AssetKind;
   item: MentionCandidate;
+  meta?: string;
   active: boolean;
   projectName?: string;
   fingerprint: number | null;
@@ -99,6 +124,7 @@ interface MentionOptionRowProps {
 function MentionOptionRow({
   kind,
   item,
+  meta,
   active,
   projectName,
   fingerprint,
@@ -111,14 +137,14 @@ function MentionOptionRow({
   const palette = assetColor(kind);
   const id = optionId(kind, item.name);
   const labelId = `${id}-label`;
-  const displayName = formatReferenceName(item.name);
+  const [, child] = splitDerivativeReference(item.name);
   const previewItem =
     item.imagePath && projectName
       ? buildProjectThumbnailPreview({
           projectName,
           path: item.imagePath,
           fingerprint,
-          title: displayName,
+          title: formatReferenceName(item.name),
         })
       : null;
 
@@ -151,7 +177,8 @@ function MentionOptionRow({
           stopPropagation
           preventFocusOnMouseDown
           className={cn(
-            "size-8 shrink-0 overflow-hidden rounded-sm border hover:ring-2 hover:ring-ring",
+            THUMB_SIZE[kind],
+            "shrink-0 overflow-hidden rounded-sm border hover:ring-2 hover:ring-ring",
             palette.borderClass,
           )}
         >
@@ -168,7 +195,8 @@ function MentionOptionRow({
         <span
           aria-hidden="true"
           className={cn(
-            "flex size-8 shrink-0 items-center justify-center rounded-sm border",
+            THUMB_SIZE[kind],
+            "flex shrink-0 items-center justify-center rounded-sm border",
             palette.bgClass,
             palette.borderClass,
           )}
@@ -177,12 +205,8 @@ function MentionOptionRow({
         </span>
       )}
       <span id={labelId} className="flex min-w-0 flex-1 items-center gap-2">
-        <TruncatedText text={displayName} focusable={false} className="min-w-0" />
-        {splitDerivativeReference(item.name)[1] && (
-          <span className="shrink-0 rounded-sm bg-primary/15 px-1 py-0.5 text-xs font-medium text-primary">
-            {t("reference_picker_derivative_tag")}
-          </span>
-        )}
+        <TruncatedText text={child || item.name} focusable={false} className="min-w-0" />{" "}
+        {meta && <span className="max-w-1/2 truncate text-xs text-muted-foreground">{meta}</span>}
       </span>
       {onSelectSpeech && (
         <button
@@ -252,71 +276,48 @@ export function MentionPicker({
     setActiveIndex(0);
   }
 
-  const filteredByQuery = useMemo(() => {
-    const q = normalizeAssetName(query.trim()).toLowerCase();
-    const result: Record<AssetKind, MentionCandidate[]> = { product: [], character: [], scene: [], prop: [] };
-    for (const kind of GROUP_ORDER) {
-      const arr = candidates[kind] ?? [];
-      result[kind] = q.length === 0 ? arr : arr.filter((c) => normalizeAssetName(c.name).toLowerCase().includes(q));
-    }
-    return result;
-  }, [candidates, query]);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const search = normalizeAssetName(query.trim()).toLowerCase();
+  const groups = useMemo(() => GROUP_ORDER.map(kind => ({
+    kind, families: groupCandidates(kind, candidates[kind] ?? [], search),
+  })).filter(group => group.families.length), [candidates, search]);
+  if (activeTab !== "all" && !groups.some(group => group.kind === activeTab)) setActiveTab("all");
 
-  const filtered = useMemo(() => {
-    if (activeTab === "all") return filteredByQuery;
-    return {
-      product: activeTab === "product" ? filteredByQuery.product : [],
-      character: activeTab === "character" ? filteredByQuery.character : [],
-      scene: activeTab === "scene" ? filteredByQuery.scene : [],
-      prop: activeTab === "prop" ? filteredByQuery.prop : [],
-    } satisfies Record<AssetKind, MentionCandidate[]>;
-  }, [filteredByQuery, activeTab]);
+  const { visible, keyboardOptions } = useMemo(() => {
+    const keyboardOptions: { type: AssetKind; name: string }[] = [];
+    const visible = groups.filter(({ kind }) => activeTab === "all" || activeTab === kind).map(({ kind, families }) => {
+      const option = (item: MentionCandidate) => ({ item, index: keyboardOptions.push({ type: kind, name: item.name }) - 1 });
+      return { kind, families: families.map(({ key, owner, parent, children }) => {
+        const foldable = !search && children.length > 3;
+        const folded = foldable && !expanded.has(key);
+        return {
+          key, owner, foldable, folded, count: children.length,
+          parent: parent && option(parent),
+          children: (folded ? children.slice(0, 2) : children).map(option),
+        };
+      }) };
+    });
+    return { visible, keyboardOptions };
+  }, [groups, activeTab, search, expanded]);
 
-  const totalsByKind: Record<AssetKind, number> = useMemo(
-    () => ({
-      product: filteredByQuery.product.length,
-      character: filteredByQuery.character.length,
-      scene: filteredByQuery.scene.length,
-      prop: filteredByQuery.prop.length,
-    }),
-    [filteredByQuery],
-  );
-
-  const flat: FlatItem[] = useMemo(() => {
-    const out: FlatItem[] = [];
-    let idx = 0;
-    for (const kind of GROUP_ORDER) {
-      for (const item of filtered[kind]) {
-        out.push({ type: kind, name: item.name, imagePath: item.imagePath, globalIndex: idx });
-        idx += 1;
-      }
-    }
-    return out;
-  }, [filtered]);
-
-  const indexByKey = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const f of flat) {
-      m.set(`${f.type}:${f.name}`, f.globalIndex);
-    }
-    return m;
-  }, [flat]);
-
-  const clampedActive = Math.min(activeIndex, Math.max(0, flat.length - 1));
+  const clampedActive = Math.min(activeIndex, Math.max(0, keyboardOptions.length - 1));
 
   const lastPointerXY = useRef<{ x: number; y: number }>({ x: -1, y: -1 });
 
   const handleKey = useEffectEvent((e: KeyboardEvent) => {
-    if (previewOpenRef.current || e.isComposing || e.keyCode === 229 || !flat.length) return;
+    if (previewOpenRef.current || e.isComposing || e.keyCode === 229 || !keyboardOptions.length) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIndex(Math.min(flat.length - 1, clampedActive + 1));
+      e.stopPropagation();
+      setActiveIndex(Math.min(keyboardOptions.length - 1, clampedActive + 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
+      e.stopPropagation();
       setActiveIndex(Math.max(0, clampedActive - 1));
     } else if (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) {
       e.preventDefault();
-      const item = flat[clampedActive];
+      e.stopPropagation();
+      const item = keyboardOptions[clampedActive];
       if (item) onSelect({ type: item.type, name: item.name });
     }
   });
@@ -324,18 +325,18 @@ export function MentionPicker({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => handleKey(e);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
 
   useEffect(() => {
-    const current = flat[clampedActive];
+    const current = keyboardOptions[clampedActive];
     if (current) document.getElementById(optionId(current.type, current.name))?.scrollIntoView?.({ block: "nearest" });
     if (!onActiveChange) return;
     onActiveChange(current ? optionId(current.type, current.name) : null);
-  }, [flat, clampedActive, onActiveChange]);
+  }, [keyboardOptions, clampedActive, onActiveChange]);
 
-  const empty = flat.length === 0;
+  const empty = keyboardOptions.length === 0;
 
   return (
     <Popover
@@ -351,7 +352,7 @@ export function MentionPicker({
         sideOffset={4}
         initialFocus={false}
         finalFocus={false}
-        className="glass-surface w-80 overflow-hidden rounded-2xl"
+        className="glass-surface w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl p-0"
       >
         <ThumbnailPreviewGroup
           side="right"
@@ -363,10 +364,9 @@ export function MentionPicker({
         >
           <div role="tablist" aria-label={t("reference_picker_title")} className="flex flex-wrap border-b border-border/60 px-2.5 pt-1">
             {TAB_ORDER.map((tab) => {
-              const count =
-                tab === "all"
-                  ? totalsByKind.product + totalsByKind.character + totalsByKind.scene + totalsByKind.prop
-                  : totalsByKind[tab];
+              const count = groups.reduce((sum, group) =>
+                sum + (tab === "all" || group.kind === tab ? group.families.length : 0), 0);
+              if (!count && tab !== "all") return null;
               const isActive = tab === activeTab;
               return (
                 <button
@@ -382,7 +382,7 @@ export function MentionPicker({
                       : "border-transparent text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <span>{t(`reference_picker_tab_${tab}`)}</span>
+                  <span>{t(`reference_picker_tab_${tab}`)}</span>{" "}
                   <span className="tabular-nums opacity-75">{count}</span>
                 </button>
               );
@@ -392,18 +392,41 @@ export function MentionPicker({
             id={listboxId ?? MENTION_PICKER_DEFAULT_ID}
             role="listbox"
             aria-label={t("reference_picker_title")}
-            className={`relative max-h-60 overflow-y-auto p-1.5 ${className ?? ""}`}
+            className={`relative max-h-80 overflow-y-auto p-1.5 ${className ?? ""}`}
           >
             {empty && (
               <p className="px-3 py-4 text-center text-xs text-muted-foreground">{t("reference_picker_empty")}</p>
             )}
             {!empty &&
-              GROUP_ORDER.map((kind) => {
-                const items = filtered[kind];
-                if (items.length === 0) return null;
+              visible.map(({ kind, families }) => {
                 const palette = assetColor(kind);
                 const showGroupHeader = activeTab === "all";
                 const groupLabel = t(`reference_picker_group_${kind}`);
+                const row = ({ item, index }: { item: MentionCandidate; index: number }, meta?: string) => (
+                  <MentionOptionRow
+                    key={`${kind}:${item.name}`}
+                    kind={kind}
+                    item={item}
+                    meta={meta}
+                    active={index === clampedActive}
+                    projectName={projectName}
+                    fingerprint={item.imagePath ? (fingerprints[item.imagePath] ?? null) : null}
+                    onPointerMove={(x, y) => {
+                      lastPointerXY.current = { x, y };
+                      if (clampedActive !== index) setActiveIndex(index);
+                    }}
+                    onPointerEnter={(x, y) => {
+                      const last = lastPointerXY.current;
+                      if (last.x === x && last.y === y) return;
+                      lastPointerXY.current = { x, y };
+                      if (clampedActive !== index) setActiveIndex(index);
+                    }}
+                    onSelect={() => onSelect({ type: kind, name: item.name })}
+                    onSelectSpeech={
+                      kind === "character" && onSelectSpeech ? () => onSelectSpeech(item.name) : undefined
+                    }
+                  />
+                );
                 return (
                   <div key={kind} role="group" aria-label={groupLabel}>
                     {showGroupHeader && (
@@ -415,33 +438,31 @@ export function MentionPicker({
                         {groupLabel}
                       </div>
                     )}
-                    {items.map((item) => {
-                      const globalIndex = indexByKey.get(`${kind}:${item.name}`) ?? -1;
-                      return (
-                        <MentionOptionRow
-                          key={`${kind}:${item.name}`}
-                          kind={kind}
-                          item={item}
-                          active={globalIndex === clampedActive}
-                          projectName={projectName}
-                          fingerprint={item.imagePath ? (fingerprints[item.imagePath] ?? null) : null}
-                          onPointerMove={(x, y) => {
-                            lastPointerXY.current = { x, y };
-                            if (clampedActive !== globalIndex) setActiveIndex(globalIndex);
-                          }}
-                          onPointerEnter={(x, y) => {
-                            const last = lastPointerXY.current;
-                            if (last.x === x && last.y === y) return;
-                            lastPointerXY.current = { x, y };
-                            if (clampedActive !== globalIndex) setActiveIndex(globalIndex);
-                          }}
-                          onSelect={() => onSelect({ type: kind, name: item.name })}
-                          onSelectSpeech={
-                            kind === "character" && onSelectSpeech ? () => onSelectSpeech(item.name) : undefined
-                          }
-                        />
-                      );
-                    })}
+                    {families.map(({ key, owner, parent, children, count, foldable, folded }) => (
+                      <div key={key}>
+                        {parent && row(parent, count
+                          ? t(kind === "scene" ? "assets:scene_derivatives_count" : "assets:derivatives_count", { count })
+                          : undefined)}
+                        {count > 0 && <div className={parent ? "ml-4 border-l border-border/70 pl-2.5" : undefined}>
+                          {children.map(child => row(child, parent ? undefined : `· ${owner}`))}
+                          {foldable && <button type="button" aria-expanded={!folded}
+                            className="focus-ring flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-primary"
+                            onMouseDown={event => event.preventDefault()}
+                            onClick={() => {
+                              setActiveIndex(parent?.index ?? children[0].index);
+                              setExpanded(previous => {
+                                const next = new Set(previous);
+                                if (folded) next.add(key);
+                                else next.delete(key);
+                                return next;
+                              });
+                            }}>
+                            {folded ? t("reference_picker_show_more", { count: count - 2 }) : t("source_collapse")}
+                            <ChevronDown aria-hidden className={cn("size-3", !folded && "rotate-180")} />
+                          </button>}
+                        </div>}
+                      </div>
+                    ))}
                   </div>
                 );
               })}

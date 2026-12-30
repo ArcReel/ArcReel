@@ -81,6 +81,7 @@ from server.services.runtime import (
     ToolRequest,
 )
 from server.services.tasks.formal_image_commit import get_aspect_ratio
+from server.services.tasks.image_edit_tasks import edit_version_resource_type
 
 
 class GenerationRequest(BaseModel):
@@ -465,7 +466,7 @@ async def _images(
         )
         for key, lane in lanes.items():
             unit = plan.units[key]
-            view = asset_settings(project, "character_derivative" if unit.is_derivative else unit.asset_type, unit.name)
+            view = asset_settings(project, unit.task_type, unit.name)
             views[key] = view
             slot = (lane, view.get("image_provider_" + lane), view.get("_target_image_resolution"))
             if slot not in lane_problems:
@@ -865,9 +866,7 @@ async def _special(
                             args.model,
                             "i2i",
                             args.aspect_ratio
-                            or get_aspect_ratio(
-                                project, "storyboards" if args.resource_type == "storyboard" else "characters"
-                            ),
+                            or get_aspect_ratio(project, edit_version_resource_type(args.resource_type)),
                             None,
                             args.resolution,
                         )

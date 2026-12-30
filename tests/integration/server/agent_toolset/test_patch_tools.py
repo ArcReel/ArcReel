@@ -661,3 +661,86 @@ async def test_episode_deletion_requires_a_fresh_impact_revision(ctx):
     deleted = await run_declared_tool("delete_episode", ctx, {**episode, "revision": preview.value.impact["revision"]})
     assert deleted.value.status == "deleted"
     assert all(item["episode"] != episode["episode_id"] for item in ctx.pm.load_project("demo")["episodes"])
+
+
+async def test_scene_view_management_through_declared_tools(ctx):
+    entries = {
+        "客厅": {"description": "白墙", "derivatives": {"窗边": {"description": "面朝大门"}}},
+        "门厅": {"description": "从大门望向窗边"},
+    }
+    saved = await run_declared_tool("upsert_project_assets", ctx, {"table": "scenes", "entries": entries})
+    assert saved.problem is None
+    renamed = await run_declared_tool(
+        "rename_asset", ctx, {"table": "scenes", "owner_name": "客厅", "old_name": "窗边", "new_name": "反打"}
+    )
+    assert renamed.problem is None
+    assert (renamed.value.owner_name, renamed.value.new_name) == ("客厅", "反打")
+    merged = await run_declared_tool(
+        "merge_asset", ctx, {"table": "scenes", "source": "门厅", "target": "客厅", "as_derivative": True}
+    )
+    assert merged.value.derivative_created == "门厅"
+    status = await run_declared_tool(
+        "get_asset_sheet_status", ctx, {"type": "scene", "asset_name": "客厅", "derivatives_only": True}
+    )
+    assert status.problem is None
+    assert {row["unit_id"] for row in status.value.assets} == {"scene/客厅/反打", "scene/客厅/门厅"}
+    assert all(row["scene_sheet"] == "" and "character_sheet" not in row for row in status.value.assets)
+    for invalid in [{"type": "prop", "derivatives_only": True}, {"character_name": "角色A", "asset_name": "客厅"}]:
+        assert (await run_declared_tool("get_asset_sheet_status", ctx, invalid)).problem
+    target = {"asset_type": "scene", "name": "客厅", "derivative_name": "反打"}
+    preview = await run_declared_tool("delete_asset", ctx, {**target, "dry_run": True})
+    assert preview.value.asset_type == "scene"
+    assert not preview.value.moved_to_trash
+    deleted = await run_declared_tool("delete_asset", ctx, target)
+    assert deleted.value.moved_to_trash
+    assert deleted.value.asset_type == "scene"
+    remaining = await run_declared_tool("get_asset_sheet_status", ctx, {"derivatives_only": True})
+    assert [row["unit_id"] for row in remaining.value.assets] == ["scene/客厅/门厅"]
+
+
+async def test_scene_view_tools_preview_list_and_edit_the_same_image(tmp_path, monkeypatch, bound_db_factory):
+    from lib.generation.generation_queue import GenerationQueue
+    from tests.integration.server.agent_tool_support import fake_caps_resolver
+    from tests.integration.server.derivative_sheet_support import run_derivative_generation, seed_derivative_project
+
+    pm, path = seed_derivative_project(
+        tmp_path, asset_type="scene", owner="客厅", derivative="反打", description="从窗边看向门口"
+    )
+    await asyncio.to_thread(
+        run_derivative_generation, pm, path, monkeypatch, asset_type="scene", owner="客厅", derivative="反打"
+    )
+    queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
+    await queue.acquire_or_renew_worker_lease(name="default", owner_id="test", ttl_seconds=60)
+    harness = ToolHarness(
+        "demo",
+        pm.data_root,
+        pm,
+        queue=queue,
+        config_resolver=fake_caps_resolver(),
+        caller=CallerContext(user_id="default", source="mcp"),
+    )
+    preview = await run_declared_tool(
+        "get_prompt_preview", harness, {"target_type": "scene_derivative", "target_id": "客厅/反打"}
+    )
+    assert preview.problem is None
+    assert "从窗边看向门口" in preview.value.prompts["asset_sheet"].text
+    history = await run_declared_tool(
+        "list_resource_versions", harness, {"resource_type": "scene_derivative", "resource_id": "客厅/反打"}
+    )
+    assert history.problem is None
+    assert [row.version for row in history.value.versions] == [1]
+    edit = await run_declared_tool(
+        "submit_generation",
+        harness,
+        {
+            "target": "image_edits",
+            "resource_type": "scene_derivative",
+            "edits": [{"id": "客厅/反打", "instruction": "打开壁灯"}],
+        },
+    )
+    assert edit.problem is None
+    [task] = (await queue.list_tasks(project_name="demo"))["items"]
+    assert (task["task_type"], task["resource_id"]) == ("image_edit", "客厅/反打")
+    stored = await queue.get_task(task["task_id"])
+    assert stored
+    assert stored["payload"]["resource_type"] == "scene_derivative"

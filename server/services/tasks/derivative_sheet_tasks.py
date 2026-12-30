@@ -1,11 +1,11 @@
-"""角色衍生资产图的生成任务执行层（见 ADR 0006）。
+"""衍生资产图的生成任务执行层（见 ADR 0006）。
 
-一次衍生资产图生成就是对**本体资产图**的一次图片编辑：本体图是唯一参考图，衍生的外观
-变化描述加固定守卫是唯一 prompt（守卫要求保持三视图版式与其余外观不变）。因此它必然
+一次衍生资产图生成就是对**本体资产图**的一次图片编辑：本体图是唯一参考图，衍生的
+变化描述加固定守卫是唯一 prompt（守卫要求保持未指定的特征不变）。因此它必然
 i2i，与 ``image_edit`` 同属入队即知任务类型的例外。
 
-产物坐标与本体资产图同一族：清单键 ``asset_sheet("character", "本体/衍生")``、版本资源类型
-``character_derivatives``、落盘 ``characters/derivatives/{本体}/{衍生}.png``。正式产物的
+产物坐标与本体资产图同一族：清单键 ``asset_sheet(asset_type, "本体/衍生")``、版本资源类型
+``{asset_type}_derivatives``、落盘 ``{资产目录}/derivatives/{本体}/{衍生}.png``。正式产物的
 提交、版本活化与清单登记全部复用资产图任务的既有缝，本模块只提供「衍生自己的元数据写回」
 与「以本体资产图为输入」这两处差异。
 
@@ -35,14 +35,12 @@ from lib.artifacts.generation_input import (
 from lib.db.base import DEFAULT_USER_ID
 from lib.generation.generation_queue import ensure_dispatch_provider
 from lib.project.asset_derivatives import (
-    DERIVATIVE_ASSET_TYPE,
     DerivativeSheetTarget,
     resolve_derivative_target,
     split_derivative_artifact_id,
 )
-from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, resolve_asset_key
+from lib.project.asset_types import DERIVATIVES_FIELD, resolve_asset_key
 from lib.project.project_manager import ProjectManager, get_project_manager
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from server.services.admission.reference_admission import input_refusal_error
 from server.services.tasks.formal_image_commit import (
     ContentVersionCommitHook,
@@ -56,16 +54,15 @@ from server.services.tasks.formal_image_commit import (
 )
 from server.services.tasks.generation_context import ImageLaneRequest, resolve_generation_context
 
-_SPEC = ASSET_SPECS[DERIVATIVE_ASSET_TYPE]
 
-
-def _locate_derivative(project: Mapping[str, Any], owner_name: str, derivative_name: str) -> dict[str, Any]:
+def _locate_derivative(project: Mapping[str, Any], target: DerivativeSheetTarget) -> dict[str, Any]:
     """在项目内按落盘真名取到衍生条目本身；任一层缺失抛 ``KeyError``。"""
-    bucket = project.get(_SPEC.bucket_key)
+    owner_name, derivative_name = target.owner_key, target.derivative_key
+    bucket = project.get(target.spec.bucket_key)
     owner_key = resolve_asset_key(bucket, owner_name)
     entry = bucket[owner_key] if isinstance(bucket, dict) and owner_key is not None else None
     if not isinstance(entry, dict):
-        raise KeyError(f"{_SPEC.label_zh} '{owner_name}' 不存在")
+        raise KeyError(f"{target.spec.label_zh} '{owner_name}' 不存在")
     table = entry.get(DERIVATIVES_FIELD)
     derivative_key = resolve_asset_key(table, derivative_name)
     derivative = table[derivative_key] if isinstance(table, dict) and derivative_key is not None else None
@@ -76,15 +73,13 @@ def _locate_derivative(project: Mapping[str, Any], owner_name: str, derivative_n
 
 def _derivative_sheet_metadata_mutator(
     *,
-    owner_name: str,
-    derivative_name: str,
-    sheet_path: str,
+    target: DerivativeSheetTarget,
 ) -> Callable[[dict[str, Any]], None]:
     """Point one derivative at its new sheet."""
 
     def _mutate(project: dict[str, Any]) -> None:
-        derivative = _locate_derivative(project, owner_name, derivative_name)
-        derivative[_SPEC.sheet_field] = sheet_path
+        derivative = _locate_derivative(project, target)
+        derivative[target.spec.sheet_field] = target.sheet_path
 
     return _mutate
 
@@ -100,11 +95,7 @@ def _write_back(
 
     pm.update_project(
         project_name,
-        _derivative_sheet_metadata_mutator(
-            owner_name=target.owner_key,
-            derivative_name=target.derivative_key,
-            sheet_path=target.sheet_path,
-        ),
+        _derivative_sheet_metadata_mutator(target=target),
         on_commit=activate,
     )
 
@@ -159,7 +150,7 @@ def derivative_sheet_commit_callback(
     return staged_formal_image_callback(
         versions=versions,
         project_path=project_path,
-        resource_type=CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+        resource_type=target.resource_type,
         resource_id=target.artifact_id,
         script_file=None,
         artifact_path=target.sheet_path,
@@ -184,13 +175,14 @@ class _DerivativeSheetInputs:
     generation_input: DerivativeSheetInput
 
 
-def _load(project_name: str, owner_name: str, derivative_name: str) -> _DerivativeSheetInputs:
+def _load(asset_type: str, project_name: str, owner_name: str, derivative_name: str) -> _DerivativeSheetInputs:
     pm = get_project_manager()
     project = pm.load_project(project_name)
     project_path = pm.get_project_path(project_name)
-    target = resolve_derivative_target(project, owner_name, derivative_name)
+    target = resolve_derivative_target(project, asset_type, owner_name, derivative_name)
     generation_input = derivative_sheet_input(
         project,
+        asset_type=asset_type,
         owner=target.owner_key,
         derivative=target.derivative_key,
         observation=project_input_observation(project_path),
@@ -200,14 +192,15 @@ def _load(project_name: str, owner_name: str, derivative_name: str) -> _Derivati
     from lib.generation.spec import resolve_target_settings
 
     return _DerivativeSheetInputs(
-        project=resolve_target_settings(project, _locate_derivative(project, owner_name, derivative_name)),
+        project=resolve_target_settings(project, _locate_derivative(project, target)),
         project_path=project_path,
         target=target,
         generation_input=generation_input,
     )
 
 
-async def execute_character_derivative_task(
+async def execute_derivative_sheet_task(
+    asset_type: str,
     project_name: str,
     resource_id: str,
     payload: dict[str, Any],
@@ -222,7 +215,7 @@ async def execute_character_derivative_task(
     不提交任何付费请求。
     """
     owner_name, derivative_name = split_derivative_artifact_id(resource_id)
-    inputs = await asyncio.to_thread(_load, project_name, owner_name, derivative_name)
+    inputs = await asyncio.to_thread(_load, asset_type, project_name, owner_name, derivative_name)
     project, project_path, target = inputs.project, inputs.project_path, inputs.target
     context = await resolve_generation_context(
         project_name,
@@ -283,11 +276,11 @@ async def execute_character_derivative_task(
             frozen_references=frozen.references,
             context=context,
             plan=FormalImagePlan(
-                resource_type=CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+                resource_type=target.resource_type,
                 resource_id=target.artifact_id,
                 artifact_path=target.sheet_path,
                 prompt=frozen.prompt,
-                aspect_ratio=get_aspect_ratio(project, CHARACTER_DERIVATIVE_RESOURCE_TYPE),
+                aspect_ratio=get_aspect_ratio(project, target.resource_type),
                 request_basis=frozen.basis.digest,
                 build_commit_callback=_build_commit,
                 pre_submit=_pre_submit,
@@ -299,6 +292,6 @@ async def execute_character_derivative_task(
 
 __all__ = [
     "derivative_sheet_commit_callback",
-    "execute_character_derivative_task",
+    "execute_derivative_sheet_task",
     "point_derivative_at_sheet",
 ]

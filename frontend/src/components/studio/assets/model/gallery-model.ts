@@ -1,4 +1,21 @@
-import type { AssetSheetStatusRow, AssetSheetType, ProjectData, Character, Product, Prop, Scene } from "@/types";
+import { Camera, Shirt } from "lucide-react";
+import { DERIVATIVE_RESOURCE_TYPE } from "@/api";
+import type { DerivativeOwnerType, AssetSheetStatusRow, AssetSheetType, ProjectData, Character, Product, Prop, Scene } from "@/types";
+
+export const DERIVATIVE_CONFIG = {
+  character: {
+    icon: Shirt, prefix: "", task: "character_derivative",
+    resource: DERIVATIVE_RESOURCE_TYPE.character,
+  },
+  scene: {
+    icon: Camera, prefix: "scene_", task: "scene_derivative",
+    resource: DERIVATIVE_RESOURCE_TYPE.scene,
+  },
+} as const;
+
+export function supportsDerivatives(type: AssetSheetType): type is DerivativeOwnerType {
+  return Object.hasOwn(DERIVATIVE_CONFIG, type);
+}
 
 export const GALLERY_THUMB_WIDTH = 640;
 
@@ -12,7 +29,7 @@ export interface GalleryAsset {
 
 export type GalleryAssetSource = Character | Scene | Prop | Product;
 
-function sheetPathOf(type: AssetSheetType, asset: GalleryAssetSource): string | undefined {
+export function sheetPathOf(type: AssetSheetType, asset: GalleryAssetSource): string | undefined {
   switch (type) {
     case "character":
       return (asset as Character).character_sheet;
@@ -31,7 +48,7 @@ export function toGalleryAsset(type: AssetSheetType, name: string, asset: Galler
     name,
     description: asset.description ?? "",
     sheetPath: sheetPathOf(type, asset) || null,
-    derivativeCount: type === "character" ? Object.keys((asset as Character).derivatives ?? {}).length : 0,
+    derivativeCount: "derivatives" in asset ? Object.keys(asset.derivatives ?? {}).length : 0,
   };
 }
 
@@ -51,7 +68,6 @@ export const VERSION_RESOURCE = {
   product: "products",
 } as const satisfies Record<AssetSheetType, string>;
 
-/** 与项目摘要一致：基础资产的旧图仍可用，造型只参与分集补图。 */
 export function assetProgress(project: ProjectData | null) {
   let ready = 0;
   let total = 0;

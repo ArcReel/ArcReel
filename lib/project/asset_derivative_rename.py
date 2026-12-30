@@ -1,7 +1,7 @@
 """衍生资产图随改名一起搬迁：图、版本历史与产物清单键（见 ADR 0006）。
 
-衍生资产图的落盘坐标完全由两段名字决定（``characters/derivatives/{本体}/{衍生}.png``、
-版本资源 id ``本体/衍生``、清单键 ``asset_sheet("character", "本体/衍生")``）。任一段名字
+衍生资产图的落盘坐标完全由两段名字决定（``{资产目录}/derivatives/{本体}/{衍生}.png``、
+版本资源 id ``本体/衍生``、清单键 ``asset_sheet(asset_type, "本体/衍生")``）。任一段名字
 一改，这三样都得跟着走，否则改名后那张图既不在新坐标下，也不再被任何登记引用。
 
 本体改名与衍生改名只差在改的是哪一段，落盘动作同形，因此共用同一份规划：调用方给出
@@ -23,9 +23,9 @@ from lib.artifacts.artifact_manifest import ArtifactEntryRekeyPlan, ArtifactMani
 from lib.artifacts.version_manager import VersionManager
 from lib.infra.project_write_journal import track_write
 from lib.project.asset_derivatives import (
-    DERIVATIVE_ASSET_TYPE,
     derivative_artifact_id,
     derivative_artifact_key,
+    derivative_resource_type,
     derivative_sheet_dir,
     derivative_sheet_relative_path,
     derivative_table,
@@ -33,9 +33,6 @@ from lib.project.asset_derivatives import (
 )
 from lib.project.asset_rename import AssetRenameFileCollisionError
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, normalize_asset_name
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
-
-_SHEET_FIELD = ASSET_SPECS[DERIVATIVE_ASSET_TYPE].sheet_field
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +43,7 @@ class DerivativeSheetRelocation:
     两步都幂等：源已不在就跳过，中途失败重跑同一次改名即可收敛。
     """
 
+    asset_type: str
     moves: tuple[tuple[Path, Path], ...]
     version_renames: tuple[tuple[str, str], ...]
     manifest_plans: tuple[ArtifactEntryRekeyPlan, ...]
@@ -61,7 +59,7 @@ class DerivativeSheetRelocation:
                 track_write(source, destination)
                 os.replace(source, destination)
         for old_id, new_id in self.version_renames:
-            self._version_manager.rename_resource(CHARACTER_DERIVATIVE_RESOURCE_TYPE, old_id, new_id)
+            self._version_manager.rename_resource(derivative_resource_type(self.asset_type), old_id, new_id)
         for directory in self.retired_dirs:
             with contextlib.suppress(OSError):
                 directory.rmdir()
@@ -76,6 +74,7 @@ def plan_derivative_sheet_relocation(
     project_dir: Path,
     *,
     manifest_adapter: ArtifactManifestAdapter | None,
+    asset_type: str,
     old_owner: str,
     new_owner: str,
     renames: Sequence[tuple[str, str]],
@@ -94,13 +93,15 @@ def plan_derivative_sheet_relocation(
         AssetRenameFileCollisionError: 某个迁移目标路径已被他人占用。
         AssetRenameHistoryCollisionError: 新 id 下已有属于别的衍生的版本历史。
     """
+    if not ASSET_SPECS[asset_type].supports_derivatives:
+        return DerivativeSheetRelocation(asset_type, (), (), (), (), 0, VersionManager(project_dir))
     owner_moved = normalize_asset_name(old_owner) != normalize_asset_name(new_owner)
     stem_map = {normalize_asset_name(old): new for old, new in renames}
 
     moves: list[tuple[Path, Path]] = []
     planned: set[Path] = set()
-    source_dir = project_dir / derivative_sheet_dir(old_owner)
-    destination_dir = project_dir / derivative_sheet_dir(new_owner)
+    source_dir = project_dir / derivative_sheet_dir(asset_type, old_owner)
+    destination_dir = project_dir / derivative_sheet_dir(asset_type, new_owner)
     if source_dir.is_dir():
         for file in sorted(source_dir.iterdir()):
             if not file.is_file():
@@ -128,27 +129,30 @@ def plan_derivative_sheet_relocation(
         new_id = derivative_artifact_id(new_owner, new_name)
         if old_id == new_id:
             continue
-        snapshots += version_manager.rename_resource(CHARACTER_DERIVATIVE_RESOURCE_TYPE, old_id, new_id, dry_run=True)
+        snapshots += version_manager.rename_resource(derivative_resource_type(asset_type), old_id, new_id, dry_run=True)
         version_renames.append((old_id, new_id))
         if manifest is not None:
             manifest_plans.append(
                 manifest.plan_entry_rekey(
-                    derivative_artifact_key(old_owner, old_name),
-                    derivative_artifact_key(new_owner, new_name),
+                    derivative_artifact_key(asset_type, old_owner, old_name),
+                    derivative_artifact_key(asset_type, new_owner, new_name),
                     artifact_path_rewrites={
-                        derivative_sheet_relative_path(old_owner, old_name): derivative_sheet_relative_path(
-                            new_owner, new_name
+                        derivative_sheet_relative_path(asset_type, old_owner, old_name): derivative_sheet_relative_path(
+                            asset_type, new_owner, new_name
                         )
                     },
                 )
             )
 
     return DerivativeSheetRelocation(
+        asset_type=asset_type,
         moves=tuple(moves),
         version_renames=tuple(version_renames),
         manifest_plans=tuple(manifest_plans),
         retired_dirs=(
-            (source_dir, project_dir / derivative_version_dir(old_owner)) if owner_moved and carry_unlisted else ()
+            (source_dir, project_dir / derivative_version_dir(asset_type, old_owner))
+            if owner_moved and carry_unlisted
+            else ()
         ),
         files=len(moves) + snapshots,
         _version_manager=version_manager,
@@ -158,6 +162,7 @@ def plan_derivative_sheet_relocation(
 def rewrite_derivative_sheet_paths(
     entry: Mapping[str, Any],
     *,
+    asset_type: str,
     old_owner: str,
     new_owner: str,
     renames: Sequence[tuple[str, str]],
@@ -167,6 +172,7 @@ def rewrite_derivative_sheet_paths(
     只动值恰好等于旧坐标规范路径的字段——与 :func:`lib.project.asset_rename.rewrite_entry_paths`
     同一条判断：指到别处的路径不在搬迁范围内，改了字段反而把一条有效引用指空。
     """
+    sheet_field = ASSET_SPECS[asset_type].sheet_field
     table = entry.get(DERIVATIVES_FIELD)
     if not isinstance(table, dict):
         return 0
@@ -175,14 +181,16 @@ def rewrite_derivative_sheet_paths(
         derivative = table.get(new_name) if new_name in table else table.get(old_name)
         if not isinstance(derivative, dict):
             continue
-        value = derivative.get(_SHEET_FIELD)
-        renamed = derivative_sheet_relative_path(new_owner, new_name)
+        value = derivative.get(sheet_field)
+        renamed = derivative_sheet_relative_path(asset_type, new_owner, new_name)
         if not isinstance(value, str) or not value or value == renamed:
             continue
         current = PurePosixPath(value.replace("\\", "/")).as_posix()
-        if normalize_asset_name(current) != normalize_asset_name(derivative_sheet_relative_path(old_owner, old_name)):
+        if normalize_asset_name(current) != normalize_asset_name(
+            derivative_sheet_relative_path(asset_type, old_owner, old_name)
+        ):
             continue
-        derivative[_SHEET_FIELD] = renamed
+        derivative[sheet_field] = renamed
         count += 1
     return count
 

@@ -1,4 +1,4 @@
-import type { Character, CharacterDerivative, ProjectData } from "@/types";
+import type { Character, CharacterDerivative, ProjectData, Scene, SceneDerivative } from "@/types";
 import type { AssetKind } from "@/types/generation/reference-video";
 
 export const MENTION_RE = /(?<!\w)@(?:\[([^\]\n]+)\]|([\w\u4e00-\u9fff]+))/g;
@@ -210,25 +210,25 @@ export function buildMentionLookup(project: ProjectBuckets | null | undefined): 
   };
   for (const name of Object.keys(project?.products ?? {})) claim(name, "product");
   for (const form of characterReferenceForms(project?.characters)) claim(form.name, "character");
-  for (const name of Object.keys(project?.scenes ?? {})) claim(name, "scene");
+  for (const form of sceneReferenceForms(project?.scenes)) claim(form.name, "scene");
   for (const name of Object.keys(project?.props ?? {})) claim(name, "prop");
   return lookup;
 }
 
-export interface CharacterForm {
+interface ReferenceForm<T> {
   name: string;
   ownerName: string;
   derivativeName: string;
-  asset: Character | CharacterDerivative;
+  asset: T;
 }
 
-export function characterReferenceForms(
-  characters: Record<string, Character> | null | undefined,
-): CharacterForm[] {
-  const forms: CharacterForm[] = [];
-  for (const [name, character] of Object.entries(characters ?? {})) {
-    forms.push({ name, ownerName: name, derivativeName: "", asset: character });
-    for (const [derivativeName, derivative] of Object.entries(character?.derivatives ?? {})) {
+function referenceForms<D, T extends { derivatives?: Record<string, D> }>(
+  assets: Record<string, T> | null | undefined,
+): ReferenceForm<T | D>[] {
+  const forms: ReferenceForm<T | D>[] = [];
+  for (const [name, asset] of Object.entries(assets ?? {})) {
+    forms.push({ name, ownerName: name, derivativeName: "", asset });
+    for (const [derivativeName, derivative] of Object.entries<D>(asset?.derivatives ?? {})) {
       forms.push({
         name: `${name}${DERIVATIVE_SEPARATOR}${derivativeName}`,
         ownerName: name,
@@ -239,6 +239,9 @@ export function characterReferenceForms(
   }
   return forms;
 }
+
+export const characterReferenceForms = referenceForms<CharacterDerivative, Character>;
+export const sceneReferenceForms = referenceForms<SceneDerivative, Scene>;
 
 export function formatReferenceName(name: string): string {
   const [owner, derivative] = splitDerivativeReference(name);

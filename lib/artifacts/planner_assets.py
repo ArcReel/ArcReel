@@ -44,9 +44,9 @@ from lib.artifacts.visual_artifact_provenance import (
     project_basis_style_description,
 )
 from lib.project.asset_derivatives import (
-    DERIVATIVE_ASSET_TYPE,
     derivative_artifact_id,
     derivative_artifact_key,
+    derivative_resource_type,
     is_derivative_artifact_id,
     split_derivative_artifact_id,
 )
@@ -58,7 +58,7 @@ from lib.project.asset_types import (
     resolve_asset_key,
 )
 from lib.project.project_migration_report import MigrationSkippedArtifact
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
+from lib.project.resource_paths import resource_relative_path
 from lib.references.reference_admission import SHEET_MISSING_CODE
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script.grid.layout import grid_aspect_ratio_for
@@ -108,7 +108,10 @@ class AssetAndGridPlannerMixin(PlannerBase):
                             deriv_path = raw_derivative.get(spec.sheet_field)
                             if derivative_name and isinstance(deriv_path, str) and deriv_path:
                                 asset_version_keys.append(
-                                    (CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_artifact_id(name, derivative_name))
+                                    (
+                                        derivative_resource_type(spec.asset_type),
+                                        derivative_artifact_id(name, derivative_name),
+                                    )
                                 )
             validated_buckets.append((asset_type, spec, entries))
         self._preloaded_asset_versions = (
@@ -287,10 +290,10 @@ class AssetAndGridPlannerMixin(PlannerBase):
             artifact_path = raw_derivative.get(spec.sheet_field)
             if not derivative_name or not isinstance(artifact_path, str) or not artifact_path:
                 continue
-            key = derivative_artifact_key(owner_name, derivative_name)
+            key = derivative_artifact_key(spec.asset_type, owner_name, derivative_name)
             uploaded_basis = self._uploaded_sheet_basis(
-                DERIVATIVE_ASSET_TYPE,
-                CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+                spec.asset_type,
+                derivative_resource_type(spec.asset_type),
                 derivative_artifact_id(owner_name, derivative_name),
                 artifact_path,
             )
@@ -301,7 +304,11 @@ class AssetAndGridPlannerMixin(PlannerBase):
                 key,
                 artifact_path,
                 lambda derivative_name=derivative_name: derivative_sheet_input(
-                    project, owner=owner_name, derivative=derivative_name, observation=observation
+                    project,
+                    asset_type=spec.asset_type,
+                    owner=owner_name,
+                    derivative=derivative_name,
+                    observation=observation,
                 ),
                 label="derivative sheet",
             )

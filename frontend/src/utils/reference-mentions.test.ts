@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildMentionLookup,
   characterReferenceForms,
+  sceneReferenceForms,
   extractMentions,
   formatReferenceName,
   formatSayTag,
@@ -28,6 +29,22 @@ function mkProject(): Pick<ProjectData, "characters" | "scenes" | "props" | "pro
     products: { 水杯: { description: "", brand: "" } },
   };
 }
+
+it("resolves variants as scenes with their own sheet and keeps the base scene selectable", () => {
+  const project = mkProject();
+  project.scenes = {
+    客厅: {
+      description: "", scene_sheet: "day.png",
+      derivatives: { 夜景: { description: "月光", scene_sheet: "night.png" }, 反打视角: { description: "从门口拍" } },
+    },
+  };
+  expect(sceneReferenceForms(project.scenes).map(f => [f.name, f.asset.scene_sheet])).toEqual([
+    ["客厅", "day.png"], ["客厅/夜景", "night.png"], ["客厅/反打视角", undefined],
+  ]);
+  const lookup = buildMentionLookup(project);
+  expect(extractMentions("@[客厅/夜景] @[客厅/反打视角]").map(name => lookup[name])).toEqual(["scene", "scene"]);
+  expect(lookup["客厅/未知"]).toBeUndefined();
+});
 
 describe("extractMentions", () => {
   it("returns unique mention names in first-occurrence order", () => {

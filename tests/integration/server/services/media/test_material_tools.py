@@ -202,3 +202,35 @@ async def test_formal_generation_options_and_replay(target, tmp_path, bound_db_f
     task = await queue.get_task(batch.members[0].task_id)
     assert task["payload"]["generation_options"]["model"] == args["model"]
     assert (await run_declared_tool("submit_generation", harness, args)).value.batch_id == batch.batch_id
+
+
+async def test_scene_view_material_can_be_applied_discovered_and_inspected(library):
+    library.pm.upsert_assets("demo", "scenes", {"客厅": {"derivatives": {"反打": {"description": "面朝门口"}}}})
+    imported = await run_declared_tool("import_material", library, {"local_path": "source.png"})
+    applied = await run_declared_tool(
+        "manage_material",
+        library,
+        {
+            "action": "apply_to_target",
+            "material_id": imported.value.id,
+            "target": {
+                "target_kind": "asset_sheet",
+                "asset_type": "scene",
+                "asset_name": "客厅",
+                "derivative_name": "反打",
+            },
+        },
+    )
+    assert applied.problem is None
+    sources = await run_declared_tool(
+        "list_materials", library, {"scope": "project_sources", "source_category": "asset_sheet", "q": "客厅/反打"}
+    )
+    [current] = [row for row in sources.value["items"] if row["current"]]
+    assert current["relative_path"] == "scenes/derivatives/客厅/反打.png"
+    assert current["resource_type"] == "scene_derivatives"
+    inspected = await run_declared_tool(
+        "inspect_media",
+        library,
+        {"targets": [{"kind": "target", "resource_type": "scene_derivative", "resource_id": "客厅/反打"}]},
+    )
+    assert inspected.value.images

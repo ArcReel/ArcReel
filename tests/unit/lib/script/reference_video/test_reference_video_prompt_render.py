@@ -339,6 +339,17 @@ def test_derivative_subject_marks_declare_one_character_in_several_forms():
     assert "<张三>与<张三/劲装>是同一角色的不同形态，各自按对应参考图呈现。" in rendered.prompt
 
 
+def test_scene_views_share_one_environment_and_do_not_count_as_characters():
+    project = _project()
+    project["scenes"] = {"客厅": {"derivatives": {"反打视角": {}}}}
+    rendered = render_unit_prompt(
+        "@[客厅] 切至 @[客厅/反打视角]。", project, _refs(("scene", "客厅"), ("scene", "客厅/反打视角")), _SOFT
+    )
+    assert "<客厅>与<客厅/反打视角>是同一场景的不同变体，各自按对应参考图呈现。" in rendered.prompt
+    assert rendered.audio_speakers == []
+    assert _avoid_line(rendered.prompt) == _video_avoid_line()
+
+
 def test_two_characters_still_trigger_the_twin_exclusion_when_one_is_a_derivative():
     rendered = render_unit_prompt(
         "@[张三/劲装] 与 @[李四] 对峙。",

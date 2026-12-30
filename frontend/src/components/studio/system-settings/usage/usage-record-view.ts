@@ -68,6 +68,7 @@ const RESOURCE_TYPE_BY_KIND: Record<string, string> = {
   character: "characters",
   character_derivative: "character_derivatives",
   scene: "scenes",
+  scene_derivative: "scene_derivatives",
   prop: "props",
   product: "products",
 };

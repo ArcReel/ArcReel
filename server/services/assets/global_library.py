@@ -54,6 +54,7 @@ from lib.material.work_files import MaterialFetchFailedError, ensure_work_file, 
 from lib.project.asset_derivatives import (
     derivative_artifact_id,
     derivative_artifact_key,
+    derivative_resource_type,
     derivative_sheet_relative_path,
     derivative_table,
     find_derivative_name,
@@ -71,7 +72,6 @@ from lib.project.asset_types import (
 )
 from lib.project.project_change_hints import ProjectChangeSource, project_change_source
 from lib.project.project_manager import ProjectManager
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from server.services.project.project_titles import project_titles
 
 logger = logging.getLogger(__name__)
@@ -260,7 +260,7 @@ def _locate_sources(
                     raw_description if isinstance(raw_description, str) else "",
                     _source(
                         raw_derivative.get(sheet_key),
-                        CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+                        derivative_resource_type(resource_type),
                         derivative_artifact_id(resource_key, raw_name),
                     ),
                 )
@@ -596,7 +596,7 @@ async def _write_from_project(
                             project_name,
                             derivative_source,
                             (holder, derivative_image),
-                            CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+                            derivative_resource_type(resource_type),
                             derivative_artifact_id(asset_row.id, derivative_name),
                         )
                     await writer.commit(session)
@@ -998,7 +998,7 @@ async def apply_global_assets_to_project_service(
                     for derivative_key, derivative in incoming.items():
                         derivative_sheet = ""
                         if derivative["copy_src"] is not None:
-                            relative = derivative_sheet_relative_path(name_, derivative_key)
+                            relative = derivative_sheet_relative_path(a_.type, name_, derivative_key)
                             try:
                                 ProjectManager._safe_subpath(project_dir, relative)
                             except ValueError:
@@ -1011,11 +1011,11 @@ async def apply_global_assets_to_project_service(
                             derivative_id = derivative_artifact_id(key, derivative_key)
                             plan["installed_sheets"].append(
                                 _applied_sheet_version(
-                                    CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_id, project_dir / derivative_sheet
+                                    derivative_resource_type(a_.type), derivative_id, project_dir / derivative_sheet
                                 )
                             )
                             plan["link_targets"].append(
-                                (CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_id, derivative["image"])
+                                (derivative_resource_type(a_.type), derivative_id, derivative["image"])
                             )
                         existing_derivative = table.get(derivative_key)
                         merged = dict(existing_derivative) if isinstance(existing_derivative, dict) else {}
@@ -1035,7 +1035,7 @@ async def apply_global_assets_to_project_service(
             def _register_imported_sheet_claims() -> None:
                 owner_keys = {ArtifactKey.asset_sheet(plan["asset"].type, plan["desired_name"]) for plan in plans}
                 derivative_keys = {
-                    derivative_artifact_key(plan["desired_name"], derivative_name)
+                    derivative_artifact_key(plan["asset"].type, plan["desired_name"], derivative_name)
                     for plan in plans
                     for derivative_name in plan["derivative_sheet_names"]
                 }

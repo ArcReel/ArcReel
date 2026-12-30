@@ -90,7 +90,9 @@ class Material(Input):
 
 class Target(Input):
     kind: Literal["target"]
-    resource_type: str
+    resource_type: str = Field(
+        description="资源类型，衍生图用 character_derivative 或 scene_derivative，资源 ID 为本体名/衍生名。"
+    )
     resource_id: str = Field(min_length=1)
     version: PositiveInt | None = None
 
@@ -124,9 +126,9 @@ def _safe(root: Path, relative: str) -> Path:
 
 
 def _storage_type(kind: str) -> str:
-    return {"narration_audio": "audio", "character_derivative": "character_derivatives"}.get(
-        kind, kind if kind.endswith("s") or kind == "audio" else kind + "s"
-    )
+    if kind == "narration_audio":
+        return "audio"
+    return kind if kind.endswith("s") or kind == "audio" else kind + "s"
 
 
 def _target_file(root: Path, target: Target) -> tuple[str, int | None]:
@@ -321,7 +323,9 @@ class ApplyTarget(Input):
     target_kind: Literal["asset_sheet", "storyboard", "end_frame", "style_reference"]
     asset_type: str | None = None
     asset_name: str | None = None
-    derivative_name: str | None = None
+    derivative_name: str | None = Field(
+        None, description="角色造型名或场景变体名，须搭配所属本体的 asset_type 和 asset_name。"
+    )
     script_file: ScriptFilename | None = None
     unit_id: str | None = None
 
@@ -331,7 +335,9 @@ class ManageMaterialRequest(Input):
     material_id: str | None = Field(None, min_length=1)
     name: str | None = Field(None, min_length=1, max_length=255)
     favorite: bool | None = None
-    resource_type: str | None = None
+    resource_type: str | None = Field(
+        None, description="保存来源的资源类型，含 character_derivative 和 scene_derivative。"
+    )
     resource_id: str | None = None
     version: PositiveInt | None = None
     target: ApplyTarget | None = None

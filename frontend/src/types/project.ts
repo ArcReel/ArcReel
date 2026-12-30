@@ -11,16 +11,25 @@ export interface ProjectOverview {
   generated_at?: string;
 }
 
-interface ImageOverrides {
+export type ImageOverrides = {
   image_model?: string | null;
   image_resolution?: string | null;
-}
+};
 
 export interface CharacterDerivative extends ImageOverrides {
   description: string;
   character_sheet?: string;
   referenced?: boolean | null;
 }
+
+export interface SceneDerivative extends ImageOverrides {
+  description: string;
+  scene_sheet?: string;
+  referenced?: boolean | null;
+}
+
+export type DerivativeOwnerType = "character" | "scene";
+export type AssetDerivativeEntry = CharacterDerivative | SceneDerivative;
 
 export interface Character extends ImageOverrides {
   description: string;
@@ -37,6 +46,7 @@ export interface Character extends ImageOverrides {
 export interface Scene extends ImageOverrides {
   description: string;
   scene_sheet?: string;
+  derivatives?: Record<string, SceneDerivative>;
   aliases?: string[];
 }
 

@@ -20,7 +20,7 @@ from lib.prompts.reference_image_numbering import (
 def _asset_prompt(asset_type: str, name: str, description: str, style: str = "", style_description: str = "") -> str:
     parts = (
         []
-        if asset_type in ("product", "character_derivative")
+        if asset_type in ("product", "character_derivative", "scene_derivative")
         else ["\n".join(media_style_lines(style, style_description))]
     )
     match asset_type:
@@ -38,6 +38,14 @@ def _asset_prompt(asset_type: str, name: str, description: str, style: str = "",
                 [
                     description,
                     "保持原图的三视图版式（正面 / 正侧 / 背面水平排列）、构图、比例、取景与纯白背景不变；除上述变化外，角色的面部与头部特征、毛发或发型、体型及原图和设定中已有的其余外观特征一律保持一致，不凭空增补未设定的细节。",
+                ]
+            )
+        case "scene_derivative":
+            parts.extend(
+                [
+                    description,
+                    "保持原图的建筑结构、空间布局与方位关系、材质和美术风格一致，只按上述描述改变机位视角、取景区域、光照或时段。",
+                    "单张环境镜头，画面中没有人物出镜。",
                 ]
             )
         case "scene":
@@ -81,6 +89,16 @@ def build_character_prompt(name: str, description: str, style: str = "", style_d
 def build_character_derivative_prompt(description: str) -> str:
     """只改描述到的外观，其余版式与外观保留本体资产图。"""
     return _asset_prompt("character_derivative", "", description)
+
+
+def build_scene_derivative_prompt(description: str) -> str:
+    return _asset_prompt("scene_derivative", "", description)
+
+
+def build_derivative_prompt(asset_type: str, description: str) -> str:
+    return {"character": build_character_derivative_prompt, "scene": build_scene_derivative_prompt}[asset_type](
+        description
+    )
 
 
 def build_scene_prompt(name: str, description: str, style: str = "", style_description: str = "") -> str:

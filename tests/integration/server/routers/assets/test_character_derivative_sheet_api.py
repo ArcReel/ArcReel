@@ -21,7 +21,7 @@ from lib.project.asset_derivatives import (
 )
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
-from server.routers.assets import characters
+from server.routers.assets import characters, scenes
 from server.routers.generation import generate
 from server.routers.projects import versions
 from tests.auth_deps import AUTH_DEPENDENCIES
@@ -33,9 +33,9 @@ from tests.integration.server.derivative_sheet_support import (
     solid_png_bytes,
 )
 
-_SHEET_PATH = derivative_sheet_relative_path("阿岚", "战斗装")
-_ARTIFACT_KEY = derivative_artifact_key("阿岚", "战斗装")
-_VERSION_DIR = derivative_version_dir("阿岚")
+_SHEET_PATH = derivative_sheet_relative_path("character", "阿岚", "战斗装")
+_ARTIFACT_KEY = derivative_artifact_key("character", "阿岚", "战斗装")
+_VERSION_DIR = derivative_version_dir("character", "阿岚")
 
 
 def _client(monkeypatch, pm, bound_db_factory) -> tuple[TestClient, GenerationQueue]:
@@ -50,12 +50,36 @@ def _client(monkeypatch, pm, bound_db_factory) -> tuple[TestClient, GenerationQu
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    for module in (characters, generate, versions):
+    for module in (characters, scenes, generate, versions):
         app.include_router(module.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     return TestClient(app), queue
 
 
 class TestDerivativeGenerationEnqueue:
+    def test_scene_view_uses_base_scene_with_no_style_or_character_layout(
+        self, tmp_path, monkeypatch, bound_db_factory
+    ):
+        pm, _ = seed_derivative_project(
+            tmp_path, asset_type="scene", owner="客厅", derivative="反打", description="从窗边望向门口"
+        )
+        client, queue = _client(monkeypatch, pm, bound_db_factory)
+        with client:
+            preview = client.post(
+                "/api/v1/projects/demo/scenes/客厅/derivatives/反打/prompt-preview",
+                json={"description": "从窗边望向门口"},
+            )
+            response = client.post("/api/v1/projects/demo/generate/scene/客厅/derivatives/反打")
+        assert response.status_code == 200, response.text
+        task = asyncio.run(queue.get_task(response.json()["task_id"]))
+        assert task
+        assert (task["task_type"], task["resource_id"]) == ("scene_derivative", "客厅/反打")
+        prompt = task["payload"]["prompt"]
+        assert preview.json()["text"] == prompt
+        assert "从窗边望向门口" in prompt
+        assert "Avoid: 出镜人物、" in prompt
+        assert "三视图" not in prompt
+        assert "Style:" not in prompt
+
     def test_enqueues_a_derivative_task_addressed_by_the_compound_id(self, tmp_path, monkeypatch, bound_db_factory):
         pm, _project_path = seed_derivative_project(tmp_path)
         client, queue = _client(monkeypatch, pm, bound_db_factory)
@@ -123,7 +147,7 @@ class TestDerivativeRenameCascade:
     ):
         pm, project_path = seed_derivative_project(tmp_path)
         sheet = run_derivative_generation(pm, project_path, monkeypatch)
-        orphan = project_path / derivative_sheet_relative_path("阿岚", "夜行装")
+        orphan = project_path / derivative_sheet_relative_path("character", "阿岚", "夜行装")
         orphan.write_bytes(solid_png_bytes((1, 2, 3)))
 
         client, _ = _client(monkeypatch, pm, bound_db_factory)

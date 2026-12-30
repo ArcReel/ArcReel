@@ -51,7 +51,12 @@ from lib.material.work_files import (
     held_work_files,
     locked_remote_work_files,
 )
-from lib.project.asset_derivatives import derivative_table, is_derivative_artifact_id, split_derivative_artifact_id
+from lib.project.asset_derivatives import (
+    derivative_resource_type,
+    derivative_table,
+    is_derivative_artifact_id,
+    split_derivative_artifact_id,
+)
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_key
 from lib.project.project_migrations.backups import is_migration_copy_name
 from lib.project.project_schema import (
@@ -59,7 +64,7 @@ from lib.project.project_schema import (
     parse_project_schema_version,
     project_schema_is_current,
 )
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path, version_snapshot_dir
+from lib.project.resource_paths import resource_relative_path, version_snapshot_dir
 from server.services.project.archive.import_repair import ProjectArchiveImportRepairer
 from server.services.project.archive.models import (
     ARCHIVE_FORMAT_VERSION,
@@ -309,7 +314,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                 owner, name = split_derivative_artifact_id(asset_id)
                 owner_key = resolve_asset_key(bucket, owner)
                 bucket = derivative_table(bucket[owner_key]) if owner_key is not None else {}
-                resource_type = CHARACTER_DERIVATIVE_RESOURCE_TYPE
+                resource_type = derivative_resource_type(asset_type)
             if path != resource_relative_path(resource_type, asset_id):
                 continue
             entry_key = resolve_asset_key(bucket, name)

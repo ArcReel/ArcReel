@@ -13,13 +13,17 @@ from lib.infra.json_io import load_json_or_none
 from lib.infra.path_safety import try_safe_join
 from lib.material.materials import read_index
 from lib.material.work_files import material_file_digest
-from lib.project.asset_derivatives import DERIVATIVE_SOURCE_ROLE
+from lib.project.asset_derivatives import (
+    DERIVATIVE_SOURCE_ROLE,
+    derivative_asset_type_for_task,
+    derivative_resource_type,
+)
 from lib.project.asset_types import ASSET_SPECS
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
+from lib.project.resource_paths import resource_relative_path
 from lib.prompts.reference_image_numbering import reference_image_label
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 
-_PRIORITY = {"character": 0, "character_derivative": 0, "product": 1, "prop": 2, "scene": 3}
+_PRIORITY = {"character": 0, "character_derivative": 0, "product": 1, "prop": 2, "scene": 3, "scene_derivative": 3}
 _ROLES = {
     "edit_source": "edit_source",
     DERIVATIVE_SOURCE_ROLE: "base",
@@ -37,8 +41,7 @@ def jpeg(source: Path | io.BytesIO, size: int = 768) -> bytes:
 
 
 def _asset_paths(catalog: ReferenceCatalog, asset_type: str, name: str | None, role: str) -> Iterator[str]:
-    if asset_type == "character_derivative":
-        asset_type = "character"
+    asset_type = derivative_asset_type_for_task(asset_type) or asset_type
     if asset_type not in ASSET_SPECS:
         return
     for key in (name,) if name else catalog.reference_names(asset_type):
@@ -68,12 +71,12 @@ def _paths(
         if asset_type == "material":
             yield from (item.relative_path for item in read_index(vm.project_path) if item.id == name)
             return
-        spec = ASSET_SPECS.get(asset_type)
-        if not name or (not spec and asset_type != "character_derivative"):
+        spec = ASSET_SPECS.get(derivative_asset_type_for_task(asset_type) or asset_type)
+        if not name or not spec or ("/" in name and not spec.supports_derivatives):
             return
         resource_id = name
         yield from _asset_paths(catalog, asset_type, name, "source" if ref.get("kind") == "original" else role)
-        kind = spec.bucket_key if spec and "/" not in name else CHARACTER_DERIVATIVE_RESOURCE_TYPE
+        kind = spec.bucket_key if "/" not in name else derivative_resource_type(spec.asset_type)
     yield resource_relative_path(kind, resource_id)
     for row in reversed(vm.get_versions(kind, resource_id)["versions"]):
         if row.get(VERSION_CONTENT_DIGEST) in (None, ref["sha256"]):

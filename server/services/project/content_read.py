@@ -66,7 +66,7 @@ class ProjectContextRequest(BaseModel):
     )
     detail: Literal["summary", "full"] = Field(
         default="summary",
-        description="默认只列项目要点与各类资产名。full 返回完整项目配置与分集或所选资产的详细字段（含角色造型）。",
+        description="默认只列项目要点与各类资产名。full 返回完整项目配置与分集或所选资产的详细字段（含角色造型与场景变体）。",
     )
 
 

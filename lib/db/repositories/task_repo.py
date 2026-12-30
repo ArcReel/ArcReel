@@ -482,6 +482,7 @@ class TaskRepository(BaseRepository):
             "grid",
             "character",
             "character_derivative",
+            "scene_derivative",
             "scene",
             "prop",
             "product",

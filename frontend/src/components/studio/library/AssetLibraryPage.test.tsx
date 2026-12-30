@@ -80,6 +80,21 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
     vi.restoreAllMocks();
   });
 
+  it("shows scene variant counts and landscape sheets in the library", async () => {
+    const scene = makeAsset({ type: "scene", name: "客厅", derivatives: [
+      { name: "夜景", description: "月光", image_path: "global_assets/scene/night.png" },
+      { name: "反打", description: "", image_path: null },
+    ] });
+    vi.spyOn(API, "listAssets").mockResolvedValue(page([scene], { counts: { character: 0, scene: 1, prop: 0 } }));
+    renderPage();
+    expect(await screen.findByText("2 个变体")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "客厅" }));
+    expect(await screen.findByText("变体（2）")).toBeVisible();
+    expect(screen.getByText("还没有变体设定图")).toBeVisible();
+    const thumb = screen.getByRole("img", { name: "变体「夜景」的设定图" });
+    expect(thumb.parentElement).toHaveStyle({ aspectRatio: "16 / 9" });
+  });
+
   it("opens a mobile inspector and guards unsaved changes when dismissing the sheet", async () => {
     vi.spyOn(viewport, "useIsMobile").mockReturnValue(true);
     vi.spyOn(API, "listAssets").mockResolvedValue(page([makeAsset()]));

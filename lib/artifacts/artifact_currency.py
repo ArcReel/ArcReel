@@ -28,7 +28,7 @@ from lib.artifacts.artifact_planner import (
     selected_media_record,
 )
 from lib.artifacts.sqlite_history import SQLiteHistory
-from lib.project.asset_derivatives import derivative_artifact_id
+from lib.project.asset_derivatives import derivative_artifact_id, derivative_resource_type
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, asset_name_comparison_key, resolve_asset_key
 from lib.project.project_migration_failure import ProjectMigrationError
 from lib.project.project_schema import (
@@ -36,7 +36,6 @@ from lib.project.project_schema import (
     parse_project_schema_version,
     project_schema_is_current,
 )
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 
 
 def read_artifact_content_digest(
@@ -192,7 +191,12 @@ class ArtifactCurrencyResolver:
                                 and isinstance(deriv_entry.get(spec.sheet_field), str)
                                 and deriv_entry.get(spec.sheet_field)
                             ):
-                                keys.add((CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_artifact_id(name, deriv_name)))
+                                keys.add(
+                                    (
+                                        derivative_resource_type(spec.asset_type),
+                                        derivative_artifact_id(name, deriv_name),
+                                    )
+                                )
         if keys:
             self.preload_sheet_history(keys)
 

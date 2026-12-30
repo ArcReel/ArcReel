@@ -30,8 +30,10 @@ from lib.material.project_media import get_unversioned_media_locator
 from lib.material.storage import MediaLocator
 from lib.project import project_trash
 from lib.project.asset_derivatives import (
+    DERIVATIVE_RESOURCE_TYPES,
     derivative_artifact_id,
     derivative_artifact_key,
+    derivative_resource_type,
     derivative_sheet_dir,
     derivative_sheet_relative_path,
     derivative_table,
@@ -56,7 +58,6 @@ from lib.project.asset_types import (
     resolve_asset_key,
 )
 from lib.project.project_manager import ProjectManager
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.project.trash_restore import Landing, Restoration, RestoreBlocked
 
 __all__ = [
@@ -117,10 +118,10 @@ def trash_asset(
         project_dir,
         {"kind": ASSET_KIND, "asset_type": spec.asset_type, "name": name, **details},
         owner=name,
-        resources=[(spec.bucket_key, name), *_derivative_resources(name, derivatives)],
+        resources=[(spec.bucket_key, name), *_derivative_resources(spec.asset_type, name, derivatives)],
         files=[
             *_relative(project_dir, asset_files_named(project_dir, spec, name)),
-            *_derivative_sheets(project_dir, name, derivatives),
+            *_derivative_sheets(project_dir, spec.asset_type, name, derivatives),
         ],
         media_locators=asset_media_locators_named(project_dir, spec, name),
         before=before,
@@ -128,15 +129,15 @@ def trash_asset(
 
 
 def trash_asset_derivative(
-    project_dir: Path, owner: str, name: str, before: Mapping[str, bytes]
+    project_dir: Path, asset_type: str, owner: str, name: str, before: Mapping[str, bytes]
 ) -> project_trash.TrashRecord:
     """把已从本体衍生表去掉的衍生 ``owner/name`` 的图与版本历史移进一条删除记录；前提同 :func:`trash_asset`。"""
     return _record(
         project_dir,
-        {"kind": ASSET_DERIVATIVE_KIND, "asset_type": "character", "owner": owner, "name": name},
+        {"kind": ASSET_DERIVATIVE_KIND, "asset_type": asset_type, "owner": owner, "name": name},
         owner=owner,
-        resources=_derivative_resources(owner, [name]),
-        files=_derivative_sheets(project_dir, owner, [name]),
+        resources=_derivative_resources(asset_type, owner, [name]),
+        files=_derivative_sheets(project_dir, asset_type, owner, [name]),
         before=before,
     )
 
@@ -169,7 +170,10 @@ def _record(
         histories=histories,
         media_locators=media_locators,
     )
-    for directory in (derivative_sheet_dir(owner), derivative_version_dir(owner)):
+    asset_type = obj["asset_type"]
+    if not ASSET_SPECS[asset_type].supports_derivatives:
+        return record
+    for directory in (derivative_sheet_dir(asset_type, owner), derivative_version_dir(asset_type, owner)):
         with contextlib.suppress(OSError):
             (project_dir / directory).rmdir()
     return record
@@ -206,7 +210,7 @@ def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Resto
         owned = [(spec.bucket_key, name)]
         if spec.supports_derivatives:
             owned += [
-                (CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_artifact_id(name, derivative))
+                (derivative_resource_type(spec.asset_type), derivative_artifact_id(name, derivative))
                 for derivative in derivative_table(entry)
                 if derivative not in moved
             ]
@@ -216,9 +220,9 @@ def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Resto
         named = _relative(staged, asset_files_named(staged, spec, name))
         media_paths = [locator.path for locator in asset_media_locators_named(staged, spec, name)]
         derivatives = [
-            derivative_sheet_relative_path(*artifact_id.split("/", 1))
+            derivative_sheet_relative_path(spec.asset_type, *artifact_id.split("/", 1))
             for resource_type, artifact_id in resources(name)
-            if resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE
+            if resource_type in DERIVATIVE_RESOURCE_TYPES
         ]
         return list(
             dict.fromkeys(
@@ -235,7 +239,7 @@ def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Resto
         current = projects.load_project(project_dir.name)
         key = asset_name_namespace_key(name)
         derivatives = (
-            _history_keys(project_dir, CHARACTER_DERIVATIVE_RESOURCE_TYPE) if spec.supports_derivatives else ()
+            _history_keys(project_dir, derivative_resource_type(spec.asset_type)) if spec.supports_derivatives else ()
         )
         return (
             find_project_asset_name(current, name) is None
@@ -257,9 +261,9 @@ def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Resto
             for derivative in moved:
                 table.pop(derivative, None)
         claims = [ArtifactKey.asset_sheet(spec.asset_type, landed)] + [
-            derivative_artifact_key(*artifact_id.split("/", 1))
+            derivative_artifact_key(spec.asset_type, *artifact_id.split("/", 1))
             for resource_type, artifact_id in resources(landed)
-            if resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE
+            if resource_type in DERIVATIVE_RESOURCE_TYPES
         ]
 
         def add(project: dict) -> None:
@@ -277,7 +281,7 @@ def take_asset_derivative(project_dir: Path, staged: Path, obj: Mapping[str, Any
     本体也在项目回收站里时抛 :class:`RestoreBlocked`：先恢复本体、再恢复衍生，记录不降级。
     本体已彻底删除时无法按原结构恢复，按取不出对象降级。
     """
-    spec = ASSET_SPECS["character"]
+    spec = ASSET_SPECS[obj.get("asset_type") or "character"]
     owner = resolve_asset_key(_read_project(staged).get(spec.bucket_key), str(obj.get("owner")))
     original = (
         resolve_asset_key(derivative_table(_read_project(staged)[spec.bucket_key][owner]), str(obj.get("name")))
@@ -304,18 +308,18 @@ def take_asset_derivative(project_dir: Path, staged: Path, obj: Mapping[str, Any
         _key, entry = current_owner()
         artifact_id = asset_name_namespace_key(derivative_artifact_id(owner, name))
         return find_derivative_name(derivative_table(entry), name) is None and artifact_id not in _history_keys(
-            project_dir, CHARACTER_DERIVATIVE_RESOURCE_TYPE
+            project_dir, derivative_resource_type(spec.asset_type)
         )
 
     def files(name: str) -> list[str]:
-        resource = [(CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_artifact_id(owner, name))]
+        resource = [(derivative_resource_type(spec.asset_type), derivative_artifact_id(owner, name))]
         return [
-            *_existing(staged, [derivative_sheet_relative_path(owner, name)]),
+            *_existing(staged, [derivative_sheet_relative_path(spec.asset_type, owner, name)]),
             *_history_files(staged, _histories(staged, resource)),
         ]
 
     def rename(old: str, new: str) -> None:
-        staged_projects.rename_asset_derivative("character", staged.name, owner, old, new)
+        staged_projects.rename_asset_derivative(spec.asset_type, staged.name, owner, old, new)
 
     def land(landing: Landing) -> Mapping[str, Any]:
         landed = _land_name(original, landing, free=free, rename=rename, files=files)
@@ -330,8 +334,8 @@ def take_asset_derivative(project_dir: Path, staged: Path, obj: Mapping[str, Any
             staged,
             landing,
             files(landed),
-            [(CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_artifact_id(owner, landed))],
-            [derivative_artifact_key(owner, landed)],
+            [(derivative_resource_type(spec.asset_type), derivative_artifact_id(owner, landed))],
+            [derivative_artifact_key(spec.asset_type, owner, landed)],
             projects,
             add,
         )
@@ -407,12 +411,12 @@ def _history_keys(project_dir: Path, resource_type: str) -> set[str]:
     )
 
 
-def _derivative_resources(owner: str, derivatives: Sequence[str]) -> list[tuple[str, str]]:
-    return [(CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivative_artifact_id(owner, name)) for name in derivatives]
+def _derivative_resources(asset_type: str, owner: str, derivatives: Sequence[str]) -> list[tuple[str, str]]:
+    return [(derivative_resource_type(asset_type), derivative_artifact_id(owner, name)) for name in derivatives]
 
 
-def _derivative_sheets(root: Path, owner: str, derivatives: Sequence[str]) -> list[str]:
-    return _existing(root, [derivative_sheet_relative_path(owner, name) for name in derivatives])
+def _derivative_sheets(root: Path, asset_type: str, owner: str, derivatives: Sequence[str]) -> list[str]:
+    return _existing(root, [derivative_sheet_relative_path(asset_type, owner, name) for name in derivatives])
 
 
 def _histories(root: Path, resources: Sequence[tuple[str, str]]) -> dict[str, dict[str, Any]]:

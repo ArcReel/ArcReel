@@ -3,7 +3,7 @@
 ``get_asset_sheet_status`` covers the entire project by default and supports
 ``episode_id`` / ``type`` / ``only_pending`` / ``include_derivative_references`` filters.
 ``submit_generation`` addresses one asset by its qualified ``<type>/<name>`` unit ID
-(a derivative is ``character/<owner>/<derivative>``).
+(a derivative is ``<type>/<owner>/<derivative>``).
 """
 
 import asyncio
@@ -59,9 +59,12 @@ class AssetSheetStatusRequest(BaseModel):
         default=None,
         description="可选集 ID；省略时查询全项目资产，给出时仅覆盖该集引用资产",
     )
+    asset_name: str | None = Field(
+        default=None, min_length=1, description="只查指定本体及其衍生，不能与 character_name 同时使用。"
+    )
     character_name: str | None = Field(default=None, min_length=1, description="只查指定角色本体及其造型。")
     derivatives_only: bool = Field(
-        default=False, description="只列角色造型的描述、图片路径和状态，可搭配 character_name。"
+        default=False, description="只列角色造型和场景变体的描述、图片路径和状态，可搭配 asset_name。"
     )
     only_pending: bool = Field(
         default=False,
@@ -69,7 +72,7 @@ class AssetSheetStatusRequest(BaseModel):
     )
     include_derivative_references: bool = Field(
         default=False,
-        description="为 true 时为角色衍生行附加 referenced（是否被全项目剧本引用）",
+        description="为 true 时为衍生行附加 referenced（是否被全项目剧本引用）",
     )
 
 
@@ -105,9 +108,13 @@ async def get_asset_sheet_status(
             return ToolOutcome(problem=problem)
 
         value = request.value
-        if (value.character_name or value.derivatives_only) and value.type not in (None, "character"):
-            return tool_problem("character_name 和 derivatives_only 仅适用于角色")
-        asset_type = "character" if value.character_name or value.derivatives_only else value.type
+        if value.character_name is not None and value.asset_name is not None:
+            return tool_problem("asset_name 和 character_name 不能同时使用")
+        if value.character_name and value.type not in (None, "character"):
+            return tool_problem("character_name 仅适用于角色")
+        asset_type = "character" if value.character_name else value.type
+        if value.derivatives_only and asset_type and not ASSET_SPECS[asset_type].supports_derivatives:
+            return tool_problem("derivatives_only 仅适用于角色和场景")
         scoped_units, scoped_rows = await asyncio.to_thread(
             collect_asset_sheet_statuses,
             services.projects,
@@ -116,11 +123,11 @@ async def get_asset_sheet_status(
             episode_id=value.episode_id,
             include_derivative_references=value.include_derivative_references,
         )
-        if value.character_name is not None:
-            owner = asset_name_comparison_key(value.character_name)
+        if owner_name := value.asset_name or value.character_name:
+            owner = asset_name_comparison_key(owner_name)
             scoped_rows = [row for row in scoped_rows if asset_name_comparison_key(row["name"]) == owner]
             if not scoped_rows and value.episode_id is None:
-                return tool_problem("找不到该角色", code="asset_not_found", action="get_project_context")
+                return tool_problem("找不到该资产", code="asset_not_found", action="get_project_context")
         if value.derivatives_only:
             scoped_rows = [row for row in scoped_rows if row["derivative"]]
         units = {unit.unit_id: unit for unit in scoped_units}
@@ -134,7 +141,7 @@ async def get_asset_sheet_status(
             if row["derivative"]:
                 unit = units[row["unit_id"]]
                 row["description"] = unit.description or ""
-                row["character_sheet"] = unit.candidate.artifact_path or ""
+                row[ASSET_SPECS[unit.asset_type].sheet_field] = unit.candidate.artifact_path or ""
             row["generating"] = row["unit_id"] in generating
 
         summary = AssetSheetStatusSummary(
@@ -240,7 +247,7 @@ def keep_asset_sheet(
             keep_token=request.keep_token,
         ):
             return False
-    label = "asset_image_character_derivative" if unit.is_derivative else f"asset_image_{unit.asset_type}"
+    label = f"asset_image_{unit.task_type}"
     emit_project_change_batch(
         project_name,
         [

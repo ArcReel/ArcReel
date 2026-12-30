@@ -96,7 +96,7 @@ Inside Episode 1, work moves through **Script**, **Storyboard**, and **Edit**, w
 2. **Prepare asset sheets.** Open **Project assets** in the sidebar, review character and scene descriptions, and generate reference sheets or click **Upload Asset Sheet** to supply your own images.
 3. **Generate one storyboard frame and video.** Switch to **Storyboard**, select the first shot, review its prompt, referenced assets, and cost estimate, and click **Generate storyboard image**. Once the frame looks right, click **Generate video** to test one clip. Reference-to-video projects skip storyboard frames and let you mention assets with `@` directly in the shot text before generating video.
 
-Check image quality, motion, and timing on that first shot before batching the rest of the episode. For character looks, grid storyboards, and batch queues, see [Assets and storyboard production](./assets-and-storyboard.md).
+Check image quality, motion, and timing on that first shot before batching the rest of the episode. For character looks, scene variants, grid storyboards, and batch queues, see [Assets and storyboard production](./assets-and-storyboard.md).
 
 ## 5. Preview, export, and check costs {#tasks-and-cost}
 
@@ -109,6 +109,6 @@ Click **Next step** in the top bar to open **Pending items** grouped by stage. S
 ## 6. Next steps {#next-steps}
 
 - Read [Workflows and modes](./workflows.md) to compare content modes, generation methods, and review gates.
-- Read [Assets and storyboard production](./assets-and-storyboard.md) for character looks, asset merging, grid storyboards, and batch generation.
+- Read [Assets and storyboard production](./assets-and-storyboard.md) for character looks, scene variants, asset merging, grid storyboards, and batch generation.
 - Read [Editing, voiceover, and export](./editing-and-export.md) for timeline editing, narration, subtitles, and deliverables.
 - Read [Deployment and operations](../ops/deployment.md) and the [FAQ](./faq.md) for backups, upgrades, and troubleshooting.

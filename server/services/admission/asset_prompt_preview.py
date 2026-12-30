@@ -54,7 +54,7 @@ async def render_asset_prompt(
     derivative_key: str | None,
     description: str,
 ) -> RenderedPrompt:
-    """按资产执行口径渲染草稿描述：衍生只编辑本体外观，画风由本体图承载。
+    """按资产执行口径渲染草稿描述：衍生只应用指定变化，画风由本体图承载。
 
     ``asset_key`` / ``derivative_key`` 是资产表与衍生表里的落盘真名。
     """
@@ -66,7 +66,9 @@ async def render_asset_prompt(
         observation = project_input_observation(project_path)
         if derivative_key is None:
             return asset_sheet_input(draft, asset_type=asset_type, name=asset_key, observation=observation)
-        return derivative_sheet_input(draft, owner=asset_key, derivative=derivative_key, observation=observation)
+        return derivative_sheet_input(
+            draft, asset_type=asset_type, owner=asset_key, derivative=derivative_key, observation=observation
+        )
 
     try:
         generation_input = await asyncio.to_thread(_assemble)

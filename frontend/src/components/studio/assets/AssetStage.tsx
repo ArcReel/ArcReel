@@ -11,7 +11,7 @@ import { AssetDetailInspector } from "./AssetDetailInspector";
 import { AssetCreateForm } from "./dialogs/AssetCreateForm";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { hasActiveAssetName } from "./model/assetBusyGuard";
-import { toGalleryAsset, type GalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
+import { supportsDerivatives, toGalleryAsset, type GalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
 import { useCanvasAgentMarkers, type AgentMarker } from "../agent/useCanvasAgentMarkers";
 import { AssetCard } from "./AssetCard";
 import { useAssetSheetStatus } from "./model/useAssetSheetStatus";
@@ -159,15 +159,14 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
   const studio = useStudio();
   const agentMarkers = useCanvasAgentMarkers();
   const { location, go } = studio;
-  // 刷新可能先卸载旧造型行。由仍在场的资产阶段核对选择，并保留最新的集和会话。
-  const live = useRef<typeof studio | null>(null);
+  const mountedStudioRef = useRef<typeof studio | null>(null);
   useLayoutEffect(() => {
-    live.current = studio;
-    return () => { live.current = null; };
+    mountedStudioRef.current = studio;
+    return () => { mountedStudioRef.current = null; };
   }, [studio]);
   const project = useStudioProject();
   const selectCard = useCallback((type: AssetSheetType, name: string) => {
-    const current = live.current;
+    const current = mountedStudioRef.current;
     if (!current) return;
     const { location, go, layout } = current;
     const selection = location.selection;
@@ -216,18 +215,18 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
   const assets = assetsOf(project, type);
   const asset = Object.hasOwn(assets, owner) ? assets[owner] : undefined;
   const select = (name: string) => go({ ...location, selection: { kind: "asset", asset_type: type, asset_id: name } }, { replace: true });
-  const selectLook = (look: string | null, ifSelected?: string) => {
-    const current = live.current;
+  const selectDerivative = (next: string | null, ifSelected?: string) => {
+    const current = mountedStudioRef.current;
     const asset = current?.location.selection ?? selected;
-    if (!current || current.location.project !== location.project || asset?.kind !== "asset" || asset.asset_type !== "character") return;
+    if (!current || current.location.project !== location.project || asset?.kind !== "asset" || asset.asset_type !== type || !supportsDerivatives(type)) return;
     if (ifSelected && asset.asset_id !== `${owner}/${ifSelected}`) return;
-    current.go({ ...current.location, selection: { ...asset, asset_id: look ? `${owner}/${look}` : owner } }, { replace: true });
+    current.go({ ...current.location, selection: { ...asset, asset_id: next ? `${owner}/${next}` : owner } }, { replace: true });
   };
-  const allowNavigation = (to: string) => {
+  const allowNavigation = (to: string, sameOwner = false) => {
     const url = new URL(to, window.location.href);
     const next = parseStudioLocation(url.pathname, url.search);
     return next?.project === location.project && next.view === "assets" && next.selection?.kind === "asset" &&
-      next.selection.asset_type === type && splitDerivativeReference(next.selection.asset_id)[0] === owner;
+      next.selection.asset_type === type && (sameOwner ? splitDerivativeReference(next.selection.asset_id)[0] === owner : next.selection.asset_id === selected?.asset_id);
   };
   const catalog = (
     <div ref={scroll} className="relative min-h-0 flex-1 space-y-5 overflow-y-auto p-5 max-md:p-3">
@@ -258,7 +257,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
       </div>
       {groups.map(({ kind, items }) => (
         <AssetGroup key={kind} agentMarkers={agentMarkers} type={kind} project={project} rows={byId} episode={episode} items={items} filtered={!!(search || status)}
-          isCurrent={() => live.current?.location.project === location.project} onSelect={selectCard}
+          isCurrent={() => mountedStudioRef.current?.location.project === location.project} onSelect={selectCard}
           selected={selected?.asset_type === kind ? owner : undefined} />
       ))}
     </div>
@@ -275,7 +274,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
             batchAvailable={quote?.status === "ready" && quote.estimate.targets.length > 0}
             sheetStatus={byId.get(`${type}/${owner}`)}
             generating={hasActiveAssetName(generating, owner)}
-            studio={{ byId, derivative, allowNavigation, selectLook }} />
+            studio={{ byId, derivative, allowNavigation, selectDerivative }} />
         ) : <p className="p-5 text-sm text-muted-foreground">{t("sheet_removed")}</p>}
       </RetainedEditUnit>
     </EditUnitRetentionContext.Provider>

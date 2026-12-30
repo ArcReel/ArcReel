@@ -1,6 +1,6 @@
 """Formal image commit: write one generated image into the project and register it as an artifact.
 
-Storyboards, asset sheets, character derivatives, grid composites, image edits and manual
+Storyboards, asset sheets, asset derivatives, grid composites, image edits and manual
 storyboard uploads share this transaction: version activation, project/script metadata and
 Manifest registration commit together, and a failed commit never leaves the new selection current.
 """
@@ -27,9 +27,9 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.material.formal_objects import formal_commit
 from lib.material.frozen_images import freeze_protection_scope
 from lib.material.storage import ContentVersion
-from lib.project.asset_types import ASSET_SPECS, AssetSpec, resolve_asset_key
+from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
+from lib.project.asset_types import ASSET_SPECS, BUCKET_KEY, AssetSpec, resolve_asset_key
 from lib.project.project_manager import ProjectManager
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
 from server.services.tasks.generation_context import GenerationContext, ImageLaneRequest, resolve_generation_context
 
@@ -71,7 +71,7 @@ def get_aspect_ratio(project: dict, resource_type: str) -> str:
 
     if ratio := generation_options.get().get("aspect_ratio"):
         return str(ratio)
-    if resource_type in ("characters", "scenes", "props", "products", CHARACTER_DERIVATIVE_RESOURCE_TYPE):
+    if resource_type in DERIVATIVE_RESOURCE_TYPES or resource_type in BUCKET_KEY.values():
         return ASSET_SHEET_CANVAS_RATIO
     return resolve_video_aspect_ratio(project, resource_type)
 

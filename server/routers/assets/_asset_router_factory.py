@@ -9,7 +9,7 @@
 （description + sheet_field + extra_string_fields + extra_list_fields）。i18n key
 命名差异（scene 用历史前缀 "project_scene_*"）通过 _I18N_KEYS 表维护。
 
-``spec.supports_derivatives`` 开启的类型（当前只有 character）额外挂上衍生子资源路由，
+``spec.supports_derivatives`` 开启的类型（character 与 scene）额外挂上衍生子资源路由，
 见 server/routers/assets/_asset_derivatives.py。
 """
 

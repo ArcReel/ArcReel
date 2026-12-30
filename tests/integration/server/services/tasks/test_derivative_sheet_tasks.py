@@ -10,7 +10,8 @@ import pytest
 from lib.backends.image_backends.dashscope import DashScopeImageBackend
 from lib.generation.generation_queue import DispatchProviderChanged
 from lib.project.asset_derivatives import derivative_sheet_relative_path
-from server.services.tasks.derivative_sheet_tasks import execute_character_derivative_task
+from server.services.tasks.derivative_sheet_tasks import execute_derivative_sheet_task
+from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.image_edit_tasks import execute_image_edit_task
 from tests.fakes import use_project_manager
 from tests.http_capture import capture_http, only_request, request_json
@@ -31,7 +32,7 @@ from tests.integration.server.derivative_sheet_support import (
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
-_SHEET_PATH = derivative_sheet_relative_path("阿岚", "战斗装")
+_SHEET_PATH = derivative_sheet_relative_path("character", "阿岚", "战斗装")
 
 
 def _backend() -> DashScopeImageBackend:
@@ -61,7 +62,7 @@ class TestDerivativeSheetGeneration:
 
         with capture_http() as router:
             submit = _routes(router, result_bytes=solid_png_bytes(RESULT_IMAGE_RGB))
-            await execute_character_derivative_task("demo", "阿岚/战斗装", {}, task_id="task-1")
+            await execute_derivative_sheet_task("character", "demo", "阿岚/战斗装", {}, task_id="task-1")
 
         content = request_json(only_request(submit))["input"]["messages"][0]["content"]
         prompt = next(item["text"] for item in content if "text" in item)
@@ -84,8 +85,8 @@ class TestDerivativeSheetGeneration:
         with capture_http() as router:
             submit = _routes(router, result_bytes=solid_png_bytes(RESULT_IMAGE_RGB))
             with pytest.raises(DispatchProviderChanged) as caught:
-                await execute_character_derivative_task(
-                    "demo", "阿岚/战斗装", {}, task_id="task-1", claimed_provider_id="dashscope"
+                await execute_derivative_sheet_task(
+                    "character", "demo", "阿岚/战斗装", {}, task_id="task-1", claimed_provider_id="dashscope"
                 )
 
         assert (caught.value.claimed_provider_id, caught.value.actual_provider_id) == ("dashscope", "openai")
@@ -95,8 +96,19 @@ class TestDerivativeSheetGeneration:
 class TestDerivativeImageEdit:
     """衍生图的指令式编辑：输入是衍生自己的当前图，产出仍落在衍生的坐标上。"""
 
-    async def test_edit_consumes_the_derivative_current_image_and_bumps_its_version(self, tmp_path, monkeypatch):
-        pm, project_path = seed_derivative_project(tmp_path)
+    @pytest.mark.parametrize(
+        ("asset_type", "owner", "derivative", "instruction", "path"),
+        [
+            ("character", "阿岚", "战斗装", "把披风改成红色", _SHEET_PATH),
+            ("scene", "客厅", "反打", "打开壁灯", "scenes/derivatives/客厅/反打.png"),
+        ],
+    )
+    async def test_edit_consumes_the_derivative_current_image_and_bumps_its_version(
+        self, tmp_path, monkeypatch, asset_type, owner, derivative, instruction, path
+    ):
+        pm, project_path = seed_derivative_project(
+            tmp_path, asset_type=asset_type, owner=owner, derivative=derivative, description="改变光照"
+        )
         generator = build_generator(project_path, _backend())
         wire_derivative_generation(monkeypatch, pm, generator)
         use_project_manager(monkeypatch, pm)
@@ -104,15 +116,23 @@ class TestDerivativeImageEdit:
         generated = solid_png_bytes(RESULT_IMAGE_RGB)
         with capture_http() as router:
             _routes(router, result_bytes=generated)
-            await execute_character_derivative_task("demo", "阿岚/战斗装", {}, task_id="task-1")
+            await execute_generation_task(
+                {
+                    "task_type": f"{asset_type}_derivative",
+                    "project_name": "demo",
+                    "resource_id": f"{owner}/{derivative}",
+                    "payload": {},
+                    "task_id": "task-1",
+                }
+            )
 
         edited = solid_png_bytes((240, 120, 20))
         with capture_http() as router:
             submit = _routes(router, result_bytes=edited)
             result = await execute_image_edit_task(
                 "demo",
-                "阿岚/战斗装",
-                {"resource_type": "character_derivative", "prompt": "把披风改成红色"},
+                f"{owner}/{derivative}",
+                {"resource_type": f"{asset_type}_derivative", "prompt": instruction},
                 task_id="task-2",
             )
 
@@ -122,6 +142,6 @@ class TestDerivativeImageEdit:
         assert close_to(sent.getpixel((4, 4)), RESULT_IMAGE_RGB)
         assert close_to(sent.getpixel((28, 28)), RESULT_IMAGE_RGB)
 
-        assert result["file_path"] == _SHEET_PATH
+        assert result["file_path"] == path
         assert result["version"] == 2
-        assert (project_path / _SHEET_PATH).read_bytes() == edited
+        assert (project_path / path).read_bytes() == edited

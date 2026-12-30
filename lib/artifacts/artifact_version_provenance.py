@@ -15,9 +15,8 @@ from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactBasisDescript
 from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, MANUAL_UPLOAD_VERSION_SOURCE
 from lib.artifacts.video_artifact_facts import VIDEO_ARTIFACT_RESTORE_BLOCKER_FIELD, VideoArtifactCurrencyFacts
 from lib.artifacts.visual_artifact_provenance import build_uploaded_video_basis
-from lib.project.asset_derivatives import DERIVATIVE_ASSET_TYPE
+from lib.project.asset_derivatives import DERIVATIVE_ASSET_TYPES, derivative_resource_type
 from lib.project.asset_types import ASSET_SPECS, normalize_asset_name
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.reference_video.execution_checkpoint import CURRENCY_CHECKPOINT_SCHEMA_VERSIONS
 from lib.speech.narration_config import parse_tts_speed
 from lib.speech.narration_delivery import TtsSynthesisSettings, build_narration_audio_basis_from_canonical_text
@@ -55,7 +54,7 @@ IMAGE_ARTIFACT_BASIS_FIELD = "artifact_image_basis"
 VIDEO_CURRENCY_DURATION_FIELD = "artifact_video_currency_duration_seconds"
 _IMAGE_ASSET_TYPES = {
     **{spec.bucket_key: asset_type for asset_type, spec in ASSET_SPECS.items()},
-    CHARACTER_DERIVATIVE_RESOURCE_TYPE: DERIVATIVE_ASSET_TYPE,
+    **{derivative_resource_type(t): t for t in DERIVATIVE_ASSET_TYPES},
 }
 _IMAGE_VISUAL_KINDS: dict[str, frozenset[str]] = {
     **{resource_type: frozenset({"artifact-visual/asset-sheet"}) for resource_type in _IMAGE_ASSET_TYPES},

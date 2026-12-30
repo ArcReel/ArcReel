@@ -81,7 +81,7 @@ class PatchProjectRequest(BaseModel):
 class DerivativeEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    description: str = Field(description="该造型相对角色本体的外观变化，如服饰、发型或年龄差异。")
+    description: str = Field(description="相对本体的变化，如角色的服饰、发型或场景的机位、区域、光照、时段。")
 
 
 class AssetEntry(BaseModel):
@@ -91,7 +91,8 @@ class AssetEntry(BaseModel):
     aliases: list[str] = Field(default_factory=list, description="角色、场景或道具的别名列表。传空列表清空别名。")
     voice_style: str = Field(default="", description="仅角色。描述音色、语速与说话习惯，不填音频文件路径。")
     derivatives: dict[str, DerivativeEntry] = Field(
-        default_factory=dict, description="仅角色。以造型名为键，新增或更新变化描述。未提及的造型和已有图片保留。"
+        default_factory=dict,
+        description="角色用造型名、场景用变体名为键，新增或更新变化描述。保留未提及的衍生和已有图片。",
     )
     selling_points: list[str] = Field(
         default_factory=list, description="仅商品。按展示顺序列出商品卖点，传空列表清空。"
@@ -102,10 +103,10 @@ class UpsertProjectAssetsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     keep_existing_images: bool = Field(
-        default=False, strict=True, description="同步沿用本次填写描述的资产和造型的现有设定图。"
+        default=False, strict=True, description="同步沿用本次填写描述的资产和衍生的现有设定图。"
     )
     table: Literal["characters", "scenes", "props", "products"] = Field(
-        description="本批要登记或更新的资产表，分别对应角色、场景、道具、商品。角色造型写在本体的 derivatives 中。"
+        description="本批要登记或更新的资产表，分别对应角色、场景、道具、商品。角色造型与场景变体写在本体的 derivatives 中。"
     )
     entries: dict[str, AssetEntry] = Field(
         min_length=1,

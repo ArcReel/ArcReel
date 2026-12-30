@@ -1,6 +1,6 @@
 """从供应商素材库选择已有图片：取回实际内容，按手动上传成品保存为图片的新版本，并建立关联。
 
-资产图（四类资产）与角色衍生图都可以导入，各自走自己的手动上传成品路径：资产图经
+资产图（四类资产）与衍生图都可以导入，各自走自己的手动上传成品路径：资产图经
 ``install_manual_asset_sheet_upload``，衍生图经 ``install_manual_derivative_upload``（即 Web 衍生上传的
 ``commit_manual_derivative_upload``）。关联的建立与回滚两者共用本模块。
 
@@ -37,11 +37,14 @@ from lib.infra.image_utils import normalize_storyboard_upload
 from lib.material.formal_objects import formal_commit
 from lib.material.project_media import collect_displaced_media
 from lib.material.storage import ContentVersion
-from lib.project.asset_derivatives import split_derivative_artifact_id
+from lib.project.asset_derivatives import (
+    DERIVATIVE_RESOURCE_TYPES,
+    derivative_asset_type_for_resource,
+    split_derivative_artifact_id,
+)
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_key, validate_asset_name
 from lib.project.project_change_hints import ProjectChangeSource, project_change_source
 from lib.project.project_manager import ProjectManager, get_project_manager
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from server.services.currency.upload_finalize import (
     install_manual_asset_sheet_upload,
     install_manual_derivative_upload,
@@ -88,10 +91,10 @@ def _derivative_png(content: bytes) -> bytes:
 
 def _parse_target(resource_type: str, resource_id: str) -> tuple[str, ...]:
     """校验资源类型与名称：资产图返回 (资产名,)，衍生图返回 (本体名, 衍生名)。"""
-    if resource_type != CHARACTER_DERIVATIVE_RESOURCE_TYPE and resource_type not in IMPORTABLE_ASSET_TYPES:
+    if resource_type not in DERIVATIVE_RESOURCE_TYPES and resource_type not in IMPORTABLE_ASSET_TYPES:
         raise BadRequestError("unsupported_resource_type", resource_type=resource_type)
     try:
-        if resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE:
+        if resource_type in DERIVATIVE_RESOURCE_TYPES:
             return tuple(validate_asset_name(part) for part in split_derivative_artifact_id(resource_id))
         return (validate_asset_name(resource_id),)
     except ValueError as exc:
@@ -131,12 +134,13 @@ async def _asset_sheet_install(
 async def _derivative_install(
     manager: ProjectManager,
     project_name: str,
+    asset_type: str,
     owner_name: str,
     derivative_name: str,
     change_source: ProjectChangeSource,
 ) -> _Install:
     upload = await asyncio.to_thread(
-        resolve_derivative_upload_target, manager, project_name, owner_name, derivative_name
+        resolve_derivative_upload_target, manager, project_name, asset_type, owner_name, derivative_name
     )
 
     async def install(image: ProviderImage, on_commit: _CommitHook) -> None:
@@ -176,9 +180,9 @@ async def import_provider_asset(
     manager: ProjectManager | None = None,
     change_source: ProjectChangeSource = "webui",
 ) -> ImportedProviderAsset:
-    """把账号范围里的一张可用图片素材导入为资产图或角色衍生图的新版本，并为该版本建立可用关联。提交事务。
+    """把账号范围里的一张可用图片素材导入为资产图或衍生图的新版本，并为该版本建立可用关联。提交事务。
 
-    ``resource_type`` 为版本历史里的名称；角色衍生图为 ``character_derivatives``，``resource_id`` 为
+    ``resource_type`` 为版本历史里的名称；衍生图为 ``character_derivatives`` 或 ``scene_derivatives``，``resource_id`` 为
     「本体名/衍生名」。``manager`` 缺省为进程级项目管理器；``change_source`` 标记这次正式写入的来源
     （Web 为 ``webui``，Agent 工具为 ``worker``）。
 
@@ -193,9 +197,9 @@ async def import_provider_asset(
     if account is None:
         raise NotFoundError("asset_library_account_not_found")
     manager = manager or get_project_manager()
-    if resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE:
-        target = AssetTarget("character", names[0], "derivative_image", names[1])
-        install = await _derivative_install(manager, project_name, names[0], names[1], change_source)
+    if asset_type := derivative_asset_type_for_resource(resource_type):
+        target = AssetTarget(asset_type, names[0], "derivative_image", names[1])
+        install = await _derivative_install(manager, project_name, asset_type, names[0], names[1], change_source)
     else:
         asset_type = IMPORTABLE_ASSET_TYPES[resource_type]
         target = AssetTarget(asset_type, names[0], "image")

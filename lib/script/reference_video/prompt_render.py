@@ -141,8 +141,8 @@ def _render_unit_prompt(
 
     audio_no, audio_speaker_reference_index = _number_audio_speakers(bindings.audio_speakers, character_image_no)
 
-    request_character_forms = _character_forms_by_entity(resolved_refs, catalog)
-    co_present_characters = list(_character_forms_by_entity(registered, catalog))
+    request_character_forms = _forms_by_entity(resolved_refs, catalog, "character")
+    co_present_characters = list(_forms_by_entity(registered, catalog, "character"))
     declarations = _render_segment_one(
         [ref.name for ref in resolved_refs],
         bindings.speakers,
@@ -150,6 +150,7 @@ def _render_unit_prompt(
         characters,
         settings,
         request_character_forms,
+        _forms_by_entity(resolved_refs, catalog, "scene"),
     )
     body = _render_segment_two(text, subjects, characters, request_character_forms)
     lines = media_style_lines(project.get("style"), project.get("style_description"))
@@ -243,63 +244,38 @@ def _render_segment_one(
     characters: dict,
     settings: VoiceRenderSettings,
     character_forms: dict[str, list[str]],
+    scene_views: dict[str, list[str]],
 ) -> str:
-    """主体绑定 + 声音声明。
-
-    官方三段论第一段即参考来源声明区（人脸 / 运镜 / 音色参考同位），故音色参考与声音特征
-    集中于此，台词只留统一句式。声明遍历「有台词的已登记角色」而非参考图列表：纯画外角色
-    没有参考图（speaker 位不计入参考图派生），但音色声明照常。
-
-    ``labels`` 是 mention 派生的主体记号文本，逐项对应随请求发出的参考图。图号按位置
-    直接编号（非名字查表）；空 label 占位不产出绑定行，编号照样前进，以免后续图号与请求
-    顺序错位。
-
-    ``character_forms`` 是 :func:`_character_forms_by_entity` 的分组，用来声明同一角色的
-    多个形态；它按资产条目分组，与按位置编号的 ``labels`` 不同源。
-
-    返回第一段的参考素材声明。
-    """
+    """官方三段论第一段即参考来源声明区（人脸 / 运镜 / 音色参考同位）。"""
     lines: list[str] = []
     bindings = "、".join(f"<{label}>@图片{i}" for i, label in enumerate(labels, start=1) if label)
     if bindings:
         lines.append(bindings + "。")
-    lines.extend(_render_form_declarations(character_forms))
+    lines.extend(_render_form_declarations(character_forms, "同一角色的不同形态"))
+    lines.extend(_render_form_declarations(scene_views, "同一场景的不同变体"))
     lines.extend(_render_voice_declarations(speakers, audio_no, characters, settings, character_forms))
     return "\n".join(lines)
 
 
-def _character_forms_by_entity(references: list[ReferenceResource], catalog: ReferenceCatalog) -> dict[str, list[str]]:
-    """角色参考图按承载它的资产条目分组：``本体名 → [该条目出现的形态记号]``，顺序随参考图顺序。
-
-    衍生与本体是两个引用名、两张参考图，指的却是同一个人（见 ADR 0006）。第一段对实际
-    随请求发出的参考图调用本函数，第三段对正文中完整的已登记引用调用；两处都按同一项目目录合并
-    角色身份。未登记的名字自成一条：它指不到任何条目，与别的名字不该合并。
-
-    只看 ``character`` 类型的引用：跨类型重名的存量项目里，同名场景按名字查角色表会查出条目，
-    把两张毫无关系的图说成同一角色的两套外观。
-    """
+def _forms_by_entity(
+    references: list[ReferenceResource], catalog: ReferenceCatalog, asset_type: str
+) -> dict[str, list[str]]:
     grouped: dict[str, list[str]] = {}
     for reference in references:
-        if reference.type != "character" or not reference.name:
+        if reference.type != asset_type or not reference.name:
             continue
-        entry = catalog.lookup("character", reference.name)
+        entry = catalog.lookup(asset_type, reference.name)
         grouped.setdefault(entry.asset_name if entry else reference.name, []).append(reference.name)
     return grouped
 
 
-def _render_form_declarations(character_forms: dict[str, list[str]]) -> list[str]:
-    """同一角色的多个形态同现时，声明它们是同一个人的不同外观。
-
-    角色的本体与衍生是各自独立的引用名、各带一张资产图（见 ADR 0006），同现不设限。
-    不声明时模型只看到两张长相相近的角色参考图，会当成两个人物同框，故在参考来源声明区就把
-    归属讲清楚。只出现一个形态的角色不产出声明。
-    """
+def _render_form_declarations(groups: dict[str, list[str]], relationship: str) -> list[str]:
     lines: list[str] = []
-    for forms in character_forms.values():
+    for forms in groups.values():
         if len(forms) < 2:
             continue
         marks = [f"<{form}>" for form in forms]
-        lines.append("、".join(marks[:-1]) + f"与{marks[-1]}是同一角色的不同形态，各自按对应参考图呈现。")
+        lines.append("、".join(marks[:-1]) + f"与{marks[-1]}是{relationship}，各自按对应参考图呈现。")
     return lines
 
 

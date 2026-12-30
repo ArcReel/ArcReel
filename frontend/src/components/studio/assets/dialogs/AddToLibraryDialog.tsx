@@ -22,6 +22,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { isAssetBusy, useAssetBusy } from "../model/assetBusyGuard";
 import { errMsg } from "@/utils/async";
 import type { AssetIdentity, AssetType } from "@/types/assets/asset";
+import { DERIVATIVE_CONFIG, supportsDerivatives } from "../model/gallery-model";
 import { ASSET_TYPE_ICON } from "../model/asset-type-icons";
 import { AssetThumb } from "../AssetThumb";
 
@@ -217,21 +218,21 @@ function AddToLibraryForm({
               </dd>
             </div>
             {isCharacter && (
-              <>
-                <div className="flex flex-col gap-1">
-                  <dt className="text-xs font-medium text-muted-foreground">{t("voice")}</dt>
-                  <dd className="break-words">
-                    {preview.voiceStyle || <span className="text-muted-foreground">{t("voice_style_none")}</span>}
-                  </dd>
-                  <dd className="text-muted-foreground">
-                    {t(preview.hasReferenceAudio ? "reference_audio_included" : "reference_audio_none")}
-                  </dd>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <dt className="text-xs font-medium text-muted-foreground">{t("derivatives")}</dt>
-                  <dd>{t("derivatives_count", { count: preview.derivativeCount ?? 0 })}</dd>
-                </div>
-              </>
+              <div className="flex flex-col gap-1">
+                <dt className="text-xs font-medium text-muted-foreground">{t("voice")}</dt>
+                <dd className="break-words">
+                  {preview.voiceStyle || <span className="text-muted-foreground">{t("voice_style_none")}</span>}
+                </dd>
+                <dd className="text-muted-foreground">
+                  {t(preview.hasReferenceAudio ? "reference_audio_included" : "reference_audio_none")}
+                </dd>
+              </div>
+            )}
+            {supportsDerivatives(resourceType) && (
+              <div className="flex flex-col gap-1">
+                <dt className="text-xs font-medium text-muted-foreground">{t(`${DERIVATIVE_CONFIG[resourceType].prefix}derivatives`)}</dt>
+                <dd>{t(`${DERIVATIVE_CONFIG[resourceType].prefix}derivatives_count`, { count: preview.derivativeCount ?? 0 })}</dd>
+              </div>
             )}
           </dl>
           <p className="text-xs text-muted-foreground">{t("import_readonly_hint")}</p>

@@ -158,7 +158,7 @@ async def test_version_registration_and_manifest_claims_parity(parity_env: dict[
     audio_bytes = b"RIFF-parity-voice"
     pm.add_project_character("source", "林墨", "白衣剑客", "清冷")
     pm.install_asset_sheet_bytes("character", "source", "林墨", "characters/林墨.png", owner_bytes)
-    deriv_rel = derivative_sheet_relative_path("林墨", "战斗装")
+    deriv_rel = derivative_sheet_relative_path("character", "林墨", "战斗装")
     (src_dir / deriv_rel).parent.mkdir(parents=True, exist_ok=True)
     (src_dir / deriv_rel).write_bytes(deriv_bytes)
     audio_rel = "characters/refs_audio/林墨.wav"
@@ -222,7 +222,7 @@ async def test_version_registration_and_manifest_claims_parity(parity_env: dict[
         is ArtifactStatus.CURRENT
     )
     assert (
-        resolver.compare(derivative_artifact_key("林墨", "战斗装"), artifact_path=deriv_rel).status
+        resolver.compare(derivative_artifact_key("character", "林墨", "战斗装"), artifact_path=deriv_rel).status
         is ArtifactStatus.CURRENT
     )
 

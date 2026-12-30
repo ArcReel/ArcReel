@@ -1,8 +1,8 @@
-"""角色衍生资产图的身份、落盘形状与生成准入（见 ADR 0006）。
+"""衍生资产图的身份、落盘形状与生成准入（见 ADR 0006）。
 
 衍生挂在本体资产条目内的 ``DERIVATIVES_FIELD`` 表下，共享本体的名字与身份，自身只持有
-一段相对本体的外观变化描述与一张资产图。那张资产图是对**本体资产图**的一次图片编辑
-（ADR 0012 语义）：变化描述即编辑指令，固定守卫要求保持三视图版式与其余外观不变；
+一段相对本体的变化描述与一张资产图。那张资产图是对**本体资产图**的一次图片编辑
+（ADR 0012 语义）：变化描述即编辑指令，固定守卫要求保持未指定的特征不变；
 本体没有资产图时不能生成。
 
 本模块是「衍生资产图叫什么、落在哪、由什么输入生成」的唯一事实源，供衍生路由、执行层、
@@ -27,17 +27,37 @@ from lib.project.asset_types import (
     resolve_asset_key,
     validate_asset_name,
 )
+from lib.project.asset_types import DERIVATIVE_ASSET_TYPES as DERIVATIVE_ASSET_TYPES
 from lib.project.resource_paths import (
-    CHARACTER_DERIVATIVE_RESOURCE_TYPE,
     resource_relative_path,
     version_snapshot_dir,
 )
 
 DERIVATIVE_ID_SEPARATOR = "/"
 
-DERIVATIVE_TASK_TYPE = "character_derivative"
+_RESOURCE_BY_ASSET = {kind: f"{kind}_derivatives" for kind in DERIVATIVE_ASSET_TYPES}
+_TASK_BY_ASSET = {kind: f"{kind}_derivative" for kind in DERIVATIVE_ASSET_TYPES}
+_ASSET_BY_RESOURCE = {resource: kind for kind, resource in _RESOURCE_BY_ASSET.items()}
+_ASSET_BY_TASK = {task: kind for kind, task in _TASK_BY_ASSET.items()}
+DERIVATIVE_RESOURCE_TYPES = frozenset(_ASSET_BY_RESOURCE)
+DERIVATIVE_TASK_TYPES = frozenset(_ASSET_BY_TASK)
 
-DERIVATIVE_ASSET_TYPE = "character"
+
+def derivative_resource_type(asset_type: str) -> str:
+    return _RESOURCE_BY_ASSET[asset_type]
+
+
+def derivative_task_type(asset_type: str) -> str:
+    return _TASK_BY_ASSET[asset_type]
+
+
+def derivative_asset_type_for_resource(resource_type: str) -> str | None:
+    return _ASSET_BY_RESOURCE.get(resource_type)
+
+
+def derivative_asset_type_for_task(task_type: str) -> str | None:
+    return _ASSET_BY_TASK.get(task_type)
+
 
 DERIVATIVE_SOURCE_ROLE = "derivative_source"
 DERIVATIVE_SOURCE_KIND = "sheet"
@@ -61,28 +81,28 @@ def split_derivative_artifact_id(artifact_id: str) -> tuple[str, str]:
     return owner, derivative
 
 
-def derivative_sheet_relative_path(owner_name: str, derivative_name: str) -> str:
-    """衍生资产图在项目内的相对路径：``characters/derivatives/{本体}/{衍生}.png``。"""
+def derivative_sheet_relative_path(asset_type: str, owner_name: str, derivative_name: str) -> str:
+    """衍生资产图在项目内的相对路径：``{资产目录}/derivatives/{本体}/{衍生}.png``。"""
     return resource_relative_path(
-        CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+        derivative_resource_type(asset_type),
         derivative_artifact_id(owner_name, derivative_name),
     )
 
 
-def derivative_sheet_dir(owner_name: str) -> str:
+def derivative_sheet_dir(asset_type: str, owner_name: str) -> str:
     """本体名下全部衍生资产图所在的项目内相对目录。"""
-    return f"{PurePosixPath(derivative_sheet_relative_path(owner_name, '_')).parent}"
+    return f"{PurePosixPath(derivative_sheet_relative_path(asset_type, owner_name, '_')).parent}"
 
 
-def derivative_version_dir(owner_name: str) -> str:
+def derivative_version_dir(asset_type: str, owner_name: str) -> str:
     """本体名下全部衍生资产图版本快照所在的项目内相对目录。"""
-    return f"{version_snapshot_dir(CHARACTER_DERIVATIVE_RESOURCE_TYPE)}/{owner_name}"
+    return f"{version_snapshot_dir(derivative_resource_type(asset_type))}/{owner_name}"
 
 
-def derivative_artifact_key(owner_name: str, derivative_name: str) -> ArtifactKey:
-    """衍生资产图的产物清单键：``asset_sheet("character", "本体/衍生")``。"""
+def derivative_artifact_key(asset_type: str, owner_name: str, derivative_name: str) -> ArtifactKey:
+    """衍生资产图的产物清单键：``asset_sheet(asset_type, "本体/衍生")``。"""
     return ArtifactKey.asset_sheet(
-        DERIVATIVE_ASSET_TYPE,
+        asset_type,
         derivative_artifact_id(owner_name, derivative_name),
     )
 
@@ -113,7 +133,7 @@ def find_derivative_name(table: object, name: str, *, exclude: str | None = None
 
     与 :func:`lib.project.asset_types.find_project_asset_name` 同口径：按
     :func:`asset_name_namespace_key` 判重，只差大小写也算重名（衍生图落在
-    ``characters/derivatives/{本体}/{衍生}.png``）；判等键相同的条目优先于只差大小写的条目，
+    ``{资产目录}/derivatives/{本体}/{衍生}.png``）；判等键相同的条目优先于只差大小写的条目，
     旧版登记出的只差大小写的衍生仍各自可被就地更新。命中的是不是 *name* 本身，用判等键区分。
     *exclude* 排除与它判等键相同的条目，供改名检查目标名时忽略自身。畸形表按空表处理。
     """
@@ -195,6 +215,7 @@ def merge_agent_derivatives(entry: dict[str, Any], normalized: Mapping[str, dict
 class DerivativeSheetTarget:
     """一个衍生资产图的写入坐标，两段名都是落盘真名（NFC/NFD 已解析）。"""
 
+    asset_type: str
     owner_key: str
     derivative_key: str
 
@@ -204,7 +225,23 @@ class DerivativeSheetTarget:
 
     @property
     def sheet_path(self) -> str:
-        return derivative_sheet_relative_path(self.owner_key, self.derivative_key)
+        return derivative_sheet_relative_path(self.asset_type, self.owner_key, self.derivative_key)
+
+    @property
+    def resource_type(self) -> str:
+        return derivative_resource_type(self.asset_type)
+
+    @property
+    def task_type(self) -> str:
+        return derivative_task_type(self.asset_type)
+
+    @property
+    def artifact_key(self) -> ArtifactKey:
+        return derivative_artifact_key(self.asset_type, self.owner_key, self.derivative_key)
+
+    @property
+    def spec(self) -> AssetSpec:
+        return ASSET_SPECS[self.asset_type]
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +263,7 @@ class DerivativeSheetSource:
 
 def resolve_derivative_target(
     project: Mapping[str, Any],
+    asset_type: str,
     owner_name: str,
     derivative_name: str,
 ) -> DerivativeSheetTarget:
@@ -233,7 +271,7 @@ def resolve_derivative_target(
 
     本体不存在抛 ``KeyError``（与本体资产的寻址口径一致），衍生不存在抛 404。
     """
-    spec = ASSET_SPECS[DERIVATIVE_ASSET_TYPE]
+    spec = ASSET_SPECS[asset_type]
     bucket = project.get(spec.bucket_key)
     owner_key = resolve_asset_key(bucket, owner_name)
     entry = bucket.get(owner_key) if isinstance(bucket, Mapping) and owner_key is not None else None
@@ -243,11 +281,12 @@ def resolve_derivative_target(
     derivative_key = resolve_asset_key(table, derivative_name)
     if derivative_key is None or not isinstance(table.get(derivative_key), Mapping):
         raise NotFoundError("asset_derivative_not_found", name=derivative_name)
-    return DerivativeSheetTarget(owner_key=owner_key, derivative_key=derivative_key)
+    return DerivativeSheetTarget(asset_type=asset_type, owner_key=owner_key, derivative_key=derivative_key)
 
 
 def resolve_derivative_sheet_source(
     project: Mapping[str, Any],
+    asset_type: str,
     owner_name: str,
     derivative_name: str,
 ) -> DerivativeSheetSource:
@@ -257,8 +296,8 @@ def resolve_derivative_sheet_source(
     资产图、或衍生还没写变化描述时抛 400——两者都是用户可自行修复的前置条件，说明
     分开给，指向的动作不同。
     """
-    spec = ASSET_SPECS[DERIVATIVE_ASSET_TYPE]
-    target = resolve_derivative_target(project, owner_name, derivative_name)
+    target = resolve_derivative_target(project, asset_type, owner_name, derivative_name)
+    spec = target.spec
     bucket = project[spec.bucket_key]
     entry = bucket[target.owner_key]
     derivative = derivative_table(entry)[target.derivative_key]
@@ -280,6 +319,7 @@ def resolve_derivative_sheet_source(
 
 def build_derivative_sheet_basis(
     *,
+    asset_type: str,
     owner_name: str,
     derivative_name: str,
     description: str,
@@ -299,7 +339,7 @@ def build_derivative_sheet_basis(
     if source is None and not absent:
         raise ValueError("a derivative sheet basis without its owner sheet must record the gap")
     return build_asset_sheet_visual_basis(
-        asset_type=DERIVATIVE_ASSET_TYPE,
+        asset_type=asset_type,
         asset_id=derivative_artifact_id(owner_name, derivative_name),
         description=description,
         style="",

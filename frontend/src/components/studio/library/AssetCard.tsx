@@ -1,3 +1,4 @@
+import { DERIVATIVE_CONFIG, supportsDerivatives } from "../assets/model/gallery-model";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { memo, useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,6 +27,7 @@ export const AssetCard = memo(function AssetCard({
   onAction: (action: AssetCardAction, asset: Asset) => void;
 }) {
   const { t } = useTranslation("assets");
+  const config = supportsDerivatives(asset.type) ? DERIVATIVE_CONFIG[asset.type] : null;
   const titleId = useId();
   const Icon = ASSET_TYPE_ICON[asset.type];
   const derivativeCount = asset.derivatives.length;
@@ -85,10 +87,10 @@ export const AssetCard = memo(function AssetCard({
         <p className="line-clamp-2 max-md:wrap-anywhere text-sm text-subtle-foreground">
           {asset.description || <span className="text-muted-foreground">{t("no_description")}</span>}
         </p>
-        {derivativeCount > 0 && (
+        {config && derivativeCount > 0 && (
           <p className="mt-auto flex items-center gap-1 pt-1 text-xs text-muted-foreground">
             <Layers aria-hidden className="size-3.5" />
-            {t("derivatives_count", { count: derivativeCount })}
+            {t(`${config.prefix}derivatives_count`, { count: derivativeCount })}
           </p>
         )}
       </div>

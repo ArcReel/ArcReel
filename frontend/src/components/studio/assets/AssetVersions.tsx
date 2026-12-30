@@ -5,6 +5,7 @@ import type { AssetSheetType } from "@/types";
 import { groupedVersions, GroupHeading, VersionActions } from "../shared/CandidateVersions";
 import { ImageComparison } from "../shots/ShotViewer";
 import { ShotPresence } from "../shots/ShotPresence";
+import { DERIVATIVE_CONFIG, supportsDerivatives } from "./model/gallery-model";
 import { assetAspect } from "./model/asset-type-icons";
 import { API, type VersionInfo } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
@@ -97,7 +98,9 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
   const [selected, setSelected] = useState<number>();
   const [writing, setWriting] = useState(false);
   const track = useTrackWrite();
-  const activeGroup = useActiveCandidateGroup(projectName, resourceType === "character_derivatives" ? "character_derivative" : assetType, resourceId);
+  const config = supportsDerivatives(assetType) ? DERIVATIVE_CONFIG[assetType] : undefined;
+  const isDerivative = config && resourceType === config.resource;
+  const activeGroup = useActiveCandidateGroup(projectName, isDerivative ? config.task : assetType, resourceId);
   const sibling = (info: VersionInfo) => !!activeGroup && info.candidate_group_id === activeGroup;
   const blocked = (info: VersionInfo) => !!busy || writing || (!sibling(info) && checkBusy());
   if (retry) return <VersionReadFailure retry={retry} />;
@@ -179,7 +182,7 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
             {preview.prompt || t(preview.source === "manual_upload" ? "version_manual_upload" : "version_no_notes")}
           </p>
           {list.length > 1 && <Button size="sm" variant="ghost" onClick={() => compare("")}>{t("shots_compare_in_viewer")}</Button>}
-          {(!preview.is_current || resourceType === "character_derivatives") && <VersionActions project={projectName} resource={resourceType} id={resourceId} info={preview} />}
+          {!preview.is_current && <VersionActions project={projectName} resource={resourceType} id={resourceId} info={preview} />}
           {!preview.is_current && preview.restorable !== false && <Button size="sm" variant="outline" disabled={busy || writing}
             onClick={() => void track(write(preview, "switch"))}>{t("switch_to_version")}</Button>}
         </div>

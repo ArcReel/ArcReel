@@ -6,7 +6,7 @@
   （单版本删除记录、结构快照版本清单、脚本覆盖仅下载清单）；
 - :class:`DeletedProjectsHolder`：已删除项目物理墓碑（严格按 ``deleted_projects/<墓碑名>/`` 定位，
   绝不按原项目名定位，避免误写入同名新建项目）；
-- :class:`GlobalAssetLibraryHolder`：全局资产库主图与角色衍生图（在条目锁内复核并清除远端定位）。
+- :class:`GlobalAssetLibraryHolder`：全局资产库主图与衍生图（在条目锁内复核并清除远端定位）。
 
 后续无版本项目媒体（Spec 3：尾帧、角色/商品原图、风格参考图）可实现 :class:`RemoteContentHolder` 并通过
 ``extra_holders`` 接入，无需改写收敛编排器。
@@ -49,11 +49,14 @@ from lib.material.global_library import GlobalImage, library_entry_lock, library
 from lib.material.storage import CONTENT_DIGEST, CONTENT_VERSION_ID, STORAGE, MediaLocator, ObjectLocator
 from lib.material.work_files import formal_path, hold_work_file, load_project_json
 from lib.project import deleted_projects, project_trash
-from lib.project.asset_derivatives import derivative_artifact_id
+from lib.project.asset_derivatives import (
+    derivative_artifact_id,
+    derivative_asset_type_for_resource,
+    derivative_resource_type,
+)
 from lib.project.asset_types import ASSET_SPECS, asset_name_namespace_key
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.project_schema import project_dir_has_supported_schema
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.item_ids import item_id_number
 
 _VERSIONS_FILE = "versions/versions.json"
@@ -291,14 +294,18 @@ def _snapshot_owns_resource(
         key = asset_name_namespace_key(name)
         if resource_type == spec.bucket_key and asset_name_namespace_key(resource_id) == key:
             return True
-        if spec.supports_derivatives and resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE:
+        if spec.supports_derivatives and resource_type == derivative_resource_type(asset_type):
             owner_part = resource_id.split("/", 1)[0]
             return asset_name_namespace_key(owner_part) == key
         return False
     if kind == "asset_derivative":
         owner = str(obj.get("owner") or "")
         name = str(obj.get("name") or "")
-        if not owner or not name or resource_type != CHARACTER_DERIVATIVE_RESOURCE_TYPE:
+        if (
+            not owner
+            or not name
+            or derivative_asset_type_for_resource(resource_type) != (obj.get("asset_type") or "character")
+        ):
             return False
         expected = asset_name_namespace_key(derivative_artifact_id(owner, name))
         return asset_name_namespace_key(resource_id) == expected
@@ -1196,7 +1203,7 @@ class DeletedProjectsHolder(_BaseProjectDirectoryHolder):
 
 
 class GlobalAssetLibraryHolder:
-    """全局资产库（主图 + 角色衍生图）。"""
+    """全局资产库（主图 + 衍生图）。"""
 
     def __init__(self, layout: DataRootLayout, session_factory: AsyncSessionFactory) -> None:
         self._data_root = layout.root

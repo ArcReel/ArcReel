@@ -25,7 +25,7 @@ GET_ASSET_SHEET_STATUS = ToolDeclaration(
     risk=ToolRisk.READ_ONLY,
     description=(
         "查询全项目资产图状态（角色/场景/道具/商品及衍生：current / stale / missing / blocked、generating 与缺描述统计），"
-        "支持按 type / episode_id / only_pending 筛选。用 derivatives_only=true 列出全部或指定 character_name 的造型。只读；升级失败时返回 project_migration_failed。"
+        "支持按 type / episode_id / only_pending 筛选。用 derivatives_only=true 列出全部或指定 asset_name 的角色造型或场景变体（角色也可用 character_name）。只读；升级失败时返回 project_migration_failed。"
     ),
     request_model=AssetSheetStatusRequest,
     migration=READ_CHECK,

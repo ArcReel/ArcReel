@@ -31,9 +31,9 @@ from lib.generation.generation_queue import (
 )
 from lib.generation.generation_result import GenerationAction, GenerationProblem, GenerationSkippedItem, enqueue_problem
 from lib.i18n import _ as translate_default
-from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
+from lib.project.asset_derivatives import DERIVATIVE_ASSET_TYPES, derivative_resource_type, derivative_task_type
 from lib.project.asset_types import ASSET_SPECS
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_id_segments
+from lib.project.resource_paths import resource_id_segments
 
 logger = logging.getLogger(__name__)
 
@@ -298,7 +298,7 @@ class TaskSpecValidationError(ValueError):
 
 
 _HIERARCHICAL_RESOURCE_ID_SEGMENTS: dict[str, int] = {
-    DERIVATIVE_TASK_TYPE: resource_id_segments(CHARACTER_DERIVATIVE_RESOURCE_TYPE)
+    derivative_task_type(t): resource_id_segments(derivative_resource_type(t)) for t in DERIVATIVE_ASSET_TYPES
 }
 
 

@@ -68,7 +68,7 @@ def test_overwrite_onto_an_nfd_key_records_the_history_under_the_existing_key(li
     pm.install_asset_sheet_bytes(
         "character", "source", owner_nfc, f"characters/{owner_nfc}.png", solid_png_bytes((30, 30, 30))
     )
-    relative = derivative_sheet_relative_path(owner_nfc, derivative_nfc)
+    relative = derivative_sheet_relative_path("character", owner_nfc, derivative_nfc)
     (pm.get_project_path("source") / relative).parent.mkdir(parents=True, exist_ok=True)
     (pm.get_project_path("source") / relative).write_bytes(solid_png_bytes((120, 0, 0)))
     pm.update_asset_entry(
@@ -112,7 +112,7 @@ def test_overwrite_folds_a_case_only_derivative_into_the_existing_one(library):
     pm.create_project_metadata("source", "Source", "Anime", "narration")
     pm.add_character("source", "王", "白衣少年")
     library_sheet = solid_png_bytes((0, 0, 160))
-    relative = derivative_sheet_relative_path("王", "Coat")
+    relative = derivative_sheet_relative_path("character", "王", "Coat")
     (pm.get_project_path("source") / relative).parent.mkdir(parents=True, exist_ok=True)
     (pm.get_project_path("source") / relative).write_bytes(library_sheet)
     pm.update_asset_entry(
@@ -139,7 +139,7 @@ def test_overwrite_folds_a_case_only_derivative_into_the_existing_one(library):
     _apply(client, stored.json()["asset"]["id"], policy="overwrite")
 
     project_dir = pm.get_project_path("demo")
-    existing = derivative_sheet_relative_path("王", "coat")
+    existing = derivative_sheet_relative_path("character", "王", "coat")
     assert pm.load_project("demo")["characters"]["王"][DERIVATIVES_FIELD] == {
         "coat": {"description": "新大衣", "character_sheet": existing}
     }
@@ -147,10 +147,13 @@ def test_overwrite_folds_a_case_only_derivative_into_the_existing_one(library):
     assert sorted(path.name for path in (project_dir / existing).parent.iterdir()) == ["coat.png"]
     history = read_version_history(project_dir)
     assert list(history[CHARACTER_DERIVATIVE_RESOURCE_TYPE]) == ["王/coat"]
-    entry = ProjectArtifactManifestAdapter(project_dir).get_entry(derivative_artifact_key("王", "coat"))
+    entry = ProjectArtifactManifestAdapter(project_dir).get_entry(derivative_artifact_key("character", "王", "coat"))
     assert entry is not None
     assert entry.artifact_path == existing
-    assert ProjectArtifactManifestAdapter(project_dir).get_entry(derivative_artifact_key("王", "Coat")) is None
+    assert (
+        ProjectArtifactManifestAdapter(project_dir).get_entry(derivative_artifact_key("character", "王", "Coat"))
+        is None
+    )
 
 
 def test_case_only_derivatives_from_the_library_land_as_one(library):
@@ -160,7 +163,7 @@ def test_case_only_derivatives_from_the_library_land_as_one(library):
     pm.add_character("source", "王", "白衣少年")
     table = {}
     for name, description, color in (("Coat", "蓝大衣", (0, 0, 160)), ("coat", "绿大衣", (0, 160, 0))):
-        relative = derivative_sheet_relative_path("王", name)
+        relative = derivative_sheet_relative_path("character", "王", name)
         (pm.get_project_path("source") / relative).parent.mkdir(parents=True, exist_ok=True)
         (pm.get_project_path("source") / relative).write_bytes(solid_png_bytes(color))
         table[name] = {"description": description, "character_sheet": relative}
@@ -175,7 +178,7 @@ def test_case_only_derivatives_from_the_library_land_as_one(library):
     _apply(client, stored.json()["asset"]["id"])
 
     project_dir = pm.get_project_path("demo")
-    landed = derivative_sheet_relative_path("王", "Coat")
+    landed = derivative_sheet_relative_path("character", "王", "Coat")
     assert pm.load_project("demo")["characters"]["王"][DERIVATIVES_FIELD] == {
         "Coat": {"description": "绿大衣", "character_sheet": landed}
     }
@@ -198,7 +201,7 @@ def test_an_uploaded_derivative_sheet_round_trips_through_the_library_as_finishe
         lambda entry: entry.__setitem__(DERIVATIVES_FIELD, {"战斗装": {"description": "黑甲", "character_sheet": ""}}),
     )
     source_dir = pm.get_project_path("source")
-    target = DerivativeSheetTarget(owner_key="王", derivative_key="战斗装")
+    target = DerivativeSheetTarget("character", owner_key="王", derivative_key="战斗装")
     uploaded = solid_png_bytes((200, 120, 10))
     use_project_manager(monkeypatch, pm)
     asyncio.run(
@@ -225,3 +228,33 @@ def test_an_uploaded_derivative_sheet_round_trips_through_the_library_as_finishe
     assert character_sheet_statuses(pm, "demo", "王") == statuses
     pm.update_asset_entry("character", "demo", "王", _rewrite_descriptions)
     assert character_sheet_statuses(pm, "demo", "王") == statuses
+
+
+def test_global_library_round_trip_keeps_scene_view_bytes_and_history(library):
+    client, pm = library
+    pm.create_project("source")
+    pm.create_project_metadata("source", "Source", "Anime", "narration")
+    pm.add_project_scene("source", "客厅", "落地窗")
+    relative = "scenes/derivatives/客厅/反打.png"
+    data = solid_png_bytes((70, 80, 90))
+    path = pm.get_project_path("source") / relative
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    pm.update_asset_entry(
+        "scene",
+        "source",
+        "客厅",
+        lambda row: row.update(derivatives={"反打": {"description": "望向门口", "scene_sheet": relative}}),
+    )
+    stored = client.post(
+        "/api/v1/assets/from-project", json={"project_name": "source", "resource_type": "scene", "resource_id": "客厅"}
+    )
+    assert stored.status_code == 200, stored.text
+    assert _apply(client, stored.json()["asset"]["id"])
+    directory = pm.get_project_path("demo")
+    assert (directory / relative).read_bytes() == data
+    assert pm.load_project("demo")["scenes"]["客厅"]["derivatives"]["反打"] == {
+        "description": "望向门口",
+        "scene_sheet": relative,
+    }
+    assert VersionManager(directory).has_versions("scene_derivatives", "客厅/反打")

@@ -117,7 +117,7 @@ def test_current_package_carries_only_the_selected_applied_derivatives_and_keeps
     project_dir = pm.get_project_path("demo")
     table = {}
     for derivative_name in ("战斗装", "旧装"):
-        relative = derivative_sheet_relative_path("王", derivative_name)
+        relative = derivative_sheet_relative_path("character", "王", derivative_name)
         (project_dir / relative).parent.mkdir(parents=True, exist_ok=True)
         (project_dir / relative).write_bytes(solid_png_bytes((90, 90, 90)))
         VersionManager(project_dir).add_version(

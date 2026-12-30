@@ -105,7 +105,7 @@ export function useStaleRegenerateConfirm({
           storyboards: state.impact.storyboards,
           videos: state.impact.videos,
         })}
-        {state.impact.derivatives > 0 && <> {t("sheet_regenerate_stale_derivatives", { count: state.impact.derivatives })}</>}
+        {state.impact.derivatives > 0 && <> {t(assetType === "scene" ? "scene_sheet_regenerate_stale_derivatives" : "sheet_regenerate_stale_derivatives", { count: state.impact.derivatives })}</>}
       </>
     );
   } else if (state.phase === "failed") {

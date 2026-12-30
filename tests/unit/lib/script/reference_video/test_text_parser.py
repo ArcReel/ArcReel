@@ -255,6 +255,14 @@ def _proj_with_derivatives(**by_character: list[str]) -> dict:
 
 
 class TestDerivativeReferenceParsing:
+    def test_scene_view_mentions_resolve_only_registered_views(self):
+        project = {"scenes": {"客厅": {"derivatives": {"反打视角": {}}}}}
+        refs, missing = resolve_references(
+            extract_mentions("@[客厅] 切到 @[客厅/反打视角] 再切到 @[客厅/窗边]"), project
+        )
+        assert [(ref.type, ref.name) for ref in refs] == [("scene", "客厅"), ("scene", "客厅/反打视角")]
+        assert missing == ["客厅/窗边"]
+
     def test_registered_derivative_resolves_to_a_character_reference(self):
         refs, missing = resolve_references(["张三/劲装"], _proj_with_derivatives(张三=["劲装"]))
 

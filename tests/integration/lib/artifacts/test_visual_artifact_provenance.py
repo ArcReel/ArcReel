@@ -569,6 +569,7 @@ def _complete_input_digests(tmp_path: Path, *, absent: tuple[InputGap, ...] = ()
             asset_names=True,
         ).digest,
         "derivative": build_derivative_sheet_basis(
+            asset_type="character",
             owner_name="张三",
             derivative_name="劲装",
             description="换上劲装",

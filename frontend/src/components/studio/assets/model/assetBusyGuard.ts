@@ -48,10 +48,10 @@ function selectAssetBusy(
 
   if (dimension === "voice") return kind === "character" && hasOwner("voice_sample");
   if (hasOwner(kind)) return true;
-  if (kind !== "character") return false;
-  if (dimension === "whole_asset" && hasOwner("voice_sample")) return true;
+  if (kind !== "character" && kind !== "scene") return false;
+  if (kind === "character" && dimension === "whole_asset" && hasOwner("voice_sample")) return true;
 
-  return [...selectActiveResourceIds(state, "character_derivative", projectName)].some((id) => {
+  return [...selectActiveResourceIds(state, `${kind}_derivative`, projectName)].some((id) => {
     const [activeOwner, activeDerivative] = derivativeParts(id);
     return activeOwner === owner && (dimension !== "derivative_image" || activeDerivative === derivative);
   });

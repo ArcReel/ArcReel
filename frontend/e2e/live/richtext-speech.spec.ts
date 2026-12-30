@@ -135,7 +135,7 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
   await editor.click();
   await page.keyboard.press("End");
   await page.keyboard.type(" @劲");
-  await page.getByRole("option", { name: /林晓 \/ 劲装/ }).click();
+  await page.getByRole("option", { name: /劲装.*林晓/ }).click();
   await expect(inspector.getByTestId("mention-pill-林晓/劲装")).toBeVisible();
 
   await page.keyboard.type("冲到车门前喊道快上车");

@@ -79,7 +79,12 @@ from lib.infra.path_safety import PathTraversalError, try_safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
 from lib.material.formal_objects import formal_commit
 from lib.material.frozen_images import freeze_direct_images_sync, freeze_protection_scope
-from lib.project.asset_derivatives import DERIVATIVE_ASSET_TYPE, DERIVATIVE_TASK_TYPE
+from lib.project.asset_derivatives import (
+    DERIVATIVE_ASSET_TYPES,
+    derivative_asset_type_for_task,
+    derivative_resource_type,
+    derivative_task_type,
+)
 from lib.project.asset_types import (
     ASSET_SPECS,
     resolve_asset_key,
@@ -93,7 +98,7 @@ from lib.project.project_manager import (
     is_reference_video_project,
     resolve_episode_script_binding,
 )
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
+from lib.project.resource_paths import resource_relative_path
 from lib.project.task_project_claim import ProjectDeletedDuringTaskError
 from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_utils import render_storyboard_video_prompt
@@ -145,7 +150,7 @@ from server.services.currency.video_artifact_currency import (
     freeze_video_speech_facts,
 )
 from server.services.grid.grid_error import encode_grid_task_failure
-from server.services.tasks.derivative_sheet_tasks import execute_character_derivative_task
+from server.services.tasks.derivative_sheet_tasks import execute_derivative_sheet_task
 from server.services.tasks.formal_image_commit import (
     FormalImageCommitOutcome,
     FormalImagePlan,
@@ -209,34 +214,9 @@ def compute_affected_fingerprints(project_name: str, task_type: str, resource_id
                 project_path / "thumbnails" / f"scene_{resource_id}.jpg",
             )
         )
-    elif task_type == "character":
-        paths.append(
-            (
-                f"characters/{resource_id}.png",
-                project_path / "characters" / f"{resource_id}.png",
-            )
-        )
-    elif task_type == "scene":
-        paths.append(
-            (
-                f"scenes/{resource_id}.png",
-                project_path / "scenes" / f"{resource_id}.png",
-            )
-        )
-    elif task_type == "prop":
-        paths.append(
-            (
-                f"props/{resource_id}.png",
-                project_path / "props" / f"{resource_id}.png",
-            )
-        )
-    elif task_type == "product":
-        paths.append(
-            (
-                f"products/{resource_id}.png",
-                project_path / "products" / f"{resource_id}.png",
-            )
-        )
+    elif task_type in ASSET_SPECS:
+        sheet_rel = resource_relative_path(ASSET_SPECS[task_type].bucket_key, resource_id)
+        paths.append((sheet_rel, project_path / sheet_rel))
     elif task_type in ("grid", "grid_split"):
         paths.append(
             (
@@ -278,8 +258,8 @@ def compute_affected_fingerprints(project_name: str, task_type: str, resource_id
     elif task_type == "tts":
         audio_rel = resource_relative_path("audio", resource_id)
         paths.append((audio_rel, project_path / audio_rel))
-    elif task_type == DERIVATIVE_TASK_TYPE:
-        sheet_rel = resource_relative_path(CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_id)
+    elif asset_type := derivative_asset_type_for_task(task_type):
+        sheet_rel = resource_relative_path(derivative_resource_type(asset_type), resource_id)
         paths.append((sheet_rel, project_path / sheet_rel))
 
     result: dict[str, int] = {}
@@ -295,7 +275,7 @@ _TASK_CHANGE_SPECS: dict[str, tuple] = {
     "grid_split": ("grid", "grid_split_done", "grid_split", True),
     "voice_sample": ("character", "voice_sample_ready", "voice_sample", False),
     **{atype: (atype, "updated", f"asset_image_{atype}", False) for atype in ASSET_SPECS},
-    DERIVATIVE_TASK_TYPE: (DERIVATIVE_ASSET_TYPE, "updated", "asset_image_character_derivative", False),
+    **{derivative_task_type(t): (t, "updated", f"asset_image_{t}_derivative", False) for t in DERIVATIVE_ASSET_TYPES},
 }
 
 _SKELETON_DRIVEN_TASK_ACTIONS: dict[str, str] = {
@@ -1835,14 +1815,11 @@ _TASK_EXECUTORS = {
     "video": execute_video_task,
     "tts": execute_tts_task,
     "voice_sample": execute_character_voice_sample_task,
-    "character": partial(execute_asset_sheet_task, "character"),
-    "scene": partial(execute_asset_sheet_task, "scene"),
-    "prop": partial(execute_asset_sheet_task, "prop"),
-    "product": partial(execute_asset_sheet_task, "product"),
+    **{t: partial(execute_asset_sheet_task, t) for t in ASSET_SPECS},
     "grid": execute_grid_task,
     "reference_video": execute_reference_video_task,
     "image_edit": execute_image_edit_task,
-    DERIVATIVE_TASK_TYPE: execute_character_derivative_task,
+    **{derivative_task_type(t): partial(execute_derivative_sheet_task, t) for t in DERIVATIVE_ASSET_TYPES},
 }
 
 

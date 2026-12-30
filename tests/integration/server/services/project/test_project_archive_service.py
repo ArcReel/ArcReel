@@ -1303,8 +1303,8 @@ def test_claims_the_migration_chain_rekeys_keep_their_archived_content_digests(t
     _write_json(project_dir / "project.json", {"schema_version": CURRENT_PROJECT_SCHEMA_VERSION - 1})
     basis = ArtifactBasis.build("test/uploaded-sheet", kind_version=1, inputs={"bytes": "same"})
     moves = {
-        derivative_artifact_key("Ann", name): (
-            derivative_artifact_key("Alice", name),
+        derivative_artifact_key("character", "Ann", name): (
+            derivative_artifact_key("character", "Alice", name),
             f"characters/derivatives/Ann/{name}.png",
             f"characters/derivatives/Alice/{name}.png",
         )
@@ -1417,3 +1417,20 @@ def test_repair_confines_restoration_target_even_with_valid_snapshot(tmp_path):
     with pytest.raises(ProjectArchiveValidationError):
         ProjectArchiveService(ProjectManager(tmp_path))._repair_project_tree(staging)
     assert not (tmp_path / "other.png").exists()
+
+
+def test_import_keeps_scene_view_reference_without_creating_a_second_scene(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
+    directory = _create_project(pm)
+    pm.upsert_assets(
+        "demo", "scenes", {"客厅": {"description": "白墙", "derivatives": {"反打": {"description": "朝门口看"}}}}
+    )
+    script = _build_episode_payload()
+    script["segments"][0]["scenes"] = ["客厅/反打"]
+    _write_json(directory / "scripts/episode_1.json", script)
+    service = ProjectArchiveService(pm)
+    archive, _ = service.export_project("demo")
+    shutil.rmtree(directory)
+    service.import_project_archive(archive, uploaded_filename="demo.zip")
+    assert set(pm.load_project("demo")["scenes"]) == {"客厅"}
+    assert pm.load_script("demo", "episode_1.json")["segments"][0]["scenes"] == ["客厅/反打"]

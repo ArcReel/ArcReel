@@ -420,9 +420,14 @@ async def test_apply_conflict_policies_during_voice_sample(
         assert (path / "characters" / "Héro (2).png").read_bytes() == b"library"
 
 
+@pytest.mark.parametrize(("asset_type", "owner"), [("character", "Héro"), ("scene", "Hall")])
 async def test_same_batch_derivative_queues_with_parent_while_independent_derivative_returns_409(
-    asset_project, file_db_factory, monkeypatch
+    asset_project, file_db_factory, monkeypatch, asset_type, owner
 ):
+    if asset_type == "scene":
+        asset_project.upsert_assets(
+            "demo", "scenes", {owner: {"description": "hall", "derivatives": {"Été": {"description": "summer"}}}}
+        )
     bind_session_factory(monkeypatch, file_db_factory)
     use_project_manager(monkeypatch, asset_project)
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
@@ -434,30 +439,31 @@ async def test_same_batch_derivative_queues_with_parent_while_independent_deriva
     app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
 
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
-        batch_response = await http.post("/api/v1/projects/demo/asset-sheets/batch", json={"asset_type": "character"})
+        batch_response = await http.post("/api/v1/projects/demo/asset-sheets/batch", json={"asset_type": asset_type})
         assert batch_response.status_code == 200, batch_response.text
         members = {member["unit_id"]: member for member in batch_response.json()["members"]}
-        parent_task_id = members["character/Héro"]["task_id"]
-        ete_task_id = members["character/Héro/Été"]["task_id"]
+        parent_task_id = members[f"{asset_type}/{owner}"]["task_id"]
+        ete_task_id = members[f"{asset_type}/{owner}/Été"]["task_id"]
         assert parent_task_id
         assert ete_task_id
         ete_task = await queue.get_task(ete_task_id)
         assert ete_task is not None
+        assert ete_task["task_type"] == f"{asset_type}_derivative"
         assert ete_task["dependency_task_id"] == parent_task_id
 
         await asyncio.to_thread(
             install_manual_asset_sheet_upload,
             project_manager=asset_project,
             project_name="demo",
-            asset_type="character",
-            name="Héro",
-            sheet_path="characters/Héro.png",
+            asset_type=asset_type,
+            name=owner,
+            sheet_path=f"{asset_type}s/{owner}.png",
             content=b"existing",
             original_filename="Héro.png",
         )
         asset_project.update_project(
             "demo",
-            lambda project: project["characters"]["Héro"]["derivatives"].update(Autumn={"description": "autumn"}),
+            lambda project: project[f"{asset_type}s"][owner]["derivatives"].update(Autumn={"description": "autumn"}),
         )
         harness = ToolHarness(
             "demo",
@@ -470,7 +476,7 @@ async def test_same_batch_derivative_queues_with_parent_while_independent_deriva
         independent = await run_declared_tool(
             "submit_generation",
             harness,
-            {"target": "asset_sheets", "force": True, "unit_ids": ["character/Héro/Autumn"]},
+            {"target": "asset_sheets", "force": True, "unit_ids": [f"{asset_type}/{owner}/Autumn"]},
         )
         assert independent.problem.code == "asset_resource_busy"
 

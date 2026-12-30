@@ -659,6 +659,8 @@ class DataValidator:
                 errors.append(_m("val_asset_format_object", asset_type=kind, name=name))
                 continue
             self._validate_asset_description(data, asset_type, name, errors)
+            if spec and spec.supports_derivatives:
+                self._validate_derivatives(data, asset_type, name, errors)
             for field_name in extra_fields:
                 val = data.get(field_name)
                 if val is not None and not isinstance(val, str):

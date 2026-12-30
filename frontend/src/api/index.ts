@@ -35,7 +35,7 @@ export type {
   UsageSummaryQuery,
   VersionInfo,
 } from "./types";
-export { CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivativeResourceId } from "./assets";
+export { DERIVATIVE_RESOURCE_TYPE, derivativeResourceId } from "./assets";
 
 const mergedDomainApi = {
   ...projectsApi,
