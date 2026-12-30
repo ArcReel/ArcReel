@@ -123,6 +123,19 @@ export interface VersionInfo {
   prompt?: string;
   restored_from?: number;
   source?: string;
+  video_stage?: VideoStageSummary | null;
+}
+
+export interface VideoStageSummary {
+  role: "draft" | "final";
+  draft_status: "upgradable" | "expiring_soon" | "expired" | "invalidated" | "incompatible" | "unsupported" | null;
+  draft_resolution: string | null;
+  draft_expires_at: string | null;
+  draft_remaining_seconds: number | null;
+  draft_upgrade_resolutions: string[];
+  draft_unavailable_reason: string | null;
+  upgraded_from_version: number | null;
+  upgraded_target_resolution: string | null;
 }
 
 export interface ShotUploadResult {

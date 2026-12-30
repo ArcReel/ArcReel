@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createDeferred } from "@/test/deferred";
+import type { ProviderInfo, VideoDraftStatus } from "@/types";
 import { API } from "@/api";
 import { makeTask } from "@/test/factories";
 import { seedTasks } from "@/test/task-state";
@@ -27,11 +28,13 @@ const read: EpisodeScriptRead = { kind: "segments", file: "episode_1.json", revi
 
 function inspector(script = read, inlineId?: string) {
   const router = memoryLocation({ path: "/app/studio/demo/episodes/1/shots?shot=E1S01", record: true });
-  const view = (value: EpisodeScriptRead) => <Router hook={router.hook}><StudioContext.Provider value={context}>
+  const view = (value: EpisodeScriptRead, id = target.id) => <Router hook={router.hook}><StudioContext.Provider value={{
+    ...context, location: { ...context.location, selection: { kind: "shot", shot_id: id } },
+  }}>
     <ShotReadContext.Provider value={value}><ShotInspectorTitle /><ShotInspector inlineId={inlineId} /></ShotReadContext.Provider>
   </StudioContext.Provider></Router>;
   const { rerender } = render(view(script));
-  return { router, update: (value: EpisodeScriptRead) => rerender(view(value)) };
+  return { router, update: (value: EpisodeScriptRead, id?: string) => rerender(view(value, id)) };
 }
 
 beforeEach(() => {
@@ -43,6 +46,7 @@ beforeEach(() => {
   vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
 });
 afterEach(() => {
+  window.localStorage.removeItem("arcreel.video_draft_mode");
   vi.restoreAllMocks();
   useTasksStore.setState(useTasksStore.getInitialState(), true);
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
@@ -250,9 +254,9 @@ it("keeps disabled actions during loading and links missing providers to global 
   let resolveEstimate!: (result: Awaited<ReturnType<typeof API.estimateGeneration>>) => void;
   vi.mocked(API.estimateGeneration).mockReturnValue(new Promise(resolve => { resolveEstimate = resolve; }));
   const expectDisabledActions = () => {
-    expect(screen.getByRole("button", { name: /重做分镜图/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /重新生成$/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
-    expect(screen.queryByLabelText("每项数量")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("生成数量")).not.toBeInTheDocument();
   };
   const { router } = inspector(withPreview);
   expectDisabledActions();
@@ -281,14 +285,16 @@ it("offers inline overrides when backends exist without defaults", async () => {
   expect(screen.getByText("请先选择视频模型")).toBeVisible();
   expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeDisabled();
   expect(screen.getByRole("button", { name: /生成视频/ })).toBeDisabled();
-  expect(screen.getByLabelText("视频模型")).toBeEnabled();
+  expect(screen.getByRole("button", { name: /选择视频模型/ })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "去配置" }));
   expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
-  fireEvent.click(screen.getByLabelText("图像模型"));
+  fireEvent.click(screen.getByRole("button", { name: /选择图像模型/ }));
+  fireEvent.click(await screen.findByLabelText("图像模型"));
   fireEvent.click(await screen.findByRole("option", { name: /gpt-image-2/ }));
   await waitFor(() => expect(edit).toHaveBeenCalledWith("demo", expect.objectContaining({
     operations: [{ op: "update", id: target.id, fields: { image_model: "openai/gpt-image-2" } }],
   })));
+  await userEvent.keyboard("{Escape}");
   update({ ...read, revision: 4, shots: [shotFacts({ ...original, image_model: "openai/gpt-image-2" }, "segments")] });
   await waitFor(() => expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeEnabled());
   expect(screen.getByText("需要配置视频模型")).toBeVisible();
@@ -304,9 +310,9 @@ it("keeps storyboard controls stable when applying and discarding the estimated 
   inspector(withPreview);
   const board = within(screen.getByRole("region", { name: "分镜图" }));
   const expectStableBoard = () => {
-    expect(board.getByRole("button", { name: /重做分镜图/ })).toBeDisabled();
-    expect(board.queryByLabelText("每项数量")).not.toBeInTheDocument();
-    expect(board.getByRole("button", { name: "从库选分镜图" })).toBeEnabled();
+    expect(board.getByRole("button", { name: /重新生成$/ })).toBeDisabled();
+    expect(board.queryByLabelText("生成数量")).not.toBeInTheDocument();
+    expect(board.getByRole("button", { name: "从库选图" })).toBeEnabled();
   };
   const adopt = await screen.findByRole("button", { name: "采用估算的 3 秒" });
   expectStableBoard();
@@ -370,12 +376,9 @@ it("shows resolved project default models and effective project params in the me
     targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
   });
   inspector({ ...read, shots: [{ ...read.shots[1], image: "previous.png" }, read.shots[0]] });
-  expect(await screen.findByText(/跟随项目.*Seedream 4.0/)).toBeVisible();
-  expect(await screen.findByText(/跟随项目.*Veo 3.1/)).toBeVisible();
-  expect(screen.getByText("16:9")).toBeVisible();
-  expect(screen.getByText("2K")).toBeVisible();
-  expect(screen.getByText("1080p")).toBeVisible();
-  expect(screen.getByText("含原生音频")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Seedream 4.0 · 2K · 16:9" })).toHaveAttribute("title", "火山方舟 · Seedream 4.0");
+  expect(await screen.findByRole("button", { name: "Veo 3.1 · 1080p · 含音频" })).toBeVisible();
+  expect(screen.queryByText(/跟随项目/)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "生成视频" })).toBeDisabled();
   expect(screen.getByText("需先生成分镜图")).toBeVisible();
   const user = userEvent.setup();
@@ -502,7 +505,7 @@ it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜�
   await waitFor(()=>expect(end).toHaveBeenCalledWith("demo",target.id,read.file,image.relative_path));
   expect(save).not.toHaveBeenCalled();
   await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  await choose("添加构图参考");
+  await choose("构图参考");
   vi.mocked(API.estimateGeneration).mockRejectedValue(new Error("参考图超出模型限制"));
   fireEvent.click(screen.getByRole("button",{name:"选择 · 1"}));
   await waitFor(()=>expect(API.estimateGeneration).toHaveBeenCalledWith("demo",expect.objectContaining({
@@ -528,16 +531,21 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
       <ShotInspector inlineId={target.id} />
     </ShotReadContext.Provider>
   </StudioContext.Provider>);
-  const count = await screen.findByLabelText("每项数量");
-  expect(count).toHaveValue("1");
-  fireEvent.change(count, { target: { value: "4" } });
-  const button = await screen.findByRole("button", { name: resource === "storyboard" ? /生成分镜图/ : /生成视频/ });
+  const user = userEvent.setup();
+  const count = await screen.findByRole("combobox", { name: "生成数量" });
+  const unit = resource === "storyboard" ? "张" : "条";
+  expect(count).toHaveTextContent("1 " + unit);
+  await user.click(count);
+  const options = await screen.findAllByRole("option");
+  expect(options.map(o => o.textContent)).toEqual(Array.from({ length: 8 }, (_, i) => (i + 1) + " " + unit));
+  await user.click(options[3]);
+  const button = await screen.findByRole("button", { name: resource === "storyboard" ? /生成分镜图 · .*1.00/ : /生成 4 条视频 · .*1.00/ });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
   expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
     count: 4, action: resource === "storyboard" ? "storyboard" : "video", scope: "single",
   }));
-  await waitFor(() => expect(count).toHaveValue("1"));
+  await waitFor(() => expect(count).toHaveTextContent("1 " + unit));
 });
 
 it("分镜图和视频提示词表单不重复显示预览区的评分状态", () => {
@@ -788,4 +796,262 @@ it("画外音为空时只显示输入框，有文案但缺音色时提示配置"
   fireEvent.change(card.getByRole("textbox", { name: "画外音" }), { target: { value: "夜幕降临。" } });
   expect(card.getByText("需先配置配音模型和音色")).toBeVisible();
   expect(card.getByRole("button", { name: "去配音设置" })).toBeEnabled();
+});
+
+function draftWorkspace(status: VideoDraftStatus, trigger: "flag" | "resolution" = "resolution") {
+  const flag = trigger === "flag";
+  const provider = flag ? "ark" : "kling";
+  const model = flag ? "seedance-2.5" : "kling-4.5-preview";
+  const backend = provider + "/" + model;
+  catalogWithoutDefaults([], [backend]);
+  vi.spyOn(API, "getProviders").mockResolvedValue({ providers: [{
+    id: provider, models: { [model]: { resolutions: flag ? ["480p", "720p", "1080p", "4k"] : ["480p", "1080p"] } },
+  } as unknown as ProviderInfo] });
+  vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+  useProjectsStore.setState({
+    currentProjectName: "demo",
+    currentProjectData: {
+      title: "Demo",
+      style: "",
+      characters: {},
+      episodes: [],
+      content_mode: "drama",
+      video_backend: backend,
+      model_settings: { [backend]: { resolution: flag ? "1080p" : "480p" } },
+    },
+  });
+  vi.spyOn(API, "getVideoCapabilities").mockResolvedValue({
+    provider_id: provider,
+    model,
+    supported_durations: [5, 10],
+    max_duration: 10,
+    max_reference_images: null,
+    first_frame: true,
+    last_frame: true,
+    source: "registry",
+    voice_consistency: "none",
+    duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [5, 10], excluded: {} },
+    draft: {
+      supported: true,
+      can_upgrade: true,
+      trigger,
+      draft_resolutions: ["480p"],
+      upgrade_resolutions: flag ? ["1080p", "4k"] : ["1080p"],
+      ttl_hours: 336,
+    },
+  });
+  const estimate = vi.spyOn(API, "estimateGeneration").mockImplementation(async (_, req) => {
+    if (req.action === "video_upgrade") {
+      return {
+        targets: [{ unit_id: req.unit_ids![0], source_version: 1, target_resolution: req.resolution ?? "1080p" }],
+        skipped: [],
+        estimated_cost: { CNY: 3.5 },
+        unpriced_count: 0,
+      };
+    }
+    return {
+      targets: [{ unit_id: target.id }],
+      skipped: [],
+      estimated_cost: { CNY: req.draft ? 1 : 4.5 },
+      unpriced_count: 0,
+    };
+  });
+  const submit = vi.spyOn(API, "submitGeneration").mockResolvedValue({
+    generation_batch: {
+      project: "demo",
+      batch_id: "b-draft-up",
+      done: false,
+      skipped: [],
+      members: [
+        {
+          unit_id: target.id,
+          task_id: "t-up",
+          task_type: "video",
+          status: "queued",
+          task: null,
+          receipt: "submitted",
+          deduped: false,
+        },
+      ],
+    },
+  });
+  const draftShot = {
+    ...shotFacts(
+      { ...original, generated_assets: { storyboard_image: "storyboards/E1S01.png", video_clip: "videos/E1S01.mp4" } },
+      "segments",
+    ),
+    status: {
+      storyboard_status: "current" as const,
+      video_status: "current" as const,
+      storyboard_version_count: 1,
+      video_version_count: 3,
+      kept_from_older_prompt: false,
+      storyboard_stale_diff: null,
+      current_video_role: "draft" as const,
+      current_video_draft_status: status,
+      current_video_draft_expires_at: new Date(Date.now() + 18 * 3600_000).toISOString(),
+      current_video_draft_resolution: "480p",
+      current_video_draft_upgrade_resolutions: flag ? ["1080p", "4k"] : ["1080p"],
+    },
+  };
+  const script = { ...read, shots: [draftShot, { ...draftShot, id: "E1S02" }] };
+  return { script, estimate, submit };
+}
+
+it("样片转正片时保留创作字段，切镜重置意图，修改后退出转正片，提交沿用报价版本", async () => {
+  const { script, estimate, submit } = draftWorkspace("upgradable");
+  const { update } = inspector(script);
+  const video = within(screen.getByRole("region", { name: "视频" }));
+  const prompt = video.getByLabelText("视频提示词");
+  expect(prompt).toBeVisible();
+  expect(video.getByText("时长")).toBeVisible();
+  expect(video.getByRole("button", { name: "选择尾帧" })).toBeVisible();
+  const tabs = within(video.getByRole("group", { name: "视频生成方式" })).getAllByRole("button");
+  expect(tabs.map(b => b.textContent)).toEqual(["转为正片", "生成样片", "生成正片"]);
+  expect(tabs[0]).toHaveAttribute("aria-pressed", "true");
+  expect(video.getByText("1080p")).toBeVisible();
+  expect(video.queryByLabelText("目标分辨率")).not.toBeInTheDocument();
+  expect(await video.findByRole("button", { name: /转为 1080p 正片 · .*3.50/ })).toBeEnabled();
+  expect(estimate.mock.calls.some(([, req]) => req.action === "video")).toBe(false);
+  fireEvent.click(tabs[1]);
+  expect(video.getByLabelText("视频提示词")).toBe(prompt);
+  expect(video.queryByRole("button", { name: /转为 1080p/ })).not.toBeInTheDocument();
+  expect(await video.findByRole("button", { name: /重新生成样片 · .*1.00/ })).toBeEnabled();
+  update(script, "E1S02");
+  const intent = within(screen.getByRole("group", { name: "视频生成方式" }));
+  const upgrade = intent.getByRole("button", { name: "转为正片" });
+  expect(upgrade).toHaveAttribute("aria-pressed", "true");
+  fireEvent.change(screen.getByLabelText("分镜图提示词"), { target: { value: "改稿" } });
+  expect(upgrade).toBeDisabled();
+  expect(intent.getByRole("button", { name: "生成样片" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "重新生成样片" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+  expect(upgrade).toBeEnabled();
+  update(script);
+  fireEvent.click(await screen.findByRole("button", { name: /转为 1080p 正片 · .*3.50/ }));
+  expect(submit).toHaveBeenCalledWith("demo", {
+    scope: "single", action: "video_upgrade", episode_id: 1, unit_ids: [target.id],
+    source_versions: { [target.id]: 1 }, resolution: "1080p",
+  });
+});
+
+it("临期参考视频只对所选转正片目标报价", async () => {
+  const { script, estimate } = draftWorkspace("expiring_soon", "flag");
+  inspector({ ...script, kind: "video_units", shots: [{ ...script.shots[0], reference: true }] });
+  expect(screen.getByText(/剩余 18 小时 可转为正片/)).toBeVisible();
+  expect(screen.getByText("时长")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "4K" }));
+  expect(await screen.findByRole("button", { name: /转为 4K 正片 · .*3.50/ })).toBeEnabled();
+  expect(estimate).toHaveBeenLastCalledWith("demo",
+    expect.objectContaining({ action: "video_upgrade", resolution: "4k" }), expect.anything());
+  fireEvent.click(screen.getByRole("button", { name: "生成正片" }));
+  expect(await screen.findByRole("button", { name: /生成正片 · .*4.50/ })).toBeEnabled();
+  expect(screen.queryByLabelText("目标分辨率")).not.toBeInTheDocument();
+  expect(screen.queryByText(/剩余 18 小时 可转为正片/)).not.toBeInTheDocument();
+});
+
+it("Kling 将 480p 留给样片，正片固定 1080p，切镜记住样片偏好", async () => {
+  const { script, estimate } = draftWorkspace("upgradable");
+  const plain = { ...script, shots: script.shots.map(shot => ({ ...shot, status: undefined })) };
+  const { update } = inspector(plain);
+  const tabs = within(await screen.findByRole("group", { name: "视频生成方式" })).getAllByRole("button");
+  expect(tabs.map(b => b.textContent)).toEqual(["样片 480p", "正片"]);
+  expect(tabs[1]).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(estimate).toHaveBeenCalledWith("demo",
+    expect.objectContaining({ action: "video", resolution: "1080p" }), expect.anything()));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /kling.*1080p/ }));
+  expect(await screen.findByText("1080p")).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "分辨率" })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await user.click(tabs[0]);
+  expect(screen.getByText(/样片固定 480p，生成后 14 天内/)).toBeVisible();
+  expect(window.localStorage.getItem("arcreel.video_draft_mode")).toBe("draft");
+  await waitFor(() => expect(estimate).toHaveBeenCalledWith("demo",
+    expect.objectContaining({ action: "video", unit_ids: [target.id], draft: true, resolution: "480p" }), expect.anything()));
+  update(plain, "E1S02");
+  expect(await screen.findByRole("button", { name: /重新生成样片/ })).toBeVisible();
+});
+
+it("Seedance 正片支持 480p，样片锁定 480p 并保留正片分辨率", async () => {
+  const user = userEvent.setup();
+  const { script, estimate } = draftWorkspace("upgradable", "flag");
+  const shot = script.shots[0];
+  inspector({ ...script, shots: [{ ...shot, status: undefined, row: { ...shot.row, video_resolution: "720p" } }] });
+  await user.click(await screen.findByRole("button", { name: /seedance.*720p/ }));
+  await user.click(await screen.findByRole("combobox", { name: "分辨率" }));
+  expect(await screen.findByRole("option", { name: "沿用项目默认 · 1080p" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "480p" })).toBeVisible();
+  await user.keyboard("{Escape}{Escape}");
+  await user.click(screen.getByRole("button", { name: "样片 480p" }));
+  await user.click(screen.getByRole("button", { name: /seedance.*480p/ }));
+  expect(await screen.findByText("固定 480p")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "恢复项目默认" })).not.toBeInTheDocument();
+  await waitFor(() => expect(estimate).toHaveBeenCalledWith("demo", expect.objectContaining({ action: "video", draft: true }), expect.anything()));
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "正片" }));
+  expect(screen.getByRole("button", { name: /seedance.*720p/ })).toBeVisible();
+  expect(window.localStorage.getItem("arcreel.video_draft_mode")).toBe("final");
+  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]).toBeUndefined();
+});
+
+it("过期样片直接进入表单，改用正片只切换偏好并聚焦按钮", async () => {
+  window.localStorage.setItem("arcreel.video_draft_mode", "draft");
+  const { script, estimate, submit } = draftWorkspace("expired");
+  inspector(script);
+  expect(screen.getByText("样片已过期")).toBeVisible();
+  expect(screen.getByLabelText("视频提示词")).toBeVisible();
+  expect(await screen.findByRole("button", { name: /重新生成样片/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "切到正片" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /生成正片 ·/ })).toHaveFocus());
+  expect(window.localStorage.getItem("arcreel.video_draft_mode")).toBe("final");
+  expect(estimate.mock.calls.some(([, req]) => req.action === "video_upgrade")).toBe(false);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("通道不匹配提供模型设置入口，失效提示与已转正片来源随版本更新", async () => {
+  const { script } = draftWorkspace("incompatible");
+  const { update } = inspector(script);
+  fireEvent.click(screen.getByRole("button", { name: "项目设置" }));
+  expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
+  const shot = script.shots[0];
+  update({ ...script, shots: [{ ...shot, status: { ...shot.status, current_video_draft_status: "invalidated" } }] });
+  expect(screen.getByText("样片已失效")).toBeVisible();
+  update({ ...script, shots: [{ ...shot, status: { ...shot.status, current_video_role: "final", current_video_upgraded_from_version: 1 } }] });
+  expect(screen.getByText("正片 · 来自 v1")).toBeVisible();
+});
+
+it("分镜图未定价时按钮仅显示动作，规格弹层显示计费提示并支持恢复项目默认", async () => {
+  const user = userEvent.setup();
+  catalogWithoutDefaults(["p/image"]);
+  vi.spyOn(API, "getProviders").mockResolvedValue({ providers: [{
+    id: "p", models: { image: { resolutions: ["2K", "4K"] } },
+  } as unknown as ProviderInfo] });
+  vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+  vi.mocked(API.estimateGeneration).mockResolvedValue({
+    targets: [{ unit_id: target.id }], estimated_cost: null, unpriced_count: 1, skipped: [],
+  });
+  const project = { ...voicedProject, episodes: [], image_provider_t2i: "p/image",
+    model_settings: { "p/image": { resolution: "2K" } } };
+  useProjectsStore.setState({ currentProjectData: project });
+  const edit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
+    success: true, revision: 4, before_revision: 3, affected_ids: [target.id], script: read.file!, episode: 1, problems: [],
+  });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  const { update } = inspector({ ...read, shots: [shotFacts({ ...original, image_model: "p/image", image_resolution: "4K" }, "segments")] });
+  const action = screen.getByRole("button", { name: "生成分镜图" });
+  await waitFor(() => expect(action).toBeEnabled());
+  expect(action).toHaveTextContent(/^生成分镜图$/);
+  await user.click(await screen.findByRole("button", { name: "image · 4K · 16:9" }));
+  expect(await screen.findByText("暂无单价，按实际用量计费")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "分辨率" })).toHaveTextContent("4K");
+  await user.click(screen.getByRole("button", { name: "恢复项目默认" }));
+  expect(edit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    operations: [{ op: "update", id: target.id, fields: { image_model: null, image_resolution: null } }],
+  }));
+  update({ ...read, revision: 4 });
+  await user.click(await screen.findByRole("button", { name: "image · 2K · 16:9" }));
+  expect(screen.queryByRole("button", { name: "恢复项目默认" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /16:9 · 项目设置/ }));
+  expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
 });

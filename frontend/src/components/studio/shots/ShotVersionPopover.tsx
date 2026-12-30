@@ -1,4 +1,5 @@
 import { groupedVersions, GroupHeading, VersionActions } from "../shared/CandidateVersions";
+import { DraftBadge } from "../shared/DraftBadge";
 import { useActiveCandidateGroup, useVersions, VersionReadFailure, versionUrl } from "../shared/versions";
 import { useRef, useState } from "react";
 import { ChevronDown, Film, History } from "lucide-react";
@@ -94,10 +95,26 @@ export function ShotVersionPopover({ id, resource, history, disabled, compare }:
           aria-current={v.is_current} className="flex w-full items-center gap-3 rounded-xl p-1.5 text-left enabled:hover:bg-accent aria-current:bg-primary/10"
           onClick={() => { setOpen(false); void restore(v); }}>
           {thumb(v, false)}
-          <span className="min-w-0 flex-1">
-            <b>v{v.version}{v.is_current && ` · ${t("shots_viewer_current")}`}</b>
-            <time className="block text-xs text-muted-foreground">{new Date(v.created_at).toLocaleString()}</time>
-            <span className="block truncate text-xs">{v.generation_prompt ?? v.prompt}</span>
+          <span className="min-w-0 flex-1 space-y-0.5">
+            <span className="flex flex-wrap items-center justify-between gap-1.5">
+              <b className="text-sm">v{v.version}{v.is_current && ` · ${t("shots_viewer_current")}`}</b>
+              {v.video_stage && (
+                <DraftBadge
+                  compact
+                  className="ml-auto max-w-full flex-wrap justify-end"
+                  stageRole={v.video_stage.role}
+                  draftStatus={v.video_stage.draft_status}
+                  draftResolution={v.video_stage.draft_resolution}
+                  expiresAt={v.video_stage.draft_expires_at}
+                  remainingSeconds={v.video_stage.draft_remaining_seconds}
+                  upgradedFromVersion={v.video_stage.upgraded_from_version}
+                  upgradedResolution={v.video_stage.upgraded_target_resolution}
+                  showExpiry
+                />
+              )}
+            </span>
+            <time className="block text-[11px] text-muted-foreground tabular-nums">{new Date(v.created_at).toLocaleString()}</time>
+            <span className="block truncate text-xs text-muted-foreground">{v.generation_prompt ?? v.prompt}</span>
           </span>
         </button>
           <VersionActions project={location.project} resource={resource} id={id} info={v} />
