@@ -200,6 +200,8 @@ def test_prompt_only_adds_rework_policy_for_visual_decisions(tmp_path):
 
 def test_builtin_profile_does_not_assume_visual_decisions():
     profile = PROJECT_ROOT / "agent_runtime_profile"
+    agents_md = (profile / "AGENTS.md").read_text(encoding="utf-8")
+    assert "每个目标最多自主返工 1 次" in agents_md
     for path in [profile / "AGENTS.md", *profile.glob(".agents/skills/*/SKILL*.md")]:
         text = path.read_text(encoding="utf-8")
         assert not any(term in text for term in ("evaluate_media", "auto_selected", "low_confidence")), path
