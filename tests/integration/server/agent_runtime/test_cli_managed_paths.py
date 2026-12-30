@@ -63,3 +63,9 @@ def test_agent_runs_bundled_ffmpeg_without_system_install(tmp_path, monkeypatch)
         system = tmp_path / shim.name
         shutil.copy2(ffmpeg_executable(), system)
         assert shutil.which("ffmpeg", path=build_agent_cli_env()["PATH"]) == str(system)
+        system.unlink()
+        monkeypatch.setattr(
+            "server.agent_runtime.process_env.ensure_agent_ffmpeg",
+            lambda _dir: (_ for _ in ()).throw(PermissionError("locked")),
+        )
+        assert shutil.which("ffmpeg", path=build_agent_cli_env()["PATH"]) == str(shim)
