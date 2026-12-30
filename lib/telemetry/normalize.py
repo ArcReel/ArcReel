@@ -257,6 +257,14 @@ def normalize_provider_host(base_url: str | None, *, builtin_provider_id: str | 
     return root
 
 
+def _is_ip_address(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
 def normalize_model_id(raw_model_id: str | None, *, entry_binding: str | None = None) -> tuple[str, bool]:
     if entry_binding and any(
         (bound := query.find_bound_entry(entry_binding, media)) is not None
@@ -279,6 +287,7 @@ def normalize_model_id(raw_model_id: str | None, *, entry_binding: str | None = 
         or raw.count("/") > 1
         or _SECRET.search(raw)
         or _IDENTIFIER.search(raw)
+        or _is_ip_address(basename)
         or not all(_PART.fullmatch(part) for part in lower.split("/"))
     ):
         return "custom_redacted", False
@@ -315,7 +324,7 @@ def _clean_mcp_client(raw: str) -> str | None:
         return None
     if canonical := _MCP_CLIENT_ALIASES.get(slug):
         return canonical
-    if not slug.isascii() or _IDENTIFIER.search(slug) or not _MCP_CLIENT_SLUG.fullmatch(slug):
+    if not slug.isascii() or _IDENTIFIER.search(slug) or not _MCP_CLIENT_SLUG.fullmatch(slug) or _is_ip_address(slug):
         return "custom_client"
     return slug
 
